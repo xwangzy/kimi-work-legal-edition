@@ -174,15 +174,16 @@ test("离所交接：个人事项导出归档、团队事项交负责人与中�
   await imp(kB, m1, "移出后.txt", "carol 离所之后");
   assert.ok((await kB.inv("relay.sync")).push.uploaded > 0, "新纪元的内容照常发出");
   // 没交接的事项：中继上的控制成员已离所（电脑全部停用），bob 现在调整不了成员——
-  // 第 74 批（D-315）起不再叫律师联系中软客服：给“由你接手同步管理”的出路；bob 接手后即可调整成员
+  // 第 74 批（D-330 第 1 条）起“电脑全部停用”不再算离开（在职的人换电脑时同事不能抢走同步管理；中软那边同样不认）：旧律所体系没有签名的离开名单，
+  // 不能自助接手，如实说“他的电脑都已停用：换了电脑的请他在新电脑上同步；已离所的请联系中软客服处理这个事项”（账号体系的接手见 b74-departed）
   await assert.rejects(kB.inv("matters.members.add", { matter_id: m2, user_id: usr("test-lawyer") }), (e: any) => {
-    assert.equal(e?.detail?.reason, "relay_controller_departed");
-    assert.match(e.message, /他已离开团队：先由你接手同步管理，再加人$/);
-    assert.doesNotMatch(e.message, /中软客服|办理交接/);
+    assert.equal(e?.detail?.reason, "relay_controller_devices_stopped");
+    assert.match(e.message, /他的电脑都已停用：他换了电脑的，请他在新电脑上同步一次后再加人；他已离所的，请联系中软客服处理这个事项$/);
     return true;
   });
-  const t = await kB.inv("matters.relay_takeover", { matter_id: m2 });
-  assert.deepEqual([t.controller, t.previous], [usr("bob"), usr("carol")], JSON.stringify(t));
-  const add = await kB.inv("matters.members.add", { matter_id: m2, user_id: usr("test-lawyer") });
-  assert.equal(add.user_id, usr("test-lawyer"), "接手后可以加人");
+  await assert.rejects(kB.inv("matters.relay_takeover", { matter_id: m2 }), (e: any) => {
+    assert.equal(e?.detail?.reason, "relay_controller_devices_stopped", JSON.stringify(e?.detail));
+    return true;
+  });
+  assert.equal(cloud.relay.server.tenant(TID)?.controller(m2), usr("carol"), "中软上的同步管理没有被换掉");
 });

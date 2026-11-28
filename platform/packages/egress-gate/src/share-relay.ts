@@ -9,7 +9,9 @@
  *   ④ 取新段 `GET /v1/relay/changes/<游标>[/wait]`；⑤ 取某事项历史 `GET /v1/relay/matters/<事项>/segments/<游标>`；
  *   ⑥ 取块 `GET /v1/relay/matters/<事项>/chunks/<cid>`（**闸门按收到的字节重算摘要**，与 cid 不符即判失败——云端不能换内容）；
  *   ⑦ 控制成员移交 `POST /v1/relay/matters/<事项>/control`（第 12 批；只有接收者的成员编号与重置代数、实例编号）；
- *   ⑧ 删除中软上的副本 `DELETE /v1/relay/matters/<事项>`（第 74 批，D-320；没有请求体，只有随机事项编号——负责人删除事项、本机已擦除之后才发）。
+ *   ⑧ 删除中软上的副本 `DELETE /v1/relay/matters/<事项>`（第 74 批，D-320；负责人删除事项、本机已擦除之后才发）。D-330 起请求体只有
+ *     `{statement}`——负责人设备签名的删除声明（一条成员链 deleted 事件：租户、随机事项编号、链头摘要、逻辑时钟、作者设备、时刻、空的事件体，
+ *     加作者设备证书与签名；≤ 4 KiB）。闸门逐字段核对形状（多一个字段、事件体不空、事项编号对不上一律不发），按固定字段**重新拼出**再发——不含标题与内容。
  *   ⑨ 接手控制 `POST /v1/relay/matters/<事项>/control/claim`（第 74 批 D-315：控制成员已离开团队时由在册负责人接手；只有重置代数与实例编号）。
  * 凭据是控制面签发的**只限中继**的短期凭据（受众 relay），由内核随请求交来，闸门核对形态与载荷里的受众后附上；
  * 不跟随跳转；响应有上限；闸门不解析、不记录块内容。
@@ -40,8 +42,8 @@ export type ShareRelayRequest =
   | { step: "history"; credential: string; matter_id: string; since: number }
   | { step: "get_chunk"; credential: string; matter_id: string; cid: string }
   | { step: "control"; credential: string; matter_id: string; to: string; gen: number; instance: string }
-  /** 第 74 批（D-320）：负责人删除事项时删掉中软上的副本（只有当前控制成员可以；中继写墓碑、删块、压缩登记）。 */
-  | { step: "delete"; credential: string; matter_id: string }
+  /** 第 74 批（D-320；D-330）：负责人删除事项时删掉中软上的副本（只有当前控制成员可以；中继写墓碑、7 天后删块、压缩登记）；带删除声明。 */
+  | { step: "delete"; credential: string; matter_id: string; statement: string }
   /** 第 74 批（D-315）：接手控制（控制成员已离开团队时）。 */
   | { step: "control_claim"; credential: string; matter_id: string; gen: number; instance: string };
 /** 取块时 body_b64 是块字节（已核对摘要）；其余请求 body 是响应 JSON 文本。 */
@@ -67,6 +69,56 @@ function relayAudience(cred: string): boolean {
 }
 
 const keysAre = (x: Record<string, unknown>, keys: string) => Object.keys(x).sort().join(",") === keys;
+
+/** 删除声明的上限（与中继、内核一致）。 */
+export const RELAY_STATEMENT_MAX = 4096;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const PEM_RE = /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]{40,1000}-----END PUBLIC KEY-----\r?\n?$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+const SIG_RE = /^[A-Za-z0-9+/_-]{16,400}={0,2}$/;
+const CERT_REQUIRED = ["certId", "deviceId", "encPublicKeyPem", "expiresAt", "issuedAt", "memberId", "role", "signPublicKeyPem", "signature"];
+const CERT_OPTIONAL = ["issuer", "signAlg"];
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * 第 74 批（D-330）：删除声明的形状核对与重拼（纯函数）：一条成员链 deleted 事件 + 作者证书 + 签名，逐字段核对，按固定字段重新拼出；不合格为 null。
+ * 闸门不验签（律所根公钥在内核里；同事电脑收到后再核验），只保证发出去的就是这几样、不夹带别的。
+ */
+export function deleteStatementShape(statement: unknown, matterId: string): string | null {
+  if (typeof statement !== "string" || statement.length === 0 || Buffer.byteLength(statement, "utf8") > RELAY_STATEMENT_MAX) return null;
+  let x: unknown;
+  try {
+    x = JSON.parse(statement);
+  } catch {
+    return null;
+  }
+  if (!isObj(x) || !keysAre(x, "cert,p,sig")) return null;
+  const { p, cert, sig } = x;
+  if (!isObj(p) || !keysAre(p, "at,author_device,body,kind,lamport,matter_id,prev,tenant,v")) return null;
+  if (p.v !== "kwl-member-event/1" || p.kind !== "deleted" || p.matter_id !== matterId) return null;
+  if (typeof p.tenant !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(p.tenant)) return null;
+  if (!Array.isArray(p.prev) || p.prev.length > 64 || p.prev.some((h) => typeof h !== "string" || !HEX64_RE.test(h))) return null;
+  if (typeof p.lamport !== "number" || !Number.isSafeInteger(p.lamport) || p.lamport < 1) return null;
+  if (typeof p.author_device !== "string" || !DEVICE_ID_RE.test(p.author_device) || typeof p.at !== "string" || !ISO_RE.test(p.at)) return null;
+  if (!isObj(p.body) || Object.keys(p.body).length !== 0) return null;
+  if (typeof sig !== "string" || !SIG_RE.test(sig)) return null;
+  if (!isObj(cert)) return null;
+  const ck = Object.keys(cert);
+  if (!CERT_REQUIRED.every((k) => ck.includes(k)) || !ck.every((k) => CERT_REQUIRED.includes(k) || CERT_OPTIONAL.includes(k))) return null;
+  for (const k of ck) if (typeof cert[k] !== "string") return null;
+  const c = cert as Record<string, string>;
+  if (c.deviceId !== p.author_device || !DEVICE_ID_RE.test(c.memberId!) || !/^[A-Za-z0-9_.:-]{1,200}$/.test(c.certId!) || !/^[a-z_]{1,40}$/.test(c.role!)) return null;
+  if (!PEM_RE.test(c.signPublicKeyPem!) || !PEM_RE.test(c.encPublicKeyPem!) || !ISO_RE.test(c.issuedAt!) || !ISO_RE.test(c.expiresAt!) || !SIG_RE.test(c.signature!)) return null;
+  if (c.signAlg !== undefined && !/^[a-z0-9-]{1,40}$/.test(c.signAlg)) return null;
+  if (c.issuer !== undefined && c.issuer !== "account_ca") return null;
+  const certOut: Record<string, string> = {};
+  for (const k of [...CERT_REQUIRED, ...CERT_OPTIONAL]) if (c[k] !== undefined) certOut[k] = c[k]!;
+  return JSON.stringify({
+    p: { v: p.v, tenant: p.tenant, matter_id: p.matter_id, kind: p.kind, prev: [...(p.prev as string[])], lamport: p.lamport, author_device: p.author_device, at: p.at, body: {} },
+    sig,
+    cert: certOut,
+  });
+}
 const cidList = (v: unknown, min: number, max: number) => Array.isArray(v) && v.length >= min && v.length <= max && v.every((c) => typeof c === "string" && CID_RE.test(c));
 const cursorOk = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
@@ -110,8 +162,9 @@ export function shareRelayAllowed(r: unknown): string | null {
       if (typeof x.instance !== "string" || !/^([0-9a-f]{24})?$/.test(x.instance)) return "relay_request_invalid";
       return typeof x.to === "string" && DEVICE_ID_RE.test(x.to) ? null : "relay_member_invalid";
     case "delete":
-      if (!keysAre(x, "credential,matter_id,step")) return "relay_request_invalid";
-      return midOk ? null : "relay_matter_invalid";
+      if (!keysAre(x, "credential,matter_id,statement,step")) return "relay_request_invalid";
+      if (!midOk) return "relay_matter_invalid";
+      return deleteStatementShape(x.statement, x.matter_id as string) ? null : "relay_statement_invalid";
     case "control_claim":
       if (!keysAre(x, "credential,gen,instance,matter_id,step")) return "relay_request_invalid";
       if (!midOk) return "relay_matter_invalid";
@@ -198,7 +251,8 @@ export async function relayShare(
       break;
     case "delete":
       path = `/v1/relay/matters/${req.matter_id}`;
-      init = { method: "DELETE", headers: auth };
+      // 删除声明按固定字段重新拼出（shareRelayAllowed 已核对过形状）
+      init = { method: "DELETE", headers: json, body: JSON.stringify({ statement: deleteStatementShape(req.statement, req.matter_id)! }) };
       break;
     case "control_claim":
       path = `/v1/relay/matters/${req.matter_id}/control/claim`;

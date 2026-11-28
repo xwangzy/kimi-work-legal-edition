@@ -1,9 +1,10 @@
 /**
  * 第 74 批（V48，D-320，A7 K-3 / C-2）：负责人删除团队共享事项时删掉中软上的加密副本（真实控制面 + 真实中继，全程经内核方法）。
  *
- * - 负责人（中继上的控制成员）删除：先本机擦除（回执先签“正在删除”），再调中继删除；回执补发一份“已删除”（supersedes 指向上一份，签名可验）；
- *   中继上该事项的块没了、登记日志只留墓碑一行；其他事项照常。
- * - 同事这一侧：收到 410 → 停止同步；事项成员页 sync = deleted、事项转只读（deleted_by_owner）；可删本机副本（复用 matters.remove_local_copy，回执写明中软上的已由负责人删除）。
+ * - 负责人（中继上的控制成员）删除：先签删除声明（成员链 deleted 事件，D-330）、本机擦除（回执先签“正在删除”），再带声明调中继删除；回执补发一份“已删除”
+ *   （supersedes 指向上一份，签名可验）；中继上墓碑另存（带声明）、7 天软删除——块与登记行到期才清除，清除后登记日志只剩占位；其他事项照常。
+ * - 同事这一侧：收到 410（带声明）→ 核验通过 → 停止同步；事项成员页 sync = deleted、事项转只读（deleted_by_owner）；可删本机副本（复用 matters.remove_local_copy，回执写明中软上的已由负责人删除）。
+ *   声明核验不过 / 没有的情形见 b74-sr-delete-statement。
  * - 本机以为自己是控制成员、其实不是：中继拒绝（not_controller），回执如实改为“同步由某某管理、由他删除”，中继上的副本不动。
  * - 同步暂停（本所规则过期）时删除：回执“待处理（会自动重试）”，排队；规则恢复后发件循环自动删除并补发回执。
  * - 对外说法已按新行为改（次处理者清单只改说明、不换版本号：这是收窄）。
@@ -59,6 +60,12 @@ const journal = () => {
   return existsSync(p) ? readFileSync(p, "utf8") : "";
 };
 const relayCopy = (receipt: any) => receipt.receipt.copies.find((c: any) => c.where === RELAY_COPY_WHERE);
+/** 第 74 批（D-330）：中继的墓碑另存在 deleted.jsonl（1.8.0 不读）。 */
+const tombs = (): any[] => {
+  const p = join(cloud.relay.dir, "t", TID, "deleted.jsonl");
+  return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+};
+const tombOf = (mid: string) => tombs().find((x) => x.k === "deleted" && x.mid === mid);
 
 async function teamMatter(title: string, role: "editor" | "owner" = "editor"): Promise<string> {
   const made = await kA.inv("matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: usr("bob"), matter_role: "editor" }] });
@@ -79,8 +86,10 @@ const closeAndPurge = async (k: { inv: TestKernel["inv"] }, mid: string, title: 
 test("纯函数：中软那一项的四种写法——已删除写明备份与访问日志的保留；由别人管理写姓名；没删成写会自动重试；律师层不讲中继、控制成员", () => {
   const del = relayCopyOf({ outcome: "deleted" });
   assert.equal(del.status, "deleted");
-  assert.match(del.note, /登记记录只留一条删除记录（随机事项编号、时刻、删除人）/);
-  assert.match(del.note, /每日备份（保留最近 14 份）.*14 天内删除.*190 天/);
+  assert.match(del.note, /删除后 7 天内彻底清除；登记记录只留一条删除记录（随机事项编号、时刻、删除人与你签名的删除声明）/);
+  assert.match(del.note, /每日备份（保留最近 14 份）里的旧副本在彻底清除后随备份轮换 14 天内删除.*190 天/);
+  assert.match(relayCopyOf({ outcome: "absent" }).note, /已留下删除记录（同事电脑上还没发出的改动不会再上传）/);
+  assert.match(relayCopyOf({ outcome: "pending", error: "delete_cooldown" }).note, /接手满 7 天后中软上的加密副本才能删除，到时这台电脑会自动删除/);
   assert.deepEqual([relayCopyOf({ outcome: "absent" }).status, relayCopyOf({ outcome: "not_controller", name: "王律师" }).status, relayCopyOf({ outcome: "pending" }).status], ["deleted", "kept", "pending"]);
   assert.match(relayCopyOf({ outcome: "not_controller", name: "王律师" }).note, /^这个事项的同步由王律师管理：中软上的加密副本由他删除/);
   assert.match(relayCopyOf({ outcome: "pending", error: "not_allowed" }).note, /会自动重试（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）/);
@@ -91,8 +100,8 @@ test("纯函数：中软那一项的四种写法——已删除写明备份与�
   assert.equal(LEGACY_TEAM_NOTICE_VERSION, "sp-2026-11-team");
   assert.doesNotMatch(JSON.stringify(AI_SUBPROCESSORS), /加密副本/);
   assert.doesNotMatch(SHARE_SYNC_SERVICE.role, /本机删除事项不会删除中软上的加密副本/);
-  assert.match(SHARE_SYNC_SERVICE.role, /负责人删除事项时一并删除/);
-  assert.match(dataFlowsFor("team", 2).find((f) => f.key === "zr_relay")!.text, /负责人删除事项时一并删除/);
+  assert.match(SHARE_SYNC_SERVICE.role, /负责人删除事项后 7 天内彻底清除/);
+  assert.match(dataFlowsFor("team", 2).find((f) => f.key === "zr_relay")!.text, /负责人删除事项后 7 天内彻底清除/);
 });
 
 test("负责人（控制成员）删除：先本机擦除、再删中软上的副本；回执补发为“已删除”且可验签；中继只留墓碑一行；同事停止同步、事项转只读、可删本机副本", { timeout: 300_000 }, async () => {
@@ -109,17 +118,21 @@ test("负责人（控制成员）删除：先本机擦除、再删中软上的�
   assert.equal(JSON.parse(first!.receipt_json).copies.find((c: any) => c.where === RELAY_COPY_WHERE).status, "pending", "首份签在本机擦除的事务里：那时还没删中软");
   assert.match(out.receipt.receipt.copies.find((c: any) => c.where === "其他成员设备").note, /显示“负责人已删除这个事项”/);
   assert.equal((await kA.inv("matters.deletion_receipt", { matter_id: mid })).receipt.receipt_id, out.receipt.receipt.receipt_id, "读回执取最新一份");
-  // 中继上：块没了；登记日志里这个事项只剩墓碑一行，不含标题；另一个事项照常
-  const j = journal();
-  assert.equal(j.split(mid).length - 1, 1, "事项编号只出现在墓碑里");
-  assert.ok(j.includes(`"k":"deleted","mid":"${mid}"`));
-  assert.ok(!j.includes(title));
-  assert.equal(existsSync(join(cloud.relay.dir, "t", TID, "m", mid)), false);
-  assert.ok(j.includes(keep));
+  // 中继上（D-330）：墓碑另存，带负责人设备签名的删除声明（成员链 deleted 事件：只有编号、链头、时刻、证书与签名，不含标题）；
+  // 7 天软删除——块与登记行还在，谁都取不到
+  const tomb = tombOf(mid);
+  assert.ok(tomb, "写了墓碑");
+  const stmt = JSON.parse(tomb.statement);
+  assert.deepEqual([stmt.p.kind, stmt.p.matter_id, stmt.p.tenant, stmt.cert.memberId, Object.keys(stmt.p.body).length], ["deleted", mid, TID, kA.kernel.identity.userId, 0]);
+  assert.ok(stmt.p.prev.length >= 1, "引用了负责人删除时本机的链头");
+  assert.ok(Buffer.byteLength(tomb.statement) <= 4096, `声明 ${Buffer.byteLength(tomb.statement)} 字节`);
+  assert.ok(!JSON.stringify(tombs()).includes(title));
+  assert.equal(existsSync(join(cloud.relay.dir, "t", TID, "m", mid)), true, "7 天内块还在（软删除）");
+  assert.ok(journal().includes(keep));
   assert.equal(kA.kernel.db.get(`SELECT COUNT(*) AS n FROM relay_kv WHERE k LIKE 'rdel:%'`)!.n, 0, "删成了：不在排队里");
   assert.ok(kA.kernel.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'matter.relay_copy_delete' AND object_id = ?`, [mid]), "本机审计");
 
-  // 同事 B：立即同步 → 中继 410 → 停止同步这个事项；另一个事项照常
+  // 同事 B：立即同步 → 中继 410（带声明）→ 核验通过 → 停止同步这个事项；另一个事项照常
   const sB = await kB.inv("relay.sync");
   assert.ok(!sB.pull.errors.includes("matter_deleted"), JSON.stringify(sB.pull));
   const lB = await kB.inv("matters.members.list", { matter_id: mid });
@@ -147,6 +160,14 @@ test("负责人（控制成员）删除：先本机擦除、再删中软上的�
   assert.equal(kB.kernel.db.get(`SELECT COUNT(*) AS n FROM matter_keys WHERE matter_id = ?`, [mid])!.n, 0);
   // 没被移出、负责人也没删的事项，照旧不能借此删除
   await assert.rejects(kB.inv("matters.remove_local_copy", { matter_id: keep, confirm_title: "另一个照常的事项" }), (e: any) => e.detail?.reason === "not_removed");
+  // 7 天到期：中继清扫删块、登记日志里换成占位（不再有这个事项的编号与标题），另一个事项照常
+  assert.ok(cloud.relay.server.purgeDeleted(Date.now() + 7 * 24 * 3600_000 + 60_000) >= 1);
+  const j = journal();
+  assert.equal(j.includes(mid), false, "清除后登记日志里没有这个事项的编号");
+  assert.ok(!j.includes(title));
+  assert.equal(existsSync(join(cloud.relay.dir, "t", TID, "m", mid)), false, "块已清除");
+  assert.ok(j.includes(keep));
+  assert.equal((await kA.inv("relay.sync")).push.errors.length, 0);
 });
 
 test("本机以为自己是控制成员、其实不是：中继拒绝，回执如实改为“同步由某某管理、由他删除”，中继上的副本不动", { timeout: 300_000 }, async () => {
@@ -160,7 +181,7 @@ test("本机以为自己是控制成员、其实不是：中继拒绝，回执�
   const rc = relayCopy(out.receipt);
   assert.equal(rc.status, "kept", JSON.stringify(rc));
   assert.match(rc.note, /^这个事项的同步由.+管理：中软上的加密副本由他删除/);
-  assert.ok(!journal().includes(`"k":"deleted","mid":"${mid}"`), "中继上的副本不动");
+  assert.ok(!tombOf(mid), "中继上的副本不动");
   assert.ok(existsSync(join(cloud.relay.dir, "t", TID, "m", mid)));
   // 负责人 A 那边照常
   assert.equal((await kA.inv("matters.get", { matter_id: mid })).matter.lifecycle, "active");
@@ -179,14 +200,15 @@ test("同步暂停（本所规则过期）时删除：回执“待处理（会�
   assert.match(rc.note, /会自动重试（同事之间同步暂停期间删不了/);
   assert.ok(kA.kernel.db.get(`SELECT 1 AS x FROM relay_kv WHERE k = ?`, [`rdel:${mid}`]), "排队");
   assert.equal((await kA.inv("relay.status")).remote_delete_pending, 1);
-  assert.ok(!journal().includes(`"k":"deleted","mid":"${mid}"`) && existsSync(join(cloud.relay.dir, "t", TID, "m", mid)), "还没删");
+  assert.ok(!tombOf(mid) && existsSync(join(cloud.relay.dir, "t", TID, "m", mid)), "还没删");
+  assert.match(JSON.parse(kA.kernel.db.get<{ v: string }>(`SELECT v FROM relay_kv WHERE k = ?`, [`rdel:${mid}`])!.v).statement, /"kind":"deleted"/, "删除声明随排队记录保存（事项已擦除，重试时签不出来）");
   // 规则恢复 → 立即同步（发件循环同一条路径）→ 删掉并补发回执
   setExpiry(real);
   await kA.inv("relay.sync");
   const after1 = await kA.inv("matters.deletion_receipt", { matter_id: mid });
   assert.equal(relayCopy(after1).status, "deleted", JSON.stringify(relayCopy(after1)));
   assert.equal(after1.signature_valid, true);
-  assert.equal(journal().split(mid).length - 1, 1);
+  assert.ok(tombOf(mid)?.statement, "重试带着排队时存下的声明");
   assert.equal((await kA.inv("relay.status")).remote_delete_pending, 0);
   // 再同步不再补发
   const n = kA.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM deletion_receipts WHERE matter_id = ?`, [mid])!.n;
