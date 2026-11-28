@@ -565,8 +565,33 @@ export function shareRelayRow(
   if (roster?.reason === "not_supported") return { state: "upgrade", text: CLOUD_UPGRADE_TEXT, actions: [], warn: false };
   if (!s) return { state: "unknown", text: "暂时读不到状态", actions: [], warn: false };
   if (!s.relay_configured) return { state: "configure", text: "未开通 · 需要中软为本所开通服务，请联系 Kimi Work 客服", actions: [], warn: false };
+  const row = shareRelayRowCore(s, now);
+  // 第 74 批（10a F-2）：管理员、但这台电脑还没经团队确认——状态照常说，不给按钮，补一句去哪里确认
+  if (s.manage_blocked === "device_not_confirmed") return { ...row, text: `${row.text} · ${DEVICE_NOT_CONFIRMED_MANAGE_TEXT}`, actions: [] };
+  return row;
+}
+
+/** 第 74 批（10a F-2）：没经团队确认的管理员电脑不能开通 / 续期（控制面不收它签的规则）。 */
+export const DEVICE_NOT_CONFIRMED_MANAGE_TEXT = "这台电脑经团队确认后才能在这里开通或续期";
+
+function shareRelayRowCore(s: ShareRelayStatus, now: number): { state: "upgrade" | "configure" | "off" | "closed" | "on" | "expiring" | "pending" | "expired" | "unknown"; text: string; actions: ShareRelayAction[]; warn: boolean } {
   const manage = s.can_manage;
   const more = Math.max(0, (s.threshold || 1) - (s.signatures || 0));
+  // 第 74 批（10a F-3，P1）：生效中发起的续期——内核 state 仍是 allowed（同步照常），等签名在 pending 里；原来只看 state，
+  // 发起人被告知“已续期”、第二位管理员看不到“还需你确认”。与开通同一套说法
+  if (s.state === "allowed" && s.pending) {
+    const what = s.pending.kind === "renew" ? "续期" : "开通";
+    const left = s.days_left;
+    const until = s.expires_at ? `${dayOnly(s.expires_at, now)}前有效` : "";
+    const soon = typeof left === "number" && left <= 7;
+    if (manage && !s.pending.signed_by_me) return { state: "pending", text: `另一位管理员已发起${what} · 还需你确认`, actions: [{ kind: s.pending.kind, label: `确认${what}…`, primary: true }], warn: soon };
+    return {
+      state: "pending",
+      text: `已开通${until ? ` · ${until}` : ""} · 已发起${what}，还需 ${more || 1} 位管理员在自己的电脑上确认`,
+      actions: manage ? [{ kind: "close", label: "关闭…", primary: false }] : [],
+      warn: soon,
+    };
+  }
   if (s.state === "pending_second_signature") {
     const what = s.pending?.kind === "renew" ? "续期" : "开通";
     // 发起的是别人、我还没确认：在这台电脑上点一下即确认同一份（内核找一致的待签草稿）；是我发起的：只等
@@ -605,20 +630,37 @@ const FALLBACK_REASON_TEXT: Readonly<Record<string, string>> = {
   unrecognized_newer: "本所规则比这台电脑上的软件新，暂按最严规则运行：请更新软件",
 };
 
+/** 开通弹窗里“服务方存的加密副本”那一条（第 74 批抽成常量：D-320 删除事项时一并删副本后改写）。 */
+export const RELAY_COPY_RETENTION_TEXT = "服务方存的加密副本保留到律所停止使用，本机删除事项、关闭同步都不删。";
+
 /**
  * 开通弹窗的后果（A5 §5.2）。threshold > 1 时补一句还需另一位管理员；signsPending = 我是第二位、确认后即生效。纯函数。
  * 设计评分第一轮 T8：服务方名字只在第一条出现一次，后面说“服务方”。
  */
-export function shareRelayEnableLines(threshold: number, signsPending = false): string[] {
+export function shareRelayEnableLines(threshold: number, signsPending = false, draft?: { expires_at?: string | null } | null): string[] {
+  // 第 74 批（10a F-4）：确认别人发起的那一份时，有效期按那一份写（起草时定，不一定是 30 天）
+  const until = signsPending && draft?.expires_at ? `有效期到 ${dayOnly(draft.expires_at)}` : "有效期 30 天";
   return [
     "团队共享事项的内容加密后经服务方中软在同事电脑之间转送，服务方打不开。",
-    "服务方存的加密副本保留到律所停止使用，本机删除事项、关闭同步都不删。",
+    RELAY_COPY_RETENTION_TEXT,
     "没更新软件的电脑会暂时按最严规则运行，直到更新。",
     ...(threshold > 1 && !signsPending ? [`本所规则要 ${threshold} 位管理员分别确认：你确认后，还需另一位管理员在自己的电脑上确认才生效。`] : []),
-    "只改这一项，本所规则的其他各项不变；有效期 30 天，到期前 7 天提醒续期。",
+    `只改这一项，本所规则的其他各项不变；${until}，到期前 7 天提醒续期。`,
     // 产品评分 G4：同事什么时候开始收到
     RELAY_ENABLED_ETA_TEXT,
   ];
+}
+
+/**
+ * 开通 / 续期之后的一次性结果（有效期就在状态行里，这里不再写）。纯函数。
+ * 第 74 批（10a F-3，P1）：生效中发起的续期没发布（还差一位管理员）时 state 仍是 allowed——按“是否已发布 / 还在等签名”说，不说“已续期”。
+ */
+export function shareRelayDoneText(s: ShareRelayStatus & { published?: boolean }, renew: boolean): string {
+  if (s.published === false && s.pending) return `已确认，还需另一位管理员确认后${renew ? "续期" : "开通"}`;
+  if (s.state === "pending_second_signature") return `已确认，还需另一位管理员确认后${renew ? "续期" : "开通"}`;
+  // 产品评分 G4：开通后说清同事什么时候开始收到
+  if (s.state === "allowed") return renew ? "已续期" : `已开通：${RELAY_ENABLED_ETA_TEXT}`;
+  return "已提交，稍后生效";
 }
 
 /** 开通后同事电脑什么时候开始收到（产品评分 G4；控制面缺省 10 分钟同步一次，团队页打开时 team.refresh_share_state 立即刷新）。 */
@@ -634,10 +676,21 @@ export function shareRelayCloseLines(): string[] {
   ];
 }
 
-/** 续期弹窗：本所规则原样再确认一次（新有效期）；已过期时是按最后一份规则原样恢复。带上的其它放宽项另行逐条写出（carriedLine，所见即所签）。纯函数。 */
-export function shareRelayRenewLines(threshold: number, signsPending = false, expired = false): string[] {
+/**
+ * 续期弹窗：本所规则原样再确认一次（新有效期）；已过期时是按最后一份规则原样恢复。带上的其它放宽项另行逐条写出（carriedLine，所见即所签）。纯函数。
+ * 第 74 批（10a F-4）：确认别人发起的那一份（signsPending）时，有效期按那一份起草时定的写（draft.expires_at，不一定是 30 天）；
+ * 会把现行规则的到期日提前时（draft.shortens_from）明说“会把到期日从 X 改为 Y”。
+ */
+export function shareRelayRenewLines(threshold: number, signsPending = false, expired = false, draft?: { expires_at?: string | null; shortens_from?: string | null } | null): string[] {
+  const exact = signsPending && draft?.expires_at ? dayOnly(draft.expires_at) : null;
+  const head = exact
+    ? `${expired ? "按过期前最后一份本所规则原样恢复" : "按现在的本所规则原样再确认一次"}，有效期到 ${exact}（按另一位管理员发起时定的有效期）；规则内容${expired ? "与过期前一样" : "不变"}。`
+    : expired
+      ? "按过期前最后一份本所规则原样恢复，有效期从今天起算 30 天；规则内容与过期前一样。"
+      : "按现在的本所规则原样再确认一次，有效期从今天起算 30 天；规则内容不变。";
   return [
-    expired ? "按过期前最后一份本所规则原样恢复，有效期从今天起算 30 天；规则内容与过期前一样。" : "按现在的本所规则原样再确认一次，有效期从今天起算 30 天；规则内容不变。",
+    head,
+    ...(exact && draft?.shortens_from ? [`注意：这会把到期日从 ${dayOnly(draft.shortens_from)} 改为 ${exact}，比现在更早到期。`] : []),
     expired ? "续期之前，团队共享事项暂停同步，各人电脑上的内容不受影响。" : "到期不续，团队共享事项会暂停同步，各人电脑上的内容不受影响。",
     ...(threshold > 1 && !signsPending ? [`本所规则要 ${threshold} 位管理员分别确认：你确认后，还需另一位管理员在自己的电脑上确认才生效。`] : []),
   ];

@@ -576,8 +576,16 @@ if (cfg.role === "cp-signer") {
   const cpFetch = controlPlaneFetch(cfg.control_plane, fail);
   const cpFetchOpt = cpFetch ? { fetchImpl: cpFetch } : {};
   feed = new cpMod.GatewayFeedSubscriber({ url: `${String(cfg.control_plane.url).replace(/\/+$/, "")}/v1/feed/gateway`, serviceSecret: serviceSecret(), keys: pubMap(cfg.control_plane.keys_file, "control_plane.keys_file"), ...cpFetchOpt });
-  // 首次必须取到并核验通过（refresh 失败不抛错，只是不更新 lastOk）：之前不对外服务
-  await feed.refresh().catch(() => {});
+  // 首次必须取到并核验通过（refresh 失败不抛错，只是不更新 lastOk）：之前不对外服务。
+  // 第 74 批（10a F-7）：开机时控制面可能还在启动——最多等约 20 秒（每 2 秒再取一次）再判失败，不让 systemd 先记一次失败
+  const startWaitMs = Math.min(120_000, Math.max(0, Number(process.env.KWL_FEED_START_WAIT_MS ?? 20_000) || 0));
+  const startBy = Date.now() + startWaitMs;
+  for (;;) {
+    await feed.refresh().catch(() => {});
+    // 签名不符（rejected）不是“还没起来”：不等
+    if (feed.lastOk || (feed.stats?.rejected ?? 0) > 0 || Date.now() >= startBy) break;
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
   if (!feed.lastOk) fail("首次取不到控制面吊销集（控制面不可达或签名不符）");
   feed.start(15_000);
   const seatKeys = pubMap(cfg.seat_keys_file, "seat_keys_file");

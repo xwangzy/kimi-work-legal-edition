@@ -37,7 +37,11 @@ fi
 say "云主机的安全组也要放行 $PORT/tcp（对所有来源，与 8443/8444/8445 相同）"
 
 # 3. 起服务（单元模板 kwl@.service 已装；没装时先装）
-[ -f /etc/systemd/system/kwl@.service ] || { install -m 0644 "$APP/deploy/systemd/kwl@.service" /etc/systemd/system/kwl@.service; systemctl daemon-reload; }
+[ -f /etc/systemd/system/kwl@.service ] || install -m 0644 "$APP/deploy/systemd/kwl@.service" /etc/systemd/system/kwl@.service
+# 第 74 批（10a F-7）：中继排在本机控制面之后启动（附加单元；开机时不再先失败一次）
+install -d -m 0755 /etc/systemd/system/kwl@relay.service.d
+install -m 0644 "$APP/deploy/systemd/kwl@relay.service.d/10-after-control-plane.conf" /etc/systemd/system/kwl@relay.service.d/10-after-control-plane.conf
+systemctl daemon-reload
 systemctl enable kwl@relay >/dev/null 2>&1
 # 已在跑时也重启一次：读到刚写的配置
 systemctl restart kwl@relay

@@ -44,6 +44,9 @@ if [ -d /var/www/kwl-console ]; then
 fi
 # systemd 单元与 nginx 配置随版本更新（域名或公网 IP、控制面来源取自现有配置）
 install -m 0644 deploy/systemd/kwl@.service /etc/systemd/system/kwl@.service
+# 第 74 批（10a F-7）：中继排在本机控制面之后启动（附加单元）
+install -d -m 0755 /etc/systemd/system/kwl@relay.service.d
+install -m 0644 deploy/systemd/kwl@relay.service.d/10-after-control-plane.conf /etc/systemd/system/kwl@relay.service.d/10-after-control-plane.conf
 # 纯公网 IP 部署（有 /etc/kwl/tls-ip.env）：续期定时器单元也随版本更新
 if [ -f /etc/kwl/tls-ip.env ]; then install -m 0644 deploy/systemd/kwl-cert-renew.service deploy/systemd/kwl-cert-renew.timer /etc/systemd/system/; fi
 # 第 63 批（线上事故 2026-11-25）：装着域名证书却还留着纯 IP 部署的续期配置——停用续期定时器（否则它会用 IP 证书覆盖域名证书，客户端全部连不上）

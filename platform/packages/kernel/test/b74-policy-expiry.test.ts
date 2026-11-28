@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
-import { pendingSignatureOf, shareRelayReminderOf } from "../src/services/share-relay-policy.ts";
+import { pendingSignatureOf, shareRelayManageReason, shareRelayReminderOf } from "../src/services/share-relay-policy.ts";
 
 const DAY = 86_400_000;
 
@@ -45,6 +45,13 @@ test("纯函数：等你确认——别人签了、我没签、未达门限才�
   assert.equal(pendingSignatureOf(draft([]), 2), null, "还没人签");
   assert.equal(pendingSignatureOf(draft(["usr_a"]), 1), null, "团队版门限 1");
   assert.equal(pendingSignatureOf(null, 2), null);
+});
+
+test("纯函数（10a F-2）：没经团队确认的管理员电脑（账号直接登记）不能开通 / 续期，如实给原因", () => {
+  assert.equal(shareRelayManageReason(true, "firm_root"), null);
+  assert.equal(shareRelayManageReason(true, "account_ca"), "device_not_confirmed");
+  assert.equal(shareRelayManageReason(false, "firm_root"), "not_admin");
+  assert.equal(shareRelayManageReason(false, "account_ca"), "not_admin");
 });
 
 // ───────────────────────── 二、旧律所体系（律所版，门限 2） ─────────────────────────
@@ -115,11 +122,30 @@ test("律所版：另一位管理员发起后，第二位管理员的 kernel.sta
 
   // 续期 5 天（A 发起、B 确认）：到期前 7 天提醒
   const r1 = await inv("firm_policy.share_relay_renew", { ttl_days: 5 });
-  assert.equal(r1.published, false);
+  // 10a F-3（P1）：生效中发起的续期——state 仍是 allowed（同步照常），没发布、等 B：pending 如实给出（界面据此说“已发起续期，还需另一位管理员确认”）
+  assert.deepEqual([r1.published, r1.state, r1.pending?.kind, r1.pending?.signed_by_me, r1.pending?.signatures], [false, "allowed", "renew", true, 1], JSON.stringify(r1));
+  assert.match(r1.lawyer_note, /还需另一位管理员/);
   assert.equal((await pendingOf(invB))?.kind, "renew", "续期同样提醒第二位管理员");
-  const r2 = await invB("firm_policy.share_relay_renew", { ttl_days: 5 });
+  // 10a F-4：B 看到的是这一份自己的到期时刻（5 天，不是 30 天），并知道它会把现行的到期日提前
+  const sB = await invB("firm_policy.share_relay_status");
+  assert.deepEqual([sB.state, sB.pending?.kind, sB.pending?.signed_by_me], ["allowed", "renew", false], JSON.stringify(sB));
+  const pendDays = Math.round((Date.parse(sB.pending.expires_at) - Date.now()) / DAY);
+  assert.equal(pendDays, 5, sB.pending.expires_at);
+  assert.equal(sB.pending.shortens_from, sB.expires_at, "现行 30 天的规则会被提前到 5 天后");
+  // 确认的必须是界面上看到的那一份：带错编号即拒，不签
+  await assert.rejects(invB("firm_policy.share_relay_renew", { draft_id: "drf_0000000000000000" }), (e: any) => e.code === "conflict" && e.detail?.reason === "draft_changed");
+  await assert.rejects(invB("firm_policy.share_relay_renew", { draft_id: "bad" }), (e: any) => e.code === "validation");
+  assert.equal((await invB("firm_policy.share_relay_status")).pending?.signatures, 1, "没签");
+  const r2 = await invB("firm_policy.share_relay_renew", { draft_id: sB.pending.draft_id });
   assert.deepEqual([r2.published, r2.days_left], [true, 5], JSON.stringify(r2));
-  assert.equal((await inv("control_plane.sync")).report.ok, true);
+  // 10a F-6：发起人 A 打开团队页（policy = true）即同步到 B 刚发布的那一版，不必等下一次例行同步
+  assert.notEqual((await inv("firm_policy.share_relay_status")).days_left, 5, "A 还停在旧版本");
+  assert.deepEqual(await inv("team.refresh_share_state"), { refreshed: false, sync: "ok" }, "不带 policy：已开通照旧不同步");
+  await wait(1_100);
+  const rfA = await inv("team.refresh_share_state", { policy: true });
+  assert.equal(rfA.refreshed, true, JSON.stringify(rfA));
+  assert.equal((await inv("firm_policy.share_relay_status")).days_left, 5, "打开团队页即看到新有效期");
+  assert.deepEqual(await inv("team.refresh_share_state", { policy: true }), { refreshed: false, sync: "ok" }, "节流内不再同步");
   assert.deepEqual((await inv("kernel.status")).share_relay_expiring, { days_left: 5 });
   assert.deepEqual((await inv("relay.status")).share_relay_expiring, { days_left: 5 }, "团队页那一行从 relay.status 拿到同一份");
   // 成员（非管理员）同样有到期提醒，没有“等你确认”

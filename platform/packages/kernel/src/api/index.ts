@@ -28,7 +28,7 @@ import { parseReminderInput, type ReminderService } from "../services/reminders.
 import { syncAlertsView, type ShareRelaySync } from "../services/share-relay.ts";
 import type { DeviceShareConfirm } from "../services/device-share.ts";
 import { readRosterCache, rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, writeRosterCache, type RosterMember } from "../services/team-roster.ts";
-import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, normalizedBody, pendingSignatureOf, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayReminderOf, shareRelayStateOf, signerCount, type ShareRelayState } from "../services/share-relay-policy.ts";
+import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, normalizedBody, pendingSignatureOf, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayManageReason, shareRelayReminderOf, shareRelayStateOf, signerCount, type ShareRelayState } from "../services/share-relay-policy.ts";
 import { recordSuspectReview, sendPreview, summarizeSend, type SendSummary, type SuspectView } from "../services/send-preview.ts";
 import {
   ConsentStatus,
@@ -4805,6 +4805,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // 已开通、没配中继的不同步；节流对没开通的律所同样有效（界面再频繁地调也至多每 60 秒一次）
     "team.refresh_share_state": async (p, id) => {
       const mid = typeof p?.matter_id === "string" && p.matter_id ? (requireMatterAccess(db, p.matter_id, id).matter_id as string) : null;
+      // 第 74 批（10a F-6）：policy = true（打开团队页）——不论同步状态，按同一节流（单飞、至多每 60 秒一次）同步一次控制面：
+      // 另一位管理员刚发布的续期 / 关闭 / 开通，发起人与其他电脑打开团队页即看到（原来已开通时不同步，要等下一次例行同步，最长约 10 分钟）
+      const anyState = p?.policy === true;
       const team = mid ? db.get<{ collab_scope: string }>(`SELECT collab_scope FROM matters WHERE matter_id = ?`, [mid])?.collab_scope === CollabScope.team : false;
       const stateNow = () => syncStateOf(mid ?? "", team);
       const cp = deps.controlPlane;
@@ -4813,7 +4816,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const before = stateNow();
       // 第 73 批（P2-1）：没有席位也可能刚分配——同样按节流同步一次（取到席位令牌后放下中继凭据的退避）
       // 第 74 批（D-319）：规则已过期（expired）同样按节流同步一次——管理员刚续期，成员打开团队页即恢复
-      if (!cp || deps.governance?.exitMode() || !(before === "not_allowed" || before === "unknown" || before === "no_seat" || before === "expired")) return { refreshed: false, sync: before };
+      if (!cp || deps.governance?.exitMode() || !(anyState || before === "not_allowed" || before === "unknown" || before === "no_seat" || before === "expired")) return { refreshed: false, sync: before };
       const inflight = cp.syncInFlight();
       if (inflight) {
         await inflight.catch(() => null);
@@ -4883,7 +4886,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 第 73 批（D-309，契约 §2.6）：同事之间同步的开通与续期（管理员电脑；签名在本机管理员设备上做） ───
     "firm_policy.share_relay_status": async (_p, id) => shareRelayStatusView(id),
     "firm_policy.share_relay_enable": async (p, id) => {
-      requireAdminDevice(id);
+      requireShareRelayManager(id);
       if (!relayConfigured()) throw validation("中软还没开通同事之间同步（共享通道还没部署）：开通后再来", { reason: "relay_not_configured" });
       const ttl = ttlDaysParam(p?.ttl_days);
       const st = await shareRelayStatusView(id);
@@ -4891,14 +4894,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // D-311（取代 D-94 的“须中软重置”约定）：关闭后再开通与首次开通同一流程（管理员签名门限）；控制面与中继都只看现行规则，不需要也不拦
       const body = shareRelayBodies().enable;
       if (!body) throw new DomainError("provider_unavailable", "这台电脑上的律所策略认不出：请先同步一次再开通", 502, { reason: "policy_unrecognized" });
-      return shareRelaySign(id, "enable", body, ttl);
+      return shareRelaySign(id, "enable", body, ttl, draftIdParam(p?.draft_id));
     },
     "firm_policy.share_relay_renew": async (p, id) => {
-      requireAdminDevice(id);
+      requireShareRelayManager(id);
       if (!relayConfigured()) throw validation("中软还没开通同事之间同步（共享通道还没部署）", { reason: "relay_not_configured" });
       const body = shareRelayBodies().renew;
       if (!body) throw validation("同事之间同步还没开通：请先开通", { reason: "not_enabled" });
-      return shareRelaySign(id, "renew", body, ttlDaysParam(p?.ttl_days));
+      return shareRelaySign(id, "renew", body, ttlDaysParam(p?.ttl_days), draftIdParam(p?.draft_id));
     },
 
     // ─── 开放导出（§7.3：事件 JSON Lines + 证书与签发证明，可离线验签，不靠数据锁定续费） ───
@@ -6344,6 +6347,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     }
   }
 
+  /**
+   * 第 74 批（10a F-2）：能不能在这台电脑上开通 / 续期同事之间同步——管理员设备，且证书由律所根签发（账号直接登记、还没经团队确认的管理员电脑，
+   * 控制面不给看、也不收它签的规则草稿：firm_root_device_required）。不能时给原因：not_admin / device_not_confirmed。
+   */
+  function shareRelayManageOf(id: Identity): { can: boolean; reason: "not_admin" | "device_not_confirmed" | null } {
+    const reason = shareRelayManageReason(isAdminDevice(id), myIssuer());
+    return { can: reason === null, reason };
+  }
+  /** 开通 / 续期的入口门禁（与 shareRelayManageOf 同一口径；律师层的话）。 */
+  function requireShareRelayManager(id: Identity): void {
+    requireAdminDevice(id);
+    if (shareRelayManageOf(id).reason === "device_not_confirmed")
+      throw new DomainError("forbidden", "这台电脑还没经团队确认，不能开通或续期同事之间同步：先在“协作与离开”里申请接收团队共享事项，由另一位管理员确认后再来；也可以在已确认的管理员电脑上操作", 403, { reason: "device_not_confirmed" });
+  }
+
   /** 同事之间同步（共享中继）的地址配置了且接入了控制面。 */
   function relayConfigured(): boolean {
     return !!gate?.upstreams?.relay && !!deps.controlPlane;
@@ -6405,7 +6423,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     pendingSig.at = Date.now();
   }
   function pendingSignatureView(id: Identity): ReturnType<typeof pendingSignatureOf> {
-    if (!deps.controlPlane || !isAdminDevice(id)) return null;
+    if (!deps.controlPlane || !shareRelayManageOf(id).can) return null;
     if (!pendingSig.running && Date.now() - pendingSig.at >= PENDING_SIG_TTL_MS) {
       pendingSig.running = true;
       const cp = deps.controlPlane;
@@ -6427,7 +6445,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   async function shareRelayStatusView(id: Identity, drafts?: readonly DraftView[]): Promise<Record<string, unknown>> {
     const gov = deps.governance;
     const now = Date.now();
-    const canManage = isAdminDevice(id);
+    // 第 74 批（10a F-2）：没经团队确认的管理员电脑如实 can_manage = false（原来按管理员角色给 true，点下去被控制面拒）
+    const manage = shareRelayManageOf(id);
+    const canManage = manage.can;
     const threshold = gov?.adminThreshold() ?? 1;
     const eff = gov?.effectivePolicy() ?? null;
     const latest = gov?.latestPolicyDoc() ?? null;
@@ -6449,6 +6469,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     const expiresAt = state === "allowed" ? (eff?.expires_at ?? null) : state === "expired" ? (latest?.expires_at ?? null) : null;
     // 第 73 批：开通后又关闭过（现行规则明确不允许、更早某一版允许过）——只用于显示；再开通与首次开通同一流程（D-311）
     const closed = shareRelayClosedOf(eff?.source === "control_plane", effectiveAllows, gov?.shareRelayHistory() ?? []);
+    // 第 74 批（10a F-4）：待签草稿自己的到期时刻（起草时定的有效期，不一定是 30 天）；确认它会把现行规则的到期日提前时如实给出原到期日
+    const pendExpires = pend ? (typeof (pend.draft.doc as { expires_at?: unknown }).expires_at === "string" ? String((pend.draft.doc as { expires_at: string }).expires_at) : null) : null;
+    const effExpires = effectiveAllows && eff?.source === "control_plane" ? eff.expires_at : null;
+    const shortensFrom = pendExpires && effExpires && Date.parse(pendExpires) < Date.parse(effExpires) ? effExpires : null;
     return {
       relay_configured: relayConfigured(),
       state,
@@ -6458,16 +6482,28 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       days_left: daysLeftOf(expiresAt, now),
       expiring: expiringOf(state, expiresAt, now),
       can_manage: canManage,
+      // 第 74 批（10a F-2）：不能管理的原因（not_admin / device_not_confirmed；能管理为 null）
+      manage_blocked: manage.reason,
       threshold,
       signatures: pendingSigs,
-      // 等签名的开通 / 续期草稿（第二位管理员在自己电脑上点“开通”或“续期”即签这一份；也可 firm_policy.sign 带 digest）
-      pending: pend ? { draft_id: pend.draft.draft_id, kind: pend.kind, digest: pend.draft.digest, signatures: pendingSigs, signed_by_me: pend.draft.signed_by_me } : null,
+      // 等签名的开通 / 续期草稿（第二位管理员在自己电脑上点“开通”或“续期”即签这一份；也可 firm_policy.sign 带 digest）。
+      // 第 74 批（10a F-3）：生效中发起的续期 state 仍是 allowed（同步照常），等签名靠这一项判断——界面不能只看 state
+      pending: pend
+        ? { draft_id: pend.draft.draft_id, kind: pend.kind, digest: pend.draft.digest, signatures: pendingSigs, signed_by_me: pend.draft.signed_by_me, expires_at: pendExpires, shortens_from: shortensFrom }
+        : null,
       // 开通 / 续期时随这次签名一并带上的其它放宽项（不含同事之间同步本身）
       carry_relaxations: { enable: carriedRelaxations(bodies.enable), renew: bodies.renew ? carriedRelaxations(bodies.renew) : null },
       fallback_reason: eff?.fallback_reason ?? null,
       policy_version: eff?.version ?? null,
       ...(draftsError ? { drafts_error: draftsError } : {}),
     };
+  }
+
+  /** 第 74 批（10a F-4）：第二位管理员确认时带上界面所见那一份的编号（不给 = 旧界面，照旧按规则体找一致的草稿）。 */
+  function draftIdParam(v: unknown): string | undefined {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== "string" || !/^drf_[0-9a-f]{16}$/.test(v)) throw validation("draft_id 不合法");
+    return v;
   }
 
   /** 有效期（天）：不给按控制面缺省（30 天）；给了须为 1～30 的整数。 */
@@ -6478,11 +6514,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   /** 开通 / 续期：找一致的待签草稿（没有就起草）→ 本机签名 → 达门限即发布并同步。 */
-  async function shareRelaySign(id: Identity, kind: "enable" | "renew", body: FirmPolicyBodyT, ttlDays: number | undefined): Promise<Record<string, unknown>> {
+  async function shareRelaySign(id: Identity, kind: "enable" | "renew", body: FirmPolicyBodyT, ttlDays: number | undefined, expectDraftId?: string): Promise<Record<string, unknown>> {
     const cp = deps.controlPlane!;
     const threshold = deps.governance?.adminThreshold() ?? 1;
     const drafts = await cpCall(() => cp.drafts());
     let draft = drafts.filter((x) => x.kind === "policy" && x.valid && sameBody((x.doc as { body?: unknown }).body, body)).sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0] ?? null;
+    // 第 74 批（10a F-4）：确认的是界面上看到的那一份（含它的有效期）——带了 draft_id 而现在找到的不是它（被撤回、换了一份、已发布），不签
+    if (expectDraftId !== undefined && draft?.draft_id !== expectDraftId)
+      throw new DomainError("conflict", "要确认的那一份已经变了（可能已被撤回、换成了新的一份或已生效）：请重新打开团队页核对后再确认", 409, { reason: "draft_changed" });
     if (!draft) {
       draft = await cpCall(() => cp.createDraft({ kind: "policy", body, ...(ttlDays !== undefined ? { ttl_days: ttlDays } : {}) }));
       audit(db, id, "firm_policy.draft", "policy", draft.draft_id, sha256Hex(JSON.stringify(draft.relaxations)), keyctx);

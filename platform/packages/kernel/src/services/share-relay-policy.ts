@@ -83,6 +83,15 @@ export function pendingSignatureOf(
   return n >= 1 && n < threshold ? { kind: pend.kind, draft_id: pend.draft.draft_id, signatures: n, threshold } : null;
 }
 
+/**
+ * 第 74 批（10a F-2）：这台电脑能不能开通 / 续期同事之间同步。管理员设备之外还要证书由律所根签发——账号直接登记、还没经团队确认的管理员电脑，
+ * 控制面不给看也不收它签的规则草稿（firm_root_device_required）；原来按管理员角色给 can_manage = true，点下去被拒。纯函数。
+ */
+export function shareRelayManageReason(adminDevice: boolean, issuer: "firm_root" | "account_ca"): "not_admin" | "device_not_confirmed" | null {
+  if (!adminDevice) return "not_admin";
+  return issuer === "account_ca" ? "device_not_confirmed" : null;
+}
+
 /** 草稿上已签名的成员数（同一成员多台设备只算一次——门限按成员计）。纯函数。 */
 export function signerCount(signedBy: readonly { member_id: string }[]): number {
   return new Set(signedBy.map((s) => s.member_id)).size;

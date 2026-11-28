@@ -600,8 +600,9 @@ test("接线：设置 → 团队 → 团队策略首行“同事之间同步”�
   assert.match(c, /useState<string>\(base\?\.max_mode \?\? "default"\)/);
   assert.match(c, /useState\(base\?\.share_relay === "allow"\)/);
   const rr = code("components/ShareRelayRow.tsx");
-  assert.match(rr, /teamMatters\.shareRelayEnable\(\)/);
-  assert.match(rr, /teamMatters\.shareRelayRenew\(\)/);
+  // 第 74 批（10a F-4）：确认别人发起的那一份时带上它的编号（自己发起时为 undefined）
+  assert.match(rr, /teamMatters\.shareRelayEnable\(undefined, draftId\)/);
+  assert.match(rr, /teamMatters\.shareRelayRenew\(undefined, draftId\)/);
   assert.match(rr, /if \(s === null && roster\?\.reason !== "not_supported"\) return null;/, "旧内核没有这个方法时整行不出现（云端要升级时仍如实说）");
   const ts = code("components/TeamShare.tsx");
   assert.match(ts, /canEnable && st\?\.blocked === "not_allowed" && !st\.policy_fallback/);
@@ -613,7 +614,8 @@ test("实拍补（内核 team.refresh_share_state）：提示可见时各问一�
   for (const s of ["ok", "pending", "unreachable", "not_configured", null, undefined] as const) assert.equal(needsShareRefresh(s), false, String(s));
   // 团队页：挂载时一次（在 15 秒轮询之外），放开了就立即重读
   const ts = code("components/TeamShare.tsx");
-  assert.match(ts, /const t = setInterval\(load, 15_000\);\s*void teamMatters\.refreshShareState\(\)\.then\(\(r\) => \{\s*if \(!r\) return;\s*setShareSync\(r\.sync\);\s*if \(r\.refreshed\) load\(\);\s*\}\);/);
+  // 第 74 批（10a F-6）：团队页带 policy = true（已开通时也同步一次本所规则）
+  assert.match(ts, /const t = setInterval\(load, 15_000\);\s*void teamMatters\.refreshShareState\(undefined, \{ policy: true \}\)\.then\(\(r\) => \{\s*if \(!r\) return;\s*setShareSync\(r\.sync\);\s*if \(r\.refreshed\) load\(\);\s*\}\);/);
   assert.doesNotMatch(ts, /setInterval\([^)]*refreshShareState/, "不轮询");
   // 事项成员页：带 matter_id，每次打开这个事项至多一次，拿到的 sync 直接换掉那句
   const mt = code("pages/Matter.tsx");
@@ -917,7 +919,9 @@ test("产品评分 G5-1 / G5-3 / G5-4 / G3 / G4：失败即收紧、授权卡分
   assert.equal(authorizationScopeLabel(undefined), "");
   assert.match(code("components/AuthorizationTrail.tsx"), /\{authorizationScopeLabel\(h\.scope\)\}/);
   // G4：开通后的轻提示
-  assert.match(code("components/ShareRelayRow.tsx"), /return renew \? "已续期" : `已开通：\$\{RELAY_ENABLED_ETA_TEXT\}`;/);
+  // 第 74 批（10a F-3）：结果句挪进 lib/team-matters.ts shareRelayDoneText（纯函数，用例见 b74-relay-reminders）
+  assert.match(code("lib/team-matters.ts"), /return renew \? "已续期" : `已开通：\$\{RELAY_ENABLED_ETA_TEXT\}`;/);
+  assert.match(code("components/ShareRelayRow.tsx"), /shareRelayDoneText\(r, kind === "renew"\)/);
   assert.match(RELAY_ENABLED_ETA_TEXT, /最长约 10 分钟/);
 });
 

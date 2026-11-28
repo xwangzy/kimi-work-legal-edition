@@ -27,3 +27,15 @@
 判断
 - 过期提醒“过期前本来没开通同步”时不给：那时同步本来就不在，说“同步已过期”会误导。
 - 续期卡不是一键签：点“确认…”就是签，但卡上先列出续期后果与一并恢复的放宽项，与团队页续期弹窗同一套句子。
+
+### 1b 协调方补充：10a 虚机律所版真实验收的续期缺陷（同属第 1 项）
+
+| 编号 | 处置 | 用例 |
+|---|---|---|
+| F-3（P1）生效中发起续期，发起人看到“已续期”、第二位管理员没有“还需你确认” | 内核 `state` 仍是 allowed（同步照常，语义不改），等签名看 `pending`（注释写明）。界面 `shareRelayRow` 新分支：allowed + pending——我发起的“已开通 · X 前有效 · 已发起续期，还需 1 位管理员在自己的电脑上确认”（只留“关闭…”）；别人发起的“另一位管理员已发起续期 · 还需你确认 [确认续期…]”，与开通同一套。结果句 `shareRelayDoneText`（挪进 `lib/team-matters.ts`）按 `published === false && pending` 说“已确认，还需另一位管理员确认后续期”。侧栏另有第 1 项的“另一位管理员已发起续期，等你确认” | 内核 `b74-policy-expiry`：续期 5 天的发起结果 `[published, state, pending.kind, signed_by_me, signatures] = [false, allowed, renew, true, 1]`；界面 `b74-relay-reminders` F-3 用例（发起人 / 第二位 / 合伙人只读 / 7 天内标橙 / 过期后照旧） |
+| F-4（P2）第二位管理员确认框写死 30 天，实签发起人的 1 天草稿 | 内核 `share_relay_status.pending` 加 `expires_at`（那一份起草时定的到期时刻）与 `shortens_from`（会把现行到期日提前时的原到期时刻）；`firm_policy.share_relay_enable / renew` 收 `draft_id`：带了而找到的不是那一份即 409 `draft_changed`、不签（签名绑定界面所见，含有效期）。界面：确认别人发起的那一份时 `shareRelayRenewLines / EnableLines` 按 `pending.expires_at` 写“有效期到 X（按另一位管理员发起时定的有效期）”，提前时另起一条“注意：这会把到期日从 X 改为 Y，比现在更早到期。”；确认时带 `draft_id`（团队页续期弹窗与续期卡都带） | 内核：B 看到 pending 到期 5 天、`shortens_from` = 现行到期；带错编号 409、坏编号 422、没签；带对编号发布。界面 F-4 用例 + 接线断言 |
+| F-2（P3）未经团队确认的管理员电脑 can_manage=true 但控制面拒收 | 纯函数 `shareRelayManageReason(admin, issuer)`：账号签发（account_ca）的管理员电脑 → `device_not_confirmed`。`share_relay_status.can_manage` 如实 false 并给 `manage_blocked`；不再去取草稿（原来带回 `drafts_error: firm_root_device_required`）；开通 / 续期入口 `requireShareRelayManager` 403 `device_not_confirmed`（律师话：先申请接收团队共享事项、经另一位管理员确认）；“等你确认”与续期卡也不给。界面状态行照常说、不给按钮，补“这台电脑经团队确认后才能在这里开通或续期” | 内核纯函数用例；界面 F-2 用例（account_ca 真实栈未跑：要账号体系第二位管理员，见下“未验证”） |
+| F-6（P3）别的管理员电脑要等下次同步才看到新规则 | `team.refresh_share_state` 加 `policy: true`：不论同步状态，按原节流（单飞：在跑的同步就等它；至多每 60 秒一次）同步一次控制面。团队页打开时“同事之间同步”那一行（管理员）与“协作与离开”那一行（所有人）都带 `policy: true`；同步到了发 `SHARE_RELAY_RELOAD` 让策略行与页顶提醒重读。不带 `policy` 时行为不变（第 73 批用例照旧） | 内核：B 发布后 A 不带 policy 回 `refreshed:false`；带 policy 回 true 且立即看到 5 天；节流内再调 false。界面 F-6 接线断言（不轮询） |
+| F-7（P3）虚机开机中继先于控制面启动失败一次 | 新附加单元 `deploy/systemd/kwl@relay.service.d/10-after-control-plane.conf`（`After=` / `Wants=` kwl@control-plane）；`kwl@.service` 加 `ConditionPathExists=/etc/kwl/%i.json`（多机部署时本机没有控制面配置，被 Wants 拉起的实例跳过、不报失败不重启）；`install.sh` / `upgrade.sh` / `relay-setup.sh` 都装附加单元（relay-setup 装完 daemon-reload 再起）；`cloud-serve.mjs` 首次取订阅等控制面最多约 20 秒（`KWL_FEED_START_WAIT_MS`，签名不符 `rejected` 不等）。运维手册排障行同步 | `services/control-plane/test/b74-relay-deploy.test.ts`；`cloud-serve.test.ts` 的 IP 不符用例改为 `KWL_FEED_START_WAIT_MS=0`（要的是立即判失败）；cloud-serve / cloud-obs / cloud-serve-ops / b73-relay-deploy 全过 |
+
+未验证：F-2 没在账号体系真实栈上跑第二位“账号签发”管理员（b73 账号用例只有一位管理员）；F-7 没在虚机上重启验证（只做了 `bash -n` 与模板断言）。
