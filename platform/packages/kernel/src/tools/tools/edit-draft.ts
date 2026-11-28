@@ -178,7 +178,8 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
   if (raw.length > EDIT_DRAFT_MAX_PATCHES) throw new DomainError("validation", `一次最多 ${EDIT_DRAFT_MAX_PATCHES} 处修改；改动更多时说明这份文书要重写，用 docx.render_report 重新生成`, 422);
   const buf = ctx.blobs.read(art.storage_uri);
   if (sha256Hex(buf) !== art.sha256) throw new DomainError("hash_mismatch", "文书草稿内容已变化（读取时复算 hash 不符），已停止", 412);
-  const table = ctx.tokens?.table(mid) ?? [];
+  // 第 74 批（D-326）：还原用的代号表（含历史代号、去掉冲突代号）
+  const table = ctx.tokens?.restoreTable(mid) ?? [];
   const known = new Set(table.map((e) => e.token));
   const valueOf = new Map(table.map((e) => [e.token, e.value] as const));
 

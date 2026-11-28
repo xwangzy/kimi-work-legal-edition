@@ -265,8 +265,8 @@ export function applyStructuredPatches(
   );
   if (!doc || doc.matter_id !== input.matter_id) throw new DomainError("not_found", "文档不存在或无权查看", 404);
   const patches = Array.isArray(input.patches) ? input.patches.slice(0, 500) : [];
-  const blocked = tokens.conflicts(input.matter_id);
-  const table = tokens.table(input.matter_id).filter((e) => !blocked.has(e.token));
+  // 第 74 批（D-326）：含历史代号（团队化前本机旧代号、同一原文的另一种形态），已去掉冲突代号
+  const table = tokens.restoreTable(input.matter_id);
   const restoreMap = new Map(table.map((e) => [e.token, e.value]));
   const restore = (s: string) => tokens.restore(input.matter_id, s);
   const preview: PatchPreviewItem[] = patches.map((p, index) => ({

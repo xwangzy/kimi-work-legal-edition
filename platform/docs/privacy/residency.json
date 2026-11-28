@@ -90,9 +90,9 @@
       "id": 3,
       "data": "令牌表 / 当事人词典 / 疑似姓名判定",
       "memory": "内核；闸门（按事项懒加载，空闲 15 分钟逐出并清零）；渲染进程（发送视图悬停时逐个还原、离开即收起；核对表显示疑似姓名原文）",
-      "disk": "账本 matter_token_keys / matter_tokens / matter_parties / matter_suspect_reviews（律师判为“不是姓名”的原文，迁移 0026）（sqlcipher）；删除事项时一并清除",
-      "local_channels": "Node IPC（内核 → 闸门下发条目）",
-      "network": "否（只有代号出站，映射不出站）",
+      "disk": "账本 matter_token_keys / matter_tokens / matter_parties / matter_suspect_reviews（律师判为“不是姓名”的原文，迁移 0026）（sqlcipher）；第 74 批（D-326，迁移 0079）另有本机历史钥匙与历史代号 matter_token_history_keys / matter_token_history、拒收告警 matter_token_rejects（只记代号与来源电脑）、代号行导出水位 matter_token_sync_state；删除事项时一并清除",
+      "local_channels": "Node IPC（内核 → 闸门下发条目）；团队共享事项另随同步段（加密）",
+      "network": "个人事项：否（只有代号出站，映射不出站，零字节出本机）。团队共享事项（第 74 批，D-326）：令牌钥匙、代号行与当事人词典放进按事项密钥加密的同步段，经中软共享中继或律所共享文件夹在事项成员电脑之间同步（中继只见密文；钥匙不进云端明文；“停用的别名”与本机历史钥匙不同步）；收到的代号行按团队钥匙重算 HMAC 核过才收",
       "logs_dumps": "进程内存可进页面文件（残余）",
       "form": [
         "sqlcipher"
@@ -105,10 +105,15 @@
         {
           "file": "packages/kernel/src/services/send-preview.ts",
           "symbol": "recordSuspectReview"
+        },
+        {
+          "file": "packages/kernel/src/egress/matter-token-sync.ts",
+          "symbol": "importTokenRows"
         }
       ],
       "tests": [
         "packages/egress-gate/test/residency.test.ts",
+        "packages/kernel/test/b74-matter-tokens-sync.test.ts",
         "packages/kernel/test/matter-lifecycle.test.ts",
         "packages/kernel/test/send-preview.test.ts",
         "packages/kernel/test/token-store.test.ts"

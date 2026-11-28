@@ -1120,7 +1120,7 @@ export function submitFacts(deps: ReviewDeps, scope: ToolScope, input: { facts?:
   const duplicates: { index: number; duplicate_of: string }[] = [];
   // 代号照抄错了的（V14 第 39 批真实走查 casefile-deep：助手把“〔地址·6X…〕”抄成“〔地址·6KCYZS〕”，事项令牌表里没有这个代号，
   // 事实页与时间线下载后都还原不了、引文也定位不到）：该条不入库，退回说明，让助手照抄材料里的代号重交
-  const known = deps.tokens ? new Set(deps.tokens.table(scope.matterId).map((e) => e.token)) : null;
+  const known = deps.tokens ? new Set(deps.tokens.restoreTable(scope.matterId).map((e) => e.token)) : null;
   const rejected: { index: number; reason: string; tokens: string[] }[] = [];
   const corrected: { index: number; fact_id: string }[] = [];
   // 第 65 批（V39，外部第二轮评估 R2 legal-element-extraction）：日期写法告警，只回给助手、不拦截

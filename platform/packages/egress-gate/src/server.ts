@@ -9,7 +9,7 @@
  *
  * 每一次出网（含被拦截的）都写一条去向记录（经内核写入事项账本）。闸门不保存正文、不写日志正文。
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { MatterTokenizer, type TokenEntry } from "@zr-legal/tokenizer";
 import { processChatPayload } from "./chat-payload.ts";
@@ -351,7 +351,10 @@ export class EgressGateServer {
   }
 
   private tokenizerFor(ctx: MatterEgressContext): MatterTokenizer {
-    const version = `${ctx.tokenizer.tableVersion}:${ctx.policyVersion}:${ctx.tokenizer.fullPseudonym ? 1 : 0}`;
+    // 第 74 批（D-326）：版本另含令牌钥匙与当事人词典的摘要——团队事项同步换成团队那一把钥匙、或收到同事补录的当事人别名时，
+    // 本机令牌表版本与策略版本可能都不变，缓存的令牌化器仍会用旧钥匙或旧词典（只在闸门内存里算摘要，不出本进程）
+    const digest = createHash("sha256").update(ctx.tokenizer.keyB64).update("\u0000").update(JSON.stringify(ctx.tokenizer.parties)).digest("hex").slice(0, 16);
+    const version = `${ctx.tokenizer.tableVersion}:${ctx.policyVersion}:${ctx.tokenizer.fullPseudonym ? 1 : 0}:${digest}`;
     const cached = this.tokenizers.get(ctx.matterId);
     if (cached && cached.version === version) {
       cached.lastUsed = Date.now();

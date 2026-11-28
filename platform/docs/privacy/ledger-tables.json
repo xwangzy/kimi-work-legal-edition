@@ -149,7 +149,19 @@
     "matter_token_conflicts": [
       3
     ],
+    "matter_token_history": [
+      3
+    ],
+    "matter_token_history_keys": [
+      3
+    ],
     "matter_token_keys": [
+      3
+    ],
+    "matter_token_rejects": [
+      3
+    ],
+    "matter_token_sync_state": [
       3
     ],
     "matter_tokens": [
