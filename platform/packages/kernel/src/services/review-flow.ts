@@ -5,7 +5,8 @@
  * - 复核事件 artifact_review_events：提交（交给谁复核）/ 改交给 / 撤回 / 退回意见（≤200 字）。载荷由作者设备签名、编号即载荷摘要；
  *   带作者写它时本机成员链的链头（资格按链上的因果过去判断）与按成果合并的序号 seq（判断先后：新的提交之前的批准、退回不算）。
  * - 签发沿用 approvals（设备签名）；团队事项的签发载荷另带 chain_heads 与 review_seq。退回另写一条签名的“退回”事件（意见随它走）。
- * - 已发出 deliveries（external_send）：登记人设备签名；只同步元数据（note 不同步）。
+ * - 已发出 deliveries（external_send）：登记人设备签名；只同步元数据（note 不同步）。第 74 批 FX3（SR2-P2-5）：载荷另带登记人写它时的链头；
+ *   同事电脑按链头核登记人当时是负责人或可签发（与签发同一资格），成果或登记的受众是内部稿的一律不计入——不合格不推进、记同步告警。
  * 推算（reconcile，导入后与本机动作后各调一次）：
  *   有有效的已发出 → issued；否则看最近一次有效提交之后：有有效退回或撤回 → draft（保守：与签发并发时也退回）；有有效签发 → approved；
  *   只有提交 → pending_review。没有任何有效记录：本机写的成果保持本机状态；同事电脑来的成果不认它自带的“待复核 / 已签发”（回到草稿）。
@@ -176,12 +177,12 @@ export function verifyReviewEventRow(deps: FlowDeps, row: Record<string, unknown
   return { ok: true, p };
 }
 
-/** 团队事项的“已发出”登记：设备签名的载荷。 */
+/** 团队事项的“已发出”登记：设备签名的载荷（FX3：带登记人此刻的链头，同事电脑据此核当时的角色）。 */
 export function signDelivery(
   deps: FlowDeps,
   d: { delivery_id: string; matter_id: string; artifact_version_id: string; package_sha256: string; audience: string; action: string; approval_id: string | null; actor: string; at: string },
 ): { signer_device_id: string; signature: string; signed_payload: string } {
-  const signed_payload = canonicalJson({ v: DELIVERY_V, tenant: deps.tenantId, ...d, device: deps.keyctx.device.deviceId });
+  const signed_payload = canonicalJson({ v: DELIVERY_V, tenant: deps.tenantId, ...d, device: deps.keyctx.device.deviceId, chain_heads: headsNow(deps, d.matter_id) });
   return { signer_device_id: deps.keyctx.device.deviceId, signature: deps.keyctx.device.signer.signSync(new TextEncoder().encode(signed_payload)), signed_payload };
 }
 
@@ -209,6 +210,7 @@ export function verifyDeliveryRow(deps: FlowDeps, row: Record<string, unknown>):
     ["actor_id", "actor"],
     ["approval_id", "approval_id"],
     ["signer_device_id", "device"],
+    ["audience", "audience"],
   ] as const)
     if ((row[c] ?? null) !== (p[k] ?? null)) return { ok: false, why: "columns" };
   const cert = signerCert(deps, row.signer_device_id, new TextEncoder().encode(row.signed_payload), row.signature, null);
@@ -356,6 +358,8 @@ export function deriveReviewFlow(deps: FlowDeps, art: { artifact_version_id: str
     else items.push({ kind: "approve", seq: r.seq, at: r.at, id: ap.approval_id, author: ap.approver_id });
   }
   const validApprovals = new Set(items.filter((i) => i.kind === "approve").map((i) => i.id));
+  // FX3（SR2-P2-5）：内部稿不得外发——成果本身是内部稿的，已发出一律不计入（同事电脑按本机的成果行判，改过的客户端改不了别人电脑上的成果行）
+  const artAudience = db.get<{ audience: string | null }>(`SELECT audience FROM artifact_versions WHERE artifact_version_id = ?`, [art.artifact_version_id])?.audience ?? null;
   // 已发出：签名有效、引用的签发有效；本机登记的旧式（不签名）行只可能是本机写的（导入不收不签名的）
   for (const d of db.all<Record<string, unknown>>(`SELECT * FROM deliveries WHERE artifact_version_id = ? AND action = 'external_send' ORDER BY created_at`, [art.artifact_version_id])) {
     out.any = true;
@@ -369,6 +373,21 @@ export function deriveReviewFlow(deps: FlowDeps, art: { artifact_version_id: str
       }
       approvalId = (v.p.approval_id as string | null) ?? null;
       at = String(v.p.at ?? at);
+      // FX3（SR2-P2-5）：登记人当时须是负责人或可签发（与签发同一资格，按签名里的链头；没有链头的按此刻角色）——“只看”登记的不推进
+      const heads = Array.isArray(v.p.chain_heads) && v.p.chain_heads.length > 0 ? (v.p.chain_heads as string[]) : null;
+      const r = authorized(deps, art.matter_id, view, String(d.actor_id), heads, at, SIGN_ROLES);
+      if (r === "pending") {
+        out.pending += 1;
+        continue;
+      }
+      if (r !== "ok") {
+        out.invalid.push({ ref: String(d.delivery_id), kind: "delivery", why: `actor_${r.invalid}` });
+        continue;
+      }
+    }
+    if (artAudience === "internal" || d.audience === "internal") {
+      out.invalid.push({ ref: String(d.delivery_id), kind: "delivery", why: "audience" });
+      continue;
     }
     if (d.package_sha256 !== art.sha256 || !approvalId || !validApprovals.has(approvalId)) {
       out.invalid.push({ ref: String(d.delivery_id), kind: "delivery", why: "approval" });
