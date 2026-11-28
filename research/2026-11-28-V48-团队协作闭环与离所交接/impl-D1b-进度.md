@@ -22,8 +22,26 @@
 - `apps/desktop/test/b74-owner-transfer-ui.test.ts`：入口条件、候选、两步确认文案、结果与拒绝原因（名单拒、旧内核）、接线。
 - 回归：`b73-team-matters`、`member-offboarding`、`offboarding-archive`（内核）；`b73-team-matters-ui`、`lawyer-copy`（客户端）全过。
 
-**提交**：见下（第 1 项）。
+**提交**：`a0b1b58d`。
 
 **未完成与风险**
 - 界面没在真实栈里截图（要两位成员 + 中继的团队环境）；只有静态接线与纯函数用例。
 - 本人不是控制成员、对方也还不是负责人时，② 会被 `members.add` 的 `requireRelayController` 拦下（“请他来加人或移出”）——与现状一致，未放宽。
+
+## 2. U-6 离所交接清单如实
+
+**改了什么**
+- 内核 `members.offboarding` 改为异步：先取同事名单（`rosterForView`：账号工作空间里两分钟内取过的直接用、取不到用本机缓存；旧律所体系 / 没有名单 → 不按名单筛）。
+- `offboardingItem(m, id, roster)`：可接手的同事与“另有负责人”都排除名单 status ≠ active（含不在名单上）的人；电脑判定由 `hasActiveDevice` 改为 `canReceiveOf`（在用且未墓碑）；姓名优先取名单。名单只用来收紧，不放宽任何权限。
+- `members.offboard_handoff` 返回的 `item` 同样按名单算；名单拒 → `member_not_in_team`“X已不在团队里：不能交给他，请选另一位同事”（第 1 项已改，不再包成“同步暂时有异常”）。
+- 律师端 `components/Offboarding.tsx`：错误一律经 `transferErrorText`（真实原因、律师层用语）；交接完成（state = done）后本人已不是负责人、行从清单消失 → 本次交接过的列在清单下面（`lib/offboarding.ts` `handedLine`：“✓「标题」：结果原句”）。`api.ts` `offboardHandoff` 类型补 `state` / `my_role`。
+
+**用例**
+- `packages/kernel/test/b74-owner-transfer.test.ts` 第三条（账号体系，真实控制面 + 账号签发钥，甲的电脑经管理员核对确认为律所根）：甲在用时可接手、账号体系转让照常；甲被移出团队后 m2 由 needs_owner 变 needs_archive（不列甲）、m3 由“另有负责人 ok”变 needs_archive；转让与离所交接都回 `member_not_in_team`（reason removed），原句“甲律师已不在团队里（已离开团队）”。
+- `apps/desktop/test/b74-handover-ui.test.ts`（U-6 一条）。
+- 回归：`member-offboarding`、`offboarding-archive`、`qa-stream`（内核）；`offboarding-lib`（客户端）。
+
+**提交**：见下（第 2 项）。
+
+**未完成与风险**
+- 与 D1a 的 K-1（签名的“已离开”信号）可能都改 `offboardingItem`：这里只加了名单筛选与 `roster` 参数，合并时以签名信号或名单任一为“已离开”即可。

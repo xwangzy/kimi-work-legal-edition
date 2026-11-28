@@ -1800,7 +1800,8 @@ export const members = {
   // 被停用的电脑启动时提示清除本人个人数据（D-144，10-23 拍板：只提示）
   personalStatus: () => invoke<{ device_revoked: boolean; writing_prefs: boolean; qa_conversations: number; prompt_clear: boolean }>("members.personal_status"),
   offboardClearPersonal: () => invoke<{ cleared: { writing_prefs: number; qa_conversations: number }; note: string }>("members.offboard_clear_personal"),
-  offboardHandoff: (matterId: string, toUser: string) => invoke<{ relay: "done" | "not_needed" | "pending"; owner_set: boolean; note: string; item: OffboardingItem }>("members.offboard_handoff", { matter_id: matterId, to_user: toUser }),
+  // 第 74 批（D-314）：内核改为调用负责人转让——state = done（本人已降为一起办）/ waiting_sync（等对方同步一次，本人仍是负责人）；旧内核没有 state
+  offboardHandoff: (matterId: string, toUser: string) => invoke<{ relay: "done" | "not_needed" | "pending"; owner_set: boolean; note: string; item: OffboardingItem; state?: "done" | "waiting_sync"; my_role?: string }>("members.offboard_handoff", { matter_id: matterId, to_user: toUser }),
 };
 
 export interface FirmTemplate {

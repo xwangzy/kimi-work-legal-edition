@@ -6,6 +6,8 @@
  *     对方还没在这个事项里同步过自己的改动 → 停在“等对方同步一次”（本人仍是负责人、控制权不动）；对方同步后再调 → 交出控制权、本人降为只看；
  *     链上三条成员事件都由本人负责人设备签；之后本人不能再转让、不能再改同事；接手的同事能加人；
  *     控制权交出之前不能把自己降级（members.add 的保护保留）。
+ * 二、账号体系（真实控制面 + 账号签发钥；甲的电脑经管理员确认为律所根）：
+ *     U-6——交给名单里在用的同事照常；同事被移出团队后，离所交接清单不再把他算作可接手人或“另有负责人”，转让与离所交接如实说“他已不在团队里”。
  */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b74-owner-transfer-secret-0123456789";
 import { test, before, after } from "node:test";
@@ -15,7 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { createKernel } from "../src/index.ts";
+import { createKernel, type Kernel } from "../src/index.ts";
+import type { ProfileHandoff } from "../src/profiles.ts";
 
 /** 律师层的话不讲这些词（D-310）。 */
 const JARGON = /中继|控制成员|纪元|包裹|证书|密钥/;
@@ -153,4 +156,117 @@ test("负责人转让：交给已是负责人的同事（不必再设）且本�
   await kB.inv("matters.close", { matter_id: m2 });
   await assert.rejects(kB.inv("matters.owner_transfer", { matter_id: m2, to_user: usr("carol") }), (e: any) => e.code === "conflict" && /已结案/.test(e.message));
   assert.equal(roleOf(kB, m2, usr("bob")), "owner");
+});
+
+// ───────────────────────── 二、账号体系（真实控制面带账号设备签发钥；甲的电脑经管理员确认为律所根） ─────────────────────────
+
+const PW = "Lawyer2026secure";
+let acloud: CloudCp | null = null;
+const open: Kernel[] = [];
+after(async () => {
+  for (const k of open) await k.close().catch(() => {});
+  await acloud?.close();
+});
+async function boot(dir: string, o: { keySlot?: "legacy" | "pending" | "profile"; handoff?: unknown } = {}): Promise<Kernel> {
+  const env: Record<string, string | undefined> = { ...process.env, ...acloud!.env, ZR_MODEL_PROVIDER: "upstream", ZR_KERNEL_TCP: "off", ZR_ONBOARDING: "1", ZR_CONTROL_PLANE_SYNC_MS: "off", ZR_BACKUP_TIMER: "off", ZR_SESSION_CHECK_MS: "off", ZR_MODEL_CATALOG_MS: "off", ZR_RELAY_SYNC_MS: "off", ZR_HANDOVER_REPORT_MS: "off" };
+  delete env.ZR_FIRM_SLUG;
+  delete env.ZR_USER_SLUG;
+  delete env.ZR_SEAT_TOKEN;
+  const k = await createKernel({ dataDir: dir, env: env as NodeJS.ProcessEnv, ...(o.keySlot ? { keySlot: o.keySlot } : {}), ...(o.handoff ? { handoff: o.handoff } : {}) });
+  open.push(k);
+  return k;
+}
+async function close(k: Kernel): Promise<void> {
+  await k.close();
+  open.splice(open.indexOf(k), 1);
+}
+const nextBroadcast = (k: Kernel, type: string) => new Promise<Record<string, unknown>>((resolve) => k.onBroadcast((m) => m.type === type && resolve(m)));
+const call = (k: Kernel, m: string, p?: unknown) => k.invoke(m, p) as Promise<any>;
+async function registerOn(dir: string, email: string, name: string): Promise<Kernel> {
+  let k = await boot(dir);
+  const ra = nextBroadcast(k, "kernel.restart_for_identity");
+  await k.invoke("account.register", { email, password: PW, name });
+  await ra;
+  await close(k);
+  k = await boot(dir);
+  assert.equal((await call(k, "control_plane.sync")).report.steps.seat, "accepted");
+  return k;
+}
+
+/**
+ * 团队：乙（管理员，律所根电脑）邀请甲；甲接受邀请、申请接收团队共享事项、乙核对后确认、甲换上律所根证书。返回两边的数据根与甲的成员编号。
+ * 与 b72-device-share-confirm 同一流程（这里只取结果）。
+ */
+async function teamOfTwo(tag: string): Promise<{ dirA: string; dirB: string; userA: string; userB: string; tid: string }> {
+  const dirB = mkdtempSync(join(tmpdir(), `kwl-b74-${tag}-b-`));
+  let kb = await registerOn(dirB, `b-${tag}@example.cn`, "乙律师");
+  assert.equal((await call(kb, "workspace.upgrade", { name: "乙律师事务所" })).ok, true);
+  const inv = await call(kb, "team.invites.create", { name: "甲律师", role: "lawyer" });
+  const userB = (await call(kb, "kernel.status")).user_id as string;
+  await close(kb);
+  const dirA = mkdtempSync(join(tmpdir(), `kwl-b74-${tag}-a-`));
+  let k = await registerOn(dirA, `a-${tag}@example.cn`, "甲律师");
+  const sw = nextBroadcast(k, "kernel.switch_profile");
+  const j = await call(k, "teams.join", { code: inv.code });
+  assert.deepEqual([j.switched, j.enrolling], [true, true], JSON.stringify(j));
+  const h1 = (await sw).handoff as ProfileHandoff;
+  await close(k);
+  k = await boot(dirA, { keySlot: "pending", handoff: h1 });
+  await nextBroadcast(k, "kernel.restart_for_identity");
+  await close(k);
+  k = await boot(dirA, { keySlot: "profile" });
+  assert.equal((await call(k, "control_plane.sync")).report.steps.register, "ok");
+  const stA = await call(k, "kernel.status");
+  const rq = await call(k, "team.deviceShare.request");
+  assert.equal(rq.state, "pending", JSON.stringify(rq));
+  await close(k);
+  kb = await boot(dirB);
+  assert.equal((await call(kb, "control_plane.sync")).report.steps.register, "ok");
+  assert.ok((await call(kb, "members.list")).join_requests.some((x: any) => x.id === rq.request_id), "乙先看到申请（批准前须刷新成员页）");
+  const ap = await call(kb, "members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, "") });
+  assert.equal(ap.ok, true, JSON.stringify(ap));
+  await close(kb);
+  k = await boot(dirA, { keySlot: "profile" });
+  const restart = nextBroadcast(k, "kernel.restart_for_identity");
+  await call(k, "control_plane.sync");
+  await restart;
+  await close(k);
+  k = await boot(dirA, { keySlot: "profile" });
+  assert.equal((await call(k, "kernel.status")).device_issuer, "firm_root");
+  assert.equal((await call(k, "control_plane.sync")).report.steps.register, "ok");
+  await close(k);
+  return { dirA, dirB, userA: stA.user_id as string, userB, tid: stA.tenant_id as string };
+}
+
+test("账号体系（U-6）：交给名单里在用的同事照常；同事被移出团队后——离所交接清单不再把他算作可接手人或“另有负责人”，转让与离所交接都如实说“他已不在团队里”", { timeout: 600_000 }, async () => {
+  acloud = await startCloudCp({ tenant: "b74seed", accountCa: true });
+  const t = await teamOfTwo("u6");
+  const kb = await boot(t.dirB);
+  assert.equal((await call(kb, "control_plane.sync")).report.ok, true);
+  const mk = async (title: string, role: "editor" | "owner" = "editor") =>
+    (await call(kb, "matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", members: role === "editor" ? [{ user_id: t.userA, matter_role: "editor" }] : [] })).matter.matter_id as string;
+  const m1 = await mk("交给甲的事项");
+  const m2 = await mk("甲离开后还没交的事项");
+  const m3 = await mk("另有甲做负责人的事项");
+  await call(kb, "matters.members.add", { matter_id: m3, user_id: t.userA, matter_role: "owner" });
+  // 交接清单：甲在用、电脑能接收 → 可接手；m3 另有负责人（甲）
+  let off = await call(kb, "members.offboarding");
+  const item = (r: any, mid: string) => r.matters.find((x: any) => x.matter_id === mid);
+  assert.deepEqual([item(off, m2).status, item(off, m2).colleagues.map((c: any) => [c.user_id, c.name])], ["needs_owner", [[t.userA, "甲律师"]]], JSON.stringify(item(off, m2)));
+  assert.equal(item(off, m3).status, "ok", "另有在用的负责人");
+  // 账号体系里转让（没开通同事之间同步：不涉及同步管理）
+  const tr = await call(kb, "matters.owner_transfer", { matter_id: m1, to_user: t.userA });
+  assert.deepEqual([tr.state, tr.owner_set, tr.control, tr.my_role, tr.name], ["done", true, "not_needed", "editor", "甲律师"], JSON.stringify(tr));
+  assert.equal(item(await call(kb, "members.offboarding"), m1), undefined, "交出后不再是负责人：不在清单里");
+
+  // 甲被移出团队
+  const tm = await call(kb, "team.members.list");
+  const aRow = (tm.members as any[]).find((m) => m.name === "甲律师");
+  await call(kb, "team.members.remove", { aid: aRow.aid, waive_handover: true });
+  off = await call(kb, "members.offboarding");
+  assert.deepEqual([item(off, m2).status, item(off, m2).colleagues], ["needs_archive", []], "已离开的同事不算可接手人：按只在这台电脑上的事项导出归档");
+  assert.equal(item(off, m3).status, "needs_archive", "已离开的负责人不算“另有负责人”（原来显示“已交接好”）");
+  await assert.rejects(call(kb, "matters.owner_transfer", { matter_id: m2, to_user: t.userA }), (e: any) => fault("member_not_in_team", "removed")(e) && /^甲律师已不在团队里（已离开团队）：不能把负责人交给他$/.test(e.message));
+  await assert.rejects(call(kb, "members.offboard_handoff", { matter_id: m2, to_user: t.userA }), (e: any) => fault("member_not_in_team", "removed")(e) && /已不在团队里：不能交给他，请选另一位同事/.test(e.message) && !/同步暂时有异常/.test(e.message));
+  await close(kb);
 });

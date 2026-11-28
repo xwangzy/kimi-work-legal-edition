@@ -5188,7 +5188,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 成员离所（v9.3 第 14 批续 B-10；评审 Z4 §五第 5 项、P1-8；D-94）───
     // 离所的人在自己电脑上做“离所交接”：只在这台电脑上的事项导出归档交给律所；团队事项把负责人与中继控制交给同事。
     // 管理员在成员页“移出律所”：停用对方全部电脑、释放席位。每台电脑只知道自己参与的事项，所以交接只能由离所的人本人做。
-    "members.offboarding": (_p, id) => {
+    "members.offboarding": async (_p, id) => {
+      // 第 74 批（U-6）：同事名单（两分钟内取过的直接用；取不到用缓存；旧律所体系没有名单）——已离开团队的同事不算可接手人、不算“另有负责人”
+      const roster = await rosterForView(id);
       const rows = db.all<OffboardingMatterRow>(
         `SELECT m.matter_id, m.title, m.collab_scope, m.created_at, m.lifecycle FROM matters m
            JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL AND mm.matter_role = 'owner'
@@ -5197,7 +5199,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           ORDER BY m.created_at`,
         [id.userId, id.tenantId],
       );
-      const matters = rows.map((m) => offboardingItem(m, id));
+      const matters = rows.map((m) => offboardingItem(m, id, roster));
       // 按人存在这台电脑上的个人设置（复核 Q4 建议 3）：交接清单最后一步，本人清除
       const personal = { writing_prefs: hasPrefs(getWritingPrefs(db, id.tenantId, id.userId)), qa_conversations: deps.qa?.count(id.tenantId, id.userId) ?? 0 };
       return { matters, pending: matters.filter((x) => x.status !== "ok").length, personal };
@@ -5249,7 +5251,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         relay,
         state: r.state,
         my_role: r.my_role,
-        item: offboardingItem(matter, id),
+        item: offboardingItem(matter, id, await rosterForView(id)),
         note: String(r.lawyer_note ?? ""),
       };
     },
@@ -6773,17 +6775,38 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   /**
+   * 第 74 批（U-6）：看页面用的同事名单（成员编号 → 名单项）：账号工作空间里两分钟内取过的直接用，取不到用本机缓存；
+   * 旧律所体系、个人空间、缓存也没有 → null（不按名单筛，照旧只看电脑）。只用来收紧（不列已离开的人），不放宽任何权限。
+   */
+  async function rosterForView(id: Identity): Promise<Map<string, RosterMember> | null> {
+    if (!accountMode()) return null;
+    let members: RosterMember[] = [];
+    try {
+      members = (await loadRoster(id, 120_000)).members;
+    } catch {
+      members = cachedRoster(id)?.members ?? [];
+    }
+    return members.length > 0 ? new Map(members.map((x) => [x.user_id, x])) : null;
+  }
+
+  /** 第 74 批（U-6）：按同事名单这位已不在团队里（被移出、本人退出、停用，或根本不在名单上）；没有名单时 false。 */
+  function rosterDeparted(roster: Map<string, RosterMember> | null | undefined, userId: string): boolean {
+    return !!roster && roster.get(userId)?.status !== "active";
+  }
+
+  /**
    * 离所交接的一件事项（B-10）：只在这台电脑上的事项（或团队里已没有在用同事的）看最近一次导出归档之后有没有新改动；
    * 团队事项看还有没有别的在用负责人、本人是不是中继上的控制成员。
+   * 第 74 批（U-6）：可接手的同事与“另有负责人”都排除已离开团队的人（同事名单 status ≠ active）；电脑按 canReceiveOf（在用、未墓碑）。
    */
-  function offboardingItem(m: OffboardingMatterRow, id: Identity): Record<string, unknown> & { status: "ok" | "needs_archive" | "needs_owner" | "needs_handoff" } {
+  function offboardingItem(m: OffboardingMatterRow, id: Identity, roster: Map<string, RosterMember> | null = null): Record<string, unknown> & { status: "ok" | "needs_archive" | "needs_owner" | "needs_handoff" } {
     // 已结案的事项不能再加负责人（复核 R15A-18）：按导出归档交接
     const colleagues =
       m.collab_scope === "team" && (m.lifecycle ?? "active") === "active"
         ? db
             .all<{ user_id: string; matter_role: string }>(`SELECT user_id, matter_role FROM matter_members WHERE matter_id = ? AND removed_at IS NULL AND user_id <> ? ORDER BY added_at`, [m.matter_id, id.userId])
-            .filter((x) => hasActiveDevice(id.tenantId, x.user_id))
-            .map((x) => ({ user_id: x.user_id, name: displayNameOf(x.user_id, null), role: x.matter_role }))
+            .filter((x) => canReceiveOf(x.user_id, id) && !rosterDeparted(roster, x.user_id))
+            .map((x) => ({ user_id: x.user_id, name: roster?.get(x.user_id)?.name ?? displayNameOf(x.user_id, null), role: x.matter_role }))
         : [];
     const base = { matter_id: m.matter_id, title: m.title, scope: m.collab_scope === "team" ? "team" : "personal", closed: (m.lifecycle ?? "active") !== "active", colleagues };
     if (colleagues.length === 0) {

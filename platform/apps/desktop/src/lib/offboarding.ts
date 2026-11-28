@@ -16,6 +16,11 @@ export function offboardingRow(it: OffboardingItem): { state: string; action: "a
   return { state: "已有别的负责人，不用再做什么", action: "none", candidates: [] };
 }
 
+/** 第 74 批（D-314）：本次交接完的一件（本人已不是负责人，不在清单里了）：“✓「标题」：内核的结果原句”。纯函数。 */
+export function handedLine(title: string, note: string): string {
+  return `✓「${title}」：${note || "已交给同事"}`;
+}
+
 /** 清单顶上的一句话。 */
 export function offboardingSummary(r: { matters: OffboardingItem[]; pending: number } | null): string {
   if (!r) return "";
