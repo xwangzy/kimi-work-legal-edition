@@ -38,3 +38,45 @@ test("F-7：中继附加单元排在本机控制面之后；模板单元没有�
   assert.match(cs, /if \(feed\.lastOk \|\| \(feed\.stats\?\.rejected \?\? 0\) > 0 \|\| Date\.now\(\) >= startBy\) break;/);
   assert.match(read(join(docs, "运维手册.md")), /kwl@relay\.service\.d\/10-after-control-plane\.conf/);
 });
+
+test("C-5：relay.json 支持 tenant_max_bytes（样例写明缺省 50 GiB）；越界或写到别的角色即拒绝启动（最先核对，不等订阅控制面）；指标只有租户与字节，不带事项编号", async () => {
+  const sample = JSON.parse(read(join(deploy, "config/relay.example.json")));
+  assert.equal(sample.tenant_max_bytes, 50 * 1024 ** 3);
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "kwl-b74-c5-"));
+  const run = (cfg: Record<string, unknown>) => {
+    const f = join(dir, `cfg-${Math.random().toString(36).slice(2)}.json`);
+    writeFileSync(f, JSON.stringify(cfg));
+    return spawnSync(process.execPath, [join(root, "scripts/cloud-serve.mjs"), "--config", f], { encoding: "utf8", timeout: 30_000 });
+  };
+  for (const bad of [0, 1024, 1.5, "50G", 2 * 1024 ** 5]) {
+    const r = run({ role: "relay", listen: { host: "127.0.0.1", port: 0 }, tenant_max_bytes: bad });
+    assert.equal(r.status, 2, String(bad));
+    assert.match(r.stderr, /tenant_max_bytes 须为 67108864（64 MiB）～ 1125899906842624（1 PiB）之间的整数字节/, String(bad));
+  }
+  const wrongRole = run({ role: "gateway", listen: { host: "127.0.0.1", port: 0 }, tenant_max_bytes: 64 * 1024 ** 2 });
+  assert.match(wrongRole.stderr, /tenant_max_bytes 只用于共享中继/);
+  // 范围内的值通过这一步（往下因为没有证书等别的配置拒绝——说明不是卡在 tenant_max_bytes）
+  const ok = run({ role: "relay", listen: { host: "127.0.0.1", port: 0 }, tenant_max_bytes: 64 * 1024 ** 2 });
+  assert.doesNotMatch(ok.stderr, /tenant_max_bytes/);
+  // 指标：cloud-serve 把中继的 metrics() 交给可观测性模块（同一指标监听：回环或带令牌）
+  const cs = read(join(root, "scripts/cloud-serve.mjs"));
+  assert.match(cs, /name: "kwl_relay_tenant_bytes", help: "[^"]+", type: "gauge", values: m\.tenants\.map\(\(t\) => \[\{ tid: t\.tid \}, t\.bytes\]\)/);
+  assert.match(cs, /kwl_relay_tenant_max_bytes/);
+  assert.match(cs, /kwl_relay_disk_free_bytes/);
+  assert.doesNotMatch(cs.slice(cs.indexOf("kwl_relay_tenant_bytes") - 400, cs.indexOf("kwl_relay_disk_total_bytes")), /mid|matter/, "不带事项编号");
+  // @ts-expect-error 脚本工具模块（.mjs，无类型声明）
+  const { createObs } = await import("../../../scripts/lib/obs.mjs");
+  const obs = createObs({ role: "relay", serviceMetrics: () => [{ name: "kwl_relay_tenant_bytes", help: "x", type: "gauge", values: [[{ tid: "ten_B74firm" }, 1234]] }] });
+  assert.match(obs.metricsText(), /kwl_relay_tenant_bytes\{role="relay",tid="ten_B74firm"\} 1234/, "租户编号可含大写");
+});
+
+test("运维手册（第 74 批）：重置 ≠ 删除；删除后每日备份 14 份内仍在、访问日志 190 天内有随机编号；容量与水位", () => {
+  const h = read(join(docs, "运维手册.md"));
+  assert.match(h, /重置 ≠ 删除/);
+  assert.match(h, /每日备份.*14 份/);
+  assert.match(h, /访问日志.*190 天/);
+  assert.match(h, /tenant_max_bytes/);
+  assert.match(h, /kwl_relay_tenant_bytes/);
+});

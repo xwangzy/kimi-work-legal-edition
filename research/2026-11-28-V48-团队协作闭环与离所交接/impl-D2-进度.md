@@ -71,3 +71,11 @@
 - 删除接口仍核对律所策略：本所规则过期或关闭期间删不了，排队等恢复（不放宽“不允许即拒绝”）；律所关闭后一直不重开的，回执如实“待处理”，退约整体删除照旧由运营做（Q-E 本批不做）。
 - 重置后、重新登记前（中继上没有这个事项）删除：中继回 404，回执写“中软上没有登记过”，但重置前的段元数据行仍留在日志里（重置本来就不压缩）——极少见，未处理。
 - 侧栏 / 列表的记号没有为“负责人已删除”另加一种（`MatterMarkBadge` 在 `TeamMatter.tsx`，另一位开发人在改）；事项页本身有说明。
+
+## 3 C-5 容量可配置 — 已完成
+
+- `relay.json` 支持 `tenant_max_bytes`（整数字节，64 MiB～1 PiB；缺省仍 50 GiB）：`cloud-serve.mjs` 启动最先核对（不等订阅控制面；写到别的角色也拒绝），交给 `createRelayApi({ tenantMaxBytes })`；中继自身也拒收非正整数。
+- 指标沿用已有的指标监听（`metrics`：缺省回环，回环以外必须带令牌）：`kwl_relay_tenant_bytes{tid}`（只有租户编号与字节数，不带事项编号）、`kwl_relay_tenant_max_bytes`、`kwl_relay_disk_free_bytes` / `kwl_relay_disk_total_bytes`（`statfsSync`）。中继新增 `metrics()`。可观测性模块的标签值改为允许大写字母（控制面的租户编号可含大写，原来会被整条丢掉）。
+- 部署模板：`relay.example.json` 加 `tenant_max_bytes: 53687091200`；运维手册第 3 节中继一行、5.3“容量与删除”改指向新的 **5.4 共享中继的容量、删除与启动顺序**：容量与水位（建议告警阈值）、负责人删除 / 运营重置 / 整体删除三者对照（写明“重置 ≠ 删除”、删除后每日备份 14 份内仍在、访问日志 190 天内有随机编号、删除证明是回执 + 访问审计）、本批不做的保留期与退约自动删除。
+- 用例：`services/relay-api/test/b74-delete.test.ts` C-5 一条（上限可配、写满 507、指标不带事项编号、删除后字节数减少、缺省 50 GiB）；`services/control-plane/test/b74-relay-deploy.test.ts` 加两条（越界 / 错角色拒绝启动、样例缺省值、指标接线、大写租户编号能输出；手册口径）。跑过 cloud-serve / cloud-obs / cloud-serve-ops / relay-api 全部 / b73-relay-deploy。
+- 未验证：没在虚机上真起中继抓 `/metrics`（只验了接线与渲染）。

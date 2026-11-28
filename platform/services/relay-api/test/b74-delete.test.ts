@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { devSeatKeyPair, issueSeatToken } from "@zr-legal/seat-token";
 import { devOpsRoster, fileOpsGuard } from "@zr-legal/ops-auth/testing";
-import { createRelayApi, type RelayAccessRecord } from "../src/index.ts";
+import { createRelayApi, RELAY_DEFAULT_TENANT_BYTES, type RelayAccessRecord } from "../src/index.ts";
 
 const { privateKey, publicKey } = devSeatKeyPair();
 const keys = new Map([["k1", publicKey]]);
@@ -27,8 +27,8 @@ const OPS = devOpsRoster([{ id: "op_0001", perms: ["relay.reset", "tenant.purge"
 const opsDel = (base: string, path: string) =>
   fetch(`${base}${path}`, { method: "DELETE", headers: OPS.sign("op_0001", "relay", { method: "DELETE", path }, clock) }).then(async (r) => ({ status: r.status, json: (await r.json()) as any }));
 
-async function start(dir: string, log?: RelayAccessRecord[]) {
-  const s = createRelayApi({ dir, keys, feed, now: () => clock, waitMs: 500, opsGuard: fileOpsGuard({ dir: `${dir}-ops`, audience: "relay", roster: OPS.roster, rosterKeys: OPS.rosterKeys, now: () => clock }), ...(log ? { accessLog: (r) => log.push(r) } : {}) });
+async function start(dir: string, log?: RelayAccessRecord[], extra: { tenantMaxBytes?: number } = {}) {
+  const s = createRelayApi({ dir, keys, feed, now: () => clock, waitMs: 500, opsGuard: fileOpsGuard({ dir: `${dir}-ops`, audience: "relay", roster: OPS.roster, rosterKeys: OPS.rosterKeys, now: () => clock }), ...(log ? { accessLog: (r) => log.push(r) } : {}), ...extra });
   servers.push(s);
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
   return { s, base: `http://127.0.0.1:${(s.address() as AddressInfo).port}` };
@@ -192,4 +192,27 @@ test("与运营“按事项重置”分开：重置后读者可以重新登记�
   const j = journal(dir);
   assert.deepEqual(j.filter((x) => x.mid === mid).map((x) => x.k), ["deleted"], "重置记录也压缩掉");
   assert.deepEqual(j.filter((x) => x.k === "gap"), [{ k: "gap", from: 1, to: 2 }], "相邻空位合并");
+});
+
+test("C-5：每租户上限可配（写满回 507，客户端按可恢复退避）；指标只有租户编号与字节数、不带事项编号；删除后字节数随之减少", async () => {
+  assert.throws(() => createRelayApi({ dir: mkdtempSync(join(tmpdir(), "kwl-b74ra-")), keys, feed, tenantMaxBytes: 0 }), /tenantMaxBytes/);
+  assert.throws(() => createRelayApi({ dir: mkdtempSync(join(tmpdir(), "kwl-b74ra-")), keys, feed, tenantMaxBytes: 1.5 }), /tenantMaxBytes/);
+  const dir = mkdtempSync(join(tmpdir(), "kwl-b74ra-"));
+  const { s, base } = await start(dir, undefined, { tenantMaxBytes: 10_000 });
+  assert.deepEqual(s.metrics(), { tenant_max_bytes: 10_000, tenants: [] });
+  const mid = newMid();
+  assert.equal((await writeSeg(base, mid, "devA")).status, 200);
+  const m1 = s.metrics();
+  assert.deepEqual(m1.tenants, [{ tid: "t1", bytes: 3000 }]);
+  assert.doesNotMatch(JSON.stringify(m1), /mat_/, "不带事项编号");
+  // 超过上限：507
+  const big = await putChunk(base, newMid(), cred("devA"), randomBytes(8000));
+  assert.deepEqual([big.status, big.json.error], [507, "tenant_storage_full"]);
+  // 删除后字节数减少
+  assert.equal((await call(base, "DELETE", `/v1/relay/matters/${mid}`, cred("devA"))).status, 200);
+  assert.deepEqual(s.metrics().tenants, [{ tid: "t1", bytes: 0 }]);
+  // 缺省仍是 50 GiB
+  const d2 = await start(mkdtempSync(join(tmpdir(), "kwl-b74ra-")));
+  assert.equal(d2.s.metrics().tenant_max_bytes, RELAY_DEFAULT_TENANT_BYTES);
+  assert.equal(RELAY_DEFAULT_TENANT_BYTES, 50 * 1024 ** 3);
 });

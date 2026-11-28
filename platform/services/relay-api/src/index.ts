@@ -69,7 +69,7 @@ export const RELAY_WAITERS_PER_DEVICE = 4;
 export const RELAY_WAITERS_PER_TENANT = 2000;
 /** 已上传、未被任何登记段引用的块：24 小时后按残留删除。 */
 export const RELAY_UNCOMMITTED_TTL_MS = 24 * 3600_000;
-/** 每租户存储上限（缺省 50 GiB；试点按律所规模另配）。 */
+/** 每租户存储上限（缺省 50 GiB；第 74 批起 relay.json 的 tenant_max_bytes 可改，见运维手册 5.4）。 */
 export const RELAY_DEFAULT_TENANT_BYTES = 50 * 1024 ** 3;
 /** 每台设备“已上传、尚未登记”的字节上限（复核 S11A-07：一台设备不能用未登记的块占满全所存储）。 */
 export const RELAY_DEFAULT_DEVICE_PENDING_BYTES = 2 * 1024 ** 3;
@@ -321,6 +321,8 @@ function applyEntry(t: TenantState, e: SegEntry): void {
 export function createRelayApi(o: RelayApiOptions): Server & {
   sweep(): number;
   tenant(tid: string): { entries: SegEntry[]; bytes: number; chunkFiles: string[]; controller(mid: string): string | null; deleted: string[] } | null;
+  /** 第 74 批（C-5）：指标——每个租户存了多少字节（只有租户编号与字节数，不带事项编号）与每租户上限。 */
+  metrics(): { tenant_max_bytes: number; tenants: { tid: string; bytes: number }[] };
   readonly instance: string;
 } {
   const now = o.now ?? Date.now;
@@ -331,6 +333,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   if ((o as { opsSecret?: unknown }).opsSecret !== undefined) throw new Error("共享运营口令已停用（v9.3 A-10）：改用 opsGuard（按人运营凭据）");
   if (o.opsGuard && o.opsGuard.audience !== "relay") throw new Error("运营守卫的受众须为 relay");
   const tenantMax = o.tenantMaxBytes ?? RELAY_DEFAULT_TENANT_BYTES;
+  // 第 74 批（C-5）：每租户上限可配（relay.json 的 tenant_max_bytes）——须为正整数字节
+  if (!Number.isSafeInteger(tenantMax) || tenantMax < 1) throw new Error("tenantMaxBytes 须为正整数（字节）");
   const devicePendingMax = o.devicePendingBytes ?? RELAY_DEFAULT_DEVICE_PENDING_BYTES;
   const waitMs = o.waitMs ?? RELAY_WAIT_MS;
   mkdirSync(join(o.dir, "t"), { recursive: true, mode: 0o700 });
@@ -1041,6 +1045,9 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   return Object.assign(server, {
     sweep,
     instance,
+    metrics() {
+      return { tenant_max_bytes: tenantMax, tenants: [...tenants.values()].map((t) => ({ tid: t.tid, bytes: t.bytes })).sort((a, b) => a.tid.localeCompare(b.tid)) };
+    },
     tenant(tid: string) {
       const t = tenants.get(tid);
       if (!t) return null;

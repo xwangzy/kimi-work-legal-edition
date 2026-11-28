@@ -22,6 +22,7 @@
  *   //   用于纯公网 IP 部署且云主机连不回自己的公网 IP（回环 NAT）时，见 scripts/lib/cp-connect.mjs
  *   "seat_keys_file": "seat-public-keys.json",          // 席位令牌验签公钥（控制面以外的角色）
  *   "data_dir": "...",                                  // 分发、支持、通知、中继的存储根；控制面的状态与审计也放这里
+ *   "tenant_max_bytes": 53687091200,                    // 只限中继（第 74 批）：每个律所的存储上限，字节；缺省 50 GiB
  *   // 控制面（v9.3 A-8：控制面进程不持签名私钥，配了 envelope_key / seat_key 即拒绝启动；一律经签名服务）：
  *   "signer": { "url": "https://cp-signer:8443", "client_cert_file": "...", "client_key_file": "...", "ca_file": "...", "servername": "cp-signer" },
  *   "state_key_file": "...",                             // 32 字节十六进制
@@ -86,7 +87,7 @@
 import { createHash, createPrivateKey, createPublicKey, hkdfSync, randomBytes, X509Certificate } from "node:crypto";
 import { hostname } from "node:os";
 import { createServer as createHttpsServer } from "node:https";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer as createHttpServer } from "node:http";
@@ -110,6 +111,13 @@ try {
 }
 const ROLES = ["control-plane", "cp-signer", "gateway", "search", "dist", "support", "notify", "relay"];
 if (!ROLES.includes(cfg.role)) fail(`role 须为 ${ROLES.join(" / ")}`);
+// 第 74 批（C-5）：中继每租户上限（字节；缺省 50 GiB）——启动最先核对（不等订阅控制面）；下限 64 MiB、上限 1 PiB，防手误；别的角色写了也拒绝（写错文件）
+const TENANT_MAX_MIN = 64 * 1024 ** 2;
+const TENANT_MAX_MAX = 1024 ** 5;
+if (cfg.tenant_max_bytes !== undefined) {
+  if (cfg.role !== "relay") fail("tenant_max_bytes 只用于共享中继（relay.json）");
+  if (!Number.isSafeInteger(cfg.tenant_max_bytes) || cfg.tenant_max_bytes < TENANT_MAX_MIN || cfg.tenant_max_bytes > TENANT_MAX_MAX) fail("tenant_max_bytes 须为 67108864（64 MiB）～ 1125899906842624（1 PiB）之间的整数字节");
+}
 const read = (f, what) => {
   if (typeof f !== "string" || !f) fail(`缺少 ${what}`);
   try {
@@ -757,7 +765,32 @@ if (cfg.role === "cp-signer") {
     };
   } else {
     const ra = await import(join(root, "services/relay-api/src/index.ts"));
-    svc = ra.createRelayApi({ dir: dataDir("relay"), keys: seatKeys, feed, ...(opsGuard ? { opsGuard } : {}) });
+    // 第 74 批（C-5）：每租户上限可配（tenant_max_bytes，字节；缺省 50 GiB；启动最先已核对过范围）
+    const tenantMaxBytes = cfg.tenant_max_bytes;
+    const relayDir = dataDir("relay");
+    const relay = ra.createRelayApi({ dir: relayDir, keys: seatKeys, feed, ...(opsGuard ? { opsGuard } : {}), ...(tenantMaxBytes ? { tenantMaxBytes } : {}) });
+    svc = relay;
+    // 第 74 批（C-5）：容量与水位（只在指标监听上，回环或带令牌；只有租户编号与字节数，不带事项编号）
+    serviceMetrics = () => {
+      const m = relay.metrics();
+      let disk = null;
+      try {
+        const st = statfsSync(relayDir);
+        disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize };
+      } catch {
+        disk = null;
+      }
+      return [
+        { name: "kwl_relay_tenant_bytes", help: "每个租户在中继上存的密文字节数（含未登记的块；不分事项）", type: "gauge", values: m.tenants.map((t) => [{ tid: t.tid }, t.bytes]) },
+        { name: "kwl_relay_tenant_max_bytes", help: "每租户存储上限（relay.json 的 tenant_max_bytes；写满回 507 tenant_storage_full）", type: "gauge", values: [[{}, m.tenant_max_bytes]] },
+        ...(disk
+          ? [
+              { name: "kwl_relay_disk_free_bytes", help: "中继数据目录所在磁盘的可用字节", type: "gauge", values: [[{}, disk.free]] },
+              { name: "kwl_relay_disk_total_bytes", help: "中继数据目录所在磁盘的总字节", type: "gauge", values: [[{}, disk.total]] },
+            ]
+          : []),
+      ];
+    };
   }
 }
 
