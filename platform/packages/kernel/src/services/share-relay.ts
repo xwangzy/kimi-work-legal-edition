@@ -1393,6 +1393,21 @@ export class ShareRelaySync {
     }
   }
 
+  /**
+   * 第 74 批（D-315）：接手控制——当前控制成员已离开团队（控制面签名订阅的离开名单）或他的电脑全部吊销时，经闸门调用中继的接手接口，
+   * 成功后记下本人为控制成员（本机随之是这个事项的处置者：补包裹、轮换恢复）。回复丢失原样重试：中继对已是控制成员的调用者回成功。
+   * 失败抛出中继或闸门的原因代码（旧中继没有这条接口：not_found）。
+   */
+  async claimControl(matterId: string): Promise<{ controller: string; previous: string | null }> {
+    const why = this.blocked();
+    if (why) throw new RelayError(why);
+    const gen = this.d.db.get<{ gen: number }>(`SELECT gen FROM relay_matters WHERE matter_id = ?`, [matterId])?.gen ?? 0;
+    const r = await this.call({ step: "control_claim", matter_id: matterId, gen, instance: this.kv("instance") ?? "" });
+    const controller = String(r.json?.controller ?? "");
+    this.noteMatter(matterId, { known: true, controller });
+    return { controller, previous: typeof r.json?.previous === "string" ? r.json.previous : null };
+  }
+
   /** 重新取该事项的历史（第 12 批“本机重新引导该事项”之后）。 */
   refetchHistory(matterId: string): void {
     this.d.db.run(`UPDATE relay_matters SET history_state = 'pending', history_cursor = 0, history_next_at = NULL, history_attempts = 0 WHERE matter_id = ?`, [matterId]);

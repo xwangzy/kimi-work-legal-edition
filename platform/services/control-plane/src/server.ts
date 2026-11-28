@@ -104,6 +104,7 @@ import {
   type CpEnvelope,
   type DeviceRevocationNotice,
   type DirectoryBody,
+  type DepartedReason,
   type FirmConnectorDoc,
   type FirmPolicyDoc,
   type GatewayFeedBody,
@@ -290,6 +291,11 @@ export interface TenantRecord {
   account_device_ca?: { kid: string; public_key_pem: string; since: string } | null;
   /** 第 66 批：律所公钥包（恢复托管公钥 + 律所根签名；公开数据）——创始设备开通或登记时上传，控制面下发给个人账号的新电脑。 */
   firm_bundle?: FirmBundle | null;
+  /**
+   * 第 74 批（v1.9.0，D-313）：离开团队的成员（成员编号 → 控制面第一次看到他离开的时刻与原因），按账号现状核对（syncDeparted）。
+   * 随签名设备目录（departed_members）与网关订阅下发；重新启用即撤出。普通对象（按 ...t 原样落盘）：只回滚代码到 1.8.0 时随状态原样读回、写回，不被使用。
+   */
+  departed?: Record<string, { at: string; reason: DepartedReason }>;
 }
 
 /** 第 72 批（契约 §1）：团队邀请。码 16 位（人读格式 XXXX-XXXX-XXXX-XXXX），只在发出时返回一次明文，存 HMAC。 */
@@ -891,8 +897,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }
     }
   }
+  /** 第 74 批（D-313）：离开名单按账号现状核对（定义在下面 syncDepartedAll；构造完成前为 null）。 */
+  let departedSync: (() => void) | null = null;
   /** 状态有变化（或 force 且 nonce 有变化）即写盘；失败则回滚到上次写成的状态并抛 500。 */
   const persistNow = (force = false): void => {
+    // 第 74 批（D-313）：每次落盘前按账号现状核对离开名单（移出、退出、停用、启用，以及平台直接改账号状态），有变化即目录与订阅版本 +1，与这次的改动一起写盘
+    departedSync?.();
     if (!o.stateStore) return;
     const state = stateOnly();
     if (state === lastSavedState && !(force && (noncesDirty || smsStats.dirty))) return;
@@ -1551,6 +1561,44 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return "disabled";
   };
   /**
+   * 第 74 批（v1.9.0，D-313）：离开团队的成员按账号现状核对（与团队名单同一口径：rosterStatusOf 不是 active 的）。
+   * - 新离开的记下第一次看到的时刻；原因变了（例如移出后又被平台停用）只改原因、不改时刻；重新启用的撤出；
+   * - 有任何变化：该租户目录版本 +1、订阅版本 +1（客户端只认更高版本的目录——不会把旧名单当新的；回放的旧目录照旧被拒）。
+   * 只依据账号状态，不吊销任何设备（D-313：停用可随时启用）。调用点：每次落盘前（persistNow）、签目录与订阅之前。
+   */
+  const syncDeparted = (t: TenantRecord, members: AccountRecord[]): boolean => {
+    const cur = t.departed ?? {};
+    const next: Record<string, { at: string; reason: DepartedReason }> = {};
+    for (const a of members) {
+      const st = rosterStatusOf(a);
+      if (st === "active") continue;
+      const uid = uidOfAccount(a);
+      const was = cur[uid];
+      next[uid] = { at: was?.at ?? iso(), reason: st };
+    }
+    const keys = Object.keys(next).sort();
+    const same = keys.length === Object.keys(cur).length && keys.every((k) => cur[k]?.at === next[k]!.at && cur[k]?.reason === next[k]!.reason);
+    if (same) return false;
+    t.departed = Object.fromEntries(keys.map((k) => [k, next[k]!]));
+    t.directoryVersion += 1;
+    feedVersion += 1;
+    return true;
+  };
+  const syncDepartedAll = (): void => {
+    const byTid = new Map<string, AccountRecord[]>();
+    for (const a of accounts.values()) {
+      const l = byTid.get(a.tid);
+      if (l) l.push(a);
+      else byTid.set(a.tid, [a]);
+    }
+    for (const t of tenants.values()) if (t.departed || byTid.has(t.tid)) syncDeparted(t, byTid.get(t.tid) ?? []);
+  };
+  /** 目录与订阅里的离开名单（按成员编号排序）。 */
+  const departedList = (t: TenantRecord): { uid: string; at: string; reason: DepartedReason }[] =>
+    Object.entries(t.departed ?? {})
+      .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+      .map(([uid, v]) => ({ uid, at: v.at, reason: v.reason }));
+  /**
    * 第 72 批（安全审查 P0-2）：设备签名请求的有效角色——账号存在时取证书角色与账号当前角色中较低者（被降级的管理员，其电脑即刻失去管理权限）；
    * 账号已停用 / 已移出团队（或这个人被平台停用）一律 403；没有账号的历史成员照旧看证书。设备记录不吊销（契约原样），只是不再有管理权限。
    */
@@ -1621,7 +1669,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const signingBytesOf = (d: DraftRecord): Buffer => (d.kind === "policy" ? policySigningBytes(d.doc as FirmPolicyDoc) : connectorSigningBytes(d.doc as FirmConnectorDoc));
 
   // 签发与到期取同一时刻（复核 S6-C01：两次取时钟跨过毫秒边界时有效期多 1 毫秒，客户端按“有效期超过 30 天”拒收）
-  const directoryBody = (t: TenantRecord, iat = now()): DirectoryBody => ({
+  const directoryBody = (t: TenantRecord, iat = now()): DirectoryBody => {
+    // 第 74 批（D-313）：先按账号现状核对离开名单（有变化即版本 +1，随这次回复写盘）
+    syncDeparted(t, [...accounts.values()].filter((a) => a.tid === t.tid));
+    return directoryBodyOf(t, iat);
+  };
+  const directoryBodyOf = (t: TenantRecord, iat: number): DirectoryBody => ({
     tid: t.tid,
     version: t.directoryVersion,
     issued_at: iso(iat),
@@ -1632,9 +1685,13 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       ...[...t.preRevoked].map(([device_id, r]) => ({ device_id, revoked_at: r.revoked_at })),
     ],
     revoked_seats: [...t.seatsByUser.values()].filter((s) => s.revoked_at).map((s) => s.sid),
+    departed_members: departedList(t),
   });
 
   const feedBody = (): GatewayFeedBody => {
+    // 第 74 批（D-313）：先按账号现状核对离开名单（有变化即订阅版本 +1）
+    syncDepartedAll();
+    const departedMembers: NonNullable<GatewayFeedBody["departed_members"]> = [];
     const revokedDevices: GatewayFeedBody["revoked_devices"] = [];
     const revokedSeats: string[] = [];
     const matters: GatewayFeedBody["matters"] = [];
@@ -1644,6 +1701,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       for (const id of t.preRevoked.keys()) revokedDevices.push({ tid: t.tid, device_id: id });
       for (const s of t.seatsByUser.values()) if (s.revoked_at) revokedSeats.push(s.sid);
       for (const m of t.anon.values()) matters.push({ ...m, tid: t.tid });
+      for (const x of departedList(t)) departedMembers.push({ tid: t.tid, uid: x.uid });
       // 放宽类策略按当前吊销集重算管理员签名是否仍够门限（复核 S9B-07：与客户端 signers_insufficient 回退同一口径）
       const live = t.policy && Date.parse(t.policy.doc.expires_at) > now() ? t.policy : null;
       // 与客户端同一口径（复核 S9B-18）：证书按策略签发时刻核验（之后到期不影响已签的策略），只按吊销集重算
@@ -1656,7 +1714,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         share_relay: pol.share_relay === "allow" ? "allow" : "deny",
       });
     }
-    return { version: feedVersion, issued_at: iso(), revoked_devices: revokedDevices, revoked_seats: revokedSeats, matters, policies, suspended_devices: suspendedDevices() };
+    return { version: feedVersion, issued_at: iso(), revoked_devices: revokedDevices, revoked_seats: revokedSeats, matters, policies, suspended_devices: suspendedDevices(), departed_members: departedMembers };
   };
 
   // ═══ 第 44 批：账号、会话、设备、路由、用量入账、告警 ═══
@@ -1820,6 +1878,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       throw new CpError(409, "sms_required_for_policy", "“注册必须验证手机号”要求短信通道可用：请先在短信设置里启用并配好凭据、签名与注册模板；或先关闭这一项再停用短信");
   };
   const uidOfAccount = (a: AccountRecord) => `usr_${a.tid.slice(4)}_${a.member_slug}`;
+  // 第 74 批：离开名单的核对用到 uidOfAccount——在它定义之后才接到 persistNow 上
+  departedSync = syncDepartedAll;
   // ─── 第 72 批（D-305，契约 §1～§2）：一个人（主账号）、多个工作空间（主账号 + 关联账号）───
   /** 主账号（人）：关联账号指向的主账号；主账号自身即人。 */
   const primaryOf = (a: AccountRecord): AccountRecord => (a.person ? (accounts.get(a.person) ?? a) : a);
@@ -5017,9 +5077,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 73 批（v1.8.0）：features 追加 team_roster（GET /v1/team/roster：团队成员可读的同事名单）
     // 第 74 批（v1.9.0，D-316）：features 追加 member_handover（POST /v1/me/offboarding 上报交接计数；成员行带 handover；移出时计数 > 0 要 waive_handover）
     // 第 74 批（v1.9.0，D-317）：features 追加 team_exit_studio（离开团队时没有别的工作空间的人自动有个人工作室；/v1/teams/leave 不再回 no_other_workspace）
+    // 第 74 批（v1.9.0，D-313）：features 追加 departed_members（签名设备目录与网关订阅带离开团队的成员）
     if (method === "GET" && p === "/v1/meta") {
       const pol = registrationPolicy();
-      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
+      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
     }
     if (p.startsWith("/v1/me/") || p.startsWith("/v1/firm/") || p === "/v1/workspace/upgrade" || p.startsWith("/v1/team/") || p.startsWith("/v1/teams/")) return memberRoute(req, res, method, path, p, url, raw);
 

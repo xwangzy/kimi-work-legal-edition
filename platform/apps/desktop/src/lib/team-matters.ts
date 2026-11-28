@@ -180,7 +180,9 @@ export function memberName(m: Pick<MatterMemberRow, "name" | "user_id">): string
  * 成员行的小字（D-308）：已离开团队 / 电脑还不能接收（长句）；自己、能接收的不写。纯函数。
  * 所内没开通同步时那一句在列表上方说（syncNotice），这里不重复。
  */
-export function memberRowNote(m: Pick<MatterMemberRow, "departed" | "can_receive" | "is_me" | "seat">): { text: string; tone: "off" | "quiet"; /** 没有名额：看页面的人是团队管理员时给“去分配 →”。 */ assign?: boolean } | null {
+export function memberRowNote(m: Pick<MatterMemberRow, "departed" | "can_receive" | "is_me" | "seat"> & Partial<Pick<MatterMemberRow, "matter_role" | "departed_confirmed">>): { text: string; tone: "off" | "quiet"; /** 没有名额：看页面的人是团队管理员时给“去分配 →”。 */ assign?: boolean } | null {
+  // 第 74 批（K-3）：已离开的负责人——中软还没确认他离开时如实说要等确认（确认后行尾才有“从事项移出…”）
+  if (m.departed && m.matter_role === "owner" && m.departed_confirmed === false) return { text: "他已离开团队：这台电脑收到中软的确认后，就能把他从事项移出。", tone: "off" };
   // 设计评分第一轮 T10：已离开的行补一句后果（他现在收不到新内容的前提是移出；已有的不收回）
   if (m.departed) return { text: "他已离开团队：建议从事项移出，此后的新内容就不会再给他；他电脑上已有的内容不会被收回。", tone: "off" };
   if (m.is_me) return null;
@@ -264,10 +266,15 @@ export const TEAM_SHARE_UNAVAILABLE_TEXT = "团队共享暂时用不了，不影
 /**
  * 我是负责人、但这台电脑现在不能调整成员时的一句（内核 can_manage = false）：最先同步这个事项的是另一位负责人 / 负责人暂时无法确认 / 已结案。纯函数。
  */
-export function manageBlockedText(v: { is_owner: boolean; can_manage?: boolean; relay_controller?: string | null; members: readonly Pick<MatterMemberRow, "user_id" | "name" | "is_me">[] }, closed: boolean): string | null {
+export function manageBlockedText(
+  v: { is_owner: boolean; can_manage?: boolean; relay_controller?: string | null; takeover?: { available: boolean } | null; members: readonly Pick<MatterMemberRow, "user_id" | "name" | "is_me">[] },
+  closed: boolean,
+): string | null {
   if (!v.is_owner) return null;
   if (closed) return "事项已结案（只读）：不能再加同事、改角色或移出。";
   if (v.can_manage !== false) return null;
+  // 第 74 批（U-3）：负责同步的同事已离开团队——由“由你接手同步管理…”那一条说（takeoverOffer），这里不再叫人去找已离开的人
+  if (v.takeover?.available) return null;
   const ctl = v.relay_controller ? v.members.find((m) => m.user_id === v.relay_controller && !m.is_me) : null;
   if (ctl) return `这个事项的同事名单由${memberName(ctl)}管理：要加人、改角色或移出，请找他。`;
   return "这台电脑暂时不能调整这个事项的成员（负责人暂时无法确认，或还在等第一次同步）：联网同步一次后再试。";
@@ -290,6 +297,69 @@ export function removeQuestion(name: string): string {
 }
 export function removeResult(name: string): string {
   return `已移出${name}：他的电脑拿不到这个事项此后的新内容。`;
+}
+
+/**
+ * 第 74 批（U-2，K-3）：负责人行能不能“从事项移出…”——这台电脑能调整成员、不是自己、他是负责人、已离开团队且中软已确认（departed_confirmed）。
+ * 在用的负责人照旧不能移出（D-308）；只有名单说离开、中软还没确认时不给（内核也拒：名单只能收紧）。纯函数。
+ */
+export function departedOwnerRemovable(m: Pick<MatterMemberRow, "is_me" | "matter_role" | "departed" | "departed_confirmed">, manage: boolean): boolean {
+  return manage && !m.is_me && m.matter_role === "owner" && m.departed && m.departed_confirmed === true;
+}
+/** 第 74 批（U-2）：把已离开团队的负责人从事项移出——确认框一句（写明会换新密钥、他电脑上已有的副本收不回）。纯函数。 */
+export function removeDepartedOwnerQuestion(name: string): string {
+  return `从事项移出${name}？他已离开团队；移出后会换新密钥，他电脑上已有的副本收不回。`;
+}
+export function removeDepartedOwnerResult(name: string): string {
+  return `已把${name}移出这个事项，并换了新密钥：他的电脑拿不到此后的新内容。`;
+}
+
+/**
+ * 第 74 批（U-3，D-315）：负责同步的同事已离开团队、我是负责人——“由你接手同步管理…”一步确认。不能接手（不是负责人、结案、内核没给）为 null。
+ * 律师层不讲中继、控制成员、纪元：只说“同事之间同步由谁管理”“接手后在你的电脑上做”。纯函数。
+ */
+export function takeoverOffer(
+  v: { is_owner: boolean; takeover?: { available: boolean; controller_user_id: string; controller_name: string | null; confirmed: boolean } | null; members: readonly Pick<MatterMemberRow, "user_id" | "name">[] },
+  closed: boolean,
+): { text: string; action: string; question: string; confirm: string } | null {
+  const t = v.takeover;
+  if (!v.is_owner || closed || !t?.available) return null;
+  const row = v.members.find((m) => m.user_id === t.controller_user_id);
+  const named = (t.controller_name ?? "").trim();
+  const who = named && !/^usr_/.test(named) ? named : row ? memberName(row) : "负责同步的同事";
+  return {
+    text: `这个事项的同事之间同步由${who}管理，他已离开团队：由你接手后，就能在你的电脑上加人、改角色或移出。`,
+    action: "由你接手同步管理…",
+    question: `由你接手同步管理？之后这个事项的加人、移出、换新密钥都在你的电脑上做；${who}已离开团队，接手后可以把他从事项移出。`,
+    confirm: "确定接手",
+  };
+}
+/**
+ * 第 74 批（D-313）：设置 → 团队 → 协作与离开 →“离所同事”的说法——内核起也列出团队体系里已离开团队的人（电脑并没有停用），
+ * 不能再一律说“电脑都已停用”。reason：removed 被移出团队 / left 退出团队 / disabled 账号已停用 / devices_stopped 电脑都已停用（旧律所体系）。纯函数。
+ */
+export type DepartedItemReason = "removed" | "left" | "disabled" | "devices_stopped";
+export function departedItemTag(reason: DepartedItemReason | null | undefined, removedFromFirm: boolean): string {
+  if (reason === "removed") return "（已被移出团队）";
+  if (reason === "left") return "（已退出团队）";
+  if (reason === "disabled") return "（账号已停用）";
+  return removedFromFirm ? "（已移出律所）" : "（电脑都已停用）";
+}
+export function departedLead(items: readonly { reason?: DepartedItemReason | null }[]): string {
+  const team = items.some((x) => x.reason && x.reason !== "devices_stopped");
+  const stopped = items.some((x) => !x.reason || x.reason === "devices_stopped");
+  if (team && !stopped) return "下面这些同事已离开团队，但还在你负责的事项里：把他们从事项移出，此后的新内容就不会再给他们；他们电脑上已有的副本收不回。";
+  if (team) return "下面这些同事已离开团队或电脑都已停用，但还在你负责的事项里：确认后移出，此后的新内容就不会再给他们；他们电脑上已有的副本收不回。";
+  return "下面这些同事的电脑都已停用，但还在你负责的事项里。确认他已离所后移出：移出后，他手里的旧电脑拿不到此后的新内容。";
+}
+/** 离所同事一行的确认：团队体系里已离开的人用 U-2 同一句（会换新密钥）；电脑都已停用的照旧问“确认已离所”。纯函数。 */
+export function departedItemQuestion(name: string, reason: DepartedItemReason | null | undefined): { question: string; confirm: string } {
+  if (reason && reason !== "devices_stopped") return { question: removeDepartedOwnerQuestion(name), confirm: "从事项移出" };
+  return { question: `确认 ${name} 已离所？移出后他的旧电脑拿不到此后的新内容；如果他只是在换电脑，等新电脑到位后再把他加回来。`, confirm: "已离所，移出" };
+}
+
+export function takeoverResult(name: string | null): string {
+  return name ? `已由你接手同步管理：现在可以把${name}从事项移出。` : "已由你接手同步管理：现在可以在这台电脑上加人、改角色或移出。";
 }
 
 /**
@@ -367,7 +437,33 @@ export function teamFaultOf(e: unknown): { code: string | null; reason: string |
  * 同事名单由别人管理 / 规则要更新 / 正在确认由谁管理 / 状态异常 / 管理人已不是负责人 / 管理人电脑都已停用 / 不能给管理人降角色 /
  * 负责人暂时确认不了 / 成员事件不成立 / 这台电脑还没拿到最新内容。
  */
-const KERNEL_LAWYER_REASONS = new Set(["viewer_read_only", "removed_from_matter", "relay_policy_stale", "relay_controller_pending", "relay_state_broken", "relay_controller_not_owner", "relay_controller_departed", "relay_controller_role_change", "owner_unverifiable", "member_event_invalid", "own_wrap_missing", "consent_refused", "strict"]);
+const KERNEL_LAWYER_REASONS = new Set([
+  "viewer_read_only",
+  "removed_from_matter",
+  "relay_policy_stale",
+  "relay_controller_pending",
+  "relay_state_broken",
+  "relay_controller_not_owner",
+  "relay_controller_departed",
+  "relay_controller_role_change",
+  "owner_unverifiable",
+  "member_event_invalid",
+  "own_wrap_missing",
+  "consent_refused",
+  "strict",
+  // 第 74 批（K-3 / D-315）：移出已离开的负责人、接手同步管理的拒绝原因（内核原句是律师层的话）
+  "departed_unsigned",
+  "no_other_owner",
+  "controller_active",
+  "claimer_not_reader",
+  "relay_claim_unsupported",
+  "feed_stale",
+  "sync_alert",
+]);
+/** 第 74 批：原句里带“换新密钥”（律师层允许的说法）的原因——兜底替换会把含“密钥”的原句换成通用失败句，这里直接给律师层原句。 */
+const DEPARTED_REASON_TEXT: Readonly<Record<string, string>> = {
+  departed_unconfirmed: "他已离开团队：确认后才能把他从事项移出——移出后会换新密钥，他电脑上已有的副本收不回。",
+};
 
 const SCOPE_UNAVAILABLE_TEXT: Readonly<Record<string, string>> = {
   personal_workspace: "个人空间里的事项只在你自己的电脑上：要设为团队共享，请先切换到团队空间。",
@@ -409,6 +505,9 @@ export function teamFaultText(e: unknown): string {
   if (f.reason === "not_enabled") return "同事之间同步还没开通：请先开通。";
   // 同事名单由别人管理（经中软同步的事项，只有最先同步它的负责人能调整成员）：写“由某某管理”，与成员页表尾同一说法
   if (f.reason === "relay_controller_other" && f.manager) return `这个事项的同事名单由${f.manager}管理：要加人、改角色或移出，请找他。`;
+  // 第 74 批（U-3）：负责同步的同事已离开团队——指向“由你接手同步管理”，不叫人去找已离开的人、不叫联系客服
+  if (f.reason === "relay_controller_departed") return `这个事项的同事之间同步由${f.manager ?? "一位已离开团队的同事"}管理，他已离开团队：请先在事项成员里点“由你接手同步管理…”。`;
+  if (f.reason && DEPARTED_REASON_TEXT[f.reason]) return DEPARTED_REASON_TEXT[f.reason]!;
   // 其余已知原因：内核原句就是律师层的话（仍过一遍兜底替换）
   if (f.reason && (KERNEL_LAWYER_REASONS.has(f.reason) || f.reason === "relay_controller_other") && f.message) return lawyerize(null, f.message);
   return lawyerize(f.code, f.message);

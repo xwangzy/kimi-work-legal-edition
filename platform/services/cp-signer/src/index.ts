@@ -119,6 +119,8 @@ export function checkEnvelopeBody(kind: EnvelopeKind, body: unknown, reqNow: num
       if (!Array.isArray(body.devices) || !body.devices.every((d) => isObj(d) && typeof d.deviceId === "string" && DEVICE_ID_PATTERN.test(d.deviceId))) return "directory_devices_invalid";
       if (!Array.isArray(body.revoked_devices) || !body.revoked_devices.every((d) => isObj(d) && typeof d.device_id === "string" && Number.isFinite(t(d.revoked_at)))) return "directory_revoked_invalid";
       if (!Array.isArray(body.revoked_seats) || !body.revoked_seats.every((x) => typeof x === "string")) return "directory_revoked_invalid";
+      // 第 74 批（v1.9.0，D-313）：离开团队的成员（可缺省：1.8.0 的控制面不带）
+      if (body.departed_members !== undefined && (!Array.isArray(body.departed_members) || !body.departed_members.every((d) => isObj(d) && typeof d.uid === "string" && typeof d.reason === "string" && Number.isFinite(t(d.at))))) return "directory_departed_invalid";
       return null;
     }
     case "kwl-tenant-salt": {
@@ -140,6 +142,7 @@ export function checkEnvelopeBody(kind: EnvelopeKind, body: unknown, reqNow: num
     case "kwl-gateway-feed": {
       if (!isObj(body) || !isInt(body.version) || !near(body.issued_at)) return "feed_malformed";
       for (const k of ["revoked_devices", "revoked_seats", "matters", "policies"]) if (!Array.isArray(body[k])) return "feed_malformed";
+      if (body.departed_members !== undefined && (!Array.isArray(body.departed_members) || !body.departed_members.every((d) => isObj(d) && typeof d.tid === "string" && typeof d.uid === "string"))) return "feed_malformed";
       return null;
     }
     case "kwl-device-revoked": {

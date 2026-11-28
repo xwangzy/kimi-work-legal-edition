@@ -34,6 +34,8 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   private shareRelay = new Set<string>();
   /** 暂停的设备（第 44 批）：每份订阅整体替换（不粘滞：重新登录即移出）。 */
   private suspended = new Set<string>();
+  /** 第 74 批（D-315）：离开团队的成员（租户 + 成员编号）；每份订阅整体替换（重新启用即撤出）。 */
+  private departed = new Set<string>();
   private lastOkAt = 0;
   private lastFetch = 0;
   private inflight: Promise<void> | null = null;
@@ -63,6 +65,19 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
 
   suspendedDevice(tid: string, deviceId: string): boolean {
     return this.suspended.has(`${tid}\u0000${deviceId}`);
+  }
+
+  /** 订阅此刻是否新鲜（最近一次成功取得在 maxStaleMs 之内，缺省 10 分钟）。 */
+  fresh(): boolean {
+    return this.lastOkAt !== 0 && Date.now() - this.lastOkAt <= (this.o.maxStaleMs ?? 10 * 60_000);
+  }
+
+  /**
+   * 第 74 批（D-315）：这位成员已离开团队（中继据此开放接手控制——放宽类判定，与 shareRelayAllowed 同一新鲜度要求：订阅过旧即按“没离开”）。
+   */
+  departedMember(tid: string, uid: string): boolean {
+    if (!this.fresh()) return false;
+    return this.departed.has(`${tid}\u0000${uid}`);
   }
 
   matter(tid: string, anon: string): AnonMatterSummary | null {
@@ -149,6 +164,9 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
       const suspended = new Set<string>();
       for (const d of Array.isArray(b.suspended_devices) ? b.suspended_devices : []) if (d && typeof d.tid === "string" && typeof d.device_id === "string") suspended.add(`${d.tid}\u0000${d.device_id}`);
       this.suspended = suspended;
+      const departed = new Set<string>();
+      for (const d of Array.isArray(b.departed_members) ? b.departed_members : []) if (d && typeof d.tid === "string" && typeof d.uid === "string") departed.add(`${d.tid}\u0000${d.uid}`);
+      this.departed = departed;
       this.supportUpload = supportUpload;
       this.shareRelay = shareRelay;
       this.lastOkAt = Date.now();

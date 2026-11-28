@@ -57,9 +57,49 @@ export interface DirectoryBody {
   devices: DeviceCertificate[];
   revoked_devices: { device_id: string; revoked_at: string }[];
   revoked_seats: string[];
+  /**
+   * 第 74 批（v1.9.0，D-313）：离开团队的成员（团队名单状态不是 active：被移出 / 本人退出 / 停用；与 GET /v1/team/roster 同一口径）。
+   * 重新启用即撤出（不粘滞）；名单有变化时目录版本 +1。只用于收紧（不再给他包新纪元、不选他做处置者），以及在册负责人移出已离开的负责人、
+   * 接手已离开成员的同步管理的依据。旧客户端（0.12.0 及以前）不认识这个字段、照常接受目录（目录摘要只算 version / devices / revoked_*）。
+   */
+  departed_members?: DepartedMember[];
 }
 
 export const DIRECTORY_MAX_TTL_MS = 30 * 24 * 3600 * 1000;
+
+// ─── 第 74 批（D-313）：离开团队的成员 ───
+
+export const DEPARTED_REASONS = ["removed", "left", "disabled"] as const;
+export type DepartedReason = (typeof DEPARTED_REASONS)[number];
+
+/**
+ * 离开团队的一位成员。uid = 成员编号（设备证书的 memberId、中继凭据的 uid、成员链里的 user）：`usr_<租户编号去掉 ten_>_<member_slug>`，
+ * 与控制面 uidOfAccount、内核 rosterUserId 同式。at = 控制面第一次看到他离开的时刻；reason：removed 被团队移出 / left 本人退出 / disabled 停用（团队或平台）。
+ */
+export interface DepartedMember {
+  uid: string;
+  at: string;
+  reason: DepartedReason;
+}
+
+const DEPARTED_UID_RE = /^usr_[A-Za-z0-9_-]{1,200}$/;
+/** 一份目录里至多收这么多条（团队席位远到不了；超出的不收）。 */
+export const DEPARTED_MAX = 20_000;
+
+/** 目录里的离开名单（纯函数）：不是数组 = 空；逐条核格式，不合格的丢掉；同一成员只取第一条。 */
+export function departedMembersOf(x: unknown): DepartedMember[] {
+  if (!Array.isArray(x)) return [];
+  const out: DepartedMember[] = [];
+  const seen = new Set<string>();
+  for (const r of x.slice(0, DEPARTED_MAX)) {
+    const e = r as Partial<DepartedMember> | null;
+    if (!e || typeof e !== "object" || typeof e.uid !== "string" || !DEPARTED_UID_RE.test(e.uid) || seen.has(e.uid)) continue;
+    if (!(DEPARTED_REASONS as readonly unknown[]).includes(e.reason) || typeof e.at !== "string" || !Number.isFinite(Date.parse(e.at))) continue;
+    seen.add(e.uid);
+    out.push({ uid: e.uid, at: e.at, reason: e.reason as DepartedReason });
+  }
+  return out;
+}
 
 /**
  * 安全码（第 02 篇 §9.11：成员设备公钥变更须核对安全码后才重新包裹）：签名与加密公钥的 SHA-256 → 6 组 5 位数字，
@@ -134,6 +174,11 @@ export interface GatewayFeedBody {
    * 不是吊销：重新登录即移出；网关对其席位令牌回 401 seat_session_inactive。旧网关忽略。
    */
   suspended_devices?: { tid: string; device_id: string }[];
+  /**
+   * 第 74 批（v1.9.0，D-313/D-315）：离开团队的成员（与签名设备目录同一份，只给租户与成员编号，不给原因与时刻）。
+   * 中继据此在“控制成员已离开”时开放接手（放宽类判定：订阅须新鲜）。每份订阅整体替换（重新启用即撤出）。旧服务忽略。
+   */
+  departed_members?: { tid: string; uid: string }[];
 }
 
 /** 网关与检索服务对控制面订阅的只读视图（订阅器在云端服务一侧实现：services/control-plane 的 GatewayFeedSubscriber）。 */
@@ -150,6 +195,13 @@ export interface GatewayFeedView {
   shareRelayAllowed?(tid: string): boolean;
   /** 设备是否因账号会话无效而暂停（第 44 批；没有实现 = 不暂停）。 */
   suspendedDevice?(tid: string, deviceId: string): boolean;
+  /**
+   * 第 74 批（D-315）：这位成员已离开团队（订阅里的离开名单；没有实现 = 不算离开）。用于放宽（中继开放接手控制）：
+   * 订阅不新鲜（超过 maxStaleMs 没成功取到）时一律返回 false。
+   */
+  departedMember?(tid: string, uid: string): boolean;
+  /** 第 74 批：订阅此刻是否新鲜（最近一次成功取得在 maxStaleMs 之内；没有实现 = 不新鲜）。 */
+  fresh?(): boolean;
   /** 按需刷新（单飞、限频）：遇到未知事项或级别不符时调用一次。 */
   refresh(): Promise<void>;
 }

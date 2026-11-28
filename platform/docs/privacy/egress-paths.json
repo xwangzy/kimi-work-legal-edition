@@ -90,6 +90,7 @@
         "/v1/relay/matters/{}",
         "/v1/relay/matters/{}/chunks/{}",
         "/v1/relay/matters/{}/control",
+        "/v1/relay/matters/{}/control/claim",
         "/v1/relay/matters/{}/have",
         "/v1/relay/matters/{}/segments",
         "/v1/relay/matters/{}/segments/{}"

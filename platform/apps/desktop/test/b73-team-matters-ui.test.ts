@@ -472,7 +472,8 @@ test("本批文案门禁：律师层不讲密钥、纪元、包裹、中继、�
   const visible = (s: string) =>
     [...s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1").matchAll(/"(?:[^"\\\n]|\\.)*"|`(?:[^`\\\n]|\\.)*`|>([^<>{}]*[一-鿿][^<>{}]*)</g)].map((m) => m[0]).filter((t) => /[一-鿿]/.test(t));
   for (const f of ["components/TeamMatter.tsx", "components/ShareRelayRow.tsx", "lib/team-matters.ts"]) {
-    const hits = visible(src(f)).filter((t) => /密钥|纪元|包裹|中继|证书|控制成员|律所根|签发钥|account_ca|firm_root|席位|私有|仅本人可见|已共享|权限|编辑者|查看者|协作：/.test(t) && !/^"(firm_root|account_ca)"$/.test(t));
+    // 第 74 批：“换新密钥 / 换了新密钥”是产品定的律师层说法（D-313 移出已离开的负责人、D-315 接手同步管理的确认与结果），不算研发词
+    const hits = visible(src(f)).filter((t) => /密钥|纪元|包裹|中继|证书|控制成员|律所根|签发钥|account_ca|firm_root|席位|私有|仅本人可见|已共享|权限|编辑者|查看者|协作：/.test(t.replace(/换了?新密钥/g, "")) && !/^"(firm_root|account_ca)"$/.test(t));
     assert.deepEqual(hits, [], f);
   }
   // 反向对照：门禁本身会拦
@@ -528,7 +529,8 @@ test("接线：事项页胶囊、常驻“事项成员”标签、“⋯ → 和
   // 设计评分第一轮 T10：人数只数在团队里的；已离开的角色列写“已离开团队”、按钮写“从事项移出”；浮层角色列写“已离开”并另计人数
   assert.match(tm, /事项成员 <span className="team-count">\{counts\.active\}<\/span>/);
   assert.match(tm, /\{m\.departed \? "已离开团队" : matterRoleLabel\(m\.matter_role\)\}/);
-  assert.match(tm, /\{m\.departed \? "从事项移出" : "移出"\}/);
+  // 第 74 批（U-2）：已离开团队、中软已确认的负责人行写“从事项移出…”（带确认）；其余照旧
+  assert.match(tm, /\{departedOwner \? "从事项移出…" : m\.departed \? "从事项移出" : "移出"\}/);
   assert.match(tm, /const t = teamPillText\(view \? counts\.active : null\);/);
   assert.match(tm, /\{m\.departed \? "已离开" : matterRoleLabel\(m\.matter_role\)\}/);
   assert.doesNotMatch(tm, /另有 \{counts\.departed\} 人已离开团队/, "11c T10：已离开的人已列出，底部不再另说");
@@ -536,7 +538,8 @@ test("接线：事项页胶囊、常驻“事项成员”标签、“⋯ → 和
   assert.match(tm, /<button type="button" className="mm-remove"/);
   assert.match(css0(), /\.mm-remove:hover:not\(:disabled\) \{ color: var\(--status-danger-text\); background: var\(--status-danger-bg\); \}/);
   assert.match(tm, /\{manage && \(\s*<button type="button" className="btn-ghost btn-sm mm-add"/);
-  assert.match(tm, /const removable = manage && !m\.is_me && m\.matter_role !== "owner";/, "负责人行不给移出");
+  // 第 74 批（U-2，K-3）：在用的负责人行照旧不给移出；已离开团队、中软已确认的负责人行例外（departedOwnerRemovable）
+  assert.match(tm, /const removable = \(manage && !m\.is_me && m\.matter_role !== "owner"\) \|\| departedOwner;/, "负责人行不给移出（已离开的除外）");
   assert.match(tm, /role="alertdialog"[\s\S]{0,200}removeQuestion\(name\)/, "原位两步：后果写在行内");
   assert.match(tm, /className="btn-danger-solid btn-sm"/);
   assert.match(tm, /\{!owner && <p className="mm-foot">\{ownerHint\(rows\)\}<\/p>\}/);

@@ -10,6 +10,7 @@
  *   ⑥ 取块 `GET /v1/relay/matters/<事项>/chunks/<cid>`（**闸门按收到的字节重算摘要**，与 cid 不符即判失败——云端不能换内容）；
  *   ⑦ 控制成员移交 `POST /v1/relay/matters/<事项>/control`（第 12 批；只有接收者的成员编号与重置代数、实例编号）；
  *   ⑧ 删除中软上的副本 `DELETE /v1/relay/matters/<事项>`（第 74 批，D-320；没有请求体，只有随机事项编号——负责人删除事项、本机已擦除之后才发）。
+ *   ⑨ 接手控制 `POST /v1/relay/matters/<事项>/control/claim`（第 74 批 D-315：控制成员已离开团队时由在册负责人接手；只有重置代数与实例编号）。
  * 凭据是控制面签发的**只限中继**的短期凭据（受众 relay），由内核随请求交来，闸门核对形态与载荷里的受众后附上；
  * 不跟随跳转；响应有上限；闸门不解析、不记录块内容。
  */
@@ -40,7 +41,9 @@ export type ShareRelayRequest =
   | { step: "get_chunk"; credential: string; matter_id: string; cid: string }
   | { step: "control"; credential: string; matter_id: string; to: string; gen: number; instance: string }
   /** 第 74 批（D-320）：负责人删除事项时删掉中软上的副本（只有当前控制成员可以；中继写墓碑、删块、压缩登记）。 */
-  | { step: "delete"; credential: string; matter_id: string };
+  | { step: "delete"; credential: string; matter_id: string }
+  /** 第 74 批（D-315）：接手控制（控制成员已离开团队时）。 */
+  | { step: "control_claim"; credential: string; matter_id: string; gen: number; instance: string };
 /** 取块时 body_b64 是块字节（已核对摘要）；其余请求 body 是响应 JSON 文本。 */
 export type ShareRelayResult = { ok: true; status: number; body: string; body_b64?: string } | { ok: false; reason: string };
 
@@ -109,6 +112,11 @@ export function shareRelayAllowed(r: unknown): string | null {
     case "delete":
       if (!keysAre(x, "credential,matter_id,step")) return "relay_request_invalid";
       return midOk ? null : "relay_matter_invalid";
+    case "control_claim":
+      if (!keysAre(x, "credential,gen,instance,matter_id,step")) return "relay_request_invalid";
+      if (!midOk) return "relay_matter_invalid";
+      if (typeof x.gen !== "number" || !Number.isSafeInteger(x.gen) || x.gen < 0) return "relay_request_invalid";
+      return typeof x.instance === "string" && /^([0-9a-f]{24})?$/.test(x.instance) ? null : "relay_request_invalid";
     case "changes":
       if (!keysAre(x, "credential,since,step,wait")) return "relay_request_invalid";
       return cursorOk(x.since) && typeof x.wait === "boolean" ? null : "relay_cursor_invalid";
@@ -191,6 +199,10 @@ export async function relayShare(
     case "delete":
       path = `/v1/relay/matters/${req.matter_id}`;
       init = { method: "DELETE", headers: auth };
+      break;
+    case "control_claim":
+      path = `/v1/relay/matters/${req.matter_id}/control/claim`;
+      init = { method: "POST", headers: json, body: JSON.stringify({ gen: req.gen, instance: req.instance }) };
       break;
     case "changes":
       path = `/v1/relay/changes/${req.since}${req.wait ? "/wait" : ""}`;

@@ -63,7 +63,8 @@ test("接线：右上“⋯”只在 canTransferOwner 时出现；弹窗两步�
   assert.match(tm, /autoFocus disabled=\{busy\} onClick=\{\(\) => setStep\("pick"\)\}>\s*返回/, "第二步默认焦点在“返回”");
   assert.match(tm, /\{busy \? "正在继续…" : "继续"\}/);
   // 负责人行的“移出”按钮口径不动（另一位开发人负责）
-  assert.match(tm, /const removable = manage && !m\.is_me && m\.matter_role !== "owner";/);
+  // D1a（U-2）合并后：负责人行只在“中软已确认他离开”时给移出；转让流程不改这一行
+  assert.match(tm, /const removable = \(manage && !m\.is_me && m\.matter_role !== "owner"\) \|\| departedOwner;/);
   assert.match(src("api.ts"), /transferOwner: \(matterId: string, toUser: string, myRoleAfter: "editor" \| "viewer"\) => invoke<OwnerTransferResult>\("matters\.owner_transfer"/);
   assert.match(src("styles-team-matters.css"), /\.mm-more-menu \{ position: absolute;/);
 });
