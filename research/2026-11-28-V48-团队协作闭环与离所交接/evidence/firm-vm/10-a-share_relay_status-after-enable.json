@@ -1,0 +1,25 @@
+{
+ "relay_configured": true,
+ "state": "pending_second_signature",
+ "closed": false,
+ "closed_at": null,
+ "expires_at": null,
+ "days_left": null,
+ "expiring": null,
+ "can_manage": true,
+ "threshold": 2,
+ "signatures": 1,
+ "pending": {
+  "draft_id": "drf_6a1024390e25aedc",
+  "kind": "enable",
+  "digest": "yzeEuY8L-9NR8FJ0fobG1QZaQ5ThWL9HhZslpLCj24E",
+  "signatures": 1,
+  "signed_by_me": true
+ },
+ "carry_relaxations": {
+  "enable": [],
+  "renew": null
+ },
+ "fallback_reason": null,
+ "policy_version": 1
+}

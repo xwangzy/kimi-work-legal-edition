@@ -1,0 +1,32 @@
+{
+ "matter_id": "mat_c4cbec9c-9e75-4d03-bf59-20aca9077083",
+ "collab_scope": "team",
+ "my_role": "editor",
+ "is_owner": false,
+ "can_manage": false,
+ "removed_me": false,
+ "relay_controller": "usr_b74firm_admin",
+ "members": [
+  {
+   "user_id": "usr_b74firm_admin",
+   "name": "林知远",
+   "matter_role": "owner",
+   "can_receive": true,
+   "seat": true,
+   "departed": false,
+   "is_me": false,
+   "added_at": "2026-11-28T05:23:39.188Z"
+  },
+  {
+   "user_id": "usr_b74firm_u9c0645",
+   "name": "顾清和",
+   "matter_role": "editor",
+   "can_receive": true,
+   "seat": true,
+   "departed": false,
+   "is_me": true,
+   "added_at": "2026-11-28T05:23:39.188Z"
+  }
+ ],
+ "sync": "ok"
+}

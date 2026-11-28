@@ -1,0 +1,1 @@
+{'draft_id': 'drf_9d60a1e03ce4a59c', 'kind': 'policy', 'status': None, 'signed_by': [{'device_id': 'dev_b74firm_admin', 'member_id': 'usr_b74firm_admin'}, {'device_id': 'dev_b74firm_admin_D2', 'member_id': 'usr_b74firm_admin'}], 'signed_by_me': True, 'valid': True, 'published_at': None}

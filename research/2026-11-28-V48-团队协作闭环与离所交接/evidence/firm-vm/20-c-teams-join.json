@@ -1,0 +1,13 @@
+{
+ "ok": true,
+ "switched": true,
+ "enrolling": true,
+ "account": {
+  "email": "gu.qinghe@b74firm.example",
+  "name": "顾清和",
+  "role": "lawyer"
+ },
+ "firm": {
+  "name": "演练律师事务所"
+ }
+}

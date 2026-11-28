@@ -1,0 +1,19 @@
+{"seq":1,"mid":"mat_c4cbec9c-9e75-4d03-bf59-20aca9077083","sid":"seg_dev_b74firm_admin_mwzysyl9_3dc9050b","dev":"dev_b74firm_admin","uid":"usr_b74firm_admin","sha":"dfdab5573c91dd97924a89e21867868c6aeb5d76d01a21217c4fa24fca41f30d","size":17176,"chunks":["dfdab5573c91dd97924a89e21867868c6aeb5d76d01a21217c4fa24fca41f30d"],"blobs":["51589c5d0167461f991e2db94767298f43d8f738d879ffd1cb5e06bb5d810a13"],"epoch":1,"readers":["dev_b74firm_admin","dev_b74firm_admin_D2","dev_b74firm_u9c0645"],"at":"2026-11-28T05:23:39.181Z"}
+{"seq":2,"mid":"mat_c4cbec9c-9e75-4d03-bf59-20aca9077083","sid":"seg_dev_b74firm_admin_D2_mwzyszq5_0dd7c4aa","dev":"dev_b74firm_admin_D2","uid":"usr_b74firm_admin","sha":"502e7bd6bea05c000994eecc894237e9d019788feddfe3fe906b9b201e06a611","size":13694,"chunks":["502e7bd6bea05c000994eecc894237e9d019788feddfe3fe906b9b201e06a611"],"blobs":[],"epoch":1,"readers":["dev_b74firm_admin_D2","dev_b74firm_admin","dev_b74firm_u9c0645"],"at":"2026-11-28T05:23:40.658Z"}
+--- files under m/ (names only)
+/var/lib/kwl/relay/t/ten_b74firm/m
+/var/lib/kwl/relay/t/ten_b74firm/m/mat_c4cbec9c-9e75-4d03-bf59-20aca9077083
+/var/lib/kwl/relay/t/ten_b74firm/m/mat_c4cbec9c-9e75-4d03-bf59-20aca9077083/51589c5d0167461f991e2db94767298f43d8f738d879ffd1cb5e06bb5d810a13
+/var/lib/kwl/relay/t/ten_b74firm/m/mat_c4cbec9c-9e75-4d03-bf59-20aca9077083/502e7bd6bea05c000994eecc894237e9d019788feddfe3fe906b9b201e06a611
+/var/lib/kwl/relay/t/ten_b74firm/m/mat_c4cbec9c-9e75-4d03-bf59-20aca9077083/dfdab5573c91dd97924a89e21867868c6aeb5d76d01a21217c4fa24fca41f30d
+--- relay access log (journalctl, b74firm)
+--- relay access log (journalctl -u kwl@relay, last 12 lines)
+Started kwl@relay.service - Kimi Work 法律版云端服务 relay.
+[cloud-serve] 拒绝启动：首次取不到控制面吊销集（控制面不可达或签名不符）
+kwl@relay.service: Main process exited, code=exited, status=2/INVALIDARGUMENT
+kwl@relay.service: Failed with result 'exit-code'.
+kwl@relay.service: Scheduled restart job, restart counter is at 1.
+Started kwl@relay.service - Kimi Work 法律版云端服务 relay.
+[cloud-serve] relay 已就绪（https 0.0.0.0:8446）
+--- plaintext probe: grep 工程款/华晟/起诉要点 in relay tenant dir
+no plaintext hits

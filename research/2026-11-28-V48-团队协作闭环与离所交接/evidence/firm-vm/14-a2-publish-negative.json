@@ -1,0 +1,7 @@
+{
+ "code": "conflict",
+ "message": "这份草稿放宽了规则，要管理员先在自己的电脑上确认签名才能发布（团队版 1 人，律所版 2 人）",
+ "detail": {
+  "reason": "admin_threshold_not_met"
+ }
+}

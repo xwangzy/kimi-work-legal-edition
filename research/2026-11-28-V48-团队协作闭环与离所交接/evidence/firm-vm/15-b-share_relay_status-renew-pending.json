@@ -1,0 +1,25 @@
+{
+ "relay_configured": true,
+ "state": "allowed",
+ "closed": false,
+ "closed_at": null,
+ "expires_at": "2026-12-28T05:18:18.641Z",
+ "days_left": 30,
+ "expiring": null,
+ "can_manage": true,
+ "threshold": 2,
+ "signatures": 1,
+ "pending": {
+  "draft_id": "drf_9d60a1e03ce4a59c",
+  "kind": "renew",
+  "digest": "AJQ__53MTS93_oHtKdiRSrI48WlbVpfAZ1ojcgUWIZc",
+  "signatures": 1,
+  "signed_by_me": false
+ },
+ "carry_relaxations": {
+  "enable": [],
+  "renew": []
+ },
+ "fallback_reason": null,
+ "policy_version": 2
+}

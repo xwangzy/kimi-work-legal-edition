@@ -1,0 +1,28 @@
+{
+ "relay_configured": true,
+ "state": "allowed",
+ "closed": false,
+ "closed_at": null,
+ "expires_at": "2026-12-28T05:22:15.778Z",
+ "days_left": 30,
+ "expiring": null,
+ "can_manage": true,
+ "threshold": 2,
+ "signatures": 1,
+ "pending": {
+  "draft_id": "drf_47c547491e01ab6c",
+  "kind": "renew",
+  "digest": "YiIeInjrg2AtIOoPKyhV-nZu9aJH9mwklI0gxT1D1Yw",
+  "signatures": 1,
+  "signed_by_me": true
+ },
+ "carry_relaxations": {
+  "enable": [],
+  "renew": []
+ },
+ "fallback_reason": null,
+ "policy_version": 5,
+ "published": false,
+ "draft_id": "drf_47c547491e01ab6c",
+ "lawyer_note": "已签名：还需另一位管理员在自己的电脑上确认（1/2）"
+}

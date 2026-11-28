@@ -1,0 +1,13 @@
+{
+ "ok": true,
+ "switched": true,
+ "enrolling": true,
+ "account": {
+  "email": "su.mingche@b74firm.example",
+  "name": "苏明澈",
+  "role": "admin"
+ },
+ "firm": {
+  "name": "演练律师事务所"
+ }
+}
