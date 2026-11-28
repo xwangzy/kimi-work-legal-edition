@@ -122,6 +122,7 @@ import { redlineAuthorOf, docStyleView, houseStyleFor, setDocStyle, setDocTempla
 import { isToolOperationInFlight } from "../local-server.ts";
 import { MATTER_STAGES } from "../services/matter-facts.ts";
 import { artifactFactMarks, type FactMark } from "../services/artifact-facts.ts";
+import { markFactWrite } from "../services/fact-sync.ts";
 import { placeholdersOf } from "../services/placeholders.ts";
 import { artifactCitationBlock, artifactText, checkArtifactCitations, CITATIONS_CASES_CHECK_KEY, uncheckedCitations, withDecisions, type ArtifactCitationCheck, type CitationDecision } from "../services/artifact-citations.ts";
 import { rankTitles, type TitleCandidate } from "../services/title-search.ts";
@@ -642,7 +643,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   function foreignByName(runId: string | null): string | null {
     if (!runId) return null;
     const by = db.get<{ created_by: string }>(`SELECT created_by FROM runs WHERE run_id = ?`, [runId])?.created_by;
-    return by ? displayNameOf(by, null) : null;
+    return by ? personNameOf(by) : null;
   }
 
   /**
@@ -652,9 +653,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   function shareBasisOf(matterId: string, scope: string | null | undefined, id?: Identity): { current: ShareBasisView | null; history: ShareBasisView[] } | undefined {
     if (scope !== CollabScope.team) return undefined;
     // 记录人姓名：同事名单里的姓名优先（同事电脑上的用户行可能只有编号式的名字，11-28 实拍），只读本机缓存、不联网
-    const roster = id ? cachedRoster(id) : null;
-    const nameOf = (u: string) => roster?.members.find((m) => m.user_id === u)?.name ?? displayNameOf(u, null);
-    const history = shareBasisHistory(db, matterId).map((r) => shareBasisViewOf(r, nameOf));
+    const history = shareBasisHistory(db, matterId).map((r) => shareBasisViewOf(r, (u) => personNameOf(u, id?.tenantId)));
     return { current: history[0] ?? null, history };
   }
 
@@ -731,7 +730,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       current_version: noticeCovered(r.basis_notice_version),
       scope: r.scope,
       data_flows: r.data_flows,
-      recorded_by: displayNameOf(r.recorded_by_id, null),
+      // 第 74 批（D9）：同事电脑上记录人按同事名单取姓名（D6 实拍“u00d9f7记录”）
+      recorded_by: personNameOf(r.recorded_by_id),
       recorded_at: r.recorded_at,
     }));
   }
@@ -1178,7 +1178,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         matters: rows.map((m: any) => ({
           ...matterOut(m),
           basis_recorded_at: lastAuth.get(m.matter_id)?.at ?? null,
-          basis_recorded_by: lastAuth.has(m.matter_id) ? displayNameOf(lastAuth.get(m.matter_id)!.by, null) : null,
+          basis_recorded_by: lastAuth.has(m.matter_id) ? personNameOf(lastAuth.get(m.matter_id)!.by, id.tenantId) : null,
           ...(samples.has(m.matter_id) ? { is_sample: true } : {}),
           // 第 73 批：已被负责人移出（与 matters.get 同一判定；侧栏、列表、搜索标“已移出”、不挂团队共享记号）
           removed_me: m.collab_scope === CollabScope.team && removedFromMatter(m.matter_id),
@@ -1933,6 +1933,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           signer: keyctx.device.signer,
           deviceCert: keyctx.device.cert,
           firmRootPublicKeyPem: keyctx.firm.rootPublicKeyPem,
+          nameOf: (u) => personNameOf(u, id.tenantId),
         },
         matter.matter_id,
         { by: id.userId },
@@ -3064,12 +3065,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           const a = db.get<{ approver_id: string; created_at: string; checklist: string | null }>(`SELECT approver_id, created_at, checklist FROM approvals WHERE artifact_version_id = ? AND decision = 'approved' ORDER BY created_at DESC LIMIT 1`, [art.artifact_version_id]);
           // 不确认论点就签发的理由（10-23 拍板“理由进签发记录”；v9.4 第 25 批走查：记下了却没处显示）
           const reason = parseJson<Record<string, unknown>>(a?.checklist ?? null, {})?.outline_unconfirmed_reason;
-          return a ? { name: displayNameOf(a.approver_id, null), at: a.created_at, outline_unconfirmed_reason: typeof reason === "string" && reason ? reason : null } : null;
+          return a ? { name: personNameOf(a.approver_id, id.tenantId), at: a.created_at, outline_unconfirmed_reason: typeof reason === "string" && reason ? reason : null } : null;
         })(),
         rejected_by: (() => {
           if (art.status !== "rejected") return null;
           const a = db.get<{ approver_id: string; created_at: string }>(`SELECT approver_id, created_at FROM approvals WHERE artifact_version_id = ? AND decision = 'rejected' ORDER BY created_at DESC LIMIT 1`, [art.artifact_version_id]);
-          return a ? { name: displayNameOf(a.approver_id, null), at: a.created_at } : null;
+          return a ? { name: personNameOf(a.approver_id, id.tenantId), at: a.created_at } : null;
         })(),
         // “看最新版本”直达最新版的复核页（复核 RB16B-07）
         latest_artifact_version_id:
@@ -3104,7 +3105,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
      */
     "artifacts.citations": (p, id) => {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
-      return { citations: artifactCitationsFor(db, blobs, lawdb, art as any), facts: artifactFactsFor(db, blobs, art as any) };
+      // 第 74 批（D9）：事实的确认人按姓名（团队事项里同事确认的，作者电脑上显示“某某确认”）
+      const facts = artifactFactsFor(db, blobs, art as any).map((m) => ({ ...m, facts: m.facts.map((f) => ({ ...f, decided_by_name: f.decided_by ? personNameOf(f.decided_by, id.tenantId) : null, decided_by_me: f.decided_by === id.userId })) }));
+      return { citations: artifactCitationsFor(db, blobs, lawdb, art as any), facts };
     },
     /** 律师逐条决定一处引用的支持性（确认支持 / 标为不支持 / 我已知悉；decision 为 null 即撤回）。只对未签发的版本；审计不记引用原文。 */
     "citations.decide": (p, id) => {
@@ -4051,7 +4054,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (ids.length > 0) refreshOutlineFacts(db, o.outline_id);
         return { outline: ids.length > 0 ? (listOutlines(db, matter.matter_id, { run_id: o.run_id ?? undefined }).find((x) => x.outline_id === o.outline_id) ?? o) : o, factIds: ids };
       });
-      for (const fid of factIds) audit(db, id, "fact.decided", "fact", fid, sha256Hex(JSON.stringify({ status: "confirmed", via: "outline" })), keyctx);
+      for (const fid of factIds) {
+        markFactWrite(db, matter.matter_id, fid);
+        audit(db, id, "fact.decided", "fact", fid, sha256Hex(JSON.stringify({ status: "confirmed", via: "outline" })), keyctx);
+      }
       // 第 74 批（D-327）：团队共享事项里论点的确认随同步发给同事
       if (matter.collab_scope === "team") markLocalWrite(db, "argument_outlines", outline.outline_id);
       // 审计只记提纲号与留删计数（不记论点文字）
@@ -4290,6 +4296,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterWriter(db, matter.matter_id, id);
       const fact = decideFact(db, matter.matter_id, id.userId, { fact_id: p?.fact_id, decision: p?.decision, statement: p?.statement });
+      // 第 74 批（D9）：团队共享事项里确认 / 驳回的事实照常经同步发给同事（经同步收下的同一行原本不再发出）
+      markFactWrite(db, matter.matter_id, fact.fact_id);
       audit(db, id, "fact.decided", "fact", fact.fact_id, sha256Hex(JSON.stringify({ status: fact.status })), keyctx);
       return { fact };
     },
@@ -7235,6 +7243,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 复测 P3-D：给律师看的真实姓名——先看同事名单（现取或缓存），再看本机记的姓名（本人用激活记录）；
    * 本机记的是成员编号或账号代号（成员标识，例如 qa14a）时不算，返回 null（调用方只写“负责人”）。
    */
+  /**
+   * 第 74 批（D9）：界面上显示一个人（客户授权的记录人、共享依据的记录人、签发人、同事任务的发起人、事实的确认人）——
+   * 同事名单里的姓名优先（同事电脑上的用户行常只有编号式名字，D6 实拍复核页“u00d9f7记录”），其次本机已知的姓名，最后才是编号片段；
+   * 都没有为 null。只读本机缓存的名单、不联网。
+   */
+  function personNameOf(userId: string | null | undefined, tenantId?: string): string | null {
+    if (!userId) return null;
+    const tid = tenantId ?? db.get<{ tenant_id: string }>(`SELECT tenant_id FROM users WHERE user_id = ?`, [userId])?.tenant_id ?? "";
+    return realNameOf(userId, tid) ?? displayNameOf(userId, null);
+  }
+
   function realNameOf(userId: string, tenantId: string): string | null {
     const roster = rosterMem && rosterMem.tid === tenantId ? rosterMem.members : (readRosterCache(keyctx.keysDir, tenantId)?.members ?? []);
     const fromRoster = roster.find((m) => m.user_id === userId)?.name;

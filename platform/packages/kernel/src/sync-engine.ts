@@ -47,6 +47,7 @@ import {
 import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TABLES, TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE, tokenExportRows } from "./egress/matter-token-sync.ts";
 import { importShareBasisRows, SHARE_BASIS_TABLE, shareBasisExportRows } from "./services/share-basis.ts";
 import { REVIEW_SYNC_TABLES, applyReviewRow, collectReviewRows, reconcileArtifactStatus } from "./services/review-flow.ts";
+import { FACT_TABLE, factExportRows, factsBackfilled, importFactRows, markFactsBackfilled, resetFactBackfill } from "./services/fact-sync.ts";
 
 export interface SyncDeps {
   db: KernelDb;
@@ -332,10 +333,14 @@ export function syncExport(
     // 只在这里（团队事项、非暂停的出段）附带：暂停期间只发成员链的段（exportChainOnly）不带——那时的纪元可能仍包含被移出者
     // 中继上的事项被重置、本机第一次往这个介质发：代号行从头发一次
     if (!state) db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ? AND medium = ?`, [m.matter_id, relay ? "relay" : "folder"]);
+    if (!state) resetFactBackfill(db, m.matter_id, relay ? "relay" : "folder");
     const tok = tokenExportRows(deps, m.matter_id, relay ? "relay" : "folder");
     for (const r of [...tok.always, ...tok.tokens]) rows.push({ t: r.t, pk: r.pk, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r.row });
     // 第 74 批（D-324）：共享依据（每段全量附带；同样只在团队事项、非暂停的出段里）
     for (const r of shareBasisExportRows(db, m.matter_id)) rows.push({ t: SHARE_BASIS_TABLE, pk: r.record_id, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r as unknown as Record<string, unknown> });
+    // 第 74 批（D9）：事实行与事实确认（升级后第一次导出把本机已有的全部补发一次；中继介质上经同步收下的下面照常去掉）
+    const factBackfill = !factsBackfilled(db, m.matter_id, relay ? "relay" : "folder");
+    for (const r of factExportRows(db, m.matter_id, since, factBackfill)) rows.push({ t: FACT_TABLE, pk: String(r.fact_id), src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r });
     // 中继介质（第三轮复核 S11B-28/29/30 后的规则，取代按内容摘要比对）：
     // ①“总是附带的行”（事项行、全部成员行、用户行、IM 绑定、本机设备行）每段都带、不过滤——迟到成员与新设备据此引导事项、认出负责人；
     // ② 其余行凡是经同步（中继或共享文件夹）收下的，一律不经中继发回；状态类表另要求来源是本机（只发本机写入的，第四轮复核 S11B-34）；
@@ -368,6 +373,7 @@ export function syncExport(
     const unchanged = baseline || (relay && rows.every((r) => ALWAYS_TABLES.has(r.t)) && state?.last_always_digest === alwaysDigest);
     if (rows.length === 0 || unchanged) {
       writeState(m.matter_id, toLamport, exportAt, relay ? (baseline ? alwaysDigest : (state?.last_always_digest ?? alwaysDigest)) : null);
+      if (factBackfill) markFactsBackfilled(db, m.matter_id, relay ? "relay" : "folder");
       continue;
     }
     // 引用的密文块（同一份密文，不经二次加解密）：共享文件夹介质**先**复制块、后写段——接收方看到段时块已在（否则摄取到没有块的行）；
@@ -476,6 +482,7 @@ export function syncExport(
     writeState(m.matter_id, toLamport, exportAt, alwaysDigest);
     // 代号行按本机行序号记水位（第 74 批）
     markTokensExported(db, m.matter_id, relay ? "relay" : "folder", tok.maxSeq);
+    if (factBackfill) markFactsBackfilled(db, m.matter_id, relay ? "relay" : "folder");
   }
   return result;
 }
@@ -1115,7 +1122,7 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       const applied: SyncRow[] = [];
       for (const r of rows) {
         // 中继介质的块清单行只供取块，不落库；成员行在下面按因果顺序整批处理
-        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE) continue;
+        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE || r.t === FACT_TABLE) continue;
         if (applyRow(deps, r, ctx)) {
           result.rowsApplied += 1;
           applied.push(r);
@@ -1226,6 +1233,13 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       // ── 共享依据（第 74 批，D-324）：成员链处理之后（负责人此时已确定），逐条核验签名与记录人再收 ──
       const basisRows = rows.filter((r) => r.t === SHARE_BASIS_TABLE).map((r) => r.row as Record<string, unknown>);
       if (basisRows.length > 0) result.rowsApplied += importShareBasisRows(deps, h.matter_id, basisRows, { warnings: ctx.warnings });
+      // ── 事实行与事实确认（第 74 批，D9）：成员行处理之后（确认人、发出者是不是能写的成员此时已确定），规则见 services/fact-sync.ts ──
+      const factRows = rows.filter((r) => r.t === FACT_TABLE);
+      if (factRows.length > 0) {
+        const got = importFactRows(deps, h.matter_id, factRows, { segDevice: h.device_id, segMember: cert.memberId, warnings: ctx.warnings });
+        result.rowsApplied += got.length;
+        for (const pk of got) applied.push({ t: FACT_TABLE, pk, src_device: h.device_id, src_lamport: h.to_lamport, row: {} });
+      }
       // 引用的密文块：从介质复制进本机块库（同一份密文）。复制前核对“解开后的明文摘要 = 块名”（密钥已随本事务落库）：
       // 不符的不复制；本机已有同名块但核对不符（被预先放入）的，用核对通过的这一份替换（第 11 批复核 S11A-01，两种介质都适用）
       for (const r of rows) {
