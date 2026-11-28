@@ -64,6 +64,14 @@ export function relayReady(st: Pick<RelayStatus, "blocked" | "policy_fallback"> 
   return st.blocked === null ? true : null;
 }
 
+/**
+ * 第 74 批（D9，D6 对跑问题 3）：确认成员电脑之后结果句用的“所内是否已开通同事之间同步”——确认那一刻重读的 relay.status 为准；
+ * 读失败（undefined）才用页面上已有的那份。纯函数。
+ */
+export function relayAfterConfirm(fresh: Pick<RelayStatus, "blocked" | "policy_fallback"> | null | undefined, cached: boolean | null): boolean | null {
+  return fresh === undefined ? cached : relayReady(fresh);
+}
+
 /** 什么时候值得让内核看一眼所内规则是不是刚放开（team.refresh_share_state）：只在“没开通 / 不知道”时；已开通、没部署都不用。纯函数。 */
 export function needsShareRefresh(sync: MatterSync | null | undefined): boolean {
   // 内核在“没有名额”时同样按节流同步一次（管理员刚分配了名额就能马上用上）；第 74 批：规则已过期（管理员刚续期）同样

@@ -194,7 +194,14 @@ export interface FactMarkView {
   raw: string;
   nth: number;
   status: "confirmed" | "proposed";
-  facts: { fact_id: string; statement: string; status: "confirmed" | "proposed"; filename: string | null; quote: string | null }[];
+  /** decided_by_name / decided_by_me：第 74 批（D9）——团队事项里事实的确认人（同事在他的电脑上确认、随同步过来的，写“某某确认”）。 */
+  facts: { fact_id: string; statement: string; status: "confirmed" | "proposed"; filename: string | null; quote: string | null; decided_by_name?: string | null; decided_by_me?: boolean }[];
+}
+
+/** 一条事实在角标悬停里的确认情况：未确认 →“（未确认）”；同事确认的 →“（某某确认）”；本人确认的或不知道是谁不另写。纯函数。 */
+export function factConfirmNote(f: Pick<FactMarkView["facts"][number], "status" | "decided_by_name" | "decided_by_me">): string {
+  if (f.status !== "confirmed") return "（未确认）";
+  return f.decided_by_name && !f.decided_by_me ? `（${f.decided_by_name}确认）` : "";
 }
 
 /** 事实角标：对上律师已确认的事实显示“已确认”（律师已确认色），只对上 AI 提交、还没确认的显示“未确认”（待判色）；悬停看事实原句与出处。 */
@@ -207,7 +214,7 @@ export function previewFactMarks(marks: readonly FactMarkView[] | null | undefin
     title: plain(
       [
         m.status === "confirmed" ? "已确认的事实（事项“事实”里律师确认过）" : "未经确认的事实：助手从材料里读到、律师还没确认，签发前请到事项“事实”里确认",
-        ...m.facts.map((f) => `· ${f.statement}${f.status === "confirmed" ? "" : "（未确认）"}${f.filename ? `\n  出处《${f.filename}》${f.quote ? `：“${f.quote.slice(0, 60)}${f.quote.length > 60 ? "…" : ""}”` : ""}` : ""}`),
+        ...m.facts.map((f) => `· ${f.statement}${factConfirmNote(f)}${f.filename ? `\n  出处《${f.filename}》${f.quote ? `：“${f.quote.slice(0, 60)}${f.quote.length > 60 ? "…" : ""}”` : ""}` : ""}`),
       ].join("\n"),
     ),
   }));

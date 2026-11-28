@@ -406,7 +406,8 @@ test("复测 N1～N7：侧栏计数即时与周期重取；横幅按共享通道
   assert.doesNotMatch(ma, /一致再批准）<\/th>|批准前，请先电话或当面联系对方，请他读出自己屏幕上的入组核对码，与这里逐位对照/);
   // N6：升级行的错误写在本行、role=alert
   const uc = ma.slice(ma.indexOf("function UpgradeConfirm("), ma.indexOf("export function PendingDevices("));
-  assert.match(uc, /members\.approve\(r\.id, typedDigits\), confirmedText\(r, relay\), onErr\)/);
+  // 第 74 批（D9）：结果句在确认成功之后按那一刻的同事之间同步状态写（电脑待确认传入重读函数）
+  assert.match(uc, /members\.approve\(r\.id, typedDigits\), async \(\) => confirmedText\(r, typeof relay === "function" \? await relay\(\) : relay\), onErr\)/);
   assert.match(uc, /className="activate-error members-row-error" role="alert"/);
   // N7：页底那串改名“本机识别码”，并写明不是入组核对码
   const c = read("../src/pages/Connections.tsx").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");

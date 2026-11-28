@@ -11,12 +11,15 @@ import { memberLabel, memberStatusText, removalLines } from "../lib/offboarding.
 import { Select } from "./Select.tsx";
 import { JOIN_FOOT, twelveDigits, upgradeErrorText } from "../lib/team-admin.ts";
 import { shareReadyText } from "../lib/workspace.ts";
-import { relayReady } from "../lib/team-matters.ts";
+import { relayAfterConfirm, relayReady } from "../lib/team-matters.ts";
+import { SHARE_RELAY_CHANGED, SHARE_RELAY_RELOAD } from "./ShareRelayRow.tsx";
 import { Icon } from "./Icons.tsx";
 import { notifyDataChanged } from "../lib/events.ts";
 
 /** 行内操作：成功写一句结果并刷新（侧栏“有 n 台电脑等你确认”随即重取，复测 N1）；失败时有 onErr 的写在出错那一行（复测 N6），否则写在表下。 */
-type RowAct = (fn: () => Promise<unknown>, ok: string, onErr?: (error: unknown) => void) => Promise<void>;
+type RowAct = (fn: () => Promise<unknown>, ok: string | (() => Promise<string>), onErr?: (error: unknown) => void) => Promise<void>;
+/** 结果句：给的是函数（确认成员电脑时要按此刻的状态写）就在操作成功之后再算。 */
+const okText = (ok: string | (() => Promise<string>)): Promise<string> => (typeof ok === "string" ? Promise.resolve(ok) : ok());
 
 const ROLES: [string, string][] = [
   ["lawyer", "律师"],
@@ -67,7 +70,7 @@ export function MembersAdmin() {
     setMsg("");
     try {
       await fn();
-      setMsg(ok);
+      setMsg(await okText(ok));
       notifyDataChanged();
       void load();
     } catch (e) {
@@ -174,7 +177,7 @@ export function MembersAdmin() {
  * 第 72 批（D-304）：团队设置“电脑待确认”与旧云端的完整成员页共用。设计评分第三轮 C19：列宽固定（三种状态不左右跳）；“申请人”两行
  * （姓名 + 灰字电脑名）；核对说明只在列头与表下一句；接收共享的申请不显示号码，填进本行由这台电脑逐位核对。
  */
-export function JoinRequestTable({ requests, act, relay = null }: { requests: any[]; act: RowAct; relay?: boolean | null }) {
+export function JoinRequestTable({ requests, act, relay = null }: { requests: any[]; act: RowAct; relay?: boolean | (() => Promise<boolean | null>) | null }) {
   return (
     <>
       <table className="members-table join-table">
@@ -257,7 +260,7 @@ function rejectedText(r: any): string {
  * 第 72 批（U-2b）：确认成员电脑接收团队共享事项——管理员输入对方读出的 12 位入组核对码（界面拿不到本机算出的那串，逐位比对在内核）。
  * 设计评分第三轮 C19：输错只写“号码不一致，请让对方重念一遍”；“确认 / 拒绝”两个按钮不分家；“拒绝”可逆，不用红色。
  */
-function UpgradeConfirm({ r, act, relay }: { r: any; act: RowAct; relay: boolean | null }) {
+function UpgradeConfirm({ r, act, relay }: { r: any; act: RowAct; relay: boolean | (() => Promise<boolean | null>) | null }) {
   const [typed, setTyped] = useState("");
   // 复测 N6：错误写在这一行（多行待确认时不串）
   const [rowErr, setRowErr] = useState("");
@@ -281,7 +284,7 @@ function UpgradeConfirm({ r, act, relay }: { r: any; act: RowAct; relay: boolean
         }}
       />
       <span className="join-actions">
-        <button type="button" className="btn-primary btn-sm" disabled={!ready} onClick={() => void act(() => members.approve(r.id, typedDigits), confirmedText(r, relay), onErr)}>
+        <button type="button" className="btn-primary btn-sm" disabled={!ready} onClick={() => void act(() => members.approve(r.id, typedDigits), async () => confirmedText(r, typeof relay === "function" ? await relay() : relay), onErr)}>
           确认
         </button>
         <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这份申请？对方可以重新申请。" confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), rejectedText(r), onErr)} />
@@ -312,12 +315,24 @@ export function PendingDevices() {
   // 设计评分第四轮：确认结果按“所内是否已开通同事之间同步”写（与成员团队页同一口径）
   const [relay, setRelay] = useState<boolean | null>(null);
   useEffect(() => {
-    api
-      .relayStatus()
-      // 第 73 批（D-309）：本所规则没允许也如实算“没开通”（原来映射成“不知道”）
-      .then((r) => setRelay(relayReady(r)))
-      .catch(() => setRelay(null));
+    // 第 73 批（D-309）：本所规则没允许也如实算“没开通”（原来映射成“不知道”）
+    const read = () => void api.relayStatus().then((r) => setRelay(relayReady(r))).catch(() => setRelay(null));
+    read();
+    // 第 74 批（D9，D6 对跑问题 3）：原来只在挂载时读一次——团队页上方“团队策略 · 同事之间同步”刚开通（同一页、不重挂），这里仍按开通前的“没开通”写结果句。
+    // 那一行开通 / 续期 / 关闭、或打开团队页时同步到了别的管理员发布的规则，都会发出这两个事件：跟着重读
+    window.addEventListener(SHARE_RELAY_CHANGED, read);
+    window.addEventListener(SHARE_RELAY_RELOAD, read);
+    return () => {
+      window.removeEventListener(SHARE_RELAY_CHANGED, read);
+      window.removeEventListener(SHARE_RELAY_RELOAD, read);
+    };
   }, []);
+  // 确认成员电脑之后的结果句按那一刻的状态写（再读一次；读不到用上面那份）
+  const relayNow = async (): Promise<boolean | null> => {
+    const v = relayAfterConfirm(await api.relayStatus().catch(() => undefined), relay);
+    setRelay(v);
+    return v;
+  };
   const load = () =>
     members
       .list()
@@ -335,7 +350,8 @@ export function PendingDevices() {
     setDone(null);
     try {
       await fn();
-      setDone({ tone: ok.startsWith("已拒绝") ? "rejected" : "ok", text: ok });
+      const text = await okText(ok);
+      setDone({ tone: text.startsWith("已拒绝") ? "rejected" : "ok", text });
       notifyDataChanged();
       void load();
     } catch (e) {
@@ -354,7 +370,7 @@ export function PendingDevices() {
         </p>
       )}
       {requests.length > 0 ? (
-        <JoinRequestTable requests={requests} act={act} relay={relay} />
+        <JoinRequestTable requests={requests} act={act} relay={relayNow} />
       ) : (
         <p className="muted team-empty">{err ? "要在团队开通时用的那台电脑上确认；这台电脑上看不到待确认的电脑。" : data ? "没有待确认的电脑。" : "正在读取…"}</p>
       )}
