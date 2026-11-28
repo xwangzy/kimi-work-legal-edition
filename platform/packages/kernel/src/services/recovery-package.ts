@@ -5,11 +5,14 @@
  *
  * - 恢复码：系统生成 256 bit 随机秘密，按 KWR1（keys/share-codec.ts，行校验，抄错指出哪一行）显示；只显示一次，内核与磁盘都不保存；
  * - 包裹：AES-256-GCM，密钥 = HKDF-SHA256(秘密, "kwl-recovery-package/3")（秘密已有 256 bit，不需要口令拉伸）；附加数据 = 外层明文规范化 JSON；
- * - 包内：激活信息、数据库主密钥、设备两把私钥与证书、恢复托管公钥；创始设备另含律所根私钥文件与 5 份恢复份额（过渡，最终走离线分持 C6）；
+ * - 包内：激活信息、数据库主密钥、设备两把私钥与证书、恢复托管公钥；创始设备另含律所根私钥文件；
+ * - 第 74 批（D-318）：**不再带恢复托管份额**。交接不走恢复托管（离所交接由负责人在事项里把负责人与同步管理交给同事；
+ *   恢复托管只留作“全部负责人都失联”的破窗，份额分持另批做）。`recovery_shares` 字段照旧写成空数组（旧客户端读新包不出错）；
+ *   旧包里带的份额导入时不读（导入本来就不用它：身份与数据从备份恢复）；
  * - 外层明文只用于识别（律所显示名、设备编号、创建时刻、恢复码集编号），不作为信任依据。
  */
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson, decodeTeamRecoveryCode, encodeTeamRecoveryCode, shareFromText, shareToText, type DeviceCertificate, type DeviceKeys } from "@zr-legal/keys";
 import { DomainError } from "@zr-legal/domain";
@@ -29,7 +32,8 @@ export interface RecoveryContent {
   recovery_public_key_pem: string;
   root_public_key_pem: string;
   firm_root: { publicKeyPem: string; privateKeyPem: string; recoveryCode: string } | null;
-  recovery_shares: { file: string; content: unknown }[];
+  /** 第 74 批（D-318）起新包一律为空数组；旧包（第 14～73 批的创始设备）里可能带 5 份份额，导入时不读。 */
+  recovery_shares?: { file: string; content: unknown }[];
   /** 生成时本机最近一次成功备份（复核 R2A-12：恢复时备份比它旧即要求确认）；没有备份为 null。旧包没有这个字段。 */
   backup?: { seq: number; at: string | null } | null;
   created_at: string;
@@ -70,13 +74,7 @@ export function collectRecoveryContent(o: {
   if (!keys.signPrivateKeyPem?.includes("PRIVATE KEY") || !keys.encPrivateKeyPem?.includes("PRIVATE KEY")) throw new DomainError("internal", "读不到本机设备私钥，没有生成恢复包", 500);
   const rootFile = join(o.keysDir, "firm-root.json");
   const firmRoot = existsSync(rootFile) ? readSecretFile<{ publicKeyPem: string; privateKeyPem: string; recoveryCode: string }>(rootFile) : null;
-  const sharesDir = join(o.keysDir, "recovery-shares");
-  const shares = existsSync(sharesDir)
-    ? readdirSync(sharesDir)
-        .filter((f) => /^share-\d+\.json$/.test(f))
-        .sort()
-        .map((f) => ({ file: f, content: readSecretFile<unknown>(join(sharesDir, f)) }))
-    : [];
+  // 第 74 批（D-318）：不读、不带恢复托管份额（keys/recovery-shares/ 留在原处）——交接不走恢复托管
   return {
     v: 3,
     tid: o.tenantId,
@@ -88,7 +86,7 @@ export function collectRecoveryContent(o: {
     recovery_public_key_pem: o.firm.recoveryPublicKeyPem,
     root_public_key_pem: o.firm.rootPublicKeyPem,
     firm_root: firmRoot ? { publicKeyPem: firmRoot.publicKeyPem, privateKeyPem: firmRoot.privateKeyPem, recoveryCode: firmRoot.recoveryCode } : null,
-    recovery_shares: shares,
+    recovery_shares: [],
     backup: o.backup ?? null,
     created_at: new Date().toISOString(),
   };

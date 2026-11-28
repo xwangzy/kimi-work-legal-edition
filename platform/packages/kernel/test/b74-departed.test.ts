@@ -9,6 +9,7 @@
  *     D-315：甲还在团队里时乙不能接手；甲离开后事项二的报错给“由你接手”的出路（不再叫人去找已离开的人、联系中软客服）；乙接手 → 中继与成员链都记乙，
  *     重试回“已由你管理”；接手后乙把甲（负责人）移出、换新密钥，中继读者随之换掉；
  *     乙移出丙（换新密钥）→ 事项一新纪元不包给甲的电脑（甲仍是成员）；甲被重新启用 → 补包裹恢复；再被移出 → K-3 乙确认后把甲（负责人）移出、换新密钥。
+ * 三、D-318：整机恢复包不再带恢复托管份额（创始设备的 keys/recovery-shares/ 不读、不带）；旧包（带份额）照样打得开。
  */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b74-departed-secret-0123456789abcd";
 import { test, after } from "node:test";
@@ -23,7 +24,9 @@ import type { ProfileHandoff } from "../src/profiles.ts";
 import { departedMembers, signedDepartedOf } from "../src/services/departed.ts";
 import { FirmGovernance } from "../src/index.ts";
 import { parsePublicKeyMap } from "@zr-legal/firm-trust";
-import { generateFirmRoot } from "@zr-legal/keys";
+import { generateDeviceKeys, generateFirmRoot } from "@zr-legal/keys";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { collectRecoveryContent, openRecoveryPackage, sealRecoveryPackage, type RecoveryContent } from "../src/services/recovery-package.ts";
 import { writeRosterCache } from "../src/services/team-roster.ts";
 
 /** 律师层的话不讲这些词（D-310）。 */
@@ -374,4 +377,30 @@ test("D-313 兼容：0.12.0 已接受过的同一版本（不带离开名单）�
   assert.equal(g.applyDirectory(seal({ ...base, version: 8, departed_members: [] })).accepted, true);
   assert.equal(signedDepartedOf(kB.db, T).list.size, 0, "新版本撤出即撤出");
   assert.equal(g.applyDirectory(seal({ ...base, version: 7, departed_members: dm })).code, "replayed", "回放的旧版本照旧拒收（名单不能借旧目录回来）");
+});
+
+test("D-318：整机恢复包不再带恢复托管份额（创始设备的份额文件不读、不带）；旧恢复包（带 5 份份额）照样打得开", () => {
+  const keysDir = mkdtempSync(join(tmpdir(), "kwl-b74-rp-"));
+  const dk = generateDeviceKeys();
+  writeFileSync(join(keysDir, "device.json"), JSON.stringify(dk));
+  const root = generateFirmRoot();
+  writeFileSync(join(keysDir, "firm-root.json"), JSON.stringify({ publicKeyPem: root.publicKeyPem, privateKeyPem: root.privateKeyPem, recoveryCode: "x" }));
+  mkdirSync(join(keysDir, "recovery-shares"));
+  for (let i = 1; i <= 5; i++) writeFileSync(join(keysDir, "recovery-shares", `share-${i}.json`), JSON.stringify({ x: i, y: "secret-share" }));
+  const cert = { deviceId: "dev_b74rp_me", memberId: "usr_b74rp_me", signPublicKeyPem: dk.signPublicKeyPem, encPublicKeyPem: dk.encPublicKeyPem } as any;
+  const c = collectRecoveryContent({ keysDir, activation: null, tenantId: "ten_b74rp", firmSlug: "b74rp", userSlug: "me", dbKey: "k".repeat(64), device: { deviceId: cert.deviceId, cert }, firm: { rootPublicKeyPem: root.publicKeyPem, recoveryPublicKeyPem: "recovery-pub" } });
+  assert.deepEqual(c.recovery_shares, [], "新包不带份额");
+  assert.ok(c.firm_root, "创始设备照旧带律所根（管理钥匙）");
+  const sealed = sealRecoveryPackage(c, "测试所");
+  assert.ok(!sealed.bytes.toString("utf8").includes("secret-share"));
+  const opened = openRecoveryPackage(sealed.bytes, sealed.codeText);
+  assert.deepEqual(opened.recovery_shares, []);
+  assert.ok(!JSON.stringify(opened).includes("secret-share"), "打开后也没有份额");
+  // 旧包：第 14～73 批的创始设备恢复包带 5 份份额——照样打得开（导入不读份额，身份与数据从备份恢复）
+  const old: RecoveryContent = { ...c, recovery_shares: [1, 2, 3, 4, 5].map((i) => ({ file: `share-${i}.json`, content: { x: i, y: "old" } })) };
+  const so = sealRecoveryPackage(old, "测试所");
+  const oo = openRecoveryPackage(so.bytes, so.codeText);
+  assert.equal(oo.recovery_shares?.length, 5);
+  assert.equal(oo.device.device_id, cert.deviceId);
+  assert.equal(oo.db_master_key, c.db_master_key);
 });

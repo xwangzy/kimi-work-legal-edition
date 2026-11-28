@@ -105,4 +105,35 @@
 
 **用例**：新 `apps/desktop/test/b74-departed-ui.test.ts` 5 个全过（U-2 各条件与确认句原文；U-3 说明、按钮、确认句、无“请他来 / 联系中软客服 / 办理交接”、无术语、不露编号；各拒绝原因原句；接线；“离所同事”说法）。旧用例改两处（`b73-team-matters-ui.test.ts`）：负责人行按钮与 `removable` 的接线断言随 U-2 更新；本批文案门禁把产品定的“换新密钥 / 换了新密钥”排除在“密钥”之外（任务明确要求用这个说法）。全部桌面用例 748/748；`apps/desktop` 下 `npx tsc --noEmit` 干净。
 
-**提交**：见第 5 项开头回填。
+**提交**：`b9eed2ee`。
+
+## 5. D-318 整机恢复包不再带恢复份额
+
+**状态**：完成。
+
+**改了什么**
+- `packages/kernel/src/services/recovery-package.ts`：`collectRecoveryContent` 不再读 `keys/recovery-shares/`，`recovery_shares` 写成空数组（字段保留：旧客户端读新包不出错）；类型改为可缺省（旧包里可能带 5 份）。头注释写明“交接不走恢复托管”。导入（`onboarding.restore`）本来就不读份额，旧包照样能导入。
+- `apps/desktop/src/components/RecoveryBackup.tsx`：创始设备生成恢复包后的提示，去掉“解开全所托管的事项”，改为“能以管理员身份确认同事的电脑…同事离开时的交接不走恢复托管，由事项负责人在事项里交给同事”。
+- `docs/design/恢复与备份设计-v1.md` §恢复包内容：同步改写。
+
+**用例**：`packages/kernel/test/b74-departed.test.ts` 新增 D-318（创始设备有 5 份份额文件 → 新包 `recovery_shares: []`、包体与打开后都没有份额、律所根照旧；旧形态带 5 份的包照样打得开）。回归：`backup-restore`、`recovery-drill`、`onboarding`、`cp-self-revoke`、`device-recovery` 18/18；桌面 749/749；两处 tsc 干净。
+
+**风险 / 遗留（须律所 / 产品拍板）**
+- **备份里仍有份额**：整机备份（`services/backup.ts` 的 SKIP 不排除 `keys/recovery-shares/`）照旧带着按数据库主密钥封装的份额文件，而恢复包里有数据库主密钥——“恢复包 + 备份”两样都拿到，仍能取出 5 份份额。若把份额也排除出备份，开通那台电脑坏了份额就彻底没了（现在份额只在那一台）。所以本批不动备份，等 A6 Q7 的 A 方案（份额分给 ≥3 位持有人、本机删除）一起做。
+- 现有 5 份份额仍全在团队开通那台电脑上（D-318 已列为遗留风险）；挡住管理员读材料的仍是中继读者名单。
+
+**提交**：见下。
+
+## 汇总
+
+| 项 | 提交 |
+|---|---|
+| 1 D-313 云端 | `75eaf70b` |
+| 2 D-313 内核 + K-3 | `2878f716` |
+| 3 D-315 接手 | `58c6e806` |
+| 4 界面 U-2 / U-3 | `b9eed2ee` |
+| 5 D-318 | 见本项提交 |
+
+- 新出站路径 1 条：`/v1/relay/matters/{}/control/claim`（闸门第八种请求，已登记 `docs/privacy/egress-paths.json`）。
+- 本地库迁移：未用（0076 未占）。
+- 旧用例改动 3 处（都是本批行为变化所致）：`packages/kernel/test/member-offboarding.test.ts` 末尾“联系中软客服”→ 接手出路；`apps/desktop/test/b73-team-matters-ui.test.ts` 负责人行接线断言、文案门禁放行“换新密钥”。
