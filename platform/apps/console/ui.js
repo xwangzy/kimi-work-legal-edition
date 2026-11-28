@@ -619,15 +619,43 @@ export function confirmAction(o) {
     const sync = () => (ok.disabled = !!typeInput && typeInput.value.trim() !== o.typeToConfirm);
     typeInput?.addEventListener("input", sync);
     sync();
+    // 第 74 批（控制台评审 R8）：逐字段报错——出错的字段标红、字段下写原因、焦点落到第一个；改动这个字段时撤掉它的报错
+    const fieldBox = (name) => form.querySelector(`[name="${name}"]`)?.closest(".field") ?? null;
+    const clearFieldErr = (box) => {
+      if (!box) return;
+      box.classList.remove("invalid");
+      for (const x of box.querySelectorAll("[aria-invalid]")) x.removeAttribute("aria-invalid");
+      box.querySelector(".field-error")?.remove();
+    };
+    const markFieldErr = (name, message) => {
+      const box = fieldBox(name);
+      if (!box) return null;
+      box.classList.add("invalid");
+      const input = box.querySelector("input, select, textarea");
+      input?.setAttribute("aria-invalid", "true");
+      box.append(h("small", { class: "field-error", role: "alert" }, message));
+      return input;
+    };
+    form.addEventListener("input", (ev) => clearFieldErr(ev.target instanceof Element ? ev.target.closest(".field") : null));
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       err.textContent = "";
+      for (const box of form.querySelectorAll(".field.invalid")) clearFieldErr(box);
       if (typeInput && typeInput.value.trim() !== o.typeToConfirm) return;
       const values = o.fields?.length ? readForm(form, o.fields) : {};
-      for (const f of o.fields ?? []) {
-        if (f.required && (values[f.name] === null || values[f.name] === "")) return void (err.textContent = `请填写“${f.label}”`);
+      // validate 可返回一句话（整体报错），或 {field, message} / 其数组（逐字段报错）
+      const raw = o.validate?.(values);
+      const fieldErrs = [
+        ...(o.fields ?? []).filter((f) => f.required && (values[f.name] === null || values[f.name] === "")).map((f) => ({ field: f.name, message: `请填写“${f.label}”` })),
+        ...(Array.isArray(raw) ? raw : raw && typeof raw === "object" ? [raw] : []).filter((x) => x && x.field),
+      ].filter((x, i, all) => all.findIndex((y) => y.field === x.field) === i);
+      if (fieldErrs.length) {
+        const first = fieldErrs.map((x) => markFieldErr(x.field, x.message)).find(Boolean);
+        first?.focus();
+        err.textContent = fieldErrs.length > 1 ? `有 ${fieldErrs.length} 处要改，见标红的字段` : fieldErrs[0].message;
+        return;
       }
-      const bad = o.validate?.(values);
+      const bad = typeof raw === "string" ? raw : null;
       if (bad) return void (err.textContent = bad);
       if (!o.run) return finish(values);
       ok.disabled = true;
@@ -811,9 +839,10 @@ export function trendChart(o) {
   return h("div", { class: "trend" }, chart, legend);
 }
 /** 横向占比条（按模型、按律所） */
-export function hbars(rows, { format = (v) => String(v), empty = "暂无数据" } = {}) {
+export function hbars(rows, { format = (v) => String(v), empty = "暂无数据", max: fixedMax } = {}) {
   if (!rows.length) return emptyBlock(empty);
-  const max = Math.max(...rows.map((r) => Number(r.value) || 0), 0) || 1;
+  // max：按给定的满格画（如占本期额度按 100% 画，评审 O5）；不给则以最大的一条为满格
+  const max = Number(fixedMax) > 0 ? Number(fixedMax) : Math.max(...rows.map((r) => Number(r.value) || 0), 0) || 1;
   return h(
     "div",
     { class: "hbars" },

@@ -31,7 +31,7 @@ function draw(head, box, d, reload) {
   const plan = d.plan ?? {};
   const c = d.counts ?? {};
   const seats = d.seats ?? {};
-  clear(head, pageHead(h("span", { class: "title-row" }, f.name ?? "团队", f.status === "pending" ? badge("待创建人在电脑上完成开通", "info", "创建人第一次在自己的电脑上登录 Kimi Work 即完成开通") : tenantBadge(f.status)), metaLine(plan.label ? `${plan.label}套餐` : null, `你是${roleText(ctx.firmRole)}`, readOnly() ? "只读" : null, f.expires_at ? `${fmt.date(f.expires_at)} 到期` : null)));
+  clear(head, pageHead(h("span", { class: "title-row" }, f.name ?? "团队", f.status === "pending" ? badge("待开通", "info", "团队还差一步：管理员在客户端用自己的账号登录一次即完成开通") : tenantBadge(f.status)), metaLine(plan.label ? `${plan.label}套餐` : null, `你是${roleText(ctx.firmRole)}`, readOnly() ? "只读" : null, f.expires_at ? `${fmt.date(f.expires_at)} 到期` : null)));
   const capPct = q.cap_pct ?? q.monthly_cap_pct ?? null;
   const editCap = async () => {
     const r = await confirmAction({
@@ -120,7 +120,8 @@ function draw(head, box, d, reload) {
           ["每人参考额度", plan.seat_quota === undefined || plan.seat_quota === null ? "—" : fmt.amount(plan.seat_quota, plan.unit)],
           ["每人同时登录", plan.device_limit ? `${plan.device_limit} 台电脑` : "—"],
           // 评审（K14 第 1 条）：还没开通时不写“开通于”
-          f.status === "pending" ? ["开通", "等创建人第一次在客户端登录"] : ["开通于", fmt.date(f.created_at)],
+          // 评审 T1：对看这页的管理员说话，与运营侧“待开通”同一个词
+          f.status === "pending" ? ["开通", ctx.firmRole === "admin" ? "还差一步：在客户端用你的账号登录一次即完成开通；在这之前成员的电脑登录不了" : "还差一步：等管理员在客户端登录一次"] : ["开通于", fmt.date(f.created_at)],
           ["到期", fmt.date(f.expires_at)],
           ["账号登录", f.accounts_required === false ? "不要求（旧方式）" : "成员须登录账号才能用 AI"],
         ]),

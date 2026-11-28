@@ -133,3 +133,22 @@ test("控制台与控制面同一口径：apps/console/domain.js 的 needsFrom �
   assert.equal(customerNeeds({ ...base, kind: "personal", status: "pending", created_via: "self" }, now)[0]!.level, "info");
   assert.equal(needsSummary([{ needs: customerNeeds({ ...base, status: "pending", created_via: "self" }, now) }, { needs: customerNeeds({ ...base, kind: "personal", status: "pending", created_via: "self" }, now) }]).activation, 1, "只有团队版的计入“待开通”");
 });
+
+test("评审 R4：终止订阅时一并作废没用过的创始开通码（每张一条审计）；终止后的客户不再列“待开通”", async () => {
+  ok(await ops("op_7401", "POST", "/v1/ops/tenants", { tid: "ten_b74term", name: "七四终止团队", seats: 2, edition: "team" }), "开通");
+  ok(await ops("op_7404", "POST", "/v1/ops/tenants/ten_b74term/activation-codes", {}), "发码 1");
+  ok(await ops("op_7404", "POST", "/v1/ops/tenants/ten_b74term/activation-codes", {}), "发码 2");
+  let row = rowOf(ok(await ops("op_7401", "GET", "/v1/ops/customers"), "终止前").json, "ten_b74term");
+  assert.equal(row.founder_codes_open, 2);
+  const r = ok(await ops("op_7401", "POST", "/v1/ops/tenants/ten_b74term/terminate"), "终止").json;
+  assert.equal(r.activation_codes_revoked, 2);
+  const d = ok(await ops("op_7401", "GET", "/v1/ops/tenants/ten_b74term"), "详情").json;
+  assert.deepEqual(d.activation_codes.map((a: { status: string }) => a.status), ["revoked", "revoked"], "两张码都作废");
+  row = rowOf(ok(await ops("op_7401", "GET", "/v1/ops/customers"), "终止后").json, "ten_b74term");
+  assert.equal(row.founder_codes_open, 0);
+  assert.equal(row.status, "terminated");
+  assert.deepEqual(row.needs, [], "已终止的客户没有待办");
+  const audit = ok(await ops("op_7401", "GET", "/v1/ops/tenants/ten_b74term/audit"), "审计").json.records.map((x: { action: string }) => x.action);
+  assert.equal(audit.filter((a: string) => a === "activation.revoke").length, 2);
+  assert.ok(audit.includes("license.terminate"));
+});

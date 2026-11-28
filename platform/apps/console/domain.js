@@ -368,7 +368,8 @@ export function inviteTable(all, { state, onRevoke, revokeTitle, memberNames } =
       { key: "status", label: "状态", value: (x) => x.status, render: (x) => stateCell(...(INVITE_STATUS[x.status] ?? [x.status, "neutral"])) },
       { key: "created_at", label: "发出", value: (x) => x.created_at ?? "", render: (x) => h("div", { class: "cell-2" }, fmt.time(x.created_at), h("small", {}, x.created_by === "platform" ? "平台代发" : "团队管理员")) },
       { key: "expires_at", label: "有效至 / 接受于", value: (x) => x.accepted_at ?? x.expires_at ?? "", render: (x) => (x.status === "accepted" ? h("span", { class: "muted" }, `${fmt.time(x.accepted_at)} 已接受`) : x.status === "open" ? fmt.time(x.expires_at) : h("span", { class: "muted" }, "—")) },
-      { key: "_act", label: "", sortable: false, class: "act", render: (x) => (x.status === "open" && onRevoke ? rowMenu([{ label: "撤销邀请…", danger: true, disabled: !!revokeTitle, title: revokeTitle, onClick: () => onRevoke(x) }], { aria: `操作：${x.name}` }) : null) },
+      // 评审 O6 / T2：同名成员已加入的待接受邀请多半是发重了，行内直接给“撤销”
+      { key: "_act", label: "", sortable: false, class: "act", render: (x) => (x.status === "open" && onRevoke ? (memberNames?.has(x.name) && !revokeTitle ? btn("撤销…", () => onRevoke(x), { size: "sm", kind: "danger" }) : rowMenu([{ label: "撤销邀请…", danger: true, disabled: !!revokeTitle, title: revokeTitle, onClick: () => onRevoke(x) }], { aria: `操作：${x.name}` })) : null) },
     ],
   });
   draw();
@@ -399,7 +400,7 @@ export async function tenantOptions() {
   if (!ctx.tenants) {
     try {
       const r = await api.get("/v1/ops/tenants");
-      ctx.tenants = (r.tenants ?? []).map((t) => ({ tid: t.tid, name: t.name ?? t.tid, kind: kindOf(t) }));
+      ctx.tenants = (r.tenants ?? []).map((t) => ({ tid: t.tid, name: t.name ?? t.tid, kind: kindOf(t), edition: t.edition }));
     } catch {
       ctx.tenants = [];
     }
@@ -427,10 +428,11 @@ export const customerName = (t) => (editionOf(t) === "personal" ? t?.contact?.na
  * group = 归到哪个信号（列表页的一排“要处理的事”）；quiet = 只作提示（不进“要处理”）。
  */
 export const NEED = {
-  activation_code_missing: { label: "待开通", text: () => "还没发创始开通码", hint: "由开通专员发码给负责人；负责人在客户端登录页“使用开通码”即完成开通", tab: "subscription", act: "去发开通码", group: "activation", tone: "warn" },
+  activation_code_missing: { label: "待开通", text: () => "还没发创始开通码", hint: "由开通专员发码给负责人；负责人在客户端登录页“使用开通码”即完成开通", tab: "subscription", act: "去看开通", group: "activation", tone: "warn" },
   activation_pending: { label: "待开通", text: (n) => (n > 1 ? `开通码已发 ${n} 张，等负责人开通` : "开通码已发，等负责人开通"), hint: "负责人在客户端登录页“使用开通码”即完成开通；码丢了可作废重发", tab: "subscription", act: "查看开通码", group: "activation", tone: "info" },
-  // 团队版：负责人（创建人）还没在电脑上登录过——这之前成员的电脑登录不了（第 72 批实测），算要处理；个人版只作提示
-  first_login_pending: { label: "未激活", text: (_n, t) => (kindOf(t) === "team" ? "负责人还没在电脑上登录过" : "还没在电脑上登录过"), hint: (t) => (kindOf(t) === "team" ? "负责人在客户端登录一次即完成开通；在这之前成员的电脑登录不了，请提醒负责人" : "第一次在客户端登录即开通，不用开通码"), tab: null, group: "activation", tone: "neutral" },
+  // 评审 R1（一套词）：团队 / 律所版没完成开通一律叫“待开通”——自助升级的团队是负责人还没在电脑上登录过，在这之前成员的电脑登录不了，算要处理；
+  // 个人版没在电脑上登录过叫“未激活”，只作提示
+  first_login_pending: { label: "待开通", text: (_n, t) => (kindOf(t) === "team" ? "负责人还没在电脑上登录过" : "还没在电脑上登录过"), hint: (t) => (kindOf(t) === "team" ? "负责人在客户端用自己的账号登录一次即完成开通；在这之前成员的电脑登录不了，请提醒负责人" : "第一次在客户端登录即开通，不用开通码"), tab: null, group: "activation", tone: "neutral" },
   seats_short: { label: "席位不够", text: (n) => `${n} 位成员占不到席位，用不了 AI`, hint: "加席位（改套餐或席位），或把不用的席位释放出来", tab: "members", act: "去看成员与席位", group: "seats", tone: "warn" },
   devices_pending: { label: "电脑待批准", text: (n) => `${n} 台新电脑等团队管理员批准`, hint: "在团队管理员的电脑上批准；平台这里只能查看", tab: "devices", dstatus: "pending", act: "查看", group: "devices", tone: "warn" },
   alerts_open: { label: "告警未确认", text: (n) => `${n} 条告警未确认`, hint: "看过后点“确认”", tab: null, group: "alerts", tone: "warn" },
@@ -442,14 +444,25 @@ export const NEED = {
 /** 列表页一排信号（顺序即重要程度） */
 export const NEED_GROUPS = [
   ["paused", "AI 已暂停", "danger", "额度用完或到上限"],
-  ["activation", "待开通", "warn", "还没完成开通"],
+  ["activation", "待开通", "warn", "团队 / 律所版还没完成开通"],
   ["seats", "席位不够", "warn", "有成员用不了 AI"],
   ["devices", "电脑待批准", "warn", "等团队管理员批准"],
   ["alerts", "告警未确认", "warn", "看过后确认"],
   ["expiring", "到期", "info", "30 天内到期或已到期"],
 ];
-/** 这家客户“要处理”的事（不含只作提示的） */
-export const actionableNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && !(n.code === "first_login_pending" && n.level === "info"));
+/**
+ * 评审 R1：“要处理”与“提示”一个判定，列表（状态筛选“要处理”、行橙条）与客户详情（“要处理的事”）都用它——
+ * 要处理 = 级别为 warn / danger（运营要动手，或有人因此用不了）；info 级（开通码已发等负责人、未激活、30 天内到期、锁定）只是提示。
+ */
+export const todoNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && n.level !== "info");
+export const tipNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && n.level === "info");
+/** 兼容名：同 todoNeeds */
+export const actionableNeeds = todoNeeds;
+/**
+ * 评审 R2：“试用”与“未定价”分开说——试用 = 套餐是试用套餐（自助注册的 14 天试用）；未定价 = 套餐的席位单价还没设（按 0 计，不是试用期）。
+ */
+export const isTrialPlan = (p) => p?.id === "trial" || /试用/.test(String(p?.label ?? ""));
+export const unpricedText = (p) => `套餐“${p?.label ?? p?.id ?? "—"}”席位单价未设，本期按 0 计`;
 
 /**
  * 第 74 批（D-313 / D-316 占位，由别的开发人在控制面实现）：成员行的“已离开团队”“交接状态”。字段还没定名——

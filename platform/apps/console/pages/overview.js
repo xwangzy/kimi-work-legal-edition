@@ -99,16 +99,17 @@ export function render(page) {
   load(
     box,
     async () => {
-      const [ov, tl, cu] = await Promise.allSettled([api.get("/v1/ops/overview", { days: st.days }), api.get("/v1/ops/tenants"), api.get("/v1/ops/customers")]);
+      // 评审 R11：“用户”与用户页同一口径（一个人算一个），人数取 /v1/ops/people 的 total（没有查看账号权限时不显示）
+      const [ov, tl, cu, pp] = await Promise.allSettled([api.get("/v1/ops/overview", { days: st.days }), api.get("/v1/ops/tenants"), api.get("/v1/ops/customers"), can("account.read") ? api.get("/v1/ops/people", { page: 1 }) : Promise.reject(null)]);
       if (ov.status === "rejected") throw ov.reason;
-      return { ov: ov.value, tenants: tl.status === "fulfilled" ? tl.value.tenants ?? [] : tl.reason, cs: cu.status === "fulfilled" ? cu.value.summary ?? null : null };
+      return { ov: ov.value, tenants: tl.status === "fulfilled" ? tl.value.tenants ?? [] : tl.reason, cs: cu.status === "fulfilled" ? cu.value.summary ?? null : null, people: pp.status === "fulfilled" ? Number(pp.value.total) : null };
     },
-    ({ ov, tenants, cs }) => (drawHead(ov), draw(box, ov, tenants, cs)),
+    ({ ov, tenants, cs, people }) => (drawHead(ov), draw(box, ov, tenants, cs, people)),
     "正在读取总览…",
   );
 }
 
-function draw(box, ov, tenants, cs = null) {
+function draw(box, ov, tenants, cs = null, people = null) {
   const t = ov.totals ?? {};
   const hide = new Set(ov.hidden ?? []);
   const tokens = (Number(t.tokens_in) || 0) + (Number(t.tokens_out) || 0);
@@ -163,7 +164,7 @@ function draw(box, ov, tenants, cs = null) {
     { label: "到期", count: cs ? (cs.needs?.expiring ?? null) : tn.expiring_30d ?? null, sev: "warn", text: `${fmt.int(cs ? cs.needs?.expiring : tn.expiring_30d)} 家客户 30 天内到期或已到期`, sub: "到期后不再签发用 AI 的凭证：请续订", action: ["查看", "ops/tenants?need=expiring"] },
     hide.has("billing") ? null : { label: "价目", count: Number(t.unpriced_rows) || 0, sev: "neutral", text: `${fmt.int(t.unpriced_rows)} 条请求价目生效前未定价`, sub: "不改写；“按现行价估算”在用量与计费页（只读）", action: ["模型与价目", "ops/pricing"] },
     cs
-      ? { label: "开通", count: cs.needs?.activation ?? null, sev: "neutral", text: `${fmt.int(cs.needs?.activation)} 家客户待开通`, sub: "运营开通的团队 / 律所版：还没发开通码，或等负责人用码开通", action: ["查看", "ops/tenants?need=activation"] }
+      ? { label: "开通", count: cs.needs?.activation ?? null, sev: "neutral", text: `${fmt.int(cs.needs?.activation)} 家客户待开通`, sub: "团队 / 律所版还没完成开通：没发开通码、等负责人用码开通，或自助升级的团队负责人还没在电脑上登录", action: ["查看", "ops/tenants?need=activation"] }
       : { label: "开通", count: tn.pending ?? null, sev: "neutral", text: `${fmt.int(tn.pending)} 家客户待开通`, sub: "还没在电脑上完成开通", action: ["查看", "ops/tenants?filter=pending"] },
     can("account.read") ? { label: "电脑", count: dv.flagged ?? null, sev: "neutral", text: `${fmt.int(dv.flagged)} 台电脑有异常标记`, sub: "30 天没在线、版本过旧或没登录", action: ["查看", "ops/devices"] } : null,
   ]);
@@ -171,9 +172,10 @@ function draw(box, ov, tenants, cs = null) {
   // ── ② 指标（金额一律两位小数） ──
   const kpis = h(
     "div",
-    { class: "kpis" },
-    hide.has("billing") ? null : stat("本期应收", fmt.cny(t.revenue_cny), "席位费 + 加量费"),
-    hide.has("billing") ? null : stat("毛利", fmt.cny(t.margin_cny), marginRate === null ? "应收 − 模型成本" : `毛利率 ${fmt.pct(marginRate)}`, { tone: Number(t.margin_cny) < 0 ? "danger" : undefined, extra: marginRate === null ? null : marginBar(marginRate) }),
+    { class: ["kpis", !hide.has("billing") && !hide.has("usage") && "six"] },
+    // 评审 O1：套餐席位单价未设时应收 / 毛利写“—”（不是数据坏了），副文指到套餐页
+    hide.has("billing") ? null : t.revenue_cny === null ? stat("本期应收", "—", h("span", {}, "套餐席位单价未设 · ", h("button", { type: "button", class: "link small", onclick: () => go("ops/plans") }, "去套餐设置"))) : stat("本期应收", fmt.cny(t.revenue_cny), "席位费 + 加量费"),
+    hide.has("billing") ? null : t.margin_cny === null ? stat("毛利", "—", "应收未定价，毛利算不出") : stat("毛利", fmt.cny(t.margin_cny), marginRate === null ? "应收 − 模型成本" : `毛利率 ${fmt.pct(marginRate)}`, { tone: Number(t.margin_cny) < 0 ? "danger" : undefined, extra: marginRate === null ? null : marginBar(marginRate) }),
     hide.has("billing") ? null : stat("模型成本", fmt.cny(t.cost_cny), "成本价 × 实测用量"),
     hide.has("billing") ? null : stat("用量价值", fmt.cny(t.value_cny), "售价 × 实测用量"),
     hide.has("usage") ? null : stat("本期请求", fmt.int(t.requests), errRate === null ? "—" : `错误率 ${fmt.pct(errRate)}`, { tone: errRate !== null && errRate >= 0.05 ? "warn" : undefined, title: `错误 ${fmt.int(t.errors)} 次` }),
@@ -241,7 +243,7 @@ function draw(box, ov, tenants, cs = null) {
           "div",
           { class: "scale" },
           cs ? scaleItem("客户", cs.total, [["个人版", cs.by_edition?.personal], ["团队版", cs.by_edition?.team], ["律所版", cs.by_edition?.firm]]) : scaleItem("客户", tn.total, [["在用", tn.active], ["待开通", tn.pending], ["30 天内到期", tn.expiring_30d]]),
-          scaleItem("账号", a.total, [["7 日活跃", a.active_7d], ["7 日新增", a.new_7d], ["已停用", a.disabled]]),
+          people !== null && Number.isFinite(people) ? scaleItem("用户", people, [["成员身份", a.total], ["7 日活跃身份", a.active_7d], ["已停用身份", a.disabled]]) : scaleItem("成员身份", a.total, [["7 日活跃", a.active_7d], ["7 日新增", a.new_7d], ["已停用", a.disabled]]),
           scaleItem("电脑", dv.total, [["7 日活跃", dv.active_7d], ["标记异常", dv.flagged]]),
         ),
       ),

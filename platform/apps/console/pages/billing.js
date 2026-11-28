@@ -4,7 +4,7 @@
  * 接口：GET /v1/ops/billing?period=YYYY-MM、GET /v1/ops/billing.csv?period=（契约 §7）。
  */
 import * as api from "../api.js";
-import { can, ctx, go, needs, pageHead } from "../domain.js";
+import { can, ctx, customerName, editionTag, go, needs, pageHead, tenantOptions } from "../domain.js";
 import { badge, bjMonth, btn, clear, confirmAction, dataTable, facts, fmt, fold, h, icon, load, marginBar, mono, monthShift, note, panel, selectEl, stat, toast } from "../ui.js";
 
 const st = { period: bjMonth(), table: { sort: "revenue_cny", asc: false } };
@@ -28,10 +28,14 @@ export function render(page, r) {
   }, { icon: icon("download") });
   const box = h("div", { class: "stack" });
   page.append(pageHead("计费", "北京时间自然月；金额以元计，保留两位小数", h("div", { class: "btn-row" }, sel, exportBtn)), box);
-  const reload = () => load(box, () => api.get("/v1/ops/billing", { period: st.period }), (d) => draw(box, d), "正在读取账单…");
+  // 评审 R10：个人版与客户页同一个显示名（人名 + 个人版），版本取客户列表缓存
+  const reload = () => load(box, async () => (await Promise.all([api.get("/v1/ops/billing", { period: st.period }), tenantOptions().catch(() => null)]))[0], (d) => draw(box, d), "正在读取账单…");
   reload();
 }
 
+const tOf = (tid) => ctx.tenants?.find((x) => x.tid === tid) ?? null;
+const kindOfTid = (tid) => tOf(tid)?.kind ?? "team";
+const nameOf = (b) => customerName({ kind: kindOfTid(b.tid), name: b.name ?? b.tid });
 function draw(box, d) {
   const t = d.totals ?? {};
   const rows = d.rows ?? [];
@@ -40,7 +44,7 @@ function draw(box, d) {
     box,
     d.priced === false ? h("div", { class: "banner warn" }, icon("alert"), h("span", {}, "价目未配齐：未定价的套餐或模型在下表显示“未定价”，合计只含已定价部分，不估算。")) : null,
     // 第 56 批：历史月份按该月结束时记下的套餐、席位、单价与加量算；没有记录的更早月份只能按当前值估
-    rows.some((b) => b.basis === "current_estimate") ? h("div", { class: "banner warn" }, icon("alert"), h("span", {}, `有 ${rows.filter((b) => b.basis === "current_estimate").length} 家律所这个月的席位费与加量费是按“现在的”套餐与席位估的（当月结束时没有留下记录）：出账前请人工核对。`)) : null,
+    rows.some((b) => b.basis === "current_estimate") ? h("div", { class: "banner warn" }, icon("alert"), h("span", {}, `有 ${rows.filter((b) => b.basis === "current_estimate").length} 家客户这个月的席位费与加量费是按“现在的”套餐与席位估的（当月结束时没有留下记录）：出账前请人工核对。`)) : null,
     h(
       "div",
       { class: "kpis" },
@@ -56,7 +60,7 @@ function draw(box, d) {
       onRow: (b) => go(`tenants/${encodeURIComponent(b.tid)}?tab=bill`),
       empty: `${d.period ?? st.period} 没有账单`,
       columns: [
-        { key: "name", label: "客户", render: (b) => h("div", { class: "cell-2" }, h("b", {}, b.name ?? b.tid), mono(b.tid)) },
+        { key: "name", label: "客户", value: (b) => nameOf(b), render: (b) => h("div", { class: "cell-2" }, h("b", { class: "name-line" }, nameOf(b), editionTag({ kind: kindOfTid(b.tid), edition: tOf(b.tid)?.edition })), mono(b.tid)) },
         { key: "plan", label: "套餐", class: "opt", value: (b) => b.plan?.label ?? "", render: (b) => h("span", {}, b.plan?.label ?? "", b.basis === "current_estimate" ? badge("按当前估", "warn", "这个月结束时没有留下套餐与席位记录：按现在的值估算") : null) },
         { key: "seats", label: "席位", num: true, render: (b) => fmt.int(b.seats) },
         { key: "seat_price_cny", label: "席位单价", num: true, class: "opt", value: (b) => b.seat_price_cny ?? null, render: (b) => fmt.cny(b.seat_price_cny) },

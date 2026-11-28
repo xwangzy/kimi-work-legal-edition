@@ -337,13 +337,14 @@ test("客户：一张表含三种版本（个人版 / 团队版 / 律所版）�
   await settle();
   const text = page.textContent;
   assert.doesNotMatch(text, /读不出来|is not defined|团队客户\s*\d|个人客户\s*\d/, "不再有两个页签，也不是错误块");
-  assert.match(text, /要处理的事/);
+  assert.match(text, /需要关注/);
   assert.match(text, /席位不够/);
   assert.match(text, /个人版\s*1.*团队版\s*1.*律所版\s*1/, "版本筛选带计数");
   assert.match(text, /甲律师团队团队版/);
   assert.match(text, /乙律师事务所律所版/);
   assert.match(text, /丙某个人版139\*\*\*\*0003/, "个人版写人名（不写“某某的工作室”）+ 脱敏手机号");
-  assert.match(text, /要处理2 位成员占不到席位|要处理1 位成员占不到席位/, "有要处理的事时主状态“要处理”，次行写原因");
+  assert.match(text, /正常1 位成员占不到席位/, "评审 R1：主状态只讲订阅阶段（正常），要处理的事写在次行");
+  assert.match(text, /待开通\s*1.*未激活\s*1/, "状态筛选与行状态同名同计数");
   assert.match(text, /待开通还没发创始开通码/);
   assert.match(text, /未激活还没在电脑上登录过/);
   assert.doesNotMatch(text, /ten_a|ten_b|ten_c/, "客户编号只在悬停里");
@@ -364,8 +365,24 @@ test("C-6：开通团队版 / 律所版的函数存在（第 71 批删掉 create
   assert.match(text, /律所版/);
   assert.match(text, /成员与席位.*订阅与账单/);
   assert.match(text, /还没发创始开通码/);
-  // 个人版：没有“成员与席位”页签；关键数“使用人”写这个人
-  await asStaff(["tenant.read", "tenant.manage", "account.read"]);
+  // 评审 R3：在“订阅与账单”页签，页头不再出改套餐 / 续订 / 加量（订阅卡里有），也没有“查看开通进度”自链接
+  await asStaff(["tenant.read", "tenant.manage", "quota.manage", "account.read"]);
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "subscription" } });
+  await settle();
+  text = page.textContent;
+  assert.equal((text.match(/改套餐或席位…/g) ?? []).length, 1, "改套餐或席位只在订阅卡里出一次");
+  assert.equal((text.match(/续订…/g) ?? []).length, 1, "续订只在订阅卡里出一次");
+  // 没有任何写权限：页头标“只读”，不出一排置灰按钮
+  await asStaff(["tenant.read", "account.read", "billing.read"]);
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "overview" } });
+  await settle();
+  text = page.textContent;
+  assert.match(text, /只读/);
+  assert.doesNotMatch(text, /续订…|改套餐或席位…|加量…/);
+  // 个人版：没有“成员与席位”页签；关键数“使用人”写这个人；主按钮是加量
+  await asStaff(["tenant.read", "tenant.manage", "quota.manage", "account.read"]);
   page = new FakeEl("div");
   tenants.render(page, { section: "ops", page: "tenants", arg: "ten_c", params: {} });
   await settle();
@@ -373,5 +390,5 @@ test("C-6：开通团队版 / 律所版的函数存在（第 71 批删掉 create
   assert.doesNotMatch(text, /读不出来|is not defined/);
   assert.doesNotMatch(text, /成员与席位/);
   assert.match(text, /使用人丙某/);
-  assert.match(text, /续订…/, "正常（非运营待开通）的客户主按钮是续订");
+  assert.match(text, /加量…/, "个人版主按钮是加量（续订、改套餐在“更多”里）");
 });

@@ -9,12 +9,13 @@
  *       POST /v1/ops/tenants/{tid}/seats/{aid}/assign（契约 §8，权限 device.revoke，C-9）与 …/seats/{uid}/revoke。
  */
 import * as api from "../api.js";
-import { alertList, can, canSupport, CREATED_VIA, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
+import { alertList, can, canSupport, CREATED_VIA, customerName, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
 import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, icon, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, showSecret, stateCell, toast } from "../ui.js";
 
 const st = { q: "", table: { sort: "last_login_at", asc: false } };
 const isNum = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
-const wsLabel = (w) => (kindOf(w) === "personal" ? "个人空间" : w.name ?? w.tid);
+// 评审 R10：个人版与客户页同一个显示名——“何文静（个人版）”；表格里写人名 + 个人版标签
+const wsLabel = (w) => (kindOf(w) === "personal" ? `${customerName({ kind: "personal", name: w.name ?? w.tid })}（个人版）` : w.name ?? w.tid);
 
 export function render(page, r) {
   if (r.arg) return renderDetail(page, r.arg, r.params);
@@ -201,11 +202,11 @@ function wsTable(ws, p, reload) {
       // 评审（K9）：编号不进主列；胶囊与用户列表同款；团队身份名与本人不同时写出“团队内名”
       // 评审第二轮（K9）：表格里不用列表页的整段胶囊——只放“名称 + 类型小标”，角色与状态只在各自列
       // 第 74 批（A9 §4.4）：名称可点到客户详情；类型小标改为客户版本（个人版 / 团队版 / 律所版），与客户页同一个说法
-      { key: "name", label: "工作空间", sortable: false, render: (w) => h("div", { class: "cell-2" }, h("span", { class: "name-line" }, can("tenant.read") ? h("button", { type: "button", class: "link plain strong", title: `打开客户详情（客户编号 ${w.tid}）`, onclick: () => go(`tenants/${encodeURIComponent(w.tid)}`) }, wsLabel(w)) : h("b", { title: `客户编号 ${w.tid}` }, wsLabel(w)), editionTag({ kind: kindOf(w), edition: w.dd?.tenant?.edition })), kindOf(w) === "team" && w.acc.name && w.acc.name !== p.name ? h("small", {}, `团队内名：${w.acc.name}`) : null) },
+      { key: "name", label: "工作空间", sortable: false, render: (w) => h("div", { class: "cell-2" }, h("span", { class: "name-line" }, can("tenant.read") ? h("button", { type: "button", class: "link ws-link", title: `打开客户详情（客户编号 ${w.tid}）`, onclick: () => go(`tenants/${encodeURIComponent(w.tid)}`) }, kindOf(w) === "personal" ? customerName({ kind: "personal", name: w.name }) : wsLabel(w), icon("chevron")) : h("b", { title: `客户编号 ${w.tid}` }, kindOf(w) === "personal" ? customerName({ kind: "personal", name: w.name }) : wsLabel(w)), editionTag({ kind: kindOf(w), edition: w.dd?.tenant?.edition })), kindOf(w) === "team" && w.acc.name && w.acc.name !== p.name ? h("small", {}, `团队内名：${w.acc.name}`) : null) },
       { key: "role", label: "角色", sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted" }, "本人") : roleText(w.role)) },
-      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? stateCell("未激活", "neutral", kindOf(w) === "team" ? "这个团队还没在电脑上完成开通：负责人在电脑上登录一次即可" : "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通") : wsStatusCell(w)) },
+      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? (kindOf(w) === "team" ? stateCell("待开通", "info", "团队还没完成开通：负责人在客户端登录一次即可") : stateCell("未激活", "neutral", "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通")) : wsStatusCell(w)) },
       { key: "seat", label: "席位", title: SEAT_NOTE, sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted", title: "个人空间不占席位" }, "—") : w.status === "disabled" ? h("span", { class: "muted" }, "—") : w.seat ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
-      { key: "devices", label: "电脑", sortable: false, render: (w) => ((on, lim) => h("span", { class: lim && on >= lim ? "tone-text-warn" : "", title: `同时登录上限 ${fmt.int(lim)} 台（${LIMIT_SOURCE[w.acc.device_limit_source] ?? "上限"}）` }, `${on} / ${fmt.int(lim)} 台在线${lim && on >= lim ? " · 已满" : ""}`))(signedOf(w), Number(w.acc.device_limit) || 0) },
+      { key: "devices", label: "电脑", sortable: false, render: (w) => ((on, lim) => h("span", { class: lim && on >= lim ? "tone-text-warn" : "", title: `同时登录上限 ${fmt.int(lim)} 台（${LIMIT_SOURCE[w.acc.device_limit_source] ?? "上限"}）` }, `${on} 台在线 · 上限 ${fmt.int(lim)}${lim && on >= lim ? "（已满）" : ""}`))(signedOf(w), Number(w.acc.device_limit) || 0) },
       { key: "used", label: "本期用量", num: true, sortable: false, title: "个人上限或每人额度的已用比例", render: (w) => (w.acc.used_ratio === null || w.acc.used_ratio === undefined ? h("span", { class: "muted" }, "—") : fmt.pct(w.acc.used_ratio)) },
       { key: "joined", label: "加入", class: "nowrap", sortable: false, render: (w) => h("div", { class: "cell-2" }, fmt.date(w.acc.created_at), h("small", {}, CREATED_VIA[w.acc.created_via] ?? (w.acc.created_via === "team_invite" ? "团队邀请" : "—"))) },
       { key: "_act", label: "", sortable: false, class: "act", render: (w) => rowMenu(wsActions(w, p, reload), { aria: `操作：${wsLabel(w)}` }) },
@@ -414,7 +415,7 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
         btn("改电脑数上限", () => limitsOf(w, p, reload), { size: "sm", disabled: !can("account.manage") }),
         btn("移除一台…", () => pickOne(on, "移除哪台电脑？", "不可逆：那台电脑不能再用这个账号").then((x) => x && revokeDevice({ ...x, tid: x.tid ?? w.tid }, reload)), { size: "sm", kind: "danger", disabled: !can("device.revoke") }),
       );
-    else row("ok", `${L}电脑 ${on.length} / ${lim} 台在线，还能再登录 ${Math.max(0, lim - on.length)} 台`);
+    else row("ok", `${L}电脑 ${on.length} 台在线（同时登录上限 ${lim} 台），还能再登录 ${Math.max(0, lim - on.length)} 台`);
     // 评审（K9 第 1 条）：待开通是正常的前置状态，不是阻止原因——中性提示 + 怎么做
     // 第 74 批：团队还没完成开通时，普通成员的电脑登录不了（第 72 批实测），这一条对他是阻止原因；负责人本人与个人空间只是提示
     if (t?.status === "pending") (team && w.role !== "admin" ? row("warn", `${L}负责人还没在电脑上完成开通：他在这个团队的电脑暂时登录不了，请负责人先在电脑上登录一次`) : row("info", `${L}还没在客户端登录过 —— 在电脑上用这个账号登录一次即可开通`));
@@ -436,7 +437,7 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
     const admins = w.dd?.firm_admins ?? [];
     if (joins.length) row("warn", `${L}有 ${joins.length} 台新电脑待团队管理员批准${admins.length ? `：请联系 ${admins.map((x) => [x.name, x.phone ?? x.email].filter(Boolean).join(" ")).join("、")}` : ""}`);
   }
-  const ICON = { bad: ["✕", "danger"], warn: ["!", "warn"], ok: ["✓", "ok"], info: ["·", "info"] };
+  const ICON = { bad: ["✕", "danger"], warn: ["!", "warn"], ok: ["✓", "ok"], info: ["i", "info"] };
   const order = ["bad", "warn", "info", "ok"];
   const item = (r) => h("li", { class: `diag-row tone-${ICON[r.tone][1]}` }, h("span", { class: "diag-icon", "aria-hidden": "true" }, ICON[r.tone][0]), h("span", { class: "diag-text" }, r.text), r.acts.length ? h("span", { class: "btn-row" }, r.acts) : null);
   const sorted = rows.sort((x, y) => order.indexOf(x.tone) - order.indexOf(y.tone));

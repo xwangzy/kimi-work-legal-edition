@@ -1032,3 +1032,18 @@ details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
   .tbl td.col-meter .meter-sub { display: none; }
   .tbl td.col-state { max-width: 180px; }
 }
+/* 第 74 批评审：字段级报错、席位小标、设置行说明列加宽、四格 / 六格指标在窄屏均分 */
+.field.invalid input, .field.invalid select, .field.invalid textarea { border-color: var(--status-danger-solid); box-shadow: 0 0 0 3px var(--status-danger-bg); }
+.field.invalid > label { color: var(--status-danger-text); }
+.field-error { color: var(--status-danger-text); font-size: var(--fs-meta); line-height: 1.5; }
+.seat-chip { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--r-full); border: 1px solid var(--border-subtle); background: var(--bg-subtle); color: var(--text-label); font-size: var(--fs-caption); white-space: nowrap; }
+.seat-chip.warn { color: var(--status-warning-text); background: var(--status-warning-bg-soft); border-color: var(--status-warning-border); }
+.settings.wide-desc .setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.kpis.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kpis.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1180px) { .kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpis.six { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tbl td.col-state { min-width: 160px; } }
+@media (min-width: 1181px) { .tbl td.col-state { min-width: 210px; max-width: 280px; } }
+@media (max-width: 560px) { .kpis.four, .kpis.six { grid-template-columns: minmax(0, 1fr); } .settings.wide-desc .setting-row { grid-template-columns: minmax(0, 1fr); } }
+/* 用户详情：工作空间名是链接（评审 O13） */
+.tbl .link.ws-link { font-size: inherit; font-weight: 500; }
+.tbl .link.ws-link .icon { width: 13px; height: 13px; }

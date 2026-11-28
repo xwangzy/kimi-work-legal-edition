@@ -410,14 +410,23 @@ test("第 74 批（A9）：导航四组（工作台 / 客户 / 经营 / 设置�
   assert.equal(editionOf({ edition_kind: "team", kind: "personal" }), "team", "云端给了 edition_kind 就用它");
   const { customerState } = await mod("apps/console/pages/tenants.js");
   const st = (t: Record<string, unknown>) => customerState({ subscription_until: "2099-01-01T00:00:00Z", ...t, needs: t.needs ?? needsFrom(factsOf(t)) }).text;
+  // 评审 R1：主状态只讲订阅阶段，一套词——团队 / 律所版没完成开通都叫“待开通”，个人版没在电脑上登录过叫“未激活”；“要处理”由 warn 标记表达
   assert.equal(st({ kind: "team", status: "pending", created_via: "ops" }), "待开通");
+  assert.equal(st({ kind: "team", status: "pending", created_via: "self" }), "待开通", "自助升级的团队也叫待开通（不再叫未激活）");
   assert.equal(st({ kind: "personal", status: "pending", created_via: "self" }), "未激活");
-  assert.equal(customerState({ kind: "team", status: "pending", created_via: "self", subscription_until: "2099-01-01T00:00:00Z", needs: needsFrom(factsOf({ kind: "team", status: "pending", created_via: "self", subscription_until: "2099-01-01T00:00:00Z" })) }).warn, true, "团队负责人没在电脑上登录过：要处理");
-  assert.equal(st({ kind: "team", status: "active", seats: 2, seats_used: 2, member_count: 3 }), "要处理", "席位不够");
+  const cs = (t: Record<string, unknown>) => customerState({ subscription_until: "2099-01-01T00:00:00Z", ...t, needs: needsFrom(factsOf({ subscription_until: "2099-01-01T00:00:00Z", ...t })) });
+  assert.equal(cs({ kind: "team", status: "pending", created_via: "self" }).warn, true, "团队负责人没在电脑上登录过：要处理");
+  assert.equal(cs({ kind: "team", status: "pending", created_via: "ops", founder_codes_open: 2 }).warn, false, "开通码已发、等负责人：只是提示（列表与详情同一判定）");
+  assert.equal(cs({ kind: "personal", status: "pending", created_via: "self" }).warn, false);
+  assert.deepEqual([cs({ kind: "team", status: "active", seats: 2, seats_used: 2, member_count: 3 }).text, cs({ kind: "team", status: "active", seats: 2, seats_used: 2, member_count: 3 }).warn], ["正常", true], "席位不够：订阅正常、要处理");
   assert.equal(st({ kind: "team", status: "active", paused: "allowance" }), "AI 已暂停");
   assert.equal(st({ kind: "team", status: "expired" }), "已到期");
   assert.equal(st({ kind: "team", status: "active", seats: 3, seats_used: 1, member_count: 1 }), "正常");
-  assert.deepEqual(actionableNeeds({ needs: [{ code: "first_login_pending", level: "info" }, { code: "expiring", level: "info", count: 3 }] }).map((n: { code: string }) => n.code), ["expiring"], "个人版未激活只作提示");
+  assert.deepEqual(actionableNeeds({ needs: [{ code: "first_login_pending", level: "info" }, { code: "expiring", level: "info", count: 3 }, { code: "alerts_open", level: "warn", count: 1 }] }).map((n: { code: string }) => n.code), ["alerts_open"], "要处理 = warn / danger；info 都是提示");
+  const { isTrialPlan, unpricedText } = await mod("apps/console/domain.js");
+  assert.equal(isTrialPlan({ id: "trial", label: "试用" }), true);
+  assert.equal(isTrialPlan({ id: "standard", label: "标准" }), false, "评审 R2：席位没定价不等于试用");
+  assert.match(unpricedText({ id: "standard", label: "标准" }), /标准.*席位单价未设/);
 });
 
 test("第 74 批：交接状态（D-316）字段没到位时不显示；到位后按计数写“n 个事项未交接 / 已离开团队”", async () => {
