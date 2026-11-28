@@ -1009,7 +1009,7 @@ export function quotaCard(o) {
   const r = isNum(o.ratio) ? Number(o.ratio) : isNum(o.used) && isNum(o.total) && Number(o.total) > 0 ? Number(o.used) / Number(o.total) : null;
   const remain = r === null ? null : Math.max(0, 1 - r);
   const unitText = o.unit === "cny" ? "元" : o.unit === "tokens" ? "token" : o.unit ? String(o.unit) : "—";
-  const pausedText = o.paused ? { cap: "已到本所上限", allowance: "本期额度用完", burst: "任意 5 小时窗口已满", seat: "个人额度用完" }[o.paused] ?? "已暂停" : null;
+  const pausedText = o.paused ? { cap: "已到团队上限", allowance: "本期额度用完", burst: "任意 5 小时窗口已满", seat: "个人额度用完" }[o.paused] ?? "已暂停" : null;
   return h(
     "div",
     { class: ["quota", o.compact && "compact"] },

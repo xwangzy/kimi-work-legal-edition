@@ -9,8 +9,8 @@
  *       POST /v1/ops/tenants/{tid}/seats/{aid}/assign（契约 §8，权限 device.revoke，C-9）与 …/seats/{uid}/revoke。
  */
 import * as api from "../api.js";
-import { alertList, can, canSupport, CREATED_VIA, DENOMINATOR, deviceLabel, deviceState, deviceTable, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
-import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, showSecret, stateCell, toast } from "../ui.js";
+import { alertList, can, canSupport, CREATED_VIA, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
+import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, icon, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, showSecret, stateCell, toast } from "../ui.js";
 
 const st = { q: "", table: { sort: "last_login_at", asc: false } };
 const isNum = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
@@ -130,6 +130,7 @@ function draw(head, body, d, accs, reload, params) {
   const nStopped = ws.filter((w) => w.status === "disabled").length - nRemoved;
   const nOff = ws.filter((w) => w.status === "disabled").length;
   const nPersonal = ws.filter((w) => kindOf(w) === "personal").length;
+  const allOff = ws.length > 0 && ws.every((w) => w.status === "disabled");
   const sessions = ws.flatMap((w) => (w.sessions ?? []).map((s) => ({ ...s, ws: w })));
   setCrumbs([["用户", "ops/people"], [p.name || a.email || p.aid]]);
 
@@ -159,13 +160,16 @@ function draw(head, body, d, accs, reload, params) {
         metaLine(p.phone_masked ?? "未绑定手机号", a.email, `${ws.length} 个工作空间`, `${CREATED_VIA[a.created_via] ?? "注册"}于 ${fmt.date(a.created_at)}`),
         h("div", { class: "btn-row" }, primary, btn("全部退出登录…", signoutAll, { disabled: !canSupport() || !sessions.length, title: !canSupport() ? needs("account.support") : !sessions.length ? "没有登录会话" : undefined }), rowMenu([{ label: "复制用户编号", onClick: () => navigator.clipboard?.writeText(a.aid).then(() => toast("已复制"), () => toast(a.aid, "info")) }], { label: "更多", aria: "更多操作" })),
       ),
+      // 第 74 批（A9 §4.4）：四个关键数——能不能登录在第一格
       h(
         "div",
         { class: "head-stats" },
+        ((login) => h("div", { class: ["head-stat", "stat", login[1] && `tone-${login[1]}`] }, h("span", { class: "stat-label" }, "登录"), h("span", { class: "stat-value num" }, login[0]), h("span", { class: "stat-sub" }, login[2])))(
+          allOff ? ["登不上", "danger", "全部工作空间都已停用"] : locked ? ["已锁定", "warn", a.locked_s ? `约 ${Math.max(1, Math.ceil(a.locked_s / 60))} 分钟后自动解除` : "输错密码次数过多"] : ["可以登录", undefined, `${p.phone_masked ? "手机号验证码" : "邮箱"}${a.has_password === false ? "" : " · 密码"}`],
+        ),
         h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "工作空间"), h("span", { class: "stat-value num" }, `${ws.length} 个`), h("span", { class: "stat-sub" }, [nPersonal ? "个人空间 1" : "没有个人空间", nTeam ? `团队 ${nTeam}` : null, nRemoved ? `已移出 ${nRemoved}` : null, nStopped ? `已停用 ${nStopped}` : null].filter(Boolean).join(" · "))),
-        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "电脑"), h("span", { class: "stat-value num" }, `${signedIn.length} 台在线`), h("span", { class: "stat-sub" }, `共登记 ${live.length} 台 · 各工作空间分别计同时登录上限`)),
-        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未"), h("span", { class: "stat-sub" }, fmt.full(p.last_login_at))),
-        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "登录会话"), h("span", { class: "stat-value num" }, `${fmt.int(sessions.length)} 个`), h("span", { class: "stat-sub" }, `桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}（网页不占电脑名额）`)),
+        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "电脑"), h("span", { class: "stat-value num" }, `${signedIn.length} 台在线`), h("span", { class: "stat-sub" }, `共登记 ${live.length} 台 · 各工作空间分别计上限`)),
+        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
       ),
     ),
   );
@@ -173,10 +177,11 @@ function draw(head, body, d, accs, reload, params) {
   clear(
     body,
     diagnosis({ p, a, ws, locked, enable, reload }),
-    panel("工作空间", wsTable(ws, p, reload), { flush: true, sub: "一个人、一个账号；个人空间与每个团队各是一个工作空间，角色、席位、电脑上限、用量分开算" }),
+    panel("工作空间", wsTable(ws, p, reload), { flush: true, sub: "个人空间与每个团队各是一个工作空间：角色、席位、电脑上限、用量分开算；点名称进客户详情" }),
     add(devBox, ...devicePanels(ws, devsOf, reload)),
     usagePanel(ws),
     h("div", { class: "grid-2" }, identityPanel(p, a), sessionsPanel(sessions, all)),
+    loginsPanel(d.recent_logins ?? [], all),
     (d.alerts ?? []).length ? panel("告警", alertList(d.alerts ?? [], { onAck: reload })) : null,
   );
   if (params?.section === "devices") requestAnimationFrame(() => devBox.scrollIntoView({ block: "start" }));
@@ -195,9 +200,10 @@ function wsTable(ws, p, reload) {
     columns: [
       // 评审（K9）：编号不进主列；胶囊与用户列表同款；团队身份名与本人不同时写出“团队内名”
       // 评审第二轮（K9）：表格里不用列表页的整段胶囊——只放“名称 + 类型小标”，角色与状态只在各自列
-      { key: "name", label: "工作空间", sortable: false, render: (w) => h("div", { class: "cell-2" }, h("b", { title: `客户编号 ${w.tid}` }, wsLabel(w), h("span", { class: ["kind-tag", kindOf(w) === "personal" && "neutral"] }, kindOf(w) === "personal" ? "个人" : "团队")), kindOf(w) === "team" && w.acc.name && w.acc.name !== p.name ? h("small", {}, `团队内名：${w.acc.name}`) : null) },
+      // 第 74 批（A9 §4.4）：名称可点到客户详情；类型小标改为客户版本（个人版 / 团队版 / 律所版），与客户页同一个说法
+      { key: "name", label: "工作空间", sortable: false, render: (w) => h("div", { class: "cell-2" }, h("span", { class: "name-line" }, can("tenant.read") ? h("button", { type: "button", class: "link plain strong", title: `打开客户详情（客户编号 ${w.tid}）`, onclick: () => go(`tenants/${encodeURIComponent(w.tid)}`) }, wsLabel(w)) : h("b", { title: `客户编号 ${w.tid}` }, wsLabel(w)), editionTag({ kind: kindOf(w), edition: w.dd?.tenant?.edition })), kindOf(w) === "team" && w.acc.name && w.acc.name !== p.name ? h("small", {}, `团队内名：${w.acc.name}`) : null) },
       { key: "role", label: "角色", sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted" }, "本人") : roleText(w.role)) },
-      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? stateCell("待开通", "info", "还没在客户端登录过：在电脑上用这个账号登录一次即可开通") : wsStatusCell(w)) },
+      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? stateCell("未激活", "neutral", kindOf(w) === "team" ? "这个团队还没在电脑上完成开通：负责人在电脑上登录一次即可" : "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通") : wsStatusCell(w)) },
       { key: "seat", label: "席位", title: SEAT_NOTE, sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted", title: "个人空间不占席位" }, "—") : w.status === "disabled" ? h("span", { class: "muted" }, "—") : w.seat ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
       { key: "devices", label: "电脑", sortable: false, render: (w) => ((on, lim) => h("span", { class: lim && on >= lim ? "tone-text-warn" : "", title: `同时登录上限 ${fmt.int(lim)} 台（${LIMIT_SOURCE[w.acc.device_limit_source] ?? "上限"}）` }, `${on} / ${fmt.int(lim)} 台在线${lim && on >= lim ? " · 已满" : ""}`))(signedOf(w), Number(w.acc.device_limit) || 0) },
       { key: "used", label: "本期用量", num: true, sortable: false, title: "个人上限或每人额度的已用比例", render: (w) => (w.acc.used_ratio === null || w.acc.used_ratio === undefined ? h("span", { class: "muted" }, "—") : fmt.pct(w.acc.used_ratio)) },
@@ -211,7 +217,7 @@ export function wsActions(w, p, reload) {
   const off = w.status === "disabled";
   const seatRec = w.dd?.seat;
   return [
-    { label: team ? "打开组织详情" : "个人空间的订阅与用量", onClick: () => go(`tenants/${encodeURIComponent(w.tid)}`), disabled: !can("tenant.read"), title: needs("tenant.read") },
+    { label: "打开客户详情", onClick: () => go(`tenants/${encodeURIComponent(w.tid)}`), disabled: !can("tenant.read"), title: needs("tenant.read") },
     team && !off && !w.seat ? { label: "分配席位…", onClick: () => assignSeat(w, p, reload), disabled: !can("device.revoke"), title: needs("device.revoke") } : null,
     team && w.seat ? { label: "释放席位…", danger: true, onClick: () => revokeSeatOf(w, p, seatRec, reload), disabled: !can("device.revoke") || !seatRec, title: needs("device.revoke") } : null,
     off ? null : { label: "电脑数上限…", onClick: () => limitsOf(w, p, reload), disabled: !can("account.manage"), title: needs("account.manage") },
@@ -318,7 +324,7 @@ function usagePanel(ws) {
   return panel(
     "本期用量",
     // 评审（K9）：只作参考、不限制的额度不画进度条，直接写已用与参考额度
-    h("div", { class: "stack-sm" }, list.map((w) => ((u) => (u.enforced === false || u.denominator === "seat_quota" ? h("p", { class: "usage-line" }, h("b", {}, wsLabel(w)), `　本期已用 ${fmt.amount(u.used, u.unit)}`, h("span", { class: "muted" }, isNum(u.total) ? `（团队给每人的参考额度 ${fmt.amount(u.total, u.unit)}，不限制）` : "")) : meter({ label: wsLabel(w), ratio: u.used_ratio, used: u.used, total: u.total, unit: u.unit, denominator: DENOMINATOR[u.denominator] ?? (u.total === null ? "不单设上限" : null), resetsAt: u.period?.resets_at ?? null })))(w.dd.usage))),
+    h("div", { class: "stack-sm" }, list.map((w) => ((u) => (kindOf(w) === "team" && (u.enforced === false || u.denominator === "seat_quota") ? h("p", { class: "usage-line" }, h("b", {}, wsLabel(w)), `　本期已用 ${fmt.amount(u.used, u.unit)}`, h("span", { class: "muted" }, isNum(u.total) ? `（团队给每人的参考额度 ${fmt.amount(u.total, u.unit)}，不限制）` : "")) : kindOf(w) === "personal" ? h("p", { class: "usage-line" }, h("b", {}, wsLabel(w)), `　本期已用 ${fmt.amount(u.used, u.unit)}`, h("span", { class: "muted" }, `（占个人版本期额度 ${fmt.pct(w.dd?.tenant?.used_ratio ?? u.used_ratio)}；额度、加量见客户详情）`)) : meter({ label: wsLabel(w), ratio: u.used_ratio, used: u.used, total: u.total, unit: u.unit, denominator: DENOMINATOR[u.denominator] ?? (u.total === null ? "不单设上限" : null), resetsAt: u.period?.resets_at ?? null })))(w.dd.usage))),
     { sub: "按工作空间分别计；个人空间与团队的额度互不相通" },
   );
 }
@@ -351,6 +357,27 @@ function sessionsPanel(sessions, devs) {
       ],
     }),
     { flush: true, sub: "一台电脑同一时间只有一个登录" },
+  );
+}
+
+/** 最近登录（第 74 批，A9 §3.1：接口一直给 recent_logins，页面没用上）：时间、方式、电脑、系统与版本、网段（粗粒度） */
+const LOGIN_KIND = { login: "登录", enroll: "新电脑登记" };
+function loginsPanel(list, devs) {
+  if (!list.length) return null;
+  return panel(
+    "最近登录",
+    dataTable({
+      state: { sort: "at", asc: false },
+      rows: list,
+      columns: [
+        { key: "at", label: "时间", value: (x) => x.at ?? "", render: (x) => h("span", { title: fmt.full(x.at) }, fmt.time(x.at)) },
+        { key: "kind", label: "方式", value: (x) => LOGIN_KIND[x.kind] ?? x.kind ?? "" },
+        { key: "device_id", label: "电脑", value: (x) => x.device_id ?? "", render: (x) => (x.device_id ? ((d) => (d ? deviceLabel(d) : h("span", { class: "muted", title: x.device_id }, "已移除的电脑")))(devs.find((y) => y.device_id === x.device_id)) : h("span", { class: "muted" }, "网页")) },
+        { key: "platform", label: "系统与版本", value: (x) => `${x.platform ?? ""} ${x.version ?? ""}`, render: (x) => [x.platform && x.platform !== "web" ? platformText(x.platform) : x.platform === "web" ? "浏览器" : null, x.version && x.version !== "dev" ? x.version : null].filter(Boolean).join(" · ") || "—" },
+        { key: "net", label: "网段", value: (x) => x.net ?? "", render: (x) => (x.net ? mono(x.net) : "—") },
+      ],
+    }),
+    { flush: true, sub: "最近 10 次；只记系统、版本、电脑与粗粒度网段" },
   );
 }
 
@@ -387,7 +414,8 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
       );
     else row("ok", `${L}电脑 ${on.length} / ${lim} 台在线，还能再登录 ${Math.max(0, lim - on.length)} 台`);
     // 评审（K9 第 1 条）：待开通是正常的前置状态，不是阻止原因——中性提示 + 怎么做
-    if (t?.status === "pending") row("info", `${L}还没在客户端登录过 —— 让他在电脑上用这个账号登录一次即可开通`);
+    // 第 74 批：团队还没完成开通时，普通成员的电脑登录不了（第 72 批实测），这一条对他是阻止原因；负责人本人与个人空间只是提示
+    if (t?.status === "pending") (team && w.role !== "admin" ? row("warn", `${L}负责人还没在电脑上完成开通：他在这个团队的电脑暂时登录不了，请负责人先在电脑上登录一次`) : row("info", `${L}还没在客户端登录过 —— 在电脑上用这个账号登录一次即可开通`));
     if (team && !w.seat && t) {
       const free = Math.max(0, Number(t.seats) - Number(t.seats_used));
       if (free > 0) row("info", `${L}未占席：第一次在电脑上用 AI 时自动占用（还有 ${free} 个空席）`, btn("分配席位…", () => assignSeat(w, p, reload), { size: "sm", disabled: !can("device.revoke"), title: needs("device.revoke") }));
@@ -408,13 +436,19 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
   }
   const ICON = { bad: ["✕", "danger"], warn: ["!", "warn"], ok: ["✓", "ok"], info: ["·", "info"] };
   const order = ["bad", "warn", "info", "ok"];
-  const list = h("ul", { class: "diag" }, rows.sort((x, y) => order.indexOf(x.tone) - order.indexOf(y.tone)).map((r) => h("li", { class: `diag-row tone-${ICON[r.tone][1]}` }, h("span", { class: "diag-icon", "aria-hidden": "true" }, ICON[r.tone][0]), h("span", { class: "diag-text" }, r.text), r.acts.length ? h("span", { class: "btn-row" }, r.acts) : null)));
+  const item = (r) => h("li", { class: `diag-row tone-${ICON[r.tone][1]}` }, h("span", { class: "diag-icon", "aria-hidden": "true" }, ICON[r.tone][0]), h("span", { class: "diag-text" }, r.text), r.acts.length ? h("span", { class: "btn-row" }, r.acts) : null);
+  const sorted = rows.sort((x, y) => order.indexOf(x.tone) - order.indexOf(y.tone));
+  const list = h("ul", { class: "diag" }, sorted.map(item));
   const problems = rows.filter((r) => r.tone === "bad" || r.tone === "warn").length;
-  // 有问题 → 琥珀色面板；只有提示（如已达同时登录上限，验收 Q-6）→ 普通面板展开，不标色；都正常 → 收成一行
   const tips = rows.filter((r) => r.tone === "info").length;
-  if (problems) return panel("登录诊断", list, { tone: "warn", sub: `发现 ${problems} 个可能阻止登录或使用 AI 的原因` });
-  if (tips) return panel("登录诊断", list, { sub: `没有阻止登录的原因；${tips} 条提示` });
-  return h("div", { class: "panel flush diag-fold" }, fold("登录诊断", "没有发现阻止登录或使用 AI 的原因", list));
+  // 第 74 批（A9 §4.4）：问题与提示先列；正常的检查收成一行“其余 n 项检查正常”，展开可看（原先 ✓ 行与问题混排）
+  const okRows = sorted.filter((r) => r.tone === "ok");
+  const issues = h("ul", { class: "diag" }, sorted.filter((r) => r.tone !== "ok").map(item));
+  const okFold = okRows.length ? h("details", { class: "diag-ok" }, h("summary", {}, icon("chevron"), `其余 ${okRows.length} 项检查正常`), h("ul", { class: "diag" }, okRows.map(item))) : null;
+  // 有问题 → 琥珀色面板；只有提示（如已达同时登录上限，验收 Q-6）→ 普通面板；都正常 → 收成一行
+  if (problems) return panel("登录诊断", h("div", {}, issues, okFold), { tone: "warn", sub: `发现 ${problems} 个可能阻止登录或使用 AI 的原因${tips ? `，另有 ${tips} 条提示` : ""}` });
+  if (tips) return panel("登录诊断", h("div", {}, issues, okFold), { sub: `没有阻止登录的原因；${tips} 条提示` });
+  return h("div", { class: "panel flush diag-fold" }, fold("登录诊断", `没有发现阻止登录或使用 AI 的原因（${rows.length} 项检查）`, list));
 }
 /** 在几台电脑里点选一台（按名字认，编号放后面） */
 async function pickOne(list, title, lead) {

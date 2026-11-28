@@ -6,6 +6,8 @@
  *   ② 指标条：本期应收、毛利与毛利率、模型成本、用量价值、请求（错误率）、token；金额一律两位小数。
  *   ③ 用量趋势 + 上游健康；④ 按模型 + 规模。
  * 接口：GET /v1/ops/overview?days=7|30；“即将用完”另读 GET /v1/ops/tenants（按 forecast_exhaust_at 与 used_ratio 挑，不另算）。
+ * 第 74 批（A9 §4.1）：客户类的待办与“客户”页同一口径（GET /v1/ops/customers 的 summary.needs）：待开通、席位不够、电脑待批准、到期；
+ *   “律所”改说“客户”（个人版也是客户），“设备”改说“电脑”；点进去落到客户页对应的“要处理的事”筛选。旧云端没有这个接口时退回原口径。
  * 后端按权限裁剪（hidden: usage / billing）：裁掉的指标与待办整项不出现，不显示成 0。
  */
 import * as api from "../api.js";
@@ -97,16 +99,16 @@ export function render(page) {
   load(
     box,
     async () => {
-      const [ov, tl] = await Promise.allSettled([api.get("/v1/ops/overview", { days: st.days }), api.get("/v1/ops/tenants")]);
+      const [ov, tl, cu] = await Promise.allSettled([api.get("/v1/ops/overview", { days: st.days }), api.get("/v1/ops/tenants"), api.get("/v1/ops/customers")]);
       if (ov.status === "rejected") throw ov.reason;
-      return { ov: ov.value, tenants: tl.status === "fulfilled" ? tl.value.tenants ?? [] : tl.reason };
+      return { ov: ov.value, tenants: tl.status === "fulfilled" ? tl.value.tenants ?? [] : tl.reason, cs: cu.status === "fulfilled" ? cu.value.summary ?? null : null };
     },
-    ({ ov, tenants }) => (drawHead(ov), draw(box, ov, tenants)),
+    ({ ov, tenants, cs }) => (drawHead(ov), draw(box, ov, tenants, cs)),
     "正在读取总览…",
   );
 }
 
-function draw(box, ov, tenants) {
+function draw(box, ov, tenants, cs = null) {
   const t = ov.totals ?? {};
   const hide = new Set(ov.hidden ?? []);
   const tokens = (Number(t.tokens_in) || 0) + (Number(t.tokens_out) || 0);
@@ -149,17 +151,21 @@ function draw(box, ov, tenants) {
       label: "额度",
       count: soon ? soon.length : null,
       sev: paused.length ? "danger" : "warn",
-      text: paused.length ? `${paused.length} 家律所已暂停${soon.length > paused.length ? `，另 ${soon.length - paused.length} 家即将用完` : ""}` : `${soon?.length ?? 0} 家律所本期内会用完`,
+      text: paused.length ? `${paused.length} 家客户 AI 已暂停${soon.length > paused.length ? `，另 ${soon.length - paused.length} 家即将用完` : ""}` : `${soon?.length ?? 0} 家客户本期内会用完`,
       sub: soon?.length ? soon.slice(0, 3).map((x) => `${x.name ?? x.tid} ${fmt.pct(x.used_ratio)}${x.forecast_exhaust_at ? `（预计 ${fmt.date(x.forecast_exhaust_at).slice(5)}）` : ""}`).join(" · ") : null,
-      action: ["查看", "ops/tenants?filter=attention"],
+      action: ["查看", paused.length ? "ops/tenants?need=paused" : "ops/tenants?filter=attention"],
     },
     hide.has("usage")
       ? null
       : { label: "待对账", count: Number(t.pending_reconcile) || 0, sev: "warn", text: `${fmt.int(t.pending_reconcile)} 条请求待对账`, sub: `上游没给真实用量、按估算记：不计费、不扣额度${hide.has("billing") ? "" : `；估算 ${fmt.cny(t.est_value_cny)}`}`, action: ["看明细", "ops/usage?view=records"] },
-    { label: "到期", count: tn.expiring_30d ?? null, sev: "warn", text: `${fmt.int(tn.expiring_30d)} 家律所 30 天内到期`, sub: "到期后不再签发席位令牌：请续订", action: ["查看", "ops/tenants?filter=expiring"] },
+    cs ? { label: "席位", count: cs.needs?.seats ?? null, sev: "warn", text: `${fmt.int(cs.needs?.seats)} 家客户席位不够`, sub: "有成员占不到席位、用不了 AI：加席位或释放不用的席位", action: ["查看", "ops/tenants?need=seats"] } : null,
+    cs ? { label: "新电脑", count: cs.needs?.devices ?? null, sev: "neutral", text: `${fmt.int(cs.needs?.devices)} 家客户有新电脑待批准`, sub: "由团队管理员在管理员电脑上批准；平台这里只能查看", action: ["查看", "ops/tenants?need=devices"] } : null,
+    { label: "到期", count: cs ? (cs.needs?.expiring ?? null) : tn.expiring_30d ?? null, sev: "warn", text: `${fmt.int(cs ? cs.needs?.expiring : tn.expiring_30d)} 家客户 30 天内到期或已到期`, sub: "到期后不再签发用 AI 的凭证：请续订", action: ["查看", "ops/tenants?need=expiring"] },
     hide.has("billing") ? null : { label: "价目", count: Number(t.unpriced_rows) || 0, sev: "neutral", text: `${fmt.int(t.unpriced_rows)} 条请求价目生效前未定价`, sub: "不改写；“按现行价估算”在用量与计费页（只读）", action: ["模型与价目", "ops/pricing"] },
-    { label: "开通", count: tn.pending ?? null, sev: "neutral", text: `${fmt.int(tn.pending)} 家律所待开通`, sub: "已开通账号，创始开通（律所根登记）还没完成", action: ["查看", "ops/tenants?filter=pending"] },
-    can("account.read") ? { label: "设备", count: dv.flagged ?? null, sev: "neutral", text: `${fmt.int(dv.flagged)} 台设备有异常标记`, sub: "久未报到、版本过旧或暂停后仍有请求", action: ["查看", "ops/devices"] } : null,
+    cs
+      ? { label: "开通", count: cs.needs?.activation ?? null, sev: "neutral", text: `${fmt.int(cs.needs?.activation)} 家客户待开通`, sub: "运营开通的团队 / 律所版：还没发开通码，或等负责人用码开通", action: ["查看", "ops/tenants?need=activation"] }
+      : { label: "开通", count: tn.pending ?? null, sev: "neutral", text: `${fmt.int(tn.pending)} 家客户待开通`, sub: "还没在电脑上完成开通", action: ["查看", "ops/tenants?filter=pending"] },
+    can("account.read") ? { label: "电脑", count: dv.flagged ?? null, sev: "neutral", text: `${fmt.int(dv.flagged)} 台电脑有异常标记`, sub: "30 天没在线、版本过旧或没登录", action: ["查看", "ops/devices"] } : null,
   ]);
 
   // ── ② 指标（金额一律两位小数） ──
@@ -234,9 +240,9 @@ function draw(box, ov, tenants) {
         h(
           "div",
           { class: "scale" },
-          scaleItem("律所", tn.total, [["在用", tn.active], ["待开通", tn.pending], ["30 天内到期", tn.expiring_30d]]),
+          cs ? scaleItem("客户", cs.total, [["个人版", cs.by_edition?.personal], ["团队版", cs.by_edition?.team], ["律所版", cs.by_edition?.firm]]) : scaleItem("客户", tn.total, [["在用", tn.active], ["待开通", tn.pending], ["30 天内到期", tn.expiring_30d]]),
           scaleItem("账号", a.total, [["7 日活跃", a.active_7d], ["7 日新增", a.new_7d], ["已停用", a.disabled]]),
-          scaleItem("设备", dv.total, [["7 日活跃", dv.active_7d], ["标记异常", dv.flagged]]),
+          scaleItem("电脑", dv.total, [["7 日活跃", dv.active_7d], ["标记异常", dv.flagged]]),
         ),
       ),
     ),

@@ -958,3 +958,77 @@ button.banner { width: 100%; text-align: left; font: inherit; font-size: var(--f
 /* 短说明统一平衡折行，避免“撤销。”“确认。”这类短尾行 */
 .muted.small, .stat-sub, .consequences li, .modal-note, .quota-note, .setting-row p, .setting-row small, .seat-card-text p, .field small { text-wrap: balance; }
 .kind-tag.neutral { color: var(--status-neutral-text); background: var(--status-neutral-bg); }
+
+/* ── 第 74 批（A9）：客户版本、要处理的事、开通客户 ── */
+/* 版本标签：个人版中性、团队版品牌蓝、律所版紫（与“团队 / 个人”小标同一尺寸） */
+.ed-tag { display: inline-flex; align-items: center; padding: 0 6px; border-radius: var(--r-xs); font-size: var(--fs-meta); font-weight: 500; line-height: 18px; white-space: nowrap; flex: none; }
+.ed-tag.ed-personal { color: var(--status-neutral-text); background: var(--status-neutral-bg); }
+.ed-tag.ed-team { color: var(--accent-text); background: var(--accent-bg); }
+.ed-tag.ed-firm { color: var(--status-purple-text); background: var(--status-purple-bg); }
+.name-line { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.title-row .ed-tag { font-size: var(--fs-caption); line-height: 22px; padding: 0 8px; }
+/* 一排“要处理的事”：信号卡可点即筛选，选中描深边 */
+.need-strip { display: flex; flex-direction: column; gap: var(--sp-2); }
+.need-strip-head { display: flex; align-items: baseline; gap: var(--sp-2); }
+.need-strip-head b { font-size: var(--fs-subtitle); font-weight: 600; }
+.need-strip .signals { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+button.signal.active { border-color: var(--text-primary); box-shadow: 0 0 0 1px var(--text-primary) inset; }
+.filter-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-strong); background: var(--bg-active); color: var(--text-primary); border-radius: var(--r-full); padding: 2px 6px 2px 10px; font-size: var(--fs-caption); }
+.filter-chip .icon { width: 13px; height: 13px; }
+.filter-chip:hover { background: var(--bg-hover); }
+/* 客户编号（页头元信息里，可复制） */
+.tid { display: inline-flex; align-items: center; gap: 2px; }
+.icon-btn.xs { width: 22px; height: 22px; }
+.icon-btn.xs .icon { width: 13px; height: 13px; }
+/* 订阅卡：两列事实 */
+.sub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-6); }
+.sub-grid .facts dd small { font-size: var(--fs-meta); }
+/* 要处理的事（客户详情）：卡片里的待办行 */
+.need-panel .todo { margin-top: -4px; }
+.need-alerts { margin-top: var(--sp-2); }
+.need-alerts .alerts { margin: 0; }
+/* 单选卡片式字段（开通客户选版本、选套餐）：沿用 .radio-card 的样子 */
+.field-radio.radio-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-2); }
+.field-radio.radio-cards legend { grid-column: 1 / -1; float: none; margin-bottom: 2px; }
+.field-radio.radio-cards .radio { padding: var(--sp-3); border: 1px solid var(--border-default); border-radius: var(--r-md); background: var(--bg-surface); transition: border-color var(--motion-fast), background var(--motion-fast); }
+.field-radio.radio-cards .radio:hover { border-color: var(--border-hover); }
+.field-radio.radio-cards .radio:has(input:checked) { border-color: var(--text-primary); background: var(--bg-subtle); box-shadow: 0 0 0 1px var(--text-primary) inset; }
+.field-radio.radio-cards .radio span { gap: 2px; font-weight: 600; }
+.field-radio.radio-cards .radio small { font-weight: 400; }
+@media (max-width: 1180px) { .need-strip .signals { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .need-strip .signals { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sub-grid { grid-template-columns: minmax(0, 1fr); } }
+/* 用户详情：正常的检查收起（第 74 批） */
+details.diag-ok { border-top: 1px solid var(--border-subtle); margin-top: 2px; }
+details.diag-ok > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; padding: 10px 0 2px; color: var(--text-secondary); font-size: var(--fs-caption); }
+details.diag-ok > summary::-webkit-details-marker { display: none; }
+details.diag-ok > summary .icon { width: 13px; height: 13px; transition: transform var(--motion-fast); }
+details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
+.link.plain.strong { color: var(--text-primary); font-weight: 500; }
+.link.plain.strong:hover { color: var(--accent-text); }
+/* 客户详情：只有提示时的一行提示条；要处理的卡片里提示行降一级 */
+.tip-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-5); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--bg-surface); font-size: var(--fs-caption); }
+.tip-strip > .state-cell { font-weight: 500; }
+.tip-item { display: inline-flex; align-items: center; gap: 6px; color: var(--text-label); }
+.tip-item .link { margin-left: 2px; }
+.todo-item.quiet .todo-text b { color: var(--text-label); font-weight: 400; }
+.panel.tone-danger { border-color: var(--status-danger-border); }
+.burst-line { padding-bottom: var(--sp-2); border-bottom: 1px dashed var(--border-subtle); }
+.tbl .link.plain { font-size: inherit; }
+.head-stat.stat.clickable { background: transparent; text-align: left; color: inherit; font: inherit; cursor: pointer; border-radius: 0; border-top: 0; border-right: 0; border-bottom: 0; }
+.head-stat.stat.clickable .stat-value { display: inline-flex; align-items: center; gap: 4px; }
+.head-stat.stat.clickable .stat-value .icon { width: 16px; height: 16px; color: var(--text-secondary); }
+.head-stat.stat.clickable:hover .stat-value { color: var(--accent-text); }
+/* 工具条里“标签 + 分段”成对换行；客户表状态列的原因可换行（窄屏不撑宽表格） */
+.tool-field { display: inline-flex; align-items: center; gap: var(--sp-2); flex-wrap: nowrap; }
+.tbl td.col-state { white-space: normal; min-width: 150px; max-width: 240px; }
+.tbl td.col-state .state-cell { white-space: nowrap; }
+.need-panel .todo-item { align-items: start; }
+.need-panel .todo-item > .dot { margin-top: 8px; }
+.need-panel .todo-act { margin-top: 2px; }
+.tbl td.col-seats { white-space: normal; min-width: 120px; max-width: 220px; }
+/* 1024～1180 宽：客户表收窄额度列（比例与条保留，金额放悬停），整表不出横向滚动 */
+@media (max-width: 1180px) {
+  .tbl td.col-meter { min-width: 120px; }
+  .tbl td.col-meter .meter-sub { display: none; }
+  .tbl td.col-state { max-width: 180px; }
+}

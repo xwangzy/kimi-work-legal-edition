@@ -289,3 +289,89 @@ test("读取失败不把原始异常给客户看：前端代码错误写人话 +
     console.error = origErr;
   }
 });
+
+// ─── 第 74 批（A9）：客户一张表、客户详情按版本与状态；C-6 开通客户 ───
+const CUSTOMERS = {
+  customers: [
+    { tid: "ten_a", name: "甲律师团队", kind: "team", edition: "team", edition_kind: "team", status: "active", created_via: "self", plan: { id: "standard", label: "标准" }, seats: 2, seats_used: 2, member_count: 3, subscription_until: "2027-01-01T00:00:00Z", used_ratio: 0.3, unit: "cny", used: 30, total: 100, period: { resets_at: "2026-12-01T00:00:00Z" }, alerts_open: 0, paused: null, contact: { aid: "acc_aaaaaaaaaaaaaaaa", person: "acc_aaaaaaaaaaaaaaaa", name: "甲主任", phone_masked: "139****0001" }, unseated: 1, needs: [{ code: "seats_short", level: "warn", count: 1 }] },
+    { tid: "ten_b", name: "乙律师事务所", kind: "team", edition: "firm", edition_kind: "firm", status: "pending", created_via: "ops", plan: { id: "pro", label: "专业" }, seats: 10, seats_used: 0, member_count: 0, subscription_until: "2027-11-28T00:00:00Z", used_ratio: 0, unit: "cny", used: 0, total: 5250, period: {}, alerts_open: 0, paused: null, contact: null, needs: [{ code: "activation_code_missing", level: "warn", count: null }] },
+    { tid: "ten_c", name: "丙某的工作室", kind: "personal", edition: "team", edition_kind: "personal", status: "pending", created_via: "self", plan: { id: "trial", label: "试用" }, seats: 1, seats_used: 0, member_count: 1, subscription_until: "2026-12-12T00:00:00Z", used_ratio: 0, unit: "cny", used: 0, total: 84, period: {}, alerts_open: 0, paused: null, contact: { aid: "acc_cccccccccccccccc", person: "acc_cccccccccccccccc", name: "丙某", phone_masked: "139****0003" }, needs: [{ code: "first_login_pending", level: "info", count: null }] },
+  ],
+  summary: { total: 3, by_edition: { personal: 1, team: 1, firm: 1 }, needs: {} },
+  hidden: [],
+};
+const detailOf = (tid: string) => {
+  const t = CUSTOMERS.customers.find((x) => x.tid === tid)!;
+  return {
+    hidden: [],
+    tenant: { ...t, contact: undefined, needs: undefined, root_enrolled: false, accounts_required: true, member_device_policy: "auto", devices: 0 },
+    members: t.kind === "personal" ? [{ aid: "acc_cccccccccccccccc", name: "丙某", email: "c@example.cn", role: "admin", seat: null, devices: 0 }] : [],
+    devices: [],
+    join_requests: [],
+    activation_codes: [],
+    usage: { unit: "cny", daily: [], by_account: [], by_model: [], history: [] },
+    bill: null,
+    license: { expires_at: "2026-12-28T00:00:00Z" },
+  };
+};
+const opsFetch = async (url: string) => {
+  const u = String(url);
+  const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+  if (u.endsWith("config.json")) return json({ control_plane_base: "https://cp.test", deployment: "test", label: "测试" });
+  if (u.includes("/v1/ops/customers")) return json(CUSTOMERS);
+  const m = /\/v1\/ops\/tenants\/(ten_[a-z]+)(?:\?|$)/.exec(u);
+  if (m) return json(detailOf(m[1]!));
+  if (u.includes("/v1/ops/alerts")) return json({ alerts: [] });
+  return new Response(JSON.stringify({ error: { code: "not_found", message: "没有这条路由" } }), { status: 404 });
+};
+const asStaff = async (perms: string[]) => {
+  const { ctx } = await mod("apps/console/domain.js");
+  Object.assign(ctx, { kind: "staff", firmRole: null, me: { kind: "staff", account: { roles: [] } }, perms: new Set(perms), tenants: null, setNavBadge: () => {} });
+};
+
+test("客户：一张表含三种版本（个人版 / 团队版 / 律所版），表上方一排“要处理的事”；状态写人话，客户编号不进主列", async () => {
+  g.fetch = opsFetch;
+  await asStaff(["tenant.read", "tenant.manage", "account.read", "quota.manage", "billing.read"]);
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/tenants.js")).render(page, { section: "ops", page: "tenants", arg: null, params: {} });
+  await settle();
+  const text = page.textContent;
+  assert.doesNotMatch(text, /读不出来|is not defined|团队客户\s*\d|个人客户\s*\d/, "不再有两个页签，也不是错误块");
+  assert.match(text, /要处理的事/);
+  assert.match(text, /席位不够/);
+  assert.match(text, /个人版\s*1.*团队版\s*1.*律所版\s*1/, "版本筛选带计数");
+  assert.match(text, /甲律师团队团队版/);
+  assert.match(text, /乙律师事务所律所版/);
+  assert.match(text, /丙某个人版139\*\*\*\*0003/, "个人版写人名（不写“某某的工作室”）+ 脱敏手机号");
+  assert.match(text, /要处理2 位成员占不到席位|要处理1 位成员占不到席位/, "有要处理的事时主状态“要处理”，次行写原因");
+  assert.match(text, /待开通还没发创始开通码/);
+  assert.match(text, /未激活还没在电脑上登录过/);
+  assert.doesNotMatch(text, /ten_a|ten_b|ten_c/, "客户编号只在悬停里");
+});
+
+test("C-6：开通团队版 / 律所版的函数存在（第 71 批删掉 createTenant 后页面报 ReferenceError）；客户详情按版本与状态出主按钮和页签", async () => {
+  g.fetch = opsFetch;
+  const tenants = await mod("apps/console/pages/tenants.js");
+  assert.equal(typeof tenants.createTenant, "function");
+  // 律所版、运营开通、待开通：开通专员看到主按钮“发开通码…”；有“成员与席位”页签；概览写“还没发创始开通码”
+  await asStaff(["tenant.read", "account.read", "activation.issue"]);
+  let page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_b", params: {} });
+  await settle();
+  let text = page.textContent;
+  assert.doesNotMatch(text, /读不出来|is not defined/);
+  assert.match(text, /发开通码…/);
+  assert.match(text, /律所版/);
+  assert.match(text, /成员与席位.*订阅与账单/);
+  assert.match(text, /还没发创始开通码/);
+  // 个人版：没有“成员与席位”页签；关键数“使用人”写这个人
+  await asStaff(["tenant.read", "tenant.manage", "account.read"]);
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_c", params: {} });
+  await settle();
+  text = page.textContent;
+  assert.doesNotMatch(text, /读不出来|is not defined/);
+  assert.doesNotMatch(text, /成员与席位/);
+  assert.match(text, /使用人丙某/);
+  assert.match(text, /续订…/, "正常（非运营待开通）的客户主按钮是续订");
+});

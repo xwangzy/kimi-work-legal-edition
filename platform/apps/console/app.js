@@ -10,8 +10,10 @@
  *             第 72 批（D-306）：“人”和“组织”两条主轴——客户分“团队客户 / 个人客户”两个页签；“账号”改“用户”（#/ops/people，一行 = 一个人），
  *               旧 #/ops/accounts[/<aid>] 转到用户；代建成员只留组织详情“邀请成员”一个入口
  *   个人用户（第 72 批）：没有“本所 / 我的工作室”分区——用量、账单、电脑、账号与安全都在“我的”；团队管理员才有“本所”
- *               经营    套餐、模型与价目、计费、用量
- *               平台    模型与路由、人员与权限、系统
+ *             第 74 批（A9）：客户合成一张表（个人版 / 团队版 / 律所版），每行进客户详情；导航四组——
+ *               工作台  总览、告警        客户  客户、用户、电脑、注册管理
+ *               经营    计费、用量（看数）  设置  套餐、模型与价目、模型与路由、人员与权限、系统（低频配置）
+ *             团队管理员的分区从“本所”改叫“团队”（与律师端“设置 → 团队”同名）
  *             旧地址照认：#/ops/plans?tab=settings → 注册管理 · 注册策略；?tab=alerts → 告警；#/ops/routing?tab=prices → 模型与价目
  *
  * - 同源静态页、原生 ES 模块、外置 CSS；部署只拷 dist/（scripts/build-console.mjs 拼好，含 tokens.css）；
@@ -65,9 +67,10 @@ export const NAV = [
   },
   {
     id: "firm",
-    label: "本所",
+    // 第 74 批（A9 §4.1）：与律师端“设置 → 团队”同名
+    label: "团队",
     items: [
-      { id: "overview", label: "本所概览", icon: "building", mod: firmOverview },
+      { id: "overview", label: "团队概览", icon: "building", mod: firmOverview },
       { id: "members", label: "成员", icon: "members", mod: firmMembers },
       { id: "devices", label: "电脑", icon: "devices", mod: firmDevices },
       { id: "usage", label: "用量", icon: "usage", mod: firmUsage },
@@ -94,13 +97,13 @@ export const NAV = [
         group: "客户",
         children: registration.SUBPAGES,
       },
-      { id: "plans", label: "套餐", icon: "plans", mod: plans, perms: ["tenant.read", "plan.manage", "settings.manage"], group: "经营" },
-      { id: "pricing", label: "模型与价目", icon: "tag", mod: pricing, perms: ["route.read", "price.manage", "billing.read"], group: "经营" },
       { id: "billing", label: "计费", icon: "billing", mod: billing, perms: ["billing.read"], group: "经营" },
       { id: "usage", label: "用量", icon: "usage", mod: usage, perms: ["usage.read"], group: "经营" },
-      { id: "routing", label: "模型与路由", icon: "routing", mod: routing, perms: ["route.read", "route.manage"], group: "平台" },
-      { id: "staff", label: "人员与权限", icon: "staff", mod: staff, perms: ["staff.manage"], group: "平台" },
-      { id: "system", label: "系统", icon: "system", mod: system, perms: ["system.read"], group: "平台" },
+      { id: "plans", label: "套餐", icon: "plans", mod: plans, perms: ["tenant.read", "plan.manage", "settings.manage"], group: "设置" },
+      { id: "pricing", label: "模型与价目", icon: "tag", mod: pricing, perms: ["route.read", "price.manage", "billing.read"], group: "设置" },
+      { id: "routing", label: "模型与路由", icon: "routing", mod: routing, perms: ["route.read", "route.manage"], group: "设置" },
+      { id: "staff", label: "人员与权限", icon: "staff", mod: staff, perms: ["staff.manage"], group: "设置" },
+      { id: "system", label: "系统", icon: "system", mod: system, perms: ["system.read"], group: "设置" },
     ],
   },
 ];
@@ -333,7 +336,7 @@ function buildSearch() {
   if (ctx.kind !== "staff" || !canAny(["account.read", "tenant.read", "usage.read"])) return void ((box.hidden = true), (ctx.gsearchOn = false));
   box.hidden = false;
   ctx.gsearchOn = true;
-  const input = h("input", { type: "search", class: "search", placeholder: "搜索手机号、邮箱、律所、电脑、请求编号", "aria-label": "全局搜索：手机号、邮箱、律所、电脑编号或名称、请求编号", autocomplete: "off", spellcheck: "false" });
+  const input = h("input", { type: "search", class: "search", placeholder: "搜索手机号、邮箱、客户、电脑、请求编号", "aria-label": "全局搜索：手机号、邮箱、律所、电脑编号或名称、请求编号", autocomplete: "off", spellcheck: "false" });
   const menu = h("div", { class: "gs-menu", role: "listbox", hidden: true });
   let items = [];
   let sel = 0;
@@ -443,7 +446,7 @@ function route() {
   main.scrollTop = 0;
   ctx.reload = () => route();
   if (!itemVisible(r.section, item)) {
-    page.append(errorBlock({ status: 403, message: r.section === "firm" ? (isPersonalSpace() ? "个人空间没有“本所”：用量、账单在“我的”里" : "只有本所管理员或合伙人能查看“本所”") : r.section === "ops" ? "只有有相应角色的中软平台人员能查看" : "这一页不适用于你的账号" }));
+    page.append(errorBlock({ status: 403, message: r.section === "firm" ? (isPersonalSpace() ? "个人空间没有“团队”：用量、账单在“我的”里" : "只有团队管理员或合伙人能查看“团队”") : r.section === "ops" ? "只有有相应角色的中软平台人员能查看" : "这一页不适用于你的账号" }));
     return;
   }
   try {

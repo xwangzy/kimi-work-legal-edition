@@ -56,7 +56,7 @@ function draw(box, d) {
       onRow: (b) => go(`tenants/${encodeURIComponent(b.tid)}?tab=bill`),
       empty: `${d.period ?? st.period} 没有账单`,
       columns: [
-        { key: "name", label: "律所", render: (b) => h("div", { class: "cell-2" }, h("b", {}, b.name ?? b.tid), mono(b.tid)) },
+        { key: "name", label: "客户", render: (b) => h("div", { class: "cell-2" }, h("b", {}, b.name ?? b.tid), mono(b.tid)) },
         { key: "plan", label: "套餐", class: "opt", value: (b) => b.plan?.label ?? "", render: (b) => h("span", {}, b.plan?.label ?? "", b.basis === "current_estimate" ? badge("按当前估", "warn", "这个月结束时没有留下套餐与席位记录：按现在的值估算") : null) },
         { key: "seats", label: "席位", num: true, render: (b) => fmt.int(b.seats) },
         { key: "seat_price_cny", label: "席位单价", num: true, class: "opt", value: (b) => b.seat_price_cny ?? null, render: (b) => fmt.cny(b.seat_price_cny) },
@@ -77,7 +77,7 @@ function draw(box, d) {
       footer: rows.length
         ? { name: "合计", seat_fee_cny: fmt.cny(t.seat_fee_cny), boost_fee_cny: fmt.cny(t.boost_fee_cny), revenue_cny: fmt.cny(t.revenue_cny), value_cny: fmt.cny(t.value_cny), cost_cny: fmt.cny(t.cost_cny), margin_cny: fmt.cny(t.margin_cny), requests: fmt.int(t.requests), tokens: fmt.tokens(t.tokens) }
         : null,
-    }), { flush: true, sub: `${rows.length} 家律所 · 点一行看该律所账单` }),
+    }), { flush: true, sub: `${rows.length} 家客户 · 点一行看这家客户的订阅与账单` }),
     note("席位费 = 席位 × 席位单价；加量费 = 席位费 × 加量% × 系数；应收 = 二者之和；毛利 = 应收 − 模型成本。用量价值只作参考，不另收费；待对账与价目生效前的行不计入金额。"),
     migrationBox(),
   );
@@ -103,7 +103,7 @@ function migrationBox() {
           m?.coefficient_cny_per_mtok ? ["折算系数", `${fmt.num(m.coefficient_cny_per_mtok)} 元 / 百万 token`] : null,
           m?.price_version_from !== undefined && m?.price_version_to !== undefined ? ["价目版本", `v${m.price_version_from} → v${m.price_version_to}`] : null,
           m?.plans ? ["套餐", `${fmt.int(m.plans.length)} 个`] : null,
-          m?.tenants ? ["律所自定额度", `${fmt.int(m.tenants.length)} 家`] : null,
+          m?.tenants ? ["客户自定额度", `${fmt.int(m.tenants.length)} 家`] : null,
           m?.accounts ? ["个人上限", `${fmt.int(m.accounts.length)} 个`] : null,
         ]),
         m?.status === "applied"

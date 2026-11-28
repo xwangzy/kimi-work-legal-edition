@@ -75,7 +75,7 @@ const copyIcon = (text, what = "邀请码") =>
 
 // ─── 注册策略 ───────────────────────────────────────────────────────
 const REG = [
-  ["open", "开放自助注册", "不带码注册 = 新建一家试用律所；带开通码、成员邀请码或注册邀请码照常"],
+  ["open", "开放自助注册", "不带码注册 = 开一份个人版试用；带开通码、团队邀请码或注册邀请码照常"],
   ["code", "仅凭码注册", "必须填开通码、成员邀请码或平台注册邀请码"],
   ["closed", "关闭注册", "客户端注册入口关闭（发注册验证码同样拒绝），只能运营代建账号"],
 ];
@@ -125,7 +125,7 @@ function drawPolicy(head, box, o, set, plans, reload) {
     { class: "settings", novalidate: true },
     settingRow("注册方式", "开放注册没有人工审核，存在批量注册领取试用额度的风险；对外推广期以外建议“仅凭码注册”。", regCards),
     settingRow("手机号验证", "律师端注册时填手机号并收短信验证码。打开前先把客户端最低版本设为本批客户端（旧客户端不认识这一项）。", f("phone_required")),
-    settingRow("试用规格", "不带码、或注册邀请码没指定时，新律所按这里开试用；已开通的律所不受影响。", h("div", { class: "inline-fields" }, f("trial_plan"), f("trial_days"), f("trial_seats"))),
+    settingRow("试用规格", "不带码、或注册邀请码没指定时，新注册按这里开试用；已开通的客户不受影响。", h("div", { class: "inline-fields" }, f("trial_plan"), f("trial_days"), f("trial_seats"))),
     settingRow("缺省每账号设备数", "套餐没写设备数时用这个值；同一账号最多 9 台。", f("default_device_limit")),
     err,
     h("div", { class: "settings-foot" }, canEdit ? null : h("span", { class: "muted small" }, `${needs("registration.manage")}，只能查看`), h("button", { type: "submit", class: "btn primary", disabled: !canEdit, title: needs("registration.manage") }, "保存注册策略…")),
@@ -141,9 +141,9 @@ function drawPolicy(head, box, o, set, plans, reload) {
       title: "保存注册策略",
       danger: (v.registration === "open" && pol.registration !== "open") || (v.phone_required && !pol.phone_required),
       consequences: [
-        v.registration !== pol.registration ? { open: "任何人都能自助注册并开一家试用律所（存在批量注册薅试用额度的风险）；", code: "只有持开通码、成员邀请码或注册邀请码的人能注册；", closed: "客户端注册入口关闭，只能运营代建账号；" }[v.registration] : null,
+        v.registration !== pol.registration ? { open: "任何人都能自助注册并开一份个人版试用（存在批量注册薅试用额度的风险）；", code: "只有持开通码、成员邀请码或注册邀请码的人能注册；", closed: "客户端注册入口关闭，只能运营代建账号；" }[v.registration] : null,
         v.phone_required !== (pol.phone_required === true) ? (v.phone_required ? "之后注册必须验证手机号（旧客户端不认识这一项，只会看到通用失败）；" : "之后注册不再强制手机号（填了仍会验证）；") : null,
-        "已注册的账号与律所不受影响；试用规格只影响之后的注册。这是危险操作：要求 10 分钟内复核过密码。",
+        "已注册的账号与客户不受影响；试用规格只影响之后的注册。这是危险操作：要求 10 分钟内复核过密码。",
       ].filter(Boolean),
       confirmLabel: "保存",
       run: () => api.registration.savePolicy(Object.fromEntries(changed.map((k) => [k, v[k]]))),
@@ -208,7 +208,7 @@ function renderInvites(page, r) {
   const genBtn = btn("生成一批…", () => createBatch(() => ctx.reload()), { kind: "primary", icon: icon("plus"), disabled: !canEdit, title: needs("registration.manage") });
   const batchesBox = h("div");
   const codesBox = h("div");
-  page.append(pageHead("注册邀请码", "凭码注册即开一家试用律所（套餐、天数、席位可随批次设定）；码 12 位，可复制、导出交给渠道", genBtn), batchesBox, codesBox);
+  page.append(pageHead("注册邀请码", "凭码注册即开一份个人版试用（套餐、天数、席位可随批次设定）；码 12 位，可复制、导出交给渠道", genBtn), batchesBox, codesBox);
   let batches = [];
   const loadBatches = () =>
     load(batchesBox, () => api.registration.batches(), (d) => {
@@ -428,7 +428,7 @@ function openInvite(id, after) {
               { key: "email", label: "账号", render: (u) => (u.aid && ctx.openAccount ? h("button", { type: "button", class: "link", onclick: () => ctx.openAccount(u.aid) }, u.email ?? u.aid) : u.email ?? mono(u.aid)) },
               { key: "name", label: "姓名" },
               { key: "phone", label: "手机号", render: (u) => (u.phone ? mono(u.phone) : "—") },
-              { key: "tenant_name", label: "律所", render: (u) => h("button", { type: "button", class: "link", onclick: () => go(`tenants/${encodeURIComponent(u.tid)}`) }, u.tenant_name ?? u.tid) },
+              { key: "tenant_name", label: "客户", render: (u) => h("button", { type: "button", class: "link", onclick: () => go(`tenants/${encodeURIComponent(u.tid)}`) }, u.tenant_name ?? u.tid) },
             ],
           }),
           { flush: true },
@@ -449,7 +449,7 @@ async function createBatch(after) {
   const r = await confirmAction({
     title: "生成一批注册邀请码",
     wide: true,
-    lead: h("p", { class: "muted small" }, "凭码注册即开一家试用律所。套餐、试用天数与席位不填就按注册策略。"),
+    lead: h("p", { class: "muted small" }, "凭码注册即开一份个人版试用。套餐、试用天数与席位不填就按注册策略。"),
     fields: [
       { name: "name", label: "批次名", required: true, maxlength: 40, placeholder: "如：11 月推介会" },
       { name: "count", label: "数量", type: "number", min: 1, max: 1000, value: 10, required: true },

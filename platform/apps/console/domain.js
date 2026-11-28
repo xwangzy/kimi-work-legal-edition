@@ -31,7 +31,7 @@ export const PERM_LABEL = {
   "tenant.terminate": "终止客户",
   "tenant.purge": "清除客户数据",
   "quota.manage": "调整额度",
-  "quota.cap": "设置律所上限",
+  "quota.cap": "设置客户上限",
   "plan.manage": "管理套餐",
   "account.read": "查看账号",
   "account.manage": "管理账号",
@@ -53,7 +53,7 @@ export const needs = (perm) => (can(perm) ? undefined : `你的角色没有“${
 const READS = ["tenant.read", "account.read", "usage.read", "billing.read", "route.read", "system.read", "registration.read"];
 export const PLATFORM_ROLES = [
   { id: "sysadmin", label: "系统管理员", description: "人员与权限、系统设置（含短信通道）、注册管理、模型与路由、套餐与价目、清除数据", perms: ["staff.manage", "settings.manage", "registration.manage", "route.manage", "price.manage", "plan.manage", "tenant.purge", ...READS] },
-  { id: "operator", label: "客户运营", description: "开通与管理律所、额度、套餐与价目、注册邀请码、账号、设备", perms: ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "plan.manage", "price.manage", "registration.manage", "account.manage", "account.support", "device.revoke", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "registration.read"] },
+  { id: "operator", label: "客户运营", description: "开通与管理客户、额度、套餐与价目、注册邀请码、账号、电脑", perms: ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "plan.manage", "price.manage", "registration.manage", "account.manage", "account.support", "device.revoke", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "registration.read"] },
   { id: "issuer", label: "开通专员", description: "签发开通码（与客户运营互斥）", perms: ["activation.issue", "tenant.read", "account.read"] },
   { id: "finance", label: "财务", description: "查看客户、用量与账单", perms: ["tenant.read", "usage.read", "billing.read"] },
   { id: "support", label: "客服", description: "账号客服（解锁、重置码）、看注册记录与只读", perms: ["account.support", "tenant.read", "account.read", "usage.read", "registration.read"] },
@@ -93,7 +93,7 @@ export const deviceState = (d) => (d?.state && DEVICE_STATE[d.state] ? d.state :
 export const deviceStateCell = (d) => {
   const s = deviceState(d);
   const [t, tone] = DEVICE_STATE[s];
-  return stateCell(s === "revoked" && d?.revoked_at ? `${t} ${fmt.date(d.revoked_at)}` : t, tone, s === "pending" ? "新电脑等律所管理员在其电脑上批准" : undefined);
+  return stateCell(s === "revoked" && d?.revoked_at ? `${t} ${fmt.date(d.revoked_at)}` : t, tone, s === "pending" ? "新电脑等团队管理员在其电脑上批准" : undefined);
 };
 /**
  * 待批准的新电脑（第 71 批第二轮，G2）：入组申请还没批，电脑表里补一行“新电脑 · 待批准 · 申请于…”。
@@ -275,7 +275,7 @@ export function deviceActions(d, after) {
     return [
       d.admins_text ? { label: "复制管理员联系方式", onClick: () => navigator.clipboard?.writeText(d.admins_text).then(() => toast("已复制"), () => toast(d.admins_text, "info")) } : null,
       d.tid ? { label: "查看申请记录", onClick: () => go(`ops/tenants/${encodeURIComponent(d.tid)}?tab=log`) } : null,
-      { label: "由律所管理员在其电脑上批准", disabled: true, title: "运营这里只能查看" },
+      { label: "由团队管理员在其电脑上批准", disabled: true, title: "运营这里只能查看" },
     ];
   const fp = String(d.device_id ?? "").startsWith("fp:");
   return [
@@ -328,8 +328,8 @@ export function seatNote(unseated, total, used) {
   if (!n) return null;
   const free = Math.max(0, (Number(total) || 0) - (Number(used) || 0));
   return free > 0
-    ? { full: false, free, tone: "neutral", text: `另有 ${n} 个账号未占席：第一次用 AI 时自动占用（还有 ${free} 个空席）` }
-    : { full: true, free: 0, tone: "warn", text: `席位已满：另有 ${n} 个账号用不了 AI，请改套餐或席位` };
+    ? { full: false, free, tone: "neutral", text: `另有 ${n} 位成员未占席：第一次用 AI 时自动占用（还有 ${free} 个空席）` }
+    : { full: true, free: 0, tone: "warn", text: `席位已满：另有 ${n} 位成员用不了 AI，请加席位或释放不用的席位` };
 }
 export const UNSEATED_TIP = "还没占席：有空席时，第一次在电脑上用 AI 会自动占用（管理员也可以直接分配）；席位已满时用不了 AI";
 /** 第 72 批（D-306 第 6 条，全站一个说法）：席位 = 能用 AI 的名额；个人空间不讲席位 */
@@ -351,7 +351,7 @@ export const wsStatus = (w) => (w?.status !== "disabled" ? "active" : w.disabled
 export const wsStatusCell = (w) => ((k) => stateCell(WS_STATUS[k][0], WS_STATUS[k][1], k === "platform" ? "由中软平台停用：团队管理员不能启用" : k === "team" ? "团队管理员已把他移出（或本人退出）：凭证保留，团队里的电脑记录保留" : undefined))(wsStatus(w));
 /** 团队邀请（契约 §3.2；运营侧 GET /v1/ops/tenants/{tid}/invites 与本所 GET /v1/team/invites 同一形状，不含码） */
 export const INVITE_STATUS = { open: ["待接受", "info"], accepted: ["已接受", "ok"], revoked: ["已撤销", "neutral"], expired: ["已过期", "neutral"] };
-export function inviteTable(all, { state, onRevoke, revokeTitle } = {}) {
+export function inviteTable(all, { state, onRevoke, revokeTitle, memberNames } = {}) {
   const box = h("div");
   let show = all.some((x) => x.status === "open") ? "open" : "all";
   const draw = () => clear(box, all.length ? h("div", { class: "toolbar inset" }, segmented([{ id: "open", label: "待接受", count: all.filter((x) => x.status === "open").length }, { id: "all", label: "全部", count: all.length }], show, (v) => ((show = v), draw()), "邀请状态")) : null, table(show === "open" ? all.filter((x) => x.status === "open") : all));
@@ -362,7 +362,8 @@ export function inviteTable(all, { state, onRevoke, revokeTitle } = {}) {
     rowClass: (x) => (x.status === "open" ? "" : "dim"),
     caption: "团队邀请",
     columns: [
-      { key: "name", label: "被邀请人", render: (x) => ((dup) => h("div", { class: "cell-2" }, h("b", {}, x.name ?? "—", dup > 1 ? h("span", { class: "kind-tag neutral", title: "同一个名字有多份待接受的邀请：对方用任意一份都能加入，用不上的可以撤销" }, `同名 ${dup} 份`) : null), h("small", {}, x.phone_hint ?? "未填手机号")))(x.status === "open" ? all.filter((y) => y.status === "open" && y.name === x.name).length : 0) },
+      // 第 74 批（A9 §3.1）：待接受的邀请上，同名的人已经在团队里了——多半是发重了，提示可以撤销
+      { key: "name", label: "被邀请人", render: (x) => ((dup, joined) => h("div", { class: "cell-2" }, h("b", {}, x.name ?? "—", joined ? h("span", { class: "kind-tag neutral", title: "团队里已有同名的有效成员：多半是邀请发重了，这份用不上可以撤销" }, "同名成员已加入") : dup > 1 ? h("span", { class: "kind-tag neutral", title: "同一个名字有多份待接受的邀请：对方用任意一份都能加入，用不上的可以撤销" }, `同名 ${dup} 份`) : null), h("small", {}, x.phone_hint ?? "未填手机号")))(x.status === "open" ? all.filter((y) => y.status === "open" && y.name === x.name).length : 0, x.status === "open" && !!memberNames?.has(x.name)) },
       { key: "role", label: "角色", value: (x) => roleText(x.role) },
       { key: "status", label: "状态", value: (x) => x.status, render: (x) => stateCell(...(INVITE_STATUS[x.status] ?? [x.status, "neutral"])) },
       { key: "created_at", label: "发出", value: (x) => x.created_at ?? "", render: (x) => h("div", { class: "cell-2" }, fmt.time(x.created_at), h("small", {}, x.created_by === "platform" ? "平台代发" : "团队管理员")) },
@@ -403,7 +404,97 @@ export async function tenantOptions() {
       ctx.tenants = [];
     }
   }
-  return [["", "全部律所"], ...ctx.tenants.map((t) => [t.tid, `${t.name}（${t.tid}）`])];
+  return [["", "全部客户"], ...ctx.tenants.map((t) => [t.tid, `${t.name}（${t.tid}）`])];
 }
 
 export const periodText = (p) => (p ? `${p.key ?? ""}${p.kind === "week" ? " 周" : ""} · ${fmt.resets(p.resets_at) ?? "—"} 重置` : "—");
+
+// ─── 第 74 批（V48，A9）：客户 = 一份订阅（签约主体），三种版本；“要处理的事”一个口径 ─────────────
+/** 客户版本：个人版（个人空间）/ 团队版 / 律所版（团队共享须两位管理员签，门限 2）。版本是客户的属性，不是两种对象 */
+export const EDITION = {
+  personal: { label: "个人版", tip: "一个人用：自助注册即开通，不讲席位" },
+  team: { label: "团队版", tip: "一个团队：多名成员共用一份额度，按席位计费" },
+  firm: { label: "律所版", tip: "同团队版；团队共享规则须两位管理员签（门限 2）" },
+};
+/** 云端 /v1/ops/customers 给 edition_kind；旧云端按 kind + edition 推（kind 是显式字段，不按形状猜） */
+export const editionOf = (t) => (t?.edition_kind && EDITION[t.edition_kind] ? t.edition_kind : kindOf(t) === "personal" ? "personal" : t?.edition === "firm" ? "firm" : "team");
+export const editionTag = (t) => ((e) => h("span", { class: ["ed-tag", `ed-${e}`], title: EDITION[e].tip }, EDITION[e].label))(editionOf(t));
+/** 个人版的显示名：优先这个人的姓名（工作空间名“某某的工作室”只是自动起的） */
+export const customerName = (t) => (editionOf(t) === "personal" ? t?.contact?.name ?? String(t?.name ?? t?.tid ?? "").replace(/的工作室$/, "") : t?.name ?? t?.tid);
+
+/**
+ * 要处理的事（与控制面 ops-customers.ts 的 needs 代码一一对应）：label = 信号与筛选名；text(n) = 一句话；hint = 下一步；tab = 在客户详情哪里处理。
+ * group = 归到哪个信号（列表页的一排“要处理的事”）；quiet = 只作提示（不进“要处理”）。
+ */
+export const NEED = {
+  activation_code_missing: { label: "待开通", text: () => "还没发创始开通码", hint: "由开通专员发码给负责人；负责人在客户端登录页“使用开通码”即完成开通", tab: "subscription", act: "去发开通码", group: "activation", tone: "warn" },
+  activation_pending: { label: "待开通", text: (n) => (n > 1 ? `开通码已发 ${n} 张，等负责人开通` : "开通码已发，等负责人开通"), hint: "负责人在客户端登录页“使用开通码”即完成开通；码丢了可作废重发", tab: "subscription", act: "查看开通码", group: "activation", tone: "info" },
+  // 团队版：负责人（创建人）还没在电脑上登录过——这之前成员的电脑登录不了（第 72 批实测），算要处理；个人版只作提示
+  first_login_pending: { label: "未激活", text: (_n, t) => (kindOf(t) === "team" ? "负责人还没在电脑上登录过" : "还没在电脑上登录过"), hint: (t) => (kindOf(t) === "team" ? "负责人在客户端登录一次即完成开通；在这之前成员的电脑登录不了，请提醒负责人" : "第一次在客户端登录即开通，不用开通码"), tab: null, group: "activation", tone: "neutral" },
+  seats_short: { label: "席位不够", text: (n) => `${n} 位成员占不到席位，用不了 AI`, hint: "加席位（改套餐或席位），或把不用的席位释放出来", tab: "members", act: "去看成员与席位", group: "seats", tone: "warn" },
+  devices_pending: { label: "电脑待批准", text: (n) => `${n} 台新电脑等团队管理员批准`, hint: "在团队管理员的电脑上批准；平台这里只能查看", tab: "devices", dstatus: "pending", act: "查看", group: "devices", tone: "warn" },
+  alerts_open: { label: "告警未确认", text: (n) => `${n} 条告警未确认`, hint: "看过后点“确认”", tab: null, group: "alerts", tone: "warn" },
+  paused: { label: "AI 已暂停", text: () => "本期额度用完或到上限，AI 已暂停", hint: "加量，或请团队管理员调高上限", tab: "subscription", act: "去加量", group: "paused", tone: "danger" },
+  expiring: { label: "30 天内到期", text: (n) => `${n} 天后到期`, hint: "续订后照常使用；到期后不再签发用 AI 的凭证", tab: "subscription", act: "去续订", group: "expiring", tone: "info" },
+  expired: { label: "已到期", text: () => "订阅已到期，AI 不可用", hint: "续订后恢复", tab: "subscription", act: "去续订", group: "expiring", tone: "warn" },
+  members_locked: { label: "成员被锁定", text: (n, t) => (kindOf(t) === "personal" ? "登录被锁定" : `${n} 位成员登录被锁定`), hint: "输错密码次数过多，约 15 分钟后自动解除；急用可在用户详情里解锁", tab: "members", act: "去看成员", group: null, tone: "info" },
+};
+/** 列表页一排信号（顺序即重要程度） */
+export const NEED_GROUPS = [
+  ["paused", "AI 已暂停", "danger", "额度用完或到上限"],
+  ["activation", "待开通", "warn", "还没完成开通"],
+  ["seats", "席位不够", "warn", "有成员用不了 AI"],
+  ["devices", "电脑待批准", "warn", "等团队管理员批准"],
+  ["alerts", "告警未确认", "warn", "看过后确认"],
+  ["expiring", "到期", "info", "30 天内到期或已到期"],
+];
+/** 这家客户“要处理”的事（不含只作提示的） */
+export const actionableNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && !(n.code === "first_login_pending" && n.level === "info"));
+
+/**
+ * 第 74 批（D-313 / D-316 占位，由别的开发人在控制面实现）：成员行的“已离开团队”“交接状态”。字段还没定名——
+ * 这里按几种可能的名字读，读不到就返回 null、不显示；拿到确切字段后只改这一处。
+ */
+export function handoverOf(m) {
+  const x = m?.handover ?? m?.handover_status ?? m?.acc?.handover ?? null;
+  if (!x || typeof x !== "object") return null;
+  const lead = Number(x.sole_lead_matters ?? x.lead_matters ?? x.owner_matters ?? 0) || 0;
+  const ctrl = Number(x.control_matters ?? x.controller_matters ?? 0) || 0;
+  return { pending: lead + ctrl, lead, ctrl, reported_at: x.reported_at ?? x.at ?? null, unknown: x.unknown === true || (x.reported_at === null && !lead && !ctrl) };
+}
+export const departedAt = (m) => m?.departed_at ?? m?.left_at ?? m?.acc?.departed_at ?? null;
+/**
+ * 由事实推“要处理的事”——与控制面 ops-customers.ts 的 customerNeeds 同一口径（用例 b74-console-customers 逐条对照）。
+ * 用在两处：客户详情（详情接口已有开通码、待批准入组）与旧云端没有 /v1/ops/customers 时的列表降级。
+ * f: {kind, status, created_via, paused, alerts_open, subscription_until, seats, seats_used, member_count, pending_joins, locked_members, founder_codes_open}
+ */
+export function needsFrom(f, now = Date.now()) {
+  const out = [];
+  const push = (code, level, count = null) => out.push({ code, level, count });
+  if (f.status === "terminated") return out;
+  if (f.status === "pending") {
+    if (f.created_via === "ops") f.founder_codes_open > 0 ? push("activation_pending", "info", f.founder_codes_open) : push("activation_code_missing", "warn");
+    else push("first_login_pending", f.kind === "team" ? "warn" : "info");
+  }
+  if (f.paused) push("paused", "danger");
+  if (f.status === "expired") push("expired", "warn");
+  const left = Date.parse(f.subscription_until) - now;
+  if (f.status !== "expired" && Number.isFinite(left) && left > 0 && left < 30 * 86_400_000) push("expiring", "info", Math.ceil(left / 86_400_000));
+  const unseated = f.kind === "personal" ? 0 : Math.max(0, (Number(f.member_count) || 0) - (Number(f.seats_used) || 0));
+  if (unseated > 0 && (Number(f.seats) || 0) - (Number(f.seats_used) || 0) <= 0) push("seats_short", "warn", unseated);
+  if (f.pending_joins > 0) push("devices_pending", "warn", f.pending_joins);
+  if (f.alerts_open > 0) push("alerts_open", "warn", Number(f.alerts_open));
+  if (f.locked_members > 0) push("members_locked", "info", f.locked_members);
+  return out;
+}
+/** 客户行（/v1/ops/tenants 或 /v1/ops/customers）→ needsFrom 的事实；云端给了的数（待批准、锁定、开通码）照用 */
+export const factsOf = (t, extra = {}) => ({ kind: kindOf(t), status: t.status, created_via: t.created_via ?? "ops", paused: t.paused ?? null, alerts_open: Number(t.alerts_open) || 0, subscription_until: t.subscription_until, seats: Number(t.seats) || 0, seats_used: Number(t.seats_used) || 0, member_count: Number(t.member_count ?? t.accounts) || 0, pending_joins: Number(t.pending_joins) || 0, locked_members: Number(t.locked_members) || 0, founder_codes_open: Number(t.founder_codes_open) || 0, ...extra });
+/** 交接状态（D-316 占位）：已离开 / n 个事项未交接 / 已交接 / 不知道（没上报） */
+export function handoverCell(m) {
+  const left = departedAt(m);
+  const x = handoverOf(m);
+  if (left) return h("div", { class: "cell-2" }, stateCell("已离开团队", "neutral"), h("small", {}, fmt.date(left)));
+  if (!x) return h("span", { class: "muted" }, "—");
+  if (x.unknown) return h("span", { class: "muted", title: "他的电脑还没上报交接计数（旧客户端或长期离线）" }, "未上报");
+  return x.pending ? stateCell(`${x.pending} 个事项未交接`, "warn", `唯一负责人的团队共享事项 ${x.lead} 个，作为同步控制成员的 ${x.ctrl} 个`) : stateCell("没有未交接的事项", "ok");
+}

@@ -39,7 +39,7 @@ export function render(page, r) {
   const specs = () => [
     { name: "from", label: "起", type: "date", value: st.from },
     { name: "to", label: "止", type: "date", value: st.to },
-    { name: "tid", label: "律所", type: "select", options: tenantOpts, value: st.tid },
+    { name: "tid", label: "客户", type: "select", options: tenantOpts, value: st.tid },
     { name: "aid", label: "账号编号", value: st.aid, placeholder: "acc_…" },
     ...(st.view === "records"
       ? [
@@ -49,7 +49,7 @@ export function render(page, r) {
         ]
       : []),
   ];
-  let tenantOpts = [["", "全部律所"]];
+  let tenantOpts = [["", "全部客户"]];
   const drawFilters = () => {
     const sp = specs();
     const f = h(
@@ -85,7 +85,7 @@ const GROUPS = [
   ["day", "日"],
   ["model", "模型"],
   ["upstream", "上游型号"],
-  ["tenant", "律所"],
+  ["tenant", "客户"],
   ["account", "账号"],
 ];
 const groupLabel = (g) => GROUPS.find(([id]) => id === g)?.[1] ?? g;
@@ -232,7 +232,7 @@ function runRecords(box) {
         columns: [
           { key: "at", label: "时间", render: (r) => h("span", { title: fmt.full(r.at) }, fmt.time(r.at)) },
           { key: "request_id", label: "请求编号", render: (r) => mono(r.request_id) },
-          { key: "tenant_name", label: "律所", value: (r) => r.tenant_name ?? r.tid },
+          { key: "tenant_name", label: "客户", value: (r) => r.tenant_name ?? r.tid },
           { key: "email", label: "账号", value: (r) => r.email ?? r.uid ?? "" },
           { key: "alias", label: "模型", render: (r) => h("div", { class: "cell-2" }, mono(r.alias), h("small", {}, `${r.provider ?? "—"} · ${r.upstream_model ?? "—"}`)) },
           { key: "outcome", label: "结果", render: (r) => h("span", { class: "badges" }, outcomeBadge(r.outcome), billingBadges(r), r.status && r.status !== 200 ? mono(String(r.status)) : null) },
@@ -274,7 +274,7 @@ function openRecord(r) {
           ["开始 / 结束", `${fmt.full(r.started_at)} → ${fmt.full(r.at)}`],
           ["周期", r.period ?? "—"],
           // 第 71 批（V45，P-11）：律所与账号可点，直达客户详情与账号详情（原先是纯文字，要复制邮箱再搜一次）
-          ["律所", r.tid ? h("button", { type: "button", class: "link", onclick: () => goTo(`ops/tenants/${encodeURIComponent(r.tid)}`) }, `${r.tenant_name ?? r.tid}（${r.tid}）`) : "—"],
+          ["客户", r.tid ? h("button", { type: "button", class: "link", onclick: () => goTo(`ops/tenants/${encodeURIComponent(r.tid)}`) }, `${r.tenant_name ?? r.tid}（${r.tid}）`) : "—"],
           ["账号", r.aid ? h("button", { type: "button", class: "link", onclick: () => goTo(`ops/people/${encodeURIComponent(r.aid)}`) }, r.email ?? r.aid) : r.email ?? "—"],
           ["成员 / 会话 / 设备", h("span", {}, mono(r.uid ?? "—"), " / ", mono(r.sid ?? "—"), " / ", mono(r.dev ?? "—"))],
           ["模型", h("span", {}, mono(r.alias), " → ", mono(r.provider ?? "—"), " · ", mono(r.upstream_model ?? "—"))],
