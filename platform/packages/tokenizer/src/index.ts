@@ -192,6 +192,22 @@ export class MatterTokenizer {
     return e;
   }
 
+  /**
+   * 第 74 批（D-326）：按本令牌化器的密钥核一条外来的代号行——代号须是该值在这把密钥下的两种形态之一（6 位，或短编号冲突时的 10 位），
+   * 且存的规范值就是该值按现行规则的规范值。不登记、不看令牌表。同事电脑同步来的代号行据此核过才收（对不上的拒收：不会把一个代号还原成另一个值）。
+   */
+  verifies(e: { token: string; category: string; value: string; normalized: string }): boolean {
+    if (this.disposed) return false;
+    if (!Object.prototype.hasOwnProperty.call(CATEGORY_LABEL, e.category)) return false;
+    const category = e.category as TokenCategory;
+    const label = CATEGORY_LABEL[category];
+    if (typeof e.value !== "string" || typeof e.token !== "string" || e.value.length === 0) return false;
+    const normalized = normalizeValue(category, e.value);
+    if (normalized !== e.normalized) return false;
+    const mac = createHmac("sha256", this.key).update(`${category}\u0000${normalized}`).digest();
+    return e.token === `〔${label}·${base32(mac, 6)}〕` || e.token === `〔${label}·${base32(mac, 10)}〕`;
+  }
+
   /** 事项令牌表（持久化用；含值，只能存在律所侧并以事项密钥加密）。 */
   table(): TokenEntry[] {
     return [...this.byToken.values()];

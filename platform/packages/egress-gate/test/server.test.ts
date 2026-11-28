@@ -243,6 +243,23 @@ describe("出站闸门服务", () => {
     assert.ok(model.bodies.at(-1)!.body.includes(tok));
   });
 
+  test("第 74 批（D-326）：令牌表版本与策略版本都不变、换了令牌钥匙或词典多了别名时，闸门同样重建令牌化器（团队事项同步换成团队那一把钥匙、收到同事补录的别名）", async () => {
+    authority.current = ctx({ tokenizer: { ...ctx().tokenizer, tableVersion: 40 } });
+    await call(socket, "/m/m1/v1/chat/completions", { model: "kimi-k3", messages: [{ role: "user", content: "孙悦到庭；陈会计在场。" }] });
+    const first = model.bodies.at(-1)!.body;
+    assert.ok(first.includes("陈会计"), "词典里还没有这个别名：按原文");
+    const codeA = /〔自然人·[0-9A-Z]{6}〕/.exec(first)![0];
+    // 同一版本号，换了令牌钥匙（团队那一把）
+    authority.current = ctx({ tokenizer: { ...ctx().tokenizer, keyB64: Buffer.alloc(32, 9).toString("base64"), tableVersion: 40 } });
+    await call(socket, "/m/m1/v1/chat/completions", { model: "kimi-k3", messages: [{ role: "user", content: "孙悦到庭。" }] });
+    const second = model.bodies.at(-1)!.body;
+    assert.ok(!second.includes(codeA), "换钥匙后不再用旧钥匙的代号");
+    // 同一版本号，词典多了别名（同事补录）
+    authority.current = ctx({ tokenizer: { ...ctx().tokenizer, keyB64: Buffer.alloc(32, 9).toString("base64"), parties: [...ctx().tokenizer.parties, { name: "陈晓燕", kind: "person", aliases: ["陈会计"] }], tableVersion: 40 } });
+    await call(socket, "/m/m1/v1/chat/completions", { model: "kimi-k3", messages: [{ role: "user", content: "陈会计在场。" }] });
+    assert.ok(!model.bodies.at(-1)!.body.includes("陈会计"), "新别名生效");
+  });
+
   test("D-157：assistant 消息里的助手意见不回写内核令牌表（只有工具结果里的新姓名回写）；按新表重建后合同原文原样到达模型", async () => {
     authority.current = ctx({ tokenizer: { ...ctx().tokenizer, tableVersion: 30 } });
     const before = authority.newTokens.length;

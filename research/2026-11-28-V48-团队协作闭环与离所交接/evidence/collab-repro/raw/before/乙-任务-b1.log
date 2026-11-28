@@ -1,0 +1,3 @@
+estimate est_88b590d9-e1da-468c-b034-5521bab96cae blocked false null {"docs":1,"chars":555,"replaced":{"person":14,"id_number":1,"phone":2},"replaced_total":17,"orgs_kept":true,"suspects":{"high":0,"medium":0,"unreviewed":0},"truncated":false}
+run run_cc341de8-6eda-405e-be81-999fcf034a46 legal/k3
+done partial 90 s artifacts artv_1dcdc3d6-30e3-468f-a468-2f259daf4f64 a1_agent_draft 草稿-2026-11-28.md | artv_eeca7cc4-7bb1-4b3e-a051-a1107271fc55 a1_workspace_file 案情备忘录.md

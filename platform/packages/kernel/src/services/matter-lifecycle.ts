@@ -226,7 +226,7 @@ export async function purgeMatter(
     document_versions_mounted: count(`SELECT COUNT(*) AS n FROM document_versions WHERE matter_id = ? AND storage_mode = 'mount'`),
     parse_texts: count(`SELECT COUNT(*) AS n FROM parse_texts WHERE parse_version_id IN (SELECT pv.parse_version_id FROM parse_versions pv JOIN document_versions dv ON dv.document_version_id = pv.document_version_id WHERE dv.matter_id = ?)`),
     artifacts: count(`SELECT COUNT(*) AS n FROM artifact_versions WHERE matter_id = ?`),
-    tokens: count(`SELECT COUNT(*) AS n FROM matter_tokens WHERE matter_id = ?`),
+    tokens: count(`SELECT COUNT(*) AS n FROM matter_tokens WHERE matter_id = ?`) + count(`SELECT COUNT(*) AS n FROM matter_token_history WHERE matter_id = ?`),
     risk_cards: count(`SELECT COUNT(*) AS n FROM risk_cards WHERE matter_id = ?`),
     facts: count(`SELECT COUNT(*) AS n FROM matter_facts WHERE matter_id = ?`),
     // v9.4 第 19 批：论点提纲与审阅表（律师改写的论点、补充要求、格子值与表名为原文；复核 Q2-01）
@@ -269,6 +269,11 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM parse_texts WHERE parse_version_id IN (SELECT pv.parse_version_id FROM parse_versions pv JOIN document_versions dv ON dv.document_version_id = pv.document_version_id WHERE dv.matter_id = ?)`, [matterId]);
     d.db.run(`DELETE FROM matter_tokens WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_token_keys WHERE matter_id = ?`, [matterId]);
+    // 第 74 批（D-326）：本机历史钥匙与历史代号、拒收告警、代号行导出水位
+    d.db.run(`DELETE FROM matter_token_history WHERE matter_id = ?`, [matterId]);
+    d.db.run(`DELETE FROM matter_token_history_keys WHERE matter_id = ?`, [matterId]);
+    d.db.run(`DELETE FROM matter_token_rejects WHERE matter_id = ?`, [matterId]);
+    d.db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_parties WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_suspect_reviews WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM document_roles WHERE matter_id = ?`, [matterId]);

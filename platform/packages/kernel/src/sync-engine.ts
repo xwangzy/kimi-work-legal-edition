@@ -44,6 +44,7 @@ import {
   storeIncomingEvents,
   writeAnchor,
 } from "./member-log.ts";
+import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TABLES, TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE, tokenExportRows } from "./egress/matter-token-sync.ts";
 
 export interface SyncDeps {
   db: KernelDb;
@@ -111,8 +112,13 @@ export interface SyncImportResult {
   dispositions: { segment_id: string; matter_id: string; path: string; outcome: SegmentOutcome }[];
 }
 
-/** 每段都会附带的行（与事项内容是否变化无关）：中继介质按它们的摘要判断是否需要出段。 */
-const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE]);
+/**
+ * 每段都会附带的行（与事项内容是否变化无关）：中继介质按它们的摘要判断是否需要出段。
+ * 第 74 批（D-326）：团队令牌钥匙与当事人词典也在这一组——同事先拿到钥匙再拿成果；词典别名取并集，没有行级水位。
+ */
+const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE, ...TOKEN_ALWAYS_TABLES]);
+/** 第 74 批（D-326）：令牌相关三张表（钥匙、代号行、词典）由 egress/matter-token-sync.ts 导出与摄取，不走通用合并。 */
+const TOKEN_TABLES = new Set([TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE]);
 
 /** 摄取时记来源设备（sync_row_origin）的表：中继介质只发来源是本机的行。 */
 const ORIGIN_TABLES = new Set(["runs", "document_versions", "artifact_versions"]);
@@ -317,6 +323,12 @@ export function syncExport(
     // 链模式下成员行只是投影、不再逐行签名（接收方不采信）；未锚定的事项沿用第 11 批的行签名
     if (!hasChain(db, m.matter_id)) signOwnMemberRows(deps, m.matter_id, deviceCertJson);
     let rows = collectRows(deps, m.matter_id, keyctx.device.deviceId, toLamport, since);
+    // 第 74 批（D-326）：团队令牌钥匙（本机是成员链起点作者或已采用起点作者那一把时）、当事人词典、团队钥匙下的代号行。
+    // 只在这里（团队事项、非暂停的出段）附带：暂停期间只发成员链的段（exportChainOnly）不带——那时的纪元可能仍包含被移出者
+    // 中继上的事项被重置、本机第一次往这个介质发：代号行从头发一次
+    if (!state) db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ? AND medium = ?`, [m.matter_id, relay ? "relay" : "folder"]);
+    const tok = tokenExportRows(deps, m.matter_id, relay ? "relay" : "folder");
+    for (const r of [...tok.always, ...tok.tokens]) rows.push({ t: r.t, pk: r.pk, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r.row });
     // 中继介质（第三轮复核 S11B-28/29/30 后的规则，取代按内容摘要比对）：
     // ①“总是附带的行”（事项行、全部成员行、用户行、IM 绑定、本机设备行）每段都带、不过滤——迟到成员与新设备据此引导事项、认出负责人；
     // ② 其余行凡是经同步（中继或共享文件夹）收下的，一律不经中继发回；状态类表另要求来源是本机（只发本机写入的，第四轮复核 S11B-34）；
@@ -336,6 +348,8 @@ export function syncExport(
       if (r.t === "matter_members") return (r.row as { author_device?: unknown }).author_device === keyctx.device.deviceId;
       // 成员事件不论谁写的都触发（第 12 批）：链要尽快传到所有成员设备，作者离线时由收到的成员转发；收敛于各设备的链一致
       if (r.t === MEMBER_EVENTS_TABLE) return true;
+      // 团队令牌钥匙只在本机是来源电脑时触发（转发的不触发：钥匙不变，没有新东西要发）；词典照常触发（本机补录或并入的别名要发出）
+      if (r.t === TOKEN_KEY_TABLE) return (r.row as { origin_device?: unknown }).origin_device === keyctx.device.deviceId;
       return true;
     };
     // 中继介质：只有总是附带的行、且其中会触发出段的与上次出段时相同 → 不出段（否则每个周期都会给每个团队事项写一段）
@@ -451,6 +465,8 @@ export function syncExport(
     });
     // 水位取收集之前的时刻（墙钟水位的局限见进度文档：时钟回拨、对端时钟超前时可能漏收或重复，合并规则幂等）
     writeState(m.matter_id, toLamport, exportAt, alwaysDigest);
+    // 代号行按本机行序号记水位（第 74 批）
+    markTokensExported(db, m.matter_id, relay ? "relay" : "folder", tok.maxSeq);
   }
   return result;
 }
@@ -532,6 +548,8 @@ function rewindExport(db: KernelDb, matterId: string, since: string | null): voi
   const to = since ? new Date(Date.parse(since) - 1).toISOString() : "0000";
   db.run(`UPDATE sync_state SET last_export_at = ? WHERE matter_id = ? AND (last_export_at IS NULL OR last_export_at > ?)`, [to, matterId, to]);
   db.run(`UPDATE relay_export_state SET last_export_at = ?, last_always_digest = NULL WHERE matter_id = ? AND (last_export_at IS NULL OR last_export_at > ?)`, [to, matterId, to]);
+  // 代号行（第 74 批）：之前用落选纪元发出的别人解不开，全部重发一次（合并幂等）
+  resetTokenExport(db, matterId);
 }
 
 /** 暂停发出期间只发成员链与其余“总是附带的行”的段（第 12 批；见 syncExport）。 */
@@ -1080,7 +1098,7 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       const applied: SyncRow[] = [];
       for (const r of rows) {
         // 中继介质的块清单行只供取块，不落库；成员行在下面按因果顺序整批处理
-        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE) continue;
+        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t)) continue;
         if (applyRow(deps, r, ctx)) {
           result.rowsApplied += 1;
           applied.push(r);
@@ -1168,6 +1186,26 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       }
       // 链模式下（含本段才采用起点的）：采用之前按旧规则处理的成员行计入条数
       if (hasChain(db, h.matter_id) || reboot) result.rowsApplied += mem.applied;
+      // ── 团队令牌钥匙、代号行、当事人词典（第 74 批，D-326）：成员链处理之后（起点作者此时已确定），同一事务 ──
+      const tokRows = rows.filter((r) => TOKEN_TABLES.has(r.t));
+      if (tokRows.length > 0) {
+        const segOwner = !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND matter_role = 'owner' AND removed_at IS NULL`, [h.matter_id, cert.memberId]);
+        const tr = importTokenRows(deps, h.matter_id, tokRows, { segDevice: h.device_id, segOwner, warnings: ctx.warnings });
+        result.rowsApplied += tr.applied.length + tr.partiesChanged + (tr.keyAdopted ? 1 : 0);
+        for (const a of tr.applied) applied.push({ t: a.t, pk: a.pk, src_device: h.device_id, src_lamport: h.to_lamport, row: {} });
+        if (tr.rejected > 0) {
+          // 告警入签名审计（只记条数，不记代号与原文）
+          appendAuditEvent(db, deps.keyctx.signer, {
+            tenantId,
+            actorId: `device:${h.device_id}`,
+            action: "matter_tokens.rejected",
+            kind: "matter",
+            objectId: h.matter_id,
+            matterId: h.matter_id,
+            detailHash: JSON.stringify({ rejected: tr.rejected, from_device: h.device_id }).slice(0, 200),
+          });
+        }
+      }
       // 引用的密文块：从介质复制进本机块库（同一份密文）。复制前核对“解开后的明文摘要 = 块名”（密钥已随本事务落库）：
       // 不符的不复制；本机已有同名块但核对不符（被预先放入）的，用核对通过的这一份替换（第 11 批复核 S11A-01，两种介质都适用）
       for (const r of rows) {

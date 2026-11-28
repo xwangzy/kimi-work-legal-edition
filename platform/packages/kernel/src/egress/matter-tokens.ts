@@ -10,6 +10,7 @@ import { deriveOrgAliases, extractDefinedAliases, isGenericAlias, MatterTokenize
 import type { MatterEgressContext } from "@zr-legal/egress-gate";
 import type { KernelDb } from "../db.ts";
 import { dataLevelOf, headerPartyKind, newMatterTokenKey, partiesFromMatter } from "./gate-host.ts";
+import { historyKeys, restoreEntries, tokenKeyFp } from "./matter-token-sync.ts";
 
 interface MatterRow {
   tenant_id: string;
@@ -118,6 +119,14 @@ export class MatterTokenStore {
   persist(matterId: string, entries: readonly TokenEntry[]): number {
     if (entries.length === 0) return 0;
     const check = new MatterTokenizer({ matterKey: this.keyFor(matterId), table: this.table(matterId) });
+    // 第 74 批（D-326）：团队事项换成团队那一把钥匙之前已在跑的闸门令牌化器仍按本机历史钥匙出代号——这些代号按历史钥匙核过的
+    // 进历史代号表（只供还原），不登记为冲突（否则这一单的成果在本机也还原不了）
+    const cache: { olds?: { fp: string; tz: MatterTokenizer }[] } = {};
+    const oldKeyOf = (e: TokenEntry): string | null => {
+      const olds = (cache.olds ??= historyKeys(this.db, matterId).map((h) => ({ fp: h.fp, tz: new MatterTokenizer({ matterKey: h.key }) })));
+      const normalized = check.tokenFor(e.category, e.value, e.source).normalized;
+      return olds.find((o) => o.tz.verifies({ token: e.token, category: e.category, value: e.value, normalized }))?.fp ?? null;
+    };
     let added = 0;
     let conflicts = 0;
     this.db.tx(() => {
@@ -125,6 +134,19 @@ export class MatterTokenStore {
         if (!e || typeof e.token !== "string" || typeof e.value !== "string" || typeof e.category !== "string") continue;
         const expect = check.tokenFor(e.category, e.value, e.source);
         if (expect.token !== e.token) {
+          const oldFp = oldKeyOf(e);
+          if (oldFp) {
+            this.db.run(`INSERT OR IGNORE INTO matter_token_history (matter_id, key_fp, token, category, value, normalized, source) VALUES (?,?,?,?,?,?,?)`, [
+              matterId,
+              oldFp,
+              e.token,
+              e.category,
+              e.value,
+              expect.normalized,
+              String(e.source ?? "pattern"),
+            ]);
+            continue;
+          }
           // 分叉（审查 S4-08）：闸门已用 e.token 指代 e.value 发出，而内核表里该代号（或该值）另有所指——登记为冲突代号，
           // 此后一律不还原（不会还原成另一个值）；递增策略版本让闸门重建令牌化器
           if (/^〔.+·[0-9A-Z]+〕$/.test(e.token)) {
@@ -140,6 +162,7 @@ export class MatterTokenStore {
       }
       if (conflicts > 0) this.db.run(`UPDATE matters SET policy_version = policy_version + 1 WHERE matter_id = ?`, [matterId]);
     });
+    for (const o of cache.olds ?? []) o.tz.dispose();
     return added;
   }
 
@@ -177,8 +200,20 @@ export class MatterTokenStore {
 
   /** 还原（只给可信界面渲染与文书引擎导出）；冲突代号不还原，按“未知”报告（零错名：宁可不还原，不还原成另一个值）。 */
   restore(matterId: string, text: string): { text: string; restored: number; unknown: string[] } {
-    const blocked = this.conflicts(matterId);
-    return restoreTokens(text, blocked.size === 0 ? this.table(matterId) : this.table(matterId).filter((e) => !blocked.has(e.token)));
+    return restoreTokens(text, this.restoreTable(matterId));
+  }
+
+  /**
+   * 还原用的代号表（第 74 批，D-326）：现用令牌表 + 历史代号表（本机历史钥匙下的旧代号、同一原文的另一种代号形态），
+   * 去掉冲突代号与“同一代号两处所指不同”的（零错名）。令牌化仍只用 table()。
+   */
+  restoreTable(matterId: string): TokenEntry[] {
+    return restoreEntries(this.db, matterId, this.table(matterId), this.conflicts(matterId));
+  }
+
+  /** 本机现用令牌钥匙的指纹（诊断与用例；不能反推钥匙）。 */
+  keyFingerprint(matterId: string): string {
+    return tokenKeyFp(this.keyFor(matterId));
   }
 
   /** 当事人词典维护（事项负责人；L3a 事项须人工核对词典）。 */

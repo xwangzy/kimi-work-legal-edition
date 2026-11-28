@@ -165,7 +165,7 @@ function sensitiveStrings(d: DiagnosticsDeps): string[] {
           add(p.name, true);
           for (const a of p.aliases ?? []) add(a, true);
         }
-        for (const t of d.tokens.table(m.matter_id)) add(t.value, true);
+        for (const t of d.tokens.restoreTable(m.matter_id)) add(t.value, true);
       } catch {
         // 已删除的事项没有密钥：其内容行也已清除
       }
