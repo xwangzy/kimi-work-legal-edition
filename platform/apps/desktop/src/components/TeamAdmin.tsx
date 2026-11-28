@@ -16,6 +16,7 @@ import {
   memberActions,
   memberMenu,
   memberStatus,
+  noSeatBanner,
   releaseSeatLine,
   removeLines,
   ROLE_HINT,
@@ -94,6 +95,8 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
   const active = list.filter((m) => m.status === "active");
   const off = list.filter((m) => m.status !== "active");
   const seats = seatSummary(data?.seats ?? null);
+  // 第 74 批（D-321）：成员表顶部“n 位成员没有名额…[去分配]”（零新数据）
+  const noSeat = noSeatBanner(active, data?.seats ?? null, canEdit);
   const { open, done } = splitInvites(invites);
   const row = (m: TeamMemberRow) => {
     const a = memberActions(m, myAid);
@@ -101,7 +104,7 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
     const who = nameOf(m);
     const me = m.aid === myAid;
     return (
-      <tr key={m.aid} className={m.status === "active" ? undefined : "is-off"}>
+      <tr key={m.aid} className={m.status === "active" ? undefined : "is-off"} data-aid={m.aid}>
         <td>
           <div className="tm-who">
             <span className="tm-avatar" aria-hidden="true">
@@ -177,6 +180,27 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
         <span>事项内容只在成员自己的电脑上，这里只管谁能用、能用几台。</span>
       </p>
       {err && !data && <p className="activate-error">{err}</p>}
+      {noSeat && (
+        <div className="banner banner-orange banner-inline tm-noseat" role="status">
+          <span>{noSeat.text}</span>
+          {noSeat.assign && noSeat.first && (
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => {
+                // 定位到第一位没有名额的成员（分配在那一行的行尾菜单里）；短暂高亮
+                const tr = document.querySelector<HTMLElement>(`tr[data-aid="${CSS.escape(noSeat.first!)}"]`);
+                tr?.scrollIntoView({ behavior: "smooth", block: "center" });
+                tr?.classList.add("tm-flash");
+                setTimeout(() => tr?.classList.remove("tm-flash"), 2400);
+                tr?.querySelector<HTMLElement>(".tm-acts button")?.focus({ preventScroll: true });
+              }}
+            >
+              去分配
+            </button>
+          )}
+        </div>
+      )}
       {msg && (
         <p className={msg.tone === "bad" ? "activate-error" : "team-ok"} role="status">
           {msg.text}
