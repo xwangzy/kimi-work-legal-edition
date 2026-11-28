@@ -39,7 +39,7 @@ import { MaterialPicker } from "../components/MaterialPicker.tsx";
 import { ConfirmButton } from "../components/ConfirmButton.tsx";
 import { SafePreview } from "../components/SafePreview.tsx";
 import { AddColleaguesDialog, MatterMembersPanel, useRoster, useTeamKind } from "../components/TeamMatter.tsx";
-import { authzScopeReady, canOfferShare, isTeamShared, needsShareRefresh, OWNER_DELETED_TEXT, reconfirmReason, REMOVED_ME_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
+import { authzScopeReady, canOfferShare, isTeamShared, needsShareRefresh, OWNER_DELETED_TEXT, reconfirmReason, RELAY_COPY_MISSING_TEXT, REMOVED_ME_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
 import { ShareBasisDialog, ShareSyncSection } from "../components/ShareBasis.tsx";
 import { shareBasisPrompt } from "../lib/share-basis.ts";
 import "../styles-materials.css";
@@ -373,6 +373,8 @@ export function MatterPage({ matterId }: { matterId: string }) {
   const removedMe = !!matter.removed_me || members?.removed_me === true || members?.sync === "removed";
   // 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；内核 deleted_by_owner / 成员视图 sync = deleted）——与“已被移出”同样转只读、可删本机副本
   const ownerDeleted = !removedMe && (!!matter.deleted_by_owner || members?.deleted_by_owner === true || members?.sync === "deleted");
+  // 第 74 批（D-330 第 2 条）：中软说已删除、但没有负责人签名的删除记录——只告警（不转只读、不给“从我的电脑移除”），同步自动重试
+  const copyMissing = !removedMe && !ownerDeleted && (!!matter.relay_copy_missing || members?.relay_copy_missing === true || members?.sync === "copy_missing");
   // 11c T6（34）：“结案与删除”只给负责人（只有负责人能结案、删除；被移出的另有“从我的电脑移除…”，仍在事项里的同事没有删除本机副本的入口）
   const canLifecycle = !removedMe && !ownerDeleted && (matter.my_role ?? "owner") === "owner";
   const viewOnly = !removedMe && !ownerDeleted && (matter.can_write === false || (matter.can_write === undefined && matter.my_role === "viewer"));
@@ -456,6 +458,11 @@ export function MatterPage({ matterId }: { matterId: string }) {
           <div className="banner banner-orange matter-closed-banner">
             <span>本事项已结案（只读），保留至 {String(matter.retention_until ?? "").slice(0, 10)}{matter.legal_hold ? `；法律保全：${matter.legal_hold_reason ?? ""}` : ""}。</span>
             <button className="btn-link" onClick={() => setTab("lifecycle")}>结案与删除</button>
+          </div>
+        )}
+        {copyMissing && (
+          <div className="banner banner-orange banner-inline relay-copy-missing-note" role="alert">
+            <span>{RELAY_COPY_MISSING_TEXT}</span>
           </div>
         )}
         {(removedMe || ownerDeleted) && (

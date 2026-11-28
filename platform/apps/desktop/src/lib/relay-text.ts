@@ -100,6 +100,8 @@ export function relayErrorText(code: string | null | undefined): string | null {
   if (code === "not_reader") return "这台电脑已不在其中某个事项里，那批改动没有发出";
   // 第 74 批（D-320）：负责人删除了某个团队共享事项（中软上的副本已删）——那个事项不再同步，改动没有发出
   if (code === "matter_deleted_by_owner" || code === "matter_deleted") return "负责人已删除其中一个事项，那个事项不再和同事同步";
+  // 第 74 批（D-330）：中软说已删除、但没有负责人签名的删除记录——原因未确认，不当作负责人删除，自动重试
+  if (code === "relay_copy_missing") return "中软上有一个事项的副本被异常删除（原因未确认，不是负责人删除的）：这台电脑会自动重试；请告诉负责人或律所管理员联系 Kimi Work 客服核实";
   if (code === "relay_matter_conflict") return "同步服务上这个事项的状态异常，改动暂存在这台电脑；请联系 Kimi Work 客服处理，处理后会自动重发";
   if (code === "staging_full") return "这台电脑上暂存的同事材料过多，已暂停取回，处理完后自动继续";
   if (code === "inbox_full") return "这台电脑上等待处理的同事改动过多，已暂停取回，处理完后自动继续";

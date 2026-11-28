@@ -349,8 +349,10 @@ export interface Matter {
   can_write?: boolean;
   /** 第 73 批：负责人已把我移出这个事项（本机如实得知；已有内容只能查看）。 */
   removed_me?: boolean;
-  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；本机转只读，可删本机副本）；旧内核没有。 */
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（删除声明核验通过；本机转只读，可删本机副本）；旧内核没有。 */
   deleted_by_owner?: boolean;
+  /** 第 74 批（D-330）：中软上的副本被异常删除（原因未确认：没有负责人签名的删除声明）——照常可写、不转只读，同步自动重试；旧内核没有。 */
+  relay_copy_missing?: boolean;
   /** 第 73 批：按事项范围的次处理者清单与数据去向（matters.get）。 */
   subprocessors?: AiSubprocessors;
   data_flows?: DataFlowEntry[];
@@ -2058,7 +2060,7 @@ export interface TeamRoster {
 /** 事项角色（内核五种；律师端只露负责人 / 一起办 / 只看，D-308）。 */
 export type MatterRole = "owner" | "editor" | "reviewer" | "issuer" | "viewer";
 /** 事项的同事之间同步状态（契约 02 §2.3；not_allowed 不再映射成 unknown）。第 74 批：expired = 本所规则已过期（要管理员续期）；deleted = 负责人已删除这个事项。 */
-export type MatterSync = "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" | "deleted";
+export type MatterSync = "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" | "deleted" | "copy_missing";
 /** 第 74 批（D-319）：kernel.status / relay.status 的 share_relay_expiring。 */
 export interface ShareRelayReminder {
   days_left: number;
@@ -2099,8 +2101,10 @@ export interface MatterMembersView {
   relay_controller?: string | null;
   /** 负责人已把我移出这个事项（本机如实得知；sync 为 removed）。 */
   removed_me?: boolean;
-  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；本机转只读，可删本机副本）；旧内核没有。 */
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（删除声明核验通过；本机转只读，可删本机副本）；旧内核没有。 */
   deleted_by_owner?: boolean;
+  /** 第 74 批（D-330）：中软上的副本被异常删除（原因未确认；sync 为 copy_missing）；旧内核没有。 */
+  relay_copy_missing?: boolean;
   /**
    * 第 74 批（D-315）：同步管理由一位已离开团队的同事负责、我是负责人——可以由我接手（confirmed：中软已确认他离开，可直接接手；
    * 否则接手时内核先同步一次再看）。不能接手时为 null；旧内核没有。
