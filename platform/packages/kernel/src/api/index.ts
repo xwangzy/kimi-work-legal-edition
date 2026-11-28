@@ -2593,9 +2593,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     },
 
     // ─── 成果（§15.2 artifacts.revisions：冲突返回冲突状态，不静默覆盖） ───
-    "artifacts.list": (p, id) => {
+    "artifacts.list": async (p, id) => {
       const matterId = String(p?.matter_id ?? "");
       requireMatterAccess(db, matterId, id);
+      // 第 74 批（D-327）：团队共享事项的复核进度要写同事的真实姓名——名单先取一次（两分钟内取过的直接用，取不到用缓存）
+      if (isTeamMatter(db, matterId)) await warmRoster(id);
       // 带上所属任务的场景、方法模板与开始时刻（Astra M-3：交付件按“事项 → 一次任务”分组，律师关心的是这次要交出去的那几份）；
       // 任务名与任务说明前 60 字（第 27 批，评审 U3-09：没有内容标题的助手草稿用任务名命名，不再都叫“助手草稿”；只在本机显示）
       const rows = db.all<Record<string, unknown>>(
@@ -2862,8 +2864,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
      * 本次任务的材料有没有读全（Astra M-2）：任务登记的 materials.loaded 里有没读到的、或读到的少于要求的。
      * 有缺口时签发须勾选“缺口已告知客户”（checklist.gaps_disclosed），并写进签发留痕。
      */
-    "review.completeness": (p, id) => {
+    "review.completeness": async (p, id) => {
       const art = artifactOut(requireArtifact(db, String(p?.artifact_version_id ?? ""), id));
+      if (isTeamMatter(db, art.matter_id)) await warmRoster(id);
       // 完整性单（§5.3）：材料覆盖 / 建议处理 / 引用核验 / 未决项 / 受众 / 确切文件 hash / 数据去向
       let materials: Record<string, unknown> = { note: "非任务产出" };
       let citations: Record<string, unknown> = { note: "无引用核验记录" };
@@ -3488,7 +3491,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       };
     },
 
-    "pending.list": (_p, id) => {
+    "pending.list": async (_p, id) => {
+      if (db.get(`SELECT 1 AS x FROM artifact_review_state LIMIT 1`)) await warmRoster(id);
       const rows = db.all(
         `SELECT av.artifact_version_id, av.kind, av.filename, av.version, av.status, av.created_at,
                 m.matter_id, m.title AS matter_title, rs.submitted_by
@@ -3942,8 +3946,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
       return { checks, total: checks.reduce((k, x) => k + x.count, 0) };
     },
-    "todos.list": (p, id) => {
+    "todos.list": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
+      if (matter.collab_scope === "team") await warmRoster(id);
       return { ...listTodos(db, matter.matter_id), derived: derivedTodos(db, matter.matter_id, { userId: id.userId, nameOf: (u) => realNameOf(u, id.tenantId) }) };
     },
     "todos.create": (p, id) => {
@@ -5924,6 +5929,15 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (!role) throw forbidden("你不是该事项成员");
     if (!["owner", "issuer"].includes(role)) throw forbidden("签发需要事项签发人/负责人角色（经办律师可申请签发）");
     return role;
+  }
+
+  /** 第 74 批（D-327）：复核进度里写同事姓名前把名单取一次（两分钟内取过的直接用；连不上用缓存；都没有也不挡）。 */
+  async function warmRoster(id: Identity): Promise<void> {
+    try {
+      await loadRoster(id, 120_000);
+    } catch {
+      cachedRoster(id);
+    }
   }
 
   /** 第 74 批（D-327）：本人此刻在这个事项里是不是负责人或可签发（不抛错）。 */
