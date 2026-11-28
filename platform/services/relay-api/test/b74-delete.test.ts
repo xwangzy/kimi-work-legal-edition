@@ -74,8 +74,10 @@ async function writeSeg(base: string, mid: string, dev: string, o: { readers?: s
 }
 const journal = (dir: string) => readFileSync(join(dir, "t", "t1", "journal.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const tombs = (dir: string) => readFileSync(join(dir, "t", "t1", "deleted.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-const STMT = "stmt-签名的删除声明（中继不解析）";
-const del = (base: string, mid: string, token: string, body: unknown = { statement: STMT }) => call(base, "DELETE", `/v1/relay/matters/${mid}`, token, body);
+const tokDev = (tok: string) => JSON.parse(Buffer.from(tok.split(".")[1]!, "base64url").toString()).dev as string;
+/** 删除声明（中继不验签；FX3 SR2-P3-1 起核对它是这台设备签的、这个事项的、时刻合理）。 */
+const STMT = (mid: string, dev: string) => JSON.stringify({ p: { v: "kwl-member-event/1", tenant: "t1", matter_id: mid, kind: "deleted", prev: [], lamport: 1, author_device: dev, at: new Date(clock).toISOString(), body: {} }, sig: "签名", cert: {} });
+const del = (base: string, mid: string, token: string, body?: unknown) => call(base, "DELETE", `/v1/relay/matters/${mid}`, token, body ?? { statement: STMT(mid, tokDev(token)) });
 const DAY = 24 * 3600_000;
 const GAP = "mat_00000000-0000-0000-0000-000000000000";
 
@@ -99,9 +101,9 @@ test("C-2：只有当前控制成员能删；删前先写访问审计；墓碑�
   const notCtl = await del(base, mid, cred("devA"));
   assert.deepEqual([notCtl.status, notCtl.json], [403, { error: "not_controller", controller: "u-devB" }]);
   assert.equal((await del(base, mid, cred("devC"))).json.error, "not_reader");
-  assert.equal((await call(base, "DELETE", `/v1/relay/matters/mat_bad`, cred("devA"), { statement: STMT })).json.error, "matter_invalid");
-  assert.equal((await call(base, "DELETE", `/v1/relay/matters/${GAP}`, cred("devA"), { statement: STMT })).json.error, "matter_invalid", "占位编号不是事项");
-  for (const body of [{}, { statement: "" }, { statement: "x".repeat(4097) }, { statement: STMT, title: "不该有" }, { statement: 1 }]) assert.equal((await del(base, mid, cred("devB"), body)).json.error, "statement_invalid", JSON.stringify(body).slice(0, 40));
+  assert.equal((await call(base, "DELETE", `/v1/relay/matters/mat_bad`, cred("devA"), { statement: STMT(mid, "devA") })).json.error, "matter_invalid");
+  assert.equal((await call(base, "DELETE", `/v1/relay/matters/${GAP}`, cred("devA"), { statement: STMT(GAP, "devA") })).json.error, "matter_invalid", "占位编号不是事项");
+  for (const body of [{}, { statement: "" }, { statement: "x".repeat(4097) }, { statement: STMT(mid, "devB"), title: "不该有" }, { statement: 1 }]) assert.equal((await del(base, mid, cred("devB"), body)).json.error, "statement_invalid", JSON.stringify(body).slice(0, 40));
   assert.equal((await call(base, "DELETE", `/v1/relay/matters/${mid}`, cred("devB"))).json.error, "body_invalid", "没有请求体");
   allowed.delete("t1");
   assert.equal((await del(base, mid, cred("devB"))).json.error, "relay_not_allowed", "律所策略不允许同样拒绝（不放宽）");
@@ -116,17 +118,17 @@ test("C-2：只有当前控制成员能删；删前先写访问审计；墓碑�
   assert.ok(d.json.removed_bytes > 0);
   assert.deepEqual(log.map((r) => [r.action, r.member, r.device, r.control, r.tid, r.mid, r.result]), [["matter_delete", "u-devB", "devB", "handoff", "t1", mid, "ok"]], "访问审计：删除人、删除量与控制来源");
   // 墓碑另存（1.8.0 不读）；7 天内块与登记行都还在
-  assert.deepEqual(tombs(dir), [{ k: "deleted", mid, at: new Date(clock).toISOString(), by: "u-devB", statement: STMT }]);
+  assert.deepEqual(tombs(dir), [{ k: "deleted", mid, at: new Date(clock).toISOString(), by: "u-devB", statement: STMT(mid, "devB") }]);
   assert.equal(readdirSync(join(dir, "t", "t1", "m", mid)).length, 4, "软删除：块保留 7 天");
   assert.equal(journal(dir).filter((x) => x.mid === mid && x.k === undefined).length, 3, "软删除：登记行保留 7 天");
 
   // 之后：写入、读取一律 410（带声明）；取新段里不再出现；另一个事项照常
   const seg = randomBytes(100);
   const put = await putChunk(base, mid, cred("devA"), seg);
-  assert.deepEqual([put.status, put.json], [410, { error: "matter_deleted", statement: STMT }]);
+  assert.deepEqual([put.status, put.json], [410, { error: "matter_deleted", statement: STMT(mid, "devB") }]);
   assert.equal((await call(base, "POST", `/v1/relay/matters/${mid}/have`, cred("devA"), { cids: [sha(seg)] })).json.error, "matter_deleted");
   assert.equal((await call(base, "POST", `/v1/relay/matters/${mid}/segments`, cred("devC"), { segment_id: sidOf("devC"), sha256: sha(seg), size: 100, chunks: [sha(seg)], blob_chunks: [], epoch: 1, readers: ["devC"] })).json.error, "matter_deleted", "旧客户端不能把事项重新建起来、也不能借此成为控制成员");
-  assert.deepEqual(await call(base, "GET", `/v1/relay/matters/${mid}/segments/0`, cred("devA")), { status: 410, json: { error: "matter_deleted", statement: STMT } });
+  assert.deepEqual(await call(base, "GET", `/v1/relay/matters/${mid}/segments/0`, cred("devA")), { status: 410, json: { error: "matter_deleted", statement: STMT(mid, "devB") } });
   assert.equal((await call(base, "GET", `/v1/relay/matters/${mid}/chunks/${sha(blob)}`, cred("devA"))).json.error, "matter_deleted");
   assert.equal((await call(base, "POST", `/v1/relay/matters/${mid}/control`, cred("devB"), { to: "u-devA" })).json.error, "matter_deleted", "软删除期内不能移交");
   const feedB = await call(base, "GET", `/v1/relay/changes/0`, cred("devB"));
@@ -140,7 +142,7 @@ test("C-2：只有当前控制成员能删；删前先写访问审计；墓碑�
   const again = await del(base, mid, cred("devB"));
   assert.deepEqual([again.status, again.json.existed], [200, true]);
   assert.equal(log.at(-1)?.result, "already_deleted");
-  assert.deepEqual(await del(base, mid, cred("devA")), { status: 410, json: { error: "matter_deleted", statement: STMT } });
+  assert.deepEqual(await del(base, mid, cred("devA")), { status: 410, json: { error: "matter_deleted", statement: STMT(mid, "devB") } });
 
   // 还没到 7 天：清扫不动；到期：先记审计，删块，登记日志里该事项的段登记换成占位登记、移交记录删掉，末尾一条占位重置记录
   assert.equal(s.purgeDeleted(clock + 7 * DAY - 1), 0);
@@ -173,7 +175,7 @@ test("重启读回：墓碑与占位保住；清除时删块后、压缩前中�
   assert.equal((await del(srv.base, mid, cred("devA"))).status, 200);
   await stop(srv.s);
   srv = await start(dir);
-  assert.deepEqual(await call(srv.base, "GET", `/v1/relay/matters/${mid}/segments/0`, cred("devA")), { status: 410, json: { error: "matter_deleted", statement: STMT } }, "墓碑重启后仍在（带声明）");
+  assert.deepEqual(await call(srv.base, "GET", `/v1/relay/matters/${mid}/segments/0`, cred("devA")), { status: 410, json: { error: "matter_deleted", statement: STMT(mid, "devA") } }, "墓碑重启后仍在（带声明）");
   let f = await call(srv.base, "GET", `/v1/relay/changes/0`, cred("devB"));
   assert.deepEqual([f.json.items.map((x: any) => x.matter_id), f.json.next], [[keep], 2]);
   assert.deepEqual(srv.s.tenant("t1")?.deleted, [mid]);
@@ -200,7 +202,7 @@ test("重启读回：墓碑与占位保住；清除时删块后、压缩前中�
   await stop(late);
 
   // 墓碑文件里有不合格的行（不可能由服务产生）：该租户不可用
-  appendFileSync(join(dir, "t", "t1", "deleted.jsonl"), `${JSON.stringify({ k: "deleted", mid: newMid(), at: new Date(clock).toISOString(), by: "u-devA", statement: STMT, title: "不该有" })}\n`);
+  appendFileSync(join(dir, "t", "t1", "deleted.jsonl"), `${JSON.stringify({ k: "deleted", mid: newMid(), at: new Date(clock).toISOString(), by: "u-devA", statement: "x", title: "不该有" })}\n`);
   srv = await start(dir);
   assert.equal((await call(srv.base, "GET", `/v1/relay/changes/0`, cred("devA"))).json.error, "tenant_unavailable");
 });

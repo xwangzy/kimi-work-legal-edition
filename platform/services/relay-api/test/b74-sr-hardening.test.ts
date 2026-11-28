@@ -74,7 +74,8 @@ async function stop(s: { close(cb: () => void): unknown; closeAllConnections(): 
 const cred = (dev: string, uid: string, tid = "t1") => issueSeatToken({ tid, uid, sid: `s-${dev}`, dev, kid: "k1", aud: ["relay"] }, privateKey, 6 * 3600, clock);
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const newMid = () => `mat_${randomUUID()}`;
-const STMT = '{"p":{"kind":"deleted"},"sig":"…","cert":{}}';
+/** 删除声明（中继不验签；FX3 SR2-P3-1 起核对它是这台设备签的、这个事项的、时刻合理）。 */
+const STMT = (mid: string, dev: string, tid = "t1") => JSON.stringify({ p: { v: "kwl-member-event/1", tenant: tid, matter_id: mid, kind: "deleted", prev: [], lamport: 1, author_device: dev, at: new Date(T0).toISOString(), body: {} }, sig: "…", cert: {} });
 async function call(base: string, method: string, path: string, token: string, body?: unknown) {
   const r = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const t = await r.text();
@@ -94,7 +95,8 @@ async function writeSeg(base: string, mid: string, tok: string, readers: string[
   return call(base, "POST", `/v1/relay/matters/${mid}/segments`, tok, { segment_id: `seg_${devOf(tok)}_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`, sha256: sha(seg), size: seg.length, chunks: [sha(seg)], blob_chunks: [], epoch, readers });
 }
 const claim = (base: string, mid: string, tok: string) => call(base, "POST", `/v1/relay/matters/${mid}/control/claim`, tok, {});
-const del = (base: string, mid: string, tok: string) => call(base, "DELETE", `/v1/relay/matters/${mid}`, tok, { statement: STMT });
+const tokTid = (tok: string) => JSON.parse(Buffer.from(tok.split(".")[1]!, "base64url").toString()).tid as string;
+const del = (base: string, mid: string, tok: string) => call(base, "DELETE", `/v1/relay/matters/${mid}`, tok, { statement: STMT(mid, devOf(tok), tokTid(tok)) });
 const opsReset = (base: string, mid: string) => {
   const path = `/v1/relay/ops/tenants/t1/matters/${mid}`;
   return fetch(`${base}${path}`, { method: "DELETE", headers: OPS.sign("op_0001", "relay", { method: "DELETE", path }, clock) }).then(async (r) => ({ status: r.status, json: (await r.json()) as any }));
@@ -126,7 +128,7 @@ test("SR-1：控制成员离开后同事接手（残余）——7 天内删不�
   const d2 = await del(base, mid, cred("devE", "u-editor"));
   assert.deepEqual([d2.status, d2.json.deleted, d2.json.registered], [200, true, true], JSON.stringify(d2.json));
   assert.deepEqual([log.at(-1)!.action, log.at(-1)!.control, log.at(-1)!.control_at], ["matter_delete", "claim", new Date(T0).toISOString()], "删除的审计记控制来源与时刻");
-  assert.deepEqual(await call(base, "GET", `/v1/relay/matters/${mid}/segments/0`, cred("devV", "u-viewer")), { status: 410, json: { error: "matter_deleted", statement: STMT } });
+  assert.deepEqual(await call(base, "GET", `/v1/relay/matters/${mid}/segments/0`, cred("devV", "u-viewer")), { status: 410, json: { error: "matter_deleted", statement: STMT(mid, "devE") } });
   assert.equal((await writeSeg(base, mid, cred("devV", "u-viewer"), readers)).status, 410);
   // 期内运营“按事项重置”= 撤销删除：原样恢复（段、控制成员都在），同事照常取历史；之后 7 天内不能再删
   clock += RELAY_DELETE_GRACE_MS - 60_000;
@@ -163,7 +165,7 @@ test("SR-3：中继上没有该事项（从没登记过、或刚被运营重置�
   const d = await del(base, mid, cred("devA", "u-owner"));
   assert.deepEqual([d.status, d.json.deleted, d.json.existed, d.json.registered], [200, true, false, false]);
   const w = await writeSeg(base, mid, cred("devE", "u-editor"), ["devA", "devE"]);
-  assert.deepEqual([w.status, w.json], [410, { error: "matter_deleted", statement: STMT }]);
+  assert.deepEqual([w.status, w.json], [410, { error: "matter_deleted", statement: STMT(mid, "devA") }]);
   assert.equal(s.tenant("t1")!.controller(mid), null);
   assert.deepEqual(s.tenant("t1")!.deleted, [mid]);
   // 重置后（中继上不在了）再删：同样写墓碑
@@ -205,7 +207,7 @@ test("SR-4：越权负例照旧——别的租户接手 404、删除只在它自
   assert.equal((await del(base, mid, A())).json.existed, true);
   assert.equal((await del(base, mid, E())).status, 410);
   departed.add("t1/u-owner");
-  assert.deepEqual(await claim(base, mid, E()), { status: 410, json: { error: "matter_deleted", statement: STMT } }, "删除后接手 410（原来是 404）");
+  assert.deepEqual(await claim(base, mid, E()), { status: 410, json: { error: "matter_deleted", statement: STMT(mid, "devA") } }, "删除后接手 410（原来是 404）");
 });
 
 /** 1.8.0（e885a24f）原样的中继代码：仓库里没有这一提交（浅克隆）时跳过。 */
