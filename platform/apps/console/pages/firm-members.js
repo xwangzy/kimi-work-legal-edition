@@ -53,7 +53,7 @@ export function render(page) {
       ["unseated", "未占席", (m) => m.status !== "disabled" && !seatOf(m)],
     ];
     const f = STATUS.find(([id]) => id === st.status)?.[2] ?? (() => true);
-    clear(tools, searchInput({ placeholder: "姓名、手机号后四位、角色", value: st.q, onInput: (v) => ((st.q = v), data && draw()) }), h("span", { class: "seg-label" }, "状态"), segmented(STATUS.map(([id, label, fn]) => ({ id, label, count: members.filter(fn).length })), st.status, (v) => ((st.status = v), draw()), "状态"));
+    clear(tools, searchInput({ placeholder: "姓名、手机号后四位、角色", value: st.q, onInput: (v) => ((st.q = v), data && draw()) }), h("span", { class: "tool-field" }, h("span", { class: "seg-label" }, "状态"), segmented(STATUS.map(([id, label, fn]) => ({ id, label, count: members.filter(fn).length })), st.status, (v) => ((st.status = v), draw()), "状态")));
     clear(box);
     if (pending.length)
       box.append(
@@ -81,7 +81,7 @@ export function render(page) {
               const on = onlineOf(m);
               const lim = limitOf(m);
               const full = lim && on >= lim;
-              return h("div", { class: "cell-2", title: `同时登录上限 ${lim ?? "—"} 台` }, h("span", { class: full ? "tone-text-warn" : "" }, `${on} / ${lim ?? "—"} 台在线${full ? " · 已满" : ""}`), pendOf(m.aid) ? h("small", { class: "tone-text-warn" }, `${pendOf(m.aid)} 台待确认`) : null);
+              return h("div", { class: "cell-2", title: `同时登录上限 ${lim ?? "—"} 台` }, h("span", { class: full ? "tone-text-warn" : "" }, `${on} 台在线 · 上限 ${lim ?? "—"}${full ? "（已满）" : ""}`), pendOf(m.aid) ? h("small", { class: "tone-text-warn" }, `${pendOf(m.aid)} 台待确认`) : null);
             },
           },
           { key: "seat", label: "席位", title: `${SEAT_NOTE}；${UNSEATED_TIP}`, value: (m) => (seatOf(m) ? 1 : 0), render: (m) => (m.status === "disabled" ? h("span", { class: "muted" }, "—") : seatOf(m) ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },

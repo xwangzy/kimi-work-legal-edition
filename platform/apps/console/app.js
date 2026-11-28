@@ -438,6 +438,8 @@ function route() {
   clear($("#crumbs"), h("span", { class: "crumb-sec" }, secLabel), icon("chevron", "crumb-sep"), sub ? [h("span", { class: "crumb-sec" }, item.label), icon("chevron", "crumb-sep"), h("b", {}, sub[1])] : h("b", {}, item.label));
   $("#app").classList.remove("nav-open");
   closeDrawer();
+  // 第 74 批评审（O4）：换页时收起还开着的确认框（弹窗不再盖在别的页面上）；复核框不动（它在等密码）
+  if ($("#modal")?.open && !$("#reauth")?.open) $("#modal").close();
   const main = $("#content");
   const seq = ++renderSeq;
   clear(main);

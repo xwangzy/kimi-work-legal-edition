@@ -4147,7 +4147,20 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         },
       };
     if (rest === "renew") return { perm: "tenant.manage", action: "license.renew", tid: at, target: none, run: (b) => ({ ok: true, license: ops.renewLicense(tid, intIn(b.days, 1, 3650, "days_invalid", "续订天数")) }) };
-    if (rest === "terminate") return { perm: "tenant.terminate", action: "license.terminate", tid: at, target: none, run: () => ({ ok: true, license: ops.terminateLicense(tid) }) };
+    if (rest === "terminate")
+      return {
+        perm: "tenant.terminate",
+        action: "license.terminate",
+        tid: at,
+        target: none,
+        run: () => {
+          const license = ops.terminateLicense(tid);
+          // 第 74 批（控制台评审 R4）：终止订阅时一并作废还没用过的创始开通码（每张记一条“作废开通码”审计），免得终止后码仍“待使用”
+          const open = [...tenantOf(tid).activations.values()].filter((r) => r.kind === "founder" && !r.via_account && (r.status === "open" || r.status === "claimed"));
+          for (const r of open) ops.revokeActivationCode(tid, r.id);
+          return { ok: true, license, activation_codes_revoked: open.length };
+        },
+      };
     if (rest === "points") return { perm: "quota.manage", action: "quota.grant", tid: at, target: none, run: () => { throw new CpError(410, "points_removed", "已取消点数：请用加量包（按套餐额度的百分比）"); } };
     if (rest === "boost") return { perm: "quota.manage", action: "quota.boost", tid: at, target: none, run: (b) => { ops.boostQuota(tid, b.pct as number); return { ok: true, tenant: tenantRow(tenantOf(tid)) }; } };
     if (rest === "accounts-required")
