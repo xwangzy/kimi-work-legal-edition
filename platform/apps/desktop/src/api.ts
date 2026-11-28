@@ -2081,7 +2081,23 @@ export const matterMembers = {
   add: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
   setRole: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
   remove: (matterId: string, userId: string) => invoke<{ matter_id: string; removed: string; name?: string | null; lawyer_note?: string; note?: string }>("matters.members.remove", { matter_id: matterId, user_id: userId }),
+  /**
+   * 第 74 批（D-314）：把负责人交给同事（内核 matters.owner_transfer）：设对方为负责人 → 交出同步管理 → 本人降为一起办 / 只看。
+   * state = waiting_sync：对方还没在这个事项里同步过自己的改动，停在这一步（本人仍是负责人）；再调一次即续做。
+   */
+  transferOwner: (matterId: string, toUser: string, myRoleAfter: "editor" | "viewer") => invoke<OwnerTransferResult>("matters.owner_transfer", { matter_id: matterId, to_user: toUser, my_role_after: myRoleAfter }),
 };
+/** matters.owner_transfer 的应答（第 74 批）。 */
+export interface OwnerTransferResult {
+  matter_id: string;
+  to_user: string;
+  name?: string | null;
+  state: "done" | "waiting_sync";
+  owner_set: boolean;
+  control: "done" | "not_needed" | "waiting_sync";
+  my_role: "owner" | "editor" | "viewer";
+  lawyer_note?: string;
+}
 /**
  * 团队共享事项的错误原因（内核终版，03 第 W2 行 ⑥）：error.code 是下面四个契约码之一（字符串，不在 domain FaultCode 里）或 validation，
  * detail.reason 细分；界面按 code + reason 分支（lib/team-matters.ts teamFaultText）。

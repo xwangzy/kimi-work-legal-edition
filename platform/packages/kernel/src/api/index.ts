@@ -5046,11 +5046,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       refreshChain(chainDeps(id), matter.matter_id);
       requireMatterOwner(db, matter.matter_id, id, "中继控制成员移交需要事项负责人角色");
       // 有同步告警时不移交（复核 S12A-13：待定事件可能正改变谁是负责人）
-      if (db.get(`SELECT 1 AS x FROM sync_alerts WHERE matter_id = ? AND kind <> 'revoked_change'`, [matter.matter_id])) throw forbidden("这个事项有团队同步告警，处理之前不能移交中继控制成员");
+      // 第 74 批（D-314）：拒绝原因带 detail.reason，负责人转让据此换成律师层的话
+      if (db.get(`SELECT 1 AS x FROM sync_alerts WHERE matter_id = ? AND kind <> 'revoked_change'`, [matter.matter_id])) throw new DomainError("forbidden", "这个事项有团队同步告警，处理之前不能移交中继控制成员", 403, { reason: "sync_alert" });
       if (!deps.shareRelay) throw new DomainError("provider_unavailable", "共享中继未启用", 503);
       if (!hasChain(db, matter.matter_id)) throw validation("该事项还没有成员链：本机同步一次（锚定）后再移交");
       const to = String(p?.to_user ?? "");
-      if (deps.shareRelay.controllerOf(matter.matter_id) !== id.userId) throw forbidden("只有中继上的控制成员（最先经中继同步该事项的负责人）可以移交");
+      if (deps.shareRelay.controllerOf(matter.matter_id) !== id.userId) throw new DomainError("forbidden", "只有中继上的控制成员（最先经中继同步该事项的负责人）可以移交", 403, { reason: "not_controller" });
       if (to === id.userId) throw validation("不能移交给自己");
       // 对方按成员链（不是投影）须是在册负责人（复核 S12A-13）
       if (chainView(chainDeps(id), matter.matter_id).members.get(to)?.role !== "owner") throw validation("只能移交给本事项在册的负责人（须先把对方设为负责人）");
@@ -5062,8 +5063,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       } catch (e) {
         const code = (e as { code?: string })?.code ?? "relay_push_failed";
         if (code === "to_not_reader") throw validation("对方还没有经中继同步过这个事项，或他的电脑已不在这个事项的读者里（含已停用）：请对方先打开并同步一次，再移交", { reason: "to_not_reader" });
-        if (code === "not_controller") throw forbidden("中继上的控制成员已不是你（可能上一次移交已经生效）：这台电脑正在向中继重新确认，请稍后查看");
-        throw new DomainError("provider_unavailable", `中继暂时不能办理移交（${code}），请稍后再试`, 503);
+        if (code === "not_controller") throw new DomainError("forbidden", "中继上的控制成员已不是你（可能上一次移交已经生效）：这台电脑正在向中继重新确认，请稍后查看", 403, { reason: "not_controller" });
+        throw new DomainError("provider_unavailable", `中继暂时不能办理移交（${code}），请稍后再试`, 503, { reason: "relay_unavailable" });
       }
       let chainNote = "移交已记入成员链";
       try {
@@ -5074,6 +5075,102 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
       audit(db, id, "matter.relay_handoff", "matter", matter.matter_id, to, keyctx);
       return { matter_id: matter.matter_id, controller, note: `已移交中继控制成员：此后这个事项的成员调整与密钥轮换须由对方操作；${chainNote}` };
+    },
+    // 第 74 批（D-314，A6 K-2）：把负责人交给同事。按序：① 对方须是同事名单里在用、能接收团队共享事项、本事项在册的成员；
+    // ② 链上把对方设为负责人（他还不是时）；③ 本人是中继上的控制成员则移交控制（对方还没在这个事项里同步过自己的改动 → 停在这一步，
+    // 如实返回 waiting_sync，本人仍是负责人；再调一次即从这里续做）；④ 前三步都成才把本人降为“一起办 / 只看”。
+    // 每一步都是本人负责人设备签名的成员事件；不经管理员、律所根与恢复托管；控制权没交出之前一律不降级本人（同 members.add 的保护）。
+    "matters.owner_transfer": async (p, id) => {
+      assertNotExitMode("把负责人交给同事");
+      const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
+      const mid = matter.matter_id as string;
+      refreshChain(chainDeps(id), mid);
+      requireMatterOwner(db, mid, id, "只有事项负责人能把负责人交给同事");
+      if (matter.collab_scope !== CollabScope.team) throw validation("这个事项只在你的电脑上，没有同事可以接手：要交给同事，请先改为团队共享并加进他", { reason: "not_team" });
+      requireActiveMatter(db, mid);
+      if (!hasChain(db, mid)) throw validation("这台电脑还没确认这个事项的同事名单：先同步一次再交", { reason: "chain_missing" });
+      const to = String(p?.to_user ?? "");
+      if (!to || to === id.userId) throw validation("请选择接手的同事", { reason: "to_invalid" });
+      const after = p?.my_role_after ?? "editor";
+      if (after !== "editor" && after !== "viewer") throw validation("交出后你的角色须为 editor（一起办）或 viewer（只看）", { reason: "my_role_after_invalid" });
+      // ① 对方：本事项在册成员、名单里在用、能接收
+      const row = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [mid, to]);
+      if (!row) throw validation("对方不是这个事项的成员：先把他加进事项，再把负责人交给他", { reason: "not_matter_member" });
+      const roster = await rosterForMutation(id);
+      const rm = roster?.get(to) ?? null;
+      const who = rm?.name ?? displayNameOf(to, "这位同事")!;
+      if (roster && (!rm || rm.status !== "active")) {
+        throw teamFault("member_not_in_team", `${who}已不在团队里（${rm?.status === "disabled" ? "已停用" : "已离开团队"}）：不能把负责人交给他`, 409, { user_id: to, reason: rm ? rm.status : "not_in_roster" });
+      }
+      if (!canReceiveOf(to, id)) throw validation(`${who}的电脑现在不能接收团队共享事项（还没经团队确认，或电脑都已停用）：等他的电脑可以接收后再交给他`, { reason: "to_cannot_receive" });
+      requireNoSyncAlert(mid, "把负责人交给同事");
+      if (db.get(`SELECT 1 AS x FROM sync_alerts WHERE matter_id = ? AND kind <> 'revoked_change'`, [mid])) throw new DomainError("forbidden", "这个事项的同事之间同步有异常（见事项成员页的提示），处理好之前不能把负责人交出去", 403, { reason: "sync_alert" });
+      const relay = deps.shareRelay ?? null;
+      const fc = relay?.foreignController(mid) ?? null;
+      // 不知道同步由谁管理（刚开始收发、所内规则要更新）：与加人、移出同一句（requireRelayController）
+      if (fc === "?" || fc === "~") requireRelayController(mid, "把负责人交给同事");
+      // ② 链上把对方设为负责人（同 members.add：名单、控制成员、告警、结案的门禁都在那里再核一次）
+      let ownerSet = false;
+      if (chainView(chainDeps(id), mid).members.get(to)?.role !== "owner") {
+        try {
+          await api["matters.members.add"]!({ matter_id: mid, user_id: to, matter_role: "owner" }, id);
+        } catch (e) {
+          if ((e as DomainError)?.code === "member_not_in_team") throw teamFault("member_not_in_team", `${who}已不在团队里：不能把负责人交给他`, 409, { user_id: to, reason: (e as DomainError).detail?.reason ?? "not_in_roster" });
+          throw e;
+        }
+        ownerSet = true;
+      }
+      // ③ 本人是中继上的控制成员：移交（先改中继、后写链，同 matters.relay_handoff）
+      let control: "done" | "not_needed" | "waiting_sync" = "not_needed";
+      if (relay && relay.controllerOf(mid) === id.userId) {
+        try {
+          await api["matters.relay_handoff"]!({ matter_id: mid, to_user: to }, id);
+          control = "done";
+        } catch (e) {
+          const why = (e as DomainError)?.detail?.reason;
+          if (why === "to_not_reader") control = "waiting_sync";
+          else if (why === "not_controller") throw new DomainError("forbidden", "这个事项的同事之间同步刚刚换了人管理（可能上一次已经交出）：这台电脑正在重新确认，请稍后再试", 403, { reason: "not_controller" });
+          else if (why === "sync_alert") throw new DomainError("forbidden", "这个事项的同事之间同步有异常（见事项成员页的提示），处理好之前不能把负责人交出去", 403, { reason: "sync_alert" });
+          else if ((e as DomainError)?.code === "provider_unavailable") throw new DomainError("provider_unavailable", `${ownerSet ? `已把${who}设为负责人，` : ""}但现在连不上，同事之间同步的管理还没交出去：你仍是负责人，请稍后再试一次`, 503, { reason: "relay_unavailable", owner_set: ownerSet });
+          else throw e;
+        }
+      }
+      if (control === "waiting_sync") {
+        audit(db, id, "matter.owner_transfer_waiting", "matter", mid, to, keyctx);
+        return {
+          matter_id: mid,
+          to_user: to,
+          name: who,
+          state: "waiting_sync",
+          owner_set: ownerSet,
+          control,
+          my_role: "owner",
+          lawyer_note: `${ownerSet ? `已把${who}设为负责人；` : ""}还差一步：要等${who}的电脑在这个事项里同步过一次自己的改动（例如导入一份材料或改一处内容），才能把同事之间同步的管理交给他。他做完后回到这里再点一次“继续”；在那之前你仍是负责人。`,
+        };
+      }
+      // ④ 前三步都成：本人降为一起办 / 只看。按链再核一次（等待中继答复期间可能变了）；控制权仍在本人时不降级（否则此后谁都不能调整这个事项的同事）
+      refreshChain(chainDeps(id), mid);
+      const v = chainView(chainDeps(id), mid);
+      if (v.members.get(to)?.role !== "owner") throw new DomainError("conflict", `这台电脑上${who}还不是负责人（可能同事之间的改动还没同步到）：请稍后再试`, 409, { reason: "to_not_owner" });
+      if (v.members.get(id.userId)?.role !== "owner") throw new DomainError("conflict", "这台电脑按同事名单已不是负责人（可能别的负责人刚改过）：请刷新后查看", 409, { reason: "not_owner" });
+      if (relay && relay.controllerOf(mid) === id.userId) throw new DomainError("forbidden", "同事之间同步的管理还在你这里，不能先把自己改成一起办或只看：请稍后再试", 403, { reason: "relay_controller_role_change" });
+      if (relay) {
+        const fc2 = relay.foreignController(mid);
+        if (fc2 === "?" || fc2 === "~") requireRelayController(mid, "把负责人交给同事");
+      }
+      db.tx(() => addOrUpdateMember(chainDeps(id), mid, id.userId, after));
+      audit(db, id, "matter.owner_transfer", "matter", mid, to, keyctx);
+      const roleText = after === "viewer" ? "只看" : "一起办";
+      return {
+        matter_id: mid,
+        to_user: to,
+        name: who,
+        state: "done",
+        owner_set: ownerSet,
+        control,
+        my_role: after,
+        lawyer_note: `已把负责人交给${who}：你现在是“${roleText}”。以后加人、移出、改角色都由${who}来做${control === "done" ? "，同事之间同步的管理也已交给他" : ""}。`,
+      };
     },
     // 本机重新引导该事项（起点冲突、成员事件长期待定时的人工出路）：清本机成员链与已摄取标记，下次收到时按首同步规则重新采用起点
     "matters.sync_rebootstrap": (p, id) => {
@@ -5131,45 +5228,29 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (!to || to === id.userId) throw validation("请选择接手的同事");
       const row = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matter.matter_id, to]);
       if (!row) throw validation("对方不是这个事项的成员：只能交给事项里的同事");
-      if (!hasActiveDevice(id.tenantId, to)) throw validation("对方的电脑都已停用，不能接手");
+      if (!canReceiveOf(to, id)) throw validation("对方的电脑都已停用（或还不能接收团队共享事项），不能接手", { reason: "to_cannot_receive" });
       if (matter.lifecycle !== "active") throw validation("这个事项已结案：请先在事项页“⋯”里重新打开再交给同事，或导出归档交给律所");
-      let ownerSet = false;
-      if (row.matter_role !== "owner") {
-        try {
-          await api["matters.members.add"]!({ matter_id: matter.matter_id, user_id: to, matter_role: "owner" }, id);
-        } catch (e) {
-          // 内核原话讲的是同步机制（复核 R15B-24）：律师只见一句话，原话放在 detail 里给管理员
-          throw new DomainError((e as DomainError).code ?? "conflict", "没有交接成功：这个事项的同事之间同步暂时有异常。请稍后再试；仍不行请管理员在“设置 · 本机与安全 · 团队共享”查看", 409, { detail: (e as Error).message });
-        }
-        ownerSet = true;
+      // 第 74 批（D-314）：改为调用负责人转让——设对方为负责人 → 交出同步管理 → 本人降为一起办（离所交接可传 my_role_after: viewer）
+      // U-6：失败按真实原因说（名单拒 → “他已不在团队里”；同步异常、连不上各说各的），不再一律包成“同步暂时有异常”
+      let r: Record<string, any>;
+      try {
+        r = (await api["matters.owner_transfer"]!({ matter_id: matter.matter_id, to_user: to, my_role_after: p?.my_role_after === "viewer" ? "viewer" : "editor" }, id)) as Record<string, any>;
+      } catch (e) {
+        const de = e as DomainError;
+        if (de?.code === "member_not_in_team") throw new DomainError("member_not_in_team", `${displayNameOf(to, "这位同事")}已不在团队里：不能交给他，请选另一位同事`, 409, { user_id: to, reason: de.detail?.reason ?? "not_in_roster" });
+        throw e;
       }
-      let relay: "done" | "not_needed" | "pending" = "not_needed";
-      let pendingNote: string | null = null;
-      if (deps.shareRelay?.controllerOf(matter.matter_id) === id.userId) {
-        try {
-          await api["matters.relay_handoff"]!({ matter_id: matter.matter_id, to_user: to }, id);
-          relay = "done";
-        } catch (e) {
-          relay = "pending";
-          // 中继只把管理权交给在这个事项里发出过改动的电脑（证明对方真的在用、拿得到密钥）：被动成员要先同步一次自己的改动
-          pendingNote =
-            (e as DomainError).detail?.reason === "to_not_reader"
-              ? `要等 ${displayNameOf(to, "这位同事")} 的电脑在这个事项里同步过一次自己的改动（例如导入一份材料或改一处内容）才能交出——请对方做完后，回到这里再点一次`
-              : "暂时没有交出去（同事之间同步暂时有异常），请稍后再点一次；仍不行请管理员查看“团队共享”";
-        }
-      }
+      const relay: "done" | "not_needed" | "pending" = r.control === "done" ? "done" : r.control === "waiting_sync" ? "pending" : "not_needed";
       audit(db, id, "member.offboard_handoff", "matter", matter.matter_id, to, keyctx);
-      const who = displayNameOf(to, "这位同事");
       return {
         matter_id: matter.matter_id,
         to_user: to,
-        owner_set: ownerSet,
+        owner_set: r.owner_set === true,
         relay,
+        state: r.state,
+        my_role: r.my_role,
         item: offboardingItem(matter, id),
-        note:
-          relay === "pending"
-            ? `${ownerSet ? `已把 ${who} 设为负责人；` : ""}同事之间同步的管理权还没有交出去：${pendingNote}`
-            : `已交给 ${who}${relay === "done" ? "（含同事之间同步的管理权）" : ""}`,
+        note: String(r.lawyer_note ?? ""),
       };
     },
     // 成员列表（管理员与合伙人）：按控制面签名的设备目录（本机设备表）汇总，姓名取本机记录（本机发出的邀请、事项成员）；所内节点不列

@@ -90,6 +90,11 @@
 .mm-title { display: flex; align-items: center; gap: var(--sp-2); margin: 0; }
 .mm-add { display: inline-flex; align-items: center; gap: 4px; }
 .mm-add svg { width: 14px; height: 14px; }
+/* 第 74 批（D-314）：右上“⋯ → 把负责人交给…” */
+.mm-head-acts { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.mm-more-wrap { position: relative; display: inline-flex; }
+.mm-more-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; width: 248px; }
+.mm-xfer-field { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-3); }
 .mm-lead { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0 0 var(--sp-3); font-size: var(--fs-caption); color: var(--text-secondary); line-height: 1.6; }
 .mm-lead svg { flex: none; width: 14px; height: 14px; margin-top: 3px; }
 .mm-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--sp-2); margin: 0 0 var(--sp-3); padding: 8px 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm); background: var(--bg-subtle); font-size: var(--fs-caption); color: var(--text-primary); line-height: 1.6; }
