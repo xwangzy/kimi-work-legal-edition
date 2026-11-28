@@ -437,6 +437,8 @@ export const NEED = {
   paused: { label: "AI 已暂停", text: () => "本期额度用完或到上限，AI 已暂停", hint: "加量，或请团队管理员调高上限", tab: "subscription", act: "去加量", group: "paused", tone: "danger" },
   expiring: { label: "30 天内到期", text: (n) => `${n} 天后到期`, hint: "续订后照常使用；到期后不再签发用 AI 的凭证", tab: "subscription", act: "去续订", group: "expiring", tone: "info" },
   expired: { label: "已到期", text: () => "订阅已到期，AI 不可用", hint: "续订后恢复", tab: "subscription", act: "去续订", group: "expiring", tone: "warn" },
+  // 第 74 批（D-329）：离所工作室没领到试用（领过试用、或平台注册不开放）——内置“无 AI 额度”套餐；只作提示，不计入待办
+  no_ai: { label: "无 AI 额度", text: () => "没有 AI 额度（离开团队后开的个人工作室）", hint: "要用 AI：改为付费套餐并续订", tab: "subscription", act: "去改套餐", group: null, tone: "neutral" },
   members_locked: { label: "成员被锁定", text: (n, t) => (kindOf(t) === "personal" ? "登录被锁定" : `${n} 位成员登录被锁定`), hint: "输错密码次数过多，约 15 分钟后自动解除；急用可在用户详情里解锁", tab: "members", act: "去看成员", group: null, tone: "info" },
 };
 /** 列表页一排信号（顺序即重要程度） */
@@ -449,7 +451,7 @@ export const NEED_GROUPS = [
   ["expiring", "到期", "info", "30 天内到期或已到期"],
 ];
 /** 这家客户“要处理”的事（不含只作提示的） */
-export const actionableNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && !(n.code === "first_login_pending" && n.level === "info"));
+export const actionableNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && n.code !== "no_ai" && !(n.code === "first_login_pending" && n.level === "info"));
 
 /**
  * 第 74 批（D-313 / D-316 占位，由别的开发人在控制面实现）：成员行的“已离开团队”“交接状态”。字段还没定名——
@@ -467,7 +469,7 @@ export const departedAt = (m) => m?.departed_at ?? m?.left_at ?? m?.acc?.departe
 /**
  * 由事实推“要处理的事”——与控制面 ops-customers.ts 的 customerNeeds 同一口径（用例 b74-console-customers 逐条对照）。
  * 用在两处：客户详情（详情接口已有开通码、待批准入组）与旧云端没有 /v1/ops/customers 时的列表降级。
- * f: {kind, status, created_via, paused, alerts_open, subscription_until, seats, seats_used, member_count, pending_joins, locked_members, founder_codes_open}
+ * f: {kind, status, created_via, paused, alerts_open, subscription_until, seats, seats_used, member_count, pending_joins, locked_members, founder_codes_open, no_ai}
  */
 export function needsFrom(f, now = Date.now()) {
   const out = [];
@@ -477,10 +479,14 @@ export function needsFrom(f, now = Date.now()) {
     if (f.created_via === "ops") f.founder_codes_open > 0 ? push("activation_pending", "info", f.founder_codes_open) : push("activation_code_missing", "warn");
     else push("first_login_pending", f.kind === "team" ? "warn" : "info");
   }
-  if (f.paused) push("paused", "danger");
-  if (f.status === "expired") push("expired", "warn");
-  const left = Date.parse(f.subscription_until) - now;
-  if (f.status !== "expired" && Number.isFinite(left) && left > 0 && left < 30 * 86_400_000) push("expiring", "info", Math.ceil(left / 86_400_000));
+  // 第 74 批（D-329）：“无 AI 额度”不是“用完”，也还不是要续订的客户——只提示，不报暂停与到期（与 ops-customers.ts 同一口径）
+  if (f.no_ai) push("no_ai", "info");
+  else {
+    if (f.paused) push("paused", "danger");
+    if (f.status === "expired") push("expired", "warn");
+    const left = Date.parse(f.subscription_until) - now;
+    if (f.status !== "expired" && Number.isFinite(left) && left > 0 && left < 30 * 86_400_000) push("expiring", "info", Math.ceil(left / 86_400_000));
+  }
   const unseated = f.kind === "personal" ? 0 : Math.max(0, (Number(f.member_count) || 0) - (Number(f.seats_used) || 0));
   if (unseated > 0 && (Number(f.seats) || 0) - (Number(f.seats_used) || 0) <= 0) push("seats_short", "warn", unseated);
   if (f.pending_joins > 0) push("devices_pending", "warn", f.pending_joins);
@@ -489,7 +495,7 @@ export function needsFrom(f, now = Date.now()) {
   return out;
 }
 /** 客户行（/v1/ops/tenants 或 /v1/ops/customers）→ needsFrom 的事实；云端给了的数（待批准、锁定、开通码）照用 */
-export const factsOf = (t, extra = {}) => ({ kind: kindOf(t), status: t.status, created_via: t.created_via ?? "ops", paused: t.paused ?? null, alerts_open: Number(t.alerts_open) || 0, subscription_until: t.subscription_until, seats: Number(t.seats) || 0, seats_used: Number(t.seats_used) || 0, member_count: Number(t.member_count ?? t.accounts) || 0, pending_joins: Number(t.pending_joins) || 0, locked_members: Number(t.locked_members) || 0, founder_codes_open: Number(t.founder_codes_open) || 0, ...extra });
+export const factsOf = (t, extra = {}) => ({ kind: kindOf(t), status: t.status, created_via: t.created_via ?? "ops", paused: t.paused ?? null, alerts_open: Number(t.alerts_open) || 0, subscription_until: t.subscription_until, seats: Number(t.seats) || 0, seats_used: Number(t.seats_used) || 0, member_count: Number(t.member_count ?? t.accounts) || 0, pending_joins: Number(t.pending_joins) || 0, locked_members: Number(t.locked_members) || 0, founder_codes_open: Number(t.founder_codes_open) || 0, no_ai: t.no_ai === true || t.plan?.id === "no-ai", ...extra });
 /** 交接状态（D-316 占位）：已离开 / n 个事项未交接 / 已交接 / 不知道（没上报） */
 export function handoverCell(m) {
   const left = departedAt(m);

@@ -48,7 +48,10 @@ export const activeMembersOf = (t) => Number(t.member_count ?? t.accounts) || 0;
 const removedOf = (t) => Number(t.members_removed) || 0;
 export const unseatedOf = (t) => Math.max(0, activeMembersOf(t) - (Number(t.seats_used) || 0));
 const daysLeft = (t) => (t.subscription_until ? Math.ceil((Date.parse(t.subscription_until) - Date.now()) / DAY) : null);
-const VIA = { ops: "运营开通", self: "自助注册", founder_code: "开通码" };
+const VIA = { ops: "运营开通", self: "自助注册", founder_code: "开通码", team_exit: "离所工作室" };
+/** 第 74 批（D-329）：离开团队时云端开的个人工作室（created_via = team_exit）；没领到试用的是内置“无 AI 额度”套餐 */
+export const isExitStudio = (t) => t?.created_via === "team_exit";
+export const isNoAi = (t) => t?.no_ai === true || t?.plan?.id === "no-ai";
 
 /**
  * 客户状态（第 74 批，一个说法）：主状态 + 一句原因。
@@ -59,6 +62,8 @@ export function customerState(t) {
   const why = (x) => (x ? NEED[x.code].text(x.count ?? 0, t) : null);
   const other = n.find((x) => x.code !== "expiring" && x.code !== "first_login_pending" && !x.code.startsWith("activation"));
   if (t.status === "terminated") return { text: "已终止", tone: "neutral", sub: null, rank: 9 };
+  // 第 74 批（D-329）：没有 AI 额度的（离所工作室没领到试用）不按“已到期 / AI 已暂停”报——要用 AI 时改套餐并续订
+  if (isNoAi(t) && t.status !== "pending") return { text: "无 AI 额度", tone: "neutral", sub: isExitStudio(t) ? "离所工作室：要用 AI 须改为付费套餐并续订" : "要用 AI 须改为付费套餐", rank: 7 };
   if (t.status === "expired") return { text: "已到期", tone: "warn", sub: "AI 不可用，续订后恢复", warn: true, rank: 2 };
   if (t.paused) return { text: "AI 已暂停", tone: "danger", sub: PAUSED[t.paused] ?? "额度用完或到上限", warn: true, rank: 0 };
   if (t.status === "pending" && t.created_via === "ops") return { text: "待开通", tone: "info", sub: why(n.find((x) => x.code.startsWith("activation"))), rank: 3 };
@@ -166,7 +171,9 @@ function customerCell(t) {
   const personal = editionOf(t) === "personal";
   const c = t.contact;
   const sub = personal ? c?.phone_masked ?? (c ? "未绑定手机号" : "个人空间") : c ? `负责人 ${c.name}` : t.status === "pending" && t.created_via === "ops" ? "负责人还没开通" : "还没有管理员";
-  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: `客户编号 ${t.tid}` }, customerName(t), editionTag(t)), h("small", {}, sub));
+  // 第 74 批（D-329）：离所工作室单独标出（离开团队时云端为他开的个人工作室；没领到试用的没有 AI 额度）
+  const exit = isExitStudio(t) ? h("span", { class: ["ed-tag", "ed-exit"], title: isNoAi(t) ? "离开团队时云端为他开的个人工作室；他领过试用或注册不开放，没有 AI 额度" : "离开团队时云端为他开的个人工作室（带试用）" }, "离所工作室") : null;
+  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: `客户编号 ${t.tid}` }, customerName(t), editionTag(t), exit), h("small", {}, sub));
 }
 
 function drawList(box, d) {
