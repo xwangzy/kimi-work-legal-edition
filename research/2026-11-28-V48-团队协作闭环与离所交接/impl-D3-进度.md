@@ -12,3 +12,5 @@
 - 未碰：团队成员移出（/v1/firm/members/<aid>/remove、运营代办移出、removeMember）、设备目录、中继。
 - 用例：console-ui 16/16（新增 2）、console-render 4/4（新增 2：客户一张表、C-6 与详情版式）、b71-console-ia、ops-console、staff-console、b52-ip-config-console-csp、b74-console-customers 全过（合计 48/48）；`npx tsc -b tsconfig.check.json` 干净。
 - 改后截图 evidence/console/after/{light-1440,dark-1440,light-1024}/（同名对应改前）与 flows/；A9 §6 能力清单逐项回填、§8 前后对照、§9 遗留。
+- 提交：600157b0（A9 与改前截图）、05ae5831（控制面聚合接口）、fcfef362（控制台重构）、72f18bb2（自查修正与用例）、13c18bb7（A9 回填、改后截图）。未推送。
+- 收尾：已停掉 D3 自己起的栈（18780～18786）；本机栈（18750～18756）未动，仍在跑。本机栈上留着本批造的数据（三位平台人员、明理 / 正衡两家待开通客户、何文静等五人与立诚律师团队），登录信息在 scratchpad/d3/creds.json（0600）。
