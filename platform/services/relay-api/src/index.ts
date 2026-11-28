@@ -15,20 +15,25 @@
  * - `POST /v1/relay/matters/<事项>/control` 控制成员移交（第 12 批，D-94 在链上表达）：只有当前控制成员可调用，请求体 `{to}`；
  *   接收者须在该事项上登记过段、且有一台当前是读者、没有被吊销的设备；原样重试（回复丢失）回成功。登记日志记移交双方、发起设备与时刻。
  *   客户端另在成员链上写 control 事件，让成员设备知道。
- * - `POST /v1/relay/matters/<事项>/control/claim` 接手控制（第 74 批，D-315）：只在当前控制成员**确已离开**时开放——他在控制面签名订阅的
- *   离开名单里（订阅须新鲜，不新鲜即 503 feed_stale、失败关闭），或他在该事项上登记过段的电脑全部被吊销；调用者须登记过段、当前是读者
- *   （有一台读者设备未被吊销），否则 409 claimer_not_reader；控制成员仍在用 409 controller_active。请求体 `{gen?, instance?}`；
- *   回复丢失原样重试：调用者已是控制成员即回成功。登记日志记接手者（to）、原控制成员（by）、接手设备（dev）、时刻与 `via: "claim"`——
- *   与移交同一种记录，1.8.0 读回时按“原控制成员移交给接手者”应用，结果相同（只回滚代码照样能启动）。中继不验成员链：
- *   只有链上在册负责人才会调用由内核把关；非负责人抢先接手最多造成读者替换的拒绝服务，拿不到密钥。
+ * - `POST /v1/relay/matters/<事项>/control/claim` 接手控制（第 74 批，D-315；D-330 收窄）：只在当前控制成员**在控制面签名订阅的离开名单里**时开放
+ *   （订阅须新鲜，不新鲜即 503 feed_stale、失败关闭）；“他登记过段的电脑全部被吊销”不再算离开（D-330 第 1 条：在职负责人换电脑时同事不能抢走控制）。
+ *   调用者须登记过段、当前是读者（有一台读者设备未被吊销），否则 409 claimer_not_reader；控制成员仍在用 409 controller_active。请求体 `{gen?, instance?}`；
+ *   回复丢失原样重试：调用者已是控制成员即回成功。先记访问审计（action control_claim、接手者、原控制成员），再写登记日志：接手者（to）、原控制成员（by）、
+ *   接手设备（dev）、时刻与 `via: "claim"`——与移交同一种记录，1.8.0 读回时按“原控制成员移交给接手者”应用，结果相同（只回滚代码照样能启动）。
+ *   中继不验成员链：只有链上在册负责人才会调用由内核把关；非负责人（改过的客户端）抢先接手的后果见 D-330 残余——同步受阻、7 天内删不了（见删除）。
  * - `GET  /v1/relay/matters/<事项>/segments/<游标>` 某事项的全部段（新成员、加回的成员取历史；中继上没有该事项回 404 matter_unknown）；
  * - `GET  /v1/relay/matters/<事项>/chunks/<cid>` 取块（只给读者、只给已登记段引用的块）；
- * - `DELETE /v1/relay/matters/<事项>` 负责人删除事项时删掉中软上的副本（第 74 批，D-320）：只有当前控制成员的设备可调用；先记访问审计，
- *   再写**墓碑**（之后对该事项的写入一律 410 `matter_deleted`、读取同样 410，旧客户端不能把事项重新建起来）、删块，
- *   并把登记日志里该事项的元数据行压缩掉——只留墓碑一行（随机事项编号、时刻、删除者成员编号）；被删段占的序号记成不带任何元数据的“空位”行
- *   （`{k:"gap",from,to}`，其他事项的游标不受影响）。回复丢失后同一成员原样重试回成功。与运营“按事项重置”（故障恢复、会触发全量重发）是两回事；
+ * - `DELETE /v1/relay/matters/<事项>` 负责人删除事项时删掉中软上的副本（第 74 批，D-320；D-330 收紧）：请求体 `{statement}`——负责人设备签名的删除声明
+ *   （成员链 deleted 事件，≤ 4 KiB；中继不解析、只随墓碑保存，之后对该事项的 410 回复原样带上，同事电脑据此核验是不是在册负责人删的）。
+ *   只有当前控制成员的设备可调用；控制成员是经“接手”得到控制的，自接手起 7 天内回 409 delete_cooldown（运营撤销删除后同样 7 天）。
+ *   中继上没有该事项（从没登记过、或刚被运营重置）时同样写墓碑（`registered: false`），之后对它的写入一律 410——同事的待发段不能把事项重新建起来。
+ *   **7 天软删除**（D-330 第 3 条）：先记访问审计（含控制来源 first / handoff / claim 与时刻），再写墓碑——墓碑立即生效（读写一律 410 `matter_deleted`，
+ *   取新段里不再出现），块与登记行保留 7 天：期内运营“按事项重置”（relay.reset）撤销墓碑、原样恢复；到期由清扫删块，并把登记日志里该事项的段登记换成
+ *   不带任何元数据的占位登记（固定的占位事项编号 + 一条占位重置记录：1.8.0 也读得回，其他事项的游标不受影响）、移交 / 重置记录删掉。
+ *   墓碑另存在 `deleted.jsonl`（1.8.0 不读：只回滚中继代码时该律所照常可用，被删的事项在 7 天内仍按原样可见、到期清除后按“没有这个事项”可被重新登记——
+ *   见运维手册 5.4 回滚说明；重新升级后墓碑照旧生效）。回复丢失后同一成员原样重试回成功。与运营“按事项重置”（故障恢复、会触发全量重发）是两回事；
  * - 运营 `DELETE /v1/relay/ops/tenants/<租户>`（律所退约整体删除，权限 tenant.purge）与 `DELETE /v1/relay/ops/tenants/<租户>/matters/<事项>`
- *   （中继上的事项状态异常时按事项重置，例如被抢先登记；复核 S11A-04；权限 relay.reset）。都须按人运营签名（v9.3 A-10），
+ *   （中继上的事项状态异常时按事项重置，例如被抢先登记；复核 S11A-04；权限 relay.reset。第 74 批：对 7 天内被删除的事项是“撤销删除”，原样恢复）。都须按人运营签名（v9.3 A-10），
  *   先记访问审计（运营编号与密钥编号取自核验过的签名）。
  *
  * 写入规则（复核 S11A-03/04、S11B-01/02）：
@@ -79,6 +84,24 @@ export const RELAY_UNCOMMITTED_TTL_MS = 24 * 3600_000;
 export const RELAY_DEFAULT_TENANT_BYTES = 50 * 1024 ** 3;
 /** 每台设备“已上传、尚未登记”的字节上限（复核 S11A-07：一台设备不能用未登记的块占满全所存储）。 */
 export const RELAY_DEFAULT_DEVICE_PENDING_BYTES = 2 * 1024 ** 3;
+/** 第 74 批（D-330 第 3 条）：负责人删除后保留 7 天（软删除）——墓碑立即生效，块与登记行到期才删；期内运营可撤销。 */
+export const RELAY_DELETE_GRACE_MS = 7 * 24 * 3600_000;
+/** 第 74 批（D-330 第 3 条）：经“接手”得到控制的成员，自接手起 7 天内不能删除；运营撤销删除后同样 7 天内不能再删。 */
+export const RELAY_DELETE_LOCK_MS = 7 * 24 * 3600_000;
+/** 第 74 批（D-330 第 2 条）：删除声明（负责人设备签名的成员链 deleted 事件；中继不解析）的上限。 */
+export const RELAY_STATEMENT_MAX = 4096;
+/**
+ * 第 74 批（D-330 第 6 条）：到期清除后占序号的占位登记用的事项编号（固定、不是任何真实事项；各接口按“编号不合格”拒收）。
+ * 占位登记是 1.8.0 也认的段登记形状，紧跟一条该编号的重置记录（1.8.0 读回时把它当作被重置过的事项，不要求块存在）。
+ */
+export const RELAY_GAP_MID = "mat_00000000-0000-0000-0000-000000000000";
+const GAP_ZERO = "0".repeat(64);
+const GAP_AT = "1970-01-01T00:00:00.000Z";
+const placeholderLine = (seq: number) =>
+  JSON.stringify({ seq, mid: RELAY_GAP_MID, sid: "seg_gap_0_00000000", dev: "gap", uid: "gap", sha: GAP_ZERO, size: 1, chunks: [GAP_ZERO], blobs: [], epoch: 1, readers: ["gap"], at: GAP_AT });
+const GAP_RESET_LINE = JSON.stringify({ k: "reset", mid: RELAY_GAP_MID, at: GAP_AT, operator: "gap" });
+/** 真实事项编号（不是占位编号）。 */
+const matterIdOk = (mid: string) => MATTER_ID_RE.test(mid) && mid !== RELAY_GAP_MID;
 const MAX_JSON = 2 * 1024 * 1024;
 
 export interface SegEntry {
@@ -113,6 +136,19 @@ interface MatterState {
   committed: Set<string>;
   /** 最近一次控制成员移交（第 12 批第三轮复核 S12A-12：回复丢失后原样重试即成功）。 */
   lastControl?: { by: string; to: string };
+  /** 第 74 批（D-330）：控制成员的来源与时刻（first = 最先登记、handoff = 移交、claim = 接手；按登记日志推出，访问审计记它，接手后 7 天内不能删除）。 */
+  ctl: { via: "first" | "handoff" | "claim"; at: string };
+}
+/** 第 74 批（D-320 / D-330）：墓碑。purged = 7 天到期、块与登记行已清除（之后不能再撤销）。 */
+interface Tomb {
+  at: string;
+  by: string;
+  /** 负责人设备签名的删除声明（中继不解析；410 时原样返回）；第 74 批早期开发版写在登记日志里的墓碑没有。 */
+  statement: string | null;
+  /** 已清除（块已删、内存里段已变空位）。 */
+  purged: boolean;
+  /** “已清除”已记进墓碑文件、登记日志已压缩（清除时压缩失败为 false，下次清扫补做）。 */
+  logged: boolean;
 }
 interface ChunkInfo {
   size: number;
@@ -139,14 +175,19 @@ interface TenantState {
   pending: Map<string, number>;
   /** 正在整体删除：在途请求读完请求体后发现即放弃（复核 S11A-09）。 */
   purging: boolean;
-  /** 第 74 批（D-320）：负责人删除过的事项（墓碑，永久）：之后对它的读写一律 410 matter_deleted。 */
-  deleted: Map<string, { at: string; by: string }>;
+  /** 第 74 批（D-320 / D-330）：负责人删除过的事项（墓碑；7 天内运营可撤销，到期清除后永久）：之后对它的读写一律 410 matter_deleted。 */
+  deleted: Map<string, Tomb>;
+  /** 第 74 批（D-330）：运营撤销删除的时刻（之后 7 天内不能再删）。 */
+  restoredAt: Map<string, string>;
 }
 
 export interface RelayAccessRecord {
   at: string;
-  /** matter_delete：负责人（当前控制成员）删除事项时删掉中软上的副本（第 74 批，D-320）。 */
-  action: "tenant_purge" | "matter_reset" | "matter_delete";
+  /**
+   * matter_delete：负责人（当前控制成员）删除事项时删掉中软上的副本（第 74 批，D-320）；matter_purge：删除 7 天到期、块与登记行清除；
+   * matter_restore：运营撤销 7 天内的删除；control_claim：控制成员已离开、由读者接手（D-315，D-330 起记审计）。
+   */
+  action: "tenant_purge" | "matter_reset" | "matter_delete" | "matter_purge" | "matter_restore" | "control_claim";
   /** 运营编号（取自核验过的签名）；负责人删除时没有。 */
   operator?: string;
   /** 运营用的密钥编号；负责人删除时没有。 */
@@ -156,6 +197,11 @@ export interface RelayAccessRecord {
   /** 第 74 批：负责人删除时的成员编号与设备编号（取自凭据）。 */
   member?: string;
   device?: string;
+  /** 第 74 批（D-330）：删除 / 接手时控制成员的来源（first 最先登记 / handoff 移交 / claim 接手；中继上没有该事项为 none）与时刻。 */
+  control?: "first" | "handoff" | "claim" | "none";
+  control_at?: string;
+  /** 接手时的原控制成员。 */
+  previous?: string;
   tid: string;
   mid?: string;
   removed_bytes: number;
@@ -187,10 +233,13 @@ export interface RelayApiOptions {
 class HttpError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
+  /** 随错误一起回的字段（第 74 批：410 matter_deleted 带删除声明；409 delete_cooldown 带解禁时刻）。 */
+  readonly extra: Record<string, unknown>;
+  constructor(status: number, code: string, extra: Record<string, unknown> = {}) {
     super(code);
     this.status = status;
     this.code = code;
+    this.extra = extra;
   }
 }
 
@@ -274,21 +323,47 @@ function applyControl(t: TenantState, r: ControlRecord): void {
   if (m && m.controller === r.by) {
     m.controller = r.to;
     m.lastControl = { by: r.by, to: r.to };
+    m.ctl = { via: r.via === "claim" ? "claim" : "handoff", at: r.at };
   }
 }
 
-/** 第 74 批（D-320）：负责人删除事项的墓碑（登记日志里只留这一行：随机事项编号、时刻、删除者成员编号）。 */
+/**
+ * 第 74 批（D-320 / D-330）：墓碑记录，存在每个租户的 `deleted.jsonl`（与登记日志分开：1.8.0 只读登记日志，只回滚代码时该律所照常可用）。
+ * statement 是负责人设备签名的删除声明（中继不解析）。第 74 批早期开发版曾把墓碑写进登记日志（只有 at / by / k / mid）——读回时按“已清除”的墓碑迁到这里。
+ */
 interface DeleteRecord {
   k: "deleted";
   mid: string;
   at: string;
   by: string;
+  statement?: string | null;
 }
-function validDelete(x: unknown): x is DeleteRecord {
+function validDelete(x: unknown, legacy: boolean): x is DeleteRecord {
   const r = x as DeleteRecord;
-  return !!r && r.k === "deleted" && MATTER_ID_RE.test(String(r.mid)) && isoOk(r.at) && MEMBER_ID_RE.test(String(r.by)) && Object.keys(r).sort().join(",") === "at,by,k,mid";
+  if (!r || r.k !== "deleted" || !matterIdOk(String(r.mid)) || !isoOk(r.at) || !MEMBER_ID_RE.test(String(r.by))) return false;
+  if (legacy) return Object.keys(r).sort().join(",") === "at,by,k,mid";
+  return Object.keys(r).sort().join(",") === "at,by,k,mid,statement" && (r.statement === null || (typeof r.statement === "string" && r.statement.length > 0 && Buffer.byteLength(r.statement, "utf8") <= RELAY_STATEMENT_MAX));
 }
-/** 第 74 批：压缩掉的段占的序号（不带任何元数据，只为让其他事项的游标照旧）。 */
+/** 运营撤销 7 天内的删除。 */
+interface RestoreRecord {
+  k: "restored";
+  mid: string;
+  at: string;
+  operator: string;
+}
+/** 删除 7 天到期：块与登记行已清除（之后不能撤销）。 */
+interface PurgedRecord {
+  k: "purged";
+  mid: string;
+  at: string;
+}
+function validTombEvent(x: unknown): x is RestoreRecord | PurgedRecord {
+  const r = x as RestoreRecord | PurgedRecord;
+  if (!r || !matterIdOk(String(r.mid)) || !isoOk(r.at)) return false;
+  if (r.k === "restored") return typeof (r as RestoreRecord).operator === "string" && Object.keys(r).sort().join(",") === "at,k,mid,operator";
+  return r.k === "purged" && Object.keys(r).sort().join(",") === "at,k,mid";
+}
+/** 第 74 批早期开发版的空位记录（只读回，不再写；清除时换成占位登记）。 */
 interface GapRecord {
   k: "gap";
   from: number;
@@ -300,18 +375,18 @@ function validGap(x: unknown): x is GapRecord {
 }
 /** 空位：只占序号（mid 为空串，永远在 gone 里，取新段与历史都跳过）。 */
 const gapEntry = (seq: number): SegEntry => ({ seq, mid: "", sid: "", dev: "", uid: "", sha: "", size: 0, chunks: [], blobs: [], epoch: 0, readers: [], at: "" });
-/** 删除事项的内存部分：段变空位（去掉元数据）、事项状态与重置记录删掉、记墓碑。块文件与登记日志由调用方处理。 */
-function noteDelete(t: TenantState, rec: DeleteRecord): void {
+/** 清除事项的内存部分（7 天到期）：段变空位（去掉元数据）、事项状态与重置记录删掉。墓碑、块文件与登记日志由调用方处理。 */
+function noteDelete(t: TenantState, mid: string): void {
   for (let i = 0; i < t.entries.length; i++) {
     const e = t.entries[i]!;
-    if (e.mid !== rec.mid) continue;
+    if (e.mid !== mid) continue;
     t.entries[i] = gapEntry(e.seq);
     t.gone.add(e.seq);
   }
-  t.matters.delete(rec.mid);
-  t.resets.delete(rec.mid);
-  t.resetReaders.delete(rec.mid);
-  t.deleted.set(rec.mid, { at: rec.at, by: rec.by });
+  t.matters.delete(mid);
+  t.resets.delete(mid);
+  t.resetReaders.delete(mid);
+  t.restoredAt.delete(mid);
 }
 
 function validReset(x: unknown): x is ResetRecord {
@@ -326,7 +401,7 @@ function validReset(x: unknown): x is ResetRecord {
 function applyEntry(t: TenantState, e: SegEntry): void {
   let m = t.matters.get(e.mid);
   if (!m) {
-    m = { controller: e.uid, epoch: e.epoch, readers: new Set(e.readers), segs: new Map(), committed: new Set() };
+    m = { controller: e.uid, epoch: e.epoch, readers: new Set(e.readers), segs: new Map(), committed: new Set(), ctl: { via: "first", at: e.at } };
     t.matters.set(e.mid, m);
   } else if (e.epoch > m.epoch) {
     m.epoch = e.epoch;
@@ -338,7 +413,20 @@ function applyEntry(t: TenantState, e: SegEntry): void {
 
 export function createRelayApi(o: RelayApiOptions): Server & {
   sweep(): number;
-  tenant(tid: string): { entries: SegEntry[]; bytes: number; chunkFiles: string[]; controller(mid: string): string | null; deleted: string[] } | null;
+  /** 第 74 批（D-330）：清除删除满 7 天的事项（删块、登记日志里换成占位登记）；返回清除的事项数。at 缺省为当前时刻（用例可传未来时刻）。 */
+  purgeDeleted(at?: number): number;
+  tenant(tid: string): {
+    entries: SegEntry[];
+    bytes: number;
+    chunkFiles: string[];
+    controller(mid: string): string | null;
+    /** 第 74 批（D-330）：控制成员的来源与时刻。 */
+    controlOf(mid: string): { via: string; at: string } | null;
+    /** 有墓碑的事项（含已清除的）。 */
+    deleted: string[];
+    /** 已清除（7 天到期）的事项。 */
+    purged: string[];
+  } | null;
   /** 第 74 批（C-5）：指标——每个租户存了多少字节（只有租户编号与字节数，不带事项编号）与每租户上限。 */
   metrics(): { tenant_max_bytes: number; tenants: { tid: string; bytes: number }[] };
   readonly instance: string;
@@ -370,44 +458,81 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   const tenantDir = (tid: string) => join(o.dir, "t", tid);
   const journalOf = (t: TenantState) => join(t.dir, "journal.jsonl");
   const chunkPath = (t: TenantState, mid: string, cid: string) => join(t.dir, "m", mid, cid);
-  const fresh = (tid: string): TenantState => ({ tid, dir: tenantDir(tid), entries: [], gone: new Set(), matters: new Map(), resets: new Map(), resetReaders: new Map(), chunks: new Map(), bytes: 0, pending: new Map(), purging: false, deleted: new Map() });
+  const deletedOf = (t: TenantState) => join(t.dir, "deleted.jsonl");
+  const fresh = (tid: string): TenantState => ({
+    tid,
+    dir: tenantDir(tid),
+    entries: [],
+    gone: new Set(),
+    matters: new Map(),
+    resets: new Map(),
+    resetReaders: new Map(),
+    chunks: new Map(),
+    bytes: 0,
+    pending: new Map(),
+    purging: false,
+    deleted: new Map(),
+    restoredAt: new Map(),
+  });
+
+  /** 追加一行并 fsync；写入失败把文件截回写入前的长度（复核 S11A-08：不留半行）；截不回去即该租户不可用。登记日志与墓碑文件共用。 */
+  function appendLine(t: TenantState, path: string, line: Buffer, inject?: (fd: number, buf: Buffer) => void): void {
+    mkdirSync(t.dir, { recursive: true, mode: 0o700 });
+    const fd = openSync(path, "a", 0o600);
+    let before = -1;
+    try {
+      before = fstatSync(fd).size;
+      if (inject) inject(fd, line);
+      else {
+        let off = 0;
+        while (off < line.length) off += writeSync(fd, line, off);
+      }
+      fsyncSync(fd);
+    } catch (e) {
+      try {
+        if (before >= 0) ftruncateSync(fd, before);
+        fsyncSync(fd);
+      } catch {
+        // 截不回去：该租户此后不可用（重启时按读回规则处理），避免后续记录接在坏行后面
+        badTenants.add(t.tid);
+      }
+      throw e;
+    } finally {
+      closeSync(fd);
+    }
+  }
+  const appendTomb = (t: TenantState, rec: DeleteRecord | RestoreRecord | PurgedRecord) => appendLine(t, deletedOf(t), Buffer.from(`${JSON.stringify(rec)}\n`, "utf8"));
 
   /**
-   * 第 74 批（D-320）：压缩登记日志——已删除事项的段登记换成不带元数据的空位（相邻的合并成一行），它的移交、重置记录删掉，墓碑一行保留。
-   * 写临时文件、fsync、改名（全程同步执行：与登记追加不会交错）；中途失败原文件不动，下次启动读回时补做。
+   * 第 74 批（D-320 / D-330）：压缩登记日志——已清除（删除满 7 天）事项的段登记换成不带元数据的占位登记（每个序号一行，占位事项编号固定），
+   * 它的移交、重置记录删掉；早期开发版的空位行同样换成占位登记、早期写进登记日志的墓碑删掉（已迁到 deleted.jsonl）。
+   * 有占位登记时末尾补一条占位编号的重置记录：1.8.0 读回时把占位当作被重置过的事项（不要求块存在），只回滚代码不会让该律所不可用。
+   * 写临时文件、fsync、改名（全程同步执行：与登记追加不会交错）；中途失败原文件不动，下次清扫或启动读回时补做。
    */
   function compactJournal(t: TenantState): void {
     const jp = journalOf(t);
     if (!existsSync(jp)) return;
+    const cleared = (mid: unknown) => typeof mid === "string" && (mid === RELAY_GAP_MID || !!t.deleted.get(mid)?.purged);
     const out: string[] = [];
-    let gap: { from: number; to: number } | null = null;
-    const flush = () => {
-      if (gap) out.push(JSON.stringify({ k: "gap", from: gap.from, to: gap.to }));
-      gap = null;
-    };
-    const addGap = (from: number, to: number) => {
-      if (gap && from === gap.to + 1) gap.to = to;
-      else {
-        flush();
-        gap = { from, to };
-      }
-    };
+    let placeholders = false;
     for (const line of readFileSync(jp, "utf8").split("\n")) {
       if (!line) continue;
       const e = JSON.parse(line) as { k?: unknown; mid?: unknown; seq?: unknown; from?: unknown; to?: unknown };
       if (e.k === "gap") {
-        addGap(Number(e.from), Number(e.to));
+        for (let q = Number(e.from); q <= Number(e.to); q++) out.push(placeholderLine(q));
+        placeholders = true;
         continue;
       }
-      if (e.k === undefined && typeof e.mid === "string" && t.deleted.has(e.mid)) {
-        addGap(Number(e.seq), Number(e.seq));
+      if (e.k === undefined && cleared(e.mid)) {
+        out.push(placeholderLine(Number(e.seq)));
+        placeholders = true;
         continue;
       }
-      if ((e.k === "control" || e.k === "reset") && typeof e.mid === "string" && t.deleted.has(e.mid)) continue;
-      flush();
+      if (e.k === "deleted") continue;
+      if ((e.k === "control" || e.k === "reset") && cleared(e.mid)) continue;
       out.push(line);
     }
-    flush();
+    if (placeholders) out.push(GAP_RESET_LINE);
     const tmp = join(t.dir, `.journal-${randomBytes(6).toString("hex")}.tmp`);
     const fd = openSync(tmp, "w", 0o600);
     try {
@@ -425,63 +550,109 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     fsyncPath(t.dir);
   }
 
-  // ─── 读回：登记日志逐行校验（最后一行写了一半的截掉）；块文件与登记核对 ───
+  /** 读一份只追加的记录文件：最后一行没有换行（写入中断、没有回复过成功）截掉；返回逐行解析的记录（坏行抛错）。 */
+  const readLines = (path: string, tid: string, what: string): unknown[] => {
+    if (!existsSync(path)) return [];
+    const raw = readFileSync(path, "utf8");
+    const lines = raw.split("\n");
+    const tail = lines.pop() ?? "";
+    if (tail !== "") truncateSync(path, Buffer.byteLength(raw) - Buffer.byteLength(tail));
+    return lines.map((line) => {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        throw new Error(`中继${what}有坏行（租户 ${tid}）`);
+      }
+    });
+  };
+
+  // ─── 读回：登记日志逐行校验（最后一行写了一半的截掉）；墓碑文件；块文件与登记核对 ───
   const load = (tid: string): TenantState => {
     const t = fresh(tid);
-    const jp = join(t.dir, "journal.jsonl");
-    // 第 74 批：墓碑之前还留着该事项元数据行（写墓碑后、压缩前中断）：读回后补做压缩
     let needsCompact = false;
-    if (existsSync(jp)) {
-      const raw = readFileSync(jp, "utf8");
-      const lines = raw.split("\n");
-      const tail = lines.pop() ?? "";
-      // 最后一行没有换行：写入中断（没有回复过成功），截掉
-      if (tail !== "") truncateSync(jp, Buffer.byteLength(raw) - Buffer.byteLength(tail));
-      for (const line of lines) {
-        let e: unknown;
-        try {
-          e = JSON.parse(line);
-        } catch {
-          throw new Error(`中继登记日志有坏行（租户 ${tid}）`);
-        }
-        if ((e as { k?: unknown })?.k === "deleted") {
-          if (!validDelete(e) || t.deleted.has(e.mid)) throw new Error(`中继登记日志有不合格的删除记录（租户 ${tid}）`);
-          if (t.entries.some((x) => x.mid === e.mid) || t.resets.has(e.mid) || t.resetReaders.has(e.mid)) needsCompact = true;
-          noteDelete(t, e);
-          continue;
-        }
-        if ((e as { k?: unknown })?.k === "gap") {
-          if (!validGap(e) || e.from !== t.entries.length + 1) throw new Error(`中继登记日志有不合格的空位记录（租户 ${tid}）`);
-          for (let q = e.from; q <= e.to; q++) {
-            t.entries.push(gapEntry(q));
-            t.gone.add(q);
-          }
-          continue;
-        }
-        // 墓碑之后不应再有该事项的任何记录（写入一律 410）
-        if (typeof (e as { mid?: unknown })?.mid === "string" && t.deleted.has((e as { mid: string }).mid)) throw new Error(`中继登记日志在删除记录之后还有该事项的记录（租户 ${tid}）`);
-        if ((e as { k?: unknown })?.k === "reset") {
-          if (!validReset(e)) throw new Error(`中继登记日志有不合格的重置记录（租户 ${tid}）`);
-          for (const x of t.entries) if (x.mid === e.mid) t.gone.add(x.seq);
-          noteReset(t, e.mid);
-          continue;
-        }
-        if ((e as { k?: unknown })?.k === "control") {
-          if (!validControl(e)) throw new Error(`中继登记日志有不合格的移交记录（租户 ${tid}）`);
-          applyControl(t, e);
-          continue;
-        }
-        if (!validEntry(e) || e.seq !== t.entries.length + 1) throw new Error(`中继登记日志有不合格的记录（租户 ${tid}）`);
-        t.entries.push(e);
-        applyEntry(t, e);
+    /** 早期开发版写在登记日志里的墓碑（当作已清除），读完后迁到 deleted.jsonl。 */
+    const legacyTombs: DeleteRecord[] = [];
+    for (const e of readLines(journalOf(t), tid, "登记日志")) {
+      const k = (e as { k?: unknown })?.k;
+      const mid = (e as { mid?: unknown })?.mid;
+      if (k === "deleted") {
+        if (!validDelete(e, true) || legacyTombs.some((x) => x.mid === e.mid)) throw new Error(`中继登记日志有不合格的删除记录（租户 ${tid}）`);
+        legacyTombs.push(e);
+        needsCompact = true;
+        continue;
       }
+      if (k === "gap") {
+        if (!validGap(e) || e.from !== t.entries.length + 1) throw new Error(`中继登记日志有不合格的空位记录（租户 ${tid}）`);
+        for (let q = e.from; q <= e.to; q++) {
+          t.entries.push(gapEntry(q));
+          t.gone.add(q);
+        }
+        needsCompact = true;
+        continue;
+      }
+      // 占位编号（清除后的占位登记与它的重置记录）：只占序号
+      if (mid === RELAY_GAP_MID) {
+        if (k === undefined) {
+          if (!validEntry(e) || e.seq !== t.entries.length + 1) throw new Error(`中继登记日志有不合格的记录（租户 ${tid}）`);
+          t.entries.push(gapEntry(e.seq));
+          t.gone.add(e.seq);
+        } else if (k !== "reset" && k !== "control") throw new Error(`中继登记日志有不合格的记录（租户 ${tid}）`);
+        continue;
+      }
+      // 墓碑之后照样读回该事项的记录（墓碑另存；只回滚代码到 1.8.0 期间该事项可能又被登记）：一律按墓碑处理（读写 410、到期清除）
+      if (k === "reset") {
+        if (!validReset(e)) throw new Error(`中继登记日志有不合格的重置记录（租户 ${tid}）`);
+        for (const x of t.entries) if (x.mid === e.mid) t.gone.add(x.seq);
+        noteReset(t, e.mid);
+        continue;
+      }
+      if (k === "control") {
+        if (!validControl(e)) throw new Error(`中继登记日志有不合格的移交记录（租户 ${tid}）`);
+        applyControl(t, e);
+        continue;
+      }
+      if (!validEntry(e) || e.seq !== t.entries.length + 1) throw new Error(`中继登记日志有不合格的记录（租户 ${tid}）`);
+      t.entries.push(e);
+      applyEntry(t, e);
+    }
+    // 墓碑文件：删除、撤销（运营）、清除（7 天到期）按先后应用
+    for (const e of readLines(deletedOf(t), tid, "墓碑文件")) {
+      const k = (e as { k?: unknown })?.k;
+      if (k === "deleted") {
+        if (!validDelete(e, false) || t.deleted.has(e.mid)) throw new Error(`中继墓碑文件有不合格的删除记录（租户 ${tid}）`);
+        t.deleted.set(e.mid, { at: e.at, by: e.by, statement: e.statement ?? null, purged: false, logged: false });
+        continue;
+      }
+      if (!validTombEvent(e)) throw new Error(`中继墓碑文件有不合格的记录（租户 ${tid}）`);
+      const tomb = t.deleted.get(e.mid);
+      if (!tomb || tomb.purged) throw new Error(`中继墓碑文件有不合格的${e.k === "restored" ? "撤销" : "清除"}记录（租户 ${tid}）`);
+      if (e.k === "restored") {
+        t.deleted.delete(e.mid);
+        t.restoredAt.set(e.mid, e.at);
+      } else {
+        tomb.purged = true;
+        tomb.logged = true;
+      }
+    }
+    // 早期开发版写在登记日志里的墓碑：按已清除迁到墓碑文件（已迁过的不重复写）
+    for (const r of legacyTombs) {
+      if (t.deleted.has(r.mid)) continue;
+      appendTomb(t, { k: "deleted", mid: r.mid, at: r.at, by: r.by, statement: null });
+      appendTomb(t, { k: "purged", mid: r.mid, at: r.at });
+      t.deleted.set(r.mid, { at: r.at, by: r.by, statement: null, purged: true, logged: true });
+    }
+    // 已清除的：内存里段变空位、事项状态删掉；登记日志里还留着它的行（清除后、压缩前中断，或回滚期间又被登记）即补做压缩
+    for (const [mid, tomb] of t.deleted) {
+      if (!tomb.purged) continue;
+      if (t.entries.some((x) => x.mid === mid) || t.resets.has(mid) || t.resetReaders.has(mid)) needsCompact = true;
+      noteDelete(t, mid);
     }
     const mdir = join(t.dir, "m");
     if (existsSync(mdir)) {
       for (const mid of readdirSync(mdir)) {
-        if (!MATTER_ID_RE.test(mid)) throw new Error(`中继目录里有不认识的事项目录（租户 ${tid}）`);
-        // 第 74 批：已删除的事项（写墓碑后、删块前中断）：块一并删掉
-        if (t.deleted.has(mid)) {
+        if (!matterIdOk(mid)) throw new Error(`中继目录里有不认识的事项目录（租户 ${tid}）`);
+        // 已清除的事项（清除时删块前中断）：块一并删掉
+        if (t.deleted.get(mid)?.purged) {
           rmSync(join(mdir, mid), { recursive: true, force: true });
           continue;
         }
@@ -499,7 +670,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         }
       }
     }
-    for (const [mid, m] of t.matters) for (const c of m.committed) if (!t.chunks.has(`${mid}/${c}`)) throw new Error(`中继登记引用的块缺失（租户 ${tid}）`);
+    // 有墓碑、还没清除的事项不核对块（到期清除时删块中途断电，重启后由下面的清扫补做）
+    for (const [mid, m] of t.matters) if (!t.deleted.has(mid)) for (const c of m.committed) if (!t.chunks.has(`${mid}/${c}`)) throw new Error(`中继登记引用的块缺失（租户 ${tid}）`);
     if (needsCompact) compactJournal(t);
     return t;
   };
@@ -534,7 +706,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     else t.pending.delete(dev);
   };
 
-  /** 删除超过 24 小时仍未被登记段引用的块；返回删除的块数。 */
+  /** 删除超过 24 小时仍未被登记段引用的块（有墓碑的事项的块留到清除时一并删）；返回删除的块数。 */
   const sweep = (): number => {
     let n = 0;
     const t0 = now();
@@ -552,10 +724,62 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     }
     return n;
   };
+  /** 该事项占的块字节。 */
+  const matterBytes = (t: TenantState, mid: string) => {
+    let bytes = 0;
+    for (const [k, cinfo] of t.chunks) if (k.startsWith(`${mid}/`)) bytes += cinfo.size;
+    return bytes;
+  };
+  /**
+   * 第 74 批（D-330 第 3 条）：删除满 7 天的事项——先记访问审计，再删块、内存里段变空位、压缩登记日志（换成占位登记），最后在墓碑文件记“已清除”。
+   * 压缩失败不记“已清除”（下次清扫或启动时再做）。返回清除的事项数。
+   */
+  const purgeDeleted = (at = now()): number => {
+    let n = 0;
+    for (const t of tenants.values()) {
+      if (badTenants.has(t.tid) || t.purging) continue;
+      let retry = false;
+      for (const [mid, tomb] of t.deleted) {
+        if (tomb.purged) {
+          if (!tomb.logged) retry = true;
+          continue;
+        }
+        if (Date.parse(tomb.at) + RELAY_DELETE_GRACE_MS > at) continue;
+        const bytes = matterBytes(t, mid);
+        access({ at: iso(at), action: "matter_purge", member: tomb.by, tid: t.tid, mid, removed_bytes: bytes, result: "ok" });
+        for (const [k, cinfo] of [...t.chunks]) {
+          if (!k.startsWith(`${mid}/`)) continue;
+          t.chunks.delete(k);
+          t.bytes -= cinfo.size;
+          releasePending(t, cinfo.dev, cinfo.size);
+        }
+        rmSync(join(t.dir, "m", mid), { recursive: true, force: true });
+        noteDelete(t, mid);
+        tomb.purged = true;
+        retry = true;
+        n++;
+      }
+      if (!retry) continue;
+      // 压缩登记日志、记“已清除”（失败：内存里已按清除处理，读写照旧 410；下次清扫或启动读回时补做）
+      try {
+        compactJournal(t);
+        for (const [mid, tomb] of t.deleted) {
+          if (!tomb.purged || tomb.logged) continue;
+          appendTomb(t, { k: "purged", mid, at: iso(at) });
+          tomb.logged = true;
+        }
+      } catch {
+        console.error(`[relay] 租户 ${t.tid} 清除到期删除时登记日志压缩失败，下次清扫时补做`);
+      }
+    }
+    return n;
+  };
   sweep();
+  purgeDeleted();
   const timer = setInterval(() => {
     try {
       sweep();
+      purgeDeleted();
     } catch {
       // 下个周期再试
     }
@@ -622,37 +846,16 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     }
   };
 
-  /** 追加一行登记日志并 fsync；写入失败把文件截回写入前的长度（复核 S11A-08：不留半行，下一行不会接在坏行后面）。 */
-  const appendJournal = (t: TenantState, line: Buffer): void => {
-    mkdirSync(t.dir, { recursive: true, mode: 0o700 });
-    const fd = openSync(journalOf(t), "a", 0o600);
-    let before = -1;
-    try {
-      before = fstatSync(fd).size;
-      if (o.journalWrite) o.journalWrite(fd, line);
-      else {
-        let off = 0;
-        while (off < line.length) off += writeSync(fd, line, off);
-      }
-      fsyncSync(fd);
-    } catch (e) {
-      try {
-        if (before >= 0) ftruncateSync(fd, before);
-        fsyncSync(fd);
-      } catch {
-        // 截不回去：该租户此后不可用（重启时按读回规则处理），避免后续登记接在坏行后面
-        badTenants.add(t.tid);
-      }
-      throw e;
-    } finally {
-      closeSync(fd);
-    }
-  };
+  /** 追加一行登记日志并 fsync（appendLine；用例可注入写入失败）。 */
+  const appendJournal = (t: TenantState, line: Buffer): void => appendLine(t, journalOf(t), line, o.journalWrite);
 
   const canRead = (t: TenantState, mid: string, dev: string) => !!t.matters.get(mid)?.readers.has(dev);
   /** 第 74 批（D-320）：负责人已删除的事项——读写一律 410（墓碑永久：不许旧客户端借登记把事项重新建起来）。 */
+  /** 410 matter_deleted 的回复（带负责人的删除声明：同事电脑据此核验是不是在册负责人删的；没有声明即“原因未确认”）。 */
+  const deletedError = (tomb: Tomb) => new HttpError(410, "matter_deleted", tomb.statement ? { statement: tomb.statement } : {});
   const notDeleted = (t: TenantState, mid: string) => {
-    if (t.deleted.has(mid)) throw new HttpError(410, "matter_deleted");
+    const tomb = t.deleted.get(mid);
+    if (tomb) throw deletedError(tomb);
   };
   const canWrite = (t: TenantState, mid: string, dev: string) => !t.matters.has(mid) || canRead(t, mid, dev);
 
@@ -675,6 +878,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       next = e.seq;
       if (t.gone.has(e.seq)) continue;
       if (mid !== null && e.mid !== mid) continue;
+      // 第 74 批（D-330）：7 天软删除期内块与登记行还在，取新段与历史里不再出现
+      if (t.deleted.has(e.mid)) continue;
       if (!canRead(t, e.mid, dev)) continue;
       out.push(e);
       if (out.length >= RELAY_FEED_BATCH) break;
@@ -692,7 +897,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (have && method === "POST") {
       const c = await device(req);
       const mid = have[1]!;
-      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(c.tid);
       notDeleted(t, mid);
       if (!canWrite(t, mid, c.dev)) throw new HttpError(403, "not_reader");
@@ -707,7 +912,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (chunk && method === "PUT") {
       const c = await device(req);
       const [mid, cid] = [chunk[1]!, chunk[2]!];
-      if (!MATTER_ID_RE.test(mid) || !CID_RE.test(cid)) throw new HttpError(400, "chunk_invalid");
+      if (!matterIdOk(mid) || !CID_RE.test(cid)) throw new HttpError(400, "chunk_invalid");
       const t = tenantOf(c.tid);
       notDeleted(t, mid);
       if (!canWrite(t, mid, c.dev)) throw new HttpError(403, "not_reader");
@@ -774,7 +979,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (chunk && method === "GET") {
       const c = await device(req);
       const [mid, cid] = [chunk[1]!, chunk[2]!];
-      if (!MATTER_ID_RE.test(mid) || !CID_RE.test(cid)) throw new HttpError(400, "chunk_invalid");
+      if (!matterIdOk(mid) || !CID_RE.test(cid)) throw new HttpError(400, "chunk_invalid");
       const t = tenantOf(c.tid);
       notDeleted(t, mid);
       // 只给读者、只给已登记段引用的块（不能借中继互传未登记的内容）
@@ -791,10 +996,12 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (ctl && method === "POST") {
       const c = await device(req);
       const mid = ctl[1]!;
-      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(c.tid);
       const b = await readJson(req);
       stillLive(t);
+      // 第 74 批（D-330）：有墓碑的事项（7 天软删除期内事项状态还在）不能再移交
+      notDeleted(t, mid);
       const keys = Object.keys(b).sort().join(",");
       if (keys !== "to" && keys !== "gen,to" && keys !== "gen,instance,to") throw new HttpError(400, "body_invalid");
       if (b.gen !== undefined && (typeof b.gen !== "number" || !Number.isSafeInteger(b.gen) || b.gen < 0)) throw new HttpError(400, "gen_invalid");
@@ -819,15 +1026,16 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       return send(res, 200, { ok: true, controller: m.controller });
     }
 
-    // 接手控制（第 74 批，D-315）：只在当前控制成员确已离开时开放（见头注释）
+    // 接手控制（第 74 批，D-315；D-330 收窄）：只在当前控制成员在签名订阅的离开名单里时开放（见头注释）
     const claim = /^\/v1\/relay\/matters\/([^/]+)\/control\/claim$/.exec(raw);
     if (claim && method === "POST") {
       const c = await device(req);
       const mid = claim[1]!;
-      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(c.tid);
       const b = await readJson(req);
       stillLive(t);
+      notDeleted(t, mid);
       const keys = Object.keys(b).sort().join(",");
       if (keys !== "" && keys !== "gen" && keys !== "gen,instance") throw new HttpError(400, "body_invalid");
       if (b.gen !== undefined && (typeof b.gen !== "number" || !Number.isSafeInteger(b.gen) || b.gen < 0)) throw new HttpError(400, "gen_invalid");
@@ -848,14 +1056,13 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       // 调用者须在该事项上登记过段、且有一台当前是读者、没有被吊销的设备（与移交给接收者的条件相同）
       const registered = (mm: MatterState) => [...mm.segs.values()].some((e) => e.uid === c.uid && !t.gone.has(e.seq) && mm.readers.has(e.dev) && !revoked(c.tid, e.dev));
       if (!registered(m)) throw new HttpError(409, "claimer_not_reader");
-      // 控制成员确已离开：订阅的离开名单（订阅须新鲜），或他在该事项上登记过段的电脑全部吊销
-      const ctlGone = (mm: MatterState) => {
-        const devs = [...new Set([...mm.segs.values()].filter((e) => e.uid === mm.controller && !t.gone.has(e.seq)).map((e) => e.dev))];
-        return (devs.length > 0 && devs.every((d) => revoked(c.tid, d))) || !!o.feed?.departedMember?.(c.tid, mm.controller);
-      };
+      // 控制成员确已离开：只认控制面签名订阅的离开名单（订阅须新鲜）。D-330 第 1 条：“他登记过段的电脑全部吊销”不再算——
+      // 在职的人换电脑（旧电脑吊销、新电脑还没在这个事项登记过段）时，同事不能借此抢走控制
+      const ctlGone = (mm: MatterState) => !!o.feed?.departedMember?.(c.tid, mm.controller);
       if ((!o.feed?.fresh?.() || !ctlGone(m)) && o.feed?.refresh) {
         await o.feed.refresh().catch(() => {});
         stillLive(t);
+        notDeleted(t, mid);
         ({ m, early } = look());
         if (!m) return early!();
         if (c.uid === m.controller) return send(res, 200, { ok: true, controller: m.controller });
@@ -867,6 +1074,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (!o.feed?.fresh?.()) throw new HttpError(503, "feed_stale");
       if (!ctlGone(m)) throw new HttpError(409, "controller_active");
       const rec: ControlRecord = { k: "control", mid, to: c.uid, by: m.controller, at: iso(), dev: c.dev, via: "claim" };
+      // 第 74 批（D-330）：先记访问审计（接手者、原控制成员、来源；记不进去即不接手），再写登记日志
+      access({ at: rec.at, action: "control_claim", member: c.uid, device: c.dev, control: "claim", control_at: rec.at, previous: rec.by, tid: c.tid, mid, removed_bytes: 0, result: "ok" });
       appendJournal(t, Buffer.from(`${JSON.stringify(rec)}\n`, "utf8"));
       applyControl(t, rec);
       return send(res, 200, { ok: true, controller: m.controller, previous: rec.by });
@@ -876,7 +1085,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (segs && method === "POST") {
       const c = await device(req);
       const mid = segs[1]!;
-      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(c.tid);
       const b = await readJson(req);
       stillLive(t);
@@ -998,7 +1207,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (hist && method === "GET") {
       const c = await device(req);
       const mid = hist[1]!;
-      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(c.tid);
       // 第 74 批（D-320）：负责人已删除——如实 410（同事的电脑据此停止同步、显示“负责人已删除这个事项”）
       notDeleted(t, mid);
@@ -1011,47 +1220,47 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       return send(res, 200, { items: r.out.map(entryOut(t)), next: r.next, more: r.more, instance, controller: t.matters.get(mid)!.controller, gen: t.resets.get(mid) ?? 0 });
     }
 
-    // ─── 第 74 批（D-320）：负责人删除事项时删掉中软上的副本（只限当前控制成员；先记访问审计，记不进去即不删） ───
+    // ─── 第 74 批（D-320；D-330 收紧）：负责人删除事项时删掉中软上的副本（只限当前控制成员；带删除声明；7 天软删除；先记访问审计，记不进去即不删） ───
     const delMatter = /^\/v1\/relay\/matters\/([^/]+)$/.exec(raw);
     if (delMatter && method === "DELETE") {
       const c = await device(req);
       const mid = delMatter[1]!;
-      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(c.tid);
+      const b = await readJson(req);
       stillLive(t);
+      // 删除声明：负责人设备签名的成员链 deleted 事件（中继不解析，只随墓碑保存、410 时原样返回）；必须带
+      if (Object.keys(b).join(",") !== "statement" || typeof b.statement !== "string" || b.statement.length === 0 || Buffer.byteLength(b.statement, "utf8") > RELAY_STATEMENT_MAX) {
+        throw new HttpError(400, "statement_invalid");
+      }
+      const statement = b.statement;
       const tomb = t.deleted.get(mid);
       if (tomb) {
-        // 回复丢失后原样重试：删除者本人回成功（幂等）；别人一律 410
-        if (tomb.by !== c.uid) throw new HttpError(410, "matter_deleted");
+        // 回复丢失后原样重试：删除者本人回成功（幂等）；别人一律 410（带声明）
+        if (tomb.by !== c.uid) throw deletedError(tomb);
         access({ at: iso(), action: "matter_delete", member: c.uid, device: c.dev, tid: c.tid, mid, removed_bytes: 0, result: "already_deleted" });
-        return send(res, 200, { ok: true, deleted: true, existed: true, at: tomb.at });
+        return send(res, 200, { ok: true, deleted: true, existed: true, at: tomb.at, purge_after: iso(Date.parse(tomb.at) + RELAY_DELETE_GRACE_MS) });
       }
       const m = t.matters.get(mid);
-      if (!m) return send(res, 404, t.resetReaders.get(mid)?.has(c.dev) ? { error: "matter_unknown", gen: t.resets.get(mid) ?? 0 } : { error: "matter_unknown" });
-      if (!m.readers.has(c.dev)) throw new HttpError(403, "not_reader");
-      // 只有当前控制成员能删（与调整成员、移交同一门禁）；回告控制成员（读者本来就能从取历史得知）
-      if (c.uid !== m.controller) return send(res, 403, { error: "not_controller", controller: m.controller });
-      let bytes = 0;
-      for (const [k, cinfo] of t.chunks) if (k.startsWith(`${mid}/`)) bytes += cinfo.size;
-      access({ at: iso(), action: "matter_delete", member: c.uid, device: c.dev, tid: c.tid, mid, removed_bytes: bytes, result: "ok" });
-      // 墓碑先落盘（之后的读写一律 410），再改内存、删块、压缩登记日志
-      const rec: DeleteRecord = { k: "deleted", mid, at: iso(), by: c.uid };
-      appendJournal(t, Buffer.from(`${JSON.stringify(rec)}\n`, "utf8"));
-      noteDelete(t, rec);
-      for (const [k, cinfo] of [...t.chunks]) {
-        if (!k.startsWith(`${mid}/`)) continue;
-        t.chunks.delete(k);
-        t.bytes -= cinfo.size;
-        releasePending(t, cinfo.dev, cinfo.size);
+      if (m) {
+        if (!m.readers.has(c.dev)) throw new HttpError(403, "not_reader");
+        // 只有当前控制成员能删（与调整成员、移交同一门禁）；回告控制成员（读者本来就能从取历史得知）
+        if (c.uid !== m.controller) return send(res, 403, { error: "not_controller", controller: m.controller });
+        // D-330 第 3 条：经“接手”得到控制的，自接手起 7 天内不能删；运营撤销删除后同样 7 天
+        const from = Math.max(m.ctl.via === "claim" ? Date.parse(m.ctl.at) : -Infinity, Date.parse(t.restoredAt.get(mid) ?? "") || -Infinity);
+        if (Number.isFinite(from) && now() < from + RELAY_DELETE_LOCK_MS) throw new HttpError(409, "delete_cooldown", { until: iso(from + RELAY_DELETE_LOCK_MS), control: m.ctl.via });
       }
-      rmSync(join(t.dir, "m", mid), { recursive: true, force: true });
-      try {
-        compactJournal(t);
-      } catch {
-        // 压缩失败（磁盘满等）：墓碑已在，内容已删；元数据行下次启动读回时再压缩
-        console.error(`[relay] 租户 ${c.tid} 登记日志压缩失败，下次启动时补做`);
-      }
-      return send(res, 200, { ok: true, deleted: true, existed: false, removed_bytes: bytes, at: rec.at });
+      // D-330 第 4 条：中继上没有该事项（从没登记过、或刚被运营重置）时同样写墓碑——之后同事的待发段不能把事项重新建起来
+      const bytes = matterBytes(t, mid);
+      const at = iso();
+      access({ at, action: "matter_delete", member: c.uid, device: c.dev, control: m ? m.ctl.via : "none", ...(m ? { control_at: m.ctl.at } : {}), tid: c.tid, mid, removed_bytes: bytes, result: "ok" });
+      // 墓碑先落盘（之后的读写一律 410）；块与登记行留到 7 天后清除（期内运营可撤销）
+      const rec: DeleteRecord = { k: "deleted", mid, at, by: c.uid, statement };
+      appendTomb(t, rec);
+      t.deleted.set(mid, { at, by: c.uid, statement, purged: false, logged: false });
+      // 在长轮询的读者照样醒一次（取新段里已不再出现这个事项）
+      if (m) wake(c.tid, new Set([...m.readers].filter((d) => d !== c.dev)));
+      return send(res, 200, { ok: true, deleted: true, existed: false, registered: !!m, removed_bytes: bytes, at, purge_after: iso(Date.parse(at) + RELAY_DELETE_GRACE_MS) });
     }
 
     // ─── 运营：律所退约时按租户整体删除；中继上的事项状态异常时按事项重置（先记访问审计，记不进去即不删） ───
@@ -1059,12 +1268,22 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (opsMatter && method === "DELETE") {
       const { who, key, rv } = opsAuth(req, raw, "relay.reset");
       const [tid, mid] = [opsMatter[1]!, opsMatter[2]!];
-      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(tid);
-      // 第 74 批：负责人已删除的事项没有可重置的（重置会把它的编号与时刻重新写进登记日志）
-      notDeleted(t, mid);
-      let bytes = 0;
-      for (const [k, cinfo] of t.chunks) if (k.startsWith(`${mid}/`)) bytes += cinfo.size;
+      // 第 74 批（D-330 第 3 条）：7 天软删除期内——撤销墓碑、原样恢复（块与登记行都还在；之后 7 天内不能再删）；已清除的没有可恢复的
+      const tomb = t.deleted.get(mid);
+      if (tomb?.purged) throw deletedError(tomb);
+      if (tomb) {
+        const at = iso();
+        access({ at, action: "matter_restore", operator: who, op_key: key, roster_version: rv, tid, mid, removed_bytes: 0, result: "ok" });
+        appendTomb(t, { k: "restored", mid, at, operator: who });
+        t.deleted.delete(mid);
+        t.restoredAt.set(mid, at);
+        // 只唤醒该事项的读者（中继上没登记过的事项没有读者）
+        wake(tid, t.matters.get(mid)?.readers ?? new Set());
+        return send(res, 200, { ok: true, restored: true, removed_bytes: 0 });
+      }
+      const bytes = matterBytes(t, mid);
       access({ at: iso(), action: "matter_reset", operator: who, op_key: key, roster_version: rv, tid, mid, removed_bytes: bytes, result: "ok" });
       const rec: ResetRecord = { k: "reset", mid, at: iso(), operator: who };
       appendJournal(t, Buffer.from(`${JSON.stringify(rec)}\n`, "utf8"));
@@ -1104,7 +1323,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (e instanceof HttpError) {
         // 拒绝时不读剩余请求体：直接回复并关闭连接（避免为一个被拒绝的大块继续收字节）
         res.setHeader("connection", "close");
-        return send(res, e.status, { error: e.code });
+        return send(res, e.status, { error: e.code, ...e.extra });
       }
       send(res, 500, { error: "relay_error" });
     });
@@ -1115,6 +1334,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   });
   return Object.assign(server, {
     sweep,
+    purgeDeleted,
     instance,
     metrics() {
       return { tenant_max_bytes: tenantMax, tenants: [...tenants.values()].map((t) => ({ tid: t.tid, bytes: t.bytes })).sort((a, b) => a.tid.localeCompare(b.tid)) };
@@ -1127,7 +1347,9 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         bytes: t.bytes,
         chunkFiles: [...t.chunks.keys()],
         controller: (mid: string) => t.matters.get(mid)?.controller ?? null,
+        controlOf: (mid: string) => (t.matters.get(mid)?.ctl ? { ...t.matters.get(mid)!.ctl } : null),
         deleted: [...t.deleted.keys()],
+        purged: [...t.deleted].filter(([, x]) => x.purged).map(([mid]) => mid),
       };
     },
   });

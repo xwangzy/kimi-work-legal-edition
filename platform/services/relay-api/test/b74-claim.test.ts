@@ -1,7 +1,8 @@
 /**
  * 第 74 批（V48，D-315）：中继“接手控制” POST /v1/relay/matters/<事项>/control/claim。
  *
- * C1 只在当前控制成员确已离开时开放：他在订阅的离开名单里（订阅新鲜），或他在该事项上登记过段的电脑全部被吊销；仍在用 → 409 controller_active；
+ * C1 只在当前控制成员确已离开时开放：他在订阅的离开名单里（订阅新鲜）；仍在用 → 409 controller_active。
+ *    D-330 第 1 条：他登记过段的电脑全部被吊销**不再**算离开（在职负责人换电脑时同事不能抢走控制）；
  * C2 订阅不新鲜（或没有新鲜度信息）→ 先刷新一次，仍不新鲜 → 503 feed_stale（失败关闭，不凭旧订阅放行）；
  * C3 调用者须登记过段、当前是读者（一台读者设备未被吊销）：非读者 403 not_reader，登记过段但已被换出读者 / 从未登记 → 409 claimer_not_reader；
  * C4 接手成功后：接手者是控制成员（能提升纪元、加读者），原控制成员不能再提升纪元；登记日志记接手者、原控制成员、接手设备、时刻与 via；
@@ -119,14 +120,21 @@ test("C1 + C4：控制成员在离开名单里 → 登记过段的读者接手�
   departed.clear();
 });
 
-test("C1：控制成员登记过段的电脑全部被吊销 → 开放接手（不在离开名单里也可）", async () => {
+test("C1（D-330 第 1 条）：控制成员登记过段的电脑全部被吊销、但他不在离开名单里（在职换电脑）→ 不开放接手；他进了离开名单才开放", async () => {
   const { base, s, mid } = await setup();
   departed.clear();
   revoked.add("devA");
-  const ok = await claim(base, mid, "devB");
-  assert.deepEqual([ok.status, ok.json.controller], [200, "u-devB"], JSON.stringify(ok.json));
-  assert.equal(s.tenant("t1")!.controller(mid), "u-devB");
-  revoked.delete("devA");
+  try {
+    const r = await claim(base, mid, "devB");
+    assert.deepEqual([r.status, r.json.error], [409, "controller_active"], JSON.stringify(r.json));
+    assert.equal(s.tenant("t1")!.controller(mid), "u-devA");
+    departed.add("t1/u-devA");
+    const ok = await claim(base, mid, "devB");
+    assert.deepEqual([ok.status, ok.json.controller], [200, "u-devB"], JSON.stringify(ok.json));
+  } finally {
+    revoked.delete("devA");
+    departed.clear();
+  }
 });
 
 test("C2：订阅不新鲜 → 先刷新一次，仍不新鲜 → 503 feed_stale（失败关闭）；没有新鲜度信息的订阅同样关闭", async () => {
