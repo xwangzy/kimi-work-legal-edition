@@ -11,6 +11,12 @@ import type { AddressInfo } from "node:net";
 import { createControlPlane, devControlPlaneKeys, type ControlPlane } from "../src/index.ts";
 import { customerNeeds, needsSummary, editionOf } from "../src/ops-customers.ts";
 import { call, devStaffOf, staffClient } from "./staff-fixture.ts";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+/** 浏览器模块（控制台，纯 JS）：按路径动态导入 */
+const mod = async (rel: string): Promise<any> => import(pathToFileURL(join(root, rel)).href);
 
 let cp: ControlPlane;
 let base = "";
@@ -60,12 +66,12 @@ test("席位不够：有效成员占不到席位且没有空席；负责人取�
   const admin = ok(await ops("op_7401", "POST", "/v1/ops/accounts", { tid: "ten_b74team", email: "lead@b74team.example", name: "带头人", role: "admin" }), "管理员").json.account.aid;
   const lawyer = ok(await ops("op_7401", "POST", "/v1/ops/accounts", { tid: "ten_b74team", email: "l1@b74team.example", name: "律师甲", role: "lawyer" }), "律师").json.account.aid;
   ok(await ops("op_7401", "POST", `/v1/ops/tenants/ten_b74team/seats/${admin}/assign`), "管理员占席");
-  const before = JSON.stringify({ seats: t.seats, status: t.status, kind: t.kind });
+  const before = JSON.stringify({ seats: t.seats, kind: t.kind, plan: t.plan, personal: t.personal });
   let row = rowOf(ok(await ops("op_7401", "GET", "/v1/ops/customers"), "聚合").json, "ten_b74team");
   assert.equal(row.unseated, 1);
   assert.deepEqual(row.needs.find((n: { code: string }) => n.code === "seats_short"), { code: "seats_short", level: "warn", count: 1 }, "1 席已用完，律师甲用不了 AI");
   assert.deepEqual([row.contact.name, row.contact.aid, row.admins], ["带头人", admin, 1]);
-  assert.equal(JSON.stringify({ seats: t.seats, status: t.status, kind: t.kind }), before, "只读");
+  assert.equal(JSON.stringify({ seats: t.seats, kind: t.kind, plan: t.plan, personal: t.personal }), before, "只读");
   // 扩到 2 席：有空席时第一次用 AI 自动占用，不算“席位不够”
   ok(await ops("op_7401", "POST", "/v1/ops/tenants/ten_b74team/plan", { seats: 2 }), "加席位");
   row = rowOf(ok(await ops("op_7401", "GET", "/v1/ops/customers"), "加席位后").json, "ten_b74team");
@@ -104,4 +110,26 @@ test("纯函数口径：暂停 / 30 天内到期 / 已到期 / 终止 / 电脑�
   assert.deepEqual([editionOf("personal", "firm"), editionOf("team", "firm"), editionOf("team", "team"), editionOf("team", undefined)], ["personal", "firm", "team", "team"]);
   const s = needsSummary([{ needs: customerNeeds({ ...f, pending_joins: 1, alerts_open: 2 }, now) }, { needs: customerNeeds({ ...f, pending_joins: 3 }, now) }, { needs: [] }]);
   assert.deepEqual([s.devices, s.alerts, s.paused], [2, 1, 0]);
+});
+
+test("控制台与控制面同一口径：apps/console/domain.js 的 needsFrom 与 ops-customers.ts 的 customerNeeds 逐条一致（详情页与旧云端降级都靠它）", async () => {
+  const { needsFrom } = await mod("apps/console/domain.js");
+  const now = Date.parse("2026-11-28T00:00:00Z");
+  const base = { kind: "team" as const, status: "active" as const, created_via: "ops", paused: null as unknown, alerts_open: 0, subscription_until: "2027-11-28T00:00:00Z", seats: 3, seats_used: 3, member_count: 3, pending_joins: 0, locked_members: 0, founder_codes_open: 0 };
+  const cases = [
+    base,
+    { ...base, status: "pending" as const },
+    { ...base, status: "pending" as const, founder_codes_open: 2 },
+    { ...base, status: "pending" as const, created_via: "self" },
+    { ...base, kind: "personal" as const, status: "pending" as const, created_via: "self", seats: 1, seats_used: 0, member_count: 1 },
+    { ...base, member_count: 5, alerts_open: 2, pending_joins: 1, locked_members: 1 },
+    { ...base, paused: "allowance", subscription_until: "2026-12-03T00:00:00Z" },
+    { ...base, status: "expired" as const, subscription_until: "2026-11-01T00:00:00Z" },
+    { ...base, status: "terminated" as const, paused: "cap" },
+  ];
+  for (const f of cases) assert.deepEqual(needsFrom(f, now), customerNeeds(f, now), JSON.stringify(f));
+  // 团队版负责人没在电脑上登录过：算要处理（成员电脑在这之前登录不了）；个人版只作提示
+  assert.deepEqual(customerNeeds({ ...base, status: "pending", created_via: "self" }, now)[0], { code: "first_login_pending", level: "warn", count: null });
+  assert.equal(customerNeeds({ ...base, kind: "personal", status: "pending", created_via: "self" }, now)[0]!.level, "info");
+  assert.equal(needsSummary([{ needs: customerNeeds({ ...base, status: "pending", created_via: "self" }, now) }, { needs: customerNeeds({ ...base, kind: "personal", status: "pending", created_via: "self" }, now) }]).activation, 1, "只有团队版的计入“待开通”");
 });

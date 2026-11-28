@@ -14,7 +14,8 @@ export const editionOf = (kind: "personal" | "team", edition: string | undefined
  * 要处理的事（代码稳定，界面据此写说法与动作）：
  * - activation_code_missing  运营开通、待开通、没有可用的创始开通码（开通专员要发码）
  * - activation_pending       运营开通、码已发、等负责人在电脑上用码开通
- * - first_login_pending      自助注册 / 升级的工作空间还没在电脑上登录过（不是故障：第一次登录即开通；只作提示，不计入待办）
+ * - first_login_pending      自助注册 / 升级的工作空间还没在电脑上登录过（第一次登录即开通）：个人版只作提示（info，不计入待办）；
+ *                            团队版是负责人没登录过，成员电脑在这之前登录不了，算要处理（warn，计入“待开通”）
  * - seats_short              有有效成员占不到席位，且没有空席（这些人用不了 AI）
  * - devices_pending          有新电脑等团队管理员批准
  * - alerts_open              有未确认的告警
@@ -56,7 +57,8 @@ export function customerNeeds(f: CustomerFacts, now: number): Need[] {
   if (f.status === "terminated") return out;
   if (f.status === "pending") {
     if (f.created_via === "ops") f.founder_codes_open > 0 ? push("activation_pending", "info", f.founder_codes_open) : push("activation_code_missing", "warn");
-    else push("first_login_pending", "info");
+    // 团队：负责人还没在电脑上登录过——在这之前成员的电脑登录不了（第 72 批实测），算要处理；个人版只作提示
+    else push("first_login_pending", f.kind === "team" ? "warn" : "info");
   }
   if (f.paused) push("paused", "danger");
   if (f.status === "expired") push("expired", "warn");
@@ -75,7 +77,7 @@ export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "
   const has = (r: { needs: Need[] }, ...codes: NeedCode[]) => r.needs.some((n) => codes.includes(n.code));
   const count = (...codes: NeedCode[]) => rows.filter((r) => has(r, ...codes)).length;
   return {
-    activation: count("activation_code_missing", "activation_pending"),
+    activation: rows.filter((r) => r.needs.some((n) => n.code === "activation_code_missing" || n.code === "activation_pending" || (n.code === "first_login_pending" && n.level === "warn"))).length,
     seats: count("seats_short"),
     devices: count("devices_pending"),
     paused: count("paused"),

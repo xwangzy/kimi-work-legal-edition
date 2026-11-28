@@ -10,7 +10,7 @@ import { badge, btn, clear, clientOnlyList, confirmAction, facts, fmt, h, icon, 
 export const CLIENT_ONLY = [
   ["确认新电脑", "核对校验码后确认（含要接收团队共享事项的电脑）"],
   ["移除电脑", "只能在管理员电脑上做；让电脑退出登录可在网页“成员”或“电脑”里做"],
-  ["策略与连接器发布", "本所策略由管理员电脑发布后才会下发"],
+  ["策略与连接器发布", "团队策略由管理员电脑发布后才会下发"],
   ["恢复包与备份", "律所根密钥的备份与恢复只在本机完成"],
   ["离所交接", "成员离所时的事项与材料交接"],
 ];
@@ -20,8 +20,8 @@ export function render(page) {
   const head = h("div");
   const box = h("div", { class: "stack" });
   page.append(head, box);
-  const reload = () => load(box, () => api.get("/v1/firm/overview"), (d) => draw(head, box, d, reload), "正在读取本所概览…");
-  head.append(pageHead("本所概览", roleText(ctx.firmRole)));
+  const reload = () => load(box, () => api.get("/v1/firm/overview"), (d) => draw(head, box, d, reload), "正在读取团队概览…");
+  head.append(pageHead("团队概览", roleText(ctx.firmRole)));
   reload();
 }
 
@@ -31,11 +31,11 @@ function draw(head, box, d, reload) {
   const plan = d.plan ?? {};
   const c = d.counts ?? {};
   const seats = d.seats ?? {};
-  clear(head, pageHead(h("span", { class: "title-row" }, f.name ?? "本所", f.status === "pending" ? badge("待创建人在电脑上完成开通", "info", "创建人第一次在自己的电脑上登录 Kimi Work 即完成开通") : tenantBadge(f.status)), metaLine(plan.label ? `${plan.label}套餐` : null, `你是${roleText(ctx.firmRole)}`, readOnly() ? "只读" : null, f.expires_at ? `${fmt.date(f.expires_at)} 到期` : null)));
+  clear(head, pageHead(h("span", { class: "title-row" }, f.name ?? "团队", f.status === "pending" ? badge("待创建人在电脑上完成开通", "info", "创建人第一次在自己的电脑上登录 Kimi Work 即完成开通") : tenantBadge(f.status)), metaLine(plan.label ? `${plan.label}套餐` : null, `你是${roleText(ctx.firmRole)}`, readOnly() ? "只读" : null, f.expires_at ? `${fmt.date(f.expires_at)} 到期` : null)));
   const capPct = q.cap_pct ?? q.monthly_cap_pct ?? null;
   const editCap = async () => {
     const r = await confirmAction({
-      title: "本所月度上限",
+      title: "团队月度上限",
       lead: h("p", {}, "全所本期用量到这个比例后暂停调用 AI（本机流程不受影响），下一期自动恢复。"),
       fields: [{ name: "pct", label: "上限（占本期总额度的 %）", type: "number", min: 1, max: 100, value: capPct ?? "", hint: "1–100；留空 = 不设上限" }],
       validate: (v) => (v.pct !== null && !(Number.isInteger(v.pct) && v.pct >= 1 && v.pct <= 100) ? "请填 1–100 的整数，或留空" : null),
@@ -112,7 +112,7 @@ function draw(head, box, d, reload) {
       ),
     ),
     ((cards) => h("div", { class: cards.length === 3 ? "grid-3" : "grid-2" }, cards))([
-      (d.alerts ?? []).length ? panel("告警", alertList(d.alerts ?? [], { compact: true }), { sub: "本所未确认的告警" }) : null,
+      (d.alerts ?? []).length ? panel("告警", alertList(d.alerts ?? [], { compact: true }), { sub: "团队未确认的告警" }) : null,
       panel(
         "订阅",
         facts([

@@ -1,26 +1,29 @@
 /**
- * 第 72 批（D-306，契约 §8）：以“人”和“组织”两条主轴——
- *   列表   同一菜单两个页签：团队客户（一行 = 组织：成员 / 席位、套餐、用量、到期，点开组织详情）与
- *          个人客户（一行 = 一个人的个人空间：姓名、打码手机号、套餐、本期用量、电脑数、到期，点开用户详情）；类型取显式字段 kind。
- *          地址 ?kind=team|personal；旧 ?type=firm|personal|all 照认。
- *   组织详情 概览 / 成员与席位（运营代发团队邀请、分配 / 释放席位、停用）/ 电脑 / 用量与账单 / 订阅与开通 / 操作记录；
- *          旧 ?tab=people|plan|quota|bill|onboarding 照认（people&view=devices → 电脑）。个人空间仍可打开（订阅、加量、操作记录）。
- * 以下为第 71 批的说明（仍适用的部分）：
- * 客户（律所 / 个人客户 / 租户）。第 71 批（V45）按“以客户为主轴”重构（research/2026-11-26-V45…/03-控制台信息架构分析.md §5）：
- *   列表   类型（律所 / 个人）+ 状态筛选；8 列，状态提前；用量价值只给有 billing.read 的（控制面按 hidden 裁剪，B-8）。
- *   详情   律所版式 6 个页签：概览、成员与电脑、用量、套餐与额度（含本期账单）、订阅与开通、操作记录；
- *          个人版式没有“成员与电脑”，概览里直接放“这个人 + 他的电脑”。页签写进网址（?tab=），旧值照认。
- * 接口：GET /v1/ops/tenants、POST /v1/ops/tenants、GET /v1/ops/tenants/{tid}（hidden、join_requests）、GET …/{tid}/audit（B-1）、
- *       GET /v1/ops/accounts?tid（成员状态与电脑上限）、GET /v1/ops/alerts，以及各写操作（契约 §2）。
+ * 客户（第 74 批，V48 工作线戊，A9 §4.2～4.3）：客户 = 一份订阅（签约主体），三种版本——个人版 / 团队版 / 律所版。
+ *   列表   一张表（不再分“团队客户 / 个人客户”两个页签）：版本筛选 + 状态筛选 + 搜索；表上方一排“要处理的事”
+ *          （AI 已暂停、待开通、席位不够、电脑待批准、告警未确认、到期），点一下筛出对应客户。每一行都进客户详情（个人版也一样，
+ *          客户详情里链接到这个人的用户详情；不再像第 72 批那样个人版行直接跳用户详情）。
+ *          数据：GET /v1/ops/customers（第 74 批只读聚合：版本、负责人、要处理的事）；旧云端没有时退回 GET /v1/ops/tenants 并在本页推导。
+ *          旧地址 ?kind=team|personal、?type=firm|personal|all、?filter=attention|pending|expiring|paused|closed 照认。
+ *   开通   先选版本：个人版指到注册邀请码（自助注册即开通）；团队版 / 律所版填表开通（C-6：第 71 批删掉了 createTenant，这里补回）。
+ *   详情   页头（名称 + 版本 + 状态；主按钮随状态）；页签：概览 / 成员与席位（团队、律所版）/ 电脑 / 用量 / 订阅与账单 / 操作记录。
+ *          概览 = 要处理的事 + 四个关键数 + 摘要；“用量”只讲消耗，“订阅与账单”讲买了什么、付多少、怎么调（改套餐、续订、加量、上限、开通码、终止）。
+ *          旧页签名 ?tab=people|plan|quota|bill|onboarding 照认（bill → 订阅与账单）。
+ * 接口：GET /v1/ops/customers、GET /v1/ops/tenants、POST /v1/ops/tenants、GET /v1/ops/tenants/{tid}（hidden、join_requests、activation_codes）、
+ *       GET …/{tid}/audit、…/invites、GET /v1/ops/accounts?tid、GET /v1/ops/people、GET /v1/ops/alerts，以及各写操作（权限与复核沿用控制面 RBAC）。
  */
 import * as api from "../api.js";
-import { accountBadge, alertList, can, canSupport, ctx, deviceState, deviceTable, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, periodText, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, setCrumbs, tenantBadge, unconfirmed, UNSEATED_TIP, wsStatus, wsStatusCell } from "../domain.js";
 import {
-  add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, emptyBlock, errorBlock, facts, fmt, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
-  periodBars, rowMenu, saveCsv, searchInput, segmented, showSecret, signals, stateCell, tabBar, toast, trendChart,
+  accountBadge, actionableNeeds, alertList, can, canSupport, ctx, customerName, departedAt, deviceState, deviceTable, EDITION, editionOf, editionTag, factsOf, go, handoverCell, handoverOf, kindOf,
+  LIMIT_SOURCE, NEED, NEED_GROUPS, needs, needsFrom, pageHead, PAUSED, pendingRow, periodText, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, setCrumbs, tenantBadge, unconfirmed,
+  UNSEATED_TIP, wsStatus, wsStatusCell,
+} from "../domain.js";
+import {
+  add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
+  periodBars, rowMenu, saveCsv, searchInput, segmented, settingRow, showSecret, signals, stateCell, tabBar, toast, trendChart,
 } from "../ui.js";
 
-/** “按电脑”视图的状态筛选（第三轮 27：从横幅进来只看待批准，待批准排最前） */
+/** 电脑页签的状态筛选（第三轮 27：从提示进来只看待批准，待批准排最前） */
 const DSTATUS = [
   ["", "全部", () => true],
   ["signed_in", "登录中", (d) => deviceState(d) === "signed_in"],
@@ -30,51 +33,98 @@ const DSTATUS = [
   ["confirm", "待确认共享", (d) => unconfirmed(d)],
   ["revoked", "已移除", (d) => deviceState(d) === "revoked"],
 ];
-const st = { dstatus: "", kind: "team", filter: "all", q: "", table: { sort: "used_ratio", asc: false }, tab: "overview", tabTid: null, pq: "", pstatus: "", memberTable: { sort: "name", asc: true }, devTable: { sort: "state", asc: true }, acctTable: {}, sel: new Set() };
+const st = { dstatus: "", edition: "", status: "", need: "", q: "", table: { sort: "_rank", asc: true }, tab: "overview", tabTid: null, pq: "", pstatus: "", memberTable: { sort: "name", asc: true }, devTable: { sort: "state", asc: true }, acctTable: {}, sel: new Set() };
 const DAY = 86_400_000;
 
-/** 个人客户：第 72 批起取显式字段 kind；旧云端给 personal（第 71 批 I-1）；都没给时按“自助注册且只有 1 个账号”近似 */
-/** 一个人有效的团队身份（个人客户行“另在 N 个团队”） */
+/** 一个人有效的团队身份（个人版行“另在 N 个团队”） */
 export const activeTeamsOf = (p) => (p?.workspaces ?? []).filter((w) => kindOf(w) === "team" && w.status !== "disabled");
+/** 个人版：第 72 批起取显式字段 kind；旧云端给 personal（第 71 批 I-1）；都没给时按“自助注册且只有 1 个账号”近似 */
 export const isPersonal = (t) => (t?.kind === "personal" || t?.kind === "team" ? t.kind === "personal" : typeof t?.personal === "boolean" ? t.personal : t?.created_via === "self" && Number(t?.accounts) <= 1);
-/** 两个页签（D-306 第 1 条）；旧地址的 ?type= 照认 */
-const KINDS = [
-  ["team", "团队客户", (t) => !isPersonal(t)],
-  ["personal", "个人客户", isPersonal],
-];
-const TYPE_ALIAS = { firm: "team", personal: "personal", all: "team" };
-const FILTERS = [
-  ["all", "全部", () => true],
-  ["attention", "需关注", (t) => t.status === "active" && (Number(t.alerts_open) > 0 || Number(t.used_ratio) >= 0.8 || !!t.paused || (t.forecast_exhaust_at && Date.parse(t.forecast_exhaust_at) < Date.parse(t.period?.resets_at ?? "")))],
-  ["paused", "已暂停", (t) => !!t.paused],
-  ["pending", "待开通", (t) => t.status === "pending"],
-  // 与总览“30 天内到期”同一口径（控制面 overview.tenants.expiring_30d）
-  ["expiring", "30 天内到期", (t) => t.status !== "terminated" && !!t.subscription_until && Date.parse(t.subscription_until) > Date.now() && Date.parse(t.subscription_until) - Date.now() < 30 * DAY],
+/**
+ * 第 72 批（验收 Q-5）：成员数、未占席只算有效身份——被移出 / 停用的成员不算“成员”，也不算“未占席”。
+ * member_count 由云端按有效身份给（旧云端没有时退回 accounts）。
+ */
+export const activeMembersOf = (t) => Number(t.member_count ?? t.accounts) || 0;
+const removedOf = (t) => Number(t.members_removed) || 0;
+export const unseatedOf = (t) => Math.max(0, activeMembersOf(t) - (Number(t.seats_used) || 0));
+const daysLeft = (t) => (t.subscription_until ? Math.ceil((Date.parse(t.subscription_until) - Date.now()) / DAY) : null);
+const VIA = { ops: "运营开通", self: "自助注册", founder_code: "开通码" };
+
+/**
+ * 客户状态（第 74 批，一个说法）：主状态 + 一句原因。
+ *   已终止 / 已到期 / AI 已暂停 / 待开通（运营开通：没发码或等负责人）/ 未激活（自助注册、还没在电脑上登录过）/ 要处理（有要处理的事）/ 正常
+ */
+export function customerState(t) {
+  const n = actionableNeeds(t);
+  const why = (x) => (x ? NEED[x.code].text(x.count ?? 0, t) : null);
+  const other = n.find((x) => x.code !== "expiring" && x.code !== "first_login_pending" && !x.code.startsWith("activation"));
+  if (t.status === "terminated") return { text: "已终止", tone: "neutral", sub: null, rank: 9 };
+  if (t.status === "expired") return { text: "已到期", tone: "warn", sub: "AI 不可用，续订后恢复", warn: true, rank: 2 };
+  if (t.paused) return { text: "AI 已暂停", tone: "danger", sub: PAUSED[t.paused] ?? "额度用完或到上限", warn: true, rank: 0 };
+  if (t.status === "pending" && t.created_via === "ops") return { text: "待开通", tone: "info", sub: why(n.find((x) => x.code.startsWith("activation"))), rank: 3 };
+  if (t.status === "pending") {
+    // 自助注册 / 升级的：还没在电脑上登录过。团队的负责人没登录前成员电脑登录不了（第 72 批实测），所以团队版这一条算要处理
+    const fl = (t.needs ?? []).find((x) => x.code === "first_login_pending");
+    const urgent = !!other || fl?.level === "warn";
+    return { text: "未激活", tone: urgent ? "warn" : "neutral", sub: other ? why(other) : NEED.first_login_pending.text(0, t), warn: urgent, rank: urgent ? 1.5 : 6 };
+  }
+  if (other) return { text: "要处理", tone: "warn", sub: why(other) + (n.filter((x) => x.code !== "expiring").length > 1 ? ` 等 ${n.filter((x) => x.code !== "expiring").length} 项` : ""), warn: true, rank: 1 };
+  return { text: "正常", tone: "ok", sub: null, rank: 5 };
+}
+const stateOf = (t) => ((s) => h("div", { class: "cell-2" }, stateCell(s.text, s.tone), s.sub ? h("small", { class: s.warn ? "tone-text-warn" : "" }, s.sub) : null))(customerState(t));
+/** 兼容旧调用（用户详情等）：只给主状态格 */
+export const tenantState = (t) => ((s) => stateCell(s.text, s.tone))(customerState({ ...t, needs: t.needs ?? needsFrom(factsOf(t)) }));
+
+/** 状态筛选（一个维度，互斥） */
+const STATUS = [
+  ["", "全部", () => true],
+  ["todo", "要处理", (t) => !!customerState(t).warn || actionableNeeds(t).some((n) => n.code.startsWith("activation"))],
+  ["ok", "正常", (t) => customerState(t).text === "正常"],
+  ["pending", "待开通 / 未激活", (t) => t.status === "pending"],
   ["closed", "已到期 / 终止", (t) => t.status === "expired" || t.status === "terminated"],
 ];
-const STATUS_CELL = { active: ["正常", "ok"], pending: ["待开通", "info"], expired: ["已到期", "warn"], terminated: ["已终止", "neutral"] };
-/** 第 72 批评审（K1/K2/K14）：有未确认告警的正常客户主状态写“需关注”（告警数作次级）；自助注册还没在电脑上开通的写“待创建人开通” */
-const PENDING_SELF = "待创建人在电脑上完成开通";
-const tenantState = (t) => (t.paused ? stateCell(PAUSED[t.paused] ?? "已暂停", "danger") : t.status === "active" && Number(t.alerts_open) > 0 ? stateCell("需关注", "warn") : t.status === "pending" && t.created_via === "self" ? stateCell("待创建人开通", "info", PENDING_SELF) : stateCell(...(STATUS_CELL[t.status] ?? [t.status ?? "—", "neutral"])));
-const daysLeft = (t) => (t.subscription_until ? Math.ceil((Date.parse(t.subscription_until) - Date.now()) / DAY) : null);
+/** 旧地址 ?filter= → 新筛选 */
+const FILTER_ALIAS = { attention: ["status", "todo"], pending: ["status", "pending"], expiring: ["need", "expiring"], paused: ["need", "paused"], closed: ["status", "closed"], all: ["status", ""] };
+const hasNeed = (t, group) => actionableNeeds(t).some((n) => NEED[n.code]?.group === group);
 
 export function render(page, r) {
   if (r.arg) return renderDetail(page, r.arg, r.params);
   if (r.params.q !== undefined) st.q = r.params.q;
-  const want = r.params.kind ?? TYPE_ALIAS[r.params.type];
-  if (want && KINDS.some(([id]) => id === want)) st.kind = want;
-  // 总览的信号点进来带 ?filter=attention|pending|expiring
-  if (r.params.filter && FILTERS.some(([id]) => id === r.params.filter)) st.filter = r.params.filter;
+  // 旧地址：?kind=team|personal、?type=firm|personal|all → 版本筛选（团队客户页签 = 团队版 + 律所版，这里落到“全部”里按版本排）
+  const k = r.params.edition ?? ({ personal: "personal", team: "", firm: "", all: "" })[r.params.kind ?? r.params.type];
+  if (k !== undefined) st.edition = EDITION[k] ? k : "";
+  if (r.params.filter && FILTER_ALIAS[r.params.filter]) {
+    const [key, v] = FILTER_ALIAS[r.params.filter];
+    st.need = key === "need" ? v : "";
+    st.status = key === "status" ? v : "";
+  }
+  if (r.params.need !== undefined) st.need = NEED_GROUPS.some(([g]) => g === r.params.need) ? r.params.need : "";
   const box = h("div", { class: "stack" });
   page.append(
-    pageHead("客户", "团队客户按组织管理成员、席位与电脑；个人客户按人管理", btn("开通客户", () => createCustomer(), { kind: "primary", icon: icon("plus"), disabled: !can("tenant.manage"), title: needs("tenant.manage") })),
+    pageHead("客户", "每家客户是一份订阅：个人版是一个人，团队版、律所版是一个组织", btn("开通客户", () => createCustomer(), { kind: "primary", icon: icon("plus"), disabled: !can("tenant.manage"), title: needs("tenant.manage") })),
     box,
   );
-  load(box, () => Promise.all([api.get("/v1/ops/tenants"), personsByTid()]), ([d, people]) => drawList(box, d.tenants ?? [], people), "正在读取客户…");
+  load(box, () => loadCustomers(), (d) => drawList(box, d), "正在读取客户…");
+}
+
+/** 客户行：新云端 /v1/ops/customers；旧云端退回 /v1/ops/tenants（+ 用户列表补个人版的姓名），本页推“要处理的事” */
+async function loadCustomers() {
+  try {
+    const d = await api.get("/v1/ops/customers");
+    return { rows: d.customers ?? [], hidden: new Set(d.hidden ?? []), legacy: false };
+  } catch (e) {
+    if (e?.code !== "not_ready") throw e;
+  }
+  const [d, people] = await Promise.all([api.get("/v1/ops/tenants"), personsByTid()]);
+  const rows = (d.tenants ?? []).map((t) => {
+    const p = people.get(t.tid);
+    return { ...t, edition_kind: editionOf(t), contact: p ? { aid: p.aid, person: p.aid, name: p.name, phone_masked: p.phone_masked ?? null } : null, needs: needsFrom(factsOf(t)) };
+  });
+  return { rows, hidden: new Set(d.hidden ?? []), legacy: true };
 }
 /**
- * 个人客户的“这个人”：GET /v1/ops/people（account.read）里各人的个人空间 → {tid: 人}。没有权限或读不到时为空，个人客户行退回显示工作室名。
- * 每页 50 人，先读第 1 页，再并行读其余页（至多 20 页，再多的个人客户行同样退回工作室名）。
+ * 个人版的“这个人”（旧云端降级用）：GET /v1/ops/people（account.read）里各人的个人空间 → {tid: 人}。没有权限时为空。
+ * 每页 50 人，先读第 1 页，再并行读其余页（至多 20 页）。
  */
 async function loadPeople() {
   if (!can("account.read")) return [];
@@ -85,7 +135,7 @@ async function loadPeople() {
     const pages = Math.min(20, Number(first.pages) || 1);
     for (const r of await Promise.all(Array.from({ length: pages - 1 }, (_, i) => api.get("/v1/ops/people", { page: i + 2 }).catch(() => null)))) all.push(...(r?.people ?? []));
   } catch {
-    /* 没有 account.read 或旧云端：个人客户行显示工作室名 */
+    /* 没有 account.read 或旧云端 */
   }
   return all;
 }
@@ -95,126 +145,110 @@ async function personsByTid() {
   return map;
 }
 
-/** 席位口径（第 71 批第二轮，G1；第 72 批说法统一为“席位 = 能用 AI 的名额”，见 domain.js）：账号多于席位时写清后果。个人客户不讲席位 */
-/**
- * 第 72 批（验收 Q-5）：成员数、未占席只算有效身份——被移出 / 停用的成员不算“成员”，也不算“未占席”。
- * member_count 由云端按有效身份给（旧云端没有时退回 accounts）；云端另给 members_removed 时作次要信息显示。
- */
-export const activeMembersOf = (t) => Number(t.member_count ?? t.accounts) || 0;
-const removedOf = (t) => Number(t.members_removed) || 0;
-export const unseatedOf = (t) => Math.max(0, activeMembersOf(t) - (Number(t.seats_used) || 0));
+/** 成员 · 席位格（个人版不讲席位） */
 function seatCell(t) {
-  if (isPersonal(t)) return h("div", { class: "cell-2" }, "个人", h("small", {}, `${fmt.int(t.devices)} 台电脑`));
+  if (editionOf(t) === "personal") return h("span", { class: "muted", title: "个人版不讲席位" }, "—");
   const n = unseatedOf(t);
   const sn = seatNote(n, t.seats, t.seats_used);
   const removed = removedOf(t) ? ` · 另有 ${fmt.int(removedOf(t))} 人已移出` : "";
-  return h("div", { class: "cell-2", title: sn ? `${SEAT_NOTE}。${sn.text}` : SEAT_NOTE }, `${fmt.int(activeMembersOf(t))} 名成员 · 已用 ${fmt.int(t.seats_used)} / 共 ${fmt.int(t.seats)} 席`, sn ? h("small", { class: sn.full ? "tone-text-warn" : "" }, `${sn.full ? `席位已满 · ${n} 人用不了 AI` : `${n} 人未占席 · 还有 ${sn.free} 个空席`}${removed}`) : h("small", {}, `${fmt.int(t.devices)} 台电脑${removed}`));
+  return h(
+    "div",
+    { class: "cell-2", title: sn ? `${SEAT_NOTE}。${sn.text}` : SEAT_NOTE },
+    h("b", {}, `${fmt.int(activeMembersOf(t))} 人`),
+    h("small", { class: sn?.full ? "tone-text-warn" : "" }, `已用 ${fmt.int(t.seats_used)} / 共 ${fmt.int(t.seats)} 席${sn?.full ? ` · ${n} 人用不了 AI` : ""}${removed}`),
+  );
+}
+/** 客户格：名称 + 版本；第二行个人版写脱敏手机号，团队 / 律所版写负责人 */
+function customerCell(t) {
+  const personal = editionOf(t) === "personal";
+  const c = t.contact;
+  const sub = personal ? c?.phone_masked ?? (c ? "未绑定手机号" : "个人空间") : c ? `负责人 ${c.name}` : t.status === "pending" && t.created_via === "ops" ? "负责人还没开通" : "还没有管理员";
+  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: `客户编号 ${t.tid}` }, customerName(t), editionTag(t)), h("small", {}, sub));
 }
 
-function drawList(box, rows, people) {
+function drawList(box, d) {
+  const rows = d.rows;
   ctx.tenants = rows.map((t) => ({ tid: t.tid, name: t.name ?? t.tid, kind: kindOf(t) }));
-  const tabBox = h("div");
+  const sigBox = h("div");
+  const tools = h("div", { class: "toolbar" });
   const tableBox = h("div");
-  const seg = h("span");
   const count = h("span", { class: "toolbar-count" });
-  const personOf = (t) => people.get(t.tid) ?? null;
-  // 个人客户一行 = 一个人：点开进用户详情（读不到这个人时退回个人空间详情）
-  const open = (t) => (isPersonal(t) && personOf(t) ? go(`people/${encodeURIComponent(personOf(t).aid)}`) : go(`tenants/${encodeURIComponent(t.tid)}`));
-  const usageCol = { key: "used_ratio", label: "本期用量", value: (t) => Number(t.used_ratio) || 0, class: "col-meter", render: (t) => meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true }) };
-  const statusCol = {
-    key: "status",
-    label: "状态",
-    class: "nowrap",
-    value: (t) => (t.paused ? 0 : 1) * 100 - (Number(t.alerts_open) || 0) + ({ active: 1, pending: 2, expired: 3, terminated: 4 }[t.status] ?? 0),
-    render: (t) => h("div", { class: "cell-2" }, tenantState(t), Number(t.alerts_open) > 0 ? h("small", {}, `${fmt.int(t.alerts_open)} 条告警未确认`) : t.paused ? h("small", {}, tenantBadgeText(t.status)) : t.status === "pending" && t.created_via === "self" ? h("small", {}, "第一次在电脑上登录即开通") : null),
-  };
-  const untilCol = {
-    key: "subscription_until",
-    label: "到期",
-    class: "nowrap",
-    value: (t) => (t.subscription_until ? Date.parse(t.subscription_until) : null),
-    render: (t) => {
-      const left = daysLeft(t);
-      return h("div", { class: "cell-2" }, fmt.date(t.subscription_until), left !== null && left <= 30 && left >= 0 ? h("small", { class: "tone-text-warn" }, `${left} 天后`) : null);
-    },
-  };
-  const menuCol = {
-    key: "_act",
-    label: "",
-    sortable: false,
-    class: "act",
-    render: (t) =>
-      rowMenu([
-        isPersonal(t) && personOf(t) ? { label: "打开用户详情", onClick: () => open(t) } : { label: "打开详情", onClick: () => go(`tenants/${encodeURIComponent(t.tid)}`) },
-        isPersonal(t) ? { label: "个人空间的订阅与用量", onClick: () => go(`tenants/${encodeURIComponent(t.tid)}`) } : { label: "成员与席位", onClick: () => go(`tenants/${encodeURIComponent(t.tid)}?tab=members`) },
-        { label: "加量…", onClick: () => boost(t, () => ctx.reload()), disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") },
-        { label: "续订…", onClick: () => renew(t, () => ctx.reload()), disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") },
-        { label: "复制客户编号", onClick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) },
-      ], { aria: `操作：${t.name ?? t.tid}` }),
-  };
-  const COLS = {
-    team: [
-      // 评审（跨页 1）：客户编号不进主列，放悬停；第二行写人能用的信息（怎么开通的、哪天）
-      { key: "name", label: "组织", value: (t) => t.name ?? t.tid, render: (t) => h("div", { class: "cell-2" }, h("b", { title: `客户编号 ${t.tid}` }, t.name ?? t.tid), h("small", {}, `${({ ops: "运营开通", self: "自助注册", founder_code: "开通码" })[t.created_via] ?? "开通"} · ${fmt.date(t.created_at)}`)) },
-      statusCol,
-      { key: "plan", label: "套餐", class: "nowrap", value: (t) => t.plan?.label ?? "", render: (t) => h("div", { class: "cell-2" }, t.plan?.label ?? t.plan?.id ?? "—", h("small", {}, t.edition === "firm" ? "律所版" : "团队版")) },
-      { key: "seats", label: "成员 / 席位", title: SEAT_NOTE, value: (t) => Number(t.member_count ?? t.accounts) || 0, render: (t) => seatCell(t) },
-      usageCol,
-      {
-        key: "forecast_exhaust_at",
-        label: "预计用完",
-        class: "nowrap",
-        value: (t) => (t.forecast_exhaust_at ? Date.parse(t.forecast_exhaust_at) : null),
-        render: (t) => (t.forecast_exhaust_at ? h("span", { class: Date.parse(t.forecast_exhaust_at) < Date.parse(t.period?.resets_at ?? "") ? "tone-text-warn" : "" }, fmt.date(t.forecast_exhaust_at)) : h("span", { class: "muted" }, "本期内不会")),
-      },
-      untilCol,
-      menuCol,
-    ],
-    personal: [
-      {
-        key: "name",
-        label: "用户",
-        value: (t) => personOf(t)?.name ?? t.name ?? t.tid,
-        // 验收 Q-5：“另在 N 个团队”只算有效的团队身份（被移出 / 停用的不算）
-        render: (t) => ((p, teams) => (p ? h("div", { class: "cell-2" }, h("b", {}, p.name ?? "—", teams.length ? h("span", { class: "kind-tag", title: teams.map((w) => `${w.name} · ${ROLE[w.role] ?? w.role}`).join("、") }, `另在 ${teams.length} 个团队`) : null), h("small", {}, p.phone_masked ?? p.email_masked ?? "未绑定手机号")) : h("div", { class: "cell-2" }, h("b", { title: `客户编号 ${t.tid}` }, t.name ?? t.tid), h("small", {}, "个人空间"))))(personOf(t), activeTeamsOf(personOf(t))),
-      },
-      statusCol,
-      { key: "plan", label: "套餐", class: "nowrap", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
-      usageCol,
-      { key: "devices", label: "电脑", num: true, value: (t) => Number(t.devices) || 0, render: (t) => `${fmt.int(t.devices)} 台` },
-      untilCol,
-      menuCol,
-    ],
-  };
+  const ofEdition = () => rows.filter((t) => !st.edition || editionOf(t) === st.edition);
   const redraw = () => {
-    const kf = KINDS.find((x) => x[0] === st.kind)?.[2] ?? (() => true);
-    const ofKind = rows.filter(kf);
-    const f = FILTERS.find((x) => x[0] === st.filter)?.[2] ?? (() => true);
-    const list = ofKind.filter((t) => f(t) && matches(st.q, t.name, t.tid, t.plan?.label, personOf(t)?.name, personOf(t)?.phone_masked));
-    clear(tabBox, tabBar(KINDS.map(([id, label, fn]) => ({ id, label, count: rows.filter(fn).length })), st.kind, (id) => ((st.kind = id), history.replaceState(null, "", `#/ops/tenants?kind=${id}`), redraw())));
-    clear(seg, h("span", { class: "seg-label" }, "状态"), segmented(FILTERS.map(([id, label, fn]) => ({ id, label, count: ofKind.filter(fn).length })), st.filter, (id) => ((st.filter = id), redraw()), "状态"));
-    count.textContent = `${list.length === ofKind.length ? "共" : `${list.length} /`} ${ofKind.length} ${st.kind === "personal" ? "人" : "家"}`;
+    const base = ofEdition();
+    const sf = STATUS.find(([id]) => id === st.status)?.[2] ?? (() => true);
+    const list = base.filter((t) => sf(t) && (!st.need || hasNeed(t, st.need)) && matches(st.q, t.name, customerName(t), t.tid, t.plan?.label, t.contact?.name, t.contact?.phone_masked));
+    // ① 要处理的事：一排信号（按当前版本计数；0 退灰）；点一下筛出、再点取消
+    clear(
+      sigBox,
+      h(
+        "div",
+        { class: "need-strip" },
+        h("div", { class: "need-strip-head" }, h("b", {}, "要处理的事"), h("span", { class: "muted small" }, st.edition ? `${EDITION[st.edition].label} · 点一项筛出对应客户` : "点一项筛出对应客户")),
+        signals(NEED_GROUPS.map(([g, label, tone, hint]) => ({ label, count: base.filter((t) => hasNeed(t, g)).length, tone, hint, zeroHint: "没有", title: st.need === g ? "再点一次取消筛选" : `只看“${label}”的客户`, onClick: () => ((st.need = st.need === g ? "" : g), redraw()), active: st.need === g }))),
+      ),
+    );
+    sigBox.querySelectorAll(".signal").forEach((el, i) => el.classList.toggle("active", st.need === NEED_GROUPS[i][0]));
+    // ② 工具条：搜索、版本、状态；当前“要处理”筛选写成可清除的小标
+    clear(
+      tools,
+      searchInput({ placeholder: "名称、姓名或手机号后四位", value: st.q, onInput: (v) => ((st.q = v), redraw()) }),
+      h("span", { class: "seg-label" }, "版本"),
+      segmented([{ id: "", label: "全部", count: rows.length }, ...Object.entries(EDITION).map(([id, e]) => ({ id, label: e.label, count: rows.filter((t) => editionOf(t) === id).length }))], st.edition, (v) => ((st.edition = v), history.replaceState(null, "", `#/ops/tenants${v ? `?edition=${v}` : ""}`), redraw()), "版本"),
+      h("span", { class: "seg-label" }, "状态"),
+      segmented(STATUS.map(([id, label, fn]) => ({ id, label, count: base.filter(fn).length })), st.status, (v) => ((st.status = v), redraw()), "状态"),
+      st.need ? h("button", { type: "button", class: "filter-chip", title: "清除这个筛选", onclick: () => ((st.need = ""), redraw()) }, `只看：${NEED_GROUPS.find(([g]) => g === st.need)?.[1] ?? st.need}`, icon("close")) : null,
+      h("span", { class: "spacer" }),
+      count,
+    );
+    count.textContent = `${list.length === rows.length ? "共" : `${list.length} /`} ${rows.length} 家`;
     clear(
       tableBox,
       dataTable({
         state: st.table,
         rows: list,
-        onRow: open,
-        empty: ofKind.length
-          ? h("div", { class: "empty-cta" }, "没有符合条件的客户", btn("清除筛选", () => ((st.filter = "all"), (st.q = ""), redraw()), { size: "sm", kind: "ghost" }))
-          : st.kind === "personal"
-            ? "还没有个人客户：律师自助注册后自动出现。"
-            : "还没有团队客户：由运营开通，或个人律师在客户端把工作室升级为团队。",
-        rowClass: (t) => (t.paused ? "danger-row" : FILTERS[1][2](t) ? "flagged" : t.status === "terminated" || t.status === "expired" ? "dim" : ""),
-        caption: st.kind === "personal" ? "个人客户" : "团队客户",
-        columns: COLS[st.kind],
+        onRow: (t) => go(`tenants/${encodeURIComponent(t.tid)}`),
+        empty: rows.length
+          ? h("div", { class: "empty-cta" }, "没有符合条件的客户", btn("清除筛选", () => ((st.status = ""), (st.need = ""), (st.q = ""), (st.edition = ""), redraw()), { size: "sm", kind: "ghost" }))
+          : "还没有客户：团队版、律所版由运营开通；个人版在律师自助注册后自动出现。",
+        rowClass: (t) => ((s) => (s.tone === "danger" ? "danger-row" : s.warn ? "flagged" : t.status === "terminated" ? "dim" : ""))(customerState(t)),
+        caption: "客户",
+        columns: [
+          { key: "name", label: "客户", value: (t) => customerName(t), render: customerCell },
+          { key: "_rank", label: "状态", class: "nowrap", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
+          { key: "plan", label: "套餐", class: "nowrap", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
+          { key: "seats", label: "成员 · 席位", title: SEAT_NOTE, value: (t) => (editionOf(t) === "personal" ? -1 : activeMembersOf(t)), render: seatCell },
+          { key: "used_ratio", label: "本期额度", value: (t) => Number(t.used_ratio) || 0, class: "col-meter", render: (t) => meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true }) },
+          {
+            key: "subscription_until",
+            label: "到期",
+            class: "nowrap",
+            value: (t) => (t.subscription_until ? Date.parse(t.subscription_until) : null),
+            // 评审（K1）：橙色只给 7 天内到期的；30 天内写成次级灰字，免得满屏橙色
+            render: (t) => ((left) => h("div", { class: "cell-2" }, fmt.date(t.subscription_until), left !== null && left >= 0 && left <= 30 && t.status !== "terminated" ? h("small", { class: left <= 7 ? "tone-text-warn" : "" }, left === 0 ? "今天到期" : `${left} 天后`) : left !== null && left < 0 && t.status !== "terminated" ? h("small", { class: "tone-text-warn" }, `已过期 ${-left} 天`) : null))(daysLeft(t)),
+          },
+          {
+            key: "_act",
+            label: "",
+            sortable: false,
+            class: "act",
+            render: (t) =>
+              rowMenu([
+                { label: "打开客户详情", onClick: () => go(`tenants/${encodeURIComponent(t.tid)}`) },
+                t.contact?.person && editionOf(t) === "personal" ? { label: "打开用户详情（这个人）", onClick: () => go(`people/${encodeURIComponent(t.contact.person)}`) } : null,
+                editionOf(t) !== "personal" ? { label: "成员与席位", onClick: () => go(`tenants/${encodeURIComponent(t.tid)}?tab=members`) } : null,
+                { label: "续订…", onClick: () => renew(t, () => ctx.reload()), disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") },
+                { label: "加量…", onClick: () => boost(t, () => ctx.reload()), disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") },
+                { label: "复制客户编号", onClick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) },
+              ], { aria: `操作：${customerName(t)}` }),
+          },
+        ],
       }),
     );
   };
-  clear(box, tabBox, h("div", { class: "toolbar" }, searchInput({ placeholder: "名称、姓名或手机号后四位", value: st.q, onInput: (v) => ((st.q = v), redraw()) }), seg, h("span", { class: "spacer" }), count), tableBox);
+  clear(box, sigBox, tools, tableBox, d.legacy ? note("云端版本较旧：“要处理的事”按客户列表在本页推算，不含待批准电脑与锁定成员。") : null);
   redraw();
 }
-const tenantBadgeText = (s) => STATUS_CELL[s]?.[0] ?? s ?? "";
 
 async function planOptions() {
   try {
@@ -224,25 +258,76 @@ async function planOptions() {
     return { options: [], def: "", plans: [] };
   }
 }
+/** 套餐适用范围（契约 §1 PlanSpec.audience，缺省 any）：个人版只列个人 / 通用套餐，团队、律所版只列团队 / 通用套餐 */
+const plansFor = (plans, personal) => plans.filter((p) => !p.audience || p.audience === "any" || p.audience === (personal ? "personal" : "team"));
+const planNote = (p) => [p.seat_price_cny ? `¥${p.seat_price_cny} / 席 / 月` : "试用期不计费", p.quota_unit === "cny" ? `每席 ${fmt.cny(p.seat_quota, 0)} 额度` : null].filter(Boolean).join(" · ");
 
-/** 开通客户（第二轮，01）：先选律所还是个人。个人客户由律师自助注册开通，运营这里只指路到注册邀请码 */
+/**
+ * 开通客户（第 74 批修 C-6）：先选版本。个人版不用运营代开（律师自助注册即开通，要试用就发注册邀请码）；团队版、律所版填表开通，
+ * 开通后要由开通专员发创始开通码（与客户运营职责分离），负责人在客户端“使用开通码”即完成开通。
+ */
 async function createCustomer() {
-  const kind = await confirmAction({
+  const v = await confirmAction({
     title: "开通客户",
-    fields: [{ name: "kind", label: "客户类型", type: "radio", options: [["firm", "律所", "多人共用一份额度，按席位计费；开通后发创始开通码给负责人"], ["personal", "个人", "一人一所，律师自助注册即开通"]], value: "firm" }],
+    lead: h("p", { class: "muted" }, "先选版本。三种版本都在同一张客户表里管理。"),
+    fields: [
+      {
+        name: "edition",
+        label: "版本",
+        type: "radio",
+        class: "radio-cards",
+        options: [
+          ["team", "团队版", "多名成员共用一份额度，按席位计费；开通后发创始开通码给负责人"],
+          ["firm", "律所版", "同团队版；团队共享规则须两位管理员签（门限 2），适合较大的律所"],
+          ["personal", "个人版", "一个人用：律师自助注册即开通，不用运营代开"],
+        ],
+        value: "team",
+      },
+    ],
     confirmLabel: "下一步",
   });
-  if (!kind) return;
-  if (kind.kind === "personal") {
+  if (!v) return;
+  if (v.edition === "personal") {
     const go2 = await confirmAction({
-      title: "开通个人客户",
-      lead: h("p", {}, "个人客户由律师在客户端或网页自助注册后自动出现，不需要运营代开。要给某人开通试用，请发一张注册邀请码给他。"),
+      title: "开通个人版",
+      lead: h("div", { class: "stack-sm" }, h("p", {}, "个人版由律师在客户端或网页自助注册，注册即开通试用，不需要运营代开。"), h("p", { class: "muted" }, "注册策略为“仅凭码注册”时，给他发一张注册邀请码即可。")),
       confirmLabel: "去发注册邀请码",
     });
-    if (go2) go("registration");
+    if (go2) go("registration/invites");
     return;
   }
-  return createTenant();
+  return createTenant(v.edition);
+}
+/** 客户编号建议值：ten_ + 6 位小写字母数字（可改；开通后不可改，也是成员编号的一部分，不要写姓名拼音） */
+const suggestTid = () => `ten_c${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 36 * 36).toString(36).padStart(2, "0")}`;
+async function createTenant(edition) {
+  const { plans, def } = await planOptions();
+  const list = plansFor(plans, false).filter((p) => p.id !== "trial");
+  const firm = edition === "firm";
+  const r = await confirmAction({
+    title: firm ? "开通律所版" : "开通团队版",
+    wide: true,
+    lead: h("p", { class: "muted" }, "开通后状态为“待开通”：由开通专员发创始开通码给负责人，负责人在客户端登录页“使用开通码”即完成开通。"),
+    fields: [
+      { name: "name", label: firm ? "律所名称" : "团队名称", required: true, maxlength: 40, placeholder: firm ? "如 某某律师事务所" : "如 某某律师团队" },
+      list.length
+        ? { name: "plan", label: "套餐", type: "radio", class: "radio-cards", options: list.map((p) => [p.id, p.label ?? p.id, planNote(p)]), value: list.some((p) => p.id === def) ? def : list[0].id }
+        : { name: "plan", label: "套餐编号", value: "standard", hint: "套餐目录读不到：手填套餐编号" },
+      { name: "seats", label: "席位数", type: "number", min: 1, max: 10000, value: firm ? 10 : 5, required: true, hint: "席位 = 能用 AI 的名额；之后可以改" },
+      { name: "subscription_days", label: "订阅天数", type: "number", min: 1, max: 3650, value: 365, required: true },
+      { name: "tid", label: "客户编号", required: true, value: suggestTid(), hint: "ten_ 开头，小写字母、数字、下划线或连字符；开通后不可改，会出现在成员与电脑编号里，不要写姓名拼音" },
+      { name: "accounts_required", label: "要求账号登录", type: "checkbox", value: true, hint: "开：电脑须有有效的账号登录才能用 AI（停用账号、退出登录约 15 秒内生效）" },
+    ],
+    validate: (x) => (!/^ten_[a-z0-9_-]{2,40}$/.test(x.tid) ? "客户编号须为 ten_ 加 2–40 位小写字母、数字、下划线或连字符" : !(x.seats >= 1) ? "席位数至少 1" : String(x.name ?? "").trim().length < 2 ? "名称至少 2 个字" : null),
+    consequences: ["状态为“待开通”，订阅从今天起算；", "下一步：开通专员在“订阅与账单 → 开通”里发创始开通码。"],
+    confirmLabel: firm ? "开通律所版" : "开通团队版",
+    run: (x) => api.post("/v1/ops/tenants", { tid: x.tid, name: x.name.trim(), plan: x.plan || undefined, seats: x.seats, subscription_days: x.subscription_days, edition, accounts_required: x.accounts_required }),
+  });
+  if (r) {
+    toast(`已开通：${r.tenant?.name ?? ""}`);
+    ctx.tenants = null;
+    go(`tenants/${encodeURIComponent(r.tenant?.tid ?? "")}?tab=subscription`);
+  }
 }
 
 // ─── 详情 ──────────────────────────────────────────────────────────
@@ -250,17 +335,18 @@ const TABS = [
   ["overview", "概览"],
   ["members", "成员与席位"],
   ["devices", "电脑"],
-  ["usage", "用量与账单"],
-  ["subscription", "订阅与开通"],
+  ["usage", "用量"],
+  ["subscription", "订阅与账单"],
   ["log", "操作记录"],
 ];
-/** 旧页签名（第 71 批的 people / plan，更早的 quota / bill / onboarding；计费页与旧书签带的 ?tab=）照认 */
-const TAB_ALIAS = { people: "members", quota: "subscription", plan: "subscription", bill: "usage", onboarding: "subscription" };
-/** 个人空间没有成员与席位、电脑另在概览（这个人和他的电脑） */
-const TEAM_ONLY_TABS = new Set(["members", "devices"]);
+/** 旧页签名（第 71 批的 people / plan，更早的 quota / bill / onboarding；计费页与旧书签带的 ?tab=）照认；第 74 批账单并入“订阅与账单” */
+const TAB_ALIAS = { people: "members", quota: "subscription", plan: "subscription", bill: "subscription", onboarding: "subscription" };
+/** 个人版没有成员与席位（一个人） */
+const TEAM_ONLY_TABS = new Set(["members"]);
 
 /** 开通码状态 → [中文, 色调] */
 const actExpired = (a) => Number.isFinite(Date.parse(a.expires_at ?? "")) && Date.parse(a.expires_at) <= Date.now();
+const actOpen = (a) => ["open", "pending", "claimed"].includes(a.status) && !actExpired(a);
 function actStatus(a) {
   if (a.status === "consumed" || a.status === "used") return ["已使用", "ok"];
   if (a.status === "revoked") return ["已作废", "neutral"];
@@ -277,23 +363,24 @@ function renderDetail(page, tid, params) {
   if (params.dstatus !== undefined) st.dstatus = DSTATUS.some(([id]) => id === params.dstatus) ? params.dstatus : "";
   const head = h("div");
   const body = h("div", { class: "stack" });
-  // 第二轮（G4）：返回链接与面包屑重复，去掉；面包屑“客户 › 名称”可点回列表
   page.append(head, body);
   const reload = () => load(body, () => api.get(api.T(tid)), (d) => drawDetail(head, body, d, reload), "正在读取客户详情…");
   reload();
 }
 
+/** 详情接口 → 这家客户的“要处理的事”（与列表同一口径；详情接口有开通码与待批准入组，没有锁定数） */
+const detailNeeds = (d) => needsFrom(factsOf(d.tenant ?? {}, { pending_joins: (d.join_requests ?? []).length, founder_codes_open: (d.activation_codes ?? []).filter(actOpen).length }));
+
 function drawDetail(head, body, d, reload) {
-  const t = d.tenant ?? {};
+  const t = { ...(d.tenant ?? {}) };
+  t.needs = detailNeeds(d);
   const hidden = new Set(d.hidden ?? []);
-  const personal = isPersonal(t);
+  const personal = editionOf(t) === "personal";
   const person = (d.members ?? []).find((m) => m.aid) ?? null;
-  const left = daysLeft(t);
-  const usedTone = t.paused || Number(t.used_ratio) >= 1 ? "danger" : Number(t.used_ratio) >= 0.8 ? "warn" : undefined;
-  const liveDevs = (d.devices ?? []).filter((x) => deviceState(x) !== "revoked");
-  const signedIn = liveDevs.filter((x) => deviceState(x) === "signed_in").length;
-  const unseated = unseatedOf(t);
-  setCrumbs([[personal ? "个人客户" : "团队客户", `ops/tenants?kind=${personal ? "personal" : "team"}`], [t.name ?? t.tid]]);
+  const s = customerState(t);
+  const pendingOps = t.status === "pending" && t.created_via === "ops";
+  const openCodes = (d.activation_codes ?? []).filter(actOpen).length;
+  setCrumbs([["客户", "ops/tenants"], [personal ? customerName({ ...t, contact: person }) : t.name ?? t.tid]]);
   const tabs = TABS.filter(([id]) => !(personal && TEAM_ONLY_TABS.has(id)));
   if (!tabs.some(([id]) => id === st.tab)) st.tab = "overview";
   const setTab = (id, dstatus) => {
@@ -303,57 +390,46 @@ function drawDetail(head, body, d, reload) {
     drawTabs();
     drawPane();
   };
-  const moreItems = [
-    personal ? { label: "改套餐…", onClick: () => changePlan(t, reload, d), disabled: !can("tenant.manage"), title: needs("tenant.manage") } : null,
-    { label: "续订…", onClick: () => renew(t, reload), disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") },
-    t.status === "pending" || !t.root_enrolled ? { label: "发创始开通码…", onClick: () => issueFounder(t, reload), disabled: !can("activation.issue"), title: needs("activation.issue") } : null,
-    { label: "复制客户编号", onClick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) },
-    { label: "终止订阅…", danger: true, onClick: () => setTab("subscription"), disabled: !can("tenant.terminate") || t.status === "terminated", title: needs("tenant.terminate") },
-  ];
-  // 页头主操作是这家客户最常用的商业操作：律所调整席位，个人加量（第二轮 04：不再把“打开账号详情”放主位）
+  // 页头主按钮随状态（A9 §4.3）：运营开通的待开通客户 → 发开通码（开通专员）；其余 → 续订。改套餐、加量是常用的第二、三个
+  const issue = btn(openCodes ? "重发开通码…" : "发开通码…", () => issueFounder(t, reload), { kind: "primary", disabled: !can("activation.issue"), title: can("activation.issue") ? undefined : "由开通专员发（与客户运营职责分离）" });
+  const primary = pendingOps
+    ? can("activation.issue") || !openCodes ? issue : btn("查看开通进度", () => setTab("subscription"), { kind: "primary" })
+    : btn("续订…", () => renew(t, reload), { kind: "primary", disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") });
   const actions = h(
     "div",
     { class: "btn-row" },
-    personal
-      ? btn("加量…", () => boost(t, reload), { kind: "primary", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })
-      : btn("改套餐或席位…", () => changePlan(t, reload, d), { kind: "primary", disabled: !can("tenant.manage"), title: needs("tenant.manage") }),
-    personal ? null : btn("加量…", () => boost(t, reload), { disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") }),
-    rowMenu(moreItems, { label: "更多", aria: "更多操作" }),
+    primary,
+    btn(personal ? "改套餐…" : "改套餐或席位…", () => changePlan(t, reload, d), { disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") }),
+    btn("加量…", () => boost(t, reload), { disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") }),
+    rowMenu([
+      pendingOps ? { label: "续订…", onClick: () => renew(t, reload), disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") } : null,
+      !pendingOps && !t.root_enrolled && t.created_via === "ops" ? { label: "发创始开通码…", onClick: () => issueFounder(t, reload), disabled: !can("activation.issue"), title: needs("activation.issue") } : null,
+      personal && person?.aid ? { label: "打开用户详情（这个人）", onClick: () => go(`people/${encodeURIComponent(person.aid)}`) } : null,
+      { label: "复制客户编号", onClick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) },
+      { label: "终止订阅…", danger: true, onClick: () => setTab("subscription"), disabled: !can("tenant.terminate") || t.status === "terminated", title: needs("tenant.terminate") },
+    ], { label: "更多", aria: "更多操作" }),
   );
+  const seatsText = personal ? "个人版" : `${fmt.int(t.seats)} 席`;
   clear(
     head,
     h(
       "div",
       { class: "stack" },
       pageHead(
-        h("span", { class: "title-row" }, t.name ?? t.tid, personal ? h("span", { class: "kind-tag" }, "个人客户") : null, t.status === "pending" && t.created_via === "self" ? badge(PENDING_SELF, "info") : tenantBadge(t.status), t.paused ? badge(PAUSED[t.paused] ?? "已暂停", "danger") : null, Number(t.alerts_open) > 0 ? badge(`${t.alerts_open} 条告警`, "warn") : null),
-        metaLine(`${t.plan?.label ?? "—"}套餐`, personal ? null : t.edition === "firm" ? "律所版" : "团队版", `${({ ops: "运营开通", self: "自助注册", founder_code: "开通码" })[t.created_via] ?? "开通"}于 ${fmt.date(t.created_at)}`, personal ? null : t.member_device_policy === "approve" ? "新电脑须管理员确认" : "新电脑：成员自己登录即可"),
+        h("span", { class: "title-row" }, personal ? customerName({ ...t, contact: person }) : t.name ?? t.tid, editionTag(t), badge(s.text, { ok: "ok", warn: "warn", danger: "danger", info: "info", neutral: "neutral" }[s.tone])),
+        metaLine(`${t.plan?.label ?? "—"}套餐 · ${seatsText}`, `${VIA[t.created_via] ?? "开通"}于 ${fmt.date(t.created_at)}`, h("span", { class: "tid", title: "客户编号（点复制）" }, mono(t.tid), h("button", { type: "button", class: "icon-btn xs", "aria-label": "复制客户编号", onclick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) }, icon("copy")))),
         actions,
-      ),
-      h(
-        "div",
-        { class: "head-stats", id: "tenant-head-stats" },
-        h("div", { class: ["head-stat", "stat", usedTone && `tone-${usedTone}`] }, h("span", { class: "stat-label" }, "本期用量"), h("span", { class: "stat-value num" }, fmt.pct(t.used_ratio)), h("span", { class: "stat-sub" }, [t.used !== undefined && t.total !== undefined ? `${fmt.amount(t.used, t.unit)} / ${fmt.amount(t.total, t.unit)}` : null, t.forecast_exhaust_at ? `预计 ${fmt.date(t.forecast_exhaust_at)} 用完` : fmt.resetLine(t.period?.resets_at)].filter(Boolean).join(" · "))),
-        personal
-          ? ((lim) => h("div", { class: ["head-stat", "stat", lim && signedIn >= lim && "tone-warn"] }, h("span", { class: "stat-label" }, "电脑"), h("span", { class: "stat-value num" }, hidden.has("accounts") ? `${fmt.int(t.devices)} 台` : lim ? `${signedIn} / ${lim} 台在线${signedIn >= lim ? " · 已满" : ""}` : `${signedIn} 台在线`), h("span", { class: "stat-sub" }, `共登记 ${fmt.int(t.devices)} 台；只有登录中的电脑占名额`)))(Number(person?.device_limit) || 0)
-          : h("div", { class: "head-stat stat", title: SEAT_NOTE }, h("span", { class: "stat-label" }, "成员 / 席位"), h("span", { class: "stat-value num" }, `${fmt.int(t.member_count ?? t.accounts)} 人 · 已用 ${fmt.int(t.seats_used)} / 共 ${fmt.int(t.seats)} 席`), unseated && !hidden.has("accounts") ? ((sn) => h("span", { class: ["stat-sub", sn.full && "tone-text-warn"] }, sn.text))(seatNote(unseated, t.seats, t.seats_used)) : h("span", { class: "stat-sub" }, `电脑 ${fmt.int(t.devices)} 台`)),
-        h("div", { class: ["head-stat", "stat", left !== null && left <= 30 && "tone-warn"] }, h("span", { class: "stat-label" }, "订阅到期"), h("span", { class: "stat-value num" }, fmt.date(t.subscription_until)), h("span", { class: "stat-sub" }, left === null ? "—" : left < 0 ? `已过期 ${-left} 天` : `还有 ${left} 天`)),
-        hidden.has("billing")
-          ? h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "本期请求"), h("span", { class: "stat-value num" }, fmt.int(t.requests)), h("span", { class: "stat-sub" }, "金额只对有“查看账单”权限的人员显示"))
-          : h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "本期用量价值"), h("span", { class: "stat-value num" }, fmt.cny(t.value_cny)), h("span", { class: "stat-sub" }, `成本 ${fmt.cny(t.cost_cny)} · ${fmt.int(t.requests)} 次请求`)),
       ),
     ),
   );
   const tabBox = h("div");
+  const liveDevs = (d.devices ?? []).filter((x) => deviceState(x) !== "revoked");
   const drawTabs = () => clear(tabBox, tabBar(tabs.map(([id, label]) => ({ id, label, count: id === "members" ? t.member_count ?? (d.members ?? []).filter((m) => m.aid).length : id === "devices" ? liveDevs.length + (d.join_requests ?? []).length : undefined })), st.tab, (id) => setTab(id)));
   const pane = h("div", { class: "stack" });
   const drawPane = () => {
     clear(pane);
-    // 第三轮（08）：数字条只在概览页签出现；别的页签收起，把首屏留给本页签的内容
-    const hs = head.querySelector("#tenant-head-stats");
-    if (hs) hs.hidden = st.tab !== "overview";
-    const fn = { overview: paneOverview, members: paneMembers, devices: paneDevices, usage: paneUsageBill, subscription: paneSubscription, log: paneLog }[st.tab];
-    fn(pane, d, reload, { setTab, personal, person, hidden });
+    const fn = { overview: paneOverview, members: paneMembers, devices: paneDevices, usage: paneUsage, subscription: paneSubscription, log: paneLog }[st.tab];
+    fn(pane, { ...d, tenant: t }, reload, { setTab, personal, person, hidden });
   };
   clear(body, tabBox, pane);
   drawTabs();
@@ -363,7 +439,7 @@ function drawDetail(head, body, d, reload) {
 // ─── 写操作（页头与页签共用） ───────────────────────────────────────
 async function changePlan(t, reload, d) {
   // 第 72 批（契约 §1 PlanSpec.audience）：只列适用于这类客户的套餐（缺省 any）
-  const plans = (await planOptions()).plans.filter((p) => !p.audience || p.audience === "any" || p.audience === (isPersonal(t) ? "personal" : "team"));
+  const plans = plansFor((await planOptions()).plans, editionOf(t) === "personal");
   const unseated = unseatedOf(t);
   const cur = plans.find((p) => p.id === t.plan?.id);
   const fee = (p, seats) => (p?.seat_price_cny ? fmt.cny(Number(p.seat_price_cny) * seats) : null);
@@ -431,65 +507,119 @@ async function issueFounder(t, reload) {
   }
 }
 
-// ─── 概览 ──────────────────────────────────────────────────────────
-/** 额度规则（第二轮 G4：用量、总额度、重置时刻已在数字条，这里只放数字条没有的规则） */
-function quotaPanel(t, d) {
+// ─── 概览（A9 §4.3：要处理的事 + 四个关键数 + 摘要） ────────────────
+/**
+ * 要处理的事：逐条一句话 + 下一步 + 直达动作；告警就地列出、可确认。按轻重排（暂停 > 要处理 > 提示）。
+ * 只有提示（未激活、30 天内到期、待结算）时收成一行安静的提示条，不占首屏重心；什么都没有就一行“没有要处理的事”。
+ */
+const LEVEL_RANK = { danger: 0, warn: 1, info: 2 };
+function needsPanel(t, d, reload, o) {
   const u = d.usage ?? {};
-  return panel(
-    "额度规则",
-    h(
+  const list = (t.needs ?? []).filter((n) => NEED[n.code]).sort((a, b) => (LEVEL_RANK[a.level] ?? 3) - (LEVEL_RANK[b.level] ?? 3));
+  const tabOf = (n) => ((m) => (m.tab && m.act && !(o.personal && TEAM_ONLY_TABS.has(m.tab)) ? m.tab : null))(NEED[n.code]);
+  const actOf = (n) => (tabOf(n) ? btn(NEED[n.code].act, () => o.setTab(tabOf(n), NEED[n.code].dstatus), { size: "sm" }) : null);
+  const textOf = (n) => NEED[n.code].text(n.count ?? 0, t);
+  const hintOf = (n) => (typeof NEED[n.code].hint === "function" ? NEED[n.code].hint(t) : NEED[n.code].hint);
+  const heavy = list.filter((n) => n.level !== "info");
+  const light = list.filter((n) => n.level === "info");
+  const lease = Number(u.unreconciled_leases) > 0 ? `${fmt.int(u.unreconciled_leases)} 份预留额度待结算（稍后自动结算）` : null;
+  if (!heavy.length) {
+    if (!light.length && !lease) return h("p", { class: "no-todo" }, stateCell("没有要处理的事", "ok"), h("span", { class: "muted small" }, o.personal ? "订阅正常，没有未确认的告警" : "订阅正常；席位、电脑、告警都没有待办"));
+    return h(
       "div",
-      { class: "stack-sm" },
-      u.burst ? h("div", { title: `近 ${u.burst.hours} 小时内至多用本期总额度的一定比例，随时间逐步恢复` }, meter({ label: `近 ${u.burst.hours} 小时用量`, ratio: u.burst.used_ratio, resetText: "随时间逐步恢复" })) : null,
-      facts([
-        ["周期", periodText(t.period)],
-        ["月度上限", t.cap_pct ? `${t.cap_pct}%（用到即暂停）` : "未设（用满本期额度为止）"],
-        ["账号登录", t.accounts_required ? "成员须登录账号才能用 AI" : "不要求登录（旧方式）"],
-        ["加量", t.boost_pct ? `+${t.boost_pct}%` : "无"],
-        ["预计用完", t.forecast_exhaust_at ? fmt.full(t.forecast_exhaust_at) : "本期内不会"],
-        Number(t.legacy_used_ratio) > 0 ? ["迁移前已用", `${fmt.pct(t.legacy_used_ratio)}（计费方式调整前本期已用的比例，已计入）`] : null,
-      ]),
-    ),
+      { class: "tip-strip", role: "status" },
+      stateCell("没有要处理的事", "ok"),
+      light.map((n) => h("span", { class: "tip-item", title: hintOf(n) }, dot("neutral"), textOf(n), tabOf(n) ? h("button", { type: "button", class: "link small", onclick: () => o.setTab(tabOf(n), NEED[n.code].dstatus) }, NEED[n.code].act) : null)),
+      lease ? h("span", { class: "tip-item" }, dot("neutral"), lease) : null,
+    );
+  }
+  const item = (n) => {
+    const tone = n.level === "danger" ? "danger" : n.level === "warn" ? "warn" : "neutral";
+    const extra = n.code === "alerts_open" ? h("div", { class: "need-alerts" }) : null;
+    if (extra) load(extra, () => api.get("/v1/ops/alerts", { status: "open", limit: 500 }), (r) => extra.append(alertList((r.alerts ?? []).filter((a) => a.tid === t.tid), { onAck: reload, compact: true })), "正在读取告警…");
+    return h("li", { class: ["todo-item", n.level === "info" && "quiet"] }, h("span", { class: `dot tone-${tone}`, "aria-hidden": "true" }), h("div", { class: "todo-text" }, h("b", {}, textOf(n)), h("small", { title: hintOf(n) }, hintOf(n)), extra), actOf(n) ? h("div", { class: "todo-act" }, actOf(n)) : null);
+  };
+  const items = list.map(item);
+  if (lease) items.push(h("li", { class: "todo-item quiet" }, h("span", { class: "dot tone-neutral", "aria-hidden": "true" }), h("div", { class: "todo-text" }, h("b", {}, lease), h("small", {}, "有用量还没回报；不用处理"))));
+  return panel("要处理的事", h("ul", { class: "todo" }, items), { class: "need-panel", tone: heavy.some((n) => n.level === "danger") ? "danger" : "warn", sub: `${heavy.length} 项要处理${light.length ? ` · ${light.length} 条提示` : ""}` });
+}
+/** 四个关键数：订阅、本期额度、席位（个人版为使用人）、电脑 */
+function keyStats(t, d, o) {
+  const left = daysLeft(t);
+  const liveDevs = (d.devices ?? []).filter((x) => deviceState(x) !== "revoked");
+  const on = liveDevs.filter((x) => deviceState(x) === "signed_in").length;
+  const joins = (d.join_requests ?? []).length;
+  const usedTone = t.paused || Number(t.used_ratio) >= 1 ? "danger" : Number(t.used_ratio) >= 0.8 ? "warn" : undefined;
+  const unseated = unseatedOf(t);
+  const sn = o.personal ? null : seatNote(unseated, t.seats, t.seats_used);
+  const cell = (label, value, sub, tone, title) => h("div", { class: ["head-stat", "stat", tone && `tone-${tone}`], title }, h("span", { class: "stat-label" }, label), h("span", { class: "stat-value num" }, value), sub ? h("span", { class: "stat-sub" }, sub) : null);
+  return h(
+    "div",
+    { class: "head-stats" },
+    cell("订阅到期", t.status === "pending" && t.created_via === "ops" ? "待开通" : fmt.date(t.subscription_until), t.status === "terminated" ? "已终止" : left === null ? "—" : left < 0 ? `已过期 ${-left} 天` : `还有 ${left} 天 · ${t.plan?.label ?? "—"}套餐`, left !== null && left <= 7 && t.status !== "terminated" ? "warn" : undefined),
+    cell("本期额度", fmt.pct(t.used_ratio), [t.used !== undefined && t.total !== undefined ? `${fmt.amount(t.used, t.unit)} / ${fmt.amount(t.total, t.unit)}` : null, t.forecast_exhaust_at ? `预计 ${fmt.date(t.forecast_exhaust_at).slice(5)} 用完` : fmt.resetLine(t.period?.resets_at)].filter(Boolean).join(" · "), usedTone),
+    o.personal
+      ? o.person?.aid && !o.hidden.has("accounts")
+        ? h("button", { type: "button", class: "head-stat stat clickable", title: "打开这个人的用户详情：登录、电脑上限、他加入的团队", onclick: () => go(`people/${encodeURIComponent(o.person.aid)}`) }, h("span", { class: "stat-label" }, "使用人"), h("span", { class: "stat-value num" }, o.person.name ?? "—", icon("chevron")), h("span", { class: "stat-sub" }, o.person.email ?? "用户详情"))
+        : cell("使用人", o.person?.name ?? "—", o.hidden.has("accounts") ? "需要“查看账号”权限" : "还没有账号", undefined)
+      : cell("席位", `${fmt.int(t.seats_used)} / ${fmt.int(t.seats)}`, sn ? (sn.full ? `${unseated} 人占不到席位，用不了 AI` : `${unseated} 人未占席 · 还有 ${sn.free} 个空席`) : `${fmt.int(activeMembersOf(t))} 人 · ${Math.max(0, Number(t.seats) - Number(t.seats_used))} 个空席`, sn?.full ? "warn" : undefined, SEAT_NOTE),
+    cell("电脑", `${on} 台在线`, [`共登记 ${liveDevs.length} 台`, joins ? `${joins} 台待批准` : null].filter(Boolean).join(" · "), joins ? "warn" : undefined),
+  );
+}
+/** 订阅摘要（右栏；改动都在“订阅与账单”） */
+function subscriptionCard(t, o) {
+  const e = editionOf(t);
+  return panel(
+    "订阅",
+    facts([
+      ["版本", h("span", { title: EDITION[e].tip }, EDITION[e].label)],
+      ["套餐", `${t.plan?.label ?? "—"}${o.personal ? "" : ` · ${fmt.int(t.seats)} 席`}`],
+      ["周期", periodText(t.period)],
+      ["到期", fmt.date(t.subscription_until)],
+      ["开通", `${VIA[t.created_via] ?? "开通"} · ${fmt.date(t.created_at)}`],
+      o.personal ? null : ["新电脑", t.member_device_policy === "approve" ? "须团队管理员确认后才能登录" : "成员自己登录即可"],
+      ["账号登录", t.accounts_required ? "须登录账号才能用 AI" : "不要求（旧方式）"],
+      ["月度上限", t.cap_pct ? `${t.cap_pct}%（用到即暂停）` : "未设"],
+      ["加量", t.boost_pct ? `本期 +${t.boost_pct}%` : "无"],
+      Number(t.legacy_used_ratio) > 0 ? ["迁移前已用", `${fmt.pct(t.legacy_used_ratio)}（计费方式调整前本期已用，已计入）`] : null,
+    ]),
+    { actions: h("button", { type: "button", class: "link small", onclick: () => o.setTab("subscription") }, "订阅与账单", icon("chevron")) },
+  );
+}
+/** 团队、律所版：负责人（有效管理员，点进用户详情）。个人版的“使用人”在关键数里，点进用户详情 */
+function peopleCard(d, o) {
+  if (o.hidden.has("accounts")) return panel("负责人", note("你的角色没有“查看账号”权限：这里不显示姓名与联系方式。"));
+  const admins = (d.members ?? []).filter((m) => m.aid && m.role === "admin");
+  return panel(
+    "负责人",
+    admins.length
+      ? h("ul", { class: "mini-list" }, admins.map((m) => h("li", {}, h("span", { class: "avatar", "aria-hidden": "true" }, String(m.name || "?").slice(0, 1)), h("div", { class: "cell-2" }, h("b", {}, m.name ?? "—"), h("small", {}, m.email ?? "")), h("button", { type: "button", class: "link small", onclick: () => go(`people/${encodeURIComponent(m.aid)}`) }, "用户详情"))))
+      : note("还没有管理员：运营开通的客户在负责人用开通码开通后出现"),
+    { sub: `${admins.length} 位管理员` },
   );
 }
 function paneOverview(pane, d, reload, o) {
   const t = d.tenant ?? {};
   const u = d.usage ?? {};
-  const joins = d.join_requests ?? [];
-  const alertsBox = h("div");
-  const todo = [
-    { label: "待开通", count: t.status === "pending" ? 1 : 0, tone: "info", hint: t.created_via === "self" ? "自助注册的工作空间：律师第一次在客户端登录即完成开通，不用开通码" : "请开通专员发创始开通码", onClick: t.created_via === "self" ? null : () => o.setTab("subscription") },
-    o.personal ? null : { label: "电脑待批准", count: o.hidden.has("accounts") ? 0 : joins.length, tone: "warn", hint: `${joins.slice(0, 2).map((j) => `${j.member_name ?? "成员"}的新电脑`).join("、")}等团队管理员批准`, onClick: () => o.setTab("devices", "pending") },
-    { label: "待结算的预留额度", count: Number(u.unreconciled_leases) || 0, tone: "warn", hint: "有用量还没回报，稍后会自动结算" },
-  ].filter(Boolean);
-  const live = todo.filter((x) => x.count > 0);
-  const daily = u.daily?.length ? panel("近 30 天每日用量", trendChart({ labels: u.daily.map((x) => x.day), series: [{ name: `用量（${fmt.unit(u.unit)}）`, values: u.daily.map((x) => Number(x.used) || 0), kind: "bar" }], format: (v) => (u.unit === "cny" ? fmt.cny(v, 0) : fmt.tokens(v)), tick: (l) => l.slice(5), height: 160 })) : panel("近 30 天每日用量", emptyBlock("近 30 天还没有用量"));
+  const daily = u.daily?.length && u.daily.some((x) => Number(x.used) > 0)
+    ? trendChart({ labels: u.daily.map((x) => x.day), series: [{ name: `用量（${fmt.unit(u.unit)}）`, values: u.daily.map((x) => Number(x.used) || 0), kind: "bar" }], format: (v) => (u.unit === "cny" ? fmt.cny(v, 0) : fmt.tokens(v)), tick: (l) => l.slice(5), height: 168 })
+    : emptyBlock(o.hidden.has("usage") ? "需要“查看用量”权限" : "近 30 天还没有用量", o.hidden.has("usage") ? null : t.status === "pending" ? "开通后第一次用 AI 起开始记" : null);
+  const top = (u.by_account ?? []).filter((x) => Number(x.used) > 0).slice(0, 5);
   add(
     pane,
-    // 第二轮（04）：全为 0 时收成一行“无待办”，不占首屏三张空卡
-    // 评审第二轮（K3）：有未确认告警时不写“没有待办”（下方告警卡就是待办）；没有任何待办时才写这一行
-    live.length ? h("div", { class: "stack-sm" }, live.map((x) => h("button", { type: "button", class: ["banner", x.tone === "info" ? "info" : "warn", x.onClick && "clickable"], onclick: x.onClick, disabled: !x.onClick }, icon("info"), h("span", { class: "spacer" }, h("b", {}, `${x.label} ${fmt.int(x.count)}`), `：${x.hint}`), x.onClick ? h("span", { class: "link" }, "查看") : null))) : Number(t.alerts_open) > 0 ? null : h("p", { class: "no-todo" }, stateCell("没有待办", "ok"), h("span", { class: "muted small" }, o.personal ? "没有待开通的事项和未确认的告警" : "没有待开通、待批准的电脑和未确认的告警")),
-    Number(t.alerts_open) > 0 ? panel("未确认的告警", alertsBox) : null,
-    o.personal ? personCard(d, reload, o) : null,
-    h("div", { class: "grid-2" }, quotaPanel(t, d), daily),
-  );
-  if (Number(t.alerts_open) > 0) load(alertsBox, () => api.get("/v1/ops/alerts", { status: "open", limit: 500 }), (r) => alertsBox.append(alertList((r.alerts ?? []).filter((a) => a.tid === t.tid), { onAck: reload })), "正在读取告警…");
-}
-/** 个人客户：账号持有人和他的电脑（全宽，电脑表的操作列不被裁） */
-function personCard(d, reload, o) {
-  const m = o.person;
-  if (o.hidden.has("accounts")) return panel("这个人", note("你的角色没有“查看账号”权限：这里不显示姓名、邮箱与电脑清单。"));
-  return panel(
-    "这个人",
+    needsPanel(t, d, reload, o),
+    keyStats(t, d, o),
     h(
       "div",
-      { class: "stack-sm" },
-      m
-        ? h("div", { class: "person-head" }, h("span", { class: "avatar lg", "aria-hidden": "true" }, String(m.name || m.email || "?").slice(0, 1).toUpperCase()), h("div", { class: "cell-2" }, h("button", { type: "button", class: "link strong", onclick: () => go(`people/${encodeURIComponent(m.aid)}`) }, m.name ?? m.email ?? "—"), h("small", {}, m.email ?? "")), btn("打开用户详情", () => go(`people/${encodeURIComponent(m.aid)}`), { size: "sm" }))
-        : note("还没有账号"),
-      deviceTable((d.devices ?? []).map((x) => ({ ...x, member_name: x.member_name ?? m?.name })), { state: st.devTable, after: reload, showTenant: false, showMember: false, empty: "还没有登记电脑：律师在客户端登录后出现在这里" }),
+      { class: "grid-2-1" },
+      h(
+        "div",
+        { class: "stack" },
+        panel("近 30 天用量", h("div", { class: "stack-sm" }, u.burst ? h("div", { class: "burst-line", title: `近 ${u.burst.hours} 小时内至多用本期总额度的一定比例，随时间逐步恢复` }, meter({ label: `近 ${u.burst.hours} 小时用量`, ratio: u.burst.used_ratio, resetText: "随时间逐步恢复" })) : null, daily), { sub: t.forecast_exhaust_at ? `按现在的速度，预计 ${fmt.date(t.forecast_exhaust_at)} 用完` : "按现在的速度，本期内不会用完", actions: h("button", { type: "button", class: "link small", onclick: () => o.setTab("usage") }, "全部用量", icon("chevron")) }),
+        o.personal ? null : panel("用量最多的成员", top.length ? hbars(top.map((x) => ({ label: x.name ?? (x.uid ? "未关联账号" : "—"), value: Number(x.used_ratio_of_firm) || 0, note: `${fmt.int(x.requests)} 次` })), { format: (v) => fmt.pct(v) }) : emptyBlock("本期还没有成员用量"), { sub: "占本期额度" }),
+      ),
+      h("div", { class: "stack" }, subscriptionCard(t, o), o.personal ? null : peopleCard(d, o)),
     ),
-    { sub: "新电脑直接登录即可；同时登录的电脑满额时，先让一台退出登录" },
   );
 }
 
@@ -572,8 +702,10 @@ function drawMembers(box, d, accs, reload, people = new Map()) {
             },
             { key: "seat", label: "席位", title: `${SEAT_NOTE}；${UNSEATED_TIP}`, value: (m) => (m.seated ? 1 : 0), render: (m) => (m.acc?.status === "disabled" && !m.seated ? h("span", { class: "muted" }, "—") : m.seated ? stateCell("已占席", "ok") : m.seat?.revoked_at ? stateCell(`已释放 ${fmt.date(m.seat.revoked_at)}`, "neutral", UNSEATED_TIP) : stateCell("未占席", "neutral", UNSEATED_TIP)) },
             { key: "use", label: "占本期额度", num: true, title: "本期用量 ÷ 本期总额度", value: (m) => Number(m.use?.used_ratio_of_firm) || 0, render: (m) => (m.use ? fmt.pct(m.use.used_ratio_of_firm) : "0%") },
+            // 第 74 批（D-313 / D-316 占位）：云端给了交接状态或“已离开”才出这一列；读不到不显示
+            rows.some((m) => handoverOf(m) || departedAt(m)) ? { key: "handover", label: "交接", sortable: false, render: handoverCell } : null,
             { key: "_act", label: "", sortable: false, class: "act", render: (m) => rowMenu(memberOpsActions(t, m, reload), { aria: `操作：${m.name ?? m.email ?? "成员"}` }) },
-          ],
+          ].filter(Boolean),
         }),
       );
     };
@@ -581,9 +713,18 @@ function drawMembers(box, d, accs, reload, people = new Map()) {
   };
   // 第 72 批（W-3）：团队邀请列表（GET /v1/ops/tenants/{tid}/invites，account.read，不含码）与撤回（account.manage）
   const invBox = h("div");
-  clear(box, note("运营可代发邀请、改角色、移出成员，与团队管理员在“本所 · 成员”里做的是同一件事，都记审计。"), tools, batch, tableBox, panel("团队邀请", invBox, { flush: true, sub: "邀请码只在生成时显示一次；未接受的可以撤销" }));
+  // 第 74 批（A9 §3.1 ops-06）：席位紧张时在页内写清后果与去处（D-321 同一说法：没有席位 = 用不了 AI）
+  const unseated = rows.filter((m) => m.aid && !m.seated && m.acc?.status !== "disabled").length;
+  const free = Math.max(0, (Number(t.seats) || 0) - (Number(t.seats_used) || 0));
+  const seatBanner = !unseated
+    ? null
+    : free > 0
+      ? note(`${unseated} 位成员还没占席：第一次在电脑上用 AI 时自动占用（还有 ${free} 个空席）；也可以在行菜单里直接分配。`)
+      : h("div", { class: "banner warn" }, icon("alert"), h("span", { class: "spacer" }, h("b", {}, `席位不够：${unseated} 位成员占不到席位，用不了 AI。`), "加席位，或把不用的席位释放出来。"), btn("改套餐或席位…", () => changePlan(t, reload, d), { size: "sm", disabled: !can("tenant.manage"), title: needs("tenant.manage") }));
+  const activeNames = new Set(rows.filter((m) => m.aid && m.acc?.status !== "disabled").map((m) => m.name).filter(Boolean));
+  clear(box, seatBanner, note("运营可代发邀请、改角色、移出成员，与团队管理员在“团队 · 成员”里做的是同一件事，都记审计。"), tools, batch, tableBox, panel("团队邀请", invBox, { flush: true, sub: "邀请码只在生成时显示一次；未接受的可以撤销" }));
   draw();
-  load(invBox, () => api.get(`${api.T(t.tid)}/invites`), (r) => clear(invBox, inviteTable(r.invites ?? [], { onRevoke: (x) => revokeInviteOps(t, x, reload), revokeTitle: needs("account.manage") })), "正在读取邀请…");
+  load(invBox, () => api.get(`${api.T(t.tid)}/invites`), (r) => clear(invBox, inviteTable(r.invites ?? [], { onRevoke: (x) => revokeInviteOps(t, x, reload), revokeTitle: needs("account.manage"), memberNames: activeNames })), "正在读取邀请…");
 }
 async function revokeInviteOps(t, x, reload) {
   const ok = await confirmAction({ title: `撤销给${x.name}的邀请`, danger: true, lead: h("p", {}, `${t.name ?? t.tid} · ${roleText(x.role)}`), consequences: ["这个邀请码立即不能再用；", "已经加入的成员不受影响；记入这家客户的操作记录。"], confirmLabel: "撤销", run: () => api.post(`${api.T(t.tid)}/invites/${api.seg(x.id)}/revoke`) });
@@ -754,14 +895,15 @@ async function batchSignout(ids, reload) {
 }
 const byName = (accs, aid) => accs.find((a) => a.aid === aid)?.name ?? aid;
 
-// ─── 用量 ──────────────────────────────────────────────────────────
+// ─── 用量（只讲消耗；账单在“订阅与账单”） ────────────────────────
 function paneUsage(pane, d) {
   const t = d.tenant ?? {};
   const u = d.usage;
-  if (!u) return pane.append(emptyBlock("暂时没有这家客户的用量明细", "控制面没有返回用量数据；稍后点右上角刷新再看"));
+  if (!u) return pane.append(new Set(d.hidden ?? []).has("usage") ? note("用量只对有“查看用量”权限的人员显示。") : emptyBlock("暂时没有这家客户的用量明细", "控制面没有返回用量数据；稍后点右上角刷新再看"));
+  const personal = editionOf(t) === "personal";
   add(
     pane,
-    Number(u.unreconciled_leases) > 0 ? h("div", { class: "banner warn" }, `有 ${u.unreconciled_leases} 份待结算的预留额度：这部分用量还没回报，稍后会自动结算。`) : null,
+    Number(u.unreconciled_leases) > 0 ? note(`有 ${u.unreconciled_leases} 份预留额度待结算：这部分用量还没回报，稍后会自动结算。`) : null,
     h(
       "div",
       { class: "grid-2" },
@@ -770,16 +912,16 @@ function paneUsage(pane, d) {
     ),
     panel(
       "近 30 天每日",
-      u.daily?.length
+      u.daily?.length && u.daily.some((x) => Number(x.used) > 0 || Number(x.requests) > 0)
         ? trendChart({ labels: u.daily.map((x) => x.day), series: [{ name: `用量（${fmt.unit(u.unit)}）`, values: u.daily.map((x) => Number(x.used) || 0), kind: "bar" }, { name: "请求", values: u.daily.map((x) => Number(x.requests) || 0), kind: "line", cls: "s-warn" }], format: (v) => (u.unit === "cny" ? fmt.num(v, 0) : fmt.tokens(v)), tick: (l) => l.slice(5), height: 170 })
-        : emptyBlock("本期还没有用量"),
+        : emptyBlock("近 30 天还没有用量"),
     ),
     h(
       "div",
-      { class: "grid-1-2" },
+      { class: personal ? "grid-2" : "grid-1-2" },
       panel("按模型", hbars((u.by_model ?? []).map((m) => ({ label: m.alias, value: Number(m.used) || 0, note: `${fmt.int(m.requests)} 次` })), { format: (v) => fmt.amount(v, u.unit), empty: "本期还没有模型用量" })),
       panel(
-        "按成员",
+        personal ? "本人" : "按成员",
         dataTable({
           state: st.acctTable,
           rows: u.by_account ?? [],
@@ -789,207 +931,192 @@ function paneUsage(pane, d) {
             { key: "name", label: "成员", value: (x) => x.name ?? x.email ?? "", render: (x) => (x.aid ? h("div", { class: "cell-2" }, h("b", {}, x.name ?? "—"), h("small", {}, x.email ?? "")) : h("span", { class: "muted" }, x.uid ? "未关联账号" : "—")) },
             { key: "used", label: "用量", num: true, value: (x) => Number(x.used) || 0, render: (x) => fmt.amount(x.used, u.unit) },
             { key: "used_ratio_of_firm", label: "占本期额度", title: "本期用量 ÷ 本期总额度", num: true, value: (x) => Number(x.used_ratio_of_firm) || 0, render: (x) => fmt.pct(x.used_ratio_of_firm) },
-            { key: "own_ratio", label: "占个人上限", title: "管理员给这名成员单设的本期上限；没单设的不算", num: true, value: (x) => x.own_ratio ?? null, render: (x) => (x.own_ratio === null || x.own_ratio === undefined ? h("span", { class: "muted" }, "不单设") : fmt.pct(x.own_ratio)) },
+            personal ? null : { key: "own_ratio", label: "占个人上限", title: "管理员给这名成员单设的本期上限；没单设的不算", num: true, value: (x) => x.own_ratio ?? null, render: (x) => (x.own_ratio === null || x.own_ratio === undefined ? h("span", { class: "muted" }, "不单设") : fmt.pct(x.own_ratio)) },
             { key: "requests", label: "请求", num: true, value: (x) => Number(x.requests) || 0, render: (x) => fmt.int(x.requests) },
-          ],
+          ].filter(Boolean),
         }),
+        { flush: true },
       ),
     ),
   );
 }
 
-// ─── 套餐与额度（含本期账单） ─────────────────────────────────────
-function panePlan(pane, d, reload) {
-  const t = d.tenant ?? {};
-  const T = api.T(t.tid);
-  add(
-    pane,
+// ─── 订阅与账单（A9 §4.3：买了什么、付多少、怎么调；原“订阅与开通”六张等权卡片 + 账单合成主次分明的五段） ───
+/** ① 订阅：一张卡讲清现状，三个常用改动放卡头 */
+function subscriptionPanel(t, d, reload) {
+  const e = editionOf(t);
+  const personal = e === "personal";
+  const left = daysLeft(t);
+  return panel(
+    "订阅",
     h(
       "div",
-      { class: "grid-2" },
-      panel(
-        "套餐与席位",
-        h(
-          "div",
-          { class: "stack-sm" },
-          facts([
-            ["套餐", t.plan?.label ?? "—"],
-            ["席位", `${fmt.int(t.seats)}（在用 ${fmt.int(t.seats_used)}）`],
-          ]),
-          // 第 71 批（B-7）：控制面改套餐要 tenant.manage（原先前端按 quota.manage 判）
-          h("div", { class: "btn-row" }, btn("改套餐或席位…", () => changePlan(t, reload, d), { disabled: !can("tenant.manage"), title: needs("tenant.manage") })),
-        ),
-      ),
-      panel(
-        "加量包",
-        h(
-          "div",
-          { class: "stack-sm" },
-          h("p", { class: "muted small" }, `本期已加量 ${t.boost_pct ? `+${t.boost_pct}%` : "0"}；加量费计入本期账单，下期自动失效。`),
-          ((row) => (planOptions().then(({ plans }) => {
-            const pl = plans.find((x) => x.id === t.plan?.id);
-            const seatFee = pl?.seat_price_cny ? Number(pl.seat_price_cny) * (Number(t.seats) || 1) : null;
-            const factor = Number(pl?.boost_price_factor ?? 1) || 1;
-            const extra = (p) => (t.unit === "cny" && Number.isFinite(Number(t.total)) ? ` · 本期额度 +${fmt.cny((Number(t.total) * p) / 100)}` : "");
-            clear(row, [25, 50, 100].map((p) => btn(`+${p}%${extra(p)}${seatFee !== null ? ` · 加量费 ${fmt.cny((seatFee * p * factor) / 100)}` : ""}`, () => boost(t, reload, p), { disabled: !can("quota.manage"), title: needs("quota.manage") })), seatFee === null ? h("span", { class: "muted small" }, "试用期不计费") : null);
-          }), row))(h("div", { class: "btn-row" }, [25, 50, 100].map((p) => btn(`+${p}%`, () => boost(t, reload, p), { disabled: !can("quota.manage"), title: needs("quota.manage") })))),
-        ),
-      ),
-      panel(
-        "上限",
-        h(
-          "div",
-          { class: "stack-sm" },
-          h("p", { class: "muted small" }, t.cap_pct ? `当前上限 ${t.cap_pct}%：用到本期额度的 ${t.cap_pct}% 即暂停。运营只能调低；调高或取消须律所管理员在客户端操作。` : "未设上限。运营可代设（只能设低于 100%）。"),
-          h(
-            "div",
-            { class: "btn-row" },
-            btn("代设上限…", async () => {
-              const r = await confirmAction({
-                title: "代设上限",
-                fields: [{ name: "cap_pct", label: "上限（%）", type: "number", min: 1, max: t.cap_pct || 99, value: t.cap_pct || 90, required: true }],
-                consequences: ["用到这个比例即暂停 AI（本机功能照常）；", "律所管理员能在客户端看到是运营设的，可自行调整。"],
-                validate: (v) => (!(v.cap_pct >= 1 && v.cap_pct <= (t.cap_pct || 99)) ? `须在 1–${t.cap_pct || 99} 之间` : null),
-                confirmLabel: "设上限",
-                run: (v) => api.post(`${T}/cap`, { cap_pct: v.cap_pct }),
-              });
-              if (r) (toast("已设上限"), reload());
-            }, { disabled: !can("quota.cap"), title: needs("quota.cap") }),
-          ),
-        ),
-      ),
-      panel(
-        "要求账号登录",
-        h(
-          "div",
-          { class: "stack-sm" },
-          h("p", { class: "muted small" }, t.accounts_required ? "已开：电脑须有有效登录才能用 AI；退出登录、停用账号、移除电脑约 15 秒内生效。" : "未开（旧租户）：电脑凭证书即可用 AI，不看登录。"),
-          h(
-            "div",
-            { class: "btn-row" },
-            btn(t.accounts_required ? "不再要求账号登录…" : "要求账号登录…", async () => {
-              const next = !t.accounts_required;
-              const r = await confirmAction({
-                title: next ? "要求账号登录" : "不再要求账号登录",
-                danger: !next,
-                consequences: next
-                  ? ["还没用账号登录的电脑，下次续签时被拒（AI 暂停，本机功能照常），律师在客户端登录后恢复；", "先确认成员都已建好账号。"]
-                  : ["电脑不再需要登录即可用 AI；", "停用账号、退出登录将不再能停掉这家客户的 AI 调用。"],
-                typeToConfirm: next ? undefined : t.tid,
-                typeLabel: "再输入一次租户编号以确认：",
-                confirmLabel: next ? "打开" : "关闭",
-                run: () => api.post(`${T}/accounts-required`, { required: next }),
-              });
-              if (r) (toast(next ? "已要求账号登录" : "已不再要求账号登录"), reload());
-            }, { kind: t.accounts_required ? "danger" : undefined, disabled: !can("tenant.manage"), title: needs("tenant.manage") }),
-          ),
-        ),
-      ),
+      { class: "sub-grid" },
+      facts([
+        ["版本", h("span", { title: EDITION[e].tip }, EDITION[e].label, h("small", { class: "muted" }, `　${EDITION[e].tip}`))],
+        ["套餐", t.plan?.label ?? "—"],
+        personal ? null : ["席位", `${fmt.int(t.seats)} 席（在用 ${fmt.int(t.seats_used)}）`],
+        ["状态", ((s) => stateCell(s.text, s.tone))(customerState(t))],
+      ]),
+      facts([
+        ["到期", h("span", {}, fmt.date(t.subscription_until), left !== null && t.status !== "terminated" ? h("small", { class: left <= 7 ? "tone-text-warn" : "muted" }, left < 0 ? `　已过期 ${-left} 天` : `　还有 ${left} 天`) : null)],
+        ["授权有效至", h("span", { title: "客户端拿到的许可按签到滚动签发（≤ 30 天），到订阅截止为止" }, fmt.date(d.license?.expires_at))],
+        ["开通", `${VIA[t.created_via] ?? "开通"} · ${fmt.date(t.created_at)}`],
+        personal ? null : ["新电脑", t.member_device_policy === "approve" ? "须团队管理员确认后才能登录" : "成员自己登录即可；接收团队共享事项前须管理员确认"],
+      ]),
     ),
+    {
+      actions: [
+        btn(personal ? "改套餐…" : "改套餐或席位…", () => changePlan(t, reload, d), { size: "sm", disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") }),
+        btn("续订…", () => renew(t, reload), { size: "sm", kind: "primary", disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") }),
+      ],
+    },
   );
 }
-/** 本期账单（第 72 批移到“用量与账单”页签） */
+/** ② 本期账单 */
 function billPanel(d) {
   const t = d.tenant ?? {};
   const b = d.bill;
-  return (
-    b
-      ? panel(
-          "本期账单",
-          h(
-            "div",
-            { class: "stack-sm" },
-            h("div", { class: "kpis" }, stat("本期应收", fmt.cny(b.revenue_cny), `席位费 ${fmt.cny(b.seat_fee_cny)} + 加量费 ${fmt.cny(b.boost_fee_cny)}`), stat("用量价值", fmt.cny(b.value_cny)), stat("模型成本", fmt.cny(b.cost_cny)), stat("毛利", fmt.cny(b.margin_cny), undefined, { tone: Number(b.margin_cny) < 0 ? "danger" : undefined })),
-            facts([
-              b.seat_price_cny === null || b.seat_price_cny === undefined ? ["席位费", "试用期不计费"] : ["席位 × 单价", `${fmt.int(b.seats)} × ${fmt.cny(b.seat_price_cny)}`],
-              ["加量", b.boost_pct ? `+${b.boost_pct}%（${fmt.cny(b.boost_fee_cny)}）` : "无"],
-              ["请求 / token", `${fmt.int(b.requests)} 次 / ${fmt.tokens(b.tokens)}`],
-            ]),
-          ),
-          { actions: btn("去计费页", () => go(`billing?q=${encodeURIComponent(t.tid)}`), { size: "sm" }) },
-        )
-      : new Set(d.hidden ?? []).has("billing")
-        ? note("本期账单只对有“查看账单”权限的人员显示。")
-        : null
-  );
-}
-/** 用量与账单：本期 / 历史 / 每日 / 按模型 / 按成员，加本期账单 */
-function paneUsageBill(pane, d) {
-  paneUsage(pane, d);
-  add(pane, billPanel(d));
-}
-const stat = (label, value, sub, o = {}) => h("div", { class: ["stat", o.tone && `tone-${o.tone}`] }, h("div", { class: "stat-label" }, label), h("div", { class: "stat-value num" }, value), sub ? h("div", { class: "stat-sub" }, sub) : null);
-
-// ─── 订阅与开通 ────────────────────────────────────────────────────
-function paneSubscription(pane, d, reload) {
-  const t = d.tenant ?? {};
-  const T = api.T(t.tid);
-  // 订阅在前，套餐 / 加量 / 上限 / 账号登录随后（原“套餐与额度”页签并入，第 72 批）
-  const planBox = h("div");
-  panePlan(planBox, d, reload);
-  add(
-    pane,
+  if (!b) return new Set(d.hidden ?? []).has("billing") ? panel("本期账单", note("本期账单只对有“查看账单”权限的人员显示。")) : null;
+  const trial = b.seat_price_cny === null || b.seat_price_cny === undefined;
+  return panel(
+    "本期账单",
     h(
       "div",
-      { class: "grid-2" },
-      panel("订阅", h("div", { class: "stack-sm" }, facts([["到期", fmt.date(t.subscription_until)], ["状态", t.status === "pending" && t.created_via === "self" ? badge(PENDING_SELF, "info") : tenantBadge(t.status)], ["授权有效至", fmt.date(d.license?.expires_at)]]), h("div", { class: "btn-row" }, btn("续订…", () => renew(t, reload), { disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") })))),
-      panel(
-        "类型与成员",
-        isPersonal(t)
-          ? facts([["类型", "个人空间（一人）"], ["说明", "个人律师可在客户端把工作室升级为团队（就地升级，事项、电脑不动）；升级后才能邀请同事"]])
-          : facts([["类型", "团队"], ["成员新电脑", t.member_device_policy === "approve" ? "须团队管理员确认后才能登录" : "成员自己登录即可；接收团队共享事项的电脑须管理员确认"], ["加成员", h("span", {}, "在“成员与席位”里", h("button", { type: "button", class: "link", onclick: () => go(`tenants/${encodeURIComponent(t.tid)}?tab=members`) }, "邀请成员"), "（运营代发团队邀请，对方凭码加入）")]]),
-      ),
+      { class: "stack-sm" },
+      h("div", { class: "kpis" }, stat("本期应收", trial && !Number(b.revenue_cny) ? "试用免费" : fmt.cny(b.revenue_cny), trial ? "席位没有定价：不收费" : `席位费 ${fmt.cny(b.seat_fee_cny)} + 加量费 ${fmt.cny(b.boost_fee_cny)}`), stat("用量价值", fmt.cny(b.value_cny), "售价 × 实测用量"), stat("模型成本", fmt.cny(b.cost_cny), "成本价 × 实测用量"), stat("毛利", fmt.cny(b.margin_cny), "应收 − 模型成本", { tone: Number(b.margin_cny) < 0 ? "danger" : undefined })),
+      facts([
+        trial ? ["席位费", "试用期不计费"] : ["席位 × 单价", `${fmt.int(b.seats)} × ${fmt.cny(b.seat_price_cny)}`],
+        ["加量", b.boost_pct ? `+${b.boost_pct}%（${fmt.cny(b.boost_fee_cny)}）` : "无"],
+        ["请求 / token", `${fmt.int(b.requests)} 次 / ${fmt.tokens(b.tokens)}`],
+      ]),
     ),
-    planBox,
-    t.created_via === "self" && !(d.activation_codes ?? []).length ? null : panel(
-      "创始开通码",
-      dataTable({
-        state: {},
-        rows: d.activation_codes ?? [],
-        empty: isPersonal(t) ? "个人客户自助注册开通，不用开通码" : "还没有发过开通码",
-        columns: [
-          { key: "id", label: "编号", render: (a) => mono(a.id) },
-          { key: "status", label: "状态", class: "nowrap", value: (a) => actStatus(a)[0], render: (a) => badge(...actStatus(a)) },
-          { key: "created_at", label: "发出", value: (a) => a.created_at ?? "", render: (a) => fmt.time(a.created_at) },
-          { key: "expires_at", label: "有效至", value: (a) => a.expires_at ?? "", render: (a) => fmt.time(a.expires_at) },
-          {
-            key: "_act",
-            label: "",
-            sortable: false,
-            class: "act",
-            render: (a) =>
-              rowMenu([
-                ["open", "pending", "claimed"].includes(a.status) && !actExpired(a)
-                  ? {
-                      label: "作废…",
-                      danger: true,
-                      disabled: !can("activation.issue"),
-                      title: needs("activation.issue"),
-                      onClick: async () => {
-                        const ok = await confirmAction({ title: "作废开通码", danger: true, consequences: ["这个码立即不能再用；已完成的开通不受影响。"], confirmLabel: "作废", run: () => api.post(`${T}/activation-codes/${api.seg(a.id)}/revoke`) });
-                        if (ok) (toast("已作废"), reload());
-                      },
-                    }
-                  : null,
-              ]),
-          },
-        ],
-      }),
-      { flush: true, actions: [can("activation.issue") ? null : h("span", { class: "muted small" }, "由开通专员发（与客户运营职责分离）"), btn("发创始开通码…", () => issueFounder(t, reload), { size: "sm", kind: t.status === "pending" && can("activation.issue") ? "primary" : undefined, disabled: !can("activation.issue"), title: can("activation.issue") ? undefined : "由开通专员发：与客户运营职责分离" })] },
+    { actions: h("button", { type: "button", class: "link small", onclick: () => go(`billing?q=${encodeURIComponent(t.tid)}`) }, "去计费页", icon("chevron")) },
+  );
+}
+const stat = (label, value, sub, o = {}) => h("div", { class: ["stat", o.tone && `tone-${o.tone}`] }, h("div", { class: "stat-label" }, label), h("div", { class: "stat-value num" }, value), sub ? h("div", { class: "stat-sub" }, sub) : null);
+/** ③ 额度与登录控制：加量、月度上限、要求账号登录（设置行：左说明、右控件） */
+function controlsPanel(t, reload) {
+  const T = api.T(t.tid);
+  const boostRow = h("div", { class: "btn-row" }, [25, 50, 100].map((p) => btn(`+${p}%`, () => boost(t, reload, p), { size: "sm", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })));
+  // 带上价格：席位费 × 加量% × 套餐系数；本期额度 + 总额度 × 加量%
+  planOptions().then(({ plans }) => {
+    const pl = plans.find((x) => x.id === t.plan?.id);
+    const seatFee = pl?.seat_price_cny ? Number(pl.seat_price_cny) * (Number(t.seats) || 1) : null;
+    const factor = Number(pl?.boost_price_factor ?? 1) || 1;
+    const extra = (p) => [t.unit === "cny" && Number.isFinite(Number(t.total)) ? `额度 +${fmt.cny((Number(t.total) * p) / 100, 0)}` : null, seatFee !== null ? `费用 ${fmt.cny((seatFee * p * factor) / 100)}` : null].filter(Boolean).join(" · ");
+    clear(boostRow, [25, 50, 100].map((p) => btn(`+${p}%${extra(p) ? `（${extra(p)}）` : ""}`, () => boost(t, reload, p), { size: "sm", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })), seatFee === null ? h("span", { class: "muted small" }, "试用期加量不收费") : null);
+  });
+  const setCap = async () => {
+    const r = await confirmAction({
+      title: "代设月度上限",
+      fields: [{ name: "cap_pct", label: "上限（%）", type: "number", min: 1, max: t.cap_pct || 99, value: t.cap_pct || 90, required: true }],
+      consequences: ["用到这个比例即暂停 AI（本机功能照常）；", "团队管理员能在客户端看到是运营设的，可自行调整。"],
+      validate: (v) => (!(v.cap_pct >= 1 && v.cap_pct <= (t.cap_pct || 99)) ? `须在 1–${t.cap_pct || 99} 之间` : null),
+      confirmLabel: "设上限",
+      run: (v) => api.post(`${T}/cap`, { cap_pct: v.cap_pct }),
+    });
+    if (r) (toast("已设上限"), reload());
+  };
+  const toggleLogin = async () => {
+    const next = !t.accounts_required;
+    const r = await confirmAction({
+      title: next ? "要求账号登录" : "不再要求账号登录",
+      danger: !next,
+      consequences: next
+        ? ["还没用账号登录的电脑，下次续签时被拒（AI 暂停，本机功能照常），律师在客户端登录后恢复；", "先确认成员都已建好账号。"]
+        : ["电脑不再需要登录即可用 AI；", "停用账号、退出登录将不再能停掉这家客户的 AI 调用。"],
+      typeToConfirm: next ? undefined : t.tid,
+      typeLabel: "再输入一次客户编号以确认：",
+      confirmLabel: next ? "打开" : "关闭",
+      run: () => api.post(`${T}/accounts-required`, { required: next }),
+    });
+    if (r) (toast(next ? "已要求账号登录" : "已不再要求账号登录"), reload());
+  };
+  return panel(
+    "额度与登录控制",
+    h(
+      "div",
+      { class: "settings" },
+      settingRow("加量", `本期已加量 ${t.boost_pct ? `+${t.boost_pct}%` : "0"}。按本期总额度的百分比加，费用计入本期账单，下期自动失效。`, boostRow),
+      settingRow("月度上限", t.cap_pct ? `当前 ${t.cap_pct}%：用到本期额度的 ${t.cap_pct}% 即暂停。运营只能调低；调高或取消由团队管理员在客户端操作。` : "未设：用满本期额度为止。运营可代设（低于 100%）。", h("div", { class: "btn-row" }, btn("代设上限…", setCap, { size: "sm", disabled: !can("quota.cap") || t.status === "terminated", title: needs("quota.cap") }))),
+      settingRow("要求账号登录", t.accounts_required ? "已开：电脑须有有效登录才能用 AI；退出登录、停用账号、移除电脑约 15 秒内生效。" : "未开（旧租户）：电脑凭证书即可用 AI，不看登录。", h("div", { class: "btn-row" }, btn(t.accounts_required ? "不再要求…" : "要求账号登录…", toggleLogin, { size: "sm", kind: t.accounts_required ? "danger" : undefined, disabled: !can("tenant.manage"), title: needs("tenant.manage") }))),
     ),
+  );
+}
+/** ④ 开通（运营开通的团队 / 律所版）：创始开通码；多张待使用时提示作废旧码 */
+function activationPanel(t, d, reload) {
+  const T = api.T(t.tid);
+  const codes = d.activation_codes ?? [];
+  if (t.created_via !== "ops" && !codes.length) return null;
+  const open = codes.filter(actOpen);
+  return panel(
+    "开通",
+    h(
+      "div",
+      { class: "stack-sm" },
+      t.root_enrolled
+        ? note("已完成开通：负责人已在电脑上用开通码开通（律所根已登记）。")
+        : h("div", { class: ["banner", open.length ? "info" : "warn"] }, icon("info"), h("span", { class: "spacer" }, open.length ? `开通码已发，等负责人在客户端登录页“使用开通码”完成开通。${open.length > 1 ? `现有 ${open.length} 张待使用：确认负责人用哪一张后，把其余的作废。` : ""}` : "还没发开通码：由开通专员发给负责人（与客户运营职责分离）。")),
+      codes.length
+        ? dataTable({
+            state: {},
+            rows: codes,
+            rowClass: (a) => (actOpen(a) ? "" : "dim"),
+            columns: [
+              { key: "id", label: "编号", render: (a) => mono(a.id) },
+              { key: "status", label: "状态", class: "nowrap", value: (a) => actStatus(a)[0], render: (a) => stateCell(...actStatus(a)) },
+              { key: "created_at", label: "发出", value: (a) => a.created_at ?? "", render: (a) => fmt.time(a.created_at) },
+              { key: "expires_at", label: "有效至", value: (a) => a.expires_at ?? "", render: (a) => fmt.time(a.expires_at) },
+              {
+                key: "_act",
+                label: "",
+                sortable: false,
+                class: "act",
+                render: (a) =>
+                  rowMenu([
+                    actOpen(a)
+                      ? {
+                          label: "作废…",
+                          danger: true,
+                          disabled: !can("activation.issue"),
+                          title: needs("activation.issue"),
+                          onClick: async () => {
+                            const ok = await confirmAction({ title: "作废开通码", danger: true, consequences: ["这个码立即不能再用；已完成的开通不受影响。"], confirmLabel: "作废", run: () => api.post(`${T}/activation-codes/${api.seg(a.id)}/revoke`) });
+                            if (ok) (toast("已作废"), reload());
+                          },
+                        }
+                      : null,
+                  ]),
+              },
+            ],
+          })
+        : null,
+    ),
+    { flush: false, actions: [can("activation.issue") ? null : h("span", { class: "muted small" }, "由开通专员发"), t.root_enrolled ? null : btn(open.length ? "重发开通码…" : "发创始开通码…", () => issueFounder(t, reload), { size: "sm", kind: !open.length && can("activation.issue") ? "primary" : undefined, disabled: !can("activation.issue"), title: can("activation.issue") ? undefined : "由开通专员发：与客户运营职责分离" })] },
+  );
+}
+function paneSubscription(pane, d, reload) {
+  const t = d.tenant ?? {};
+  add(
+    pane,
+    subscriptionPanel(t, d, reload),
+    activationPanel(t, d, reload),
+    billPanel(d),
+    controlsPanel(t, reload),
     dangerZone("危险操作", [
       {
         title: "终止订阅",
         desc: "终止后立即失效：全部电脑不能再用 AI，额度不再发放。客户本机数据不受影响；不可撤销。",
         action: btn("终止订阅…", async () => {
           const r = await confirmAction({
-            title: `终止 ${t.name ?? t.tid} 的订阅`,
+            title: `终止 ${customerName(t)} 的订阅`,
             danger: true,
             consequences: ["立即失效：全部电脑不能再用 AI（约 15 秒内生效）；", "本期账单照常出；用量记录保留；", "不可撤销：恢复须重新开通。"],
             typeToConfirm: t.tid,
-            typeLabel: "再输入一次租户编号以确认：",
+            typeLabel: "再输入一次客户编号以确认：",
             confirmLabel: "终止订阅",
-            run: () => api.post(`${T}/terminate`),
+            run: () => api.post(`${api.T(t.tid)}/terminate`),
           });
           if (r) (toast("已终止"), reload());
         }, { kind: "danger", disabled: !can("tenant.terminate") || t.status === "terminated", title: needs("tenant.terminate") }),
@@ -1175,4 +1302,4 @@ function paneLog(pane, d, _reload, o) {
 }
 
 // 供账号详情复用
-export { accountBadge, tenantState };
+export { accountBadge };

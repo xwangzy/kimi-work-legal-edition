@@ -11,7 +11,7 @@
  *       POST /v1/firm/seats/{aid}/assign|release；GET|POST /v1/team/invites[/{id}/revoke]；PUT /v1/firm/policy/member-device。
  */
 import * as api from "../api.js";
-import { CREATED_VIA, ctx, deviceCell, deviceStateCell, isMe, LIMIT_SOURCE, pageHead, pendingRow, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, UNSEATED_TIP, versionText, WS_STATUS, wsStatus, wsStatusCell } from "../domain.js";
+import { CREATED_VIA, ctx, departedAt, deviceCell, deviceStateCell, handoverCell, handoverOf, isMe, LIMIT_SOURCE, pageHead, pendingRow, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, UNSEATED_TIP, versionText, WS_STATUS, wsStatus, wsStatusCell } from "../domain.js";
 import { readOnly } from "./firm-overview.js";
 import { add, btn, clear, confirmAction, dataTable, facts, fmt, h, icon, load, matches, mono, openDrawer, panel, rowMenu, searchInput, segmented, settingRow, showSecret, stateCell, toast } from "../ui.js";
 
@@ -28,8 +28,8 @@ export function render(page) {
   page.append(head, h("div", { class: "banner info soft" }, icon("shield"), h("span", {}, h("b", {}, "事项内容只在成员电脑，控制台看不到。"), "这里只有成员、角色、席位、电脑与用量（不含任何事项、材料与对话）。")), tools, box, side);
   let data = null;
   const reload = () => {
-    load(box, () => api.get("/v1/firm/members"), (r) => ((data = r), draw()), "正在读取成员…");
-    drawSide(side, reload);
+    // 第 74 批：邀请表要知道谁已经是成员（同名邀请提示可撤销），成员读完再画邀请
+    load(box, () => api.get("/v1/firm/members"), (r) => ((data = r), draw(), drawSide(side, reload, new Set((Array.isArray(r) ? r : r.members ?? []).filter((m) => m.status !== "disabled").map((m) => m.name).filter(Boolean)))), "正在读取成员…");
   };
   const draw = () => {
     const members = Array.isArray(data) ? data : data.members ?? [];
@@ -86,8 +86,10 @@ export function render(page) {
           },
           { key: "seat", label: "席位", title: `${SEAT_NOTE}；${UNSEATED_TIP}`, value: (m) => (seatOf(m) ? 1 : 0), render: (m) => (m.status === "disabled" ? h("span", { class: "muted" }, "—") : seatOf(m) ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
           { key: "usage", label: "占本期额度", title: "本期用量 ÷ 本团队本期总额度", num: true, value: (m) => Number(m.usage?.used_ratio_of_firm) || 0, render: (m) => fmt.pct(m.usage?.used_ratio_of_firm) },
+          // 第 74 批（D-313 / D-316 占位）：云端给了交接状态或“已离开”才出这一列；读不到不显示
+          members.some((m) => handoverOf(m) || departedAt(m)) ? { key: "handover", label: "交接", sortable: false, render: (m) => handoverCell(m) } : null,
           { key: "_act", label: "", sortable: false, class: "act", render: (m) => rowMenu(memberActions(m, reload).menu, { aria: `操作：${m.name ?? m.email}` }) },
-        ],
+        ].filter(Boolean),
       }),
     );
   };
@@ -97,14 +99,14 @@ export function render(page) {
 const statusCell = (m) => (m.status === "disabled" ? wsStatusCell(m) : Number(m.locked_s) > 0 ? stateCell("已锁定", "warn", "登录失败次数过多，暂时锁定") : stateCell("正常", "ok"));
 
 // ─── 邀请与成员新电脑（页面下半部） ────────────────────────────────
-function drawSide(side, reload) {
+function drawSide(side, reload, memberNames) {
   const inv = h("div");
   clear(side, policyPanel(), panel("邀请", inv, { flush: true, sub: "邀请码只在生成时显示一次；未接受的可以撤销" }));
   load(
     inv,
     () => api.get("/v1/team/invites"),
     (r) =>
-      clear(inv, inviteTable(r.invites ?? [], { state: st.invTable, onRevoke: (x) => revokeInvite(x, reload), revokeTitle: readOnly() ? "只有团队管理员能操作" : undefined })),
+      clear(inv, inviteTable(r.invites ?? [], { state: st.invTable, onRevoke: (x) => revokeInvite(x, reload), revokeTitle: readOnly() ? "只有团队管理员能操作" : undefined, memberNames })),
     "正在读取邀请…",
   );
 }

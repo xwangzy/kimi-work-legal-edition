@@ -62,7 +62,7 @@ function draw(box, u, wsPanel) {
         { sub: u.period ? fmt.period(u.period) : undefined },
       ),
       panel(
-        isPersonalSpace() ? "本期额度" : "本所本期额度",
+        isPersonalSpace() ? "本期额度" : "团队本期额度",
         quotaCard({
           title: isPersonalSpace() ? "本期已用" : "全团队本期已用",
           ratio: firm.used_ratio ?? (firm.remaining_ratio !== undefined && firm.remaining_ratio !== null ? 1 - Number(firm.remaining_ratio) : null),

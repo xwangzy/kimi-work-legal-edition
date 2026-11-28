@@ -18,7 +18,7 @@ export function render(page, r) {
   // 第 72 批（D-306 第 5 条）：个人用户在“我的 · 用量”看同一页（#/me/usage）；团队管理员在“本所 · 用量”
   const sec = r.section === "me" ? "me" : "firm";
   st.sec = sec;
-  page.append(pageHead(sec === "me" ? "用量" : "本所用量", "逐请求只记用量，不含任何内容"), tabs, box);
+  page.append(pageHead(sec === "me" ? "用量" : "团队用量", "逐请求只记用量，不含任何内容"), tabs, box);
   const draw = () => {
     clear(tabs, tabBar([{ id: "summary", label: "汇总" }, { id: "records", label: "逐请求明细" }], st.view, (id) => {
       const want = id === "records" ? `#/${sec}/usage?view=records` : `#/${sec}/usage`;
@@ -75,7 +75,7 @@ function summary(box) {
               { key: "tokens", label: "token", num: true, value: (m) => Number(m.tokens ?? tokensOf(m)) || 0, render: (m) => h("span", { title: fmt.int(m.tokens ?? tokensOf(m)) }, fmt.tokens(m.tokens ?? tokensOf(m))) },
               { key: "value_cny", label: "金额", num: true, value: (m) => m.value_cny ?? null, render: (m) => fmt.cny(m.value_cny) },
               // 控制面 by_member 不带 share：用同一应答里的真实 token 算“占本所用量”（所选天数内），不另造数
-              { key: "share", label: "占本所用量", title: "所选天数内此人 token ÷ 全所 token", num: true, value: (m) => shareOf(m) ?? -1, render: (m) => fmt.pct(shareOf(m)) },
+              { key: "share", label: "占团队用量", title: "所选天数内此人 token ÷ 全团队 token", num: true, value: (m) => shareOf(m) ?? -1, render: (m) => fmt.pct(shareOf(m)) },
             ],
           }),
           { sub: "点一行看此人的明细", flush: true },
