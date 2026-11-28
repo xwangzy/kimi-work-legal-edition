@@ -258,13 +258,28 @@ jobs:
         run: node scripts/e2e/ui.mjs diagnose expect-ok
       # 第 72 批（D-300）：双端统一的实机证据——逐页截图（深浅）+ 窗口 / 设备像素比 / 实际渲染字体；
       # 再以 150% 缩放（--force-device-scale-factor=1.5，与 1080p 笔记本缺省缩放同一渲染比例）重开一次、同样截图，然后恢复 100% 继续后面的步骤
-      - name: 双端统一实机截图（100% 与 150%）
+      # 第 74 批（V48 D4，A10）：加 125% 一档；gallery 另记基线核对（对 macOS 表）、主区内容宽度、文字彩边与团队相关页（前置不满足时记跳过）；
+      # 100% 时打开搜索弹层整屏截一张，看右上角系统窗口控件浮层压在半透明遮罩上的样子（A10 §7）
+      - name: 双端统一实机截图（100%、125% 与 150%）
         if: inputs.entry != 'install-only'
-        timeout-minutes: 16
+        timeout-minutes: 24
         shell: pwsh
         run: |
           node scripts/e2e/ui.mjs gallery 100
           if ($LASTEXITCODE -ne 0) { Write-Output "::warning::gallery 100 未全部完成" }
+          node scripts/e2e/ui.mjs open-overlay
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $sb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $sbmp = New-Object System.Drawing.Bitmap $sb.Width, $sb.Height
+          $sg = [System.Drawing.Graphics]::FromImage($sbmp); $sg.CopyFromScreen($sb.Location, [System.Drawing.Point]::Empty, $sb.Size)
+          $sbmp.Save((Join-Path $env:KWL_E2E_OUT "00-桌面-弹层与窗口控件.png")); $sg.Dispose(); $sbmp.Dispose()
+          node scripts/e2e/ui.mjs close-overlays
+          Get-Process KimiWorkLegal -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+          Start-Sleep -Seconds 12
+          Start-Process $env:KWL_APP -ArgumentList "--remote-debugging-port=$env:KWL_CDP_PORT","--force-device-scale-factor=1.25"
+          node scripts/e2e/ui.mjs ready
+          node scripts/e2e/ui.mjs gallery 125
+          if ($LASTEXITCODE -ne 0) { Write-Output "::warning::gallery 125 未全部完成" }
           Get-Process KimiWorkLegal -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
           Start-Sleep -Seconds 12
           Start-Process $env:KWL_APP -ArgumentList "--remote-debugging-port=$env:KWL_CDP_PORT","--force-device-scale-factor=1.5"
