@@ -1,0 +1,36 @@
+{
+ "at": "2026-11-28T11:40:05.270Z",
+ "role": "mac",
+ "results": [
+  {
+   "step": "team-submit-review",
+   "ok": true,
+   "seconds": 8
+  },
+  {
+   "step": "team-await-signed",
+   "ok": true,
+   "seconds": 36
+  },
+  {
+   "step": "team-await-material",
+   "ok": true,
+   "seconds": 6
+  },
+  {
+   "step": "team-shots",
+   "ok": true,
+   "seconds": 29
+  },
+  {
+   "step": "gallery",
+   "ok": true,
+   "seconds": 56
+  },
+  {
+   "step": "team-report",
+   "ok": true,
+   "seconds": 0
+  }
+ ]
+}

@@ -1,0 +1,108 @@
+{
+ "facts": {
+  "inner": [
+   1440,
+   888
+  ],
+  "outer": [
+   1440,
+   888
+  ],
+  "screen_avail": [
+   800,
+   600
+  ],
+  "screen_pos": [
+   0,
+   0
+  ],
+  "dpr": 1,
+  "html_class": "frameless plat-darwin",
+  "body_font_family": "-apple-system, \"system-ui\", \"PingFang SC\", sans-serif",
+  "noto_500": false,
+  "noto_600": false,
+  "metrics_face": "unloaded",
+  "baseline_mismatch": [],
+  "icon_stroke": "1.5px",
+  "scrollbar_size": "0px"
+ },
+ "layout": {
+  "首页": {
+   "content_w": 1113,
+   "scrollbar_w": 15,
+   "scrolls": false
+  },
+  "方法库": {
+   "content_w": 1081,
+   "scrollbar_w": 15,
+   "scrolls": true
+  },
+  "问答": null,
+  "成果": {
+   "content_w": 1113,
+   "scrollbar_w": 15,
+   "scrolls": false
+  },
+  "期限提醒": {
+   "content_w": 1081,
+   "scrollbar_w": 15,
+   "scrolls": false
+  },
+  "设置-通用": {
+   "content_w": 1081,
+   "scrollbar_w": 15,
+   "scrolls": false
+  },
+  "设置-账号": {
+   "content_w": 1081,
+   "scrollbar_w": 15,
+   "scrolls": true
+  },
+  "设置-用量": {
+   "content_w": 1081,
+   "scrollbar_w": 15,
+   "scrolls": true
+  }
+ },
+ "text_chroma": 6.1,
+ "team": {
+  "团队": "已截：团队页、成员表",
+  "事项成员": "已截"
+ },
+ "fonts": {
+  "首页": {
+   "cjk span.top-notice-text「还没有生成恢复包：这台电」": "PingFang SC×26",
+   "latin text「Kimi Work」": "Inter ExtraBold（随包）×9"
+  },
+  "方法库": {
+   "cjk h1.page-title「方法库」": "PingFang SC×3"
+  },
+  "问答": {
+   "cjk h2「法律问答」": "PingFang SC×4"
+  },
+  "成果": {
+   "cjk h1.page-title「成果」": "PingFang SC×2",
+   "latin span「Word」": "PingFang SC×9，.SF NS×9"
+  },
+  "期限提醒": {
+   "cjk h1.page-title「期限提醒」": "PingFang SC×4"
+  },
+  "设置-通用": {
+   "cjk h1.page-title「设置」": "PingFang SC×2"
+  },
+  "设置-账号": {
+   "cjk h1.page-title「设置」": "PingFang SC×2",
+   "latin div.muted「d6-mac-17958」": ".SF NS×30"
+  },
+  "设置-用量": {
+   "cjk h1.page-title「设置」": "PingFang SC×2"
+  },
+  "侧栏": {
+   "cjk text「法律版」": "PingFang SC×3",
+   "latin text「Kimi Work」": "Inter ExtraBold（随包）×9"
+  },
+  "品牌": {
+   "sidebar": "Inter ExtraBold（随包）×9"
+  }
+ }
+}

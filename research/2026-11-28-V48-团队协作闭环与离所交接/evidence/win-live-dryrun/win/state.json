@@ -1,0 +1,102 @@
+{
+ "auth_first_screen": {
+  "form_ready_ms": 13,
+  "saw_skeleton": false,
+  "methods": [
+   "验证码登录",
+   "密码登录"
+  ],
+  "app_uptime_s": 0
+ },
+ "login_timing": [
+  {
+   "where": "activate",
+   "outcome": "in",
+   "click_to_result_ms": 725
+  }
+ ],
+ "team": {
+  "steps": {
+   "join": {
+    "ok": true,
+    "at": "2026-11-28T11:20:31.283Z",
+    "joined": true,
+    "click_to_team_ms": 7812,
+    "workspace": {
+     "kind": "team",
+     "name": "D6验收律师团队",
+     "role": "lawyer"
+    },
+    "seat": true
+   },
+   "share_request": {
+    "ok": true,
+    "at": "2026-11-28T11:20:34.605Z",
+    "state": "pending",
+    "code_file": "team-check-code.txt"
+   },
+   "share_confirmed": {
+    "ok": true,
+    "at": "2026-11-28T11:21:43.251Z",
+    "waited_ms": 54385,
+    "relay_blocked": "unknown",
+    "share_line": "团队共享 这台电脑已可接收团队共享事项（11 月 28 日 19:21 由Mac验收负责人确认） 同事之间同步：已开通 立即同步"
+   },
+   "matter_received": {
+    "ok": true,
+    "at": "2026-11-28T11:24:20.137Z",
+    "matter_id": "mat_57ae9a8c-4b02-47a9-acee-73be5db86119",
+    "waited_ms": 156742,
+    "my_role": "issuer",
+    "documents": 0,
+    "members_line": "M Mac验收负责人 负责人 W Windows验收律师 我 一起办"
+   },
+   "verify_names": {
+    "ok": true,
+    "at": "2026-11-28T11:38:14.465Z",
+    "artifact": "律师函.docx",
+    "status": "pending_review",
+    "painted": true,
+    "text_source": "preview_frame",
+    "names_expected": 2,
+    "names_found": 2,
+    "token_residue": 0,
+    "token_samples": [],
+    "flow": "Mac验收负责人提交 等你复核 签发",
+    "flow_hint": "Mac验收负责人交给你复核：核对后签发，或写一句意见退回。",
+    "waiting_for_me": true
+   },
+   "sign": {
+    "ok": true,
+    "at": "2026-11-28T11:38:25.284Z",
+    "artifact": "律师函.docx",
+    "status": "approved",
+    "approved_by": "你",
+    "flow": "Mac验收负责人提交 你复核 你签发"
+   },
+   "add_material": {
+    "ok": true,
+    "at": "2026-11-28T11:38:37.839Z",
+    "filename": "补充材料-微信催款截图文字（Windows律师补充）.txt",
+    "document_version_id": "docv_6325dff7-3b94-4aec-911c-1ac673a01062"
+   },
+   "shots_win": {
+    "ok": true,
+    "at": "2026-11-28T11:39:06.575Z",
+    "shots": [
+     "T90-win-团队-浅",
+     "T91-win-事项成员-浅",
+     "T92-win-复核页-浅",
+     "T90-win-团队-深",
+     "T91-win-事项成员-深",
+     "T92-win-复核页-深"
+    ]
+   }
+  },
+  "matter_id": "mat_57ae9a8c-4b02-47a9-acee-73be5db86119",
+  "artifact": {
+   "id": "artv_9e9bcf26-be75-4c6c-a259-32741659f2e9",
+   "filename": "律师函.docx"
+  }
+ }
+}

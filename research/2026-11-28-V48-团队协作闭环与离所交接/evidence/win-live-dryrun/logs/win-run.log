@@ -1,0 +1,112 @@
+[mac-peer 11:20:20] ▶ login-sms
+[e2e 11:20:20 +0s] 主窗口： Kimi Work 法律版 登录 验证码登录 密码登录 手机号 +86 短信验证码 获取验证码 刚发过验证码，请 10 秒后再获取 登录 还没有账号？注册 使用开通码 从备份恢复 登录只核对账号信息，你的案卷不会上传
+[e2e 11:20:20 +0s] 地址： http://127.0.0.1:5832/
+[e2e 11:20:20 +0s] 登录页首屏： {"form_ready_ms":10,"saw_skeleton":false,"methods":["验证码登录","密码登录"],"app_uptime_s":0}
+[e2e 11:20:20 +1s] 短信： 测试环境：验证码是 <码>
+[e2e 11:20:20 +1s] 已填入转交的短信验证码
+[e2e 11:20:20 +1s] 截图 登录-验证码已填.png
+[e2e 11:20:21 +1s] 验证码登录结果： in 725 ms
+[e2e 11:20:21 +1s] 截图 登录-验证码登录后.png
+[e2e 11:20:21 +1s] 阶段 login-sms 完成
+[mac-peer 11:20:21] ✔ login-sms（2 秒）
+[mac-peer 11:20:21] ▶ team-join
+[e2e 11:20:21 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 期限提醒 方法库 事项 还没有事项，新建一个 任务 还没有任务 W Windows验收律师 试用 Windows验收律师的工作室 · 个人 账号与设置 Kimi Work 法律版 上手清单 0 / 5 界面导览 收起 1 建事项 写下要做的事
+[e2e 11:20:21 +0s] 地址： http://127.0.0.1:5832/#/
+[e2e 11:20:23 +2s] 截图 T01a-填入团队邀请码.png
+[e2e 11:20:31 +9s] 截图 T01-加入团队后.png
+[e2e 11:20:31 +9s] 团队步骤 join：通过 {"joined":true,"click_to_team_ms":7812,"workspace":{"kind":"team","name":"D6验收律师团队","role":"lawyer"},"seat":true}
+[e2e 11:20:31 +9s] 阶段 team-join 完成
+[mac-peer 11:20:31] ✔ team-join（10 秒）
+[mac-peer 11:20:31] ▶ team-share-request
+[e2e 11:20:31 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 期限提醒 方法库 事项 还没有事项，新建一个 任务 还没有任务 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 Kimi Work 法律版 上手清单 0 / 5 界面导览 收起 1 建事项 写下要做的事，发送时建事项
+[e2e 11:20:31 +0s] 地址： http://127.0.0.1:5832/#/
+[e2e 11:20:34 +3s] 截图 T02-已申请接收团队共享事项.png
+[e2e 11:20:34 +3s] 核对码已写入 team-check-code.txt（12 位；日志与 state.json 不记号码本身）
+[e2e 11:20:34 +3s] 团队步骤 share_request：通过 {"state":"pending","code_file":"team-check-code.txt"}
+[e2e 11:20:34 +3s] 阶段 team-share-request 完成
+[mac-peer 11:20:34] 核对码已转交到 /private/tmp/claude-501/-Users-wangzeyu--claude-spares-spare-SZdxW4/3b82ab4b-bcba-4839-a123-9b5c51aafa8b/scratchpad/d6/relay/team-check.txt（模拟工作流上传预发布附件）
+[mac-peer 11:20:34] ✔ team-share-request（3 秒）
+[mac-peer 11:20:34] ▶ team-share-await
+[e2e 11:20:34 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 期限提醒 方法库 事项 还没有事项，新建一个 任务 还没有任务 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 设置 通用 文书与写作 账号 团队 套餐与用量 备份与安全 数据去向 团队 D6验收律师团队 团队 律师
+[e2e 11:20:34 +0s] 地址： http://127.0.0.1:5832/#/connections/team
+[e2e 11:21:43 +69s] 截图 T03-已可接收团队共享事项.png
+[e2e 11:21:43 +69s] 团队步骤 share_confirmed：通过 {"waited_ms":54385,"relay_blocked":"unknown","share_line":"团队共享 这台电脑已可接收团队共享事项（11 月 28 日 19:21 由Mac验收负责人确认） 同事之间同步：已开通 立即同步"}
+[e2e 11:21:43 +69s] 阶段 team-share-await 完成
+[mac-peer 11:21:43] ✔ team-share-await（69 秒）
+[mac-peer 11:21:43] ▶ team-await-matter
+[e2e 11:21:43 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 期限提醒 方法库 事项 还没有事项，新建一个 任务 还没有任务 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 设置 通用 文书与写作 账号 团队 套餐与用量 备份与安全 数据去向 团队 D6验收律师团队 团队 律师
+[e2e 11:21:43 +0s] 地址： http://127.0.0.1:5832/#/connections/team
+[e2e 11:24:14 +151s] 截图 T10-收到团队共享事项.png
+[e2e 11:24:20 +157s] 截图 T11-事项成员.png
+[e2e 11:24:20 +157s] 团队步骤 matter_received：通过 {"matter_id":"mat_57ae9a8c-4b02-47a9-acee-73be5db86119","waited_ms":156742,"my_role":"issuer","documents":0,"members_line":"M Mac验收负责人 负责人 W Windows验收律师 我 一起办"}
+[e2e 11:24:20 +157s] 阶段 team-await-matter 完成
+[mac-peer 11:24:20] ✔ team-await-matter（157 秒）
+[mac-peer 11:24:20] ▶ team-verify
+[e2e 11:24:20 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 还没有任务 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 事项 ›沈嘉禾诉顾承志买卖合同货款纠纷（团队共享… 沈嘉禾诉顾承志买
+[e2e 11:24:20 +0s] 地址： http://127.0.0.1:5832/#/matter/mat_57ae9a8c-4b02-47a9-acee-73be5db86119
+[e2e 11:38:14 +834s] 截图 T20-等你复核-预览.png
+[e2e 11:38:14 +834s] 团队步骤 verify_names：通过 {"artifact":"律师函.docx","status":"pending_review","painted":true,"text_source":"preview_frame","names_expected":2,"names_found":2,"token_residue":0,"token_samples":[],"flow":"Mac验收负责人提交 等你复核 签发","flow_hint":"Mac验收负责人交给你复核：核对后签发，或写一句意见退回。","waiting_for_me":true}
+[e2e 11:38:14 +834s] 阶段 team-verify 完成
+[mac-peer 11:38:14] ✔ team-verify（834 秒）
+[mac-peer 11:38:14] ▶ team-sign
+[e2e 11:38:14 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 1 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 成果 ›律师函 律师函 查看任务过程 下载 Word 导
+[e2e 11:38:14 +0s] 地址： http://127.0.0.1:5832/#/review/artv_9e9bcf26-be75-4c6c-a259-32741659f2e9
+[e2e 11:38:23 +9s] 截图 T21-签发前检查.png
+[e2e 11:38:25 +11s] 截图 T22-已签发.png
+[e2e 11:38:25 +11s] 团队步骤 sign：通过 {"artifact":"律师函.docx","status":"approved","approved_by":"你","flow":"Mac验收负责人提交 你复核 你签发"}
+[e2e 11:38:25 +11s] 阶段 team-sign 完成
+[mac-peer 11:38:25] ✔ team-sign（11 秒）
+[mac-peer 11:38:25] ▶ team-add-material
+[e2e 11:38:25 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 1 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 成果 ›律师函 律师函 查看任务过程 下载 Word 导
+[e2e 11:38:25 +0s] 地址： http://127.0.0.1:5832/#/review/artv_9e9bcf26-be75-4c6c-a259-32741659f2e9
+[e2e 11:38:32 +7s] 截图 T30-加了一份材料.png
+[e2e 11:38:37 +12s] 团队步骤 add_material：通过 {"filename":"补充材料-微信催款截图文字（Windows律师补充）.txt","document_version_id":"docv_6325dff7-3b94-4aec-911c-1ac673a01062"}
+[e2e 11:38:37 +12s] 阶段 team-add-material 完成
+[mac-peer 11:38:37] ✔ team-add-material（13 秒）
+[mac-peer 11:38:37] ▶ team-shots
+[e2e 11:38:38 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 设置 通用 文书与写作 账号 团队 套餐与用量 备份与安全 
+[e2e 11:38:38 +0s] 地址： http://127.0.0.1:5832/#/connections/team
+[e2e 11:38:41 +3s] 截图 T90-win-团队-浅.png
+[e2e 11:38:46 +9s] 截图 T91-win-事项成员-浅.png
+[e2e 11:38:51 +14s] 截图 T92-win-复核页-浅.png
+[e2e 11:38:54 +17s] 截图 T90-win-团队-深.png
+[e2e 11:39:00 +23s] 截图 T91-win-事项成员-深.png
+[e2e 11:39:05 +27s] 截图 T92-win-复核页-深.png
+[e2e 11:39:06 +29s] 团队步骤 shots_win：通过 {"shots":["T90-win-团队-浅","T91-win-事项成员-浅","T92-win-复核页-浅","T90-win-团队-深","T91-win-事项成员-深","T92-win-复核页-深"]}
+[e2e 11:39:06 +29s] 阶段 team-shots 完成
+[mac-peer 11:39:06] ✔ team-shots（29 秒）
+[mac-peer 11:39:06] ▶ gallery
+[e2e 11:39:06 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 Ctrl K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 W Windows验收律师 试用 D6验收律师团队 · 团队 账号与设置 还没有生成恢复包：这台电脑坏了或丢了，案卷就找不回。 去完成
+[e2e 11:39:06 +0s] 地址： http://127.0.0.1:5832/#/
+[e2e 11:39:06 +0s] 窗口与渲染（winsim%）： {"inner":[1440,888],"outer":[1440,888],"screen_avail":[800,600],"screen_pos":[0,0],"dpr":1,"html_class":"frameless plat-win32","body_font_family":"\"KWL Metrics\", \"Segoe UI Variable Text\", \"Segoe UI\", \"Noto Sans SC\", \"Microsoft YaHei UI\", sans-serif","noto_500":true,"noto_600":true,"metrics_face":"error","baseline_mismatch":["14px/1.25:13≠14","14px/1.5:15≠16","20px/1.25:19≠20","20px/1.75:24≠25","28px/1.25:27≠28","28px/1.75:34≠35"],"icon_stroke":"1.5px","scrollbar_size":"10px"}
+[e2e 11:39:06 +0s] ::warning::基线与 macOS 不一致 6 组：14px/1.25:13≠14，14px/1.5:15≠16，20px/1.25:19≠20，20px/1.75:24≠25，28px/1.25:27≠28，28px/1.75:34≠35
+[e2e 11:39:10 +4s] 截图 Gwinsim-首页-浅.png
+[e2e 11:39:14 +8s] 截图 Gwinsim-方法库-浅.png
+[e2e 11:39:18 +11s] 截图 Gwinsim-问答-浅.png
+[e2e 11:39:21 +15s] 截图 Gwinsim-成果-浅.png
+[e2e 11:39:25 +19s] 截图 Gwinsim-期限提醒-浅.png
+[e2e 11:39:29 +23s] 截图 Gwinsim-设置-通用-浅.png
+[e2e 11:39:33 +27s] 截图 Gwinsim-设置-账号-浅.png
+[e2e 11:39:36 +30s] 截图 Gwinsim-设置-用量-浅.png
+[e2e 11:39:46 +39s] 截图 Gwinsim-团队-浅.png
+[e2e 11:39:51 +45s] 截图 Gwinsim-事项成员-浅.png
+[e2e 11:39:51 +45s] 团队相关页（winsim%）： {"团队":"已截团队页；没有成员表（不是管理员或云端未下发）","事项成员":"已截"}
+[e2e 11:39:51 +45s] 主区内容宽度（winsim%）： {"首页":{"content_w":1128,"scrollbar_w":10,"scrolls":false},"方法库":{"content_w":1096,"scrollbar_w":10,"scrolls":true},"问答":null,"成果":{"content_w":1128,"scrollbar_w":10,"scrolls":false},"期限提醒":{"content_w":1096,"scrollbar_w":10,"scrolls":false},"设置-通用":{"content_w":1096,"scrollbar_w":10,"scrolls":false},"设置-账号":{"content_w":1096,"scrollbar_w":10,"scrolls":true},"设置-用量":{"content_w":1096,"scrollbar_w":10,"scrolls":true}} 文字彩边： 6
+[e2e 11:39:51 +45s] 实际渲染字体（winsim%）： {"首页":{"cjk span.top-notice-text「还没有生成恢复包：这台电」":"Noto Sans SC Thin（随包）×26","latin text「Kimi Work」":"Inter ExtraBold（随包）×9"},"方法库":{"cjk h1.page-title「方法库」":"Noto Sans SC Thin SemiBold（随包）×3"},"问答":{"cjk h2「法律问答」":"Noto Sans SC Thin SemiBold（随包）×4"},"成果":{"cjk h1.page-title「成果」":"Noto Sans SC Thin SemiBold（随包）×2","latin span「Word」":"Noto Sans SC Thin（随包）×17，PingFang SC×1"},"期限提醒":{"cjk h1.page-title「期限提醒」":"Noto Sans SC Thin SemiBold（随包）×4"},"设置-通用":{"cjk h1.page-title「设置」":"Noto Sans SC Thin SemiBold（随包）×2"},"设置-账号":{"cjk h1.page-title「设置」":"Noto Sans SC Thin SemiBold（随包）×2","latin div.muted「d6-win-17958」":"Noto Sans SC Thin（随包）×30"},"设置-用量":{"cjk h1.page-title「设置」":"Noto Sans SC Thin SemiBold（随包）×2"},"侧栏":{"cjk text「法律版」":"Noto Sans SC Thin SemiBold（随包）×3","latin text「Kimi Work」":"Inter ExtraBold（随包）×9"},"品牌":{"sidebar":"Inter ExtraBold（随包）×9"}}
+[e2e 11:39:54 +48s] 截图 Gwinsim-首页-深.png
+[e2e 11:39:57 +51s] 截图 Gwinsim-问答-深.png
+[e2e 11:40:00 +54s] 截图 Gwinsim-团队-深.png
+[e2e 11:40:02 +56s] 阶段 gallery 完成
+[mac-peer 11:40:02] ✔ gallery（56 秒）
+[mac-peer 11:40:02] ▶ team-report
+[e2e 11:40:02 +0s]   join：通过
+[e2e 11:40:02 +0s]   share_request：通过
+[e2e 11:40:02 +0s]   share_confirmed：通过
+[e2e 11:40:02 +0s]   matter_received：通过
+[e2e 11:40:02 +0s]   verify_names：通过
+[e2e 11:40:02 +0s]   sign：通过
+[e2e 11:40:02 +0s]   add_material：通过
+[e2e 11:40:02 +0s]   shots_win：通过
+[e2e 11:40:02 +0s] 阶段 team-report 完成
+[mac-peer 11:40:02] ✔ team-report（0 秒）
+[mac-peer 11:40:02] 小结： login-sms✔ team-join✔ team-share-request✔ team-share-await✔ team-await-matter✔ team-verify✔ team-sign✔ team-add-material✔ team-shots✔ gallery✔ team-report✔

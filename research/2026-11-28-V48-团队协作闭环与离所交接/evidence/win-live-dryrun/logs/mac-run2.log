@@ -1,0 +1,18 @@
+[mac-peer 11:21:26] ▶ team-confirm-share
+[e2e 11:21:26 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 还没有事项，新建一个 任务 还没有任务 M Mac验收负责人 试用 有 1 台电脑等你确认 账号与设置 设置 通用 文书与写作 账号 团队 套餐与用量 备份与安全 数据去向 审计与支持 团队 D6验收律师团队 团队 管理员 
+[e2e 11:21:26 +0s] 地址： http://127.0.0.1:5831/#/connections/team
+[e2e 11:21:26 +0s] 等待对侧转交成员电脑的核对码： file:…
+[e2e 11:21:29 +3s] 截图 M05a-电脑待确认-已填核对码.png
+[e2e 11:21:32 +6s] 截图 M05-已确认成员电脑.png
+[e2e 11:21:32 +6s] 团队步骤 confirm_share：通过 {"result":"已确认Windows验收律师的 Mac 电脑 · 第 1 台（19:21）；所内开通同事之间同步后，它即可收到团队共享事项"}
+[e2e 11:21:32 +6s] 阶段 team-confirm-share 完成
+[mac-peer 11:21:32] ✔ team-confirm-share（6 秒）
+[mac-peer 11:21:32] ▶ team-matter-create
+[e2e 11:21:32 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 还没有事项，新建一个 任务 还没有任务 M Mac验收负责人 试用 D6验收律师团队 · 团队 账号与设置 设置 通用 文书与写作 账号 团队 套餐与用量 备份与安全 数据去向 审计与支持 团队 D6验收律师团队 团队 管理
+[e2e 11:21:32 +0s] 地址： http://127.0.0.1:5831/#/connections/team
+[e2e 11:22:14 +42s] 截图 失败-团队-matter_create.png
+[e2e 11:22:14 +42s] 阶段 team-matter-create 失败： 团队步骤 matter_create 未通过：不能选“和同事一起办”：原因见截图
+[e2e 11:22:14 +42s] 截图 失败-team-matter-create.png
+[mac-peer 11:22:14] ✖ team-matter-create（42 秒）
+[mac-peer 11:22:14] 停在 team-matter-create。修好后续跑：node scripts/e2e/mac-peer.mjs run --role mac --from team-matter-create …（state.json 里的进度保留）
+[mac-peer 11:22:14] 小结： team-confirm-share✔ team-matter-create✖

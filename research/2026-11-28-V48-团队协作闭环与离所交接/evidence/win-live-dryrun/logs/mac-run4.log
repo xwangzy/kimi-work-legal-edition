@@ -1,0 +1,70 @@
+[mac-peer 11:37:50] ▶ team-submit-review
+[e2e 11:37:50 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 M Mac验收负责人 试用 D6验收律师团队 · 团队 账号与设置 成果 ›律师函 律师函 查看任务过程 下载 Word 导出 PDF 作为
+[e2e 11:37:50 +0s] 地址： http://127.0.0.1:5831/#/review/artv_9e9bcf26-be75-4c6c-a259-32741659f2e9
+[e2e 11:37:56 +7s] 截图 M20-交给谁复核.png
+[e2e 11:37:58 +8s] 截图 M21-已交给同事复核.png
+[e2e 11:37:58 +8s] 团队步骤 submit_review：通过 {"artifact":"律师函.docx","flow":"你提交 等Windows验收律师复核 签发"}
+[e2e 11:37:58 +8s] 阶段 team-submit-review 完成
+[mac-peer 11:37:58] ✔ team-submit-review（8 秒）
+[mac-peer 11:37:58] ▶ team-await-signed
+[e2e 11:37:58 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 M Mac验收负责人 试用 D6验收律师团队 · 团队 账号与设置 成果 ›律师函 律师函 查看任务过程 下载 Word 导出 PDF 作为
+[e2e 11:37:58 +0s] 地址： http://127.0.0.1:5831/#/review/artv_9e9bcf26-be75-4c6c-a259-32741659f2e9
+[e2e 11:38:34 +36s] 截图 M30-同事已签发.png
+[e2e 11:38:34 +36s] 团队步骤 signed_seen：通过 {"artifact":"律师函.docx","status":"approved","approved_by":"Windows验收律师","flow":"你提交 Windows验收律师复核 Windows验收律师签发"}
+[e2e 11:38:34 +36s] 阶段 team-await-signed 完成
+[mac-peer 11:38:34] ✔ team-await-signed（36 秒）
+[mac-peer 11:38:34] ▶ team-await-material
+[e2e 11:38:34 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 M Mac验收负责人 试用 D6验收律师团队 · 团队 账号与设置 成果 ›律师函 律师函 查看任务过程 下载 Word 导出 PDF 作为
+[e2e 11:38:34 +0s] 地址： http://127.0.0.1:5831/#/review/artv_9e9bcf26-be75-4c6c-a259-32741659f2e9
+[e2e 11:38:39 +6s] 截图 M31-收到同事加的材料.png
+[e2e 11:38:39 +6s] 团队步骤 material_seen：通过 {"filename":"补充材料-微信催款截图文字（Windows律师补充）.txt"}
+[e2e 11:38:39 +6s] 阶段 team-await-material 完成
+[mac-peer 11:38:39] ✔ team-await-material（6 秒）
+[mac-peer 11:38:39] ▶ team-shots
+[e2e 11:38:40 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 M Mac验收负责人 试用 D6验收律师团队 · 团队 账号与设置 事项 ›沈嘉禾诉顾承志买卖合同货款纠纷（团队共享… 沈嘉禾诉顾承志买卖合
+[e2e 11:38:40 +0s] 地址： http://127.0.0.1:5831/#/matter/mat_57ae9a8c-4b02-47a9-acee-73be5db86119
+[e2e 11:38:43 +3s] 截图 T90-mac-团队-浅.png
+[e2e 11:38:49 +9s] 截图 T91-mac-事项成员-浅.png
+[e2e 11:38:53 +14s] 截图 T92-mac-复核页-浅.png
+[e2e 11:38:56 +17s] 截图 T90-mac-团队-深.png
+[e2e 11:39:02 +23s] 截图 T91-mac-事项成员-深.png
+[e2e 11:39:07 +27s] 截图 T92-mac-复核页-深.png
+[e2e 11:39:08 +29s] 团队步骤 shots_mac：通过 {"shots":["T90-mac-团队-浅","T91-mac-事项成员-浅","T92-mac-复核页-浅","T90-mac-团队-深","T91-mac-事项成员-深","T92-mac-复核页-深"]}
+[e2e 11:39:08 +29s] 阶段 team-shots 完成
+[mac-peer 11:39:08] ✔ team-shots（29 秒）
+[mac-peer 11:39:08] ▶ gallery
+[e2e 11:39:08 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 M Mac验收负责人 试用 D6验收律师团队 · 团队 账号与设置 还没有生成恢复包：这台电脑坏了或丢了，案卷就找不回。 去完成 → 明天提
+[e2e 11:39:08 +0s] 地址： http://127.0.0.1:5831/#/
+[e2e 11:39:08 +0s] 窗口与渲染（mac%）： {"inner":[1440,888],"outer":[1440,888],"screen_avail":[800,600],"screen_pos":[0,0],"dpr":1,"html_class":"frameless plat-darwin","body_font_family":"-apple-system, \"system-ui\", \"PingFang SC\", sans-serif","noto_500":false,"noto_600":false,"metrics_face":"unloaded","baseline_mismatch":[],"icon_stroke":"1.5px","scrollbar_size":"0px"}
+[e2e 11:39:12 +4s] 截图 Gmac-首页-浅.png
+[e2e 11:39:16 +8s] 截图 Gmac-方法库-浅.png
+[e2e 11:39:20 +11s] 截图 Gmac-问答-浅.png
+[e2e 11:39:23 +15s] 截图 Gmac-成果-浅.png
+[e2e 11:39:27 +19s] 截图 Gmac-期限提醒-浅.png
+[e2e 11:39:31 +23s] 截图 Gmac-设置-通用-浅.png
+[e2e 11:39:35 +26s] 截图 Gmac-设置-账号-浅.png
+[e2e 11:39:39 +30s] 截图 Gmac-设置-用量-浅.png
+[e2e 11:39:48 +39s] 截图 Gmac-团队-浅.png
+[e2e 11:39:48 +40s] 截图 Gmac-团队-成员表-浅.png
+[e2e 11:39:54 +46s] 截图 Gmac-事项成员-浅.png
+[e2e 11:39:54 +46s] 团队相关页（mac%）： {"团队":"已截：团队页、成员表","事项成员":"已截"}
+[e2e 11:39:54 +46s] 主区内容宽度（mac%）： {"首页":{"content_w":1113,"scrollbar_w":15,"scrolls":false},"方法库":{"content_w":1081,"scrollbar_w":15,"scrolls":true},"问答":null,"成果":{"content_w":1113,"scrollbar_w":15,"scrolls":false},"期限提醒":{"content_w":1081,"scrollbar_w":15,"scrolls":false},"设置-通用":{"content_w":1081,"scrollbar_w":15,"scrolls":false},"设置-账号":{"content_w":1081,"scrollbar_w":15,"scrolls":true},"设置-用量":{"content_w":1081,"scrollbar_w":15,"scrolls":true}} 文字彩边： 6.1
+[e2e 11:39:54 +46s] 实际渲染字体（mac%）： {"首页":{"cjk span.top-notice-text「还没有生成恢复包：这台电」":"PingFang SC×26","latin text「Kimi Work」":"Inter ExtraBold（随包）×9"},"方法库":{"cjk h1.page-title「方法库」":"PingFang SC×3"},"问答":{"cjk h2「法律问答」":"PingFang SC×4"},"成果":{"cjk h1.page-title「成果」":"PingFang SC×2","latin span「Word」":"PingFang SC×9，.SF NS×9"},"期限提醒":{"cjk h1.page-title「期限提醒」":"PingFang SC×4"},"设置-通用":{"cjk h1.page-title「设置」":"PingFang SC×2"},"设置-账号":{"cjk h1.page-title「设置」":"PingFang SC×2","latin div.muted「d6-mac-17958」":".SF NS×30"},"设置-用量":{"cjk h1.page-title「设置」":"PingFang SC×2"},"侧栏":{"cjk text「法律版」":"PingFang SC×3","latin text「Kimi Work」":"Inter ExtraBold（随包）×9"},"品牌":{"sidebar":"Inter ExtraBold（随包）×9"}}
+[e2e 11:39:57 +49s] 截图 Gmac-首页-深.png
+[e2e 11:40:00 +52s] 截图 Gmac-问答-深.png
+[e2e 11:40:03 +55s] 截图 Gmac-团队-深.png
+[e2e 11:40:05 +56s] 阶段 gallery 完成
+[mac-peer 11:40:05] ✔ gallery（56 秒）
+[mac-peer 11:40:05] ▶ team-report
+[e2e 11:40:05 +0s]   upgrade：通过
+[e2e 11:40:05 +0s]   relay_enable：通过
+[e2e 11:40:05 +0s]   invite：通过
+[e2e 11:40:05 +0s]   confirm_share：通过
+[e2e 11:40:05 +0s]   matter_create：通过
+[e2e 11:40:05 +0s]   submit_review：通过
+[e2e 11:40:05 +0s]   signed_seen：通过
+[e2e 11:40:05 +0s]   material_seen：通过
+[e2e 11:40:05 +0s]   shots_mac：通过
+[e2e 11:40:05 +0s] 阶段 team-report 完成
+[mac-peer 11:40:05] ✔ team-report（0 秒）
+[mac-peer 11:40:05] 小结： team-submit-review✔ team-await-signed✔ team-await-material✔ team-shots✔ gallery✔ team-report✔

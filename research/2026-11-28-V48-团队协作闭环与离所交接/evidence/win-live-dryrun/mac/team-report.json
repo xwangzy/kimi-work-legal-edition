@@ -1,0 +1,79 @@
+{
+ "at": "2026-11-28T11:40:05.267Z",
+ "required": [
+  "upgrade",
+  "relay_enable",
+  "invite",
+  "confirm_share",
+  "matter_create",
+  "submit_review",
+  "signed_seen",
+  "material_seen"
+ ],
+ "steps": {
+  "upgrade": {
+   "ok": true,
+   "at": "2026-11-28T11:16:53.940Z",
+   "workspace": {
+    "kind": "team",
+    "name": "D6验收律师团队",
+    "role": "admin"
+   }
+  },
+  "relay_enable": {
+   "ok": true,
+   "at": "2026-11-28T11:16:58.323Z",
+   "state": "已开通 · 12 月 28 日前有效"
+  },
+  "invite": {
+   "ok": true,
+   "at": "2026-11-28T11:17:01.687Z",
+   "member_name": "Windows验收律师",
+   "code_file": "team-invite.txt"
+  },
+  "confirm_share": {
+   "ok": true,
+   "at": "2026-11-28T11:21:32.304Z",
+   "result": "已确认Windows验收律师的 Mac 电脑 · 第 1 台（19:21）；所内开通同事之间同步后，它即可收到团队共享事项"
+  },
+  "matter_create": {
+   "ok": true,
+   "at": "2026-11-28T11:24:19.106Z",
+   "matter_id": "mat_57ae9a8c-4b02-47a9-acee-73be5db86119",
+   "member": "Windows验收律师",
+   "role": "issuer",
+   "materials_added": 1
+  },
+  "submit_review": {
+   "ok": true,
+   "at": "2026-11-28T11:37:58.356Z",
+   "artifact": "律师函.docx",
+   "flow": "你提交 等Windows验收律师复核 签发"
+  },
+  "signed_seen": {
+   "ok": true,
+   "at": "2026-11-28T11:38:34.203Z",
+   "artifact": "律师函.docx",
+   "status": "approved",
+   "approved_by": "Windows验收律师",
+   "flow": "你提交 Windows验收律师复核 Windows验收律师签发"
+  },
+  "material_seen": {
+   "ok": true,
+   "at": "2026-11-28T11:38:39.969Z",
+   "filename": "补充材料-微信催款截图文字（Windows律师补充）.txt"
+  },
+  "shots_mac": {
+   "ok": true,
+   "at": "2026-11-28T11:39:08.674Z",
+   "shots": [
+    "T90-mac-团队-浅",
+    "T91-mac-事项成员-浅",
+    "T92-mac-复核页-浅",
+    "T90-mac-团队-深",
+    "T91-mac-事项成员-深",
+    "T92-mac-复核页-深"
+   ]
+  }
+ }
+}

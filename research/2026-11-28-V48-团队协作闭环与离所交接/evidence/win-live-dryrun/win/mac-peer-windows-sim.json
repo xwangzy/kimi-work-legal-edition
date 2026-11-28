@@ -1,0 +1,61 @@
+{
+ "at": "2026-11-28T11:40:02.581Z",
+ "role": "windows-sim",
+ "results": [
+  {
+   "step": "login-sms",
+   "ok": true,
+   "seconds": 2
+  },
+  {
+   "step": "team-join",
+   "ok": true,
+   "seconds": 10
+  },
+  {
+   "step": "team-share-request",
+   "ok": true,
+   "seconds": 3
+  },
+  {
+   "step": "team-share-await",
+   "ok": true,
+   "seconds": 69
+  },
+  {
+   "step": "team-await-matter",
+   "ok": true,
+   "seconds": 157
+  },
+  {
+   "step": "team-verify",
+   "ok": true,
+   "seconds": 834
+  },
+  {
+   "step": "team-sign",
+   "ok": true,
+   "seconds": 11
+  },
+  {
+   "step": "team-add-material",
+   "ok": true,
+   "seconds": 13
+  },
+  {
+   "step": "team-shots",
+   "ok": true,
+   "seconds": 29
+  },
+  {
+   "step": "gallery",
+   "ok": true,
+   "seconds": 56
+  },
+  {
+   "step": "team-report",
+   "ok": true,
+   "seconds": 0
+  }
+ ]
+}

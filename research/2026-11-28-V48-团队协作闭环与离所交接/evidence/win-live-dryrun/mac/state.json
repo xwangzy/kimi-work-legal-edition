@@ -1,0 +1,169 @@
+{
+ "auth_first_screen": {
+  "form_ready_ms": 24,
+  "saw_skeleton": false,
+  "methods": [
+   "验证码登录",
+   "密码登录"
+  ],
+  "app_uptime_s": 0
+ },
+ "register_timing": {
+  "outcome": "in",
+  "click_to_result_ms": 920,
+  "phases": [
+   {
+    "at_ms": 29,
+    "text": "正在注册…"
+   },
+   {
+    "at_ms": 234,
+    "text": "正在打开…"
+   }
+  ]
+ },
+ "team": {
+  "steps": {
+   "upgrade": {
+    "ok": true,
+    "at": "2026-11-28T11:16:53.940Z",
+    "workspace": {
+     "kind": "team",
+     "name": "D6验收律师团队",
+     "role": "admin"
+    }
+   },
+   "relay_enable": {
+    "ok": true,
+    "at": "2026-11-28T11:16:58.323Z",
+    "state": "已开通 · 12 月 28 日前有效"
+   },
+   "invite": {
+    "ok": true,
+    "at": "2026-11-28T11:17:01.687Z",
+    "member_name": "Windows验收律师",
+    "code_file": "team-invite.txt"
+   },
+   "confirm_share": {
+    "ok": true,
+    "at": "2026-11-28T11:21:32.304Z",
+    "result": "已确认Windows验收律师的 Mac 电脑 · 第 1 台（19:21）；所内开通同事之间同步后，它即可收到团队共享事项"
+   },
+   "matter_create": {
+    "ok": true,
+    "at": "2026-11-28T11:24:19.106Z",
+    "matter_id": "mat_57ae9a8c-4b02-47a9-acee-73be5db86119",
+    "member": "Windows验收律师",
+    "role": "issuer",
+    "materials_added": 1
+   },
+   "submit_review": {
+    "ok": true,
+    "at": "2026-11-28T11:37:58.356Z",
+    "artifact": "律师函.docx",
+    "flow": "你提交 等Windows验收律师复核 签发"
+   },
+   "signed_seen": {
+    "ok": true,
+    "at": "2026-11-28T11:38:34.203Z",
+    "artifact": "律师函.docx",
+    "status": "approved",
+    "approved_by": "Windows验收律师",
+    "flow": "你提交 Windows验收律师复核 Windows验收律师签发"
+   },
+   "material_seen": {
+    "ok": true,
+    "at": "2026-11-28T11:38:39.969Z",
+    "filename": "补充材料-微信催款截图文字（Windows律师补充）.txt"
+   },
+   "shots_mac": {
+    "ok": true,
+    "at": "2026-11-28T11:39:08.674Z",
+    "shots": [
+     "T90-mac-团队-浅",
+     "T91-mac-事项成员-浅",
+     "T92-mac-复核页-浅",
+     "T90-mac-团队-深",
+     "T91-mac-事项成员-深",
+     "T92-mac-复核页-深"
+    ]
+   },
+   "cleanup": {
+    "ok": true,
+    "at": "2026-11-28T11:40:54.638Z",
+    "purged": true,
+    "relay_copy": "中软上的加密副本 联网后自动删除 律所的恢复托管 待删除 已发给 AI 和联网检索的内容（已换成代号） 无法撤回 电脑与律所"
+   }
+  },
+  "matter_id": "mat_57ae9a8c-4b02-47a9-acee-73be5db86119",
+  "matter_title": "沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收）",
+  "submitted": {
+   "id": "artv_9e9bcf26-be75-4c6c-a259-32741659f2e9",
+   "filename": "律师函.docx"
+  }
+ },
+ "matter_id": "mat_57ae9a8c-4b02-47a9-acee-73be5db86119",
+ "run_id": "run_a76bb616-09c3-47b3-ad98-eed14cf85557",
+ "card": "demand-lit",
+ "artifacts": [
+  {
+   "id": "artv_aee57e3d-e5ad-4191-b5bd-59c23452c5e5",
+   "filename": "草稿-2026-11-28.md",
+   "kind": "a1_agent_draft",
+   "status": "draft",
+   "version": 1,
+   "is_latest": true
+  },
+  {
+   "id": "artv_d97857e2-aab7-4477-abc9-47007ddfd395",
+   "filename": "独立复核意见-律师函.md",
+   "kind": "a1_review_note",
+   "status": "draft",
+   "version": 1,
+   "is_latest": true
+  },
+  {
+   "id": "artv_9e9bcf26-be75-4c6c-a259-32741659f2e9",
+   "filename": "律师函.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 1,
+   "is_latest": true
+  },
+  {
+   "id": "artv_322aac28-3da0-4d53-95af-5e9bdb8fd99b",
+   "filename": "依据与发送前核对-茶叶货款催收.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 2,
+   "is_latest": true
+  },
+  {
+   "id": "artv_62f3b4ac-1d15-46b6-9991-40848f08542e",
+   "filename": "依据与发送前核对-茶叶货款催收.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 1,
+   "is_latest": false
+  },
+  {
+   "id": "artv_f3ee4f54-589d-4f06-8665-00ad602aaaea",
+   "filename": "金额测算-茶叶货款-截至2026-11-28.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 2,
+   "is_latest": true
+  },
+  {
+   "id": "artv_183f8667-e428-4d97-8360-e69797265e38",
+   "filename": "金额测算-茶叶货款-截至2026-11-28.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 1,
+   "is_latest": false
+  }
+ ],
+ "run_status": "succeeded",
+ "run_hash": "#/run/run_a76bb616-09c3-47b3-ad98-eed14cf85557/mat_57ae9a8c-4b02-47a9-acee-73be5db86119",
+ "run_minutes": 12
+}

@@ -27,6 +27,13 @@
  *                                      第 74 批加基线核对（对 macOS 表）、主区内容宽度、文字彩边、团队相关页（前置不满足时记跳过）
  *   open-overlay / close-overlays      第 74 批：打开搜索弹层停住（供整屏截图看窗口控件浮层压在遮罩上的样子）/ 关掉
  *   winfacts [标签]                    第 72 批：记一次窗口事实（尺寸、位置、工作区、DPR、是否铺满工作区）
+ * 第 74 批（V48 D6）团队共享两机验收（方案见 research/2026-11-28-V48-团队协作闭环与离所交接/16-Windows线上团队共享实机方案.md；结论写进 state.json 的 team.steps）：
+ *   成员（Windows 实机）：team-join（KWL_TEAM_INVITE）→ team-share-request（核对码写 team-check-code.txt）→ team-share-await [分钟]
+ *     → team-await-matter [分钟]（KWL_TEAM_MATTER_TITLE）→ team-verify [分钟]（KWL_EXPECT_PARTY_NAME：预览是真名、流程条“等你复核”）
+ *     → team-sign → team-add-material [文件]（KWL_TEAM_MATERIAL）→ team-shots [标签] → team-report（不连界面，汇总）
+ *   负责人 / 管理员（Mac，scripts/e2e/mac-peer.mjs 按顺序调用）：team-upgrade（KWL_TEAM_NAME）→ team-relay-enable → team-invite（KWL_TEAM_MEMBER_NAME；码写 team-invite.txt）
+ *     → team-confirm-share [分钟]（KWL_TEAM_CHECK_RELAY）→ team-matter-create <卡片> → task <卡片>（KWL_MATTER_ID）→ team-submit-review
+ *     → team-await-signed [分钟] → team-await-material [分钟]（KWL_TEAM_PEER_MATERIAL）→ team-shots mac；验收后手动 team-cleanup
  * 保存对话框：Windows 上由 scripts/e2e/win-save-dialog.ps1 按 $KWL_E2E_OUT/next-save-path.txt 填路径并点“保存”；
  * macOS 上没有辅助功能权限时由人点“存储”（脚本等文件出现，最多 5 分钟）。
  */
@@ -81,8 +88,10 @@ async function connect() {
   throw lastErr;
 }
 
-const { page } = await connect();
-page.setDefaultTimeout(20000);
+// 第 74 批（D6）：team-report 只读证据目录、不连界面（工作流最后一步汇总团队共享各步结论）
+const OFFLINE_PHASES = new Set(["team-report"]);
+const { page } = OFFLINE_PHASES.has(process.argv[2]) ? { page: null } : await connect();
+page?.setDefaultTimeout(20000);
 const text = () => page.evaluate(() => document.body.innerText);
 const inv = (method, params = {}) =>
   page.evaluate(
@@ -117,7 +126,11 @@ async function until(fn, ms, step = 1000, what = "条件") {
  * 截图（第 64 批隐私修复）：截图会作为构件上传，公开仓库里任何人可下载——截图前把手机号、验证码、密码与邮箱输入框遮成圆点
  * （只改显示，不改值；截完即撤），页面里出现的完整手机号文字也换成打码形式。此前“登录-验证码已填”等截图里有完整手机号。
  */
-const SHOT_MASK_CSS = 'input[type="tel"],input[autocomplete="one-time-code"],input[type="password"],input[type="email"]{-webkit-text-security:disc !important;}';
+// 第 74 批（D6）：团队邀请码输入框、核对码输入框一并遮成圆点；页面上显示的团队邀请码与“接收团队共享”核对码换成圆点占位
+// （码经预发布附件 / 本机文件传递，截图里只需看出“这里有一串码”；模糊处理仍能认出几位，不用）
+const SHOT_MASK_CSS =
+  'input[type="tel"],input[autocomplete="one-time-code"],input[type="password"],input[type="email"],input.ws-join-input,input.members-code-input{-webkit-text-security:disc !important;}' +
+  '.invite-code,.share-code{font-size:0 !important;}.share-code::after{content:"••• ••• ••• •••";font-size:16px;}.invite-code::after{content:"••••-••••-••••-••••";font-size:22px;}';
 const shot = async (name) => {
   const p = join(OUT, `${name}.png`);
   const masked = await page
@@ -275,12 +288,13 @@ async function register() {
     const hint = await until(async () => {
       const t = await text();
       // 第 70 批：手机号已注册时云端在发码前就拒绝（不发短信，phone_taken）——原来认不出这句，要等满 30 秒才报“等待超时”
-      const m = t.match(/验证码已发送到\s*\S+|测试环境：验证码是\s*\d+|验证码没有发出[^\n]*|发送太频繁[^\n]*|秒后再重新获取[^\n]*|这个手机号已注册[^\n]*/);
+      // 第 74 批（D6）：“刚发过验证码，请 60 秒后再获取”（同一来源 60 秒内再发）也认，原来要等满 30 秒才报“等待超时”
+      const m = t.match(/验证码已发送到\s*\S+|测试环境：验证码是\s*\d+|验证码没有发出[^\n]*|发送太频繁[^\n]*|秒后再重新获取[^\n]*|刚发过验证码[^\n]*|这个手机号已注册[^\n]*/);
       return m ? m[0] : null;
     }, 30000, 500, "短信发送结果");
     log("短信：", hint.replace(/\d{4,}/g, "<码>"));
     if (/已注册/.test(hint)) throw new Error(`这个手机号在线上已注册（云端没有发码）：注册要换一个没注册过的号码，或改用 entry=login-sms。${hint}`);
-    if (/没有发出|太频繁|秒后再重新获取/.test(hint)) throw new Error(`短信没有发出：${hint}`);
+    if (/没有发出|太频繁|秒后再重新获取|刚发过验证码/.test(hint)) throw new Error(`短信没有发出：${hint}`);
     let sms = (hint.match(/测试环境：验证码是\s*(\d+)/) ?? [])[1] ?? "";
     if (!sms) sms = await waitSmsCode(sendAt);
     await page.locator('input[autocomplete="one-time-code"]').fill(sms);
@@ -1039,6 +1053,894 @@ async function usage() {
   await shot("17-套餐与用量");
 }
 
+// ── 第 74 批（V48 D6）：团队共享两机验收——Windows 实机（成员）与 Mac（团队负责人 / 管理员）共用的阶段 ──────────────
+// 方案：research/2026-11-28-V48-团队协作闭环与离所交接/16-Windows线上团队共享实机方案.md。
+// 只经真实界面操作；读状态、核对结果时只调只读方法（workspaces.list、kernel.status、team.deviceShare.status、relay.status、team.roster、
+// matters.list / matters.get、artifacts.list、artifacts.render_html、review.completeness、control_plane.status）。
+// 每一步把结论写进 state.json 的 team.steps.<步>（ok / why / 证据文件名），team-report 汇总；码（团队邀请码、核对码）只进本机文件，不进日志与 state.json。
+const teamSt = () => (state.team ??= { steps: {} });
+const teamMark = (step, ok, extra = {}) => {
+  teamSt().steps[step] = { ok, at: new Date().toISOString(), ...extra };
+  saveState();
+};
+/** 团队步骤统一出口：成功记 ok；失败记可读原因、截一张“失败-团队-<步>”，再抛出（工作流里该步 continue-on-error，后面不依赖它的步骤照常跑）。 */
+async function teamStep(step, fn) {
+  try {
+    const extra = (await fn()) ?? {};
+    teamMark(step, true, extra);
+    log(`团队步骤 ${step}：通过`, JSON.stringify(extra).slice(0, 400));
+  } catch (e) {
+    const why = mask(String(e?.message ?? e)).slice(0, 400);
+    teamMark(step, false, { why });
+    await shot(`失败-团队-${step}`).catch(() => {});
+    throw new Error(`团队步骤 ${step} 未通过：${why}`);
+  }
+}
+// 同事电脑上没还原的当事人代号（如〔自然人·WFY7S1〕）
+const TOKEN_RE = /〔[^〕\n]{0,24}[·・]\s*[A-Z0-9]{4,10}\s*〕/g;
+const wsNow = async () => {
+  const r = await inv("workspaces.list");
+  return r.ok ? (r.result?.current ?? null) : null;
+};
+const wsBrief = (w) => (w ? { kind: w.kind ?? null, name: w.name ?? null, role: w.role ?? null } : null);
+async function goTeam() {
+  await go("#/connections/team");
+  await until(async () => ((await page.locator("main").innerText().catch(() => "")).length > 40 ? true : null), 30000, 500, "团队页");
+  await sleep(1500);
+}
+/** 团队页“团队共享”一行的“立即同步”（有才点；只是让同步提前，不点也会每 30 秒同步一次）。 */
+async function syncNow() {
+  const b = page.locator("button:visible").filter({ hasText: /^\s*立即同步\s*$/ });
+  if (!(await b.count())) return false;
+  await b.first().click().catch(() => {});
+  await sleep(2500);
+  return true;
+}
+/** 账号菜单切到某个工作空间（侧栏底部你的名字 → 工作空间列表）。 */
+async function switchWorkspace(name) {
+  await page.locator("button.sidebar-foot").first().click();
+  const row = page.locator(".ws-menu-row").filter({ has: page.locator(".ws-menu-name", { hasText: name }) }).first();
+  await row.waitFor({ state: "visible", timeout: 10000 });
+  await row.click();
+  await until(async () => ((await wsNow())?.name === name ? true : null), 180000, 1500, `切换到工作空间「${name}」`);
+}
+/**
+ * 读对侧转交的一段文字（核对码等）：file:<路径> 或 gh-release:<owner/repo>:<tag>:<附件名>（附件名可含 *，取最新一份；凭 GITHUB_TOKEN 读取）。
+ * since 之前的旧文件 / 旧附件不认（since = 0 表示不限）。
+ */
+async function relayRead(relay, { since = 0, re, what, minutes = 30 }) {
+  log(`等待对侧转交${what}：`, relay.replace(/:[^:]*$/, ":…"));
+  return until(
+    async () => {
+      if (relay.startsWith("file:")) {
+        const f = relay.slice(5);
+        if (!existsSync(f) || statSync(f).mtimeMs < since - 1000) return null;
+        return (readFileSync(f, "utf8").match(re) ?? [])[0] ?? null;
+      }
+      if (relay.startsWith("gh-release:")) {
+        const [, repo, tag, name] = relay.split(":");
+        const h = { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "kwl-e2e" };
+        const rel = await (await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers: h })).json();
+        const pat = new RegExp(`^${name.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+        const a = (rel.assets ?? []).filter((x) => pat.test(x.name) && Date.parse(x.created_at) >= since - 60000).sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at))[0];
+        if (!a) return null;
+        const body = await (await fetch(a.url, { headers: { ...h, accept: "application/octet-stream" } })).text();
+        return (body.match(re) ?? [])[0] ?? null;
+      }
+      throw new Error("转交通道须为 file:<路径> 或 gh-release:<owner/repo>:<tag>:<附件名>");
+    },
+    minutes * 60000,
+    5000,
+    what,
+  );
+}
+const findTeamMatter = async (title) => {
+  const r = await inv("matters.list");
+  const list = r.ok ? (r.result?.matters ?? []) : [];
+  return list.find((m) => m.collab_scope === "team" && (!title || String(m.title ?? "").includes(title))) ?? null;
+};
+const matterIdOf = (m) => m?.matter_id ?? m?.id ?? null;
+/**
+ * 自绘下拉（components/Select.tsx，listbox 语义）里选一项：用键盘选（Home + ↓×n + 回车）。
+ * 列表贴着页面底部时会向上弹出并随滚动重新定位，直接点选项会一直“不稳定”（本机对跑：复核页“交给谁复核”点不中）。
+ */
+async function selectOption(trigger, re) {
+  await trigger.scrollIntoViewIfNeeded().catch(() => {});
+  await trigger.click();
+  const list = page.locator('[role="listbox"]').last();
+  await list.waitFor({ state: "visible", timeout: 10000 });
+  const opts = await list.locator('[role="option"]').allInnerTexts();
+  const i = opts.findIndex((t) => re.test(t.replace(/\s+/g, " ").trim()));
+  if (i < 0) {
+    await page.keyboard.press("Escape");
+    throw new Error(`下拉里没有“${re.source}”（现有：${opts.map((t) => t.replace(/\s+/g, " ").slice(0, 20)).join("、")}）`);
+  }
+  await page.keyboard.press("Home");
+  for (let k = 0; k < i; k++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await sleep(500);
+}
+const docsOf = async (matterId) => {
+  const r = await inv("matters.get", { matter_id: matterId });
+  return r.ok ? { matter: r.result?.matter ?? null, documents: r.result?.documents ?? [] } : { matter: null, documents: [] };
+};
+const artsOf = async (matterId) => {
+  const r = await inv("artifacts.list", { matter_id: matterId });
+  return r.ok ? (r.result?.artifacts ?? []) : [];
+};
+/** 事项页“事项成员”标签截图（团队共享事项常驻这一标签）；给了 expect 时等名单里出现它（角色变更晚一个同步周期显示），至多 1 分钟。 */
+async function shotMatterMembers(matterId, name, expect = null) {
+  const open = async () => {
+    await go(`#/matter/${encodeURIComponent(matterId)}`);
+    await sleep(2500);
+    const tab = page.getByRole("tab", { name: "事项成员" });
+    if (!(await tab.count())) return null;
+    await tab.first().click();
+    await sleep(1800);
+    return (await page.locator(".mm-list").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+  };
+  let line = await open();
+  for (let i = 0; line !== null && expect && !expect.test(line) && i < 6; i++) {
+    await sleep(8000);
+    line = await open();
+  }
+  if (line !== null) await shot(name);
+  return line;
+}
+/** 真实文件输入框塞材料（与 task 第 2 步同一做法：CDP 给磁盘路径，preload 取得到路径）。 */
+async function addMaterialFile(matterId, file) {
+  const abs = resolve(file);
+  if (!existsSync(abs)) throw new Error(`材料不存在：${abs}`);
+  await go(`#/matter/${encodeURIComponent(matterId)}`);
+  await sleep(2500);
+  const mt = page.getByRole("tab", { name: /^材料/ });
+  if (await mt.count()) await mt.first().click().catch(() => {});
+  await sleep(1200);
+  const before = (await docsOf(matterId)).documents.length;
+  const cdp = await page.context().newCDPSession(page);
+  const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
+  const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "main input[type=file]" });
+  if (!nodeId) throw new Error("事项页上没有材料的文件输入框（可能是只看角色或事项已结案）");
+  await cdp.send("DOM.setFileInputFiles", { nodeId, files: [abs] });
+  await cdp.detach().catch(() => {});
+  const want = basename(abs).replace(/\.[^.]+$/, "");
+  const doc = await until(
+    async () => {
+      const err = await optText(page.locator("main .activate-error, main .banner-red"));
+      if (err && /不能|失败|拒/.test(err)) throw new Error(`材料没加进去：${err}`);
+      const d = (await docsOf(matterId)).documents;
+      return d.length > before ? (d.find((x) => String(x.filename ?? "").includes(want)) ?? d[d.length - 1]) : null;
+    },
+    180000,
+    1500,
+    "材料加密导入",
+  );
+  return { filename: doc.filename, document_version_id: doc.document_version_id ?? null };
+}
+
+// ── Windows（成员）一侧 ──
+
+/** 凭团队邀请码加入团队并切到团队空间（设置 · 账号 · 加入团队）；已在团队空间（重跑）则只核对。 */
+async function teamJoin() {
+  await ready();
+  await teamStep("join", async () => {
+    const wantName = process.env.KWL_TEAM_NAME || "";
+    const before = await wsNow();
+    if (before?.kind === "team" && (!wantName || before.name === wantName)) {
+      await shot("T01-已在团队空间");
+      return { already: true, workspace: wsBrief(before) };
+    }
+    const all = (await inv("workspaces.list")).result?.workspaces ?? [];
+    const known = all.find((w) => w.kind === "team" && (!wantName || w.name === wantName));
+    if (known && !known.current && (wantName || !process.env.KWL_TEAM_INVITE)) {
+      await switchWorkspace(known.name);
+      await shot("T01-切到团队空间");
+      return { switched: true, workspace: wsBrief(await wsNow()) };
+    }
+    const code = (process.env.KWL_TEAM_INVITE || "").trim();
+    if (!/^[A-Za-z0-9]{4}(-?[A-Za-z0-9]{4}){3}$/.test(code)) throw new Error("没有给 KWL_TEAM_INVITE（Mac 上“设置 → 团队 → 邀请成员”生成的 16 位团队邀请码）");
+    await go("#/connections/account");
+    const input = page.locator('input[aria-label="团队邀请码"]');
+    await input.waitFor({ state: "visible", timeout: 30000 });
+    await input.fill(code);
+    await shot("T01a-填入团队邀请码");
+    const clickAt = Date.now();
+    await page.locator("form.ws-join button[type=submit]").first().click();
+    const r = await until(
+      async () => {
+        const err = await optText(page.locator("form.ws-join .activate-error"));
+        if (err) return `error:${err}`;
+        const t = await text();
+        if (/等待批准这台电脑|等待管理员批准/.test(t)) return "pending";
+        if (await page.locator(".ws-switching").count()) return null;
+        const w = await wsNow();
+        return w?.kind === "team" ? "in" : null;
+      },
+      180000,
+      1000,
+      "加入团队",
+    );
+    if (r.startsWith("error:")) {
+      // 重跑：上一次已经凭这个码加入过（码已用掉），这次只是登录进了个人空间——切到那个团队即可
+      const teams = ((await inv("workspaces.list")).result?.workspaces ?? []).filter((w) => w.kind === "team");
+      if (/已经是这个团队的成员/.test(r) && teams.length === 1) {
+        await switchWorkspace(teams[0].name);
+        await shot("T01-切到团队空间");
+        return { switched: true, already_member: true, workspace: wsBrief(await wsNow()) };
+      }
+      throw new Error(`加入团队失败：${r.slice(6)}`);
+    }
+    if (r === "pending") {
+      await shot("T01-加入后等待批准这台电脑");
+      throw new Error("团队把“成员新电脑”设成了须管理员确认：请在 Mac 上“设置 → 团队 → 成员新电脑”批准这台电脑（或改回直接登录）后重跑");
+    }
+    await sleep(3000);
+    const ws = await wsNow();
+    await go("#/");
+    await sleep(2000);
+    await shot("T01-加入团队后");
+    // 名额：团队有空余席位时这台电脑登记即自动分到；没有名额收不到团队共享事项、用不了 AI（不算失败，记下）
+    const seat = await until(async () => {
+      const c = await inv("control_plane.status", {});
+      return c.ok && c.result?.seat?.has_token ? true : null;
+    }, 3 * 60000, 3000, "席位令牌").catch(() => false);
+    if (!seat) log("::warning::加入团队后 3 分钟内没有取得席位令牌：请管理员在“设置 → 团队 → 成员”给这位成员分配席位");
+    return { joined: true, click_to_team_ms: Date.now() - clickAt, workspace: wsBrief(ws), seat: Boolean(seat) };
+  });
+}
+
+/** 团队页“团队共享”→ 申请接收团队共享事项；12 位核对码写到 $KWL_E2E_OUT/team-check-code.txt（工作流把它作为预发布附件上传，Mac 读取后逐位核对）。 */
+async function teamShareRequest() {
+  await ready();
+  await teamStep("share_request", async () => {
+    await goTeam();
+    let st = (await inv("team.deviceShare.status")).result ?? {};
+    if (st.issuer === "firm_root" || st.state === "confirmed") {
+      await shot("T02-这台电脑已可接收团队共享事项");
+      return { already_confirmed: true };
+    }
+    if (st.supported !== true) throw new Error("云端或内核没有“申请接收团队共享事项”这一步（team.deviceShare 不支持）：线上应为 1.7.0 及以上");
+    const row = page.locator(".device-row").filter({ has: page.locator(".device-k", { hasText: "团队共享" }) }).first();
+    await row.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    if (!(st.state === "pending" && st.check_code)) {
+      const btn = page.locator("button:visible").filter({ hasText: /^\s*(申请接收团队共享事项|重新申请)\s*$/ }).first();
+      await btn.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      if (!(await btn.count())) throw new Error(`团队页上没有“申请接收团队共享事项”：${((await row.innerText().catch(() => "")) || "（没有团队共享一行）").replace(/\s+/g, " ").slice(0, 160)}`);
+      await btn.click();
+    }
+    const codeEl = page.locator(".share-code").first();
+    await codeEl.waitFor({ state: "visible", timeout: 60000 });
+    const code = (await codeEl.innerText()).trim();
+    if (code.replace(/\D/g, "").length !== 12) throw new Error(`核对码不是 12 位：长度 ${code.replace(/\D/g, "").length}`);
+    writeFileSync(join(OUT, "team-check-code.txt"), `${code}\n`, { mode: 0o600 });
+    await row.scrollIntoViewIfNeeded().catch(() => {});
+    await shot("T02-已申请接收团队共享事项");
+    st = (await inv("team.deviceShare.status")).result ?? {};
+    log("核对码已写入 team-check-code.txt（12 位；日志与 state.json 不记号码本身）");
+    return { state: st.state ?? null, code_file: "team-check-code.txt" };
+  });
+}
+
+/** 等 Mac 管理员核对确认这台电脑（本机证书换成律所根签的）；之后等所内同事之间同步可用。 */
+async function teamShareAwait(minutes = 45) {
+  await ready();
+  await teamStep("share_confirmed", async () => {
+    await goTeam();
+    let lastNav = Date.now();
+    const t0 = Date.now();
+    await until(
+      async () => {
+        const k = await inv("kernel.status", {});
+        if (k.ok && k.result?.device_issuer === "firm_root") return true;
+        const s = (await inv("team.deviceShare.status")).result ?? {};
+        if (s.state === "rejected") throw new Error("管理员拒绝了这台电脑的申请（核对码不一致或误点）：在 Mac 上核对后，这边点“重新申请”再跑一次");
+        if (s.state === "expired") throw new Error("申请已过期（7 天）：重新申请");
+        // 留在团队页（页面每 15 秒问一次结果）；每分钟重开一次，防止别的弹层挡住
+        if (Date.now() - lastNav > 60000) {
+          lastNav = Date.now();
+          await goTeam();
+        }
+        return null;
+      },
+      Number(minutes) * 60000,
+      3000,
+      "管理员核对确认这台电脑",
+    );
+    const confirmMs = Date.now() - t0;
+    // 换证后内核重启：等工作空间与同步状态回来
+    await sleep(8000);
+    await goTeam();
+    const relay = await until(async () => {
+      const r = await inv("relay.status");
+      return r.ok && r.result ? r.result : null;
+    }, 120000, 3000, "同步状态").catch(() => null);
+    const ready2 = relay ? relay.blocked === null || relay.blocked === undefined : false;
+    const row = page.locator(".device-row").filter({ has: page.locator(".device-k", { hasText: "团队共享" }) }).first();
+    await row.scrollIntoViewIfNeeded().catch(() => {});
+    await shot("T03-已可接收团队共享事项");
+    const line = ((await row.innerText().catch(() => "")) || "").replace(/\s+/g, " ").slice(0, 200);
+    if (!ready2) log("::warning::这台电脑已确认，但同事之间同步还不可用：", relay?.blocked ?? "读不到");
+    return { waited_ms: confirmMs, relay_blocked: relay?.blocked ?? "unknown", share_line: line };
+  });
+}
+
+/** 等团队共享事项同步到这台电脑（标题含 KWL_TEAM_MATTER_TITLE）；截事项页与事项成员，记本人角色。 */
+async function teamAwaitMatter(minutes = 60) {
+  await ready();
+  await teamStep("matter_received", async () => {
+    const title = process.env.KWL_TEAM_MATTER_TITLE || "";
+    let lastSync = 0;
+    const t0 = Date.now();
+    const m = await until(
+      async () => {
+        const hit = await findTeamMatter(title);
+        if (hit) return hit;
+        if (Date.now() - lastSync > 90000) {
+          lastSync = Date.now();
+          await goTeam();
+          await syncNow();
+        }
+        return null;
+      },
+      Number(minutes) * 60000,
+      5000,
+      `团队共享事项「${title || "任意"}」到达`,
+    );
+    const id = matterIdOf(m);
+    teamSt().matter_id = id;
+    saveState();
+    await go(`#/matter/${encodeURIComponent(id)}`);
+    await sleep(3000);
+    await shot("T10-收到团队共享事项");
+    // 角色可能晚一个同步周期才到（负责人建好事项后再把我设为“一起办 · 可签发”）：至多等 KWL_TEAM_ROLE_WAIT_MIN 分钟
+    const role = await until(async () => {
+      const d = await docsOf(id);
+      return d.matter?.my_role === "issuer" || d.matter?.my_role === "owner" ? d.matter.my_role : null;
+    }, Number(process.env.KWL_TEAM_ROLE_WAIT_MIN || 10) * 60000, 5000, "本人角色为一起办 · 可签发").catch(async () => (await docsOf(id)).matter?.my_role ?? null);
+    const members = await shotMatterMembers(id, "T11-事项成员", role === "issuer" ? /一起办 · 可签发/ : null);
+    const d = await docsOf(id);
+    return { matter_id: id, waited_ms: Date.now() - t0, my_role: role, documents: d.documents.length, members_line: members };
+  });
+}
+
+/** 等负责人“交给我复核”的成果到达，预览核对当事人是真名（不是〔…·XXXX〕代号），流程条是“等你复核”。 */
+async function teamVerify(minutes = 60) {
+  await ready();
+  await teamStep("verify_names", async () => {
+    const id = teamSt().matter_id ?? matterIdOf(await findTeamMatter(process.env.KWL_TEAM_MATTER_TITLE || ""));
+    if (!id) throw new Error("这台电脑上还没有那件团队共享事项（team-await-matter 没通过）");
+    const names = (process.env.KWL_EXPECT_PARTY_NAME || "").split(/[、,，\s]+/).filter(Boolean);
+    if (!names.length) throw new Error("没有给 KWL_EXPECT_PARTY_NAME（材料里的当事人姓名，如相对方的名字）");
+    let lastSync = 0;
+    const art = await until(
+      async () => {
+        const list = await artsOf(id);
+        const mine = list.filter((a) => a.review?.assignee_is_me && a.status === "pending_review");
+        const hit = mine.find((a) => /\.docx$/i.test(a.filename)) ?? mine[0];
+        if (hit) return hit;
+        if (Date.now() - lastSync > 90000) {
+          lastSync = Date.now();
+          await goTeam();
+          await syncNow();
+        }
+        return null;
+      },
+      Number(minutes) * 60000,
+      5000,
+      "负责人交给我复核的成果",
+    );
+    teamSt().artifact = { id: art.artifact_version_id, filename: art.filename };
+    saveState();
+    await go(`#/review/${art.artifact_version_id}`);
+    await sleep(2500);
+    const painted = await framePainted(`团队-复核页-${art.filename}`).catch((e) => ({ ok: false, why: e.message }));
+    await sleep(1000);
+    await shot("T20-等你复核-预览");
+    // 预览框架里的文字（沙箱框架；取不到时用同一份渲染结果 artifacts.render_html——预览显示的就是它）
+    let frameText = "";
+    for (const f of page.frames()) {
+      if (f === page.mainFrame()) continue;
+      const t = await f.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+      if (t.length > frameText.length) frameText = t;
+    }
+    const rh = await inv("artifacts.render_html", { artifact_version_id: art.artifact_version_id });
+    const htmlText = rh.ok ? String(rh.result?.html ?? "").replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ") : "";
+    const body = frameText || htmlText;
+    const found = names.filter((n) => body.includes(n));
+    const residue = [...new Set(body.match(TOKEN_RE) ?? [])];
+    const stages = ((await page.locator(".rv-stages").innerText().catch(() => "")) || "").replace(/\s+/g, " ");
+    const hint = ((await page.locator(".rv-hint").first().innerText().catch(() => "")) || "").replace(/\s+/g, " ");
+    const ev = {
+      artifact: art.filename,
+      status: art.status,
+      painted: painted.ok === true,
+      text_source: frameText ? "preview_frame" : htmlText ? "render_html" : "none",
+      names_expected: names.length,
+      names_found: found.length,
+      token_residue: residue.length,
+      token_samples: residue.slice(0, 3).map((x) => x.replace(/[A-Z0-9]{4,10}/, "XXXX")),
+      flow: stages.slice(0, 160),
+      flow_hint: hint.slice(0, 160),
+      waiting_for_me: /等你复核/.test(stages + hint),
+    };
+    writeFileSync(join(OUT, "team-verify.json"), JSON.stringify({ ...ev, names_missing: names.filter((n) => !found.includes(n)).length }, null, 1));
+    if (!ev.waiting_for_me) throw new Error(`流程条没有显示“等你复核”：${ev.flow}`);
+    if (residue.length) throw new Error(`预览里还有 ${residue.length} 个没还原的当事人代号（D-326 回归）`);
+    if (found.length < names.length) throw new Error(`预览里没找到 ${names.length - found.length} 个当事人姓名（共 ${names.length} 个）`);
+    if (!ev.painted) log("::warning::预览框架出图核对没过（文字核对已过）：", painted.why ?? painted.dark);
+    return ev;
+  });
+}
+
+/** 签发负责人交给我的成果：逐条引用点“我已知悉”（不行再“确认支持”）、勾选签发前各项人工核对，点“确认签发”。 */
+async function teamSign() {
+  await ready();
+  await teamStep("sign", async () => {
+    const a = teamSt().artifact;
+    if (!a?.id) throw new Error("没有要签发的成果（team-verify 没找到负责人交给我复核的那份）");
+    await go(`#/review/${a.id}`);
+    await sleep(3500);
+    const checks = page.locator(".review-checks");
+    await checks.waitFor({ state: "visible", timeout: 60000 });
+    // 本人角色（一起办 · 可签发）可能晚一个同步周期到：签发区还写“不能签发”时重开页面再看，至多 10 分钟
+    await until(async () => {
+      if (await page.locator(".review-checks button").filter({ hasText: /^\s*(确认签发|正在签发…)\s*$/ }).count()) return true;
+      await goTeam();
+      await syncNow();
+      await go(`#/review/${a.id}`);
+      await sleep(4000);
+      return null;
+    }, 10 * 60000, 2000, "签发按钮出现（本人须为“一起办 · 可签发”）");
+    // 引用逐条决定（系统已核到来源与版本的那几条）
+    for (const item of await checks.locator(".claim-actions").all()) {
+      if (await item.locator('button[aria-pressed="true"]').count()) continue;
+      await item.locator("button").filter({ hasText: /^\s*我已知悉\s*$/ }).first().click().catch(() => {});
+      await sleep(600);
+    }
+    for (const cb of await checks.locator('input[type="checkbox"]').all()) if (!(await cb.isChecked().catch(() => true))) await cb.check().catch(() => {});
+    const reason = checks.locator('input[aria-label="不确认论点就签发的理由"]');
+    if (await reason.count()) await reason.fill("自动化验收：论点由负责人在 Mac 上确认，复核人只核对文书");
+    await sleep(800);
+    const signBtn = checks.locator("button").filter({ hasText: /^\s*确认签发\s*$/ }).first();
+    if (await signBtn.isDisabled()) {
+      // 还有“支持待判”时改点“确认支持”
+      for (const item of await checks.locator(".claim-actions").all()) {
+        if (await item.locator('button[aria-pressed="true"]').count()) continue;
+        await item.locator("button").filter({ hasText: /^\s*确认支持\s*$/ }).first().click().catch(() => {});
+        await sleep(600);
+      }
+      await sleep(800);
+    }
+    await shot("T21-签发前检查");
+    if (await signBtn.isDisabled()) {
+      const why = ((await checks.locator(".banner-orange, .banner-red, .activate-error").allInnerTexts().catch(() => [])).join("；") || "签发按钮不可点（原因见截图 T21）").replace(/\s+/g, " ");
+      throw new Error(`不能签发：${why.slice(0, 240)}`);
+    }
+    await signBtn.click();
+    const done = await until(async () => {
+      const arts = await artsOf(teamSt().matter_id);
+      const x = arts.find((y) => y.artifact_version_id === a.id);
+      if (x?.status === "approved") return x;
+      const err = await optText(checks.locator(".activate-error"));
+      if (err) throw new Error(`签发失败：${err}`);
+      return null;
+    }, 120000, 1500, "签发结果");
+    await sleep(1500);
+    await shot("T22-已签发");
+    const stages = ((await page.locator(".rv-stages").innerText().catch(() => "")) || "").replace(/\s+/g, " ");
+    return { artifact: a.filename, status: done.status, approved_by: done.review?.approved_by_name ?? null, flow: stages.slice(0, 160) };
+  });
+}
+
+/** 成员往团队共享事项里加一份材料（Mac 一侧核对收到）。 */
+async function teamAddMaterial(file) {
+  await ready();
+  await teamStep("add_material", async () => {
+    const id = teamSt().matter_id ?? matterIdOf(await findTeamMatter(process.env.KWL_TEAM_MATTER_TITLE || ""));
+    if (!id) throw new Error("这台电脑上没有那件团队共享事项");
+    const f = file || process.env.KWL_TEAM_MATERIAL;
+    if (!f) throw new Error("没有给要加的材料（参数或 KWL_TEAM_MATERIAL）");
+    const r = await addMaterialFile(id, f);
+    await sleep(1500);
+    await shot("T30-加了一份材料");
+    // 让它尽快发出（不点也会在 30 秒内的同步里发出）
+    await goTeam();
+    await syncNow();
+    return r;
+  });
+}
+
+/** 团队相关页截图（团队页、事项成员、复核页；浅色与深色）。 */
+async function teamShots(tag = "win") {
+  await ready();
+  await teamStep(`shots_${tag}`, async () => {
+    const shots = [];
+    const prev = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+      const sfx = theme === "light" ? "浅" : "深";
+      await goTeam();
+      await shot(`T90-${tag}-团队-${sfx}`);
+      shots.push(`T90-${tag}-团队-${sfx}`);
+      const id = teamSt().matter_id;
+      if (id && (await shotMatterMembers(id, `T91-${tag}-事项成员-${sfx}`)) !== null) shots.push(`T91-${tag}-事项成员-${sfx}`);
+      const a = teamSt().artifact ?? teamSt().submitted;
+      if (a?.id) {
+        await go(`#/review/${a.id}`);
+        await sleep(3000);
+        await shot(`T92-${tag}-复核页-${sfx}`);
+        shots.push(`T92-${tag}-复核页-${sfx}`);
+      }
+    }
+    await page.evaluate((v) => { if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; }, prev);
+    await go("#/");
+    return { shots };
+  });
+}
+
+// ── Mac（团队负责人 / 管理员）一侧 ──
+
+/** 设置 · 账号 → 把工作室升级为团队（二次确认，不可撤回）；已是团队管理员则跳过。 */
+async function teamUpgrade() {
+  await ready();
+  await teamStep("upgrade", async () => {
+    const name = process.env.KWL_TEAM_NAME || "";
+    const cur = await wsNow();
+    if (cur?.kind === "team") {
+      await shot("M01-已是团队");
+      if (cur.role !== "admin") throw new Error(`当前工作空间是团队但本人不是管理员（${cur.role}）`);
+      return { already: true, workspace: wsBrief(cur) };
+    }
+    if (name.length < 2) throw new Error("没有给 KWL_TEAM_NAME（团队名称，2～40 个字）");
+    await go("#/connections/account");
+    await page.locator("button:visible").filter({ hasText: /把工作室升级为团队/ }).first().click({ timeout: 30000 });
+    const dlg = page.locator("form.ws-upgrade");
+    await dlg.waitFor({ state: "visible", timeout: 10000 });
+    await dlg.locator("input:not([type=checkbox])").first().fill(name);
+    await dlg.locator("input[type=checkbox]").check();
+    await shot("M01-升级为团队-确认");
+    await dlg.locator("button[type=submit]").click();
+    await until(async () => {
+      const err = await optText(dlg.locator(".activate-error"));
+      if (err) throw new Error(`升级失败：${err}`);
+      return (await page.locator(".ws-done").count()) ? true : null;
+    }, 60000, 1000, "升级结果");
+    await sleep(2500);
+    await shot("M02-已升级为团队");
+    return { workspace: wsBrief(await wsNow()) };
+  });
+}
+
+/** 设置 · 团队 · 同事之间同步 → 开通（团队版一位管理员确认即生效）；已开通则跳过。 */
+async function teamRelayEnable() {
+  await ready();
+  await teamStep("relay_enable", async () => {
+    await goTeam();
+    const row = page.locator("#row-share-relay");
+    await row.waitFor({ state: "visible", timeout: 30000 });
+    const stateText = async () => ((await row.locator(".relay-state").innerText().catch(() => "")) || "").replace(/\s+/g, " ");
+    await until(async () => (/正在读取/.test(await stateText()) ? null : true), 30000, 500, "同事之间同步状态");
+    let s = await stateText();
+    if (/^已开通/.test(s)) {
+      await row.scrollIntoViewIfNeeded().catch(() => {});
+      await shot("M03-同事之间同步-已开通");
+      return { already: true, state: s.slice(0, 80) };
+    }
+    if (/需要中软|升级后才能使用|经团队确认后/.test(s)) throw new Error(`不能开通：${s}`);
+    const btn = row.locator("button").filter({ hasText: /^\s*(发起)?(重新)?开通…\s*$/ }).first();
+    if (!(await btn.count())) throw new Error(`没有“开通…”按钮：${s}`);
+    await btn.click();
+    const dlg = page.getByRole("dialog").last();
+    await dlg.waitFor({ state: "visible", timeout: 10000 });
+    await shot("M03a-开通同事之间同步-确认");
+    await dlg.locator("button").filter({ hasText: /^\s*(开通|确认开通|确认并发起)\s*$/ }).first().click();
+    s = await until(async () => {
+      const err = await optText(row.locator(".relay-err"));
+      if (err) throw new Error(`开通失败：${err}`);
+      const t = await stateText();
+      return /^已开通|还需/.test(t) ? t : null;
+    }, 90000, 1000, "开通结果");
+    await row.scrollIntoViewIfNeeded().catch(() => {});
+    await shot("M03-同事之间同步-已开通");
+    if (/还需/.test(s)) throw new Error(`还需要另一位管理员确认（律所版门限 2）：${s}`);
+    return { state: s.slice(0, 80) };
+  });
+}
+
+/** 设置 · 团队 → 邀请成员（姓名 + 角色“律师”）→ 16 位团队邀请码写到 $KWL_E2E_OUT/team-invite.txt（0600；日志只打前 4 位）。 */
+async function teamInvite() {
+  await ready();
+  await teamStep("invite", async () => {
+    const name = process.env.KWL_TEAM_MEMBER_NAME || "Windows验收律师";
+    await goTeam();
+    await page.locator("button:visible").filter({ hasText: /邀请成员/ }).first().click({ timeout: 30000 });
+    const form = page.locator("form.invite-form");
+    await form.waitFor({ state: "visible", timeout: 10000 });
+    await form.locator("input").first().fill(name);
+    await form.locator(".role-opt").filter({ has: page.locator("b", { hasText: /^律师$/ }) }).first().click();
+    await shot("M04a-邀请成员");
+    await form.locator("button[type=submit]").click();
+    const el = page.locator(".invite-code").first();
+    await el.waitFor({ state: "visible", timeout: 30000 });
+    const code = (await el.innerText()).trim();
+    writeFileSync(join(OUT, "team-invite.txt"), `${code}\n`, { mode: 0o600 });
+    await shot("M04-团队邀请码");
+    await page.getByRole("dialog").locator("button").filter({ hasText: /^\s*完成\s*$/ }).first().click().catch(() => {});
+    log(`团队邀请码已写入 team-invite.txt（${code.slice(0, 4)}-…，只能用一次、7 天有效）`);
+    return { member_name: name, code_file: "team-invite.txt" };
+  });
+}
+
+/** 设置 · 团队 · 电脑待确认：按对侧转交的 12 位核对码确认成员电脑（KWL_TEAM_CHECK_RELAY；逐位比对在内核）。 */
+async function teamConfirmShare(minutes = 60) {
+  await ready();
+  await teamStep("confirm_share", async () => {
+    const relay = process.env.KWL_TEAM_CHECK_RELAY || "";
+    if (!relay) throw new Error("没有给 KWL_TEAM_CHECK_RELAY（file:<路径> 或 gh-release:<owner/repo>:<tag>:team-check-<运行编号>.txt）");
+    const name = process.env.KWL_TEAM_MEMBER_NAME || "";
+    const code = await relayRead(relay, { re: /\d{3}\s?\d{3}\s?\d{3}\s?\d{3}/, what: "成员电脑的核对码", minutes: Number(minutes), since: Number(process.env.KWL_TEAM_CHECK_SINCE || 0) });
+    await goTeam();
+    const row = await until(
+      async () => {
+        const r = page.locator("table.join-table tbody tr").filter({ has: page.locator("input.members-code-input") });
+        const hit = name ? r.filter({ has: page.locator(".join-name", { hasText: name }) }) : r;
+        if (await hit.count()) return hit.first();
+        await goTeam();
+        return null;
+      },
+      10 * 60000,
+      5000,
+      "电脑待确认里成员的申请",
+    );
+    await row.scrollIntoViewIfNeeded().catch(() => {});
+    await row.locator("input.members-code-input").fill(code);
+    await shot("M05a-电脑待确认-已填核对码");
+    await row.locator("button").filter({ hasText: /^\s*确认\s*$/ }).first().click();
+    const res = await until(async () => {
+      const err = await optText(row.locator(".members-row-error"));
+      if (err) throw new Error(`确认失败：${err}`);
+      return optText(page.locator(".join-done.is-ok"));
+    }, 60000, 1000, "确认结果");
+    await sleep(1500);
+    await shot("M05-已确认成员电脑");
+    return { result: String(res).replace(/\s+/g, " ").slice(0, 120) };
+  });
+}
+
+/**
+ * 新建团队共享事项：卡片里的名称、委托人、相对方、立场；“谁能看到”选“团队共享”、共享依据选“委托合同 / 授权委托书约定由本所律师团队承办”并写出处、
+ * 勾上成员（KWL_TEAM_MEMBER_NAME）；建好后在“事项成员”把他改为“一起办 · 可签发”，再放卡片里的材料。事项编号记进 state（task 阶段用 KWL_MATTER_ID 沿用）。
+ */
+async function teamMatterCreate(cardFile) {
+  await ready();
+  await teamStep("matter_create", async () => {
+    const card = JSON.parse(readFileSync(cardFile, "utf8"));
+    const base = card.base ? resolve(card.base) : resolve(cardFile, "..");
+    const m = card.matter;
+    const title = process.env.KWL_TEAM_MATTER_TITLE || m.title;
+    const who = process.env.KWL_TEAM_MEMBER_NAME || "Windows验收律师";
+    const existing = await findTeamMatter(title);
+    let id = matterIdOf(existing);
+    if (!id) {
+      // 上一次没建成时弹窗可能还开着：先关掉再从事项页重新打开
+      await page.keyboard.press("Escape").catch(() => {});
+      await go("#/");
+      await go("#/matters");
+      await btnExact("新建事项").click();
+      const dlg = page.locator("[role=dialog]").last();
+      await dlg.waitFor();
+      await dlg.locator('input[placeholder^="例如：甲公司股权转让"]').fill(title);
+      if (m.client) await dlg.locator('input[placeholder^="委托人"]').fill(m.client);
+      if (m.counter) await dlg.locator('input[placeholder^="多个以顿号"]').fill(m.counter);
+      if (m.stance) {
+        await dlg.locator('button[aria-label^="我方立场"]').click();
+        await page.locator("[role=option]").filter({ hasText: new RegExp(`^\\s*${m.stance}`) }).first().click();
+      }
+      const scope = dlg.locator('[role=radiogroup][aria-label="谁能看到"]');
+      await scope.waitFor({ state: "visible", timeout: 20000 });
+      // 第 73 批起两项是“只有我 | 团队共享”（早期稿叫“和同事一起办”，两种都认）
+      const teamBtn = scope.locator("[role=radio]").filter({ hasText: /团队共享|和同事一起办/ }).first();
+      await until(async () => ((await teamBtn.count()) && !(await teamBtn.isDisabled()) ? true : null), 60000, 1000, "“团队共享”可选").catch(async () => {
+        throw new Error(`不能选“团队共享”：${((await dlg.locator(".scope-reason").innerText().catch(() => "")) || "原因见截图").replace(/\s+/g, " ")}`);
+      });
+      await teamBtn.click();
+      const basis = dlg.locator('[role=radiogroup][aria-label="共享依据"]');
+      await basis.waitFor({ state: "visible", timeout: 10000 });
+      await basis.locator("[role=radio]").filter({ hasText: /委托合同 \/ 授权委托书约定由本所律师团队承办/ }).first().click();
+      await dlg.locator('input[aria-label="共享依据的出处"]').fill(card.share_basis_ref ?? "委托代理合同（验收用虚构案例）第 3 条");
+      const pick = dlg.locator("label.cp-row").filter({ has: page.locator(".cp-name", { hasText: who }) }).first();
+      await until(async () => ((await pick.count()) ? true : null), 30000, 1000, `同事名单里有「${who}」`).catch(async () => {
+        const toggle = dlg.locator("button.cp-toggle").first();
+        if (await toggle.count()) await toggle.click();
+        await pick.waitFor({ state: "visible", timeout: 10000 });
+      });
+      await pick.locator("input[type=checkbox]").check();
+      await shot("M10-新建团队共享事项");
+      await dlg.locator("button").filter({ hasText: /^\s*创建事项\s*$/ }).click();
+      await until(async () => {
+        const err = await optText(dlg.locator(".banner-red"));
+        if (err) throw new Error(`创建失败：${err}`);
+        return /#\/matter\/mat_/.test(page.url()) ? true : null;
+      }, 60000, 500, "事项创建");
+      id = page.url().match(/mat_[0-9a-zA-Z_-]+/)[0];
+    }
+    teamSt().matter_id = id;
+    teamSt().matter_title = title;
+    saveState();
+    // 事项成员：把同事改为“一起办 · 可签发”
+    await go(`#/matter/${encodeURIComponent(id)}`);
+    await sleep(2500);
+    await page.getByRole("tab", { name: "事项成员" }).first().click();
+    await sleep(1800);
+    const rowM = page.locator(".mm-row").filter({ has: page.locator(".mm-name", { hasText: who }) }).first();
+    await rowM.waitFor({ state: "visible", timeout: 30000 });
+    const sel = rowM.locator("button.select-trigger").first();
+    if (!/一起办 · 可签发/.test(await sel.innerText().catch(() => ""))) {
+      await selectOption(sel, /^一起办 · 可签发/);
+      await until(async () => (/一起办 · 可签发/.test(await sel.innerText().catch(() => "")) ? true : null), 30000, 800, "角色改为一起办 · 可签发");
+    }
+    await sleep(1200);
+    await shot("M11-事项成员-一起办可签发");
+    // 材料
+    const have = (await docsOf(id)).documents.map((d) => String(d.filename ?? ""));
+    const added = [];
+    for (const f of card.files ?? []) {
+      if (have.some((x) => x.includes(basename(f).replace(/\.[^.]+$/, "")))) continue;
+      added.push(await addMaterialFile(id, resolve(base, f)));
+    }
+    await shot("M12-团队事项-材料");
+    return { matter_id: id, member: who, role: "issuer", materials_added: added.length };
+  });
+}
+
+/** 把最新的那份 Word 成果“交给 <成员> 复核”（复核页“交给谁复核”）。 */
+async function teamSubmitReview() {
+  await ready();
+  await teamStep("submit_review", async () => {
+    const id = teamSt().matter_id ?? state.matter_id;
+    const who = process.env.KWL_TEAM_MEMBER_NAME || "Windows验收律师";
+    const arts = (await artsOf(id)).filter((a) => (!state.run_id || a.run_id === state.run_id) && /\.docx$/i.test(a.filename) && a.is_latest !== false);
+    const prim = arts.find((a) => /律师函|催告函|催款/.test(a.filename)) ?? arts[0];
+    if (!prim) throw new Error("没有可交给复核的 Word 成果（先跑 task）");
+    await go(`#/review/${prim.artifact_version_id}`);
+    await sleep(3500);
+    const sel = page.locator('button.select-trigger[aria-label^="交给谁复核"]').first();
+    await sel.waitFor({ state: "visible", timeout: 30000 });
+    if (!(await sel.innerText()).includes(who)) await selectOption(sel, new RegExp(`^${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    await sleep(800);
+    const btn = page.locator("button:visible").filter({ hasText: new RegExp(`^\\s*交给${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}复核\\s*$`) }).first();
+    await shot("M20-交给谁复核");
+    await btn.click();
+    await until(async () => {
+      const x = (await artsOf(id)).find((y) => y.artifact_version_id === prim.artifact_version_id);
+      return x?.status === "pending_review" ? true : null;
+    }, 60000, 1000, "提交复核");
+    await sleep(1500);
+    await shot("M21-已交给同事复核");
+    teamSt().submitted = { id: prim.artifact_version_id, filename: prim.filename };
+    saveState();
+    const stages = ((await page.locator(".rv-stages").innerText().catch(() => "")) || "").replace(/\s+/g, " ");
+    return { artifact: prim.filename, flow: stages.slice(0, 160) };
+  });
+}
+
+/** 等同事签发（同步过来的签名记录推算出“已签发”）。 */
+async function teamAwaitSigned(minutes = 60) {
+  await ready();
+  await teamStep("signed_seen", async () => {
+    const a = teamSt().submitted;
+    if (!a?.id) throw new Error("没有交给同事复核的成果（先跑 team-submit-review）");
+    let lastSync = 0;
+    const x = await until(
+      async () => {
+        const y = (await artsOf(teamSt().matter_id)).find((z) => z.artifact_version_id === a.id);
+        if (y?.status === "approved") return y;
+        if (Date.now() - lastSync > 90000) {
+          lastSync = Date.now();
+          await goTeam();
+          await syncNow();
+        }
+        return null;
+      },
+      Number(minutes) * 60000,
+      5000,
+      "同事签发",
+    );
+    await go(`#/review/${a.id}`);
+    await sleep(3500);
+    await shot("M30-同事已签发");
+    const stages = ((await page.locator(".rv-stages").innerText().catch(() => "")) || "").replace(/\s+/g, " ");
+    return { artifact: a.filename, status: x.status, approved_by: x.review?.approved_by_name ?? null, flow: stages.slice(0, 160) };
+  });
+}
+
+/** 等同事加的材料同步过来（文件名含 KWL_TEAM_PEER_MATERIAL）。 */
+async function teamAwaitMaterial(minutes = 60) {
+  await ready();
+  await teamStep("material_seen", async () => {
+    const want = process.env.KWL_TEAM_PEER_MATERIAL || "";
+    if (!want) throw new Error("没有给 KWL_TEAM_PEER_MATERIAL（同事加的材料文件名的一部分）");
+    const id = teamSt().matter_id;
+    let lastSync = 0;
+    const d = await until(
+      async () => {
+        const hit = (await docsOf(id)).documents.find((x) => String(x.filename ?? "").includes(want));
+        if (hit) return hit;
+        if (Date.now() - lastSync > 90000) {
+          lastSync = Date.now();
+          await goTeam();
+          await syncNow();
+        }
+        return null;
+      },
+      Number(minutes) * 60000,
+      5000,
+      "同事加的材料",
+    );
+    await go(`#/matter/${encodeURIComponent(id)}`);
+    await sleep(2500);
+    const mt = page.getByRole("tab", { name: /^材料/ });
+    if (await mt.count()) await mt.first().click().catch(() => {});
+    await sleep(1500);
+    await shot("M31-收到同事加的材料");
+    return { filename: d.filename };
+  });
+}
+
+/**
+ * 验收后清理（负责人电脑，手动跑）：结案 → 删除本事项数据（保留期未届满须写提前删除原因）→ 删除回执。
+ * 0.13.0 会同时请中软删除加密副本；线上 1.8.0 的中继没有删除接口，回执写“待处理（会重试）”，中继升级到 1.9.0 后这台电脑自动重试。
+ */
+async function teamCleanup() {
+  await ready();
+  await teamStep("cleanup", async () => {
+    const id = teamSt().matter_id;
+    const title = teamSt().matter_title;
+    if (!id || !title) throw new Error("state.json 里没有本次的团队共享事项");
+    await go(`#/matter/${encodeURIComponent(id)}`);
+    await sleep(2500);
+    await page.locator("button.tab-more").click();
+    await page.locator(".tab-more-menu [role=menuitem]").filter({ hasText: "结案与删除" }).first().click();
+    await sleep(1500);
+    const close = page.locator(".lifecycle-card button").filter({ hasText: /^\s*结案\s*$/ });
+    if (await close.count()) {
+      await close.first().click();
+      await until(async () => (/已结案/.test(await page.locator(".lifecycle").innerText().catch(() => "")) ? true : null), 30000, 800, "结案");
+    }
+    const early = page.locator('input[aria-label="保留期未届满，仍要提前删除"]');
+    if (await early.count()) {
+      await early.check();
+      await page.locator('input[aria-label="提前删除原因"]').fill("自动化验收的测试事项（虚构案例），验收完成后删除");
+    }
+    await page.locator('input[aria-label="输入事项名称以确认删除"]').fill(title);
+    await shot("M90-删除前");
+    await page.locator(".lifecycle-danger button").filter({ hasText: /删除本事项数据/ }).first().click();
+    const receipt = await until(async () => {
+      const t = (await page.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ");
+      return /删除于/.test(t) ? t : null;
+    }, 60000, 1000, "删除回执");
+    await shot("M91-删除回执");
+    void receipt;
+    // 回执表“中软上的加密副本”一行的状态（1.8.0 中继没有删除接口：排队重试；1.9.0：随后删除）；再记一次本机排队数（只读）
+    const relayRow = ((await page.locator("tr").filter({ hasText: "中软上的加密副本" }).locator("td").nth(1).innerText().catch(() => "")) || "").trim();
+    await sleep(20000);
+    const st = await inv("relay.status");
+    return { purged: true, relay_copy: relayRow.slice(0, 40), remote_delete_pending_after_20s: st.ok ? (st.result?.remote_delete_pending ?? null) : null };
+  });
+}
+
+/** 汇总团队共享各步结论（工作流最后一步；不连界面）。必选步骤有一步没过即退出码 1。 */
+async function teamReport() {
+  const steps = state.team?.steps ?? {};
+  const need = (process.env.KWL_TEAM_REQUIRED || "join,share_request,share_confirmed,matter_received,verify_names,sign,add_material").split(",").filter(Boolean);
+  const rows = need.map((k) => [k, steps[k] ? (steps[k].ok ? "通过" : `未通过：${steps[k].why ?? ""}`) : "没跑到"]);
+  for (const k of Object.keys(steps)) if (!need.includes(k)) rows.push([k, steps[k].ok ? "通过" : `未通过：${steps[k].why ?? ""}`]);
+  for (const [k, v] of rows) log(`  ${k}：${v}`);
+  writeFileSync(join(OUT, "team-report.json"), JSON.stringify({ at: new Date().toISOString(), required: need, steps }, null, 1));
+  const bad = need.filter((k) => !steps[k]?.ok);
+  if (bad.length) throw new Error(`团队共享未全部通过：${bad.join("、")}`);
+}
+
 const [phase, ...args] = process.argv.slice(2);
 /**
  * 第 69 批：不登录也能核对的登录类页面（windows-e2e entry=install-only）——不发短信、不建账号：
@@ -1297,7 +2199,12 @@ async function winfacts(label = "now") {
   log(`窗口事实（${label}）：`, JSON.stringify(f));
 }
 
-const phases = { ready, gallery, winfacts, "open-overlay": openOverlay, "close-overlays": closeOverlays, "auth-pages": authPages, register, login, "login-sms": loginSms, logout, "approve-join": approveJoin, "await-approval": awaitApproval, diagnose, qa, task, export: exportAll, preview, usage, shot: (n) => shot(n ?? "shot") };
+const phases = {
+  ready, gallery, winfacts, "open-overlay": openOverlay, "close-overlays": closeOverlays, "auth-pages": authPages, register, login, "login-sms": loginSms, logout, "approve-join": approveJoin, "await-approval": awaitApproval, diagnose, qa, task, export: exportAll, preview, usage, shot: (n) => shot(n ?? "shot"),
+  // 第 74 批（D6）：团队共享两机验收
+  "team-join": teamJoin, "team-share-request": teamShareRequest, "team-share-await": teamShareAwait, "team-await-matter": teamAwaitMatter, "team-verify": teamVerify, "team-sign": teamSign, "team-add-material": teamAddMaterial, "team-shots": teamShots,
+  "team-upgrade": teamUpgrade, "team-relay-enable": teamRelayEnable, "team-invite": teamInvite, "team-confirm-share": teamConfirmShare, "team-matter-create": teamMatterCreate, "team-submit-review": teamSubmitReview, "team-await-signed": teamAwaitSigned, "team-await-material": teamAwaitMaterial, "team-cleanup": teamCleanup, "team-report": teamReport,
+};
 if (!phases[phase]) {
   console.error(`未知阶段：${phase}`);
   process.exit(2);

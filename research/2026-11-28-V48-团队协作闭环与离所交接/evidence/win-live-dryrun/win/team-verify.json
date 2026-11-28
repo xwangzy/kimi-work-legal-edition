@@ -1,0 +1,14 @@
+{
+ "artifact": "律师函.docx",
+ "status": "pending_review",
+ "painted": true,
+ "text_source": "preview_frame",
+ "names_expected": 2,
+ "names_found": 2,
+ "token_residue": 0,
+ "token_samples": [],
+ "flow": "Mac验收负责人提交 等你复核 签发",
+ "flow_hint": "Mac验收负责人交给你复核：核对后签发，或写一句意见退回。",
+ "waiting_for_me": true,
+ "names_missing": 0
+}
