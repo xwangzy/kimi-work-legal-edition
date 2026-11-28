@@ -10,8 +10,8 @@
  * 合伙人等不能管理的角色只读（can_manage 由内核按这台电脑判定）。旧内核没有这个方法时整行不出现。
  */
 import { useEffect, useState } from "react";
-import { teamMatters, type ShareRelayStatus } from "../api.ts";
-import { carriedLine, dayOnly, RELAY_ENABLED_ETA_TEXT, relayExpiringText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
+import { api, teamMatters, type ShareRelayStatus } from "../api.ts";
+import { carriedLine, dayOnly, RELAY_ENABLED_ETA_TEXT, relayExpiringText, renewPromptOf, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
 import { Icon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { SettingRow } from "./SettingRow.tsx";
@@ -176,5 +176,107 @@ export function ShareRelayExpiring() {
         去续期 →
       </button>
     </div>
+  );
+}
+
+/** 这次启动里已经弹过续期卡的身份（租户:成员）；渲染进程重载时另记在会话存储里（读写失败当作没弹过）。 */
+const promptedThisRun = new Set<string>();
+function promptSeen(key: string): boolean {
+  if (promptedThisRun.has(key)) return true;
+  try {
+    return sessionStorage.getItem(`kwl.renew-prompt:${key}`) === "1";
+  } catch {
+    return false;
+  }
+}
+function markPromptSeen(key: string): void {
+  promptedThisRun.add(key);
+  try {
+    sessionStorage.setItem(`kwl.renew-prompt:${key}`, "1");
+  } catch {
+    // 只记在内存里
+  }
+}
+
+/**
+ * 第 74 批（D-319，A7 U-3）：管理员电脑启动 / 登录后弹一次续期卡——同事之间同步 ≤ 3 天到期或已过期；律所版另一位管理员已发起、等本人确认。
+ * 卡上就是续期弹窗那几条与一并带上的放宽项（所见即所签）；点“确认续期 / 确认开通”才在本机确认（签名），“以后再说”只关掉，不自动签。
+ * 管理员不进团队页也能看到（原来只有侧栏一行与团队页顶部提醒，A7 §2.4）。只在团队管理员电脑上取一次本所规则状态，旧内核没有这个方法时不弹。
+ */
+export function ShareRelayRenewPrompt() {
+  const [s, setS] = useState<ShareRelayStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void api
+      .kernelStatus()
+      .then(async (k: any) => {
+        if (!live || k?.member_role !== "firm_admin" || k?.workspace_kind === "personal") return;
+        const key = `${k?.tenant_id ?? ""}:${k?.user_id ?? ""}`;
+        if (promptSeen(key)) return;
+        const st = await teamMatters.shareRelayStatus();
+        if (!live || !renewPromptOf(st)) return;
+        markPromptSeen(key);
+        setS(st);
+        setOpen(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  const p = renewPromptOf(s);
+  if (!open || !s || !p) return null;
+  const lines = p.kind === "renew" ? shareRelayRenewLines(s.threshold ?? 1, p.second, p.expired) : shareRelayEnableLines(s.threshold ?? 1, p.second);
+  const carried = p.kind === "renew" ? carriedLine(s.carry_relaxations?.renew, p.expired ? "restore" : "renew") : carriedLine(s.carry_relaxations?.enable);
+  const what = p.kind === "renew" ? "续期" : "开通";
+  const go = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = p.kind === "renew" ? await teamMatters.shareRelayRenew() : await teamMatters.shareRelayEnable();
+      setMsg({ text: doneText(r, p.kind === "renew"), ok: true });
+      window.dispatchEvent(new Event(SHARE_RELAY_CHANGED));
+      notifyDataChanged();
+    } catch (e) {
+      setMsg({ text: teamFaultText(e), ok: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={p.title} onClose={() => !busy && setOpen(false)}>
+      <p className="relay-carried">{p.lead}</p>
+      <ul className="relay-lines">
+        {lines.map((l) => (
+          <li key={l}>{l}</li>
+        ))}
+      </ul>
+      {carried && <p className="relay-carried">{carried}</p>}
+      {msg && (
+        <p className={msg.ok ? "lite-toast" : "activate-error relay-err"} role={msg.ok ? "status" : "alert"}>
+          {msg.ok && <Icon.check />}
+          {msg.text}
+        </p>
+      )}
+      <div className="modal-actions modal-actions-sticky">
+        {msg?.ok ? (
+          <button type="button" className="btn-primary" onClick={() => setOpen(false)}>
+            知道了
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => setOpen(false)}>
+              以后再说
+            </button>
+            <button type="button" className="btn-primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void go()}>
+              {busy ? "正在确认…" : `确认${what}`}
+            </button>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }

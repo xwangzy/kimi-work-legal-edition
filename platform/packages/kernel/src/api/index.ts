@@ -28,7 +28,7 @@ import { parseReminderInput, type ReminderService } from "../services/reminders.
 import { syncAlertsView, type ShareRelaySync } from "../services/share-relay.ts";
 import type { DeviceShareConfirm } from "../services/device-share.ts";
 import { readRosterCache, rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, writeRosterCache, type RosterMember } from "../services/team-roster.ts";
-import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, normalizedBody, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayStateOf, signerCount, type ShareRelayState } from "../services/share-relay-policy.ts";
+import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, normalizedBody, pendingSignatureOf, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayReminderOf, shareRelayStateOf, signerCount, type ShareRelayState } from "../services/share-relay-policy.ts";
 import { recordSuspectReview, sendPreview, summarizeSend, type SendSummary, type SuspectView } from "../services/send-preview.ts";
 import {
   ConsentStatus,
@@ -3555,11 +3555,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
               unresolved: db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM egress_records WHERE tenant_id = ? AND outcome = 'unknown' AND json_extract(note, '$.reconcile') = 'pending'`, [id.tenantId])?.n ?? 0,
             }
           : null,
-        // 第 73 批（D-309，契约 §2.6）：同事之间同步到期前 7 天提醒（侧栏与团队页）；没开通、开发形态或还早为 null
-        share_relay_expiring: (() => {
-          const eff = deps.governance?.effectivePolicy() ?? null;
-          return eff && eff.source === "control_plane" ? expiringOf(eff.body.share_relay === "allow" ? "allowed" : "not_allowed", eff.expires_at, Date.now()) : null;
-        })(),
+        // 第 73 批（D-309，契约 §2.6）：同事之间同步到期前 7 天提醒（侧栏与团队页）；没开通、开发形态或还早为 null。
+        // 第 74 批（D-319）：已过期时仍给出（state: "expired"）——管理员侧栏不再在过期那一刻失去提醒；成员一侧同样据此提示“请提醒管理员续期”
+        share_relay_expiring: shareRelayReminderView(),
+        // 第 74 批（D-319）：管理员电脑上“另一位管理员已发起开通 / 续期，等你确认”（律所版门限 2；按需取草稿、缓存、限频；不自动签）
+        share_relay_pending_signature: pendingSignatureView(id),
         note: config.env.ZR_MODEL_PROVIDER === "mock" || !config.env.ZR_MODEL_PROVIDER ? "当前为离线 mock 提供方：模型推理在本机模拟，无网络外发" : "真实模型链路：出站一律经出站闸门进程（唯一出口）",
       };
     },
@@ -4812,7 +4812,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (mid && team && deps.shareRelay) await deps.shareRelay.probeRemoved(mid).catch(() => false);
       const before = stateNow();
       // 第 73 批（P2-1）：没有席位也可能刚分配——同样按节流同步一次（取到席位令牌后放下中继凭据的退避）
-      if (!cp || deps.governance?.exitMode() || !(before === "not_allowed" || before === "unknown" || before === "no_seat")) return { refreshed: false, sync: before };
+      // 第 74 批（D-319）：规则已过期（expired）同样按节流同步一次——管理员刚续期，成员打开团队页即恢复
+      if (!cp || deps.governance?.exitMode() || !(before === "not_allowed" || before === "unknown" || before === "no_seat" || before === "expired")) return { refreshed: false, sync: before };
       const inflight = cp.syncInFlight();
       if (inflight) {
         await inflight.catch(() => null);
@@ -5303,7 +5304,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 团队事项经中软共享中继同步（第 11 批 S11；services/share-relay.ts） ───
     "relay.status": () => {
       if (!deps.shareRelay) return { blocked: "not_configured", configured: false, allowed: false, alerts: syncAlertsView(db, keyctx.device.deviceId) };
-      return deps.shareRelay.status();
+      // 第 74 批（D-319）：到期提醒随同步状态一并给出（团队页“协作与离开”那一行据此提示成员“请提醒管理员续期”，不另取一次内核状态）
+      return { ...deps.shareRelay.status(), share_relay_expiring: shareRelayReminderView() };
     },
     // 立即收发一次（界面“立即同步”与测试）：不能收发时如实返回原因
     "relay.sync": async (_p, id) => {
@@ -6308,15 +6310,19 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 同事之间同步的状态（契约 §2.3 sync）：not_configured（没配中继）/ not_allowed（所内还没开通，如实，不再折成“不知道”）/
    * unreachable（最近一次收发连不上）/ pending（这个事项有还没发出的内容）/ ok / unknown（退出模式等）。
    */
-  function syncStateOf(matterId: string, team: boolean): "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" {
+  function syncStateOf(matterId: string, team: boolean): "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" {
     const sr = deps.shareRelay;
     if (!sr) return "not_configured";
     // 第 73 批（P2-2）：负责人已把本机移出这个团队共享事项
     if (team && matterId && sr.removedFrom(matterId)) return "removed";
-    const st = sr.status() as { blocked: string | null; policy_fallback?: boolean; push_last_ok_at?: string | null; push_last_error?: string | null; push_last_error_at?: string | null; pull_last_ok_at?: string | null; pull_last_error?: string | null; pull_last_error_at?: string | null };
+    const st = sr.status() as { blocked: string | null; policy_fallback?: boolean; policy_fallback_reason?: string | null; push_last_ok_at?: string | null; push_last_error?: string | null; push_last_error_at?: string | null; pull_last_ok_at?: string | null; pull_last_error?: string | null; pull_last_error_at?: string | null };
     if (st.blocked === "not_configured") return "not_configured";
     // 第 73 批（W3 提请，03 第四行）：律所规则过期 / 没收到而回退（不是所内没开通）→ unknown；只有真正没开通才回 not_allowed
-    if (st.blocked === "not_allowed") return st.policy_fallback ? "unknown" : "not_allowed";
+    // 第 74 批（D-319，A7 K-1）：本所规则过期（过期前最后一份允许同事之间同步）→ expired，界面如实写“请管理员续期”（原来是没有说明的 unknown）
+    if (st.blocked === "not_allowed") {
+      if (!st.policy_fallback) return "not_allowed";
+      return st.policy_fallback_reason === "expired" && normalizedBody(deps.governance?.latestPolicyDoc()?.body ?? null)?.share_relay === "allow" ? "expired" : "unknown";
+    }
     if (st.blocked) return "unknown";
     // 第 73 批（P2-1）：没有席位——申领同事之间同步的凭据被拒（credential_no_seat），或控制面同步时席位一步答 no_seat 而本机没有席位令牌
     // 管理员释放 / 收回了名额（seat_revoked）同样按没有席位说（11-27 实拍：原来只认 no_seat，显示“暂时连不上”）
@@ -6368,6 +6374,55 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return pick(bodies.renew, "renew") ?? pick(bodies.enable, "enable");
   }
 
+  /** 第 74 批（D-319）：kernel.status.share_relay_expiring（生效中 7 天内 / 已过期；成员与管理员都给）。 */
+  function shareRelayReminderView(): ReturnType<typeof shareRelayReminderOf> {
+    const gov = deps.governance;
+    const eff = gov?.effectivePolicy() ?? null;
+    if (!eff) return null;
+    const latest = gov?.latestPolicyDoc() ?? null;
+    return shareRelayReminderOf(
+      {
+        source: eff.source,
+        fallbackReason: eff.fallback_reason,
+        effectiveAllows: eff.body.share_relay === "allow",
+        effectiveExpiresAt: eff.expires_at,
+        latestAllows: normalizedBody(latest?.body ?? null)?.share_relay === "allow",
+        latestExpiresAt: latest?.expires_at ?? null,
+      },
+      Date.now(),
+    );
+  }
+
+  /**
+   * 第 74 批（D-319，A7 K-2）：管理员电脑上的“等你确认”——kernel.status 是同步方法、又被侧栏常规轮询：这里只读缓存；
+   * 缓存过期（缺省 10 分钟，ZR_PENDING_SIG_MS 可调，至少 1 秒）时在后台取一次草稿，不阻塞、不并发。管理员打开团队页（firm_policy.share_relay_status）
+   * 取到的草稿顺带刷新缓存；本机签名之后即清掉。只给管理员设备（与 requireAdminDevice 同一口径）。
+   */
+  const PENDING_SIG_TTL_MS = Math.min(3_600_000, Math.max(1_000, Number(config.env.ZR_PENDING_SIG_MS ?? 600_000) || 600_000));
+  const pendingSig: { at: number; value: ReturnType<typeof pendingSignatureOf>; running: boolean } = { at: 0, value: null, running: false };
+  function notePendingSignature(drafts: readonly DraftView[]): void {
+    pendingSig.value = pendingSignatureOf(pendingShareRelayDraft(drafts, shareRelayBodies()), deps.governance?.adminThreshold() ?? 1);
+    pendingSig.at = Date.now();
+  }
+  function pendingSignatureView(id: Identity): ReturnType<typeof pendingSignatureOf> {
+    if (!deps.controlPlane || !isAdminDevice(id)) return null;
+    if (!pendingSig.running && Date.now() - pendingSig.at >= PENDING_SIG_TTL_MS) {
+      pendingSig.running = true;
+      const cp = deps.controlPlane;
+      void cp
+        .drafts()
+        .then((list) => notePendingSignature(list))
+        .catch(() => {
+          // 连不上：沿用上一次的结果，下个周期再取
+          pendingSig.at = Date.now();
+        })
+        .finally(() => {
+          pendingSig.running = false;
+        });
+    }
+    return pendingSig.value;
+  }
+
   /** 同事之间同步的状态视图（契约 §2.6 firm_policy.share_relay_status）；drafts 给出时不再取一次。 */
   async function shareRelayStatusView(id: Identity, drafts?: readonly DraftView[]): Promise<Record<string, unknown>> {
     const gov = deps.governance;
@@ -6382,6 +6437,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (!drafts && canManage) {
       try {
         list = await deps.controlPlane!.drafts();
+        notePendingSignature(list);
       } catch (e) {
         draftsError = /^[a-z0-9_]{1,60}$/.test(String((e as Error)?.message)) ? String((e as Error).message) : "other";
       }
@@ -6447,6 +6503,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       published = true;
     }
     slog.event("KERNEL_SHARE_RELAY_POLICY", { action: kind, outcome: published ? "published" : "pending_second_signature", signatures: sigs, threshold });
+    // 第 74 批：本机已签——“等你确认”的缓存清掉（下一次 kernel.status 按需重取）
+    pendingSig.value = null;
+    pendingSig.at = 0;
     const view = await shareRelayStatusView(id, published ? [] : [draft]);
     return {
       ...view,

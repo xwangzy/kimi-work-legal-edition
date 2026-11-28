@@ -570,7 +570,8 @@ test("接线：侧栏事项行改 flex、长标题不挤掉尾部记号；事项
   const sb = code("components/Sidebar.tsx");
   assert.match(sb, /className=\{`sidebar-link sidebar-link-row\$\{activeMatter === m\.matter_id \? " active" : ""\}`\}/);
   assert.match(sb, /<span className="sidebar-link-text">\{m\.title\}<\/span>\s*<MatterMarkBadge mark=\{matterMark\(m, ws\.kind\)\} \/>/);
-  assert.match(sb, /relayExpiring \}\);/);
+  // 第 74 批（D-319）：到期提醒改为同时给成员、过期不消失（接线细节见 b74-relay-reminders）
+  assert.match(sb, /relayExpiring: relayRemind && !relayRemind\.expired \? relayRemind\.days : null,/);
   const css = src("styles-team-matters.css");
   assert.match(css, /\.sidebar-link\.sidebar-link-row \{ display: flex; align-items: center; \}/);
   assert.match(css, /\.sidebar-link-row \.sidebar-link-text \{ flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);

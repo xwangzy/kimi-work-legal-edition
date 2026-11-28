@@ -11,7 +11,7 @@ import { canResyncMembers, credentialNoSeat, relayErrorText, syncAlertAction, sy
 import { fmtTime } from "../lib/labels.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { Icon } from "./Icons.tsx";
-import { NO_SEAT_CONFIRMED_TEXT, relayReady, TEAM_SHARE_UNAVAILABLE_TEXT } from "../lib/team-matters.ts";
+import { memberExpiringText, NO_SEAT_CONFIRMED_TEXT, relayReady, TEAM_SHARE_UNAVAILABLE_TEXT } from "../lib/team-matters.ts";
 import { useRoster } from "./TeamMatter.tsx";
 
 /**
@@ -153,6 +153,12 @@ export function TeamShare({ admin = false, note = null, canEnable = false, relay
         {noteLine}
         {/* 上面那句已经写了“所内开通同事之间同步后…”时不再重复 */}
         {!(relay === false && noteLine) && !(noSeat && confirmedHere) && <span>{teamShareLine(noSeat ? { ...st, credential_error: "credential_no_seat" } : st)}</span>}
+        {/* 第 74 批（D-319，A7 U-1）：成员一侧到期前 7 天提示——只提示、不给按钮（管理员在上面“团队策略”那一行续期，页顶另有提醒） */}
+        {!canEnable && memberExpiringText(st.share_relay_expiring) && (
+          <p className="share-expiring" role="status">
+            {memberExpiringText(st.share_relay_expiring)}
+          </p>
+        )}
         {enableLink}
         {alerts.map((a) => (
           <div key={`${a.matter_id}-${a.kind}-${a.epoch}`} className="sync-alert">

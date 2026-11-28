@@ -54,6 +54,35 @@ export function expiringOf(state: ShareRelayState, expiresAt: string | null, now
   return d !== null && d <= SHARE_RELAY_EXPIRING_DAYS ? { days_left: d } : null;
 }
 
+/**
+ * 第 74 批（D-319，A7 K-2）：kernel.status.share_relay_expiring——同事之间同步的到期提醒，成员与管理员都给（界面按角色写不同的话）。纯函数。
+ * - 生效中且 ≤ 7 天：`{ days_left }`（与第 73 批同形）；
+ * - 已过期（规则回退原因 expired，且过期前最后一份规则允许同事之间同步）：`{ days_left: 0, state: "expired", expired_at }`——
+ *   原来过期那一刻规则来源变成 strictest_fallback、这里回 null，管理员侧栏的提醒恰在最需要的时候消失；
+ * - 其余（没开通、还早、签名人不足、认不出更新版本）为 null。
+ */
+export function shareRelayReminderOf(
+  o: { source: string | null; fallbackReason: string | null; effectiveAllows: boolean; effectiveExpiresAt: string | null; latestAllows: boolean; latestExpiresAt: string | null },
+  now: number,
+): { days_left: number; state?: "expired"; expired_at?: string | null } | null {
+  if (o.source === "control_plane") return o.effectiveAllows ? expiringOf("allowed", o.effectiveExpiresAt, now) : null;
+  if (o.source === "strictest_fallback" && o.fallbackReason === "expired" && o.latestAllows) return { days_left: 0, state: "expired", expired_at: o.latestExpiresAt };
+  return null;
+}
+
+/**
+ * 第 74 批（D-319，A7 K-2）：管理员电脑上“另一位管理员已发起开通 / 续期，等你确认”（律所版门限 2）。纯函数。
+ * 只在有一致的待签草稿、已有人签过、这台电脑的主人还没签、签名数未达门限时给出；不自动签（签名仍由管理员在本机点）。
+ */
+export function pendingSignatureOf(
+  pend: { draft: { draft_id: string; signed_by: readonly { member_id: string }[]; signed_by_me: boolean }; kind: "enable" | "renew" } | null,
+  threshold: number,
+): { kind: "enable" | "renew"; draft_id: string; signatures: number; threshold: number } | null {
+  if (!pend || pend.draft.signed_by_me) return null;
+  const n = signerCount(pend.draft.signed_by);
+  return n >= 1 && n < threshold ? { kind: pend.kind, draft_id: pend.draft.draft_id, signatures: n, threshold } : null;
+}
+
 /** 草稿上已签名的成员数（同一成员多台设备只算一次——门限按成员计）。纯函数。 */
 export function signerCount(signedBy: readonly { member_id: string }[]): number {
   return new Set(signedBy.map((s) => s.member_id)).size;

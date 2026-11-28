@@ -1681,6 +1681,10 @@ export interface RelayStatus {
   matters?: number;
   /** 策略回退（过期、认不出、没收到），不是律所关闭。 */
   policy_fallback?: boolean;
+  /** 第 74 批（D-319）：回退的原因（expired 本所规则已过期 / none_received / signers_insufficient / unrecognized_newer；没回退为 null；旧内核没有）。 */
+  policy_fallback_reason?: string | null;
+  /** 第 74 批（D-319）：同事之间同步的到期提醒（生效中 7 天内 { days_left }；已过期 { days_left: 0, state: "expired" }；其余 null；旧内核没有）。 */
+  share_relay_expiring?: ShareRelayReminder | null;
   /** 申领同事之间同步凭据最近一次失败的原因（第 73 批，如 credential_no_seat）。 */
   credential_error?: string | null;
   /** 这台电脑被负责人移出的事项数（第 73 批）。 */
@@ -2009,8 +2013,21 @@ export interface TeamRoster {
 }
 /** 事项角色（内核五种；律师端只露负责人 / 一起办 / 只看，D-308）。 */
 export type MatterRole = "owner" | "editor" | "reviewer" | "issuer" | "viewer";
-/** 事项的同事之间同步状态（契约 02 §2.3；not_allowed 不再映射成 unknown）。 */
-export type MatterSync = "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed";
+/** 事项的同事之间同步状态（契约 02 §2.3；not_allowed 不再映射成 unknown）。第 74 批：expired = 本所规则已过期（要管理员续期）；deleted = 负责人已删除这个事项。 */
+export type MatterSync = "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" | "deleted";
+/** 第 74 批（D-319）：kernel.status / relay.status 的 share_relay_expiring。 */
+export interface ShareRelayReminder {
+  days_left: number;
+  state?: "expired";
+  expired_at?: string | null;
+}
+/** 第 74 批（D-319）：kernel.status.share_relay_pending_signature（只给管理员电脑；律所版另一位管理员已发起、等本人确认）。 */
+export interface ShareRelayPendingSignature {
+  kind: "enable" | "renew";
+  draft_id: string;
+  signatures: number;
+  threshold: number;
+}
 export interface MatterMemberRow {
   user_id: string;
   name: string | null;

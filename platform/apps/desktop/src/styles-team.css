@@ -234,5 +234,7 @@
 .share-ok-icon { display: inline-flex; width: 16px; height: 16px; color: var(--status-success-strong); }
 .share-ok-icon svg { width: 16px; height: 16px; }
 .share-prereq { margin: var(--sp-1) 0 0; font-size: var(--fs-caption); }
+/* 第 74 批（D-319）：成员一侧的到期提示——只是一行橙字，不是按钮（续期由管理员在自己的电脑上确认） */
+.share-expiring { margin: var(--sp-1) 0 0; font-size: var(--fs-caption); color: var(--status-warning-text); }
 /* 设计评分第四轮 C8：电脑的状态写“状态点 + 文字”（与审计表、成员表同款） */
 .dev-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-caption); color: var(--text-label); white-space: nowrap; }

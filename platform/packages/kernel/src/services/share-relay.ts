@@ -34,6 +34,8 @@ export interface ShareRelayDeps extends SyncDeps {
   allowed(): boolean;
   /** 律所策略明确不允许经共享中继同步（有效策略来自控制面或开发配置，不是回退到最严模板；第五轮复核 S11A-44）。 */
   relayExplicitlyOff?(): boolean;
+  /** 第 74 批（D-319，A7 K-1）：律所策略回退的原因（effectivePolicy().fallback_reason：expired / none_received / signers_insufficient / unrecognized_newer；没回退为 null）。 */
+  policyFallbackReason?(): string | null;
   /** 退出模式（许可到期、本设备被吊销）。 */
   exitMode(): boolean;
   /** 中继专用凭据（受众 relay）。 */
@@ -1246,6 +1248,7 @@ export class ShareRelaySync {
     const stuck = this.d.db.all<{ matter_id: string; last_error: string }>(`SELECT matter_id, last_error FROM relay_outbox WHERE state = 'stuck'`, []);
     const waitingBlob = this.d.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM relay_blob_wait`, [])?.n ?? 0;
     const inboxFiles = countSeg(this.inbox);
+    const policyFallback = !this.d.allowed() && !this.d.relayExplicitlyOff?.();
     return {
       blocked: this.blocked(),
       configured: this.d.configured(),
@@ -1255,7 +1258,9 @@ export class ShareRelaySync {
       // 第 73 批（P2-2）：本机已被负责人移出、停止发出的事项数
       removed_matters: this.d.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM relay_kv WHERE k LIKE 'removed:%'`, [])?.n ?? 0,
       // 策略回退（过期、认不出、没收到）而不是律所关闭（第六轮复核 S11B-51c）
-      policy_fallback: !this.d.allowed() && !this.d.relayExplicitlyOff?.(),
+      policy_fallback: policyFallback,
+      // 第 74 批（D-319，A7 K-1）：回退的原因——过期（expired，要管理员续期）与“没收到 / 签名人不足 / 软件太旧”分开说；没回退为 null
+      policy_fallback_reason: policyFallback ? (this.d.policyFallbackReason?.() ?? null) : null,
       // 团队同步的持久告警（两种介质；第六轮复核 S11A-51/52）
       alerts: syncAlertsView(this.d.db, this.own),
       push_last_ok_at: this.kv("push_last_ok_at"),

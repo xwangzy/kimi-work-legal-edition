@@ -1006,6 +1006,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     configured: () => gate.relayConfigured && !!controlPlane,
     allowed: () => governance.shareRelayAllowed(),
     relayExplicitlyOff: () => governance.effectivePolicy().source !== "strictest_fallback" && !governance.shareRelayAllowed(),
+    policyFallbackReason: () => governance.effectivePolicy().fallback_reason,
     exitMode: () => governance.exitMode() !== null,
     credential: () => {
       if (!controlPlane) return Promise.reject(new Error("control_plane_not_configured"));
