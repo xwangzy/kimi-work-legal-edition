@@ -28,15 +28,22 @@ export const NO_SEAT_TEXT = "你还没有分配到 AI 使用名额，同事之�
 export const NO_SEAT_CONFIRMED_TEXT = "这台电脑已经管理员确认；但你还没有分配到 AI 使用名额，同事之间同步暂时用不了：请找管理员在“设置 → 团队”里分配。";
 /** 第 73 批（验收 P2-2）：负责人已把我移出这个事项（本机如实得知）。 */
 export const REMOVED_ME_TEXT = "负责人已把你移出这个事项：之后同事的改动你不会再收到，你的改动也不会再同步给同事；你电脑上已有的内容保留，只能查看。";
-/** 被移出的成员“从我的电脑移除”（第二轮复评 T13，内核 matters.remove_local_copy）：确认框要写清的三件事。纯函数。 */
-export function removeLocalCopyLines(): string[] {
+/**
+ * 被移出的成员“从我的电脑移除”（第二轮复评 T13，内核 matters.remove_local_copy）：确认框要写清的三件事。纯函数。
+ * 第 74 批（D-320）：ownerDeleted = 负责人已删除这个事项（中软上的副本已删）——第二条换成如实的一句。
+ */
+export function removeLocalCopyLines(ownerDeleted = false): string[] {
   // 11d：句子写短，靠 text-wrap: pretty 折行，不手动断行
   return [
     "这台电脑上这个事项的全部内容（材料、代号对照、审查意见、事实、成果）都会删除，无法恢复。",
-    "负责人和其他同事电脑上的这个事项、中软那里的加密副本都不受影响。",
+    ownerDeleted ? "负责人已删除这个事项，中软上的加密副本也已删除；其他同事电脑上的副本由他们自己处理。" : "负责人和其他同事电脑上的这个事项、中软那里的加密副本都不受影响。",
     "删除后生成删除回执；法律保全中的事项不能删除。",
   ];
 }
+/** 第 74 批（D-320）：负责人已删除这个团队共享事项（本机据中软的答复得知；事项页一条说明，旁边“从我的电脑移除…”）。 */
+export const OWNER_DELETED_TEXT = "负责人已删除这个事项：中软上的加密副本已删除，之后不会再和同事同步；你电脑上已有的内容保留，只能查看。";
+/** 第 74 批（D-319）：本所规则已过期，同事之间同步暂停（事项成员页同步状态的说明行；成员看得懂、知道找谁）。 */
+export const RELAY_EXPIRED_TEXT = "本所规则已过期，同事之间同步已暂停：请管理员在 设置 → 团队 里续期。改动先留在这台电脑上，续期后自动同步给同事。";
 /** 连不上 Kimi Work（离线）时的统一说法开头（第二轮复评 T14：“联 / 连”、服务叫法统一）。 */
 export const OFFLINE_HEAD = "暂时连不上 Kimi Work";
 
@@ -53,17 +60,19 @@ export function relayReady(st: Pick<RelayStatus, "blocked" | "policy_fallback"> 
 
 /** 什么时候值得让内核看一眼所内规则是不是刚放开（team.refresh_share_state）：只在“没开通 / 不知道”时；已开通、没部署都不用。纯函数。 */
 export function needsShareRefresh(sync: MatterSync | null | undefined): boolean {
-  // 内核在“没有名额”时同样按节流同步一次（管理员刚分配了名额就能马上用上）
-  return sync === "not_allowed" || sync === "unknown" || sync === "no_seat";
+  // 内核在“没有名额”时同样按节流同步一次（管理员刚分配了名额就能马上用上）；第 74 批：规则已过期（管理员刚续期）同样
+  return sync === "not_allowed" || sync === "unknown" || sync === "no_seat" || sync === "expired";
 }
 
 /** relay.status → 事项成员页同一套状态（与内核 matters.members.list 的 sync 同口径）。纯函数。 */
-export function relaySyncOf(st: Pick<RelayStatus, "blocked" | "policy_fallback" | "credential_error"> | null | undefined): MatterSync {
+export function relaySyncOf(st: Pick<RelayStatus, "blocked" | "policy_fallback" | "credential_error" | "policy_fallback_reason"> | null | undefined): MatterSync {
   if (!st) return "unknown";
   // 没分配过名额（no_seat）与被收回（seat_revoked，实拍：管理员释放名额后凭据报这个）都是“没有名额”
   if (st.credential_error === "credential_no_seat" || st.credential_error === "credential_seat_revoked") return "no_seat";
   if (st.blocked === "not_configured") return "not_configured";
   if (st.blocked === "not_allowed" && !st.policy_fallback) return "not_allowed";
+  // 第 74 批（D-319）：本所规则已过期（要管理员续期），不再是没有说明的“不知道”
+  if (st.blocked === "not_allowed" && st.policy_fallback_reason === "expired") return "expired";
   return st.blocked === null ? "ok" : "unknown";
 }
 
@@ -196,6 +205,10 @@ export function syncNotice(sync: MatterSync | null | undefined): { text: string;
       return { text: NO_SEAT_TEXT, enable: false };
     case "removed":
       return { text: REMOVED_ME_TEXT, enable: false };
+    case "expired":
+      return { text: RELAY_EXPIRED_TEXT, enable: false };
+    case "deleted":
+      return { text: OWNER_DELETED_TEXT, enable: false };
     default:
       return null;
   }
@@ -294,7 +307,7 @@ export function addResultText(added: readonly { name: string; can_receive: boole
     void noSeat;
     // 11c T2 / T5：电脑还不能接收、没有 AI 使用名额的人，各自那一行已经写了（行内说明）——结果句不再同义重复，只说能马上收到的人；
     // 所内没开通同步时列表上方那句已经说了“要等开通后才收得到”，这里也不再说
-    const tail = sync === "not_allowed" || sync === "not_configured" || now.length === 0 ? "" : `${now.join("、")}的电脑下次同步时收到。`;
+    const tail = sync === "not_allowed" || sync === "not_configured" || sync === "expired" || now.length === 0 ? "" : `${now.join("、")}的电脑下次同步时收到。`;
     parts.push(`已加入${names}。${tail}`);
   }
   if (failed.length > 0) parts.push(`没有加上：${failed.map((f) => `${f.name}（${f.why}）`).join("；")}。`);
@@ -442,7 +455,7 @@ export function localOnlyBlocked(m: { collab_scope?: string | null }): { short: 
 /** 旧内核没有 data_flows 时团队共享事项的兜底（与内核 dataFlowsFor 同一说法）：固定列出同事电脑与中软加密副本。 */
 const TEAM_FLOWS_FALLBACK: readonly { key: string; label: string; text: string; when?: string }[] = [
   { key: "colleagues", label: "同事电脑", text: "经加密同步到事项成员的电脑；他们电脑上也有材料与成果" },
-  { key: "zr_relay", label: "中软", text: "保存加密副本，打不开内容；本机删除事项不会删除中软上的加密副本" },
+  { key: "zr_relay", label: "中软", text: "保存加密副本，打不开内容；负责人删除事项时一并删除" },
 ];
 
 /** 同事电脑那一条的人数：内核给 count 用 count；否则从“本所同事 n 人”读；“之后加进来的同事”= 0；都没有为 null。纯函数。 */
@@ -502,7 +515,8 @@ export function flowWhen(f: { key: string; when?: string }): "on_ai_use" | "on_t
  */
 export function aiRoleOf(role: string, teamSection: boolean): string {
   if (!teamSection) return role;
-  const kept = role.split("；").filter((seg) => !/同事之间同步|加密副本/.test(seg));
+  // 第 74 批：中软那一段的新说法“负责人删除事项时一并删除”同属同步副本，一并去掉
+  const kept = role.split("；").filter((seg) => !/同事之间同步|加密副本|删除事项时一并删除/.test(seg));
   return kept.length > 0 ? kept.join("；") : role;
 }
 
@@ -559,8 +573,33 @@ export function shareRelayRow(
   if (roster?.reason === "not_supported") return { state: "upgrade", text: CLOUD_UPGRADE_TEXT, actions: [], warn: false };
   if (!s) return { state: "unknown", text: "暂时读不到状态", actions: [], warn: false };
   if (!s.relay_configured) return { state: "configure", text: "未开通 · 需要中软为本所开通服务，请联系 Kimi Work 客服", actions: [], warn: false };
+  const row = shareRelayRowCore(s, now);
+  // 第 74 批（10a F-2）：管理员、但这台电脑还没经团队确认——状态照常说，不给按钮，补一句去哪里确认
+  if (s.manage_blocked === "device_not_confirmed") return { ...row, text: `${row.text} · ${DEVICE_NOT_CONFIRMED_MANAGE_TEXT}`, actions: [] };
+  return row;
+}
+
+/** 第 74 批（10a F-2）：没经团队确认的管理员电脑不能开通 / 续期（控制面不收它签的规则）。 */
+export const DEVICE_NOT_CONFIRMED_MANAGE_TEXT = "这台电脑经团队确认后才能在这里开通或续期";
+
+function shareRelayRowCore(s: ShareRelayStatus, now: number): { state: "upgrade" | "configure" | "off" | "closed" | "on" | "expiring" | "pending" | "expired" | "unknown"; text: string; actions: ShareRelayAction[]; warn: boolean } {
   const manage = s.can_manage;
   const more = Math.max(0, (s.threshold || 1) - (s.signatures || 0));
+  // 第 74 批（10a F-3，P1）：生效中发起的续期——内核 state 仍是 allowed（同步照常），等签名在 pending 里；原来只看 state，
+  // 发起人被告知“已续期”、第二位管理员看不到“还需你确认”。与开通同一套说法
+  if (s.state === "allowed" && s.pending) {
+    const what = s.pending.kind === "renew" ? "续期" : "开通";
+    const left = s.days_left;
+    const until = s.expires_at ? `${dayOnly(s.expires_at, now)}前有效` : "";
+    const soon = typeof left === "number" && left <= 7;
+    if (manage && !s.pending.signed_by_me) return { state: "pending", text: `另一位管理员已发起${what} · 还需你确认`, actions: [{ kind: s.pending.kind, label: `确认${what}…`, primary: true }], warn: soon };
+    return {
+      state: "pending",
+      text: `已开通${until ? ` · ${until}` : ""} · 已发起${what}，还需 ${more || 1} 位管理员在自己的电脑上确认`,
+      actions: manage ? [{ kind: "close", label: "关闭…", primary: false }] : [],
+      warn: soon,
+    };
+  }
   if (s.state === "pending_second_signature") {
     const what = s.pending?.kind === "renew" ? "续期" : "开通";
     // 发起的是别人、我还没确认：在这台电脑上点一下即确认同一份（内核找一致的待签草稿）；是我发起的：只等
@@ -599,20 +638,37 @@ const FALLBACK_REASON_TEXT: Readonly<Record<string, string>> = {
   unrecognized_newer: "本所规则比这台电脑上的软件新，暂按最严规则运行：请更新软件",
 };
 
+/** 开通弹窗里“服务方存的加密副本”那一条（第 74 批，D-320：负责人删除团队共享事项时一并删除；关闭同步不删）。 */
+export const RELAY_COPY_RETENTION_TEXT = "服务方存的加密副本在负责人删除团队共享事项时一并删除；关闭同步不删已存的副本。";
+
 /**
  * 开通弹窗的后果（A5 §5.2）。threshold > 1 时补一句还需另一位管理员；signsPending = 我是第二位、确认后即生效。纯函数。
  * 设计评分第一轮 T8：服务方名字只在第一条出现一次，后面说“服务方”。
  */
-export function shareRelayEnableLines(threshold: number, signsPending = false): string[] {
+export function shareRelayEnableLines(threshold: number, signsPending = false, draft?: { expires_at?: string | null } | null): string[] {
+  // 第 74 批（10a F-4）：确认别人发起的那一份时，有效期按那一份写（起草时定，不一定是 30 天）
+  const until = signsPending && draft?.expires_at ? `有效期到 ${dayOnly(draft.expires_at)}` : "有效期 30 天";
   return [
     "团队共享事项的内容加密后经服务方中软在同事电脑之间转送，服务方打不开。",
-    "服务方存的加密副本保留到律所停止使用，本机删除事项、关闭同步都不删。",
+    RELAY_COPY_RETENTION_TEXT,
     "没更新软件的电脑会暂时按最严规则运行，直到更新。",
     ...(threshold > 1 && !signsPending ? [`本所规则要 ${threshold} 位管理员分别确认：你确认后，还需另一位管理员在自己的电脑上确认才生效。`] : []),
-    "只改这一项，本所规则的其他各项不变；有效期 30 天，到期前 7 天提醒续期。",
+    `只改这一项，本所规则的其他各项不变；${until}，到期前 7 天提醒续期。`,
     // 产品评分 G4：同事什么时候开始收到
     RELAY_ENABLED_ETA_TEXT,
   ];
+}
+
+/**
+ * 开通 / 续期之后的一次性结果（有效期就在状态行里，这里不再写）。纯函数。
+ * 第 74 批（10a F-3，P1）：生效中发起的续期没发布（还差一位管理员）时 state 仍是 allowed——按“是否已发布 / 还在等签名”说，不说“已续期”。
+ */
+export function shareRelayDoneText(s: ShareRelayStatus & { published?: boolean }, renew: boolean): string {
+  if (s.published === false && s.pending) return `已确认，还需另一位管理员确认后${renew ? "续期" : "开通"}`;
+  if (s.state === "pending_second_signature") return `已确认，还需另一位管理员确认后${renew ? "续期" : "开通"}`;
+  // 产品评分 G4：开通后说清同事什么时候开始收到
+  if (s.state === "allowed") return renew ? "已续期" : `已开通：${RELAY_ENABLED_ETA_TEXT}`;
+  return "已提交，稍后生效";
 }
 
 /** 开通后同事电脑什么时候开始收到（产品评分 G4；控制面缺省 10 分钟同步一次，团队页打开时 team.refresh_share_state 立即刷新）。 */
@@ -628,10 +684,21 @@ export function shareRelayCloseLines(): string[] {
   ];
 }
 
-/** 续期弹窗：本所规则原样再确认一次（新有效期）；已过期时是按最后一份规则原样恢复。带上的其它放宽项另行逐条写出（carriedLine，所见即所签）。纯函数。 */
-export function shareRelayRenewLines(threshold: number, signsPending = false, expired = false): string[] {
+/**
+ * 续期弹窗：本所规则原样再确认一次（新有效期）；已过期时是按最后一份规则原样恢复。带上的其它放宽项另行逐条写出（carriedLine，所见即所签）。纯函数。
+ * 第 74 批（10a F-4）：确认别人发起的那一份（signsPending）时，有效期按那一份起草时定的写（draft.expires_at，不一定是 30 天）；
+ * 会把现行规则的到期日提前时（draft.shortens_from）明说“会把到期日从 X 改为 Y”。
+ */
+export function shareRelayRenewLines(threshold: number, signsPending = false, expired = false, draft?: { expires_at?: string | null; shortens_from?: string | null } | null): string[] {
+  const exact = signsPending && draft?.expires_at ? dayOnly(draft.expires_at) : null;
+  const head = exact
+    ? `${expired ? "按过期前最后一份本所规则原样恢复" : "按现在的本所规则原样再确认一次"}，有效期到 ${exact}（按另一位管理员发起时定的有效期）；规则内容${expired ? "与过期前一样" : "不变"}。`
+    : expired
+      ? "按过期前最后一份本所规则原样恢复，有效期从今天起算 30 天；规则内容与过期前一样。"
+      : "按现在的本所规则原样再确认一次，有效期从今天起算 30 天；规则内容不变。";
   return [
-    expired ? "按过期前最后一份本所规则原样恢复，有效期从今天起算 30 天；规则内容与过期前一样。" : "按现在的本所规则原样再确认一次，有效期从今天起算 30 天；规则内容不变。",
+    head,
+    ...(exact && draft?.shortens_from ? [`注意：这会把到期日从 ${dayOnly(draft.shortens_from)} 改为 ${exact}，比现在更早到期。`] : []),
     expired ? "续期之前，团队共享事项暂停同步，各人电脑上的内容不受影响。" : "到期不续，团队共享事项会暂停同步，各人电脑上的内容不受影响。",
     ...(threshold > 1 && !signsPending ? [`本所规则要 ${threshold} 位管理员分别确认：你确认后，还需另一位管理员在自己的电脑上确认才生效。`] : []),
   ];
@@ -667,6 +734,34 @@ export function carriedLine(codes: readonly string[] | null | undefined, mode: "
 export function relayExpiringText(daysLeft: number | null | undefined): string | null {
   if (typeof daysLeft !== "number" || !Number.isFinite(daysLeft) || daysLeft > 7) return null;
   return daysLeft <= 0 ? "同事之间同步今天到期" : `同事之间同步 ${daysLeft} 天后到期`;
+}
+
+/**
+ * 第 74 批（D-319，A7 U-1）：成员一侧的到期提醒（团队页“协作与离开”那一行、侧栏）：只提示、不给按钮——续期要管理员在自己的电脑上确认。
+ * 内核 share_relay_expiring：生效中 7 天内 { days_left }；已过期（state = expired）不在这里说（那一行与事项成员页另写“已暂停 · 本所规则已过期”）。纯函数。
+ */
+export function memberExpiringText(r: { days_left?: unknown; state?: unknown } | null | undefined): string | null {
+  if (!r || r.state === "expired" || typeof r.days_left !== "number" || !Number.isFinite(r.days_left) || r.days_left > 7) return null;
+  return r.days_left <= 0 ? "本所同事之间同步今天到期：请提醒管理员续期" : `本所同事之间同步 ${r.days_left} 天后到期：请提醒管理员续期`;
+}
+
+/**
+ * 第 74 批（D-319，A7 U-3）：管理员电脑启动 / 登录后弹一次的续期卡（firm_policy.share_relay_status）——到期 ≤ 3 天或已过期；
+ * 律所版另一位管理员已发起开通 / 续期、等本人确认时也弹。卡上写的就是续期弹窗那几条（所见即所签）：点“确认…”才在本机确认（签名），不自动签。
+ * 不能管理、服务没开通、没有提醒时为 null。纯函数。
+ */
+export const RENEW_PROMPT_DAYS = 3;
+export function renewPromptOf(s: ShareRelayStatus | null | undefined): { kind: "renew" | "enable"; title: string; lead: string; second: boolean; expired: boolean } | null {
+  if (!s || !s.can_manage || !s.relay_configured) return null;
+  const p = s.pending;
+  if (p && !p.signed_by_me && (p.signatures ?? 0) >= 1) {
+    const what = p.kind === "renew" ? "续期" : "开通";
+    return { kind: p.kind, title: `另一位管理员已发起${what}，等你确认`, lead: `本所规则要 ${s.threshold || 2} 位管理员分别确认：另一位管理员已确认，你确认后即生效。`, second: true, expired: s.state === "expired" };
+  }
+  if (s.state === "expired") return { kind: "renew", title: "同事之间同步已过期，已暂停", lead: "本所规则已过期：团队共享事项暂停同步，各人电脑上的内容不受影响；续期后恢复。", second: false, expired: true };
+  if (s.state === "allowed" && typeof s.days_left === "number" && s.days_left <= RENEW_PROMPT_DAYS)
+    return { kind: "renew", title: s.days_left <= 0 ? "同事之间同步今天到期" : `同事之间同步 ${s.days_left} 天后到期`, lead: "到期后团队共享事项暂停同步，各人电脑上的内容不受影响。", second: false, expired: false };
+  return null;
 }
 
 /**

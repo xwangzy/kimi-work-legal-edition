@@ -11,7 +11,7 @@ import { canResyncMembers, credentialNoSeat, relayErrorText, syncAlertAction, sy
 import { fmtTime } from "../lib/labels.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { Icon } from "./Icons.tsx";
-import { NO_SEAT_CONFIRMED_TEXT, relayReady, TEAM_SHARE_UNAVAILABLE_TEXT } from "../lib/team-matters.ts";
+import { memberExpiringText, NO_SEAT_CONFIRMED_TEXT, relayReady, TEAM_SHARE_UNAVAILABLE_TEXT } from "../lib/team-matters.ts";
 import { useRoster } from "./TeamMatter.tsx";
 
 /**
@@ -35,7 +35,8 @@ export function TeamShare({ admin = false, note = null, canEnable = false, relay
     load();
     const t = setInterval(load, 15_000);
     // 第 73 批（实拍补）：打开团队页时让内核看一眼所内规则是否刚放开（只这一次、不轮询；内核另有 60 秒节流，已开通不同步）；放开了就立即重读这一行
-    void teamMatters.refreshShareState().then((r) => {
+    // 第 74 批（10a F-6）：policy = true——已开通时也同步一次本所规则（另一位管理员刚续期 / 关闭，成员与管理员打开团队页即看到；内核单飞、至多每 60 秒一次）
+    void teamMatters.refreshShareState(undefined, { policy: true }).then((r) => {
       if (!r) return;
       setShareSync(r.sync);
       if (r.refreshed) load();
@@ -153,6 +154,12 @@ export function TeamShare({ admin = false, note = null, canEnable = false, relay
         {noteLine}
         {/* 上面那句已经写了“所内开通同事之间同步后…”时不再重复 */}
         {!(relay === false && noteLine) && !(noSeat && confirmedHere) && <span>{teamShareLine(noSeat ? { ...st, credential_error: "credential_no_seat" } : st)}</span>}
+        {/* 第 74 批（D-319，A7 U-1）：成员一侧到期前 7 天提示——只提示、不给按钮（管理员在上面“团队策略”那一行续期，页顶另有提醒） */}
+        {!canEnable && memberExpiringText(st.share_relay_expiring) && (
+          <p className="share-expiring" role="status">
+            {memberExpiringText(st.share_relay_expiring)}
+          </p>
+        )}
         {enableLink}
         {alerts.map((a) => (
           <div key={`${a.matter_id}-${a.kind}-${a.epoch}`} className="sync-alert">

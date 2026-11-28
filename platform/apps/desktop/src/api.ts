@@ -335,6 +335,8 @@ export interface Matter {
   can_write?: boolean;
   /** 第 73 批：负责人已把我移出这个事项（本机如实得知；已有内容只能查看）。 */
   removed_me?: boolean;
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；本机转只读，可删本机副本）；旧内核没有。 */
+  deleted_by_owner?: boolean;
   /** 第 73 批：按事项范围的次处理者清单与数据去向（matters.get）。 */
   subprocessors?: AiSubprocessors;
   data_flows?: DataFlowEntry[];
@@ -1681,6 +1683,10 @@ export interface RelayStatus {
   matters?: number;
   /** 策略回退（过期、认不出、没收到），不是律所关闭。 */
   policy_fallback?: boolean;
+  /** 第 74 批（D-319）：回退的原因（expired 本所规则已过期 / none_received / signers_insufficient / unrecognized_newer；没回退为 null；旧内核没有）。 */
+  policy_fallback_reason?: string | null;
+  /** 第 74 批（D-319）：同事之间同步的到期提醒（生效中 7 天内 { days_left }；已过期 { days_left: 0, state: "expired" }；其余 null；旧内核没有）。 */
+  share_relay_expiring?: ShareRelayReminder | null;
   /** 申领同事之间同步凭据最近一次失败的原因（第 73 批，如 credential_no_seat）。 */
   credential_error?: string | null;
   /** 这台电脑被负责人移出的事项数（第 73 批）。 */
@@ -2013,8 +2019,21 @@ export interface TeamRoster {
 }
 /** 事项角色（内核五种；律师端只露负责人 / 一起办 / 只看，D-308）。 */
 export type MatterRole = "owner" | "editor" | "reviewer" | "issuer" | "viewer";
-/** 事项的同事之间同步状态（契约 02 §2.3；not_allowed 不再映射成 unknown）。 */
-export type MatterSync = "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed";
+/** 事项的同事之间同步状态（契约 02 §2.3；not_allowed 不再映射成 unknown）。第 74 批：expired = 本所规则已过期（要管理员续期）；deleted = 负责人已删除这个事项。 */
+export type MatterSync = "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" | "deleted";
+/** 第 74 批（D-319）：kernel.status / relay.status 的 share_relay_expiring。 */
+export interface ShareRelayReminder {
+  days_left: number;
+  state?: "expired";
+  expired_at?: string | null;
+}
+/** 第 74 批（D-319）：kernel.status.share_relay_pending_signature（只给管理员电脑；律所版另一位管理员已发起、等本人确认）。 */
+export interface ShareRelayPendingSignature {
+  kind: "enable" | "renew";
+  draft_id: string;
+  signatures: number;
+  threshold: number;
+}
 export interface MatterMemberRow {
   user_id: string;
   name: string | null;
@@ -2038,6 +2057,8 @@ export interface MatterMembersView {
   relay_controller?: string | null;
   /** 负责人已把我移出这个事项（本机如实得知；sync 为 removed）。 */
   removed_me?: boolean;
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；本机转只读，可删本机副本）；旧内核没有。 */
+  deleted_by_owner?: boolean;
   members: MatterMemberRow[];
   sync: MatterSync;
 }
@@ -2051,7 +2072,19 @@ export interface ShareRelayStatus {
   threshold: number;
   signatures: number;
   /** 等签名的开通 / 续期草稿：第二位管理员在自己的电脑上点“开通”或“续期”即签这一份（内核找一致的待签草稿）。 */
-  pending?: { draft_id: string; kind: "enable" | "renew"; digest: string | null; signatures: number; signed_by_me: boolean } | null;
+  pending?: {
+    draft_id: string;
+    kind: "enable" | "renew";
+    digest: string | null;
+    signatures: number;
+    signed_by_me: boolean;
+    /** 第 74 批（10a F-4）：这一份起草时定的到期时刻（不一定是 30 天）；旧内核没有。 */
+    expires_at?: string | null;
+    /** 第 74 批（10a F-4）：确认这一份会把现行规则的到期日提前时，现行的到期时刻；不提前为 null。 */
+    shortens_from?: string | null;
+  } | null;
+  /** 第 74 批（10a F-2）：不能在这台电脑上管理的原因（not_admin / device_not_confirmed 这台管理员电脑还没经团队确认）；旧内核没有。 */
+  manage_blocked?: "not_admin" | "device_not_confirmed" | null;
   /** 开通 / 续期时随这次确认一并带上的其它放宽项（放宽项代码，不含同事之间同步本身）。 */
   carry_relaxations?: { enable: string[]; renew: string[] | null };
   expiring?: { days_left: number } | null;
@@ -2123,10 +2156,14 @@ export const teamMatters = {
    * 第 73 批（实拍补）：让内核看一眼所内规则是不是刚放开（只在 sync 为 not_allowed / unknown 时才可能同步，距上次控制面同步不足 60 秒不同步；
    * 已开通、没配中继一律不同步）。给 matter_id 时 sync 按事项算。界面在提示可见时调一次，不轮询；旧内核没有这个方法时为 null。
    */
-  refreshShareState: (matterId?: string) => invoke<{ refreshed: boolean; sync: MatterSync }>("team.refresh_share_state", matterId ? { matter_id: matterId } : {}).catch(() => null),
-  /** 第二位管理员在自己电脑上调同一个方法即签同一份待签草稿；ttl_days 1～30，缺省 30。 */
-  shareRelayEnable: (ttlDays?: number) => invoke<ShareRelayActionResult>("firm_policy.share_relay_enable", ttlDays ? { ttl_days: ttlDays } : {}),
-  shareRelayRenew: (ttlDays?: number) => invoke<ShareRelayActionResult>("firm_policy.share_relay_renew", ttlDays ? { ttl_days: ttlDays } : {}),
+  refreshShareState: (matterId?: string, o?: { policy?: boolean }) =>
+    invoke<{ refreshed: boolean; sync: MatterSync }>("team.refresh_share_state", { ...(matterId ? { matter_id: matterId } : {}), ...(o?.policy ? { policy: true } : {}) }).catch(() => null),
+  /**
+   * 第二位管理员在自己电脑上调同一个方法即签同一份待签草稿；ttl_days 1～30，缺省 30。
+   * 第 74 批（10a F-4）：确认别人发起的那一份时带上 draft_id——内核只签界面上看到的那一份（含它的有效期），变了即拒（draft_changed）。
+   */
+  shareRelayEnable: (ttlDays?: number, draftId?: string) => invoke<ShareRelayActionResult>("firm_policy.share_relay_enable", { ...(ttlDays ? { ttl_days: ttlDays } : {}), ...(draftId ? { draft_id: draftId } : {}) }),
+  shareRelayRenew: (ttlDays?: number, draftId?: string) => invoke<ShareRelayActionResult>("firm_policy.share_relay_renew", { ...(ttlDays ? { ttl_days: ttlDays } : {}), ...(draftId ? { draft_id: draftId } : {}) }),
 };
 /** 第 72 批（U-2）：confirmed = 已可接收；pending 带 12 位核对码；restart = 刚换上新证书、客户端即将重新载入。 */
 export interface DeviceShareStatus {

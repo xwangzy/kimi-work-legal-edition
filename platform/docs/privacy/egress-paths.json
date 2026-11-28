@@ -81,12 +81,13 @@
       ]
     },
     "packages/egress-gate/src/share-relay.ts": {
-      "what": "共享中继通道：团队事项的密文段与块（第 11/12 批 S11）",
+      "what": "共享中继通道：团队事项的密文段与块（第 11/12 批 S11）；第 74 批另有负责人删除事项时删掉中软上的副本（DELETE，只有随机事项编号）",
       "classes": [
         23
       ],
       "paths": [
         "/v1/relay/changes/{}{}",
+        "/v1/relay/matters/{}",
         "/v1/relay/matters/{}/chunks/{}",
         "/v1/relay/matters/{}/control",
         "/v1/relay/matters/{}/have",

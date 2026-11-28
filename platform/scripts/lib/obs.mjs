@@ -220,7 +220,8 @@ export function createObs(o) {
     for (const m of Array.isArray(extra) ? extra : []) {
       if (!m || !/^kwl_[a-z0-9_]{1,60}$/.test(m.name) || !["counter", "gauge"].includes(m.type)) continue;
       const rows = (Array.isArray(m.values) ? m.values : []).filter(
-        ([labels, v]) => Number.isFinite(v) && Object.entries(labels ?? {}).every(([k, x]) => /^[a-z_]{1,30}$/.test(k) && /^[a-z0-9_.\/-]{1,60}$/.test(String(x))),
+        // 第 74 批：标签值允许大写字母（中继按租户的指标：租户编号 ten_… 可含大写）；仍只许字母数字与 _ . / -（中文、空格、引号整条丢弃）
+        ([labels, v]) => Number.isFinite(v) && Object.entries(labels ?? {}).every(([k, x]) => /^[a-z_]{1,30}$/.test(k) && /^[A-Za-z0-9_.\/-]{1,60}$/.test(String(x))),
       );
       if (m.help && /^[^\n]{1,120}$/.test(m.help)) lines.push(`# HELP ${m.name} ${m.help}`);
       lines.push(`# TYPE ${m.name} ${m.type}`);

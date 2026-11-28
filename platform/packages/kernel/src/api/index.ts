@@ -28,7 +28,7 @@ import { parseReminderInput, type ReminderService } from "../services/reminders.
 import { syncAlertsView, type ShareRelaySync } from "../services/share-relay.ts";
 import type { DeviceShareConfirm } from "../services/device-share.ts";
 import { readRosterCache, rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, writeRosterCache, type RosterMember } from "../services/team-roster.ts";
-import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, normalizedBody, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayStateOf, signerCount, type ShareRelayState } from "../services/share-relay-policy.ts";
+import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, normalizedBody, pendingSignatureOf, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayManageReason, shareRelayReminderOf, shareRelayStateOf, signerCount, type ShareRelayState } from "../services/share-relay-policy.ts";
 import { recordSuspectReview, sendPreview, summarizeSend, type SendSummary, type SuspectView } from "../services/send-preview.ts";
 import {
   ConsentStatus,
@@ -103,7 +103,7 @@ import { activeRules, discardDraft, listRuleSets, retireRules, RULES_SKILLS, sav
 import { clearWritingPrefs, getWritingPrefs, hasPrefs, setWritingPrefs } from "../services/writing-prefs.ts";
 import { pendingChecks, unsignedLatestArtifacts } from "../services/pending-checks.ts";
 import { buildMatterArchive } from "../services/matter-archive.ts";
-import { closeMatter, deletionReceiptOf, lifecycleOf, purgeMatter, reopenMatter, requireActiveMatter, RETENTION_YEARS, setLegalHold, verifyDeletionReceipt, type LifecycleDeps } from "../services/matter-lifecycle.ts";
+import { closeMatter, deletionReceiptOf, lifecycleOf, purgeMatter, reissueReceiptRelayCopy, relayCopyOf, reopenMatter, requireActiveMatter, RETENTION_YEARS, setLegalHold, verifyDeletionReceipt, type LifecycleDeps, type RelayDeletePlan } from "../services/matter-lifecycle.ts";
 import { buildRedlineFromCards, counterChanges, decideBatch, rejectMissingCard, cardCells, cardPages, quotePages, exportReviewTable, previewRedlineFromCards, decideFact, decideRiskCard, setRiskCardNature, listFacts, listRiskCards, riskCardProgress, scrubRelatedQuotes, submitRiskCards } from "../services/review-cards.ts";
 import { LIT_SAMPLE_ISSUES, LIT_SAMPLE_TITLE, SAMPLE_CARDS, SAMPLE_FILENAME, SAMPLE_TITLE, assertNotSample, litigationSampleMaterials, sampleContract } from "../services/sample-matter.ts";
 import { probeEnvironment, type EnvProbeResult } from "../services/env-probe.ts";
@@ -1126,6 +1126,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           ...(samples.has(m.matter_id) ? { is_sample: true } : {}),
           // 第 73 批：已被负责人移出（与 matters.get 同一判定；侧栏、列表、搜索标“已移出”、不挂团队共享记号）
           removed_me: m.collab_scope === CollabScope.team && removedFromMatter(m.matter_id),
+          // 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删）
+          deleted_by_owner: m.collab_scope === CollabScope.team && deletedByOwner(m.matter_id),
           activity: { ...(act.get(m.matter_id) ?? { waiting: 0, running: 0, waiting_run_id: null }), pending_review: pendingReview.get(m.matter_id) ?? 0, last_at: lastAt.get(m.matter_id) ?? m.created_at },
         })),
       };
@@ -1214,6 +1216,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           // 第 73 批（P3-3、P2-2）：能不能在这台电脑上写（只看成员、已结案、已被负责人移出都不能）与“已被移出这个事项”
           can_write: canWriteMatter(matter.matter_id, id),
           removed_me: removedFromMatter(matter.matter_id),
+          deleted_by_owner: matter.collab_scope === CollabScope.team && deletedByOwner(matter.matter_id),
         },
         documents: docs,
         runs,
@@ -1768,6 +1771,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "matters.purge": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterOwner(db, matter.matter_id, id, "删除事项数据需要事项负责人角色");
+      // 第 74 批（D-320）：团队共享事项经中软同步过——本机是中继上的控制成员（或还不知道）就由这台电脑删掉中软上的副本；
+      // 同步由另一位负责人管理时如实写“由他删除”（中继只认控制成员）
+      const sr = deps.shareRelay;
+      const onRelay = matter.collab_scope === CollabScope.team && !!sr && !!db.get(`SELECT 1 AS x FROM relay_matters WHERE matter_id = ?`, [matter.matter_id]);
+      const ctl = onRelay ? sr!.controllerOf(matter.matter_id) : null;
+      const relayPlan: RelayDeletePlan | undefined = onRelay ? (ctl && ctl !== id.userId ? { by: "other", name: realNameOf(ctl, id.tenantId) } : { by: "me" }) : undefined;
       await purgeMatter(lifecycleDeps(), matter.matter_id, {
         by: id.userId,
         confirm_title: p?.confirm_title,
@@ -1775,7 +1784,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         reason: p?.reason,
         // 删除清单摘要进签名的删除审计事件（同一事务）：链复核据此区分“按清单清除”与篡改
         audit: (digest) => audit(db, id, "matter.purged", "matter", matter.matter_id, digest, keyctx),
+        ...(relayPlan ? { relayPlan } : {}),
       });
+      // 先本机擦除（上面已完成、回执已签），再删中软上的副本：最多等 10 秒；没回来就在后台继续，有了结果补发回执（ShareRelaySync.onRemoteDelete）；
+      // 没删成排队自动重试
+      if (relayPlan?.by === "me" && sr) {
+        const remote = sr.deleteRemote(matter.matter_id).catch(() => null);
+        const res = await Promise.race([remote, new Promise<null>((r) => setTimeout(() => r(null), REMOTE_DELETE_WAIT_MS).unref())]);
+        // 这一次就没删成（同步暂停、连不上）：回执里写明原因与“会自动重试”（以后的重试结果到了再补发）
+        if (res?.outcome === "pending") reissueReceiptRelayCopy({ db, signer: keyctx.device.signer, deviceId: keyctx.device.deviceId }, matter.matter_id, relayCopyOf(res));
+        audit(db, id, "matter.relay_copy_delete", "matter", matter.matter_id, undefined, keyctx);
+      }
       return { lifecycle: lifecycleOf(db, matter.matter_id), receipt: receiptView(matter.matter_id) };
     },
 
@@ -1784,17 +1803,24 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // 另记 matter.local_copy_removed；不碰中继与同事。之后 matters.list 不再列出
     "matters.remove_local_copy": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
-      if (matter.collab_scope !== CollabScope.team || !removedFromMatter(matter.matter_id)) {
-        throw new DomainError("forbidden", "只有已被负责人移出的团队共享事项才能在这里删除本机副本；要删除事项，请找负责人（结案后删除）", 403, { reason: "not_removed" });
+      // 第 74 批（D-320）：负责人已删除这个事项（中软上的副本已删、本机据中继 410 得知）——同样可以删本机副本
+      const ownerDeleted = matter.collab_scope === CollabScope.team && deletedByOwner(matter.matter_id);
+      if (matter.collab_scope !== CollabScope.team || (!removedFromMatter(matter.matter_id) && !ownerDeleted)) {
+        throw new DomainError("forbidden", "只有已被负责人移出、或负责人已删除的团队共享事项才能在这里删除本机副本；要删除事项，请找负责人（结案后删除）", 403, { reason: "not_removed" });
       }
       await purgeMatter(lifecycleDeps(), matter.matter_id, {
         by: id.userId,
         confirm_title: p?.confirm_title,
         mode: "local_copy",
+        localCopyReason: ownerDeleted && !removedFromMatter(matter.matter_id) ? "owner_deleted" : "removed",
         audit: (digest) => audit(db, id, "matter.purged", "matter", matter.matter_id, digest, keyctx),
       });
       audit(db, id, "matter.local_copy_removed", "matter", matter.matter_id, undefined, keyctx);
-      return { lifecycle: lifecycleOf(db, matter.matter_id), receipt: receiptView(matter.matter_id), lawyer_note: "已删除这台电脑上的副本：负责人与其他同事那边的事项不受影响" };
+      return {
+        lifecycle: lifecycleOf(db, matter.matter_id),
+        receipt: receiptView(matter.matter_id),
+        lawyer_note: ownerDeleted ? "已删除这台电脑上的副本：负责人已删除这个事项，中软上的加密副本也已删除" : "已删除这台电脑上的副本：负责人与其他同事那边的事项不受影响",
+      };
     },
 
     // 结案归档导出（第 02 篇 §9.13 开放格式；services/matter-archive.ts）：含案卷原文，只由事项负责人发起并记审计
@@ -3555,11 +3581,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
               unresolved: db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM egress_records WHERE tenant_id = ? AND outcome = 'unknown' AND json_extract(note, '$.reconcile') = 'pending'`, [id.tenantId])?.n ?? 0,
             }
           : null,
-        // 第 73 批（D-309，契约 §2.6）：同事之间同步到期前 7 天提醒（侧栏与团队页）；没开通、开发形态或还早为 null
-        share_relay_expiring: (() => {
-          const eff = deps.governance?.effectivePolicy() ?? null;
-          return eff && eff.source === "control_plane" ? expiringOf(eff.body.share_relay === "allow" ? "allowed" : "not_allowed", eff.expires_at, Date.now()) : null;
-        })(),
+        // 第 73 批（D-309，契约 §2.6）：同事之间同步到期前 7 天提醒（侧栏与团队页）；没开通、开发形态或还早为 null。
+        // 第 74 批（D-319）：已过期时仍给出（state: "expired"）——管理员侧栏不再在过期那一刻失去提醒；成员一侧同样据此提示“请提醒管理员续期”
+        share_relay_expiring: shareRelayReminderView(),
+        // 第 74 批（D-319）：管理员电脑上“另一位管理员已发起开通 / 续期，等你确认”（律所版门限 2；按需取草稿、缓存、限频；不自动签）
+        share_relay_pending_signature: pendingSignatureView(id),
         note: config.env.ZR_MODEL_PROVIDER === "mock" || !config.env.ZR_MODEL_PROVIDER ? "当前为离线 mock 提供方：模型推理在本机模拟，无网络外发" : "真实模型链路：出站一律经出站闸门进程（唯一出口）",
       };
     },
@@ -4821,6 +4847,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // 已开通、没配中继的不同步；节流对没开通的律所同样有效（界面再频繁地调也至多每 60 秒一次）
     "team.refresh_share_state": async (p, id) => {
       const mid = typeof p?.matter_id === "string" && p.matter_id ? (requireMatterAccess(db, p.matter_id, id).matter_id as string) : null;
+      // 第 74 批（10a F-6）：policy = true（打开团队页）——不论同步状态，按同一节流（单飞、至多每 60 秒一次）同步一次控制面：
+      // 另一位管理员刚发布的续期 / 关闭 / 开通，发起人与其他电脑打开团队页即看到（原来已开通时不同步，要等下一次例行同步，最长约 10 分钟）
+      const anyState = p?.policy === true;
       const team = mid ? db.get<{ collab_scope: string }>(`SELECT collab_scope FROM matters WHERE matter_id = ?`, [mid])?.collab_scope === CollabScope.team : false;
       const stateNow = () => syncStateOf(mid ?? "", team);
       const cp = deps.controlPlane;
@@ -4828,7 +4857,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (mid && team && deps.shareRelay) await deps.shareRelay.probeRemoved(mid).catch(() => false);
       const before = stateNow();
       // 第 73 批（P2-1）：没有席位也可能刚分配——同样按节流同步一次（取到席位令牌后放下中继凭据的退避）
-      if (!cp || deps.governance?.exitMode() || !(before === "not_allowed" || before === "unknown" || before === "no_seat")) return { refreshed: false, sync: before };
+      // 第 74 批（D-319）：规则已过期（expired）同样按节流同步一次——管理员刚续期，成员打开团队页即恢复
+      if (!cp || deps.governance?.exitMode() || !(anyState || before === "not_allowed" || before === "unknown" || before === "no_seat" || before === "expired")) return { refreshed: false, sync: before };
       const inflight = cp.syncInFlight();
       if (inflight) {
         await inflight.catch(() => null);
@@ -4887,8 +4917,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         collab_scope: matter.collab_scope,
         my_role: myRole,
         is_owner: isOwner,
-        can_manage: isOwner && !foreign && !blocked && !removedMe && (matter.lifecycle ?? "active") === "active",
+        can_manage: isOwner && !foreign && !blocked && !removedMe && !(team && deletedByOwner(matter.matter_id)) && (matter.lifecycle ?? "active") === "active",
         removed_me: removedMe,
+        // 第 74 批（D-320）：负责人已删除这个事项（中软上的副本已删；sync 为 deleted）
+        deleted_by_owner: team && deletedByOwner(matter.matter_id),
         relay_controller: deps.shareRelay?.controllerOf(matter.matter_id) ?? null,
         members,
         sync: syncStateOf(matter.matter_id, team),
@@ -4898,7 +4930,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 第 73 批（D-309，契约 §2.6）：同事之间同步的开通与续期（管理员电脑；签名在本机管理员设备上做） ───
     "firm_policy.share_relay_status": async (_p, id) => shareRelayStatusView(id),
     "firm_policy.share_relay_enable": async (p, id) => {
-      requireAdminDevice(id);
+      requireShareRelayManager(id);
       if (!relayConfigured()) throw validation("中软还没开通同事之间同步（共享通道还没部署）：开通后再来", { reason: "relay_not_configured" });
       const ttl = ttlDaysParam(p?.ttl_days);
       const st = await shareRelayStatusView(id);
@@ -4906,14 +4938,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // D-311（取代 D-94 的“须中软重置”约定）：关闭后再开通与首次开通同一流程（管理员签名门限）；控制面与中继都只看现行规则，不需要也不拦
       const body = shareRelayBodies().enable;
       if (!body) throw new DomainError("provider_unavailable", "这台电脑上的律所策略认不出：请先同步一次再开通", 502, { reason: "policy_unrecognized" });
-      return shareRelaySign(id, "enable", body, ttl);
+      return shareRelaySign(id, "enable", body, ttl, draftIdParam(p?.draft_id));
     },
     "firm_policy.share_relay_renew": async (p, id) => {
-      requireAdminDevice(id);
+      requireShareRelayManager(id);
       if (!relayConfigured()) throw validation("中软还没开通同事之间同步（共享通道还没部署）", { reason: "relay_not_configured" });
       const body = shareRelayBodies().renew;
       if (!body) throw validation("同事之间同步还没开通：请先开通", { reason: "not_enabled" });
-      return shareRelaySign(id, "renew", body, ttlDaysParam(p?.ttl_days));
+      return shareRelaySign(id, "renew", body, ttlDaysParam(p?.ttl_days), draftIdParam(p?.draft_id));
     },
 
     // ─── 开放导出（§7.3：事件 JSON Lines + 证书与签发证明，可离线验签，不靠数据锁定续费） ───
@@ -5408,7 +5440,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 团队事项经中软共享中继同步（第 11 批 S11；services/share-relay.ts） ───
     "relay.status": () => {
       if (!deps.shareRelay) return { blocked: "not_configured", configured: false, allowed: false, alerts: syncAlertsView(db, keyctx.device.deviceId) };
-      return deps.shareRelay.status();
+      // 第 74 批（D-319）：到期提醒随同步状态一并给出（团队页“协作与离开”那一行据此提示成员“请提醒管理员续期”，不另取一次内核状态）
+      return { ...deps.shareRelay.status(), share_relay_expiring: shareRelayReminderView() };
     },
     // 立即收发一次（界面“立即同步”与测试）：不能收发时如实返回原因
     "relay.sync": async (_p, id) => {
@@ -6277,6 +6310,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return [...out].map(([user_id, matter_role]) => ({ user_id, matter_role }));
   }
 
+  /** 第 74 批（D-320）：删除事项后等中软删副本的最长时间（之后在后台继续、结果到了补发回执）；用例可调。 */
+  const REMOTE_DELETE_WAIT_MS = Math.min(60_000, Math.max(0, Number(config.env.ZR_REMOTE_DELETE_WAIT_MS ?? 10_000) || 0));
+
   /** team.refresh_share_state 的节流：距上次由这里发起的同步不足此间隔不再同步（例行同步不计；缺省 60 秒；用例可调短，至少 1 秒）。 */
   const SHARE_REFRESH_MIN_MS = Math.min(600_000, Math.max(1_000, Number(config.env.ZR_SHARE_REFRESH_MS ?? 60_000) || 60_000));
   let shareRefreshAt = 0;
@@ -6417,15 +6453,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 同事之间同步的状态（契约 §2.3 sync）：not_configured（没配中继）/ not_allowed（所内还没开通，如实，不再折成“不知道”）/
    * unreachable（最近一次收发连不上）/ pending（这个事项有还没发出的内容）/ ok / unknown（退出模式等）。
    */
-  function syncStateOf(matterId: string, team: boolean): "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" {
+  function syncStateOf(matterId: string, team: boolean): "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" | "deleted" {
     const sr = deps.shareRelay;
     if (!sr) return "not_configured";
+    // 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删）
+    if (team && matterId && sr.deletedByOwner(matterId)) return "deleted";
     // 第 73 批（P2-2）：负责人已把本机移出这个团队共享事项
     if (team && matterId && sr.removedFrom(matterId)) return "removed";
-    const st = sr.status() as { blocked: string | null; policy_fallback?: boolean; push_last_ok_at?: string | null; push_last_error?: string | null; push_last_error_at?: string | null; pull_last_ok_at?: string | null; pull_last_error?: string | null; pull_last_error_at?: string | null };
+    const st = sr.status() as { blocked: string | null; policy_fallback?: boolean; policy_fallback_reason?: string | null; push_last_ok_at?: string | null; push_last_error?: string | null; push_last_error_at?: string | null; pull_last_ok_at?: string | null; pull_last_error?: string | null; pull_last_error_at?: string | null };
     if (st.blocked === "not_configured") return "not_configured";
     // 第 73 批（W3 提请，03 第四行）：律所规则过期 / 没收到而回退（不是所内没开通）→ unknown；只有真正没开通才回 not_allowed
-    if (st.blocked === "not_allowed") return st.policy_fallback ? "unknown" : "not_allowed";
+    // 第 74 批（D-319，A7 K-1）：本所规则过期（过期前最后一份允许同事之间同步）→ expired，界面如实写“请管理员续期”（原来是没有说明的 unknown）
+    if (st.blocked === "not_allowed") {
+      if (!st.policy_fallback) return "not_allowed";
+      return st.policy_fallback_reason === "expired" && normalizedBody(deps.governance?.latestPolicyDoc()?.body ?? null)?.share_relay === "allow" ? "expired" : "unknown";
+    }
     if (st.blocked) return "unknown";
     // 第 73 批（P2-1）：没有席位——申领同事之间同步的凭据被拒（credential_no_seat），或控制面同步时席位一步答 no_seat 而本机没有席位令牌
     // 管理员释放 / 收回了名额（seat_revoked）同样按没有席位说（11-27 实拍：原来只认 no_seat，显示“暂时连不上”）
@@ -6445,6 +6487,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * 第 74 批（10a F-2）：能不能在这台电脑上开通 / 续期同事之间同步——管理员设备，且证书由律所根签发（账号直接登记、还没经团队确认的管理员电脑，
+   * 控制面不给看、也不收它签的规则草稿：firm_root_device_required）。不能时给原因：not_admin / device_not_confirmed。
+   */
+  function shareRelayManageOf(id: Identity): { can: boolean; reason: "not_admin" | "device_not_confirmed" | null } {
+    const reason = shareRelayManageReason(isAdminDevice(id), myIssuer());
+    return { can: reason === null, reason };
+  }
+  /** 开通 / 续期的入口门禁（与 shareRelayManageOf 同一口径；律师层的话）。 */
+  function requireShareRelayManager(id: Identity): void {
+    requireAdminDevice(id);
+    if (shareRelayManageOf(id).reason === "device_not_confirmed")
+      throw new DomainError("forbidden", "这台电脑还没经团队确认，不能开通或续期同事之间同步：先在“协作与离开”里申请接收团队共享事项，由另一位管理员确认后再来；也可以在已确认的管理员电脑上操作", 403, { reason: "device_not_confirmed" });
   }
 
   /** 同事之间同步（共享中继）的地址配置了且接入了控制面。 */
@@ -6477,11 +6534,63 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return pick(bodies.renew, "renew") ?? pick(bodies.enable, "enable");
   }
 
+  /** 第 74 批（D-319）：kernel.status.share_relay_expiring（生效中 7 天内 / 已过期；成员与管理员都给）。 */
+  function shareRelayReminderView(): ReturnType<typeof shareRelayReminderOf> {
+    const gov = deps.governance;
+    const eff = gov?.effectivePolicy() ?? null;
+    if (!eff) return null;
+    const latest = gov?.latestPolicyDoc() ?? null;
+    return shareRelayReminderOf(
+      {
+        source: eff.source,
+        fallbackReason: eff.fallback_reason,
+        effectiveAllows: eff.body.share_relay === "allow",
+        effectiveExpiresAt: eff.expires_at,
+        latestAllows: normalizedBody(latest?.body ?? null)?.share_relay === "allow",
+        latestExpiresAt: latest?.expires_at ?? null,
+      },
+      Date.now(),
+    );
+  }
+
+  /**
+   * 第 74 批（D-319，A7 K-2）：管理员电脑上的“等你确认”——kernel.status 是同步方法、又被侧栏常规轮询：这里只读缓存；
+   * 缓存过期（缺省 10 分钟，ZR_PENDING_SIG_MS 可调，至少 1 秒）时在后台取一次草稿，不阻塞、不并发。管理员打开团队页（firm_policy.share_relay_status）
+   * 取到的草稿顺带刷新缓存；本机签名之后即清掉。只给管理员设备（与 requireAdminDevice 同一口径）。
+   */
+  const PENDING_SIG_TTL_MS = Math.min(3_600_000, Math.max(1_000, Number(config.env.ZR_PENDING_SIG_MS ?? 600_000) || 600_000));
+  const pendingSig: { at: number; value: ReturnType<typeof pendingSignatureOf>; running: boolean } = { at: 0, value: null, running: false };
+  function notePendingSignature(drafts: readonly DraftView[]): void {
+    pendingSig.value = pendingSignatureOf(pendingShareRelayDraft(drafts, shareRelayBodies()), deps.governance?.adminThreshold() ?? 1);
+    pendingSig.at = Date.now();
+  }
+  function pendingSignatureView(id: Identity): ReturnType<typeof pendingSignatureOf> {
+    // 只有律所版（门限 ≥ 2）才可能“别人签了、等我确认”；团队版、没部署中继时不取草稿——kernel.status 不平白多出控制面请求
+    if (!deps.controlPlane || (deps.governance?.adminThreshold() ?? 1) < 2 || !relayConfigured() || !shareRelayManageOf(id).can) return null;
+    if (!pendingSig.running && Date.now() - pendingSig.at >= PENDING_SIG_TTL_MS) {
+      pendingSig.running = true;
+      const cp = deps.controlPlane;
+      void cp
+        .drafts()
+        .then((list) => notePendingSignature(list))
+        .catch(() => {
+          // 连不上：沿用上一次的结果，下个周期再取
+          pendingSig.at = Date.now();
+        })
+        .finally(() => {
+          pendingSig.running = false;
+        });
+    }
+    return pendingSig.value;
+  }
+
   /** 同事之间同步的状态视图（契约 §2.6 firm_policy.share_relay_status）；drafts 给出时不再取一次。 */
   async function shareRelayStatusView(id: Identity, drafts?: readonly DraftView[]): Promise<Record<string, unknown>> {
     const gov = deps.governance;
     const now = Date.now();
-    const canManage = isAdminDevice(id);
+    // 第 74 批（10a F-2）：没经团队确认的管理员电脑如实 can_manage = false（原来按管理员角色给 true，点下去被控制面拒）
+    const manage = shareRelayManageOf(id);
+    const canManage = manage.can;
     const threshold = gov?.adminThreshold() ?? 1;
     const eff = gov?.effectivePolicy() ?? null;
     const latest = gov?.latestPolicyDoc() ?? null;
@@ -6491,6 +6600,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (!drafts && canManage) {
       try {
         list = await deps.controlPlane!.drafts();
+        notePendingSignature(list);
       } catch (e) {
         draftsError = /^[a-z0-9_]{1,60}$/.test(String((e as Error)?.message)) ? String((e as Error).message) : "other";
       }
@@ -6502,6 +6612,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     const expiresAt = state === "allowed" ? (eff?.expires_at ?? null) : state === "expired" ? (latest?.expires_at ?? null) : null;
     // 第 73 批：开通后又关闭过（现行规则明确不允许、更早某一版允许过）——只用于显示；再开通与首次开通同一流程（D-311）
     const closed = shareRelayClosedOf(eff?.source === "control_plane", effectiveAllows, gov?.shareRelayHistory() ?? []);
+    // 第 74 批（10a F-4）：待签草稿自己的到期时刻（起草时定的有效期，不一定是 30 天）；确认它会把现行规则的到期日提前时如实给出原到期日
+    const pendExpires = pend ? (typeof (pend.draft.doc as { expires_at?: unknown }).expires_at === "string" ? String((pend.draft.doc as { expires_at: string }).expires_at) : null) : null;
+    const effExpires = effectiveAllows && eff?.source === "control_plane" ? eff.expires_at : null;
+    const shortensFrom = pendExpires && effExpires && Date.parse(pendExpires) < Date.parse(effExpires) ? effExpires : null;
     return {
       relay_configured: relayConfigured(),
       state,
@@ -6511,16 +6625,28 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       days_left: daysLeftOf(expiresAt, now),
       expiring: expiringOf(state, expiresAt, now),
       can_manage: canManage,
+      // 第 74 批（10a F-2）：不能管理的原因（not_admin / device_not_confirmed；能管理为 null）
+      manage_blocked: manage.reason,
       threshold,
       signatures: pendingSigs,
-      // 等签名的开通 / 续期草稿（第二位管理员在自己电脑上点“开通”或“续期”即签这一份；也可 firm_policy.sign 带 digest）
-      pending: pend ? { draft_id: pend.draft.draft_id, kind: pend.kind, digest: pend.draft.digest, signatures: pendingSigs, signed_by_me: pend.draft.signed_by_me } : null,
+      // 等签名的开通 / 续期草稿（第二位管理员在自己电脑上点“开通”或“续期”即签这一份；也可 firm_policy.sign 带 digest）。
+      // 第 74 批（10a F-3）：生效中发起的续期 state 仍是 allowed（同步照常），等签名靠这一项判断——界面不能只看 state
+      pending: pend
+        ? { draft_id: pend.draft.draft_id, kind: pend.kind, digest: pend.draft.digest, signatures: pendingSigs, signed_by_me: pend.draft.signed_by_me, expires_at: pendExpires, shortens_from: shortensFrom }
+        : null,
       // 开通 / 续期时随这次签名一并带上的其它放宽项（不含同事之间同步本身）
       carry_relaxations: { enable: carriedRelaxations(bodies.enable), renew: bodies.renew ? carriedRelaxations(bodies.renew) : null },
       fallback_reason: eff?.fallback_reason ?? null,
       policy_version: eff?.version ?? null,
       ...(draftsError ? { drafts_error: draftsError } : {}),
     };
+  }
+
+  /** 第 74 批（10a F-4）：第二位管理员确认时带上界面所见那一份的编号（不给 = 旧界面，照旧按规则体找一致的草稿）。 */
+  function draftIdParam(v: unknown): string | undefined {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== "string" || !/^drf_[0-9a-f]{16}$/.test(v)) throw validation("draft_id 不合法");
+    return v;
   }
 
   /** 有效期（天）：不给按控制面缺省（30 天）；给了须为 1～30 的整数。 */
@@ -6531,11 +6657,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   /** 开通 / 续期：找一致的待签草稿（没有就起草）→ 本机签名 → 达门限即发布并同步。 */
-  async function shareRelaySign(id: Identity, kind: "enable" | "renew", body: FirmPolicyBodyT, ttlDays: number | undefined): Promise<Record<string, unknown>> {
+  async function shareRelaySign(id: Identity, kind: "enable" | "renew", body: FirmPolicyBodyT, ttlDays: number | undefined, expectDraftId?: string): Promise<Record<string, unknown>> {
     const cp = deps.controlPlane!;
     const threshold = deps.governance?.adminThreshold() ?? 1;
     const drafts = await cpCall(() => cp.drafts());
     let draft = drafts.filter((x) => x.kind === "policy" && x.valid && sameBody((x.doc as { body?: unknown }).body, body)).sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0] ?? null;
+    // 第 74 批（10a F-4）：确认的是界面上看到的那一份（含它的有效期）——带了 draft_id 而现在找到的不是它（被撤回、换了一份、已发布），不签
+    if (expectDraftId !== undefined && draft?.draft_id !== expectDraftId)
+      throw new DomainError("conflict", "要确认的那一份已经变了（可能已被撤回、换成了新的一份或已生效）：请重新打开团队页核对后再确认", 409, { reason: "draft_changed" });
     if (!draft) {
       draft = await cpCall(() => cp.createDraft({ kind: "policy", body, ...(ttlDays !== undefined ? { ttl_days: ttlDays } : {}) }));
       audit(db, id, "firm_policy.draft", "policy", draft.draft_id, sha256Hex(JSON.stringify(draft.relaxations)), keyctx);
@@ -6556,6 +6685,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       published = true;
     }
     slog.event("KERNEL_SHARE_RELAY_POLICY", { action: kind, outcome: published ? "published" : "pending_second_signature", signatures: sigs, threshold });
+    // 第 74 批：本机已签——“等你确认”的缓存清掉（下一次 kernel.status 按需重取）
+    pendingSig.value = null;
+    pendingSig.at = 0;
     const view = await shareRelayStatusView(id, published ? [] : [draft]);
     return {
       ...view,
@@ -6610,6 +6742,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (!row) throw forbidden("你不是该事项成员（或已被移出）");
     // 第 73 批（P2-2）：负责人已把这台电脑的主人移出这个团队共享事项（本机还没收到移出、中继已不认它为读者）：转只读，已有内容保留
     if (removedFromMatter(matterId)) throw new DomainError("forbidden", "负责人已把你移出这个事项：之后的改动不会再同步给同事；已有内容留在你的电脑上，只能查看", 403, { reason: "removed_from_matter" });
+    // 第 74 批（D-320）：负责人已删除这个事项——不再和同事同步，转只读（已有内容保留，可以从这台电脑上删除）
+    if (deletedByOwner(matterId)) throw new DomainError("forbidden", "负责人已删除这个事项：之后不会再和同事同步；你电脑上已有的内容保留，只能查看，也可以从你的电脑上删除", 403, { reason: "deleted_by_owner" });
     // 第 73 批（P3-3）：律师层的话（D-310 角色只说“只看”），带负责人姓名
     if (row.matter_role === "viewer") {
       const owner = db2.get<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND matter_role = 'owner' AND removed_at IS NULL ORDER BY added_at LIMIT 1`, [matterId])?.user_id ?? null;
@@ -6647,6 +6781,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   /** 第 73 批（P2-2）：这台电脑的主人已被负责人移出这个团队共享事项（据中继：不再是读者；见 ShareRelaySync.removedFrom）。 */
   function removedFromMatter(matterId: string): boolean {
     return !!deps.shareRelay?.removedFrom(matterId);
+  }
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项、删掉了中软上的副本（据中继 410；见 ShareRelaySync.deletedByOwner）。 */
+  function deletedByOwner(matterId: string): boolean {
+    return !!deps.shareRelay?.deletedByOwner(matterId);
   }
 
   /** 成员链与同步引擎的依赖（第 12 批：带中继上的控制成员，锚定者与自动轮换据此判断）。 */

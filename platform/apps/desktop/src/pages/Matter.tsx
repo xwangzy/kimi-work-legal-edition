@@ -39,7 +39,7 @@ import { MaterialPicker } from "../components/MaterialPicker.tsx";
 import { ConfirmButton } from "../components/ConfirmButton.tsx";
 import { SafePreview } from "../components/SafePreview.tsx";
 import { AddColleaguesDialog, MatterMembersPanel, useRoster, useTeamKind } from "../components/TeamMatter.tsx";
-import { authzScopeReady, canOfferShare, isTeamShared, needsShareRefresh, reconfirmReason, REMOVED_ME_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
+import { authzScopeReady, canOfferShare, isTeamShared, needsShareRefresh, OWNER_DELETED_TEXT, reconfirmReason, REMOVED_ME_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
 import "../styles-materials.css";
 import "../styles-matter.css";
 
@@ -367,10 +367,12 @@ export function MatterPage({ matterId }: { matterId: string }) {
   // 第 73 批（端到端验收 P3-3）：“只看”的事项成员——加材料、发起任务、关联案卷文件夹、改材料用途与授权一律收起，并说明一句（内核 matters.get.can_write；旧内核按 my_role）
   // 第 73 批（验收 P2-2）：负责人已把我移出这个事项（内核 removed_me / 成员视图 sync = removed）——一条说明、不再写“团队共享 · n 人”、写入口收起
   const removedMe = !!matter.removed_me || members?.removed_me === true || members?.sync === "removed";
+  // 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；内核 deleted_by_owner / 成员视图 sync = deleted）——与“已被移出”同样转只读、可删本机副本
+  const ownerDeleted = !removedMe && (!!matter.deleted_by_owner || members?.deleted_by_owner === true || members?.sync === "deleted");
   // 11c T6（34）：“结案与删除”只给负责人（只有负责人能结案、删除；被移出的另有“从我的电脑移除…”，仍在事项里的同事没有删除本机副本的入口）
-  const canLifecycle = !removedMe && (matter.my_role ?? "owner") === "owner";
-  const viewOnly = !removedMe && (matter.can_write === false || (matter.can_write === undefined && matter.my_role === "viewer"));
-  const locked = closed || viewOnly || removedMe;
+  const canLifecycle = !removedMe && !ownerDeleted && (matter.my_role ?? "owner") === "owner";
+  const viewOnly = !removedMe && !ownerDeleted && (matter.can_write === false || (matter.can_write === undefined && matter.my_role === "viewer"));
+  const locked = closed || viewOnly || removedMe || ownerDeleted;
   const basis: MatterBasis = matter.basis ?? {
     engagement: matter.consent_status === "agreed" || matter.consent_status === "not_required" ? "confirmed" : "pending",
     personal_info: matter.consent_status === "agreed" || matter.consent_status === "not_required" ? "confirmed" : "pending",
@@ -452,9 +454,9 @@ export function MatterPage({ matterId }: { matterId: string }) {
             <button className="btn-link" onClick={() => setTab("lifecycle")}>结案与删除</button>
           </div>
         )}
-        {removedMe && (
+        {(removedMe || ownerDeleted) && (
           <div className="banner banner-gray banner-inline removed-me-note" role="note">
-            <span>{REMOVED_ME_TEXT}</span>
+            <span>{ownerDeleted ? OWNER_DELETED_TEXT : REMOVED_ME_TEXT}</span>
             <button type="button" className="btn-link" onClick={() => setRemovingLocal(true)}>
               从我的电脑移除…
             </button>
@@ -524,7 +526,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
                   </button>
                 )}
                 {/* 被移出的成员：只删这台电脑上的副本（负责人与同事那边不受影响）；“结案与删除”是负责人的事，不给 */}
-                {removedMe && (
+                {(removedMe || ownerDeleted) && (
                   <button role="menuitem" className="menu-item" onClick={() => { setRemovingLocal(true); setMoreOpen(false); }}>
                     <span className="menu-label">从我的电脑移除…</span>
                   </button>
@@ -778,6 +780,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
         {removingLocal && (
           <RemoveLocalCopyDialog
             matter={matter}
+            ownerDeleted={ownerDeleted}
             onClose={() => setRemovingLocal(false)}
             onDone={() => {
               setRemovingLocal(false);
@@ -945,7 +948,7 @@ function BasisDialog({ matter, basis, endpoint, onClose, onSave }: { matter: Mat
 }
 
 /** 被负责人移出的团队共享事项：只删这台电脑上的副本（第二轮复评 T13，内核 matters.remove_local_copy）。后果三条 + 输入事项名称确认。 */
-function RemoveLocalCopyDialog({ matter, onClose, onDone }: { matter: Matter; onClose: () => void; onDone: () => void }) {
+function RemoveLocalCopyDialog({ matter, ownerDeleted = false, onClose, onDone }: { matter: Matter; ownerDeleted?: boolean; onClose: () => void; onDone: () => void }) {
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -964,7 +967,7 @@ function RemoveLocalCopyDialog({ matter, onClose, onDone }: { matter: Matter; on
   return (
     <Modal title={`从我的电脑移除「${matter.title}」`} onClose={() => !busy && onClose()}>
       <ul className="relay-lines">
-        {removeLocalCopyLines().map((l) => (
+        {removeLocalCopyLines(ownerDeleted).map((l) => (
           <li key={l}>{l}</li>
         ))}
       </ul>

@@ -72,6 +72,9 @@ chown -R root:root "$APP"
 
 # 4. systemd
 install -m 0644 "$APP/deploy/systemd/kwl@.service" /etc/systemd/system/kwl@.service
+# 第 74 批（10a F-7）：中继排在本机控制面之后启动（附加单元）
+install -d -m 0755 /etc/systemd/system/kwl@relay.service.d
+install -m 0644 "$APP/deploy/systemd/kwl@relay.service.d/10-after-control-plane.conf" /etc/systemd/system/kwl@relay.service.d/10-after-control-plane.conf
 systemctl daemon-reload
 
 # 4.5 纯公网 IP：把地址填进各角色配置（已有配置只改与地址有关的几项）

@@ -527,15 +527,18 @@ test("第三轮 S11A-30：运营按事项重置后，负责人的电脑发现中
   assert.ok((await docs(kB, m9)).includes("重置前.txt"), "重置后加入的成员拿得到重置前的材料");
 });
 
-test("删除事项：回执写明中继上有密文副本；之后 B 再发的段 A 不取回、本机不留任何东西", { timeout: 120_000 }, async () => {
+test("删除事项：回执写明中继上的密文副本已删除（第 74 批 D-320）；之后 B 再写的不再发出、A 不取回、本机不留任何东西", { timeout: 120_000 }, async () => {
   await kA.inv("matters.close", { matter_id: mid, retention_years: 1 });
   const r = await kA.inv("matters.purge", { matter_id: mid, confirm_title: TITLE, early: true, reason: "客户书面要求删除" });
   const row = r.receipt.receipt.copies.find((c: any) => c.where.startsWith("中软共享中继"));
-  assert.equal(row.status, "pending");
-  assert.match(row.note, /中软没有事项密钥/);
-  // B（仍是成员）继续写入并发出
+  // 第 74 批（D-320）：A 是中继上的控制成员——本机擦除后删掉中软上的副本（原来是“待处理”，等 G1）
+  assert.equal(row.status, "deleted");
+  assert.match(row.note, /登记记录只留一条删除记录/);
+  // B（仍是成员、还不知道）继续写入：发出时中继 410，记为“负责人已删除”、不再发
   await importText(kB, mid, "删除后B写入.txt", "删除后");
-  assert.equal((await kB.inv("relay.sync")).push.uploaded, 1);
+  const pb = await kB.inv("relay.sync");
+  assert.equal(pb.push.uploaded, 0);
+  assert.ok(pb.push.errors.includes("matter_deleted_by_owner"), JSON.stringify(pb.push));
   const again = await kA.inv("relay.sync");
   assert.equal(again.pull.downloaded, 0, "已删除的事项不再取回");
   const st = await kA.inv("relay.status");

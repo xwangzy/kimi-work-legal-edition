@@ -42,6 +42,8 @@ const PENDING_TEXT: readonly [RegExp, string][] = [
   [/^本应用的自动备份/, "下次备份后删除"],
   [/^其他成员设备|^已送达其他设备/, "对方上线后删除"],
   [/^中软通知服务/, "联网后删除"],
+  // 第 74 批（D-320）：负责人删除团队共享事项后，中软上的副本这次没删成——这台电脑联网、同步恢复后自动删除
+  [/^中软共享中继/, "联网后自动删除"],
 ];
 
 /** 正文那张表：不涉及的不列；这台电脑排第一。 */
@@ -65,7 +67,7 @@ export function receiptTitle(localCopy: boolean, title: string | null | undefine
 export function receiptRestoreText(localCopy: boolean): string {
   return localCopy
     ? "这台电脑上删除的内容无法恢复；负责人那边的事项照旧，需要时请负责人重新把你加进来。"
-    : "删除的内容无法恢复；标为“待删除”的副本在对方电脑上线、或运维按事项处理后删除。";
+    : "删除的内容无法恢复；其余副本按上表各自的时间删除。";
 }
 
 /** 正文里的回执编号只写前 8 位（去掉 drc_ 前缀）；完整编号在“删除清单”与保存的删除证明里（11d）。纯函数。 */

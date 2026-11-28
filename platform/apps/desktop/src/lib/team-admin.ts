@@ -131,6 +131,21 @@ export function seatSummary(seats: { total: number; used: number } | null | unde
   return `席位（AI 使用名额）${seats.used} / ${seats.total} 已分配${free > 0 ? `，空 ${free} 个` : "，已满"}`;
 }
 
+/**
+ * 第 74 批（D-321，A7 U-5 方案 0）：团队成员表顶部“n 位成员没有名额”——零新数据，只用成员表里已有的 seat（与行内“席位：无”同一判定）。
+ * 管理员不在事项里，看不到谁在哪个事项：这里只说后果（收不到团队共享事项、用不了 AI），不点名事项。
+ * 能管理且有空席位给“去分配”（定位到第一位没有名额的成员那一行，分配仍在行尾菜单里逐个点）；席位已满写清怎么办、不给按钮；只读（合伙人）请管理员分配。纯函数。
+ */
+export function noSeatBanner(members: readonly TeamMemberRow[], seats: { total: number; used: number } | null | undefined, canEdit: boolean): { text: string; assign: boolean; first: string | null } | null {
+  const without = members.filter((m) => memberActions(m, null).seat === "assign");
+  if (without.length === 0) return null;
+  const head = `${without.length} 位成员没有名额，收不到团队共享事项、也用不了 AI`;
+  const full = !!seats && Number.isFinite(seats.total) && seats.used >= seats.total;
+  if (!canEdit) return { text: `${head}：请管理员分配`, assign: false, first: null };
+  if (full) return { text: `${head}：席位已满，先释放不用的名额，或联系 Kimi Work 客服加席位`, assign: false, first: null };
+  return { text: head, assign: true, first: without[0]!.aid };
+}
+
 /** 团队邀请（云端 teamInviteView）。 */
 export interface TeamInviteRow {
   id: string;

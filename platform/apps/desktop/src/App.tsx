@@ -31,6 +31,7 @@ import { SearchPalette } from "./components/SearchPalette.tsx";
 import { AskHost } from "./components/AskHost.tsx";
 import { fmtDate } from "./lib/labels.ts";
 import { GuideTour } from "./components/GuideTour.tsx";
+import { ShareRelayRenewPrompt } from "./components/ShareRelayRow.tsx";
 import { guideSeenKey, markGuideSeen } from "./lib/guide-steps.ts";
 import { newTaskHref } from "./lib/nav-target.ts";
 import { useElapsed, WaitBlock } from "./components/Loading.tsx";
@@ -488,6 +489,8 @@ export function App() {
       </div>
       {searching && <SearchPalette onClose={() => setSearching(false)} />}
       {guide && route.page === "home" && <GuideTour hasMatters={guide.hasMatters} onFinish={finishGuide} onNewMatter={() => window.dispatchEvent(new Event(NEW_MATTER))} />}
+      {/* 第 74 批（D-319）：管理员电脑启动 / 登录后，同事之间同步 ≤ 3 天到期或已过期（或另一位管理员已发起、等你确认）弹一次续期卡；点了才确认，不自动签 */}
+      {!guide && <ShareRelayRenewPrompt />}
       <AskHost />
     </div>
   );

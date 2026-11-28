@@ -6,6 +6,8 @@
 Description=Kimi Work 法律版云端服务 %i
 After=network-online.target time-sync.target
 Wants=network-online.target
+# 第 74 批（10a F-7）：没有这个角色的配置文件就不启动（跳过，不报失败、不反复重启）——中继的附加单元 Wants= 控制面时，控制面在另一台主机也无害
+ConditionPathExists=/etc/kwl/%i.json
 
 [Service]
 Type=simple

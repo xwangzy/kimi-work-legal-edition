@@ -65,6 +65,9 @@
 .team-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: var(--r-full); background: var(--bg-muted); color: var(--text-label); font-size: var(--fs-xs); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
 .team-sub { margin-top: 4px; font-size: var(--fs-caption); color: var(--text-secondary); }
 .team-admin .team-privacy { margin-bottom: var(--sp-4); }
+/* 第 74 批（D-321）：成员表顶部“n 位成员没有名额”；“去分配”定位到那一行时短暂高亮 */
+.team-admin .tm-noseat { margin-bottom: var(--sp-3); }
+.tm-table tr.tm-flash > td { background: var(--status-warning-bg-soft); transition: background 0.3s ease; }
 .team-ok { margin: 0 0 var(--sp-3); font-size: var(--fs-body); color: var(--status-success-text); }
 .team-empty { margin: 0; font-size: var(--fs-body); }
 .team-sub-sec { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border-subtle); }
@@ -237,5 +240,7 @@
 .share-ok-icon { display: inline-flex; width: 16px; height: 16px; color: var(--status-success-strong); }
 .share-ok-icon svg { width: 16px; height: 16px; }
 .share-prereq { margin: var(--sp-1) 0 0; font-size: var(--fs-caption); }
+/* 第 74 批（D-319）：成员一侧的到期提示——只是一行橙字，不是按钮（续期由管理员在自己的电脑上确认） */
+.share-expiring { margin: var(--sp-1) 0 0; font-size: var(--fs-caption); color: var(--status-warning-text); }
 /* 设计评分第四轮 C8：电脑的状态写“状态点 + 文字”（与审计表、成员表同款） */
 .dev-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-caption); color: var(--text-label); white-space: nowrap; }

@@ -222,7 +222,8 @@ test("按配置起控制面与检索服务（HTTPS）：检索服务取到签名
   assert.equal(await served(), fp2, "私钥不配对：保留上一张证书");
   assert.equal((await httpsCall(searchIp.port, "GET", "/healthz", ca)).status, 200, "热换失败不影响服务");
   searchIp.proc.kill("SIGTERM");
-  const ipEnv = { encoding: "utf8" as const, env: { ...process.env, NODE_EXTRA_CA_CERTS: join(dir, "tls.crt") }, timeout: 30_000 };
+  // 第 74 批（10a F-7）：首次取订阅失败时缺省等控制面最多 20 秒——这里要的是立即判失败
+  const ipEnv = { encoding: "utf8" as const, env: { ...process.env, NODE_EXTRA_CA_CERTS: join(dir, "tls.crt"), KWL_FEED_START_WAIT_MS: "0" }, timeout: 30_000 };
   assert.match(spawnSync(process.execPath, [script, "--config", cfgFile("search-ip-mismatch.json", { ...viaIp, control_plane: { ...viaIp.control_plane, url: `https://198.51.100.9:${cp.port}` } })], ipEnv).stderr, /首次取不到控制面吊销集/);
   assert.match(spawnSync(process.execPath, [script, "--config", cfgFile("search-ip-name.json", { ...viaIp, control_plane: { ...viaIp.control_plane, connect_address: "localhost" } })], ipEnv).stderr, /connect_address 须为 IP 字面量/);
   const res = await httpsGet(search.port, `/search?q=${encodeURIComponent("张三借款")}`, ca);

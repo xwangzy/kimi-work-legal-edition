@@ -21,7 +21,20 @@ export function userCardText(me: UserCardMe | null, foot: { title: string; note:
  * 有入组申请等这台电脑批准（v9.3 B-3 余项）：亮橙点、说“有 N 个入组申请等你批准”（第 47 批：申请也可能是自己账号的新电脑，不再说“同事”），点开直接到“管理 · 成员”；
  * 联网记录需要核对比它更要紧，排在前面。
  */
-export function sidebarFoot(s: { gate: boolean | null; unresolved: number; execOk: boolean | null; pendingJoins: number; relayExpiring?: number | null }): {
+export function sidebarFoot(s: {
+  gate: boolean | null;
+  unresolved: number;
+  execOk: boolean | null;
+  pendingJoins: number;
+  /** 管理员电脑：同事之间同步还有几天到期（7 天内）。 */
+  relayExpiring?: number | null;
+  /** 第 74 批（D-319）：已过期（管理员：去续期；成员：请提醒管理员）。 */
+  relayExpired?: boolean;
+  /** 第 74 批（D-319）：这台电脑不是管理员——只提示“请提醒管理员续期”。 */
+  relayMember?: boolean;
+  /** 第 74 批（D-319）：律所版另一位管理员已发起开通 / 续期、等你确认（只管理员电脑）。 */
+  relayPending?: "enable" | "renew" | null;
+}): {
   title: string;
   note: string;
   tone: "dot-off" | "dot-warn" | "dot-ok";
@@ -31,9 +44,16 @@ export function sidebarFoot(s: { gate: boolean | null; unresolved: number; execO
   if (s.unresolved > 0) return { title: "有联网记录需要核对", note: `${s.unresolved} 条因中断无法确认是否发出`, tone: "dot-warn", href: "/connections/backup" };
   // 第 72 批（D-304）：入组申请 = 团队里待确认的电脑，在“设置 · 团队 · 电脑待确认”处理
   if (s.pendingJoins > 0) return { title: `有 ${s.pendingJoins} 台电脑等你确认`, note: "", tone: "dot-warn", href: "/connections/team" };
-  // 第 73 批（D-309）：同事之间同步到期前 7 天提醒管理员续期（只问管理员电脑；到期后全所同事之间同步暂停）
+  // 第 74 批（D-319）：律所版另一位管理员已发起、等你确认（比“几天后到期”更要紧：不确认就不生效）
+  if (s.relayPending && !s.relayMember) return { title: `另一位管理员已发起${s.relayPending === "renew" ? "续期" : "开通"}，等你确认`, note: "到“设置 → 团队”确认", tone: "dot-warn", href: "/connections/team" };
+  // 第 74 批（D-319）：已过期提醒不消失；成员一侧只提示、不给续期入口（点开是团队页，续期要管理员在自己的电脑上确认）
+  if (s.relayExpired)
+    return s.relayMember
+      ? { title: "同事之间同步已暂停", note: "本所规则已过期，请提醒管理员续期", tone: "dot-warn", href: "/connections/team" }
+      : { title: "同事之间同步已过期，已暂停", note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" };
+  // 第 73 批（D-309）：同事之间同步到期前 7 天提醒管理员续期；第 74 批：成员同样提示（请提醒管理员续期）
   const exp = relayExpiringText(s.relayExpiring);
-  if (exp) return { title: exp, note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" };
+  if (exp) return s.relayMember ? { title: `本所${exp}`, note: "请提醒管理员续期", tone: "dot-warn", href: "/connections/team" } : { title: exp, note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" };
   if (s.execOk === false) return { title: "本机运行 · 代码分析暂不可用", note: "其余功能正常", tone: "dot-warn", href: "/connections/backup" };
   return { title: "本机运行 · 防护正常", note: "", tone: "dot-ok", href: "/connections" };
 }
