@@ -389,6 +389,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const approvals = new EgressApprovalStore(db, { deviceId: device.deviceId, signer: device.signer });
   const gate = new KernelGate({
     db,
+    deviceId: device.deviceId,
     env,
     socketPath: defaultGatePath(config),
     entryPath: env.ZR_EGRESS_GATE_ENTRY ?? gateEntry,

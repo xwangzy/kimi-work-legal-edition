@@ -274,6 +274,8 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM matter_token_history_keys WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_token_rejects WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ?`, [matterId]);
+    // 第 74 批（D-324）：共享依据（说明与出处可能含当事人名称；签名审计里只有依据类型与摘要）
+    d.db.run(`DELETE FROM matter_share_basis WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_parties WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_suspect_reviews WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM document_roles WHERE matter_id = ?`, [matterId]);

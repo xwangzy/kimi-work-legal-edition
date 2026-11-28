@@ -24,7 +24,7 @@ import { importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import type { ProfileHandoff } from "../src/profiles.ts";
 import { rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, rosterUserId } from "../src/services/team-roster.ts";
-import { AI_SUBPROCESSORS, AI_SUBPROCESSORS_TEAM, dataFlowsFor } from "../src/services/ai-authorization.ts";
+import { AI_SUBPROCESSORS, SHARE_SYNC_SERVICE, dataFlowsFor } from "../src/services/ai-authorization.ts";
 import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayStateOf, signerCount } from "../src/services/share-relay-policy.ts";
 
 /** 律师层的报错不讲这些词（D-310；第 73 批补四项第 2 条）。 */
@@ -491,22 +491,24 @@ test("P2-1：没有席位的成员——同事之间同步用不了如实报 no_
   }
 });
 
-test("P2-3：团队共享事项的客户授权按团队共享的次处理者清单与数据去向记录（同事电脑、中软加密副本）；只有我的事项照旧；只有我转团队须按新范围重新确认", async () => {
+// 第 74 批（D-323）改：团队共享事项的 AI 次处理者清单回到与只有我相同；中软保存加密副本改写为“同事之间同步的服务方”（只在 on_team_share 一段）；
+// 只有我转团队共享不再触发 AI 重新确认（AI 处理没有变）。原断言“团队清单版本 ≠ 只有我”“转团队后 reconfirm”按新行为改，见 impl-D7-进度.md
+test("P2-3：团队共享事项的客户授权按同一份 AI 次处理者清单记录、数据去向另列同事电脑与同步服务方（中软加密副本）；只有我的事项照旧；只有我转团队不须重新确认", async () => {
   const tk = await makeKernel({}, "b73a-firm");
   const FULL = { engagement: "confirmed", personal_info: "confirmed", sensitive: "not_applicable", subprocessor: "confirmed" };
   const REF = "委托代理合同 第 12 条";
   try {
-    // 清单与去向（纯函数口径）
-    assert.notEqual(AI_SUBPROCESSORS_TEAM.version, AI_SUBPROCESSORS.version);
-    // 第 74 批（D-320，Q-J）：负责人删除事项时一并删除中软上的副本——只改说明（收窄），不换清单版本号
-    assert.match(AI_SUBPROCESSORS_TEAM.items[0]!.role, /保存加密副本，打不开内容；负责人删除事项时一并删除/);
+    // 清单与去向（纯函数口径）：AI 次处理者不再写加密副本；同步服务方单列（第 74 批 D-323）
+    assert.doesNotMatch(JSON.stringify(AI_SUBPROCESSORS), /加密副本/);
+    // 第 74 批（D-320，Q-J）：负责人删除事项时一并删除中软上的副本
+    assert.match(SHARE_SYNC_SERVICE.role, /^同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项时一并删除$/);
     assert.deepEqual(dataFlowsFor("personal").map((f) => f.text), ["案卷只存这台电脑"]);
     assert.deepEqual(dataFlowsFor("team", 2).map((f) => f.key), ["colleagues", "zr_relay"]);
     // 团队共享事项：记录时按团队清单版本；授权记录里落下范围与去向
     const team = (await tk.inv("matters.create", { title: "团队授权", stance: "原告", collab_scope: "team", basis: FULL, basis_source: "engagement_terms", basis_ref: REF })).matter;
-    assert.deepEqual([team.basis_notice_version, team.basis_state], [AI_SUBPROCESSORS_TEAM.version, "valid"]);
+    assert.deepEqual([team.basis_notice_version, team.basis_state], [AI_SUBPROCESSORS.version, "valid"]);
     const gt = (await tk.inv("matters.get", { matter_id: team.matter_id })).matter;
-    assert.equal(gt.subprocessors.version, AI_SUBPROCESSORS_TEAM.version);
+    assert.equal(gt.subprocessors.version, AI_SUBPROCESSORS.version);
     // G5 第 3 条：同事电脑、中软加密副本是团队共享就已发生的（on_team_share，不受单个事项的 AI 授权约束）；用 AI 时的转发另列（on_ai_use）
     assert.deepEqual(gt.data_flows.map((f: any) => [f.key, f.when]), [
       ["colleagues", "on_team_share"],
@@ -528,13 +530,13 @@ test("P2-3：团队共享事项的客户授权按团队共享的次处理者清�
     ], "授权记录里落下的去向同样带 when");
     assert.equal(gt.authorization_history[0].current_version, true);
     const aa = await tk.inv("ai_authorization.get", { matter_id: team.matter_id });
-    assert.deepEqual([aa.scope, aa.subprocessors.version], ["team", AI_SUBPROCESSORS_TEAM.version]);
+    assert.deepEqual([aa.scope, aa.subprocessors.version], ["team", AI_SUBPROCESSORS.version]);
     assert.ok(aa.data_flows.some((f: any) => f.key === "zr_relay"));
     assert.equal((await tk.inv("ai_authorization.get")).subprocessors.version, AI_SUBPROCESSORS.version, "不给事项时照旧");
     const est = await tk.inv("runs.estimate", { matter_id: team.matter_id, scenario: "s1.contract_review", document_version_ids: [] });
     assert.deepEqual(est.data_where.data_flows.map((f: any) => f.key), ["colleagues", "zr_relay", "ai_forward"]);
     assert.deepEqual(est.data_where.preview_rows.filter((r: any) => r.label === "同事电脑" || r.label === "中软" || r.label === "AI").map((r: any) => r.label), ["同事电脑", "中软"], "完整说明加团队共享的两行（AI 那条另有“发给谁”一行，不重复）");
-    assert.equal(est.data_where.subprocessors.version, AI_SUBPROCESSORS_TEAM.version);
+    assert.equal(est.data_where.subprocessors.version, AI_SUBPROCESSORS.version);
     // 只有我的事项照旧
     const solo = (await tk.inv("matters.create", { title: "只有我授权", stance: "原告", basis: FULL, basis_source: "engagement_terms", basis_ref: REF })).matter;
     assert.deepEqual([solo.basis_notice_version, solo.basis_state], [AI_SUBPROCESSORS.version, "valid"]);
@@ -549,17 +551,17 @@ test("P2-3：团队共享事项的客户授权按团队共享的次处理者清�
     assert.equal(dataFlowsFor("team", 1, { endpoint: "none", level: "L2" }).some((f) => f.key === "ai_forward"), false);
     assert.equal(dataFlowsFor("personal", null, { endpoint: "standard", level: "L3b" }).some((f) => f.key === "ai_forward"), false);
     assert.equal(gs.authorization_history[0].scope, "personal");
-    // 只有我转为团队共享：原授权没覆盖同事之间同步 → 须按团队共享的清单重新确认（模型推理随之拦下）
+    // 只有我转为团队共享（第 74 批 D-323）：AI 处理没有变，授权照旧有效、不要求重新确认；同步由律所规则决定，不经 AI 授权
     const up = await tk.inv("matters.update", { matter_id: solo.matter_id, patch: { collab_scope: "team" } });
-    assert.equal(up.matter.basis_state, "reconfirm");
+    assert.equal(up.matter.basis_state, "valid");
     const est2 = await tk.inv("runs.estimate", { matter_id: solo.matter_id, scenario: "a1.agent_task", goal: "审一下" });
-    assert.equal(est2.data_where.reconfirm, true, JSON.stringify(est2.data_where));
+    assert.notEqual(est2.data_where.reconfirm, true, JSON.stringify(est2.data_where));
     const re = await tk.inv("matters.update", { matter_id: solo.matter_id, patch: { basis_source: "engagement_terms", basis_ref: REF } });
-    assert.deepEqual([re.matter.basis_notice_version, re.matter.basis_state], [AI_SUBPROCESSORS_TEAM.version, "valid"]);
+    assert.deepEqual([re.matter.basis_notice_version, re.matter.basis_state], [AI_SUBPROCESSORS.version, "valid"]);
     const hist = (await tk.inv("matters.get", { matter_id: solo.matter_id })).matter.authorization_history;
     assert.deepEqual(hist.map((h: any) => [h.scope, h.current_version]), [
       ["team", true],
-      ["personal", false],
+      ["personal", true],
     ]);
   } finally {
     await tk.kernel.close().catch(() => {});
