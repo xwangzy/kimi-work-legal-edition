@@ -374,7 +374,9 @@ const TEAM_ONLY_TABS = new Set(["members"]);
 /** 开通码状态 → [中文, 色调] */
 const actExpired = (a) => Number.isFinite(Date.parse(a.expires_at ?? "")) && Date.parse(a.expires_at) <= Date.now();
 const actOpen = (a) => ["open", "pending", "claimed"].includes(a.status) && !actExpired(a);
-function actStatus(a) {
+function actStatus(a, t) {
+  // 订阅已终止 / 已到期：没用过的码也开不了通（第 74 批评审 R4 之前终止的客户，码没被作废，照实写“已失效”）
+  if (t && (t.status === "terminated" || t.status === "expired") && ["open", "pending", "claimed"].includes(a.status) && !actExpired(a)) return ["已失效（订阅已终止）", "neutral"];
   if (a.status === "consumed" || a.status === "used") return ["已使用", "ok"];
   if (a.status === "revoked") return ["已作废", "neutral"];
   if (a.status === "expired" || actExpired(a)) return ["已过期", "neutral"];
@@ -1123,7 +1125,7 @@ function activationPanel(t, d, reload) {
       t.root_enrolled
         ? note("已完成开通：负责人已在电脑上用开通码开通（律所根已登记）。")
         : t.status === "terminated"
-          ? note("订阅已终止：没用过的开通码已一并作废，不能再用来开通。")
+          ? note("订阅已终止：开通码都不能再用来开通（终止时没用过的码会一并作废）。")
           : h(
               "div",
               { class: ["banner", open.length ? "info" : "warn"] },
@@ -1139,7 +1141,7 @@ function activationPanel(t, d, reload) {
             rowClass: (a) => (actOpen(a) ? "" : "dim"),
             columns: [
               { key: "id", label: "编号", render: (a) => mono(a.id) },
-              { key: "status", label: "状态", class: "nowrap", value: (a) => actStatus(a)[0], render: (a) => stateCell(...actStatus(a)) },
+              { key: "status", label: "状态", class: "nowrap", value: (a) => actStatus(a, t)[0], render: (a) => stateCell(...actStatus(a, t)) },
               { key: "created_at", label: "发出", value: (a) => a.created_at ?? "", render: (a) => fmt.time(a.created_at) },
               { key: "expires_at", label: "有效至", value: (a) => a.expires_at ?? "", render: (a) => fmt.time(a.expires_at) },
               {
@@ -1194,8 +1196,9 @@ function paneSubscription(pane, d, reload) {
     subscriptionPanel(t, d, reload),
     activationPanel(t, d, reload),
     billPanel(d),
-    controlsPanel(t, reload),
-    dangerZone("危险操作", [
+    // 已终止的客户不再发放额度：不出额度控制与终止按钮，只写一句怎么恢复
+    t.status === "terminated" ? note("订阅已终止：不再发放额度，全部电脑不能再用 AI；要恢复须重新开通。") : controlsPanel(t, reload),
+    t.status === "terminated" ? null : dangerZone("危险操作", [
       {
         title: "终止订阅",
         desc: "终止后立即失效：全部电脑不能再用 AI，额度不再发放。客户本机数据不受影响；不可撤销。",
