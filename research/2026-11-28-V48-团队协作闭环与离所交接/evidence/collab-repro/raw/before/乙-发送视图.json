@@ -1,0 +1,100 @@
+{
+ "filename": "欠款确认书.txt",
+ "sent_text": "欠款确认书\n\n出卖人：〔自然人·YHZKQW〕，身份证号 〔证件号·MYYRB3〕，联系电话 〔电话·478NRT〕。\n买受人：〔自然人·VAVSJY〕，住址：北京市朝阳区望京西路 18 号院 3 号楼 502 室，联系电话 〔电话·GRCF4S〕。\n\n2025 年 3 月至 2025 年 9 月，〔自然人·YHZKQW〕陆续向〔自然人·VAVSJY〕供应瓷砖、水泥等建材，双方于 2025 年 10 月 15 日对账确认：〔自然人·VAVSJY〕尚欠〔自然人·YHZKQW〕货款人民币 286,500 元。〔自然人·VAVSJY〕承诺于 2025 年 12 月 31 日前一次性付清；逾期未付的，按全国银行间同业拆借中心公布的一年期贷款市场报价利率的 1.5 倍支付逾期付款损失。\n\n对账时在场人：〔自然人·XJTJHB〕（〔自然人·YHZKQW〕的会计，以下简称“陈会计”）。陈会计当场核对了送货单 23 张及微信转账记录。\n\n截至 2026 年 11 月 20 日，〔自然人·VAVSJY〕仅于 2026 年 1 月 8 日支付 50,000 元，余款 236,500 元至今未付。〔自然人·YHZKQW〕多次电话催要，〔自然人·VAVSJY〕称资金周转困难。\n\n确认人（签字）：〔自然人·VAVSJY〕        2025 年 10 月 15 日\n在场人（签字）：〔自然人·XJTJHB〕\n",
+ "chars": 482,
+ "truncated": false,
+ "replaced": {
+  "person": 14,
+  "id_number": 1,
+  "phone": 2
+ },
+ "tokens": [
+  {
+   "start": 11,
+   "end": 23,
+   "category": "自然人"
+  },
+  {
+   "start": 29,
+   "end": 41,
+   "category": "证件号"
+  },
+  {
+   "start": 47,
+   "end": 58,
+   "category": "电话"
+  },
+  {
+   "start": 64,
+   "end": 76,
+   "category": "自然人"
+  },
+  {
+   "start": 113,
+   "end": 124,
+   "category": "电话"
+  },
+  {
+   "start": 150,
+   "end": 162,
+   "category": "自然人"
+  },
+  {
+   "start": 165,
+   "end": 177,
+   "category": "自然人"
+  },
+  {
+   "start": 213,
+   "end": 225,
+   "category": "自然人"
+  },
+  {
+   "start": 227,
+   "end": 239,
+   "category": "自然人"
+  },
+  {
+   "start": 255,
+   "end": 267,
+   "category": "自然人"
+  },
+  {
+   "start": 351,
+   "end": 363,
+   "category": "自然人"
+  },
+  {
+   "start": 364,
+   "end": 376,
+   "category": "自然人"
+  },
+  {
+   "start": 437,
+   "end": 449,
+   "category": "自然人"
+  },
+  {
+   "start": 495,
+   "end": 507,
+   "category": "自然人"
+  },
+  {
+   "start": 514,
+   "end": 526,
+   "category": "自然人"
+  },
+  {
+   "start": 544,
+   "end": 556,
+   "category": "自然人"
+  },
+  {
+   "start": 589,
+   "end": 601,
+   "category": "自然人"
+  }
+ ],
+ "suspects": [],
+ "orgs_kept": true
+}

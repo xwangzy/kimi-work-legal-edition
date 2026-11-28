@@ -1,0 +1,119 @@
+{
+ "甲": {
+  "runs": [
+   "run_cc341de8-6eda-405e-be81-999fcf034a46 partial by undefined",
+   "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27 succeeded by undefined"
+  ],
+  "artifacts": [
+   {
+    "id": "artv_1dcdc3d6-30e3-468f-a468-2f259daf4f64",
+    "run": "run_cc341de8-6eda-405e-be81-999fcf034a46",
+    "filename": "草稿-2026-11-28.md",
+    "tokens_restored": 0,
+    "unresolved_tokens": 3,
+    "codes_left": [
+     "〔自然人·YHZKQW〕",
+     "〔自然人·VAVSJY〕",
+     "〔自然人·XJTJHB〕"
+    ],
+    "names": [
+     "陈会计"
+    ]
+   },
+   {
+    "id": "artv_00cabfb3-4122-4793-b3b7-552345cb9da5",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "律师函.docx",
+    "tokens_restored": 2,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": [
+     "王建国",
+     "李明辉"
+    ]
+   },
+   {
+    "id": "artv_9a47b5f9-11f6-45d9-9c81-360d99b1e92d",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "草稿-2026-11-28.md",
+    "tokens_restored": 0,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": []
+   }
+  ],
+  "send_preview_codes": [
+   "〔自然人·6YATDS〕",
+   "〔证件号·DVEYNN〕",
+   "〔电话·WB0KV9〕",
+   "〔自然人·WFY7S1〕",
+   "〔电话·H1DQS2〕",
+   "〔自然人·G43VRN〕",
+   "〔自然人·5AEDB6〕"
+  ],
+  "send_preview_has_names": [],
+  "parties": [
+   "王建国",
+   "李明辉",
+   "陈晓燕（别名 陈会计）"
+  ]
+ },
+ "乙": {
+  "runs": [
+   "run_cc341de8-6eda-405e-be81-999fcf034a46 partial by undefined",
+   "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27 succeeded by undefined"
+  ],
+  "artifacts": [
+   {
+    "id": "artv_1dcdc3d6-30e3-468f-a468-2f259daf4f64",
+    "run": "run_cc341de8-6eda-405e-be81-999fcf034a46",
+    "filename": "草稿-2026-11-28.md",
+    "tokens_restored": 3,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": [
+     "王建国",
+     "李明辉",
+     "陈晓燕",
+     "陈会计"
+    ]
+   },
+   {
+    "id": "artv_00cabfb3-4122-4793-b3b7-552345cb9da5",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "律师函.docx",
+    "tokens_restored": 2,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": [
+     "王建国",
+     "李明辉"
+    ]
+   },
+   {
+    "id": "artv_9a47b5f9-11f6-45d9-9c81-360d99b1e92d",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "草稿-2026-11-28.md",
+    "tokens_restored": 0,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": []
+   }
+  ],
+  "send_preview_codes": [
+   "〔自然人·6YATDS〕",
+   "〔证件号·DVEYNN〕",
+   "〔电话·WB0KV9〕",
+   "〔自然人·WFY7S1〕",
+   "〔电话·H1DQS2〕",
+   "〔自然人·G43VRN〕",
+   "〔自然人·5AEDB6〕"
+  ],
+  "send_preview_has_names": [],
+  "parties": [
+   "王建国",
+   "李明辉",
+   "陈晓燕（别名 陈会计）"
+  ]
+ }
+}

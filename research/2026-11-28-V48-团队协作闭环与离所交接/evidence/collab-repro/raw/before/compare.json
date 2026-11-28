@@ -1,0 +1,86 @@
+{
+ "甲": {
+  "runs": [
+   "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27 succeeded by undefined"
+  ],
+  "artifacts": [
+   {
+    "id": "artv_00cabfb3-4122-4793-b3b7-552345cb9da5",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "律师函.docx",
+    "tokens_restored": 2,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": [
+     "王建国",
+     "李明辉"
+    ]
+   },
+   {
+    "id": "artv_9a47b5f9-11f6-45d9-9c81-360d99b1e92d",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "草稿-2026-11-28.md",
+    "tokens_restored": 0,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": []
+   }
+  ],
+  "send_preview_codes": [
+   "〔自然人·6YATDS〕",
+   "〔证件号·DVEYNN〕",
+   "〔电话·WB0KV9〕",
+   "〔自然人·WFY7S1〕",
+   "〔电话·H1DQS2〕",
+   "〔自然人·G43VRN〕",
+   "〔自然人·5AEDB6〕"
+  ],
+  "send_preview_has_names": [],
+  "parties": [
+   "王建国",
+   "李明辉",
+   "陈晓燕（别名 陈会计）"
+  ]
+ },
+ "乙": {
+  "runs": [
+   "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27 succeeded by undefined"
+  ],
+  "artifacts": [
+   {
+    "id": "artv_00cabfb3-4122-4793-b3b7-552345cb9da5",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "律师函.docx",
+    "tokens_restored": 0,
+    "unresolved_tokens": 2,
+    "codes_left": [
+     "〔自然人·WFY7S1〕",
+     "〔自然人·6YATDS〕"
+    ],
+    "names": []
+   },
+   {
+    "id": "artv_9a47b5f9-11f6-45d9-9c81-360d99b1e92d",
+    "run": "run_3bacd955-9eb7-4738-87f5-bdd9b6b43b27",
+    "filename": "草稿-2026-11-28.md",
+    "tokens_restored": 0,
+    "unresolved_tokens": 0,
+    "codes_left": [],
+    "names": []
+   }
+  ],
+  "send_preview_codes": [
+   "〔自然人·YHZKQW〕",
+   "〔证件号·MYYRB3〕",
+   "〔电话·478NRT〕",
+   "〔自然人·VAVSJY〕",
+   "〔电话·GRCF4S〕",
+   "〔自然人·XJTJHB〕"
+  ],
+  "send_preview_has_names": [],
+  "parties": [
+   "王建国",
+   "李明辉"
+  ]
+ }
+}
