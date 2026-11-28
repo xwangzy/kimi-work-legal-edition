@@ -620,7 +620,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // 第 73 批（P2-3）：给了事项时按事项范围给次处理者清单与数据去向（团队共享事项：同事电脑上也有、中软保存加密副本）
     if (!matter) return { ...base, subprocessors: AI_SUBPROCESSORS };
     // 第 74 批（D-324）：团队共享事项另带共享依据（授权卡“选团队共享时已发生”一段的一行；不是 AI 授权的一部分）
-    const sb = shareBasisOf(matter.matter_id, matter.collab_scope);
+    const sb = shareBasisOf(matter.matter_id, matter.collab_scope, { tenantId, userId });
     return { ...base, subprocessors: subprocessorsFor(matter.collab_scope), scope: matter.collab_scope, data_flows: dataFlowsOf(matter.matter_id, matter.collab_scope), ...(sb ? { share_basis: sb.current } : {}) };
   }
 
@@ -645,9 +645,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 第 74 批（D-324）：团队共享事项的共享依据——当前一条（没有为 null）与历史（新的在前），记录人按成员姓名。
    * 只有团队共享事项有这一项（个人事项返回 undefined，界面不出现）。
    */
-  function shareBasisOf(matterId: string, scope: string | null | undefined): { current: ShareBasisView | null; history: ShareBasisView[] } | undefined {
+  function shareBasisOf(matterId: string, scope: string | null | undefined, id?: Identity): { current: ShareBasisView | null; history: ShareBasisView[] } | undefined {
     if (scope !== CollabScope.team) return undefined;
-    const history = shareBasisHistory(db, matterId).map((r) => shareBasisViewOf(r, (u) => displayNameOf(u, null)));
+    // 记录人姓名：同事名单里的姓名优先（同事电脑上的用户行可能只有编号式的名字，11-28 实拍），只读本机缓存、不联网
+    const roster = id ? cachedRoster(id) : null;
+    const nameOf = (u: string) => roster?.members.find((m) => m.user_id === u)?.name ?? displayNameOf(u, null);
+    const history = shareBasisHistory(db, matterId).map((r) => shareBasisViewOf(r, nameOf));
     return { current: history[0] ?? null, history };
   }
 
@@ -1113,7 +1116,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       return {
         matter: matterOut(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [matterId])),
         ...(plan ? { template_applied: { template_id: plan.template.id, todos: todosAdded, deadline: plan.deadline, stance_mismatch: plan.stance_mismatch } } : {}),
-        ...(scope === CollabScope.team ? { members_added: added.map((a) => ({ ...a, lawyer_note: memberAddedText(a.name, a.devices_wrapped, a.can_receive, matterId) })), share_basis: shareBasisOf(matterId, scope)?.current ?? null } : {}),
+        ...(scope === CollabScope.team ? { members_added: added.map((a) => ({ ...a, lawyer_note: memberAddedText(a.name, a.devices_wrapped, a.can_receive, matterId) })), share_basis: shareBasisOf(matterId, scope, id)?.current ?? null } : {}),
       };
     },
     // 事项模板清单（v9.4 第 22 批）：新建事项时选类型；概览里“推荐的方法”按模板的场景卡 id
@@ -1242,7 +1245,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 案卷文件夹（第 48 批）：本机关联的文件夹（路径只在这台电脑）
       // D-225：授权记录历史（明文，新的在前）——事项页与签发页的“客户授权”一行据此显示
       const authHistory = authorizationHistoryOf(matter.matter_id, matter.collab_scope);
-      const shareBasis = shareBasisOf(matter.matter_id, matter.collab_scope);
+      const shareBasis = shareBasisOf(matter.matter_id, matter.collab_scope, id);
       return {
         matter: {
           ...matterOut(matter),
@@ -1304,7 +1307,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (Object.keys(body).length === 0) {
           db.tx(() => insertShareBasis({ db, keyctx }, { tenantId: id.tenantId, matterId: matter.matter_id, userId: id.userId, input: shareBasisIn! }));
           auditShareBasis(id, matter.matter_id);
-          return { matter: matterOut(matter), share_basis: shareBasisOf(matter.matter_id, matter.collab_scope)?.current ?? null, lawyer_note: "已记下共享依据：同事在数据去向里能看到" };
+          return { matter: matterOut(matter), share_basis: shareBasisOf(matter.matter_id, matter.collab_scope, id)?.current ?? null, lawyer_note: "已记下共享依据：同事在数据去向里能看到" };
         }
       }
       // 第 73 批（D-307 补拦截）：已是团队共享的事项不能再设为“客户要求不上云”（strict 或记客户拒绝云端处理 → L3b）——
@@ -1454,7 +1457,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (shareBasisIn) auditShareBasis(id, matter.matter_id);
       return {
         matter: matterOut(after),
-        ...(shareBasisIn ? { share_basis: shareBasisOf(matter.matter_id, scopeAfter)?.current ?? null } : {}),
+        ...(shareBasisIn ? { share_basis: shareBasisOf(matter.matter_id, scopeAfter, id)?.current ?? null } : {}),
         note: `关键口径变更已记录（审计事件已入签名链）；策略事件的签发人角色签名在同步阶段接入${basisReopened ? "。改用有第三方处理者的端点后，“转委托与次处理者”已改为待确认，请核实后补录" : ""}`,
         ...(toTeam ? { lawyer_note: deps.governance?.shareRelayAllowed() ? "已改为团队共享：加进来的同事会收到这个事项（不能再改回只有我）" : "已改为团队共享（不能再改回只有我）。所内开通同事之间同步后，加进来的同事才会收到" } : {}),
       };
