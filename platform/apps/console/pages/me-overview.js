@@ -84,7 +84,8 @@ function draw(box, u, wsPanel) {
           resetsAt: resets,
           capPct: firm.cap_pct,
           paused: firm.paused && firm.paused !== "seat" ? firm.paused : null,
-          note: isPersonalSpace() ? (firm.paused ? `已暂停：${PAUSED[firm.paused] ?? firm.paused}。可在“用量”里看明细，加量请联系中软。` : "个人空间的本期总额度。") : firm.paused ? `本所已暂停：${PAUSED[firm.paused] ?? firm.paused}，请联系团队管理员。` : "全团队共用；团队管理员可设月度上限。",
+          // 验收 B QB-6：个人空间的上限只可能是中软运营代设的（客户端没有调上限的界面）——如实写，告诉他找谁
+          note: isPersonalSpace() ? [firm.paused ? `已暂停：${PAUSED[firm.paused] ?? firm.paused}。可在“用量”里看明细，加量请联系中软。` : "个人空间的本期总额度。", firm.cap_pct ? `上限 ${firm.cap_pct}% 由中软运营设置，如需调整请联系中软。` : null].filter(Boolean).join(" ") : firm.paused ? `本所已暂停：${PAUSED[firm.paused] ?? firm.paused}，请联系团队管理员。` : "全团队共用；团队管理员可设月度上限。",
           extra: u.burst ? burstBlock(u.burst) : null,
         }),
       ),

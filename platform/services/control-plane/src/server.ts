@@ -4206,6 +4206,23 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           return { ok: true, tenant: tenantRow(tenantOf(tid)) };
         },
       };
+    // 第 74 批（验收 B QB-6）：运营取消自己代设的上限——上限是平台（运营 / 旧运营脚本）设的才可取消；律所自己设的仍须律所管理员放宽。危险操作（复核），审计记“设上限（不设上限）”
+    if (rest === "cap/clear")
+      return {
+        perm: "quota.cap",
+        danger: true,
+        action: "quota.cap_set",
+        tid: at,
+        target: none,
+        run: () => {
+          const q = tenantOf(tid).quota;
+          if (q.cap_pct === null) return { ok: true, cap_pct: null, unchanged: true };
+          const by = q.cap_set_by;
+          if (!(by === null || by === "ops" || isStaffId(by) || /^op_[0-9]+$/.test(by))) throw new CpError(409, "cap_set_by_firm", "这条上限是律所自己设的：取消或调高须由律所管理员操作");
+          ops.setQuotaCap(tid, null);
+          return { ok: true, cap_pct: null };
+        },
+      };
     if (rest === "cap")
       return {
         perm: "quota.cap",

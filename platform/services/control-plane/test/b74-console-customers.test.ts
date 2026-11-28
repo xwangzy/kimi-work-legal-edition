@@ -152,3 +152,28 @@ test("评审 R4：终止订阅时一并作废没用过的创始开通码（每�
   assert.equal(audit.filter((a: string) => a === "activation.revoke").length, 2);
   assert.ok(audit.includes("license.terminate"));
 });
+
+test("验收 B QB-6：运营可取消自己代设的上限（危险操作、记审计）；律所自己设的上限运营不能取消", async () => {
+  ok(await ops("op_7401", "POST", "/v1/ops/tenants", { tid: "ten_b74cap", name: "七四上限团队", seats: 2, edition: "team" }), "开通");
+  // 运营代设 80%
+  ok(await ops("op_7401", "POST", "/v1/ops/tenants/ten_b74cap/cap", { cap_pct: 80 }), "代设上限");
+  assert.equal(cp.ops.tenant("ten_b74cap")!.quota.cap_pct, 80);
+  // 原有规则不变：经 /cap 传 null 仍被拒（取消走专门的清除路由）
+  assert.equal((await ops("op_7401", "POST", "/v1/ops/tenants/ten_b74cap/cap", { cap_pct: null })).status, 409);
+  // 财务没有 quota.cap
+  assert.equal((await ops("op_7402", "POST", "/v1/ops/tenants/ten_b74cap/cap/clear")).status, 403);
+  const r = ok(await ops("op_7401", "POST", "/v1/ops/tenants/ten_b74cap/cap/clear"), "取消上限").json;
+  assert.deepEqual([r.ok, r.cap_pct], [true, null]);
+  assert.equal(cp.ops.tenant("ten_b74cap")!.quota.cap_pct, null);
+  const audit = ok(await ops("op_7401", "GET", "/v1/ops/tenants/ten_b74cap/audit"), "审计").json.records.filter((x: { action: string }) => x.action === "quota.cap_set");
+  assert.deepEqual(audit.at(-1)?.detail, { uncapped: 1 }, "审计记“不设上限”");
+  // 律所自己设的上限：运营不能取消
+  Object.assign(cp.ops.tenant("ten_b74cap")!.quota, { cap_pct: 60, cap_set_by: "account:acc_somefirmadmin00", cap_set_at: new Date().toISOString() });
+  const no = await ops("op_7401", "POST", "/v1/ops/tenants/ten_b74cap/cap/clear");
+  assert.deepEqual([no.status, no.json?.error?.code], [409, "cap_set_by_firm"]);
+  assert.equal(cp.ops.tenant("ten_b74cap")!.quota.cap_pct, 60);
+  // 客户详情的用量里给出谁设的（控制台据此决定给不给“取消上限”）
+  ok(await ops("op_7401", "POST", "/v1/ops/tenants/ten_b74cap/cap", { cap_pct: 50 }), "运营再调低");
+  const u = ok(await ops("op_7401", "GET", "/v1/ops/tenants/ten_b74cap"), "详情").json.usage;
+  assert.match(String(u.cap_set_by), /^stf_/, "运营代设：cap_set_by 是平台人员编号");
+});
