@@ -1,0 +1,44 @@
+[mac-peer 11:23:31] ▶ team-matter-create
+[e2e 11:23:31 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 期限提醒 方法库 事项 还没有事项，新建一个 任务 还没有任务 M Mac验收负责人 试用 D6验收律师团队 · 团队 账号与设置 事项 新建事项 还没有事项。点右上角“新建事项”开始。 新建事项 事项类型（可空） 不选 事项名称 客户 相对方 我
+[e2e 11:23:31 +0s] 地址： http://127.0.0.1:5831/#/matters
+[e2e 11:24:05 +33s] 截图 M10-新建团队共享事项.png
+[e2e 11:24:13 +42s] 截图 M11-事项成员-一起办可签发.png
+[e2e 11:24:19 +47s] 截图 M12-团队事项-材料.png
+[e2e 11:24:19 +47s] 团队步骤 matter_create：通过 {"matter_id":"mat_57ae9a8c-4b02-47a9-acee-73be5db86119","member":"Windows验收律师","role":"issuer","materials_added":1}
+[e2e 11:24:19 +47s] 阶段 team-matter-create 完成
+[mac-peer 11:24:19] ✔ team-matter-create（47 秒）
+[mac-peer 11:24:19] ▶ task
+[e2e 11:24:19 +0s] 沿用已建事项： mat_57ae9a8c-4b02-47a9-acee-73be5db86119
+[e2e 11:24:24 +5s] 截图 12-开始面板.png
+[e2e 11:24:25 +7s] 截图 12b-记录客户授权.png
+[e2e 11:24:29 +10s] 任务已发起： run_a76bb616-09c3-47b3-ad98-eed14cf85557
+[e2e 11:24:29 +10s] 任务状态： running
+[e2e 11:36:19 +720s] 任务状态： succeeded
+[e2e 11:36:24 +725s] 截图 15-任务完成.png
+[e2e 11:36:24 +725s] 任务终态 succeeded，用时约 12 分钟；成果 7 份：
+[e2e 11:36:24 +725s]     a1_agent_draft 草稿-2026-11-28.md
+[e2e 11:36:24 +725s]     a1_review_note 独立复核意见-律师函.md
+[e2e 11:36:24 +725s]     agent_report 律师函.docx
+[e2e 11:36:24 +725s]     agent_table 依据与发送前核对-茶叶货款催收.xlsx
+[e2e 11:36:24 +725s]     agent_table 依据与发送前核对-茶叶货款催收.xlsx
+[e2e 11:36:24 +725s]     agent_table 金额测算-茶叶货款-截至2026-11-28.xlsx
+[e2e 11:36:24 +725s]     agent_table 金额测算-茶叶货款-截至2026-11-28.xlsx
+[e2e 11:36:24 +725s] 阶段 task 完成
+[mac-peer 11:36:24] ✔ task（725 秒）
+[mac-peer 11:36:24] ▶ team-submit-review
+[e2e 11:36:24 +0s] 主窗口： M 事项 ›沈嘉禾诉顾承志买卖合同货款纠纷（团队共享… ›任务 律师函 / 催告函 3 份待复核 原件不改 · 结果是草稿 材料 1 份 ▾ 任务说明 请起草：催款律师函；要求对方：支付尚欠货款 186,000 元及自 2026 年 11 月 … 结论 · 答复摘要（草稿） 函件已按要求写明：支付货款 186,000.
+[e2e 11:36:24 +0s] 地址： http://127.0.0.1:5831/#/run/run_a76bb616-09c3-47b3-ad98-eed14cf85557/mat_57ae9a8c-4b02-47a9-acee-73be5db86119
+[e2e 11:36:49 +25s] 截图 失败-团队-submit_review.png
+[e2e 11:36:49 +25s] 阶段 team-submit-review 失败： 团队步骤 submit_review 未通过：locator.click: Timeout 20000ms exceeded.
+Call log:
+  - waiting for locator('[role=option]').filter({ hasText: 'Windows验收律师' }).first()
+    - locator resolved to <li data-i="1" id="_r_f_-o1" role="option" aria-selected="false" class="select-option">…</li>
+  - attempting click action
+    - waiting for element to be visible, enabled and stable
+    - element is not stable
+  - retrying click action
+   
+[e2e 11:36:49 +25s] 截图 失败-team-submit-review.png
+[mac-peer 11:36:49] ✖ team-submit-review（25 秒）
+[mac-peer 11:36:49] 停在 team-submit-review。修好后续跑：node scripts/e2e/mac-peer.mjs run --role mac --from team-submit-review …（state.json 里的进度保留）
+[mac-peer 11:36:49] 小结： team-matter-create✔ task✔ team-submit-review✖
