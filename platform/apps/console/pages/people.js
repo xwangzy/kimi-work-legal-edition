@@ -9,7 +9,7 @@
  *       POST /v1/ops/tenants/{tid}/seats/{aid}/assign（契约 §8，权限 device.revoke，C-9）与 …/seats/{uid}/revoke。
  */
 import * as api from "../api.js";
-import { alertList, can, canSupport, CREATED_VIA, customerName, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
+import { alertList, can, canSupport, CREATED_VIA, customerName, isNoAiPlan, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
 import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, icon, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, showSecret, stateCell, toast } from "../ui.js";
 
 const st = { q: "", table: { sort: "last_login_at", asc: false } };
@@ -88,10 +88,22 @@ export function render(page, r) {
 }
 
 /** 一个人的状态：主账号（登录凭证所在）停用了，但团队身份还能用时照实写 */
-function personState(p) {
-  const live = (p.workspaces ?? []).filter((w) => w.status !== "disabled").length;
+/**
+ * 一个人的状态（评审第二轮 S3）：主账号（凭证所在的那个工作空间）停用时按原因写——
+ *   本人退出 / 被移出团队 → “已离开某团队（本人退出 / 被移出）”；平台停用 → “已停用”；团队停用 → “团队停用”。
+ *   主账号不一定是个人空间（凭团队邀请注册的人，主账号就在团队里），不再一律叫“个人空间已停用”。
+ */
+export function personState(p) {
+  const ws = p.workspaces ?? [];
+  const live = ws.filter((w) => w.status !== "disabled").length;
   if (p.status !== "disabled") return stateCell("正常", "ok");
-  return live ? stateCell("个人空间已停用", "neutral", `还有 ${live} 个工作空间可用：凭证照常认证，登录进可用的那个`) : stateCell("已停用", "neutral");
+  const pw = ws.find((w) => w.aid === p.aid) ?? null;
+  const k = pw ? wsStatus(pw) : "disabled";
+  const name = pw ? (kindOf(pw) === "personal" ? "个人空间" : `“${pw.name ?? pw.tid}”`) : "";
+  const tail = live ? `还有 ${live} 个工作空间可用，照常能登录` : "没有可用的工作空间，登不上";
+  if (k === "left" || k === "team") return h("span", { class: "cell-2" }, stateCell(`已离开${name}`, "neutral", tail), h("small", {}, `${k === "left" ? "本人退出" : "被移出"}${live ? ` · ${tail}` : ""}`));
+  if (k === "platform") return h("span", { class: "cell-2" }, stateCell("已停用", "warn", "由中软平台停用"), live ? h("small", {}, `平台停用了${name} · ${tail}`) : null);
+  return h("span", { class: "cell-2" }, stateCell(live ? `${name}已停用` : "已停用", "neutral", tail), live ? h("small", {}, tail) : null);
 }
 
 // ─── 用户详情 ────────────────────────────────────────────────────────
@@ -168,7 +180,7 @@ function draw(head, body, d, accs, reload, params) {
         ((login) => h("div", { class: ["head-stat", "stat", login[1] && `tone-${login[1]}`] }, h("span", { class: "stat-label" }, "登录"), h("span", { class: "stat-value num" }, login[0]), h("span", { class: "stat-sub" }, login[2])))(
           allOff ? ["登不上", "danger", "全部工作空间都已停用"] : locked ? ["已锁定", "warn", a.locked_s ? `约 ${Math.max(1, Math.ceil(a.locked_s / 60))} 分钟后自动解除` : "输错密码次数过多"] : ["可以登录", undefined, `${p.phone_masked ? "手机号验证码" : "邮箱"}${a.has_password === false ? "" : " · 密码"}`],
         ),
-        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "工作空间"), h("span", { class: "stat-value num" }, `${ws.length} 个`), h("span", { class: "stat-sub" }, [nPersonal ? "个人空间 1" : "没有个人空间", nTeam ? `团队 ${nTeam}` : null, nRemoved ? `已移出 ${nRemoved}` : null, nStopped ? `已停用 ${nStopped}` : null].filter(Boolean).join(" · "))),
+        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "工作空间"), h("span", { class: "stat-value num" }, `${ws.length} 个`), h("span", { class: "stat-sub" }, [nPersonal ? "个人空间 1" : "没有个人空间", nTeam ? `团队 ${nTeam}` : null, nRemoved ? `已离开 ${nRemoved}` : null, nStopped ? `已停用 ${nStopped}` : null].filter(Boolean).join(" · "))),
         h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "电脑"), h("span", { class: "stat-value num" }, `${signedIn.length} 台在线`), h("span", { class: "stat-sub" }, `共登记 ${live.length} 台 · 各工作空间分别计上限`)),
         h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
       ),
@@ -204,7 +216,7 @@ function wsTable(ws, p, reload) {
       // 第 74 批（A9 §4.4）：名称可点到客户详情；类型小标改为客户版本（个人版 / 团队版 / 律所版），与客户页同一个说法
       { key: "name", label: "工作空间", sortable: false, render: (w) => h("div", { class: "cell-2" }, h("span", { class: "name-line" }, can("tenant.read") ? h("button", { type: "button", class: "link ws-link", title: `打开客户详情（客户编号 ${w.tid}）`, onclick: () => go(`tenants/${encodeURIComponent(w.tid)}`) }, kindOf(w) === "personal" ? customerName({ kind: "personal", name: w.name }) : wsLabel(w), icon("chevron")) : h("b", { title: `客户编号 ${w.tid}` }, kindOf(w) === "personal" ? customerName({ kind: "personal", name: w.name }) : wsLabel(w)), editionTag({ kind: kindOf(w), edition: w.dd?.tenant?.edition })), kindOf(w) === "team" && w.acc.name && w.acc.name !== p.name ? h("small", {}, `团队内名：${w.acc.name}`) : null) },
       { key: "role", label: "角色", sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted" }, "本人") : roleText(w.role)) },
-      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? (kindOf(w) === "team" ? stateCell("待开通", "info", "团队还没完成开通：负责人在客户端登录一次即可") : stateCell("未激活", "neutral", "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通")) : wsStatusCell(w)) },
+      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && isNoAiPlan(w.dd?.tenant?.plan) ? stateCell("无 AI 额度", "neutral", "内置“无 AI 额度”套餐（离开团队后开的个人工作室没领到试用）：要用 AI 须改为付费套餐") : w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? (kindOf(w) === "team" ? stateCell("待开通", "info", "团队还没完成开通：负责人在客户端登录一次即可") : stateCell("未激活", "neutral", "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通")) : wsStatusCell(w)) },
       { key: "seat", label: "席位", title: SEAT_NOTE, sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted", title: "个人空间不占席位" }, "—") : w.status === "disabled" ? h("span", { class: "muted" }, "—") : w.seat ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
       { key: "devices", label: "电脑", sortable: false, render: (w) => ((on, lim) => h("span", { class: lim && on >= lim ? "tone-text-warn" : "", title: `同时登录上限 ${fmt.int(lim)} 台（${LIMIT_SOURCE[w.acc.device_limit_source] ?? "上限"}）` }, `${on} 台在线 · 上限 ${fmt.int(lim)}${lim && on >= lim ? "（已满）" : ""}`))(signedOf(w), Number(w.acc.device_limit) || 0) },
       { key: "used", label: "本期用量", num: true, sortable: false, title: "个人上限或每人额度的已用比例", render: (w) => (w.acc.used_ratio === null || w.acc.used_ratio === undefined ? h("span", { class: "muted" }, "—") : fmt.pct(w.acc.used_ratio)) },
@@ -223,7 +235,7 @@ export function wsActions(w, p, reload) {
     team && w.seat ? { label: "释放席位…", danger: true, onClick: () => revokeSeatOf(w, p, seatRec, reload), disabled: !can("device.revoke") || !seatRec, title: needs("device.revoke") } : null,
     off ? null : { label: "电脑数上限…", onClick: () => limitsOf(w, p, reload), disabled: !can("account.manage"), title: needs("account.manage") },
     off
-      ? { label: "启用这个身份…", onClick: () => enableWs(w, p, reload), disabled: !canSupport() || wsStatus(w) === "team", title: wsStatus(w) === "team" ? "团队管理员移出的成员，由团队管理员重新邀请或启用" : canSupport() ? undefined : needs("account.support") }
+      ? { label: "启用这个身份…", onClick: () => enableWs(w, p, reload), disabled: !canSupport() || wsStatus(w) === "team" || wsStatus(w) === "left", title: wsStatus(w) === "team" || wsStatus(w) === "left" ? "已离开团队（被移出或本人退出）：要再加入须团队重新邀请" : canSupport() ? undefined : needs("account.support") }
       : { label: team ? "停用这个团队身份…" : "停用个人空间…", danger: true, onClick: () => disableWs(w, p, reload), disabled: !can("account.manage"), title: needs("account.manage") },
   ];
 }
@@ -395,13 +407,17 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
   else row("ok", `身份正常：${p.phone_masked ? "已绑手机号" : "未绑手机号"}${a.has_password === false ? "" : "，已设密码"}`);
   if (a.has_password === false) row("warn", "还没设密码：只能用手机号验证码登录，或用设置密码码设置");
   if (ws.length && ws.every((w) => w.status === "disabled")) row("bad", "全部工作空间都已停用：这个人现在登不上");
+  const liveWs = ws.filter((w) => w.status !== "disabled");
+  const liveNoAiOnly = liveWs.length > 0 && liveWs.every((w) => isNoAiPlan(w.dd?.tenant?.plan));
   for (const w of ws) {
     const L = `${wsLabel(w)} · `;
     const team = kindOf(w) === "team";
     const t = w.dd?.tenant ?? null;
     if (w.status === "disabled") {
       const k = wsStatus(w);
-      row(k === "platform" ? "warn" : "info", `${L}${k === "platform" ? "平台停用" : k === "team" ? "已移出团队" : "已停用"}${w.acc.disabled_reason ? `（${w.acc.disabled_reason}）` : ""}`, k !== "team" ? btn("启用…", () => enableWs(w, p, reload), { size: "sm", disabled: !canSupport() }) : null);
+      // 评审第二轮 S4：本人退出（离所）与被移出的团队身份不给“启用”——控制面的启用会把这个身份直接恢复成有效成员（绕过团队管理员与重新邀请）；
+      // 重新加入走团队邀请（与 D-330 收紧一致）。平台停用 / 团队停用的才可启用
+      row(k === "platform" ? "warn" : "info", `${L}${k === "platform" ? "平台停用" : k === "team" ? "已移出团队" : k === "left" ? "已退出团队（离所）" : "已停用"}${w.acc.disabled_reason ? `（${w.acc.disabled_reason}）` : ""}${k === "left" || k === "team" ? "；要再加入须团队重新邀请" : ""}`, k !== "team" && k !== "left" ? btn("启用…", () => enableWs(w, p, reload), { size: "sm", disabled: !canSupport() }) : null);
       continue;
     }
     const on = (w.devices ?? []).filter((x) => deviceState(x) === "signed_in");
@@ -424,7 +440,10 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
       if (free > 0) row("info", `${L}未占席：第一次在电脑上用 AI 时自动占用（还有 ${free} 个空席）`, btn("分配席位…", () => assignSeat(w, p, reload), { size: "sm", disabled: !can("device.revoke"), title: needs("device.revoke") }));
       else row("warn", `${L}席位已满：用不了 AI，请改套餐或席位`, btn("去组织详情", () => go(`tenants/${encodeURIComponent(w.tid)}?tab=subscription`), { size: "sm" }));
     }
-    if (t) {
+    // 评审第二轮 S4：内置“无 AI 额度”套餐（离所工作室没领到试用）——写明用不了 AI；名下全是这种空间时算阻止使用 AI 的原因
+    const noAi = isNoAiPlan(t?.plan);
+    if (noAi) row(liveNoAiOnly ? "warn" : "info", `${L}没有 AI 额度（${w.dd?.tenant?.created_via === "team_exit" || /工作室$/.test(String(w.name ?? "")) ? "离开团队后开的个人工作室" : "无 AI 额度套餐"}）—— 要用 AI 须改为付费套餐`, btn("去改套餐", () => go(`tenants/${encodeURIComponent(w.tid)}?tab=subscription`), { size: "sm" }));
+    if (t && !noAi) {
       if (t.status === "pending") {
         /* 已在上面给了中性提示 */
       } else if (t.status !== "active") row("bad", `${L}${({ pending: "待开通", expired: "已到期", terminated: "已终止" })[t.status] ?? t.status}：${t.status === "pending" ? "还没有在电脑上完成开通（第一次在客户端登录即完成）" : "不签发用 AI 的凭证"}`, btn("去看订阅", () => go(`tenants/${encodeURIComponent(w.tid)}?tab=subscription`), { size: "sm" }));

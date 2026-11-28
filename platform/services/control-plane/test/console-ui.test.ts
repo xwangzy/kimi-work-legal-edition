@@ -436,3 +436,15 @@ test("第 74 批：交接状态（D-316）字段没到位时不显示；到位�
   assert.equal(departedAt({ departed_at: "2026-11-28T00:00:00Z" }), "2026-11-28T00:00:00Z");
   assert.equal(departedAt({}), null);
 });
+
+test("第 74 批第二轮评审 S1：无 AI 额度优先于暂停 / 待开通（中性、不计入要处理）", async () => {
+  const { needsFrom, factsOf } = await mod("apps/console/domain.js");
+  const { customerState } = await mod("apps/console/pages/tenants.js");
+  const exit = { kind: "personal", status: "pending", created_via: "team_exit", plan: { id: "no-ai", label: "无 AI 额度" }, no_ai: true, paused: "allowance", subscription_until: "2026-12-12T00:00:00Z" };
+  const s = customerState({ ...exit, needs: needsFrom(factsOf(exit)) });
+  assert.deepEqual([s.text, s.tone, s.warn], ["无 AI 额度", "neutral", false], "新开的离所工作室（待开通 + 额度为 0）不再显示成红色的“AI 已暂停”");
+  assert.match(s.sub, /离所工作室.*还没在电脑上登录过.*改为付费套餐/);
+  const active = { ...exit, status: "active" };
+  assert.equal(customerState({ ...active, needs: needsFrom(factsOf(active)) }).text, "无 AI 额度");
+  assert.equal(customerState({ ...exit, status: "terminated", needs: [] }).text, "已终止", "终止优先");
+});

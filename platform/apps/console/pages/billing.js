@@ -4,7 +4,7 @@
  * 接口：GET /v1/ops/billing?period=YYYY-MM、GET /v1/ops/billing.csv?period=（契约 §7）。
  */
 import * as api from "../api.js";
-import { can, ctx, customerName, editionTag, go, needs, pageHead, tenantOptions } from "../domain.js";
+import { can, ctx, customerName, editionTag, go, isNoAiPlan, needs, pageHead, tenantOptions } from "../domain.js";
 import { badge, bjMonth, btn, clear, confirmAction, dataTable, facts, fmt, fold, h, icon, load, marginBar, mono, monthShift, note, panel, selectEl, stat, toast } from "../ui.js";
 
 const st = { period: bjMonth(), table: { sort: "revenue_cny", asc: false } };
@@ -63,11 +63,12 @@ function draw(box, d) {
         { key: "name", label: "客户", value: (b) => nameOf(b), render: (b) => h("div", { class: "cell-2" }, h("b", { class: "name-line" }, nameOf(b), editionTag({ kind: kindOfTid(b.tid), edition: tOf(b.tid)?.edition })), mono(b.tid)) },
         { key: "plan", label: "套餐", class: "opt", value: (b) => b.plan?.label ?? "", render: (b) => h("span", {}, b.plan?.label ?? "", b.basis === "current_estimate" ? badge("按当前估", "warn", "这个月结束时没有留下套餐与席位记录：按现在的值估算") : null) },
         { key: "seats", label: "席位", num: true, render: (b) => fmt.int(b.seats) },
-        { key: "seat_price_cny", label: "席位单价", num: true, class: "opt", value: (b) => b.seat_price_cny ?? null, render: (b) => fmt.cny(b.seat_price_cny) },
-        { key: "seat_fee_cny", label: "席位费", num: true, value: (b) => b.seat_fee_cny ?? null, render: (b) => fmt.cny(b.seat_fee_cny) },
+        // 评审 S2：内置“无 AI 额度”套餐不收费——不写“未定价”
+        { key: "seat_price_cny", label: "席位单价", num: true, class: "opt", value: (b) => b.seat_price_cny ?? null, render: (b) => (isNoAiPlan(b.plan) ? h("span", { class: "muted" }, "不收费") : fmt.cny(b.seat_price_cny)) },
+        { key: "seat_fee_cny", label: "席位费", num: true, value: (b) => b.seat_fee_cny ?? null, render: (b) => (isNoAiPlan(b.plan) ? h("span", { class: "muted" }, "—") : fmt.cny(b.seat_fee_cny)) },
         { key: "boost_pct", label: "加量", num: true, class: "opt", render: (b) => (b.boost_pct ? `+${b.boost_pct}%` : "—") },
         { key: "boost_fee_cny", label: "加量费", num: true, value: (b) => b.boost_fee_cny ?? null, render: (b) => fmt.cny(b.boost_fee_cny) },
-        { key: "revenue_cny", label: "应收", num: true, value: (b) => b.revenue_cny ?? null, render: (b) => h("b", {}, fmt.cny(b.revenue_cny)) },
+        { key: "revenue_cny", label: "应收", num: true, value: (b) => b.revenue_cny ?? null, render: (b) => (isNoAiPlan(b.plan) ? h("span", { class: "muted", title: "内置“无 AI 额度”套餐：没有额度，不收费" }, "不收费（无 AI 额度）") : h("b", {}, fmt.cny(b.revenue_cny))) },
         { key: "value_cny", label: "用量价值", num: true, value: (b) => b.value_cny ?? null, render: (b) => fmt.cny(b.value_cny) },
         { key: "cost_cny", label: "成本", num: true, value: (b) => b.cost_cny ?? null, render: (b) => fmt.cny(b.cost_cny) },
         { key: "margin_cny", label: "毛利", num: true, value: (b) => b.margin_cny ?? null, render: (b) => h("span", { class: Number(b.margin_cny) < 0 ? "tone-text-danger" : "", title: Number(b.revenue_cny) > 0 && b.margin_cny !== null && b.margin_cny !== undefined ? `毛利率 ${fmt.pct(Number(b.margin_cny) / Number(b.revenue_cny))}` : undefined }, fmt.cny(b.margin_cny)) },
