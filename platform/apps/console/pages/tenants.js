@@ -1079,7 +1079,7 @@ function billPanel(d) {
 }
 const stat = (label, value, sub, o = {}) => h("div", { class: ["stat", o.tone && `tone-${o.tone}`] }, h("div", { class: "stat-label" }, label), h("div", { class: "stat-value num" }, value), sub ? h("div", { class: "stat-sub" }, sub) : null);
 /** ③ 额度与登录控制：加量、月度上限、要求账号登录（设置行：左说明、右控件） */
-function controlsPanel(t, reload) {
+function controlsPanel(t, reload, d = {}) {
   const T = api.T(t.tid);
   const boostRow = h("div", { class: "btn-row" }, [25, 50, 100].map((p) => btn(`+${p}%`, () => boost(t, reload, p), { size: "sm", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })));
   // 带上价格：席位费 × 加量% × 套餐系数；本期额度 + 总额度 × 加量%
@@ -1124,7 +1124,26 @@ function controlsPanel(t, reload) {
       isNoAi(t)
         ? settingRow("加量", "无 AI 额度套餐没有额度可加：要用 AI，先在订阅卡里改为付费套餐。", h("span", { class: "muted small" }, "不适用"))
         : settingRow("加量", `本期已加量 ${t.boost_pct ? `+${t.boost_pct}%` : "0"}。按本期总额度的百分比加，费用计入本期账单，下期自动失效。`, boostRow),
-      settingRow("月度上限", t.cap_pct ? `当前 ${t.cap_pct}%：用到本期额度的 ${t.cap_pct}% 即暂停。运营只能调低；调高或取消由团队管理员在客户端操作。` : "未设：用满本期额度为止。运营可代设（低于 100%）。", h("div", { class: "btn-row" }, btn("代设上限…", setCap, { size: "sm", disabled: !can("quota.cap") || t.status === "terminated", title: needs("quota.cap") }))),
+      // 验收 B QB-6：运营代设的上限，运营可以取消（危险操作，要复核）；律所自己设的仍只能由律所管理员放宽
+      ((by) => {
+        const platformSet = !!t.cap_pct && (by === undefined || by === null || by === "ops" || /^stf_|^op_\d+$/.test(String(by)));
+        const clearCap = async () => {
+          const r = await confirmAction({
+            title: "取消月度上限",
+            danger: true,
+            lead: h("p", {}, `${customerName(t)} 现在的上限是 ${t.cap_pct}%，是中软运营代设的。`),
+            consequences: ["取消后用满本期额度为止才暂停（不再按上限提前暂停）；", "立即生效，记入这家客户的操作记录；这是危险操作，要复核密码。"],
+            confirmLabel: "取消上限",
+            run: () => api.post(`${T}/cap/clear`),
+          });
+          if (r) (toast("已取消上限"), reload());
+        };
+        return settingRow(
+          "月度上限",
+          !t.cap_pct ? "未设：用满本期额度为止。运营可代设（低于 100%）。" : platformSet ? `当前 ${t.cap_pct}%（中软运营代设）：用到本期额度的 ${t.cap_pct}% 即暂停。运营可以调低或取消。` : `当前 ${t.cap_pct}%（团队管理员设的）：用到本期额度的 ${t.cap_pct}% 即暂停。运营只能调低；调高或取消由团队管理员在客户端操作。`,
+          h("div", { class: "btn-row" }, can("quota.cap") && t.status !== "terminated" ? btn(t.cap_pct ? "调低上限…" : "代设上限…", setCap, { size: "sm" }) : null, platformSet && can("quota.cap") && t.status !== "terminated" ? btn("取消上限…", clearCap, { size: "sm", kind: "danger" }) : null, can("quota.cap") ? null : h("span", { class: "muted small" }, needs("quota.cap"))),
+        );
+      })(d.usage?.cap_set_by),
       settingRow("要求账号登录", t.accounts_required ? "已开：电脑须有有效登录才能用 AI；退出登录、停用账号、移除电脑约 15 秒内生效。" : "未开（旧租户）：电脑凭证书即可用 AI，不看登录。", h("div", { class: "btn-row" }, btn(t.accounts_required ? "不再要求…" : "要求账号登录…", toggleLogin, { size: "sm", kind: t.accounts_required ? "danger" : undefined, disabled: !can("tenant.manage"), title: needs("tenant.manage") }))),
     ),
   );
@@ -1215,7 +1234,7 @@ function paneSubscription(pane, d, reload) {
     activationPanel(t, d, reload),
     billPanel(d),
     // 已终止的客户不再发放额度：不出额度控制与终止按钮，只写一句怎么恢复
-    t.status === "terminated" ? note("订阅已终止：不再发放额度，全部电脑不能再用 AI；要恢复须重新开通。") : controlsPanel(t, reload),
+    t.status === "terminated" ? note("订阅已终止：不再发放额度，全部电脑不能再用 AI；要恢复须重新开通。") : controlsPanel(t, reload, d),
     t.status === "terminated" ? null : dangerZone("危险操作", [
       {
         title: "终止订阅",
