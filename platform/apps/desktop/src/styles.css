@@ -8,7 +8,7 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
-  /* Windows 优先（Y4 V-8）：律所电脑以 Windows 为主；macOS 开发机落到 PingFang SC */
+  /* 字体栈按平台（tokens.css 的 html.plat-darwin / html.plat-win32，第 72 批 D-300、第 74 批 D4）：macOS 为 SF + 苹方，Windows 为 Segoe UI Variable + 随包 Noto Sans SC */
   font-family: var(--font-sans);
   color: var(--text-primary);
   background: var(--bg-main);
@@ -21,6 +21,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 input, textarea, select { font: inherit; color: inherit; }
 input[type="text"], input:not([type]), input[type="date"], input[type="time"], select, textarea { border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 7px 10px; background: var(--bg-surface); outline: none; }
 input:focus, select:focus, textarea:focus { border-color: var(--focus-ring); }
+/* 第 74 批 D4（A10 §6）：没有单独写焦点样式的元素用浏览器缺省焦点环——macOS 取系统强调色（蓝），Windows 是黑白双色环，两端不一样；统一取 --focus-ring */
+:focus-visible { outline-color: var(--focus-ring); }
 
 /* ── 外壳与侧栏 ── */
 .shell { display: flex; height: 100%; background: var(--bg-sidebar); }
@@ -100,7 +102,9 @@ button.brand-mark-btn:focus-visible { outline: 2px solid var(--focus-ring); outl
 /* 收起后品牌标识兼作“展开侧栏”按钮（执行态自动收起时不显示切换） */
 
 /* ── 主区 ── */
-.main { flex: 1; overflow: auto; padding: 36px 48px 48px; min-width: 0; background: var(--bg-main); }
+/* 第 74 批 D4（A10 §3）：主区预留滚动条位置（styles-settings.css 的 scrollbar-gutter: stable），右内边距扣掉滚动条占的宽度（--scrollbar-size：macOS 0、Windows 10px）——
+   两端内容区宽度与居中位置一致；原先 Windows 每页内容窄 10px、居中内容整体左移 5px，1052px 宽时首页上手清单换行位置都不同 */
+.main { flex: 1; overflow: auto; padding: 36px calc(48px - var(--scrollbar-size)) 48px 48px; min-width: 0; background: var(--bg-main); }
 .main-narrow { max-width: 820px; margin: 0 auto; }
 .main-wide { max-width: 1120px; margin: 0 auto; }
 .page-title { font-size: var(--fs-pagetitle); font-weight: var(--fw-strong); margin: 0 0 10px; }
@@ -114,7 +118,7 @@ button.brand-mark-btn:focus-visible { outline: 2px solid var(--focus-ring); outl
 .search { width: 260px; }
 .home-msg { text-align: center; white-space: pre-line; }
 /* 首页（2026-11 对照 Kimi 首页：内容列 768px 居中，字标 + 输入框在可视区垂直居中；今天与页脚在下方） */
-.main.main-home { padding: 0 var(--sp-6); display: flex; flex-direction: column; }
+.main.main-home { padding: 0 calc(var(--sp-6) - var(--scrollbar-size)) 0 var(--sp-6); display: flex; flex-direction: column; }
 .home { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: 768px; margin: 0 auto; }
 .home-center { margin: auto 0; padding: 10vh 0 var(--sp-6); }
 .home-wordmark { display: flex; align-items: center; justify-content: center; gap: var(--sp-3); margin: 0 0 var(--sp-6); font-size: var(--fs-2xl); font-weight: var(--fw-strong); letter-spacing: 0; line-height: 1.2; }
@@ -688,7 +692,7 @@ dl.cc-body dd { margin: 0; word-break: break-word; }
 .device table.data td:nth-child(2), .device table.data th:nth-child(2) { white-space: nowrap; }
 /* 窄窗口：侧栏自动收为图标栏，主区内边距收窄 */
 @media (max-width: 900px) {
-  .main { padding: 24px 20px 32px; }
+  .main { padding: 24px calc(20px - var(--scrollbar-size)) 32px 20px; }
   .exec-right { flex-basis: 50%; }
   .search { width: 100%; }
 }

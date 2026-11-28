@@ -23,7 +23,9 @@
  *   preview                            第 62 批：上一个任务每份 Word/Excel 成果（含旧版本）在复核页与任务页右栏的预览是否真的出图
  *                                      （按框架区域截图数深色像素，文档载入了但没画出来也判失败），截图存证
  *   shot <名字>                        截主窗口到 $KWL_E2E_OUT/<名字>.png
- *   gallery [标签]                     第 72 批：逐页截图（深浅）+ 窗口尺寸、devicePixelRatio、实际渲染字体（CDP），标签如 100 / 150
+ *   gallery [标签]                     第 72 批：逐页截图（深浅）+ 窗口尺寸、devicePixelRatio、实际渲染字体（CDP），标签如 100 / 125 / 150；
+ *                                      第 74 批加基线核对（对 macOS 表）、主区内容宽度、文字彩边、团队相关页（前置不满足时记跳过）
+ *   open-overlay / close-overlays      第 74 批：打开搜索弹层停住（供整屏截图看窗口控件浮层压在遮罩上的样子）/ 关掉
  *   winfacts [标签]                    第 72 批：记一次窗口事实（尺寸、位置、工作区、DPR、是否铺满工作区）
  * 保存对话框：Windows 上由 scripts/e2e/win-save-dialog.ps1 按 $KWL_E2E_OUT/next-save-path.txt 填路径并点“保存”；
  * macOS 上没有辅助功能权限时由人点“存储”（脚本等文件出现，最多 5 分钟）。
@@ -1081,14 +1083,52 @@ async function authPages() {
  * 窗口外框 / 工作区（经主进程不可得时用 screen.avail*）、devicePixelRatio、平台类名、字体是否就绪，
  * 以及**实际用于渲染**的字体（CDP CSS.getPlatformFontsForNode：Windows 上中文应落到随包 Noto Sans SC，而不是雅黑回退；
  * 品牌字标应落到随包 Inter）。只读：不发起任务、不改设置；主题切换只改界面主题偏好并在结束时恢复。
- * 用法：gallery [标签]（标签进文件名，如 100 / 150）。
+ * 第 74 批（V48 D4，A10 双端一致性审计）加：
+ * - 字体实测改为在页面里找“直接含文字”的节点再问 CDP（原先问 main / .sidebar 这类容器，容器自己没有文字，结果多为空）；
+ * - 基线核对：用界面实际字体栈在 6 个字号 × 4 个行高下量基线位置，与 macOS 实测表（MAC_BASELINES）逐项比，记不一致的组数（应为 0）；
+ * - 主区内容宽度（应与 macOS 同宽：滚动条占宽已扣回）、图标线宽令牌、文字抗锯齿彩边（侧栏文字的平均色差：灰度约 0～3，ClearType 约 15～30）；
+ * - 团队相关页（第 73、74 批）：设置 · 团队（含成员表）、团队共享事项的“事项成员”。前置：登录的账号在团队工作空间里（管理员看得到成员表的管理列），
+ *   这台电脑上有至少一个团队共享事项（collab_scope = team，需云端 1.8.0 及以上与所内同步中继）；不满足时如实记“跳过”及原因，不改任何状态。
+ * 用法：gallery [标签]（标签进文件名，如 100 / 125 / 150）。
  */
+// macOS（Chromium，SF + 苹方）实测：字号 12/13/14/16/20/28 × 行高 1.25/1.5/1.6/1.75 时，基线距行框顶部的 CSS px（DPR 1、1.25、1.5、2 相同）
+const MAC_BASELINES = { sizes: [12, 13, 14, 16, 20, 28], lhs: [1.25, 1.5, 1.6, 1.75], baseline: [12, 13, 14, 15, 13, 14, 15, 16, 14, 16, 16, 17, 16, 18, 18, 20, 20, 22, 23, 25, 28, 31, 32, 35] };
+
+/** 侧栏一块文字区域的“彩边”程度：深色像素上 max(R,G,B) − min(R,G,B) 的平均值。灰度抗锯齿约 0～3，ClearType 子像素约 15～30。 */
+async function textChroma() {
+  const box = await page.locator(".sidebar .nav-item").first().boundingBox().catch(() => null);
+  if (!box) return null;
+  const png = await page.screenshot({ clip: { x: box.x, y: box.y, width: Math.min(160, box.width), height: box.height * 3 } });
+  const { w, h, bpp, data } = decodePng(png);
+  let sum = 0, n = 0;
+  for (let i = 0; i < w * h; i++) {
+    const [r, g, b] = [data[i * bpp], data[i * bpp + 1], data[i * bpp + 2]];
+    if (0.299 * r + 0.587 * g + 0.114 * b < 170) { sum += Math.max(r, g, b) - Math.min(r, g, b); n++; }
+  }
+  return n ? Math.round((sum / n) * 10) / 10 : null;
+}
+
 async function gallery(tag = "100") {
   await ready();
-  const facts = await page.evaluate(async () => {
+  const facts = await page.evaluate(async (ref) => {
     await document.fonts.ready;
     const cls = document.documentElement.className;
     const fam = getComputedStyle(document.body).fontFamily;
+    // 基线核对（第 74 批 D4）：与 macOS 表逐项比
+    const host = document.createElement("div");
+    host.style.cssText = "position:absolute;left:-9999px;top:0;white-space:nowrap";
+    document.body.appendChild(host);
+    const got = [];
+    for (const s of ref.sizes) for (const lh of ref.lhs) {
+      const d = document.createElement("div");
+      d.style.cssText = `font-family:${fam};font-size:${s}px;line-height:${lh}`;
+      d.innerHTML = '期限<span style="display:inline-block;width:0;height:0;vertical-align:baseline"></span>Ab';
+      host.appendChild(d);
+      got.push(Math.round((d.lastElementChild ? d.querySelector("span").getBoundingClientRect().top : 0) - d.getBoundingClientRect().top));
+      d.remove();
+    }
+    host.remove();
+    const mismatch = got.map((v, i) => (v === ref.baseline[i] ? null : `${ref.sizes[Math.floor(i / ref.lhs.length)]}px/${ref.lhs[i % ref.lhs.length]}:${v}≠${ref.baseline[i]}`)).filter(Boolean);
     return {
       inner: [window.innerWidth, window.innerHeight],
       outer: [window.outerWidth, window.outerHeight],
@@ -1099,9 +1139,15 @@ async function gallery(tag = "100") {
       body_font_family: fam,
       noto_500: document.fonts.check('500 14px "Noto Sans SC"', "法律"),
       noto_600: document.fonts.check('600 14px "Noto Sans SC"', "法律"),
+      // 度量面（只含空格的 Segoe UI 本地面）是否真的加载上了：Windows 应为 loaded；macOS 不引用它（没有这一项或 unloaded）
+      metrics_face: [...document.fonts].filter((f) => f.family.replace(/"/g, "") === "KWL Metrics").map((f) => f.status).join(",") || "无",
+      baseline_mismatch: mismatch,
+      icon_stroke: getComputedStyle(document.documentElement).getPropertyValue("--icon-stroke").trim(),
+      scrollbar_size: getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-size").trim(),
     };
-  });
+  }, MAC_BASELINES);
   log(`窗口与渲染（${tag}%）：`, JSON.stringify(facts));
+  if (facts.baseline_mismatch.length) log(`::warning::基线与 macOS 不一致 ${facts.baseline_mismatch.length} 组：${facts.baseline_mismatch.slice(0, 8).join("，")}`);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("DOM.enable");
   await cdp.send("CSS.enable");
@@ -1112,37 +1158,127 @@ async function gallery(tag = "100") {
     const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
     return fonts.map((f) => `${f.familyName}${f.isCustomFont ? "（随包）" : ""}×${f.glyphCount}`).join("，");
   };
+  // 在 scope 里找第一个“直接含文字”的元素（中文 / 西文各一个）打上探针，CDP 才量得到字体（容器自己没有文字时结果为空）
+  const probe = (scope) =>
+    page.evaluate((scope) => {
+      for (const el of document.querySelectorAll("[data-kwl-probe]")) el.removeAttribute("data-kwl-probe");
+      const out = {};
+      const root = document.querySelector(scope);
+      if (!root) return out;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const t = n.nodeValue || "";
+        const el = n.parentElement;
+        if (!el || !el.getClientRects().length) continue;
+        const kind = /[\u4e00-\u9fff]/.test(t) ? "cjk" : /[A-Za-z]{2,}/.test(t) ? "latin" : null;
+        if (!kind || out[kind] || el.hasAttribute("data-kwl-probe")) continue;
+        el.setAttribute("data-kwl-probe", kind);
+        out[kind] = `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/)[0] : ""}「${t.trim().slice(0, 12)}」`;
+      }
+      return out;
+    }, scope);
+  const fontsOf = async (scope) => {
+    const where = await probe(scope);
+    const r = {};
+    for (const k of ["cjk", "latin"]) if (where[k]) r[`${k} ${where[k]}`] = await usedFonts(`[data-kwl-probe="${k}"]`).catch((e) => `取不到：${e.message.slice(0, 80)}`);
+    return r;
+  };
   const pages = [
-    ["首页", "#/", ["main h1, main .home-title, main", ".sidebar"]],
-    ["方法库", "#/methods", ["main h1, main .page-title", "main"]],
-    ["问答", "#/chat", ["main", "textarea"]],
-    ["成果", "#/deliverables", ["main"]],
-    ["期限提醒", "#/reminders", ["main"]],
-    ["设置-通用", "#/connections/general", ["main"]],
-    ["设置-账号", "#/connections/account", ["main"]],
-    ["设置-用量", "#/connections/usage", ["main"]],
+    ["首页", "#/"],
+    ["方法库", "#/methods"],
+    ["问答", "#/chat"],
+    ["成果", "#/deliverables"],
+    ["期限提醒", "#/reminders"],
+    ["设置-通用", "#/connections/general"],
+    ["设置-账号", "#/connections/account"],
+    ["设置-用量", "#/connections/usage"],
   ];
   const fontLog = {};
-  for (const [name, hash, sels] of pages) {
+  const layout = {};
+  for (const [name, hash] of pages) {
     await go(hash);
     await sleep(2200);
     await shot(`G${tag}-${name}-浅`);
-    fontLog[name] = {};
-    for (const s of sels) fontLog[name][s] = await usedFonts(s).catch((e) => `取不到：${e.message.slice(0, 80)}`);
+    fontLog[name] = await fontsOf(".shell-main .main, .shell-main");
+    // 主区内容宽度（扣掉内边距与滚动条）：与 macOS 同窗口宽度时应相同
+    layout[name] = await page.evaluate(() => {
+      const m = document.querySelector(".shell-main .main");
+      if (!m) return null;
+      const cs = getComputedStyle(m);
+      return { content_w: Math.round(m.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)), scrollbar_w: m.offsetWidth - m.clientWidth, scrolls: m.scrollHeight > m.clientHeight + 1 };
+    });
   }
-  // 品牌字标（侧栏）与 Work 首页大字标
-  fontLog["品牌"] = { sidebar: await usedFonts(".sidebar .brand text, .sidebar .brand").catch(() => null) };
-  writeFileSync(join(OUT, `gallery-${tag}.json`), JSON.stringify({ facts, fonts: fontLog }, null, 1));
+  fontLog["侧栏"] = await fontsOf(".sidebar");
+  fontLog["品牌"] = { sidebar: await usedFonts(".sidebar .brand-wordmark-text, .sidebar .brand text").catch(() => null) };
+  await go("#/");
+  await sleep(800);
+  const chroma = await textChroma().catch(() => null);
+  // 第 73、74 批团队相关页（前置见上；不满足时记跳过原因）
+  const team = {};
+  await go("#/connections/account");
+  await sleep(1500);
+  const hasTeamTab = (await page.getByRole("tab", { name: "团队", exact: true }).count()) > 0;
+  if (!hasTeamTab) team["团队"] = "跳过：这个账号不在团队工作空间（设置里没有“团队”页签）";
+  else {
+    await go("#/connections/team");
+    await sleep(2200);
+    await shot(`G${tag}-团队-浅`);
+    const members = page.locator("#sec-members");
+    if (await members.count()) {
+      await members.first().scrollIntoViewIfNeeded().catch(() => {});
+      await sleep(600);
+      await shot(`G${tag}-团队-成员表-浅`);
+      team["团队"] = "已截：团队页、成员表";
+    } else team["团队"] = "已截团队页；没有成员表（不是管理员或云端未下发）";
+  }
+  const shared = await inv("matters.list", {}).then((r) => (r.ok ? (r.result?.matters ?? r.result ?? []).find?.((m) => m.collab_scope === "team") : null)).catch(() => null);
+  if (!shared) team["事项成员"] = "跳过：这台电脑上没有团队共享事项（collab_scope = team）";
+  else {
+    await go(`#/matter/${encodeURIComponent(shared.matter_id ?? shared.id)}`);
+    await sleep(2200);
+    const tab = page.getByRole("tab", { name: "事项成员" });
+    if (await tab.count()) {
+      await tab.first().click();
+      await sleep(1800);
+      await shot(`G${tag}-事项成员-浅`);
+      team["事项成员"] = "已截";
+    } else team["事项成员"] = "跳过：事项页没有“事项成员”页签（可能已被移出）";
+  }
+  log(`团队相关页（${tag}%）：`, JSON.stringify(team));
+  writeFileSync(join(OUT, `gallery-${tag}.json`), JSON.stringify({ facts, layout, text_chroma: chroma, team, fonts: fontLog }, null, 1));
+  log(`主区内容宽度（${tag}%）：`, JSON.stringify(layout), "文字彩边：", chroma);
   log(`实际渲染字体（${tag}%）：`, JSON.stringify(fontLog).slice(0, 2400));
-  // 深色：只切界面主题偏好（与“设置 · 通用 · 外观”同一个键），截首页、问答两张后恢复
+  // 深色：只切界面主题偏好（与“设置 · 通用 · 外观”同一个键），截首页、问答（团队空间再加团队页）后恢复
   const prev = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  for (const [name, hash] of [["首页", "#/"], ["问答", "#/chat"]]) {
+  for (const [name, hash] of [["首页", "#/"], ["问答", "#/chat"], ...(hasTeamTab ? [["团队", "#/connections/team"]] : [])]) {
     await go(hash);
     await sleep(1500);
     await shot(`G${tag}-${name}-深`);
   }
   await page.evaluate((v) => { if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; }, prev);
+  await go("#/");
+}
+
+/**
+ * 第 74 批（D4）：打开一个弹层（搜索面板，带半透明遮罩）后停住，供工作流整屏截图——看 Windows 右上角系统窗口控件浮层（titleBarOverlay 自带底色）
+ * 盖在半透明遮罩上的样子（A10 §7：浮层底色不随遮罩变暗，浅色主题下可能是一块亮色方块）。不填、不提交；close-overlays 关掉。
+ */
+async function openOverlay() {
+  await ready();
+  await go("#/");
+  await sleep(1200);
+  // 与侧栏“搜索”同一入口（App.tsx 监听 kwl:search）：只打开搜索面板，不输入
+  await page.evaluate(() => window.dispatchEvent(new Event("kwl:search")));
+  await sleep(1200);
+  const open = (await page.locator(".modal-mask:visible").count()) > 0;
+  log("弹层：", open ? "已打开（搜索）" : "没打开");
+  state.overlay_open = open;
+  saveState();
+}
+async function closeOverlays() {
+  await page.keyboard.press("Escape").catch(() => {});
+  await sleep(400);
   await go("#/");
 }
 
@@ -1161,7 +1297,7 @@ async function winfacts(label = "now") {
   log(`窗口事实（${label}）：`, JSON.stringify(f));
 }
 
-const phases = { ready, gallery, winfacts, "auth-pages": authPages, register, login, "login-sms": loginSms, logout, "approve-join": approveJoin, "await-approval": awaitApproval, diagnose, qa, task, export: exportAll, preview, usage, shot: (n) => shot(n ?? "shot") };
+const phases = { ready, gallery, winfacts, "open-overlay": openOverlay, "close-overlays": closeOverlays, "auth-pages": authPages, register, login, "login-sms": loginSms, logout, "approve-join": approveJoin, "await-approval": awaitApproval, diagnose, qa, task, export: exportAll, preview, usage, shot: (n) => shot(n ?? "shot") };
 if (!phases[phase]) {
   console.error(`未知阶段：${phase}`);
   process.exit(2);

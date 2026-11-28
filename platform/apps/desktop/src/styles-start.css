@@ -126,7 +126,7 @@
 .modal-head-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .modal-card .modal-icon { width: 36px; height: 36px; border-radius: var(--r-md); }
 .modal-card .modal-title { font-size: var(--fs-md); }
-.modal-card > .modal-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 24px; }
+.modal-card > .modal-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 calc(24px - var(--scrollbar-size)) 0 24px; }
 .modal-card .modal-actions-sticky { margin: 24px -24px 0; padding: 12px 24px 14px; gap: 10px; }
 
 .ss3 { gap: 20px; }

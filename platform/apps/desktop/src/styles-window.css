@@ -23,10 +23,18 @@ html.frameless .sidebar:not(.compact) > .brand .sidebar-toggle { position: absol
 html.frameless .sidebar:not(.compact) > .brand .sidebar-toggle:nth-last-of-type(2) { right: 34px; }
 html.frameless .sidebar:not(.compact) > .brand .sidebar-toggle:last-of-type { right: 0; }
 
-/* Windows 滚动条（A2 §1.2 P11）：系统缺省是 17px 带上下箭头的灰条；改成与 macOS 覆盖式接近的细条——无箭头、轨道透明、圆角滑块，悬停加深 */
+/*
+ * Windows 滚动条（A2 §1.2 P11；第 74 批 D4 A10 §3 再改）：系统缺省是 17px 带上下箭头的灰条；改成与 macOS 覆盖式接近的细条——
+ * 无箭头、轨道透明、6px 圆角滑块。宽度 10px 即令牌 --scrollbar-size（tokens.css 的 html.plat-win32），预留滚动条位置的容器按它扣回内边距。
+ * 第 74 批：原先滑块一直显示（实机首页、用量页右缘常驻一条深色竖条，深色模式更亮），改为与 macOS 覆盖式滚动条同一节奏——
+ * 平时透明；滚动时出现、停下约 1 秒后隐去（lib/window-chrome.ts 在滚动的元素上标 data-kwl-scrolling）；指针移到滚动条上、拖动时加深。
+ */
 html.plat-win32 ::-webkit-scrollbar { width: 10px; height: 10px; }
 html.plat-win32 ::-webkit-scrollbar-button { display: none; }
 html.plat-win32 ::-webkit-scrollbar-track, html.plat-win32 ::-webkit-scrollbar-corner { background: transparent; }
-html.plat-win32 ::-webkit-scrollbar-thumb { border: 3px solid transparent; background-clip: padding-box; border-radius: var(--r-full); background-color: var(--border-strong); }
-html.plat-win32 ::-webkit-scrollbar-thumb:hover { background-color: var(--text-secondary); }
+html.plat-win32 ::-webkit-scrollbar-thumb { border: 2px solid transparent; background-clip: padding-box; border-radius: var(--r-full); background-color: transparent; }
+html.plat-win32 [data-kwl-scrolling]::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb); }
+html.plat-win32 ::-webkit-scrollbar-thumb:hover, html.plat-win32 ::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-thumb-hover); }
+/* 侧栏滚动区：预留滚动条位置，再把它挪进侧栏右侧内边距（--sp-2），列表项宽度与有没有滚动条无关、与 macOS 一致 */
+html.plat-win32 .sidebar-scroll { scrollbar-gutter: stable; margin-right: calc(-1 * var(--scrollbar-size)); }
 html.frameless .place-mask, html.frameless .place-pop { -webkit-app-region: no-drag; }

@@ -18,7 +18,7 @@
 .dl-page > .banner { margin: 0 0 var(--sp-3); }
 
 /* ── 工作区（≥ 1100px 且有成果）：主区不再整页滚动，页头固定，下面两栏各自滚动，底边对齐 ── */
-.main.dlws-main.is-ws { display: flex; flex-direction: column; overflow: hidden; padding: 32px 32px 24px; }
+.main.dlws-main.is-ws { display: flex; flex-direction: column; overflow: hidden; padding: 32px calc(32px - var(--scrollbar-size)) 24px 32px; }
 .dl-page.dl-ws { flex: 1; min-height: 0; width: 100%; max-width: 1560px; display: flex; flex-direction: column; }
 .dl-ws .dl-head, .dl-ws > .banner { flex: none; }
 .dl-split { display: block; }
@@ -27,7 +27,7 @@
 .dl-ws .dl-split.dl-split-empty { grid-template-columns: minmax(0, 1fr); }
 .dl-list-col { min-width: 0; }
 .dl-ws .dl-list-col { min-height: 0; display: flex; flex-direction: column; }
-.dl-ws .dl-list { flex: 1; min-height: 0; overflow: auto; margin: 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2) var(--sp-5); scrollbar-gutter: stable; }
+.dl-ws .dl-list { flex: 1; min-height: 0; overflow: auto; margin: 0 calc(-1 * var(--sp-2) - var(--scrollbar-size)) 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2) var(--sp-5); scrollbar-gutter: stable; }
 .dl-toolbar { flex: none; margin-bottom: var(--sp-4); }
 
 /* ── 复核流程筛选：一条安静的分段（与侧栏 Work / Chat 切换同一种样子）。全部 | 草稿 › 待复核 › 已签发；含义在悬停提示 ── */
