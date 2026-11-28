@@ -545,7 +545,7 @@ export interface LeaveContext {
 }
 
 /** 第 74 批（D-325）：团队空间锁定的说法（与内核 LOCK_TEXT 同一句）。 */
-export const DEPARTED_LOCK_TEXT = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除";
+export const DEPARTED_LOCK_TEXT = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除";
 /** 第 74 批（D-325 拍板）：停用（平台停用、团队停用成员）只锁定、不清除。 */
 export const DISABLED_LOCK_TEXT = "团队空间的资料已锁定；恢复后可继续使用";
 /** 第 74 批 FX2（D-329）：没有 AI 额度时的一句（工作室可登录、看本机内容）。 */

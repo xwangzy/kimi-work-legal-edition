@@ -8,6 +8,8 @@
  * 清除整个工作区（purgeWorkspace），把结果交给主进程删除这个档案的数据库主密钥包裹文件。
  *
  * 失败即保守：没有锁定记录、工作空间不是团队、目录取不到或验签不过、目录不是刚签发的、目录没列出本人、离开不满 30 天——都不删。
+ * 第 74 批 FX3（SR2-P2-4）：锁定记录与工作空间类型以 keys/ 下的封装副本为准（明文被删、被改都不算“没锁定”“不是团队”）；
+ * 这一次取到的签名目录列出本人“被移出 / 本人退出”本身也证明这是团队空间。明文锁定记录不在时按封装副本补回（主进程据它安排核对）。
  * now 只供用例模拟“满 30 天”（产品入口 electron-entry 不传）：签名请求、目录验签与判定用同一个时钟。
  */
 import { randomBytes } from "node:crypto";
@@ -29,7 +31,7 @@ import { KernelGate } from "../egress/kernel-gate.ts";
 import { MatterTokenStore } from "../egress/matter-tokens.ts";
 import { backupTargetOf, readBackupState } from "./backup.ts";
 import { readAccountMeta } from "./workspaces.ts";
-import { noteLock, purgeVerdict, purgeWorkspace, readLock, cleanupPurgeTrash } from "./departed-lock.ts";
+import { governedKindOf, noteLock, PURGE_REASONS, purgeVerdict, purgeWorkspace, readEffectiveLock, readLock, sealedKindOf, cleanupPurgeTrash } from "./departed-lock.ts";
 
 export type DepartedCheckOutcome = "purged" | "waiting" | "not_listed" | "kept";
 export interface DepartedCheckResult {
@@ -62,10 +64,23 @@ export async function runDepartedCheck(o: DepartedCheckOptions): Promise<Departe
   if (!prof) return kept(o.workspace, "no_profile");
   const workspaceDir = join(o.dataRoot, o.workspace);
   const who = { tid: prof.tid, member_slug: prof.member_slug };
-  // 锁定记录是前提：从没锁定过的档案不核对、不删
-  if (!readLock(workspaceDir, who)) return kept(o.workspace, "no_lock");
-  const kind = readAccountMeta(workspaceDir)?.workspace_kind ?? null;
-  if (kind !== "team") return kept(o.workspace, "not_team");
+  // 封装副本（keys/ 下）要先登记这个档案的封装密钥才读得了（FX3）
+  const keysDir = keysDirOf(workspaceDir);
+  configureSecretSealing(keysDir, o.dbKey);
+  // 锁定记录是前提：从没锁定过的档案不核对、不删（FX3：封装副本为准；明文不在即补回）
+  const lock0 = readEffectiveLock(workspaceDir, keysDir, who, now());
+  if (!lock0) return kept(o.workspace, "no_lock");
+  if (!readLock(workspaceDir, who)) {
+    try {
+      noteLock(workspaceDir, who, { source: lock0.source, checked: true, now: now() }, keysDir);
+    } catch {
+      // 补不回：下次再补
+    }
+  }
+  // 类型（FX3）：封装副本说是个人工作室（取自云端应答）→ 照旧不删；没有封装副本时明文只作参考——下面签名目录列出本人“被移出 / 退出”时按团队
+  const sealedKind = sealedKindOf(keysDir, who);
+  if (sealedKind === "personal") return kept(o.workspace, "not_team");
+  const kind0 = governedKindOf(keysDir, who, readAccountMeta(workspaceDir)?.workspace_kind ?? null);
   if (!o.env.ZR_CONTROL_PLANE_BASE) return kept(o.workspace, "cp_not_configured");
   if (!existsSync(join(workspaceDir, "ledger.db"))) return kept(o.workspace, "no_ledger");
 
@@ -76,8 +91,6 @@ export async function runDepartedCheck(o: DepartedCheckOptions): Promise<Departe
   try {
     db.migrate();
     const identity = resolveIdentity(db, prof.firm_slug, prof.member_slug);
-    const keysDir = keysDirOf(workspaceDir);
-    configureSecretSealing(keysDir, o.dbKey);
     const root = db.get<{ root_public_key_pem: string }>(`SELECT root_public_key_pem FROM firm_identity WHERE tenant_id = ?`, [identity.tenantId]);
     deviceId = prof.device_id ?? `dev_${prof.firm_slug}_${prof.member_slug}`;
     const row = db.get<{ cert_json: string }>(`SELECT cert_json FROM devices WHERE device_id = ?`, [deviceId]);
@@ -141,18 +154,21 @@ export async function runDepartedCheck(o: DepartedCheckOptions): Promise<Departe
         fetched = { issued_at: String(body.issued_at ?? ""), expires_at: String(body.expires_at ?? ""), departed: new Map(departedMembersOf(body.departed_members).map((d) => [d.uid, { at: d.at, reason: d.reason }] as const)) };
       } else code = `directory_rejected.${safeCode(applied.code)}`;
     }
+    // 签名目录列出本人“被移出 / 本人退出”：这本身就是团队空间的签名证明（FX3，不看明文 account-meta）
+    const mine = fetched?.departed.get(identity.userId);
+    const kind = kind0 === "team" || (mine && PURGE_REASONS.includes(mine.reason)) ? "team" : kind0;
     verdict = purgeVerdict({ kind, self: identity.userId, fetched, now: now() });
     if (verdict.verdict === "keep") {
-      if (fetched) noteLock(workspaceDir, who, { source: "hint", checked: true, now: now() });
+      if (fetched) noteLock(workspaceDir, who, { source: "hint", checked: true, now: now() }, keysDir);
       return kept(o.workspace, fetched ? verdict.why : code);
     }
     if (verdict.verdict === "not_listed") {
       // 团队重新启用了他：不删；清掉离开时刻（到期重新起算），锁定以能不能登录为准
-      noteLock(workspaceDir, who, { source: "directory", signed: null, checked: true, now: now() });
+      noteLock(workspaceDir, who, { source: "directory", signed: null, checked: true, now: now() }, keysDir);
       return { outcome: "not_listed", code: "not_listed", workspace: o.workspace };
     }
     const signed = { at: verdict.departed_at, reason: verdict.reason as DepartedReason };
-    noteLock(workspaceDir, who, { source: "directory", signed, checked: true, now: now() });
+    noteLock(workspaceDir, who, { source: "directory", signed, checked: true, now: now() }, keysDir);
     // 停用（平台停用、团队停用成员）：只锁定、不清除
     if (verdict.verdict === "disabled") return kept(o.workspace, "disabled");
     if (verdict.verdict === "wait") return { outcome: "waiting", code: "too_early", workspace: o.workspace, purge_after: verdict.purge_after };

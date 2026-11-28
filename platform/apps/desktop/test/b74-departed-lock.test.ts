@@ -97,6 +97,19 @@ test("什么时候核对：有签名离开时刻的满 30 天才核对（至多�
   assert.deepEqual(dp.planChecks(dataDir, now, { current: true }).map((p) => [p.workspace, p.current]), [["studio", true]], "拉起正常内核之前：只看当前打开的那一个");
 });
 
+test("FX3（SR2-P2-4）：明文锁定记录被删或改坏、封装副本（keys/departed-lock.json）还在——照样安排核对；都不在不核对", () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  const { dataDir } = machine();
+  mkdirSync(join(dataDir, "teama", "keys"), { recursive: true });
+  writeFileSync(join(dataDir, "teama", "keys", dp.LOCK_FILE), JSON.stringify({ format: "kwl-sealed/1", iv: "x", tag: "y", ct: "z" }));
+  assert.deepEqual(dp.planChecks(dataDir, now).map((p) => p.workspace), ["teama"], "明文不在、封装副本在：安排核对（核对进程补回明文）");
+  putLock(dataDir, "teama", "ten_teama", { v: 2 });
+  assert.deepEqual(dp.planChecks(dataDir, now).map((p) => p.workspace), ["teama"], "明文改坏：同样安排");
+  putLock(dataDir, "teama", "ten_teama", { signed_at: null, checked_at: new Date(now - 3600_000).toISOString() });
+  assert.deepEqual(dp.planChecks(dataDir, now), [], "明文完好：按明文的节奏（刚核对过不再核对）");
+  assert.deepEqual(dp.planChecks(dataDir, now, { current: true }), [], "当前档案（个人工作室）没有任何锁定记录：不核对");
+});
+
 test("清除后只删这个档案自己的密钥包裹；没清（保留、拿不到签名、超时）不删；没有密钥文件不核对、不新生成", async () => {
   const { dataDir, userData } = machine();
   const now = Date.parse("2026-12-30T00:00:00Z");
@@ -177,9 +190,9 @@ test("接线：主进程拉起正常内核前先为当前档案核对；提示�
   assert.match(k, /if \(revoked\(\) \|\| departedLock \|\| !st\.dir/, "锁定期间不再自动备份");
 });
 
-test("界面：重新登录页、侧栏提示、移出与停用确认框都写“锁定、30 天后自动清除、期间重新启用可恢复”", () => {
+test("界面：重新登录页、侧栏提示、移出与停用确认框都写“锁定、30 天后（联网核对时）自动清除、期间重新启用可恢复”；管理员侧写明断网或改本机文件时无法保证、已复制走的收不回（FX3）", () => {
   assert.equal(DEPARTED_LOCK_TEXT, LOCK_TEXT, "界面与内核同一句");
-  assert.equal(DEPARTED_LOCK_TEXT, "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除");
+  assert.equal(DEPARTED_LOCK_TEXT, "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除");
   const v = reloginView("session_team_removed", "陈氏律师事务所", { other: 0, studio: true, locked: true });
   assert.equal(v.title, "你已不在「陈氏律师事务所」");
   assert.ok(v.lead.endsWith(`${DEPARTED_LOCK_TEXT}。`), v.lead);
@@ -195,7 +208,7 @@ test("界面：重新登录页、侧栏提示、移出与停用确认框都写�
   // 管理员侧：移出与停用确认框
   const rm = removeLines("乙律师", true);
   assert.equal(rm.length, 4, "按现有结构：仍是四条");
-  assert.equal(rm[1], "他电脑上的团队资料会锁定，30 天后自动清除；期间重新启用可恢复。锁定期间管理员也看不到这些资料。");
+  assert.equal(rm[1], "他电脑上的团队资料会锁定；30 天后在他电脑联网核对时自动清除，期间重新启用可恢复。他断网或改动本机文件时无法保证，离开前已复制走的内容也收不回。锁定期间管理员也看不到这些资料。");
   assert.doesNotMatch(rm.join(""), /不会被删除/, "原“不会被删除”与 D-325 冲突，已改");
   assert.match(disableLines("乙律师")[0]!, /他电脑上的团队资料会锁定，重新启用后可继续使用。$/, "团队停用成员：只锁不清");
   assert.doesNotMatch(disableLines("乙律师").join(""), /清除/);
@@ -204,8 +217,8 @@ test("界面：重新登录页、侧栏提示、移出与停用确认框都写�
   assert.match(people, /\.\.\.\(team \? \["他电脑上的团队资料会锁定；恢复后可继续使用；"\] : \[\]\)/);
   const fm = src("../console/pages/firm-members.js");
   assert.match(fm, /他电脑上的团队资料会锁定，重新启用后可继续使用；/);
-  assert.match(fm, /他电脑上的团队资料会锁定，30 天后自动清除，期间重新启用可恢复/);
+  assert.match(fm, /他电脑上的团队资料会锁定，30 天后在他电脑联网核对时自动清除，期间重新启用可恢复（离所交接在客户端完成）；他断网或改动本机文件时无法保证，离开前已复制走的内容也收不回；/);
   assert.doesNotMatch(fm, /本地材料不删除|事项与材料在他自己的电脑上/);
-  assert.match(leftNoticeText({ team: "某所", how: "removed" }, "我的工作室"), /团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。$/);
+  assert.match(leftNoticeText({ team: "某所", how: "removed" }, "我的工作室"), /团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除。$/);
   for (const l of [...rm, ...disableLines("乙律师"), v.lead]) assert.doesNotMatch(l, /签名|目录|律所根|密钥/, "律师层不出现术语");
 });
