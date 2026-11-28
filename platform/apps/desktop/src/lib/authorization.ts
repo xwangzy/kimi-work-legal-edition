@@ -116,12 +116,16 @@ export function monthDay(iso: string | null | undefined): string {
 }
 
 /** 事项页与签发页的一行只读：“客户授权：委托合同第 12 条 · 11 月 22 日 王主任记录”。没有记录时给状态说法。纯函数。 */
-export function authorizationRecordLine(m: { consent_status?: string; basis_complete?: boolean; basis_state?: string; basis_ref?: string | null; basis_recorded_at?: string | null; basis_recorded_by?: string | null; data_level?: string }): string {
+export function authorizationRecordLine(m: { consent_status?: string; basis_complete?: boolean; basis_state?: string; basis_ref?: string | null; basis_recorded_at?: string | null; basis_recorded_by?: string | null; data_level?: string; authorization_history?: readonly { basis_ref?: string | null; scope?: string }[] | null }): string {
   const st = authorizationStatus(m);
   if (st.key !== "valid") return `客户授权：${st.label}`;
   const when = monthDay(m.basis_recorded_at);
   const who = m.basis_recorded_by ? `${m.basis_recorded_by}记录` : when ? "记录" : "";
-  return `客户授权：${m.basis_ref ?? ""}${when || who ? ` · ${[when, who].filter(Boolean).join(" ")}` : ""}`;
+  // 第 74 批（D9 走查）：日期与记录人取自最近一次授权记录，出处同样以它为准（同事记录的授权，事项行在别的电脑上可能还是负责人那一版，原来写成“客户授权： · 某某记录”）
+  const ref = m.basis_ref || m.authorization_history?.[0]?.basis_ref || "";
+  // 早期事项“不需要单独授权”、没有出处也没有记录时原来只剩“客户授权：”——写状态，不留空
+  if (!ref && !when && !who) return `客户授权：${st.label}`;
+  return `客户授权：${ref}${when || who ? ` · ${[when, who].filter(Boolean).join(" ")}` : ""}`;
 }
 
 /** 授权状态（总览表与一行只读共用）：有效 / 待补记 / 次处理者清单已更新待重新确认 / 尚未记录 / 客户要求不上云。纯函数。 */

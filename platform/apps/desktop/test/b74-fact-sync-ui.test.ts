@@ -46,6 +46,13 @@ test("客户授权的记录人：内核给姓名时写“某某记录”（同�
   const line = authorizationRecordLine({ consent_status: "recorded", basis_complete: true, basis_state: "valid", basis_ref: "委托代理合同 第 9 条", basis_recorded_at: "2026-11-28T03:04:05.000Z", basis_recorded_by: "许清和", data_level: "L2" });
   assert.match(line, /许清和记录/);
   assert.doesNotMatch(line, /u00d9f7/);
+  // 早期“不需要单独授权”的事项：没有出处也没有记录人时写状态，不留一个空的“客户授权：”
+  assert.equal(authorizationRecordLine({ consent_status: "not_required", basis_complete: true, basis_state: "valid", basis_ref: null, basis_recorded_at: null, basis_recorded_by: null, data_level: "L2" }), "客户授权：有效");
+  // 同事记录的授权：事项行在这台电脑上还没有出处（负责人那一版），出处取最近一次授权记录（与日期、记录人同一条）
+  assert.equal(
+    authorizationRecordLine({ consent_status: "not_required", basis_complete: true, basis_state: "valid", basis_ref: null, basis_recorded_at: "2026-11-28T15:40:00.000Z", basis_recorded_by: "陈予安", data_level: "L2", authorization_history: [{ basis_ref: "委托代理合同（验收用虚构案例）第 9 条" }] }),
+    "客户授权：委托代理合同（验收用虚构案例）第 9 条 · 11 月 28 日 陈予安记录",
+  );
 });
 
 test("确认成员电脑后的结果句：按确认那一刻重读的状态写；读不到才用页面上的那份", () => {

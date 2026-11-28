@@ -1,0 +1,126 @@
+{
+ "artifact": "artv_4d88e445-5132-400c-819a-ff193fd3416c（真实 K3 全新发起，run_5f7d9fcd，271 秒）",
+ "matter": "mat_a9dfbb82-6881-4df9-aa95-60e2baea190c",
+ "甲 陈予安（作者）": {
+  "marks": [
+   {
+    "raw": "2025 年 11 月 10 日",
+    "nth": 1,
+    "status": "confirmed",
+    "confirmed_by": "周时雨",
+    "by_me": false
+   },
+   {
+    "raw": "2026 年 11 月 28 日",
+    "nth": 1,
+    "status": "proposed",
+    "confirmed_by": null,
+    "by_me": false
+   },
+   {
+    "raw": "2026 年 11 月 28 日",
+    "nth": 2,
+    "status": "proposed",
+    "confirmed_by": null,
+    "by_me": false
+   },
+   {
+    "raw": "2026 年 11 月 28 日",
+    "nth": 3,
+    "status": "proposed",
+    "confirmed_by": null,
+    "by_me": false
+   }
+  ],
+  "facts": [
+   {
+    "no": 1,
+    "occurred_on": "2025-10",
+    "status": "proposed",
+    "decided_by": null
+   },
+   {
+    "no": 2,
+    "occurred_on": "2025-11-10",
+    "status": "confirmed",
+    "decided_by": "usr_d5byi_u90a19d"
+   },
+   {
+    "no": 3,
+    "occurred_on": "2026-11-28",
+    "status": "proposed",
+    "decided_by": null
+   }
+  ],
+  "authorization_line_source": {
+   "basis_recorded_by": "陈予安",
+   "history": [
+    [
+     "陈予安",
+     "委托代理合同（验收用虚构案例）第 9 条"
+    ]
+   ]
+  }
+ },
+ "丙 周时雨（签发人）": {
+  "marks": [
+   {
+    "raw": "2025 年 11 月 10 日",
+    "nth": 1,
+    "status": "confirmed",
+    "confirmed_by": "周时雨",
+    "by_me": true
+   },
+   {
+    "raw": "2026 年 11 月 28 日",
+    "nth": 1,
+    "status": "proposed",
+    "confirmed_by": null,
+    "by_me": false
+   },
+   {
+    "raw": "2026 年 11 月 28 日",
+    "nth": 2,
+    "status": "proposed",
+    "confirmed_by": null,
+    "by_me": false
+   },
+   {
+    "raw": "2026 年 11 月 28 日",
+    "nth": 3,
+    "status": "proposed",
+    "confirmed_by": null,
+    "by_me": false
+   }
+  ],
+  "facts": [
+   {
+    "no": 1,
+    "occurred_on": "2025-10",
+    "status": "proposed",
+    "decided_by": null
+   },
+   {
+    "no": 2,
+    "occurred_on": "2025-11-10",
+    "status": "confirmed",
+    "decided_by": "usr_d5byi_u90a19d"
+   },
+   {
+    "no": 3,
+    "occurred_on": "2026-11-28",
+    "status": "proposed",
+    "decided_by": null
+   }
+  ],
+  "authorization_line_source": {
+   "basis_recorded_by": "陈予安",
+   "history": [
+    [
+     "陈予安",
+     "委托代理合同（验收用虚构案例）第 9 条"
+    ]
+   ]
+  }
+ }
+}
