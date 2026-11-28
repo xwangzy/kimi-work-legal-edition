@@ -336,7 +336,7 @@ function buildSearch() {
   if (ctx.kind !== "staff" || !canAny(["account.read", "tenant.read", "usage.read"])) return void ((box.hidden = true), (ctx.gsearchOn = false));
   box.hidden = false;
   ctx.gsearchOn = true;
-  const input = h("input", { type: "search", class: "search", placeholder: "搜索手机号、邮箱、律所、电脑、请求编号", "aria-label": "全局搜索：手机号、邮箱、律所、电脑编号或名称、请求编号", autocomplete: "off", spellcheck: "false" });
+  const input = h("input", { type: "search", class: "search", placeholder: "搜索手机号、邮箱、客户、电脑、请求编号", "aria-label": "全局搜索：手机号、邮箱、律所、电脑编号或名称、请求编号", autocomplete: "off", spellcheck: "false" });
   const menu = h("div", { class: "gs-menu", role: "listbox", hidden: true });
   let items = [];
   let sel = 0;

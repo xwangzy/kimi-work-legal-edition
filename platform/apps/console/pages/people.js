@@ -203,7 +203,7 @@ function wsTable(ws, p, reload) {
       // 第 74 批（A9 §4.4）：名称可点到客户详情；类型小标改为客户版本（个人版 / 团队版 / 律所版），与客户页同一个说法
       { key: "name", label: "工作空间", sortable: false, render: (w) => h("div", { class: "cell-2" }, h("span", { class: "name-line" }, can("tenant.read") ? h("button", { type: "button", class: "link plain strong", title: `打开客户详情（客户编号 ${w.tid}）`, onclick: () => go(`tenants/${encodeURIComponent(w.tid)}`) }, wsLabel(w)) : h("b", { title: `客户编号 ${w.tid}` }, wsLabel(w)), editionTag({ kind: kindOf(w), edition: w.dd?.tenant?.edition })), kindOf(w) === "team" && w.acc.name && w.acc.name !== p.name ? h("small", {}, `团队内名：${w.acc.name}`) : null) },
       { key: "role", label: "角色", sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted" }, "本人") : roleText(w.role)) },
-      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? stateCell("待开通", "info", "还没在客户端登录过：在电脑上用这个账号登录一次即可开通") : wsStatusCell(w)) },
+      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? stateCell("未激活", "neutral", kindOf(w) === "team" ? "这个团队还没在电脑上完成开通：负责人在电脑上登录一次即可" : "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通") : wsStatusCell(w)) },
       { key: "seat", label: "席位", title: SEAT_NOTE, sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted", title: "个人空间不占席位" }, "—") : w.status === "disabled" ? h("span", { class: "muted" }, "—") : w.seat ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
       { key: "devices", label: "电脑", sortable: false, render: (w) => ((on, lim) => h("span", { class: lim && on >= lim ? "tone-text-warn" : "", title: `同时登录上限 ${fmt.int(lim)} 台（${LIMIT_SOURCE[w.acc.device_limit_source] ?? "上限"}）` }, `${on} / ${fmt.int(lim)} 台在线${lim && on >= lim ? " · 已满" : ""}`))(signedOf(w), Number(w.acc.device_limit) || 0) },
       { key: "used", label: "本期用量", num: true, sortable: false, title: "个人上限或每人额度的已用比例", render: (w) => (w.acc.used_ratio === null || w.acc.used_ratio === undefined ? h("span", { class: "muted" }, "—") : fmt.pct(w.acc.used_ratio)) },
@@ -324,7 +324,7 @@ function usagePanel(ws) {
   return panel(
     "本期用量",
     // 评审（K9）：只作参考、不限制的额度不画进度条，直接写已用与参考额度
-    h("div", { class: "stack-sm" }, list.map((w) => ((u) => (u.enforced === false || u.denominator === "seat_quota" ? h("p", { class: "usage-line" }, h("b", {}, wsLabel(w)), `　本期已用 ${fmt.amount(u.used, u.unit)}`, h("span", { class: "muted" }, isNum(u.total) ? `（团队给每人的参考额度 ${fmt.amount(u.total, u.unit)}，不限制）` : "")) : meter({ label: wsLabel(w), ratio: u.used_ratio, used: u.used, total: u.total, unit: u.unit, denominator: DENOMINATOR[u.denominator] ?? (u.total === null ? "不单设上限" : null), resetsAt: u.period?.resets_at ?? null })))(w.dd.usage))),
+    h("div", { class: "stack-sm" }, list.map((w) => ((u) => (kindOf(w) === "team" && (u.enforced === false || u.denominator === "seat_quota") ? h("p", { class: "usage-line" }, h("b", {}, wsLabel(w)), `　本期已用 ${fmt.amount(u.used, u.unit)}`, h("span", { class: "muted" }, isNum(u.total) ? `（团队给每人的参考额度 ${fmt.amount(u.total, u.unit)}，不限制）` : "")) : kindOf(w) === "personal" ? h("p", { class: "usage-line" }, h("b", {}, wsLabel(w)), `　本期已用 ${fmt.amount(u.used, u.unit)}`, h("span", { class: "muted" }, `（占个人版本期额度 ${fmt.pct(w.dd?.tenant?.used_ratio ?? u.used_ratio)}；额度、加量见客户详情）`)) : meter({ label: wsLabel(w), ratio: u.used_ratio, used: u.used, total: u.total, unit: u.unit, denominator: DENOMINATOR[u.denominator] ?? (u.total === null ? "不单设上限" : null), resetsAt: u.period?.resets_at ?? null })))(w.dd.usage))),
     { sub: "按工作空间分别计；个人空间与团队的额度互不相通" },
   );
 }
@@ -414,7 +414,8 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
       );
     else row("ok", `${L}电脑 ${on.length} / ${lim} 台在线，还能再登录 ${Math.max(0, lim - on.length)} 台`);
     // 评审（K9 第 1 条）：待开通是正常的前置状态，不是阻止原因——中性提示 + 怎么做
-    if (t?.status === "pending") row("info", `${L}还没在客户端登录过 —— 让他在电脑上用这个账号登录一次即可开通`);
+    // 第 74 批：团队还没完成开通时，普通成员的电脑登录不了（第 72 批实测），这一条对他是阻止原因；负责人本人与个人空间只是提示
+    if (t?.status === "pending") (team && w.role !== "admin" ? row("warn", `${L}负责人还没在电脑上完成开通：他在这个团队的电脑暂时登录不了，请负责人先在电脑上登录一次`) : row("info", `${L}还没在客户端登录过 —— 在电脑上用这个账号登录一次即可开通`));
     if (team && !w.seat && t) {
       const free = Math.max(0, Number(t.seats) - Number(t.seats_used));
       if (free > 0) row("info", `${L}未占席：第一次在电脑上用 AI 时自动占用（还有 ${free} 个空席）`, btn("分配席位…", () => assignSeat(w, p, reload), { size: "sm", disabled: !can("device.revoke"), title: needs("device.revoke") }));

@@ -1018,3 +1018,17 @@ details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
 .head-stat.stat.clickable .stat-value { display: inline-flex; align-items: center; gap: 4px; }
 .head-stat.stat.clickable .stat-value .icon { width: 16px; height: 16px; color: var(--text-secondary); }
 .head-stat.stat.clickable:hover .stat-value { color: var(--accent-text); }
+/* 工具条里“标签 + 分段”成对换行；客户表状态列的原因可换行（窄屏不撑宽表格） */
+.tool-field { display: inline-flex; align-items: center; gap: var(--sp-2); flex-wrap: nowrap; }
+.tbl td.col-state { white-space: normal; min-width: 150px; max-width: 240px; }
+.tbl td.col-state .state-cell { white-space: nowrap; }
+.need-panel .todo-item { align-items: start; }
+.need-panel .todo-item > .dot { margin-top: 8px; }
+.need-panel .todo-act { margin-top: 2px; }
+.tbl td.col-seats { white-space: normal; min-width: 120px; max-width: 220px; }
+/* 1024～1180 宽：客户表收窄额度列（比例与条保留，金额放悬停），整表不出横向滚动 */
+@media (max-width: 1180px) {
+  .tbl td.col-meter { min-width: 120px; }
+  .tbl td.col-meter .meter-sub { display: none; }
+  .tbl td.col-state { max-width: 180px; }
+}

@@ -398,3 +398,32 @@ test("补测 D8：电脑派生名带“第 N 台”（设备编号末尾 _D<n>�
   assert.equal(deviceLabel({ device_id: "dev_t1_t1_D3", name: "所里的台式机" }), "所里的台式机");
   assert.equal(deviceLabel({ pending: true, member_name: "陈律师" }), "陈律师的新电脑");
 });
+
+test("第 74 批（A9）：导航四组（工作台 / 客户 / 经营 / 设置）、“本所”改叫“团队”；客户版本与状态一个说法", async () => {
+  const app = src("app.js");
+  assert.deepEqual([...new Set([...app.matchAll(/group: "([^"]+)"/g)].map((m) => m[1]))], ["工作台", "客户", "经营", "设置"]);
+  assert.match(app, /id: "firm",[\s\S]{0,80}label: "团队"/, "与律师端“设置 → 团队”同名");
+  const { editionOf, EDITION, needsFrom, factsOf, actionableNeeds } = await mod("apps/console/domain.js");
+  assert.deepEqual(Object.values(EDITION).map((e: any) => e.label), ["个人版", "团队版", "律所版"]);
+  assert.equal(editionOf({ kind: "team", edition: "firm" }), "firm");
+  assert.equal(editionOf({ kind: "personal", edition: "firm" }), "personal", "类型取显式 kind");
+  assert.equal(editionOf({ edition_kind: "team", kind: "personal" }), "team", "云端给了 edition_kind 就用它");
+  const { customerState } = await mod("apps/console/pages/tenants.js");
+  const st = (t: Record<string, unknown>) => customerState({ subscription_until: "2099-01-01T00:00:00Z", ...t, needs: t.needs ?? needsFrom(factsOf(t)) }).text;
+  assert.equal(st({ kind: "team", status: "pending", created_via: "ops" }), "待开通");
+  assert.equal(st({ kind: "personal", status: "pending", created_via: "self" }), "未激活");
+  assert.equal(customerState({ kind: "team", status: "pending", created_via: "self", subscription_until: "2099-01-01T00:00:00Z", needs: needsFrom(factsOf({ kind: "team", status: "pending", created_via: "self", subscription_until: "2099-01-01T00:00:00Z" })) }).warn, true, "团队负责人没在电脑上登录过：要处理");
+  assert.equal(st({ kind: "team", status: "active", seats: 2, seats_used: 2, member_count: 3 }), "要处理", "席位不够");
+  assert.equal(st({ kind: "team", status: "active", paused: "allowance" }), "AI 已暂停");
+  assert.equal(st({ kind: "team", status: "expired" }), "已到期");
+  assert.equal(st({ kind: "team", status: "active", seats: 3, seats_used: 1, member_count: 1 }), "正常");
+  assert.deepEqual(actionableNeeds({ needs: [{ code: "first_login_pending", level: "info" }, { code: "expiring", level: "info", count: 3 }] }).map((n: { code: string }) => n.code), ["expiring"], "个人版未激活只作提示");
+});
+
+test("第 74 批：交接状态（D-316）字段没到位时不显示；到位后按计数写“n 个事项未交接 / 已离开团队”", async () => {
+  const { handoverOf, departedAt } = await mod("apps/console/domain.js");
+  assert.equal(handoverOf({ name: "甲" }), null, "读不到就不显示");
+  assert.deepEqual(handoverOf({ handover: { sole_lead_matters: 2, control_matters: 1, reported_at: "2026-11-28T00:00:00Z" } })?.pending, 3);
+  assert.equal(departedAt({ departed_at: "2026-11-28T00:00:00Z" }), "2026-11-28T00:00:00Z");
+  assert.equal(departedAt({}), null);
+});

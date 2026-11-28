@@ -80,7 +80,8 @@ const STATUS = [
   ["", "全部", () => true],
   ["todo", "要处理", (t) => !!customerState(t).warn || actionableNeeds(t).some((n) => n.code.startsWith("activation"))],
   ["ok", "正常", (t) => customerState(t).text === "正常"],
-  ["pending", "待开通 / 未激活", (t) => t.status === "pending"],
+  // 待开通（运营开通、等开通码）与未激活（自助注册、没在电脑上登录过）合称“未开通”
+  ["pending", "未开通", (t) => t.status === "pending"],
   ["closed", "已到期 / 终止", (t) => t.status === "expired" || t.status === "terminated"],
 ];
 /** 旧地址 ?filter= → 新筛选 */
@@ -90,6 +91,8 @@ const hasNeed = (t, group) => actionableNeeds(t).some((n) => NEED[n.code]?.group
 export function render(page, r) {
   if (r.arg) return renderDetail(page, r.arg, r.params);
   if (r.params.q !== undefined) st.q = r.params.q;
+  // 地址里带了筛选（总览、计费等处点进来）：只按地址筛，其余筛选回到“全部”
+  if (["edition", "kind", "type", "filter", "need"].some((k) => r.params[k] !== undefined)) Object.assign(st, { edition: "", status: "", need: "" });
   // 旧地址：?kind=team|personal、?type=firm|personal|all → 版本筛选（团队客户页签 = 团队版 + 律所版，这里落到“全部”里按版本排）
   const k = r.params.edition ?? ({ personal: "personal", team: "", firm: "", all: "" })[r.params.kind ?? r.params.type];
   if (k !== undefined) st.edition = EDITION[k] ? k : "";
@@ -193,15 +196,13 @@ function drawList(box, d) {
     clear(
       tools,
       searchInput({ placeholder: "名称、姓名或手机号后四位", value: st.q, onInput: (v) => ((st.q = v), redraw()) }),
-      h("span", { class: "seg-label" }, "版本"),
-      segmented([{ id: "", label: "全部", count: rows.length }, ...Object.entries(EDITION).map(([id, e]) => ({ id, label: e.label, count: rows.filter((t) => editionOf(t) === id).length }))], st.edition, (v) => ((st.edition = v), history.replaceState(null, "", `#/ops/tenants${v ? `?edition=${v}` : ""}`), redraw()), "版本"),
-      h("span", { class: "seg-label" }, "状态"),
-      segmented(STATUS.map(([id, label, fn]) => ({ id, label, count: base.filter(fn).length })), st.status, (v) => ((st.status = v), redraw()), "状态"),
+      h("span", { class: "tool-field" }, h("span", { class: "seg-label" }, "版本"), segmented([{ id: "", label: "全部", count: rows.length }, ...Object.entries(EDITION).map(([id, e]) => ({ id, label: e.label, count: rows.filter((t) => editionOf(t) === id).length }))], st.edition, (v) => ((st.edition = v), history.replaceState(null, "", `#/ops/tenants${v ? `?edition=${v}` : ""}`), redraw()), "版本")),
+      h("span", { class: "tool-field" }, h("span", { class: "seg-label" }, "状态"), segmented(STATUS.map(([id, label, fn]) => ({ id, label, count: base.filter(fn).length })), st.status, (v) => ((st.status = v), redraw()), "状态")),
       st.need ? h("button", { type: "button", class: "filter-chip", title: "清除这个筛选", onclick: () => ((st.need = ""), redraw()) }, `只看：${NEED_GROUPS.find(([g]) => g === st.need)?.[1] ?? st.need}`, icon("close")) : null,
       h("span", { class: "spacer" }),
       count,
     );
-    count.textContent = `${list.length === rows.length ? "共" : `${list.length} /`} ${rows.length} 家`;
+    clear(count, `${list.length === rows.length ? "共" : `${list.length} /`} ${rows.length} 家`);
     clear(
       tableBox,
       dataTable({
@@ -215,9 +216,9 @@ function drawList(box, d) {
         caption: "客户",
         columns: [
           { key: "name", label: "客户", value: (t) => customerName(t), render: customerCell },
-          { key: "_rank", label: "状态", class: "nowrap", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
-          { key: "plan", label: "套餐", class: "nowrap", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
-          { key: "seats", label: "成员 · 席位", title: SEAT_NOTE, value: (t) => (editionOf(t) === "personal" ? -1 : activeMembersOf(t)), render: seatCell },
+          { key: "_rank", label: "状态", class: "col-state", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
+          { key: "plan", label: "套餐", class: "nowrap opt", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
+          { key: "seats", label: "成员 · 席位", class: "col-seats", title: SEAT_NOTE, value: (t) => (editionOf(t) === "personal" ? -1 : activeMembersOf(t)), render: seatCell },
           { key: "used_ratio", label: "本期额度", value: (t) => Number(t.used_ratio) || 0, class: "col-meter", render: (t) => meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true }) },
           {
             key: "subscription_until",
@@ -300,14 +301,14 @@ async function createCustomer() {
 }
 /** 客户编号建议值：ten_ + 6 位小写字母数字（可改；开通后不可改，也是成员编号的一部分，不要写姓名拼音） */
 const suggestTid = () => `ten_c${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 36 * 36).toString(36).padStart(2, "0")}`;
-async function createTenant(edition) {
+export async function createTenant(edition) {
   const { plans, def } = await planOptions();
   const list = plansFor(plans, false).filter((p) => p.id !== "trial");
   const firm = edition === "firm";
   const r = await confirmAction({
     title: firm ? "开通律所版" : "开通团队版",
     wide: true,
-    lead: h("p", { class: "muted" }, "开通后状态为“待开通”：由开通专员发创始开通码给负责人，负责人在客户端登录页“使用开通码”即完成开通。"),
+    lead: h("p", { class: "muted" }, "开通后状态为“待开通”，订阅从今天起算；负责人用开通码在客户端登录页“使用开通码”即完成开通。"),
     fields: [
       { name: "name", label: firm ? "律所名称" : "团队名称", required: true, maxlength: 40, placeholder: firm ? "如 某某律师事务所" : "如 某某律师团队" },
       list.length
@@ -319,7 +320,7 @@ async function createTenant(edition) {
       { name: "accounts_required", label: "要求账号登录", type: "checkbox", value: true, hint: "开：电脑须有有效的账号登录才能用 AI（停用账号、退出登录约 15 秒内生效）" },
     ],
     validate: (x) => (!/^ten_[a-z0-9_-]{2,40}$/.test(x.tid) ? "客户编号须为 ten_ 加 2–40 位小写字母、数字、下划线或连字符" : !(x.seats >= 1) ? "席位数至少 1" : String(x.name ?? "").trim().length < 2 ? "名称至少 2 个字" : null),
-    consequences: ["状态为“待开通”，订阅从今天起算；", "下一步：开通专员在“订阅与账单 → 开通”里发创始开通码。"],
+    note: "下一步：开通专员在这家客户的“订阅与账单 → 开通”里发创始开通码。",
     confirmLabel: firm ? "开通律所版" : "开通团队版",
     run: (x) => api.post("/v1/ops/tenants", { tid: x.tid, name: x.name.trim(), plan: x.plan || undefined, seats: x.seats, subscription_days: x.subscription_days, edition, accounts_required: x.accounts_required }),
   });
@@ -393,7 +394,7 @@ function drawDetail(head, body, d, reload) {
   // 页头主按钮随状态（A9 §4.3）：运营开通的待开通客户 → 发开通码（开通专员）；其余 → 续订。改套餐、加量是常用的第二、三个
   const issue = btn(openCodes ? "重发开通码…" : "发开通码…", () => issueFounder(t, reload), { kind: "primary", disabled: !can("activation.issue"), title: can("activation.issue") ? undefined : "由开通专员发（与客户运营职责分离）" });
   const primary = pendingOps
-    ? can("activation.issue") || !openCodes ? issue : btn("查看开通进度", () => setTab("subscription"), { kind: "primary" })
+    ? can("activation.issue") ? issue : btn("查看开通进度", () => setTab("subscription"), { kind: "primary", title: openCodes ? "开通码已发，等负责人开通" : "开通码由开通专员发（与客户运营职责分离）" })
     : btn("续订…", () => renew(t, reload), { kind: "primary", disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") });
   const actions = h(
     "div",

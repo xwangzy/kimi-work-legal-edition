@@ -34,7 +34,7 @@ function drawPlans(box, d, reload) {
         "div",
         { class: "plan-card-head" },
         h("div", {}, h("b", {}, p.label ?? p.id), mono(p.id)),
-        h("span", { class: "badges" }, p.id === d.default_plan ? badge("缺省", "accent", "开通律所时缺省选它") : null, p.quota_unit === "cny" ? null : badge("旧口径：按 token", "warn", "第 62 批起额度按金额计；这个套餐仍按 token")),
+        h("span", { class: "badges" }, p.id === d.default_plan ? badge("缺省", "accent", "开通客户时缺省选它") : null, p.quota_unit === "cny" ? null : badge("旧口径：按 token", "warn", "第 62 批起额度按金额计；这个套餐仍按 token")),
       ),
       h("div", { class: "plan-price" }, h("b", {}, p.seat_price_cny === null || p.seat_price_cny === undefined ? "未定价" : fmt.cny(p.seat_price_cny)), h("span", {}, `/ 席 / ${PERIOD[p.period] === "自然周" ? "周" : "月"}`)),
       facts([
