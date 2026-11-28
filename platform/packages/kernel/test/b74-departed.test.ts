@@ -3,9 +3,12 @@
  *
  * 一、纯函数：签名的离开名单（cp_documents 的 directory 一行）与同事名单缓存合并；本人不算；签名且目录未过期才算 confirmed；
  *     0.12.0 接受过的同一版本目录、升级后再收到带离开名单的同一版本不误报“内容不同”。
- * 二、账号体系端到端（真实控制面 1.9.0 + 中继，全程经内核方法）：乙（团队管理员）建团队共享事项，甲（确认过的电脑）是共同负责人，丙只在名单里。
- *     甲被移出团队 → 乙的“已离开成员”提醒列出甲（removed、已确认）；事项成员标“已离开团队”、不能接收；名单说离开、签名还没到时只收紧不放宽；
- *     乙移出丙（换新密钥）→ 新纪元不包给甲的电脑（甲仍是成员）；甲被重新启用 → 补包裹恢复；再被移出 → 乙确认后把甲（负责人）移出、换新密钥，中继读者随之换掉。
+ * 二、账号体系端到端（真实控制面 1.9.0 + 中继，全程经内核方法）：乙（团队管理员）建团队共享事项一，甲（确认过的电脑）是共同负责人，丙只在名单里；
+ *     甲建团队共享事项二（甲负责同步管理），乙是共同负责人。
+ *     D-313：甲被移出团队 → 乙的“已离开成员”提醒列出甲（removed、已确认）；事项成员标“已离开团队”、不能接收；名单说离开、签名还没到时只收紧不放宽；
+ *     D-315：甲还在团队里时乙不能接手；甲离开后事项二的报错给“由你接手”的出路（不再叫人去找已离开的人、联系中软客服）；乙接手 → 中继与成员链都记乙，
+ *     重试回“已由你管理”；接手后乙把甲（负责人）移出、换新密钥，中继读者随之换掉；
+ *     乙移出丙（换新密钥）→ 事项一新纪元不包给甲的电脑（甲仍是成员）；甲被重新启用 → 补包裹恢复；再被移出 → K-3 乙确认后把甲（负责人）移出、换新密钥。
  */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b74-departed-secret-0123456789abcd";
 import { test, after } from "node:test";
@@ -155,6 +158,7 @@ let userC = "";
 let aidA = "";
 let devA = "";
 let mid = "";
+let mid2 = "";
 
 test("准备：乙开团队、开通同事之间同步；甲（确认过电脑）与丙加入；乙建团队共享事项，甲为共同负责人、丙一起办；乙先同步（同步管理由乙负责）", { timeout: 600_000 }, async () => {
   cloud = await startCloudCp({ tenant: "b74seed", accountCa: true });
@@ -194,6 +198,21 @@ test("准备：乙开团队、开通同事之间同步；甲（确认过电脑�
   await importText((m, p) => call(kA, m, p), mid, "甲写的.txt", "甲加的材料");
   await call(kA, "relay.sync");
   assert.ok(keysOf(kB, mid, maxEpoch(kB, mid)).includes(devA), "当前纪元包给了甲的电脑");
+  // 事项二：甲建、甲先同步（甲负责同步管理），乙是共同负责人；乙收到并写一段（登记过段）
+  await call(kA, "team.roster");
+  const userB = (await call(kB, "kernel.status")).user_id;
+  mid2 = (await call(kA, "matters.create", { title: "甲负责同步的事项", stance: "被告", consent_status: "not_required", collab_scope: "team" })).matter.matter_id;
+  assert.equal((await call(kA, "matters.members.add", { matter_id: mid2, user_id: userB, matter_role: "owner" })).devices_wrapped, 1);
+  await call(kA, "relay.sync");
+  await call(kB, "relay.sync");
+  assert.ok((await call(kB, "matters.list")).matters.some((m: any) => m.matter_id === mid2), "乙收到了事项二");
+  await importText((m, p) => call(kB, m, p), mid2, "乙写的.txt", "乙加的材料");
+  await call(kB, "relay.sync");
+  assert.equal((await call(kB, "matters.members.list", { matter_id: mid2 })).relay_controller, userA, "事项二由甲负责同步管理");
+  // 甲还在团队里：乙不能接手
+  assert.equal((await call(kB, "matters.members.list", { matter_id: mid2 })).takeover, null);
+  await assert.rejects(call(kB, "matters.relay_takeover", { matter_id: mid2 }), (e: any) => fault("validation", "controller_active")(e) && /还在团队里/.test(e.message) && !JARGON.test(e.message));
+  await assert.rejects(call(kB, "matters.members.add", { matter_id: mid2, user_id: userC }), fault("forbidden", "relay_controller_other"));
 });
 
 test("D-313：甲被移出团队——提醒列出、事项成员标已离开且不能接收；名单说离开、签名还没到时只收紧不放宽", { timeout: 300_000 }, async () => {
@@ -214,7 +233,14 @@ test("D-313：甲被移出团队——提醒列出、事项成员标已离开且
   }
   await refreshSignals(kB);
   const items = (await call(kB, "members.departed_in_matters")).items.filter((x: any) => x.user_id === userA);
-  assert.deepEqual(items.map((x: any) => [x.matter_id, x.reason, x.confirmed, x.name]), [[mid, "removed", true, "甲律师"]], JSON.stringify(items));
+  assert.deepEqual(
+    items.map((x: any) => [x.matter_id, x.reason, x.confirmed, x.name]).sort(),
+    [
+      [mid, "removed", true, "甲律师"],
+      [mid2, "removed", true, "甲律师"],
+    ].sort(),
+    JSON.stringify(items),
+  );
   const l1 = await call(kB, "matters.members.list", { matter_id: mid });
   const a1 = l1.members.find((m: any) => m.user_id === userA);
   assert.deepEqual([a1.departed, a1.departed_reason, a1.departed_confirmed, a1.can_receive, a1.matter_role], [true, "removed", true, false, "owner"]);
@@ -222,6 +248,63 @@ test("D-313：甲被移出团队——提醒列出、事项成员标已离开且
   assert.equal(l1.takeover, null, "同步管理是乙自己：不用接手");
   assert.equal((await call(kB, "team.roster")).members.find((m: any) => m.user_id === userA)?.can_receive, false);
   assert.equal(kB.db.get<{ status: string }>(`SELECT status FROM devices WHERE device_id = ?`, [devA])?.status, "active", "设备没有吊销（停用可随时启用）");
+});
+
+test("D-315：甲负责同步的事项二——报错给“由你接手”的出路；乙接手（中继、成员链都记乙）；重试回已由你管理；接手后移出甲、换新密钥，中继读者换掉", { timeout: 300_000 }, async () => {
+  const userB = (await call(kB, "kernel.status")).user_id;
+  const l0 = await call(kB, "matters.members.list", { matter_id: mid2 });
+  assert.equal(l0.can_manage, false);
+  assert.deepEqual(l0.takeover, { available: true, controller_user_id: userA, controller_name: "甲律师", confirmed: true }, JSON.stringify(l0.takeover));
+  for (const [m, what] of [["matters.members.add", "加人"], ["matters.members.remove", "移出同事"]] as const) {
+    await assert.rejects(call(kB, m, { matter_id: mid2, user_id: m === "matters.members.add" ? userC : userA, confirm_departed: true }), (e: any) => {
+      fault("forbidden", "relay_controller_departed")(e);
+      assert.equal(e.message, `这个事项的同事之间同步由甲律师管理，他已离开团队：先由你接手同步管理，再${what}`);
+      assert.doesNotMatch(e.message, /请他来|联系中软客服|办理交接/);
+      assert.doesNotMatch(e.message, JARGON);
+      assert.deepEqual([e.detail.takeover, e.detail.takeover_confirmed], [true, true]);
+      return true;
+    });
+  }
+  // 旧中继（1.8.0 没有接手接口，回 404）：如实说明还没升级，不改任何状态
+  const srv = cloud!.relay.server;
+  const handlers = srv.listeners("request") as ((req: any, res: any) => void)[];
+  srv.removeAllListeners("request");
+  srv.on("request", (req, res) => {
+    if (String(req.url).endsWith("/control/claim")) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not_found" }));
+      return;
+    }
+    for (const h of handlers) h(req, res);
+  });
+  try {
+    await assert.rejects(call(kB, "matters.relay_takeover", { matter_id: mid2 }), (e: any) => fault("provider_unavailable", "relay_claim_unsupported")(e) && !JARGON.test(e.message));
+  } finally {
+    srv.removeAllListeners("request");
+    for (const h of handlers) srv.on("request", h);
+  }
+  assert.equal((await call(kB, "matters.members.list", { matter_id: mid2 })).relay_controller, userA, "没接手成：仍是甲");
+  const t = await call(kB, "matters.relay_takeover", { matter_id: mid2 });
+  assert.deepEqual([t.controller, t.previous, t.already, t.chain_recorded], [userB, userA, false, true], JSON.stringify(t));
+  assert.match(t.lawyer_note, /^已由你接手这个事项的同事之间同步管理/);
+  assert.match(t.lawyer_note, /甲律师已离开团队，可以把他从事项移出/);
+  assert.doesNotMatch(t.lawyer_note, JARGON);
+  const tid = (await call(kB, "kernel.status")).tenant_id;
+  assert.equal(cloud!.relay.server.tenant(tid)!.controller(mid2), userB, "中继上的控制成员换成乙");
+  assert.equal((await call(kB, "matters.member_log", { matter_id: mid2 })).control_to, userB, "成员链上记了 control → 乙");
+  assert.ok(kB.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'matter.relay_takeover' AND object_id = ?`, [mid2]), "操作记录");
+  // 回复丢失重试：已由你管理
+  const again = await call(kB, "matters.relay_takeover", { matter_id: mid2 });
+  assert.deepEqual([again.already, again.controller], [true, userB]);
+  const l1 = await call(kB, "matters.members.list", { matter_id: mid2 });
+  assert.deepEqual([l1.can_manage, l1.takeover, l1.relay_controller], [true, null, userB]);
+  // 接手后把甲（已离开的负责人）移出：换新密钥；乙同步后中继读者不含甲的电脑
+  const e0 = maxEpoch(kB, mid2);
+  const rm = await call(kB, "matters.members.remove", { matter_id: mid2, user_id: userA, confirm_departed: true });
+  assert.equal(rm.new_epoch, e0 + 1);
+  await call(kB, "relay.sync");
+  const seg = cloud!.relay.server.tenant(tid)!.entries.filter((e) => e.mid === mid2).at(-1)!;
+  assert.deepEqual([seg.epoch, seg.readers.includes(devA)], [e0 + 1, false], JSON.stringify(seg));
 });
 
 test("D-313：甲仍在事项里、乙移出丙（换新密钥）→ 新纪元不包给甲的电脑；甲被重新启用 → 乙同步时补包裹恢复", { timeout: 300_000 }, async () => {

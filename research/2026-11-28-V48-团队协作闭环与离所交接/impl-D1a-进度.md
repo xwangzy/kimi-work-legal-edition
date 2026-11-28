@@ -51,8 +51,40 @@
 **用例**：`packages/kernel/test/b74-departed.test.ts` 6 个全过（纯函数合并与 confirmed；账号体系端到端：乙管理员 / 甲确认过电脑的共同负责人 / 丙；甲被移出团队后提醒、成员标记、不能接收；连不上中软只有名单时移出负责人被拒；乙移出丙换新密钥后新纪元与中继读者都不含甲的电脑；重新启用后补包恢复；再被移出后不确认不移、确认即换新密钥、说明无术语、提醒消失、操作记录；governance 同一版本带离开名单不误报、回放拒收）。
 旧用例：b72 / b73 / 成员链 / 中继 / 控制面相关 32 个文件 195/195，账号相关 11 个文件 31/31；`npx tsc -b tsconfig.check.json` 干净。
 
-**提交**：见第 3 项开头回填。
+**提交**：`2878f716`。
 
 **风险 / 遗留**
 - 名单缓存只在取名单时更新（打开团队页、事项成员页、加人时）；签名目录随控制面同步（缺省 10 分钟）。两路都没更新之前，内核照旧包给他——此时他已领不到中继凭据（席位已释放），拿不到新内容。
 - `offboardingItem`（交接清单的可接手人）未改：属 D1b 范围（A6 K-1 最后一条），可直接复用 `departedNow`。
+
+## 3. D-315 控制权接手（中继接口 + 内核方法 + 报错出路）
+
+**状态**：完成。
+
+**改了什么**
+- `services/relay-api/src/index.ts`：新接口 `POST /v1/relay/matters/<m>/control/claim`（请求体 `{gen?, instance?}`）：
+  - 只在当前控制成员**确已离开**时开放：订阅的离开名单（`feed.departedMember`）或他在该事项上登记过段的电脑全部吊销；仍在用 409 `controller_active`；
+  - **订阅不新鲜失败关闭**：先刷新一次，仍不新鲜 503 `feed_stale`（没有 `fresh()` 的订阅视图一律关闭）；
+  - 调用者须是读者（403 `not_reader`），且登记过段、登记用的那台读者电脑未吊销（409 `claimer_not_reader`）；代数 / 实例编号核对与移交一致；
+  - 回复丢失原样重试：调用者已是控制成员即 200；
+  - 登记日志与移交同一种记录 `{k:"control", to: 接手者, by: 原控制成员, dev: 接手设备, at, via:"claim"}`；`validControl` 认 `via`。**1.8.0 读回把它当作“原控制成员移交给接手者”，结果相同**（只回滚代码照样启动，见下实测）。
+- 出站路径（**新增一条，已登记**）：`packages/egress-gate/src/share-relay.ts` 第八种请求 `control_claim`（只带重置代数与实例编号，闸门按固定形状重拼）；`docs/privacy/egress-paths.json` 加 `/v1/relay/matters/{}/control/claim`（同一通道、同一数据类 23；门禁 `egress-paths.test.ts` 通过）。
+- `packages/kernel/src/services/share-relay.ts`：`claimControl(matterId)`，成功后记下本人为控制成员（本机随之是处置者）。
+- `packages/kernel/src/api/index.ts`：
+  - 新方法 `matters.relay_takeover {matter_id}`：链上在册负责人、团队事项、有成员链、无同步告警；控制成员确已离开（`departedConfirmed`：签名且目录未过期，或电脑全部停用；只有名单说离开时先同步一次控制面，仍未签名 `departed_unsigned`；还在团队 `controller_active`）；中继接手 → 链上写 `control {to: 我}`（失败如实 `chain_recorded:false`）→ 审计 `matter.relay_takeover` → 立即收发一次（补包、轮换恢复）。已是自己：`already:true`。错误按原因说人话：旧中继 404 → `relay_claim_unsupported`（“中软的同步服务还没升级到能接手的版本”）、`claimer_not_reader`（先点“立即同步”）、`feed_stale`、代数 / 重建（重取历史后再试）。
+  - `requireRelayController`：控制成员已离开（签名名单、同事名单、或电脑全部停用）→ 原因 `relay_controller_departed`，原句“这个事项的同事之间同步由X管理，他已离开团队：先由你接手同步管理，再{加人 / 移出同事}”，detail 带 `takeover:true`、`takeover_confirmed`。**不再出现“请他来加人或移出”“联系中软客服办理交接”**（在用的控制成员仍是 `relay_controller_other` 原句不变）。
+  - `matters.members.list.takeover`：`{available, controller_user_id, controller_name, confirmed}`（我是负责人、同步管理人已离开时）。
+
+**用例**
+- `services/relay-api/test/b74-claim.test.ts` 5 个全过（离开名单开放、跨租户不串、仍在用不开放；电脑全吊销开放；订阅不新鲜先刷新再失败关闭、旧订阅视图关闭；非读者 / 没登记 / 登记电脑已吊销、同一成员另一台读者电脑可接手；代数、实例编号、请求体；接手后接手者能升纪元、原控制成员不能、被换出读者；日志记录字段、重试不重复记、重启读回；按 1.8.0 读回规则结果相同）。
+- `packages/kernel/test/b74-departed.test.ts` 新增 D-315 端到端（甲建事项二、甲负责同步，乙共同负责人）：甲在团队时乙接手被拒（`controller_active`）；甲离开后加人 / 移出报错原句与 detail、无“请他来 / 联系中软客服 / 办理交接”、无术语；旧中继 404 → `relay_claim_unsupported` 且不改状态；接手成功（中继与成员链都记乙、审计）、重试 `already`；接手后 `can_manage`、移出甲换新密钥、中继读者不含甲的电脑。
+- 旧用例改了一处：`packages/kernel/test/member-offboarding.test.ts` 末尾原断言“电脑都已停用…中软客服”——按 D-315 改为新出路，并补上“乙接手后可以加人”（旧律所体系、电脑全部吊销的接手路径也走通）。
+- 回归：kernel 相关 + relay-api + egress-gate 共 355/355。
+
+**兼容性实测（真旧代码，scratch）**：C4 1.9.0 中继写下接手记录 → 1.8.0 中继（e885a24f 原样代码）读同一目录：租户可用、`controller` 是接手者、取历史 200、接手者照样能升纪元、原控制成员 `not_reader`。新客户端对 1.8.0 中继：接口 404 → 内核报“还没升级”，不改状态（用例覆盖）。
+
+**提交**：见第 4 项开头回填。
+
+**风险 / 遗留**
+- 中继不验成员链：任何登记过段的读者都能在控制成员离开后抢先接手；内核只让链上在册负责人调用。非负责人（改过的客户端）抢先接手的后果是读者替换的拒绝服务，拿不到密钥（密钥只在链上包裹）；在册负责人可再由运营重置恢复（运营重置保留为故障恢复）。
+- “电脑全部吊销”按中继看到的、该成员在该事项上登记过段的电脑判断；他另有从没登记过段的读者电脑时也算“全部吊销”（那台电脑写段须是读者，且只能写持平纪元，不能升纪元或加读者）。

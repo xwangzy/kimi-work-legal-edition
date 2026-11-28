@@ -15,6 +15,12 @@
  * - `POST /v1/relay/matters/<事项>/control` 控制成员移交（第 12 批，D-94 在链上表达）：只有当前控制成员可调用，请求体 `{to}`；
  *   接收者须在该事项上登记过段、且有一台当前是读者、没有被吊销的设备；原样重试（回复丢失）回成功。登记日志记移交双方、发起设备与时刻。
  *   客户端另在成员链上写 control 事件，让成员设备知道。
+ * - `POST /v1/relay/matters/<事项>/control/claim` 接手控制（第 74 批，D-315）：只在当前控制成员**确已离开**时开放——他在控制面签名订阅的
+ *   离开名单里（订阅须新鲜，不新鲜即 503 feed_stale、失败关闭），或他在该事项上登记过段的电脑全部被吊销；调用者须登记过段、当前是读者
+ *   （有一台读者设备未被吊销），否则 409 claimer_not_reader；控制成员仍在用 409 controller_active。请求体 `{gen?, instance?}`；
+ *   回复丢失原样重试：调用者已是控制成员即回成功。登记日志记接手者（to）、原控制成员（by）、接手设备（dev）、时刻与 `via: "claim"`——
+ *   与移交同一种记录，1.8.0 读回时按“原控制成员移交给接手者”应用，结果相同（只回滚代码照样能启动）。中继不验成员链：
+ *   只有链上在册负责人才会调用由内核把关；非负责人抢先接手最多造成读者替换的拒绝服务，拿不到密钥。
  * - `GET  /v1/relay/matters/<事项>/segments/<游标>` 某事项的全部段（新成员、加回的成员取历史；中继上没有该事项回 404 matter_unknown）；
  * - `GET  /v1/relay/matters/<事项>/chunks/<cid>` 取块（只给读者、只给已登记段引用的块）；
  * - 运营 `DELETE /v1/relay/ops/tenants/<租户>`（律所退约整体删除，权限 tenant.purge）与 `DELETE /v1/relay/ops/tenants/<租户>/matters/<事项>`
@@ -234,13 +240,22 @@ interface ControlRecord {
   to: string;
   by: string;
   at: string;
-  /** 发起设备（第三轮复核 S12A-18；旧记录没有）。 */
+  /** 发起设备（第三轮复核 S12A-18；旧记录没有）。接手（via = claim）时是接手者的设备。 */
   dev?: string;
+  /** 第 74 批（D-315）：claim = 控制成员已离开、由 to 接手（by 是原控制成员）；缺省 = 由 by 移交。 */
+  via?: "claim";
 }
 function validControl(x: unknown): x is ControlRecord {
   const r = x as ControlRecord;
   return (
-    !!r && r.k === "control" && MATTER_ID_RE.test(String(r.mid)) && MEMBER_ID_RE.test(String(r.to)) && MEMBER_ID_RE.test(String(r.by)) && isoOk(r.at) && (r.dev === undefined || DEVICE_ID_RE.test(String(r.dev)))
+    !!r &&
+    r.k === "control" &&
+    MATTER_ID_RE.test(String(r.mid)) &&
+    MEMBER_ID_RE.test(String(r.to)) &&
+    MEMBER_ID_RE.test(String(r.by)) &&
+    isoOk(r.at) &&
+    (r.dev === undefined || DEVICE_ID_RE.test(String(r.dev))) &&
+    (r.via === undefined || r.via === "claim")
   );
 }
 /** 按日志先后应用移交：只有当时的控制成员发起的才生效（事项被重置过则不在）。 */
@@ -665,6 +680,59 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       appendJournal(t, Buffer.from(`${JSON.stringify(rec)}\n`, "utf8"));
       applyControl(t, rec);
       return send(res, 200, { ok: true, controller: m.controller });
+    }
+
+    // 接手控制（第 74 批，D-315）：只在当前控制成员确已离开时开放（见头注释）
+    const claim = /^\/v1\/relay\/matters\/([^/]+)\/control\/claim$/.exec(raw);
+    if (claim && method === "POST") {
+      const c = await device(req);
+      const mid = claim[1]!;
+      if (!MATTER_ID_RE.test(mid)) throw new HttpError(400, "matter_invalid");
+      const t = tenantOf(c.tid);
+      const b = await readJson(req);
+      stillLive(t);
+      const keys = Object.keys(b).sort().join(",");
+      if (keys !== "" && keys !== "gen" && keys !== "gen,instance") throw new HttpError(400, "body_invalid");
+      if (b.gen !== undefined && (typeof b.gen !== "number" || !Number.isSafeInteger(b.gen) || b.gen < 0)) throw new HttpError(400, "gen_invalid");
+      if (b.instance !== undefined && (typeof b.instance !== "string" || !/^([0-9a-f]{24})?$/.test(b.instance))) throw new HttpError(400, "instance_invalid");
+      if (b.instance && b.instance !== instance) return send(res, 409, { error: "relay_rebuilt", instance });
+      const look = () => {
+        const m = t.matters.get(mid);
+        if (!m) return { m: null, early: () => send(res, 404, t.resetReaders.get(mid)?.has(c.dev) ? { error: "matter_unknown", gen: t.resets.get(mid) ?? 0 } : { error: "matter_unknown" }) };
+        return { m, early: null };
+      };
+      let { m, early } = look();
+      if (!m) return early!();
+      if (!m.readers.has(c.dev)) throw new HttpError(403, "not_reader");
+      const gen = t.resets.get(mid) ?? 0;
+      if (b.gen !== undefined && b.gen !== gen) return send(res, 409, { error: "matter_reset", gen });
+      // 回复丢失后原样重试：调用者已是控制成员即回成功
+      if (c.uid === m.controller) return send(res, 200, { ok: true, controller: m.controller });
+      // 调用者须在该事项上登记过段、且有一台当前是读者、没有被吊销的设备（与移交给接收者的条件相同）
+      const registered = (mm: MatterState) => [...mm.segs.values()].some((e) => e.uid === c.uid && !t.gone.has(e.seq) && mm.readers.has(e.dev) && !revoked(c.tid, e.dev));
+      if (!registered(m)) throw new HttpError(409, "claimer_not_reader");
+      // 控制成员确已离开：订阅的离开名单（订阅须新鲜），或他在该事项上登记过段的电脑全部吊销
+      const ctlGone = (mm: MatterState) => {
+        const devs = [...new Set([...mm.segs.values()].filter((e) => e.uid === mm.controller && !t.gone.has(e.seq)).map((e) => e.dev))];
+        return (devs.length > 0 && devs.every((d) => revoked(c.tid, d))) || !!o.feed?.departedMember?.(c.tid, mm.controller);
+      };
+      if ((!o.feed?.fresh?.() || !ctlGone(m)) && o.feed?.refresh) {
+        await o.feed.refresh().catch(() => {});
+        stillLive(t);
+        ({ m, early } = look());
+        if (!m) return early!();
+        if (c.uid === m.controller) return send(res, 200, { ok: true, controller: m.controller });
+        if (!m.readers.has(c.dev)) throw new HttpError(403, "not_reader");
+        if ((t.resets.get(mid) ?? 0) !== gen) return send(res, 409, { error: "matter_reset", gen: t.resets.get(mid) ?? 0 });
+        if (!registered(m)) throw new HttpError(409, "claimer_not_reader");
+      }
+      // 订阅不新鲜：失败关闭（不凭旧订阅放行）
+      if (!o.feed?.fresh?.()) throw new HttpError(503, "feed_stale");
+      if (!ctlGone(m)) throw new HttpError(409, "controller_active");
+      const rec: ControlRecord = { k: "control", mid, to: c.uid, by: m.controller, at: iso(), dev: c.dev, via: "claim" };
+      appendJournal(t, Buffer.from(`${JSON.stringify(rec)}\n`, "utf8"));
+      applyControl(t, rec);
+      return send(res, 200, { ok: true, controller: m.controller, previous: rec.by });
     }
 
     const segs = /^\/v1\/relay\/matters\/([^/]+)\/segments$/.exec(raw);
