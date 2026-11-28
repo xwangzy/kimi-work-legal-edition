@@ -37,7 +37,7 @@ import { accountErrorText, dropAccountSession, dropLoginRequired, maskedPhoneOrN
 import { allocateWorkspace, findProfile, listProfiles, profileScopeId, validHandoff, writeProfile, type ProfileHandoff } from "./profiles.ts";
 import { writeActivationFile } from "./services/onboarding.ts";
 import { DeviceShareConfirm } from "./services/device-share.ts";
-import { dropLock, LOCK_TEXT, noteLock, PURGE_AFTER_MS, purgeAfterOf, readLock, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
+import { dropLock, lockTextOf, noteLock, PURGE_AFTER_MS, PURGE_REASONS, purgeAfterOf, readLock, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
 import { signedDepartedOf } from "./services/departed.ts";
 import type { DepartedReason } from "@zr-legal/firm-trust";
 import { activationInfo, dropActivationClaim, membersApi, OnboardingService, ONBOARDING_METHODS, readActivationClaim, reconcilePendingRestore, removePendingWorkspace, writeJoinFailure, writePendingActivation } from "./services/onboarding.ts";
@@ -754,7 +754,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     if (!me || !sig.fresh) return;
     noteDeparted({ source: "directory", signed: { at: me.at, reason: me.reason } });
     const t = Date.parse(me.at);
-    if (Number.isFinite(t) && Date.now() - t >= PURGE_AFTER_MS && Date.now() - departedDueSent >= 6 * 3600_000) {
+    if (PURGE_REASONS.includes(me.reason) && Number.isFinite(t) && Date.now() - t >= PURGE_AFTER_MS && Date.now() - departedDueSent >= 6 * 3600_000) {
       departedDueSent = Date.now();
       slog.event("KERNEL_DEPARTED_LOCK", { action: "due", source: "directory" });
       broadcastRef.current?.({ type: "kernel.departed_due" });
@@ -1781,7 +1781,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     async invoke(method: string, params: unknown = {}): Promise<unknown> {
       if (config.onboarding && !ONBOARDING_METHODS.has(method)) throw new DomainError("not_activated", "这台电脑还没有激活：请先输入中软给的开通码或律所发的邀请码", 409);
       // 第 74 批（D-325）：已锁定的团队空间只回登录、状态、诊断与控制面同步（取签名目录）——事项、材料、成果、问答、导出一律打不开
-      if (departedLock && !LOCKED_METHODS(method)) throw new DomainError("forbidden", `${LOCK_TEXT}。`, 403, { reason: "departed_locked" });
+      if (departedLock && !LOCKED_METHODS(method)) throw new DomainError("forbidden", `${lockTextOf(departedLock)}。`, 403, { reason: "departed_locked" });
       const handler = api[method];
       if (!handler) throw new DomainError("not_found", `未知内核方法 ${method}`, 404);
       return handler(params, identity);

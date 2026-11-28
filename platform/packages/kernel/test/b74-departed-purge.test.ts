@@ -19,7 +19,7 @@ import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel, LOCKED_METHODS, type Kernel } from "../src/index.ts";
 import { listProfiles, type ProfileHandoff } from "../src/profiles.ts";
 import { runDepartedCheck } from "../src/services/departed-check.ts";
-import { LOCK_FILE, LOCK_TEXT, PURGE_AFTER_MS, PURGE_LOG_FILE, purgeVerdict, readLock, readPurgeLog, validLock } from "../src/services/departed-lock.ts";
+import { LOCK_FILE, LOCK_TEXT, LOCK_TEXT_DISABLED, PURGE_AFTER_MS, PURGE_LOG_FILE, purgeAfterOf, purgeVerdict, readLock, readPurgeLog, validLock } from "../src/services/departed-lock.ts";
 
 const PW = "Lawyer2026secure";
 const DAY = 86_400_000;
@@ -82,6 +82,12 @@ test("纯函数：清除判定只认刚签发、未过期、列出本人且满 3
   assert.deepEqual(purgeVerdict({ kind: "team", self: "usr_t_c", fetched: { ...dir(old), issued_at: new Date(now - 2 * 3600_000).toISOString() }, now }), { verdict: "keep", why: "stale_issue" }, "不是这一次刚签发的目录不作依据");
   assert.deepEqual(purgeVerdict({ kind: "team", self: "usr_t_c", fetched: { ...dir(old), expires_at: new Date(now - 1).toISOString() }, now }), { verdict: "keep", why: "not_fresh" });
   assert.equal(PURGE_AFTER_MS, 30 * DAY);
+  // 拍板：停用（平台停用、团队停用成员）只锁不清——满 30 天也不删；退出团队与移出一样清除
+  const dis = { ...dir(old), departed: new Map([["usr_t_c", { at: old, reason: "disabled" as const }]]) };
+  assert.deepEqual(purgeVerdict({ kind: "team", self: "usr_t_c", fetched: dis, now }), { verdict: "disabled", departed_at: old, reason: "disabled" });
+  const left = { ...dir(old), departed: new Map([["usr_t_c", { at: old, reason: "left" as const }]]) };
+  assert.equal(purgeVerdict({ kind: "team", self: "usr_t_c", fetched: left, now }).verdict, "purge");
+  assert.equal(purgeAfterOf({ signed_at: old, reason: "disabled" }), null, "停用没有清除时刻");
   // 锁定记录格式：不合规一律不认
   assert.equal(validLock({ v: 1, tid: "ten_x", member_slug: "c", reason: "removed", locked_at: "2026-11-28T00:00:00Z", signed_at: null, checked_at: null, source: "session" })?.source, "session");
   for (const bad of [{}, { v: 1, tid: "x", member_slug: "c", locked_at: "2026-11-28T00:00:00Z", source: "session" }, { v: 1, tid: "ten_x", member_slug: "c", locked_at: "2026-11-28T00:00:00Z", source: "forged" }, { v: 1, tid: "ten_x", member_slug: "c", reason: "fired", locked_at: "2026-11-28T00:00:00Z", source: "hint" }]) assert.equal(validLock(bad), null);
@@ -195,6 +201,35 @@ test("重新启用：签名目录不再列出他 → 满 30 天也不删；重�
   assert.equal((await call(kc, "kernel.status")).departed_lock, null, "重新启用后解锁");
   assert.equal(readLock(join(dirC, teamWs)), null, "锁定记录已删");
   assert.ok((await call(kc, "matters.list")).matters.some((m: any) => m.matter_id === matter), "事项都在");
+  await close(kc);
+});
+
+test("平台停用（签名名单 reason = disabled）：只锁定，满 30 天也不删；恢复后重新登录即可继续使用", { timeout: 300_000 }, async () => {
+  const { dirC, teamWs, matter } = ctx!;
+  const acc = cloud!.cp.ops.account("c-b74purge@example.cn")!;
+  acc.status = "disabled";
+  (acc as any).disabled_by = "platform";
+  let kc = await boot(dirC, { keySlot: "profile" });
+  await call(kc, "control_plane.sync").catch(() => null);
+  const lock = readLock(join(dirC, teamWs))!;
+  assert.deepEqual([lock.source, lock.reason], ["directory", "disabled"], JSON.stringify(lock));
+  await assert.rejects(call(kc, "matters.list"), (e: any) => e.detail?.reason === "departed_locked" && e.message === `${LOCK_TEXT_DISABLED}。`, "停用的说法不讲自动清除");
+  assert.equal(LOCK_TEXT_DISABLED, "团队空间的资料已锁定；恢复后可继续使用");
+  assert.deepEqual((await call(kc, "kernel.status")).departed_lock, { reason: "disabled", purge_after: null });
+  await close(kc);
+  skew = 31 * DAY;
+  const r = await check(dirC, teamWs);
+  skew = 0;
+  assert.deepEqual([r.outcome, r.code], ["kept", "disabled"], JSON.stringify(r));
+  assert.ok(existsSync(join(dirC, teamWs, "ledger.db")), "平台停用满 30 天也不删");
+  // 平台恢复：重新登录即解锁，事项都在
+  acc.status = "active";
+  delete (acc as any).disabled_by;
+  kc = await boot(dirC, { keySlot: "profile" });
+  const li = await call(kc, "account.login", { email: "c-b74purge@example.cn", password: PW });
+  assert.equal(li.ok, true, JSON.stringify(li));
+  assert.equal((await call(kc, "kernel.status")).departed_lock, null);
+  assert.ok((await call(kc, "matters.list")).matters.some((m: any) => m.matter_id === matter));
   await close(kc);
 });
 

@@ -25,8 +25,18 @@ export const PURGE_LOG_FILE = "departed-purges.json";
 export const PURGE_AFTER_MS = 30 * 86_400_000;
 /** 签名目录须是这一次刚签发的（签发时刻不早于核对时刻前 1 小时）：不拿本机存着的旧目录作删除依据。 */
 export const FRESH_ISSUE_MS = 3600_000;
-/** 界面与内核拒绝时的同一句话（D-325 原文）。 */
+/** 界面与内核拒绝时的同一句话（D-325 原文）：被团队移出、本人退出团队。 */
 export const LOCK_TEXT = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除";
+/**
+ * 停用（签名离开名单 reason = disabled：平台停用这个人、或团队停用成员）只锁定、不清除——多为欠费、争议等可恢复情形，团队并未让他离开（D-325 拍板）。
+ */
+export const LOCK_TEXT_DISABLED = "团队空间的资料已锁定；恢复后可继续使用";
+/** 只有这两种离开进入 30 天清除。 */
+export const PURGE_REASONS: readonly DepartedReason[] = ["removed", "left"];
+/** 锁定记录对应的说法（停用 → 不说“自动清除”）。纯函数。 */
+export function lockTextOf(lock: Pick<DepartedLock, "reason"> | null): string {
+  return lock?.reason === "disabled" ? LOCK_TEXT_DISABLED : LOCK_TEXT;
+}
 
 export type LockSource = "session" | "directory" | "hint";
 export interface DepartedLock {
@@ -111,7 +121,9 @@ export function dropLock(workspaceDir: string): void {
 }
 
 /** 按记录里的签名离开时刻算出的最早清除时刻（没有签名时刻为 null）。纯函数。 */
-export function purgeAfterOf(lock: Pick<DepartedLock, "signed_at"> | null): string | null {
+export function purgeAfterOf(lock: Pick<DepartedLock, "signed_at" | "reason"> | null): string | null {
+  // 停用只锁不清：没有清除时刻
+  if (lock?.reason === "disabled") return null;
   const t = lock?.signed_at ? Date.parse(lock.signed_at) : NaN;
   return Number.isFinite(t) ? new Date(t + PURGE_AFTER_MS).toISOString() : null;
 }
@@ -120,14 +132,16 @@ export type PurgeVerdict =
   | { verdict: "purge"; departed_at: string; reason: DepartedReason }
   | { verdict: "wait"; departed_at: string; reason: DepartedReason; purge_after: string }
   | { verdict: "not_listed" }
-  | { verdict: "keep"; why: "not_team" | "not_fresh" | "stale_issue" | "unconfirmed" };
+  | { verdict: "keep"; why: "not_team" | "not_fresh" | "stale_issue" | "unconfirmed" }
+  | { verdict: "disabled"; departed_at: string; reason: DepartedReason };
 
 /**
  * 清除判定（纯函数，D-325）：只认**这一次**取到并验过签的设备目录。
  * - 没取到 / 验签不过（fetched = null）→ 保留（失败即保守）；工作空间不是团队（个人工作室、类型不明）→ 保留；
  * - 目录已过期，或不是刚签发的（签发时刻早于 now − 1 小时）→ 保留；
  * - 目录没列出本人（团队重新启用了他）→ not_listed（不删；清掉记录里的离开时刻）；
- * - 列出本人：离开时刻起不满 30 天 → wait；满 30 天 → purge。
+ * - 列出本人但方式是停用（disabled：平台停用、团队停用成员）→ disabled：只锁不清（D-325 拍板）；
+ * - 列出本人、被移出或本人退出：离开时刻起不满 30 天 → wait；满 30 天 → purge。
  */
 export function purgeVerdict(i: {
   kind: "personal" | "team" | null;
@@ -145,6 +159,7 @@ export function purgeVerdict(i: {
   if (!d) return { verdict: "not_listed" };
   const at = Date.parse(d.at);
   if (!Number.isFinite(at)) return { verdict: "keep", why: "unconfirmed" };
+  if (!PURGE_REASONS.includes(d.reason)) return { verdict: "disabled", departed_at: d.at, reason: d.reason };
   if (i.now - at < PURGE_AFTER_MS) return { verdict: "wait", departed_at: d.at, reason: d.reason, purge_after: new Date(at + PURGE_AFTER_MS).toISOString() };
   return { verdict: "purge", departed_at: d.at, reason: d.reason };
 }

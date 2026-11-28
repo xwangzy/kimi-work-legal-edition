@@ -80,7 +80,8 @@ function readLock(dataDir, p) {
 function dueForCheck(lock, now) {
   if (!lock) return false;
   const checked = lock.checked_at ? Date.parse(lock.checked_at) : NaN;
-  if (lock.signed_at) {
+  // 停用（平台停用、团队停用成员）只锁不清：不按 30 天核对，每天看一次方式有没有变成移出 / 退出
+  if (lock.signed_at && lock.reason !== "disabled") {
     const at = Date.parse(lock.signed_at);
     if (!(now - at >= PURGE_AFTER_MS)) return false;
     return !Number.isFinite(checked) || now - checked >= RECHECK_DUE_MS;

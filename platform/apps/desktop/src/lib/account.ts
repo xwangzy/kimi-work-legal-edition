@@ -542,12 +542,14 @@ export interface LeaveContext {
 
 /** 第 74 批（D-325）：团队空间锁定的说法（与内核 LOCK_TEXT 同一句）。 */
 export const DEPARTED_LOCK_TEXT = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除";
+/** 第 74 批（D-325 拍板）：停用（平台停用、团队停用成员）只锁定、不清除。 */
+export const DISABLED_LOCK_TEXT = "团队空间的资料已锁定；恢复后可继续使用";
 export function reloginView(reason: string | null | undefined, team?: string | null, ctx: LeaveContext = {}): { title: string; lead: string } {
   const keep = "这台电脑上的事项、材料和成果都还在；登录后 AI 恢复可用。";
   // 第 69 批（V43）：主动退出时不再解释——律师刚点了退出，标题已说明一切；其余原因各一句，只说律师需要知道的
   void keep;
-  // 第 74 批（D-325）：团队停用了他（签名目录列出本人）→ 这台电脑上的团队空间已锁定，不再说“都还在”
-  if (reason === "account_disabled") return { title: "账号已停用", lead: ctx.locked ? `请联系团队管理员启用后再登录。${DEPARTED_LOCK_TEXT}。` : "请联系律所管理员或客服启用后再登录。本机的事项与成果都还在。" };
+  // 第 74 批（D-325）：停用了他（签名目录列出本人、方式为停用）→ 团队空间已锁定、不清除，恢复后可继续使用
+  if (reason === "account_disabled") return { title: "账号已停用", lead: ctx.locked ? `请联系团队管理员或客服启用后再登录。${DISABLED_LOCK_TEXT}。` : "请联系律所管理员或客服启用后再登录。本机的事项与成果都还在。" };
   if (reason === "session_member_mismatch") return { title: "请重新登录", lead: "登录状态与这台电脑上打开的账号不一致。" };
   if (reason === "session_required") return { title: "你已退出登录", lead: "" };
   // 第 71 批（V45，D-298）：被本人在别的电脑上选了“让它退出登录”——写清原因，资料都在，重新登录即可（满额时会请你选一台让出）

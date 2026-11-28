@@ -153,6 +153,8 @@ export async function runDepartedCheck(o: DepartedCheckOptions): Promise<Departe
     }
     const signed = { at: verdict.departed_at, reason: verdict.reason as DepartedReason };
     noteLock(workspaceDir, who, { source: "directory", signed, checked: true, now: now() });
+    // 停用（平台停用、团队停用成员）：只锁定、不清除
+    if (verdict.verdict === "disabled") return kept(o.workspace, "disabled");
     if (verdict.verdict === "wait") return { outcome: "waiting", code: "too_early", workspace: o.workspace, purge_after: verdict.purge_after };
   } catch (e) {
     slog.event("KERNEL_DEPARTED_CHECK_FAILED", { reason: (e as Error)?.name === "DomainError" ? "domain" : "error" });
