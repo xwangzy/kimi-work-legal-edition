@@ -469,8 +469,11 @@ test("契约 §3.4 / §6.4 / X7：移出团队——会话失效、席位释放�
   // 乙登录（last_workspace 已清）：回个人空间
   const li = await post("/v1/auth/login", { email: "yi-b72@example.cn", password: PW, client: { platform: "web" } });
   assert.equal(li.json.account.aid, B.aid);
-  // 丙（主账号就在甲团队、没有别的工作空间）不能退出；丁加入甲团队的身份可以退出，应答切回丁的个人（已升级的团队）空间
-  assert.equal((await post("/v1/teams/leave", {}, cSession)).json.error.code, "no_other_workspace");
+  // 丙（主账号就在甲团队、没有别的工作空间）：第 74 批（D-317）起可以退出——云端为他开一个个人工作室并切到那里（原为 409 no_other_workspace）；
+  // 丁加入甲团队的身份可以退出，应答切回丁的个人（已升级的团队）空间
+  const lc0 = await post("/v1/teams/leave", { client: { platform: "web" } }, cSession);
+  assert.equal(lc0.status, 200, JSON.stringify(lc0.json));
+  assert.deepEqual([lc0.json.workspace.kind, lc0.json.account.tid !== A.tid, lc0.json.workspaces.find((w: any) => w.aid === cAid)?.disabled_kind], ["personal", true, "left"]);
   const dTeam = (globalThis as any).b72DTeam as string;
   const sw = await post("/v1/auth/workspaces/switch", { aid: dTeam, client: { platform: "web" } }, D.session);
   assert.equal(sw.status, 200, JSON.stringify(sw.json));

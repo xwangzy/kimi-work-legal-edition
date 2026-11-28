@@ -14,14 +14,16 @@ import { useEffect, useState } from "react";
 import { account } from "../api.ts";
 import { AuthCard, AuthPage, AuthPrivacy } from "../components/AuthShell.tsx";
 import { LoginBox } from "../components/AccountPanel.tsx";
-import { maskPhoneTight, reloginView } from "../lib/account.ts";
+import { maskPhoneTight, reloginView, type LeaveContext } from "../lib/account.ts";
 /** 第 72 批（C16）：被移出 / 退出团队后在另一个工作空间提示一次（登记在 docs/privacy/residency.json；键须是本文件里的字面量）。 */
 const LEFT_NOTICE_KEY = "kwl.ws.left-notice";
 
 export function ReloginPage(p: { reason: string | null; email: string; firm?: string | null; member?: string | null; notice?: string; onDone: () => void }) {
   // 第 72 批（评分 C16）：被移出 / 自己退出团队——标题写团队名；账号卡不再把刚离开的团队当身份；只填验证码（云端按这台电脑找到这个人的手机号）
   const teamGone = p.reason === "session_team_removed" || p.reason === "session_team_left";
-  const v = reloginView(p.reason, teamGone ? p.firm : null);
+  // 第 74 批（D-317，U-5）：去处按事实写（还有别的工作空间 / 已开好个人工作室 / 旧云端进不去），取自 account.status
+  const [leave, setLeave] = useState<LeaveContext>({});
+  const v = reloginView(p.reason, teamGone ? p.firm : null, leave);
   useEffect(() => {
     if (!teamGone || !p.firm) return;
     // 重新登录落到另一个工作空间后，侧栏账号区上方说一次“你已不在「X」，已切到「Y」”
@@ -45,7 +47,8 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
     account
       .status()
       .then((s) => {
-        const x = s as unknown as { last_account?: { email?: string; phone?: unknown } | null; account?: { email?: string; phone?: unknown } | null; other_profiles?: unknown };
+        const x = s as unknown as { last_account?: { email?: string; phone?: unknown } | null; account?: { email?: string; phone?: unknown } | null; other_profiles?: unknown; other_workspaces?: unknown; exit_studio?: unknown };
+        if (alive) setLeave({ other: typeof x.other_workspaces === "number" ? x.other_workspaces : null, studio: typeof x.exit_studio === "boolean" ? x.exit_studio : null });
         const la = x.last_account && (!p.email || x.last_account.email === p.email) ? x.last_account : x.account && (!p.email || x.account.email === p.email) ? x.account : null;
         if (alive) setAcct({ phone: typeof la?.phone === "string" && la.phone.trim() ? maskPhoneTight(la.phone) : null, others: typeof x.other_profiles === "number" && x.other_profiles > 0 ? x.other_profiles : 0 });
       })
@@ -81,7 +84,7 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
             </span>
             <span className="auth-reloginwho-text">
               <b>{who || p.email}</b>
-              <small>{[teamGone ? "" : p.firm ? p.firm : "", acct?.phone ?? (who && p.email && !teamGone ? p.email : "")].filter(Boolean).join(" · ") || (teamGone ? "用验证码登录，进入你的其他工作空间" : "这台电脑登记的成员")}</small>
+              <small>{[teamGone ? "" : p.firm ? p.firm : "", acct?.phone ?? (who && p.email && !teamGone ? p.email : "")].filter(Boolean).join(" · ") || (teamGone ? (leave.other === 0 && leave.studio === true ? "用验证码登录，进入为你开好的个人工作室" : "用验证码登录") : "这台电脑登记的成员")}</small>
             </span>
           </div>
         )}

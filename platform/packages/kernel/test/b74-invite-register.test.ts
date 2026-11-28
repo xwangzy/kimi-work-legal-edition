@@ -3,6 +3,8 @@
  *
  * 一、10a F-1：注册页填团队管理员发的 16 位团队邀请码 → account.register 带 team_invite_code → 注册即进入这个团队（不建个人工作室、不带律所名称）；
  *     位数不对的码就地拒绝并说清各种码的位数。
+ * 二、D-317：这个人（没有别的工作空间）被管理员移出 → 这台电脑如实知道去处（account.status：other_workspaces 0、exit_studio true）→
+ *     用原账号重新登录 → 进云端为他开的个人工作室：这台电脑为它新建档案、新生成律所根（与团队档案完全分开；团队空间里的事项看不到、仍留在本机）。
  */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b74-invite-register-secret-0123456789";
 import { test, after } from "node:test";
@@ -12,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel, type Kernel } from "../src/index.ts";
+import { listProfiles } from "../src/profiles.ts";
+import type { ProfileHandoff } from "../src/profiles.ts";
 
 const PW = "Lawyer2026secure";
 let cloud: CloudCp | null = null;
@@ -80,4 +84,54 @@ test("F-1：注册页填 16 位团队邀请码 → 注册即进入这个团队�
   assert.ok(c, JSON.stringify(tm.members.map((m: any) => m.name)));
   assert.deepEqual([c.created_via, c.status], ["team_invite", "active"]);
   await close(kb);
+  ctx = { dirB, dirC, tidB, aidC: c.aid as string, kc };
+});
+
+let ctx: { dirB: string; dirC: string; tidB: string; aidC: string; kc: Kernel } | null = null;
+
+test("D-317：只在这个团队的人被移出 → 这台电脑如实知道去处；用原账号重新登录进为他开好的个人工作室（新档案、新律所根，团队空间的事项看不到、仍留在本机）", { timeout: 300_000 }, async () => {
+  const { dirB, dirC, tidB, aidC } = ctx!;
+  let kc = ctx!.kc;
+  // 丙在团队空间里有一个只有自己的事项
+  const own = (await call(kc, "matters.create", { title: "丙在团队空间里的事项", stance: "原告", consent_status: "not_required" })).matter.matter_id as string;
+  // 乙把丙移出（丙没上报过交接计数：不拦）
+  const kb = await boot(dirB);
+  const rm = await call(kb, "team.members.remove", { aid: aidC });
+  assert.equal(rm.ok, true, JSON.stringify(rm));
+  assert.equal(rm.handover, null);
+  await close(kb);
+  // 丙的电脑：下一次联系云端得知被移出；去处如实（上次登录时没有别的工作空间、云端会开个人工作室）
+  // 设备签名的同步先回笼统的 account_disabled，内核随即问一次会话拿到具体原因（session_team_removed），之后不再改回“账号已停用”
+  await call(kc, "control_plane.sync").catch(() => null);
+  let st = await call(kc, "account.status");
+  for (let i = 0; i < 30 && st.reason !== "session_team_removed"; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    st = await call(kc, "account.status");
+  }
+  assert.deepEqual([st.login_required, st.reason, st.other_workspaces, st.exit_studio], [true, "session_team_removed", 0, true], JSON.stringify(st));
+  await call(kc, "control_plane.sync").catch(() => null);
+  assert.equal((await call(kc, "account.status")).reason, "session_team_removed", "再同步一次也不改回“账号已停用”");
+  // 用原账号（邮箱 + 密码）重新登录：进个人工作室——这台电脑为它新建档案、按创始电脑开通
+  const sw = nextBroadcast(kc, "kernel.switch_profile");
+  const li = await call(kc, "account.login", { email: "c-b74reg@example.cn", password: PW });
+  assert.deepEqual([li.switched, li.enrolling], [true, true], JSON.stringify(li));
+  const h = (await sw).handoff as ProfileHandoff;
+  await close(kc);
+  kc = await boot(dirC, { keySlot: "pending", handoff: h });
+  await nextBroadcast(kc, "kernel.restart_for_identity");
+  await close(kc);
+  kc = await boot(dirC, { keySlot: "profile" });
+  const s2 = await call(kc, "kernel.status");
+  assert.notEqual(s2.tenant_id, tidB, "是新租户");
+  assert.equal(s2.device_issuer, "firm_root", "这台电脑为工作室新生成了律所根");
+  const ws = await call(kc, "workspaces.list");
+  assert.deepEqual(ws.workspaces.map((w: any) => [w.kind, w.status, w.disabled_kind ?? null]).sort(), [["personal", "active", null], ["team", "disabled", "removed"]].sort(), JSON.stringify(ws.workspaces));
+  assert.equal(ws.current.kind, "personal");
+  assert.equal((await call(kc, "kernel.status")).workspace_kind, "personal");
+  assert.equal((await call(kc, "control_plane.sync")).report.steps.seat, "accepted", "工作室自己的试用席位");
+  const mine = (await call(kc, "matters.list")).matters.map((m: any) => m.matter_id);
+  assert.ok(!mine.includes(own), "团队空间里的事项不在工作室里");
+  assert.equal(listProfiles(dirC).length, 2, "团队档案原样留在这台电脑上（加密），另有工作室档案");
+  assert.ok(listProfiles(dirC).some((x) => x.tid === tidB), "团队档案还在");
+  await close(kc);
 });

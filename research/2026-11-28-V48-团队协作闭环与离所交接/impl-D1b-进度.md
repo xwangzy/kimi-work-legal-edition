@@ -88,7 +88,38 @@
 - `apps/desktop/test/b74-register-team-code.test.ts`：位数、提示文案（含旧云端）、接线。
 - 回归：`b62-registration-ui`、`b44-account-usage`、`b69-auth-ui`、`b71-auth-polish`、`b63-phone-login-ui`（客户端）；`onboarding*`、`b62-registration-account`（内核）。
 
-**提交**：见下（第 3b 项）。
+**提交**：`40206b7c`。
 
 **未完成与风险**
 - 界面没有截图验证（注册页需要待激活的客户端）；旧云端（没有团队邀请的 1.6 及以前）上填 16 位码会照提示说位数不对。
+
+## 4. D-317 离所者个人工作室（C-4、U-4 后半、U-5）
+
+**改了什么**
+- 控制面（`server.ts`、`accounts.ts`）：
+  - `openExitStudio`：`removeMember`（管理员移出、运营代办移出、本人退出共用）里，这个人没有别的可用工作空间、且没被平台停用 → 新租户（`createTenant` 与自助注册同一套餐与试用口径：`trial_plan / trial_seats / trial_days`，`createdVia: "self"` 即个人空间，名称“<姓名>的工作室”）+ 指向他主账号的关联账号（`created_via: "team_exit"`，角色 admin，邮箱 / 手机号 / 密码仍在主账号上），主账号 `last_workspace` 指向它。律所根不在云端生成：他的电脑首次登录时 `needs_founder_setup`（新律所根）。不迁入任何团队事项、设备、席位、额度，不记原团队任何信息。
+  - 审计：只在工作室自己的流水记 `workspace.exit_studio`（执行者是这个人在工作室的账号）；原团队流水与管理员的应答里都不出现（那是这个人在别处的信息）。
+  - `/v1/teams/leave`：没有别的工作空间不再 409 `no_other_workspace`，开工作室并切过去（应答 = 进入工作室的登录应答）；平台停用的人照旧 409。
+  - `/v1/meta.features` 加 `team_exit_studio`；运营控制台 `apps/console/domain.js` 的开通方式加 `team_exit` 一项。
+  - 1.8.0 回滚（只回代码）：在草稿区用 `git archive e885a24f` 取出 1.8.0 控制面源码，读回新代码造的状态（含工作室与 `team_exit` 账号）→ 能启动；工作室账号密码登录进个人工作室（`needs_founder_setup`）；管理员成员列表照常（脚本与结果见本节“验证”）。
+- 内核：`services/workspaces.ts` 账号元数据记 `other_workspaces`（登录 / me / 工作空间列表应答里除当前以外可用的个数，只是个数）；`account.status` 改为异步，被移出 / 退出时带 `other_workspaces` 与 `exit_studio`（/v1/meta）；`workspaces.list` 带 `exit_studio`，`team.members.list` 带 `exit_studio_supported`。`index.ts` `markAccountProblem`：设备签名请求对被移出的人回笼统的 `account_disabled`，已知 `session_team_removed / left` 时不再改回，先得到 `account_disabled` 时立刻问一次会话拿具体原因（原来重新登录页可能显示“账号已停用，请联系管理员启用”）。
+- 律师端：
+  - 重新登录页（`lib/account.ts` `reloginView(reason, team, ctx)` + `leaveWhere`；`pages/Relogin.tsx` 取 `account.status`）：还有别的工作空间 →“重新登录会进入你的其他工作空间”；原先只有这个团队、云端会开 →“已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）”；旧云端 →“这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你”；都不知道 → 不说“其他工作空间”。后半句一律“这台电脑上团队空间里的事项与成果仍加密留在本机”（团队档案原样留在本机）。
+  - 移出确认框第 4 条（`lib/team-admin.ts` `removeLines(who, exitStudio)`）：新云端写“只在本团队的人，云端会为他开一个个人工作室（与本团队完全隔离…），他用原手机号就能登录”；旧云端写“只在本团队的人移出后登录不了”。管理员不知道他有没有别的工作空间，两种都说。
+  - 离所交接提示（`lib/offboarding.ts` `leaveHow` / `offboardingSummary(r, how)`，`Offboarding.tsx`、`TeamSpace.tsx` 传 `how`）与退出团队（`TeamSpace.tsx` `LeaveTeam`、`lib/workspace.ts` `leaveLines(…, studio)`）：没有别的工作空间、云端会开工作室的非管理员成员现在有“退出团队…”入口，第 3 条写“退出后云端为你开一个个人工作室（试用套餐，与本团队完全隔离…）”；旧云端照旧“请管理员移出”。`no_other_workspace` 的话保留（只有旧云端会回，那时如实）。
+
+**用例**
+- `services/control-plane/test/b74-handover-personal.test.ts` S1～S5：features；凭团队邀请注册（带手机号）的人被移出 → 原密码、原手机号验证码都进工作室、原电脑“只填验证码”不在“账号已停用”被拒、原手机号不能再注册；工作室是新租户、个人空间、律所根待生成、没有设备与席位、套餐与席位同自助注册的试用口径；工作室里只有他自己、切不回团队、不能发团队邀请；原团队的设备记录不动、席位已释放、原团队电脑不进工作室；工作室流水记一条、原团队流水与管理员应答里没有；本人退出不再 409；有别的工作空间不另开、再移出不重复开。
+- `services/control-plane/test/b72-workspaces-teams.test.ts`：原“丙不能退出（409 no_other_workspace）”按 D-317 改为“退出 → 个人工作室”；`b72-acceptance-q.test.ts` Q-5 人员行的工作空间按 D-317 多出个人工作室一项。
+- `packages/kernel/test/b74-invite-register.test.ts` 第二条（真实控制面，端到端）：丙被移出 → 同步后 `account.status` 为 `session_team_removed`、`other_workspaces: 0`、`exit_studio: true`，再同步不改回“账号已停用”→ 原账号重新登录 → 新档案开通（`device_issuer: firm_root`、新租户、个人空间、试用席位）→ 团队空间里的事项不在工作室里、团队档案仍在本机。
+- `apps/desktop/test/b74-handover-ui.test.ts` U-5 / U-4 两条；`b72-team-ui` 一条接线正则放宽为带第三个参数。
+- 回归：控制面全部；内核 `b44/b47/b63/b64/b66/b68/b70/b71/b72-*`、`b73-team-matters`；客户端 `b64-window-auth`、`b68-account-profiles`、`b69-auth-ui`、`b71-auth-polish`、`offboarding-lib`、`b72-team-ui`；闸门、safe-log。
+
+**验证（1.8.0 回滚）**：草稿区脚本 `rb/run.ts`：新代码 `make` → `{"remove":200,"studio":[200,"personal","辛律师的工作室"],"has_team_exit":true}`；1.8.0 代码 `check` 读回同一份状态 → `{"studio_login":[200,"personal","辛律师的工作室","needs_founder_setup"],"admin_members":[200,[["甲律师","active",false],["辛律师","disabled",false]]],"meta_features_has_exit":false}`。（回滚后 `/v1/teams/leave` 对只有一个工作空间的人回到 409，属预期。）
+
+**提交**：见下（第 4 项）。
+
+**未完成与风险**
+- 本批之前已被移出、至今登不进的人（没有工作室）不会自动补开：只在移出 / 退出那一刻开。需要时可由运营再“启用 → 移出”一次触发，或另做补开工具。
+- 条件是“没有别的可用工作空间”，不限 `created_via: team_invite`：运营代建、在本团队之外没有工作空间的人被移出同样会有工作室（都是同一条路径上的人）。注册关闭（`registration: closed`）时也照开（D-317 未设例外）。
+- 界面（重新登录页、移出确认框、退出团队）没有在真实客户端截图验证。

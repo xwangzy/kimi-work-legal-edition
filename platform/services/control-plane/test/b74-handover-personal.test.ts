@@ -8,6 +8,14 @@
  *  H4 /v1/firm/members 每行带 handover（没上报过为 null；上报过为两个计数与时刻，后一次覆盖前一次）；
  *  H5 移出：计数 > 0 而没带 waive_handover:true → 409 handover_pending（带计数，成员未被移出）；带了 → 移出、审计明细记 handover_waived 与两个计数；
  *     没上报过不拦、应答 handover:null；计数都为 0 不要求放弃；运营代办移出同一口径。
+ *
+ * 二、D-317 离所者的个人工作室：
+ *  S1 /v1/meta.features 含 team_exit_studio；
+ *  S2 凭团队邀请注册（没有别的工作空间）的人被移出 → 自动开个人工作室（新租户、自助注册同一套餐与试用口径、律所根待他的电脑首登生成）；
+ *     管理员的应答与本所流水里看不到这个工作室；他用原密码、原手机号验证码都能登录并进到工作室；原手机号不能再注册（请直接登录）；
+ *  S3 与原团队完全隔离：工作室里读不到团队名单与团队成员、切不回已移出的团队、没有设备与席位；原团队的设备、席位、额度不动；
+ *  S4 自己退出团队不再 409 no_other_workspace：开工作室并切到那里；
+ *  S5 还有别的工作空间的人被移出：不另开；再移出一次（已有工作室）也不重复开。
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -28,9 +36,11 @@ let cp: ControlPlane;
 let base = "";
 const auditLog = createAuditLog();
 const dir = mkdtempSync(join(tmpdir(), "kwl-b74handover-"));
+/** 同一手机号两次发码要隔 60 秒：用例里把控制面时钟往前拨（设备签名的时间窗是 5 分钟，总共拨不到 3 分钟）。 */
+let skew = 0;
 
 before(async () => {
-  cp = createControlPlane({ keys, auditLog, serviceSecret: SECRET, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7401: ["operator"] }) });
+  cp = createControlPlane({ keys, auditLog, serviceSecret: SECRET, now: () => Date.now() + skew, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7401: ["operator"], op_7402: ["sysadmin"] }), sms: { dryRunRevealAll: true } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -216,4 +226,99 @@ test("H5：计数 > 0 要勾选放弃交接（审计记明细）；没上报过�
   assert.deepEqual([oa!.actor.kind, oa!.detail?.handover_waived], ["ops", 1]);
   const ow = auditLog.list(A.tid, 0, 1000).find((x) => x.action === "team.handover_waived" && x.target === O.aid);
   assert.deepEqual([ow!.actor.kind, ow!.detail], ["ops", { sole_owner_matters: 0, controller_matters: 2 }]);
+});
+
+// ───────────────────────── 二、D-317 离所者的个人工作室 ─────────────────────────
+
+/** 凭团队邀请码注册（带手机号：dry-run 验证码）——主账号直接建在这个团队、没有别的工作空间。 */
+async function registerByTeamInvite(admin: Admin, email: string, name: string, phone: string) {
+  const inv = await post("/v1/team/invites", { name, role: "lawyer" }, admin.session);
+  assert.equal(inv.status, 200, JSON.stringify(inv.json));
+  const sc = await post("/v1/auth/sms/send", { phone, purpose: "register" });
+  assert.equal(sc.status, 200, JSON.stringify(sc.json));
+  const r = await post("/v1/auth/register", { email, password: PW, name: "自己填的名字", phone, sms_code: sc.json.debug_code, team_invite_code: inv.json.code, client: W });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual([r.json.account.tid, r.json.workspaces.length], [admin.tid, 1], "主账号直接建在团队、没有别的工作空间");
+  return { aid: r.json.account.aid as string, email, name, phone, session: r.json.session_token as string, dev: await enrollFrom(r.json) };
+}
+const loginPw = (email: string) => post("/v1/auth/login", { email, password: PW, client: W });
+
+test("S1：/v1/meta.features 含 team_exit_studio", async () => {
+  assert.ok((await get("/v1/meta")).json.features.includes("team_exit_studio"));
+});
+
+test("S2 / S3：凭团队邀请注册的人被移出 → 自动有个人工作室（原密码、原手机号都能登录）；与原团队完全隔离、管理员看不到", async () => {
+  const sm = await ops("op_7402", "PUT", "/v1/ops/registration/sms", { enabled: true, dry_run: true });
+  assert.equal(sm.status, 200, sm.text);
+  const P = await registerByTeamInvite(A, "p-b74h@example.cn", "辛律师", "13900074201");
+  const teamBefore = cp.ops.tenant(A.tid)!;
+  const devicesBefore = teamBefore.devices.size;
+  const rm = await post(`/v1/firm/members/${P.aid}/remove`, {}, A.session);
+  assert.equal(rm.status, 200, JSON.stringify(rm.json));
+  assert.equal(rm.json.studio, undefined, "管理员的应答里没有这个人的工作室");
+  const studioAcc = [...(cp.ops.account(P.email) ? [cp.ops.account(P.email)!] : [])];
+  assert.equal(studioAcc[0]!.aid, P.aid, "主账号仍是团队里那个（已停用）");
+  const au = auditLog.list(A.tid, 0, 1000);
+  assert.ok(!au.some((x) => x.action === "workspace.exit_studio"), "本所流水不记工作室");
+  assert.equal(au.find((x) => x.action === "team.member_remove" && x.target === P.aid)!.detail?.personal_studio, undefined);
+  // 原密码登录：进工作室（个人空间、名称“<姓名>的工作室”、新租户），这台电脑要为它新生成律所根
+  const li = await loginPw(P.email);
+  assert.equal(li.status, 200, JSON.stringify(li.json));
+  const sTid = li.json.account.tid as string;
+  assert.notEqual(sTid, A.tid);
+  assert.deepEqual([li.json.workspace.kind, li.json.workspace.name, li.json.account.role, li.json.onboarding.state], ["personal", "辛律师的工作室", "admin", "needs_founder_setup"], JSON.stringify(li.json.onboarding));
+  assert.deepEqual(li.json.workspaces.map((w: any) => [w.kind, w.status, w.disabled_kind ?? null]).sort(), [["personal", "active", null], ["team", "disabled", "removed"]].sort());
+  const st = cp.ops.tenant(sTid)!;
+  const pol = (await ops("op_7402", "GET", "/v1/ops/registration")).json.policy;
+  assert.ok(pol?.trial_plan, JSON.stringify(pol));
+  assert.equal(st.root_public_key_pem, null, "新律所根由他的电脑首次登录时生成");
+  assert.deepEqual([st.kind, st.devices.size, st.seatsByUser.size, st.plan, st.seats, st.created_via], ["personal", 0, 0, pol.trial_plan, pol.trial_seats, "self"], "自助注册同一套餐与试用口径；没有设备与席位");
+  assert.ok(auditLog.list(sTid, 0, 100).some((x) => x.action === "workspace.exit_studio" && x.actor.kind === "account"), "工作室自己的流水记下来");
+  // 原手机号验证码登录
+  skew += 61_000;
+  const sc = await post("/v1/auth/sms/send", { phone: P.phone, purpose: "login" });
+  assert.equal(sc.status, 200, JSON.stringify(sc.json));
+  const lp = await post("/v1/auth/login", { phone: P.phone, sms_code: sc.json.debug_code, client: W });
+  assert.equal(lp.status, 200, JSON.stringify(lp.json));
+  assert.equal(lp.json.account.tid, sTid);
+  // 原电脑“只填验证码”重新登录：不在“账号已停用”这一步被拒
+  skew += 61_000;
+  const rs = await P.dev.call("POST", "/v1/auth/sms/send", { purpose: "login", relogin: true, client: W });
+  assert.equal(rs.status, 200, rs.text);
+  // 原手机号不能再注册：请直接登录
+  const rg = await post("/v1/auth/sms/send", { phone: P.phone, purpose: "register" });
+  assert.deepEqual([rg.status, rg.json.error.code], [409, "phone_taken"]);
+  // 隔离：工作室里读不到团队名单、团队成员；切不回已移出的团队；原团队的设备、席位不动
+  const sess = li.json.session_token as string;
+  assert.deepEqual(((await get("/v1/firm/members", sess)).json.members as any[]).map((m) => m.aid), [li.json.account.aid], "只有他自己");
+  assert.equal((await post("/v1/auth/workspaces/switch", { aid: P.aid, client: W }, sess)).status, 404);
+  assert.equal((await post("/v1/team/invites", { name: "某", role: "lawyer" }, sess)).json.error.code, "upgrade_required");
+  assert.equal(cp.ops.tenant(A.tid)!.devices.size, devicesBefore, "原团队的设备记录不动");
+  assert.ok(cp.ops.tenant(A.tid)!.seatsByUser.get(P.dev.cert.memberId)?.revoked_at, "原团队的席位已释放");
+  assert.ok(![...st.devices.values()].some((d) => d.cert.memberId === P.dev.cert.memberId), "原团队的电脑不进工作室");
+});
+
+test("S4：凭团队邀请注册的人自己退出团队——不再 409，开个人工作室并切到那里", async () => {
+  const Q = await registerByTeamInvite(A, "q-b74h@example.cn", "壬律师", "13900074202");
+  const lv = await post("/v1/teams/leave", { client: W }, Q.session);
+  assert.equal(lv.status, 200, JSON.stringify(lv.json));
+  assert.deepEqual([lv.json.workspace.kind, lv.json.workspace.name, lv.json.onboarding.state], ["personal", "壬律师的工作室", "needs_founder_setup"]);
+  assert.notEqual(lv.json.account.tid, A.tid);
+  assert.equal(lv.json.workspaces.find((w: any) => w.aid === Q.aid)?.disabled_kind, "left");
+  assert.ok(auditLog.list(lv.json.account.tid, 0, 100).some((x) => x.action === "workspace.exit_studio"));
+  assert.ok(auditLog.list(A.tid, 0, 1000).some((x) => x.action === "team.leave" && x.target === Q.aid));
+});
+
+test("S5：还有别的工作空间的人被移出不另开；已有工作室的再移出一次也不重复开", async () => {
+  // 乙（L）注册时有自己的工作室、在 H5 已被移出：仍只有两个工作空间
+  const ll = await loginPw(L.email);
+  assert.equal(ll.status, 200);
+  assert.equal(ll.json.workspaces.length, 2, JSON.stringify(ll.json.workspaces.map((w: any) => w.name)));
+  // 辛：重新启用后再移出——已有工作室，不重复开
+  const P = cp.ops.account("p-b74h@example.cn")!;
+  assert.equal((await post(`/v1/firm/members/${P.aid}/enable`, {}, A.session)).status, 200);
+  const n0 = [...((await loginPw(P.email!)).json.workspaces as any[])].length;
+  assert.equal((await post(`/v1/firm/members/${P.aid}/remove`, {}, A.session)).status, 200);
+  const after = (await loginPw(P.email!)).json.workspaces as any[];
+  assert.deepEqual([n0, after.length, after.filter((w) => w.kind === "personal").length], [2, 2, 1]);
 });

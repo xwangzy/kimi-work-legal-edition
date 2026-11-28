@@ -290,6 +290,9 @@ export function LeaveTeam({ ws }: { ws: WorkspaceState }) {
   const cur = ws.list?.current ?? null;
   if (!ws.list?.supported || !cur || cur.kind !== "team") return null;
   const back = (ws.list.workspaces ?? []).find((w) => !w.current && w.status === "active") ?? null;
+  // 第 74 批（D-317）：没有别的工作空间、云端会开个人工作室的成员也能退出（管理员仍照旧：可能是最后一名管理员，由云端判断前不给入口）
+  const studio = !back && ws.list.exit_studio === true && ws.role !== "admin";
+  const how = { back: !!back, studio: ws.list.exit_studio === true };
   const show = () => {
     setOpen(true);
     setAck(false);
@@ -299,7 +302,7 @@ export function LeaveTeam({ ws }: { ws: WorkspaceState }) {
       .then((d) => {
         // 第 72 批评分 C15：没有负责的事项时第 1 步只说一句、不给“去离所交接”，并默认勾选
         const none = d.matters.length === 0 || d.pending === 0;
-        setSummary({ text: d.matters.length === 0 ? "你没有需要交接的事项。" : offboardingSummary(d), none });
+        setSummary({ text: d.matters.length === 0 ? "你没有需要交接的事项。" : offboardingSummary(d, how), none });
         if (none) setAck(true);
       })
       .catch(() => setSummary(null));
@@ -321,8 +324,8 @@ export function LeaveTeam({ ws }: { ws: WorkspaceState }) {
     <div className="device-row leave-row">
       <div className="device-k">退出团队</div>
       <div>
-        <div className="muted">{back ? `离开「${cur.name}」，这台电脑切到「${back.name}」。` : ws.role === "admin" ? "这是你唯一的工作空间，你也是这个团队的管理员，不能退出。" : "这是你唯一的工作空间：要离开，请团队管理员把你移出。"}</div>
-        {back && (
+        <div className="muted">{back ? `离开「${cur.name}」，这台电脑切到「${back.name}」。` : studio ? `离开「${cur.name}」后会为你开一个个人工作室，这台电脑切到那里。` : ws.role === "admin" ? "这是你唯一的工作空间，你也是这个团队的管理员，不能退出。" : "这是你唯一的工作空间：要离开，请团队管理员把你移出。"}</div>
+        {(back || studio) && (
           <button className="btn-ghost btn-danger btn-sm" onClick={show}>
             退出团队…
           </button>
@@ -353,7 +356,7 @@ export function LeaveTeam({ ws }: { ws: WorkspaceState }) {
             <div>
               <b>再退出团队</b>
               <ul className="team-lines">
-                {leaveLines(cur.name, back?.name ?? null, !summary?.none).map((l, i) => (
+                {leaveLines(cur.name, back?.name ?? null, !summary?.none, studio).map((l, i) => (
                   <li key={i}>{l}</li>
                 ))}
               </ul>

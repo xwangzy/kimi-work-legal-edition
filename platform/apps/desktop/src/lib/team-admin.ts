@@ -13,13 +13,19 @@ export const ROLE_HINT: Readonly<Record<WorkspaceRole, string>> = {
 };
 export const ROLE_ORDER: readonly WorkspaceRole[] = ["lawyer", "partner", "assistant", "admin"];
 
-/** 管理员“移出团队”的后果说明。纯函数。 */
-export function removeLines(who: string): string[] {
+/**
+ * 管理员“移出团队”的后果说明。纯函数。
+ * 第 74 批（D-317，U-4）：第 4 条按事实写——exitStudio = 云端会为没有别的工作空间的人开个人工作室（team.members.list 的 exit_studio_supported）；
+ * 管理员不知道他有没有别的工作空间（那是他在别处的信息），所以两种情形都说；旧云端如实说只在本团队的人移出后登录不了。
+ */
+export function removeLines(who: string, exitStudio?: boolean): string[] {
   return [
     `${who}不再是团队成员：他的所有电脑在 2 分钟内退出这个团队，席位释放。`,
     "他电脑上的事项和成果留在他的电脑上，不会被删除，管理员也看不到。",
     `移出前，请先请${who}在自己电脑的“设置 → 团队 → 离所交接”里把负责的事项交接好。`,
-    "他的个人空间和他加入的其他团队不受影响。之后可在成员列表里重新启用，或重新邀请。",
+    exitStudio === true
+      ? "他的个人空间和他加入的其他团队不受影响；只在本团队的人，云端会为他开一个个人工作室（与本团队完全隔离，看不到本团队的任何事项），他用原手机号就能登录。之后可在成员列表里重新启用，或重新邀请。"
+      : "他的个人空间和他加入的其他团队不受影响；只在本团队的人移出后登录不了，要回来需重新启用。之后可在成员列表里重新启用，或重新邀请。",
   ];
 }
 

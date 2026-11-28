@@ -631,6 +631,11 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const markAccountProblem = (code: string, source: "sync" | "model"): void => {
     const prev = accountProblem;
     if (prev === code) return;
+    // 第 74 批（D-317，U-5）：被移出 / 退出团队的成员身份，设备签名的请求（同步、席位、模型）回的是笼统的 account_disabled，
+    // 会话请求（/v1/auth/me）回的是 session_team_removed / left——已知更具体的原因时不改回“账号已停用”（重新登录页据它写去处）；
+    // 先得到 account_disabled 时问一次会话，拿到具体原因
+    if (code === "account_disabled" && (prev === "session_team_removed" || prev === "session_team_left")) return;
+    if (code === "account_disabled") setTimeout(() => void checkSessionNow(), 0).unref?.();
     accountProblem = code;
     persistProblem(code);
     if (prev === null) governance.seatDroppedForSession("session");

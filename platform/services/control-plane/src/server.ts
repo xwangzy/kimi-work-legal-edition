@@ -3934,7 +3934,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             if (lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能移出");
             // 第 74 批（D-316）：与本所管理员移出同一口径（运营代办同样要 waive_handover，审计 actor=ops）
             const ho = handoverGate(x, b);
-            const r = removeMember(t, x, "team_removed");
+            const { studio, ...r } = removeMember(t, x, "team_removed");
+            if (studio) audit({ ...exitStudioEntry(studio), result: "ok" });
             audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "team.member_remove", target: x.aid, result: "ok", detail: { seat_released: r.seat_released, invites_revoked: r.invites_revoked, ...handoverAudit(ho) } });
             const waived = handoverWaivedEntry(t, { kind: "ops", id: who.operator }, x, ho);
             if (waived) audit({ ...waived, result: "ok" });
@@ -5015,9 +5016,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 62 批：registration_policy / sms_available / features 是能力字段——客户端按它们做特性检测（旧云端没有，客户端照旧流程注册）
     // 第 73 批（v1.8.0）：features 追加 team_roster（GET /v1/team/roster：团队成员可读的同事名单）
     // 第 74 批（v1.9.0，D-316）：features 追加 member_handover（POST /v1/me/offboarding 上报交接计数；成员行带 handover；移出时计数 > 0 要 waive_handover）
+    // 第 74 批（v1.9.0，D-317）：features 追加 team_exit_studio（离开团队时没有别的工作空间的人自动有个人工作室；/v1/teams/leave 不再回 no_other_workspace）
     if (method === "GET" && p === "/v1/meta") {
       const pol = registrationPolicy();
-      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "catalog_epoch", "team_roster", "member_handover"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
+      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
     }
     if (p.startsWith("/v1/me/") || p.startsWith("/v1/firm/") || p === "/v1/workspace/upgrade" || p.startsWith("/v1/team/") || p.startsWith("/v1/teams/")) return memberRoute(req, res, method, path, p, url, raw);
 
@@ -6023,7 +6025,32 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 放弃交接的那一条审计（只收数字：当时上报的两个计数）；没放弃为 null。 */
   const handoverWaivedEntry = (t: TenantRecord, actor: CpAuditActor, x: AccountRecord, ho: { report: HandoverReport | null; waived: boolean }): Omit<AuditEntry, "result"> | null =>
     ho.waived && ho.report ? { tid: t.tid, actor, action: "team.handover_waived", target: x.aid, detail: { sole_owner_matters: ho.report.sole_owner_matters, controller_matters: ho.report.controller_matters } } : null;
-  const removeMember = (t: TenantRecord, x: AccountRecord, reason: string): { sessions_revoked: number; seat_released: number; invites_revoked: number } => {
+  /** 这个人除了 x 还有没有可用的工作空间（成员身份有效、租户还在）。 */
+  const hasOtherWorkspace = (x: AccountRecord): boolean => workspacesOf(primaryOf(x)).some((y) => y.aid !== x.aid && memberActive(y) && tenants.has(y.tid));
+  /**
+   * 第 74 批（D-317，A6 C-4）：离开团队（被移出 / 本人退出）时这个人没有别的可用工作空间（多为凭团队邀请注册的人）——为他开一个个人工作室：
+   * 新租户（与自助注册同一套餐与试用口径：trial_plan / trial_seats / trial_days），新律所根由他的电脑首次登录时生成（onboarding needs_founder_setup）；
+   * 账号是指向他主账号的关联账号（邮箱、手机号、密码仍在主账号上，原手机号照常登录），登录缺省进这里。
+   * 与原团队完全隔离：不迁入任何团队事项、设备、席位与额度；不记原团队任何信息。平台停用这个人时不开。返回新账号（没开为 null）。
+   */
+  const openExitStudio = (x: AccountRecord): AccountRecord | null => {
+    if (personBlocked(x) || hasOtherWorkspace(x)) return null;
+    const pr = primaryOf(x);
+    const set = catalog.settings;
+    const email = emailOf(x);
+    const name = `${pr.name}的工作室`.slice(0, 40);
+    const nt = viaRoute(() => ops.createTenant({ tid: newFirmTid(email ?? ""), edition: "team", seats: set.trial_seats, subscriptionDays: set.trial_days, plan: set.trial_plan, ...(validDisplayName(name) ? { name } : {}), activationRequired: true, accountsRequired: true, createdVia: "self" }));
+    const at = iso();
+    const y: AccountRecord = { aid: newId("acc"), email: null, name: pr.name, status: "active", disabled_reason: null, tid: nt.tid, member_slug: newMemberSlug(nt, email), role: "admin", pw: null, pw_changed_at: null, created_at: at, created_via: "team_exit", last_login_at: null, failed: { count: 0, first_at: null, locked_until: null }, device_limit: null, quota_limit: null, person: pr.aid };
+    accounts.set(y.aid, y);
+    indexAccount(y);
+    pr.last_workspace = y.aid;
+    feedVersion += 1;
+    return y;
+  };
+  /** 个人工作室开出来的那条审计（记在新工作室自己的流水里，执行者是这个人在工作室的账号；不记原团队任何信息）。 */
+  const exitStudioEntry = (y: AccountRecord): Omit<AuditEntry, "result"> => ({ tid: y.tid, actor: { kind: "account", id: y.aid }, action: "workspace.exit_studio", target: y.aid });
+  const removeMember = (t: TenantRecord, x: AccountRecord, reason: string): { sessions_revoked: number; seat_released: number; invites_revoked: number; studio: AccountRecord | null } => {
     x.status = "disabled";
     // 安全审查 P0-1：已被平台停用的保持 platform（否则“移出 → 启用”就绕过了平台停用）
     if (x.disabled_by !== "platform") x.disabled_by = "team";
@@ -6034,8 +6061,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const inv = revokeInvitesBy(t, x);
     const pr = primaryOf(x);
     if (pr.last_workspace === x.aid) delete pr.last_workspace;
+    // 第 74 批（D-317）：没有别的可用工作空间 → 开个人工作室（调用方据 studio 记审计；不回给管理员——那是这个人在别处的信息）
+    const studio = openExitStudio(x);
     feedVersion += 1;
-    return { sessions_revoked: n, seat_released: seat, invites_revoked: inv };
+    return { sessions_revoked: n, seat_released: seat, invites_revoked: inv, studio };
   };
   /**
    * 安全审查 P2-3：邀请带 phone_hint 时，接受人（这个人的主账号）验证过的手机号末 4 位须与之一致；没有手机号即不符。
@@ -6184,11 +6213,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (lastAdmin(t, a)) throw new CpError(409, "last_admin", "你是这个团队最后一名管理员，不能退出：请先把管理员交给另一位成员");
       const person = primaryOf(a);
       const next = workspacesOf(person).find((x) => x.aid !== a.aid && x.status === "active" && tenants.has(x.tid));
-      if (!next) throw new CpError(409, "no_other_workspace", "这是你唯一的工作空间，不能退出：请联系团队管理员");
+      // 第 74 批（D-317）：没有别的工作空间不再 409——退出时为他开个人工作室、切到那里（平台停用这个人时照旧不能）
+      if (!next && personBlocked(a)) throw new CpError(409, "no_other_workspace", "这是你唯一的工作空间，不能退出：请联系团队管理员");
       const kind = me.s.kind;
-      const r = removeMember(t, a, "team_left");
-      const out = enterWorkspace(req, next, kind, null, b.client);
-      auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "account", id: a.aid }, action: "team.leave", target: a.aid, detail: { seat_released: r.seat_released, invites_revoked: r.invites_revoked } }, written: false });
+      const { studio, ...r } = removeMember(t, a, "team_left");
+      const to = next ?? studio;
+      if (!to) throw new CpError(409, "no_other_workspace", "这是你唯一的工作空间，不能退出：请联系团队管理员");
+      const out = enterWorkspace(req, to, kind, null, b.client);
+      auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "account", id: a.aid }, action: "team.leave", target: a.aid, detail: { seat_released: r.seat_released, invites_revoked: r.invites_revoked } }, written: false, ...(studio ? { extra: [exitStudioEntry(studio)] } : {}) });
       return send(res, 200, out);
     }
     // ─── 第 74 批（D-316）：本人电脑上报交接计数——只有两个计数（唯一负责人的进行中团队共享事项数、管同步的事项数），不收标题、编号、成员；
@@ -6338,10 +6370,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能移出");
         // 第 74 批（D-316）：他的电脑上报过还有没交接的事项 → 要管理员勾选“放弃交接”（记审计）；没上报过不拦（应答 handover: null，界面如实说不知道）
         const ho = handoverGate(x, b);
-        const r = removeMember(t, x, "team_removed");
+        const { studio, ...r } = removeMember(t, x, "team_removed");
         mark("team.member_remove", x.aid, { seat_released: r.seat_released, invites_revoked: r.invites_revoked, ...handoverAudit(ho) });
         const waived = handoverWaivedEntry(t, { kind: "account", id: a.aid }, x, ho);
-        if (waived) auditCtx.get(res)!.extra = [...(auditCtx.get(res)!.extra ?? []), waived];
+        auditCtx.get(res)!.extra = [...(auditCtx.get(res)!.extra ?? []), ...(waived ? [waived] : []), ...(studio ? [exitStudioEntry(studio)] : [])];
         return send(res, 200, { ok: true, ...r, handover: ho.report, member: memberRow(x) });
       }
       if (act === "role") {

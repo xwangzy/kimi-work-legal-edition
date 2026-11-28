@@ -293,7 +293,8 @@ test("评分第一轮：日期通用写法、被移出后的一次性提示、�
   assert.equal(reloginView(null).title, "需要重新登录", "取不到原因时不说过期、不说安全");
   assert.doesNotMatch(reloginView(null).lead + reloginView("x").lead, /过期|安全/);
   const r = code("pages/Relogin.tsx");
-  assert.match(r, /reloginView\(p\.reason, teamGone \? p\.firm : null\)/);
+  // 第 74 批（D-317，U-5）：第三个参数是去处的上下文（有没有别的工作空间、云端会不会开个人工作室）
+  assert.match(r, /reloginView\(p\.reason, teamGone \? p\.firm : null(?:, leave)?\)/);
   assert.match(r, /\[teamGone \? "" : p\.firm \? p\.firm : ""/, "账号卡不把刚离开的团队当身份");
   const sb = code("components/Sidebar.tsx");
   assert.match(sb, /leftNoticeText\(leftNote!, wsCur!\.name\)/);

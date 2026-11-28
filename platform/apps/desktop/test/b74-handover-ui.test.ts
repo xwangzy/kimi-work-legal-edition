@@ -5,8 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { handedLine } from "../src/lib/offboarding.ts";
-import { adminErrorText, handoverLines } from "../src/lib/team-admin.ts";
+import { handedLine, leaveHow, offboardingSummary } from "../src/lib/offboarding.ts";
+import { adminErrorText, handoverLines, removeLines } from "../src/lib/team-admin.ts";
+import { leaveWhere, reloginView } from "../src/lib/account.ts";
+import { leaveLines, teamErrorText } from "../src/lib/workspace.ts";
 import { auditSentence } from "../src/lib/firm-usage.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
@@ -43,4 +45,45 @@ test("D-316（U-4）：移出确认框写交接状态——旧云端不写；没
   // 操作记录：放弃交接一条只写计数
   const row = { at: "2026-11-28T02:30:00Z", action: "team.handover_waived", actor: { kind: "account", id: "acc_x" }, actor_name: "甲律师", target: "acc_y", target_name: "乙律师", detail: { sole_owner_matters: 2, controller_matters: 1 }, result: "ok" } as any;
   assert.match(auditSentence(row).what, /^移出.+时放弃了交接（他还是 2 个团队共享事项的唯一负责人、管着 1 个事项的同事之间同步）$/);
+});
+
+test("D-317（U-5）：重新登录页按“有没有别的工作空间”如实写去处；团队空间的事项仍加密留在本机", () => {
+  const keep = "这台电脑上团队空间里的事项与成果仍加密留在本机";
+  assert.equal(leaveWhere({ other: 1, studio: true }), `重新登录会进入你的其他工作空间；${keep}。`);
+  assert.equal(leaveWhere({ other: 0, studio: true }), `已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。`);
+  assert.equal(leaveWhere({ other: 0, studio: false }), `这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你；${keep}。`, "旧云端不开工作室：如实说进不去");
+  assert.match(leaveWhere({ other: null, studio: true }), /原先只有这个团队的，已为你开好个人工作室/);
+  assert.equal(leaveWhere({}), `重新登录会进入你还能用的工作空间；${keep}。`, "都不知道：不说“会进入你的其他工作空间”");
+  const v = reloginView("session_team_removed", "陈氏律师事务所", { other: 0, studio: true });
+  assert.deepEqual(v, { title: "你已不在「陈氏律师事务所」", lead: `团队管理员把你移出了这个团队。已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。` });
+  assert.match(reloginView("session_team_left", null, { other: 2 }).lead, /^你已退出这个团队。重新登录会进入你的其他工作空间/);
+  const rl = src("pages/Relogin.tsx");
+  assert.match(rl, /const v = reloginView\(p\.reason, teamGone \? p\.firm : null, leave\);/);
+  assert.match(rl, /setLeave\(\{ other: typeof x\.other_workspaces === "number" \? x\.other_workspaces : null, studio: typeof x\.exit_studio === "boolean" \? x\.exit_studio : null \}\)/);
+  assert.doesNotMatch(rl, /用验证码登录，进入你的其他工作空间/, "不再一律说“进入你的其他工作空间”");
+});
+
+test("D-317（U-4 / U-5）：移出确认框第 4 条、离所提示、退出团队的说明都按事实写", () => {
+  const four = (x?: boolean) => removeLines("乙律师", x)[3]!;
+  assert.match(four(true), /只在本团队的人，云端会为他开一个个人工作室（与本团队完全隔离，看不到本团队的任何事项），他用原手机号就能登录/);
+  assert.match(four(false), /只在本团队的人移出后登录不了，要回来需重新启用/, "旧云端");
+  assert.match(four(undefined), /只在本团队的人移出后登录不了/);
+  for (const x of [true, false]) assert.match(four(x), /^他的个人空间和他加入的其他团队不受影响/);
+  assert.match(src("components/TeamAdmin.tsx"), /removeLines\(nameOf\(ask\.m\), data\?\.exit_studio_supported\)/);
+  // 离所交接清单顶上的一句
+  assert.equal(leaveHow({}), "可以直接退出团队，或请管理员在“设置 · 团队”里把你移出。", "不知道时照原来的说法");
+  assert.match(leaveHow({ back: false, studio: true }), /^可以直接退出团队（退出后会为你开一个个人工作室，与团队完全隔离）/);
+  assert.match(leaveHow({ back: false, studio: false }), /^这是你唯一的工作空间，不能自己退出：请管理员.*把你移出（移出后登录不了，要回来需管理员重新启用）/);
+  assert.equal(offboardingSummary({ matters: [], pending: 0 }), "你没有负责的事项，不用交接。可以直接退出团队，或请管理员在“设置 · 团队”里把你移出。");
+  assert.equal(offboardingSummary({ matters: [{} as any], pending: 0 }), "都交接好了。请把导出的归档交给律所，再退出团队，或请管理员在“设置 · 团队”里把你移出。");
+  assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: true }), /^都交接好了。请把导出的归档交给律所，再退出团队（退出后会为你开一个个人工作室/);
+  assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: false }), /^都交接好了。请把导出的归档交给律所，再请管理员.*把你移出（这是你唯一的工作空间，不能自己退出/);
+  assert.match(src("components/Offboarding.tsx"), /offboardingSummary\(data, how\)/);
+  // 退出团队：没有别的工作空间、云端会开工作室的成员也能退出，第 3 条写去处
+  assert.match(leaveLines("某所", null, true, true)[2]!, /^退出后云端为你开一个个人工作室（试用套餐，与本团队完全隔离、看不到团队的任何事项），这台电脑切到那里并为它重新登记/);
+  assert.equal(leaveLines("某所", "我的工作室", true, true)[2], "退出后这台电脑切到「我的工作室」，那里的事项不受影响。", "有别的工作空间时照旧");
+  const ts = src("components/TeamSpace.tsx");
+  assert.match(ts, /const studio = !back && ws\.list\.exit_studio === true && ws\.role !== "admin";/);
+  assert.match(ts, /\{\(back \|\| studio\) && \(/);
+  assert.match(teamErrorText({ detail: { reason: "no_other_workspace" } }), /唯一的工作空间/, "旧云端仍会回这个码：说法照旧");
 });

@@ -4229,7 +4229,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       return r;
     },
     // ─── 账号（第 44 批，主文 §2）：我方自有账号；登录带设备签名，会话直接绑这台电脑；密码只经闸门的控制面通道发给中软，本机不保存 ───
-    "account.status": () => {
+    "account.status": async () => {
       const s = deps.account?.session() ?? null;
       const rawProblem = deps.account?.problem() ?? null;
       // 第 69 批：同上，这台电脑已被移除时原因写 device_revoked
@@ -4237,7 +4237,23 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const last = deps.account?.last?.() ?? null;
       // 第 71 批：带打码手机号；other_profiles = 这台电脑上别的账号的工作空间个数（不列姓名）
       const others = deps.account?.otherProfiles?.() ?? 0;
-      return { mode: deps.controlPlane ? "control_plane" : "local_dev", edition, logged_in: !!s && !problem, account: s ? { email: s.email, name: s.name, role: s.role, ...(maskedPhoneOrNull(s.phone) ? { phone: s.phone } : {}) } : null, last_account: last, login_required: !!problem, reason: problem, message: problem ? accountErrorText(problem) : null, ...(others > 0 ? { other_profiles: others } : {}) };
+      // 第 74 批（D-317，U-5）：被移出 / 退出团队时重新登录页如实说去处——这个人上次登录时还有几个别的工作空间（只是个数）、
+      // 云端会不会为没有别的工作空间的人开个人工作室（/v1/meta.features team_exit_studio；取不到为 null）
+      const left = problem === "session_team_removed" || problem === "session_team_left";
+      const ow = deps.account?.meta?.()?.other_workspaces;
+      const fs = left ? ((await deps.account?.features?.().catch(() => null)) ?? null) : null;
+      return {
+        mode: deps.controlPlane ? "control_plane" : "local_dev",
+        edition,
+        logged_in: !!s && !problem,
+        account: s ? { email: s.email, name: s.name, role: s.role, ...(maskedPhoneOrNull(s.phone) ? { phone: s.phone } : {}) } : null,
+        last_account: last,
+        login_required: !!problem,
+        reason: problem,
+        message: problem ? accountErrorText(problem) : null,
+        ...(others > 0 ? { other_profiles: others } : {}),
+        ...(left ? { other_workspaces: typeof ow === "number" ? ow : null, exit_studio: fs ? fs.includes("team_exit_studio") : null } : {}),
+      };
     },
     "account.login": async (p, id) => {
       const cp = requireCpAccount();
@@ -5969,7 +5985,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         const current = list.find((w) => w.current) ?? null;
         if (current) deps.account?.noteMeta?.({ workspace: { kind: current.kind } });
         const person = personOf(j.person);
-        return { supported: true, ...(person ? { person } : {}), ...(current ? { current } : {}), workspaces: list };
+        // 第 74 批（D-317）：云端会为离开团队时没有别的工作空间的人开个人工作室（退出团队的入口与说明据此）；同时记下别的工作空间个数（U-5）
+        deps.account?.noteMeta?.({ workspaces: j.workspaces });
+        return { supported: true, exit_studio: await has("team_exit_studio"), ...(person ? { person } : {}), ...(current ? { current } : {}), workspaces: list };
       },
       "workspaces.switch": async (p, id) => {
         const cp = requireCpAccount();
@@ -6042,7 +6060,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         const cp = requireCpAccount();
         if (!(await has("workspaces"))) return unsupported({ members: [] });
         // 第 74 批（D-316）：云端有交接计数能力时，成员行的 handover（null = 他的电脑没上报过）才有意义；旧云端界面照旧
-        return { supported: true, handover_supported: await has("member_handover"), ...(await accountCp(() => cp.account("GET", "/v1/firm/members"))) };
+        return { supported: true, handover_supported: await has("member_handover"), exit_studio_supported: await has("team_exit_studio"), ...(await accountCp(() => cp.account("GET", "/v1/firm/members"))) };
       },
       // 第 74 批（D-316）：他的电脑上报过还有没交接的事项时，管理员勾选“放弃交接”才带 waive_handover（云端据此放行并记审计）
       "team.members.remove": async (p, id) => memberAction(p, id, "remove", p?.waive_handover === true ? { waive_handover: true } : {}),

@@ -33,7 +33,8 @@ export interface AccountRecord {
   pw: PasswordHash | null;
   pw_changed_at: string | null;
   created_at: string;
-  created_via: "self" | "founder_code" | "invite_code" | "ops" | "team_invite";
+  /** 第 74 批（D-317）：team_exit = 离开团队时没有别的可用工作空间，控制面为他开的个人工作室（关联账号，person 指向主账号）。 */
+  created_via: "self" | "founder_code" | "invite_code" | "ops" | "team_invite" | "team_exit";
   last_login_at: string | null;
   failed: { count: number; first_at: string | null; locked_until: string | null };
   device_limit: number | null;

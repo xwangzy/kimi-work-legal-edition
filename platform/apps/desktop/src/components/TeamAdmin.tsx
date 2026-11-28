@@ -317,7 +317,7 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
                 </p>
               )}
               <ul className="team-lines">
-                {removeLines(nameOf(ask.m)).map((l, i) => (
+                {removeLines(nameOf(ask.m), data?.exit_studio_supported).map((l, i) => (
                   <li key={i}>{l}</li>
                 ))}
               </ul>

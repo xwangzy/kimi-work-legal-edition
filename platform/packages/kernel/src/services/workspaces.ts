@@ -32,6 +32,11 @@ export interface AccountMeta {
   workspace_kind: WorkspaceKind | null;
   onboarding: { completed_at: string | null; dismissed_at: string | null } | null;
   fetched_at: string;
+  /**
+   * 第 74 批（D-317，U-5）：最近一次登录 / me / 切换应答里，这个人除当前以外还有几个可用的工作空间（没取到过为 null / 缺省）。
+   * 被移出团队、会话失效之后取不到云端，重新登录页据它如实说“会进入你的其他工作空间”还是“已为你开好个人工作室”。
+   */
+  other_workspaces?: number | null;
 }
 
 const AID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -99,9 +104,11 @@ export function personOf(raw: unknown): { aid: string; name: string; phone_maske
  * - 账号级上手状态：契约 §4 `onboarding: { completed_at, dismissed_at }`。登录应答里 `onboarding` 同时是“这台电脑的登记状态”（state…），
  *   两者可能放在同一个对象里，也可能分开（`account_onboarding`）——两处都认，只取两个时间戳。
  */
-export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null } } | null {
+export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number } | null {
   if (!isObj(j)) return null;
-  const out: { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null } } = {};
+  const out: { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number } = {};
+  // 第 74 批（U-5）：应答带工作空间列表时，记下除当前以外可用的个数（只记个数，不记名称）
+  if (Array.isArray(j.workspaces)) out.other_workspaces = j.workspaces.filter((w) => isObj(w) && w.current !== true && w.status === "active").length;
   const k = isObj(j.workspace) ? kindOf(j.workspace.kind) : null;
   if (k) out.workspace_kind = k;
   for (const src of [j.account_onboarding, j.onboarding, isObj(j.person) ? j.person.onboarding : undefined]) {
@@ -110,7 +117,7 @@ export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onb
       break;
     }
   }
-  return out.workspace_kind || out.onboarding ? out : null;
+  return out.workspace_kind || out.onboarding || out.other_workspaces !== undefined ? out : null;
 }
 
 const META_FILE = "account-meta.json";
@@ -120,7 +127,8 @@ export function readAccountMeta(workspaceDir: string): AccountMeta | null {
     const m = JSON.parse(readFileSync(join(workspaceDir, META_FILE), "utf8")) as Partial<AccountMeta>;
     if (m.v !== 1) return null;
     const ob = isObj(m.onboarding) ? { completed_at: isoOrNull(m.onboarding.completed_at), dismissed_at: isoOrNull(m.onboarding.dismissed_at) } : null;
-    return { v: 1, workspace_kind: kindOf(m.workspace_kind), onboarding: ob, fetched_at: isoOrNull(m.fetched_at) ?? new Date(0).toISOString() };
+    const ow = typeof m.other_workspaces === "number" && Number.isSafeInteger(m.other_workspaces) && m.other_workspaces >= 0 ? m.other_workspaces : null;
+    return { v: 1, workspace_kind: kindOf(m.workspace_kind), onboarding: ob, fetched_at: isoOrNull(m.fetched_at) ?? new Date(0).toISOString(), other_workspaces: ow };
   } catch {
     return null;
   }
@@ -133,6 +141,7 @@ export function writeAccountMeta(workspaceDir: string, prev: AccountMeta | null,
     workspace_kind: next.workspace_kind ?? prev?.workspace_kind ?? null,
     onboarding: next.onboarding ?? prev?.onboarding ?? null,
     fetched_at: new Date().toISOString(),
+    other_workspaces: next.other_workspaces ?? prev?.other_workspaces ?? null,
   };
   try {
     mkdirSync(workspaceDir, { recursive: true });

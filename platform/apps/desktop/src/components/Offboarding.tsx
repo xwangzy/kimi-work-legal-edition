@@ -9,8 +9,12 @@ import { handedLine, memberLabel, offboardArchiveName, offboardingRow, offboardi
 import { transferErrorText } from "../lib/team-matters.ts";
 import { fmtTime } from "../lib/labels.ts";
 import { Select } from "./Select.tsx";
+import { useWorkspace } from "./WorkspaceSwitch.tsx";
 
 export function Offboarding() {
+  // 第 74 批（D-317，U-5）：交接完以后怎么离开——还有没有别的工作空间、云端会不会开个人工作室（旧内核 / 取不到时照原来的说法）
+  const ws = useWorkspace();
+  const how = { back: ws.list?.supported ? (ws.list.workspaces ?? []).some((w) => !w.current && w.status === "active") : null, studio: ws.list?.supported ? ws.list.exit_studio === true : null };
   const [data, setData] = useState<{ matters: OffboardingItem[]; pending: number; personal?: { writing_prefs: boolean; qa_conversations: number } } | null>(null);
   const [personalNote, setPersonalNote] = useState("");
   const [err, setErr] = useState("");
@@ -80,7 +84,7 @@ export function Offboarding() {
         <details ref={ref} onToggle={(e) => (e.target as HTMLDetailsElement).open && !data && void load()}>
           <summary className="muted">要离开团队？离开前在这里把你负责的事项交接好（点开查看）</summary>
           {err && <p className="activate-error">{err}</p>}
-          {data && <p>{offboardingSummary(data)}</p>}
+          {data && <p>{offboardingSummary(data, how)}</p>}
           {data && data.matters.length > 0 && (
             <table className="members-table">
               <thead>
