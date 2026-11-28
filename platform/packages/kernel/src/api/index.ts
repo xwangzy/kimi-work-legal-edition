@@ -6456,7 +6456,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     pendingSig.at = Date.now();
   }
   function pendingSignatureView(id: Identity): ReturnType<typeof pendingSignatureOf> {
-    if (!deps.controlPlane || !shareRelayManageOf(id).can) return null;
+    // 只有律所版（门限 ≥ 2）才可能“别人签了、等我确认”；团队版、没部署中继时不取草稿——kernel.status 不平白多出控制面请求
+    if (!deps.controlPlane || (deps.governance?.adminThreshold() ?? 1) < 2 || !relayConfigured() || !shareRelayManageOf(id).can) return null;
     if (!pendingSig.running && Date.now() - pendingSig.at >= PENDING_SIG_TTL_MS) {
       pendingSig.running = true;
       const cp = deps.controlPlane;

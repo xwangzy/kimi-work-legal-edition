@@ -230,6 +230,11 @@ export class ShareRelaySync {
   // 中继上的墓碑是永久的：记下后本机不再收发这个事项（已出的段丢弃），事项转只读；本机已有内容保留，律师可以自己删本机副本。
 
   private markDeleted(matterId: string): void {
+    // 本机自己删掉的事项（负责人这台电脑）：只停掉取历史，不记“负责人已删除”（那是同事一侧的说法与计数）
+    if (this.lifecycle(matterId) === "purged") {
+      this.d.db.run(`UPDATE relay_matters SET history_state = 'done', history_next_at = NULL WHERE matter_id = ?`, [matterId]);
+      return;
+    }
     if (!this.kv(`deleted:${matterId}`)) this.setKv(`deleted:${matterId}`, JSON.stringify({ at: this.iso() }));
     for (const t of ["relay_outbox", "relay_retry", "relay_blob_wait"]) this.d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
     this.d.db.run(`UPDATE relay_matters SET history_state = 'done', history_next_at = NULL WHERE matter_id = ?`, [matterId]);

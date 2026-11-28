@@ -97,3 +97,11 @@
 - `docs/部署-云端控制台与桌面端对接.md` 第 4.2 节：样例说明与“20 万单位 ≈ 每席每月 80 单”的过时口径更正（20 万单位 = 5,000 万 token ≈ 210 元 ≈ 9 单审合同）。
 - 运维手册 5.1 表后加“v1.9.0 补充”：中继删除 / 容量 / 附加单元，以及“线上已存的套餐目录不随代码变，须在控制台 套餐 改说明”（控制台“经营 → 套餐”逐个改说明，≤ 60 字）。
 - 用例：`services/control-plane/test/b74-relay-deploy.test.ts` 加 D-322 一条；`b62-pricing.test.ts` 迁移“原值留存”的期望随新缺省说明更新。跑过 b62-pricing / b56-cny-pricing / control-plane / b68-personal-usage / b69-usage-page。
+
+## 收尾验证与两处修正
+
+- 回归中发现并修正：
+  1. `kernel.status.share_relay_pending_signature` 在团队版（门限 1）管理员电脑上也在后台取草稿——多出的控制面请求让 `b47-account-disabled-model`（账号停用后由问答当场发现）变成由同步先发现（`source: "sync"`）。改为只在律所版（门限 ≥ 2）、中继已部署、能管理时才取（团队版本来不可能“别人签了等我确认”）。b47 复跑通过。
+  2. 负责人这台电脑自己删掉的事项，取历史时也会碰到 410：只停掉取历史，不记“负责人已删除”（那是同事一侧的记号与计数）。
+- 跑过（本 worktree，`platform/`）：`tsc -p tsconfig.check.json` 与 desktop `tsc --noEmit` 干净；kernel 与改动面相关的 56 个文件（含 b73-team-matters、share-relay 全部 24 个、matter-lifecycle、b74 两个）265 过；control-plane 全部 262 过；relay-api 全部、egress-gate 全部、desktop 全部（758）过；safe-log、privacy-residency 过。其余 kernel 用例见下一行。
+- 已知限制：中继删除时同步重写该租户登记日志（大租户会短暂阻塞事件循环，删除很少发生，v0 可接受）；`compactJournal` 失败不回滚墓碑（内容已删，元数据下次启动补压）。
