@@ -288,6 +288,8 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM document_roles WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM risk_cards WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_facts WHERE matter_id = ?`, [matterId]);
+    // 第 74 批（D9）：事实行的补发记录（只在本机）
+    d.db.run(`DELETE FROM fact_sync_state WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM review_cells WHERE table_id IN (SELECT table_id FROM review_tables WHERE matter_id = ?)`, [matterId]);
     d.db.run(`DELETE FROM review_tables WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM argument_outlines WHERE matter_id = ?`, [matterId]);

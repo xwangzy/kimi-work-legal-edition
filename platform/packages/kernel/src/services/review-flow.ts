@@ -572,8 +572,8 @@ export function collectReviewRows(db: KernelDb, matterId: string, w: string, pus
   for (const r of db.all<Record<string, unknown>>(`SELECT * FROM document_roles WHERE matter_id = ? AND replace(set_at, ' ', 'T') > ?`, [matterId, w])) push("document_roles", String(r.document_version_id), r);
 }
 
-/** 写这一行的人是不是本事项里能写的成员（非只看、未移出）。 */
-function writerMember(db: KernelDb, matterId: string, user: unknown): boolean {
+/** 写这一行的人是不是本事项里能写的成员（非只看、未移出）。第 74 批 D9：事实确认同一口径（services/fact-sync.ts）。 */
+export function writerMember(db: KernelDb, matterId: string, user: unknown): boolean {
   const role = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, String(user ?? "")])?.matter_role;
   return !!role && WRITE_ROLES.has(role);
 }
@@ -585,12 +585,12 @@ export const isoOf = (s: unknown): string => {
   return Number.isFinite(t) ? new Date(t).toISOString() : "";
 };
 /** FX3（SR2-P3-2）：自报的时刻晚于本机时钟 5 分钟以上（时钟快了、或有意写成将来的时刻好一直压过别人）。 */
-const fromFuture = (at: unknown, now = Date.now()) => {
+export const fromFuture = (at: unknown, now = Date.now()): boolean => {
   const t = Date.parse(isoOf(at));
   return !Number.isFinite(t) || t > now + ROW_FUTURE_SKEW_MS;
 };
 /** 较新者胜：时刻更晚，同一时刻按写的人编号。 */
-const newer = (inAt: unknown, inBy: unknown, localAt: unknown, localBy: unknown) => {
+export const newer = (inAt: unknown, inBy: unknown, localAt: unknown, localBy: unknown): boolean => {
   const a = isoOf(inAt);
   const b = isoOf(localAt);
   return a > b || (a === b && String(inBy ?? "") > String(localBy ?? ""));

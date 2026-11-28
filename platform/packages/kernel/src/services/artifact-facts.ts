@@ -14,7 +14,7 @@ export interface FactMark {
   nth: number;
   status: "confirmed" | "proposed";
   /** 同一日期对上的事实行（确认的在前，至多 3 条）。 */
-  facts: { fact_id: string; statement: string; status: "confirmed" | "proposed"; filename: string | null; quote: string | null }[];
+  facts: { fact_id: string; statement: string; status: "confirmed" | "proposed"; filename: string | null; quote: string | null; decided_by: string | null }[];
 }
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -30,8 +30,8 @@ export function dateForms(day: string): string[] {
 }
 
 export function artifactFactMarks(db: KernelDb, matterId: string, text: string): FactMark[] {
-  const rows = db.all<{ fact_id: string; statement: string; status: string; occurred_on: string | null; quote: string | null; filename: string | null }>(
-    `SELECT f.fact_id, f.statement, f.status, f.occurred_on, f.quote, d.filename
+  const rows = db.all<{ fact_id: string; statement: string; status: string; occurred_on: string | null; quote: string | null; filename: string | null; decided_by: string | null }>(
+    `SELECT f.fact_id, f.statement, f.status, f.occurred_on, f.quote, d.filename, CASE f.status WHEN 'confirmed' THEN f.decided_by END AS decided_by
        FROM matter_facts f LEFT JOIN document_versions d ON d.document_version_id = f.document_version_id
       WHERE f.matter_id = ? AND f.status IN ('confirmed','proposed') AND f.occurred_on IS NOT NULL
       ORDER BY CASE f.status WHEN 'confirmed' THEN 0 ELSE 1 END, f.seq`,
@@ -65,7 +65,7 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
       raw: hit,
       nth,
       status: facts.some((f) => f.status === "confirmed") ? "confirmed" : "proposed",
-      facts: facts.slice(0, 3).map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote })),
+      facts: facts.slice(0, 3).map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote, decided_by: f.decided_by ?? null })),
     });
   }
   return out.slice(0, 500);
