@@ -206,7 +206,8 @@ test("事项成员（D-308）：角色只露负责人 / 一起办 / 只看；负
   assert.equal(matterRoleLabel("editor"), "一起办");
   assert.equal(matterRoleLabel("viewer"), "只看");
   assert.equal(matterRoleLabel(null), "成员");
-  assert.deepEqual(MATTER_ROLE_OPTIONS.map((o) => [o.value, o.label]), [["editor", "一起办"], ["viewer", "只看"]], "选择只给两种；负责人转让本批不做");
+  // 第 74 批（D-327）：露出第三种“一起办 · 可签发”（issuer）；复核（reviewer）不露
+  assert.deepEqual(MATTER_ROLE_OPTIONS.map((o) => [o.value, o.label]), [["editor", "一起办"], ["issuer", "一起办 · 可签发"], ["viewer", "只看"]], "选择给三种；负责人转让另有入口");
   const rows = sortMembers([row({ user_id: "x", name: "周律师", departed: true }), row({ user_id: "b", name: "李助理" }), row({ user_id: "me", name: "王律师", is_me: true }), row({ user_id: "o", name: "陈律师", matter_role: "owner" })]);
   assert.deepEqual(rows.map((r) => r.user_id), ["o", "me", "b", "x"]);
   assert.equal(memberName(row({ name: "usr_t_zhou", user_id: "usr_t_zhou" })), "一位同事");

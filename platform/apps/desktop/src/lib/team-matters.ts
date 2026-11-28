@@ -145,12 +145,20 @@ export function avatarOf(name: string | null | undefined): string {
   return n ? [...n][0]! : "同";
 }
 
-/** 事项角色（D-308：只露负责人 / 一起办 / 只看；复核、签发两种另有入口，遇到时照实写）。 */
-export const MATTER_ROLE_LABEL: Readonly<Record<MatterRole, string>> = { owner: "负责人", editor: "一起办", viewer: "只看", reviewer: "复核", issuer: "签发" };
-export const MATTER_ROLE_OPTIONS: readonly { value: "editor" | "viewer"; label: string; hint: string }[] = [
+/**
+ * 事项角色（D-308：负责人 / 一起办 / 只看；第 74 批 D-327 露出第三种“一起办 · 可签发”（issuer）——能复核签发成果、能被交给复核。
+ * 复核（reviewer）在内核里等同一起办，不露；遇到时照实写）。
+ */
+export const MATTER_ROLE_LABEL: Readonly<Record<MatterRole, string>> = { owner: "负责人", editor: "一起办", viewer: "只看", reviewer: "复核", issuer: "一起办 · 可签发" };
+export const MATTER_ROLE_OPTIONS: readonly { value: "editor" | "issuer" | "viewer"; label: string; hint: string }[] = [
   { value: "editor", label: "一起办", hint: "加材料、发起任务、改成果" },
+  { value: "issuer", label: "一起办 · 可签发", hint: "还能复核签发成果；同事可以把成果交给他复核" },
   { value: "viewer", label: "只看", hint: "看材料和成果，不能改" },
 ];
+/** 事项成员页里负责人能改的角色（第 74 批：含“一起办 · 可签发”）。纯函数。 */
+export function roleEditable(role: string | null | undefined): boolean {
+  return role === "editor" || role === "issuer" || role === "viewer";
+}
 export function matterRoleLabel(r: string | null | undefined): string {
   return r && r in MATTER_ROLE_LABEL ? MATTER_ROLE_LABEL[r as MatterRole] : "成员";
 }

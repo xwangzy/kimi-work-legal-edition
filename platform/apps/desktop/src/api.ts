@@ -414,6 +414,8 @@ export interface DerivedTodo {
   artifact_version_id: string | null;
   count: number;
   at: string;
+  /** 第 74 批（D-327）：团队共享事项里交给我复核的同事姓名（本人提交的、个人事项没有；取不到名字为 null）。 */
+  from_name?: string | null;
 }
 export interface TodoList {
   open: TodoRow[];
@@ -1429,9 +1431,14 @@ export const api = {
   listArtifacts: (matterId: string) => invoke<{ artifacts: any[] }>("artifacts.list", { matter_id: matterId }),
 
   // 复核与签发
-  submitReview: (artifactVersionId: string) => invoke("review.submit", { artifact_version_id: artifactVersionId }),
+  /** 提交复核；团队共享事项可带“交给谁复核”（第 74 批 D-327：本事项负责人或可签发成员；不带即第一位负责人）。 */
+  submitReview: (artifactVersionId: string, assignee?: string | null) => invoke<{ status: string; assignee?: string; assignee_name?: string | null; lawyer_note?: string }>("review.submit", { artifact_version_id: artifactVersionId, ...(assignee ? { assignee } : {}) }),
+  /** 第 74 批（D-327）：团队共享事项里待复核的改交给别人 / 撤回复核。 */
+  reassignReview: (artifactVersionId: string, assignee: string) => invoke<{ status: string; assignee: string; assignee_name: string | null }>("review.assign", { artifact_version_id: artifactVersionId, assignee }),
+  withdrawReview: (artifactVersionId: string) => invoke<{ status: string }>("review.withdraw", { artifact_version_id: artifactVersionId }),
   completeness: (artifactVersionId: string) => invoke<any>("review.completeness", { artifact_version_id: artifactVersionId }),
-  approve: (artifactVersionId: string, body: { decision: "approved" | "rejected"; expected_sha256: string; checklist?: Record<string, unknown> }) =>
+  /** note：团队共享事项退回时可写一句意见（≤200 字，随退回同步给提交人）。 */
+  approve: (artifactVersionId: string, body: { decision: "approved" | "rejected"; expected_sha256: string; checklist?: Record<string, unknown>; note?: string }) =>
     invoke<any>("review.approve", { artifact_version_id: artifactVersionId, ...body }),
   deliver: (body: { artifact_version_id: string; action: "download" | "external_send" | "archive"; audience?: string }) => invoke<any>("deliveries.create", body),
   pending: () => invoke<{ pending: any[]; count: number }>("pending.list"),
@@ -2083,7 +2090,8 @@ export interface MatterMemberAddResult {
 export const matterMembers = {
   list: (matterId: string) => invoke<MatterMembersView>("matters.members.list", { matter_id: matterId }),
   add: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
-  setRole: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
+  /** 改角色：一起办 / 一起办 · 可签发（第 74 批 D-327）/ 只看。 */
+  setRole: (matterId: string, userId: string, role: "editor" | "issuer" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
   remove: (matterId: string, userId: string) => invoke<{ matter_id: string; removed: string; name?: string | null; lawyer_note?: string; note?: string }>("matters.members.remove", { matter_id: matterId, user_id: userId }),
   /**
    * 第 74 批（D-314）：把负责人交给同事（内核 matters.owner_transfer）：设对方为负责人 → 交出同步管理 → 本人降为一起办 / 只看。

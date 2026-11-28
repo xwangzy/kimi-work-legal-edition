@@ -12,11 +12,13 @@ import { citationChecklist, citationNeeds, citationsAllowSign, factMarksSummary,
 import { CitationClaims } from "../components/CitationClaims.tsx";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { BusyLabel, ListSkeleton, LoadError, WaitBlock } from "../components/Loading.tsx";
+import { Select } from "../components/Select.tsx";
+import { cannotSignText, defaultReviewer, invalidRecordsText, personName, returnNoteOf, RETURN_NOTE_MAX, reviewerOptions, reviewFlowNote, submitLabel, teamReviewSteps, type ReviewFlowView } from "../lib/review-flow.ts";
 
 /** 正在进行的文件动作（第 51 批）：只让点下的那个按钮显示圆环，其余文件按钮一起禁用，防止连点出多份文件、多条下载留痕。 */
 type FileAction = "download" | "pdf" | "office" | "revise";
-/** 签发区的动作：签发、退回、提交复核各自显示“正在…”。 */
-type SignAction = "approved" | "rejected" | "submit";
+/** 签发区的动作：签发、退回、提交复核（第 74 批：撤回、改交给、登记已发出）各自显示“正在…”。 */
+type SignAction = "approved" | "rejected" | "submit" | "withdraw" | "reassign" | "send";
 
 /** 成果状态 → 律师称呼。 */
 import { reviewSteps } from "../lib/deliverables.ts";
@@ -27,6 +29,7 @@ const STATUS_TEXT: Record<string, string> = {
   draft: "草稿",
   pending_review: "待你复核",
   approved: "已签发",
+  issued: "已发送",
   rejected: "已退回",
   superseded: "已有新版本",
 };
@@ -63,6 +66,9 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
   // 论点未经确认就签发的理由（10-23 拍板）：签发必过项，写进签发记录
   const [outlineReason, setOutlineReason] = useState("");
   const [checked, setChecked] = useState<Set<number>>(new Set());
+  // 第 74 批（D-327）：团队共享事项“交给谁复核”的选择（缺省负责人）与退回时写的一句意见
+  const [reviewer, setReviewer] = useState<string | null>(null);
+  const [returnNote, setReturnNote] = useState("");
   const [preview, setPreview] = useState<{ text: string; office: boolean; error?: string } | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
   const [tokenMap, setTokenMap] = useState<Map<string, string | null>>(new Map());
@@ -147,12 +153,31 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
         nav(`/start/doc-revise/${data.matter_id}`);
       }),
     );
+  const flow: ReviewFlowView | null = data?.review_flow ?? null;
+  const assignee = reviewer ?? defaultReviewer(flow);
   const submitForReview = async () => {
     if (signing) return;
     setSigning("submit");
     setErr("");
     try {
-      await api.submitReview(data.artifact_version_id);
+      const r = await api.submitReview(data.artifact_version_id, flow ? assignee : undefined);
+      if (r.lawyer_note) setNote(r.lawyer_note);
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setSigning(null);
+    }
+  };
+
+  /** 第 74 批（D-327）：团队共享事项的撤回、改交给、登记已发出（都在内核记一条签名记录，随事项同步给同事）。 */
+  const flowAct = async (k: "withdraw" | "reassign" | "send", job: () => Promise<unknown>, done: string) => {
+    if (signing) return;
+    setSigning(k);
+    setErr("");
+    try {
+      await job();
+      setNote(done);
       reload();
     } catch (e) {
       setErr((e as Error).message);
@@ -240,6 +265,8 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
         await api.approve(artifactId, {
           decision,
           expected_sha256: data.sha256,
+          // 团队共享事项退回时的一句意见（随退回同步给提交人）
+          ...(decision === "rejected" && data.review_flow ? { note: returnNoteOf(returnNote) } : {}),
           // 人工核对的勾选只作留痕（不代表系统验证）
           checklist: {
             reviewed_open_items: ack,
@@ -262,12 +289,16 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
         setSigning(null);
       }
     },
-    [signing, artifactId, data, ack, checked, items.length, reload, cneeds, cticks, gapsAck, outlineOpen, outlineReason, placeholders.total, placeholdersAck],
+    [signing, artifactId, data, ack, checked, items.length, reload, cneeds, cticks, gapsAck, outlineOpen, outlineReason, placeholders.total, placeholdersAck, returnNote],
   );
 
   const latest = !!data?.is_latest_version;
   const pending = data?.status === "pending_review";
   const draft = data?.status === "draft";
+  // 第 74 批（D-327）：团队共享事项里本人能不能签发、能不能提交（只看不能）
+  const canSign = !flow || flow.can_sign;
+  const canSubmit = !flow || flow.my_role !== "viewer";
+  const flowNote = flow && data ? reviewFlowNote(data.status, flow) : null;
   const openItems: unknown[] = data?.completeness?.open_items ?? [];
   return (
     <main className="main">
@@ -303,12 +334,12 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
               </button>
             )}
             {/* 第 71 批（区域 8）：顶栏最右给一个主按钮——草稿“提交复核”直接提交；待复核“去签发”滚到签发区（签发须先勾选确认，不在顶栏一键签发） */}
-            {data && draft && latest && (
-              <button className="btn-primary" disabled={busy} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
-                <BusyLabel busy={signing === "submit"} busyText="正在提交…">提交复核</BusyLabel>
+            {data && draft && latest && canSubmit && (
+              <button className="btn-primary" disabled={busy || (!!flow && !assignee)} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
+                <BusyLabel busy={signing === "submit"} busyText="正在提交…">{flow ? submitLabel(flow, assignee) : "提交复核"}</BusyLabel>
               </button>
             )}
-            {data && pending && latest && (
+            {data && pending && latest && canSign && (
               <button
                 className="btn-primary"
                 onClick={() => {
@@ -326,7 +357,7 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
           // 第 55 批：这份文件在“草稿 → 待复核 → 已签发”里走到哪一步（与成果页的流程条同一套阶段），原来只有一行灰字
           <div className="rv-status">
             <ol className="rv-stages" aria-label={`复核进度：${STATUS_TEXT[data.status] ?? "状态未知"}`}>
-              {reviewSteps(data.status).map((st) => (
+              {(flow ? teamReviewSteps(data.status, flow) : reviewSteps(data.status)).map((st) => (
                 <li key={st.key} className={`rv-stage rv-${st.state}`} aria-current={st.state === "now" ? "step" : undefined}>
                   <span className="rv-stage-dot" aria-hidden="true">{st.state === "done" ? <Icon.check /> : null}</span>
                   {st.label}
@@ -334,7 +365,8 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
               ))}
             </ol>
             <span className="rv-version">第 {data.version} 版</span>
-            {draft && <span className="rv-hint">提交复核后才能签发</span>}
+            {draft && !flowNote && <span className="rv-hint">提交复核后才能签发</span>}
+            {flowNote && <span className="rv-hint">{flowNote}</span>}
             {data.status === "superseded" && <span className="rv-hint">已有新版本，这一版只能查看</span>}
           </div>
         )}
@@ -564,19 +596,60 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
                   {outlineReason.trim() !== "" && [...outlineReason.replace(/\s+/g, " ").trim()].length < 4 && <small className="muted">理由至少写 4 个字</small>}
                 </label>
               )}
+              {flow && invalidRecordsText(flow.invalid) && (
+                <div className="banner banner-gray" role="note">
+                  {invalidRecordsText(flow.invalid)}
+                </div>
+              )}
+              {/* 第 74 批（D-327）：团队共享事项“交给谁复核”——草稿时选人提交；待复核时提交人、负责人或可签发的同事可以改交给别人 */}
+              {flow && latest && ((draft && canSubmit) || (pending && flow.can_reassign)) && flow.candidates.length > 0 && (
+                <label className="field review-reason">
+                  <span>{draft ? "交给谁复核" : "改交给"}</span>
+                  <Select
+                    aria-label={draft ? "交给谁复核" : "改交给谁复核"}
+                    value={draft ? (assignee ?? "") : (flow.assignee?.user_id ?? "")}
+                    disabled={busy}
+                    options={reviewerOptions(flow.candidates)}
+                    onChange={(v) => {
+                      if (draft) setReviewer(v);
+                      else void flowAct("reassign", () => api.reassignReview(data.artifact_version_id, v), `已改交给${reviewerOptions(flow.candidates).find((o) => o.value === v)?.label ?? "同事"}复核`);
+                    }}
+                  />
+                </label>
+              )}
+              {flow && flow.candidates.length === 0 && draft && <p className="muted">这个事项里还没有能复核签发的同事：请负责人在事项成员里把一位同事设为“一起办 · 可签发”。</p>}
+              {flow && pending && canSign && (
+                <label className="field review-reason">
+                  <span>退回时写一句意见（可不写；会同步给提交人）</span>
+                  <input value={returnNote} maxLength={RETURN_NOTE_MAX} placeholder="例如：第三条的依据再补一条司法解释" onChange={(e) => setReturnNote(e.target.value)} aria-label="退回意见" />
+                </label>
+              )}
               <label className="review-ack" id="review-sign">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
                 我已实质复核全部内容{openItems.length > 0 ? "与需要确认的事项" : ""}（点选不等于复核，系统会记录这次确认）
               </label>
               <div className="review-actions">
-                <button className="btn-ghost" disabled={busy || !pending} aria-busy={signing === "rejected"} onClick={() => void act("rejected")}>
-                  <BusyLabel busy={signing === "rejected"} busyText="正在退回…">退回</BusyLabel>
-                </button>
-                {draft ? (
-                  <button className="btn-primary" disabled={busy || !latest} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
-                    <BusyLabel busy={signing === "submit"} busyText="正在提交…">提交复核</BusyLabel>
+                {canSign && (
+                  <button className="btn-ghost" disabled={busy || !pending} aria-busy={signing === "rejected"} onClick={() => void act("rejected")}>
+                    <BusyLabel busy={signing === "rejected"} busyText="正在退回…">退回</BusyLabel>
                   </button>
-                ) : (
+                )}
+                {flow && pending && flow.can_withdraw && (
+                  <button className="btn-ghost" disabled={busy} aria-busy={signing === "withdraw"} onClick={() => void flowAct("withdraw", () => api.withdrawReview(data.artifact_version_id), "已撤回复核：回到草稿，同事电脑上的“等你复核”同步后消失")}>
+                    <BusyLabel busy={signing === "withdraw"} busyText="正在撤回…">撤回复核</BusyLabel>
+                  </button>
+                )}
+                {draft ? (
+                  canSubmit && (
+                    <button className="btn-primary" disabled={busy || !latest || (!!flow && !assignee)} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
+                      <BusyLabel busy={signing === "submit"} busyText="正在提交…">{flow ? submitLabel(flow, assignee) : "提交复核"}</BusyLabel>
+                    </button>
+                  )
+                ) : flow && data.status === "approved" && data.audience !== "internal" ? (
+                  <button className="btn-primary" disabled={busy} aria-busy={signing === "send"} onClick={() => void flowAct("send", () => api.deliver({ artifact_version_id: data.artifact_version_id, action: "external_send" }), "已登记为已发出：同事电脑上同步显示“已发送”")} title="本产品不替你发送：在邮件或微信里发给客户后点这里登记">
+                    <BusyLabel busy={signing === "send"} busyText="正在登记…">登记已发出</BusyLabel>
+                  </button>
+                ) : !canSign ? null : (
                   <button className="btn-primary" disabled={busy || !pending || !ack || !latest || !citationsAllowSign(cneeds, cticks) || (gaps > 0 && !gapsAck) || (placeholders.total > 0 && !placeholdersAck) || (outlineOpen && [...outlineReason.replace(/\s+/g, " ").trim()].length < 4)} aria-busy={signing === "approved"} onClick={() => void act("approved")}>
                     <BusyLabel busy={signing === "approved"} busyText="正在签发…">确认签发</BusyLabel>
                   </button>
@@ -587,8 +660,16 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
                 </button>
               </div>
               {/* 复核人署名（Astra M-2）：签发前显示本人，签发后显示签发人与时刻；复核完成不代表合同已签署或建议必然适用 */}
+              {flow && pending && !canSign && <p className="muted">{cannotSignText(flow)}</p>}
               <p className="muted review-signer">
-                {data.approved_by
+                {/* 第 74 批（D-327）：团队共享事项按同步过来的记录写签发人与复核人（核对不通过的签发不算） */}
+                {flow
+                  ? flow.approved_by
+                    ? `签发人：${personName(flow.approved_by)}（${fmtTime(flow.approved_at)}）。${data.approved_by?.outline_unconfirmed_reason ? `不确认论点就签发的理由：${data.approved_by.outline_unconfirmed_reason}。` : ""}`
+                    : pending && flow.assignee
+                      ? `复核人：${personName(flow.assignee)}。`
+                      : ""
+                  : data.approved_by
                   ? `签发人：${data.approved_by.name ?? "本所其他成员"}（${fmtTime(data.approved_by.at)}）。${data.approved_by.outline_unconfirmed_reason ? `不确认论点就签发的理由：${data.approved_by.outline_unconfirmed_reason}。` : ""}`
                   : data.rejected_by
                     ? `退回人：${data.rejected_by.name ?? "本所其他成员"}（${fmtTime(data.rejected_by.at)}）。`
