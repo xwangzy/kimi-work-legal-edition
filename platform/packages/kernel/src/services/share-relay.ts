@@ -1101,32 +1101,48 @@ export class ShareRelaySync {
     const ready = this.readySegments();
     const before = new Map<string, number>();
     for (const r of ready) if (!before.has(r.seg.header.matter_id)) before.set(r.seg.header.matter_id, this.myEpochs(r.seg.header.matter_id)?.max ?? 0);
-    for (const r of ready) {
-      // 首次收到的事项只从中继上的控制成员签发的段引导（第三轮复核 S11A-29；控制成员由取历史得知，未知前先延后）
-      const res = syncImport(this.d, {
-        shareDir: r.dir,
-        bootstrapController: (mid) => this.d.db.get<{ controller: string | null }>(`SELECT controller FROM relay_matters WHERE matter_id = ?`, [mid])?.controller ?? null,
-      });
-      report.applied += res.segmentsApplied;
-      const x = res.dispositions.find((d) => d.segment_id === r.sid);
-      if (x?.outcome === "no_key") {
-        // 摄取时仍解不开（理论上不发生）：退回收件目录
-        const back = join(this.inbox, this.d.tenantId, "segments", r.seg.header.device_id, `${r.sid}.seg`);
-        mkdirSync(dirname(back), { recursive: true });
-        renameSync(r.path, back);
+    const hold = (r: (typeof ready)[number]) => {
+      // 摄取中途出错（依赖的行还没到等）：留着下次再试，30 天后丢弃
+      report.held += 1;
+      if (this.now() - statSync(r.path).mtimeMs > RELAY_HOLD_MS) {
         rmSync(r.dir, { recursive: true, force: true });
-        continue;
+        report.dropped += 1;
       }
-      if (x?.outcome === "deferred") {
-        // 摄取中途出错（依赖的行还没到等）：留着下次再试，30 天后丢弃
-        report.held += 1;
-        if (this.now() - statSync(r.path).mtimeMs > RELAY_HOLD_MS) {
+    };
+    // 第 74 批：本轮延后的段（依赖同一轮里排在后面的另一台电脑的段，例如同事的签发先于甲的成果到达）在本轮有段收下之后再试一次，
+    // 不必等下一个同步周期
+    let queue = ready;
+    for (let pass = 0; pass < 2 && queue.length > 0; pass++) {
+      const appliedBefore = report.applied;
+      const again: typeof ready = [];
+      for (const r of queue) {
+        // 首次收到的事项只从中继上的控制成员签发的段引导（第三轮复核 S11A-29；控制成员由取历史得知，未知前先延后）
+        const res = syncImport(this.d, {
+          shareDir: r.dir,
+          bootstrapController: (mid) => this.d.db.get<{ controller: string | null }>(`SELECT controller FROM relay_matters WHERE matter_id = ?`, [mid])?.controller ?? null,
+        });
+        report.applied += res.segmentsApplied;
+        const x = res.dispositions.find((d) => d.segment_id === r.sid);
+        if (x?.outcome === "no_key") {
+          // 摄取时仍解不开（理论上不发生）：退回收件目录
+          const back = join(this.inbox, this.d.tenantId, "segments", r.seg.header.device_id, `${r.sid}.seg`);
+          mkdirSync(dirname(back), { recursive: true });
+          renameSync(r.path, back);
           rmSync(r.dir, { recursive: true, force: true });
-          report.dropped += 1;
+          continue;
         }
-        continue;
+        if (x?.outcome === "deferred") {
+          if (pass === 0) again.push(r);
+          else hold(r);
+          continue;
+        }
+        rmSync(r.dir, { recursive: true, force: true });
       }
-      rmSync(r.dir, { recursive: true, force: true });
+      if (pass === 0 && report.applied === appliedBefore) {
+        for (const r of again) hold(r);
+        break;
+      }
+      queue = again;
     }
     // 本机新得到面向自己的包裹（新纪元，或被移出后又加回）：该事项重取全部历史（复核 S11B-05）
     for (const [mid, prevMax] of before) {

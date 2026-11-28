@@ -1373,3 +1373,18 @@ export function chainSummary(
     control_to: v.controlTo,
   };
 }
+
+/**
+ * 第 74 批（V48，D-327）：某人在给定链头的因果过去里的角色——复核签发事件（提交、退回、签发）写下作者当时本机的链头，
+ * 接收方按它判断“签的时候是不是负责人 / 可签发”（与到达顺序无关）。链头本机还没有、或不是有效事件 → known = false（先不算）。
+ */
+export function roleAtHeads(view: ChainView, heads: readonly string[], user: string): { known: boolean; role: string | null } {
+  if (!view.root || heads.length === 0) return { known: false, role: null };
+  const past = new Set<string>();
+  for (const h of heads) {
+    if (view.status.get(h)?.s !== "valid") return { known: false, role: null };
+    past.add(h);
+    for (const a of view.anc.get(h) ?? []) past.add(a);
+  }
+  return { known: true, role: project(view.valid.filter((e) => past.has(e.id)), view.anc).get(user)?.role ?? null };
+}

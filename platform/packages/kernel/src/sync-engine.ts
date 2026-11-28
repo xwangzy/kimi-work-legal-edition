@@ -44,6 +44,7 @@ import {
   storeIncomingEvents,
   writeAnchor,
 } from "./member-log.ts";
+import { REVIEW_SYNC_TABLES, applyReviewRow, collectReviewRows, reconcileArtifactStatus } from "./services/review-flow.ts";
 
 export interface SyncDeps {
   db: KernelDb;
@@ -222,6 +223,8 @@ function collectRows(deps: SyncDeps, matterId: string, deviceId: string, lamport
   // IM 意向（审批请求到节点执行）；IM 绑定（发送人↔成员，跨工作区同构）
   for (const r of db.all(`SELECT * FROM im_intents WHERE tenant_id = ? AND created_at > ?`, [tenantId, w])) push("im_intents", (r as any).intent_id, r as Record<string, unknown>);
   for (const r of db.all(`SELECT * FROM im_bindings WHERE tenant_id = ?`, [tenantId])) push("im_bindings", `${(r as any).platform}|${(r as any).im_user_id}`, r as Record<string, unknown>);
+  // 第 74 批（D-327、F-5）：复核事件、对外发出登记（元数据）、引用确认、论点确认、材料用途——规则见 services/review-flow.ts
+  collectReviewRows(db, matterId, w, push);
   return rows;
 }
 
@@ -589,7 +592,7 @@ function stampOrigin(db: KernelDb, table: string, pk: string, device: string, la
 }
 
 
-function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult["conflicts"]; warnings: string[]; matterId: string; segDeviceId: string; bodyRows: SyncRow[]; bootstrap: boolean }): boolean {
+function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult["conflicts"]; warnings: string[]; matterId: string; segDeviceId: string; bodyRows: SyncRow[]; bootstrap: boolean; segMember?: string }): boolean {
   const { db, keyctx } = deps;
   const table = r.t;
   const row = r.row as any;
@@ -604,6 +607,8 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
     return res.changes > 0;
   }
   if (table === "artifact_versions") return applyArtifact(deps, r, ctx);
+  // 第 74 批（D-327、F-5）：复核签发与材料用途的几张表（核验与合并规则在 services/review-flow.ts）
+  if (REVIEW_SYNC_TABLES.has(table)) return applyReviewRow(deps, r, { matterId: ctx.matterId, segMember: ctx.segMember ?? null, warnings: ctx.warnings });
   // 成员行由 applyMemberRows 按因果顺序整批处理（第四轮复核 S11A-35/S11B-35）
   if (table === "matter_members") return false;
   // 这些表只做插入（不可变/行级删除随轮换语义在 G1）：存在即跳过
@@ -967,6 +972,8 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
     .sort((a, b) => a.seg.header.from_lamport - b.seg.header.from_lamport || a.seg.header.device_id.localeCompare(b.seg.header.device_id) || a.seg.header.segment_id.localeCompare(b.seg.header.segment_id));
 
   const touchedChain = new Set<string>();
+  // 收下了内容的团队事项：段处理完后按复核记录推算一次成果状态（第 74 批 D-327）
+  const touchedReview = new Set<string>();
   for (const cand of parsed) {
     const seg = cand.seg;
     const h = seg.header;
@@ -1070,6 +1077,8 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       bodyRows: rows,
       // 首同步判定以本段之前的本机状态为准（段内 matters 行落地不改变引导口径）
       bootstrap: !db.get(`SELECT 1 AS x FROM matters WHERE matter_id = ?`, [h.matter_id]),
+      // 段签发设备的成员（证书已核）：可改的复核行只收本人从自己电脑发出的（第 74 批）
+      segMember: cert.memberId,
     };
     // 整段回滚时，本段计入的条数与告警一并撤回（第五轮复核 S11B-45e）
     const mark = { rows: result.rowsApplied, conflicts: result.conflicts.length, warnings: result.originConflicts.length };
@@ -1227,11 +1236,21 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       throw e;
     }
     result.segmentsApplied += 1;
+    touchedReview.add(h.matter_id);
     out("applied");
     } catch {
       // BootstrapDeferred 与其他摄取异常一样：整段回滚、延后
       result.segmentsSkipped += 1;
       out("deferred");
+    }
+  }
+  // 第 74 批（D-327）：成果状态在本机按复核事件、签发与已发出推算（成果行本身不变；状态只在本机）
+  for (const mid of touchedReview) {
+    try {
+      const rc = db.tx(() => reconcileArtifactStatus(deps, mid));
+      if (rc.invalid > 0) result.originConflicts.push(`review_invalid:${mid}（${rc.invalid} 条签发或复核记录核对不通过，未计入）`);
+    } catch (e) {
+      result.originConflicts.push(`review_reconcile_failed:${mid}（${e instanceof Error ? e.message : String(e)}）`);
     }
   }
   // 链的自动处置（吊销标记、补轮换、告警）：在每段的事务之外做

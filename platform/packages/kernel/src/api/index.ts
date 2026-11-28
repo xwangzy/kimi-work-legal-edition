@@ -95,6 +95,7 @@ import { restoreArtifactBytes } from "../services/export-restore.ts";
 import { decideOutline, hasOutlineUnconfirmed, listOutlines, outlineFactsToConfirm, outlineUnconfirmedReason, refreshOutlineFacts, scrubOutlineFacts } from "../services/argument-outlines.ts";
 import { addColumn, cellContext, createTable, decideCell, draftFromTable, exportTable, getTable, ledgerReminderCandidates, listTables, pushCellsToFacts, removeColumn, TABLE_TEMPLATES } from "../services/review-tables.ts";
 import { createTodo, deleteTodo, derivedTodos, listTodos, updateTodo } from "../services/matter-todos.ts";
+import { deriveReviewFlow, headsNow, isTeamMatter, markLocalWrite, nextReviewSeq, reconcileArtifactStatus, reviewNoteOf, signDelivery, SIGN_ROLES, writeReviewEvent } from "../services/review-flow.ts";
 import { triageMatter } from "../services/material-triage.ts";
 import { findHits, getTemplate, HIT_KIND_TEXT, listTemplates, matchClauses, prepareTemplate, removeTemplate, replaceHits, saveTemplate, TEMPLATE_CONTRACT_TYPES, TEMPLATE_PLACEHOLDER, textHits } from "../services/firm-templates.ts";
 import { holidaySource } from "../tools/tools/cn-holidays.ts";
@@ -1102,7 +1103,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
       // 事项列表“进展”与“最近活动”（v9.2 §4.4；Y4 M-1）：待签发的成果数、最近一次任务/材料/成果的时间
       const pendingReview = new Map<string, number>();
-      for (const r of db.all<{ matter_id: string; n: number }>(`SELECT matter_id, COUNT(*) AS n FROM artifact_versions WHERE tenant_id = ? AND status = 'pending_review' GROUP BY matter_id`, [id.tenantId])) pendingReview.set(r.matter_id, r.n);
+      // 第 74 批（D-327）：团队共享事项里交给别人复核的不算“待你复核”
+      for (const r of db.all<{ matter_id: string; n: number }>(
+        `SELECT a.matter_id, COUNT(*) AS n FROM artifact_versions a LEFT JOIN artifact_review_state rs ON rs.artifact_version_id = a.artifact_version_id
+          WHERE a.tenant_id = ? AND a.status = 'pending_review' AND (rs.assignee_id IS NULL OR rs.assignee_id = ?) GROUP BY a.matter_id`,
+        [id.tenantId, id.userId],
+      ))
+        pendingReview.set(r.matter_id, r.n);
       const samples = new Set(db.all<{ matter_id: string }>(`SELECT matter_id FROM sample_matters WHERE removed_at IS NULL`, []).map((r) => r.matter_id));
       const lastAt = new Map<string, string>();
       const bump = (mid: string, at: string | null) => {
@@ -1524,7 +1531,15 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       requireMatterWriter(db, doc.matter_id, id);
       const role = p?.role ?? null;
       if (role !== null && role !== "ours" && role !== "theirs" && role !== "reference") throw validation("用途须为 ours / theirs / reference 或 null");
-      if (role === null) db.run(`DELETE FROM document_roles WHERE document_version_id = ?`, [docId]);
+      // 第 74 批（F-5）：团队共享事项里改用途随同步给同事（较新者为准）；清除记为空用途的一行（同事那边也清掉）。个人事项照旧
+      if (isTeamMatter(db, doc.matter_id)) {
+        db.run(
+          `INSERT INTO document_roles (document_version_id, matter_id, role, set_by, set_at) VALUES (?,?,?,?,?)
+           ON CONFLICT (document_version_id) DO UPDATE SET role = excluded.role, set_by = excluded.set_by, set_at = excluded.set_at`,
+          [docId, doc.matter_id, role, id.userId, new Date().toISOString()],
+        );
+        markLocalWrite(db, "document_roles", docId);
+      } else if (role === null) db.run(`DELETE FROM document_roles WHERE document_version_id = ?`, [docId]);
       else
         db.run(
           `INSERT INTO document_roles (document_version_id, matter_id, role, set_by) VALUES (?,?,?,?)
@@ -2592,10 +2607,22 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           WHERE a.matter_id = ? ORDER BY a.kind, a.version DESC`,
         [matterId],
       );
+      // 第 74 批（D-327）：团队共享事项的复核进度（交给谁、谁提交、谁签发；本机按事件推算的缓存）
+      const flows = isTeamMatter(db, matterId)
+        ? new Map(db.all<{ artifact_version_id: string; assignee_id: string | null; submitted_by: string | null; approved_by: string | null; sent_by: string | null; sent_at: string | null }>(`SELECT artifact_version_id, assignee_id, submitted_by, approved_by, sent_by, sent_at FROM artifact_review_state WHERE matter_id = ?`, [matterId]).map((f) => [f.artifact_version_id, f]))
+        : null;
+      const nameOf = (u: string | null) => (u ? (u === id.userId ? "你" : (realNameOf(u, id.tenantId) ?? null)) : null);
       // 交付件按内容命名（UIUX 增量评审 D-2）：Markdown/文本成果取第一行标题（令牌形态，界面还原代号）；成果不可变，按版本缓存
       return {
         // version 为这份文件的第几版、is_latest 为是否最新（v9.4 第 25 批：按同一份文件，不按种类）
-        artifacts: withFileVersions(db, matterId, rows as any[]).map(({ storage_uri, lineage: _l, ...r }) => ({ ...r, title: artifactTitle(String(r.artifact_version_id), String(r.filename), String(storage_uri)) })),
+        artifacts: withFileVersions(db, matterId, rows as any[]).map(({ storage_uri, lineage: _l, ...r }) => {
+          const f = flows?.get(String(r.artifact_version_id));
+          return {
+            ...r,
+            title: artifactTitle(String(r.artifact_version_id), String(r.filename), String(storage_uri)),
+            ...(f ? { review: { assignee_name: nameOf(f.assignee_id), assignee_is_me: f.assignee_id === id.userId, submitted_by_name: nameOf(f.submitted_by), approved_by_name: nameOf(f.approved_by), sent_by_name: nameOf(f.sent_by), sent_at: f.sent_at } } : {}),
+          };
+        }),
       };
     },
 
@@ -2782,9 +2809,53 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
       requireMatterWriter(db, art.matter_id, id);
       if (art.status !== "draft") throw new DomainError("conflict", `当前状态 ${art.status} 不能提交复核`, 409);
+      // 第 74 批（D-327）：团队共享事项“交给谁复核”——写一条设备签名的提交事件，随事项同步；对方电脑按事件推算出“等你复核”
+      if (isTeamMatter(db, art.matter_id)) {
+        const assignee = reviewAssignee(art.matter_id, p?.assignee, id);
+        db.tx(() => {
+          writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "submit", author: id.userId, assignee });
+          db.run(`UPDATE artifact_versions SET status = 'pending_review' WHERE artifact_version_id = ? AND status = 'draft'`, [art.artifact_version_id]);
+          reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
+        });
+        audit(db, id, "artifact.submit_review", "artifact", art.artifact_version_id, sha256Hex(JSON.stringify({ assignee })), keyctx);
+        const who = assignee === id.userId ? "你自己" : (realNameOf(assignee, id.tenantId) ?? "同事");
+        return { artifact_version_id: art.artifact_version_id, status: "pending_review", assignee, assignee_name: realNameOf(assignee, id.tenantId), lawyer_note: `已交给${who}复核：同步后会出现在${assignee === id.userId ? "你的" : "他的"}待办里` };
+      }
       db.run(`UPDATE artifact_versions SET status = 'pending_review' WHERE artifact_version_id = ? AND status = 'draft'`, [art.artifact_version_id]);
       audit(db, id, "artifact.submit_review", "artifact", art.artifact_version_id, undefined, keyctx);
       return { artifact_version_id: art.artifact_version_id, status: "pending_review" };
+    },
+    /** 第 74 批（D-327）：团队共享事项里待复核的成果改交给另一位负责人或可签发成员（提交人、负责人或可签发成员）。 */
+    "review.assign": (p, id) => {
+      const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
+      requireMatterWriter(db, art.matter_id, id);
+      if (!isTeamMatter(db, art.matter_id)) throw validation("只有团队共享事项能改交给同事复核", { reason: "not_team" });
+      if (art.status !== "pending_review") throw new DomainError("conflict", "这份成果现在不是待复核：不能改交给别人", 409);
+      const flow = deriveReviewFlow(chainDeps(id), art);
+      if (flow.submitted_by !== id.userId && !issuerNow(art.matter_id, id)) throw forbidden("只有提交复核的人、负责人或可签发的同事能改交给别人");
+      const assignee = reviewAssignee(art.matter_id, p?.assignee, id);
+      db.tx(() => {
+        writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "assign", author: id.userId, assignee });
+        reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
+      });
+      audit(db, id, "artifact.review_assign", "artifact", art.artifact_version_id, sha256Hex(JSON.stringify({ assignee })), keyctx);
+      return { artifact_version_id: art.artifact_version_id, status: "pending_review", assignee, assignee_name: realNameOf(assignee, id.tenantId) };
+    },
+    /** 第 74 批（D-327）：团队共享事项里撤回复核（提交人、负责人或可签发成员）：回到草稿，同事电脑上的“等你复核”随之消失。 */
+    "review.withdraw": (p, id) => {
+      const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
+      requireMatterWriter(db, art.matter_id, id);
+      if (!isTeamMatter(db, art.matter_id)) throw validation("只有团队共享事项能撤回复核", { reason: "not_team" });
+      if (art.status !== "pending_review") throw new DomainError("conflict", "这份成果现在不是待复核：没有可撤回的提交", 409);
+      const flow = deriveReviewFlow(chainDeps(id), art);
+      if (flow.submitted_by !== id.userId && !issuerNow(art.matter_id, id)) throw forbidden("只有提交复核的人、负责人或可签发的同事能撤回");
+      db.tx(() => {
+        writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "withdraw", author: id.userId });
+        db.run(`UPDATE artifact_versions SET status = 'draft' WHERE artifact_version_id = ? AND status = 'pending_review'`, [art.artifact_version_id]);
+        reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
+      });
+      audit(db, id, "artifact.review_withdraw", "artifact", art.artifact_version_id, undefined, keyctx);
+      return { artifact_version_id: art.artifact_version_id, status: "draft" };
     },
 
     /**
@@ -2877,6 +2948,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             return null;
           }
         })(),
+        // 第 74 批（D-327）：团队共享事项的复核进度（谁提交、交给谁、谁签发、谁发出；按事件推算）；个人事项为 null
+        review_flow: reviewFlowOut(art, id),
         approved_by: (() => {
           const a = db.get<{ approver_id: string; created_at: string; checklist: string | null }>(`SELECT approver_id, created_at, checklist FROM approvals WHERE artifact_version_id = ? AND decision = 'approved' ORDER BY created_at DESC LIMIT 1`, [art.artifact_version_id]);
           // 不确认论点就签发的理由（10-23 拍板“理由进签发记录”；v9.4 第 25 批走查：记下了却没处显示）
@@ -2942,6 +3015,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
            ON CONFLICT (artifact_version_id, cite_key) DO UPDATE SET decision = excluded.decision, decided_by = excluded.decided_by, decided_at = excluded.decided_at`,
           [art.artifact_version_id, key, decision, id.userId, new Date().toISOString()],
         );
+      // 第 74 批（D-327）：团队共享事项里改过的确认照常经同步发给同事（经同步收下的同一行原本不再发出）
+      if (isTeamMatter(db, art.matter_id)) markLocalWrite(db, "citation_decisions", `${art.artifact_version_id}|${key}`);
       audit(db, id, "citation.decided", "artifact_version", art.artifact_version_id, sha256Hex(JSON.stringify({ decision })), keyctx);
       return { citations: artifactCitationsFor(db, blobs, lawdb, art as any) };
     },
@@ -3033,7 +3108,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         }
         const completenessHash = sha256B64(canonicalJson(checklistObj));
         const keyEpoch = currentTenantEpoch(db, id.tenantId);
+        // 第 74 批（D-327）：团队共享事项的签发另带本机成员链链头（同事电脑按它核“签的时候是不是负责人 / 可签发”）与复核序号
+        const team = isTeamMatter(db, art.matter_id);
+        const teamFields = team ? { chain_heads: headsNow(chainDeps(id), art.matter_id), review_seq: nextReviewSeq(db, art.artifact_version_id) } : {};
         const signedPayload = canonicalJson({
+          ...teamFields,
           approval_id: approvalId,
           artifact_version_id: art.artifact_version_id,
           artifact_sha256: art.sha256,
@@ -3063,6 +3142,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           );
           db.run(`UPDATE artifact_versions SET status = 'approved' WHERE artifact_version_id = ?`, [art.artifact_version_id]);
           keyctx.signer.append({ kind: "approval", refId: approvalId, matterId: art.matter_id, type: "approval.signed", payloadHash: sha256B64(signedPayload) });
+          if (team) reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
         });
         audit(db, id, `artifact.${decision}`, "artifact", art.artifact_version_id, art.sha256, keyctx);
         return {
@@ -3078,12 +3158,20 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
 
       // 退回：维持批准记录形态（不签名）
-      db.run(
-        `INSERT INTO approvals (approval_id, artifact_version_id, artifact_sha256, approver_id, decision, audience, assurance_level, checklist)
-         VALUES (?,?,?,?,?,?,?,?)`,
-        [approvalId, art.artifact_version_id, art.sha256, id.userId, decision, art.audience, "approval_record", checklist],
-      );
-      db.run(`UPDATE artifact_versions SET status = 'draft' WHERE artifact_version_id = ?`, [art.artifact_version_id]);
+      // 第 74 批（D-327）：团队共享事项另写一条设备签名的“退回”事件（可带一句意见，≤200 字），随事项同步——提交人电脑上随之回到草稿
+      const teamReturn = isTeamMatter(db, art.matter_id);
+      db.tx(() => {
+        db.run(
+          `INSERT INTO approvals (approval_id, artifact_version_id, artifact_sha256, approver_id, decision, audience, assurance_level, checklist)
+           VALUES (?,?,?,?,?,?,?,?)`,
+          [approvalId, art.artifact_version_id, art.sha256, id.userId, decision, art.audience, "approval_record", checklist],
+        );
+        db.run(`UPDATE artifact_versions SET status = 'draft' WHERE artifact_version_id = ?`, [art.artifact_version_id]);
+        if (teamReturn) {
+          writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "return", author: id.userId, note: reviewNoteOf(p?.note) });
+          reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
+        }
+      });
       audit(db, id, `artifact.${decision}`, "artifact", art.artifact_version_id, art.sha256, keyctx);
       return {
         approval_id: approvalId,
@@ -3200,6 +3288,20 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         linkedApprovalId = (ap as any).approval_id;
       }
       const deliveryId = newId("delivery");
+      // 第 74 批（D-327）：团队共享事项的对外发出由登记人设备签名，元数据随事项同步（note 不同步）——同事电脑上显示“已发送（谁，何时）”
+      if (action === "external_send" && isTeamMatter(db, art.matter_id)) {
+        const at = new Date().toISOString();
+        const sig = signDelivery(chainDeps(id), { delivery_id: deliveryId, matter_id: art.matter_id, artifact_version_id: art.artifact_version_id, package_sha256: art.sha256, audience, action, approval_id: linkedApprovalId, actor: id.userId, at });
+        db.tx(() => {
+          db.run(
+            `INSERT INTO deliveries (delivery_id, artifact_version_id, tenant_id, matter_id, audience, package_sha256, action, approval_id, actor_id, note, created_at, signer_device_id, signature, signed_payload)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            [deliveryId, art.artifact_version_id, id.tenantId, art.matter_id, audience, art.sha256, action, linkedApprovalId, id.userId, String(p?.note ?? ""), at, sig.signer_device_id, sig.signature, sig.signed_payload],
+          );
+          reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
+        });
+        return { delivery_id: deliveryId, action, package_sha256: art.sha256, status: "issued" };
+      }
       db.run(
         `INSERT INTO deliveries (delivery_id, artifact_version_id, tenant_id, matter_id, audience, package_sha256, action, approval_id, actor_id, note)
          VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -3389,14 +3491,18 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "pending.list": (_p, id) => {
       const rows = db.all(
         `SELECT av.artifact_version_id, av.kind, av.filename, av.version, av.status, av.created_at,
-                m.matter_id, m.title AS matter_title
+                m.matter_id, m.title AS matter_title, rs.submitted_by
            FROM artifact_versions av JOIN matters m ON m.matter_id = av.matter_id
            JOIN matter_members mm ON mm.matter_id = av.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
+           LEFT JOIN artifact_review_state rs ON rs.artifact_version_id = av.artifact_version_id
           WHERE av.tenant_id = ? AND av.status = 'pending_review'
+            -- 第 74 批（D-327）：团队共享事项只给被指派的那位（个人事项与没有复核记录的照旧）
+            AND (rs.assignee_id IS NULL OR rs.assignee_id = ?)
           ORDER BY av.created_at ASC LIMIT 100`,
-        [id.userId, id.tenantId],
-      );
-      return { pending: rows, count: rows.length };
+        [id.userId, id.tenantId, id.userId],
+      ) as { submitted_by: string | null }[];
+      const pending = rows.map(({ submitted_by, ...r }) => ({ ...r, submitted_by_name: submitted_by && submitted_by !== id.userId ? realNameOf(submitted_by, id.tenantId) : null }));
+      return { pending, count: pending.length };
     },
 
     // ─── 数据去向（§15.2 egress.records：只读） ───
@@ -3815,6 +3921,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         return { outline: ids.length > 0 ? (listOutlines(db, matter.matter_id, { run_id: o.run_id ?? undefined }).find((x) => x.outline_id === o.outline_id) ?? o) : o, factIds: ids };
       });
       for (const fid of factIds) audit(db, id, "fact.decided", "fact", fid, sha256Hex(JSON.stringify({ status: "confirmed", via: "outline" })), keyctx);
+      // 第 74 批（D-327）：团队共享事项里论点的确认随同步发给同事
+      if (matter.collab_scope === "team") markLocalWrite(db, "argument_outlines", outline.outline_id);
       // 审计只记提纲号与留删计数（不记论点文字）
       const d = outline.decisions ?? [];
       audit(db, id, "outline.confirmed", "argument_outline", outline.outline_id, sha256Hex(JSON.stringify({ kept: d.filter((x) => x.keep).length, dropped: d.filter((x) => !x.keep).length, edited: d.filter((x) => x.claim).length, facts_confirmed: factIds.length })), keyctx);
@@ -3836,7 +3944,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     },
     "todos.list": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
-      return { ...listTodos(db, matter.matter_id), derived: derivedTodos(db, matter.matter_id) };
+      return { ...listTodos(db, matter.matter_id), derived: derivedTodos(db, matter.matter_id, { userId: id.userId, nameOf: (u) => realNameOf(u, id.tenantId) }) };
     },
     "todos.create": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
@@ -5810,11 +5918,82 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   function requireIssuerRole(db2: KernelDb, matterId: string, id: Identity): string {
-    const row = db2.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ?`, [matterId, id.userId]);
+    // 第 74 批：已被移出的成员不能签发（原来没看 removed_at）
+    const row = db2.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, id.userId]);
     const role = row?.matter_role;
     if (!role) throw forbidden("你不是该事项成员");
     if (!["owner", "issuer"].includes(role)) throw forbidden("签发需要事项签发人/负责人角色（经办律师可申请签发）");
     return role;
+  }
+
+  /** 第 74 批（D-327）：本人此刻在这个事项里是不是负责人或可签发（不抛错）。 */
+  function issuerNow(matterId: string, id: Identity): boolean {
+    try {
+      requireIssuerRole(db, matterId, id);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 第 74 批（D-327）：团队共享事项的复核人候选——本事项在册的负责人与可签发成员（已离开团队的不算），负责人在前。
+   * 名字取同事名单（缓存），再取本机记的姓名；取不到为 null（界面写“本所同事”）。
+   */
+  function reviewCandidates(matterId: string, id: Identity): { user_id: string; name: string | null; role: string; is_me: boolean }[] {
+    const roster = cachedRoster(id)?.members ?? [];
+    const left = new Set(roster.filter((m) => m.status !== "active").map((m) => m.user_id));
+    return db
+      .all<{ user_id: string; matter_role: string }>(
+        `SELECT user_id, matter_role FROM matter_members WHERE matter_id = ? AND removed_at IS NULL AND matter_role IN ('owner','issuer')
+          ORDER BY CASE matter_role WHEN 'owner' THEN 0 ELSE 1 END, added_at, user_id`,
+        [matterId],
+      )
+      .filter((r) => r.user_id !== "node_service" && !left.has(r.user_id))
+      .map((r) => ({ user_id: r.user_id, name: realNameOf(r.user_id, id.tenantId), role: r.matter_role, is_me: r.user_id === id.userId }));
+  }
+
+  /** 第 74 批（D-327）：复核页的团队复核进度（个人事项 null）。 */
+  function reviewFlowOut(art: { artifact_version_id: string; matter_id: string; sha256: string; status: string }, id: Identity): Record<string, unknown> | null {
+    if (!isTeamMatter(db, art.matter_id)) return null;
+    const f = deriveReviewFlow(chainDeps(id), art);
+    const who = (u: string | null) => (u ? { user_id: u, name: realNameOf(u, id.tenantId), is_me: u === id.userId } : null);
+    const myRole = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [art.matter_id, id.userId])?.matter_role ?? null;
+    const cands = reviewCandidates(art.matter_id, id);
+    const mine = f.submitted_by === id.userId || SIGN_ROLES.has(myRole ?? "");
+    return {
+      team: true,
+      my_role: myRole,
+      can_sign: SIGN_ROLES.has(myRole ?? ""),
+      candidates: cands,
+      default_assignee: cands[0]?.user_id ?? null,
+      submitted_by: who(f.submitted_by),
+      submitted_at: f.submitted_at,
+      assignee: who(f.assignee_id),
+      approved_by: who(f.approved_by),
+      approved_at: f.approved_at,
+      returned_by: who(f.returned_by),
+      returned_at: f.returned_at,
+      return_note: f.return_note,
+      withdrawn_by: who(f.withdrawn_by),
+      sent_by: who(f.sent_by),
+      sent_at: f.sent_at,
+      // 核对不通过、没计入的签发或复核记录条数（伪造、签的人当时不是负责人 / 可签发等），已记同步告警
+      invalid: f.invalid.length,
+      pending: f.pending,
+      can_reassign: art.status === "pending_review" && mine && myRole !== "viewer",
+      can_withdraw: art.status === "pending_review" && mine && myRole !== "viewer",
+    };
+  }
+
+  /** 交给谁复核：须是候选之一；没给时取第一位负责人。 */
+  function reviewAssignee(matterId: string, raw: unknown, id: Identity): string {
+    const cands = reviewCandidates(matterId, id);
+    if (cands.length === 0) throw new DomainError("conflict", "这个事项里没有能复核签发的同事（负责人或“一起办 · 可签发”）：请负责人在事项成员里设一位", 409, { reason: "no_reviewer" });
+    if (raw === undefined || raw === null || raw === "") return cands[0]!.user_id;
+    const hit = cands.find((c) => c.user_id === String(raw));
+    if (!hit) throw validation("只能交给本事项的负责人或“一起办 · 可签发”的同事复核", { reason: "assignee_not_signer" });
+    return hit.user_id;
   }
 
   /** 律所管理员（成员角色）：告警确认、公钥变更核对。 */
