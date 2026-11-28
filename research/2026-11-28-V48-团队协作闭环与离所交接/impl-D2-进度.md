@@ -103,5 +103,9 @@
 - 回归中发现并修正：
   1. `kernel.status.share_relay_pending_signature` 在团队版（门限 1）管理员电脑上也在后台取草稿——多出的控制面请求让 `b47-account-disabled-model`（账号停用后由问答当场发现）变成由同步先发现（`source: "sync"`）。改为只在律所版（门限 ≥ 2）、中继已部署、能管理时才取（团队版本来不可能“别人签了等我确认”）。b47 复跑通过。
   2. 负责人这台电脑自己删掉的事项，取历史时也会碰到 410：只停掉取历史，不记“负责人已删除”（那是同事一侧的记号与计数）。
-- 跑过（本 worktree，`platform/`）：`tsc -p tsconfig.check.json` 与 desktop `tsc --noEmit` 干净；kernel 与改动面相关的 56 个文件（含 b73-team-matters、share-relay 全部 24 个、matter-lifecycle、b74 两个）265 过；control-plane 全部 262 过；relay-api 全部、egress-gate 全部、desktop 全部（758）过；safe-log、privacy-residency 过。其余 kernel 用例见下一行。
+- 跑过（本 worktree，`platform/`）：`tsc -p tsconfig.check.json` 与 desktop `tsc --noEmit` 干净；kernel 与改动面相关的 56 个文件（含 b73-team-matters、share-relay 全部 24 个、matter-lifecycle、b74 两个）265 过；control-plane 全部 262 过；relay-api 全部、egress-gate 全部、desktop 全部（758）过；safe-log、privacy-residency 过。其余 230 个 kernel 文件 1063 过、1 失败——`b41-fact-quote-label` 缺本 worktree 没有的外部测试文书 `apps/desktop/kwl-testdocs/V14/…docx`（未入库，主检出 b72 worktree 里有），与本批无关；其余 packages 993 过、其余 services 112 过。
 - 已知限制：中继删除时同步重写该租户登记日志（大租户会短暂阻塞事件循环，删除很少发生，v0 可接受）；`compactJournal` 失败不回滚墓碑（内容已删，元数据下次启动补压）。
+
+## 提交（分支 `claude/b74-d2`，未推送）
+
+`d794d7fb` D-319 → `b3d6f214` 10a F-2/F-3/F-4/F-6/F-7 → `a46267d4` D-320 → `9e694e33` C-5 → `f0e393ad` D-321 → `a03e8734` D-322 → `ea412a99` 收尾修正。
