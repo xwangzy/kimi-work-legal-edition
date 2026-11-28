@@ -2,7 +2,7 @@
    页首：这份文件在“草稿 → 待复核 → 已签发”里走到哪一步；右栏：系统核对结果用小圆标记（通过绿、没过红、说明灰），两节之间留白分开。 */
 
 .rv-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-4); font-size: var(--fs-caption); color: var(--text-secondary); }
-.rv-stages { display: inline-flex; align-items: center; list-style: none; margin: 0; padding: 0; }
+.rv-stages { display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: var(--sp-1); list-style: none; margin: 0; padding: 0; }
 .rv-stage { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); white-space: nowrap; }
 /* 步与步之间一段短线 */
 .rv-stage + .rv-stage::before { content: ""; width: 28px; height: 1px; margin: 0 var(--sp-2); background: var(--border-default); }

@@ -309,7 +309,9 @@ export function nameParts(names: readonly string[]): Map<string, { head: string;
  * 一份文件在复核流程里走到哪一步（第 55 批：签发页页首的进度）。草稿 → 待复核 → 已签发三步；
  * 被退回的显示成“草稿（已做）→ 已退回（当前）→ 已签发（未到）”；已有新版本的按它停下时的样子全部置灰。纯函数。
  */
-export function reviewSteps(status: string): { key: string; label: string; state: "done" | "now" | "todo" }[] {
+export function reviewSteps(input: string): { key: string; label: string; state: "done" | "now" | "todo" }[] {
+  // 已发出（第 74 批登记“已发出”）在三段里算走完了签发
+  const status = input === "issued" ? "approved" : input;
   const order = ["draft", "pending_review", "approved"];
   if (status === "rejected") {
     return [

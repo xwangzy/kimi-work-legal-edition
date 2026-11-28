@@ -24,6 +24,7 @@ import {
   filterColleagues,
   levelOfMatter,
   MATTER_ROLE_OPTIONS,
+  roleEditable,
   matterRoleLabel,
   memberErrorText,
   memberName,
@@ -546,7 +547,7 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
           const name = memberName(m);
           const note = memberRowNote(m);
           // 已离开团队的人不能再改角色（内核也拒：名单里不是在用）——只留“移出”（实拍发现）
-          const editable = manage && !m.is_me && !m.departed && (m.matter_role === "editor" || m.matter_role === "viewer");
+          const editable = manage && !m.is_me && !m.departed && roleEditable(m.matter_role);
           // 第 74 批（U-2，K-3）：已离开团队、中软已确认的负责人也可以“从事项移出…”（移出即换新密钥）；在用的负责人照旧不能移出
           const departedOwner = departedOwnerRemovable(m, manage);
           const removable = (manage && !m.is_me && m.matter_role !== "owner") || departedOwner;
@@ -569,7 +570,7 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
                       className="mm-role-select"
                       value={m.matter_role}
                       disabled={busy !== null}
-                      onChange={(v) => v !== m.matter_role && void act(m.user_id, () => matterMembers.setRole(matter.matter_id, m.user_id, v as "editor" | "viewer"), `已把${name}改为“${matterRoleLabel(v)}”。`)}
+                      onChange={(v) => v !== m.matter_role && void act(m.user_id, () => matterMembers.setRole(matter.matter_id, m.user_id, v as "editor" | "issuer" | "viewer"), `已把${name}改为“${matterRoleLabel(v)}”。`)}
                       options={MATTER_ROLE_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.hint }))}
                     />
                   ) : (

@@ -41,6 +41,8 @@ export interface DerivedTodo {
   artifact_version_id: string | null;
   count: number;
   at: string;
+  /** 第 74 批（D-327）：团队共享事项里谁交给我复核的（姓名；取不到为 null，本人提交的不写）。 */
+  from_name?: string | null;
 }
 
 const text = (v: unknown, max: number, field: string, required = false): string | null => {
@@ -162,7 +164,7 @@ const goalOf = (snapshot: string | null): string => {
  * - AI 已完成、还有草稿没提交复核的任务（每个任务一条，写份数）——“AI 完成的任务自动变成待你复核”；
  * - 已提交复核、等签发的成果（每份一条）。
  */
-export function derivedTodos(db: KernelDb, matterId: string): DerivedTodo[] {
+export function derivedTodos(db: KernelDb, matterId: string, me?: { userId: string; nameOf: (userId: string) => string | null }): DerivedTodo[] {
   const outList: DerivedTodo[] = [];
   for (const r of db.all<{ run_id: string; scenario: string; input_snapshot: string | null; updated_at: string | null; created_at: string }>(
     `SELECT run_id, scenario, input_snapshot, updated_at, created_at FROM runs WHERE matter_id = ? AND status IN ('waiting_input','waiting_approval') ORDER BY created_at DESC LIMIT 20`,
@@ -182,12 +184,16 @@ export function derivedTodos(db: KernelDb, matterId: string): DerivedTodo[] {
     outList.push({ kind: "drafts_to_review", goal: goalOf(r.input_snapshot), scenario: r.scenario, filename: null, done_by_ai: true, run_id: r.run_id, artifact_version_id: null, count: r.n, at: r.at });
   }
   // 待签发的成果带上成果种类与所属任务名（第 27 批，评审 U3-10）：界面写“签发：修订稿（审合同）”，不再写“签发：草稿-2026-10-25.md”
-  for (const a of db.all<{ artifact_version_id: string; filename: string; kind: string; created_at: string; input_snapshot: string | null }>(
-    `SELECT a.artifact_version_id, a.filename, a.kind, a.created_at, r.input_snapshot FROM artifact_versions a LEFT JOIN runs r ON r.run_id = a.run_id
+  // 第 74 批（D-327）：团队共享事项里只给被指派复核的那位（“等你复核”出现在对方电脑）；个人事项与没有复核记录的照旧
+  for (const a of db.all<{ artifact_version_id: string; filename: string; kind: string; created_at: string; input_snapshot: string | null; assignee_id: string | null; submitted_by: string | null; submitted_at: string | null }>(
+    `SELECT a.artifact_version_id, a.filename, a.kind, a.created_at, r.input_snapshot, rs.assignee_id, rs.submitted_by, rs.submitted_at
+       FROM artifact_versions a LEFT JOIN runs r ON r.run_id = a.run_id LEFT JOIN artifact_review_state rs ON rs.artifact_version_id = a.artifact_version_id
       WHERE a.matter_id = ? AND a.status = 'pending_review' AND ${latest} ORDER BY a.created_at DESC LIMIT 20`,
     [matterId],
   )) {
-    outList.push({ kind: "to_sign", goal: goalOf(a.input_snapshot), scenario: null, filename: a.filename, artifact_kind: a.kind, done_by_ai: false, run_id: null, artifact_version_id: a.artifact_version_id, count: 1, at: a.created_at });
+    if (me && a.assignee_id && a.assignee_id !== me.userId) continue;
+    const from = me && a.submitted_by && a.submitted_by !== me.userId ? me.nameOf(a.submitted_by) : null;
+    outList.push({ kind: "to_sign", goal: goalOf(a.input_snapshot), scenario: null, filename: a.filename, artifact_kind: a.kind, done_by_ai: false, run_id: null, artifact_version_id: a.artifact_version_id, count: 1, at: a.submitted_at ?? a.created_at, ...(me && a.assignee_id ? { from_name: from } : {}) });
   }
   return outList;
 }
