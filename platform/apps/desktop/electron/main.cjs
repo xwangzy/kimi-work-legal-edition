@@ -15,7 +15,8 @@ const { APP_INDEX_URL, handleAppProtocol, registerAppScheme } = require("./app-p
 const { resolveBundledRuntime, verifyRuntimeDigests, gateClosure } = require("./runtime-paths.cjs");
 const { adoptDbKey, loadOrCreateDbKey, purgeOldDumps } = require("./secret-store.cjs");
 const { quarantineUnreadable, unsealFailedCauses } = require("./unreadable-data.cjs");
-const { planKeySlot, quarantineScope, validHandoffShape, PENDING_WORKSPACE } = require("./key-slots.cjs");
+const { planKeySlot, quarantineScope, validHandoffShape, keyFileOf, PENDING_WORKSPACE } = require("./key-slots.cjs");
+const { createDepartedSweeper, noteHint: noteDepartedHint } = require("./departed-purge.cjs");
 const { kernelChildEnv, loadReleaseConfig, applyEndpointProfile, OS_ENV_ALLOW } = require("./release-config.cjs");
 const trialMode = require("./trial-mode.cjs");
 const { initUpdater } = require("./updater.cjs");
@@ -504,10 +505,86 @@ function kernelDiagFile() {
   return f;
 }
 
+/**
+ * 第 74 批（V48，D-325）：已锁定的团队档案的签名核对（departed-purge.cjs）。核对进程 = 同一个内核制品，kernel.init 带 departedCheck、
+ * 只交那个档案自己的数据库主密钥；它只取一次签名设备目录（与常规同步同一条控制面通道）、按结果清除那个工作区后退出；结果 purged 时这里删掉它的密钥包裹。
+ */
+let departedDueAt = 0;
+let departedTimer = null;
+const departedSweeper = createDepartedSweeper({
+  dataDir: DATA_DIR,
+  get userDataDir() {
+    return app.getPath("userData");
+  },
+  now: () => Date.now(),
+  loadKey: async (slot) => {
+    const r = await loadOrCreateDbKey({ safeStorage, file: keyFileOf(app.getPath("userData"), slot), packaged: app.isPackaged });
+    return r.ok ? (r.key ?? undefined) : null;
+  },
+  spawnCheck: (o) => spawnDepartedCheck(o),
+  log: (outcome, current) => slog.event("MAIN_DEPARTED_CHECK", { outcome, current }),
+});
+function spawnDepartedCheck({ workspace, dbKey, allowCurrent }) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = utilityProcess.fork(path.join(__dirname, "kernel.bundle.cjs"), [], {
+        env: kernelChildEnv({ packaged: app.isPackaged, isDev, processEnv: process.env, release: releaseConfig(), trialEnv: null, paths: { dataDir: DATA_DIR, gateEntry: path.join(__dirname, "egress-gate.bundle.mjs"), kapEntry: path.join(__dirname, "kap-host.bundle.mjs") }, appVersion: app.getVersion(), runtimeEnv: restart.runtimeEnv }),
+        stdio: "ignore",
+      });
+    } catch {
+      return resolve(null);
+    }
+    let done = false;
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        child.kill();
+      } catch {}
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish(null), 90_000);
+    child.on("message", (m) => {
+      if (m && m.type === "kernel.departed_check" && m.result && typeof m.result === "object") finish(m.result);
+    });
+    child.on("exit", () => finish(null));
+    child.postMessage({ type: "kernel.init", ...(dbKey ? { dbKey } : {}), keySlot: "profile", departedCheck: { workspace, allow_current: allowCurrent === true } });
+    // 随包运行时核对：闸门的那一部分通过了才放行它拉起闸门（与正常内核同一口径）
+    try {
+      if (runtimeVerifiedOk) child.postMessage({ type: "kernel.runtime_verified" });
+      else if (gateVerifiedOk) child.postMessage({ type: "kernel.runtime_verified", scope: "gate" });
+    } catch {}
+  });
+}
+/** 别的档案的核对（不含当前打开的）：内核就绪后 90 秒一次、之后每 6 小时；冒烟形态与退出中不做。 */
+function scheduleDepartedSweep(delayMs) {
+  if (smoke.out || appExiting) return;
+  if (departedTimer) clearTimeout(departedTimer);
+  departedTimer = setTimeout(() => {
+    departedTimer = null;
+    void departedSweeper.sweep({ current: false }).catch(() => []).finally(() => scheduleDepartedSweep(6 * 3600_000));
+  }, delayMs);
+  departedTimer.unref?.();
+}
+/** 拉起正常内核之前：当前档案到了核对时间就先核对（确认满 30 天才清除）；别的核对还在跑时先等它（同一时刻只开一个档案的账本）。 */
+async function departedPreStart() {
+  if (smoke.out) return;
+  try {
+    await departedSweeper.busy();
+    await departedSweeper.sweep({ current: true });
+  } catch {
+    // 核对出错不挡启动：资料仍锁定，下次再核对
+  }
+}
+
 /** 第 72 批：最近一次 fork 内核的时刻（MAIN_KERNEL_READY 的耗时从这里算）。 */
 let kernelForkedAt = Date.now();
 async function startKernel() {
   const bundle = path.join(__dirname, "kernel.bundle.cjs");
+  // 第 74 批（D-325）：当前打开的是已锁定、到期的团队档案时，拉起正常内核之前先为它核对签名的离开信号（确认满 30 天才清除）
+  await departedPreStart();
   // 出站闸门（v9 第 04 篇 §5.1：独立进程、唯一出口；内核按需拉起）
   const gateEntry = path.join(__dirname, "egress-gate.bundle.mjs");
   // 以下缺省入口只用于开发形态；安装包形态的闸门与 Agent 宿主入口只来自核验过的随包运行时（release-config.cjs，复核 B4-A20）。
@@ -616,6 +693,8 @@ async function startKernel() {
       // 第 72 批：ms = fork 到内核就绪（含装载 bundle、建库与迁移、法规库与方法模板、本机端点）
       slog.event("MAIN_KERNEL_READY", { ms: Date.now() - kernelForkedAt, onboarding: kernelOnboarding });
       smoke.kernelReady(msg);
+      // 第 74 批（D-325）：内核就绪后 90 秒看一次别的档案里有没有到了核对时间的锁定记录，之后每 6 小时
+      scheduleDepartedSweep(90_000);
       // 内核（重新）就绪：若随包运行时全量核验已通过，告诉它可以拉起随包子进程（复核 B4-R15）
       sendRuntimeVerified();
       return;
@@ -650,6 +729,20 @@ async function startKernel() {
       void restartKernelForIdentity("正在切换账号…", "profile").finally(() => {
         pendingHandoff = null;
       });
+      return;
+    }
+    // 第 74 批（D-325）：别的档案的工作空间列表说这台电脑上的某个团队档案已停用——在那个档案里记一条提示，稍后核对签名信号（提示不是删除依据）
+    if (msg && msg.type === "kernel.departed_hint") {
+      const r = noteDepartedHint(DATA_DIR, { tid: msg.tid, member_slug: msg.member_slug });
+      slog.event("MAIN_DEPARTED_HINT", { outcome: r === "noted" ? "noted" : "ignored" });
+      if (r === "noted") scheduleDepartedSweep(60_000);
+      return;
+    }
+    // 第 74 批：当前团队档案已锁定满 30 天（内核按签名目录判断）——重启内核，重启前先核对、确认后清除；至多每 6 小时一次
+    if (msg && msg.type === "kernel.departed_due") {
+      if (Date.now() - departedDueAt < 6 * 3600_000) return;
+      departedDueAt = Date.now();
+      void restartKernelForIdentity("正在核对团队空间的资料…", "departed");
       return;
     }
     // 开通或入组完成（第 13 批）：内核已写好 activation.json，按新身份有序重启内核（界面轮询 kernel.status 后自行刷新）

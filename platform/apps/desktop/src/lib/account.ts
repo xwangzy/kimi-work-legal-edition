@@ -536,12 +536,18 @@ export function loginRequiredText(reason: string | null | undefined): string {
 export interface LeaveContext {
   other?: number | null;
   studio?: boolean | null;
+  /** 第 74 批（D-325）：这台电脑上的团队空间已锁定（account.status 的 departed_lock）。被移出 / 退出团队时一律锁定；账号停用时按它写。 */
+  locked?: boolean | null;
 }
+
+/** 第 74 批（D-325）：团队空间锁定的说法（与内核 LOCK_TEXT 同一句）。 */
+export const DEPARTED_LOCK_TEXT = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除";
 export function reloginView(reason: string | null | undefined, team?: string | null, ctx: LeaveContext = {}): { title: string; lead: string } {
   const keep = "这台电脑上的事项、材料和成果都还在；登录后 AI 恢复可用。";
   // 第 69 批（V43）：主动退出时不再解释——律师刚点了退出，标题已说明一切；其余原因各一句，只说律师需要知道的
   void keep;
-  if (reason === "account_disabled") return { title: "账号已停用", lead: "请联系律所管理员或客服启用后再登录。本机的事项与成果都还在。" };
+  // 第 74 批（D-325）：团队停用了他（签名目录列出本人）→ 这台电脑上的团队空间已锁定，不再说“都还在”
+  if (reason === "account_disabled") return { title: "账号已停用", lead: ctx.locked ? `请联系团队管理员启用后再登录。${DEPARTED_LOCK_TEXT}。` : "请联系律所管理员或客服启用后再登录。本机的事项与成果都还在。" };
   if (reason === "session_member_mismatch") return { title: "请重新登录", lead: "登录状态与这台电脑上打开的账号不一致。" };
   if (reason === "session_required") return { title: "你已退出登录", lead: "" };
   // 第 71 批（V45，D-298）：被本人在别的电脑上选了“让它退出登录”——写清原因，资料都在，重新登录即可（满额时会请你选一台让出）
@@ -572,7 +578,8 @@ export function reloginView(reason: string | null | undefined, team?: string | n
  * 已开好、用原手机号登录；旧云端 → 登录不进去、要管理员重新启用。团队空间里的事项与成果不删除，加密留在这台电脑上（团队档案原样保留）。纯函数。
  */
 export function leaveWhere(ctx: LeaveContext): string {
-  const keep = "这台电脑上团队空间里的事项与成果仍加密留在本机";
+  // 第 74 批（D-325）：离开团队后团队空间立即锁定、30 天后清除——不再说“仍加密留在本机”
+  const keep = DEPARTED_LOCK_TEXT;
   if (typeof ctx.other === "number" && ctx.other > 0) return `重新登录会进入你的其他工作空间；${keep}。`;
   if (ctx.other === 0 && ctx.studio === true) return `已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。`;
   if (ctx.other === 0 && ctx.studio === false) return `这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你；${keep}。`;
