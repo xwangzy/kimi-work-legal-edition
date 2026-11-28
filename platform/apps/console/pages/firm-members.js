@@ -11,7 +11,7 @@
  *       POST /v1/firm/seats/{aid}/assign|release；GET|POST /v1/team/invites[/{id}/revoke]；PUT /v1/firm/policy/member-device。
  */
 import * as api from "../api.js";
-import { CREATED_VIA, ctx, departedAt, deviceCell, deviceStateCell, handoverCell, handoverOf, isMe, LIMIT_SOURCE, pageHead, pendingRow, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, UNSEATED_TIP, versionText, WS_STATUS, wsStatus, wsStatusCell } from "../domain.js";
+import { CREATED_VIA, ctx, departedAt, deviceCell, deviceStateCell, handoverCell, handoverOf, isMe, LEAVE_ENABLE_TIP, LIMIT_SOURCE, pageHead, pendingRow, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, UNSEATED_TIP, versionText, WS_STATUS, wsStatus, wsStatusCell } from "../domain.js";
 import { readOnly } from "./firm-overview.js";
 import { add, btn, clear, confirmAction, dataTable, facts, fmt, h, icon, load, matches, mono, openDrawer, panel, rowMenu, searchInput, segmented, settingRow, showSecret, stateCell, toast } from "../ui.js";
 
@@ -46,10 +46,10 @@ export function render(page) {
       ),
     );
     const STATUS = [
-      ["", "全部（含已移出）", () => true],
+      ["", "全部（含已离开）", () => true],
       ["active", "正常", (m) => m.status === "active" && !(Number(m.locked_s) > 0)],
       ["locked", "已锁定", (m) => Number(m.locked_s) > 0 && m.status !== "disabled"],
-      ["disabled", "已停用 / 移出", (m) => m.status === "disabled"],
+      ["disabled", "已停用 / 已离开", (m) => m.status === "disabled"],
       ["unseated", "未占席", (m) => m.status !== "disabled" && !seatOf(m)],
     ];
     const f = STATUS.find(([id]) => id === st.status)?.[2] ?? (() => true);
@@ -87,7 +87,8 @@ export function render(page) {
           { key: "seat", label: "席位", title: `${SEAT_NOTE}；${UNSEATED_TIP}`, value: (m) => (seatOf(m) ? 1 : 0), render: (m) => (m.status === "disabled" ? h("span", { class: "muted" }, "—") : seatOf(m) ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
           { key: "usage", label: "占本期额度", title: "本期用量 ÷ 本团队本期总额度", num: true, value: (m) => Number(m.usage?.used_ratio_of_firm) || 0, render: (m) => fmt.pct(m.usage?.used_ratio_of_firm) },
           // 第 74 批（D-313 / D-316 占位）：云端给了交接状态或“已离开”才出这一列；读不到不显示
-          members.some((m) => handoverOf(m) || departedAt(m)) ? { key: "handover", label: "交接", sortable: false, render: (m) => handoverCell(m) } : null,
+          // 评审第三轮 U3：离所交接是团队管理员的主任务——“交接”列常驻（没上报写“未上报”）
+          { key: "handover", label: "交接", sortable: false, title: "唯一负责人的团队共享事项、作为同步控制成员的事项还剩几个没交接（成员电脑上报的计数）", render: (m) => handoverCell(m) },
           { key: "_act", label: "", sortable: false, class: "act", render: (m) => rowMenu(memberActions(m, reload).menu, { aria: `操作：${m.name ?? m.email}` }) },
         ].filter(Boolean),
       }),
@@ -142,14 +143,14 @@ function policyPanel() {
 }
 
 /** 邀请成员（契约 §3.2）：一次性码只显示这一次 + 复制 + 有效期 */
-async function invite(reload, seats) {
+async function invite(reload, seats, preset = {}) {
   const full = seats && Number(seats.used) >= Number(seats.total);
   const r = await confirmAction({
-    title: "邀请成员",
-    lead: h("p", { class: "muted" }, "生成一次性邀请码（7 天有效）。对方用自己的手机号登录客户端或控制台后输入；没注册的人注册时填这个码，直接进团队。"),
+    title: preset.name ? `重新邀请${preset.name}` : "邀请成员",
+    lead: h("p", { class: "muted" }, preset.name ? `${preset.name}已本人退出团队，不能直接启用。生成一张新的团队邀请码（7 天有效），他用自己的手机号登录后输入即可重新加入；他的离所工作室不受影响。` : "生成一次性邀请码（7 天有效）。对方用自己的手机号登录客户端或控制台后输入；没注册的人注册时填这个码，直接进团队。"),
     fields: [
-      { name: "name", label: "姓名", required: true, maxlength: 40, hint: "成员在团队里显示的名字" },
-      { name: "role", label: "角色", type: "select", options: [["lawyer", ROLE.lawyer], ["assistant", ROLE.assistant], ["partner", ROLE.partner], ["admin", ROLE.admin]], value: "lawyer" },
+      { name: "name", label: "姓名", required: true, maxlength: 40, hint: "成员在团队里显示的名字", value: preset.name ?? "" },
+      { name: "role", label: "角色", type: "select", options: [["lawyer", ROLE.lawyer], ["assistant", ROLE.assistant], ["partner", ROLE.partner], ["admin", ROLE.admin]], value: preset.role ?? "lawyer" },
       { name: "phone_hint", label: "手机号（选填）", type: "tel", placeholder: "如 13900001234", hint: "只保存脱敏后的号码（如 139****1234），用来核对是谁；不会发短信" },
     ],
     consequences: [full ? `当前席位已满（${seats.used} / ${seats.total}）：对方加入后暂时用不了 AI，需要先腾出或加席位；` : "对方加入后有空席即可用 AI（席位不在发邀请时占用）；", "邀请码只显示这一次，请当面或经安全渠道交给本人。"],
@@ -218,7 +219,20 @@ function memberActions(m, reload) {
     if (r) after(assign ? "已分配席位" : "已释放席位");
   };
   const enable = async (unlock) => {
-    const r = await confirmAction({ title: `${unlock ? "解锁" : "启用"} ${who}`, consequences: unlock ? ["立即解除登录失败锁定，本人可以马上再试。"] : ["恢复登录；同时解除登录失败锁定；", "停用时释放的席位：有空席就还给他，没有空席照样启用（用不了 AI）。"], confirmLabel: unlock ? "解锁" : "启用", run: () => api.post(`${api.M(m.aid)}/enable`) });
+    const removedKind = wsStatus(m) === "team";
+    const r = await confirmAction({
+      title: `${unlock ? "解锁" : "启用"} ${who}`,
+      consequences: unlock
+        ? ["立即解除登录失败锁定，本人可以马上再试。"]
+        : [
+            "恢复他在本团队的登录；同时解除登录失败锁定；",
+            // 评审第三轮 U3（D-325）：被移出的成员 30 天内启用可恢复，他电脑上锁定的团队资料随之解锁
+            removedKind ? "他电脑上锁定的团队资料随之解锁（被移出 30 天内；超过 30 天已在他电脑上清除的不能恢复）；" : "他电脑上锁定的团队资料随之解锁；",
+            "停用时释放的席位：有空席就还给他，没有空席照样启用（用不了 AI）。",
+          ],
+      confirmLabel: unlock ? "解锁" : "启用",
+      run: () => api.post(`${api.M(m.aid)}/enable`),
+    });
     if (r) after(unlock ? "已解锁" : "已启用");
   };
   const signoutAll = async () => {
@@ -259,6 +273,7 @@ function memberActions(m, reload) {
   const locked = Number(m.locked_s) > 0 && !off;
   const dis = (o = {}) => ({ disabled: ro || (self && o.notSelf), title: ro || (self && o.notSelf) ? why : o.title });
   const platformOff = off && wsStatus(m) === "platform";
+  const leftSelf = off && wsStatus(m) === "left";
   const menu = [
     { label: "打开详情", onClick: () => openMember(m, [], reload) },
     off ? null : { label: "改角色…", onClick: role, ...dis({ notSelf: true }) },
@@ -267,7 +282,14 @@ function memberActions(m, reload) {
     off ? null : m.role === "admin" && !self ? { label: "发重置短信…", disabled: true, title: "管理员的密码由中软客服核验身份后重置" } : { label: "发重置短信…", onClick: reset, ...dis({ notSelf: true }) },
     off ? null : { label: "个人上限…", onClick: limits, ...dis() },
     locked ? { label: "解锁…", onClick: () => enable(true), ...dis() } : null,
-    off ? (platformOff ? { label: "启用（平台停用，联系中软）", disabled: true, title: "这个账号由中软平台停用，团队管理员不能启用" } : { label: "启用…", onClick: () => enable(false), ...dis() }) : { label: "停用…", onClick: disable, ...dis({ notSelf: true }) },
+    // 评审第三轮 U3：本人退出的不给“启用”（会绕过本人把他放回团队），改为“重新邀请…”；被移出的可启用（D-325，30 天内）
+    off
+      ? platformOff
+        ? { label: "启用（平台停用，联系中软）", disabled: true, title: "这个账号由中软平台停用，团队管理员不能启用" }
+        : leftSelf
+          ? { label: "重新邀请…", onClick: () => invite(reload, null, { name: m.name, role: m.role }), ...dis({ title: LEAVE_ENABLE_TIP.left }) }
+          : { label: "启用…", onClick: () => enable(false), ...dis() }
+      : { label: "停用…", onClick: disable, ...dis({ notSelf: true }) },
     off ? null : { label: "移出团队…", danger: true, onClick: remove, ...dis({ notSelf: true }) },
   ];
   return { menu, signoutAll, reset, limits, enable, disable, remove, role, locked };

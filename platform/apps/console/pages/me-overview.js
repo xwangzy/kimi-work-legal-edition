@@ -4,8 +4,8 @@
  * 三种数字分开写、不互相换算：配额百分比（ratio）、实际消耗（token）、计费金额（元，按价目计）。
  */
 import * as api from "../api.js";
-import { ctx, deviceLabel, go, isPersonalSpace, kindOf, pageHead, PAUSED, roleText, wsStatusCell } from "../domain.js";
-import { add, badge, btn, clear, confirmAction, dataTable, emptyBlock, fmt, h, hbars, icon, load, meter, panel, quotaCard, stat, toast, trendChart } from "../ui.js";
+import { ctx, deviceLabel, go, isNoAiPlan, isPersonalSpace, kindOf, pageHead, PAUSED, roleText, wsStatusCell } from "../domain.js";
+import { add, badge, btn, clear, confirmAction, dataTable, emptyBlock, fmt, h, hbars, icon, load, meter, panel, quotaCard, stat, stateCell, toast, trendChart } from "../ui.js";
 
 /** 个人额度的分母与是否限制（不同说法只出一句；分母名称与客户端 firm-usage.ts 的 ownDenominatorText 一致） */
 const ownNote = (own) =>
@@ -31,7 +31,12 @@ export function render(page) {
   // 个人空间：额度只有一张卡，“我的工作空间”挪到它旁边；团队成员放在页尾
   const wsPanel = workspacesPanel(me);
   add(page, usageBox, h("div", { class: "grid-2" }, devicesPanel(me), securityPanel(me)), isPersonalSpace() ? null : wsPanel);
-  load(usageBox, () => api.get("/v1/me/usage", { days: 30 }), (u) => draw(usageBox, u, wsPanel), "正在读取用量…");
+  // 评审第三轮 U2：个人空间另读本人账单里的套餐，判断是不是内置“无 AI 额度”（与运营侧、与“我的 · 账单”同一判定）
+  load(usageBox, async () => {
+    const [u, b] = await Promise.all([api.get("/v1/me/usage", { days: 30 }), isPersonalSpace() ? api.get("/v1/firm/billing").catch(() => null) : null]);
+    const plan = (b?.bill ?? b)?.plan ?? null;
+    return { ...u, no_ai: isNoAiPlan(plan ?? { id: (b?.bill ?? b)?.plan_id }) };
+  }, (u) => draw(usageBox, u, wsPanel), "正在读取用量…");
 }
 
 function draw(box, u, wsPanel) {
@@ -61,7 +66,17 @@ function draw(box, u, wsPanel) {
         }),
         { sub: u.period ? fmt.period(u.period) : undefined },
       ),
-      panel(
+      u.no_ai
+        ? panel(
+            "本期额度",
+            h(
+              "div",
+              { class: "stack-sm" },
+              h("p", {}, stateCell("无 AI 额度", "neutral")),
+              h("p", { class: "muted" }, "你离开团队后开的个人工作室没有试用额度：本机的事项、材料照常可用；要用 AI，请购买付费套餐或联系中软。"),
+            ),
+          )
+        : panel(
         isPersonalSpace() ? "本期额度" : "团队本期额度",
         quotaCard({
           title: isPersonalSpace() ? "本期已用" : "全团队本期已用",
@@ -130,7 +145,10 @@ function devicesPanel(me) {
 export function securityTips(me) {
   const a = me.account ?? {};
   const tips = [];
-  if (a.has_password === false) tips.push(["warn", "账号还没有设置密码", "请用管理员给的设置码设置密码。", null]);
+  // 评审第三轮 U1：密码在这个人的主账号上——关联账号（团队身份、离所工作室）自己的 has_password 恒为 false，不能据此提示；
+  // 云端给了 person.has_password 就按它，否则只对主账号判断
+  const hasPw = me.person?.has_password ?? (a.person && a.person !== a.aid ? null : a.has_password);
+  if (hasPw === false) tips.push(["warn", "账号还没有设置密码", "可以用手机号验证码登录；要设密码，请在登录页用“忘记密码”按手机号设置。", null]);
   const others = (me.sessions ?? []).filter((s) => !s.current && s.kind !== "desktop").length;
   if (others > 0) tips.push(["info", `网页登录 ${others} 处（不占电脑名额）`, "不认识的登录请立即退出并修改密码。", "me/security", "web-signout"]);
   const stale = (me.devices ?? []).filter((d) => !d.revoked_at && d.last_seen_on && Date.now() - Date.parse(d.last_seen_on) > 30 * 86_400_000);

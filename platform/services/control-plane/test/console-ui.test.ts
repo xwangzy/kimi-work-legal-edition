@@ -448,3 +448,19 @@ test("第 74 批第二轮评审 S1：无 AI 额度优先于暂停 / 待开通（
   assert.equal(customerState({ ...active, needs: needsFrom(factsOf(active)) }).text, "无 AI 额度");
   assert.equal(customerState({ ...exit, status: "terminated", needs: [] }).text, "已终止", "终止优先");
 });
+
+test("第 74 批第三轮评审 U1 / U3：密码提示按这个人的主账号判断；离开团队的身份——本人退出给“重新邀请”、被移出可启用，运营侧说法一致", async () => {
+  const { securityTips } = await mod("apps/console/pages/me-overview.js");
+  const pwTip = (me: Record<string, unknown>) => securityTips({ sessions: [], devices: [], ...me }).some((t: string[]) => /还没有设置密码/.test(String(t[1])));
+  assert.equal(pwTip({ account: { aid: "acc_link", person: "acc_main", has_password: false } }), false, "离所工作室是关联账号：自己的 has_password 恒为 false，不提示");
+  assert.equal(pwTip({ account: { aid: "acc_main", person: "acc_main", has_password: false } }), true, "主账号真的没设密码才提示");
+  assert.equal(pwTip({ account: { aid: "acc_link", person: "acc_main", has_password: false }, person: { has_password: true } }), false, "云端给了 person.has_password 就按它");
+  const { LEAVE_ENABLE_TIP, handoverCell } = await mod("apps/console/domain.js");
+  assert.match(LEAVE_ENABLE_TIP.left, /本人退出.*重新邀请/);
+  assert.match(LEAVE_ENABLE_TIP.team, /被移出.*30 天/);
+  const { memberOpsActions } = await mod("apps/console/pages/tenants.js");
+  const t = { tid: "ten_x", name: "某团队", kind: "team", seats: 3, seats_used: 1 };
+  const left = (memberOpsActions(t, { aid: "acc_dddddddddddddddd", name: "丁", role: "lawyer", seated: false, acc: { aid: "acc_dddddddddddddddd", status: "disabled", disabled_by: "team", disabled_kind: "left" } }, () => {}) as ({ label: string; disabled?: boolean; title?: string } | null)[]).filter(Boolean).find((x) => x!.label === "启用…");
+  assert.deepEqual([left?.disabled, left?.title], [true, LEAVE_ENABLE_TIP.left], "运营侧：本人退出的不能代为启用，说法与团队侧一致");
+  assert.equal(typeof handoverCell, "function");
+});

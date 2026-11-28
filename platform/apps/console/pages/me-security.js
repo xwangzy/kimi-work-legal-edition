@@ -34,7 +34,8 @@ function draw(box, me) {
           ["邮箱", a.email],
           staff ? ["角色", h("span", { class: "badges" }, (a.roles ?? []).map((r) => badge(roleLabel(r), "neutral")))] : isPersonalSpace() ? ["工作空间", "个人空间"] : ["团队", me.workspace?.name ?? me.firm?.name ?? a.org?.name ?? a.tid],
           staff || isPersonalSpace() ? null : ["团队角色", roleText(ctx.firmRole)],
-          staff ? null : ["加入方式", CREATED_VIA[a.created_via] ?? a.created_via ?? "—"],
+          // 评审第三轮 U1：离所工作室（关联账号的个人空间——一个人至多一个个人空间，关联的那个只会是离开团队时开的）写明来历
+          staff ? null : ["加入方式", CREATED_VIA[a.created_via] ?? (a.person && isPersonalSpace() ? CREATED_VIA.team_exit : a.created_via) ?? "—"],
           ["注册于", fmt.full(a.created_at)],
           ["上次登录", fmt.full(a.last_login_at)],
         ]),
