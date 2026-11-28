@@ -14,7 +14,8 @@ import { useWorkspace } from "./WorkspaceSwitch.tsx";
 export function Offboarding() {
   // 第 74 批（D-317，U-5）：交接完以后怎么离开——还有没有别的工作空间、云端会不会开个人工作室（旧内核 / 取不到时照原来的说法）
   const ws = useWorkspace();
-  const how = { back: ws.list?.supported ? (ws.list.workspaces ?? []).some((w) => !w.current && w.status === "active") : null, studio: ws.list?.supported ? ws.list.exit_studio === true : null };
+  // 第 74 批 FX2（D-329）：trial = 工作室带不带试用额度（云端 person.exit_studio_trial；不知道为 null）
+  const how = { back: ws.list?.supported ? (ws.list.workspaces ?? []).some((w) => !w.current && w.status === "active") : null, studio: ws.list?.supported ? ws.list.exit_studio === true : null, trial: typeof ws.list?.person?.exit_studio_trial === "boolean" ? ws.list.person.exit_studio_trial : null };
   const [data, setData] = useState<{ matters: OffboardingItem[]; pending: number; personal?: { writing_prefs: boolean; qa_conversations: number } } | null>(null);
   const [personalNote, setPersonalNote] = useState("");
   const [err, setErr] = useState("");

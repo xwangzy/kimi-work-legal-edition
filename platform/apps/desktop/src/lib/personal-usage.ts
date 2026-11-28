@@ -76,6 +76,8 @@ export function usageTone(v: Pick<PersonalView, "used" | "left" | "paused" | "ca
 export function usageStatus(q: QuotaStatus, v: PersonalView, resetText: string, burstBack: string): { tone: "stop" | "warn"; text: string } | null {
   const per = q.period?.kind === "week" ? "本周" : "本月";
   const after = resetText ? `${resetText} 重置后恢复` : "下期重置后恢复";
+  // 第 74 批 FX2（D-329）：没有任何 AI 额度（离所工作室的“无 AI 额度”套餐）——不写“用完”“重置后恢复”
+  if (q.firm?.no_allowance) return { tone: "stop", text: "这个工作空间没有 AI 额度，新任务暂不能发起：要用 AI 请购买套餐或联系中软（本机的事项和文件照常可用）。" };
   if (v.paused === "allowance" || (v.paused === null && v.capped && v.used >= 1)) return { tone: "stop", text: `${per}额度已用完，新任务暂不能发起；${after}。需要更多额度，请联系客户经理或客服。` };
   if (v.paused === "cap") return { tone: "stop", text: `已到管理员设定的${per}上限，新任务暂不能发起；${after}。` };
   if (v.paused === "seat") return { tone: "stop", text: `你的个人额度已用完，新任务暂不能发起；${after}。` };

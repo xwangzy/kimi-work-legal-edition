@@ -128,6 +128,8 @@ export function ownDenominatorText(own: NonNullable<QuotaStatus["own"]>): string
 /** 暂停原因 → 横幅文字。 */
 export function pausedText(q: QuotaStatus): string | null {
   const f = q.firm;
+  // 第 74 批 FX2（D-329）：没有任何额度不是“用完”，也不会“重置后恢复”
+  if (f?.no_allowance) return "这个工作空间没有 AI 额度：要用 AI 请购买套餐或联系中软（本机的事项和文件照常可用）。";
   if (!f?.paused) return null;
   const when = bj(q.period?.resets_at) ? `，或等 ${atLabel(q.period!.resets_at)} 重置` : "";
   if (f.paused === "allowance") return `本所${periodLabel(q.period)}的 AI 额度已用完（100%）：AI 处理暂停，请联系律所管理员加量${when}。`;

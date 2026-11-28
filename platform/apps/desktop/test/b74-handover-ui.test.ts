@@ -59,7 +59,8 @@ test("D-317（U-5）：重新登录页按“有没有别的工作空间”如实
   assert.match(reloginView("session_team_left", null, { other: 2 }).lead, /^你已退出这个团队。重新登录会进入你的其他工作空间/);
   const rl = src("pages/Relogin.tsx");
   assert.match(rl, /const v = reloginView\(p\.reason, teamGone \? p\.firm : null, leave\);/);
-  assert.match(rl, /setLeave\(\{ other: typeof x\.other_workspaces === "number" \? x\.other_workspaces : null, studio: typeof x\.exit_studio === "boolean" \? x\.exit_studio : null \}\)/);
+  // 第 74 批 FX2（D-329）：另带工作室有没有试用额度（account.status.exit_studio_trial）
+  assert.match(rl, /setLeave\(\{ other: typeof x\.other_workspaces === "number" \? x\.other_workspaces : null, studio: typeof x\.exit_studio === "boolean" \? x\.exit_studio : null, trial: typeof x\.exit_studio_trial === "boolean" \? x\.exit_studio_trial : null \}\)/);
   assert.doesNotMatch(rl, /用验证码登录，进入你的其他工作空间/, "不再一律说“进入你的其他工作空间”");
 });
 
@@ -80,7 +81,8 @@ test("D-317（U-4 / U-5）：移出确认框第 4 条、离所提示、退出团
   assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: false }), /^都交接好了。请把导出的归档交给律所，再请管理员.*把你移出（这是你唯一的工作空间，不能自己退出/);
   assert.match(src("components/Offboarding.tsx"), /offboardingSummary\(data, how\)/);
   // 退出团队：没有别的工作空间、云端会开工作室的成员也能退出，第 3 条写去处
-  assert.match(leaveLines("某所", null, true, true)[2]!, /^退出后云端为你开一个个人工作室（试用套餐，与本团队完全隔离、看不到团队的任何事项），这台电脑切到那里并为它重新登记/);
+  // 第 74 批 FX2（D-329）：试用按人只给一次——不知道带不带试用时不再一律写“试用套餐”（带 / 不带的写法见 b74-sr-trial-copy）
+  assert.match(leaveLines("某所", null, true, true)[2]!, /^退出后云端为你开一个个人工作室（与本团队完全隔离、看不到团队的任何事项），这台电脑切到那里并为它重新登记/);
   assert.equal(leaveLines("某所", "我的工作室", true, true)[2], "退出后这台电脑切到「我的工作室」，那里的事项不受影响。", "有别的工作空间时照旧");
   const ts = src("components/TeamSpace.tsx");
   assert.match(ts, /const studio = !back && ws\.list\.exit_studio === true && ws\.role !== "admin";/);

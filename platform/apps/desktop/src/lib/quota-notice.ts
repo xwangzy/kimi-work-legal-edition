@@ -55,6 +55,8 @@ export function quotaNotice(q: QuotaStatus | null | undefined): QuotaNotice | nu
   // 第 68 批：与“套餐与用量”页同一个口径（lib/personal-usage.ts 的 personalView）——新云端看 personal（含个人额度用完 seat），
   // 不再拿全所的 remaining_ratio 说“你的额度”；旧云端没有 personal 时按原口径回退
   const v = personalView(q);
+  // 第 74 批 FX2（D-329）：离所工作室的“无 AI 额度”——不是“用完”，也不会重置
+  if (f.no_allowance) return { tone: "stop", text: "这个工作空间没有 AI 额度：要用 AI 请购买套餐或联系中软", key: `${pk}:no-allowance` };
   if (v.paused === "allowance") return { tone: "stop", text: `你${per}的 AI 额度已用完，新任务暂不能发起${reset}`, key: `${pk}:allowance` };
   if (v.paused === "cap") return { tone: "stop", text: `${per}用量已到设定的上限（${f.cap_pct ?? "—"}%），新任务暂不能发起${reset}`, key: `${pk}:cap:${f.cap_pct ?? ""}` };
   if (v.paused === "burst") {
