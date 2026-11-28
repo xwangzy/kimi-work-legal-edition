@@ -15,7 +15,7 @@
 import * as api from "../api.js";
 import {
   accountBadge, alertList, can, canSupport, ctx, customerName, departedAt, deviceState, deviceTable, EDITION, editionOf, editionTag, factsOf, go, handoverCell, handoverOf, kindOf,
-  LIMIT_SOURCE, NEED, NEED_GROUPS, needs, needsFrom, isNoAiPlan, isNoAiTenant, isTrialPlan, tipNeeds, todoNeeds, unpricedText, pageHead, PAUSED, pendingRow, periodText, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, setCrumbs, tenantBadge, unconfirmed,
+  LEAVE_ENABLE_TIP, LIMIT_SOURCE, NEED, NEED_GROUPS, needs, needsFrom, isNoAiPlan, isNoAiTenant, isTrialPlan, tipNeeds, todoNeeds, unpricedText, pageHead, PAUSED, pendingRow, periodText, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, setCrumbs, tenantBadge, unconfirmed,
   UNSEATED_TIP, wsStatus, wsStatusCell,
 } from "../domain.js";
 import {
@@ -805,7 +805,7 @@ export function memberOpsActions(t, m, reload) {
     m.pend ? { label: "查看待批准的电脑", onClick: () => go(`tenants/${encodeURIComponent(t.tid)}?tab=devices&dstatus=pending`) } : null,
     m.aid && !m.seated && !off ? { label: "分配席位…", onClick: () => assignSeatOps(t, m, reload), disabled: !can("device.revoke"), title: needs("device.revoke") } : null,
     m.seated ? { label: "释放席位…", danger: true, onClick: () => revokeSeat(t, m, reload), disabled: !can("device.revoke"), title: needs("device.revoke") } : null,
-    acc && off ? { label: "启用…", onClick: () => enableMember(acc, reload), disabled: !canSupport() || wsStatus(acc) === "team" || wsStatus(acc) === "left", title: wsStatus(acc) === "team" || wsStatus(acc) === "left" ? "已离开团队（被移出或本人退出）：要再加入须团队重新邀请" : canSupport() ? undefined : needs("account.support") } : null,
+    acc && off ? { label: "启用…", onClick: () => enableMember(acc, reload), disabled: !canSupport() || wsStatus(acc) === "team" || wsStatus(acc) === "left", title: LEAVE_ENABLE_TIP[wsStatus(acc)] ?? (canSupport() ? undefined : needs("account.support")) } : null,
     acc && !off ? { label: "改角色…", onClick: () => changeRoleOps(t, m, reload), disabled: !can("account.manage"), title: needs("account.manage") } : null,
     acc && !off ? { label: "停用（平台停用）…", danger: true, onClick: () => disableMember(t, m, reload), disabled: !can("account.manage"), title: needs("account.manage") } : null,
     acc && !off ? { label: "移出团队…", danger: true, onClick: () => removeMemberOps(t, m, reload), disabled: !can("account.manage"), title: needs("account.manage") } : null,

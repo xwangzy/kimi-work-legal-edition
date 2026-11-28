@@ -483,6 +483,11 @@ export function handoverOf(m) {
 }
 export const departedAt = (m) => m?.departed_at ?? m?.left_at ?? m?.acc?.departed_at ?? null;
 /**
+ * 离开团队的身份能不能“启用”（评审第三轮 U3，运营侧与团队侧同一说法）：
+ *   本人退出 → 不能启用，要再加入请团队重新邀请；被移出 → 团队管理员可在 30 天内启用恢复（D-325），运营侧不代办。
+ */
+export const LEAVE_ENABLE_TIP = { left: "本人退出团队：要再加入请团队重新邀请", team: "被移出团队：由团队管理员在“团队 · 成员”里启用（30 天内可恢复）或重新邀请" };
+/**
  * 由事实推“要处理的事”——与控制面 ops-customers.ts 的 customerNeeds 同一口径（用例 b74-console-customers 逐条对照）。
  * 用在两处：客户详情（详情接口已有开通码、待批准入组）与旧云端没有 /v1/ops/customers 时的列表降级。
  * f: {kind, status, created_via, paused, alerts_open, subscription_until, seats, seats_used, member_count, pending_joins, locked_members, founder_codes_open, no_ai}
@@ -517,7 +522,9 @@ export function handoverCell(m) {
   const left = departedAt(m);
   const x = handoverOf(m);
   if (left) return h("div", { class: "cell-2" }, stateCell("已离开团队", "neutral"), h("small", {}, fmt.date(left)));
-  if (!x) return h("span", { class: "muted" }, "—");
-  if (x.unknown) return h("span", { class: "muted", title: "他的电脑还没上报交接计数（旧客户端或长期离线）" }, "未上报");
+  // 评审第三轮 U3：已离开（被移出 / 本人退出）的没上报计数时写“已离开团队”；其余没上报（旧客户端、长期离线）写“未上报”，不写“—”
+  const gone = ((k) => k === "left" || k === "removed")(m?.disabled_kind ?? m?.acc?.disabled_kind);
+  if (!x && gone) return h("span", { class: "cell-2" }, stateCell("已离开团队", "neutral"), h("small", {}, (m?.disabled_kind ?? m?.acc?.disabled_kind) === "left" ? "本人退出 · 交接计数未上报" : "被移出 · 交接计数未上报"));
+  if (!x || x.unknown) return h("span", { class: "muted", title: "他的电脑还没上报交接计数（旧客户端或长期离线）：不知道他还有没有未交接的事项" }, "未上报");
   return x.pending ? stateCell(`${x.pending} 个事项未交接`, "warn", `唯一负责人的团队共享事项 ${x.lead} 个，作为同步控制成员的 ${x.ctrl} 个`) : stateCell("没有未交接的事项", "ok");
 }

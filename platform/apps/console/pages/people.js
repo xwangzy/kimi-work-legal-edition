@@ -9,7 +9,7 @@
  *       POST /v1/ops/tenants/{tid}/seats/{aid}/assign（契约 §8，权限 device.revoke，C-9）与 …/seats/{uid}/revoke。
  */
 import * as api from "../api.js";
-import { alertList, can, canSupport, CREATED_VIA, customerName, isNoAiPlan, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
+import { alertList, can, canSupport, CREATED_VIA, customerName, isNoAiPlan, LEAVE_ENABLE_TIP, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
 import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, icon, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, showSecret, stateCell, toast } from "../ui.js";
 
 const st = { q: "", table: { sort: "last_login_at", asc: false } };
@@ -235,7 +235,7 @@ export function wsActions(w, p, reload) {
     team && w.seat ? { label: "释放席位…", danger: true, onClick: () => revokeSeatOf(w, p, seatRec, reload), disabled: !can("device.revoke") || !seatRec, title: needs("device.revoke") } : null,
     off ? null : { label: "电脑数上限…", onClick: () => limitsOf(w, p, reload), disabled: !can("account.manage"), title: needs("account.manage") },
     off
-      ? { label: "启用这个身份…", onClick: () => enableWs(w, p, reload), disabled: !canSupport() || wsStatus(w) === "team" || wsStatus(w) === "left", title: wsStatus(w) === "team" || wsStatus(w) === "left" ? "已离开团队（被移出或本人退出）：要再加入须团队重新邀请" : canSupport() ? undefined : needs("account.support") }
+      ? { label: "启用这个身份…", onClick: () => enableWs(w, p, reload), disabled: !canSupport() || wsStatus(w) === "team" || wsStatus(w) === "left", title: LEAVE_ENABLE_TIP[wsStatus(w)] ?? (canSupport() ? undefined : needs("account.support")) }
       : { label: team ? "停用这个团队身份…" : "停用个人空间…", danger: true, onClick: () => disableWs(w, p, reload), disabled: !can("account.manage"), title: needs("account.manage") },
   ];
 }
@@ -417,7 +417,7 @@ function diagnosis({ p, a, ws, locked, enable, reload }) {
       const k = wsStatus(w);
       // 评审第二轮 S4：本人退出（离所）与被移出的团队身份不给“启用”——控制面的启用会把这个身份直接恢复成有效成员（绕过团队管理员与重新邀请）；
       // 重新加入走团队邀请（与 D-330 收紧一致）。平台停用 / 团队停用的才可启用
-      row(k === "platform" ? "warn" : "info", `${L}${k === "platform" ? "平台停用" : k === "team" ? "已移出团队" : k === "left" ? "已退出团队（离所）" : "已停用"}${w.acc.disabled_reason ? `（${w.acc.disabled_reason}）` : ""}${k === "left" || k === "team" ? "；要再加入须团队重新邀请" : ""}`, k !== "team" && k !== "left" ? btn("启用…", () => enableWs(w, p, reload), { size: "sm", disabled: !canSupport() }) : null);
+      row(k === "platform" ? "warn" : "info", `${L}${k === "platform" ? "平台停用" : k === "team" ? "已移出团队" : k === "left" ? "已退出团队（离所）" : "已停用"}${w.acc.disabled_reason ? `（${w.acc.disabled_reason}）` : ""}${k === "left" ? "；要再加入请团队重新邀请" : k === "team" ? "；团队管理员可在 30 天内启用恢复，或重新邀请" : ""}`, k !== "team" && k !== "left" ? btn("启用…", () => enableWs(w, p, reload), { size: "sm", disabled: !canSupport() }) : null);
       continue;
     }
     const on = (w.devices ?? []).filter((x) => deviceState(x) === "signed_in");
