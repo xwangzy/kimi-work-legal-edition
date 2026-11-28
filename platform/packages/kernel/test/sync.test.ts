@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Kernel } from "../src/index.ts";
-import { makeKernel, runScenario, DEMO_CONTRACT, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, runScenario, DEMO_CONTRACT, type TestKernel } from "./helpers.ts";
 
 let kA: TestKernel;
 let kB: { kernel: Kernel; dir: string; inv: (m: string, p?: any) => Promise<any> };
@@ -56,14 +56,14 @@ test("同步全链路：导出/摄取/冲突/跳过/告警/撤权拒收", { time
   const bobUserId = "usr_sync-firm_bob";
 
   // 1. A 建团队事项 + 加 B 为成员 + 导入材料（此时 B 无任何内容）
-  const { matter } = await kA.inv("matters.create", { title: "同步团队事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", key_dates: { analysis_as_of: "2026-10-01" } });
+  const { matter } = await kA.inv("matters.create", { title: "同步团队事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, key_dates: { analysis_as_of: "2026-10-01" } });
   await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: bobUserId });
   const doc = await kA.inv("materials.import", { matter_id: matter.matter_id, filename: "协议.txt", data_base64: Buffer.from(DEMO_CONTRACT, "utf8").toString("base64"), mime: "text/plain" });
 
   // 个人事项（应被跳过）
   const personal = await kA.inv("matters.create", { title: "个人事项", stance: "受让方", consent_status: "not_required", collab_scope: "personal" });
   // 无 B 密钥的团队事项（B 非成员）
-  const noKey = await kA.inv("matters.create", { title: "无 B 密钥事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const noKey = await kA.inv("matters.create", { title: "无 B 密钥事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
 
   // 2. A 首次导出（事项+成员+密钥+材料）
   const ex1 = await kA.inv("sync.export", { share_dir: shareDir });
@@ -137,7 +137,7 @@ test("段只追加不改写：同一设备目录下段文件只增不改", async
 test("阻断-1 回归：删除→回灌→再轮换，被移出成员不得获得新纪元包裹", { timeout: 180_000 }, async () => {
   const bobUserId = "usr_sync-firm_bob";
   // A 建事项加 bob → 同步到 B（B 获得有效成员行）
-  const { matter } = await kA.inv("matters.create", { title: "墓碑回归事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "墓碑回归事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: bobUserId });
   await kA.inv("sync.export", { share_dir: shareDir });
   await kB.inv("sync.import", { share_dir: shareDir });
@@ -171,7 +171,7 @@ test("阻断-1 回归：删除→回灌→再轮换，被移出成员不得获�
 
 test("应当-3 merge 反例：非归属设备的大 lamport 行不得覆盖归属设备状态；重复导入幂等", { timeout: 180_000 }, async () => {
   // A 的 run 由 A 发起（origin=A）；B 篡改自己库里的 runs 行并导出 → A 必须保留并记 origin_conflict
-  const { matter } = await kA.inv("matters.create", { title: "归属反例事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", key_dates: { analysis_as_of: "2026-10-01" } });
+  const { matter } = await kA.inv("matters.create", { title: "归属反例事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, key_dates: { analysis_as_of: "2026-10-01" } });
   await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: "usr_sync-firm_bob" });
   const doc = await kA.inv("materials.import", { matter_id: matter.matter_id, filename: "x.txt", data_base64: Buffer.from("协议 第七条 保密义务。", "utf8").toString("base64"), mime: "text/plain" });
   const est = await kA.inv("runs.estimate", { matter_id: matter.matter_id, scenario: "s1.contract_review", document_version_ids: [doc.document_version_id] });
@@ -205,7 +205,7 @@ test("应当-3 merge 反例：非归属设备的大 lamport 行不得覆盖归�
 });
 
 test("复核 C-A02：本机的结案与法律保全不被归属设备的旧状态同步改回", { timeout: 180_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "保全不被改回", stance: "原告", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "保全不被改回", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: "usr_sync-firm_bob" });
   await kA.inv("sync.export", { share_dir: shareDir });
   await kB.inv("sync.import", { share_dir: shareDir });
@@ -236,7 +236,7 @@ test("应当-6：同步冲突的审计事件已上链（signed_events 见证）"
 test("阻断-C 复刻（恶意内部人）：伪造成员行与成员事件翻墓碑 → 不生效；owner 合法变更仍同步", { timeout: 180_000 }, async () => {
   const bobUserId = "usr_sync-firm_bob";
   // 场景：A 的事项 + bob 成员 → 同步到 B（bob 持 epoch-1 密钥）→ A 移出 bob（墓碑 epoch 2，bob 出局）
-  const { matter } = await kA.inv("matters.create", { title: "实验C事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "实验C事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: bobUserId });
   await kA.inv("sync.export", { share_dir: shareDir });
   await kB.inv("sync.import", { share_dir: shareDir });
@@ -356,7 +356,7 @@ test("墓碑 B 侧传播（留存成员视角）：A 移出 carol → B（留存
   const bobUserId = "usr_sync-firm_bob";
   const carolId = "usr_sync-firm_carol";
   // A(owner) + bob(B) + carol：A 移出 carol → epoch 2 包裹给 A+bob+recovery → B 可解段体 → carol 墓碑到达 B
-  const { matter } = await kA.inv("matters.create", { title: "墓碑传播事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "墓碑传播事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: bobUserId });
   await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: carolId });
   await kA.inv("sync.export", { share_dir: shareDir });
@@ -385,7 +385,7 @@ test("墓碑 B 侧传播（留存成员视角）：A 移出 carol → B（留存
 // 撤权放在最后：避免吊销 bob 设备污染其他用例的共享内核状态
 test("撤权回填拒收：A 吊销 B 的设备 → B 新段（旧纪元）→ A 拒收", { timeout: 120_000 }, async () => {
   await kA.inv("devices.revoke", { device_id: "dev_sync-firm_bob", reason: "同步撤权探针" });
-  await kB.inv("matters.create", { title: "撤权后事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  await kB.inv("matters.create", { title: "撤权后事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kB.inv("sync.export", { share_dir: shareDir });
   const imA2 = await kA.inv("sync.import", { share_dir: shareDir });
   assert.ok(imA2.rejectedRevoked.length >= 1, `撤权设备旧纪元段应被拒收：${JSON.stringify(imA2)}`);
@@ -406,7 +406,7 @@ test("吊销墓碑：只在墓碑里、本机设备表没有的设备，其段�
   );
   kA.kernel.db.run(`DELETE FROM devices WHERE device_id = 'dev_sync-firm_bob'`);
   kA.kernel.db.run(`INSERT OR IGNORE INTO cp_revoked_devices (tenant_id, device_id, revoked_at, source) VALUES (?, 'dev_sync-firm_bob', ?, 'control_plane_directory')`, [tid, new Date().toISOString()]);
-  const { matter } = await kB.inv("matters.create", { title: "墓碑后事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kB.inv("matters.create", { title: "墓碑后事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const add = await kB.inv("matters.members.add", { matter_id: matter.matter_id, user_id: kA.kernel.identity.userId });
   assert.ok(add.devices_wrapped >= 1, `B 为 A 的设备包裹了事项密钥：${JSON.stringify(add)}`);
   await kB.inv("sync.export", { share_dir: shareDir });

@@ -17,7 +17,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
-import { decideAllCitations, DEMO_CONTRACT, importText, makeKernel, runScenario, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, decideAllCitations, DEMO_CONTRACT, importText, makeKernel, runScenario, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 
@@ -61,7 +61,7 @@ before(async () => {
   await cloud.feed.refresh();
   for (const k of [yi, jia, bing, ding]) await k.inv("control_plane.sync");
   // 乙建团队共享事项：甲一起办、丙一起办 · 可签发、丁只看
-  M = (await yi.inv("matters.create", { title: "复核签发分工的买卖合同纠纷", stance: "原告", consent_status: "not_required", collab_scope: "team" })).matter.matter_id;
+  M = (await yi.inv("matters.create", { title: "复核签发分工的买卖合同纠纷", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id;
   await yi.inv("matters.members.add", { matter_id: M, user_id: JIA, matter_role: "editor" });
   await yi.inv("matters.members.add", { matter_id: M, user_id: BING, matter_role: "issuer" });
   await yi.inv("matters.members.add", { matter_id: M, user_id: DING, matter_role: "viewer" });

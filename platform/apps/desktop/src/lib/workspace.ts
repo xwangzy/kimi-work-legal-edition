@@ -124,8 +124,9 @@ export function upgradeLines(name: string): string[] {
 /**
  * 退出团队（成员自己）的后果说明。纯函数。
  * 第 74 批（D-317）：studio = 没有别的工作空间、云端会为你开个人工作室（第 3 条按事实写去处）。
+ * 第 74 批 FX2（D-329）：trial = 那个工作室带不带试用额度（云端 person.exit_studio_trial；不知道为 null，不提额度）——试用按人只给一次。
  */
-export function leaveLines(team: string, back: string | null, handover = true, studio = false): string[] {
+export function leaveLines(team: string, back: string | null, handover = true, studio = false, trial: boolean | null = null): string[] {
   return [
     `退出后你不再是「${team}」的成员：你在团队里的 AI 使用名额随即释放，团队共享给你的事项此后收不到新内容。`,
     // 没有要交接的事项时不再重复“先交接”（评分 C15：交接说明只讲一次）
@@ -133,7 +134,7 @@ export function leaveLines(team: string, back: string | null, handover = true, s
     back
       ? `退出后这台电脑切到「${back}」，那里的事项不受影响。`
       : studio
-        ? "退出后云端为你开一个个人工作室（试用套餐，与本团队完全隔离、看不到团队的任何事项），这台电脑切到那里并为它重新登记。"
+        ? `退出后云端为你开一个个人工作室（${trial === true ? "带试用额度，" : trial === false ? "没有 AI 额度：要用 AI 请购买套餐或联系中软；" : ""}与本团队完全隔离、看不到团队的任何事项），这台电脑切到那里并为它重新登记。`
         : "退出后这台电脑切到你的另一个工作空间。",
     "不能自己撤回：要回来，需要团队管理员在成员列表里重新启用，或重新邀请你。",
   ];

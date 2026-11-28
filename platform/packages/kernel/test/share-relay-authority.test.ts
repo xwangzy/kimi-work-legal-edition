@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 const { getDeviceKeys, keysDirOf } = await import("../src/devices.ts");
 const { sealSegment, writeSegment } = await import("@zr-legal/sync");
 const { generateMatterKey, wrapMatterKey, SoftwareSigner } = await import("@zr-legal/keys");
@@ -65,7 +65,7 @@ after(async () => {
 });
 
 test("① 创建者移交并被移出后，仍能给成员下发新纪元包裹；成员此后用它自选的密钥加密", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "伦理墙事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "伦理墙事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });
@@ -130,7 +130,7 @@ test("① 创建者移交并被移出后，仍能给成员下发新纪元包裹�
 });
 
 test("② 迟到成员只有自己的成员行；负责人此后的成员变更在他电脑上被拒", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "迟到成员成员表", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "迟到成员成员表", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });
   await importText(kA, mid, "甲.txt", "甲");
@@ -153,7 +153,7 @@ test("② 迟到成员只有自己的成员行；负责人此后的成员变更�
 });
 
 test("③ 共享文件夹：迟到成员先摄取到在册非负责人成员的段（序号区间更靠前）——无需任何恶意", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "迟到成员先见同事段", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "迟到成员先见同事段", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });
   await importText(kA, mid, "甲.txt", "甲");

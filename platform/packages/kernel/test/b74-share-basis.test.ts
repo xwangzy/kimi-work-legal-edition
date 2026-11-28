@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { kapMatterPolicy } from "../src/index.ts";
 import { AI_SUBPROCESSORS, LEGACY_TEAM_NOTICE_VERSION, SHARE_SYNC_SERVICE, basisNoticeStale, dataFlowsFor, noticeCovered, subprocessorsFor } from "../src/services/ai-authorization.ts";
@@ -136,7 +136,9 @@ test("D-324 内核：新建团队事项记依据并写签名审计（只留类�
   assert.equal(g2.policy_version ?? g.policy_version, g.policy_version, "只记依据不动策略版本");
   await assert.rejects(tk.inv("matters.share_basis.set", { matter_id: mid }), /请选择共享依据/);
   // 已有团队事项没有依据（第 73 批建的）：matters.get 为 null，不拦 AI
-  const old = (await tk.inv("matters.create", { title: "第 73 批的团队事项", stance: "原告", collab_scope: "team", basis: FULL, basis_source: "engagement_terms", basis_ref: REF })).matter;
+  // 第 74 批 FX2（SR-P3-5）：内核已要求新建团队事项带依据——第 73 批建的（没有依据）用“建好后删掉依据行”模拟
+  const old = (await tk.inv("matters.create", { title: "第 73 批的团队事项", stance: "原告", collab_scope: "team", share_basis: TEAM_BASIS, basis: FULL, basis_source: "engagement_terms", basis_ref: REF })).matter;
+  tk.kernel.db.run(`DELETE FROM matter_share_basis WHERE matter_id = ?`, [old.matter_id]);
   const go = (await tk.inv("matters.get", { matter_id: old.matter_id })).matter;
   assert.deepEqual([go.share_basis, go.basis_state], [null, "valid"], "没有共享依据不影响 AI 授权");
   assert.equal((await tk.inv("ai_authorization.get", { matter_id: old.matter_id })).share_basis, null);

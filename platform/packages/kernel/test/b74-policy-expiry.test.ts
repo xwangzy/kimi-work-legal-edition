@@ -16,7 +16,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { pendingSignatureOf, shareRelayManageReason, shareRelayReminderOf } from "../src/services/share-relay-policy.ts";
 
@@ -155,7 +155,7 @@ test("律所版：另一位管理员发起后，第二位管理员的 kernel.sta
   kA.kernel.db.run(`UPDATE memberships SET role = 'firm_admin' WHERE user_id = ?`, [usr("test-lawyer")]);
 
   // 团队共享事项（加 B），同步一次
-  const made = await inv("matters.create", { title: "到期演练的事项", stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: usr("bob"), matter_role: "editor" }] });
+  const made = await inv("matters.create", { title: "到期演练的事项", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: usr("bob"), matter_role: "editor" }] });
   const mid = made.matter.matter_id as string;
   assert.deepEqual((await inv("relay.sync")).push.errors, []);
   assert.equal((await inv("matters.members.list", { matter_id: mid })).sync, "ok");

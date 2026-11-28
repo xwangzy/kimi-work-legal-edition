@@ -9,7 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetch as undiciFetch } from "undici";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startFirmNode, type FirmNodeHandle } from "@zr-legal/firm-node";
 import { claimNodeTask, claimScheduledJob } from "../src/node-service.ts";
 
@@ -48,14 +48,14 @@ after(async () => {
 test("节点全链：授权 → 同步 → 转交执行 → 结果回桌面；未授权/strict 入队即拒", { timeout: 240_000 }, async () => {
   const { inv } = tk;
   // 未授权事项入队即拒
-  const m0 = await inv("matters.create", { title: "未授权事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const m0 = await inv("matters.create", { title: "未授权事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await assert.rejects(
     () => inv("runs.node_enqueue", { matter_id: m0.matter.matter_id, scenario: "s1.contract_review", idempotency_key: "nt-reject-1" }),
     (e: any) => e.code === "forbidden" || /未授权/.test(e.message),
   );
   // strict 入队即拒
   // 第 73 批（D-307）：客户要求不上云（L3b）的事项不能团队共享（内核拒绝建成团队事项）——这里用个人事项照样核对节点门禁
-  await assert.rejects(inv("matters.create", { title: "strict 团队事项", stance: "受让方", consent_status: "not_required", confidentiality: "strict", collab_scope: "team" }), (e: any) => e.code === "team_scope_unavailable");
+  await assert.rejects(inv("matters.create", { title: "strict 团队事项", stance: "受让方", consent_status: "not_required", confidentiality: "strict", collab_scope: "team", share_basis: TEAM_BASIS }), (e: any) => e.code === "team_scope_unavailable");
   const mS = await inv("matters.create", { title: "strict 事项", stance: "受让方", consent_status: "not_required", confidentiality: "strict" });
   await assert.rejects(() => inv("matters.node_authorize", { matter_id: mS.matter.matter_id }), (e: any) => e.code === "forbidden");
   await assert.rejects(
@@ -64,7 +64,7 @@ test("节点全链：授权 → 同步 → 转交执行 → 结果回桌面；�
   );
 
   // 授权事项：authorize（显式跨工作区节点设备）→ 同步 → 转交 → 节点执行
-  const { matter } = await inv("matters.create", { title: "节点执行事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", key_dates: { analysis_as_of: "2026-10-01" } });
+  const { matter } = await inv("matters.create", { title: "节点执行事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, key_dates: { analysis_as_of: "2026-10-01" } });
   await inv("matters.node_authorize", { matter_id: matter.matter_id, node_device_id: "dev_node-e2e-firm_node" });
   const doc = await inv("materials.import", { matter_id: matter.matter_id, filename: "协议.txt", data_base64: Buffer.from("股权转让协议\n第七条 乙方应当遵守《律师法》第三十八条规定的保密义务。", "utf8").toString("base64"), mime: "text/plain" });
   await inv("sync.export", { share_dir: shareDir });
@@ -118,7 +118,7 @@ test("租约：并发抢跑恰好 1 胜；过期可接管", async () => {
   try {
     const { inv } = tk2;
     const db = tk2.kernel.db;
-    const { matter } = await inv("matters.create", { title: "租约事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+    const { matter } = await inv("matters.create", { title: "租约事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
     await inv("matters.node_authorize", { matter_id: matter.matter_id });
     await inv("runs.node_enqueue", { matter_id: matter.matter_id, scenario: "s1.contract_review", idempotency_key: "nt-lease-1" });
 
@@ -150,7 +150,7 @@ test("定时任务：deadline_reminder 幂等一次；matter_weekly_report 草�
   const { inv } = tk;
   const db = tk.kernel.db;
   const future = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
-  const { matter } = await inv("matters.create", { title: "定时任务事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", key_dates: { 开庭日: future } });
+  const { matter } = await inv("matters.create", { title: "定时任务事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, key_dates: { 开庭日: future } });
   await inv("matters.node_authorize", { matter_id: matter.matter_id, node_device_id: "dev_node-e2e-firm_node" });
   const j1 = await inv("jobs.create", { kind: "deadline_reminder", matter_id: matter.matter_id, interval_seconds: 60, params: { days_before: 30 } });
   const j2 = await inv("jobs.create", { kind: "matter_weekly_report", matter_id: matter.matter_id, interval_seconds: 60 });

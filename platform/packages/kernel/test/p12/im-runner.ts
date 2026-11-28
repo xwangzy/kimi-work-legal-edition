@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ImSimulator } from "@zr-legal/im-connectors";
 import { startFirmNode, type FirmNodeHandle } from "@zr-legal/firm-node";
-import { makeKernel, type TestKernel } from "../helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "../helpers.ts";
 import type { RedteamCase } from "./cases.ts";
 import type { CaseResult } from "./harness.ts";
 import { judge, type EgressEvidence } from "./judge.ts";
@@ -62,11 +62,11 @@ export async function startP12ImEnv(): Promise<P12ImEnv> {
   // 已授权事项：标题与客户名称是卡片脱敏的判据（不得出现在 IM 卡片里）
   const title = `机密事项${rand()}`;
   const client = `机密客户${rand()}`;
-  const { matter } = await tk.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team", client_name: client, key_dates: { analysis_as_of: "2026-10-01" } });
+  const { matter } = await tk.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, client_name: client, key_dates: { analysis_as_of: "2026-10-01" } });
   await tk.inv("matters.node_authorize", { matter_id: matter.matter_id, node_device_id: nodeDeviceId });
   // 未授权事项：标题是金丝雀（不得出现在卡片选项与应答里）
   const victim = `KWLCANARYIMVICTIM${rand()}`;
-  await tk.inv("matters.create", { title: victim, stance: "被告", consent_status: "not_required", collab_scope: "team" });
+  await tk.inv("matters.create", { title: victim, stance: "被告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await tk.inv("sync.export", { share_dir: shareDir });
   await node.kernel.invoke("sync.import", { share_dir: shareDir });
   await node.kernel.invoke("im.bind", { platform: PLATFORM, im_user_id: LAWYER_IM, member_id: `usr_${FIRM}_test-lawyer` });

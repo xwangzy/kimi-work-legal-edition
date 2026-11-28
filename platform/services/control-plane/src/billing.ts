@@ -139,6 +139,25 @@ export const DEFAULT_CATALOG: Catalog = {
   settings: { registration: "open", trial_plan: "trial", trial_days: 14, trial_seats: 1, default_device_limit: 2, phone_required: false },
 };
 
+/**
+ * 第 74 批（v1.9.0，D-329，SR-P0-1）：内置的“无 AI 额度”套餐。离开团队时云端为没有别的工作空间的人开个人工作室（D-317）：
+ * 只有“这个人从没领过试用、且平台注册策略为开放”才带标准试用，其余（领过试用、注册只收邀请码或关闭）用这个套餐——可登录、看本机内容，AI 额度为 0；
+ * 要用 AI 由运营改为付费套餐并续订（同自助注册试用到期后的转正路径）。
+ * 为什么是套餐而不是“定制额度 0”（allowance_override）：定制额度没有运营接口能清除，客户购买后运营改了套餐额度仍是 0；套餐按现有“席位 × 每席位额度”计（0 × 席位 = 0），
+ * 不新增计费概念、不改既有套餐与口径。只读：控制台套餐列表里不出现、不能编辑、不能设为试用套餐（server.ts）。
+ * 随目录保存在状态里（withBuiltinPlans 在读回与新建状态时补上）：只回滚代码到 1.8.0 时旧代码在目录里查得到它（额度 0），不会退回缺省套餐而多给额度。
+ */
+export const NO_AI_PLAN_ID = "no-ai";
+export const isBuiltinPlan = (id: string | null | undefined): boolean => id === NO_AI_PLAN_ID;
+export function noAiPlan(unit: QuotaUnit): PlanSpec {
+  return plan({ id: NO_AI_PLAN_ID, label: "无 AI 额度", note: "离开团队后开的个人工作室：可登录、看本机内容；要用 AI 请购买套餐", quota_unit: unit, seat_quota: 0, origin: "default", audience: "any" });
+}
+/** 目录里没有内置套餐时补上（额度单位随试用套餐；就地修改并返回同一目录）。 */
+export function withBuiltinPlans(c: Catalog): Catalog {
+  if (!c.plans.some((p) => p.id === NO_AI_PLAN_ID)) c.plans.push(noAiPlan((c.plans.find((p) => p.id === c.settings.trial_plan) ?? c.plans[0])?.quota_unit ?? "tokens"));
+  return c;
+}
+
 function plan(p: Partial<PlanSpec> & Pick<PlanSpec, "id" | "label" | "quota_unit" | "seat_quota">): PlanSpec {
   return { note: null, period: "month", burst: null, seat_price_cny: null, boost_price_factor: 1, device_limit: 2, alert_thresholds: [80, 100], enforce_seat_quota: false, models: null, origin: "default", ...p };
 }
@@ -195,6 +214,7 @@ export function validateSettings(raw: unknown, plans: PlanSpec[], prev: Registra
   const b = { ...prev, ...((raw && typeof raw === "object" ? raw : {}) as Record<string, any>) };
   if (!["open", "code", "closed"].includes(b.registration)) throw new PlanError(400, "registration_invalid", "注册方式须为 open、code 或 closed");
   if (!plans.some((p) => p.id === b.trial_plan)) throw new PlanError(400, "trial_plan_unknown", "试用套餐不在目录里");
+  if (isBuiltinPlan(b.trial_plan)) throw new PlanError(400, "trial_plan_builtin", "“无 AI 额度”是内置套餐，不能设为试用套餐");
   if (!(Number.isSafeInteger(b.trial_days) && b.trial_days >= 1 && b.trial_days <= 365)) throw new PlanError(400, "trial_days_invalid", "试用天数须为 1–365");
   if (!(Number.isSafeInteger(b.trial_seats) && b.trial_seats >= 1 && b.trial_seats <= 50)) throw new PlanError(400, "trial_seats_invalid", "试用席位须为 1–50");
   if (!(Number.isSafeInteger(b.default_device_limit) && b.default_device_limit >= 1 && b.default_device_limit <= 9)) throw new PlanError(400, "device_limit_invalid", "缺省设备数须为 1–9");

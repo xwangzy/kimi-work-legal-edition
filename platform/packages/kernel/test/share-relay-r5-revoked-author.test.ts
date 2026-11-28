@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 
 const FIRM = "r5a-firm";
 const usr = (s: string) => `usr_${FIRM}_${s}`;
@@ -66,7 +66,7 @@ after(async () => {
 });
 
 test("S11A-42：创建者设备被吊销（离所交接）后，接手的负责人加入的成员能引导", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "创建者离所", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "创建者离所", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });

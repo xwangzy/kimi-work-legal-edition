@@ -10,7 +10,8 @@
 /** 用到的用量视图字段（control-plane/client.ts QuotaView 的子集）。 */
 export interface LaunchQuotaView {
   period: { kind: "month" | "week"; resets_at: string };
-  firm: { paused: "cap" | "allowance" | "burst" | null; cap_pct: number | null };
+  /** no_allowance：第 74 批 FX2（D-329）本期没有任何 AI 额度（旧控制面没有这一项）。 */
+  firm: { paused: "cap" | "allowance" | "burst" | null; cap_pct: number | null; no_allowance?: boolean };
   burst: { hours: number; resets_at: string | null } | null;
   own: { used_ratio: number; enforced: boolean; denominator: "account_limit" | "seat_quota" } | null;
 }
@@ -67,6 +68,8 @@ export function launchCheck(i: {
   if (passed(v.period?.resets_at, i.now)) return null;
   const term = v.period?.kind === "week" ? "本周" : "本月";
   const paused = v.firm?.paused ?? null;
+  // 第 74 批 FX2（D-329）：没有任何 AI 额度（离所工作室的“无 AI 额度”套餐）——不是“用完”，也不会“下期重置”
+  if (v.firm?.no_allowance === true) return { kind: "quota", code: "quota_none", message: "这个工作空间没有 AI 额度，AI 任务不能开始：要用 AI 请购买套餐或联系中软（本机的事项和文件照常可用）", action: "usage" };
   if (paused === "allowance") return { kind: "quota", code: "quota_exhausted", message: `本所${term} AI 额度已用完：请联系律所管理员加量；下期自动重置`, action: "usage" };
   if (paused === "cap") {
     const cap = typeof v.firm.cap_pct === "number" ? `（本期额度的 ${v.firm.cap_pct}%）` : "";

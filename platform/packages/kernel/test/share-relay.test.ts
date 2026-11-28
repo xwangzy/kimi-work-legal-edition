@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { generateDeviceKeys, generateMatterKey, SoftwareSigner, unwrapMatterKey, wrapMatterKey } from "@zr-legal/keys";
 import { checkSealed, sealSegment } from "@zr-legal/sync";
 import type { Kernel } from "../src/index.ts";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { getDeviceKeys, keysDirOf } from "../src/devices.ts";
 import { relayChunks } from "../src/sync-engine.ts";
@@ -85,7 +85,7 @@ test("律所策略未允许：不收发，中继上什么也没有", { timeout: 
   const st = await kA.inv("kernel.status");
   assert.equal(st.egress_gate.relay_configured, true);
   assert.equal(st.egress_gate.share_relay_allowed, false);
-  const { matter } = await kA.inv("matters.create", { title: TITLE, client_name: CLIENT, stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: TITLE, client_name: CLIENT, stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   mid = matter.matter_id;
   const r = await kA.inv("relay.sync");
   assert.equal(r.push.reason, "not_allowed");
@@ -144,7 +144,7 @@ test("开启后：A 发出（大段按顺序拆分）、B 取回并摄取；中�
 });
 
 test("复核 S11A-04、S11B-03/04：非负责人的设备等负责人先登记；律所开启时非负责人不上传全量历史；发件失败原因不被收件成功冲掉", { timeout: 180_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "先经共享文件夹的事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "先经共享文件夹的事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const m2 = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: m2, user_id: usr("bob") });
   await importText(kA, m2, "旧材料.txt", "开启中继之前的材料");
@@ -177,7 +177,7 @@ test("复核 S11A-04、S11B-03/04：非负责人的设备等负责人先登记�
 });
 
 test("第二轮 S11A-18：中继或共享文件夹已在用之后才加入的成员（迟到成员）能读、能写、改动能送达", { timeout: 180_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "迟到成员事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "迟到成员事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const m5 = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: m5, user_id: usr("bob") });
   await importText(kA, m5, "甲.txt", "甲的内容");
@@ -207,7 +207,7 @@ test("第二轮 S11A-18：中继或共享文件夹已在用之后才加入的成
   const tampered = await kD.inv("sync.import", { share_dir: probe });
   assert.ok(tampered.dispositions.length > 0 && tampered.dispositions.every((x: any) => x.outcome === "invalid"), JSON.stringify(tampered.dispositions));
   // 共享文件夹介质：同样
-  const { matter: mf } = await kA.inv("matters.create", { title: "文件夹迟到成员", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter: mf } = await kA.inv("matters.create", { title: "文件夹迟到成员", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: mf.matter_id, user_id: usr("bob") });
   await importText(kA, mf.matter_id, "甲.txt", "甲");
   const share = mkdtempSync(join(tmpdir(), "kwl-share-late-"));
@@ -226,7 +226,7 @@ test("第二轮 S11A-18：中继或共享文件夹已在用之后才加入的成
 
 test("第二轮 S11B-19/20/21/22/25：共同负责人不能在中继事项上调整成员；收到后本机改过的行照常发出；按引用材料字节拆段；先经文件夹的改动不漏；轮换后加入不反复重下", { timeout: 240_000 }, async () => {
   // S11B-19：A 是控制成员；B 被加为共同负责人，在中继事项上移人被拒（如实说明须由谁操作）
-  const { matter } = await kA.inv("matters.create", { title: "共同负责人事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "共同负责人事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const m6 = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: m6, user_id: usr("bob"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: m6, user_id: usr("bob_2") });
@@ -249,7 +249,7 @@ test("第二轮 S11B-19/20/21/22/25：共同负责人不能在中继事项上调
   await kB.inv("relay.sync");
   for (const i of [1, 2, 3]) assert.ok((await docs(kB, m6)).includes(`证据${i}.txt`));
   // S11B-22：事项先经共享文件夹到 B，B 在第一次经中继导出之前写入 → 经中继照常送到 A
-  const { matter: m7 } = await kA.inv("matters.create", { title: "先文件夹后中继", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter: m7 } = await kA.inv("matters.create", { title: "先文件夹后中继", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: m7.matter_id, user_id: usr("bob") });
   const share = mkdtempSync(join(tmpdir(), "kwl-share-pre-"));
   await kA.inv("sync.export", { share_dir: share, matter_id: m7.matter_id });
@@ -262,7 +262,7 @@ test("第二轮 S11B-19/20/21/22/25：共同负责人不能在中继事项上调
   await kA.inv("relay.sync");
   assert.ok((await docs(kA, m7.matter_id)).includes("B开启前.txt"), "开启前写入、尚未送到负责人的改动经中继送达");
   // S11B-25 / R5′：轮换之后才加入的成员——加入前纪元的段即时丢弃、记为本机不可读、不再重下
-  const { matter: m8 } = await kA.inv("matters.create", { title: "轮换后加入", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter: m8 } = await kA.inv("matters.create", { title: "轮换后加入", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: m8.matter_id, user_id: usr("bob") });
   await importText(kA, m8.matter_id, "轮换前.txt", "轮换前");
   await kA.inv("relay.sync");
@@ -283,7 +283,7 @@ test("第二轮 S11B-19/20/21/22/25：共同负责人不能在中继事项上调
 
 test("第三轮 S11B-28/29/30：编辑成员改过标题、或事项先经共享文件夹，之后加入的成员照样拿到事项；负责人改标题后先收件再发件不丢；非负责人首次中继导出不带经文件夹收到的行", { timeout: 240_000 }, async () => {
   // S11B-28①：编辑成员 B 改过一次标题后，A 再加 D：D 拿到事项、包裹与材料
-  const { matter } = await kA.inv("matters.create", { title: "原题", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "原题", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mx = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mx, user_id: usr("bob") });
   await kA.inv("matters.members.add", { matter_id: mx, user_id: usr("carol") });
@@ -312,7 +312,7 @@ test("第三轮 S11B-28/29/30：编辑成员改过标题、或事项先经共享
   await kD.inv("relay.sync");
   assert.equal(kD.kernel.db.get<{ title: string }>(`SELECT title FROM matters WHERE matter_id = ?`, [mx])!.title, "A新题");
   // S11B-28② + S11B-30：事项先经共享文件夹到 B（含约 300 KB 材料），开启中继后 B 第一次经中继导出不带经文件夹收到的行；之后加入的 C 照样拿到
-  const { matter: mf } = await kA.inv("matters.create", { title: "文件夹时代事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter: mf } = await kA.inv("matters.create", { title: "文件夹时代事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: mf.matter_id, user_id: usr("bob") });
   await importText(kA, mf.matter_id, "大材料.txt", "证据".repeat(50_000));
   const share = mkdtempSync(join(tmpdir(), "kwl-share-era-"));
@@ -400,7 +400,7 @@ test("复核 S11A-01：签名无效的段不在本机留下任何块（不能借
 });
 
 test("复核 S11B-02：设备编号前缀相同（bob 与 bob_2），bob 照常收到 bob_2 发出的段", { timeout: 120_000 }, async () => {
-  const { matter } = await kD.inv("matters.create", { title: "bob_2 的事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kD.inv("matters.create", { title: "bob_2 的事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kD.inv("matters.members.add", { matter_id: matter.matter_id, user_id: usr("bob") });
   await importText(kD, matter.matter_id, "bob_2 材料.txt", "来自 bob_2");
   assert.ok((await kD.inv("relay.sync")).push.uploaded >= 1);
@@ -508,7 +508,7 @@ test("复核 S11A-01（两种介质都适用）：介质上被换成同事项另
 });
 
 test("第三轮 S11A-30：运营按事项重置后，负责人的电脑发现中继上没有了即重新全量；之后加入的成员仍能拿到重置前的材料", { timeout: 180_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "被重置的事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "被重置的事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const m9 = matter.matter_id;
   await importText(kA, m9, "重置前.txt", "重置前的材料");
   await kA.inv("relay.sync");

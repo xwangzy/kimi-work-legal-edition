@@ -18,7 +18,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { importText } from "./helpers.ts";
+import { TEAM_BASIS, importText } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import type { ProfileHandoff } from "../src/profiles.ts";
 import { departedMembers, signedDepartedOf } from "../src/services/departed.ts";
@@ -189,7 +189,7 @@ test("准备：乙开团队、开通同事之间同步；甲（确认过电脑�
   assert.equal(r.members.find((m: any) => m.user_id === userA)?.can_receive, true, "甲的电脑确认过：能接收");
   aidA = (await call(kB, "team.members.list")).members.find((m: any) => m.name === "甲律师").aid;
 
-  const made = await call(kB, "matters.create", { title: "离开团队的负责人", stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: userA, matter_role: "editor" }, { user_id: userC, matter_role: "editor" }] });
+  const made = await call(kB, "matters.create", { title: "离开团队的负责人", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: userA, matter_role: "editor" }, { user_id: userC, matter_role: "editor" }] });
   mid = made.matter.matter_id;
   assert.equal((await call(kB, "matters.members.add", { matter_id: mid, user_id: userA, matter_role: "owner" })).devices_wrapped, 1);
   await call(kB, "relay.sync");
@@ -204,7 +204,7 @@ test("准备：乙开团队、开通同事之间同步；甲（确认过电脑�
   // 事项二：甲建、甲先同步（甲负责同步管理），乙是共同负责人；乙收到并写一段（登记过段）
   await call(kA, "team.roster");
   const userB = (await call(kB, "kernel.status")).user_id;
-  mid2 = (await call(kA, "matters.create", { title: "甲负责同步的事项", stance: "被告", consent_status: "not_required", collab_scope: "team" })).matter.matter_id;
+  mid2 = (await call(kA, "matters.create", { title: "甲负责同步的事项", stance: "被告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id;
   assert.equal((await call(kA, "matters.members.add", { matter_id: mid2, user_id: userB, matter_role: "owner" })).devices_wrapped, 1);
   await call(kA, "relay.sync");
   await call(kB, "relay.sync");

@@ -47,9 +47,9 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
     account
       .status()
       .then((s) => {
-        const x = s as unknown as { last_account?: { email?: string; phone?: unknown } | null; account?: { email?: string; phone?: unknown } | null; other_profiles?: unknown; other_workspaces?: unknown; exit_studio?: unknown; departed_lock?: unknown };
-        // 第 74 批（D-325）：团队空间已锁定（内核 departed_lock）时说明写“已锁定、30 天后清除”
-        if (alive) setLeave({ other: typeof x.other_workspaces === "number" ? x.other_workspaces : null, studio: typeof x.exit_studio === "boolean" ? x.exit_studio : null, locked: !!x.departed_lock });
+        const x = s as unknown as { last_account?: { email?: string; phone?: unknown } | null; account?: { email?: string; phone?: unknown } | null; other_profiles?: unknown; other_workspaces?: unknown; exit_studio?: unknown; exit_studio_trial?: unknown; departed_lock?: unknown };
+        // 第 74 批（D-325）：团队空间已锁定（内核 departed_lock）时说明写“已锁定、30 天后清除”；FX2（D-329）：离所工作室有没有试用额度
+        if (alive) setLeave({ other: typeof x.other_workspaces === "number" ? x.other_workspaces : null, studio: typeof x.exit_studio === "boolean" ? x.exit_studio : null, trial: typeof x.exit_studio_trial === "boolean" ? x.exit_studio_trial : null, locked: !!x.departed_lock });
         const la = x.last_account && (!p.email || x.last_account.email === p.email) ? x.last_account : x.account && (!p.email || x.account.email === p.email) ? x.account : null;
         if (alive) setAcct({ phone: typeof la?.phone === "string" && la.phone.trim() ? maskPhoneTight(la.phone) : null, others: typeof x.other_profiles === "number" && x.other_profiles > 0 ? x.other_profiles : 0 });
       })

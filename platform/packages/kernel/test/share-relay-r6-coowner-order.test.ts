@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 
 const FIRM = "r6a-firm";
 const usr = (s: string) => `usr_${FIRM}_${s}`;
@@ -66,7 +66,7 @@ after(async () => {
 });
 
 test("S11A-48：新任共同负责人第一次导出的段排在“加她为负责人”的段之前，滞后设备照样收下她的移出与新纪元", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "共同负责人移出", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "共同负责人移出", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("dave") });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("erin") });

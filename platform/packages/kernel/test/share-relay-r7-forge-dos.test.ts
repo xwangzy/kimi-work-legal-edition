@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 
 const LOG = process.env.R7A_LOG ? console.log : (..._a: unknown[]) => {};
 const others: any[] = [];
@@ -68,7 +68,7 @@ after(async () => {
 });
 
 test("S11A-56：在册只读成员伪造一段解不开的段，不会让负责人与其他成员设备暂停发出", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "伪造冲突", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "伪造冲突", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("dave") });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("erin"), matter_role: "viewer" });

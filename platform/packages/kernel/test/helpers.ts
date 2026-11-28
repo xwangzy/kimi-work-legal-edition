@@ -14,6 +14,12 @@ export const LAWDB_SHIPPED = fileURLToPath(new URL("../../../content/lawdb/dist/
 
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "kwl-test-secret-0123456789abcdef";
 
+/**
+ * 第 74 批安全修复 FX2（SR-P3-5）：新建团队共享事项、或把只有我改为团队共享时，内核要求同时给共享依据（缺了 400 share_basis_required）。
+ * 既有用例统一带这一项（它们要核对的是同步、成员链、令牌等行为，与依据内容无关）。
+ */
+export const TEAM_BASIS = { basis: "engagement_team" } as const;
+
 export interface TestKernel {
   kernel: Kernel;
   dir: string;

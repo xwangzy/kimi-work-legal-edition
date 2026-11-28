@@ -23,16 +23,24 @@ export function handedLine(title: string, note: string): string {
 
 /**
  * 第 74 批（D-317，U-5）：交接完以后怎么离开——back = 还有别的可用工作空间；studio = 云端会为没有别的工作空间的人开个人工作室；
- * 不知道（旧内核、取不到）时照原来的说法。纯函数。
+ * 不知道（旧内核、取不到）时照原来的说法。第 74 批 FX2（D-329）：trial = 工作室带不带试用额度（云端 person.exit_studio_trial；不知道为 null，不提额度）。纯函数。
  */
-export function leaveHow(o: { back?: boolean | null; studio?: boolean | null } = {}): string {
-  if (o.back === false && o.studio === true) return "可以直接退出团队（退出后会为你开一个个人工作室，与团队完全隔离），或请管理员在“设置 · 团队”里把你移出。";
+export interface LeaveHow {
+  back?: boolean | null;
+  studio?: boolean | null;
+  trial?: boolean | null;
+}
+export function leaveHow(o: LeaveHow = {}): string {
+  if (o.back === false && o.studio === true) {
+    const q = o.trial === true ? "，带试用额度" : o.trial === false ? "；工作室没有 AI 额度，要用 AI 请购买套餐或联系中软" : "";
+    return `可以直接退出团队（退出后会为你开一个个人工作室，与团队完全隔离${q}），或请管理员在“设置 · 团队”里把你移出。`;
+  }
   if (o.back === false && o.studio === false) return "这是你唯一的工作空间，不能自己退出：请管理员在“设置 · 团队”里把你移出（移出后登录不了，要回来需管理员重新启用）。";
   return "可以直接退出团队，或请管理员在“设置 · 团队”里把你移出。";
 }
 
 /** 清单顶上的一句话。how = 交接完以后怎么离开（leaveHow 的上下文；缺省按原来的说法）。 */
-export function offboardingSummary(r: { matters: OffboardingItem[]; pending: number } | null, how: { back?: boolean | null; studio?: boolean | null } = {}): string {
+export function offboardingSummary(r: { matters: OffboardingItem[]; pending: number } | null, how: LeaveHow = {}): string {
   if (!r) return "";
   if (r.matters.length === 0) return `你没有负责的事项，不用交接。${leaveHow(how)}`;
   if (r.pending === 0) {

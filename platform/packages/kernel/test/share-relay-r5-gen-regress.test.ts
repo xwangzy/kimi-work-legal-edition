@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 const { startCloudCp } = await import("./cloud-cp.ts");
 const { scanSegments } = await import("@zr-legal/sync");
 
@@ -60,7 +60,7 @@ after(async () => {
 });
 
 test("S11A-45：按事项重置过的事项，在租户整体删除后重新登记上", { timeout: 240_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "重置后再整体删除", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "重置后再整体删除", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });
   await importText(kA, mid, "甲.txt", "甲");
@@ -80,7 +80,7 @@ test("S11A-45：按事项重置过的事项，在租户整体删除后重新登�
   LOG("A 状态：", JSON.stringify(await kA.inv("relay.status")).slice(0, 600));
   LOG("A 发件目录里该事项的段数：", outboxOf(kA, mid), "｜中继上该事项登记数：", entries().filter((e: any) => e.mid === mid).length);
   // 另起一个从没被重置过的新事项作对照
-  const { matter: m2 } = await kA.inv("matters.create", { title: "对照", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter: m2 } = await kA.inv("matters.create", { title: "对照", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await importText(kA, m2.matter_id, "对照.txt", "对照");
   await kA.inv("relay.sync");
   LOG("对照事项登记数：", entries().filter((e: any) => e.mid === m2.matter_id).length);

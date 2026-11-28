@@ -532,18 +532,24 @@ export function loginRequiredText(reason: string | null | undefined): string {
 /**
  * 第 74 批（D-317，U-5）：被移出 / 退出团队时的去处——other = 上次登录时这个人还有几个别的可用工作空间（内核 account.status.other_workspaces；不知道为 null）；
  * studio = 云端会为没有别的工作空间的人开个人工作室（/v1/meta team_exit_studio；不知道为 null）。
+ * 第 74 批 FX2（D-329）：trial = 云端说的“这个工作室带不带试用额度”（上次应答的 person.exit_studio_trial；不知道为 null，那时不提额度）——
+ * 试用按人只给一次：领过试用、或平台注册不开放时，工作室没有 AI 额度。
  */
 export interface LeaveContext {
   other?: number | null;
   studio?: boolean | null;
   /** 第 74 批（D-325）：这台电脑上的团队空间已锁定（account.status 的 departed_lock）。被移出 / 退出团队时一律锁定；账号停用时按它写。 */
   locked?: boolean | null;
+  /** 第 74 批 FX2（D-329）：离所工作室有没有试用额度（不知道为 null）。 */
+  trial?: boolean | null;
 }
 
 /** 第 74 批（D-325）：团队空间锁定的说法（与内核 LOCK_TEXT 同一句）。 */
 export const DEPARTED_LOCK_TEXT = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除";
 /** 第 74 批（D-325 拍板）：停用（平台停用、团队停用成员）只锁定、不清除。 */
 export const DISABLED_LOCK_TEXT = "团队空间的资料已锁定；恢复后可继续使用";
+/** 第 74 批 FX2（D-329）：没有 AI 额度时的一句（工作室可登录、看本机内容）。 */
+export const STUDIO_NO_AI = "工作室没有 AI 额度：要用 AI 请购买套餐或联系中软";
 export function reloginView(reason: string | null | undefined, team?: string | null, ctx: LeaveContext = {}): { title: string; lead: string } {
   const keep = "这台电脑上的事项、材料和成果都还在；登录后 AI 恢复可用。";
   // 第 69 批（V43）：主动退出时不再解释——律师刚点了退出，标题已说明一切；其余原因各一句，只说律师需要知道的
@@ -583,9 +589,12 @@ export function leaveWhere(ctx: LeaveContext): string {
   // 第 74 批（D-325）：离开团队后团队空间立即锁定、30 天后清除——不再说“仍加密留在本机”
   const keep = DEPARTED_LOCK_TEXT;
   if (typeof ctx.other === "number" && ctx.other > 0) return `重新登录会进入你的其他工作空间；${keep}。`;
-  if (ctx.other === 0 && ctx.studio === true) return `已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。`;
+  // 第 74 批 FX2（D-329）：按“工作室有没有试用额度”如实写；不知道时不提额度
+  const quota = ctx.trial === true ? "（带试用额度）" : "";
+  const noAi = ctx.trial === false ? `；${STUDIO_NO_AI}` : "";
+  if (ctx.other === 0 && ctx.studio === true) return `已为你开好个人工作室${quota}，用原手机号登录即可（这台电脑会为它重新登记）${noAi}；${keep}。`;
   if (ctx.other === 0 && ctx.studio === false) return `这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你；${keep}。`;
-  if (ctx.studio === true) return `重新登录会进入你的其他工作空间（原先只有这个团队的，已为你开好个人工作室，用原手机号登录即可）；${keep}。`;
+  if (ctx.studio === true) return `重新登录会进入你的其他工作空间（原先只有这个团队的，已为你开好个人工作室${quota}，用原手机号登录即可${noAi}）；${keep}。`;
   return `重新登录会进入你还能用的工作空间；${keep}。`;
 }
 

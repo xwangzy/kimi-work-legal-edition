@@ -21,7 +21,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { StateStore } from "./state-store.ts";
 import { createAuditLog, type AuditEntry, type AuditLog } from "./audit-log.ts";
 import { availability, boostPct as quotaBoost, chargeLease, closeLease, emptyQuota, ensurePeriod, forecastExhaust, leaseQuota, memberLimitOf, migrateQuota, outstanding, pausedOf, QuotaError, quotaView, ratio, setCap as quotaSetCap, sweepLeases, totalsOf, usedOf, type QuotaCtx, type QuotaState, revokeLeases } from "./quota.ts";
-import { B62_CNY_PER_MTOK, catalogFromConfig, microToCny, migrateCatalog, periodBill, periodBounds, planOf, PlanError, seatQuotaUnits, tokensToCny, tokensToMicro, unitOut, validatePlan, validateSettings, type B62MigrationRecord, type Catalog, type PlanSpec } from "./billing.ts";
+import { B62_CNY_PER_MTOK, catalogFromConfig, isBuiltinPlan, microToCny, migrateCatalog, NO_AI_PLAN_ID, periodBill, periodBounds, planOf, PlanError, seatQuotaUnits, tokensToCny, tokensToMicro, unitOut, validatePlan, validateSettings, withBuiltinPlans, type B62MigrationRecord, type Catalog, type PlanSpec } from "./billing.ts";
 import { amountOf, billedOf, bootstrapRouting, modelMetaOf, currentPrices, deleteModel, deleteProvider, migratePricingToModels, migrateRouting, modelCatalogBody, moneyOf, priceTableOf, pricingView, recordHealth, requestProbe, reserveRates, resolvePrice, routingFeedBody, RoutingError, routingView, setPrices, setPricing, upsertModel, upsertProvider, type RoutingState, unpricedAliasesIn, validatePrices, type PriceTable } from "./routing.ts";
 import { addAgg, dayOf, emptyAgg, rowAgg, splitRatios, UsageBook, usedIn, type Agg, type UsageRow, type UsageTokens } from "./usage-ledger.ts";
 import {
@@ -272,8 +272,11 @@ export interface TenantRecord {
   allowance_override?: number | null;
   /** 要求账号登录才签发席位令牌（第 44 批；之后开通的缺省 true，之前的读回为 false）。 */
   accounts_required?: boolean;
-  /** 开通方式：运营开通 / 自助注册（试用）。 */
-  created_via?: "ops" | "self";
+  /**
+   * 开通方式：运营开通 / 自助注册（试用）/ 第 74 批（D-329）离开团队时云端开的个人工作室（team_exit，与 self 同为个人空间；运营客户列表据此单列“离所工作室”）。
+   * 1.8.0 只回滚代码时 team_exit 原样读回（旧代码只在 personal 缺省时看 created_via === "self"，而 personal / kind 已是显式字段）。
+   */
+  created_via?: "ops" | "self" | "team_exit";
   /**
    * 第 66 批（V40，D-292）：个人租户——只有 1 名成员且是管理员（自助注册的个人工作室）。自助注册时置 true；成员数变多、发了成员邀请即
    * 永久转回 false（personalOf），恢复“另一台电脑批准”。第 66 批之前的状态读回时按 personalShape 判定一次。
@@ -406,7 +409,7 @@ export interface CpOpsAccessRecord {
 
 export interface ControlPlaneOps {
   /** 商务开通：建租户、发许可（≤ 30 天）、生成租户盐、发布最严模板策略 v1（不比最严模板宽：只需控制面签名）。 */
-  createTenant(o: { tid: string; edition: LicenseBody["edition"]; seats: number; subscriptionDays?: number; plan?: string; allowanceUnits?: number; name?: string; activationRequired?: boolean; accountsRequired?: boolean; createdVia?: "ops" | "self" }): TenantRecord;
+  createTenant(o: { tid: string; edition: LicenseBody["edition"]; seats: number; subscriptionDays?: number; plan?: string; allowanceUnits?: number; name?: string; activationRequired?: boolean; accountsRequired?: boolean; createdVia?: "ops" | "self" | "team_exit" }): TenantRecord;
   /** 发创始开通码（交律所管理员）：返回码明文（只此一次）；云端只存 HMAC。 */
   issueActivationCode(tid: string, o: { member: { slug: string; name?: string }; ttlHours?: number }): { code: string; activation_id: string; expires_at: string };
   /** 作废尚未消费的开通码 / 邀请码；by 为作废者（管理员设备编号；缺省为当前运维执行者）。 */
@@ -537,7 +540,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   if (o.opsGuard !== undefined) console.warn("[control-plane] opsGuard 已不用于控制面（第 46 批改为平台人员账号）：请改用 devStaff / bootstrapAdmin");
   const emailTaken = (e: string) => accountByEmail.has(e) || staffByEmail.has(e);
   const catalogDefault = catalogFromConfig(o.billing);
-  let catalog: Catalog = structuredClone(catalogDefault);
+  let catalog: Catalog = withBuiltinPlans(structuredClone(catalogDefault));
   // 第 62 批：生产入口（给了 billing 段，与注册方式同一先例）新建的路由按上游型号、官方价起步——缺省目录是金额套餐，没有价目就全部 503
   const routingBootstrap = o.billing !== undefined && !o.routing?.bootstrap?.prices ? { ...(o.routing?.bootstrap ?? {}), pricing: "official" as const } : o.routing?.bootstrap;
   let routing: RoutingState = bootstrapRouting(now(), routingBootstrap);
@@ -652,7 +655,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     sms = migrateSms(undefined);
     reg.clear();
     clients = { ...clientsDefault };
-    catalog = structuredClone(catalogDefault);
+    // 第 74 批（D-329）：内置“无 AI 额度”套餐随目录保存（新建与读回都补上；读回的目录里已有则原样）
+    catalog = withBuiltinPlans(structuredClone(catalogDefault));
     routing = bootstrapRouting(now(), routingBootstrap);
     alerts = [];
     feedVersion = 1;
@@ -665,7 +669,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     sms = migrateSms(st.sms);
     reg.load(st.registration);
     // 第 44 批之前的状态没有这些：套餐从配置导入、路由按配置初始化、账号为空
-    catalog = migrateCatalog(st.catalog, structuredClone(catalogDefault));
+    catalog = withBuiltinPlans(migrateCatalog(st.catalog, structuredClone(catalogDefault)));
     routing = migrateRouting(st.routing, now(), routingBootstrap);
     // 第 72 批（D-299 第 6 条）：之前的路由状态没有纪元——迁移时生成一次，启动即写盘（否则失败回滚会再生成一个不同的纪元）
     if ((st.routing as { epoch?: unknown } | undefined)?.epoch !== routing.epoch) migratedOnLoad = true;
@@ -743,7 +747,31 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       t.personal = t.kind === "personal";
       if (!t.firm_bundle) t.firm_bundle = [...t.joinRequests.values()].find((x) => x.status === "approved" && x.firm_bundle)?.firm_bundle ?? null;
     }
+    // 第 74 批（v1.9.0，D-329）存量回填：主账号（人）上没有 trial_granted_at 的（1.9.0 之前、或只回滚代码到 1.8.0 期间建的）按名下租户判断一次（口径见 trialEvidenceAt），
+    // 即时写盘。之后只由自助注册、平台邀请码注册、离所工作室带试用三处写入
+    const linked = new Map<string, AccountRecord[]>();
+    for (const a of accounts.values()) if (a.person) linked.set(a.person, [...(linked.get(a.person) ?? []), a]);
+    for (const a of accounts.values()) {
+      if (a.person || a.trial_granted_at !== undefined) continue;
+      a.trial_granted_at = trialEvidenceAt(a, linked.get(a.aid) ?? []);
+      migratedOnLoad = true;
+    }
   };
+  /**
+   * 第 74 批（D-329）：这个人领没领过试用的回填口径（只用于主账号上还没有 trial_granted_at 的存量）——
+   * 他的成员身份（主账号 pr 与指向它的关联账号）里开出了自己那个租户的：账号 created_via = self（自助注册 / 凭平台注册邀请码注册：当时一律按试用口径开，
+   * 之后转正、改套餐都不改变“领过”）；或 created_via = team_exit（离所工作室）且该租户的套餐不是内置“无 AI 额度”（1.9.0 修复之前开的离所工作室一律带试用）。
+   * 凭团队邀请加入别人的团队（哪怕那个团队是试用套餐）、凭开通码 / 成员邀请码注册、运营代建，都不算他领过——与此后的规则一致（D-329 只在三处记）。
+   * 返回最早的那个成员身份的建立时刻；都没有为 null（= 没领过）。
+   */
+  function trialEvidenceAt(pr: AccountRecord, links: readonly AccountRecord[]): string | null {
+    return (
+      [pr, ...links]
+        .filter((x) => x.created_via === "self" || (x.created_via === "team_exit" && tenants.get(x.tid)?.plan !== NO_AI_PLAN_ID))
+        .map((x) => x.created_at)
+        .sort()[0] ?? null
+    );
+  }
   /** 第 72 批（D-305）：工作空间类型（显式字段；只有极少数进程内新建、还没定型的按 personal 布尔）。 */
   function kindOf(t: TenantRecord): "personal" | "team" {
     return t.kind ?? (t.personal === true ? "personal" : "team");
@@ -786,6 +814,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     for (const p of catalog.plans) {
       if (p.quota_unit !== "tokens") continue;
+      // 第 74 批（D-329）：内置“无 AI 额度”只换单位、额度仍为 0（不按 0.01 元下限折算，不记入迁移原值）
+      if (isBuiltinPlan(p.id)) {
+        p.quota_unit = "cny";
+        continue;
+      }
       rec.plans!.push({ id: p.id, quota_unit: p.quota_unit, seat_quota: p.seat_quota, note: p.note });
       const wan = p.seat_quota >= 10_000 ? `${Math.round(p.seat_quota / 1_000) / 10} 万` : String(p.seat_quota);
       p.quota_unit = "cny";
@@ -1166,10 +1199,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         accounts_required: accountsRequired,
         created_via: createdVia,
         // 第 66 批（V40，D-292）：自助注册的个人工作室是个人租户（成员变多或发了成员邀请即自动转回 false，见 personalOf）
-        personal: createdVia === "self",
+        // 第 74 批（D-329）：离所工作室（team_exit）同为个人空间
+        personal: createdVia !== "ops",
         // 第 72 批（D-305）：显式类型——自助注册 = 个人空间，运营开通 = 团队
-        kind: createdVia === "self" ? "personal" : "team",
-        ...(createdVia === "self" ? {} : { member_device_policy: "auto" as const }),
+        kind: createdVia !== "ops" ? "personal" : "team",
+        ...(createdVia !== "ops" ? {} : { member_device_policy: "auto" as const }),
       };
       issueLicense(t);
       publishStrictest(t);
@@ -1916,7 +1950,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 登录 / 注册 / me / 切换应答新增的三项（契约 §2.1）；上手状态的正式位置是 person.onboarding（与设备 onboarding 不撞名，见契约变更记录）。 */
   const workspaceFields = (a: AccountRecord) => {
     const p = primaryOf(a);
-    return { person: { aid: p.aid, name: p.name, phone_masked: p.phone?.masked ?? null, onboarding: guideOf(a) }, workspace: workspaceOf(a), workspaces: workspacesOf(a).map((x) => workspaceItem(x, a)) };
+    // 第 74 批（D-329）：exit_studio_trial = 若现在离开团队、云端开的个人工作室带不带试用（他自己的信息；律师端据此如实写去处）
+    return { person: { aid: p.aid, name: p.name, phone_masked: p.phone?.masked ?? null, onboarding: guideOf(a), exit_studio_trial: exitStudioTrial(p) }, workspace: workspaceOf(a), workspaces: workspacesOf(a).map((x) => workspaceItem(x, a)) };
   };
   /**
    * 第 68 批（V42）：本人用量的分母（“套餐与用量”大数字、明细每行、翻页共用一个）：个人上限（设了或套餐对个人生效）> 单席位律所的总额度（含加量）> 每席位额度。
@@ -2558,6 +2593,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       subscription_until: t.subscription_until,
       created_at: t.created_at,
       created_via: t.created_via ?? "ops",
+      // 第 74 批（D-329）：内置“无 AI 额度”套餐（离所工作室没领到试用时）；运营客户列表据此不报“AI 已暂停 / 到期”
+      no_ai: isBuiltinPlan(plan.id),
       accounts_required: t.accounts_required === true,
       unit,
       period: { kind: plan.period, key: b.key, start: b.start, resets_at: b.resets_at },
@@ -3157,7 +3194,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         tid: none,
         target: none,
         run: (b, who) => {
-          const { batch, codes: made } = createInviteBatch(reg, b, { pepper: codePepper, sealKey, by: who.operator, t: now(), planExists: (id) => catalog.plans.some((x) => x.id === id), newId });
+          const { batch, codes: made } = createInviteBatch(reg, b, { pepper: codePepper, sealKey, by: who.operator, t: now(), planExists: (id) => !isBuiltinPlan(id) && catalog.plans.some((x) => x.id === id), newId });
           regNote(who, "invite.batch_create", batch.id, { name: batch.name, count: batch.count, max_uses: batch.max_uses, expires_at: batch.expires_at, plan: batch.plan, trial_days: batch.trial_days, trial_seats: batch.trial_seats });
           return { ok: true, batch: batchView(batch, reg, now()), codes: made.map((x) => inviteRow(reg.invites.get(x.id)!, true)) };
         },
@@ -3285,7 +3322,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const read = (action: string, run: () => unknown, perm: CpPermission = "tenant.read"): OpsSpec => ({ perm, action, tid: none, target: none, run });
     if (p === "/v1/ops/registration" || p.startsWith("/v1/ops/registration/")) return opsSpecRegistration(method, p, qs);
     // ─── 套餐与注册设置 ───
-    if (method === "GET" && p === "/v1/ops/plans") return read("plan.list", () => ({ plans: catalog.plans.map(planView), default_plan: catalog.default_plan }));
+    // 第 74 批（D-329）：内置“无 AI 额度”套餐只读、不在套餐列表里（只用于离所工作室；客户行里照常显示套餐名）
+    if (method === "GET" && p === "/v1/ops/plans") return read("plan.list", () => ({ plans: catalog.plans.filter((x) => !isBuiltinPlan(x.id)).map(planView), default_plan: catalog.default_plan }));
     const pl = /^\/v1\/ops\/plans\/([a-z0-9][a-z0-9-]{0,23})$/.exec(p);
     if (method === "PUT" && pl)
       return {
@@ -3294,6 +3332,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         tid: none,
         target: () => pl[1]!,
         run: (b) => {
+          if (isBuiltinPlan(pl[1])) throw new CpError(409, "plan_builtin", "“无 AI 额度”是内置套餐（离所工作室用），不能编辑");
           const prev = catalog.plans.find((x) => x.id === pl[1]);
           const next = validatePlan(pl[1]!, b, "ops", prev);
           // 第 56 批（D-222）：按金额计费的套餐，可用模型必须先有售价——否则用这个套餐的律所每次调用都被网关以 price_unconfigured 拒绝
@@ -3449,7 +3488,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           if (role !== "admin" && role !== "partner" && role !== "lawyer" && role !== "assistant") throw new CpError(400, "role_invalid", "角色须为 admin / partner / lawyer / assistant");
           if (role !== "admin" && !t.root_public_key_pem) throw new CpError(409, "founder_first", "这家律所还没有完成开通：先为负责人建管理员账号");
           if (role === "admin" && !t.root_public_key_pem && [...accounts.values()].some((a) => a.tid === t.tid && a.role === "admin")) throw new CpError(409, "founder_exists", "这家律所已有创始管理员账号");
-          const a: AccountRecord = { aid: newId("acc"), email, name: String(b.name).trim(), status: "active", disabled_reason: null, tid: t.tid, member_slug: newMemberSlug(t, email), role, pw: null, pw_changed_at: null, created_at: iso(), created_via: "ops", last_login_at: null, failed: { count: 0, first_at: null, locked_until: null }, device_limit: null, quota_limit: null };
+          const a: AccountRecord = { aid: newId("acc"), email, name: String(b.name).trim(), status: "active", disabled_reason: null, tid: t.tid, member_slug: newMemberSlug(t, email), role, pw: null, pw_changed_at: null, created_at: iso(), created_via: "ops", last_login_at: null, failed: { count: 0, first_at: null, locked_until: null }, device_limit: null, quota_limit: null, trial_granted_at: null };
           accounts.set(a.aid, a);
           indexAccount(a);
           const c = issueAccountCode(a, "setup", 24 * 3600_000, who.operator);
@@ -3842,7 +3881,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             const live = mine.filter((a) => a.status === "active");
             const admins = live.filter((a) => a.role === "admin").sort((x, y) => x.created_at.localeCompare(y.created_at));
             const c = kindOf(t) === "personal" ? (mine[0] ?? null) : (admins[0] ?? null);
-            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length };
+            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length, no_ai: row.no_ai };
             const edition = customerEdition(row.kind, row.edition);
             return {
               ...trimTenantRow(row, who.perms),
@@ -3858,7 +3897,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             };
           });
           const by = (k: string) => rows.filter((r) => r.edition_kind === k).length;
-          return { customers: rows, summary: { total: rows.length, by_edition: { personal: by("personal"), team: by("team"), firm: by("firm") }, needs: needsSummary(rows) }, hidden: [...(who.perms.includes("billing.read") ? [] : ["billing"]), ...(canAcc ? [] : ["accounts"])] };
+          // 第 74 批（D-329）：离开团队时云端开的个人工作室（created_via = team_exit）单列计数
+          return { customers: rows, summary: { total: rows.length, by_edition: { personal: by("personal"), team: by("team"), firm: by("firm") }, team_exit: rows.filter((r) => r.created_via === "team_exit").length, needs: needsSummary(rows) }, hidden: [...(who.perms.includes("billing.read") ? [] : ["billing"]), ...(canAcc ? [] : ["accounts"])] };
         },
       };
     const m = /^\/v1\/ops\/tenants\/([A-Za-z0-9_-]{1,64})(?:\/(.+))?$/.exec(p);
@@ -4636,6 +4676,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         // 第 62 批：验证过的手机号（存储也打码：HMAC + 打码 + 密文）与注册邀请码
         ...(phone && pm ? { phone: { mac: pm, masked: maskPhone(phone), sealed: sealText(sealKey, phone, `kwl-account-phone/1\n${aid}`), verified_at: iso() } } : {}),
         ...(inv ? { invite_id: inv.id } : {}),
+        // 第 74 批（D-329）：试用按人只给一次——自助注册与凭平台注册邀请码注册（都开试用律所）记下时刻；凭团队邀请、开通码、成员邀请码注册的记 null（没领过）
+        trial_granted_at: via === "self" ? iso() : null,
       };
       accounts.set(a.aid, a);
       indexAccount(a);
@@ -6122,6 +6164,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 放弃交接的那一条审计（只收数字：当时上报的两个计数）；没放弃为 null。 */
   const handoverWaivedEntry = (t: TenantRecord, actor: CpAuditActor, x: AccountRecord, ho: { report: HandoverReport | null; waived: boolean }): Omit<AuditEntry, "result"> | null =>
     ho.waived && ho.report ? { tid: t.tid, actor, action: "team.handover_waived", target: x.aid, detail: { sole_owner_matters: ho.report.sole_owner_matters, controller_matters: ho.report.controller_matters } } : null;
+  /** 第 74 批（D-329）：这个人领到试用的时刻（null = 没领过）；主账号上还没有字段的（进程内新建、没经过读回）按回填口径现算。 */
+  const trialAt = (pr: AccountRecord): string | null => (pr.trial_granted_at === undefined ? trialEvidenceAt(pr, [...accounts.values()].filter((y) => y.person === pr.aid)) : pr.trial_granted_at);
+  /** 第 74 批（D-329）：现在离开团队、云端为他开的个人工作室带不带试用——从没领过试用、且平台注册策略为开放。 */
+  const exitStudioTrial = (a: AccountRecord): boolean => catalog.settings.registration === "open" && trialAt(primaryOf(a)) === null;
   /** 这个人除了 x 还有没有可用的工作空间（成员身份有效、租户还在）。 */
   const hasOtherWorkspace = (x: AccountRecord): boolean => workspacesOf(primaryOf(x)).some((y) => y.aid !== x.aid && memberActive(y) && tenants.has(y.tid));
   /**
@@ -6136,7 +6182,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const set = catalog.settings;
     const email = emailOf(x);
     const name = `${pr.name}的工作室`.slice(0, 40);
-    const nt = viaRoute(() => ops.createTenant({ tid: newFirmTid(email ?? ""), edition: "team", seats: set.trial_seats, subscriptionDays: set.trial_days, plan: set.trial_plan, ...(validDisplayName(name) ? { name } : {}), activationRequired: true, accountsRequired: true, createdVia: "self" }));
+    // 第 74 批（D-329，SR-P0-1）：试用按人只给一次——只有这个人从没领过试用、且平台注册策略为开放（不填码即可自助领试用）时带标准试用；
+    // 否则建为内置“无 AI 额度”套餐的工作室（可登录、看本机内容；要用 AI 须购买）。开通方式记 team_exit（运营可单列）
+    const trial = exitStudioTrial(pr);
+    const nt = viaRoute(() =>
+      ops.createTenant({ tid: newFirmTid(email ?? ""), edition: "team", seats: trial ? set.trial_seats : 1, subscriptionDays: set.trial_days, plan: trial ? set.trial_plan : NO_AI_PLAN_ID, ...(validDisplayName(name) ? { name } : {}), activationRequired: true, accountsRequired: true, createdVia: "team_exit" }),
+    );
+    if (trial) pr.trial_granted_at = iso();
+    else if (pr.trial_granted_at === undefined) pr.trial_granted_at = trialAt(pr);
     const at = iso();
     const y: AccountRecord = { aid: newId("acc"), email: null, name: pr.name, status: "active", disabled_reason: null, tid: nt.tid, member_slug: newMemberSlug(nt, email), role: "admin", pw: null, pw_changed_at: null, created_at: at, created_via: "team_exit", last_login_at: null, failed: { count: 0, first_at: null, locked_until: null }, device_limit: null, quota_limit: null, person: pr.aid };
     accounts.set(y.aid, y);
@@ -6146,7 +6199,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return y;
   };
   /** 个人工作室开出来的那条审计（记在新工作室自己的流水里，执行者是这个人在工作室的账号；不记原团队任何信息）。 */
-  const exitStudioEntry = (y: AccountRecord): Omit<AuditEntry, "result"> => ({ tid: y.tid, actor: { kind: "account", id: y.aid }, action: "workspace.exit_studio", target: y.aid });
+  const exitStudioEntry = (y: AccountRecord): Omit<AuditEntry, "result"> => ({ tid: y.tid, actor: { kind: "account", id: y.aid }, action: "workspace.exit_studio", target: y.aid, detail: { trial: tenants.get(y.tid)?.plan === NO_AI_PLAN_ID ? 0 : 1 } });
   const removeMember = (t: TenantRecord, x: AccountRecord, reason: string): { sessions_revoked: number; seat_released: number; invites_revoked: number; studio: AccountRecord | null } => {
     x.status = "disabled";
     // 安全审查 P0-1：已被平台停用的保持 platform（否则“移出 → 启用”就绕过了平台停用）

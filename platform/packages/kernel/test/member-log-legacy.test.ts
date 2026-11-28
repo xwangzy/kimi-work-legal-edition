@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 
 const FIRM = "legacy-rows";
 const LEGACY = { ZR_MEMBER_LOG: "off" };
@@ -36,7 +36,7 @@ const copyDev = (from: TestKernel, id: string, to: TestKernel[]) => {
 const imp = (k: TestKernel, mid: string, fn: string, t: string) => k.inv("materials.import", { matter_id: mid, filename: fn, data_base64: Buffer.from(t, "utf8").toString("base64"), mime: "text/plain" });
 const docs = async (k: TestKernel, mid: string): Promise<string[]> => ((await k.inv("matters.get", { matter_id: mid }).catch(() => ({ documents: [] }))).documents as any[]).map((d) => d.filename).sort();
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `kwl-legacy-${tag}-`));
-const newMatter = async (title: string) => (await kA.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+const newMatter = async (title: string) => (await kA.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
 
 before(async () => {
   kA = await makeKernel(LEGACY, FIRM);

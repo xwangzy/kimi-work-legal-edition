@@ -129,7 +129,7 @@ export interface QuotaView {
   unit: "tokens" | "cny";
   unit_label: string;
   period: { kind: "month" | "week"; key: string; start: string; resets_at: string };
-  firm: { used_ratio: number; remaining_ratio: number; in_flight_ratio: number; paused: "cap" | "allowance" | "burst" | null; cap_pct: number | null; cap_set_at: string | null; boost_pct: number; legacy_used_ratio: number | null; used: number | null; total: number | null; seats: number; denominator: string };
+  firm: { used_ratio: number; remaining_ratio: number; in_flight_ratio: number; paused: "cap" | "allowance" | "burst" | null; cap_pct: number | null; cap_set_at: string | null; boost_pct: number; legacy_used_ratio: number | null; used: number | null; total: number | null; seats: number; denominator: string; no_allowance?: boolean };
   burst: { hours: number; pct: number; used_ratio: number; resets_at: string | null } | null;
   own: { used_ratio: number; denominator: "account_limit" | "seat_quota"; enforced: boolean; used: number; total: number; requests: number; tokens: number; value_cny: number | null; estimated_rows: number } | null;
   history: { period: string; used_ratio: number | null; legacy: boolean }[];

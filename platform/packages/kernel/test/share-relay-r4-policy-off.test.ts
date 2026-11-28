@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 const { startCloudCp } = await import("./cloud-cp.ts");
 
 const FIRM = "r4c-firm";
@@ -58,7 +58,7 @@ after(async () => {
 });
 
 test("S11A-39：关闭中继开关后，非控制成员的负责人能在本机移出成员", { timeout: 240_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "关开关后伦理墙", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "关开关后伦理墙", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });

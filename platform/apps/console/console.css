@@ -965,6 +965,8 @@ button.banner { width: 100%; text-align: left; font: inherit; font-size: var(--f
 .ed-tag.ed-personal { color: var(--status-neutral-text); background: var(--status-neutral-bg); }
 .ed-tag.ed-team { color: var(--accent-text); background: var(--accent-bg); }
 .ed-tag.ed-firm { color: var(--status-purple-text); background: var(--status-purple-bg); }
+/* 第 74 批（D-329）：离所工作室（离开团队时云端开的个人工作室） */
+.ed-tag.ed-exit { color: var(--status-warning-text); background: var(--status-warning-bg); }
 .name-line { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .title-row .ed-tag { font-size: var(--fs-caption); line-height: 22px; padding: 0 8px; }
 /* 一排“要处理的事”：信号卡可点即筛选，选中描深边 */

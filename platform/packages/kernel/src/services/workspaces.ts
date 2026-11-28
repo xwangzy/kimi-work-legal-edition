@@ -37,6 +37,11 @@ export interface AccountMeta {
    * 被移出团队、会话失效之后取不到云端，重新登录页据它如实说“会进入你的其他工作空间”还是“已为你开好个人工作室”。
    */
   other_workspaces?: number | null;
+  /**
+   * 第 74 批 FX2（D-329）：最近一次应答里云端说的——这个人若离开团队、云端为他开的个人工作室带不带试用（person.exit_studio_trial；没取到过为 null / 缺省）。
+   * 重新登录页据它如实写“已为你开好个人工作室（带试用额度）”还是“工作室没有 AI 额度：要用 AI 请购买套餐或联系中软”。
+   */
+  exit_studio_trial?: boolean | null;
 }
 
 const AID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -92,10 +97,11 @@ export function workspaceItems(raw: unknown, profiles: readonly { tid: string; m
 }
 
 /** 应答里的“人”（主账号）：只取显示用的三项。纯函数。 */
-export function personOf(raw: unknown): { aid: string; name: string; phone_masked: string | null } | null {
+export function personOf(raw: unknown): { aid: string; name: string; phone_masked: string | null; exit_studio_trial?: boolean } | null {
   if (!isObj(raw) || !validAid(raw.aid)) return null;
   const phone = typeof raw.phone_masked === "string" && /^[0-9*+ ]{7,20}$/.test(raw.phone_masked) && raw.phone_masked.includes("*") ? raw.phone_masked : null;
-  return { aid: raw.aid, name: text(raw.name, 80), phone_masked: phone };
+  // 第 74 批 FX2（D-329）：若离开团队、云端开的个人工作室带不带试用（旧云端没有这一项）
+  return { aid: raw.aid, name: text(raw.name, 80), phone_masked: phone, ...(typeof raw.exit_studio_trial === "boolean" ? { exit_studio_trial: raw.exit_studio_trial } : {}) };
 }
 
 /**
@@ -104,9 +110,11 @@ export function personOf(raw: unknown): { aid: string; name: string; phone_maske
  * - 账号级上手状态：契约 §4 `onboarding: { completed_at, dismissed_at }`。登录应答里 `onboarding` 同时是“这台电脑的登记状态”（state…），
  *   两者可能放在同一个对象里，也可能分开（`account_onboarding`）——两处都认，只取两个时间戳。
  */
-export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number } | null {
+export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number; exit_studio_trial?: boolean } | null {
   if (!isObj(j)) return null;
-  const out: { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number } = {};
+  const out: { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number; exit_studio_trial?: boolean } = {};
+  // 第 74 批 FX2（D-329）：person.exit_studio_trial（他自己的信息：若离开团队，工作室带不带试用）
+  if (isObj(j.person) && typeof j.person.exit_studio_trial === "boolean") out.exit_studio_trial = j.person.exit_studio_trial;
   // 第 74 批（U-5）：应答带工作空间列表时，记下除当前以外可用的个数（只记个数，不记名称）
   if (Array.isArray(j.workspaces)) out.other_workspaces = j.workspaces.filter((w) => isObj(w) && w.current !== true && w.status === "active").length;
   const k = isObj(j.workspace) ? kindOf(j.workspace.kind) : null;
@@ -117,7 +125,7 @@ export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onb
       break;
     }
   }
-  return out.workspace_kind || out.onboarding || out.other_workspaces !== undefined ? out : null;
+  return out.workspace_kind || out.onboarding || out.other_workspaces !== undefined || out.exit_studio_trial !== undefined ? out : null;
 }
 
 const META_FILE = "account-meta.json";
@@ -128,7 +136,7 @@ export function readAccountMeta(workspaceDir: string): AccountMeta | null {
     if (m.v !== 1) return null;
     const ob = isObj(m.onboarding) ? { completed_at: isoOrNull(m.onboarding.completed_at), dismissed_at: isoOrNull(m.onboarding.dismissed_at) } : null;
     const ow = typeof m.other_workspaces === "number" && Number.isSafeInteger(m.other_workspaces) && m.other_workspaces >= 0 ? m.other_workspaces : null;
-    return { v: 1, workspace_kind: kindOf(m.workspace_kind), onboarding: ob, fetched_at: isoOrNull(m.fetched_at) ?? new Date(0).toISOString(), other_workspaces: ow };
+    return { v: 1, workspace_kind: kindOf(m.workspace_kind), onboarding: ob, fetched_at: isoOrNull(m.fetched_at) ?? new Date(0).toISOString(), other_workspaces: ow, exit_studio_trial: typeof m.exit_studio_trial === "boolean" ? m.exit_studio_trial : null };
   } catch {
     return null;
   }
@@ -142,6 +150,7 @@ export function writeAccountMeta(workspaceDir: string, prev: AccountMeta | null,
     onboarding: next.onboarding ?? prev?.onboarding ?? null,
     fetched_at: new Date().toISOString(),
     other_workspaces: next.other_workspaces ?? prev?.other_workspaces ?? null,
+    exit_studio_trial: next.exit_studio_trial ?? prev?.exit_studio_trial ?? null,
   };
   try {
     mkdirSync(workspaceDir, { recursive: true });

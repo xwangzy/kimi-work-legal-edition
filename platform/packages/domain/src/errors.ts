@@ -66,6 +66,8 @@ export const FaultCode = {
   scopeIrreversible: "scope_irreversible",
   /** 已是团队共享的事项不能再设为“客户要求不上云”（L3b）。 */
   teamScopeConflict: "team_scope_conflict",
+  /** 第 74 批安全修复 FX2（SR-P3-5，D-324“无缺省”）：新设为团队共享（新建或转换）时没有同时给共享依据。 */
+  shareBasisRequired: "share_basis_required",
   // 通用
   validation: "validation",
   notFound: "not_found",

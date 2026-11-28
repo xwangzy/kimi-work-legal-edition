@@ -17,7 +17,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MatterTokenizer } from "@zr-legal/tokenizer";
-import { liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import type { Kernel } from "../src/index.ts";
 import { MatterTokenStore } from "../src/egress/matter-tokens.ts";
@@ -155,7 +155,7 @@ const xB = async () => {
 
 test("共享文件夹：钥匙随第一段到乙；乙还原甲的成果（真名、未还原 0）；同一人同一代号；证人别名到乙并被替换", { timeout: 300_000 }, async () => {
   await folderPair();
-  const { matter } = await fA.inv("matters.create", { title: "王建国诉李明辉买卖合同货款纠纷", client_name: "王建国", counterparty: "李明辉", stance: "债权人", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await fA.inv("matters.create", { title: "王建国诉李明辉买卖合同货款纠纷", client_name: "王建国", counterparty: "李明辉", stance: "债权人", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   mid1 = matter.matter_id;
   await fA.inv("matters.members.add", { matter_id: mid1, user_id: `usr_${FF}_bob`, matter_role: "editor" });
   await fA.inv("matters.parties.upsert", { matter_id: mid1, name: "陈晓燕", kind: "person", aliases: ["陈会计"], role: "证人" });
@@ -189,7 +189,7 @@ test("共享文件夹：钥匙随第一段到乙；乙还原甲的成果（真�
   assert.deepEqual(partiesB.find((p: any) => p.name === "陈晓燕")?.aliases, ["陈会计"]);
   // 移出成员不轮换令牌钥匙（代号要稳定）——在第三方事项上验，不影响本用例的成员
   const fpBefore = sA.keyFingerprint(mid1);
-  const { matter: m3 } = await fA.inv("matters.create", { title: "移出不换钥匙", stance: "原告", consent_status: "not_required", collab_scope: "team" });
+  const { matter: m3 } = await fA.inv("matters.create", { title: "移出不换钥匙", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await fA.inv("matters.members.add", { matter_id: m3.matter_id, user_id: `usr_${FF}_bob` });
   const fp3 = sA.keyFingerprint(m3.matter_id);
   const rm = await fA.inv("matters.members.remove", { matter_id: m3.matter_id, user_id: `usr_${FF}_bob` });
@@ -269,7 +269,7 @@ test("共享文件夹：乙拿到团队钥匙之前自己生成的钥匙降为�
   await folderPair();
   const sA = new MatterTokenStore(fA.kernel.db);
   const sB = new MatterTokenStore(fB.kernel.db);
-  const { matter } = await fA.inv("matters.create", { title: "升级前已有的团队事项", client_name: "钱多多", counterparty: "孙少少", stance: "原告", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await fA.inv("matters.create", { title: "升级前已有的团队事项", client_name: "钱多多", counterparty: "孙少少", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id as string;
   await fA.inv("matters.members.add", { matter_id: mid, user_id: `usr_${FF}_bob`, matter_role: "editor" });
   await xA();
@@ -353,6 +353,7 @@ test("真实中继（控制面 + 中继服务）：同事电脑还原甲的成�
     stance: "债权人",
     consent_status: "not_required",
     collab_scope: "team",
+    share_basis: TEAM_BASIS,
     members: [{ user_id: `usr_${F}_bob`, matter_role: "editor" }],
   });
   const mid = made.matter.matter_id as string;

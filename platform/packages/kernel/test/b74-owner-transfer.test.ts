@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel, type Kernel } from "../src/index.ts";
 import type { ProfileHandoff } from "../src/profiles.ts";
@@ -75,7 +75,7 @@ const syncAll = async () => {
 const roleOf = (k: K | TestKernel, mid: string, u: string) => k.kernel.db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [mid, u])?.matter_role ?? null;
 
 test("负责人转让：门禁；对方没同步过 → 如实停在“等对方同步一次”（本人仍是负责人）；同步后续做 → 交出同步管理、本人降为只看；之后接手的同事能加人", { timeout: 300_000 }, async () => {
-  const m = (await kC.inv("matters.create", { title: "转让负责人的合同纠纷", stance: "原告", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kC.inv("matters.create", { title: "转让负责人的合同纠纷", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   await kC.inv("matters.members.add", { matter_id: m, user_id: usr("bob"), matter_role: "editor" });
   await imp(kC, m, "丙的材料.txt", "丙");
   await syncAll();
@@ -139,7 +139,7 @@ test("负责人转让：门禁；对方没同步过 → 如实停在“等对方
 
 test("负责人转让：交给已是负责人的同事（不必再设）且本人不管同步时，只把本人降为一起办；结案的不能转", { timeout: 300_000 }, async () => {
   // 乙建事项、丙为负责人；乙最先同步（同步由乙管理）。丙把负责人“交给”乙：② 不必再设，③ 丙不是管理同步的人，④ 丙降为一起办
-  const m = (await kB.inv("matters.create", { title: "共同负责的事项", stance: "被告", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kB.inv("matters.create", { title: "共同负责的事项", stance: "被告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   await kB.inv("matters.members.add", { matter_id: m, user_id: usr("carol"), matter_role: "owner" });
   await imp(kB, m, "乙.txt", "乙");
   await syncAll();
@@ -152,7 +152,7 @@ test("负责人转让：交给已是负责人的同事（不必再设）且本�
   await syncAll();
   assert.equal(roleOf(kB, m, usr("carol")), "editor", "乙的电脑认这条降级（丙在因果过去里是负责人）");
   // 结案的不能转：先请重新打开
-  const m2 = (await kB.inv("matters.create", { title: "结案的事项", stance: "被告", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m2 = (await kB.inv("matters.create", { title: "结案的事项", stance: "被告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   await kB.inv("matters.members.add", { matter_id: m2, user_id: usr("carol"), matter_role: "editor" });
   await kB.inv("matters.close", { matter_id: m2 });
   await assert.rejects(kB.inv("matters.owner_transfer", { matter_id: m2, to_user: usr("carol") }), (e: any) => e.code === "conflict" && /已结案/.test(e.message));
@@ -245,7 +245,7 @@ test("账号体系（U-6、D-316）：交给名单里在用的同事照常；交
   const kb = await boot(t.dirB);
   assert.equal((await call(kb, "control_plane.sync")).report.ok, true);
   const mk = async (title: string, role: "editor" | "owner" = "editor") =>
-    (await call(kb, "matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", members: role === "editor" ? [{ user_id: t.userA, matter_role: "editor" }] : [] })).matter.matter_id as string;
+    (await call(kb, "matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: role === "editor" ? [{ user_id: t.userA, matter_role: "editor" }] : [] })).matter.matter_id as string;
   const m1 = await mk("交给甲的事项");
   const m2 = await mk("甲离开后还没交的事项");
   const m3 = await mk("另有甲做负责人的事项");
@@ -267,7 +267,7 @@ test("账号体系（U-6、D-316）：交给名单里在用的同事照常；交
   await close(kb);
   // 甲在自己电脑上建了一个只有他负责的团队共享事项并上报
   let ka = await boot(t.dirA, { keySlot: "profile" });
-  await call(ka, "matters.create", { title: "甲自己的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team" });
+  await call(ka, "matters.create", { title: "甲自己的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const ra = await call(ka, "members.handover_report", { force: true });
   assert.deepEqual([ra.sent, ra.counts.sole_owner_matters], [true, 1], JSON.stringify(ra));
   await close(ka);

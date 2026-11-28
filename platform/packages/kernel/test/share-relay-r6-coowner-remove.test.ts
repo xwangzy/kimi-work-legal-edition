@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 
 const FIRM = "r6b-firm";
 const usr = (s: string) => `usr_${FIRM}_${s}`;
@@ -64,7 +64,7 @@ after(async () => {
 });
 
 test("S11A-49：成员行序号是按事项合并的逻辑时钟，共同负责人的移出在其他设备上生效，创建者下次轮换不再包给被移出者", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "共同负责人移出丢失", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "共同负责人移出丢失", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("dave") });

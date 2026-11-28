@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 const { startCloudCp } = await import("./cloud-cp.ts");
 const { getDeviceKeys, keysDirOf } = await import("../src/devices.ts");
 const { sealSegment, writeSegment } = await import("@zr-legal/sync");
@@ -65,7 +65,7 @@ after(async () => {
 });
 
 test("在册非负责人成员经中继给迟到成员送伪造首段", { timeout: 180_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "中继迟到成员", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "中继迟到成员", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });
   await importText(kA, mid, "甲.txt", "甲");

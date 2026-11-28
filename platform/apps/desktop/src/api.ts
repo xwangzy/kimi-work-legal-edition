@@ -897,6 +897,8 @@ export interface QuotaStatus {
     /** 暂停原因：律所设的上限已到 / 本期额度用完 / 5 小时内用得太快。 */
     paused: "cap" | "allowance" | "burst" | null;
     cap_pct: number | null;
+    /** 第 74 批 FX2（D-329）：本期没有任何 AI 额度（离所工作室的“无 AI 额度”套餐；旧云端没有）。 */
+    no_allowance?: boolean;
     cap_set_at?: string | null;
     boost_pct: number;
     /** 本期从旧计量口径带过来的比例（迁移前的用量）；null = 没有。 */
@@ -1998,7 +2000,8 @@ export interface WorkspaceList {
   reason?: string;
   /** 第 74 批（D-317）：云端会为离开团队时没有别的工作空间的人开个人工作室（旧云端没有 / false：只在这个团队的人不能自己退出）。 */
   exit_studio?: boolean;
-  person?: { aid: string; name: string; phone_masked: string | null };
+  /** exit_studio_trial：第 74 批 FX2（D-329）若离开团队，云端开的个人工作室带不带试用额度（旧云端没有）。 */
+  person?: { aid: string; name: string; phone_masked: string | null; exit_studio_trial?: boolean };
   current?: WorkspaceItem;
   workspaces: WorkspaceItem[];
 }

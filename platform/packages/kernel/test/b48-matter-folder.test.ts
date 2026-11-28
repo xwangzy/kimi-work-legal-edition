@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import { ignoredFolderEntry, searchTerms, snippetAround } from "../src/services/matter-folder.ts";
 import { legacyFormatNotice } from "../src/services/parser.ts";
 import { DEVICE_LOCAL_COLUMNS, withoutDeviceLocal } from "../src/sync-engine.ts";
@@ -259,7 +259,7 @@ describe("团队同步：本机文件夹路径不出这台电脑，材料的文�
         `INSERT OR IGNORE INTO devices (device_id, tenant_id, member_id, role, sign_pub_pem, enc_pub_pem, cert_json, status, key_epoch_at_issue) VALUES (?,?,?,?,?,?,?, 'active', 1)`,
         [bobDev.device_id, bobDev.tenant_id, bobDev.member_id, bobDev.role, bobDev.sign_pub_pem, bobDev.enc_pub_pem, bobDev.cert_json],
       );
-      const { matter } = await kA.inv("matters.create", { title: "团队案卷", stance: "原告", consent_status: "not_required", collab_scope: "team" });
+      const { matter } = await kA.inv("matters.create", { title: "团队案卷", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
       await kA.inv("matters.members.add", { matter_id: matter.matter_id, user_id: "usr_b48-sync-firm_bob" });
       const root = tempFolder("张三团队案卷");
       put(root, "证据/合同.txt", CONTRACT_V1);

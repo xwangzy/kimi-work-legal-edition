@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publicKeyMap } from "@zr-legal/firm-trust";
 import { createRelayApi } from "@zr-legal/relay-api";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 
@@ -64,7 +64,7 @@ const docs = async (k: K | TestKernel, mid: string): Promise<string[]> =>
   ((await k.inv("matters.get", { matter_id: mid }).catch(() => ({ documents: [] }))).documents as any[]).map((d) => d.filename).sort();
 const alerts = (k: K | TestKernel, mid: string) => k.kernel.db.all<{ kind: string }>(`SELECT kind FROM sync_alerts WHERE matter_id = ?`, [mid]).map((a) => a.kind);
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `kwl-r7-${tag}-`));
-const newMatter = async (title: string) => (await kA.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+const newMatter = async (title: string) => (await kA.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
 
 test("S11B-55（第 12 批）：两位共同负责人并发移出不同成员、各自轮换出同号纪元——按成员链合并（两人都移出），由一位自动补轮换，另一位等新纪元后补发等待期间的内容", { timeout: 240_000 }, async () => {
   const m = await newMatter("并发轮换");

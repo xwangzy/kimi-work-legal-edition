@@ -7,7 +7,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { makeKernel, importText, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, importText, type TestKernel } from "./helpers.ts";
 
 let tk: TestKernel | null = null;
 // 同一毫秒里的改动按“导出后又有改动”算（宁可多导一次）：改动与导出之间隔开几毫秒，免得用例偶发撞上同一毫秒
@@ -57,7 +57,7 @@ test("复核 R15A-06：写失败不算已导出；导出后改了风险卡或事
 test("复核 R15A-18：已结案的团队事项按导出归档交接，不列可接手的同事", async () => {
   const { inv, kernel } = tk!;
   const db = kernel.db;
-  const t = (await inv("matters.create", { title: "团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const t = (await inv("matters.create", { title: "团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   const tenant = db.get<{ tenant_id: string }>(`SELECT tenant_id FROM matters WHERE matter_id = ?`, [t])!.tenant_id;
   // 一位有在用电脑的同事（编辑）
   db.run(`INSERT INTO users (user_id, tenant_id, display_name) VALUES ('usr_colleague', ?, '同事乙')`, [tenant]);

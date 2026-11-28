@@ -292,7 +292,9 @@ export function LeaveTeam({ ws }: { ws: WorkspaceState }) {
   const back = (ws.list.workspaces ?? []).find((w) => !w.current && w.status === "active") ?? null;
   // 第 74 批（D-317）：没有别的工作空间、云端会开个人工作室的成员也能退出（管理员仍照旧：可能是最后一名管理员，由云端判断前不给入口）
   const studio = !back && ws.list.exit_studio === true && ws.role !== "admin";
-  const how = { back: !!back, studio: ws.list.exit_studio === true };
+  // 第 74 批 FX2（D-329）：工作室带不带试用额度（云端说的；不知道为 null）
+  const trial = typeof ws.list.person?.exit_studio_trial === "boolean" ? ws.list.person.exit_studio_trial : null;
+  const how = { back: !!back, studio: ws.list.exit_studio === true, trial };
   const show = () => {
     setOpen(true);
     setAck(false);
@@ -356,7 +358,7 @@ export function LeaveTeam({ ws }: { ws: WorkspaceState }) {
             <div>
               <b>再退出团队</b>
               <ul className="team-lines">
-                {leaveLines(cur.name, back?.name ?? null, !summary?.none, studio).map((l, i) => (
+                {leaveLines(cur.name, back?.name ?? null, !summary?.none, studio, trial).map((l, i) => (
                   <li key={i}>{l}</li>
                 ))}
               </ul>
