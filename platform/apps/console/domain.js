@@ -464,6 +464,9 @@ export const actionableNeeds = todoNeeds;
  * 评审 R2：“试用”与“未定价”分开说——试用 = 套餐是试用套餐（自助注册的 14 天试用）；未定价 = 套餐的席位单价还没设（按 0 计，不是试用期）。
  */
 export const isTrialPlan = (p) => p?.id === "trial" || /试用/.test(String(p?.label ?? ""));
+/** 第 74 批（D-329，评审 S1 / S2）：内置“无 AI 额度”套餐（离所工作室没领到试用时）——不收费、没有额度可加，不是“未定价”也不是“用完” */
+export const isNoAiPlan = (p) => p?.id === "no-ai";
+export const isNoAiTenant = (t) => t?.no_ai === true || isNoAiPlan(t?.plan);
 export const unpricedText = (p) => `套餐“${p?.label ?? p?.id ?? "—"}”席位单价未设，本期按 0 计`;
 
 /**

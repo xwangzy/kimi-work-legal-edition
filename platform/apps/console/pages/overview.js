@@ -20,7 +20,8 @@ const SEV = { danger: 0, warn: 1, neutral: 2 };
 /** 即将用完：在用、且（已过 80% / 已暂停 / 按当前速度本期内用完） */
 export const nearlyOut = (tenants, resetsAt) =>
   tenants
-    .filter((x) => x.status === "active" && (Number(x.used_ratio) >= 0.8 || x.paused || (x.forecast_exhaust_at && Date.parse(x.forecast_exhaust_at) < resetsAt)))
+    // 第 74 批（D-329）：无 AI 额度的客户不是“用完 / 暂停”
+    .filter((x) => x.status === "active" && !(x.no_ai === true || x.plan?.id === "no-ai") && (Number(x.used_ratio) >= 0.8 || x.paused || (x.forecast_exhaust_at && Date.parse(x.forecast_exhaust_at) < resetsAt)))
     .sort((a, b) => (Number(b.used_ratio) || 0) - (Number(a.used_ratio) || 0));
 
 /**

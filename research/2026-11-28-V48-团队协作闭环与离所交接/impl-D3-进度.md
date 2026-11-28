@@ -17,3 +17,5 @@
 - 11-28 晚 第一轮独立评审（12，29 单元 3 个未过）处置：先 `git merge --ff-only claude/kimi-legal-b74-team-handover`（c699230c），再改。提交 26149461：R1 开通状态一套词（团队 / 律所版“待开通”、个人版“未激活”）+ 要处理 = warn / danger 列表与详情同一判定；R2 试用与未定价分开（含团队账单）；R3 订阅与账单页签不再出页头写按钮、无权限标“只读”；R4 控制面终止订阅一并作废未用的创始开通码（用例 +1）；R5～R11 与大部分建议项，明细见 A9 §10。ops-customers.ts 本轮没动（FX2 在改）；server.ts 只改了 terminate 路由。
 - 用例：控制面全量 287/287（含合并进来的别的工作线用例），console-ui 16、console-render 4 全过（两文件里改了几条期望：主状态只讲订阅阶段、个人版主按钮是加量、订阅页签不重复入口、只读）；tsc 干净。改后截图 evidence/console/after-r1/（自起栈 18780～18786，数据为本机栈副本）。
 - 收尾：自起栈已停（18780～18786）；本机栈未动。
+- 11-28 夜 第二轮复评（12b）处置：先快进到集成分支 498de34f（含 FX1 / FX2 / D8），再改 S1～S4（明细 A9 §11）。S4 核实：运营“启用”（POST /v1/ops/accounts/{aid}/enable）会把本人退出 / 被移出的团队身份直接恢复成有效成员，不经团队管理员、不走重新邀请——控制台三处都不再给这两种身份“启用”；控制面接口未改，建议对 disabled_kind = left / removed 拒绝启用（与 D-330 收紧一致）。ops-customers.ts 与 server.ts 本轮未动。
+- 用例：控制台相关 console-ui 17、console-render 5、b74-console-customers 6 全过；tsc 干净。改后截图 evidence/console/after-r2/；自起栈已停，本机栈未动。

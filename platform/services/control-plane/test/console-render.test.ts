@@ -392,3 +392,17 @@ test("C-6：开通团队版 / 律所版的函数存在（第 71 批删掉 create
   assert.match(text, /使用人丙某/);
   assert.match(text, /加量…/, "个人版主按钮是加量（续订、改套餐在“更多”里）");
 });
+
+test("第 74 批第二轮评审 S3：用户列表里离开团队的人按原因写“已离开某团队（本人退出 / 被移出）”，不再写“个人空间已停用”", async () => {
+  const { personState } = await mod("apps/console/pages/people.js");
+  const team = { aid: "acc_p1", tid: "ten_r2", kind: "team", name: "评审R2离所演练团队", status: "disabled" };
+  const studio = { aid: "acc_s1", tid: "ten_s1", kind: "personal", name: "评审甲的工作室", status: "active" };
+  const left = personState({ aid: "acc_p1", status: "disabled", workspaces: [studio, { ...team, disabled_kind: "left", disabled_by: "team" }] }).textContent;
+  assert.match(left, /已离开“评审R2离所演练团队”本人退出 · 还有 1 个工作空间可用/);
+  assert.doesNotMatch(left, /个人空间已停用/);
+  const removed = personState({ aid: "acc_p1", status: "disabled", workspaces: [studio, { ...team, disabled_kind: "removed", disabled_by: "team" }] }).textContent;
+  assert.match(removed, /已离开“评审R2离所演练团队”被移出/);
+  const platform = personState({ aid: "acc_p1", status: "disabled", workspaces: [{ ...team, disabled_by: "platform" }] }).textContent;
+  assert.match(platform, /^已停用/);
+  assert.equal(personState({ aid: "acc_x", status: "active", workspaces: [] }).textContent, "正常");
+});
