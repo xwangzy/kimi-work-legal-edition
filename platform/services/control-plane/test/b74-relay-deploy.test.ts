@@ -80,3 +80,27 @@ test("运维手册（第 74 批）：重置 ≠ 删除；删除后每日备份 1
   assert.match(h, /tenant_max_bytes/);
   assert.match(h, /kwl_relay_tenant_bytes/);
 });
+
+test("D-322：缺省套餐说明按实测口径（审合同含修订稿、问答），≤ 60 字、不再写“常规任务”；运维手册写明线上已存的目录要在控制台改；过时文档已更正", async () => {
+  const { CNY_CATALOG, DEFAULT_CATALOG } = await import("../src/billing.ts");
+  const trial = CNY_CATALOG.plans.find((p) => p.id === "trial")!;
+  assert.equal(trial.note, "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 3 单，问答可用数百次");
+  assert.equal(DEFAULT_CATALOG.plans.find((p) => p.id === "trial")!.note, "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 3 单，问答可用数百次");
+  assert.deepEqual(CNY_CATALOG.plans.map((p) => /约 (\d+) 单/.exec(p.note ?? "")?.[1]), ["9", "23", "55", "3"], "按 22.7 元 / 单折算（标准 210、专业 525、旗舰 1,260、试用 84）");
+  for (const p of [...CNY_CATALOG.plans, ...DEFAULT_CATALOG.plans]) {
+    assert.ok((p.note ?? "").length <= 60, `${p.id}：控制台说明至多 60 字`);
+    assert.doesNotMatch(p.note ?? "", /常规任务/);
+    assert.match(p.note ?? "", /审合同（含修订稿）约 \d+ 单，问答可用/);
+  }
+  const billing = read(join(root, "services/control-plane/src/billing.ts"));
+  assert.doesNotMatch(billing, /约 5 单/, "删掉与说明自相矛盾的注释");
+  assert.match(billing, /只有一个样本/, "估算依据写在注释里");
+  assert.match(read(join(docs, "运维手册.md")), /线上已存的套餐目录不随代码变，须在控制台 套餐 改说明/);
+  const old = join(root, "docs/部署-云端控制台与桌面端对接.md");
+  const { existsSync: ex } = await import("node:fs");
+  if (ex(old)) {
+    const d = read(old);
+    assert.doesNotMatch(d, /每席每月约 (80|200|480) 单常规任务/);
+    assert.match(d, /第 74 批（D-322）更正/);
+  }
+});

@@ -253,7 +253,7 @@ test("读回迁移（第 62 批之前的状态）：价目改按型号、tokens 
   const mig = (await e2.ops("fin_1", "GET", "/v1/ops/billing/migrations")).json.b62_billing;
   assert.equal(mig.status, "applied");
   assert.deepEqual([mig.coefficient_cny_per_mtok, mig.price_version_from, mig.price_version_to], [4.2, v2, v2 + 1]);
-  assert.deepEqual(mig.plans.find((p: any) => p.id === "standard"), { id: "standard", quota_unit: "tokens", seat_quota: 50_000_000, note: "每席位每月 5,000 万 token，约 25 单常规任务" }, "原值留存");
+  assert.deepEqual(mig.plans.find((p: any) => p.id === "standard"), { id: "standard", quota_unit: "tokens", seat_quota: 50_000_000, note: "每席位每月 5,000 万 token，审合同（含修订稿）约 9 单，问答可用上千次" }, "原值留存（第 74 批 D-322：缺省说明改按实测口径）");
   const plans = (await e2.ops("sys_1", "GET", "/v1/ops/plans")).json.plans;
   assert.deepEqual(plans.map((p: any) => [p.id, p.quota_unit, p.seat_quota]), [["standard", "cny", 210], ["pro", "cny", 525], ["max", "cny", 1260], ["trial", "cny", 84]]);
   assert.match(plans[0].note, /原每席位 5000 万 token，按 4.2 元\/百万 token 折算/);

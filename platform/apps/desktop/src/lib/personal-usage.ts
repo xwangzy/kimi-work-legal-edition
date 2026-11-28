@@ -126,13 +126,18 @@ export function rowCharge(r: UsageRow, scale: number): { counted: boolean; text:
   return { counted: true, text: `${fmtPct(ratio)}${r.estimated ? "（估算）" : ""}` };
 }
 
-/** 套餐说明给律师看的版本：去掉金额与原始计数（“84 元额度（按价目计）”“2,000 万 token”），只留时长与“约 N 单”这类说法。 */
+/**
+ * 套餐说明给律师看的版本：去掉金额与原始计数（“84 元额度（按价目计）”“2,000 万 token”），只留时长与“审合同约 N 单、问答可用数百次”这类说法。
+ * 第 74 批（D-322）：缺省说明改为按“审合同（含修订稿）”实测的口径；线上已存的旧说明（“约 10 单常规任务”）由运维在控制台改，这里不替它改写。
+ */
 export function planNoteText(note: string | null | undefined): string {
   return String(note ?? "")
     .replace(/[\d,.]+\s*元额度（按价目计）/g, "")
     .replace(/[\d,.]+\s*[万亿]?\s*tokens?/gi, "")
     .replace(/[，,]\s*(?=[，,]|$)/g, "")
     .replace(/^[，,\s]+/, "")
+    // 去掉计数后留在逗号前的空格（“每席位每月 ，审合同…” → “每席位每月，审合同…”）
+    .replace(/\s+([，,])/g, "$1")
     .trim();
 }
 
