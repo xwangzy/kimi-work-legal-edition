@@ -1,0 +1,10 @@
+### 乙（M3 一起办，非负责人）matters.relay_takeover
+{
+ "code": "forbidden",
+ "message": "只有事项负责人能接手同步管理"
+}
+### 甲（不在 M3）matters.relay_takeover
+{
+ "code": "not_found",
+ "message": "事项不存在或无权查看"
+}

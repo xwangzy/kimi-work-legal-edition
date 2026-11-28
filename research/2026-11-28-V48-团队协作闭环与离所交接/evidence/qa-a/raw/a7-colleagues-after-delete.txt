@@ -1,0 +1,2 @@
+5811 {'deleted_by_owner': True, 'relay_copy_missing': False, 'sync': 'deleted', 'my_role': 'editor', 'removed_me': False}
+5813 {'deleted_by_owner': True, 'relay_copy_missing': False, 'sync': 'deleted', 'my_role': 'issuer', 'removed_me': False}

@@ -1,0 +1,51 @@
+### 甲 firm_policy.share_relay_renew {ttl_days:1}
+{
+ "relay_configured": true,
+ "state": "allowed",
+ "closed": false,
+ "closed_at": null,
+ "expires_at": "2026-11-29T15:33:56.792Z",
+ "days_left": 1,
+ "expiring": {
+  "days_left": 1
+ },
+ "can_manage": true,
+ "manage_blocked": null,
+ "threshold": 1,
+ "signatures": 0,
+ "pending": null,
+ "carry_relaxations": {
+  "enable": [],
+  "renew": []
+ },
+ "fallback_reason": null,
+ "policy_version": 3,
+ "published": true,
+ "draft_id": "drf_7ccc2a285f4d81c7",
+ "lawyer_note": "已续期：同事之间同步继续有效，到 2026-11-29"
+}
+### 甲 share_relay_status
+{
+ "relay_configured": true,
+ "state": "allowed",
+ "closed": false,
+ "closed_at": null,
+ "expires_at": "2026-11-29T15:33:56.792Z",
+ "days_left": 1,
+ "expiring": {
+  "days_left": 1
+ },
+ "can_manage": true,
+ "manage_blocked": null,
+ "threshold": 1,
+ "signatures": 0,
+ "pending": null,
+ "carry_relaxations": {
+  "enable": [],
+  "renew": []
+ },
+ "fallback_reason": null,
+ "policy_version": 3
+}
+### 甲 kernel.status.share_relay_expiring
+{'days_left': 1} None None

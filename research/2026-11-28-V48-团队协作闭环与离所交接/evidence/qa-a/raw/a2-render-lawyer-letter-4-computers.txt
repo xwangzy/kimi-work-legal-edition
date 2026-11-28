@@ -1,0 +1,4 @@
+jia chars=2107 summary={"paragraphs": 20, "revisions": 0, "comments": 0, "truncated": false} names={'杭州云栖新材料有限公司': 1, '宁波海岳贸易有限公司': 1} tokens_left=[]
+yi chars=2107 summary={"paragraphs": 20, "revisions": 0, "comments": 0, "truncated": false} names={'杭州云栖新材料有限公司': 1, '宁波海岳贸易有限公司': 1} tokens_left=[]
+bing chars=2107 summary={"paragraphs": 20, "revisions": 0, "comments": 0, "truncated": false} names={'杭州云栖新材料有限公司': 1, '宁波海岳贸易有限公司': 1} tokens_left=[]
+ding chars=2107 summary={"paragraphs": 20, "revisions": 0, "comments": 0, "truncated": false} names={'杭州云栖新材料有限公司': 1, '宁波海岳贸易有限公司': 1} tokens_left=[]

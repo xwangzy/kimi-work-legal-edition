@@ -1,0 +1,28 @@
+## 甲个人事项 mat_8c52202f-13d8-4fd9-96b9-e6d32013fb7c
+### 中继（全部租户目录、登记日志、访问日志）里出现次数
+       0
+### 控制面 / 网关 / 检索数据与日志里出现次数（事项编号）
+       0
+### 标题“星澜”在云端数据与日志里出现次数
+       0
+### 同事电脑 matters.list 是否含该事项
+5812 ['海岳贸易仓储费争议', '海岳贸易对账与催收']
+5813 ['海岳贸易仓储费争议', '云栖新材料采购合同纠纷']
+### 甲 relay.status matters 计数
+{'pending_upload': 0, 'matters': 2}
+## 管理员（甲）不在其中的团队事项 M4「海岳贸易仓储费争议」
+甲 matters.list: ['星澜咨询常年顾问续约', '海岳贸易对账与催收']
+甲 matters.get M4: { "code": "not_found", "message": "事项不存在或无权查看"}
+甲 matters.members.list M4: { "code": "not_found", "message": "事项不存在或无权查看"}
+### M4 标题在云端数据与日志里出现次数
+       0
+### 云栖 / 海岳 标题在云端数据与日志里出现次数
+       0
+## 运营（系统管理员）GET /v1/ops/tenants/ten_qaajia：字节数 6527
+云栖 0
+海岳 0
+星澜 0
+陈思远 0
+律师函 0
+mat_ 0
+顶层键 ['hidden', 'tenant', 'members', 'devices', 'join_requests', 'activation_codes', 'member_invitations', 'usage', 'bill', 'license']

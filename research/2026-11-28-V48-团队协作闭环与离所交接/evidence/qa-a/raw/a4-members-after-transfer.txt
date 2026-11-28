@@ -1,0 +1,4 @@
+甲 my_role editor is_owner False can_manage False sync ok controller "usr_qaajia_u63a01d" [('苏若溪', 'owner'), ('韩启明', 'editor'), ('方承泽', 'issuer'), ('陶可欣', 'viewer')]
+乙 my_role owner is_owner True can_manage True sync ok controller "usr_qaajia_u63a01d" [('苏若溪', 'owner'), ('韩启明', 'editor'), ('陶可欣', 'viewer'), ('方承泽', 'issuer')]
+丙 my_role issuer is_owner False can_manage False sync ok controller "usr_qaajia_u63a01d" [('苏若溪', 'owner'), ('韩启明', 'editor'), ('陶可欣', 'viewer'), ('方承泽', 'issuer')]
+丁 my_role viewer is_owner False can_manage False sync ok controller "usr_qaajia_u63a01d" [('苏若溪', 'owner'), ('韩启明', 'editor'), ('陶可欣', 'viewer'), ('方承泽', 'issuer')]

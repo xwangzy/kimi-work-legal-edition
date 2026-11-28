@@ -1,0 +1,10 @@
+{
+ "matter_id": "mat_a6013433-37cd-4d0a-878b-9a24aee7cacc",
+ "user_id": "usr_qaajia_qaajia",
+ "name": "韩启明",
+ "epoch": 2,
+ "devices_wrapped": 1,
+ "can_receive": true,
+ "lawyer_note": "已把韩启明加进这个事项：同步后他的电脑就能打开",
+ "note": "已按当前密钥纪元为对方 active 设备补包裹（对方设备方可解事项密钥）；变更已记入成员链"
+}

@@ -1,0 +1,19 @@
+## 中继 ten_qaajia 登记日志里事项 1（mat_85636ca1…）的行（删除后）
+rows 104
+key sets {('at', 'blobs', 'chunks', 'dev', 'epoch', 'mid', 'readers', 'seq', 'sha', 'sid', 'size', 'uid'): 103, ('at', 'by', 'dev', 'k', 'mid', 'to'): 1}
+{"seq": 110, "mid": "mat_85636ca1-618f-49b4-9c87-c91998d5997b", "sid": "seg_dev_qaajia_u63a01d_mx0l6s22_63e940ac", "dev": "dev_qaajia_u63a01d", "uid": "usr_qaajia_u63a01d", "sha": "7713ab60f2a5b7417bf52174be2be10addf74db7c78a27b148b8f9f60c4b0d60", "size": 35448, "chunks": ["7713ab60f2a5b7417bf52174be2be10addf74db7c78a27b148b8f9f60c4b0d60"], "blobs": [], "epoch": 2, "readers": ["dev_qaajia_u63a01d", "dev_qaajia_qaajia", "dev_qaajia_ua13df5"], "at": "2026-11-28T15:50:15.450Z"}
+{"seq": 111, "mid": "mat_85636ca1-618f-49b4-9c87-c91998d5997b", "sid": "seg_dev_qaajia_u63a01d_mx0l7f7m_62d224e2", "dev": "dev_qaajia_u63a01d", "uid": "usr_qaajia_u63a01d", "sha": "a146cbb29047fcd205b554e567ca270420a2859a58ded85229f06837db997260", "size": 35460, "chunks": ["a146cbb29047fcd205b554e567ca270420a2859a58ded85229f06837db997260"], "blobs": [], "epoch": 2, "readers": ["dev_qaajia_u63a01d", "dev_qaajia_qaajia", "dev_qaajia_ua13df5"], "at": "2026-11-28T15:50:45.458Z"}
+{"seq": 112, "mid": "mat_85636ca1-618f-49b4-9c87-c91998d5997b", "sid": "seg_dev_qaajia_ua13df5_mx0l7yhh_bf1e9d8e", "dev": "dev_qaajia_ua13df5", "uid": "usr_qaajia_ua13df5", "sha": "7ea73f82141294c54fc8e7b2bee4f3a340689c7d8d9f98505fd7a04ae5b406d2", "size": 35454, "chunks": ["7ea73f82141294c54fc8e7b2bee4f3a340689c7d8d9f98505fd7a04ae5b406d2"], "blobs": [], "epoch": 2, "readers": ["dev_qaajia_ua13df5", "dev_qaajia_qaajia", "dev_qaajia_u63a01d"], "at": "2026-11-28T15:51:10.439Z"}
+{"seq": 113, "mid": "mat_85636ca1-618f-49b4-9c87-c91998d5997b", "sid": "seg_dev_qaajia_u63a01d_mx0l8pin_c321d46b", "dev": "dev_qaajia_u63a01d", "uid": "usr_qaajia_u63a01d", "sha": "9c6ceffb1497e26652488288918103ea5b8493b3f165252473df323dfd925415", "size": 35450, "chunks": ["9c6ceffb1497e26652488288918103ea5b8493b3f165252473df323dfd925415"], "blobs": [], "epoch": 2, "readers": ["dev_qaajia_u63a01d", "dev_qaajia_qaajia", "dev_qaajia_ua13df5"], "at": "2026-11-28T15:51:45.474Z"}
+## 其他行（非事项 1）是否仍带元数据（对照）
+{"seq":116,"mid":"mat_ea57c139-9554-45e8-8385-9bc31109ab82","sid":"seg_dev_qaajia_ua13df5_mx0l9o8j_d94a2813","dev":"dev_qaajia_ua13df5","uid":"usr_qaajia_ua13df5","sha":"de5f292d30dba6d53a5100cd5b18f49be2a5eca78d509d990e9123ad01c26557","size":16743,"chunks":["de5f292d30dba6d53a5100cd5b18f49be2a5eca7
+## 中继目录 m/mat_85636ca1 文件数
+     114
+total 6448
+drwx------@ 116 wangzeyu  wheel   3712 Nov 28 23:51 .
+drwx------@   5 wangzeyu  wheel    160 Nov 28 23:52 ..
+-rw-------@   1 wangzeyu  wheel  27653 Nov 28 19:40 070f2537fd726be40f88d161718401a47391f1b63c0c05217d23471ecef03ebb
+-rw-------@   1 wangzeyu  wheel  26291 Nov 28 23:24 08155a8d485ff08ac12fc5127b3965a11b2a56c95a5df086e4ddadafb1329547
+## 中继访问日志 删除相关
+{"at":"2026-11-28T15:53:30.055Z","action":"matter_delete","member":"usr_qaajia_u63a01d","device":"dev_qaajia_u63a01d","control":"handoff","control_at":"2026-11-28T15:26:05.008Z","tid":"ten_qaajia","mid":"mat_85636ca1-618f-49b4-9c87-c91998d5997b","removed_bytes":3072599,"result":"ok"}
+{'k': 'deleted', 'mid': 'mat_85636ca1-618f-49b4-9c87-c91998d5997b', 'at': '2026-11-28T15:53:30.055Z', 'by': 'usr_qaajia_u63a01d', 'statement': '{"p":{"v":"kwl-member-event/1","tenant":"ten_qaajia","matter_id":"mat_85636ca1-6…'}

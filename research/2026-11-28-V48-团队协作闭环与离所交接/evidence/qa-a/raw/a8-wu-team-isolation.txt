@@ -1,0 +1,28 @@
+## 戊（另一团队 邵景川律师团队）
+ "firm_name": "邵景川律师团队",
+ "tenant_id": "ten_qaawu",
+ "user_id": "usr_qaawu_qaawu",
+ "member_role": "firm_admin",
+### matters.list
+{
+ "matters": []
+}
+### team.roster
+True [('邵景川', 'active')]
+### matters.get mat_85636ca1-618f-49b4-9c87-c91998d5997b
+{ "code": "not_found", "message": "事项不存在或无权查看"}
+### matters.members.list mat_85636ca1-618f-49b4-9c87-c91998d5997b
+{ "code": "not_found", "message": "事项不存在或无权查看"}
+### matters.get mat_a6013433-37cd-4d0a-878b-9a24aee7cacc
+{ "code": "not_found", "message": "事项不存在或无权查看"}
+### matters.members.list mat_a6013433-37cd-4d0a-878b-9a24aee7cacc
+{ "code": "not_found", "message": "事项不存在或无权查看"}
+### matters.get mat_ea57c139-9554-45e8-8385-9bc31109ab82
+{ "code": "not_found", "message": "事项不存在或无权查看"}
+### matters.members.list mat_ea57c139-9554-45e8-8385-9bc31109ab82
+{ "code": "not_found", "message": "事项不存在或无权查看"}
+### artifacts.download（甲团队成果）
+{ "code": "not_found", "message": "成果不存在或无权查看"}
+### relay.status
+{ "blocked": "not_allowed", "configured": true, "allowed": false, "credential_error": null, "removed_matters": 0, "deleted_by_owner": 0, "relay_copy_missing": 0, "remote_delete_pending": 0, "policy_fallback": false, "policy_fallback_reason": null, "alerts": [], "push_last_ok_at": null, "push_last_error": null, "push_last_error_at": null, "pull_last_ok_at": null, "pull_last_error": null, "pull_last
+

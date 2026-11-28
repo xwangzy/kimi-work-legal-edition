@@ -1,0 +1,1 @@
+{'tid': 'ten_qaading', 'name': '陶可欣的工作室', 'kind': 'personal', 'status': 'active', 'created_via': 'team_exit', 'plan': {'id': 'trial', 'label': '试用'}, 'edition': 'team', 'seats': 1, 'subscription_until': '2026-12-12T15:28:03.366Z', 'no_ai': False, 'personal': True, 'used_ratio': 0}

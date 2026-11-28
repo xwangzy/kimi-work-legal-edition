@@ -1,0 +1,43 @@
+## 丁（只看）内核直调
+### review.submit（草稿 artv_a71760fd）
+{
+ "code": "forbidden",
+ "message": "你在这个事项里是“只看”：不能修改这个事项，请找负责人韩启明",
+ "detail": {
+  "reason": "viewer_read_only",
+  "owner_name": "韩启明"
+ }
+}
+### review.approve approved（待复核 artv_407e36de）
+{
+ "code": "forbidden",
+ "message": "签发需要事项签发人/负责人角色（经办律师可申请签发）"
+}
+### review.approve rejected
+{
+ "code": "forbidden",
+ "message": "签发需要事项签发人/负责人角色（经办律师可申请签发）"
+}
+### review.assign
+{
+ "code": "forbidden",
+ "message": "你在这个事项里是“只看”：不能修改这个事项，请找负责人韩启明",
+ "detail": {
+  "reason": "viewer_read_only",
+  "owner_name": "韩启明"
+ }
+}
+### review.withdraw
+{
+ "code": "forbidden",
+ "message": "你在这个事项里是“只看”：不能修改这个事项，请找负责人韩启明",
+ "detail": {
+  "reason": "viewer_read_only",
+  "owner_name": "韩启明"
+ }
+}
+### deliveries.create external_send（已签发 artv_b75093fd）
+{
+ "code": "forbidden",
+ "message": "内部稿不得外发；请先生成受众版本并签发"
+}

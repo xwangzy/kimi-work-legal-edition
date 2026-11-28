@@ -1,0 +1,1 @@
+2026-11-28T15:15:07.174Z runs.approve {"run_id":"run_9b760da8-a7a2-47e9-a505-18624afef5bf","approval_id":"approval_2c1b7289-2363-450f-afc8-6a5e35c32ba7","object_hash":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","nonce":"a763c916ceb5055e72d07ea34b433110","decision":"approve","scope":"once"} → {"ok":true,"result":{"ok":true,"credential_issued":false}}

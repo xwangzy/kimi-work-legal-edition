@@ -1,0 +1,77 @@
+## 丙（经接手得到同步管理，未满 7 天）删除 M3「海岳贸易对账与催收」
+### matters.close
+{
+ "lifecycle": {
+  "lifecycle": "closed",
+  "closed_at": "2026-11-28T15:53:03.688Z",
+  "retention_until": "2027-11-28T15:53:03.688Z",
+  "legal_hold": false,
+  "legal_hold_reason": null,
+  "purged_at": null,
+  "purge_eligible": false
+ },
+ "agent_data_purged": true
+}
+### matters.purge
+{
+ "lifecycle": {
+  "lifecycle": "purged",
+  "closed_at": "2026-11-28T15:53:03.688Z",
+  "retention_until": "2027-11-28T15:53:03.688Z",
+  "legal_hold": false,
+  "legal_hold_reason": null,
+  "purged_at": "2026-11-28T15:53:03.743Z",
+  "purge_eligible": false
+ },
+ "receipt": {
+  "receipt": {
+   "by": "usr_qaajia_ua13df5",
+   "closed_at": "2026-11-28T15:53:03.688Z",
+   "copies": [
+    {
+     "note": "密钥包裹已删除（密码学擦除）；导入副本块、解析文本、令牌表、当事人词典、风险卡、事实行、成果正文、挂载路径与 Agent 会话及工作区已删除；审计与签名事件链保留元数据",
+     "status": "deleted",
+     "where": "本机（本设备）"
+    },
+    {
+     "note": "3 台成员设备持有本事项密钥：须经同步删除指令在其上线后执行（G1），在此之前那些设备上的副本仍可读；中软上的副本删除后，这些电脑停止同步这个事项、显示“负责人已删除这个事项”，可以自己从电脑上删除",
+     "status": "pending",
+     "where": "其他成员设备"
+    },
+    {
+     "note": "同步段为密文；本机密钥已删除，但持有密钥的成员设备仍可解密——待同步删除指令（G1）",
+     "status": "pending",
+     "where": "律所共享文件夹（同步段）"
+    },
+    {
+     "note": "本机的事项密钥与收发件目录已删除；这个事项的同步管理是你接手的，接手满 7 天后中软上的加密副本才能删除，到时这台电脑会自动删除",
+     "status": "pending",
+     "where": "中软共享中继（同步段与块的密文）"
+    },
+    {
+     "note": "本机保存的恢复托管包裹行已删除；同步段与其他成员设备上的托管包裹待同步删除指令（G1）",
+     "status": "pending",
+     "where": "律所恢复托管"
+    },
+    {
+     "note": "共有 0 次已发出的请求（令牌化后的内容）：不可撤回；上游留存以模型服务企业协议为准",
+     "status": "none",
+     "where": "已外发的内容（模型推理、联网检索）"
+    },
+    {
+     "note": "没有导出或下载记录",
+     "status": "none",
+     "where": "已导出或下载的文件（成果下载、账本导出、结案归档）"
+    },
+    {
+     "note": "没有设置备份位置",
+     "status": "none",
+     "where": "本应用的自动备份（设置 · 恢复与备份里选的备份位置）"
+    },
+    {
+     "note": "不在本次删除范围：备份与快照里的块文件
+### 乙（M3 一起办）matters.purge
+{
+ "code": "forbidden",
+ "message": "删除事项数据需要事项负责人角色"
+}

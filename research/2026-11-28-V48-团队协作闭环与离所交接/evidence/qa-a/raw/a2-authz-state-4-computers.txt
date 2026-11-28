@@ -1,0 +1,4 @@
+jia {'consent_status': 'pending', 'basis_state': 'pending', 'basis_complete': False, 'basis_source': None, 'basis_recorded_by': '方承泽', 'policy_version': 1, 'my_role': 'owner', 'can_write': True} history 2
+yi {'consent_status': 'agreed', 'basis_state': 'valid', 'basis_complete': True, 'basis_source': 'engagement_terms', 'basis_recorded_by': '方承泽', 'policy_version': 5, 'my_role': 'editor', 'can_write': True} history 2
+bing {'consent_status': 'agreed', 'basis_state': 'valid', 'basis_complete': True, 'basis_source': 'engagement_terms', 'basis_recorded_by': '方承泽', 'policy_version': 2, 'my_role': 'issuer', 'can_write': True} history 2
+ding {'consent_status': 'pending', 'basis_state': 'pending', 'basis_complete': False, 'basis_source': None, 'basis_recorded_by': '方承泽', 'policy_version': 1, 'my_role': 'viewer', 'can_write': False} history 2

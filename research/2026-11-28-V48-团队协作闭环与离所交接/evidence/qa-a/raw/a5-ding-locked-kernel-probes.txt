@@ -1,0 +1,30 @@
+### matters.list
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### matters.get
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### matters.members.list
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### materials.text
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### materials.send_preview
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### artifacts.list
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### artifacts.download
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### artifacts.render_html
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### runs.get
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### runs.list_recent
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### egress.records
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### matters.parties.list
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### search.global
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### matters.tokens.restore
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}
+### guide.progress
+{ "code": "forbidden", "message": "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。", "detail": {  "reason": "departed_locked" }}

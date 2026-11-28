@@ -1,0 +1,16 @@
+## 内核直调：团队事项不带共享依据
+{
+ "code": "share_basis_required",
+ "message": "设为团队共享须同时记下共享依据：委托合同约定由本所律师团队承办、已另行告知客户并取得同意，或其他（写一句说明）",
+ "detail": {
+  "reason": "share_basis_required"
+ }
+}
+## 带 other 但无说明
+{
+ "code": "validation",
+ "message": "选“其他”时请写一句说明，例如：法律援助指派，所内规定",
+ "detail": {
+  "reason": "share_basis_invalid"
+ }
+}

@@ -1,0 +1,66 @@
+### 丁 kernel.status（节选）
+ "firm_name": "陶可欣的工作室",
+ "firm": "qaading",
+ "tenant_id": "ten_qaading",
+ "user_id": "usr_qaading_qaading",
+ "member_role": "firm_admin",
+### 丁 matters.list
+{
+ "matters": []
+}
+### 丁 search.global 云栖
+{
+ "code": "not_found",
+ "message": "未知内核方法 search.global"
+}
+### 丁 search.global 海岳
+{
+ "code": "not_found",
+ "message": "未知内核方法 search.global"
+}
+### 丁 workspaces.list
+{
+ "supported": true,
+ "exit_studio": true,
+ "person": {
+  "aid": "acc_cCtekASa1IZ1OyYs",
+  "name": "陶可欣",
+  "phone_masked": "1**********",
+  "exit_studio_trial": false
+ },
+ "current": {
+  "aid": "acc_oe4ViAAP6sU9TaSz",
+  "tid": "ten_qaading",
+  "kind": "personal",
+  "name": "陶可欣的工作室",
+  "role": "admin",
+  "status": "active",
+  "disabled_kind": null,
+  "current": true,
+  "local_profile": true
+ },
+ "workspaces": [
+  {
+   "aid": "acc_oe4ViAAP6sU9TaSz",
+   "tid": "ten_qaading",
+   "kind": "personal",
+   "name": "陶可欣的工作室",
+   "role": "admin",
+   "status": "active",
+   "disabled_kind": null,
+   "current": true,
+   "local_profile": true
+  },
+  {
+   "aid": "acc_cCtekASa1IZ1OyYs",
+   "tid": "ten_qaajia",
+   "kind": "team",
+   "name": "韩启明律师团队",
+   "role": "lawyer",
+   "status": "disabled",
+   "disabled_kind": "removed",
+   "current": false,
+   "local_profile": true
+  }
+ ]
+}
