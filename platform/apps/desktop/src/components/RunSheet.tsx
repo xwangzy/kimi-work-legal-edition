@@ -319,6 +319,8 @@ export function RunSheet({ pending, onClose }: { pending: PendingStart; onClose:
             processors={matter.subprocessors ?? defaults?.subprocessors ?? null}
             dataFlows={matter.data_flows ?? defaults?.data_flows ?? null}
             team={matter.collab_scope === "team"}
+            shareBasis={matter.share_basis !== undefined ? matter.share_basis : defaults?.share_basis}
+            isOwner={matter.my_role ? matter.my_role === "owner" : null}
             detail={detail}
             onDetail={setDetail}
             endpoint={matter.model_endpoint}

@@ -63,6 +63,8 @@ import { Modal } from "./Modal.tsx";
 import { Select } from "./Select.tsx";
 import { useWorkspace, type WorkspaceState } from "./WorkspaceSwitch.tsx";
 import { shareReadyText, type WorkspaceKind } from "../lib/workspace.ts";
+import { EMPTY_SHARE_BASIS, shareBasisMissing, shareBasisToSubmit, type ShareBasisDraft } from "../lib/share-basis.ts";
+import { ShareBasisField } from "./ShareBasis.tsx";
 import "../styles-team.css";
 import "../styles-team-matters.css";
 
@@ -178,7 +180,7 @@ export function MatterMarkBadge({ mark }: { mark: MatterMark }) {
  * “谁能看到”（D-307）。variant：modal = 完整弹窗里的一块（与“怎么处理”同级、不折叠）；place = 首页浮层里的一行。
  * 不能选“和同事一起办”时置灰并说一句原因；原因是这台电脑还没经团队确认时给“去申请 →”（设置 → 团队）。
  */
-export function ScopeField({ variant, scope, onScope, picked, onPicked, avail, relay }: {
+export function ScopeField({ variant, scope, onScope, picked, onPicked, avail, relay, basis, onBasis }: {
   variant: "modal" | "place";
   scope: CollabScope;
   onScope: (s: CollabScope) => void;
@@ -186,6 +188,9 @@ export function ScopeField({ variant, scope, onScope, picked, onPicked, avail, r
   onPicked: (ids: string[]) => void;
   avail: ScopeAvailability;
   relay: { ready: boolean | null; configured: boolean | null; sync?: MatterSync; refresh?: () => void };
+  /** 第 74 批（D-324）：选团队共享时的共享依据（必选、无缺省；边界四句一并列出）。 */
+  basis?: ShareBasisDraft;
+  onBasis?: (v: ShareBasisDraft) => void;
 }) {
   const roster = useRoster(avail.show && avail.team);
   const reasonId = useId();
@@ -243,6 +248,7 @@ export function ScopeField({ variant, scope, onScope, picked, onPicked, avail, r
       ) : (
         <p className={note}>{scopeHint(effective, relay.ready, relay.configured, relay.sync ?? null)}</p>
       )}
+      {effective === "team" && basis && onBasis && <ShareBasisField value={basis} onChange={onBasis} compact={!modal} />}
       {effective === "team" && <ColleaguePicker variant="inline" roster={roster} picked={picked} onPicked={onPicked} />}
     </div>
   );
@@ -798,6 +804,9 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // 第 74 批（D-324）：改为团队共享须选共享依据（无缺省）
+  const [basis, setBasis] = useState<ShareBasisDraft>(EMPTY_SHARE_BASIS);
+  const basisNeed = mode === "share" ? shareBasisMissing(basis) : null;
   const all = pickableColleagues(roster, existing);
   const note = rosterNote(roster);
   const applied = useDeviceShareApplied(mode === "share" && ws.issuer === "account_ca");
@@ -815,7 +824,14 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
     setBusy(true);
     setErr("");
     try {
-      if (mode === "share") await api.updateMatter(matter.matter_id, { collab_scope: "team" });
+      if (mode === "share") {
+        const sb = shareBasisToSubmit(basis);
+        if (!sb) {
+          setBusy(false);
+          return;
+        }
+        await api.updateMatter(matter.matter_id, { collab_scope: "team", share_basis: sb });
+      }
     } catch (e) {
       // 内核按 code + detail.reason 拒（personal_workspace / workspace_unknown / device_not_confirmed / client_no_cloud 等）：如实显示
       setErr(teamFaultText(e));
@@ -869,6 +885,8 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
         ) : (
           <>
             {mode === "share" && relay.ready === false && <p className="acd-relay">{scopeHint("team", false, relay.configured)}</p>}
+            {/* 第 74 批（D-324）：边界已在上面列过，这里只选依据 */}
+            {mode === "share" && <ShareBasisField value={basis} onChange={setBasis} boundary={false} />}
             <div className="acd-k">{mode === "share" ? "同时加哪些同事（可以先不选）" : "选同事"}</div>
             <ColleaguePicker variant="dialog" roster={roster} picked={picked} onPicked={setPicked} exclude={existing} emptyText={existing.length > 1 ? "团队里的同事都已在这个事项里。" : "团队里还没有其他同事。"} />
           </>
@@ -880,6 +898,7 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
             {err}
           </div>
         )}
+        {!blocked && !nobody && !err && basisNeed && <span className="authz-wait-note">{basisNeed}</span>}
         {nobody ? (
           <button type="button" className="btn-primary" onClick={onClose}>
             知道了
@@ -890,7 +909,7 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
           </button>
         )}
         {!blocked && !nobody && (
-          <button type="button" className="btn-primary" aria-busy={busy || undefined} disabled={busy || (mode === "add" && n === 0) || (mode === "share" && !ws.ready)} onClick={() => void submit()}>
+          <button type="button" className="btn-primary" aria-busy={busy || undefined} disabled={busy || (mode === "add" && n === 0) || (mode === "share" && (!ws.ready || !!basisNeed))} onClick={() => void submit()}>
             {busy ? "正在处理…" : mode === "share" ? (n > 0 ? `改为团队共享（${n}）` : "改为团队共享") : `加入（${n}）`}
           </button>
         )}

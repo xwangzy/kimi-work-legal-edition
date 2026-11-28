@@ -254,6 +254,20 @@ export interface AiAuthorization {
   /** 第 73 批：给了 matter_id 时按事项范围（只有我 / 和同事一起办）回次处理者清单与数据去向。 */
   scope?: "personal" | "team";
   data_flows?: DataFlowEntry[];
+  /** 第 74 批（D-324）：团队共享事项的共享依据（没有记录为 null；只有我的事项没有这一项）。 */
+  share_basis?: ShareBasisView | null;
+}
+/** 第 74 批（D-324）：共享依据的三项（内核 services/share-basis.ts）。 */
+export type ShareBasisKind = "engagement_team" | "client_consent" | "other";
+/** 团队共享事项的共享依据一条（内核 matters.get / ai_authorization.get；记录人是设置它的负责人）。 */
+export interface ShareBasisView {
+  basis: ShareBasisKind;
+  label: string;
+  note: string | null;
+  ref: string | null;
+  recorded_by: string;
+  recorded_by_name: string | null;
+  recorded_at: string;
 }
 /** 数据去向的一条（第 73 批，内核 dataFlowsFor）：只有我 = 案卷只存这台电脑；和同事一起办 = 同事电脑、中软加密副本。 */
 export interface DataFlowEntry {
@@ -340,6 +354,9 @@ export interface Matter {
   /** 第 73 批：按事项范围的次处理者清单与数据去向（matters.get）。 */
   subprocessors?: AiSubprocessors;
   data_flows?: DataFlowEntry[];
+  /** 第 74 批（D-324，matters.get）：团队共享事项的共享依据（没有记录为 null；旧内核与只有我的事项没有这一项）与历史。 */
+  share_basis?: ShareBasisView | null;
+  share_basis_history?: ShareBasisView[];
   /** 这台电脑上关联的案卷文件夹（第 48 批，matters.get）；没关联为 null。 */
   folder?: MatterFolder | null;
   created_at: string;
@@ -485,6 +502,13 @@ export interface EgressRecord {
   note: string | null;
   outcome?: string;
   created_at: string;
+  run_id?: string | null;
+  /** 1 = 已补全；0 = 预写（发出前写下、还没补全）。 */
+  completed?: number;
+  /** 第 74 批：同事电脑上发起的任务留下的记录（团队共享事项经同步收到）——只读，不要求在这台电脑上核对。 */
+  foreign?: boolean;
+  /** 发起那个任务的同事（foreign 时）。 */
+  by_name?: string | null;
 }
 
 /** 跨边界确认卡（第 03 篇 §8.2；内容由内核按待决审批重算，不采信 Agent 宿主的展示）。 */
@@ -530,6 +554,8 @@ export interface EgressSummary {
   fetch: { pages: number; domains: string[]; blocked: number };
   exec: { runs: number };
   blocked: { purpose: string; reason: string; at: string }[];
+  /** 第 74 批：同事电脑上发起的任务（记录只读）。 */
+  foreign?: boolean;
   sentence: string;
 }
 
@@ -1058,7 +1084,10 @@ export const api = {
   matterTemplates: () => invoke<{ templates: MatterTemplate[] }>("matters.templates"),
   getMatter: (id: string) => invoke<{ matter: Matter; documents: any[]; run_policy?: RunPolicyView; runs?: any[] }>("matters.get", { matter_id: id }),
   /** 字段一律放在 patch 里（放顶层内核回 422 patch_missing）；个人 → 团队成功时带 lawyer_note。 */
-  updateMatter: (id: string, patch: Record<string, unknown>) => invoke<{ matter: Matter; lawyer_note?: string }>("matters.update", { matter_id: id, patch }),
+  updateMatter: (id: string, patch: Record<string, unknown>) => invoke<{ matter: Matter; lawyer_note?: string; share_basis?: ShareBasisView | null }>("matters.update", { matter_id: id, patch }),
+  /** 第 74 批（D-324）：补记或更正团队共享事项的共享依据（负责人）。 */
+  setShareBasis: (id: string, shareBasis: { basis: ShareBasisKind; note?: string | null; ref?: string | null }) =>
+    invoke<{ matter: Matter; share_basis: ShareBasisView | null; lawyer_note?: string }>("matters.share_basis.set", { matter_id: id, share_basis: shareBasis }),
   // 数据生命周期（结案 → 保留期 → 删除；法律保全）
   matterLifecycle: (id: string) => invoke<{ lifecycle: MatterLifecycle; retention_years: { min: number; max: number; default: number }; receipt: DeletionReceiptView | null }>("matters.lifecycle", { matter_id: id }),
   closeMatter: (id: string, retentionYears: number) => invoke<{ lifecycle: MatterLifecycle; agent_data_purged: boolean }>("matters.close", { matter_id: id, retention_years: retentionYears }),

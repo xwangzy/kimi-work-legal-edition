@@ -68,7 +68,7 @@ export function DataFlowCard({ runId, tokenMap, refreshKey }: { runId: string; t
               <div key={r.record_id} className={`df-rec df-${r.outcome ?? "sent"}`}>
                 <div className="df-rec-head">
                   <b>{DEST_LABELS[r.destination_kind] ?? r.destination_kind}</b>
-                  <span className="muted" title={fmtTime(r.created_at)}>{fmtWhen(r.created_at)} · {outcomeLabel(r.outcome)}</span>
+                  <span className="muted" title={fmtTime(r.created_at)}>{fmtWhen(r.created_at)} · {r.foreign && (r.outcome === "unknown" || r.completed === 0) ? "以同事电脑为准" : outcomeLabel(r.outcome)}</span>
                 </div>
                 {note.purpose === "model" && (
                   <div className="df-line">{r.segments} 个文本片段 · {r.chars.toLocaleString()} 字 · 代号 {Object.values(r.pseudonym_counts ?? {}).reduce((a: number, b: any) => a + Number(b), 0)} 处{note.model ? ` · ${note.model}` : ""}</div>
@@ -89,10 +89,12 @@ export function DataFlowCard({ runId, tokenMap, refreshKey }: { runId: string; t
                 {note.reason && r.outcome !== "sent" && <div className="df-line">原因：{reasonLabel(note.reason)}</div>}
                 {note.approval_id && <div className="df-line">依据：你的确认（{String(note.approval_id).slice(0, 12)}…）</div>}
                 {note.usage_note && <div className="df-line muted">{note.usage_note}</div>}
-                {r.outcome === "unknown" && note.reconcile === "done" && (
+                {/* 第 74 批：同事电脑上发起的任务——记录只读，是否发出以他电脑上的为准 */}
+                {r.foreign && <div className="df-line muted">{r.by_name ? `${r.by_name}的任务` : "同事的任务"}：同事电脑上发出，这里只读；结果以他电脑上的记录为准，不用你核对</div>}
+                {!r.foreign && r.outcome === "unknown" && note.reconcile === "done" && (
                   <div className="df-line muted">已登记：{note.resolution === "confirmed_sent" ? "已发出" : note.resolution === "not_sent" ? "没有发出" : "无法确定"}</div>
                 )}
-                {r.outcome === "unknown" && note.reconcile !== "done" && (
+                {!r.foreign && r.outcome === "unknown" && note.reconcile !== "done" && (
                   <div className="df-line">
                     这条是否已发出：
                     {(["confirmed_sent", "not_sent", "unknown"] as const).map((res) => (

@@ -17,6 +17,7 @@ import { useWorkspace } from "./WorkspaceSwitch.tsx";
 import { createErrorText, markPrefix, matterMark, type CollabScope } from "../lib/team-matters.ts";
 import { stanceLabel } from "../lib/labels.ts";
 import { suggestMatterTitle, suggestStance } from "../lib/matter-place.ts";
+import type { ShareBasisDraft } from "../lib/share-basis.ts";
 
 const STANCES = STANCE_GROUPS.flatMap(([, list]) => list);
 const RECENT_LIMIT = 6;
@@ -85,7 +86,7 @@ export function MatterPlace({ matters, goal, onPlace, onMore, onCancel, anchor, 
   /** 选了已有事项或建好了新事项：归属并接着发起。 */
   onPlace: (m: Matter, created: boolean) => void;
   /** “更多设置”：带着已填的三项（第 73 批：连同“谁能看到”与选的同事）打开完整的新建事项弹窗（建好后同样接着发起）。 */
-  onMore: (initial: { title: string; stance: string; confidentiality: string; scope?: CollabScope; members?: string[] }) => void;
+  onMore: (initial: { title: string; stance: string; confidentiality: string; scope?: CollabScope; members?: string[]; basis?: ShareBasisDraft }) => void;
   onCancel: () => void;
 }) {
   const [creating, setCreating] = useState(matters.length === 0);
@@ -104,6 +105,7 @@ export function MatterPlace({ matters, goal, onPlace, onMore, onCancel, anchor, 
   const create = async () => {
     if (!title.trim()) return setErr("请填写事项名称");
     if (!stance) return setErr("请选择我方立场");
+    if (sc.basisNeed) return setErr(sc.basisNeed);
     setBusy(true);
     setErr("");
     try {
@@ -178,16 +180,18 @@ export function MatterPlace({ matters, goal, onPlace, onMore, onCancel, anchor, 
                 </div>
                 {levelHint && <span className="place-hint">{levelHint}</span>}
               </div>
-              <ScopeField variant="place" scope={sc.scope} onScope={sc.setScope} picked={sc.picked} onPicked={sc.setPicked} avail={sc.avail} relay={sc.relay} />
+              <ScopeField variant="place" scope={sc.scope} onScope={sc.setScope} picked={sc.picked} onPicked={sc.setPicked} avail={sc.avail} relay={sc.relay} basis={sc.basis} onBasis={sc.setBasis} />
               {err && <div className="banner banner-red place-err" role="alert">{err}</div>}
             </div>
             <div className="place-actions">
-              <button type="button" className="btn-link" onClick={() => onMore({ title, stance, confidentiality: level, scope: sc.scope, members: sc.picked })}>更多设置</button>
+              <button type="button" className="btn-link" onClick={() => onMore({ title, stance, confidentiality: level, scope: sc.scope, members: sc.picked, basis: sc.basis })}>更多设置</button>
               <span className="spacer" />
               {/* 第三轮：主按钮为什么不能点，就在按钮旁说一句 */}
               {!stance && !busy && <span className="place-need">选好我方立场后可发起</span>}
+              {/* 第 74 批（D-324）：选了团队共享、还没选共享依据 */}
+              {stance && !busy && sc.basisNeed && <span className="place-need">{sc.basisNeed}</span>}
               <button type="button" className="btn-ghost btn-sm" onClick={() => (matters.length > 0 ? setCreating(false) : onCancel())}>{matters.length > 0 ? "返回" : "取消"}</button>
-              <button type="submit" className="btn-primary btn-sm" disabled={busy || !title.trim() || !stance}>{busy ? "正在建…" : "建好并发起"}</button>
+              <button type="submit" className="btn-primary btn-sm" disabled={busy || !title.trim() || !stance || !!sc.basisNeed}>{busy ? "正在建…" : "建好并发起"}</button>
             </div>
           </form>
         )}
