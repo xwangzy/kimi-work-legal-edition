@@ -149,8 +149,11 @@ export interface RelayAccessRecord {
 export interface RelayApiOptions {
   dir: string;
   keys: ReadonlyMap<string, KeyObject>;
-  /** 吊销集与律所策略（share_relay）；生产形态必须提供。 */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "shareRelayAllowed"> & { refresh?: () => Promise<void> };
+  /**
+   * 吊销集与律所策略（share_relay）；生产形态必须提供。
+   * 第 74 批（D-315）：另读离开团队的成员（departedMember，订阅不新鲜时为 false）与订阅新鲜度（fresh）——只用于开放“接手控制”；没有实现即不开放。
+   */
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "shareRelayAllowed" | "departedMember" | "fresh"> & { refresh?: () => Promise<void> };
   /** 测试与开发形态：不经订阅、直接认定律所允许（生产禁用）。 */
   allowAllTenants?: boolean;
   tenantMaxBytes?: number;
