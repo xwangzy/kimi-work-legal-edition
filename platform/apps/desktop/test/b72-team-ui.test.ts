@@ -281,7 +281,7 @@ test("评分第一轮：日期通用写法、被移出后的一次性提示、�
   assert.equal(dueLabel("2026-12-04T04:49:00Z", now), "12 月 4 日 12:49", "北京时间，同年不写年");
   assert.equal(dueLabel("2027-01-02T00:00:00Z", now), "2027 年 1 月 2 日 08:00");
   assert.equal(dueLabel(null, now), "—");
-  assert.equal(leftNoticeText({ team: "陈氏律师事务所", how: "removed" }, "李律师的工作室"), "你已不在「陈氏律师事务所」，已切到「李律师的工作室」。团队空间里的事项仍在这台电脑上。");
+  assert.equal(leftNoticeText({ team: "陈氏律师事务所", how: "removed" }, "李律师的工作室"), "你已不在「陈氏律师事务所」，已切到「李律师的工作室」。团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。");
   assert.match(leftNoticeText({ team: "某所", how: "left" }, null), /^你已退出「某所」。/);
   assert.equal(parseLeftNotice(JSON.stringify({ team: "某所", how: "removed", at: Date.now() }))?.team, "某所");
   assert.equal(parseLeftNotice(JSON.stringify({ team: "某所", how: "removed", at: Date.now() - 2 * 86_400_000 })), null, "过时不提");

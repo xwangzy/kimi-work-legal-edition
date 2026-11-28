@@ -47,8 +47,8 @@ test("D-316（U-4）：移出确认框写交接状态——旧云端不写；没
   assert.match(auditSentence(row).what, /^移出.+时放弃了交接（他还是 2 个团队共享事项的唯一负责人、管着 1 个事项的同事之间同步）$/);
 });
 
-test("D-317（U-5）：重新登录页按“有没有别的工作空间”如实写去处；团队空间的事项仍加密留在本机", () => {
-  const keep = "这台电脑上团队空间里的事项与成果仍加密留在本机";
+test("D-317（U-5）：重新登录页按“有没有别的工作空间”如实写去处；团队空间的资料已锁定（第 74 批 D-325 改说法）", () => {
+  const keep = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除";
   assert.equal(leaveWhere({ other: 1, studio: true }), `重新登录会进入你的其他工作空间；${keep}。`);
   assert.equal(leaveWhere({ other: 0, studio: true }), `已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。`);
   assert.equal(leaveWhere({ other: 0, studio: false }), `这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你；${keep}。`, "旧云端不开工作室：如实说进不去");
@@ -59,7 +59,7 @@ test("D-317（U-5）：重新登录页按“有没有别的工作空间”如实
   assert.match(reloginView("session_team_left", null, { other: 2 }).lead, /^你已退出这个团队。重新登录会进入你的其他工作空间/);
   const rl = src("pages/Relogin.tsx");
   assert.match(rl, /const v = reloginView\(p\.reason, teamGone \? p\.firm : null, leave\);/);
-  assert.match(rl, /setLeave\(\{ other: typeof x\.other_workspaces === "number" \? x\.other_workspaces : null, studio: typeof x\.exit_studio === "boolean" \? x\.exit_studio : null \}\)/);
+  assert.match(rl, /setLeave\(\{ other: typeof x\.other_workspaces === "number" \? x\.other_workspaces : null, studio: typeof x\.exit_studio === "boolean" \? x\.exit_studio : null, locked: !!x\.departed_lock \}\)/);
   assert.doesNotMatch(rl, /用验证码登录，进入你的其他工作空间/, "不再一律说“进入你的其他工作空间”");
 });
 

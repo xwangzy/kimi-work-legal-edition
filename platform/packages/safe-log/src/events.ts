@@ -93,6 +93,10 @@ export const EVENTS = {
   KERNEL_TEAM_ROSTER: { level: "warn", fields: { outcome: ["fetch_failed", "cache_used", "invalid", "cache_failed"], "reason?": "ident", ...ERR } },
   // 第 74 批（V48，D-316）：交接计数上报（sent / failed）；reason 为触发原因（startup / timer / change / sync / manual）或控制面通道的原因代码——不记计数、事项与成员
   KERNEL_HANDOVER_REPORT: { level: "info", fields: { outcome: ["sent", "failed"], reason: "ident" } },
+  // 第 74 批（D-325）：离开团队的团队空间——锁定（来源）、解锁、签名核对的结果（只有枚举）
+  KERNEL_DEPARTED_LOCK: { level: "info", fields: { action: ["locked", "unlocked", "due"], source: ["session", "directory", "hint", "login"] } },
+  KERNEL_DEPARTED_CHECK: { level: "info", fields: { outcome: ["purged", "waiting", "not_listed", "kept"], code: "ident" } },
+  KERNEL_DEPARTED_CHECK_FAILED: { level: "warn", fields: { reason: ["domain", "error"] } },
   // 第 73 批（D-309，契约 §2.6）：管理员开通 / 续期同事之间同步——发布了，还是等别的管理员签名；只记已签名人数与门限
   KERNEL_SHARE_RELAY_POLICY: { level: "info", fields: { action: ["enable", "renew"], outcome: ["published", "pending_second_signature"], signatures: "int", threshold: "int" } },
   // 第 72 批（A1 §2.4 T1）：一次控制面同步各段用时（register、五份文档、席位令牌）与结果；first = 启动后首轮（含退避重试）
@@ -160,13 +164,16 @@ export const EVENTS = {
   // 第 72 批（A1 S7）：关内核用了多久；how = exit（自己退出）/ timeout（等满 8 秒被强杀）
   MAIN_KERNEL_STOPPED: { level: "info", fields: { ms: "ms", how: ["exit", "timeout"] } },
   // 第 72 批（A1 H4、H5）：一次按身份重启（含排队补跑）的结果与总耗时；trigger = identity（激活 / 入组）、profile（换账号档案）、manual（界面请求重拉）
-  MAIN_KERNEL_RESTARTED: { level: "info", fields: { result: ["restarted", "skipped", "failed"], ms: "ms", trigger: ["identity", "profile", "manual"] } },
+  MAIN_KERNEL_RESTARTED: { level: "info", fields: { result: ["restarted", "skipped", "failed"], ms: "ms", trigger: ["identity", "profile", "manual", "departed"] } },
   MAIN_KERNEL_FATAL: { level: "error", fields: {} },
   MAIN_KERNEL_EXITED: { level: "warn", fields: { "code?": "int" } },
   /** 开通或入组完成：主进程按 activation.json 有序重启内核（第 13 批）。 */
   MAIN_KERNEL_IDENTITY_RESTART: { level: "info", fields: {} },
   // 第 68 批（D-294）：切换账号档案（换用那个档案的密钥后重启内核）；密钥格的归属变更与失败
   MAIN_PROFILE_SWITCH: { level: "info", fields: { kind: ["session", "auth"] } },
+  // 第 74 批（D-325）：主进程为已锁定的团队档案拉起签名核对、按结果删除它的数据库主密钥包裹（只有枚举）
+  MAIN_DEPARTED_CHECK: { level: "info", fields: { outcome: ["purged", "waiting", "not_listed", "kept", "failed", "timeout"], current: "bool" } },
+  MAIN_DEPARTED_HINT: { level: "info", fields: { outcome: ["noted", "ignored"] } },
   MAIN_KEY_SLOT_ADOPTED: { level: "info", fields: {} },
   MAIN_KEY_SLOT_FAILED: { level: "warn", fields: { reason: ["read_failed", "rename_failed", "invalid"] } },
   MAIN_KERNEL_IDENTITY_RESTART_FAILED: { level: "error", fields: {} },

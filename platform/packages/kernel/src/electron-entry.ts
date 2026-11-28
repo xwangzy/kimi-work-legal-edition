@@ -10,6 +10,8 @@
  * 为 N-API 原生模块，保持 external 随包附带。
  */
 import { createKernel } from "./index.ts";
+import { defaultDataDir } from "./config.ts";
+import { runDepartedCheck } from "./services/departed-check.ts";
 import { markRuntimeVerified } from "./executor/child-env.ts";
 import { slog } from "@zr-legal/safe-log";
 
@@ -51,8 +53,13 @@ interface InitMessage {
   keySlot?: unknown;
   /** 第 68 批：切换账号的一次性交接（只经内存；内核按 profiles.ts validHandoff 核对后采用）。 */
   handoff?: unknown;
+  /**
+   * 第 74 批（D-325）：这次不起内核，只为一个已锁定的团队档案核对签名的离开信号（满 30 天且签名确认才清除，services/departed-check.ts）。
+   * 只认主进程的这条消息；不带时钟（产品入口不能注入时钟）。
+   */
+  departedCheck?: unknown;
 }
-type InitData = { dbKey: string | undefined; keySlot: "legacy" | "pending" | "profile"; handoff: unknown };
+type InitData = { dbKey: string | undefined; keySlot: "legacy" | "pending" | "profile"; handoff: unknown; departedCheck: { workspace: string; allowCurrent: boolean } | null };
 
 /**
  * 统一的消息处理（复核 B13-K01）：一启动就挂上，内核就绪之前到达的调用排队（至多 200 条），就绪后依次处理——
@@ -84,7 +91,9 @@ port.on("message", async (raw) => {
     const msg = raw as InitMessage;
     const r = initResolve;
     initResolve = null;
-    r?.({ dbKey: typeof msg.dbKey === "string" && msg.dbKey.length > 0 ? msg.dbKey : undefined, keySlot: msg.keySlot === "pending" || msg.keySlot === "profile" ? msg.keySlot : "legacy", handoff: msg.handoff ?? null });
+    const dc = msg.departedCheck as { workspace?: unknown; allow_current?: unknown } | undefined;
+    const departedCheck = dc && typeof dc === "object" && typeof dc.workspace === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/.test(dc.workspace) ? { workspace: dc.workspace, allowCurrent: dc.allow_current === true } : null;
+    r?.({ dbKey: typeof msg.dbKey === "string" && msg.dbKey.length > 0 ? msg.dbKey : undefined, keySlot: msg.keySlot === "pending" || msg.keySlot === "profile" ? msg.keySlot : "legacy", handoff: msg.handoff ?? null, departedCheck });
     return;
   }
   // 主进程交来的日志事件（v9.2 §3.6）：按登记表重新核验，进程名由这里标注
@@ -164,6 +173,14 @@ async function main(): Promise<void> {
       message: "未收到数据库主密钥：以明文开发库启动（仅 G0 开发形态；生产由主进程 safeStorage 解封交付）",
     });
   }
+  // 第 74 批（D-325）：只做一次签名核对（不起内核、不开本机端点），结果只回主进程，随即退出
+  if (init?.departedCheck) {
+    const result = await runDepartedCheck({ dataRoot: defaultDataDir(process.env), workspace: init.departedCheck.workspace, dbKey: init.dbKey, env: process.env, allowCurrent: init.departedCheck.allowCurrent }).catch(() => ({ outcome: "kept" as const, code: "error", workspace: init.departedCheck!.workspace }));
+    slog.event("KERNEL_DEPARTED_CHECK", { outcome: result.outcome, code: /^[a-z][a-z0-9_.-]{0,47}$/.test(result.code) ? result.code : "other" });
+    port.postMessage({ type: "kernel.departed_check", result });
+    setTimeout(() => process.exit(0), 50);
+    return;
+  }
   let kernel;
   try {
     kernel = await createKernel({ ...(init?.dbKey ? { dbKey: init.dbKey } : {}), ...(init ? { keySlot: init.keySlot, handoff: init.handoff } : {}) });
@@ -179,7 +196,16 @@ async function main(): Promise<void> {
   // 第 68 批：切换账号档案的交接（含会话令牌）同样单独写出，只给主进程，绝不进入转发界面的通用信封
   kernel.onBroadcast((msg) =>
     port.postMessage(
-      msg.type === "kernel.adopt_master_key" ? { type: "kernel.adopt_master_key", key: msg.key } : msg.type === "kernel.switch_profile" ? { type: "kernel.switch_profile", handoff: msg.handoff } : { type: "kernel.event", ...msg },
+      msg.type === "kernel.adopt_master_key"
+        ? { type: "kernel.adopt_master_key", key: msg.key }
+        : msg.type === "kernel.switch_profile"
+          ? { type: "kernel.switch_profile", handoff: msg.handoff }
+          : // 第 74 批（D-325）：离开团队的提示与“到期”只给主进程（不进转发界面的通用信封）
+            msg.type === "kernel.departed_hint"
+            ? { type: "kernel.departed_hint", tid: msg.tid, member_slug: msg.member_slug }
+            : msg.type === "kernel.departed_due"
+              ? { type: "kernel.departed_due" }
+              : { type: "kernel.event", ...msg },
     ),
   );
   kernelRef = kernel;

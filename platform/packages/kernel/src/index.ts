@@ -37,6 +37,9 @@ import { accountErrorText, dropAccountSession, dropLoginRequired, maskedPhoneOrN
 import { allocateWorkspace, findProfile, listProfiles, profileScopeId, validHandoff, writeProfile, type ProfileHandoff } from "./profiles.ts";
 import { writeActivationFile } from "./services/onboarding.ts";
 import { DeviceShareConfirm } from "./services/device-share.ts";
+import { dropLock, lockTextOf, noteLock, PURGE_AFTER_MS, PURGE_REASONS, purgeAfterOf, readLock, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
+import { signedDepartedOf } from "./services/departed.ts";
+import type { DepartedReason } from "@zr-legal/firm-trust";
 import { activationInfo, dropActivationClaim, membersApi, OnboardingService, ONBOARDING_METHODS, readActivationClaim, reconcilePendingRestore, removePendingWorkspace, writeJoinFailure, writePendingActivation } from "./services/onboarding.ts";
 import { FirmGovernance, localDevPolicyBody, firmPolicyInputOf, type FirmPolicyInput } from "./control-plane/governance.ts";
 import { ControlPlaneClient } from "./control-plane/client.ts";
@@ -143,6 +146,9 @@ function canOpenLedger(file: string, key: string | undefined): boolean {
   }
 }
 
+/** 第 74 批（D-325）：团队空间锁定期间仍可调用的方法（重新登录页、状态、诊断、取签名目录）。 */
+export const LOCKED_METHODS = (m: string): boolean => m.startsWith("account.") || m.startsWith("diagnostics.") || m === "kernel.status" || m === "kernel.capabilities" || m === "control_plane.sync" || m === "control_plane.status";
+
 export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 第 72 批（A1 §2.4 T1）：启动各阶段耗时（毫秒）。进程启动到这里（装载 bundle + 等 kernel.init）记为 init_wait
   const bootSinceProc = Math.round(process.uptime() * 1000);
@@ -238,6 +244,11 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       try {
         writeAccountSession(keysDir, handoff.session);
         dropLoginRequired(keysDir);
+        // 第 74 批（D-325）：云端为这个账号发了会话（团队重新启用了他）——解除本机的锁定
+        if (readLock(config.workspaceDir)) {
+          dropLock(config.workspaceDir);
+          slog.event("KERNEL_DEPARTED_LOCK", { action: "unlocked", source: "login" });
+        }
         slog.event("KERNEL_PROFILE_SESSION_HANDOFF", {});
       } catch (e) {
         slog.event("KERNEL_PROFILE_SESSION_HANDOFF_FAILED", errFields(e));
@@ -423,6 +434,27 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     return p;
   })();
   let accountProblem: string | null = persistedProblem?.reason ?? null;
+  /**
+   * 第 74 批（D-325）：这个团队空间是否已锁定（成员离开团队后）。锁定期间内核只回登录、状态与诊断类方法（invoke 门禁），
+   * 不再备份、不再与同事之间同步；重新登录成功（团队重新启用了他）即解锁。到期清除由主进程拉起的核对进程做（services/departed-check.ts）。
+   */
+  // 个人工作室从不锁定（锁定记录被放进个人工作室也不认）
+  const lockOwner = config.activation && !config.onboarding && readAccountMeta(config.workspaceDir)?.workspace_kind !== "personal" ? { tid: config.activation.tid, member_slug: config.activation.member_slug } : null;
+  let departedLock: DepartedLock | null = lockOwner ? readLock(config.workspaceDir, lockOwner) : null;
+  let departedDueSent = 0;
+  const noteDeparted = (o: { source: LockSource; reason?: DepartedReason | null; signed?: { at: string; reason: DepartedReason } }): void => {
+    if (!lockOwner) return;
+    const was = departedLock;
+    try {
+      departedLock = noteLock(config.workspaceDir, lockOwner, o);
+    } catch {
+      // 写不进去：这次运行期间仍在内存里锁定
+      departedLock = { v: 1, tid: lockOwner.tid, member_slug: lockOwner.member_slug, reason: o.signed?.reason ?? o.reason ?? null, locked_at: was?.locked_at ?? new Date().toISOString(), signed_at: o.signed?.at ?? was?.signed_at ?? null, checked_at: was?.checked_at ?? null, source: o.source };
+    }
+    if (!was) slog.event("KERNEL_DEPARTED_LOCK", { action: "locked", source: o.source });
+  };
+  // 升级前就已被移出（本机只记着“要重新登录：已被移出团队”）：启动即补上锁定
+  if (!departedLock && (accountProblem === "session_team_removed" || accountProblem === "session_team_left")) noteDeparted({ source: "session", reason: accountProblem === "session_team_left" ? "left" : "removed" });
   /** 上次重新登录成功（清掉 accountProblem）的时刻：刚登录后网关可能还按旧的暂停名单拒绝（见 SESSION_REJECTION_GRACE_MS）。 */
   let accountClearedAt = Number.NEGATIVE_INFINITY;
   /** 第 66 批：云端模型目录（下面建好后填入；登录成功、网关按模型拒绝时据此刷新）。 */
@@ -465,6 +497,28 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       slog.event("KERNEL_FIRM_NAME_SYNC_FAILED", {});
     }
   };
+  /**
+   * 第 74 批（D-325）：登录 / me / 工作空间列表的应答里，这台电脑上另有档案的团队工作空间已停用（被移出、退出、停用）——
+   * 告诉主进程为那个档案安排一次签名核对（departed-purge.cjs 记下提示）。提示不是签名信号：只用来安排核对，不作锁定以外、更不作删除的依据。
+   */
+  const hinted = new Set<string>();
+  const noteDepartedHints = (j: unknown): void => {
+    const list = (j as { workspaces?: unknown } | null)?.workspaces;
+    if (!Array.isArray(list)) return;
+    for (const w of list.slice(0, 50) as Record<string, unknown>[]) {
+      if (!w || w.status !== "disabled" || w.kind !== "team" || typeof w.tid !== "string" || typeof w.member_slug !== "string") continue;
+      if (!/^ten_[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(w.tid) || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(w.member_slug)) continue;
+      const k = `${w.tid}\n${w.member_slug}`;
+      if (hinted.has(k)) continue;
+      try {
+        if (!findProfile(config.dataRoot, w.tid, w.member_slug)) continue;
+      } catch {
+        continue;
+      }
+      hinted.add(k);
+      broadcastRef.current?.({ type: "kernel.departed_hint", tid: w.tid, member_slug: w.member_slug });
+    }
+  };
   const accountDeps = {
     session: () => accountSession,
     last: () => lastAccount,
@@ -488,6 +542,16 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         dropLoginRequired(keysDir);
       } catch (e) {
         slog.event("KERNEL_ACCOUNT_MARK_FAILED", errFields(e));
+      }
+      // 第 74 批（D-325）：这个账号重新登录成功 = 团队重新启用了他：解锁、不删
+      if (departedLock) {
+        try {
+          dropLock(config.workspaceDir);
+        } catch {
+          // 删不掉：下次启动按会话再判断
+        }
+        departedLock = null;
+        slog.event("KERNEL_DEPARTED_LOCK", { action: "unlocked", source: "login" });
       }
     },
     setProblem: (code: string) => {
@@ -528,7 +592,9 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       }
     },
     meta: () => accountMeta,
+    departedLock: () => (departedLock ? { reason: departedLock.reason, purge_after: purgeAfterOf(departedLock) } : null),
     noteMeta: (j: unknown): void => {
+      noteDepartedHints(j);
       const m = accountMetaOf(j);
       if (m) accountMeta = writeAccountMeta(config.workspaceDir, accountMeta, m);
       // 第 72 批（复测 N8）：本机记的律所 / 工作室名称跟着云端当前工作空间走（升级为团队并改名、团队改名后）——
@@ -640,6 +706,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     if (code === "account_disabled") setTimeout(() => void checkSessionNow(), 0).unref?.();
     accountProblem = code;
     persistProblem(code);
+    // 第 74 批（D-325）：被移出 / 退出团队 → 这个团队空间立即锁定（会话答复不是签名信号：只用来锁定，到期清除另凭签名目录）
+    if (code === "session_team_removed" || code === "session_team_left") noteDeparted({ source: "session", reason: code === "session_team_left" ? "left" : "removed" });
     if (prev === null) governance.seatDroppedForSession("session");
     const reason = /^[a-z_]{1,40}$/.test(code) ? code : "other";
     slog.event("KERNEL_ACCOUNT_LOGIN_REQUIRED", { reason, source });
@@ -674,6 +742,23 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       markAccountProblem(code, "model");
       // 第 71 批（V45，D-298）：网关只说“这台电脑被暂停”（会话失效），说不出是不是本人在别的电脑上让它退出了——问一次云端，取准确原因（session_signed_out 等）
       if (code === "session_invalid") void checkSessionNow();
+    }
+  };
+  /**
+   * 第 74 批（D-325）：每次同步后看签名设备目录（D-313）是否列出本人——列出即锁定并记下目录所记的离开时刻；
+   * 已锁定、满 30 天时请主进程重启（重启前主进程为这个档案拉起签名核对，确认后清除）。至多每 6 小时请一次。
+   */
+  const noteSignedDeparture = (): void => {
+    if (!lockOwner || (accountMeta?.workspace_kind ?? null) !== "team") return;
+    const sig = signedDepartedOf(db, identity.tenantId);
+    const me = sig.list.get(identity.userId);
+    if (!me || !sig.fresh) return;
+    noteDeparted({ source: "directory", signed: { at: me.at, reason: me.reason } });
+    const t = Date.parse(me.at);
+    if (PURGE_REASONS.includes(me.reason) && Number.isFinite(t) && Date.now() - t >= PURGE_AFTER_MS && Date.now() - departedDueSent >= 6 * 3600_000) {
+      departedDueSent = Date.now();
+      slog.event("KERNEL_DEPARTED_LOCK", { action: "due", source: "directory" });
+      broadcastRef.current?.({ type: "kernel.departed_due" });
     }
   };
   // 控制面客户端（只在配置了控制面时）：请求经闸门代发，内核本身不联网
@@ -728,6 +813,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
               }
             }
             lastSyncOk = report.ok;
+            noteSignedDeparture();
             // 第 72 批（U-2）：管理员已在律所根电脑上确认这台电脑，云端设备记录换成了律所根证书、本机还没取回——立即取回并换证（随后重启）
             if (report.steps.register === "device_cert_superseded") void deviceShareRef.current?.status().catch(() => undefined);
             if (governance.exitMode()) return;
@@ -1053,12 +1139,12 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   if (env.ZR_RELAY_SYNC_MS !== "off") {
     const every = Math.min(Math.max(Number(env.ZR_RELAY_SYNC_MS ?? 5_000) || 5_000, 2_000), 600_000);
     relayPushTimer = setInterval(() => {
-      if (!shareRelay.blocked()) void shareRelay.push().catch((e) => slog.event("KERNEL_RELAY_PUSH_FAILED", errFields(e)));
+      if (!shareRelay.blocked() && !departedLock) void shareRelay.push().catch((e) => slog.event("KERNEL_RELAY_PUSH_FAILED", errFields(e)));
     }, every);
     relayPushTimer.unref();
     void (async () => {
       while (!relayClosed) {
-        const r = shareRelay.blocked() ? null : await shareRelay.pull(true).catch(() => null);
+        const r = shareRelay.blocked() || departedLock ? null : await shareRelay.pull(true).catch(() => null);
         if (relayClosed) break;
         const wait = !r || r.errors.length > 0 ? 30_000 : r.reason === "idle_fast" ? 5_000 : 200;
         await new Promise<void>((done) => {
@@ -1572,7 +1658,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     // 配置了位置且上次成功已超过 24 小时即备份；失败只记事件码，界面看 backup.status
     const backupDue = () => {
       const st = readBackupState(backupDeps.stateFile);
-      if (revoked() || !st.dir || (st.last_ok_at && Date.now() - Date.parse(st.last_ok_at) < 24 * 3600_000)) return;
+      if (revoked() || departedLock || !st.dir || (st.last_ok_at && Date.now() - Date.parse(st.last_ok_at) < 24 * 3600_000)) return;
       backgroundBackup();
     };
     let backupTimer: ReturnType<typeof setInterval> | null = null;
@@ -1624,6 +1710,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       // 这台电脑的证书是谁签的：firm_root = 律所根（能接收团队共享事项），account_ca = 云端账号签发钥（D-304：能登录、用 AI、处理自己的事项，
       // 还不能接收团队共享事项——团队共享处提示“请管理员确认这台电脑”）
       workspace_kind: config.onboarding ? null : (accountMeta?.workspace_kind ?? null),
+      // 第 74 批（D-325）：这个团队空间已锁定（成员离开团队后）；purge_after = 按签名目录所记离开时刻算出的最早清除时刻（没有签名确认为 null）
+      departed_lock: departedLock ? { reason: departedLock.reason, purge_after: purgeAfterOf(departedLock) } : null,
       // 第 72 批（U-2）：事后确认取回律所根证书之后、重启之前即报 firm_root
       device_issuer: config.onboarding ? null : (deviceShare?.issuer() ?? ((device.cert as { issuer?: unknown }).issuer === "account_ca" ? "account_ca" : "firm_root")),
       // 这台电脑何时从备份恢复（复核 R2A-14 / R2B-22：界面据此提醒“原电脑丢了请找管理员”）
@@ -1693,6 +1781,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       }),
     async invoke(method: string, params: unknown = {}): Promise<unknown> {
       if (config.onboarding && !ONBOARDING_METHODS.has(method)) throw new DomainError("not_activated", "这台电脑还没有激活：请先输入中软给的开通码或律所发的邀请码", 409);
+      // 第 74 批（D-325）：已锁定的团队空间只回登录、状态、诊断与控制面同步（取签名目录）——事项、材料、成果、问答、导出一律打不开
+      if (departedLock && !LOCKED_METHODS(method)) throw new DomainError("forbidden", `${lockTextOf(departedLock)}。`, 403, { reason: "departed_locked" });
       const handler = api[method];
       if (!handler) throw new DomainError("not_found", `未知内核方法 ${method}`, 404);
       return handler(params, identity);

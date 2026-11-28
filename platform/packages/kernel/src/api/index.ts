@@ -204,6 +204,8 @@ export interface ApiDeps {
     /** 第 72 批：当前工作空间类型与账号级上手状态（本机记录）。 */
     meta?(): AccountMeta | null;
     noteMeta?(j: unknown): void;
+    /** 第 74 批（D-325）：这个团队空间已锁定（成员离开团队后）：原因与最早清除时刻（没有签名确认为 null）；没锁定为 null。 */
+    departedLock?(): { reason: string | null; purge_after: string | null } | null;
   };
   /** 方法模板包（Kimi Code Skills）验签结果：方法库页展示可用的方法模板，校验失败如实显示原因。 */
   skills?: SkillsBundleStatus;
@@ -4485,6 +4487,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         message: problem ? accountErrorText(problem) : null,
         ...(others > 0 ? { other_profiles: others } : {}),
         ...(left ? { other_workspaces: typeof ow === "number" ? ow : null, exit_studio: fs ? fs.includes("team_exit_studio") : null } : {}),
+        // 第 74 批（D-325）：团队空间已锁定（重新登录页据此写“已锁定、30 天后清除”）
+        departed_lock: deps.account?.departedLock?.() ?? null,
       };
     },
     "account.login": async (p, id) => {

@@ -174,7 +174,7 @@ function memberActions(m, reload) {
     const r = await confirmAction({
       title: `停用 ${who}`,
       danger: true,
-      consequences: ["他在本团队的全部登录立即退出，名下电脑不能再调用 AI；本地材料不删除；", "同时释放席位（启用时有空席会还给他）；", "可随时启用恢复；他的个人空间与别的团队不受影响。"],
+      consequences: ["他在本团队的全部登录立即退出，名下电脑不能再调用 AI；他电脑上的团队资料会锁定，重新启用后可继续使用；", "同时释放席位（启用时有空席会还给他）；", "可随时启用恢复；他的个人空间与别的团队不受影响。"],
       fields: [{ name: "reason", label: "原因（记入审计，选填）", maxlength: 80 }],
       confirmLabel: "停用",
       run: (v) => api.post(`${api.M(m.aid)}/disable`, v.reason ? { reason: v.reason } : {}),
@@ -188,7 +188,7 @@ function memberActions(m, reload) {
       lead: h("p", {}, `${who} · ${roleText(m.role)}${m.person_phone_masked ? ` · ${m.person_phone_masked}` : ""}`),
       consequences: [
         "他在本团队的登录立即失效，名下电脑不能再用本团队的 AI；",
-        "席位释放，可分给别人；电脑记录保留，事项与材料在他自己的电脑上（离所交接在客户端完成）；",
+        "席位释放，可分给别人；电脑记录保留；他电脑上的团队资料会锁定，30 天后自动清除，期间重新启用可恢复（离所交接在客户端完成）；",
         "他的账号不删除：个人空间与别的团队照常可用；",
         "要再加入须重新邀请（或在这里“启用”恢复）。",
       ],

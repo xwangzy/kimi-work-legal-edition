@@ -232,7 +232,8 @@ export function defaultGatePath(config: Pick<KernelConfig, "workspaceDir" | "fir
   return unixSocketPath(config.workspaceDir, "gate.sock");
 }
 
-function defaultDataDir(env: NodeJS.ProcessEnv): string {
+/** 数据根目录（各账号档案的工作区都在它下面）。第 74 批起导出：清除核对进程按它找档案。 */
+export function defaultDataDir(env: NodeJS.ProcessEnv): string {
   if (env.ZR_KERNEL_DATA_DIR) return env.ZR_KERNEL_DATA_DIR;
   if (process.platform === "win32") {
     return join(env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "KimiWorkLegal");
