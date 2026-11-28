@@ -15,6 +15,7 @@ import {
   addResultText,
   avatarOf,
   canManageMembers,
+  departedOwnerRemovable,
   effectiveKind,
   manageBlockedText,
   teamFaultText,
@@ -33,6 +34,8 @@ import {
   pickableColleagues,
   relayReady,
   relaySyncOf,
+  removeDepartedOwnerQuestion,
+  removeDepartedOwnerResult,
   removeQuestion,
   removeResult,
   rosterNote,
@@ -42,6 +45,8 @@ import {
   shareMatterLines,
   sortMembers,
   syncNotice,
+  takeoverOffer,
+  takeoverResult,
   teamPillText,
   type CollabScope,
   type MatterMark,
@@ -413,12 +418,16 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
   const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [rowErr, setRowErr] = useState<{ id: string; text: string } | null>(null);
+  /** 第 74 批（U-3）：“由你接手同步管理…”的一步确认是否展开。 */
+  const [askTakeover, setAskTakeover] = useState(false);
   if (!view) return error ? <LoadError what="事项成员" message={error} onRetry={onReload} /> : <ListSkeleton rows={3} label="正在读取事项成员" />;
   const closed = (matter.lifecycle ?? "active") !== "active";
   const owner = view.is_owner;
   // 负责人且这台电脑现在能改（内核 can_manage：经同步服务同步的须是最先同步它的那位；负责人暂时无法确认时不能；结案只读）
   const manage = canManageMembers(view, closed);
   const blockedNote = manageBlockedText(view, closed);
+  // 第 74 批（U-3，D-315）：负责同步的同事已离开团队——由我接手（一步确认）
+  const takeover = takeoverOffer(view, closed);
   const rows = sortMembers(view.members);
   const counts = memberCounts(rows);
   const notice = syncNotice(view.sync);
@@ -464,6 +473,42 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
           )}
         </div>
       )}
+      {takeover && (
+        // 第 74 批（U-3）：与上面同一个灰底说明条；点开后原位一步确认（不是删除，确认按钮用常规主按钮）
+        <div className="mm-notice" role="note">
+          <span>{takeover.text}</span>
+          {!askTakeover && (
+            <button type="button" className="btn-link" disabled={busy !== null} onClick={() => setAskTakeover(true)}>
+              {takeover.action}
+            </button>
+          )}
+        </div>
+      )}
+      {takeover && askTakeover && (
+        <div className="mm-confirm" role="alertdialog" aria-label="由你接手同步管理">
+          <p>{takeover.question}</p>
+          <span className="mm-confirm-acts">
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              disabled={busy !== null}
+              onClick={() =>
+                void act("takeover", () => matterMembers.takeover(matter.matter_id), takeoverResult(view.takeover?.controller_name ?? null)).then(() => setAskTakeover(false))
+              }
+            >
+              {busy === "takeover" ? "正在接手…" : takeover.confirm}
+            </button>
+            <button type="button" className="btn-ghost btn-sm" autoFocus onClick={() => setAskTakeover(false)}>
+              取消
+            </button>
+          </span>
+        </div>
+      )}
+      {rowErr?.id === "takeover" && (
+        <p className="activate-error mm-row-err" role="alert">
+          {rowErr.text}
+        </p>
+      )}
       {/* 设计评分第一轮（跨页 6）：成功是中性的轻提示（只对勾着色、几秒后消失）；第二轮复评 T14（37）：没加上的人用与其他提示同一个灰底说明条（左侧提醒图标、正文色），留着 */}
       {msg &&
         (msg.tone === "warn" ? (
@@ -483,7 +528,9 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
           const note = memberRowNote(m);
           // 已离开团队的人不能再改角色（内核也拒：名单里不是在用）——只留“移出”（实拍发现）
           const editable = manage && !m.is_me && !m.departed && (m.matter_role === "editor" || m.matter_role === "viewer");
-          const removable = manage && !m.is_me && m.matter_role !== "owner";
+          // 第 74 批（U-2，K-3）：已离开团队、中软已确认的负责人也可以“从事项移出…”（移出即换新密钥）；在用的负责人照旧不能移出
+          const departedOwner = departedOwnerRemovable(m, manage);
+          const removable = (manage && !m.is_me && m.matter_role !== "owner") || departedOwner;
           return (
             <li key={m.user_id} className={`mm-row${m.departed ? " is-off" : ""}${asking === m.user_id ? " is-asking" : ""}`}>
               <div className="mm-main">
@@ -515,7 +562,7 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
                   {/* 行尾灰色文字按钮（悬停变红），红底只留给确认条；已离开的人写明“从事项移出” */}
                   {removable && asking !== m.user_id && (
                     <button type="button" className="mm-remove" disabled={busy !== null} onClick={() => setAsking(m.user_id)}>
-                      {m.departed ? "从事项移出" : "移出"}
+                      {departedOwner ? "从事项移出…" : m.departed ? "从事项移出" : "移出"}
                     </button>
                   )}
                 </span>
@@ -536,9 +583,20 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
               {asking === m.user_id && (
                 // 原位两步（D-308）：后果写清，确认按钮红色实心，默认焦点在“取消”
                 <div className="mm-confirm" role="alertdialog" aria-label={`移出${name}`}>
-                  <p>{removeQuestion(name)}</p>
+                  <p>{departedOwner ? removeDepartedOwnerQuestion(name) : removeQuestion(name)}</p>
                   <span className="mm-confirm-acts">
-                    <button type="button" className="btn-danger-solid btn-sm" disabled={busy !== null} onClick={() => void act(m.user_id, () => matterMembers.remove(matter.matter_id, m.user_id), removeResult(name))}>
+                    <button
+                      type="button"
+                      className="btn-danger-solid btn-sm"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        void act(
+                          m.user_id,
+                          () => (departedOwner ? matterMembers.removeDeparted(matter.matter_id, m.user_id) : matterMembers.remove(matter.matter_id, m.user_id)),
+                          departedOwner ? removeDepartedOwnerResult(name) : removeResult(name),
+                        )
+                      }
+                    >
                       {busy === m.user_id ? "正在移出…" : "确定移出"}
                     </button>
                     <button type="button" className="btn-ghost btn-sm" autoFocus onClick={() => setAsking(null)}>

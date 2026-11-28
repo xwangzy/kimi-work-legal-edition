@@ -83,8 +83,26 @@
 
 **兼容性实测（真旧代码，scratch）**：C4 1.9.0 中继写下接手记录 → 1.8.0 中继（e885a24f 原样代码）读同一目录：租户可用、`controller` 是接手者、取历史 200、接手者照样能升纪元、原控制成员 `not_reader`。新客户端对 1.8.0 中继：接口 404 → 内核报“还没升级”，不改状态（用例覆盖）。
 
-**提交**：见第 4 项开头回填。
+**提交**：`58c6e806`。
 
 **风险 / 遗留**
 - 中继不验成员链：任何登记过段的读者都能在控制成员离开后抢先接手；内核只让链上在册负责人调用。非负责人（改过的客户端）抢先接手的后果是读者替换的拒绝服务，拿不到密钥（密钥只在链上包裹）；在册负责人可再由运营重置恢复（运营重置保留为故障恢复）。
 - “电脑全部吊销”按中继看到的、该成员在该事项上登记过段的电脑判断；他另有从没登记过段的读者电脑时也算“全部吊销”（那台电脑写段须是读者，且只能写持平纪元，不能升纪元或加读者）。
+
+## 4. 界面 U-2 / U-3（事项成员页）与“离所同事”说法
+
+**状态**：完成（纯函数与接线用例；**未做真实栈截图**——要起账号体系多台电脑 + 让同步管理人离开团队才能看到，留给验收）。
+
+**改了什么**
+- `apps/desktop/src/api.ts`：`MatterMemberRow.departed_reason / departed_confirmed`；`MatterMembersView.takeover`；`matterMembers.removeDeparted`（带 `confirm_departed`）、`matterMembers.takeover`（`matters.relay_takeover`）；`members.departedInMatters` 类型补 `reason / confirmed / matter_role`。
+- `apps/desktop/src/lib/team-matters.ts`（纯函数）：
+  - U-2 `departedOwnerRemovable`（能调整成员、不是自己、负责人、已离开且中软已确认）；确认句 `removeDepartedOwnerQuestion`：“从事项移出X？他已离开团队；移出后会换新密钥，他电脑上已有的副本收不回。”；结果句；`memberRowNote` 对“已离开、中软还没确认”的负责人如实说要等确认。
+  - U-3 `takeoverOffer`（说明条“这个事项的同事之间同步由X管理，他已离开团队：由你接手后，就能在你的电脑上加人、改角色或移出。”、按钮“由你接手同步管理…”、一步确认句、“确定接手”）与 `takeoverResult`；`manageBlockedText` 在可接手时不再写“由X管理：请找他”。
+  - `teamFaultText`：`relay_controller_departed` → 指向“由你接手同步管理…”；新增拒绝原因走内核律师层原句（`departed_unsigned / no_other_owner / controller_active / claimer_not_reader / relay_claim_unsupported / feed_stale / sync_alert`）；含“换新密钥”的 `departed_unconfirmed` 单列（否则兜底会把含“密钥”的句子换成通用失败句）。
+  - “离所同事”说法 `departedLead / departedItemTag / departedItemQuestion`：内核起也列团队体系里离开的人（电脑没停用），按原因写，不再一律“电脑都已停用”。
+- `apps/desktop/src/components/TeamMatter.tsx`：负责人行（已离开、已确认）“从事项移出…”→ 原位确认条（红色实心确认、默认焦点“取消”）→ `removeDeparted`；可接手时用同一个灰底说明条 `.mm-notice` + `btn-link`，原位 `.mm-confirm` 一步确认（常规主按钮 `btn-primary btn-sm`）→ `takeover`。没有新样式。
+- `apps/desktop/src/components/DepartedMembers.tsx`：说法按原因（见上）；失败按 `teamFaultText` 说。（只引用 `lib/offboarding.ts` 的 `memberLabel`，没改它。）
+
+**用例**：新 `apps/desktop/test/b74-departed-ui.test.ts` 5 个全过（U-2 各条件与确认句原文；U-3 说明、按钮、确认句、无“请他来 / 联系中软客服 / 办理交接”、无术语、不露编号；各拒绝原因原句；接线；“离所同事”说法）。旧用例改两处（`b73-team-matters-ui.test.ts`）：负责人行按钮与 `removable` 的接线断言随 U-2 更新；本批文案门禁把产品定的“换新密钥 / 换了新密钥”排除在“密钥”之外（任务明确要求用这个说法）。全部桌面用例 748/748；`apps/desktop` 下 `npx tsc --noEmit` 干净。
+
+**提交**：见第 5 项开头回填。

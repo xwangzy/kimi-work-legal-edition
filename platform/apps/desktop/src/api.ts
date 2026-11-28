@@ -1792,7 +1792,9 @@ export const members = {
     const r = await invoke<{ note: string; lawyer_note?: string }>("devices.revoke", { device_id: deviceId, reason: "管理员停用这台电脑" });
     return { note: r.lawyer_note ?? r.note };
   },
-  departedInMatters: () => invoke<{ items: { matter_id: string; title: string; user_id: string; name: string | null; removed_from_firm: boolean }[] }>("members.departed_in_matters"),
+  /** 第 74 批（D-313）：另列团队体系里已离开团队的人——reason（removed / left / disabled；旧律所体系电脑都已停用为 devices_stopped）、confirmed、matter_role；旧内核没有这三项。 */
+  departedInMatters: () =>
+    invoke<{ items: { matter_id: string; title: string; user_id: string; name: string | null; removed_from_firm: boolean; reason?: "removed" | "left" | "disabled" | "devices_stopped"; confirmed?: boolean; matter_role?: string | null }[] }>("members.departed_in_matters"),
   removeDepartedFromMatter: (matterId: string, userId: string) => invoke<{ note: string }>("matters.members.remove", { matter_id: matterId, user_id: userId, confirm_departed: true }),
   // 本人离所交接：清单与“交给同事”
   offboarding: () => invoke<{ matters: OffboardingItem[]; pending: number; personal?: { writing_prefs: boolean; qa_conversations: number } }>("members.offboarding"),
@@ -2016,8 +2018,12 @@ export interface MatterMemberRow {
   name: string | null;
   matter_role: MatterRole;
   can_receive: boolean;
-  /** 名单里 status 非 active（已离开 / 被移出团队、停用）。 */
+  /** 名单里 status 非 active（已离开 / 被移出团队、停用）；第 74 批起也看中软签名的离开名单。 */
   departed: boolean;
+  /** 第 74 批（D-313）：离开的方式（被移出 / 本人退出 / 停用）；旧内核没有。 */
+  departed_reason?: "removed" | "left" | "disabled" | null;
+  /** 第 74 批（K-3）：中软已签名确认他离开（这台电脑的记录未过期）——负责人行据此给“从事项移出…”；旧内核没有。 */
+  departed_confirmed?: boolean;
   is_me: boolean;
   added_at?: string;
   /** 是否占有 AI 使用名额（第 73 批；旧云端 null）。 */
@@ -2034,6 +2040,11 @@ export interface MatterMembersView {
   relay_controller?: string | null;
   /** 负责人已把我移出这个事项（本机如实得知；sync 为 removed）。 */
   removed_me?: boolean;
+  /**
+   * 第 74 批（D-315）：同步管理由一位已离开团队的同事负责、我是负责人——可以由我接手（confirmed：中软已确认他离开，可直接接手；
+   * 否则接手时内核先同步一次再看）。不能接手时为 null；旧内核没有。
+   */
+  takeover?: { available: boolean; controller_user_id: string; controller_name: string | null; confirmed: boolean } | null;
   members: MatterMemberRow[];
   sync: MatterSync;
 }
@@ -2081,6 +2092,10 @@ export const matterMembers = {
   add: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
   setRole: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
   remove: (matterId: string, userId: string) => invoke<{ matter_id: string; removed: string; name?: string | null; lawyer_note?: string; note?: string }>("matters.members.remove", { matter_id: matterId, user_id: userId }),
+  /** 第 74 批（K-3）：把已离开团队的负责人从事项移出（内核要求中软已确认他离开、本机另有在用负责人；移出即换新密钥）。 */
+  removeDeparted: (matterId: string, userId: string) => invoke<{ matter_id: string; removed: string; name?: string | null; lawyer_note?: string; note?: string }>("matters.members.remove", { matter_id: matterId, user_id: userId, confirm_departed: true }),
+  /** 第 74 批（D-315）：由我接手同步管理（负责同步的同事已离开团队）。 */
+  takeover: (matterId: string) => invoke<{ matter_id: string; controller: string; previous: string | null; already: boolean; lawyer_note?: string }>("matters.relay_takeover", { matter_id: matterId }),
 };
 /**
  * 团队共享事项的错误原因（内核终版，03 第 W2 行 ⑥）：error.code 是下面四个契约码之一（字符串，不在 domain FaultCode 里）或 validation，
