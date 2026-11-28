@@ -28,6 +28,7 @@ import { parseReminderInput, type ReminderService } from "../services/reminders.
 import { syncAlertsView, type ShareRelaySync } from "../services/share-relay.ts";
 import type { DeviceShareConfirm } from "../services/device-share.ts";
 import { readRosterCache, rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, writeRosterCache, type RosterMember } from "../services/team-roster.ts";
+import { departedMembers, type DepartedInfo } from "../services/departed.ts";
 import { carriedRelaxations, daysLeftOf, enableBodyOf, expiringOf, normalizedBody, sameBody, seatProblemOf, shareRelayClosedOf, shareRelayStateOf, signerCount, type ShareRelayState } from "../services/share-relay-policy.ts";
 import { recordSuspectReview, sendPreview, summarizeSend, type SendSummary, type SuspectView } from "../services/send-preview.ts";
 import {
@@ -4709,8 +4710,18 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       };
     },
 
-    "matters.members.remove": (p, id) => {
+    "matters.members.remove": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
+      // 第 74 批（K-3）：要移出的是负责人、同事名单说他已离开团队、本机却还没收到中软签名的确认：先同步一次控制面（取最新的签名目录）再判断
+      {
+        const uid0 = String(p?.user_id ?? "");
+        const g0 = uid0 ? departedNow(id).get(uid0) : undefined;
+        const isOwner0 = !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND matter_role = 'owner' AND removed_at IS NULL`, [matter.matter_id, uid0]);
+        if (isOwner0 && g0 && !g0.confirmed && deps.controlPlane && !deps.governance?.exitMode()) {
+          const inflight = deps.controlPlane.syncInFlight();
+          await (inflight ?? deps.controlPlane.sync()).catch(() => null);
+        }
+      }
       // 成员链（第 12 批）：先补写到期的吊销标记、刷新投影（下面的负责人检查读投影）
       refreshChain(chainDeps(id), matter.matter_id);
       requireMatterOwner(db, matter.matter_id, id, "只有事项负责人能加人或移出同事");
@@ -4724,14 +4735,32 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const targetDevices = db.all<{ status: string }>(`SELECT status FROM devices WHERE tenant_id = ? AND member_id = ? AND role <> 'node'`, [id.tenantId, userId]);
       const allStopped = targetDevices.length > 0 && targetDevices.every((d) => d.status !== "active");
       const removedRecord = !!db.get(`SELECT 1 AS x FROM member_removals WHERE tenant_id = ? AND member_id = ?`, [id.tenantId, userId]);
-      const departed = allStopped && (removedRecord || p?.confirm_departed === true);
+      let departed = allStopped && (removedRecord || p?.confirm_departed === true);
+      // 第 74 批（K-3，D-313）：团队体系里已离开团队的负责人（被移出 / 本人退出 / 停用，电脑并没有停用）——在册负责人确认后可以把他移出（移出即换新密钥）。
+      // 依据只认控制面签名的离开名单（本机目录未过期）：同事名单不是签名文件，只能收紧；还须本机另有在用的负责人（移出后事项不会没人管）。
+      // 他若还负责这个事项的同事之间同步，上面的 requireRelayController 已先要求接手（D-315）
+      if (target.matter_role === "owner" && !departed) {
+        const gone = departedNow(id).get(userId) ?? null;
+        if (gone) {
+          if (!gone.confirmed) throw validation("名单显示他已离开团队，但这台电脑还没收到中软的确认：联网同步一次后再移出", { reason: "departed_unsigned" });
+          if (p?.confirm_departed !== true) throw validation("他已离开团队：确认后才能把他从事项移出——移出后会换新密钥，他电脑上已有的副本收不回", { reason: "departed_unconfirmed" });
+          const liveOwners = db
+            .all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND matter_role = 'owner' AND removed_at IS NULL AND user_id <> ?`, [matter.matter_id, userId])
+            .filter((o) => (o.user_id === id.userId ? !deviceTombstoned(db, keyctx.device.deviceId) : !departedNow(id).has(o.user_id) && hasActiveDevice(id.tenantId, o.user_id)));
+          if (liveOwners.length === 0) throw validation("这个事项没有别的在用负责人：现在不能把他移出", { reason: "no_other_owner" });
+          departed = true;
+        }
+      }
       if (target.matter_role === "owner" && !departed) {
         throw validation(allStopped ? "他的电脑都已停用，但这台电脑不知道他是否已离所（也可能正在换电脑）：确认他已离所后再移出" : "不能移出事项负责人（须先移交负责人）", allStopped ? { reason: "departed_unconfirmed" } : undefined);
       }
       const removeAction = target.matter_role === "owner" ? "matter.member_remove_departed" : "matter.member_remove";
       // 第 73 批（D-308，契约 §2.4）：移出的结果说明——他此后拿不到新内容；已同步到他电脑上的不会被收回
       const removedName = displayNameOf(userId) ?? userId;
-      const removedText = `已把${removedName}移出这个事项：他的电脑拿不到此后的新内容；已同步到他电脑上的不会被收回`;
+      const removedText =
+        target.matter_role === "owner"
+          ? `已把${removedName}移出这个事项，并换了新密钥：他的电脑拿不到此后的新内容；他电脑上已有的副本收不回`
+          : `已把${removedName}移出这个事项：他的电脑拿不到此后的新内容；已同步到他电脑上的不会被收回`;
       let newEpoch = 0;
       let wrapped = 0;
       // 成员链（第 12 批）：移出与轮换写在同一条成员事件里（新纪元只包给链上未移出成员的在用设备）
@@ -4851,21 +4880,33 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 能不能在这台电脑上改成员（负责人；经中继同步的须是控制成员；本机无法确认负责人时不能；结案的不加人）
       const foreign = deps.shareRelay?.foreignController(matter.matter_id) ?? null;
       const blocked = !!db.get(`SELECT 1 AS x FROM sync_alerts WHERE matter_id = ? AND kind = 'owner_unverifiable'`, [matter.matter_id]);
+      // 第 74 批（D-313）：离开团队按签名的离开名单或同事名单（两者有其一即标“已离开团队”）；departed_confirmed = 签名且本机目录未过期（移出已离开的负责人只认这一项）
+      const gone = departedNow(id);
       const members = rows
         .map((r) => {
           const m = roster?.get(r.user_id) ?? null;
+          const g = r.user_id === id.userId ? null : (gone.get(r.user_id) ?? null);
+          const rosterGone = !!m && m.status !== "active" && r.user_id !== id.userId;
           return {
             user_id: r.user_id,
             name: m?.name ?? displayNameOf(r.user_id) ?? r.user_id,
             matter_role: r.matter_role,
             can_receive: canReceiveOf(r.user_id, id),
             seat: m?.seat ?? null,
-            departed: !!m && m.status !== "active",
+            departed: rosterGone || !!g,
+            departed_reason: g?.reason ?? (rosterGone ? (m!.status as "removed" | "left" | "disabled") : null),
+            departed_confirmed: r.user_id === id.userId ? false : departedConfirmed(id, r.user_id),
             is_me: r.user_id === id.userId,
             added_at: r.added_at,
           };
         })
         .sort((a, b) => (a.matter_role === "owner" ? 0 : 1) - (b.matter_role === "owner" ? 0 : 1) || a.added_at.localeCompare(b.added_at));
+      // 第 74 批（D-315）：同步管理由一位已离开团队的同事负责时，在册负责人可以接手（confirmed = 签名的离开名单或他的电脑全部停用；只有名单说离开时先同步一次再接手）
+      const ctlGone = !!foreign && foreign !== "~" && foreign !== "?" && (gone.has(foreign) || departedConfirmed(id, foreign));
+      const takeover =
+        team && isOwner && ctlGone && !removedMe
+          ? { available: true, controller_user_id: foreign!, controller_name: realNameOf(foreign!, id.tenantId), confirmed: departedConfirmed(id, foreign!) }
+          : null;
       return {
         matter_id: matter.matter_id,
         collab_scope: matter.collab_scope,
@@ -4874,6 +4915,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         can_manage: isOwner && !foreign && !blocked && !removedMe && (matter.lifecycle ?? "active") === "active",
         removed_me: removedMe,
         relay_controller: deps.shareRelay?.controllerOf(matter.matter_id) ?? null,
+        takeover,
         members,
         sync: syncStateOf(matter.matter_id, team),
       };
@@ -5291,12 +5333,26 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           WHERE m.tenant_id = ? AND m.status = 'active' AND m.lifecycle = 'active' AND m.collab_scope = 'team'`,
         [id.userId, id.userId, id.tenantId],
       );
+      // 第 74 批（D-313）：团队体系里已离开团队的人（签名的离开名单或同事名单）同样列出，带原因（removed / left / disabled）；
+      // 旧律所体系的“电脑都已停用”照旧（reason = devices_stopped）
+      const gone = departedNow(id);
       const out = rows
-        .filter((r) => {
+        .map((r) => {
           const devs = db.all<{ status: string }>(`SELECT status FROM devices WHERE tenant_id = ? AND member_id = ? AND role <> 'node'`, [id.tenantId, r.user_id]);
-          return devs.length > 0 && devs.every((d) => d.status !== "active");
+          const stopped = devs.length > 0 && devs.every((d) => d.status !== "active");
+          const g = gone.get(r.user_id) ?? null;
+          if (!g && !stopped) return null;
+          const role = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [r.matter_id, r.user_id])?.matter_role ?? null;
+          return {
+            ...r,
+            name: g ? realNameOf(r.user_id, id.tenantId) : displayNameOf(r.user_id, null),
+            removed_from_firm: !!db.get(`SELECT 1 AS x FROM member_removals WHERE tenant_id = ? AND member_id = ?`, [id.tenantId, r.user_id]),
+            reason: g ? g.reason : ("devices_stopped" as const),
+            confirmed: departedConfirmed(id, r.user_id),
+            matter_role: role,
+          };
         })
-        .map((r) => ({ ...r, name: displayNameOf(r.user_id, null), removed_from_firm: !!db.get(`SELECT 1 AS x FROM member_removals WHERE tenant_id = ? AND member_id = ?`, [id.tenantId, r.user_id]) }));
+        .filter((x): x is NonNullable<typeof x> => x !== null);
       return { items: out };
     },
 
@@ -6118,9 +6174,27 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    */
   function canReceiveOf(userId: string, id: Identity): boolean {
     if (userId === id.userId) return myIssuer() === "firm_root";
+    // 第 74 批（D-313）：已离开团队的成员（签名的离开名单或同事名单）不算能接收——此后的新纪元不包给他
+    if (departedNow(id).has(userId)) return false;
     return db
       .all<{ device_id: string }>(`SELECT device_id FROM devices WHERE tenant_id = ? AND member_id = ? AND status = 'active' AND role <> 'node'`, [id.tenantId, userId])
       .some((d) => !deviceTombstoned(db, d.device_id));
+  }
+
+  /** 第 74 批（D-313）：本机知道的离开团队的成员（签名的设备目录 + 同事名单缓存；本人除外；services/departed.ts）。 */
+  function departedNow(id: Identity): Map<string, DepartedInfo> {
+    return departedMembers(db, keyctx.keysDir, id.tenantId, { self: id.userId });
+  }
+
+  /**
+   * 第 74 批（D-313/D-315）：这位成员确已离开（放宽类用：签名的离开名单且本机目录未过期，或他在本机设备表里的电脑全部停用）。
+   * 只看同事名单（未签名）不算——名单只能收紧。
+   */
+  function departedConfirmed(id: Identity, userId: string): boolean {
+    if (userId === id.userId) return false;
+    if (departedNow(id).get(userId)?.confirmed) return true;
+    const devs = db.all<{ status: string }>(`SELECT status FROM devices WHERE tenant_id = ? AND member_id = ? AND role <> 'node'`, [id.tenantId, userId]);
+    return devs.length > 0 && devs.every((d) => d.status !== "active");
   }
 
   /**

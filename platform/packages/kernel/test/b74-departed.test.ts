@@ -1,0 +1,294 @@
+/**
+ * 第 74 批（V48，D-313 / K-3 / D-315）：离开团队的成员在内核一侧——只收紧；移出已离开的负责人；接手已离开成员的同步管理。
+ *
+ * 一、纯函数：签名的离开名单（cp_documents 的 directory 一行）与同事名单缓存合并；本人不算；签名且目录未过期才算 confirmed；
+ *     0.12.0 接受过的同一版本目录、升级后再收到带离开名单的同一版本不误报“内容不同”。
+ * 二、账号体系端到端（真实控制面 1.9.0 + 中继，全程经内核方法）：乙（团队管理员）建团队共享事项，甲（确认过的电脑）是共同负责人，丙只在名单里。
+ *     甲被移出团队 → 乙的“已离开成员”提醒列出甲（removed、已确认）；事项成员标“已离开团队”、不能接收；名单说离开、签名还没到时只收紧不放宽；
+ *     乙移出丙（换新密钥）→ 新纪元不包给甲的电脑（甲仍是成员）；甲被重新启用 → 补包裹恢复；再被移出 → 乙确认后把甲（负责人）移出、换新密钥，中继读者随之换掉。
+ */
+process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b74-departed-secret-0123456789abcd";
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
+import { importText } from "./helpers.ts";
+import type { Kernel } from "../src/index.ts";
+import type { ProfileHandoff } from "../src/profiles.ts";
+import { departedMembers, signedDepartedOf } from "../src/services/departed.ts";
+import { FirmGovernance } from "../src/index.ts";
+import { parsePublicKeyMap } from "@zr-legal/firm-trust";
+import { generateFirmRoot } from "@zr-legal/keys";
+import { writeRosterCache } from "../src/services/team-roster.ts";
+
+/** 律师层的话不讲这些词（D-310）。 */
+const JARGON = /中继|控制成员|纪元|包裹|证书|成员链/;
+const fault = (code: string, reason?: string) => (e: any) => {
+  assert.equal(e?.code, code, `${e?.code}：${e?.message}`);
+  if (reason) assert.equal(e?.detail?.reason, reason, JSON.stringify(e?.detail));
+  return true;
+};
+
+// ───────────────────────── 一、纯函数 ─────────────────────────
+
+test("离开判定：签名名单与同事名单缓存合并；本人不算；签名且目录未过期才算 confirmed；不认识的名单状态按停用", () => {
+  const tid = "ten_b74unit";
+  const now = Date.parse("2026-11-28T00:00:00Z");
+  let body: Record<string, unknown> | null = null;
+  const db = { get: () => (body ? { body_json: JSON.stringify(body) } : undefined) } as any;
+  const keysDir = mkdtempSync(join(tmpdir(), "kwl-b74-keys-"));
+  assert.deepEqual([...departedMembers(db, keysDir, tid, { now })], [], "没有目录、没有名单：空");
+  assert.equal(signedDepartedOf(db, tid, now).fresh, false);
+  writeRosterCache(keysDir, tid, [
+    { user_id: "usr_b74unit_a", member_slug: "a", name: "甲", role: "lawyer", status: "removed", seat: false },
+    { user_id: "usr_b74unit_b", member_slug: "b", name: "乙", role: "admin", status: "active", seat: true },
+    { user_id: "usr_b74unit_c", member_slug: "c", name: "丙", role: "lawyer", status: "left", seat: false },
+    { user_id: "usr_b74unit_me", member_slug: "me", name: "我", role: "lawyer", status: "disabled", seat: false },
+  ]);
+  const r1 = departedMembers(db, keysDir, tid, { self: "usr_b74unit_me", now });
+  assert.deepEqual([...r1.keys()].sort(), ["usr_b74unit_a", "usr_b74unit_c"], "名单里不是 active 的（本人除外）");
+  assert.deepEqual(r1.get("usr_b74unit_a"), { reason: "removed", at: null, signed: false, confirmed: false }, "只有名单：不算确认");
+  body = { expires_at: new Date(now + 86400_000).toISOString(), departed_members: [{ uid: "usr_b74unit_a", at: "2026-11-27T00:00:00.000Z", reason: "disabled" }, { uid: "usr_b74unit_d", at: "2026-11-27T00:00:00.000Z", reason: "left" }, { uid: "bad", at: "x", reason: "left" }] };
+  const r2 = departedMembers(db, keysDir, tid, { self: "usr_b74unit_me", now });
+  assert.deepEqual(r2.get("usr_b74unit_a"), { reason: "disabled", at: "2026-11-27T00:00:00.000Z", signed: true, confirmed: true }, "签名的优先（原因、时刻取签名的）");
+  assert.equal(r2.get("usr_b74unit_d")?.confirmed, true);
+  assert.equal(r2.has("bad"), false);
+  // 目录过期：仍收紧，但不再算确认
+  body = { ...body, expires_at: new Date(now - 1).toISOString() };
+  const r3 = departedMembers(db, keysDir, tid, { now });
+  assert.deepEqual([r3.get("usr_b74unit_a")?.signed, r3.get("usr_b74unit_a")?.confirmed], [true, false]);
+  assert.equal(r3.has("usr_b74unit_me"), true, "不给 self 时本人也按名单算");
+});
+
+// ───────────────────────── 二、账号体系端到端 ─────────────────────────
+
+const PW = "Lawyer2026secure";
+let cloud: CloudCp | null = null;
+const open: Kernel[] = [];
+after(async () => {
+  for (const k of open) await k.close().catch(() => {});
+  await cloud?.close();
+});
+
+async function boot(dir: string, o: { keySlot?: "legacy" | "pending" | "profile"; handoff?: unknown } = {}): Promise<Kernel> {
+  const { createKernel } = await import("../src/index.ts");
+  const env: Record<string, string | undefined> = { ...process.env, ...cloud!.env, ZR_MODEL_PROVIDER: "upstream", ZR_KERNEL_TCP: "off", ZR_ONBOARDING: "1", ZR_CONTROL_PLANE_SYNC_MS: "off", ZR_BACKUP_TIMER: "off", ZR_SESSION_CHECK_MS: "off", ZR_MODEL_CATALOG_MS: "off", ZR_RELAY_PROBE_MS: "0" };
+  delete env.ZR_FIRM_SLUG;
+  delete env.ZR_USER_SLUG;
+  delete env.ZR_SEAT_TOKEN;
+  const k = await createKernel({ dataDir: dir, env: env as NodeJS.ProcessEnv, ...(o.keySlot ? { keySlot: o.keySlot } : {}), ...(o.handoff ? { handoff: o.handoff } : {}) });
+  open.push(k);
+  return k;
+}
+async function close(k: Kernel): Promise<void> {
+  await k.close();
+  open.splice(open.indexOf(k), 1);
+}
+const nextBroadcast = (k: Kernel, type: string) => new Promise<Record<string, unknown>>((resolve) => k.onBroadcast((m) => m.type === type && resolve(m)));
+const call = (k: Kernel, m: string, p?: unknown) => k.invoke(m, p) as Promise<any>;
+
+async function registerOn(dir: string, email: string, name: string): Promise<Kernel> {
+  let k = await boot(dir);
+  const ra = nextBroadcast(k, "kernel.restart_for_identity");
+  await k.invoke("account.register", { email, password: PW, name });
+  await ra;
+  await close(k);
+  k = await boot(dir);
+  assert.equal((await call(k, "control_plane.sync")).report.steps.seat, "accepted");
+  return k;
+}
+
+/** 注册个人工作室 → 接受团队邀请 → 换到团队空间档案（账号签发钥直接登记）。返回关着的数据根（之后 boot(dir, { keySlot: "profile" })）。 */
+async function joinTeamOn(dir: string, email: string, name: string, code: string): Promise<void> {
+  let k = await registerOn(dir, email, name);
+  const sw = nextBroadcast(k, "kernel.switch_profile");
+  const j = await call(k, "teams.join", { code });
+  assert.deepEqual([j.switched, j.enrolling], [true, true], JSON.stringify(j));
+  const h1 = (await sw).handoff as ProfileHandoff;
+  await close(k);
+  k = await boot(dir, { keySlot: "pending", handoff: h1 });
+  await nextBroadcast(k, "kernel.restart_for_identity");
+  await close(k);
+  k = await boot(dir, { keySlot: "profile" });
+  assert.equal((await call(k, "control_plane.sync")).report.steps.register, "ok");
+  await close(k);
+}
+
+/** 成员电脑申请接收团队共享事项 → 管理员确认 → 成员取回换证、重启：返回已是律所根电脑的成员内核。 */
+async function confirmDevice(dir: string, admin: Kernel): Promise<Kernel> {
+  let k = await boot(dir, { keySlot: "profile" });
+  const rq = await call(k, "team.deviceShare.request");
+  assert.equal(rq.state, "pending", JSON.stringify(rq));
+  await close(k);
+  assert.equal((await call(admin, "control_plane.sync")).report.steps.register, "ok");
+  // 管理员先看一眼成员页（本机按快照核对申请，才能批准）
+  assert.ok((await call(admin, "members.list")).join_requests.some((x: any) => x.id === rq.request_id));
+  const ap = await call(admin, "members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, "") });
+  assert.equal(ap.ok, true, JSON.stringify(ap));
+  k = await boot(dir, { keySlot: "profile" });
+  const restart = nextBroadcast(k, "kernel.restart_for_identity");
+  await call(k, "control_plane.sync");
+  await restart;
+  await close(k);
+  k = await boot(dir, { keySlot: "profile" });
+  assert.equal((await call(k, "kernel.status")).device_issuer, "firm_root");
+  assert.equal((await call(k, "control_plane.sync")).report.steps.register, "ok");
+  return k;
+}
+
+const keysOf = (k: Kernel, mid: string, epoch: number) => k.db.all<{ wrapped_for: string }>(`SELECT wrapped_for FROM matter_keys WHERE matter_id = ? AND epoch = ?`, [mid, epoch]).map((r) => r.wrapped_for).sort();
+const maxEpoch = (k: Kernel, mid: string) => k.db.get<{ e: number }>(`SELECT MAX(epoch) AS e FROM matter_keys WHERE matter_id = ?`, [mid])!.e;
+/** 管理员端：取最新的签名目录、同事名单（离开名单两路都更新），中继订阅也刷新。 */
+async function refreshSignals(k: Kernel): Promise<void> {
+  assert.equal((await call(k, "control_plane.sync")).report.ok, true);
+  assert.equal((await call(k, "team.roster")).available, true);
+  await cloud!.feed.refresh();
+}
+
+let kB: Kernel; // 乙：团队管理员（开通团队的律所根电脑）
+let dirA = "";
+let kA: Kernel; // 甲：确认过的成员电脑（之后是共同负责人）
+let userA = "";
+let userC = "";
+let aidA = "";
+let devA = "";
+let mid = "";
+
+test("准备：乙开团队、开通同事之间同步；甲（确认过电脑）与丙加入；乙建团队共享事项，甲为共同负责人、丙一起办；乙先同步（同步管理由乙负责）", { timeout: 600_000 }, async () => {
+  cloud = await startCloudCp({ tenant: "b74seed", accountCa: true });
+  const dirB = mkdtempSync(join(tmpdir(), "kwl-b74-b-"));
+  kB = await registerOn(dirB, "b-b74@example.cn", "乙律师");
+  assert.equal((await call(kB, "workspace.upgrade", { name: "乙律师事务所" })).ok, true);
+  const invA = await call(kB, "team.invites.create", { name: "甲律师", role: "lawyer" });
+  const invC = await call(kB, "team.invites.create", { name: "丙律师", role: "lawyer" });
+  assert.equal((await call(kB, "firm_policy.share_relay_enable")).published, true);
+  await close(kB);
+
+  dirA = mkdtempSync(join(tmpdir(), "kwl-b74-a-"));
+  await joinTeamOn(dirA, "a-b74@example.cn", "甲律师", invA.code);
+  const dirC = mkdtempSync(join(tmpdir(), "kwl-b74-c-"));
+  await joinTeamOn(dirC, "c-b74@example.cn", "丙律师", invC.code);
+
+  kB = await boot(dirB);
+  kA = await confirmDevice(dirA, kB);
+  const stA = await call(kA, "kernel.status");
+  userA = stA.user_id;
+  devA = (await call(kA, "devices.list")).my_device_id;
+  await refreshSignals(kB);
+  const r = await call(kB, "team.roster");
+  userC = r.members.find((m: any) => m.name === "丙律师").user_id;
+  assert.equal(r.members.find((m: any) => m.user_id === userA)?.can_receive, true, "甲的电脑确认过：能接收");
+  aidA = (await call(kB, "team.members.list")).members.find((m: any) => m.name === "甲律师").aid;
+
+  const made = await call(kB, "matters.create", { title: "离开团队的负责人", stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: userA, matter_role: "editor" }, { user_id: userC, matter_role: "editor" }] });
+  mid = made.matter.matter_id;
+  assert.equal((await call(kB, "matters.members.add", { matter_id: mid, user_id: userA, matter_role: "owner" })).devices_wrapped, 1);
+  await call(kB, "relay.sync");
+  assert.equal((await call(kB, "matters.members.list", { matter_id: mid })).relay_controller, (await call(kB, "kernel.status")).user_id, "乙负责同步管理");
+  // 甲收到并写一段（登记过段）
+  await call(kA, "control_plane.sync");
+  await call(kA, "relay.sync");
+  assert.ok((await call(kA, "matters.list")).matters.some((m: any) => m.matter_id === mid), "甲收到了团队共享事项");
+  await importText((m, p) => call(kA, m, p), mid, "甲写的.txt", "甲加的材料");
+  await call(kA, "relay.sync");
+  assert.ok(keysOf(kB, mid, maxEpoch(kB, mid)).includes(devA), "当前纪元包给了甲的电脑");
+});
+
+test("D-313：甲被移出团队——提醒列出、事项成员标已离开且不能接收；名单说离开、签名还没到时只收紧不放宽", { timeout: 300_000 }, async () => {
+  await call(kB, "team.members.remove", { aid: aidA });
+  // 先只更新名单（签名目录还没取）：收紧照样生效
+  assert.equal((await call(kB, "team.roster")).members.find((m: any) => m.user_id === userA)?.status, "removed");
+  cloud!.setControlPlaneAvailable(false);
+  try {
+    const l0 = await call(kB, "matters.members.list", { matter_id: mid });
+    const a0 = l0.members.find((m: any) => m.user_id === userA);
+    assert.deepEqual([a0.departed, a0.departed_reason, a0.departed_confirmed, a0.can_receive], [true, "removed", false, false], JSON.stringify(a0));
+    const d0 = (await call(kB, "members.departed_in_matters")).items.find((x: any) => x.user_id === userA && x.matter_id === mid);
+    assert.deepEqual([d0?.reason, d0?.confirmed, d0?.matter_role], ["removed", false, "owner"], JSON.stringify(d0));
+    // 放宽类（移出负责人）只认签名：连不上中软、只有名单 → 不放行
+    await assert.rejects(call(kB, "matters.members.remove", { matter_id: mid, user_id: userA, confirm_departed: true }), (e: any) => fault("validation", "departed_unsigned")(e) && !JARGON.test(e.message));
+  } finally {
+    cloud!.setControlPlaneAvailable(true);
+  }
+  await refreshSignals(kB);
+  const items = (await call(kB, "members.departed_in_matters")).items.filter((x: any) => x.user_id === userA);
+  assert.deepEqual(items.map((x: any) => [x.matter_id, x.reason, x.confirmed, x.name]), [[mid, "removed", true, "甲律师"]], JSON.stringify(items));
+  const l1 = await call(kB, "matters.members.list", { matter_id: mid });
+  const a1 = l1.members.find((m: any) => m.user_id === userA);
+  assert.deepEqual([a1.departed, a1.departed_reason, a1.departed_confirmed, a1.can_receive, a1.matter_role], [true, "removed", true, false, "owner"]);
+  assert.equal(l1.members.find((m: any) => m.user_id === userC)?.departed, false);
+  assert.equal(l1.takeover, null, "同步管理是乙自己：不用接手");
+  assert.equal((await call(kB, "team.roster")).members.find((m: any) => m.user_id === userA)?.can_receive, false);
+  assert.equal(kB.db.get<{ status: string }>(`SELECT status FROM devices WHERE device_id = ?`, [devA])?.status, "active", "设备没有吊销（停用可随时启用）");
+});
+
+test("D-313：甲仍在事项里、乙移出丙（换新密钥）→ 新纪元不包给甲的电脑；甲被重新启用 → 乙同步时补包裹恢复", { timeout: 300_000 }, async () => {
+  const e0 = maxEpoch(kB, mid);
+  const rm = await call(kB, "matters.members.remove", { matter_id: mid, user_id: userC });
+  assert.equal(rm.new_epoch, e0 + 1);
+  const ks = keysOf(kB, mid, e0 + 1);
+  const devB = (await call(kB, "devices.list")).my_device_id;
+  assert.ok(ks.includes(devB) && ks.includes("recovery"), JSON.stringify(ks));
+  assert.ok(!ks.includes(devA), `已离开团队的甲的电脑不在新纪元里：${JSON.stringify(ks)}`);
+  await call(kB, "relay.sync");
+  const seg = cloud!.relay.server.tenant((await call(kB, "kernel.status")).tenant_id)!.entries.filter((e) => e.mid === mid).at(-1)!;
+  assert.equal(seg.epoch, e0 + 1);
+  assert.ok(!seg.readers.includes(devA), "中继上的读者随之不含甲的电脑");
+  // 重新启用：两路信号都撤出 → 乙（处置者）同步时给甲的电脑补包当前纪元
+  await call(kB, "team.members.enable", { aid: aidA });
+  await refreshSignals(kB);
+  assert.equal((await call(kB, "matters.members.list", { matter_id: mid })).members.find((m: any) => m.user_id === userA)?.departed, false);
+  await call(kB, "relay.sync");
+  assert.ok(keysOf(kB, mid, e0 + 1).includes(devA), "重新启用后补包裹恢复（可逆）");
+});
+
+test("K-3：甲又被移出团队 → 乙确认后把甲（负责人）从事项移出：不确认不移、确认即换新密钥；说明不讲术语", { timeout: 300_000 }, async () => {
+  await call(kB, "team.members.remove", { aid: aidA });
+  await refreshSignals(kB);
+  await assert.rejects(call(kB, "matters.members.remove", { matter_id: mid, user_id: userA }), (e: any) => fault("validation", "departed_unconfirmed")(e) && /换新密钥/.test(e.message) && /收不回/.test(e.message) && !JARGON.test(e.message));
+  const e1 = maxEpoch(kB, mid);
+  const rm = await call(kB, "matters.members.remove", { matter_id: mid, user_id: userA, confirm_departed: true });
+  assert.equal(rm.new_epoch, e1 + 1);
+  assert.match(rm.lawyer_note, /^已把甲律师移出这个事项，并换了新密钥/);
+  assert.match(rm.lawyer_note, /已有的副本收不回/);
+  assert.doesNotMatch(rm.lawyer_note, JARGON);
+  assert.ok(!keysOf(kB, mid, e1 + 1).includes(devA));
+  const l = await call(kB, "matters.members.list", { matter_id: mid });
+  assert.ok(!l.members.some((m: any) => m.user_id === userA), "甲已不在事项成员里");
+  assert.ok(!(await call(kB, "members.departed_in_matters")).items.some((x: any) => x.user_id === userA && x.matter_id === mid), "提醒随之消失");
+  const au = kB.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'matter.member_remove_departed' AND object_id = ?`, [mid]);
+  assert.ok(au, "按“移出已离开的负责人”记操作记录");
+});
+
+test("D-313 兼容：0.12.0 已接受过的同一版本（不带离开名单）→ 升级后再收到带离开名单的同一版本按“内容未变”接受、记下名单；新版本照常", () => {
+  // 独立租户（不抬高乙本所租户的目录高水位）
+  const T = "ten_b74compat";
+  kB.db.run(`INSERT OR IGNORE INTO tenants (tenant_id, name) VALUES (?, ?)`, [T, T]);
+  const g = new FirmGovernance({
+    db: kB.db,
+    tenantId: T,
+    userId: "usr_b74compat_me",
+    deviceId: "dev_b74compat_me",
+    rootPublicKeyPem: generateFirmRoot().publicKeyPem,
+    signer: kB.signer,
+    env: {},
+    controlPlaneBase: cloud!.base,
+    cpKeys: parsePublicKeyMap(cloud!.env.ZR_CONTROL_PLANE_KEYS),
+    seatKeys: parsePublicKeyMap(cloud!.env.ZR_SEAT_KEYS),
+  });
+  const now = Date.now();
+  const base = { tid: T, version: 7, issued_at: new Date(now - 1000).toISOString(), expires_at: new Date(now + 10 * 86400_000).toISOString(), devices: [], revoked_devices: [], revoked_seats: [] };
+  const seal = (b: unknown) => cloud!.cp.ops.seal("kwl-device-directory", b);
+  // 1.8.0 控制面签的这一版（没有 departed_members；0.12.0 / 0.13.0 算同一个摘要）
+  assert.deepEqual(g.applyDirectory(seal(base)), { accepted: true, changed: false });
+  assert.equal(signedDepartedOf(kB.db, T).list.size, 0);
+  const dm = [{ uid: "usr_b74compat_x", at: new Date(now - 5000).toISOString(), reason: "left" }];
+  const same = g.applyDirectory(seal({ ...base, departed_members: dm }));
+  assert.deepEqual(same, { accepted: true, changed: false }, "同一版本：不报“内容不同”");
+  assert.equal(signedDepartedOf(kB.db, T).list.get("usr_b74compat_x")?.reason, "left", "名单记下了");
+  assert.equal(g.applyDirectory(seal({ ...base, version: 8, departed_members: [] })).accepted, true);
+  assert.equal(signedDepartedOf(kB.db, T).list.size, 0, "新版本撤出即撤出");
+  assert.equal(g.applyDirectory(seal({ ...base, version: 7, departed_members: dm })).code, "replayed", "回放的旧版本照旧拒收（名单不能借旧目录回来）");
+});

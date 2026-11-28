@@ -36,6 +36,7 @@ import {
   validateLicense,
   validatePolicyDoc,
   CLOCK_SKEW_MS,
+  departedMembersOf,
   DIRECTORY_MAX_TTL_MS,
   DOMAIN_RE,
   RUN_MODES,
@@ -693,7 +694,11 @@ export class FirmGovernance {
     if (!b || b.tid !== this.d.tenantId || !Number.isSafeInteger(b.version) || !Array.isArray(b.devices) || !Array.isArray(b.revoked_devices) || !Array.isArray(b.revoked_seats)) {
       return this.reject("directory", "malformed", null, "设备目录格式不合法");
     }
+    // 摘要只算这四项（与 0.12.0 同一算式）：第 74 批的离开名单（departed_members）不进摘要——先用旧客户端接受过这一版、升级后再收到同一版不会误报“内容不同”；
+    // 控制面每次改动离开名单都升目录版本（services/control-plane syncDeparted），同一版本的离开名单本就相同
     const digest = sha256B64(canonicalJson({ version: b.version, devices: b.devices, revoked_devices: b.revoked_devices, revoked_seats: b.revoked_seats }));
+    // 第 74 批（D-313）：离开团队的成员（签名；旧控制面不带 = 空）
+    const departed = departedMembersOf(b.departed_members);
     const hw = this.highWater("directory");
     // 版本先于有效期判断（与策略一致：过期的旧目录按“回放”）
     if (hw && b.version < hw.version) return this.reject(
@@ -725,7 +730,7 @@ export class FirmGovernance {
       // 内容未变：只更新有效期（控制面重新签发的同一版本目录）
       const cur = this.doc<Record<string, unknown>>("directory");
       db.tx(() => {
-        if (cur) this.saveDoc("directory", b.version, { ...cur.body, expires_at: b.expires_at });
+        if (cur) this.saveDoc("directory", b.version, { ...cur.body, expires_at: b.expires_at, departed_members: departed });
         this.confirmRevocations(listedRevoked, iat);
       });
       return { accepted: true, changed: false };
@@ -840,7 +845,7 @@ export class FirmGovernance {
       const mySeat = this.doc<{ sid: string }>("seat")?.body.sid;
       if (mySeat && b.revoked_seats.includes(mySeat)) seatCleared = this.clearSeatRow() || seatCleared;
       this.confirmRevocations(listedRevoked, iat);
-      this.saveDoc("directory", b.version, { version: b.version, expires_at: b.expires_at, devices: b.devices.length, revoked_devices: b.revoked_devices, revoked_seats: b.revoked_seats });
+      this.saveDoc("directory", b.version, { version: b.version, expires_at: b.expires_at, devices: b.devices.length, revoked_devices: b.revoked_devices, revoked_seats: b.revoked_seats, departed_members: departed });
       this.raiseHighWater("directory", b.version, digest);
       if (hw && b.version - hw.version > CATALOG_JUMP_ALERT) {
         this.alert("directory", "version_jump_large", `v${b.version}`, `设备目录版本从 ${hw.version} 一次跳到 ${b.version}：已接受（${LARGE_JUMP_NOTE}）`);

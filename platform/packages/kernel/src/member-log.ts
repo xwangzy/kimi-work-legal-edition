@@ -16,6 +16,7 @@ import type { KernelDb } from "./db.ts";
 import type { KernelKeyContext } from "./devices.ts";
 import { DomainError } from "@zr-legal/domain";
 import { deviceTombstoned, verifyCertSignature } from "./ledger-signer.ts";
+import { departedMembers } from "./services/departed.ts";
 
 export interface ChainDeps {
   db: KernelDb;
@@ -855,8 +856,16 @@ export function chainEpoch(view: ChainView): number {
   return view.maxEpoch;
 }
 
-/** 在用、未吊销的设备（成员 → 设备编号与加密公钥）。 */
-function liveDevicesOf(db: KernelDb, tenantId: string, users: string[]): { device_id: string; enc_pub_pem: string; member_id: string }[] {
+/**
+ * 在用、未吊销的设备（成员 → 设备编号与加密公钥）。
+ * 第 74 批（D-313）：已离开团队的成员（签名的离开名单或同事名单，见 services/departed.ts；本机用户自己除外）不算——
+ * 轮换、加人改角色、补包裹都不再包给他的电脑，自动处置者也不选他（defaultRotator）。只收紧、可逆：重新启用后补包裹恢复。
+ */
+function liveDevicesOf(deps: ChainDeps, users: string[]): { device_id: string; enc_pub_pem: string; member_id: string }[] {
+  const { db, tenantId } = deps;
+  if (users.length === 0) return [];
+  const gone = departedMembers(db, deps.keyctx?.keysDir, tenantId, { self: deps.keyctx?.device.cert.memberId ?? null });
+  if (gone.size > 0) users = users.filter((u) => !gone.has(u));
   if (users.length === 0) return [];
   return db
     .all<{ device_id: string; enc_pub_pem: string; member_id: string }>(
@@ -884,7 +893,7 @@ export function rotateChainKey(
   if (o.memberChange) members.set(o.memberChange.user, o.memberChange.role);
   const users = [...members].filter(([, r]) => r !== null).map(([u]) => u);
   const everExcluded = excludedDevices(view);
-  const devices = liveDevicesOf(db, tenantId, users).filter((d) => !o.exclude?.has(d.device_id) && !everExcluded.has(d.device_id));
+  const devices = liveDevicesOf(deps, users).filter((d) => !o.exclude?.has(d.device_id) && !everExcluded.has(d.device_id));
   const key = generateMatterKey();
   for (const d of devices) db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, epoch, d.device_id, wrapMatterKey(key, d.enc_pub_pem)]);
   db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,'recovery',?)`, [matterId, epoch, wrapMatterKey(key, keyctx.firm.recoveryPublicKeyPem)]);
@@ -912,7 +921,7 @@ export function addOrUpdateMember(deps: ChainDeps, matterId: string, user: strin
   // 本机这把落选（等胜者的包裹期间）：不用它包给新设备、也不在链上声明（复核 S12B-11）
   const key = enc !== null && ownKeyIsWinner(deps, matterId, view, epoch) ? ownKey(deps, matterId, epoch) : null;
   const excluded = excludedDevices(view);
-  const devs = [...new Map([...liveDevicesOf(db, tenantId, [user]), ...extraDevices].map((d) => [d.device_id, d])).values()].filter((d) => !excluded.has(d.device_id));
+  const devs = [...new Map([...liveDevicesOf(deps, [user]), ...extraDevices].map((d) => [d.device_id, d])).values()].filter((d) => !excluded.has(d.device_id));
   const wraps: Record<string, string> = {};
   if (key) {
     for (const d of devs) {
@@ -1296,7 +1305,7 @@ export function maintainChain(
       if (top && key && ownKeyIsWinner(deps, matterId, view, view.maxEpoch)) {
         const excluded = excludedDevices(view);
         const users = [...view.members].filter(([, s]) => s.role !== null).map(([u]) => u);
-        const missing = liveDevicesOf(db, tenantId, users).filter((d) => !top.wraps.has(d.device_id) && !excluded.has(d.device_id));
+        const missing = liveDevicesOf(deps, users).filter((d) => !top.wraps.has(d.device_id) && !excluded.has(d.device_id));
         if (missing.length > 0) {
           db.tx(() => {
             const wraps: Record<string, string> = {};
@@ -1324,9 +1333,12 @@ export function maintainChain(
   return { wrote, rotated, rewindSince, failed };
 }
 
-/** 缺省的自动处置者：当前纪元胜出声明的作者（仍是负责人、且还有在用设备时），否则有在用设备的负责人里成员编号最小者（复核 S12B-10）。 */
+/**
+ * 缺省的自动处置者：当前纪元胜出声明的作者（仍是负责人、且还有在用设备时），否则有在用设备的负责人里成员编号最小者（复核 S12B-10）。
+ * 第 74 批（D-313）：已离开团队的负责人没有“在用设备”（liveDevicesOf 不算他），不会被选为处置者。
+ */
 function defaultRotator(deps: ChainDeps, view: ChainView): string | null {
-  const hasLive = (u: string) => liveDevicesOf(deps.db, deps.tenantId, [u]).length > 0;
+  const hasLive = (u: string) => liveDevicesOf(deps, [u]).length > 0;
   const top = view.epochs.get(view.maxEpoch);
   if (top && view.members.get(top.winner.member)?.role === "owner" && hasLive(top.winner.member)) return top.winner.member;
   return [...view.members].filter(([u, s]) => s.role === "owner" && hasLive(u)).map(([u]) => u).sort()[0] ?? null;
