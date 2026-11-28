@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 
 const FIRM = "r4a-firm";
 const usr = (s: string) => `usr_${FIRM}_${s}`;
@@ -59,7 +59,7 @@ after(async () => {
 });
 
 test("S11A-35 ①：共同负责人加入的迟到成员认出负责人、收下包裹、能读写", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "共同负责人加人", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "共同负责人加人", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });
@@ -93,7 +93,7 @@ test("S11A-35 ①：共同负责人加入的迟到成员认出负责人、收下
 });
 
 test("S11A-40：非负责人成员的段转发的成员行不在接收方产生 member_row_rejected 告警", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "告警噪声", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "告警噪声", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob") });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol") });

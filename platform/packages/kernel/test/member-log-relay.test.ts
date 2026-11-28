@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 
@@ -52,7 +52,7 @@ const syncAll = async () => {
 };
 
 test("控制成员移交：对方须是在册负责人且经中继同步过；移交后成员调整与轮换改由对方操作，原控制成员降级不再被拦", { timeout: 240_000 }, async () => {
-  const m = (await kA.inv("matters.create", { title: "移交控制成员", stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kA.inv("matters.create", { title: "移交控制成员", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("carol") });
   await imp(kA, m, "甲.txt", "甲");
   await syncAll();
@@ -89,7 +89,7 @@ test("控制成员移交：对方须是在册负责人且经中继同步过；�
 });
 
 test("经中继的本机重新引导（复核 S12B-05/08/15）：重新引导期间暂停发出；只从控制成员的段重新采用起点，之后恢复收发", { timeout: 240_000 }, async () => {
-  const m = (await kA.inv("matters.create", { title: "中继重新引导", stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kA.inv("matters.create", { title: "中继重新引导", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("carol") });
   await imp(kA, m, "甲.txt", "甲");
   await syncAll();

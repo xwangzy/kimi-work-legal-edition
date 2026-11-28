@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 
 let host: TestKernel;
 let viewer: { kernel: any; inv: (m: string, p?: any) => Promise<any> };
@@ -36,7 +36,7 @@ after(async () => {
 });
 
 test("viewer 写方法一律 403，只读可用；owner 不受影响", async () => {
-  const { matter } = await host.inv("matters.create", { title: "权限门事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await host.inv("matters.create", { title: "权限门事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await host.inv("matters.members.add", { matter_id: matter.matter_id, user_id: "usr_gate-firm_viewer", matter_role: "viewer" });
   // viewer 的工作区经同步获得事项（团队事项 + 其设备包裹）
   const shareDir = mkdtempSync(join(tmpdir(), "kwl-gate-share-"));
@@ -86,7 +86,7 @@ test("viewer 写方法一律 403，只读可用；owner 不受影响", async () 
 });
 
 test("墓碑过滤：被移出成员的所有访问失效（含只读）", async () => {
-  const { matter } = await host.inv("matters.create", { title: "移出测试事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await host.inv("matters.create", { title: "移出测试事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await host.inv("matters.members.add", { matter_id: matter.matter_id, user_id: "usr_gate-firm_viewer", matter_role: "editor" });
   await host.inv("matters.members.remove", { matter_id: matter.matter_id, user_id: "usr_gate-firm_viewer" });
   // viewer 的库经同步收到墓碑（需先把 viewer 的 wrap 留着——墓碑随 body 传播给仍持钥者；viewer 在移出后无新纪元密钥，但行级访问在本机库即时生效的前提是收到墓碑。

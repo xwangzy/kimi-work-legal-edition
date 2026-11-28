@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 
@@ -55,7 +55,7 @@ const itemOf = (r: any, mid: string) => r.matters.find((x: any) => x.matter_id =
 
 test("离所交接：个人事项导出归档、团队事项交负责人与中继控制；管理员移出后，接手的同事仍可调整成员（未交接的事项如实拦下）", { timeout: 300_000 }, async () => {
   const team = async (title: string, bobRole: string) => {
-    const m = (await kC.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+    const m = (await kC.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
     await kC.inv("matters.members.add", { matter_id: m, user_id: usr("bob"), matter_role: bobRole });
     await imp(kC, m, `${title}-甲.txt`, "甲");
     return m;

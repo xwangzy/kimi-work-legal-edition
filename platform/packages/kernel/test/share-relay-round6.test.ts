@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publicKeyMap } from "@zr-legal/firm-trust";
 import { createRelayApi } from "@zr-legal/relay-api";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 
@@ -53,7 +53,7 @@ const imp = (k: K | TestKernel, mid: string, fn: string, t: string) =>
   k.inv("materials.import", { matter_id: mid, filename: fn, data_base64: Buffer.from(t, "utf8").toString("base64"), mime: "text/plain" });
 
 test("S11B-50：中继重建后，最近确认过的非负责人带旧实例编号登记被拒，不抢先成为控制成员；负责人照常加人", { timeout: 240_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "中继重建", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "中继重建", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol") });
   await imp(kA, mid, "A.txt", "A");

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 
@@ -63,7 +63,7 @@ const reset = async (m: string) => {
   const r = await fetch(`${cloud.relay.base}/v1/relay/ops/tenants/${TID}/matters/${m}`, { method: "DELETE", headers: cloud.relay.opsHeaders("DELETE", `/v1/relay/ops/tenants/${TID}/matters/${m}`) });
   assert.equal(r.status, 200);
 };
-const newMatter = async (title: string) => (await kA.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+const newMatter = async (title: string) => (await kA.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
 
 test("S11B-34：成员之间经共享文件夹互相同步过一轮后开启中继，负责人全量导出带着本机写的材料，之后加入的成员拿得到", { timeout: 180_000 }, async () => {
   const m = await newMatter("文件夹回声");

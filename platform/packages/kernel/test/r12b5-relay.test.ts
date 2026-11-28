@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 
@@ -54,7 +54,7 @@ const syncAll = async () => {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test("S12B-55：出件箱里的段因引用的块被重封而作废（local_blob_changed），水位退到段里最早一行：段里的行重新导出、照常送达", { timeout: 240_000 }, async () => {
-  const m = (await kA.inv("matters.create", { title: "作废段丢行", stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kA.inv("matters.create", { title: "作废段丢行", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("carol") });
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("dave") });
   await imp(kA, m, "甲-起始.txt", "起始");
@@ -92,7 +92,7 @@ test("S12B-55：出件箱里的段因引用的块被重封而作废（local_blob
 });
 
 test("S12B-55 对照：同样离线、同样移出 dave，只是之后导入的不是同一份证据（不触发重封）——S1 照常送达", { timeout: 240_000 }, async () => {
-  const m = (await kA.inv("matters.create", { title: "作废段对照", stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kA.inv("matters.create", { title: "作废段对照", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("carol") });
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("dave") });
   await imp(kA, m, "甲-起始.txt", "起始");

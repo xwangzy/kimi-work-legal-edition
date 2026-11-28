@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 const { startCloudCp } = await import("./cloud-cp.ts");
 const { relayChunks } = await import("../src/sync-engine.ts");
 const { scanSegments } = await import("@zr-legal/sync");
@@ -77,7 +77,7 @@ after(async () => {
 });
 
 test("② S11A-35（中继）：先经共享文件夹、后开中继，共同负责人成为控制成员；他加入的迟到成员持钥、能写入", { timeout: 240_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "先文件夹后中继", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "先文件夹后中继", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });
   await importText(kA, mid, "甲.txt", "甲");
@@ -109,7 +109,7 @@ test("② S11A-35（中继）：先经共享文件夹、后开中继，共同负
 });
 
 test("③ S11A-35（中继，移交；第 12 批）：负责人加新人为负责人、等对方同步后移交中继控制成员，新负责人把原负责人改为编辑——新负责人拿到事项", { timeout: 240_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "移交给新人", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "移交给新人", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await importText(kA, mid, "甲.txt", "甲");
   await kA.inv("relay.sync");
@@ -138,7 +138,7 @@ test("③ S11A-35（中继，移交；第 12 批）：负责人加新人为负�
 });
 
 test("④⑤ S11A-36/37：移交后按事项重置——创建者早期写入的材料重新回到中继；负责人迟迟不登记时成员发件目录不累积重复段", { timeout: 300_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "移交后重置", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "移交后重置", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   const early = await importText(kA, mid, "创建者早期材料.txt", "创建者在第一次收到同事改动之前写的材料");
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });

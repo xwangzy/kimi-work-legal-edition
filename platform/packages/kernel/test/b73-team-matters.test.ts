@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strictestTemplate } from "@zr-legal/firm-trust";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import type { ProfileHandoff } from "../src/profiles.ts";
 import { rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, rosterUserId } from "../src/services/team-roster.ts";
@@ -154,21 +154,21 @@ test("旧律所体系：L3b 不能团队共享；团队 → 个人拒绝；字�
 
   // L3b：客户要求不上云（strict）与客户拒绝云端处理（refused）都不能建成团队事项，也不能转成团队事项
   const nBefore = (await inv("matters.list")).matters.length;
-  await assert.rejects(inv("matters.create", { title: "不上云", stance: "原告", consent_status: "not_required", confidentiality: "strict", collab_scope: "team" }), (e: any) => fault("team_scope_unavailable", "client_no_cloud")(e) && /不能设为团队共享/.test(e.message) && !/和同事一起办/.test(e.message));
-  await assert.rejects(inv("matters.create", { title: "拒绝云端", stance: "原告", consent_status: "refused", collab_scope: "team" }), fault("team_scope_unavailable", "client_no_cloud"));
+  await assert.rejects(inv("matters.create", { title: "不上云", stance: "原告", consent_status: "not_required", confidentiality: "strict", collab_scope: "team", share_basis: TEAM_BASIS }), (e: any) => fault("team_scope_unavailable", "client_no_cloud")(e) && /不能设为团队共享/.test(e.message) && !/和同事一起办/.test(e.message));
+  await assert.rejects(inv("matters.create", { title: "拒绝云端", stance: "原告", consent_status: "refused", collab_scope: "team", share_basis: TEAM_BASIS }), fault("team_scope_unavailable", "client_no_cloud"));
   assert.equal((await inv("matters.list")).matters.length, nBefore, "拒绝时没建出事项");
   const strict = (await inv("matters.create", { title: "不上云个人事项", stance: "原告", consent_status: "not_required", confidentiality: "strict" })).matter;
   await assert.rejects(inv("matters.update", { matter_id: strict.matter_id, patch: { collab_scope: "team" } }), fault("team_scope_unavailable", "client_no_cloud"));
   // 个人事项不能同时加同事
   await assert.rejects(inv("matters.create", { title: "个人加人", stance: "原告", consent_status: "not_required", members: [{ user_id: usr("bob"), matter_role: "editor" }] }), /只有团队共享事项才能同时加同事/);
-  await assert.rejects(inv("matters.create", { title: "角色不对", stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: usr("bob"), matter_role: "owner" }] }), /editor（一起办）或 viewer（只看）/);
+  await assert.rejects(inv("matters.create", { title: "角色不对", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: usr("bob"), matter_role: "owner" }] }), /editor（一起办）或 viewer（只看）/);
 
   // V46 10b：把 collab_scope 放在顶层 → 说明要放 patch（原来回“无可更新字段”）
   const p1 = (await inv("matters.create", { title: "以后一起办", stance: "原告", consent_status: "not_required" })).matter;
   await assert.rejects(inv("matters.update", { matter_id: p1.matter_id, collab_scope: "team" }), fault("validation", "patch_missing"));
   assert.equal((await inv("matters.get", { matter_id: p1.matter_id })).matter.collab_scope, "personal", "没改");
   // 个人 → 团队（负责人）：立即锚定成员链；不可逆
-  const up = await inv("matters.update", { matter_id: p1.matter_id, patch: { collab_scope: "team" } });
+  const up = await inv("matters.update", { matter_id: p1.matter_id, patch: { collab_scope: "team", share_basis: TEAM_BASIS } });
   assert.equal(up.matter.collab_scope, "team");
   assert.match(up.lawyer_note, /^已改为团队共享（不能再改回只有我）/, "叫法统一为“团队共享”");
   assert.match(up.lawyer_note, /所内开通同事之间同步后/, "所内还没开通时如实说明");
@@ -216,7 +216,7 @@ test("旧律所体系：L3b 不能团队共享；团队 → 个人拒绝；字�
 test("旧律所体系：建团队事项同时加同事；事项成员视图与同步状态；非负责人不能改范围、不能加人；负责人移出有结果说明", { timeout: 300_000 }, async () => {
   const inv = kA!.inv;
   const kB = legacyOthers[0]!;
-  const made = await inv("matters.create", { title: "一起办的并购案", stance: "受让方", consent_status: "not_required", collab_scope: "team", members: [{ user_id: usr("bob"), matter_role: "editor" }] });
+  const made = await inv("matters.create", { title: "一起办的并购案", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: usr("bob"), matter_role: "editor" }] });
   const mid = made.matter.matter_id as string;
   assert.equal(made.members_added.length, 1);
   assert.deepEqual([made.members_added[0].user_id, made.members_added[0].devices_wrapped, made.members_added[0].can_receive], [usr("bob"), 1, true], JSON.stringify(made.members_added));
@@ -459,7 +459,7 @@ test("P2-1：没有席位的成员——同事之间同步用不了如实报 no_
     await c.feed.refresh();
     await kB3("control_plane.sync");
     await kA3.inv("control_plane.sync");
-    const mB = (await kB3("matters.create", { title: "没有席位时建的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team" })).matter;
+    const mB = (await kB3("matters.create", { title: "没有席位时建的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter;
     const r = await kB3("relay.sync");
     assert.ok(r.push.errors.concat(r.pull.errors).some((e: string) => e.startsWith("credential_")), JSON.stringify(r));
     const st = await kB3("relay.status");
@@ -468,7 +468,7 @@ test("P2-1：没有席位的成员——同事之间同步用不了如实报 no_
     assert.equal((await kB3("matters.members.list", { matter_id: mB.matter_id })).sync, "no_seat", "不是“连不上”");
     assert.equal((await kB3("team.refresh_share_state")).sync, "no_seat");
     // 有席位的 A 照常
-    const mA = (await kA3.inv("matters.create", { title: "有席位的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team" })).matter;
+    const mA = (await kA3.inv("matters.create", { title: "有席位的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter;
     await kA3.inv("relay.sync");
     assert.equal((await kA3.inv("matters.members.list", { matter_id: mA.matter_id })).sync, "ok");
     // 管理员收回 A 的名额（seat_revoked 系列）：同样说“没有席位”，不说“连不上”
@@ -505,7 +505,7 @@ test("P2-3：团队共享事项的客户授权按同一份 AI 次处理者清单
     assert.deepEqual(dataFlowsFor("personal").map((f) => f.text), ["案卷只存这台电脑"]);
     assert.deepEqual(dataFlowsFor("team", 2).map((f) => f.key), ["colleagues", "zr_relay"]);
     // 团队共享事项：记录时按团队清单版本；授权记录里落下范围与去向
-    const team = (await tk.inv("matters.create", { title: "团队授权", stance: "原告", collab_scope: "team", basis: FULL, basis_source: "engagement_terms", basis_ref: REF })).matter;
+    const team = (await tk.inv("matters.create", { title: "团队授权", stance: "原告", collab_scope: "team", share_basis: TEAM_BASIS, basis: FULL, basis_source: "engagement_terms", basis_ref: REF })).matter;
     assert.deepEqual([team.basis_notice_version, team.basis_state], [AI_SUBPROCESSORS.version, "valid"]);
     const gt = (await tk.inv("matters.get", { matter_id: team.matter_id })).matter;
     assert.equal(gt.subprocessors.version, AI_SUBPROCESSORS.version);
@@ -552,7 +552,7 @@ test("P2-3：团队共享事项的客户授权按同一份 AI 次处理者清单
     assert.equal(dataFlowsFor("personal", null, { endpoint: "standard", level: "L3b" }).some((f) => f.key === "ai_forward"), false);
     assert.equal(gs.authorization_history[0].scope, "personal");
     // 只有我转为团队共享（第 74 批 D-323）：AI 处理没有变，授权照旧有效、不要求重新确认；同步由律所规则决定，不经 AI 授权
-    const up = await tk.inv("matters.update", { matter_id: solo.matter_id, patch: { collab_scope: "team" } });
+    const up = await tk.inv("matters.update", { matter_id: solo.matter_id, patch: { collab_scope: "team", share_basis: TEAM_BASIS } });
     assert.equal(up.matter.basis_state, "valid");
     const est2 = await tk.inv("runs.estimate", { matter_id: solo.matter_id, scenario: "a1.agent_task", goal: "审一下" });
     assert.notEqual(est2.data_where.reconfirm, true, JSON.stringify(est2.data_where));
@@ -616,7 +616,7 @@ test("账号体系：个人空间与未确认电脑不能选团队；同事名�
   const dirB = mkdtempSync(join(tmpdir(), "kwl-b73-b-"));
   let kb = await registerOn(dirB, "b-b73@example.cn", "乙律师");
   assert.deepEqual(await call(kb, "team.roster"), { available: false, reason: "personal_workspace", fetched_at: null, members: [] });
-  await assert.rejects(call(kb, "matters.create", { title: "个人空间", stance: "原告", consent_status: "not_required", collab_scope: "team" }), fault("team_scope_unavailable", "personal_workspace"));
+  await assert.rejects(call(kb, "matters.create", { title: "个人空间", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS }), fault("team_scope_unavailable", "personal_workspace"));
   assert.equal((await call(kb, "workspace.upgrade", { name: "乙律师事务所" })).ok, true);
   const r0 = await call(kb, "team.roster");
   assert.equal(r0.available, true, JSON.stringify(r0));
@@ -642,7 +642,7 @@ test("账号体系：个人空间与未确认电脑不能选团队；同事名�
   assert.equal(stA.device_issuer, "account_ca");
   const userA = stA.user_id as string;
   // 刚接受邀请换到的新档案还没记下工作空间类型（workspace_kind 为 null）：选团队时内核先取一次本人资料补上，再按证书拒
-  await assert.rejects(call(ka, "matters.create", { title: "甲的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team" }), fault("team_scope_unavailable", "device_not_confirmed"));
+  await assert.rejects(call(ka, "matters.create", { title: "甲的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS }), fault("team_scope_unavailable", "device_not_confirmed"));
   assert.equal((await call(ka, "kernel.status")).workspace_kind, "team", "已补记为团队空间");
   const pa = (await call(ka, "matters.create", { title: "甲的个人事项", stance: "原告", consent_status: "not_required" })).matter;
   await assert.rejects(call(ka, "matters.update", { matter_id: pa.matter_id, patch: { collab_scope: "team" } }), fault("team_scope_unavailable", "device_not_confirmed"));
@@ -671,12 +671,12 @@ test("账号体系：个人空间与未确认电脑不能选团队；同事名�
 
   const nBefore = (await call(kb, "matters.list")).matters.length;
   await assert.rejects(
-    call(kb, "matters.create", { title: "带了外人", stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: userA, matter_role: "editor" }, { user_id: "usr_bogus_x", matter_role: "viewer" }] }),
+    call(kb, "matters.create", { title: "带了外人", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: userA, matter_role: "editor" }, { user_id: "usr_bogus_x", matter_role: "viewer" }] }),
     fault("member_not_in_team", "not_in_roster"),
   );
   assert.equal((await call(kb, "matters.list")).matters.length, nBefore, "整体失败：没有建出事项");
-  await assert.rejects(call(kb, "matters.create", { title: "不上云", stance: "原告", consent_status: "not_required", confidentiality: "strict", collab_scope: "team" }), fault("team_scope_unavailable", "client_no_cloud"));
-  const made = await call(kb, "matters.create", { title: "一起办的合同纠纷", stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: userA, matter_role: "viewer" }] });
+  await assert.rejects(call(kb, "matters.create", { title: "不上云", stance: "原告", consent_status: "not_required", confidentiality: "strict", collab_scope: "team", share_basis: TEAM_BASIS }), fault("team_scope_unavailable", "client_no_cloud"));
+  const made = await call(kb, "matters.create", { title: "一起办的合同纠纷", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: userA, matter_role: "viewer" }] });
   const mid = made.matter.matter_id as string;
   assert.deepEqual(made.members_added.map((x: any) => [x.user_id, x.name, x.matter_role, x.devices_wrapped, x.can_receive]), [[userA, "甲律师", "viewer", 0, false]]);
   assert.match(made.members_added[0].lawyer_note, /还不能接收：请他在 设置 → 团队 里申请/);
@@ -753,7 +753,7 @@ test("账号体系：个人空间与未确认电脑不能选团队；同事名�
   );
   const l2 = await call(kb, "matters.members.list", { matter_id: mid });
   assert.equal(l2.members.find((m: any) => m.user_id === userA)?.departed, true, "已离开团队");
-  const p3 = (await call(kb, "matters.create", { title: "再加一次", stance: "原告", consent_status: "not_required", collab_scope: "team" })).matter;
+  const p3 = (await call(kb, "matters.create", { title: "再加一次", stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter;
   await assert.rejects(call(kb, "matters.members.add", { matter_id: p3.matter_id, user_id: userA }), fault("member_not_in_team", "removed"));
   const rm = await call(kb, "matters.members.remove", { matter_id: mid, user_id: userA });
   assert.equal(rm.name, "甲律师");

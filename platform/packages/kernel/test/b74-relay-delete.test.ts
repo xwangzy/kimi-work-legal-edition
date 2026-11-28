@@ -15,7 +15,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { relayCopyOf, RELAY_COPY_WHERE } from "../src/services/matter-lifecycle.ts";
 import { AI_SUBPROCESSORS, LEGACY_TEAM_NOTICE_VERSION, SHARE_SYNC_SERVICE, dataFlowsFor } from "../src/services/ai-authorization.ts";
@@ -61,7 +61,7 @@ const journal = () => {
 const relayCopy = (receipt: any) => receipt.receipt.copies.find((c: any) => c.where === RELAY_COPY_WHERE);
 
 async function teamMatter(title: string, role: "editor" | "owner" = "editor"): Promise<string> {
-  const made = await kA.inv("matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: usr("bob"), matter_role: "editor" }] });
+  const made = await kA.inv("matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: usr("bob"), matter_role: "editor" }] });
   const mid = made.matter.matter_id as string;
   if (role === "owner") await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob"), matter_role: "owner" });
   await importText(kA.inv, mid, "起诉状.txt", `${title} 的材料`);

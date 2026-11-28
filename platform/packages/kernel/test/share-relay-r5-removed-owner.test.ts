@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 
 const FIRM = "r5b-firm";
 const usr = (s: string) => `usr_${FIRM}_${s}`;
@@ -73,7 +73,7 @@ after(async () => {
 });
 
 test(`S11A-43（第 12 批解决）：被移出的共同负责人借转发的旧签名行与同号轮换塞进滞后设备的纪元密钥，不会让他读到滞后设备之后写的内容${SAW ? "（变体：dave 先见过 bob 是负责人）" : ""}`, { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "移出共同负责人", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "移出共同负责人", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("dave") });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("erin") });

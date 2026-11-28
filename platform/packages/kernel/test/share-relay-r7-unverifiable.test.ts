@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-const { makeKernel } = await import("./helpers.ts");
+const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 
 const LOG = process.env.R7A_LOG ? console.log : (..._a: unknown[]) => {};
 const others: any[] = [];
@@ -68,7 +68,7 @@ after(async () => {
 });
 
 test("S11A-55：没有交接、负责人可确认时，非负责人先转发不触发“负责人无法确认”，不暂停发出", { timeout: 120_000 }, async () => {
-  const { matter } = await kA.inv("matters.create", { title: "换机不交接", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  const { matter } = await kA.inv("matters.create", { title: "换机不交接", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   const mid = matter.matter_id;
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("carol"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("dave") });

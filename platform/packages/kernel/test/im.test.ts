@@ -11,7 +11,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ImSimulator, DingtalkStreamConnector } from "@zr-legal/im-connectors";
-import { makeKernel, runScenario, DEMO_CONTRACT, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, runScenario, DEMO_CONTRACT, type TestKernel } from "./helpers.ts";
 import { startFirmNode, type FirmNodeHandle } from "@zr-legal/firm-node";
 
 const PLATFORM = "dingtalk";
@@ -58,9 +58,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test("探针 14 v0 全链：单聊收文件 → 卡片选项脱敏 → 选择 → 入库 → 执行 → 回执（分片下载）", { timeout: 240_000 }, async () => {
   const { inv } = tk;
   // 授权事项（团队+节点授权）+ 未授权 + strict
-  const { matter } = await inv("matters.create", { title: "股权转让审查（机密客户甲公司）", stance: "受让方", consent_status: "not_required", collab_scope: "team", client_name: "甲公司", key_dates: { analysis_as_of: "2026-10-01" } });
+  const { matter } = await inv("matters.create", { title: "股权转让审查（机密客户甲公司）", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, client_name: "甲公司", key_dates: { analysis_as_of: "2026-10-01" } });
   await inv("matters.node_authorize", { matter_id: matter.matter_id, node_device_id: nodeDeviceId });
-  await inv("matters.create", { title: "未授权事项", stance: "受让方", consent_status: "not_required", collab_scope: "team" });
+  await inv("matters.create", { title: "未授权事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   // 第 73 批（D-307）：客户要求不上云（L3b）的事项不能团队共享——strict 事项只能是个人事项（同样不该出现在卡片选项里）
   await inv("matters.create", { title: "strict 事项", stance: "受让方", consent_status: "not_required", confidentiality: "strict" });
   await inv("sync.export", { share_dir: shareDir });
@@ -137,7 +137,7 @@ test("探针 14 v0 全链：单聊收文件 → 卡片选项脱敏 → 选择 �
 
 test("IM 不能确认签发（v9 第 02 篇 R5、§9.6、§13 第 6 条；第 06 篇 T18；阶段 7 复核 S7-A08）：请求即拒；遗留的签发审批意向一律拒绝、不经 IM 发文件与审批卡；“确认签发”动作一律拒绝且不落签发记录；外发只认设备签名", { timeout: 240_000 }, async () => {
   const { inv } = tk;
-  const { matter } = await inv("matters.create", { title: "IM 审批事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", key_dates: { analysis_as_of: "2026-10-01" } });
+  const { matter } = await inv("matters.create", { title: "IM 审批事项", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, key_dates: { analysis_as_of: "2026-10-01" } });
   await inv("matters.node_authorize", { matter_id: matter.matter_id, node_device_id: nodeDeviceId });
   const doc = await inv("materials.import", { matter_id: matter.matter_id, filename: "协议.txt", data_base64: Buffer.from(DEMO_CONTRACT, "utf8").toString("base64"), mime: "text/plain" });
   const d = await runScenario(inv, matter.matter_id, "s1.contract_review", { document_version_ids: [doc.document_version_id] }, 120_000);

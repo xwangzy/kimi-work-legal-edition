@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 
 const FIRM = "mlrev";
 const TID = `ten_${FIRM}`;
@@ -64,7 +64,7 @@ after(async () => {
 });
 
 test("S12A-10：被吊销设备在吊销前做的移出——收下它的负责人设备各自补标记，吊销后才收到的设备也采信，移出生效、没有告警", { timeout: 180_000 }, async () => {
-  const m = (await kA.inv("matters.create", { title: "多标记", stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kA.inv("matters.create", { title: "多标记", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   for (const u of ["bob", "carol"]) await kA.inv("matters.members.add", { matter_id: m, user_id: usr(u), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("dave") });
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("erin") });
@@ -91,7 +91,7 @@ test("S12A-10：被吊销设备在吊销前做的移出——收下它的负责�
 });
 
 test("S12A-09：标记之后，尚不知道吊销的负责人设备不能替被吊销设备吊销后写的事件担保（链上的标记本身不算吊销依据）", { timeout: 180_000 }, async () => {
-  const m = (await kA.inv("matters.create", { title: "标记位置", stance: "受让方", consent_status: "not_required", collab_scope: "team" })).matter.matter_id as string;
+  const m = (await kA.inv("matters.create", { title: "标记位置", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id as string;
   // 第一个用例里 carol 的设备已在 A、bob、dave 上吊销；这里用 dave 作被盗设备的负责人
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("dave"), matter_role: "owner" });

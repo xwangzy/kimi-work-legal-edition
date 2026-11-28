@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { canonicalJson, signSyncWith, unwrapMatterKey, wrapMatterKey, generateMatterKey } from "@zr-legal/keys";
 import { sealSegment, writeSegment } from "@zr-legal/sync";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 
 const FIRM = "mlog";
 const TID = `ten_${FIRM}`;
@@ -40,7 +40,7 @@ const copyDev = (from: TestKernel, id: string, to: TestKernel[]) => {
 };
 const imp = (k: TestKernel, mid: string, fn: string, t: string) => k.inv("materials.import", { matter_id: mid, filename: fn, data_base64: Buffer.from(t, "utf8").toString("base64"), mime: "text/plain" });
 const dir = (tag: string) => mkdtempSync(join(tmpdir(), `kwl-mlog-${tag}-`));
-const newMatter = async (k: TestKernel, title: string, scope = "team") => (await k.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: scope })).matter.matter_id as string;
+const newMatter = async (k: TestKernel, title: string, scope = "team") => (await k.inv("matters.create", { title, stance: "受让方", consent_status: "not_required", collab_scope: scope, ...(scope === "team" ? { share_basis: TEAM_BASIS } : {}) })).matter.matter_id as string;
 const roles = (k: TestKernel, mid: string) =>
   k.kernel.db.all<{ user_id: string; matter_role: string; live: number }>(`SELECT user_id, matter_role, removed_at IS NULL AS live FROM matter_members WHERE matter_id = ? ORDER BY user_id`, [mid]);
 const alerts = (k: TestKernel, mid: string) => k.kernel.db.all<{ kind: string }>(`SELECT kind FROM sync_alerts WHERE matter_id = ? ORDER BY kind`, [mid]).map((a) => a.kind);

@@ -1030,6 +1030,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const shareBasisIn = body.share_basis !== undefined && body.share_basis !== null ? shareBasisParam(body.share_basis) : null;
       if (shareBasisIn && scope !== CollabScope.team) throw validation("只有团队共享事项才记录共享依据", { reason: "share_basis_personal" });
       if (scope === CollabScope.team) await assertTeamScopeAllowed(id, { confidentiality: body.confidentiality ?? "normal", consent_status: body.consent_status ?? ConsentStatus.pending });
+      // 第 74 批安全修复 FX2（SR-P3-5）：新的团队共享必须同时记下共享依据（D-324“无缺省”；界面三处本来就必选）。存量团队事项不受影响
+      if (scope === CollabScope.team && !shareBasisIn) throw shareBasisRequired();
       const roster = wanted.length > 0 ? await rosterForMutation(id) : null;
       const adding = wanted.map((w) => ({ ...w, name: roster ? requireRosterActive(roster, w.user_id).name : displayNameOf(w.user_id, null) }));
       const added: { user_id: string; name: string; matter_role: string; devices_wrapped: number; can_receive: boolean }[] = [];
@@ -1300,6 +1302,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           if (matter.collab_scope === CollabScope.team) throw teamFault("scope_irreversible", "团队共享事项不能改回只有我：要结束共享请移出同事或结案", 409, { reason: "team_to_personal" });
           requireActiveMatter(db, matter.matter_id);
           await assertTeamScopeAllowed(id, { confidentiality: body.confidentiality ?? matter.confidentiality, consent_status: body.consent_status ?? matter.consent_status });
+          // 第 74 批安全修复 FX2（SR-P3-5）：只有我 → 团队共享须同时记下共享依据（同一事务里记）
+          if (shareBasisRaw === undefined || shareBasisRaw === null) throw shareBasisRequired();
           toTeam = true;
         }
         if (Object.keys(body).length === 0 && (shareBasisRaw === undefined || shareBasisRaw === null)) return { matter: matterOut(matter), note: "“谁能看到”没有变化" };
@@ -4473,6 +4477,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 云端会不会为没有别的工作空间的人开个人工作室（/v1/meta.features team_exit_studio；取不到为 null）
       const left = problem === "session_team_removed" || problem === "session_team_left";
       const ow = deps.account?.meta?.()?.other_workspaces;
+      // 第 74 批 FX2（D-329）：上次应答里云端说的“若离开团队，工作室带不带试用”（没取到过为 null）
+      const est = deps.account?.meta?.()?.exit_studio_trial;
       const fs = left ? ((await deps.account?.features?.().catch(() => null)) ?? null) : null;
       return {
         mode: deps.controlPlane ? "control_plane" : "local_dev",
@@ -4484,7 +4490,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         reason: problem,
         message: problem ? accountErrorText(problem) : null,
         ...(others > 0 ? { other_profiles: others } : {}),
-        ...(left ? { other_workspaces: typeof ow === "number" ? ow : null, exit_studio: fs ? fs.includes("team_exit_studio") : null } : {}),
+        ...(left ? { other_workspaces: typeof ow === "number" ? ow : null, exit_studio: fs ? fs.includes("team_exit_studio") : null, exit_studio_trial: typeof est === "boolean" ? est : null } : {}),
       };
     },
     "account.login": async (p, id) => {
@@ -6434,7 +6440,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (current) deps.account?.noteMeta?.({ workspace: { kind: current.kind } });
         const person = personOf(j.person);
         // 第 74 批（D-317）：云端会为离开团队时没有别的工作空间的人开个人工作室（退出团队的入口与说明据此）；同时记下别的工作空间个数（U-5）
-        deps.account?.noteMeta?.({ workspaces: j.workspaces });
+        deps.account?.noteMeta?.({ workspaces: j.workspaces, ...(person && typeof person.exit_studio_trial === "boolean" ? { person: { exit_studio_trial: person.exit_studio_trial } } : {}) });
         return { supported: true, exit_studio: await has("team_exit_studio"), ...(person ? { person } : {}), ...(current ? { current } : {}), workspaces: list };
       },
       "workspaces.switch": async (p, id) => {
@@ -6657,6 +6663,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   /** 本批契约错误码（@zr-legal/domain FaultCode 第 73 批的五项；界面按 code 分辨，原因在 detail.reason）。 */
   function teamFault(code: Extract<FaultCode, "team_scope_unavailable" | "member_not_in_team" | "roster_unavailable" | "scope_irreversible" | "team_scope_conflict">, msg: string, status = 409, detail?: Record<string, unknown>): DomainError {
     return new DomainError(code, msg, status, detail);
+  }
+  /** 第 74 批安全修复 FX2（SR-P3-5）：新设为团队共享却没有给共享依据（400；detail.reason 同 code，便于界面与旧用法按 reason 判断）。 */
+  function shareBasisRequired(): DomainError {
+    return new DomainError("share_basis_required", "设为团队共享须同时记下共享依据：委托合同约定由本所律师团队承办、已另行告知客户并取得同意，或其他（写一句说明）", 400, { reason: "share_basis_required" });
   }
 
   /** 账号体系（第 44 批起）的工作空间：登录过（本机有会话）或记下过工作空间类型。旧律所体系（开通码 / 本机开发形态）不是。 */
