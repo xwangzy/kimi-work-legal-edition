@@ -5,17 +5,24 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { api, members, type OffboardingItem } from "../api.ts";
-import { memberLabel, offboardArchiveName, offboardingRow, offboardingSummary } from "../lib/offboarding.ts";
+import { handedLine, memberLabel, offboardArchiveName, offboardingRow, offboardingSummary } from "../lib/offboarding.ts";
+import { transferErrorText } from "../lib/team-matters.ts";
 import { fmtTime } from "../lib/labels.ts";
 import { Select } from "./Select.tsx";
+import { useWorkspace } from "./WorkspaceSwitch.tsx";
 
 export function Offboarding() {
+  // 第 74 批（D-317，U-5）：交接完以后怎么离开——还有没有别的工作空间、云端会不会开个人工作室（旧内核 / 取不到时照原来的说法）
+  const ws = useWorkspace();
+  const how = { back: ws.list?.supported ? (ws.list.workspaces ?? []).some((w) => !w.current && w.status === "active") : null, studio: ws.list?.supported ? ws.list.exit_studio === true : null };
   const [data, setData] = useState<{ matters: OffboardingItem[]; pending: number; personal?: { writing_prefs: boolean; qa_conversations: number } } | null>(null);
   const [personalNote, setPersonalNote] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pick, setPick] = useState<Record<string, string>>({});
+  // 第 74 批（D-314）：交接完成后本人不再是负责人、这一行从清单里消失——本次交接过的留在清单下面（✓ 已交给谁）
+  const [handed, setHanded] = useState<{ matter_id: string; title: string; note: string }[]>([]);
   const load = () =>
     members
       .offboarding()
@@ -31,7 +38,8 @@ export function Offboarding() {
       if (note) setNotes((n) => ({ ...n, [matterId]: note }));
       await load();
     } catch (e) {
-      setNotes((n) => ({ ...n, [matterId]: (e as Error).message }));
+      // 第 74 批（U-6）：按真实原因说（他已不在团队里、同步异常、连不上），律师层不讲同步机制
+      setNotes((n) => ({ ...n, [matterId]: transferErrorText(e) }));
     } finally {
       setBusy(null);
     }
@@ -41,7 +49,12 @@ export function Offboarding() {
       const r = await api.archiveMatter(it.matter_id, offboardArchiveName(it.matter_id));
       return r ? `已导出：${r.filename}（里面是明文案卷）。请交给律所或接手的同事保管，不要存到个人网盘。` : null;
     });
-  const handoff = (it: OffboardingItem, to: string) => act(it.matter_id, async () => (await members.offboardHandoff(it.matter_id, to)).note);
+  const handoff = (it: OffboardingItem, to: string) =>
+    act(it.matter_id, async () => {
+      const r = await members.offboardHandoff(it.matter_id, to);
+      if (r.state === "done") setHanded((h) => [...h.filter((x) => x.matter_id !== it.matter_id), { matter_id: it.matter_id, title: it.title, note: r.note }]);
+      return r.note;
+    });
   const clearPersonal = async () => {
     setBusy("personal");
     try {
@@ -71,7 +84,7 @@ export function Offboarding() {
         <details ref={ref} onToggle={(e) => (e.target as HTMLDetailsElement).open && !data && void load()}>
           <summary className="muted">要离开团队？离开前在这里把你负责的事项交接好（点开查看）</summary>
           {err && <p className="activate-error">{err}</p>}
-          {data && <p>{offboardingSummary(data)}</p>}
+          {data && <p>{offboardingSummary(data, how)}</p>}
           {data && data.matters.length > 0 && (
             <table className="members-table">
               <thead>
@@ -122,6 +135,13 @@ export function Offboarding() {
                 })}
               </tbody>
             </table>
+          )}
+          {handed.length > 0 && (
+            <ul className="team-lines" aria-label="本次已交接的事项">
+              {handed.map((h) => (
+                <li key={h.matter_id}>{handedLine(h.title, h.note)}</li>
+              ))}
+            </ul>
           )}
           {/* 最后一步：按人存在这台电脑上的写作偏好与问答记录（复核 Q4 建议 3）。事项的材料与成果按律所留存规则处理，这里不删 */}
           {data && (() => {

@@ -74,7 +74,7 @@ export const isFirmManager = (role) => role === "admin" || role === "partner";
 export const TENANT_STATUS = { active: ["正常", "ok"], pending: ["待开通", "info"], expired: ["已到期", "warn"], terminated: ["已终止", "neutral"] };
 /** 第 71 批（V45，V-2）：危险色只给“正在影响使用”的情况；运营主动做的结果（已停用）用中性色 */
 export const ACCOUNT_STATUS = { active: ["正常", "ok"], disabled: ["已停用", "neutral"], pending: ["待设置密码", "info"] };
-export const CREATED_VIA = { self: "自助注册", founder_code: "开通码", invite_code: "邀请码", ops: "运营代建", team_invite: "团队邀请" };
+export const CREATED_VIA = { self: "自助注册", founder_code: "开通码", invite_code: "邀请码", ops: "运营代建", team_invite: "团队邀请", team_exit: "离开团队后自动开的个人工作室" };
 /**
  * 电脑的异常标记（第 71 批，B-6 / P-09）：运营侧与本所侧同一口径与说法——
  *   30 天未报到；低于最低版本（云端设置的 min_version）；未登录（账号闸开着且这台电脑没有有效登录：只是暂停，不是“仍有请求”，中性色）。

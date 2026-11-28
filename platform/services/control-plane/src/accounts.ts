@@ -33,7 +33,8 @@ export interface AccountRecord {
   pw: PasswordHash | null;
   pw_changed_at: string | null;
   created_at: string;
-  created_via: "self" | "founder_code" | "invite_code" | "ops" | "team_invite";
+  /** 第 74 批（D-317）：team_exit = 离开团队时没有别的可用工作空间，控制面为他开的个人工作室（关联账号，person 指向主账号）。 */
+  created_via: "self" | "founder_code" | "invite_code" | "ops" | "team_invite" | "team_exit";
   last_login_at: string | null;
   failed: { count: number; first_at: string | null; locked_until: string | null };
   device_limit: number | null;
@@ -63,6 +64,18 @@ export interface AccountRecord {
   onboarding?: { completed_at?: string; dismissed_at?: string };
   /** 第 72 批（契约 §2.1）：主账号上记最近使用的工作空间（账号 aid）；登录缺省进这个。 */
   last_workspace?: string;
+  /**
+   * 第 74 批（D-316）：这个成员身份最近一次由本人电脑上报的交接计数——只有两个数（唯一负责人的进行中团队共享事项数、管同步的事项数）与时刻，
+   * 不含标题、编号、成员。管理员移出前据此提示、计数 > 0 时要勾选“放弃交接”。1.8.0 回滚（只回代码）读回时原样带着、不使用。
+   */
+  handover?: HandoverReport | null;
+}
+
+/** 第 74 批（D-316）：交接计数（POST /v1/me/offboarding）。 */
+export interface HandoverReport {
+  sole_owner_matters: number;
+  controller_matters: number;
+  reported_at: string;
 }
 
 export interface LoginRecord {

@@ -423,6 +423,8 @@ export function auditSentence(r: AuditRowLike): { who: string; what: string; imp
     "device.upgrade_reject": () => `拒绝了${device()}接收团队共享事项的申请`,
     "device.upgrade_withdraw": () => "撤回了接收团队共享事项的申请",
     "team.member_remove": () => `把${person}移出了团队`,
+    // 第 74 批（D-316）：移出时他的电脑上报还有没交接的事项、管理员勾选了“放弃交接”（只有两个计数）
+    "team.handover_waived": () => `移出${person}时放弃了交接${d.sole_owner_matters !== undefined ? `（他还是 ${d.sole_owner_matters} 个团队共享事项的唯一负责人${d.controller_matters ? `、管着 ${d.controller_matters} 个事项的同事之间同步` : ""}）` : ""}`,
     "team.leave": () => "退出了团队",
     "team.invite_create": () => "发出了一份团队邀请",
     "team.invite_revoke": () => "撤回了一份团队邀请",

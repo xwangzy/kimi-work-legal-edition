@@ -675,3 +675,58 @@ export function relayExpiringText(daysLeft: number | null | undefined): string |
 export function guideScopeNote(): string {
   return "“只有我”的事项只在你的电脑上；“团队共享”的也在加进来的同事电脑上。团队管理员都看不到内容。";
 }
+
+/* ── 第 74 批（V48，D-314，A6 U-1）：把负责人交给同事 ── */
+
+/** 交出后本人的角色（D-314：缺省一起办，可选只看）。 */
+export type TransferRoleAfter = "editor" | "viewer";
+export const TRANSFER_ROLE_OPTIONS: readonly { value: TransferRoleAfter; label: string; hint: string }[] = [
+  { value: "editor", label: "一起办", hint: "交出后你仍能加材料、发起任务、改成果" },
+  { value: "viewer", label: "只看", hint: "交出后你只能看材料和成果" },
+];
+
+/** 事项成员页右上“⋯”里有没有“把负责人交给…”：这台电脑现在能调整成员的负责人、团队共享、进行中。纯函数。 */
+export function canTransferOwner(v: { is_owner: boolean; can_manage?: boolean; collab_scope?: string | null }, closed: boolean): boolean {
+  return canManageMembers(v, closed) && v.collab_scope === "team";
+}
+
+/** 能接手的同事：事项里除我以外、还在团队里、电脑能接收团队共享事项的人（已是负责人的也可以选：只把我降级）。纯函数。 */
+export function transferCandidates<T extends Pick<MatterMemberRow, "is_me" | "departed" | "can_receive" | "matter_role" | "name" | "user_id">>(rows: readonly T[]): T[] {
+  return sortMembers(rows.filter((m) => !m.is_me && !m.departed && m.can_receive));
+}
+
+/** 没有能接手的同事时的一句（说清缺什么、怎么补）。纯函数。 */
+export function transferEmptyText(rows: readonly Pick<MatterMemberRow, "is_me" | "departed" | "can_receive">[]): string {
+  const others = rows.filter((m) => !m.is_me);
+  if (others.length === 0) return "事项里还没有别的同事：先加同事，再把负责人交给他。";
+  if (others.every((m) => m.departed)) return "事项里的同事都已离开团队：先加一位在团队里的同事，再把负责人交给他。";
+  return "事项里的同事电脑还不能接收团队共享事项：等他的电脑经团队确认后，再把负责人交给他。";
+}
+
+/** 两步确认的说明（第二步）：交出后我是什么、谁来管、同步的管理一并交出、可能要等对方同步一次。纯函数。 */
+export function transferLines(name: string, after: TransferRoleAfter, alreadyOwner = false): string[] {
+  const role = after === "viewer" ? "只看" : "一起办";
+  return [
+    alreadyOwner ? `${name}已是负责人：交出后这个事项由他负责，你改为“${role}”。` : `${name}会成为这个事项的负责人；交出后你改为“${role}”。`,
+    `以后加人、移出、改角色都由${name}来做；要再当负责人，需要${name}交还给你。`,
+    "这个事项的同事之间同步如果由你管理，会一并交给他；他的电脑还没在这个事项里同步过自己的改动时，要等他同步一次才能交完，在那之前你仍是负责人。",
+  ];
+}
+
+/** 转让的应答 → 页上的一句与色调；waiting = 停在“等对方同步一次”（弹窗留着、给“继续”）。纯函数。 */
+export function transferResult(r: { state?: string; lawyer_note?: string; name?: string | null } | null | undefined): { text: string; tone: "ok" | "warn"; waiting: boolean } {
+  const who = (r?.name ?? "").trim() && !/^usr_/.test(String(r?.name)) ? String(r!.name).trim() : "这位同事";
+  if (r?.state === "waiting_sync") return { text: r.lawyer_note || `还差一步：要等${who}的电脑在这个事项里同步一次，才能交完；在那之前你仍是负责人。`, tone: "warn", waiting: true };
+  return { text: r?.lawyer_note || `已把负责人交给${who}。`, tone: "ok", waiting: false };
+}
+
+/** 转让没成功的一句：旧内核没有这个方法时说更新；其余按团队共享事项的统一口径（名单拒 → 已不在团队里）。纯函数。 */
+export function transferErrorText(e: unknown): string {
+  const f = teamFaultOf(e);
+  if (f.code === "not_found" && /未知内核方法/.test(f.message)) return "这台电脑上的 Kimi Work 还不支持把负责人交给同事：请更新后再试。";
+  if (f.code === "member_not_in_team") return `这位同事${MEMBER_REASON_TEXT[f.reason ?? ""] ?? "已不在团队里"}：不能把负责人交给他，请选另一位同事。`;
+  if (f.reason && TRANSFER_KERNEL_REASONS.has(f.reason) && f.message) return lawyerize(null, f.message);
+  return teamFaultText(e);
+}
+/** 负责人转让的拒绝原因（内核原句已是律师层的话）。 */
+const TRANSFER_KERNEL_REASONS = new Set(["not_team", "not_matter_member", "to_cannot_receive", "to_invalid", "sync_alert", "not_controller", "relay_unavailable", "to_not_owner", "not_owner", "chain_missing"]);

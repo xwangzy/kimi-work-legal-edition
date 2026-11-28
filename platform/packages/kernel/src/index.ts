@@ -631,6 +631,11 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const markAccountProblem = (code: string, source: "sync" | "model"): void => {
     const prev = accountProblem;
     if (prev === code) return;
+    // 第 74 批（D-317，U-5）：被移出 / 退出团队的成员身份，设备签名的请求（同步、席位、模型）回的是笼统的 account_disabled，
+    // 会话请求（/v1/auth/me）回的是 session_team_removed / left——已知更具体的原因时不改回“账号已停用”（重新登录页据它写去处）；
+    // 先得到 account_disabled 时问一次会话，拿到具体原因
+    if (code === "account_disabled" && (prev === "session_team_removed" || prev === "session_team_left")) return;
+    if (code === "account_disabled") setTimeout(() => void checkSessionNow(), 0).unref?.();
     accountProblem = code;
     persistProblem(code);
     if (prev === null) governance.seatDroppedForSession("session");
@@ -995,6 +1000,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     reminderTimer.unref();
   }
 
+  /** 第 74 批（D-316）：中继收到同事改动后的交接计数检查（api 建好后接上）。 */
+  const handoverAfterSync: { current: (() => void) | null } = { current: null };
   // 团队事项经中软共享中继同步（第 11 批 S11）：只在律所策略允许、中继已配置且接入控制面时收发；段与块都是密文
   const shareRelay = new ShareRelaySync({
     db,
@@ -1012,7 +1019,11 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       return controlPlane.relayToken();
     },
     relay: (req) => gate.relay(req),
-    onApplied: (n) => broadcastRef.current?.({ type: "sync.applied", segments: n }),
+    onApplied: (n) => {
+      broadcastRef.current?.({ type: "sync.applied", segments: n });
+      // 第 74 批（D-316）：收到同事的改动（可能是成员变更、同步管理移交）：30 秒后看一眼交接计数，变了才报
+      handoverAfterSync.current?.();
+    },
     // 开发与测试：小值验证大段拆分（下限 4 KiB）
     ...(env.ZR_RELAY_PART_BYTES ? { partBytes: Math.max(4096, Number(env.ZR_RELAY_PART_BYTES) || 0) } : {}),
     ...(env.ZR_RELAY_PROBE_MS !== undefined && Number.isFinite(Number(env.ZR_RELAY_PROBE_MS)) ? { probeMinMs: Math.min(600_000, Math.max(0, Number(env.ZR_RELAY_PROBE_MS))) } : {}),
@@ -1616,6 +1627,27 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     }, ms);
     sessionCheckTimer.unref();
   }
+  // 第 74 批（D-316）：交接计数上报——启动后 1 分钟一次、之后每 6 小时（ZR_HANDOVER_REPORT_MS 可调，off 关）；中继收到同事改动后 30 秒看一眼（变了才报）。
+  // 只在账号团队空间、云端有 member_handover 时真的发（内核方法里判断）；只报两个计数
+  let handoverTimer: NodeJS.Timeout | null = null;
+  let handoverFirst: NodeJS.Timeout | null = null;
+  let handoverSyncTimer: NodeJS.Timeout | null = null;
+  if (controlPlane && !config.onboarding && env.ZR_HANDOVER_REPORT_MS !== "off") {
+    const every = Math.max(60_000, Number(env.ZR_HANDOVER_REPORT_MS ?? 6 * 3600_000) || 6 * 3600_000);
+    const run = (reason: string) => void Promise.resolve(api["members.handover_report"]?.({ reason }, identity)).catch(() => undefined);
+    handoverFirst = setTimeout(() => run("startup"), Math.min(every, 60_000));
+    handoverFirst.unref();
+    handoverTimer = setInterval(() => run("timer"), every);
+    handoverTimer.unref();
+    handoverAfterSync.current = () => {
+      if (handoverSyncTimer) return;
+      handoverSyncTimer = setTimeout(() => {
+        handoverSyncTimer = null;
+        run("sync");
+      }, 30_000);
+      handoverSyncTimer.unref();
+    };
+  }
   // 第 66 批：模型目录每 10 分钟取一次（启动即取；ZR_MODEL_CATALOG_MS=off 关，开发联调可调短）
   if (controlPlane && env.ZR_MODEL_CATALOG_MS !== "off" && (env.ZR_CONTROL_PLANE_SYNC_MS !== "off" || env.ZR_MODEL_CATALOG_MS)) modelCatalog.start(Number(env.ZR_MODEL_CATALOG_MS ?? 600_000) || 600_000);
   bootPhase("ready");
@@ -1680,6 +1712,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       clearInterval(dailyTimer);
       if (syncTimer) clearInterval(syncTimer);
       if (sessionCheckTimer) clearInterval(sessionCheckTimer);
+      if (handoverTimer) clearInterval(handoverTimer);
+      if (handoverFirst) clearTimeout(handoverFirst);
+      if (handoverSyncTimer) clearTimeout(handoverSyncTimer);
+      handoverAfterSync.current = null;
       if (contentTimer) clearInterval(contentTimer);
       if (reminderTimer) clearInterval(reminderTimer);
       if (contentFirst) clearTimeout(contentFirst);

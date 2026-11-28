@@ -1800,7 +1800,8 @@ export const members = {
   // 被停用的电脑启动时提示清除本人个人数据（D-144，10-23 拍板：只提示）
   personalStatus: () => invoke<{ device_revoked: boolean; writing_prefs: boolean; qa_conversations: number; prompt_clear: boolean }>("members.personal_status"),
   offboardClearPersonal: () => invoke<{ cleared: { writing_prefs: number; qa_conversations: number }; note: string }>("members.offboard_clear_personal"),
-  offboardHandoff: (matterId: string, toUser: string) => invoke<{ relay: "done" | "not_needed" | "pending"; owner_set: boolean; note: string; item: OffboardingItem }>("members.offboard_handoff", { matter_id: matterId, to_user: toUser }),
+  // 第 74 批（D-314）：内核改为调用负责人转让——state = done（本人已降为一起办）/ waiting_sync（等对方同步一次，本人仍是负责人）；旧内核没有 state
+  offboardHandoff: (matterId: string, toUser: string) => invoke<{ relay: "done" | "not_needed" | "pending"; owner_set: boolean; note: string; item: OffboardingItem; state?: "done" | "waiting_sync"; my_role?: string }>("members.offboard_handoff", { matter_id: matterId, to_user: toUser }),
 };
 
 export interface FirmTemplate {
@@ -1951,6 +1952,8 @@ export interface WorkspaceItem {
 export interface WorkspaceList {
   supported: boolean;
   reason?: string;
+  /** 第 74 批（D-317）：云端会为离开团队时没有别的工作空间的人开个人工作室（旧云端没有 / false：只在这个团队的人不能自己退出）。 */
+  exit_studio?: boolean;
   person?: { aid: string; name: string; phone_masked: string | null };
   current?: WorkspaceItem;
   workspaces: WorkspaceItem[];
@@ -1968,8 +1971,9 @@ export const team = {
   invite: (name: string, role: string) => invoke<{ supported: boolean; ok?: boolean; code?: string; invite?: import("./lib/team-admin.ts").TeamInviteRow }>("team.invites.create", { name, role }),
   revokeInvite: (id: string) => invoke<{ supported: boolean; ok?: boolean }>("team.invites.revoke", { id }),
   members: () =>
-    invoke<{ supported: boolean; members?: import("./lib/team-admin.ts").TeamMemberRow[]; seats?: { total: number; used: number }; pending_joins?: { id: string; member_name: string | null; aid: string | null; device_id: string; created_at: string }[] }>("team.members.list"),
-  remove: (aid: string) => invoke<{ supported: boolean; ok?: boolean; seat_released?: number }>("team.members.remove", { aid }),
+    invoke<{ supported: boolean; handover_supported?: boolean; exit_studio_supported?: boolean; members?: import("./lib/team-admin.ts").TeamMemberRow[]; seats?: { total: number; used: number }; pending_joins?: { id: string; member_name: string | null; aid: string | null; device_id: string; created_at: string }[] }>("team.members.list"),
+  // 第 74 批（D-316）：waive = 管理员勾选了“放弃交接”（他的电脑上报过还有没交接的事项时云端要求）
+  remove: (aid: string, waive = false) => invoke<{ supported: boolean; ok?: boolean; seat_released?: number; handover?: { sole_owner_matters: number; controller_matters: number; reported_at: string } | null }>("team.members.remove", { aid, ...(waive ? { waive_handover: true } : {}) }),
   disable: (aid: string) => invoke<{ supported: boolean; ok?: boolean }>("team.members.disable", { aid }),
   enable: (aid: string) => invoke<{ supported: boolean; ok?: boolean; seat_reassigned?: boolean }>("team.members.enable", { aid }),
   role: (aid: string, role: string) => invoke<{ supported: boolean; ok?: boolean }>("team.members.role", { aid, role }),
@@ -2081,7 +2085,23 @@ export const matterMembers = {
   add: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
   setRole: (matterId: string, userId: string, role: "editor" | "viewer") => invoke<MatterMemberAddResult>("matters.members.add", { matter_id: matterId, user_id: userId, matter_role: role }),
   remove: (matterId: string, userId: string) => invoke<{ matter_id: string; removed: string; name?: string | null; lawyer_note?: string; note?: string }>("matters.members.remove", { matter_id: matterId, user_id: userId }),
+  /**
+   * 第 74 批（D-314）：把负责人交给同事（内核 matters.owner_transfer）：设对方为负责人 → 交出同步管理 → 本人降为一起办 / 只看。
+   * state = waiting_sync：对方还没在这个事项里同步过自己的改动，停在这一步（本人仍是负责人）；再调一次即续做。
+   */
+  transferOwner: (matterId: string, toUser: string, myRoleAfter: "editor" | "viewer") => invoke<OwnerTransferResult>("matters.owner_transfer", { matter_id: matterId, to_user: toUser, my_role_after: myRoleAfter }),
 };
+/** matters.owner_transfer 的应答（第 74 批）。 */
+export interface OwnerTransferResult {
+  matter_id: string;
+  to_user: string;
+  name?: string | null;
+  state: "done" | "waiting_sync";
+  owner_set: boolean;
+  control: "done" | "not_needed" | "waiting_sync";
+  my_role: "owner" | "editor" | "viewer";
+  lawyer_note?: string;
+}
 /**
  * 团队共享事项的错误原因（内核终版，03 第 W2 行 ⑥）：error.code 是下面四个契约码之一（字符串，不在 domain FaultCode 里）或 validation，
  * detail.reason 细分；界面按 code + reason 分支（lib/team-matters.ts teamFaultText）。

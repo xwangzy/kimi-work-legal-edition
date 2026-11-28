@@ -45,6 +45,7 @@ import type { Identity } from "../identity.ts";
 import { accountErrorText, accountFailure, dropLoginRequired, maskedPhoneOrNull, onboardingStateText, writeAccountSession } from "../account-session.ts";
 import { cloudFailureText } from "./cloud-connection.ts";
 import { allocateWorkspace, findProfile, PROFILE_FILE, workspaceNameOf, writeProfile, type ProfileHandoff } from "../profiles.ts";
+import { inviteCodeOf } from "./workspaces.ts";
 
 type CpRelay = (req: { method: string; path: string; headers: Record<string, string>; body: string }) => Promise<{ ok: true; status: number; body: string } | { ok: false; reason: string }>;
 type SignedCall = (method: string, path: string, body?: unknown) => Promise<{ ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; status?: number }>;
@@ -857,11 +858,14 @@ export class OnboardingService {
       if (this.pending()) throw new DomainError("conflict", "这台电脑正在等待批准；如要改用别的账号，请先点“重新输入”", 409);
       const hasCode = typeof p.code === "string" && p.code.trim() !== "";
       const input = hasCode ? (splitInvitationInput(p.code) ?? registrationInviteInput(p.code)) : null;
-      if (hasCode && !input) throw new DomainError("validation", "注册邀请码是 12 位、开通码是 20 位、成员邀请码是 36 位字母与数字（可带连字符），请核对后重新输入", 400);
+      // 第 74 批（10a F-1）：团队管理员发的团队邀请码（16 位，XXXX-XXXX-XXXX-XXXX）——凭它注册即进入这个团队（云端 team_invite_code，契约 V46 §3.3）
+      const teamCode = hasCode && !input ? inviteCodeOf(p.code) : null;
+      if (hasCode && !input && !teamCode) throw new DomainError("validation", "邀请码的位数不对：团队邀请码 16 位、注册邀请码 12 位、开通码 20 位、成员邀请码 36 位字母与数字（可带连字符），请核对后重新输入", 400, { reason: "code_format" });
       rmSync(join(this.root, JOIN_FAILED_FILE), { force: true });
       const phone = typeof p.phone === "string" && p.phone.trim() ? p.phone.trim() : null;
       const smsCode = typeof p.sms_code === "string" && p.sms_code.trim() ? p.sms_code.replace(/\s+/g, "") : null;
-      const j = await this.accountCall("/v1/auth/register", { email: p.email, password: p.password, name: p.name, ...(typeof p.org_name === "string" && p.org_name.trim() ? { org_name: p.org_name } : {}), ...(input ? { code: input.code } : {}), ...(phone ? { phone, ...(smsCode ? { sms_code: smsCode } : {}) } : {}), client: this.clientInfo() });
+      // 凭团队邀请码注册不建自己的工作室：不带律所名称
+      const j = await this.accountCall("/v1/auth/register", { email: p.email, password: p.password, name: p.name, ...(!teamCode && typeof p.org_name === "string" && p.org_name.trim() ? { org_name: p.org_name } : {}), ...(input ? { code: input.code } : {}), ...(teamCode ? { team_invite_code: teamCode } : {}), ...(phone ? { phone, ...(smsCode ? { sms_code: smsCode } : {}) } : {}), client: this.clientInfo() });
       return await this.afterAuth(j, input?.secret ?? null);
     } finally {
       if (!this.restarting) done();

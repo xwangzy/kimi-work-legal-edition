@@ -83,6 +83,8 @@ const PATHS: readonly RegExp[] = [
   /^\/v1\/me\/onboarding$/,
   // 第 73 批（V47，D-308）：团队成员可读的同事名单（GET，账号会话 + 设备签名，无请求体；应答只有成员标识、姓名、角色与状态，不含邮箱、手机号、账号编号与设备）
   /^\/v1\/team\/roster$/,
+  // 第 74 批（V48，D-316）：本人电脑上报交接计数（POST，账号会话 + 设备签名；请求体只有两个计数：唯一负责人的团队共享事项数、管同步的事项数——不含标题、编号与成员）
+  /^\/v1\/me\/offboarding$/,
 ];
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
 // 第 44 批：x-kwl-session = 账号会话令牌（内核从封装文件读出、只附在控制面请求上）

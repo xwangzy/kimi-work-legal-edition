@@ -129,3 +129,10 @@ test("第 73 批（V47，D-308）：同事名单只放行 GET /v1/team/roster �
     assert.equal(cpRelayAllowed({ method: "GET", path: p, headers: H, body: "" }), "cp_path_not_allowed", p);
   }
 });
+
+test("第 74 批（V48，D-316）：交接计数只放行 POST /v1/me/offboarding 这一条（不带查询串、不带子路径）", () => {
+  assert.equal(cpRelayAllowed({ method: "POST", path: "/v1/me/offboarding", headers: H, body: '{"sole_owner_matters":1,"controller_matters":0}' }), null);
+  for (const p of ["/v1/me/offboarding/", "/v1/me/offboarding?x=1", "/v1/me/offboarding/usr_x", "/v1/me/offboardings", "/v1/me/offboarding/../usage", "/v1/firm/offboarding"]) {
+    assert.equal(cpRelayAllowed({ method: "POST", path: p, headers: H, body: "" }), "cp_path_not_allowed", p);
+  }
+});

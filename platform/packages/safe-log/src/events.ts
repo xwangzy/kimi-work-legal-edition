@@ -91,6 +91,8 @@ export const EVENTS = {
   // 第 73 批（V47，契约 02 §2.1）：同事名单没取成或没采用（fetch_failed = 连不上；cache_used = 改用本机缓存；invalid = 答复格式不对或不是本租户；
   // cache_failed = 本机缓存写不进）；reason 只记控制面通道的原因代码，不记姓名、成员标识与人数
   KERNEL_TEAM_ROSTER: { level: "warn", fields: { outcome: ["fetch_failed", "cache_used", "invalid", "cache_failed"], "reason?": "ident", ...ERR } },
+  // 第 74 批（V48，D-316）：交接计数上报（sent / failed）；reason 为触发原因（startup / timer / change / sync / manual）或控制面通道的原因代码——不记计数、事项与成员
+  KERNEL_HANDOVER_REPORT: { level: "info", fields: { outcome: ["sent", "failed"], reason: "ident" } },
   // 第 73 批（D-309，契约 §2.6）：管理员开通 / 续期同事之间同步——发布了，还是等别的管理员签名；只记已签名人数与门限
   KERNEL_SHARE_RELAY_POLICY: { level: "info", fields: { action: ["enable", "renew"], outcome: ["published", "pending_second_signature"], signatures: "int", threshold: "int" } },
   // 第 72 批（A1 §2.4 T1）：一次控制面同步各段用时（register、五份文档、席位令牌）与结果；first = 启动后首轮（含退避重试）

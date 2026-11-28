@@ -206,7 +206,8 @@ test("Q-5：被团队移出 / 退出团队的成员身份不计入客户行成�
   // 人员行：工作空间项带停用来源（控制台据此不写“另在 N 个团队”）
   const pp = await ops("op_7401", "GET", "/v1/ops/people?q=q5b-b72");
   const p = pp.json.people.find((y: any) => y.aid === x1.account.aid);
-  assert.deepEqual(p.workspaces.map((w: any) => [w.status, w.disabled_by]), [["disabled", "team"]]);
+  // 第 74 批（D-317）：吴律师凭团队邀请注册、没有别的工作空间——被移出时云端为他开了个人工作室（个人在前）
+  assert.deepEqual(p.workspaces.map((w: any) => [w.status, w.disabled_by, w.kind]), [["active", undefined, "personal"], ["disabled", "team", "team"]]);
 });
 
 test("控制台评审：邮箱前缀像手机号 / 证件号（连续 7 位以上数字）时，律所与成员编号改用随机标识，不把号码写进编号", async () => {

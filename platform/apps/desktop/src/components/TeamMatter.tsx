@@ -4,12 +4,13 @@
  * - TeamMark：侧栏、事项列表、输入框事项芯片上的灰色两人记号（带读屏文字，不靠悬停）。
  * - TeamPill：事项头“团队共享 · n 人”胶囊，展开列人，底部“事项成员 →”。
  * - MatterMembersPanel：事项“⋯ → 事项成员”页——负责人加同事、改角色、原位两步移出；非负责人只读。
+ *   第 74 批（D-314）：右上“⋯ → 把负责人交给…”（TransferOwnerDialog：选同事 → 交出后是一起办 / 只看 → 两步确认；没交完如实写“等对方同步一次”）。
  * - AddColleaguesDialog：加同事；个人事项“和同事一起办…”同一个弹窗（二次确认写明不可改回）。
  * 文字口径在 lib/team-matters.ts（纯函数，用例 b73-team-matters-ui）；同事电脑能否接收与第 72 批 shareReadyText 同源。
  * 安全约束不变：成员变更只能由负责人的电脑做（内核核验），管理员不代加。
  */
 import { useEffect, useId, useRef, useState } from "react";
-import { api, matterMembers, team, teamMatters, type Matter, type MatterMembersView, type MatterSync, type TeamRoster } from "../api.ts";
+import { api, matterMembers, team, teamMatters, type Matter, type MatterMemberRow, type MatterMembersView, type MatterSync, type TeamRoster } from "../api.ts";
 import { nav } from "../App.tsx";
 import {
   addResultText,
@@ -43,9 +44,17 @@ import {
   sortMembers,
   syncNotice,
   teamPillText,
+  canTransferOwner,
+  transferCandidates,
+  transferEmptyText,
+  transferErrorText,
+  transferLines,
+  transferResult,
+  TRANSFER_ROLE_OPTIONS,
   type CollabScope,
   type MatterMark,
   type ScopeAvailability,
+  type TransferRoleAfter,
 } from "../lib/team-matters.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { Icon } from "./Icons.tsx";
@@ -404,6 +413,7 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
   initialMsg?: { text: string; tone: "ok" | "warn" } | null;
 }) {
   const [adding, setAdding] = useState(false);
+  const [transferring, setTransferring] = useState(false);
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "warn" } | null>(initialMsg);
   useEffect(() => {
     if (msg?.tone !== "ok") return;
@@ -444,11 +454,14 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
         <h2 id="mm-title" className="h-section mm-title">
           事项成员 <span className="team-count">{counts.active}</span>
         </h2>
-        {manage && (
-          <button type="button" className="btn-ghost btn-sm mm-add" onClick={() => setAdding(true)}>
-            <Icon.plus /> 加同事
-          </button>
-        )}
+        <span className="mm-head-acts">
+          {manage && (
+            <button type="button" className="btn-ghost btn-sm mm-add" onClick={() => setAdding(true)}>
+              <Icon.plus /> 加同事
+            </button>
+          )}
+          {canTransferOwner(view, closed) && <MembersMoreMenu disabled={busy !== null} onTransfer={() => setTransferring(true)} />}
+        </span>
       </div>
       <p className="mm-lead">
         <Icon.lock />
@@ -558,6 +571,23 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
       </ul>
       {!owner && <p className="mm-foot">{ownerHint(rows)}</p>}
       {blockedNote && <p className="mm-foot">{blockedNote}</p>}
+      {transferring && (
+        <TransferOwnerDialog
+          matter={matter}
+          rows={view.members}
+          onClose={() => setTransferring(false)}
+          onDone={(text, tone) => {
+            setTransferring(false);
+            setMsg({ text, tone });
+            notifyDataChanged();
+            onReload();
+          }}
+          onProgress={() => {
+            notifyDataChanged();
+            onReload();
+          }}
+        />
+      )}
       {adding && (
         <AddColleaguesDialog
           mode="add"
@@ -574,6 +604,177 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
         />
       )}
     </section>
+  );
+}
+
+/* ── 第 74 批（D-314）：把负责人交给同事 ── */
+
+/** 事项成员页右上的“⋯”：现在只有一项“把负责人交给…”（每项一句后果，同团队成员表的行尾菜单）；Esc、点外面关闭。 */
+function MembersMoreMenu({ disabled, onTransfer }: { disabled: boolean; onTransfer: () => void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (setOpen(false), btn.current?.focus());
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  return (
+    <span className="mm-more-wrap" ref={wrap}>
+      <button ref={btn} type="button" className="icon-btn tm-more" aria-label="事项成员的更多操作" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((x) => !x)}>
+        {Icon.more()}
+      </button>
+      {open && (
+        <div className="popover mm-more-menu" role="menu" aria-label="事项成员的更多操作">
+          <button
+            type="button"
+            className="menu-row tm-menu-row"
+            role="menuitem"
+            autoFocus
+            onClick={() => {
+              setOpen(false);
+              onTransfer();
+            }}
+          >
+            <span className="menu-row-text">
+              <b>把负责人交给…</b>
+              <small>交出后你是“一起办”或“只看”</small>
+            </span>
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
+
+/**
+ * 把负责人交给同事（D-314）：第一步选同事、选交出后自己是“一起办 / 只看”；第二步写清后果再确认（确定按钮不是默认焦点）。
+ * 对方还没在这个事项里同步过自己的改动时，内核停在“等对方同步一次”——弹窗留着这句和“继续”，本人仍是负责人；关掉后再来一次同样续做。
+ */
+export function TransferOwnerDialog({ matter, rows, onClose, onDone, onProgress }: {
+  matter: Matter;
+  rows: readonly MatterMemberRow[];
+  onClose: () => void;
+  onDone: (text: string, tone: "ok" | "warn") => void;
+  /** 停在“等对方同步一次”时（成员页刷新：对方已是负责人）。 */
+  onProgress?: () => void;
+}) {
+  const candidates = transferCandidates(rows);
+  const [to, setTo] = useState<string>(candidates[0]?.user_id ?? "");
+  const [after, setAfter] = useState<TransferRoleAfter>("editor");
+  const [step, setStep] = useState<"pick" | "confirm" | "waiting">("pick");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [waitText, setWaitText] = useState("");
+  const target = candidates.find((m) => m.user_id === to) ?? null;
+  const who = target ? memberName(target) : "这位同事";
+  const go = async () => {
+    if (!target || busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const r = transferResult(await matterMembers.transferOwner(matter.matter_id, target.user_id, after));
+      if (r.waiting) {
+        setWaitText(r.text);
+        setStep("waiting");
+        onProgress?.();
+      } else onDone(r.text, r.tone);
+    } catch (e) {
+      setErr(transferErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="把负责人交给同事" onClose={onClose}>
+      {step === "pick" &&
+        (candidates.length === 0 ? (
+          <>
+            <p className="confirm-dialog-q">{transferEmptyText(rows)}</p>
+            <div className="modal-actions">
+              <button type="button" className="btn-ghost btn-sm" autoFocus onClick={onClose}>
+                知道了
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mm-xfer-field">
+              <span className="authz-k">交给谁</span>
+              <Select aria-label="交给谁" value={to} onChange={setTo} options={candidates.map((m) => ({ value: m.user_id, label: memberName(m), hint: matterRoleLabel(m.matter_role) }))} />
+            </div>
+            <div className="mm-xfer-field" role="group" aria-label="交出后你是">
+              <span className="authz-k">交出后你是</span>
+              <div className="seg authz-seg" role="radiogroup" aria-label="交出后你是">
+                {TRANSFER_ROLE_OPTIONS.map((o) => (
+                  <button key={o.value} type="button" role="radio" aria-checked={after === o.value} className={`seg-btn${after === o.value ? " on" : ""}`} onClick={() => setAfter(o.value)}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <p className="authz-note">{TRANSFER_ROLE_OPTIONS.find((o) => o.value === after)!.hint}</p>
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn-ghost btn-sm" onClick={onClose}>
+                取消
+              </button>
+              <button type="button" className="btn-primary btn-sm" disabled={!target} onClick={() => setStep("confirm")}>
+                下一步
+              </button>
+            </div>
+          </>
+        ))}
+      {step === "confirm" && (
+        <>
+          <p className="confirm-dialog-q">把负责人交给{who}？</p>
+          <ul className="team-lines">
+            {transferLines(who, after, target?.matter_role === "owner").map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+          {err && (
+            <p className="activate-error" role="alert">
+              {err}
+            </p>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="btn-ghost btn-sm" autoFocus disabled={busy} onClick={() => setStep("pick")}>
+              返回
+            </button>
+            <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void go()}>
+              {busy ? "正在交出…" : `确定交给${who}`}
+            </button>
+          </div>
+        </>
+      )}
+      {step === "waiting" && (
+        <>
+          <div className="mm-notice mm-notice-warn" role="status">
+            <Icon.alert />
+            <span>{waitText}</span>
+          </div>
+          {err && (
+            <p className="activate-error" role="alert">
+              {err}
+            </p>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="btn-ghost btn-sm" autoFocus onClick={() => onDone(waitText, "warn")}>
+              先关闭
+            </button>
+            <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void go()}>
+              {busy ? "正在继续…" : "继续"}
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
   );
 }
 
