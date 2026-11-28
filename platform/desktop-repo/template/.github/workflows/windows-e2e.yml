@@ -60,6 +60,18 @@ on:
         description: "把构建出的 EXE 与摘要回传到预发布"
         type: boolean
         default: true
+      team_invite_code:
+        description: "第 74 批：团队共享两机验收——Mac 上团队负责人“设置 → 团队 → 邀请成员”生成的 16 位团队邀请码（作业里屏蔽）；给了才跑团队步骤（加入团队、申请接收团队共享事项并把核对码作为预发布附件 team-check-<运行编号>.txt 上传、等确认、等事项、核真名、签发、加材料）。方案见 V48 研究记录 16"
+        default: ""
+      team_matter_title:
+        description: "第 74 批：要等的团队共享事项标题（含这段文字即可；与 Mac 上新建的一致）"
+        default: "沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收）"
+      expect_party_name:
+        description: "第 74 批：预览里应出现的当事人真名（多个用顿号分隔；不应是〔自然人·XXXX〕代号）"
+        default: "顾承志、沈嘉禾"
+      team_wait_min:
+        description: "第 74 批：团队步骤每一步等对侧（Mac）的分钟数"
+        default: "60"
 
 permissions:
   contents: write
@@ -111,6 +123,8 @@ jobs:
           $invite = $ev.invite_code
           if ($invite) { Write-Output "::add-mask::$invite"; Write-Output "::add-mask::$($invite -replace '\s', '')" }
           if ($ev.phone) { Write-Output "::add-mask::$($ev.phone)" }
+          # 第 74 批：团队邀请码（16 位，带不带横线都屏蔽）
+          if ($ev.team_invite_code) { Write-Output "::add-mask::$($ev.team_invite_code)"; Write-Output "::add-mask::$($ev.team_invite_code -replace '[\s-]', '')" }
           # 本所识别码（第 60 批：审计建议一并屏蔽）
           if ($ev.firm_code) { Write-Output "::add-mask::$($ev.firm_code)"; Write-Output "::add-mask::$($ev.firm_code -replace '\s', '')" }
           $pw = "Kwl" + [guid]::NewGuid().ToString("N").Substring(0, 16) + "Aa9"
@@ -256,6 +270,83 @@ jobs:
       - name: 检测连接
         if: inputs.entry != 'install-only'
         run: node scripts/e2e/ui.mjs diagnose expect-ok
+      # 第 74 批（V48 D6）：团队共享两机验收（Windows 是成员，Mac 是团队负责人；方案 V48 研究记录 16）。放在双端截图之前，截图里就有团队页与事项成员。
+      # 每步 continue-on-error：没过的写出可读原因（state.json 的 team.steps、失败截图），不依赖它的步骤照常跑；最后“团队共享验收结论”汇总，没全过则作业标红（EXE 照常回传）。
+      - name: 团队共享：凭团队邀请码加入团队
+        id: team_join
+        if: inputs.team_invite_code != '' && inputs.entry != 'install-only'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          KWL_TEAM_INVITE: ${{ inputs.team_invite_code }}
+        run: node scripts/e2e/ui.mjs team-join
+      - name: 团队共享：申请接收团队共享事项（12 位核对码作为预发布附件上传，供 Mac 逐位核对）
+        id: team_req
+        if: steps.team_join.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          node scripts/e2e/ui.mjs team-share-request
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # 只是比对码（不是凭据），但不进日志正文；上传后从证据目录移走
+          $f = Join-Path $env:RUNNER_TEMP "team-check-$env:GITHUB_RUN_ID.txt"
+          Move-Item (Join-Path $env:KWL_E2E_OUT "team-check-code.txt") $f -Force
+          gh release upload $env:TAG $f --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item $f -Force
+          Write-Output "已上传 team-check-$env:GITHUB_RUN_ID.txt：请在 Mac 上运行 mac-peer.mjs（team-confirm-share）核对确认"
+      - name: 团队共享：等 Mac 管理员核对确认这台电脑
+        id: team_confirm
+        if: steps.team_req.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 70
+        env:
+          WAIT_MIN: ${{ inputs.team_wait_min }}
+        run: node scripts/e2e/ui.mjs team-share-await "$WAIT_MIN"
+      - name: 团队共享：等团队共享事项同步到这台电脑
+        id: team_matter
+        if: steps.team_confirm.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 75
+        env:
+          WAIT_MIN: ${{ inputs.team_wait_min }}
+          KWL_TEAM_MATTER_TITLE: ${{ inputs.team_matter_title }}
+        run: node scripts/e2e/ui.mjs team-await-matter "$WAIT_MIN"
+      - name: 团队共享：预览核对当事人真名与“等你复核”（D-326、D-327）
+        id: team_verify
+        if: steps.team_matter.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 75
+        env:
+          WAIT_MIN: ${{ inputs.team_wait_min }}
+          KWL_TEAM_MATTER_TITLE: ${{ inputs.team_matter_title }}
+          KWL_EXPECT_PARTY_NAME: ${{ inputs.expect_party_name }}
+        run: node scripts/e2e/ui.mjs team-verify "$WAIT_MIN"
+      - name: 团队共享：签发负责人交给我的成果
+        id: team_sign
+        # 只要找到了那份成果（核真名没过也找到了）就签：两件事分开判
+        if: steps.team_matter.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: node scripts/e2e/ui.mjs team-sign
+      - name: 团队共享：往团队事项里加一份材料（Mac 核对收到）
+        id: team_mat
+        if: steps.team_matter.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          KWL_TEAM_MATTER_TITLE: ${{ inputs.team_matter_title }}
+          KWL_TEAM_MATERIAL: scripts/e2e/fixtures/T1/补充材料-微信催款截图文字（Windows律师补充）.txt
+        run: node scripts/e2e/ui.mjs team-add-material
+      - name: 团队共享：团队相关页截图（团队页、事项成员、复核页；浅深）
+        if: steps.team_join.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: node scripts/e2e/ui.mjs team-shots win
       # 第 72 批（D-300）：双端统一的实机证据——逐页截图（深浅）+ 窗口 / 设备像素比 / 实际渲染字体；
       # 再以 150% 缩放（--force-device-scale-factor=1.5，与 1080p 笔记本缺省缩放同一渲染比例）重开一次、同样截图，然后恢复 100% 继续后面的步骤
       # 第 74 批（V48 D4，A10）：加 125% 一档；gallery 另记基线核对（对 macOS 表）、主区内容宽度、文字彩边与团队相关页（前置不满足时记跳过）；
@@ -420,6 +511,11 @@ jobs:
           f=$(ls apps/desktop/release/KimiWorkLegal-Setup-*.exe | head -1)
           sha256sum "$f" | sed 's#apps/desktop/release/##' > apps/desktop/release/SHA256-windows.txt
           gh release upload "$TAG" "$f" apps/desktop/release/SHA256-windows.txt --clobber
+      - name: 团队共享验收结论（汇总 state.json 的 team.steps，写 team-report.json）
+        id: team_report
+        if: always() && inputs.team_invite_code != '' && inputs.entry != 'install-only'
+        continue-on-error: true
+        run: node scripts/e2e/ui.mjs team-report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -434,3 +530,8 @@ jobs:
           path: apps/desktop/release/KimiWorkLegal-Setup-*.exe
           if-no-files-found: ignore
           retention-days: 14
+      - name: 团队共享没有全部通过则作业标红（证据与 EXE 已在上面传出）
+        if: always() && steps.team_report.outcome == 'failure'
+        run: |
+          echo "::error::团队共享两机验收没有全部通过：见证据构件 windows-e2e-evidence 里的 team-report.json 与“失败-团队-*.png”"
+          exit 1

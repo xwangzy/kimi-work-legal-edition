@@ -40,3 +40,7 @@ secrets/
 *.p12
 *.pfx
 !packages/**/test/fixtures/*.key.pem
+# 第 74 批（D6）：e2e 证据目录（含团队邀请码、核对码等一次性的码，不入库；需要留档的截图另行整理进研究记录）
+e2e-out/
+e2e-mac/
+e2e-winsim/
