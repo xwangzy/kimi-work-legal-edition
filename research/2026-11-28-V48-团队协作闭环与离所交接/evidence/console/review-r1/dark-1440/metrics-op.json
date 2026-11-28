@@ -1,0 +1,47 @@
+{
+ "ops-25-create-dialog": {
+  "hash": "ops/tenants",
+  "loadMs": 5,
+  "errs": [],
+  "hOverflow": 0,
+  "clipped": [
+   "客户"
+  ],
+  "nClipped": 1,
+  "wideTables": 0,
+  "title": "登录",
+  "height": 1139,
+  "text": "开通客户\n\n先选版本。三种版本都在同一张客户表里管理。\n\n版本\n团队版\n多名成员共用一份额度，按席位计费；开通后发创始开通码给负责人\n律所版\n同团队版；团队共享规则须两位管理员签（门限 2），适合较大的律所\n个人版\n一个人用：律师自助注册即开通，不用运营代开\n取消\n下一步",
+  "dialog": true
+ },
+ "ops-26-create-team-form": {
+  "hash": "ops/tenants",
+  "loadMs": 1,
+  "errs": [
+   "action role:开通客户 failed: locator.click: Timeout 4000ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: '开通客户'"
+  ],
+  "hOverflow": 0,
+  "clipped": [
+   "客户"
+  ],
+  "nClipped": 1,
+  "wideTables": 0,
+  "title": "登录",
+  "height": 1139,
+  "text": "开通团队版\n\n开通后状态为“待开通”，订阅从今天起算；负责人用开通码在客户端登录页“使用开通码”即完成开通。\n\n团队名称\n套餐\n标准\n试用期不计费 · 每席 ¥210 额度\n专业\n试用期不计费 · 每席 ¥525 额度\n旗舰\n试用期不计费 · 每席 ¥1,260 额度\n席位数\n席位 = 能用 AI 的名额；之后可以改\n订阅天数\n客户编号\nten_ 开头，小写字母、数字、下划线或连字符；开通后不可改，会出现在成员与电脑编号里，不要写姓名拼音\n要求账号登录\n开：电脑须有有效的账号登录才能用 AI（停用账号、退出登录约 15 秒内生效）\n\n下一步：开通专员在这家客户的“订阅与账单 → 开通”里发创始开通码。\n\n取消\n开通团队版",
+  "dialog": true
+ },
+ "ops-27-op-team-overview": {
+  "hash": "ops/tenants/ten_hand3",
+  "loadMs": 1,
+  "errs": [],
+  "hOverflow": 0,
+  "clipped": [],
+  "nClipped": 0,
+  "wideTables": 0,
+  "title": "登录",
+  "height": 1033,
+  "text": "开通团队版\n\n开通后状态为“待开通”，订阅从今天起算；负责人用开通码在客户端登录页“使用开通码”即完成开通。\n\n团队名称\n套餐\n标准\n试用期不计费 · 每席 ¥210 额度\n专业\n试用期不计费 · 每席 ¥525 额度\n旗舰\n试用期不计费 · 每席 ¥1,260 额度\n席位数\n席位 = 能用 AI 的名额；之后可以改\n订阅天数\n客户编号\nten_ 开头，小写字母、数字、下划线或连字符；开通后不可改，会出现在成员与电脑编号里，不要写姓名拼音\n要求账号登录\n开：电脑须有有效的账号登录才能用 AI（停用账号、退出登录约 15 秒内生效）\n\n下一步：开通专员在这家客户的“订阅与账单 → 开通”里发创始开通码。\n\n取消\n开通团队版",
+  "dialog": true
+ }
+}
