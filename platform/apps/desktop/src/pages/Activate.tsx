@@ -13,7 +13,7 @@ import { AuthCard, AuthPage, AuthPrivacy, MetaGate } from "../components/AuthShe
 import { PasswordField } from "../components/PasswordField.tsx";
 import { LoginMethodTabs, SmsCodeFields, useLoginMethod, useRegistrationMetaState } from "../components/SmsCodeFields.tsx";
 import { setAsideAutoOpen, setAsideNotice } from "../lib/activate-text.ts";
-import { accountWho, maskPhoneTight, passwordIdOk, checkPassword, codeLengthOk, dayLabel, deviceLine, emailLooksValid, nameLooksValid, notRegisteredActions, phoneLooksValid, phoneNotRegistered, registerCodeLengthOk, registrationFields, resetNextText, roleLabel, saveLoginMethod, smsCodeLooksValid, waitApprovalLead, type AccountDevice, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
+import { accountWho, maskPhoneTight, passwordIdOk, checkPassword, codeLengthOk, dayLabel, deviceLine, emailLooksValid, nameLooksValid, notRegisteredActions, phoneLooksValid, phoneNotRegistered, registerCodeHint, registerCodeLengthOk, registrationFields, resetNextText, roleLabel, saveLoginMethod, smsCodeLooksValid, waitApprovalLead, type AccountDevice, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
 import { fmtTime } from "../lib/labels.ts";
 import { DeviceLimitList } from "../components/DeviceLimitList.tsx";
 import { ResetPasswordForm } from "../components/AccountPanel.tsx";
@@ -664,8 +664,9 @@ function RegisterForm(p: { meta: RegistrationMeta | null; email: string; setEmai
   const codeOn = f.code === "required" || (more && code.trim() !== "");
   const codeLen = code.replace(/[^0-9A-Z]/g, "").length;
   const phoneOn = !skippedPhone && (f.phone === "required" || (f.phone === "optional" && phone.trim() !== ""));
-  // 旧云端只认 20 / 36 位；新云端另认 12 位注册邀请码（凭它开自己的试用律所，所以也要填律所名称）
+  // 旧云端只认 20 / 36 位；新云端另认 12 位注册邀请码（凭它开自己的试用律所，所以也要填律所名称）、16 位团队邀请码（第 74 批 F-1：注册即进团队，不填律所名称）
   const codeOk = f.legacy ? codeLengthOk(code) : registerCodeLengthOk(code);
+  const codeHint = codeOn ? registerCodeHint(code, f.legacy) : null;
   const orgShown = !codeOn || (!f.legacy && codeLen <= 12);
   const step1Ready = phoneLooksValid(phone) && smsCodeLooksValid(smsCode, f.codeLength);
   const ready = emailLooksValid(p.email) && checkPassword(pw, p.email).ok && nameLooksValid(name) && (!codeOn || codeOk) && (!phoneOn || step1Ready);
@@ -787,6 +788,8 @@ function RegisterForm(p: { meta: RegistrationMeta | null; email: string; setEmai
           <label className="field">
             <span>{f.code === "required" ? "邀请码或开通码" : "邀请码或开通码（可不填）"}</span>
             <input className="activate-code auth-input" value={code} onChange={(e) => setCode(groupCode(e.target.value))} placeholder={f.code === "required" ? "邀请码或开通码" : "邀请码或开通码（可不填）"} spellCheck={false} autoComplete="off" />
+            {/* 第 74 批（10a F-1）：位数不对就地说原因（“注册并继续”为什么是灰的）；团队邀请码说清注册后进哪里 */}
+            {codeHint && <span className={codeHint.tone === "bad" ? "field-warn" : "field-note"}>{codeHint.text}</span>}
           </label>
         </>
       ) : null}

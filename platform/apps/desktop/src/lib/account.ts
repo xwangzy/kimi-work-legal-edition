@@ -49,9 +49,25 @@ export function codeLengthOk(code: string): boolean {
   return [20, 36].includes(code.replace(/[^0-9A-Za-z]/g, "").length);
 }
 
-/** 第 62 批：注册时的码——注册邀请码 12 位、开通码 20 位、成员邀请码 36 位（只数字母与数字）。 */
+/**
+ * 第 62 批：注册时的码——注册邀请码 12 位、开通码 20 位、成员邀请码 36 位（只数字母与数字）。
+ * 第 74 批（10a F-1）：另认团队管理员发的团队邀请码 16 位（凭它注册即进入这个团队）。
+ */
 export function registerCodeLengthOk(code: string): boolean {
-  return [12, 20, 36].includes(code.replace(/[^0-9A-Za-z]/g, "").length);
+  return [12, 16, 20, 36].includes(code.replace(/[^0-9A-Za-z]/g, "").length);
+}
+
+/**
+ * 第 74 批（10a F-1）：注册页码框下的一句——位数不对时就地说原因（原来按钮一直灰、不说为什么）；是团队邀请码时说清注册后进哪里。
+ * legacy = 旧云端（只认开通码 20 位、成员邀请码 36 位）。空码不说。纯函数。
+ */
+export function registerCodeHint(code: string, legacy: boolean): { text: string; tone: "bad" | "note" } | null {
+  const n = code.replace(/[^0-9A-Za-z]/g, "").length;
+  if (n === 0) return null;
+  if (legacy) return codeLengthOk(code) ? null : { text: `位数不对（现在 ${n} 位）：开通码 20 位、成员邀请码 36 位（字母与数字，可带连字符）`, tone: "bad" };
+  if (n === 16) return { text: "这是团队邀请码：注册后直接加入邀请你的团队，不另建工作室", tone: "note" };
+  if (registerCodeLengthOk(code)) return null;
+  return { text: `位数不对（现在 ${n} 位）：团队邀请码 16 位、注册邀请码 12 位、开通码 20 位、成员邀请码 36 位（字母与数字，可带连字符）`, tone: "bad" };
 }
 
 /** 中国大陆手机号的粗查（可带 +86、空格与连字符；真正的核对在中软）。 */

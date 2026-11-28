@@ -84,6 +84,8 @@
 .auth-card .pw-toggle { right: 14px; font-size: var(--fs-caption); color: var(--text-secondary); }
 .auth-card .pw-toggle:hover, .auth-card .pw-toggle:focus-visible { color: var(--text-primary); text-decoration: none; }
 .auth-card .field-warn { font-size: var(--fs-meta); }
+/* 第 74 批（10a F-1）：码框下的中性说明（团队邀请码：注册后直接加入团队） */
+.auth-card .field-note { font-size: var(--fs-meta); color: var(--text-secondary); }
 /* 密码规则：只在输入时出现（PasswordField），一行；第 71 批（独立评分区域 1-3）：收起时不再预留一行空白 */
 .auth-card .pw-rules { min-height: 18px; margin: 0; padding: 0 4px; gap: 2px 12px; font-size: var(--fs-meta); }
 .auth-card .pw-rules.idle { display: none; }

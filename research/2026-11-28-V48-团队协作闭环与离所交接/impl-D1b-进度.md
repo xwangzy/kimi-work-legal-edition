@@ -69,8 +69,26 @@
 - `packages/egress-gate/test/cp-relay.test.ts` 新增一条（只放行这一条路径）；`apps/desktop/test/b74-handover-ui.test.ts` D-316 一条。
 - 回归：控制面全部 263 条；内核 `b72-*`、`b73-team-matters`、`member-offboarding`；闸门全部；客户端 `b72-team-ui`、`b73-team-matters-ui`、`b71-console-ia`。
 
-**提交**：见下（第 3 项）。
+**提交**：`e83c5e05`。
 
 **未完成与风险**
 - 计数来自本人电脑：别的电脑（同一人的第二台）各自上报，云端只留最近一次；离线很久的人计数会旧（确认框写出上报时刻）。计数只是提示，不构成权限。
 - 运营控制台网页没有显示这两个计数（只在律师端管理员的确认框里）。
+
+## 3b. 10a F-1 注册页接受团队邀请码（协调方补充，P2）
+
+**问题**：被邀请人在注册第②步“邀请码或开通码”里填管理员发的 16 位团队邀请码，“注册并继续”一直灰、不说原因（`lib/account.ts` 的校验只认 12 / 20 / 36 位）；内核 `account.register` 也只认这三种。
+
+**改了什么**
+- 内核 `services/onboarding.ts` `accountRegister`：码不是开通码 / 成员邀请码 / 注册邀请码时，按 `inviteCodeOf`（16 位字母数字，可小写、可不带连字符）认作团队邀请码 → 发云端现有的 `team_invite_code`（契约 V46 §3.3：主账号直接建在该团队），此时不带律所名称；都不是 → 就地 `validation`（`code_format`）“邀请码的位数不对：团队邀请码 16 位、注册邀请码 12 位、开通码 20 位、成员邀请码 36 位……”。
+- 律师端 `lib/account.ts`：`registerCodeLengthOk` 加 16；新 `registerCodeHint(code, legacy)`：位数不对写“位数不对（现在 n 位）：团队邀请码 16 位、注册邀请码 12 位……”，团队邀请码写“这是团队邀请码：注册后直接加入邀请你的团队，不另建工作室”，旧云端按旧口径（20 / 36）。`pages/Activate.tsx` 注册表单码框下渲染这一句；16 位时不显示律所名称（原有 `codeLen <= 12` 判断）；`styles-auth.css` `.field-note`。“直接输入码”（兑换）照旧只认 20 / 36。
+
+**用例**
+- `packages/kernel/test/b74-invite-register.test.ts`（真实控制面）：位数不对就地拒绝；小写、不带连字符的团队邀请码注册 → 进入邀请人的团队、`workspaces.list` 只有这个团队、云端主账号 `created_via: team_invite` 建在该团队、律所名称没带去；管理员成员表里有他（姓名用邀请上的）。
+- `apps/desktop/test/b74-register-team-code.test.ts`：位数、提示文案（含旧云端）、接线。
+- 回归：`b62-registration-ui`、`b44-account-usage`、`b69-auth-ui`、`b71-auth-polish`、`b63-phone-login-ui`（客户端）；`onboarding*`、`b62-registration-account`（内核）。
+
+**提交**：见下（第 3b 项）。
+
+**未完成与风险**
+- 界面没有截图验证（注册页需要待激活的客户端）；旧云端（没有团队邀请的 1.6 及以前）上填 16 位码会照提示说位数不对。
