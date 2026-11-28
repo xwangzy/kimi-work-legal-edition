@@ -1,0 +1,88 @@
+/**
+ * 第 74 批（V48，工作线戊，A9 §5）：运营控制台“客户”页的只读聚合——每家客户“要处理的事”。
+ *
+ * 只从已有状态推导，不写任何状态、不改计费口径与路由；路由与鉴权在 server.ts（GET /v1/ops/customers，tenant.read）。
+ * 本文件只放纯函数（输入是一行客户的事实，输出是要处理的事），便于用例直接核对口径。
+ */
+
+/** 客户版本：个人版（个人空间）、团队版、律所版（团队共享门限 2，D-307～D-312） */
+export type CustomerEdition = "personal" | "team" | "firm";
+export const EDITION_LABEL: Record<CustomerEdition, string> = { personal: "个人版", team: "团队版", firm: "律所版" };
+export const editionOf = (kind: "personal" | "team", edition: string | undefined): CustomerEdition => (kind === "personal" ? "personal" : edition === "firm" ? "firm" : "team");
+
+/**
+ * 要处理的事（代码稳定，界面据此写说法与动作）：
+ * - activation_code_missing  运营开通、待开通、没有可用的创始开通码（开通专员要发码）
+ * - activation_pending       运营开通、码已发、等负责人在电脑上用码开通
+ * - first_login_pending      自助注册 / 升级的工作空间还没在电脑上登录过（不是故障：第一次登录即开通；只作提示，不计入待办）
+ * - seats_short              有有效成员占不到席位，且没有空席（这些人用不了 AI）
+ * - devices_pending          有新电脑等团队管理员批准
+ * - alerts_open              有未确认的告警
+ * - paused                   额度用完或到上限，AI 已暂停
+ * - expiring                 订阅 30 天内到期
+ * - expired                  订阅已到期（不签发用 AI 的凭证）
+ * - members_locked           有成员登录被锁定（失败次数过多）
+ */
+export type NeedCode = "activation_code_missing" | "activation_pending" | "first_login_pending" | "seats_short" | "devices_pending" | "alerts_open" | "paused" | "expiring" | "expired" | "members_locked";
+export type NeedLevel = "danger" | "warn" | "info";
+export interface Need {
+  code: NeedCode;
+  level: NeedLevel;
+  /** 涉及的数量（人数、台数、条数、天数）；没有数量的为 null */
+  count: number | null;
+}
+export interface CustomerFacts {
+  kind: "personal" | "team";
+  status: "active" | "pending" | "expired" | "terminated";
+  created_via: string;
+  paused: unknown;
+  alerts_open: number;
+  subscription_until: string;
+  seats: number;
+  seats_used: number;
+  /** 有效成员身份数 */
+  member_count: number;
+  pending_joins: number;
+  locked_members: number;
+  founder_codes_open: number;
+}
+const DAY_MS = 86_400_000;
+/** 有效成员里没占席的人数（个人版不讲席位，恒为 0） */
+export const unseatedOf = (f: Pick<CustomerFacts, "kind" | "member_count" | "seats_used">): number => (f.kind === "personal" ? 0 : Math.max(0, f.member_count - f.seats_used));
+
+export function customerNeeds(f: CustomerFacts, now: number): Need[] {
+  const out: Need[] = [];
+  const push = (code: NeedCode, level: NeedLevel, count: number | null = null) => out.push({ code, level, count });
+  if (f.status === "terminated") return out;
+  if (f.status === "pending") {
+    if (f.created_via === "ops") f.founder_codes_open > 0 ? push("activation_pending", "info", f.founder_codes_open) : push("activation_code_missing", "warn");
+    else push("first_login_pending", "info");
+  }
+  if (f.paused) push("paused", "danger");
+  if (f.status === "expired") push("expired", "warn");
+  const left = Date.parse(f.subscription_until) - now;
+  if (f.status !== "expired" && Number.isFinite(left) && left > 0 && left < 30 * DAY_MS) push("expiring", "info", Math.ceil(left / DAY_MS));
+  const unseated = unseatedOf(f);
+  if (unseated > 0 && f.seats - f.seats_used <= 0) push("seats_short", "warn", unseated);
+  if (f.pending_joins > 0) push("devices_pending", "warn", f.pending_joins);
+  if (f.alerts_open > 0) push("alerts_open", "warn", f.alerts_open);
+  if (f.locked_members > 0) push("members_locked", "info", f.locked_members);
+  return out;
+}
+
+/** 汇总给“要处理的事”一排信号：只数客户家数（一家多条同类只算一家）；first_login_pending 只作提示，单列 */
+export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "seats" | "devices" | "paused" | "expiring" | "expired" | "alerts" | "locked" | "first_login", number> {
+  const has = (r: { needs: Need[] }, ...codes: NeedCode[]) => r.needs.some((n) => codes.includes(n.code));
+  const count = (...codes: NeedCode[]) => rows.filter((r) => has(r, ...codes)).length;
+  return {
+    activation: count("activation_code_missing", "activation_pending"),
+    seats: count("seats_short"),
+    devices: count("devices_pending"),
+    paused: count("paused"),
+    expiring: count("expiring"),
+    expired: count("expired"),
+    alerts: count("alerts_open"),
+    locked: count("members_locked"),
+    first_login: count("first_login_pending"),
+  };
+}

@@ -65,6 +65,7 @@ import { canonicalJson, signAlgOfPublicKey, verifyBytes, verifyDeviceCertificate
 import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, type CpPermission, type PlatformRole } from "./rbac.ts";
+import { customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated } from "./ops-customers.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -3764,6 +3765,38 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       };
     if (method === "GET" && p === "/v1/ops/tenants")
       return { ...read("tenant.list", () => null), run: (_b, who) => ({ tenants: [...tenants.values()].filter((t) => { const k = qs.get("kind"); return k !== "personal" && k !== "team" ? true : kindOf(t) === k; }).sort((a, b) => b.created_at.localeCompare(a.created_at)).map((t) => trimTenantRow(tenantRow(t), who.perms)), hidden: who.perms.includes("billing.read") ? [] : ["billing"] }) };
+    // 第 74 批（A9 §5）：客户页的只读聚合——客户行 + 版本 + 负责人 + 要处理的事（ops-customers.ts）；联系人按 account.read、金额按 billing.read 裁剪
+    if (method === "GET" && p === "/v1/ops/customers")
+      return {
+        ...read("customer.list", () => null),
+        run: (_b, who) => {
+          const t0 = now();
+          const canAcc = who.perms.includes("account.read");
+          const rows = [...tenants.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((t) => {
+            const row = tenantRow(t);
+            const mine = [...accounts.values()].filter((a) => a.tid === t.tid);
+            const live = mine.filter((a) => a.status === "active");
+            const admins = live.filter((a) => a.role === "admin").sort((x, y) => x.created_at.localeCompare(y.created_at));
+            const c = kindOf(t) === "personal" ? (mine[0] ?? null) : (admins[0] ?? null);
+            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length };
+            const edition = customerEdition(row.kind, row.edition);
+            return {
+              ...trimTenantRow(row, who.perms),
+              edition_kind: edition,
+              edition_label: EDITION_LABEL[edition],
+              contact: c && canAcc ? { aid: c.aid, person: primaryOf(c).aid, name: c.name, phone_masked: phoneOfPerson(c)?.masked ?? null, status: c.status } : null,
+              admins: admins.length,
+              pending_joins: f.pending_joins,
+              unseated: customerUnseated(f),
+              locked_members: f.locked_members,
+              founder_codes_open: f.founder_codes_open,
+              needs: customerNeeds(f, t0),
+            };
+          });
+          const by = (k: string) => rows.filter((r) => r.edition_kind === k).length;
+          return { customers: rows, summary: { total: rows.length, by_edition: { personal: by("personal"), team: by("team"), firm: by("firm") }, needs: needsSummary(rows) }, hidden: [...(who.perms.includes("billing.read") ? [] : ["billing"]), ...(canAcc ? [] : ["accounts"])] };
+        },
+      };
     const m = /^\/v1\/ops\/tenants\/([A-Za-z0-9_-]{1,64})(?:\/(.+))?$/.exec(p);
     if (!m) return null;
     const tid = m[1]!;
