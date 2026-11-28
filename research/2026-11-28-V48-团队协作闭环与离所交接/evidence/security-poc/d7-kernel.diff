@@ -1,0 +1,964 @@
+diff --git a/platform/packages/kernel/src/api/index.ts b/platform/packages/kernel/src/api/index.ts
+index bf8fa29d..4372e516 100644
+--- a/platform/packages/kernel/src/api/index.ts
++++ b/platform/packages/kernel/src/api/index.ts
+@@ -74,7 +74,9 @@ import type { MatterTokenStore } from "../egress/matter-tokens.ts";
+ import { upstreamTransport, type KernelGate } from "../egress/kernel-gate.ts";
+ import { applyStructuredPatches, registerCleanCopy } from "../services/structured-patch.ts";
+ import { authorizationStateOf, basisCompleteOf, dataLevelOf, parseBasis, BASIS_KEYS } from "../egress/gate-host.ts";
+-import { AI_NOTICE_VERSION, AI_SUBPROCESSORS, AUTHORIZATION_AUDIT_ACTION, BASIS_SOURCES, NEEDS_REF_REASON, authorizationHistory, dataFlowsFor, noticeVersionFor, NOTICE_RECONFIRM_REASON, normalizeRef, subprocessorsFor, type BasisSource, type DataFlowEntry } from "../services/ai-authorization.ts";
++import { egressRecordForeign, localEgressSql } from "../services/egress-origin.ts";
++import { currentShareBasis, insertShareBasis, normalizeShareBasis, SHARE_BASIS_AUDIT_ACTION, shareBasisAuditDetail, shareBasisHistory, shareBasisViewOf, type ShareBasisInput, type ShareBasisView } from "../services/share-basis.ts";
++import { AI_NOTICE_VERSION, AI_SUBPROCESSORS, AUTHORIZATION_AUDIT_ACTION, BASIS_SOURCES, NEEDS_REF_REASON, authorizationHistory, dataFlowsFor, noticeCovered, noticeVersionFor, NOTICE_RECONFIRM_REASON, normalizeRef, subprocessorsFor, type BasisSource, type DataFlowEntry } from "../services/ai-authorization.ts";
+ import type { EgressApprovalStore } from "../services/egress-approvals.ts";
+ import type { QaChatService } from "../services/qa-chat.ts";
+ import type { KapAgentClient, KapMatterPolicy } from "../executor/kap-agent-client.ts";
+@@ -610,7 +612,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+     tenantId: string,
+     userId: string,
+     matter: { matter_id: string; collab_scope: string } | null = null,
+-  ): { engagement_terms: boolean; default_ref: string | null; updated_at: string | null; subprocessors: { version: string; items: readonly { name: string; role: string }[] }; scope?: string; data_flows?: DataFlowEntry[] } {
++  ): { engagement_terms: boolean; default_ref: string | null; updated_at: string | null; subprocessors: { version: string; items: readonly { name: string; role: string }[] }; scope?: string; data_flows?: DataFlowEntry[]; share_basis?: ShareBasisView | null } {
+     const r = db.get<{ engagement_terms: number; default_ref: string | null; updated_at: string }>(
+       `SELECT engagement_terms, default_ref, updated_at FROM user_ai_authorization WHERE tenant_id = ? AND user_id = ?`,
+       [tenantId, userId],
+@@ -618,7 +620,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+     const base = { engagement_terms: r?.engagement_terms === 1, default_ref: r?.default_ref ?? null, updated_at: r?.updated_at ?? null };
+     // 第 73 批（P2-3）：给了事项时按事项范围给次处理者清单与数据去向（团队共享事项：同事电脑上也有、中软保存加密副本）
+     if (!matter) return { ...base, subprocessors: AI_SUBPROCESSORS };
+-    return { ...base, subprocessors: subprocessorsFor(matter.collab_scope), scope: matter.collab_scope, data_flows: dataFlowsOf(matter.matter_id, matter.collab_scope) };
++    // 第 74 批（D-324）：团队共享事项另带共享依据（授权卡“选团队共享时已发生”一段的一行；不是 AI 授权的一部分）
++    const sb = shareBasisOf(matter.matter_id, matter.collab_scope, { tenantId, userId });
++    return { ...base, subprocessors: subprocessorsFor(matter.collab_scope), scope: matter.collab_scope, data_flows: dataFlowsOf(matter.matter_id, matter.collab_scope), ...(sb ? { share_basis: sb.current } : {}) };
+   }
+ 
+   /** 事项的数据去向（P2-3）：团队共享事项带“本所同事 n 人”（除本人外在册的事项成员，不含节点服务成员）。 */
+@@ -631,6 +635,39 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+     return dataFlowsFor(scope, n, ai);
+   }
+ 
++  /** 第 74 批：同事电脑上写的去向记录——发起那个任务的同事（显示“某某的任务”）。 */
++  function foreignByName(runId: string | null): string | null {
++    if (!runId) return null;
++    const by = db.get<{ created_by: string }>(`SELECT created_by FROM runs WHERE run_id = ?`, [runId])?.created_by;
++    return by ? displayNameOf(by, null) : null;
++  }
++
++  /**
++   * 第 74 批（D-324）：团队共享事项的共享依据——当前一条（没有为 null）与历史（新的在前），记录人按成员姓名。
++   * 只有团队共享事项有这一项（个人事项返回 undefined，界面不出现）。
++   */
++  function shareBasisOf(matterId: string, scope: string | null | undefined, id?: Identity): { current: ShareBasisView | null; history: ShareBasisView[] } | undefined {
++    if (scope !== CollabScope.team) return undefined;
++    // 记录人姓名：同事名单里的姓名优先（同事电脑上的用户行可能只有编号式的名字，11-28 实拍），只读本机缓存、不联网
++    const roster = id ? cachedRoster(id) : null;
++    const nameOf = (u: string) => roster?.members.find((m) => m.user_id === u)?.name ?? displayNameOf(u, null);
++    const history = shareBasisHistory(db, matterId).map((r) => shareBasisViewOf(r, nameOf));
++    return { current: history[0] ?? null, history };
++  }
++
++  /** 共享依据入参（没有缺省：不给依据或依据不在三项之内即拒绝；“其他”须写说明）。 */
++  function shareBasisParam(v: unknown): ShareBasisInput {
++    const n = normalizeShareBasis(v);
++    if (!n.ok) throw validation(n.message, { reason: "share_basis_invalid" });
++    return n.value;
++  }
++
++  /** 记下共享依据的签名审计（事项操作记录：依据类型明文，说明与出处只记摘要）。在写入共享依据的事务之后调用。 */
++  function auditShareBasis(id: Identity, matterId: string): void {
++    const cur = currentShareBasis(db, matterId);
++    if (cur) audit(db, id, SHARE_BASIS_AUDIT_ACTION, "matter", matterId, shareBasisAuditDetail(cur), keyctx);
++  }
++
+   /** 律师本人看过的“首次使用 AI 数据去向告知”版本（迁移 0072）。 */
+   function aiNoticeOf(tenantId: string, userId: string): { version: string; acked_version: string | null; acked_at: string | null; needs_ack: boolean; subprocessors: typeof AI_SUBPROCESSORS } {
+     const r = db.get<{ version: string; acked_at: string }>(`SELECT version, acked_at FROM user_ai_notice WHERE tenant_id = ? AND user_id = ?`, [tenantId, userId]);
+@@ -666,7 +703,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       if (source === "engagement_terms") throw validation("请写明授权依据的出处：委托合同名称或编号、条款号");
+       throw validation("逐项记录同样须写明授权依据的出处：委托合同条款或客户书面同意的日期与方式");
+     }
+-    // 第 73 批（P2-3）：按事项范围记次处理者清单版本（团队共享事项是另一份清单）
++    // 按事项范围记次处理者清单版本（第 74 批 D-323：团队共享与只有我已是同一份）
+     return { source, ref, notice: noticeVersionFor(scope) };
+   }
+ 
+@@ -687,7 +724,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       basis_source: r.basis_source,
+       basis_ref: r.basis_ref,
+       basis_notice_version: r.basis_notice_version,
+-      current_version: r.basis_notice_version === noticeVersionFor(scope),
++      // 第 74 批（D-323）：当前清单覆盖得了的旧版本（旧团队清单）同样算当前
++      current_version: noticeCovered(r.basis_notice_version),
+       scope: r.scope,
+       data_flows: r.data_flows,
+       recorded_by: displayNameOf(r.recorded_by_id, null),
+@@ -987,6 +1025,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       // 第 73 批（D-307，契约 §2.2）：团队共享——前置（团队空间、律所根证书、非 L3b）与同时加的同事（只认名单里在用的成员）
+       const wanted = teamMembersParam(body.members, id);
+       if (wanted.length > 0 && scope !== CollabScope.team) throw validation("只有团队共享事项才能同时加同事");
++      // 第 74 批（D-324）：设为团队共享时负责人记下的共享依据（界面没有缺省、必选；不是客户授权闸门，也不替代 AI 授权）
++      const shareBasisIn = body.share_basis !== undefined && body.share_basis !== null ? shareBasisParam(body.share_basis) : null;
++      if (shareBasisIn && scope !== CollabScope.team) throw validation("只有团队共享事项才记录共享依据", { reason: "share_basis_personal" });
+       if (scope === CollabScope.team) await assertTeamScopeAllowed(id, { confidentiality: body.confidentiality ?? "normal", consent_status: body.consent_status ?? ConsentStatus.pending });
+       const roster = wanted.length > 0 ? await rosterForMutation(id) : null;
+       const adding = wanted.map((w) => ({ ...w, name: roster ? requireRosterActive(roster, w.user_id).name : displayNameOf(w.user_id, null) }));
+@@ -1062,18 +1103,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+           added.push({ user_id: w.user_id, name: w.name ?? w.user_id, matter_role: w.matter_role, devices_wrapped: r.wrapped, can_receive: canReceiveOf(w.user_id, id) });
+         }
+         if (plan) todosAdded = applyTemplateTodos(db, plan, { tenant_id: id.tenantId, matter_id: matterId, created_by: id.userId });
++        // 第 74 批（D-324）：共享依据与建事项在同一个事务里（负责人设备签名，随事项段同步给成员）
++        if (shareBasisIn) insertShareBasis({ db, keyctx }, { tenantId: id.tenantId, matterId, userId: id.userId, input: shareBasisIn });
+       });
+       audit(db, id, "matter.create", "matter", matterId, plan || basisSource ? sha256Hex(JSON.stringify({ ...(plan ? { template: plan.template.id, todos: todosAdded, deadline: !!plan.deadline } : {}), ...(basisRec ? { basis_source: basisRec.source, basis_notice_version: basisRec.notice, has_ref: !!basisRec.ref } : {}) })) : undefined, keyctx);
+       for (const a of added) audit(db, id, "matter.member_add", "matter", matterId, a.user_id, keyctx);
+       // D-225：授权记录明文留痕（只增不改）
+       if (basisRec) auditAuthorization(id, matterId, basisRec, basisJson, scope);
++      if (shareBasisIn) auditShareBasis(id, matterId);
+       // 事项匿名摘要（阶段 6；经控制面下发网关做二次检查，收敛 D-20）：只有匿名编号与数据级别、端点、依据是否齐备
+       deps.governance?.enqueueSummary(matterId);
+       void deps.controlPlane?.pushSummaries().catch(() => {});
+       return {
+         matter: matterOut(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [matterId])),
+         ...(plan ? { template_applied: { template_id: plan.template.id, todos: todosAdded, deadline: plan.deadline, stance_mismatch: plan.stance_mismatch } } : {}),
+-        ...(scope === CollabScope.team ? { members_added: added.map((a) => ({ ...a, lawyer_note: memberAddedText(a.name, a.devices_wrapped, a.can_receive, matterId) })) } : {}),
++        ...(scope === CollabScope.team ? { members_added: added.map((a) => ({ ...a, lawyer_note: memberAddedText(a.name, a.devices_wrapped, a.can_receive, matterId) })), share_basis: shareBasisOf(matterId, scope, id)?.current ?? null } : {}),
+       };
+     },
+     // 事项模板清单（v9.4 第 22 批）：新建事项时选类型；概览里“推荐的方法”按模板的场景卡 id
+@@ -1202,6 +1246,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       // 案卷文件夹（第 48 批）：本机关联的文件夹（路径只在这台电脑）
+       // D-225：授权记录历史（明文，新的在前）——事项页与签发页的“客户授权”一行据此显示
+       const authHistory = authorizationHistoryOf(matter.matter_id, matter.collab_scope);
++      const shareBasis = shareBasisOf(matter.matter_id, matter.collab_scope, id);
+       return {
+         matter: {
+           ...matterOut(matter),
+@@ -1218,6 +1263,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+           can_write: canWriteMatter(matter.matter_id, id),
+           removed_me: removedFromMatter(matter.matter_id),
+           deleted_by_owner: matter.collab_scope === CollabScope.team && deletedByOwner(matter.matter_id),
++          // 第 74 批（D-324）：团队共享事项的共享依据（没有记录为 null：负责人看到“补记共享依据”，同事看到“负责人还没补记”）
++          ...(matter.collab_scope === CollabScope.team ? { share_basis: shareBasis?.current ?? null, share_basis_history: shareBasis?.history ?? [] } : {}),
+         },
+         documents: docs,
+         runs,
+@@ -1233,6 +1280,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+         throw validation("要改的字段请放在 patch 里：{ matter_id, patch: { … } }", { reason: "patch_missing" });
+       }
+       const body = { ...(p?.patch ?? {}) };
++      // 第 74 批（D-324）：共享依据不是事项列——单独取出（转团队共享时随转换一起记；已是团队共享的补记或更正）
++      const shareBasisRaw = body.share_basis;
++      delete body.share_basis;
+       // 第 73 批（D-307，契约 §2.5）：“谁能看到”只有负责人能改；个人 → 团队须满足团队事项的前置；团队 → 个人不允许（原实现是静默分叉）
+       let toTeam = false;
+       if (body.collab_scope !== undefined) {
+@@ -1245,7 +1295,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+           await assertTeamScopeAllowed(id, { confidentiality: body.confidentiality ?? matter.confidentiality, consent_status: body.consent_status ?? matter.consent_status });
+           toTeam = true;
+         }
+-        if (Object.keys(body).length === 0) return { matter: matterOut(matter), note: "“谁能看到”没有变化" };
++        if (Object.keys(body).length === 0 && (shareBasisRaw === undefined || shareBasisRaw === null)) return { matter: matterOut(matter), note: "“谁能看到”没有变化" };
++      }
++      // 第 74 批（D-324）：共享依据只有负责人能记、只记团队共享事项（含这次转换的）、事项进行中
++      let shareBasisIn: ShareBasisInput | null = null;
++      if (shareBasisRaw !== undefined && shareBasisRaw !== null) {
++        shareBasisIn = shareBasisParam(shareBasisRaw);
++        requireMatterOwner(db, matter.matter_id, id, "只有事项负责人能记录共享依据");
++        if (!toTeam && matter.collab_scope !== CollabScope.team) throw validation("只有团队共享事项才记录共享依据", { reason: "share_basis_personal" });
++        requireActiveMatter(db, matter.matter_id);
++        // 只记共享依据（补记、更正）：不动事项行与策略版本（它不是授权，也不影响 AI 与同步）
++        if (Object.keys(body).length === 0) {
++          db.tx(() => insertShareBasis({ db, keyctx }, { tenantId: id.tenantId, matterId: matter.matter_id, userId: id.userId, input: shareBasisIn! }));
++          auditShareBasis(id, matter.matter_id);
++          return { matter: matterOut(matter), share_basis: shareBasisOf(matter.matter_id, matter.collab_scope, id)?.current ?? null, lawyer_note: "已记下共享依据：同事在数据去向里能看到" };
++        }
+       }
+       // 第 73 批（D-307 补拦截）：已是团队共享的事项不能再设为“客户要求不上云”（strict 或记客户拒绝云端处理 → L3b）——
+       // 同事之间同步要经中软转送加密内容，与客户的要求字面冲突；团队共享又不能改回只有我，所以只能另建一个只有我的事项
+@@ -1374,6 +1438,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+           const anchorer = owners.includes(matter.created_by) ? matter.created_by : (owners[0] ?? null);
+           if (anchorer === keyctx.device.cert.memberId) writeAnchor(chainDeps(id), matter.matter_id);
+         }
++        // 第 74 批（D-324）：共享依据与转团队共享在同一个事务里
++        if (shareBasisIn) insertShareBasis({ db, keyctx }, { tenantId: id.tenantId, matterId: matter.matter_id, userId: id.userId, input: shareBasisIn });
+       });
+       // 审批相关字段（审批策略指纹的组成）变化才作废批准；当事人（词典）变化只影响令牌化，不作废（复核 S5-B18）
+       const APPROVAL_FIELDS = ["confidentiality", "basis", "consent_status", "model_endpoint", "collab_scope", "full_pseudonym"];
+@@ -1389,8 +1455,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       const after = db.get<any>(`SELECT * FROM matters WHERE matter_id = ?`, [matter.matter_id]);
+       // D-225：每次记录或重新确认授权都追加一条明文记录（历史不覆盖）
+       if (basisSourceNext?.v) auditAuthorization(id, matter.matter_id, basisSourceNext.v, after?.basis ?? null, after?.collab_scope ?? scopeAfter);
++      if (shareBasisIn) auditShareBasis(id, matter.matter_id);
+       return {
+         matter: matterOut(after),
++        ...(shareBasisIn ? { share_basis: shareBasisOf(matter.matter_id, scopeAfter, id)?.current ?? null } : {}),
+         note: `关键口径变更已记录（审计事件已入签名链）；策略事件的签发人角色签名在同步阶段接入${basisReopened ? "。改用有第三方处理者的端点后，“转委托与次处理者”已改为待确认，请核实后补录" : ""}`,
+         ...(toTeam ? { lawyer_note: deps.governance?.shareRelayAllowed() ? "已改为团队共享：加进来的同事会收到这个事项（不能再改回只有我）" : "已改为团队共享（不能再改回只有我）。所内开通同事之间同步后，加进来的同事才会收到" } : {}),
+       };
+@@ -3428,13 +3496,15 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+ 
+     // ─── 数据去向（§15.2 egress.records：只读） ───
+     "egress.records": (p, id) => {
++      // 第 74 批：同事电脑上写的记录（团队共享事项经同步收到）带 foreign 与发起人姓名——只读显示，不要求本机核对
++      const mark = (rs: ReturnType<typeof egress.listRecords>) => rs.map((r) => (egressRecordForeign(db, r, keyctx.device.deviceId) ? { ...r, foreign: true, by_name: foreignByName(r.run_id ?? null) } : r));
+       if (p?.run_id) {
+         requireRunAccess(db, String(p.run_id), id);
+-        return { records: egress.listRecords({ runId: String(p.run_id) }) };
++        return { records: mark(egress.listRecords({ runId: String(p.run_id) })) };
+       }
+       if (p?.matter_id) {
+         requireMatterAccess(db, String(p.matter_id), id);
+-        return { records: egress.listRecords({ matterId: String(p.matter_id) }) };
++        return { records: mark(egress.listRecords({ matterId: String(p.matter_id) })) };
+       }
+       throw validation("需要 run_id 或 matter_id");
+     },
+@@ -3443,9 +3513,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       const rows = db.all<{ record_id: string; matter_id: string; run_id: string | null; destination_kind: string; destination_host: string; note: string | null; created_at: string }>(
+         `SELECT e.record_id, e.matter_id, e.run_id, e.destination_kind, e.destination_host, e.note, e.created_at
+            FROM egress_records e JOIN matters m ON m.matter_id = e.matter_id
+-          WHERE e.outcome = 'unknown' AND e.tenant_id = ? ${p?.matter_id ? "AND e.matter_id = ?" : ""}
++          WHERE e.outcome = 'unknown' AND e.tenant_id = ? AND ${localEgressSql("e")} ${p?.matter_id ? "AND e.matter_id = ?" : ""}
+           ORDER BY e.created_at DESC LIMIT 200`,
+-        p?.matter_id ? [id.tenantId, String(p.matter_id)] : [id.tenantId],
++        // 第 74 批：只列这台电脑写的（同事电脑上的结果不明由他在自己电脑上核对）
++        p?.matter_id ? [id.tenantId, keyctx.device.deviceId, keyctx.device.deviceId, String(p.matter_id)] : [id.tenantId, keyctx.device.deviceId, keyctx.device.deviceId],
+       );
+       const visible = rows.filter((r) => {
+         try {
+@@ -3467,10 +3538,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       const recordId = String(p?.record_id ?? "");
+       const resolution = p?.resolution === "confirmed_sent" || p?.resolution === "not_sent" || p?.resolution === "unknown" ? p.resolution : null;
+       if (!resolution) throw validation("resolution 须为 confirmed_sent、not_sent 或 unknown");
+-      const row = db.get<{ matter_id: string; note: string | null; outcome: string }>(`SELECT matter_id, note, outcome FROM egress_records WHERE record_id = ? AND tenant_id = ?`, [recordId, id.tenantId]);
++      const row = db.get<{ matter_id: string; run_id: string | null; note: string | null; outcome: string }>(`SELECT matter_id, run_id, note, outcome FROM egress_records WHERE record_id = ? AND tenant_id = ?`, [recordId, id.tenantId]);
+       if (!row) throw notFound("去向记录不存在");
+       requireMatterAccess(db, row.matter_id, id);
+       requireMatterWriter(db, row.matter_id, id, { allowClosed: true });
++      // 第 74 批：同事电脑上写的记录只读——是否发出只有他的电脑知道，不在这台电脑上登记结论
++      if (egressRecordForeign(db, { record_id: recordId, run_id: row.run_id }, keyctx.device.deviceId)) {
++        throw new DomainError("conflict", "这条记录是同事电脑上发起的任务留下的：是否已发出以他电脑上的记录为准，不用在这台电脑上核对", 409, { reason: "foreign_record" });
++      }
+       if (row.outcome !== "unknown") throw validation("只有结果不明的记录需要对账");
+       const prev = safeJson(row.note);
+       // 已有结论时须显式改判（override），历次结论保留在备注与签名审计链中
+@@ -3579,7 +3654,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+               // 第 04 篇 §5.1：唯一出口的强度如实分级——当前为应用层约束（OS 出站规则为律所 IT 可选加装）
+               sole_exit: "应用层约束",
+               // 结果不明的出站（复核 S4-21）：进入人工对账
+-              unresolved: db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM egress_records WHERE tenant_id = ? AND outcome = 'unknown' AND json_extract(note, '$.reconcile') = 'pending'`, [id.tenantId])?.n ?? 0,
++              // 第 74 批：只数这台电脑写的（同事任务的记录经同步收到，不要求本机核对）
++              unresolved:
++                db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM egress_records e WHERE e.tenant_id = ? AND e.outcome = 'unknown' AND json_extract(e.note, '$.reconcile') = 'pending' AND ${localEgressSql("e")}`, [
++                  id.tenantId,
++                  keyctx.device.deviceId,
++                  keyctx.device.deviceId,
++                ])?.n ?? 0,
+             }
+           : null,
+         // 第 73 批（D-309，契约 §2.6）：同事之间同步到期前 7 天提醒（侧栏与团队页）；没开通、开发形态或还早为 null。
+@@ -3931,6 +4012,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+       const m = mid ? (requireMatterAccess(db, mid, id) as { matter_id: string; collab_scope: string }) : null;
+       return aiAuthorizationOf(id.tenantId, id.userId, m);
+     },
++    /**
++     * 第 74 批（D-324）：补记或更正团队共享事项的共享依据（负责人；事项进行中）。依据没有缺省；“其他”须写说明；出处可空。
++     * 只增不改（历史保留）；写签名审计；随事项段同步给成员（同事只读显示，记录人是这位负责人）。不改授权、不影响同步与 AI。
++     */
++    "matters.share_basis.set": async (p, id) => {
++      const mid = String(p?.matter_id ?? "");
++      requireMatterAccess(db, mid, id);
++      // 先核依据（没给、不在三项之内、“其他”没写说明都在这里拒），再走 matters.update 的负责人、范围与进行中核验
++      shareBasisParam(p?.share_basis);
++      return api["matters.update"]!({ matter_id: mid, patch: { share_basis: p.share_basis } }, id);
++    },
+     "ai_authorization.set": (p, id) => {
+       const hasTerms = p?.engagement_terms !== undefined;
+       const hasRef = p?.default_ref !== undefined;
+@@ -7272,6 +7364,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
+ 
+   const w1 = createW1Api({
+       db,
++      deviceId: keyctx.device.deviceId,
+       tokens: tokens ?? null,
+       approvals: deps.approvals ?? null,
+       qa: deps.qa ?? null,
+diff --git a/platform/packages/kernel/src/api/w1.ts b/platform/packages/kernel/src/api/w1.ts
+index 99ae1b1d..b73b1671 100644
+--- a/platform/packages/kernel/src/api/w1.ts
++++ b/platform/packages/kernel/src/api/w1.ts
+@@ -18,12 +18,15 @@ import type { KapAgentClient, KapMatterPolicy } from "../executor/kap-agent-clie
+ import type { EgressApprovalStore } from "../services/egress-approvals.ts";
+ import { buildApprovalCard, type PendingApproval } from "../services/interaction-cards.ts";
+ import { summarizeEgress } from "../services/egress-summary.ts";
++import { runForeign } from "../services/egress-origin.ts";
+ import type { QaChatService } from "../services/qa-chat.ts";
+ 
+ type Handler = (params: any, id: Identity) => unknown;
+ 
+ export interface W1Deps {
+   db: KernelDb;
++  /** 第 74 批：本机设备编号（同事电脑上发起的任务，去向摘要只读、结果不明不计入“已进入对账”）。 */
++  deviceId?: string;
+   tokens: MatterTokenStore | null;
+   approvals: EgressApprovalStore | null;
+   qa: QaChatService | null;
+@@ -168,7 +171,7 @@ export function createW1Api(d: W1Deps): Record<string, Handler> {
+ 
+     "egress.summary": (p, id) => {
+       const run = d.requireRunAccess(String(p?.run_id ?? ""), id);
+-      return summarizeEgress(d.db, run.run_id);
++      return summarizeEgress(d.db, run.run_id, { foreign: !!d.deviceId && runForeign(d.db, run.run_id, d.deviceId) });
+     },
+ 
+     // 第 47 批：问答可选的模型（与 kernel.status 的 model_choices 同一份）；send 时 route 不在其中即拒绝
+diff --git a/platform/packages/kernel/src/egress/gate-host.ts b/platform/packages/kernel/src/egress/gate-host.ts
+index e083331b..03c423dd 100644
+--- a/platform/packages/kernel/src/egress/gate-host.ts
++++ b/platform/packages/kernel/src/egress/gate-host.ts
+@@ -18,7 +18,7 @@ import type { KernelDb } from "../db.ts";
+ import { liveRunForClaims } from "../identity.ts";
+ import { HIDE_WINDOW, parentHeartbeatEnv, runtimeReady, spawnNodeChild, startParentHeartbeat, windowsSystemEnv } from "../executor/child-env.ts";
+ import { errFields, relayChildStderr, slog } from "@zr-legal/safe-log";
+-import { noticeVersionFor } from "../services/ai-authorization.ts";
++import { noticeCovered } from "../services/ai-authorization.ts";
+ 
+ /**
+  * 独立复核请求的令牌附加 scope（V16 第 41 批）：闸门见到它，整个模型请求只替换已知名单。只有内核给自己发起的复核请求签发
+@@ -99,14 +99,18 @@ export function authorizationStateOf(m: {
+   basis_source?: string | null;
+   basis_ref?: string | null;
+   basis_notice_version?: string | null;
+-  /** 第 73 批（P2-3）：必填——团队共享事项按团队共享的次处理者清单版本核对（漏传会把团队事项按只有我核，故不设可选）。 */
++  /**
++   * 第 73 批（P2-3）：必填——原先团队共享事项按另一份清单版本核对（漏传会把团队事项按只有我核，故不设可选）。
++   * 第 74 批（D-323）：两种范围已是同一份清单、旧团队清单视为已覆盖，这一项不再影响判定；保留必填，调用方的口径不变。
++   */
+   collab_scope: string | null | undefined;
+ }): AuthorizationState {
+   if (!basisCompleteOf(m)) return "pending";
+   if (m.consent_status === "refused") return "valid";
+   if (!parseBasis(m.basis)) return "valid";
+   if (!m.basis_source || !String(m.basis_ref ?? "").trim()) return "needs_ref";
+-  if (m.basis_notice_version !== noticeVersionFor(m.collab_scope)) return "reconfirm";
++  // 第 74 批（D-323）：当前清单覆盖得了的版本（当前版本、范围更宽的旧团队清单）不要求重新确认；为空或别的旧版本须重新确认
++  if (!noticeCovered(m.basis_notice_version)) return "reconfirm";
+   return "valid";
+ }
+ 
+diff --git a/platform/packages/kernel/src/egress/kernel-gate.ts b/platform/packages/kernel/src/egress/kernel-gate.ts
+index f5b58bdc..94840f27 100644
+--- a/platform/packages/kernel/src/egress/kernel-gate.ts
++++ b/platform/packages/kernel/src/egress/kernel-gate.ts
+@@ -9,6 +9,7 @@
+  * - 闸门新识别的令牌条目写回事项令牌表（按事项密钥重算校验）。
+  */
+ import { takeEarlyDigest, type EarlyDigest } from "./runtime-digest.ts";
++import { localEgressSql } from "../services/egress-origin.ts";
+ import { runtimeReady } from "../executor/child-env.ts";
+ import { createHash } from "node:crypto";
+ import { createReadStream, mkdirSync, readFileSync, statSync } from "node:fs";
+@@ -29,6 +30,11 @@ import { checkUpstream, type CpRelayRequest, type CpRelayResult, type DistRelayR
+ 
+ export interface KernelGateDeps {
+   db: KernelDb;
++  /**
++   * 第 74 批：本机设备编号——清扫“未补全的预写”只清这台电脑写的去向记录（同事电脑上的经同步收到、补全在他那边，见 services/egress-origin.ts）。
++   * 不给（只测闸门的用例）时照旧清扫全部。
++   */
++  deviceId?: string;
+   env: NodeJS.ProcessEnv;
+   socketPath: string;
+   entryPath: string;
+@@ -232,9 +238,11 @@ export class KernelGate {
+    */
+   sweepUnresolved(): number {
+     const { db, signer } = this.d;
++    // 第 74 批：只清这台电脑写的（同事任务的记录同步过来时可能正是预写状态；它不是本机发出的，本机也补全不了）
++    const self = this.d.deviceId;
+     const open = db.all<{ record_id: string; tenant_id: string; matter_id: string; note: string | null }>(
+-      `SELECT record_id, tenant_id, matter_id, note FROM egress_records WHERE completed = 0`,
+-      [],
++      `SELECT e.record_id, e.tenant_id, e.matter_id, e.note FROM egress_records e WHERE e.completed = 0${self ? ` AND ${localEgressSql("e")}` : ""}`,
++      self ? [self, self] : [],
+     );
+     for (const r of open) {
+       let note: Record<string, unknown> = {};
+diff --git a/platform/packages/kernel/src/index.ts b/platform/packages/kernel/src/index.ts
+index 5d18c8b8..ba135d57 100644
+--- a/platform/packages/kernel/src/index.ts
++++ b/platform/packages/kernel/src/index.ts
+@@ -389,6 +389,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
+   const approvals = new EgressApprovalStore(db, { deviceId: device.deviceId, signer: device.signer });
+   const gate = new KernelGate({
+     db,
++    deviceId: device.deviceId,
+     env,
+     socketPath: defaultGatePath(config),
+     entryPath: env.ZR_EGRESS_GATE_ENTRY ?? gateEntry,
+diff --git a/platform/packages/kernel/src/migrations/0082_v48_matter_share_basis.sql b/platform/packages/kernel/src/migrations/0082_v48_matter_share_basis.sql
+new file mode 100644
+index 00000000..f92a6e15
+--- /dev/null
++++ b/platform/packages/kernel/src/migrations/0082_v48_matter_share_basis.sql
+@@ -0,0 +1,25 @@
++-- 第 74 批（V48，D-324）：团队共享的“共享依据”（凭什么可以让这几位同事看到全部材料与成果；D-312 独立复核 §4）。
++--
++--   matter_share_basis：把事项设为团队共享（新建时或转换时）、或补记时，负责人记下的依据。只增不改，最新一条为当前依据。
++--     basis       engagement_team 委托合同 / 授权委托书约定由本所律师团队承办；client_consent 已另行告知客户并取得同意；other 其他（必填一句说明）。
++--     note        选“其他”时的说明（至多 100 字）；另两项为 NULL。
++--     ref         出处（合同编号或文件名，至多 60 字；可空）。
++--     recorded_by 记录人（设置它的负责人成员编号）；recorded_at 记录时间。
++--     author_device / author_sig / author_cert  记录它的电脑、对全部字段的设备签名、该电脑的证书（律所根签发）：
++--                 放在事项段“总是附带的行”里（按事项密钥加密），成员电脑原样转发；收到的电脑核验签名、证书成员 = 记录人、记录人是负责人之后才收。
++--   不是客户授权闸门（是否同步由律所规则决定），也不替代 AI 授权；没有依据的团队事项照常同步，界面提示负责人补记。
++--   不加 matters 的列：0.12.0 的内核收到带新列的事项行会整段回滚；新表旧内核直接忽略。删除事项时一并清除；个人事项不记、不出段。
++CREATE TABLE matter_share_basis (
++  record_id     text PRIMARY KEY,
++  matter_id     text NOT NULL REFERENCES matters(matter_id),
++  tenant_id     text NOT NULL,
++  basis         text NOT NULL CHECK (basis IN ('engagement_team', 'client_consent', 'other')),
++  note          text,
++  ref           text,
++  recorded_by   text NOT NULL,
++  recorded_at   text NOT NULL,
++  author_device text NOT NULL,
++  author_sig    text NOT NULL,
++  author_cert   text NOT NULL
++);
++CREATE INDEX matter_share_basis_matter ON matter_share_basis (matter_id, recorded_at);
+diff --git a/platform/packages/kernel/src/services/ai-authorization.ts b/platform/packages/kernel/src/services/ai-authorization.ts
+index f4738034..1e389227 100644
+--- a/platform/packages/kernel/src/services/ai-authorization.ts
++++ b/platform/packages/kernel/src/services/ai-authorization.ts
+@@ -3,12 +3,13 @@
+  *
+  * 授权依据是“每一份委托合同”或客户单独的书面同意，不是律师个人的一次声明：每个事项记录可核对的出处（basis_ref）、
+  * 记录时告知客户的 AI 次处理者清单版本（basis_notice_version）。次处理者清单变更（版本号变化）后，
+- * 按旧清单记录的事项须重新确认——模型推理在内核、闸门、宿主与网关摘要里同一口径拦下；版本为空的旧事项不拦（兼容已有数据）。
++ * 按当前清单覆盖不了的旧清单记录的事项须重新确认（noticeCovered；版本为空的同样须重新确认，D-225）——
++ * 模型推理在内核、闸门、宿主与网关摘要里同一口径拦下（egress/gate-host.ts authorizationStateOf）。
+  *
+  * 本模块只放常量与纯函数（另有只读审计表的 authorizationHistory，D-225），闸门（egress/gate-host.ts）、内核接口与事项归档共用。
+  */
+ 
+-/** AI 次处理者清单：随版本号一起告知客户；清单内容或角色变化时须换新版本号。 */
++/** AI 次处理者清单：随版本号一起告知客户；清单内容或角色变化时须换新版本号。团队共享事项与只有我的事项是同一份（第 74 批 D-323）。 */
+ export const AI_SUBPROCESSORS = {
+   version: "sp-2026-11",
+   items: [
+@@ -18,28 +19,36 @@ export const AI_SUBPROCESSORS = {
+ } as const;
+ 
+ /**
+- * 第 73 批（V47，P2-3）：团队共享事项的次处理者清单——中软除了转发 AI 请求，还经同事之间同步保存加密副本。
+- * 与只有我的事项分开记版本：按只有我的清单记录的授权，转成团队共享后须按这一份重新确认（授权覆盖范围变了）。
+- * 角色原话与开通“同事之间同步”的确认框一致（服务方打不开）。
+- * 第 74 批（D-320，Q-J）：负责人删除团队共享事项时一并删除中软上的加密副本——原来写“本机删除事项不会删除中软上的加密副本”，
+- * 改为新行为是**收窄**（中软保存得更少），只改说明、不换清单版本号（换了会让所有团队共享事项都“授权须重新确认”）。
++ * 第 73 批（V47，P2-3）曾给团队共享事项另记一份清单 sp-2026-11-team（把“同事之间同步时保存加密副本”写进了 AI 次处理者）。
++ * 第 74 批（D-323，D-312 独立复核）：同事之间同步与 AI 数据处理是两件事——撤回 AI 授权不停同步，转团队共享也不改变 AI 处理。
++ * 团队共享事项的 AI 次处理者清单回到与只有我相同；中软保存加密副本改写为“同事之间同步的服务方”（SHARE_SYNC_SERVICE），
++ * 只出现在共享依据与数据去向的“选团队共享时已发生”一段，不进 AI 授权记录。
++ * 按旧团队清单记录的授权覆盖的范围比现在宽（收窄）：视为已覆盖，不要求重新确认（noticeCovered）。
+  */
+-export const AI_SUBPROCESSORS_TEAM = {
+-  version: "sp-2026-11-team",
+-  items: [
+-    { name: "中软国际", role: "云端转发 AI 请求，不保存内容；同事之间同步时保存加密副本，打不开内容；负责人删除事项时一并删除" },
+-    { name: "月之暗面", role: "Kimi 模型推理" },
+-  ],
+-} as const;
++export const LEGACY_TEAM_NOTICE_VERSION = "sp-2026-11-team";
++
++/** 当前清单覆盖得了的已记录版本（当前版本本身，以及范围比它宽的旧版本）。 */
++const COVERED_NOTICE_VERSIONS: ReadonlySet<string> = new Set([AI_SUBPROCESSORS.version, LEGACY_TEAM_NOTICE_VERSION]);
++
++/** 记录时的次处理者清单版本是否被当前清单覆盖（不必重新确认）。为空（未记版本）不算覆盖。纯函数。 */
++export function noticeCovered(version: string | null | undefined): boolean {
++  return typeof version === "string" && COVERED_NOTICE_VERSIONS.has(version);
++}
++
++/**
++ * 同事之间同步的服务方（D-323）：选团队共享时就已发生（律所开通同事之间同步），不是 AI 次处理者、不受单个事项的 AI 授权约束。
++ * 角色原话与开通“同事之间同步”的确认框一致（服务方打不开）；第 74 批（D-320）负责人删除团队共享事项时一并删除。
++ */
++export const SHARE_SYNC_SERVICE = { name: "中软国际", role: "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项时一并删除" } as const;
+ 
+ export type CollabScopeLike = string | null | undefined;
+ 
+-/** 事项范围对应的次处理者清单（团队共享 / 只有我）。 */
+-export function subprocessorsFor(scope: CollabScopeLike): { version: string; items: readonly { name: string; role: string }[] } {
+-  return scope === "team" ? AI_SUBPROCESSORS_TEAM : AI_SUBPROCESSORS;
++/** 事项范围对应的 AI 次处理者清单：第 74 批（D-323）起团队共享与只有我相同（参数保留，调用方不必改）。 */
++export function subprocessorsFor(_scope: CollabScopeLike): { version: string; items: readonly { name: string; role: string }[] } {
++  return AI_SUBPROCESSORS;
+ }
+ 
+-/** 事项范围对应的“当前”次处理者清单版本（授权记录按它判断是否须重新确认）。 */
++/** 事项范围对应的“当前”次处理者清单版本（新记录按它记；已记录的按 noticeCovered 判断是否须重新确认）。 */
+ export function noticeVersionFor(scope: CollabScopeLike): string {
+   return subprocessorsFor(scope).version;
+ }
+@@ -61,7 +70,7 @@ export interface DataFlowEntry {
+ 
+ /**
+  * 事项的数据去向（P2-3）：只有我的事项——案卷只存这台电脑；团队共享事项——同事电脑上也有（经加密同步到事项成员的电脑）、
+- * 中软保存加密副本（打不开；负责人删除事项时一并删除——第 74 批 D-320）。colleagues = 除本人外的在册事项成员数（不知道为 null）。纯函数。
++ * 中软作为同事之间同步的服务方保存加密副本（打不开；负责人删除事项时一并删除——第 74 批 D-320、D-323）。colleagues = 除本人外的在册事项成员数（不知道为 null）。纯函数。
+  */
+ export function dataFlowsFor(scope: CollabScopeLike, colleagues: number | null = null, ai: { endpoint?: string | null; level?: string | null } | null = null): DataFlowEntry[] {
+   const base: DataFlowEntry[] =
+@@ -76,7 +85,8 @@ export function dataFlowsFor(scope: CollabScopeLike, colleagues: number | null =
+             text: colleagues === 0 ? "经加密同步到之后加进来的同事电脑；他们电脑上也会有材料与成果" : `经加密同步到事项成员的电脑${colleagues !== null ? `（本所同事 ${colleagues} 人）` : ""}；他们电脑上也有材料与成果`,
+             when: "on_team_share",
+           },
+-          { key: "zr_relay", label: "中软", text: "保存加密副本，打不开内容；负责人删除事项时一并删除", when: "on_team_share" },
++          // 第 74 批（D-323）：中软在这里是“同事之间同步的服务方”，不是 AI 次处理者
++          { key: "zr_relay", label: "中软", text: SHARE_SYNC_SERVICE.role, when: "on_team_share" },
+         ];
+   const f = aiForwardOf(ai);
+   return f ? [...base, f] : base;
+@@ -160,10 +170,10 @@ export function authorizationHistory(db: { all<T>(sql: string, params?: unknown[
+   return out;
+ }
+ 
+-/** 事项的授权记录是否按旧的次处理者清单（版本非空且不等于这个事项范围的当前版本）。版本为空（此前的事项、未记来源）不算。 */
++/** 事项的授权记录是否按旧的次处理者清单（版本非空且当前清单覆盖不了；第 74 批 D-323：旧团队清单视为已覆盖）。版本为空（此前的事项、未记来源）不算。 */
+ export function basisNoticeStale(m: { basis_notice_version?: string | null; collab_scope?: CollabScopeLike }): boolean {
+   const v = m.basis_notice_version;
+-  return typeof v === "string" && v !== "" && v !== noticeVersionFor(m.collab_scope);
++  return typeof v === "string" && v !== "" && !noticeCovered(v);
+ }
+ 
+ /** 出处文字规整：去首尾空白，空串为 null；非字符串、超长返回错误说明（调用方抛 validation）。 */
+diff --git a/platform/packages/kernel/src/services/egress-origin.ts b/platform/packages/kernel/src/services/egress-origin.ts
+new file mode 100644
+index 00000000..805420b9
+--- /dev/null
++++ b/platform/packages/kernel/src/services/egress-origin.ts
+@@ -0,0 +1,32 @@
++/**
++ * 去向记录是不是这台电脑写的（第 74 批；D5a 两机复现的既有问题）。
++ *
++ * 团队共享事项的去向记录（egress_records）随事项段同步给成员——同事在事项里发起的任务，他电脑上的去向记录也会到我这里，只读显示。
++ * 修前：同事的任务还在跑时导出的记录是“预写、还没补全”（completed = 0）；补全只改他本机那一行、不再随同步发出（去向记录只增，
++ * 摄取是 INSERT OR IGNORE）。我的内核启动时清扫“未补全的预写”（KernelGate.sweepUnresolved）把这些同事的记录也标成“结果不明、待核对”，
++ * 侧栏于是写“有联网记录需要核对”、事项与任务的数据去向里出现“请逐条核实”——而这些记录不是我发出的，我也无从核对。
++ *
++ * 判定（与 services/matter-folder.ts 的 LOCAL_ORIGIN 同一做法）：经同步收到的去向记录在 sync_row_origin 里记着别的电脑（摄取时记下）；
++ * 升级前已收到、没记来源的，按它所属任务的来源判断（任务行收到时一向记来源）。两者都不是别的电脑 = 这台电脑写的。
++ * 只有这台电脑写的才清扫、计数、要求核对；同事电脑上的只读显示，结果以他电脑上的为准。
++ */
++import type { KernelDb } from "../db.ts";
++
++/** SQL 条件：别名 a 的去向记录是这台电脑写的（两个占位参数，都填本机设备编号）。 */
++export function localEgressSql(a: string): string {
++  return (
++    `NOT EXISTS (SELECT 1 FROM sync_row_origin o WHERE o.table_name = 'egress_records' AND o.row_pk = ${a}.record_id AND o.origin_device <> ?)` +
++    ` AND NOT EXISTS (SELECT 1 FROM sync_row_origin o WHERE o.table_name = 'runs' AND o.row_pk = ${a}.run_id AND o.origin_device <> ?)`
++  );
++}
++
++/** 一条去向记录是不是同事电脑上写的（经同步收到）。 */
++export function egressRecordForeign(db: KernelDb, rec: { record_id: string; run_id?: string | null }, selfDevice: string): boolean {
++  if (db.get(`SELECT 1 AS x FROM sync_row_origin WHERE table_name = 'egress_records' AND row_pk = ? AND origin_device <> ?`, [rec.record_id, selfDevice])) return true;
++  return !!rec.run_id && runForeign(db, rec.run_id, selfDevice);
++}
++
++/** 任务是不是同事电脑上发起的（任务行经同步收到时记着来源电脑）。 */
++export function runForeign(db: KernelDb, runId: string, selfDevice: string): boolean {
++  return !!db.get(`SELECT 1 AS x FROM sync_row_origin WHERE table_name = 'runs' AND row_pk = ? AND origin_device <> ?`, [runId, selfDevice]);
++}
+diff --git a/platform/packages/kernel/src/services/egress-summary.ts b/platform/packages/kernel/src/services/egress-summary.ts
+index 0987298f..1e0d046d 100644
+--- a/platform/packages/kernel/src/services/egress-summary.ts
++++ b/platform/packages/kernel/src/services/egress-summary.ts
+@@ -15,6 +15,8 @@ export interface EgressSummary {
+   exec: { runs: number };
+   blocked: { purpose: string; reason: string; at: string }[];
+   unresolved: number;
++  /** 第 74 批：同事电脑上发起的任务（团队共享事项经同步收到）——记录只读，结果不明的不计入 unresolved、不要求本机核对。 */
++  foreign?: boolean;
+   sentence: string;
+ }
+ 
+@@ -45,7 +47,7 @@ function json<T>(s: string | null | undefined, d: T): T {
+   }
+ }
+ 
+-export function summarizeEgress(db: KernelDb, runId: string): EgressSummary {
++export function summarizeEgress(db: KernelDb, runId: string, opts: { foreign?: boolean } = {}): EgressSummary {
+   const rows = db.all<RecordRow>(
+     `SELECT destination_kind, destination_host, chars, segments, pseudonym_counts, doc_refs, note, outcome, created_at FROM egress_records WHERE run_id = ? ORDER BY created_at`,
+     [runId],
+@@ -66,7 +68,8 @@ export function summarizeEgress(db: KernelDb, runId: string): EgressSummary {
+   for (const r of rows) {
+     const note = json<Record<string, any>>(r.note, {});
+     const purpose = String(note.purpose ?? (r.destination_kind in MODEL_DEST ? "model" : ""));
+-    if (r.outcome === "unknown") s.unresolved += 1;
++    // 第 74 批：同事电脑上的任务——它的结果不明只有他的电脑能核对，这里不计
++    if (r.outcome === "unknown" && !opts.foreign) s.unresolved += 1;
+     if (r.outcome === "blocked") {
+       s.blocked.push({ purpose, reason: String(note.reason ?? ""), at: r.created_at });
+       if (purpose === "search") s.search.blocked += 1;
+@@ -102,6 +105,10 @@ export function summarizeEgress(db: KernelDb, runId: string): EgressSummary {
+   s.fetch.domains = [...domains];
+   s.exec.runs = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM run_events WHERE run_id = ? AND type = 'agent.exec.finished'`, [runId])?.n ?? 0;
+   s.sentence = sentence(s);
++  if (opts.foreign) {
++    s.foreign = true;
++    s.sentence = `这是同事在他电脑上发起的任务，下面是随同步收到的记录（只读，以他电脑上的为准）：${s.sentence}`;
++  }
+   return s;
+ }
+ 
+diff --git a/platform/packages/kernel/src/services/matter-archive.ts b/platform/packages/kernel/src/services/matter-archive.ts
+index 035bf8e3..b49425df 100644
+--- a/platform/packages/kernel/src/services/matter-archive.ts
++++ b/platform/packages/kernel/src/services/matter-archive.ts
+@@ -15,6 +15,7 @@
+  * 归档含案卷原文：只由事项负责人发起，记审计（只记文件数与总 hash），界面提示保存位置由律师决定。已删除的事项不能导出。
+  */
+ import { createHash } from "node:crypto";
++import { shareBasisHistory, shareBasisViewOf } from "./share-basis.ts";
+ import { readFileSync } from "node:fs";
+ import { DomainError } from "@zr-legal/domain";
+ import { writeZip } from "@zr-legal/docx-engine";
+@@ -55,6 +56,8 @@ export interface ArchiveManifest {
+     basis_notice_version: string | null;
+     history: { basis_source: string; basis_ref: string; basis_notice_version: string; basis: unknown; recorded_by: string; recorded_by_name: string | null; recorded_at: string }[];
+   };
++  /** 第 74 批（D-324）：团队共享事项的共享依据（新的在前；只有我的事项没有这一项）。不是客户授权，是本所内部扩大知悉范围的依据。 */
++  share_basis?: { basis: string; label: string; note: string | null; ref: string | null; recorded_by: string; recorded_by_name: string | null; recorded_at: string }[];
+   exported_at: string;
+   exported_by: string;
+   device_id: string;
+@@ -331,6 +334,9 @@ export function buildMatterArchive(d: ArchiveDeps, matterId: string, opts: { by:
+         recorded_at: h.recorded_at,
+       })),
+     },
++    ...(m.collab_scope === "team"
++      ? { share_basis: shareBasisHistory(d.db, matterId).map((r) => shareBasisViewOf(r, (u) => d.db.get<{ display_name: string }>(`SELECT display_name FROM users WHERE user_id = ?`, [u])?.display_name ?? null)) }
++      : {}),
+     exported_at: new Date().toISOString(),
+     exported_by: opts.by,
+     device_id: d.deviceId,
+diff --git a/platform/packages/kernel/src/services/matter-lifecycle.ts b/platform/packages/kernel/src/services/matter-lifecycle.ts
+index 4c46496b..8ae22895 100644
+--- a/platform/packages/kernel/src/services/matter-lifecycle.ts
++++ b/platform/packages/kernel/src/services/matter-lifecycle.ts
+@@ -274,6 +274,8 @@ export async function purgeMatter(
+     d.db.run(`DELETE FROM matter_token_history_keys WHERE matter_id = ?`, [matterId]);
+     d.db.run(`DELETE FROM matter_token_rejects WHERE matter_id = ?`, [matterId]);
+     d.db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ?`, [matterId]);
++    // 第 74 批（D-324）：共享依据（说明与出处可能含当事人名称；签名审计里只有依据类型与摘要）
++    d.db.run(`DELETE FROM matter_share_basis WHERE matter_id = ?`, [matterId]);
+     d.db.run(`DELETE FROM matter_parties WHERE matter_id = ?`, [matterId]);
+     d.db.run(`DELETE FROM matter_suspect_reviews WHERE matter_id = ?`, [matterId]);
+     d.db.run(`DELETE FROM document_roles WHERE matter_id = ?`, [matterId]);
+diff --git a/platform/packages/kernel/src/services/share-basis.ts b/platform/packages/kernel/src/services/share-basis.ts
+new file mode 100644
+index 00000000..a238fe7d
+--- /dev/null
++++ b/platform/packages/kernel/src/services/share-basis.ts
+@@ -0,0 +1,230 @@
++/**
++ * 团队共享的“共享依据”（第 74 批，V48，D-324；D-312 独立复核 `20-D312团队共享与AI授权-合规复核方案.md` §4）。
++ *
++ * 把事项设为团队共享（新建时或转换时），负责人记一项依据：凭什么可以让这几位同事看到全部材料与成果——
++ *   engagement_team 委托合同 / 授权委托书约定由本所律师团队承办；
++ *   client_consent  已另行告知客户并取得同意；
++ *   other           其他（必填一句说明，例如“法律援助指派，所内规定”）。
++ * 可选填出处（合同编号或文件名，至多 60 字）。
++ *
++ * 这**不是**客户授权闸门：是否允许同事之间同步仍由律所规则（管理员签名）决定；它也不能替代 AI 授权（D-216）。
++ * 它是律所内部问责与事后核对的记录：没有依据的团队事项（第 73 批建的）照常同步，负责人打开事项时提示补记。
++ *
++ * 存放（迁移 0082）：matter_share_basis 只增不改，最新一条为当前依据；每条由记录它的负责人电脑做设备签名（证书由律所根签发），
++ * 放在事项段“总是附带的行”里（按事项密钥加密，中继只见密文），任何成员电脑原样转发；收到的电脑核验证书链、签名、
++ * “证书成员 = 记录人”、记录人是这个事项的负责人（或建事项的人）之后才收下——同事电脑上只读显示，记录人是设置它的负责人。
++ * 另写一条签名审计 matter.share_basis（事项操作记录：依据类型明文；说明与出处只记摘要，明文只在这张表里，删除事项时一并清除）。
++ * 不加 matters 的列：0.12.0 的内核收到带新列的事项行会整段回滚（同步段里每段都带事项行），新表它不认识、直接忽略。
++ * 个人事项不出段（零字节出本机），也不记共享依据。
++ */
++import { createHash, randomUUID } from "node:crypto";
++import { canonicalJson, signSyncWith, verifyBytes, type DeviceCertificate } from "@zr-legal/keys";
++import type { KernelDb } from "../db.ts";
++import type { KernelKeyContext } from "../devices.ts";
++import { verifyCertSignature } from "../ledger-signer.ts";
++
++export const SHARE_BASIS_TABLE = "matter_share_basis";
++export const SHARE_BASIS_KINDS = ["engagement_team", "client_consent", "other"] as const;
++export type ShareBasisKind = (typeof SHARE_BASIS_KINDS)[number];
++/** 三项依据的说法（内核审计、归档与界面同一口径）。 */
++export const SHARE_BASIS_LABELS: Record<ShareBasisKind, string> = {
++  engagement_team: "委托合同 / 授权委托书约定由本所律师团队承办",
++  client_consent: "已另行告知客户并取得同意",
++  other: "其他",
++};
++/** 出处（合同编号或文件名）至多 60 字；“其他”的说明至多 100 字。 */
++export const SHARE_BASIS_REF_MAX = 60;
++export const SHARE_BASIS_NOTE_MAX = 100;
++/** 记录或补记共享依据时追加的签名审计（detail 列存规整 JSON 明文：依据、说明、出处）。 */
++export const SHARE_BASIS_AUDIT_ACTION = "matter.share_basis";
++
++export interface ShareBasisInput {
++  basis: ShareBasisKind;
++  note: string | null;
++  ref: string | null;
++}
++
++export interface ShareBasisRow {
++  record_id: string;
++  matter_id: string;
++  tenant_id: string;
++  basis: ShareBasisKind;
++  note: string | null;
++  ref: string | null;
++  recorded_by: string;
++  recorded_at: string;
++  author_device: string;
++  author_sig: string;
++  author_cert: string;
++}
++
++/** 事项页、授权卡与数据去向页用的一条（记录人按成员姓名）。 */
++export interface ShareBasisView {
++  basis: ShareBasisKind;
++  label: string;
++  note: string | null;
++  ref: string | null;
++  recorded_by: string;
++  recorded_by_name: string | null;
++  recorded_at: string;
++}
++
++const len = (s: string) => Array.from(s).length;
++
++/** 入参规整：依据须是三项之一（没有缺省）；“其他”须写一句说明；出处、说明去首尾空白、限长。失败返回说明（调用方抛 validation）。纯函数。 */
++export function normalizeShareBasis(v: unknown): { ok: true; value: ShareBasisInput } | { ok: false; message: string } {
++  if (!v || typeof v !== "object") return { ok: false, message: "请选择共享依据：委托合同约定由本所律师团队承办、已另行告知客户并取得同意，或其他（写一句说明）" };
++  const o = v as Record<string, unknown>;
++  if (!(SHARE_BASIS_KINDS as readonly unknown[]).includes(o.basis)) return { ok: false, message: "请选择共享依据：委托合同约定由本所律师团队承办、已另行告知客户并取得同意，或其他（写一句说明）" };
++  const text = (x: unknown, what: string, max: number): { ok: true; value: string | null } | { ok: false; message: string } => {
++    if (x === undefined || x === null) return { ok: true, value: null };
++    if (typeof x !== "string") return { ok: false, message: `${what}须为文字` };
++    const s = x.replace(/\s+/g, " ").trim();
++    if (!s) return { ok: true, value: null };
++    if (len(s) > max) return { ok: false, message: `${what}至多 ${max} 字` };
++    return { ok: true, value: s };
++  };
++  const note = text(o.note, "共享依据的说明", SHARE_BASIS_NOTE_MAX);
++  if (!note.ok) return note;
++  const ref = text(o.ref, "共享依据的出处", SHARE_BASIS_REF_MAX);
++  if (!ref.ok) return ref;
++  const basis = o.basis as ShareBasisKind;
++  if (basis === "other" && !note.value) return { ok: false, message: "选“其他”时请写一句说明，例如：法律援助指派，所内规定" };
++  // 只有“其他”留说明：另两项是固定说法，带着的说明不记（免得同一件事两种写法）
++  return { ok: true, value: { basis, note: basis === "other" ? note.value : null, ref: ref.value } };
++}
++
++function payload(tenantId: string, r: Pick<ShareBasisRow, "matter_id" | "record_id" | "basis" | "note" | "ref" | "recorded_by" | "recorded_at" | "author_device">): Uint8Array {
++  return new TextEncoder().encode(
++    canonicalJson({
++      v: "kwl-share-basis/1",
++      tenant: tenantId,
++      matter_id: r.matter_id,
++      record_id: r.record_id,
++      basis: r.basis,
++      note: r.note ?? null,
++      ref: r.ref ?? null,
++      recorded_by: r.recorded_by,
++      recorded_at: r.recorded_at,
++      author_device: r.author_device,
++    }),
++  );
++}
++
++/** 记一条共享依据（调用方已核验：团队共享事项、本人是负责人、事项进行中）。返回新行。 */
++export function insertShareBasis(d: { db: KernelDb; keyctx: KernelKeyContext }, args: { tenantId: string; matterId: string; userId: string; input: ShareBasisInput; at?: string }): ShareBasisRow {
++  const { db, keyctx } = d;
++  const row: ShareBasisRow = {
++    record_id: `shb_${randomUUID()}`,
++    matter_id: args.matterId,
++    tenant_id: args.tenantId,
++    basis: args.input.basis,
++    note: args.input.note,
++    ref: args.input.ref,
++    recorded_by: args.userId,
++    recorded_at: args.at ?? new Date().toISOString(),
++    author_device: keyctx.device.deviceId,
++    author_sig: "",
++    author_cert: JSON.stringify(keyctx.device.cert),
++  };
++  row.author_sig = signSyncWith(keyctx.device.signer, payload(args.tenantId, row));
++  db.run(
++    `INSERT INTO matter_share_basis (record_id, matter_id, tenant_id, basis, note, ref, recorded_by, recorded_at, author_device, author_sig, author_cert)
++     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
++    [row.record_id, row.matter_id, row.tenant_id, row.basis, row.note, row.ref, row.recorded_by, row.recorded_at, row.author_device, row.author_sig, row.author_cert],
++  );
++  return row;
++}
++
++/**
++ * 审计 detail（规整 JSON；只增不改，随签名链、事项同步与归档 ledger 一起走）：依据类型与说法明文，说明与出处只记摘要——
++ * 它们可能含当事人名称（如“法律援助指派（某某案）”、文件名），明文只在 matter_share_basis（删除事项时一并清除），
++ * 审计里留摘要即可核对“记录没被改过”。
++ */
++export function shareBasisAuditDetail(r: Pick<ShareBasisRow, "record_id" | "basis" | "note" | "ref">): string {
++  const digest = createHash("sha256").update(canonicalJson({ note: r.note ?? null, ref: r.ref ?? null })).digest("hex");
++  return canonicalJson({ v: 1, record_id: r.record_id, basis: r.basis, label: SHARE_BASIS_LABELS[r.basis], has_note: !!r.note, has_ref: !!r.ref, text_sha256: digest });
++}
++
++/** 事项的共享依据记录（新的在前）。 */
++export function shareBasisHistory(db: KernelDb, matterId: string): ShareBasisRow[] {
++  return db.all<ShareBasisRow>(`SELECT * FROM matter_share_basis WHERE matter_id = ? ORDER BY recorded_at DESC, record_id DESC`, [matterId]);
++}
++
++/** 当前的共享依据（最新一条）；没有返回 null。 */
++export function currentShareBasis(db: KernelDb, matterId: string): ShareBasisRow | null {
++  return shareBasisHistory(db, matterId)[0] ?? null;
++}
++
++/** 行 → 界面一条（记录人姓名由调用方给）。 */
++export function shareBasisViewOf(r: ShareBasisRow, nameOf: (userId: string) => string | null): ShareBasisView {
++  return { basis: r.basis, label: SHARE_BASIS_LABELS[r.basis] ?? r.basis, note: r.note, ref: r.ref, recorded_by: r.recorded_by, recorded_by_name: nameOf(r.recorded_by), recorded_at: r.recorded_at };
++}
++
++/** 导出：这个事项的全部共享依据行（总是附带的行——行数很少；迟到加入的同事也能拿到）。 */
++export function shareBasisExportRows(db: KernelDb, matterId: string): ShareBasisRow[] {
++  return db.all<ShareBasisRow>(`SELECT * FROM matter_share_basis WHERE matter_id = ? ORDER BY recorded_at, record_id`, [matterId]);
++}
++
++/**
++ * 摄取：每条核验后才收（INSERT OR IGNORE）——
++ * 属于本段的事项与租户；依据与长度合规；证书由律所根签发、设备编号 = 记录的电脑、证书成员 = 记录人；签名覆盖全部字段；
++ * 记录人是这个事项的负责人（在册或曾在册）或建事项的人。不合规的记一条告警、不收（宁可显示“负责人还没补记”，也不显示伪造的依据）。
++ * 返回收下的条数。
++ */
++export function importShareBasisRows(
++  d: { db: KernelDb; keyctx: KernelKeyContext; tenantId: string },
++  matterId: string,
++  rows: readonly Record<string, unknown>[],
++  ctx: { warnings: string[] },
++): number {
++  const { db, keyctx, tenantId } = d;
++  let applied = 0;
++  const creator = db.get<{ created_by: string }>(`SELECT created_by FROM matters WHERE matter_id = ?`, [matterId])?.created_by ?? null;
++  for (const raw of rows) {
++    const r = raw as Partial<ShareBasisRow>;
++    const id = String(r.record_id ?? "");
++    const bad = (why: string) => ctx.warnings.push(`share_basis_rejected:${matterId}/${id.slice(0, 16)}（${why}）`);
++    if (!/^shb_[0-9a-f-]{36}$/.test(id) || r.matter_id !== matterId || r.tenant_id !== tenantId) {
++      bad("事项或租户不符");
++      continue;
++    }
++    if (db.get(`SELECT 1 AS x FROM matter_share_basis WHERE record_id = ?`, [id])) continue;
++    const norm = normalizeShareBasis({ basis: r.basis, note: r.note, ref: r.ref });
++    if (!norm.ok || norm.value.note !== (r.note ?? null) || norm.value.ref !== (r.ref ?? null)) {
++      bad("依据或长度不合规");
++      continue;
++    }
++    if (typeof r.recorded_by !== "string" || typeof r.recorded_at !== "string" || !Number.isFinite(Date.parse(r.recorded_at)) || typeof r.author_device !== "string" || typeof r.author_sig !== "string" || typeof r.author_cert !== "string") {
++      bad("字段不全");
++      continue;
++    }
++    let cert: DeviceCertificate | null = null;
++    try {
++      cert = JSON.parse(r.author_cert) as DeviceCertificate;
++    } catch {
++      cert = null;
++    }
++    if (!cert || cert.deviceId !== r.author_device || cert.memberId !== r.recorded_by || !verifyCertSignature(cert, keyctx.firm.rootPublicKeyPem)) {
++      bad("证书核验不通过");
++      continue;
++    }
++    const row = r as ShareBasisRow;
++    if (!verifyBytes(cert.signPublicKeyPem, payload(tenantId, row), row.author_sig)) {
++      bad("签名核验不通过");
++      continue;
++    }
++    const owner = row.recorded_by === creator || !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND matter_role = 'owner'`, [matterId, row.recorded_by]);
++    if (!owner) {
++      bad("记录人不是这个事项的负责人");
++      continue;
++    }
++    db.run(
++      `INSERT OR IGNORE INTO matter_share_basis (record_id, matter_id, tenant_id, basis, note, ref, recorded_by, recorded_at, author_device, author_sig, author_cert)
++       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
++      [row.record_id, row.matter_id, row.tenant_id, row.basis, row.note ?? null, row.ref ?? null, row.recorded_by, row.recorded_at, row.author_device, row.author_sig, row.author_cert],
++    );
++    applied += 1;
++  }
++  return applied;
++}
+diff --git a/platform/packages/kernel/src/sync-engine.ts b/platform/packages/kernel/src/sync-engine.ts
+index b4fe2ee3..c88d58fc 100644
+--- a/platform/packages/kernel/src/sync-engine.ts
++++ b/platform/packages/kernel/src/sync-engine.ts
+@@ -45,6 +45,7 @@ import {
+   writeAnchor,
+ } from "./member-log.ts";
+ import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TABLES, TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE, tokenExportRows } from "./egress/matter-token-sync.ts";
++import { importShareBasisRows, SHARE_BASIS_TABLE, shareBasisExportRows } from "./services/share-basis.ts";
+ 
+ export interface SyncDeps {
+   db: KernelDb;
+@@ -115,8 +116,9 @@ export interface SyncImportResult {
+ /**
+  * 每段都会附带的行（与事项内容是否变化无关）：中继介质按它们的摘要判断是否需要出段。
+  * 第 74 批（D-326）：团队令牌钥匙与当事人词典也在这一组——同事先拿到钥匙再拿成果；词典别名取并集，没有行级水位。
++ * 第 74 批（D-324）：共享依据（负责人设备签名、行数很少）同样每段都带——迟到加入的同事也能看到依据与记录人。
+  */
+-const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE, ...TOKEN_ALWAYS_TABLES]);
++const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE, ...TOKEN_ALWAYS_TABLES, SHARE_BASIS_TABLE]);
+ /** 第 74 批（D-326）：令牌相关三张表（钥匙、代号行、词典）由 egress/matter-token-sync.ts 导出与摄取，不走通用合并。 */
+ const TOKEN_TABLES = new Set([TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE]);
+ 
+@@ -329,6 +331,8 @@ export function syncExport(
+     if (!state) db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ? AND medium = ?`, [m.matter_id, relay ? "relay" : "folder"]);
+     const tok = tokenExportRows(deps, m.matter_id, relay ? "relay" : "folder");
+     for (const r of [...tok.always, ...tok.tokens]) rows.push({ t: r.t, pk: r.pk, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r.row });
++    // 第 74 批（D-324）：共享依据（每段全量附带；同样只在团队事项、非暂停的出段里）
++    for (const r of shareBasisExportRows(db, m.matter_id)) rows.push({ t: SHARE_BASIS_TABLE, pk: r.record_id, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r as unknown as Record<string, unknown> });
+     // 中继介质（第三轮复核 S11B-28/29/30 后的规则，取代按内容摘要比对）：
+     // ①“总是附带的行”（事项行、全部成员行、用户行、IM 绑定、本机设备行）每段都带、不过滤——迟到成员与新设备据此引导事项、认出负责人；
+     // ② 其余行凡是经同步（中继或共享文件夹）收下的，一律不经中继发回；状态类表另要求来源是本机（只发本机写入的，第四轮复核 S11B-34）；
+@@ -350,6 +354,8 @@ export function syncExport(
+       if (r.t === MEMBER_EVENTS_TABLE) return true;
+       // 团队令牌钥匙只在本机是来源电脑时触发（转发的不触发：钥匙不变，没有新东西要发）；词典照常触发（本机补录或并入的别名要发出）
+       if (r.t === TOKEN_KEY_TABLE) return (r.row as { origin_device?: unknown }).origin_device === keyctx.device.deviceId;
++      // 共享依据只在本机是记录它的电脑时触发（转发的不触发）
++      if (r.t === SHARE_BASIS_TABLE) return (r.row as { author_device?: unknown }).author_device === keyctx.device.deviceId;
+       return true;
+     };
+     // 中继介质：只有总是附带的行、且其中会触发出段的与上次出段时相同 → 不出段（否则每个周期都会给每个团队事项写一段）
+@@ -615,6 +621,8 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
+     if (table === "matter_keys") return false; // matter_keys 走 key_rows 通道
+     const cols = Object.keys(row);
+     const res = db.run(`INSERT OR IGNORE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, cols.map((c) => row[c]));
++    // 第 74 批：同事电脑上写的去向记录记下来源（不是本机发出的）——本机不清扫它、不要求本机核对（见 services/egress-origin.ts）
++    if (res.changes > 0 && table === "egress_records") stampOrigin(db, table, String(row.record_id), r.src_device, r.src_lamport);
+     return res.changes > 0;
+   }
+   if (table === "users") {
+@@ -1098,7 +1106,7 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
+       const applied: SyncRow[] = [];
+       for (const r of rows) {
+         // 中继介质的块清单行只供取块，不落库；成员行在下面按因果顺序整批处理
+-        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t)) continue;
++        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE) continue;
+         if (applyRow(deps, r, ctx)) {
+           result.rowsApplied += 1;
+           applied.push(r);
+@@ -1206,6 +1214,9 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
+           });
+         }
+       }
++      // ── 共享依据（第 74 批，D-324）：成员链处理之后（负责人此时已确定），逐条核验签名与记录人再收 ──
++      const basisRows = rows.filter((r) => r.t === SHARE_BASIS_TABLE).map((r) => r.row as Record<string, unknown>);
++      if (basisRows.length > 0) result.rowsApplied += importShareBasisRows(deps, h.matter_id, basisRows, { warnings: ctx.warnings });
+       // 引用的密文块：从介质复制进本机块库（同一份密文）。复制前核对“解开后的明文摘要 = 块名”（密钥已随本事务落库）：
+       // 不符的不复制；本机已有同名块但核对不符（被预先放入）的，用核对通过的这一份替换（第 11 批复核 S11A-01，两种介质都适用）
+       for (const r of rows) {
