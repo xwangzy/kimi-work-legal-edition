@@ -113,7 +113,10 @@ export function devicesCell(d: TeamMemberRow["devices_summary"]): string {
   return d.limit ? `${d.signed_in} / ${d.limit} 台` : `${d.signed_in} 台`;
 }
 
-/** 成员行的可用操作（管理员）。不能对自己移出 / 停用；被中软停用的不能启用。纯函数。 */
+/**
+ * 成员行的可用操作（管理员）。不能对自己移出 / 停用；被中软停用的不能启用。
+ * 第 74 批 FX3：本人退出团队的不能“重新启用”（云端 409 left_requires_invite）——要回来请重新邀请、由他本人接受。纯函数。
+ */
 export function memberActions(m: TeamMemberRow, myAid: string | null): { role: boolean; seat: "assign" | "release" | null; disable: boolean; enable: boolean; remove: boolean } {
   const me = !!myAid && m.aid === myAid;
   const active = m.status === "active";
@@ -122,7 +125,7 @@ export function memberActions(m: TeamMemberRow, myAid: string | null): { role: b
     role: active,
     seat: active ? (seated ? "release" : "assign") : null,
     disable: active && !me,
-    enable: !active && m.disabled_by !== "platform",
+    enable: !active && m.disabled_by !== "platform" && m.disabled_kind !== "left",
     remove: active && !me,
   };
 }
@@ -204,6 +207,8 @@ const ADMIN_ERROR_TEXT: Readonly<Record<string, string>> = {
   phone_hint_invalid: "手机号提示只填手机号或后四位",
   check_code_mismatch: "入组核对码不一致：不要确认，请让对方重新念一遍；仍不一致请点“拒绝”，并联系 Kimi Work 客服",
   upgrade_stale: "这台电脑或它的成员身份已变化（已移除、已停用、已移出团队或角色已调整）：请刷新",
+  // 第 74 批 FX3：本人退出团队的不能“重新启用”
+  left_requires_invite: "他是自己退出的：请重新邀请他加入",
   // 第 74 批（D-316）：打开确认框之后他的电脑才上报了还有没交接的事项
   handover_pending: "他的电脑刚上报还有没交接的团队共享事项：请刷新后勾选“放弃交接”再移出，或先请他交接",
 };

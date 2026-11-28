@@ -136,6 +136,11 @@ test("成员行（管理员）：状态、电脑数、可用操作——不能�
   assert.deepEqual(memberActions(m({ aid: "acc_me" }), "acc_me"), { role: true, seat: "assign", disable: false, enable: false, remove: false }, "自己");
   assert.deepEqual(memberActions(m({ status: "disabled", disabled_by: "platform" }), "acc_me"), { role: false, seat: null, disable: false, enable: false, remove: false });
   assert.equal(memberActions(m({ status: "disabled", disabled_by: "team" }), "acc_me").enable, true);
+  // 第 74 批 FX3：本人退出的不能“重新启用”（云端 409 left_requires_invite，要回来请重新邀请）；被移出、停用的照旧可启用
+  assert.equal(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "left" }), "acc_me").enable, false);
+  assert.equal(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "removed" }), "acc_me").enable, true);
+  assert.equal(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "disabled" }), "acc_me").enable, true);
+  assert.deepEqual(memberMenu(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "left" }), "acc_me")).map((x) => x.key), [], "退出的成员行没有“重新启用”");
   assert.equal(seatSummary({ total: 5, used: 3 }), "席位（AI 使用名额）3 / 5 已分配，空 2 个", "管理员层说“席位”，首次出现括注");
   assert.equal(seatSummary({ total: 3, used: 3 }), "席位（AI 使用名额）3 / 3 已分配，已满");
   // C12：停用 / 移出 / 退出分开（云端 disabled_kind）；旧云端没有字段时如实合写
@@ -161,6 +166,7 @@ test("错误人话：内核已映射的原样用；内核没映射的原因码�
   assert.match(teamErrorText(e("no_other_workspace")), /唯一的工作空间/);
   assert.equal(teamErrorText(e("invite_invalid", "邀请码不正确、已过期或已被使用：请向团队管理员重新获取")), "邀请码不正确、已过期或已被使用：请向团队管理员重新获取");
   assert.match(adminErrorText(e("seats_full")), /席位已用满/);
+  assert.equal(adminErrorText(e("left_requires_invite")), "他是自己退出的：请重新邀请他加入");
   assert.match(adminErrorText(e("cannot_remove_self")), /退出团队/);
   assert.match(adminErrorText(e("no_other_workspace")), /唯一的工作空间/, "管理员层也认律师层的补充");
   assert.equal(teamErrorText({}), "没有完成，请稍后重试");
