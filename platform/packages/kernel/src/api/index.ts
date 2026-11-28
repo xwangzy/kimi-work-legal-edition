@@ -5416,7 +5416,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           const role = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [r.matter_id, r.user_id])?.matter_role ?? null;
           return {
             ...r,
-            name: g ? realNameOf(r.user_id, id.tenantId) : displayNameOf(r.user_id, null),
+            name: (g ? realNameOf(r.user_id, id.tenantId) : null) ?? displayNameOf(r.user_id, null),
             removed_from_firm: !!db.get(`SELECT 1 AS x FROM member_removals WHERE tenant_id = ? AND member_id = ?`, [id.tenantId, r.user_id]),
             reason: g ? g.reason : ("devices_stopped" as const),
             confirmed: departedConfirmed(id, r.user_id),
