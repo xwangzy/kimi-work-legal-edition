@@ -730,7 +730,8 @@ export class FirmGovernance {
       // 内容未变：只更新有效期（控制面重新签发的同一版本目录）
       const cur = this.doc<Record<string, unknown>>("directory");
       db.tx(() => {
-        if (cur) this.saveDoc("directory", b.version, { ...cur.body, expires_at: b.expires_at, departed_members: departed });
+        // 第 74 批（D-330 第 5 条）：签发时刻一并记下——放宽类判定（移出已离开的负责人、接手同步管理）要求本机这份目录 10 分钟内签发
+        if (cur) this.saveDoc("directory", b.version, { ...cur.body, issued_at: b.issued_at, expires_at: b.expires_at, departed_members: departed });
         this.confirmRevocations(listedRevoked, iat);
       });
       return { accepted: true, changed: false };
@@ -845,7 +846,7 @@ export class FirmGovernance {
       const mySeat = this.doc<{ sid: string }>("seat")?.body.sid;
       if (mySeat && b.revoked_seats.includes(mySeat)) seatCleared = this.clearSeatRow() || seatCleared;
       this.confirmRevocations(listedRevoked, iat);
-      this.saveDoc("directory", b.version, { version: b.version, expires_at: b.expires_at, devices: b.devices.length, revoked_devices: b.revoked_devices, revoked_seats: b.revoked_seats, departed_members: departed });
+      this.saveDoc("directory", b.version, { version: b.version, issued_at: b.issued_at, expires_at: b.expires_at, devices: b.devices.length, revoked_devices: b.revoked_devices, revoked_seats: b.revoked_seats, departed_members: departed });
       this.raiseHighWater("directory", b.version, digest);
       if (hw && b.version - hw.version > CATALOG_JUMP_ALERT) {
         this.alert("directory", "version_jump_large", `v${b.version}`, `设备目录版本从 ${hw.version} 一次跳到 ${b.version}：已接受（${LARGE_JUMP_NOTE}）`);

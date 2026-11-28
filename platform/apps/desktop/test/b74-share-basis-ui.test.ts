@@ -87,7 +87,8 @@ test("D-323：旧团队清单视为已覆盖（不出重新确认卡）；转团
   assert.equal(needsReconfirm({ basis_notice_version: "sp-2025-01" }, "sp-2026-11"), true, "别的旧版本照旧");
   assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "personal" }] }, "sp-2026-11"), "list");
   const t = authzFlowRows(null, { team: true }).rows.find((r) => r.key === "zr_relay")!;
-  assert.deepEqual([t.when, t.text], ["on_team_share", "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项时一并删除"]);
+  // 第 74 批（D-330 第 3 条）：中软按 7 天软删除，说法改为“删除后 7 天内彻底清除”
+  assert.deepEqual([t.when, t.text], ["on_team_share", "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内彻底清除"]);
 });
 
 test("接线：授权卡两段（第二段带共享依据一行与停止同步的边界）；开始前确认与事项页都传依据", () => {

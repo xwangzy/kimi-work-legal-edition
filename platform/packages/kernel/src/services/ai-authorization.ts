@@ -37,9 +37,9 @@ export function noticeCovered(version: string | null | undefined): boolean {
 
 /**
  * 同事之间同步的服务方（D-323）：选团队共享时就已发生（律所开通同事之间同步），不是 AI 次处理者、不受单个事项的 AI 授权约束。
- * 角色原话与开通“同事之间同步”的确认框一致（服务方打不开）；第 74 批（D-320）负责人删除团队共享事项时一并删除。
+ * 角色原话与开通“同事之间同步”的确认框一致（服务方打不开）；第 74 批（D-320）负责人删除团队共享事项时删除，D-330 起写“删除后 7 天内彻底清除”（中软按 7 天软删除）。
  */
-export const SHARE_SYNC_SERVICE = { name: "中软国际", role: "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项时一并删除" } as const;
+export const SHARE_SYNC_SERVICE = { name: "中软国际", role: "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内彻底清除" } as const;
 
 export type CollabScopeLike = string | null | undefined;
 
@@ -70,7 +70,7 @@ export interface DataFlowEntry {
 
 /**
  * 事项的数据去向（P2-3）：只有我的事项——案卷只存这台电脑；团队共享事项——同事电脑上也有（经加密同步到事项成员的电脑）、
- * 中软作为同事之间同步的服务方保存加密副本（打不开；负责人删除事项时一并删除——第 74 批 D-320、D-323）。colleagues = 除本人外的在册事项成员数（不知道为 null）。纯函数。
+ * 中软作为同事之间同步的服务方保存加密副本（打不开；负责人删除事项后 7 天内彻底清除——第 74 批 D-320、D-323、D-330）。colleagues = 除本人外的在册事项成员数（不知道为 null）。纯函数。
  */
 export function dataFlowsFor(scope: CollabScopeLike, colleagues: number | null = null, ai: { endpoint?: string | null; level?: string | null } | null = null): DataFlowEntry[] {
   const base: DataFlowEntry[] =

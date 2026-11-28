@@ -42,7 +42,7 @@ test("D-323 纯函数：团队与只有我同一份 AI 次处理者清单；旧�
   assert.equal(basisNoticeStale({ basis_notice_version: "sp-2025-01", collab_scope: "team" }), true);
   const relay = dataFlowsFor("team", 2).find((f) => f.key === "zr_relay")!;
   assert.deepEqual([relay.label, relay.text, relay.when], ["中软", SHARE_SYNC_SERVICE.role, "on_team_share"]);
-  assert.match(SHARE_SYNC_SERVICE.role, /^同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项时一并删除$/);
+  assert.match(SHARE_SYNC_SERVICE.role, /^同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内彻底清除$/);
   // 四个强制点共用的判定：旧团队清单有效；别的旧版本、为空照旧须重新确认
   const m = (v: string | null, scope: string) => ({ basis: JSON.stringify(FULL), consent_status: "agreed", model_endpoint: "standard", basis_source: "engagement_terms", basis_ref: REF, basis_notice_version: v, collab_scope: scope });
   assert.equal(authorizationStateOf(m("sp-2026-11-team", "team")), "valid");

@@ -55,16 +55,21 @@ test("离开判定：签名名单与同事名单缓存合并；本人不算；�
   ]);
   const r1 = departedMembers(db, keysDir, tid, { self: "usr_b74unit_me", now });
   assert.deepEqual([...r1.keys()].sort(), ["usr_b74unit_a", "usr_b74unit_c"], "名单里不是 active 的（本人除外）");
-  assert.deepEqual(r1.get("usr_b74unit_a"), { reason: "removed", at: null, signed: false, confirmed: false }, "只有名单：不算确认");
+  assert.deepEqual(r1.get("usr_b74unit_a"), { reason: "removed", at: null, signed: false, confirmed: false, recent: false }, "只有名单：不算确认");
   body = { expires_at: new Date(now + 86400_000).toISOString(), departed_members: [{ uid: "usr_b74unit_a", at: "2026-11-27T00:00:00.000Z", reason: "disabled" }, { uid: "usr_b74unit_d", at: "2026-11-27T00:00:00.000Z", reason: "left" }, { uid: "bad", at: "x", reason: "left" }] };
   const r2 = departedMembers(db, keysDir, tid, { self: "usr_b74unit_me", now });
-  assert.deepEqual(r2.get("usr_b74unit_a"), { reason: "disabled", at: "2026-11-27T00:00:00.000Z", signed: true, confirmed: true }, "签名的优先（原因、时刻取签名的）");
+  assert.deepEqual(r2.get("usr_b74unit_a"), { reason: "disabled", at: "2026-11-27T00:00:00.000Z", signed: true, confirmed: true, recent: false }, "签名的优先（原因、时刻取签名的）；没记签发时刻的旧目录不算新鲜");
   assert.equal(r2.get("usr_b74unit_d")?.confirmed, true);
+  // 第 74 批（D-330 第 5 条，复核 SR-P2-2）：放宽类判定另要求目录 10 分钟内签发
+  body = { ...body, issued_at: new Date(now - 10 * 60_000).toISOString() };
+  assert.equal(departedMembers(db, keysDir, tid, { now }).get("usr_b74unit_a")?.recent, true, "整 10 分钟内签发：新鲜");
+  body = { ...body, issued_at: new Date(now - 10 * 60_000 - 1).toISOString() };
+  assert.deepEqual([departedMembers(db, keysDir, tid, { now }).get("usr_b74unit_a")?.confirmed, departedMembers(db, keysDir, tid, { now }).get("usr_b74unit_a")?.recent], [true, false], "超过 10 分钟：仍算确认（收紧照旧），放宽类不认");
   assert.equal(r2.has("bad"), false);
   // 目录过期：仍收紧，但不再算确认
   body = { ...body, expires_at: new Date(now - 1).toISOString() };
   const r3 = departedMembers(db, keysDir, tid, { now });
-  assert.deepEqual([r3.get("usr_b74unit_a")?.signed, r3.get("usr_b74unit_a")?.confirmed], [true, false]);
+  assert.deepEqual([r3.get("usr_b74unit_a")?.signed, r3.get("usr_b74unit_a")?.confirmed, r3.get("usr_b74unit_a")?.recent], [true, false, false]);
   assert.equal(r3.has("usr_b74unit_me"), true, "不给 self 时本人也按名单算");
 });
 
@@ -334,6 +339,17 @@ test("K-3：甲又被移出团队 → 乙确认后把甲（负责人）从事项
   await call(kB, "team.members.remove", { aid: aidA });
   await refreshSignals(kB);
   await assert.rejects(call(kB, "matters.members.remove", { matter_id: mid, user_id: userA }), (e: any) => fault("validation", "departed_unconfirmed")(e) && /换新密钥/.test(e.message) && /收不回/.test(e.message) && !JARGON.test(e.message));
+  // 第 74 批（D-330 第 5 条，复核 SR-P2-2）：本机这份签名目录是 11 分钟前签发的、又连不上中软（同步不到新的）→ 不移出（departed_stale）；连上后照常
+  const dirRow = () => kB.db.get<{ body_json: string }>(`SELECT body_json FROM cp_documents WHERE kind = 'directory'`)!;
+  const realBody = dirRow().body_json;
+  kB.db.run(`UPDATE cp_documents SET body_json = ? WHERE kind = 'directory'`, [JSON.stringify({ ...JSON.parse(realBody), issued_at: new Date(Date.now() - 11 * 60_000).toISOString() })]);
+  cloud!.setControlPlaneAvailable(false);
+  try {
+    await assert.rejects(call(kB, "matters.members.remove", { matter_id: mid, user_id: userA, confirm_departed: true }), (e: any) => fault("validation", "departed_stale")(e) && /超过 10 分钟没有更新/.test(e.message) && !JARGON.test(e.message));
+    assert.equal((await call(kB, "matters.members.list", { matter_id: mid })).members.some((m: any) => m.user_id === userA), true, "没移出");
+  } finally {
+    cloud!.setControlPlaneAvailable(true);
+  }
   const e1 = maxEpoch(kB, mid);
   const rm = await call(kB, "matters.members.remove", { matter_id: mid, user_id: userA, confirm_departed: true });
   assert.equal(rm.new_epoch, e1 + 1);

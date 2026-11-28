@@ -143,8 +143,12 @@ export interface DeletionReceipt {
 
 /** 第 74 批（D-320）：中软共享中继那一项在删除回执里的写法（where 原话不变，界面按它认）。 */
 export const RELAY_COPY_WHERE = "中软共享中继（同步段与块的密文）";
-/** 中软“已删除”不包括的两处（如实写进回执；运维手册同口径）。 */
-const RELAY_DELETE_LIMITS = "中软的每日备份（保留最近 14 份）里的旧副本随备份轮换在 14 天内删除；中软访问日志里的随机事项编号保留 190 天";
+/**
+ * 中软“已删除”的时限与不包括的两处（如实写进回执；运维手册 5.4 同口径）。第 74 批（D-330 第 3 条）：中软按 7 天软删除——
+ * 删除即停止同步、谁都取不到，同步段与材料块删除后 7 天内彻底清除（期间只有中软运营能按律所要求撤销）。
+ */
+export const RELAY_DELETE_WINDOW = "删除后 7 天内彻底清除";
+const RELAY_DELETE_LIMITS = "中软的每日备份（保留最近 14 份）里的旧副本在彻底清除后随备份轮换 14 天内删除；中软访问日志里的随机事项编号保留 190 天";
 
 /**
  * 删除团队共享事项时中软上的副本怎么处理（matters.purge 按本机所知的中继控制成员给出）：
@@ -160,10 +164,10 @@ export function relayCopyOf(r: { outcome: "deleted"; already?: boolean } | { out
       return {
         where,
         status: "deleted",
-        note: `中软上本事项的同步段与材料块已删除，登记记录只留一条删除记录（随机事项编号、时刻、删除人）；同事的电脑随之停止同步这个事项。${RELAY_DELETE_LIMITS}`,
+        note: `中软上本事项的同步段与材料块已删除，${RELAY_DELETE_WINDOW}；登记记录只留一条删除记录（随机事项编号、时刻、删除人与你签名的删除声明）；同事的电脑随之停止同步这个事项。${RELAY_DELETE_LIMITS}`,
       };
     case "absent":
-      return { where, status: "deleted", note: "中软上没有登记过本事项的内容；上传到一半、没有登记的密文块 24 小时内自动删除" };
+      return { where, status: "deleted", note: "中软上没有登记过本事项的内容，已留下删除记录（同事电脑上还没发出的改动不会再上传）；上传到一半、没有登记的密文块 7 天内彻底清除" };
     case "not_controller":
       return {
         where,
@@ -174,7 +178,10 @@ export function relayCopyOf(r: { outcome: "deleted"; already?: boolean } | { out
       return {
         where,
         status: "pending",
-        note: `本机的事项密钥与收发件目录已删除；中软上的加密副本这次没删成，会自动重试${r.error && /not_allowed/.test(r.error) ? "（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）" : ""}`,
+        note:
+          r.error === "delete_cooldown"
+            ? "本机的事项密钥与收发件目录已删除；这个事项的同步管理是你接手的，接手满 7 天后中软上的加密副本才能删除，到时这台电脑会自动删除"
+            : `本机的事项密钥与收发件目录已删除；中软上的加密副本这次没删成，会自动重试${r.error && /not_allowed/.test(r.error) ? "（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）" : ""}`,
       };
     case "planned":
       return r.plan.by === "me"
@@ -453,7 +460,7 @@ export async function purgeMatter(
 
 /**
  * 第 73 批：被移出的成员删除本机副本时回执的各处副本（只删这台电脑上的；负责人、同事与中软那边不受影响）。纯函数。
- * 第 74 批（D-320）：why = owner_deleted——负责人已删除这个事项、删掉了中软上的副本（本机据中继 410 得知），这次删的是这台电脑上留着的那份。
+ * 第 74 批（D-320）：why = owner_deleted——负责人已删除这个事项、删掉了中软上的副本（本机据中继 410 与核验通过的删除声明得知，D-330），这次删的是这台电脑上留着的那份。
  */
 function localCopyCopies(inventory: Record<string, number>, backupConfigured: boolean, why: "removed" | "owner_deleted" = "removed"): DeletionReceipt["copies"] {
   const owner = why === "owner_deleted";
@@ -463,7 +470,7 @@ function localCopyCopies(inventory: Record<string, number>, backupConfigured: bo
       ? { where: "负责人与其他同事的电脑", status: "kept", note: "负责人已删除这个事项；其他同事电脑上若还留着副本，由他们自己删除" }
       : { where: "负责人与其他同事的电脑", status: "kept", note: "你已被负责人移出这个事项：事项在负责人与其他同事那边照旧，这次只删了你这台电脑上的副本" },
     owner
-      ? { where: RELAY_COPY_WHERE, status: "deleted", note: `负责人删除这个事项时已删掉中软上的加密副本（这台电脑据中软的答复得知）。${RELAY_DELETE_LIMITS}` }
+      ? { where: RELAY_COPY_WHERE, status: "deleted", note: `负责人删除这个事项时已删掉中软上的加密副本（这台电脑核验过负责人签名的删除声明），${RELAY_DELETE_WINDOW}。${RELAY_DELETE_LIMITS}` }
       : { where: RELAY_COPY_WHERE, status: "kept", note: "中继上的密文属于这个事项，由负责人那边管理；这台电脑已不是读者，拿不到此后的内容" },
     {
       where: "已外发的内容（模型推理、联网检索）",
