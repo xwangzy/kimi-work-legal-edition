@@ -7,7 +7,8 @@
  *     链上三条成员事件都由本人负责人设备签；之后本人不能再转让、不能再改同事；接手的同事能加人；
  *     控制权交出之前不能把自己降级（members.add 的保护保留）。
  * 二、账号体系（真实控制面 + 账号签发钥；甲的电脑经管理员确认为律所根）：
- *     U-6——交给名单里在用的同事照常；同事被移出团队后，离所交接清单不再把他算作可接手人或“另有负责人”，转让与离所交接如实说“他已不在团队里”。
+ *     U-6——交给名单里在用的同事照常；同事被移出团队后，离所交接清单不再把他算作可接手人或“另有负责人”，转让与离所交接如实说“他已不在团队里”；
+ *     D-316——members.handover_report 只报两个计数（唯一负责人的进行中团队共享事项数、管同步的事项数），没变不再发；管理员看到成员行的计数，计数 > 0 时要 waive_handover。
  */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b74-owner-transfer-secret-0123456789";
 import { test, before, after } from "node:test";
@@ -238,7 +239,7 @@ async function teamOfTwo(tag: string): Promise<{ dirA: string; dirB: string; use
   return { dirA, dirB, userA: stA.user_id as string, userB, tid: stA.tenant_id as string };
 }
 
-test("账号体系（U-6）：交给名单里在用的同事照常；同事被移出团队后——离所交接清单不再把他算作可接手人或“另有负责人”，转让与离所交接都如实说“他已不在团队里”", { timeout: 600_000 }, async () => {
+test("账号体系（U-6、D-316）：交给名单里在用的同事照常；交接计数上报（只有两个数）、移出时计数 > 0 要勾选放弃交接；同事被移出团队后——离所交接清单不再把他算作可接手人或“另有负责人”，转让与离所交接都如实说“他已不在团队里”", { timeout: 600_000 }, async () => {
   acloud = await startCloudCp({ tenant: "b74seed", accountCa: true });
   const t = await teamOfTwo("u6");
   const kb = await boot(t.dirB);
@@ -259,14 +260,38 @@ test("账号体系（U-6）：交给名单里在用的同事照常；同事被�
   assert.deepEqual([tr.state, tr.owner_set, tr.control, tr.my_role, tr.name], ["done", true, "not_needed", "editor", "甲律师"], JSON.stringify(tr));
   assert.equal(item(await call(kb, "members.offboarding"), m1), undefined, "交出后不再是负责人：不在清单里");
 
-  // 甲被移出团队
-  const tm = await call(kb, "team.members.list");
+  // D-316：乙上报交接计数（只有两个数）：m2 只有乙一位负责人 → 1；m3 另有在用的甲 → 不算；m1 乙已不是负责人
+  const rb = await call(kb, "members.handover_report", { force: true });
+  assert.deepEqual([rb.sent, rb.counts], [true, { sole_owner_matters: 1, controller_matters: 0 }], JSON.stringify(rb));
+  assert.equal((await call(kb, "members.handover_report", {})).reason, "unchanged", "没变：不再发");
+  await close(kb);
+  // 甲在自己电脑上建了一个只有他负责的团队共享事项并上报
+  let ka = await boot(t.dirA, { keySlot: "profile" });
+  await call(ka, "matters.create", { title: "甲自己的团队事项", stance: "原告", consent_status: "not_required", collab_scope: "team" });
+  const ra = await call(ka, "members.handover_report", { force: true });
+  assert.deepEqual([ra.sent, ra.counts.sole_owner_matters], [true, 1], JSON.stringify(ra));
+  await close(ka);
+  const kb2 = await boot(t.dirB);
+  const tm = await call(kb2, "team.members.list");
+  assert.equal(tm.handover_supported, true);
   const aRow = (tm.members as any[]).find((m) => m.name === "甲律师");
-  await call(kb, "team.members.remove", { aid: aRow.aid, waive_handover: true });
-  off = await call(kb, "members.offboarding");
+  assert.deepEqual([aRow.handover.sole_owner_matters, aRow.handover.controller_matters], [1, 0], JSON.stringify(aRow.handover));
+  assert.ok(!JSON.stringify(aRow.handover).includes("甲自己的团队事项"), "只有计数，不带标题");
+  // 甲被移出团队：计数 > 0 → 要勾选“放弃交接”
+  await assert.rejects(call(kb2, "team.members.remove", { aid: aRow.aid }), (e: any) => e?.detail?.reason === "handover_pending");
+  const rmA = await call(kb2, "team.members.remove", { aid: aRow.aid, waive_handover: true });
+  assert.equal(rmA.ok, true, JSON.stringify(rmA));
+  assert.equal(rmA.handover.sole_owner_matters, 1);
+  await close(kb2);
+  const kb3 = await boot(t.dirB);
+  ka = kb3;
+  off = await call(ka, "members.offboarding");
   assert.deepEqual([item(off, m2).status, item(off, m2).colleagues], ["needs_archive", []], "已离开的同事不算可接手人：按只在这台电脑上的事项导出归档");
   assert.equal(item(off, m3).status, "needs_archive", "已离开的负责人不算“另有负责人”（原来显示“已交接好”）");
-  await assert.rejects(call(kb, "matters.owner_transfer", { matter_id: m2, to_user: t.userA }), (e: any) => fault("member_not_in_team", "removed")(e) && /^甲律师已不在团队里（已离开团队）：不能把负责人交给他$/.test(e.message));
-  await assert.rejects(call(kb, "members.offboard_handoff", { matter_id: m2, to_user: t.userA }), (e: any) => fault("member_not_in_team", "removed")(e) && /已不在团队里：不能交给他，请选另一位同事/.test(e.message) && !/同步暂时有异常/.test(e.message));
-  await close(kb);
+  await assert.rejects(call(ka, "matters.owner_transfer", { matter_id: m2, to_user: t.userA }), (e: any) => fault("member_not_in_team", "removed")(e) && /^甲律师已不在团队里（已离开团队）：不能把负责人交给他$/.test(e.message));
+  await assert.rejects(call(ka, "members.offboard_handoff", { matter_id: m2, to_user: t.userA }), (e: any) => fault("member_not_in_team", "removed")(e) && /已不在团队里：不能交给他，请选另一位同事/.test(e.message) && !/同步暂时有异常/.test(e.message));
+  // D-316：甲离开后 m3 只剩乙一位负责人 → 乙的计数随之变为 2
+  const rb2 = await call(ka, "members.handover_report", {});
+  assert.deepEqual([rb2.sent, rb2.counts], [true, { sole_owner_matters: 2, controller_matters: 0 }], JSON.stringify(rb2));
+  await close(ka);
 });

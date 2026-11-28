@@ -1969,8 +1969,9 @@ export const team = {
   invite: (name: string, role: string) => invoke<{ supported: boolean; ok?: boolean; code?: string; invite?: import("./lib/team-admin.ts").TeamInviteRow }>("team.invites.create", { name, role }),
   revokeInvite: (id: string) => invoke<{ supported: boolean; ok?: boolean }>("team.invites.revoke", { id }),
   members: () =>
-    invoke<{ supported: boolean; members?: import("./lib/team-admin.ts").TeamMemberRow[]; seats?: { total: number; used: number }; pending_joins?: { id: string; member_name: string | null; aid: string | null; device_id: string; created_at: string }[] }>("team.members.list"),
-  remove: (aid: string) => invoke<{ supported: boolean; ok?: boolean; seat_released?: number }>("team.members.remove", { aid }),
+    invoke<{ supported: boolean; handover_supported?: boolean; members?: import("./lib/team-admin.ts").TeamMemberRow[]; seats?: { total: number; used: number }; pending_joins?: { id: string; member_name: string | null; aid: string | null; device_id: string; created_at: string }[] }>("team.members.list"),
+  // 第 74 批（D-316）：waive = 管理员勾选了“放弃交接”（他的电脑上报过还有没交接的事项时云端要求）
+  remove: (aid: string, waive = false) => invoke<{ supported: boolean; ok?: boolean; seat_released?: number; handover?: { sole_owner_matters: number; controller_matters: number; reported_at: string } | null }>("team.members.remove", { aid, ...(waive ? { waive_handover: true } : {}) }),
   disable: (aid: string) => invoke<{ supported: boolean; ok?: boolean }>("team.members.disable", { aid }),
   enable: (aid: string) => invoke<{ supported: boolean; ok?: boolean; seat_reassigned?: boolean }>("team.members.enable", { aid }),
   role: (aid: string, role: string) => invoke<{ supported: boolean; ok?: boolean }>("team.members.role", { aid, role }),

@@ -5204,6 +5204,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const personal = { writing_prefs: hasPrefs(getWritingPrefs(db, id.tenantId, id.userId)), qa_conversations: deps.qa?.count(id.tenantId, id.userId) ?? 0 };
       return { matters, pending: matters.filter((x) => x.status !== "ok").length, personal };
     },
+    // 第 74 批（D-316）：上报本人的交接计数（内核启动后、每 6 小时、负责人 / 同步管理变化后自动调；force 跳过“没变 / 限频”）。
+    // 应答只给是否发出、原因与这两个计数（与上报内容相同）
+    "members.handover_report": async (p, id) => {
+      const reason = typeof p?.reason === "string" && /^[a-z_]{1,20}$/.test(p.reason) ? p.reason : "manual";
+      return reportHandover(id, reason, p?.force === true);
+    },
     // 被停用的电脑启动时的提示（D-144，10-23 拍板：只提示、不自动清除）：这台电脑已被律所停用，且本人在这台电脑上还有写作偏好或问答记录
     "members.personal_status": (_p, id) => {
       const revoked = deps.governance?.exitMode()?.code === "device_revoked";
@@ -6035,9 +6041,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       "team.members.list": async () => {
         const cp = requireCpAccount();
         if (!(await has("workspaces"))) return unsupported({ members: [] });
-        return { supported: true, ...(await accountCp(() => cp.account("GET", "/v1/firm/members"))) };
+        // 第 74 批（D-316）：云端有交接计数能力时，成员行的 handover（null = 他的电脑没上报过）才有意义；旧云端界面照旧
+        return { supported: true, handover_supported: await has("member_handover"), ...(await accountCp(() => cp.account("GET", "/v1/firm/members"))) };
       },
-      "team.members.remove": async (p, id) => memberAction(p, id, "remove", {}),
+      // 第 74 批（D-316）：他的电脑上报过还有没交接的事项时，管理员勾选“放弃交接”才带 waive_handover（云端据此放行并记审计）
+      "team.members.remove": async (p, id) => memberAction(p, id, "remove", p?.waive_handover === true ? { waive_handover: true } : {}),
       "team.members.disable": async (p, id) => memberAction(p, id, "disable", {}),
       "team.members.enable": async (p, id) => memberAction(p, id, "enable", {}),
       "team.members.role": async (p, id) => {
@@ -6794,6 +6802,96 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return !!roster && roster.get(userId)?.status !== "active";
   }
 
+  // ─── 第 74 批（D-316，A6 K-8 / C-3）：交接状态上报——只报两个计数，不报标题、编号、成员 ───
+
+  /**
+   * 本人的交接计数：进行中的团队共享事项里，本人是负责人、且没有别的在用负责人（名单里在用、电脑能接收）的件数；
+   * 本人是同步管理人（中继上的控制成员）的件数。示例事项、已删除、已结案的不算（结案的按导出归档交接，不在这里）。
+   */
+  async function handoverCounts(id: Identity): Promise<{ sole_owner_matters: number; controller_matters: number }> {
+    const roster = await rosterForView(id);
+    const rows = db.all<{ matter_id: string }>(
+      `SELECT m.matter_id FROM matters m
+         JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL AND mm.matter_role = 'owner'
+        WHERE m.tenant_id = ? AND m.status = 'active' AND m.collab_scope = 'team' AND COALESCE(m.lifecycle, 'active') = 'active'
+          AND m.matter_id NOT IN (SELECT matter_id FROM sample_matters WHERE removed_at IS NULL)`,
+      [id.userId, id.tenantId],
+    );
+    let sole = 0;
+    let controller = 0;
+    for (const r of rows) {
+      const others = db.all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND matter_role = 'owner' AND removed_at IS NULL AND user_id <> ?`, [r.matter_id, id.userId]);
+      if (!others.some((o) => canReceiveOf(o.user_id, id) && !rosterDeparted(roster, o.user_id))) sole += 1;
+      if (deps.shareRelay?.controllerOf(r.matter_id) === id.userId) controller += 1;
+    }
+    return { sole_owner_matters: sole, controller_matters: controller };
+  }
+
+  /** 例行上报的刷新间隔：计数没变也至少这么久发一次（缺省 6 小时；ZR_HANDOVER_REPORT_MS 可调，至少 1 分钟；off 关掉自动上报）。 */
+  const HANDOVER_REFRESH_MS = config.env.ZR_HANDOVER_REPORT_MS === "off" ? 6 * 3600_000 : Math.max(60_000, Number(config.env.ZR_HANDOVER_REPORT_MS ?? 6 * 3600_000) || 6 * 3600_000);
+  /** 两次实际发送之间至少隔这么久（限频；计数变了也等到这个间隔之后补发一次）。 */
+  const HANDOVER_MIN_GAP_MS = 30_000;
+  let handoverInflight: Promise<Record<string, unknown>> | null = null;
+  let handoverLast: { at: number; key: string } | null = null;
+  let handoverTriedAt = 0;
+  let handoverTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * 上报一次（单飞：正在报就等它）。不是账号团队空间、旧云端（/v1/meta 没有 member_handover）、没有会话、电脑已停用时不发；
+   * 计数与上次发成的一样且不到刷新间隔不发；距上次尝试不足 30 秒不发（计数变了的，到点补发）。force（用例、界面“立即上报”）跳过后两条。失败不抛。
+   */
+  function reportHandover(id: Identity, reason: string, force = false): Promise<Record<string, unknown>> {
+    if (handoverInflight) return handoverInflight;
+    handoverInflight = (async (): Promise<Record<string, unknown>> => {
+      const cp = deps.controlPlane;
+      if (!cp || !accountMode()) return { sent: false, reason: "not_supported" };
+      if (deps.governance?.exitMode()) return { sent: false, reason: "exit_mode" };
+      if (deps.account?.meta?.()?.workspace_kind !== "team") return { sent: false, reason: "not_team" };
+      if (!deps.account?.session()) return { sent: false, reason: "no_session" };
+      const fs = (await deps.account?.features?.().catch(() => null)) ?? null;
+      if (!fs) return { sent: false, reason: "offline" };
+      if (!fs.includes("member_handover")) return { sent: false, reason: "not_supported" };
+      const counts = await handoverCounts(id);
+      const key = `${counts.sole_owner_matters}/${counts.controller_matters}`;
+      const now = Date.now();
+      if (!force && handoverLast && handoverLast.key === key && now - handoverLast.at < HANDOVER_REFRESH_MS) return { sent: false, reason: "unchanged", counts };
+      if (!force && now - handoverTriedAt < HANDOVER_MIN_GAP_MS) {
+        scheduleHandover(id, HANDOVER_MIN_GAP_MS - (now - handoverTriedAt) + 100);
+        return { sent: false, reason: "rate_limited", counts };
+      }
+      handoverTriedAt = now;
+      try {
+        await cp.account("POST", "/v1/me/offboarding", counts);
+        handoverLast = { at: now, key };
+        slog.event("KERNEL_HANDOVER_REPORT", { outcome: "sent", reason: /^[a-z_]{1,20}$/.test(reason) ? reason : "other" });
+        return { sent: true, reason, counts };
+      } catch (e) {
+        const code = String((e as { code?: unknown })?.code ?? (e as Error)?.message ?? "error");
+        const c = /^[a-z0-9_]{1,60}$/.test(code) ? code : "other";
+        slog.event("KERNEL_HANDOVER_REPORT", { outcome: "failed", reason: c });
+        return { sent: false, reason: c, counts };
+      }
+    })().finally(() => {
+      handoverInflight = null;
+    });
+    return handoverInflight;
+  }
+
+  /** 稍后再报一次（防抖：已排着的不再排）。ZR_HANDOVER_REPORT_MS=off（用例）时不自动排。 */
+  function scheduleHandover(id: Identity, delayMs: number): void {
+    if (config.env.ZR_HANDOVER_REPORT_MS === "off" || handoverTimer) return;
+    handoverTimer = setTimeout(() => {
+      handoverTimer = null;
+      void reportHandover(id, "change").catch(() => undefined);
+    }, Math.max(1_000, delayMs));
+    handoverTimer.unref?.();
+  }
+
+  /** 负责人 / 同步管理关系可能变了（转让、加人、移出、移交、建 / 改 / 结案 / 删事项，收到同事的成员变更）：3 秒后按需上报。 */
+  function noteHandoverChanged(id: Identity): void {
+    scheduleHandover(id, 3_000);
+  }
+
   /**
    * 离所交接的一件事项（B-10）：只在这台电脑上的事项（或团队里已没有在用同事的）看最近一次导出归档之后有没有新改动；
    * 团队事项看还有没有别的在用负责人、本人是不是中继上的控制成员。
@@ -7174,5 +7272,31 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       return { level: slog.currentLevel() };
     },
   };
+  // 第 74 批（D-316）：负责人 / 同步管理可能变了的方法成功之后，按需上报交接计数（防抖、单飞；计数没变不发）
+  for (const m of HANDOVER_TRIGGERS) {
+    const h = all[m];
+    if (!h) continue;
+    all[m] = async (p, id) => {
+      const r = await h(p, id);
+      noteHandoverChanged(id);
+      return r;
+    };
+  }
   return all;
 }
+
+/** 第 74 批（D-316）：成功后可能改变“唯一负责人 / 管同步”计数的方法。 */
+const HANDOVER_TRIGGERS = [
+  "matters.create",
+  "matters.update",
+  "matters.close",
+  "matters.reopen",
+  "matters.purge",
+  "matters.remove_local_copy",
+  "matters.members.add",
+  "matters.members.remove",
+  "matters.relay_handoff",
+  "matters.owner_transfer",
+  "matters.sync_rebootstrap",
+  "members.offboard_handoff",
+] as const;

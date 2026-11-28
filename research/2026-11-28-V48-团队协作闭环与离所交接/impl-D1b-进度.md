@@ -41,7 +41,36 @@
 - `apps/desktop/test/b74-handover-ui.test.ts`（U-6 一条）。
 - 回归：`member-offboarding`、`offboarding-archive`、`qa-stream`（内核）；`offboarding-lib`（客户端）。
 
-**提交**：见下（第 2 项）。
+**提交**：`3957ddfb`。
 
 **未完成与风险**
 - 与 D1a 的 K-1（签名的“已离开”信号）可能都改 `offboardingItem`：这里只加了名单筛选与 `roster` 参数，合并时以签名信号或名单任一为“已离开”即可。
+
+## 3. D-316 交接状态（K-8、C-3、U-4 前半）
+
+**改了什么**
+- 控制面（`services/control-plane/src/server.ts`、`accounts.ts`）：
+  - `/v1/meta.features` 加 `member_handover`。
+  - 新接口 `POST /v1/me/offboarding`：本人会话 + 这台电脑的设备签名（与 `/v1/team/roster` 同一口径；网页会话、别人的电脑、缺签名都拒）；个人空间 403 `team_only`；请求体只收 `{sole_owner_matters, controller_matters}`（0～100000 整数，多带任何字段即 400 `handover_invalid`）；只存账号上的 `handover {两个计数, reported_at}`（每人最近一次），不写审计。
+  - `/v1/firm/members` 每行带 `handover`（没上报过为 null）。
+  - `/v1/firm/members/<aid>/remove` 与运营代办移出：上报过且计数 > 0、请求没带 `waive_handover: true` → 409 `handover_pending`（带计数）；带了 → 移出，`team.member_remove` 明细加 `handover_waived: 1`，另记一条 `team.handover_waived`（明细只有两个计数；审计明细至多 4 项，故分两条）；没上报过不拦、应答 `handover: null`。
+  - 1.8.0 回滚：账号上多一个 `handover` 字段，旧代码读回原样带着、不用（状态读回本就宽松）。
+- 出站闸门：`packages/egress-gate/src/cp-relay.ts` 放行 `^/v1/me/offboarding$`；`docs/privacy/egress-paths.json` 与 `residency.json` 登记；运行记录事件 `KERNEL_HANDOVER_REPORT`（`packages/safe-log/src/events.ts`，只记结果与触发原因 / 原因代码）。
+- 内核（`packages/kernel/src/api/index.ts`、`index.ts`）：
+  - `handoverCounts`：进行中的团队共享事项里本人是负责人且没有别的在用负责人（名单在用、电脑能接收）的件数；本人是同步管理人（中继控制成员）的件数。示例、已删、已结案的不算。
+  - `members.handover_report {reason?, force?}` → `reportHandover`：单飞；不是账号团队空间 / 旧云端（features 没有 `member_handover`）/ 没会话 / 电脑已停用不发；计数与上次发成的一样且不到 6 小时不发；两次实际发送至少隔 30 秒（变了的到点补发）；失败不抛、只记事件。
+  - 触发：启动后 1 分钟、每 6 小时（`ZR_HANDOVER_REPORT_MS`，`off` 关掉自动）；`matters.create / update / close / reopen / purge / remove_local_copy / members.add / members.remove / relay_handoff / owner_transfer / sync_rebootstrap / members.offboard_handoff` 成功后 3 秒（统一在 `all` 上包一层，不改各方法）；中继收到同事改动后 30 秒。
+  - `team.members.remove` 透传 `waive_handover`；`team.members.list` 加 `handover_supported`（云端有这项能力时为 true）。
+- 律师端：`lib/team-admin.ts` `handoverLines`（旧云端不写；没上报过“不知道他还有没有没交接的事项（他的电脑没上报过）”；计数 > 0 写“他还是 n 个还在办的团队共享事项的唯一负责人，还管着 m 个事项的同事之间同步（他的电脑 某时 上报）”并要求勾选）、`handover_pending` 错误话；`components/TeamAdmin.tsx` 移出确认框顶部一段 + 勾选项换成“放弃交接：不等他交接就移出（记入本所操作记录）”，`team.remove(aid, waive)`；`styles-team.css` 两条；`lib/firm-usage.ts` 操作记录 `team.handover_waived` 一句。名额横幅区未动。
+
+**用例**
+- `services/control-plane/test/b74-handover-personal.test.ts` H1～H5（鉴权口径、只收两个计数、成员行、放弃交接与审计、没上报不拦、计数为 0 不要求、运营代办同一口径）。
+- `packages/kernel/test/b74-owner-transfer.test.ts` 第三条扩充：乙上报 `{1,0}`、再报“没变”不发；甲在自己电脑上报 `{1,0}`；管理员成员行见计数且不含标题；不带放弃被拒 `handover_pending`、带了移出；甲离开后乙的计数变 2（m3 只剩乙）。
+- `packages/egress-gate/test/cp-relay.test.ts` 新增一条（只放行这一条路径）；`apps/desktop/test/b74-handover-ui.test.ts` D-316 一条。
+- 回归：控制面全部 263 条；内核 `b72-*`、`b73-team-matters`、`member-offboarding`；闸门全部；客户端 `b72-team-ui`、`b73-team-matters-ui`、`b71-console-ia`。
+
+**提交**：见下（第 3 项）。
+
+**未完成与风险**
+- 计数来自本人电脑：别的电脑（同一人的第二台）各自上报，云端只留最近一次；离线很久的人计数会旧（确认框写出上报时刻）。计数只是提示，不构成权限。
+- 运营控制台网页没有显示这两个计数（只在律师端管理员的确认框里）。
