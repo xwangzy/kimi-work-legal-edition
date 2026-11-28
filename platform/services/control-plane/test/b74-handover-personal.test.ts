@@ -272,7 +272,8 @@ test("S2 / S3：凭团队邀请注册的人被移出 → 自动有个人工作�
   const pol = (await ops("op_7402", "GET", "/v1/ops/registration")).json.policy;
   assert.ok(pol?.trial_plan, JSON.stringify(pol));
   assert.equal(st.root_public_key_pem, null, "新律所根由他的电脑首次登录时生成");
-  assert.deepEqual([st.kind, st.devices.size, st.seatsByUser.size, st.plan, st.seats, st.created_via], ["personal", 0, 0, pol.trial_plan, pol.trial_seats, "self"], "自助注册同一套餐与试用口径；没有设备与席位");
+  // 第 74 批 FX2（D-329）：开通方式改记 team_exit（运营单列“离所工作室”）；他从没领过试用、注册开放，所以仍是自助注册同一套餐与试用口径
+  assert.deepEqual([st.kind, st.devices.size, st.seatsByUser.size, st.plan, st.seats, st.created_via], ["personal", 0, 0, pol.trial_plan, pol.trial_seats, "team_exit"], "自助注册同一套餐与试用口径；没有设备与席位");
   assert.ok(auditLog.list(sTid, 0, 100).some((x) => x.action === "workspace.exit_studio" && x.actor.kind === "account"), "工作室自己的流水记下来");
   // 原手机号验证码登录
   skew += 61_000;

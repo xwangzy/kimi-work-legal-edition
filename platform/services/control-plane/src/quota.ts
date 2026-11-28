@@ -401,6 +401,8 @@ export function quotaView(q: QuotaState, ctx: QuotaCtx, o: { detail: boolean; ui
       total: o.detail ? unitOut(unit, tot.total) : null,
       seats: ctx.seats,
       denominator: ctx.allowance_override !== null ? "custom_allowance" : "plan_seat_quota",
+      // 第 74 批（D-329）：本期没有任何 AI 额度（离所工作室的“无 AI 额度”套餐、或定制额度为 0）——界面写“没有 AI 额度：要用 AI 请购买套餐”，不写“已用完”
+      ...(tot.allowance <= 0 ? { no_allowance: true } : {}),
     },
     burst,
     own,
