@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalJson, generateDeviceKeys, generateFirmRoot, issueDeviceCertificate, signSyncWith } from "@zr-legal/keys";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { getDeviceKeys } from "../src/devices.ts";
 import { chainView, deleteStatementOf, verifyDeleteStatement, type ChainDeps } from "../src/member-log.ts";
@@ -86,7 +86,7 @@ const opsRestore = async (mid: string) => {
 const warnOf = (mid: string) => JSON.parse(kB.kernel.db.get<{ v: string }>(`SELECT v FROM relay_kv WHERE k = ?`, [`delwarn:${mid}`])?.v ?? "null");
 
 async function teamMatter(title: string): Promise<string> {
-  const made = await kA.inv("matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", members: [{ user_id: usr("bob"), matter_role: "editor" }] });
+  const made = await kA.inv("matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: usr("bob"), matter_role: "editor" }] });
   const mid = made.matter.matter_id as string;
   await importText(kA.inv, mid, "起诉状.txt", `${title} 的材料`);
   assert.deepEqual((await kA.inv("relay.sync")).push.errors, []);

@@ -221,6 +221,11 @@ export function getDeviceKeys(keysDir: string): DeviceKeys {
   return readSecretFile<DeviceKeys>(join(keysDir, "device.json"));
 }
 
+/** 第 74 批（D-325，KP-02）：只拿本机设备的签名者（离开核对进程等只需签名、不该经手签名私钥的地方用它）。 */
+export function deviceSignerOf(keysDir: string): SoftwareSigner {
+  return splitKeys(getDeviceKeys(keysDir)).signer;
+}
+
 /**
  * 写回设备密钥文件（设备恢复导入用）：与其他密钥文件同一封装（配置了封装密钥即 AES-256-GCM 封装、临时文件改名、0600）。
  * 隐私安全增量评审 F2：恢复导入曾直接写明文 PEM 到 device.json。

@@ -19,7 +19,7 @@ import { departedMembersOf, parsePublicKeyMap, type DepartedReason } from "@zr-l
 import { slog } from "@zr-legal/safe-log";
 import { defaultGatePath } from "../config.ts";
 import { KernelDb } from "../db.ts";
-import { configureSecretSealing, getDeviceKeys, keysDirOf } from "../devices.ts";
+import { configureSecretSealing, deviceSignerOf, keysDirOf } from "../devices.ts";
 import { resolveIdentity } from "../identity.ts";
 import { createLedgerSigner } from "../ledger-signer.ts";
 import { readProfile } from "../profiles.ts";
@@ -85,7 +85,7 @@ export async function runDepartedCheck(o: DepartedCheckOptions): Promise<Departe
     let signer: SoftwareSigner;
     let cert: DeviceCertificate;
     try {
-      signer = new SoftwareSigner(getDeviceKeys(keysDir).signPrivateKeyPem);
+      signer = deviceSignerOf(keysDir);
       cert = JSON.parse(row.cert_json) as DeviceCertificate;
     } catch {
       return kept(o.workspace, "no_device");
