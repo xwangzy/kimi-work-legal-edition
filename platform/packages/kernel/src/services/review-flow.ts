@@ -14,6 +14,9 @@
  *   签发须设备签名可验，签发人在签发时的链头上是负责人或可签发；提交、撤回须是非“只看”成员；退回须是负责人或可签发；
  *   提交、改交给的被指派人须是负责人或可签发。作者此刻已不具备资格、且降级（移出）他的链上事件写于签名之前 → 不算（他用的是过时的链头）。
  *   残余（如实登记）：被降级的人在降级之前就签下、或改本机时钟回填签名时刻的，与正常签发不可区分。
+ * 第 74 批 FX3：复核序号（SR2-P3-3）——推算时按序号从小到大走，比上一条有效记录大出 1000 以上的不计入（seq_jump，记同步告警），
+ *   下一条序号只按有效（与等链事件到齐的）记录算，序号超过 10 亿的导入即拒收：顶到安全整数上限也冻结不了一份成果。
+ *   可改的行（SR2-P3-2）——引用确认、论点确认、材料用途按写的人自报的时刻“较新者胜”：导入时拒收晚于本机时钟 5 分钟以上的时刻。
  * 个人事项不写这些记录，行为与之前完全一样。
  */
 import { createHash } from "node:crypto";
@@ -35,6 +38,13 @@ export const DELIVERY_V = "kwl-delivery/1";
 export const REVIEW_NOTE_MAX = 200;
 export type ReviewEventKind = "submit" | "assign" | "withdraw" | "return";
 const KINDS: readonly ReviewEventKind[] = ["submit", "assign", "withdraw", "return"];
+
+/** FX3（SR2-P3-3）：一条复核记录的序号至多比上一条有效记录大这么多（超出的不计入）。 */
+export const REVIEW_SEQ_STEP_MAX = 1000;
+/** FX3（SR2-P3-3）：序号的绝对上限（导入即拒收；正常一份成果远到不了）。 */
+export const REVIEW_SEQ_MAX = 1_000_000_000;
+/** FX3（SR2-P3-2）：可改的行自报的时刻至多比本机时钟快这么多（更晚的拒收）。 */
+export const ROW_FUTURE_SKEW_MS = 5 * 60_000;
 
 /** 能签发（复核签发、退回、被指派复核）的角色。 */
 export const SIGN_ROLES: ReadonlySet<string> = new Set(["owner", "issuer"]);
@@ -84,15 +94,12 @@ export function headsNow(deps: FlowDeps, matterId: string): string[] {
   return hasChain(deps.db, matterId) ? [...chainView(deps, matterId).heads] : [];
 }
 
-/** 这份成果下一条复核记录的序号：本机见过的复核事件与签发里最大的序号 + 1。 */
-export function nextReviewSeq(db: KernelDb, artifactVersionId: string): number {
-  const e = db.get<{ s: number | null }>(`SELECT MAX(seq) AS s FROM artifact_review_events WHERE artifact_version_id = ?`, [artifactVersionId])?.s ?? 0;
-  const a =
-    db.get<{ s: number | null }>(
-      `SELECT MAX(CAST(json_extract(signed_payload, '$.review_seq') AS INTEGER)) AS s FROM approvals WHERE artifact_version_id = ? AND json_valid(signed_payload)`,
-      [artifactVersionId],
-    )?.s ?? 0;
-  return Math.max(e, a) + 1;
+/**
+ * 这份成果下一条复核记录的序号（FX3，SR2-P3-3）：按推算时计入的记录（有效的，与等链事件到齐的）里最大的序号 + 1——
+ * 资格不通过、序号跳得过远的记录（例如有人顶到安全整数上限）不抬高它，流程照常推进。
+ */
+export function nextReviewSeq(deps: FlowDeps, art: { artifact_version_id: string; matter_id: string; sha256: string }): number {
+  return deriveReviewFlow(deps, art).max_seq + 1;
 }
 
 /** 意见：压成一行、至多 200 字；空为 null。 */
@@ -120,7 +127,7 @@ export function writeReviewEvent(
     author_device: keyctx.device.deviceId,
     assignee: a.assignee ?? null,
     note: reviewNoteOf(a.note),
-    seq: nextReviewSeq(db, a.artifactVersionId),
+    seq: nextReviewSeq(deps, { artifact_version_id: a.artifactVersionId, matter_id: a.matterId, sha256: a.sha256 }),
     at: new Date().toISOString(),
     heads: headsNow(deps, a.matterId),
   };
@@ -154,7 +161,7 @@ export function verifyReviewEventRow(deps: FlowDeps, row: Record<string, unknown
   if (!p || p.v !== REVIEW_EVENT_V) return { ok: false, why: "payload" };
   if (p.tenant !== deps.tenantId) return { ok: false, why: "tenant" };
   if (sha256Hex(canonicalJson(p)) !== row.event_id) return { ok: false, why: "event_id" };
-  if (!KINDS.includes(p.kind) || !Number.isSafeInteger(p.seq) || p.seq < 1 || !Array.isArray(p.heads) || p.heads.length > 64 || !Number.isFinite(Date.parse(p.at))) return { ok: false, why: "shape" };
+  if (!KINDS.includes(p.kind) || !Number.isSafeInteger(p.seq) || p.seq < 1 || p.seq > REVIEW_SEQ_MAX || !Array.isArray(p.heads) || p.heads.length > 64 || !Number.isFinite(Date.parse(p.at))) return { ok: false, why: "shape" };
   if ((p.kind === "submit" || p.kind === "assign") && !p.assignee) return { ok: false, why: "assignee" };
   if (p.note !== null && (typeof p.note !== "string" || [...p.note].length > REVIEW_NOTE_MAX)) return { ok: false, why: "note" };
   const cols: [string, unknown][] = [
@@ -265,6 +272,7 @@ function approvalVerdict(deps: FlowDeps, matterId: string, view: ChainView | nul
   if (!cert || cert.memberId !== ap.approver_id) return bad("signature");
   if (revokedBefore(deps.db, ap.signer_device_id, at)) return bad("revoked");
   const seq = Number.isSafeInteger(p.review_seq) ? (p.review_seq as number) : null;
+  if (seq !== null && (seq < 1 || seq > REVIEW_SEQ_MAX)) return bad("seq");
   // 链头为空（签发那台电脑当时还没有链）按此刻角色
   const heads = Array.isArray(p.chain_heads) && p.chain_heads.length > 0 ? (p.chain_heads as string[]) : null;
   // 不带链头的旧式签发：本机签的（本机签发时已核过角色）照算；同事电脑来的按此刻角色
@@ -293,6 +301,8 @@ export interface ReviewFlow {
   pending: number;
   /** 有没有任何复核记录（有效或无效）。 */
   any: boolean;
+  /** FX3（SR2-P3-3）：计入的记录（有效的，与等链事件到齐的）里最大的序号；没有为 0（下一条 = 它 + 1）。 */
+  max_seq: number;
 }
 
 interface Item {
@@ -311,7 +321,9 @@ const cmp = (a: Item, b: Item) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ??
 export function deriveReviewFlow(deps: FlowDeps, art: { artifact_version_id: string; matter_id: string; sha256: string }): ReviewFlow {
   const { db } = deps;
   const view = hasChain(db, art.matter_id) ? chainView(deps, art.matter_id) : null;
-  const out: ReviewFlow = { status: null, submitted_by: null, submitted_at: null, assignee_id: null, approved_by: null, approved_at: null, returned_by: null, returned_at: null, return_note: null, withdrawn_by: null, sent_by: null, sent_at: null, invalid: [], pending: 0, any: false };
+  const out: ReviewFlow = { status: null, submitted_by: null, submitted_at: null, assignee_id: null, approved_by: null, approved_at: null, returned_by: null, returned_at: null, return_note: null, withdrawn_by: null, sent_by: null, sent_at: null, invalid: [], pending: 0, any: false, max_seq: 0 };
+  /** 等链事件到齐的记录的序号（下一条序号要避开它们）。 */
+  const pendingSeqs: number[] = [];
   const items: Item[] = [];
   const evRows = db.all<Record<string, unknown>>(`SELECT * FROM artifact_review_events WHERE artifact_version_id = ? AND matter_id = ?`, [art.artifact_version_id, art.matter_id]);
   // 先找出全部有效的提交（撤回只认最近一次提交的人或负责人 / 可签发）
@@ -333,6 +345,7 @@ export function deriveReviewFlow(deps: FlowDeps, art: { artifact_version_id: str
     const r = authorized(deps, art.matter_id, view, user, view && p.heads.length > 0 ? p.heads : null, p.at, allowed);
     if (r === "pending") {
       out.pending += 1;
+      pendingSeqs.push(p.seq);
       return false;
     }
     if (r !== "ok") {
@@ -353,9 +366,28 @@ export function deriveReviewFlow(deps: FlowDeps, art: { artifact_version_id: str
   for (const ap of db.all<ApprovalRow>(`SELECT * FROM approvals WHERE artifact_version_id = ? AND decision = 'approved'`, [art.artifact_version_id])) {
     out.any = true;
     const r = approvalVerdict(deps, art.matter_id, view, ap, art);
-    if (r.v === "pending") out.pending += 1;
+    if (r.v === "pending") {
+      out.pending += 1;
+      if (r.seq !== null) pendingSeqs.push(r.seq);
+    }
     else if (r.v !== "ok") out.invalid.push({ ref: ap.approval_id, kind: "approval", why: r.v.invalid });
     else items.push({ kind: "approve", seq: r.seq, at: r.at, id: ap.approval_id, author: ap.approver_id });
+  }
+  // FX3（SR2-P3-3）：按序号从小到大走，比上一条计入的记录大出 1000 以上的不计入（不带序号的旧式签发不参与）
+  {
+    let prev = 0;
+    const jumped = new Set<Item>();
+    for (const i of [...items].filter((x) => x.seq !== null).sort((a, b) => a.seq! - b.seq!)) {
+      if (i.seq! > prev + REVIEW_SEQ_STEP_MAX) {
+        jumped.add(i);
+        out.invalid.push({ ref: i.id, kind: i.kind === "approve" ? "approval" : "event", why: "seq_jump" });
+        continue;
+      }
+      prev = Math.max(prev, i.seq!);
+    }
+    if (jumped.size > 0) items.splice(0, items.length, ...items.filter((i) => !jumped.has(i)));
+    for (const s of pendingSeqs.sort((a, b) => a - b)) if (s <= prev + REVIEW_SEQ_STEP_MAX) prev = Math.max(prev, s);
+    out.max_seq = prev;
   }
   const validApprovals = new Set(items.filter((i) => i.kind === "approve").map((i) => i.id));
   // FX3（SR2-P2-5）：内部稿不得外发——成果本身是内部稿的，已发出一律不计入（同事电脑按本机的成果行判，改过的客户端改不了别人电脑上的成果行）
@@ -552,6 +584,11 @@ export const isoOf = (s: unknown): string => {
   const t = Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(str) ? `${str.replace(" ", "T")}Z` : str);
   return Number.isFinite(t) ? new Date(t).toISOString() : "";
 };
+/** FX3（SR2-P3-2）：自报的时刻晚于本机时钟 5 分钟以上（时钟快了、或有意写成将来的时刻好一直压过别人）。 */
+const fromFuture = (at: unknown, now = Date.now()) => {
+  const t = Date.parse(isoOf(at));
+  return !Number.isFinite(t) || t > now + ROW_FUTURE_SKEW_MS;
+};
 /** 较新者胜：时刻更晚，同一时刻按写的人编号。 */
 const newer = (inAt: unknown, inBy: unknown, localAt: unknown, localBy: unknown) => {
   const a = isoOf(inAt);
@@ -599,6 +636,7 @@ export function applyReviewRow(deps: FlowDeps, r: SyncRow, ctx: { matterId: stri
       if (!["supported", "unsupported", "acknowledged"].includes(String(row.decision))) return reject("decision");
       if (!ctx.segMember || row.decided_by !== ctx.segMember) return reject("只收确认人自己电脑发出的");
       if (!writerMember(db, ctx.matterId, row.decided_by)) return reject("确认人不是本事项能写的成员");
+      if (fromFuture(row.decided_at)) return reject("确认时刻晚于本机时钟 5 分钟以上");
       const local = db.get<Record<string, unknown>>(`SELECT * FROM citation_decisions WHERE artifact_version_id = ? AND cite_key = ?`, [row.artifact_version_id, row.cite_key]);
       if (local && !newer(row.decided_at, row.decided_by, local.decided_at, local.decided_by)) return false;
       db.run(
@@ -625,6 +663,7 @@ export function applyReviewRow(deps: FlowDeps, r: SyncRow, ctx: { matterId: stri
       // 只增：待确认 → 已确认；确认人须是本事项能写的成员、就是发出这一段的人；已确认的以较新的确认为准
       if (row.status !== "confirmed" || !row.decided_by || !row.decided_at) return false;
       if (row.decided_by !== ctx.segMember || !writerMember(db, ctx.matterId, row.decided_by)) return reject("确认人不是本事项能写的成员或不是本人发出的");
+      if (fromFuture(row.decided_at)) return reject("确认时刻晚于本机时钟 5 分钟以上");
       if (local.status === "withdrawn") return false;
       if (local.status === "confirmed" && !newer(row.decided_at, row.decided_by, local.decided_at, local.decided_by)) return false;
       db.run(`UPDATE argument_outlines SET status = 'confirmed', decisions = ?, decided_by = ?, decided_at = ? WHERE outline_id = ?`, [row.decisions ?? null, row.decided_by, row.decided_at, row.outline_id]);
@@ -637,6 +676,7 @@ export function applyReviewRow(deps: FlowDeps, r: SyncRow, ctx: { matterId: stri
       if (doc.matter_id !== ctx.matterId) return reject("材料不属于本段事项");
       if (row.role !== null && !["ours", "theirs", "reference"].includes(String(row.role))) return reject("role");
       if (!ctx.segMember || row.set_by !== ctx.segMember || !writerMember(db, ctx.matterId, row.set_by)) return reject("只收能写的成员从自己电脑改的用途");
+      if (fromFuture(row.set_at)) return reject("设定时刻晚于本机时钟 5 分钟以上");
       const local = db.get<Record<string, unknown>>(`SELECT * FROM document_roles WHERE document_version_id = ?`, [row.document_version_id]);
       if (local && !newer(row.set_at, row.set_by, local.set_at, local.set_by)) return false;
       db.run(

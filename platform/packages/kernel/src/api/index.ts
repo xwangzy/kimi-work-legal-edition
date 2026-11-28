@@ -3220,7 +3220,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         const keyEpoch = currentTenantEpoch(db, id.tenantId);
         // 第 74 批（D-327）：团队共享事项的签发另带本机成员链链头（同事电脑按它核“签的时候是不是负责人 / 可签发”）与复核序号
         const team = isTeamMatter(db, art.matter_id);
-        const teamFields = team ? { chain_heads: headsNow(chainDeps(id), art.matter_id), review_seq: nextReviewSeq(db, art.artifact_version_id) } : {};
+        const teamFields = team ? { chain_heads: headsNow(chainDeps(id), art.matter_id), review_seq: nextReviewSeq(chainDeps(id), art) } : {};
         const signedPayload = canonicalJson({
           ...teamFields,
           approval_id: approvalId,
