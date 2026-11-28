@@ -2,9 +2,11 @@
  * 第 74 批（V48）安全审查（09，SR-P1-1 / SR-P2-1 / SR-P2-5）的回归：“负责人已删除”只认负责人设备签名的删除声明（D-330 第 2 条）。
  * 真实控制面 + 真实中继，两台电脑：甲（负责人、同步管理）与乙（一起办）。正常路径（甲经内核删除、乙核验通过转只读）见 b74-relay-delete；这里是攻击与异常：
  *
- * S1 改过的客户端（或被攻破的中继）用一份**非负责人**签的声明删掉中软上的副本：乙核验不过 → “中软上的副本被异常删除（原因未确认）”——
- *    不转只读、不给删本机副本、照常可写，发件按可恢复退避；运营 7 天内撤销删除后，乙“立即同步”即恢复、告警消失；
- * S2 负责人签的、但是**另一个事项**的声明 → 核验不过（wrong_matter）；
+ * S1 改过的客户端（或被攻破的中继）用一份无效的声明删掉中软上的副本：乙核验不过 → “中软上的副本被异常删除（原因未确认）”——
+ *    不转只读、不给删本机副本、照常可写，发件按可恢复退避；运营 7 天内撤销删除后，乙“立即同步”即恢复、告警消失。
+ *    FX3（SR2-P3-1）起中继核对声明的作者设备 = 请求凭据的设备：**非负责人**（乙）签的声明拿甲的凭据删，中继直接 400 statement_mismatch；
+ *    这里改用“甲签的、被改动过的声明”（过得了中继的绑定、签名不再可验）走同事一侧的流程；非负责人声明的核验结果（author_not_owner）照旧用纯函数核；
+ * S2 负责人签的、但是**另一个事项**的声明 → 中继拒收（FX3，事项编号不符）；同事电脑核验同样不过（wrong_matter）；
  * S3 别的律所的设备签的声明（证书不是本所律所根签发）→ 核验不过（signature）；
  * S4 中软上没有登记过的事项删除也留墓碑：乙之后的待发段 410，事项不会在中软上被乙重新建起来（SR-P2-1）；
  * S5 残余（如实）：负责人删除前刚改过成员、乙还没收到那条成员事件——声明的链头乙不认识，按“原因未确认”处理（安全方向）；
@@ -101,14 +103,19 @@ test("S1：非负责人签的删除声明删掉中软上的副本——乙只告
   const forged = deleteStatementOf(depsB(), mid);
   assert.equal(JSON.parse(forged).p.kind, "deleted");
   assert.deepEqual(verifyDeleteStatement(depsB(), mid, forged), { ok: false, why: "author_not_owner" });
-  // 改过的客户端拿控制成员（甲）的凭据直接删（绕过内核、闸门）：中继只认控制成员，照删
-  const d = await rawDelete(mid, forged);
+  // 改过的客户端拿控制成员（甲）的凭据、配乙签的声明直接删：FX3（SR2-P3-1）起中继拒收（声明的作者设备不是请求的设备）
+  const r0 = await rawDelete(mid, forged);
+  assert.deepEqual([r0.status, r0.json.error], [400, "statement_mismatch"], JSON.stringify(r0.json));
+  // 改动甲签的声明（作者设备照旧是甲的电脑，过得了中继的绑定；签名不再可验）：中继照删
+  const x = JSON.parse(deleteStatementOf(depsA(), mid));
+  x.p.body = { note: "改过" };
+  const d = await rawDelete(mid, JSON.stringify(x));
   assert.equal(d.status, 200, JSON.stringify(d.json));
   // 乙这一侧：收到 410（带那份声明）→ 核验不过
   await importText(kB.inv, mid, "乙的补充.txt", "乙删除前写的");
   const s = await kB.inv("relay.sync");
   assert.ok(s.push.errors.includes("relay_copy_missing") || s.pull.errors.includes("relay_copy_missing"), JSON.stringify(s));
-  assert.equal(warnOf(mid)?.why, "author_not_owner");
+  assert.equal(warnOf(mid)?.why, "signature");
   const l = await kB.inv("matters.members.list", { matter_id: mid });
   assert.deepEqual([l.sync, l.deleted_by_owner, l.relay_copy_missing], ["copy_missing", false, true], JSON.stringify(l));
   const g = (await kB.inv("matters.get", { matter_id: mid })).matter;
@@ -136,10 +143,13 @@ test("S2 + S3：负责人签的另一个事项的声明、别的律所设备签�
   const y = await teamMatter("却拿来删这个事项");
   const genuineX = deleteStatementOf(depsA(), x);
   assert.equal(verifyDeleteStatement(depsB(), x, genuineX).ok, true, "这份声明对事项 x 是有效的");
-  assert.equal((await rawDelete(y, genuineX)).status, 200);
-  // 乙打开事项成员页（向中软核对一次）即碰到 410
+  // FX3（SR2-P3-1）：中继核对声明的事项编号——别的事项的声明直接拒收，中软上的副本不动
+  const ry = await rawDelete(y, genuineX);
+  assert.deepEqual([ry.status, ry.json.error], [400, "statement_mismatch"], JSON.stringify(ry.json));
+  // 同事电脑这一侧照旧不认（被攻破的中继硬塞过来也一样）
+  assert.deepEqual(verifyDeleteStatement(depsB(), y, genuineX), { ok: false, why: "wrong_matter" });
   await kB.inv("matters.members.list", { matter_id: y });
-  assert.equal(warnOf(y)?.why, "wrong_matter");
+  assert.equal(warnOf(y), null, "中软上的副本没被删：没有告警");
   assert.equal((await kB.inv("matters.get", { matter_id: y })).matter.deleted_by_owner, false);
   // 别的律所：自己的律所根签的证书、自己的设备密钥，引用乙认识的链头
   const z = await teamMatter("被外所声明删除的事项");

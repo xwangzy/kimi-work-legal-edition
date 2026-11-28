@@ -157,6 +157,7 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
             />
           )}
           {m.disabled_by === "platform" && <span className="muted">请联系中软客服</span>}
+          {m.disabled_by !== "platform" && m.disabled_kind === "left" && <span className="muted">要回来请重新邀请</span>}
         </td>
       </tr>
     );

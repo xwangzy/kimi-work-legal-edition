@@ -2,7 +2,8 @@
  * 第 74 批（V48，v1.9.0，D-313）：签名设备目录与网关订阅里的“离开团队的成员”（departed_members）。
  *
  * D1 移出 / 本人退出 / 停用 → 目录列出（uid = 设备证书 memberId = usr_<租户去 ten_>_<member_slug>，与团队名单、中继凭据同一编号；reason；at）；
- *    每次变化目录版本 +1；启用即撤出、版本再 +1；原因变化只改原因不改时刻；平台直接改账号状态（不经接口）也在下一次签目录时核对进来。
+ *    每次变化目录版本 +1；启用即撤出、版本再 +1；原因变化只改原因不改时刻——例外（FX3，SR2-P2-3）：停用 → 移出 / 退出时时刻改为这次变更的时刻
+ *    （30 天清除从移出起算，见 b74-sr2-departed）；平台直接改账号状态（不经接口）也在下一次签目录时核对进来。
  * D2 网关订阅：只给 tid + uid；订阅器 departedMember 按订阅新鲜度（过旧按“没离开”——放宽类判定）；跨租户不串；启用后撤出。
  * D3 不吊销设备：目录 devices 照旧列出他的电脑、revoked_devices 不含（D-313：停用可随时启用）。
  * D4 旧客户端兼容：0.12.0 内核的目录校验（结构只看 tid / version / devices / revoked_*，摘要只算 version / devices / revoked_*）不拒收新目录；
@@ -194,7 +195,7 @@ test("D1 + D3：移出 / 本人退出 / 停用 → 目录列出（编号与证�
   assert.deepEqual(bd.body.departed_members, []);
 });
 
-test("D1：启用即撤出、版本 +1；平台直接改账号状态也在下一次签目录时核对进来；原因变化（停用后又被移出）只改原因不改时刻；没变化版本不动", async () => {
+test("D1：启用即撤出、版本 +1；平台直接改账号状态也在下一次签目录时核对进来；原因变化只改原因不改时刻（停用后又被移出除外：时刻改为移出时刻）；没变化版本不动", async () => {
   const before = await directory();
   const atM = departedOf(before.body)[M.dev.cert.memberId]!.at;
   assert.equal((await post(`/v1/firm/members/${N.aid}/enable`, {}, A.session)).status, 200);
@@ -208,14 +209,18 @@ test("D1：启用即撤出、版本 +1；平台直接改账号状态也在下一
   const dep2 = departedOf(d2.body);
   assert.equal(dep2[P.dev.cert.memberId]?.reason, "disabled");
   assert.equal(dep2[M.dev.cert.memberId]?.at, atM, "已在名单里的人时刻不变");
-  // 原因变化：丁先被停用、又被移出 → 原因 disabled → removed，时刻仍是第一次离开的时刻
+  // 原因变化：丁先被停用、又被移出 → 原因 disabled → removed；FX3（SR2-P2-3）起时刻改为移出的时刻（30 天清除从移出起算）
   assert.equal((await post(`/v1/firm/members/${N.aid}/disable`, {}, A.session)).status, 200);
   const d3 = await directory();
-  const atN = departedOf(d3.body)[N.dev.cert.memberId]?.at;
+  const atN = departedOf(d3.body)[N.dev.cert.memberId]!.at;
   assert.equal(departedOf(d3.body)[N.dev.cert.memberId]?.reason, "disabled");
+  await new Promise((r) => setTimeout(r, 5));
+  const t0 = Date.now();
   assert.equal((await post(`/v1/firm/members/${N.aid}/remove`, {}, A.session)).status, 200);
   const d4 = await directory();
-  assert.deepEqual(departedOf(d4.body)[N.dev.cert.memberId], { uid: N.dev.cert.memberId, at: atN, reason: "removed" });
+  const n4 = departedOf(d4.body)[N.dev.cert.memberId]!;
+  assert.equal(n4.reason, "removed");
+  assert.ok(Date.parse(n4.at) >= t0 && Date.parse(n4.at) > Date.parse(atN), `停用 → 移出：时刻改为移出时刻（${atN} → ${n4.at}）`);
   assert.ok(d4.body.version > d3.body.version);
   // 没有变化：版本不动（重复取同一份）
   const d5 = await directory();

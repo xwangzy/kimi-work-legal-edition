@@ -3220,7 +3220,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         const keyEpoch = currentTenantEpoch(db, id.tenantId);
         // 第 74 批（D-327）：团队共享事项的签发另带本机成员链链头（同事电脑按它核“签的时候是不是负责人 / 可签发”）与复核序号
         const team = isTeamMatter(db, art.matter_id);
-        const teamFields = team ? { chain_heads: headsNow(chainDeps(id), art.matter_id), review_seq: nextReviewSeq(db, art.artifact_version_id) } : {};
+        const teamFields = team ? { chain_heads: headsNow(chainDeps(id), art.matter_id), review_seq: nextReviewSeq(chainDeps(id), art) } : {};
         const signedPayload = canonicalJson({
           ...teamFields,
           approval_id: approvalId,
@@ -3380,6 +3380,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
       const action = p?.action;
       if (!["download", "external_send", "archive"].includes(action)) throw validation("action 须为 download/external_send/archive");
+      // 第 74 批 FX3（SR2-P2-5，D-327）：登记“已发出”要有写权限，且与签发同一资格——负责人或可签发成员（“只看”与一起办都不行）；
+      // 结案事项照旧可以外发已签发的成果（只读动作）
+      if (action === "external_send") {
+        requireMatterWriter(db, art.matter_id, id, { allowClosed: true });
+        const role = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [art.matter_id, id.userId])?.matter_role;
+        if (!role || !["owner", "issuer"].includes(role)) throw new DomainError("forbidden", "登记“已发出”需要负责人或可签发成员：请找负责人或可签发的同事登记", 403, { reason: "issuer_required" });
+      }
       const audience = p?.audience ?? art.audience;
       // 导出动作的来源许可校验（Source Registry §2.2 运行时强制：导出离开平台前逐来源核对）
       if (action === "download" || action === "external_send") assertExportAllowed(lawdb, db, art.run_id);

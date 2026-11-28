@@ -24,16 +24,22 @@
  * - `GET  /v1/relay/matters/<事项>/segments/<游标>` 某事项的全部段（新成员、加回的成员取历史；中继上没有该事项回 404 matter_unknown）；
  * - `GET  /v1/relay/matters/<事项>/chunks/<cid>` 取块（只给读者、只给已登记段引用的块）；
  * - `DELETE /v1/relay/matters/<事项>` 负责人删除事项时删掉中软上的副本（第 74 批，D-320；D-330 收紧）：请求体 `{statement}`——负责人设备签名的删除声明
- *   （成员链 deleted 事件，≤ 4 KiB；中继不解析、只随墓碑保存，之后对该事项的 410 回复原样带上，同事电脑据此核验是不是在册负责人删的）。
- *   只有当前控制成员的设备可调用；控制成员是经“接手”得到控制的，自接手起 7 天内回 409 delete_cooldown（运营撤销删除后同样 7 天）。
+ *   （成员链 deleted 事件，≤ 4 KiB；中继不验签、只随墓碑保存，之后对该事项的 410 回复原样带上，同事电脑据此核验是不是在册负责人删的）。
+ *   FX3（SR2-P3-1）：中继核对声明绑定删除者与时刻——deleted 事件、租户与事项编号一致、作者设备 = 请求凭据的设备、时刻不晚于中继时钟 + 10 分钟、
+ *   不早于该事项最近一次被运营撤销删除的时刻；不符 400 statement_mismatch（statementBound）。
+ *   只有当前控制成员的设备可调用；事项的控制在过去 7 天内经过“接手”的（FX3 SR2-P2-1：之后无论移交几次，按 claimedAt），回 409 delete_cooldown
+ *   （运营撤销删除后同样 7 天）。
  *   中继上没有该事项（从没登记过、或刚被运营重置）时同样写墓碑（`registered: false`），之后对它的写入一律 410——同事的待发段不能把事项重新建起来。
+ *   FX3（SR2-P2-2）：这种墓碑在 `deleted.jsonl` 里带 `unreg: true`、不保存任何事项数据，运营任何时候都能撤销（7 天清扫只清残留块与重置前留下的登记行，
+ *   不把它变成不可撤销）——本所任何一台设备都能给一个没登记的编号立墓碑，不能因此让这个编号永久不能同步。
  *   **7 天软删除**（D-330 第 3 条）：先记访问审计（含控制来源 first / handoff / claim 与时刻），再写墓碑——墓碑立即生效（读写一律 410 `matter_deleted`，
  *   取新段里不再出现），块与登记行保留 7 天：期内运营“按事项重置”（relay.reset）撤销墓碑、原样恢复；到期由清扫删块，并把登记日志里该事项的段登记换成
  *   不带任何元数据的占位登记（固定的占位事项编号 + 一条占位重置记录：1.8.0 也读得回，其他事项的游标不受影响）、移交 / 重置记录删掉。
  *   墓碑另存在 `deleted.jsonl`（1.8.0 不读：只回滚中继代码时该律所照常可用，被删的事项在 7 天内仍按原样可见、到期清除后按“没有这个事项”可被重新登记——
  *   见运维手册 5.4 回滚说明；重新升级后墓碑照旧生效）。回复丢失后同一成员原样重试回成功。与运营“按事项重置”（故障恢复、会触发全量重发）是两回事；
  * - 运营 `DELETE /v1/relay/ops/tenants/<租户>`（律所退约整体删除，权限 tenant.purge）与 `DELETE /v1/relay/ops/tenants/<租户>/matters/<事项>`
- *   （中继上的事项状态异常时按事项重置，例如被抢先登记；复核 S11A-04；权限 relay.reset。第 74 批：对 7 天内被删除的事项是“撤销删除”，原样恢复）。都须按人运营签名（v9.3 A-10），
+ *   （中继上的事项状态异常时按事项重置，例如被抢先登记；复核 S11A-04；权限 relay.reset。第 74 批：对 7 天内被删除的事项是“撤销删除”，原样恢复；
+ *   FX3：对写墓碑时中软上没有登记的事项（unreg），任何时候都是“撤销删除”——回 `{restored: true, registered: false}`，之后按“没有这个事项”可重新登记）。都须按人运营签名（v9.3 A-10），
  *   先记访问审计（运营编号与密钥编号取自核验过的签名）。
  *
  * 写入规则（复核 S11A-03/04、S11B-01/02）：
@@ -88,8 +94,10 @@ export const RELAY_DEFAULT_DEVICE_PENDING_BYTES = 2 * 1024 ** 3;
 export const RELAY_DELETE_GRACE_MS = 7 * 24 * 3600_000;
 /** 第 74 批（D-330 第 3 条）：经“接手”得到控制的成员，自接手起 7 天内不能删除；运营撤销删除后同样 7 天内不能再删。 */
 export const RELAY_DELETE_LOCK_MS = 7 * 24 * 3600_000;
-/** 第 74 批（D-330 第 2 条）：删除声明（负责人设备签名的成员链 deleted 事件；中继不解析）的上限。 */
+/** 第 74 批（D-330 第 2 条）：删除声明（负责人设备签名的成员链 deleted 事件；中继不验签）的上限。 */
 export const RELAY_STATEMENT_MAX = 4096;
+/** 第 74 批 FX3（SR2-P3-1）：删除声明的时刻至多比中继时钟快这么多（时钟偏差）；更晚的拒收（400 statement_mismatch，客户端排队重试即自愈）。 */
+export const RELAY_STATEMENT_SKEW_MS = 10 * 60_000;
 /**
  * 第 74 批（D-330 第 6 条）：到期清除后占序号的占位登记用的事项编号（固定、不是任何真实事项；各接口按“编号不合格”拒收）。
  * 占位登记是 1.8.0 也认的段登记形状，紧跟一条该编号的重置记录（1.8.0 读回时把它当作被重置过的事项，不要求块存在）。
@@ -139,7 +147,7 @@ interface MatterState {
   /** 第 74 批（D-330）：控制成员的来源与时刻（first = 最先登记、handoff = 移交、claim = 接手；按登记日志推出，访问审计记它，接手后 7 天内不能删除）。 */
   ctl: { via: "first" | "handoff" | "claim"; at: string };
 }
-/** 第 74 批（D-320 / D-330）：墓碑。purged = 7 天到期、块与登记行已清除（之后不能再撤销）。 */
+/** 第 74 批（D-320 / D-330）：墓碑。purged = 7 天到期、块与登记行已清除（之后不能再撤销；unreg 的除外，FX3 SR2-P2-2）。 */
 interface Tomb {
   at: string;
   by: string;
@@ -149,6 +157,11 @@ interface Tomb {
   purged: boolean;
   /** “已清除”已记进墓碑文件、登记日志已压缩（清除时压缩失败为 false，下次清扫补做）。 */
   logged: boolean;
+  /**
+   * 第 74 批 FX3（SR2-P2-2）：写墓碑时中软上没有登记这个事项（从没登记过、或刚被运营重置）——墓碑不保存任何事项数据，
+   * 只拦之后的写入；运营任何时候都能撤销（不受 7 天限制），7 天清扫只清残留、不把它变成不可撤销。
+   */
+  unreg: boolean;
 }
 interface ChunkInfo {
   size: number;
@@ -175,10 +188,15 @@ interface TenantState {
   pending: Map<string, number>;
   /** 正在整体删除：在途请求读完请求体后发现即放弃（复核 S11A-09）。 */
   purging: boolean;
-  /** 第 74 批（D-320 / D-330）：负责人删除过的事项（墓碑；7 天内运营可撤销，到期清除后永久）：之后对它的读写一律 410 matter_deleted。 */
+  /** 第 74 批（D-320 / D-330）：负责人删除过的事项（墓碑；7 天内运营可撤销，到期清除后永久——未登记的 unreg 墓碑任何时候可撤销）：之后对它的读写一律 410 matter_deleted。 */
   deleted: Map<string, Tomb>;
   /** 第 74 批（D-330）：运营撤销删除的时刻（之后 7 天内不能再删）。 */
   restoredAt: Map<string, string>;
+  /**
+   * 第 74 批 FX3（SR2-P2-1）：最近一次经“接手”（claim）取得控制的时刻（按登记日志推出）。之后的移交不清它、运营按事项重置也不清它（只在到期清除时删）：
+   * 只要事项的控制在过去 7 天内经过接手，无论之后移交几次，删除一律 409 delete_cooldown——“接手 → 移交给同伙 → 移交回来 → 删除”绕不过冷却。
+   */
+  claimedAt: Map<string, string>;
 }
 
 export interface RelayAccessRecord {
@@ -200,6 +218,8 @@ export interface RelayAccessRecord {
   /** 第 74 批（D-330）：删除 / 接手时控制成员的来源（first 最先登记 / handoff 移交 / claim 接手；中继上没有该事项为 none）与时刻。 */
   control?: "first" | "handoff" | "claim" | "none";
   control_at?: string;
+  /** 第 74 批 FX3（SR2-P2-1）：删除时这个事项最近一次经接手取得控制的时刻（没有接手过不带）。 */
+  claimed_at?: string;
   /** 接手时的原控制成员。 */
   previous?: string;
   tid: string;
@@ -317,13 +337,17 @@ function validControl(x: unknown): x is ControlRecord {
     (r.via === undefined || r.via === "claim")
   );
 }
-/** 按日志先后应用移交：只有当时的控制成员发起的才生效（事项被重置过则不在）。 */
+/** 按日志先后应用移交：只有当时的控制成员发起的才生效（事项被重置过则不在）。接手另记进 claimedAt（之后的移交不清，SR2-P2-1）。 */
 function applyControl(t: TenantState, r: ControlRecord): void {
   const m = t.matters.get(r.mid);
   if (m && m.controller === r.by) {
     m.controller = r.to;
     m.lastControl = { by: r.by, to: r.to };
     m.ctl = { via: r.via === "claim" ? "claim" : "handoff", at: r.at };
+    if (r.via === "claim") {
+      const was = Date.parse(t.claimedAt.get(r.mid) ?? "");
+      if (!(was >= Date.parse(r.at))) t.claimedAt.set(r.mid, r.at);
+    }
   }
 }
 
@@ -337,12 +361,36 @@ interface DeleteRecord {
   at: string;
   by: string;
   statement?: string | null;
+  /** 第 74 批 FX3（SR2-P2-2）：写墓碑时中软上没有登记这个事项（只有这时才带，值恒为 true；之前写的墓碑没有这一项 = 登记过）。 */
+  unreg?: true;
 }
 function validDelete(x: unknown, legacy: boolean): x is DeleteRecord {
   const r = x as DeleteRecord;
   if (!r || r.k !== "deleted" || !matterIdOk(String(r.mid)) || !isoOk(r.at) || !MEMBER_ID_RE.test(String(r.by))) return false;
   if (legacy) return Object.keys(r).sort().join(",") === "at,by,k,mid";
-  return Object.keys(r).sort().join(",") === "at,by,k,mid,statement" && (r.statement === null || (typeof r.statement === "string" && r.statement.length > 0 && Buffer.byteLength(r.statement, "utf8") <= RELAY_STATEMENT_MAX));
+  const keys = Object.keys(r).sort().join(",");
+  if (keys !== "at,by,k,mid,statement" && !(keys === "at,by,k,mid,statement,unreg" && r.unreg === true)) return false;
+  return r.statement === null || (typeof r.statement === "string" && r.statement.length > 0 && Buffer.byteLength(r.statement, "utf8") <= RELAY_STATEMENT_MAX);
+}
+/**
+ * 第 74 批 FX3（SR2-P3-1）：删除声明须绑定删除者与时刻——中继不验签（签名、证书链与“是不是在册负责人”由同事电脑核验），只核：
+ * 是一条 deleted 成员事件、租户与事项编号一致、作者设备 = 这次请求的凭据设备、时刻不晚于中继时钟 + 10 分钟、不早于该事项最近一次被运营撤销删除的时刻。
+ * 这样一份旧的、真实的负责人声明（任何读者都能从 410 拿到）不能被另一台设备拿来删，也不能在运营撤销删除之后原样再用一次。纯函数。
+ */
+export function statementBound(statement: string, o: { tid: string; mid: string; dev: string; now: number; notBefore: number | null }): boolean {
+  let x: unknown;
+  try {
+    x = JSON.parse(statement);
+  } catch {
+    return false;
+  }
+  if (!x || typeof x !== "object" || Array.isArray(x)) return false;
+  const p = (x as { p?: unknown }).p as Record<string, unknown> | null | undefined;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return false;
+  if (p.kind !== "deleted" || p.tenant !== o.tid || p.matter_id !== o.mid || p.author_device !== o.dev) return false;
+  const at = typeof p.at === "string" ? Date.parse(p.at) : NaN;
+  if (!Number.isFinite(at) || at > o.now + RELAY_STATEMENT_SKEW_MS) return false;
+  return o.notBefore === null || at >= o.notBefore;
 }
 /** 运营撤销 7 天内的删除。 */
 interface RestoreRecord {
@@ -387,6 +435,7 @@ function noteDelete(t: TenantState, mid: string): void {
   t.resets.delete(mid);
   t.resetReaders.delete(mid);
   t.restoredAt.delete(mid);
+  t.claimedAt.delete(mid);
 }
 
 function validReset(x: unknown): x is ResetRecord {
@@ -426,6 +475,10 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     deleted: string[];
     /** 已清除（7 天到期）的事项。 */
     purged: string[];
+    /** 第 74 批 FX3（SR2-P2-2）：写墓碑时中软上没有登记的事项（运营任何时候都能撤销）。 */
+    unregistered: string[];
+    /** 第 74 批 FX3（SR2-P2-1）：最近一次经接手取得控制的时刻。 */
+    claimedAt(mid: string): string | null;
   } | null;
   /** 第 74 批（C-5）：指标——每个租户存了多少字节（只有租户编号与字节数，不带事项编号）与每租户上限。 */
   metrics(): { tenant_max_bytes: number; tenants: { tid: string; bytes: number }[] };
@@ -473,6 +526,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     purging: false,
     deleted: new Map(),
     restoredAt: new Map(),
+    claimedAt: new Map(),
   });
 
   /** 追加一行并 fsync；写入失败把文件截回写入前的长度（复核 S11A-08：不留半行）；截不回去即该租户不可用。登记日志与墓碑文件共用。 */
@@ -620,12 +674,13 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       const k = (e as { k?: unknown })?.k;
       if (k === "deleted") {
         if (!validDelete(e, false) || t.deleted.has(e.mid)) throw new Error(`中继墓碑文件有不合格的删除记录（租户 ${tid}）`);
-        t.deleted.set(e.mid, { at: e.at, by: e.by, statement: e.statement ?? null, purged: false, logged: false });
+        t.deleted.set(e.mid, { at: e.at, by: e.by, statement: e.statement ?? null, purged: false, logged: false, unreg: e.unreg === true });
         continue;
       }
       if (!validTombEvent(e)) throw new Error(`中继墓碑文件有不合格的记录（租户 ${tid}）`);
       const tomb = t.deleted.get(e.mid);
-      if (!tomb || tomb.purged) throw new Error(`中继墓碑文件有不合格的${e.k === "restored" ? "撤销" : "清除"}记录（租户 ${tid}）`);
+      // 已清除的墓碑只有“写墓碑时中软上没有登记”的才能被撤销（SR2-P2-2）
+      if (!tomb || (tomb.purged && !(e.k === "restored" && tomb.unreg))) throw new Error(`中继墓碑文件有不合格的${e.k === "restored" ? "撤销" : "清除"}记录（租户 ${tid}）`);
       if (e.k === "restored") {
         t.deleted.delete(e.mid);
         t.restoredAt.set(e.mid, e.at);
@@ -639,7 +694,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (t.deleted.has(r.mid)) continue;
       appendTomb(t, { k: "deleted", mid: r.mid, at: r.at, by: r.by, statement: null });
       appendTomb(t, { k: "purged", mid: r.mid, at: r.at });
-      t.deleted.set(r.mid, { at: r.at, by: r.by, statement: null, purged: true, logged: true });
+      t.deleted.set(r.mid, { at: r.at, by: r.by, statement: null, purged: true, logged: true, unreg: false });
     }
     // 已清除的：内存里段变空位、事项状态删掉；登记日志里还留着它的行（清除后、压缩前中断，或回滚期间又被登记）即补做压缩
     for (const [mid, tomb] of t.deleted) {
@@ -1246,18 +1301,23 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         if (!m.readers.has(c.dev)) throw new HttpError(403, "not_reader");
         // 只有当前控制成员能删（与调整成员、移交同一门禁）；回告控制成员（读者本来就能从取历史得知）
         if (c.uid !== m.controller) return send(res, 403, { error: "not_controller", controller: m.controller });
-        // D-330 第 3 条：经“接手”得到控制的，自接手起 7 天内不能删；运营撤销删除后同样 7 天
-        const from = Math.max(m.ctl.via === "claim" ? Date.parse(m.ctl.at) : -Infinity, Date.parse(t.restoredAt.get(mid) ?? "") || -Infinity);
-        if (Number.isFinite(from) && now() < from + RELAY_DELETE_LOCK_MS) throw new HttpError(409, "delete_cooldown", { until: iso(from + RELAY_DELETE_LOCK_MS), control: m.ctl.via });
       }
-      // D-330 第 4 条：中继上没有该事项（从没登记过、或刚被运营重置）时同样写墓碑——之后同事的待发段不能把事项重新建起来
+      // D-330 第 3 条：控制在过去 7 天内经过“接手”的（之后无论移交几次，FX3 SR2-P2-1），或运营撤销删除后 7 天内，不能删；
+      // 中继上没有该事项时同样核对（撤销过的未登记墓碑、重置前接手过的）
+      const claimed = t.claimedAt.get(mid) ?? null;
+      const from = Math.max(Date.parse(claimed ?? "") || -Infinity, Date.parse(t.restoredAt.get(mid) ?? "") || -Infinity);
+      if (Number.isFinite(from) && now() < from + RELAY_DELETE_LOCK_MS) throw new HttpError(409, "delete_cooldown", { until: iso(from + RELAY_DELETE_LOCK_MS), control: m ? m.ctl.via : "none" });
+      // SR2-P3-1：声明须是这台设备签的、这个事项的、时刻合理（不晚于中继时钟 + 10 分钟、不早于最近一次撤销删除）
+      if (!statementBound(statement, { tid: c.tid, mid, dev: c.dev, now: now(), notBefore: Date.parse(t.restoredAt.get(mid) ?? "") || null })) throw new HttpError(400, "statement_mismatch");
+      // D-330 第 4 条：中继上没有该事项（从没登记过、或刚被运营重置）时同样写墓碑——之后同事的待发段不能把事项重新建起来；
+      // FX3（SR2-P2-2）：这种墓碑记 unreg，运营任何时候都能撤销
       const bytes = matterBytes(t, mid);
       const at = iso();
-      access({ at, action: "matter_delete", member: c.uid, device: c.dev, control: m ? m.ctl.via : "none", ...(m ? { control_at: m.ctl.at } : {}), tid: c.tid, mid, removed_bytes: bytes, result: "ok" });
+      access({ at, action: "matter_delete", member: c.uid, device: c.dev, control: m ? m.ctl.via : "none", ...(m ? { control_at: m.ctl.at } : {}), ...(claimed ? { claimed_at: claimed } : {}), tid: c.tid, mid, removed_bytes: bytes, result: "ok" });
       // 墓碑先落盘（之后的读写一律 410）；块与登记行留到 7 天后清除（期内运营可撤销）
-      const rec: DeleteRecord = { k: "deleted", mid, at, by: c.uid, statement };
+      const rec: DeleteRecord = { k: "deleted", mid, at, by: c.uid, statement, ...(m ? {} : { unreg: true as const }) };
       appendTomb(t, rec);
-      t.deleted.set(mid, { at, by: c.uid, statement, purged: false, logged: false });
+      t.deleted.set(mid, { at, by: c.uid, statement, purged: false, logged: false, unreg: !m });
       // 在长轮询的读者照样醒一次（取新段里已不再出现这个事项）
       if (m) wake(c.tid, new Set([...m.readers].filter((d) => d !== c.dev)));
       return send(res, 200, { ok: true, deleted: true, existed: false, registered: !!m, removed_bytes: bytes, at, purge_after: iso(Date.parse(at) + RELAY_DELETE_GRACE_MS) });
@@ -1270,18 +1330,19 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       const [tid, mid] = [opsMatter[1]!, opsMatter[2]!];
       if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(tid);
-      // 第 74 批（D-330 第 3 条）：7 天软删除期内——撤销墓碑、原样恢复（块与登记行都还在；之后 7 天内不能再删）；已清除的没有可恢复的
+      // 第 74 批（D-330 第 3 条）：7 天软删除期内——撤销墓碑、原样恢复（块与登记行都还在；之后 7 天内不能再删）；已清除的没有可恢复的。
+      // FX3（SR2-P2-2）：写墓碑时中软上没有登记的（unreg，不保存任何事项数据），任何时候都能撤销（7 天后也行）：撤销后按“没有这个事项”，可重新登记
       const tomb = t.deleted.get(mid);
-      if (tomb?.purged) throw deletedError(tomb);
+      if (tomb?.purged && !tomb.unreg) throw deletedError(tomb);
       if (tomb) {
         const at = iso();
-        access({ at, action: "matter_restore", operator: who, op_key: key, roster_version: rv, tid, mid, removed_bytes: 0, result: "ok" });
+        access({ at, action: "matter_restore", operator: who, op_key: key, roster_version: rv, tid, mid, removed_bytes: 0, result: tomb.unreg ? "ok_unregistered" : "ok" });
         appendTomb(t, { k: "restored", mid, at, operator: who });
         t.deleted.delete(mid);
         t.restoredAt.set(mid, at);
         // 只唤醒该事项的读者（中继上没登记过的事项没有读者）
         wake(tid, t.matters.get(mid)?.readers ?? new Set());
-        return send(res, 200, { ok: true, restored: true, removed_bytes: 0 });
+        return send(res, 200, { ok: true, restored: true, removed_bytes: 0, ...(tomb.unreg ? { registered: false } : {}) });
       }
       const bytes = matterBytes(t, mid);
       access({ at: iso(), action: "matter_reset", operator: who, op_key: key, roster_version: rv, tid, mid, removed_bytes: bytes, result: "ok" });
@@ -1350,6 +1411,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         controlOf: (mid: string) => (t.matters.get(mid)?.ctl ? { ...t.matters.get(mid)!.ctl } : null),
         deleted: [...t.deleted.keys()],
         purged: [...t.deleted].filter(([, x]) => x.purged).map(([mid]) => mid),
+        unregistered: [...t.deleted].filter(([, x]) => x.unreg).map(([mid]) => mid),
+        claimedAt: (mid: string) => t.claimedAt.get(mid) ?? null,
       };
     },
   });

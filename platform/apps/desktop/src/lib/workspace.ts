@@ -160,7 +160,7 @@ export const LEFT_NOTICE_KEY = "kwl.ws.left-notice";
 export function leftNoticeText(n: { team: string; how: "removed" | "left" }, now: string | null): string {
   const to = now ? `，已切到「${now}」` : "";
   // 第 74 批（D-325）：团队空间的资料已锁定、到期清除（不再说“仍在这台电脑上”）
-  return `${n.how === "left" ? "你已退出" : "你已不在"}「${n.team}」${to}。团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。`;
+  return `${n.how === "left" ? "你已退出" : "你已不在"}「${n.team}」${to}。团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除。`;
 }
 export function parseLeftNotice(raw: string | null): { team: string; how: "removed" | "left"; at: number } | null {
   try {

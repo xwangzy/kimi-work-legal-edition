@@ -12,6 +12,8 @@
  *
  * 只读写明文的锁定记录与文件名，不碰任何密钥内容（解封仍在 secret-store.cjs）；不删个人工作室或别的档案（核对进程只清它被交给的那一个工作区，
  * 判定还要求工作空间是团队、签名目录列出本人满 30 天）。
+ * 第 74 批 FX3（SR2-P2-4）：内核另存一份封装的锁定记录（<工作区>/keys/departed-lock.json，主进程读不了内容）——明文记录被删或改坏、
+ * 封装副本还在时，照样安排一次核对（核对进程按封装副本补回明文），“删掉明文记录就不再核对、不再清除”不成立。
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -76,6 +78,15 @@ function readLock(dataDir, p) {
   return l && l.tid === p.tid && l.member_slug === p.member_slug ? l : null;
 }
 
+/** 封装的锁定记录在不在（FX3；只看文件在不在，内容主进程读不了）。 */
+function sealedLockPresent(dataDir, p) {
+  try {
+    return fs.statSync(path.join(dataDir, p.workspace, "keys", LOCK_FILE)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** 该不该为这个锁定记录核对一次签名信号。纯函数。 */
 function dueForCheck(lock, now) {
   if (!lock) return false;
@@ -94,7 +105,11 @@ function planChecks(dataDir, now, { current = false } = {}) {
   const cur = currentWorkspace(dataDir);
   return profiles(dataDir)
     .filter((p) => (p.workspace === cur ? current : !current))
-    .filter((p) => dueForCheck(readLock(dataDir, p), now))
+    // 明文记录被删或改坏、封装副本还在（FX3）：当作还没有签名时刻的锁定，照常安排（核对进程补回明文，之后按明文的节奏）
+    .filter((p) => {
+      const l = readLock(dataDir, p);
+      return l ? dueForCheck(l, now) : sealedLockPresent(dataDir, p);
+    })
     .map((p) => ({ ...p, current: p.workspace === cur }));
 }
 
@@ -194,4 +209,4 @@ function createDepartedSweeper(deps) {
   return { sweep, busy: () => running };
 }
 
-module.exports = { LOCK_FILE, PURGE_AFTER_MS, validLock, profiles, currentWorkspace, dueForCheck, planChecks, noteHint, deleteKeyFor, createDepartedSweeper };
+module.exports = { LOCK_FILE, PURGE_AFTER_MS, validLock, profiles, currentWorkspace, dueForCheck, planChecks, noteHint, deleteKeyFor, createDepartedSweeper, sealedLockPresent };

@@ -136,6 +136,11 @@ test("成员行（管理员）：状态、电脑数、可用操作——不能�
   assert.deepEqual(memberActions(m({ aid: "acc_me" }), "acc_me"), { role: true, seat: "assign", disable: false, enable: false, remove: false }, "自己");
   assert.deepEqual(memberActions(m({ status: "disabled", disabled_by: "platform" }), "acc_me"), { role: false, seat: null, disable: false, enable: false, remove: false });
   assert.equal(memberActions(m({ status: "disabled", disabled_by: "team" }), "acc_me").enable, true);
+  // 第 74 批 FX3：本人退出的不能“重新启用”（云端 409 left_requires_invite，要回来请重新邀请）；被移出、停用的照旧可启用
+  assert.equal(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "left" }), "acc_me").enable, false);
+  assert.equal(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "removed" }), "acc_me").enable, true);
+  assert.equal(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "disabled" }), "acc_me").enable, true);
+  assert.deepEqual(memberMenu(memberActions(m({ status: "disabled", disabled_by: "team", disabled_kind: "left" }), "acc_me")).map((x) => x.key), [], "退出的成员行没有“重新启用”");
   assert.equal(seatSummary({ total: 5, used: 3 }), "席位（AI 使用名额）3 / 5 已分配，空 2 个", "管理员层说“席位”，首次出现括注");
   assert.equal(seatSummary({ total: 3, used: 3 }), "席位（AI 使用名额）3 / 3 已分配，已满");
   // C12：停用 / 移出 / 退出分开（云端 disabled_kind）；旧云端没有字段时如实合写
@@ -161,6 +166,7 @@ test("错误人话：内核已映射的原样用；内核没映射的原因码�
   assert.match(teamErrorText(e("no_other_workspace")), /唯一的工作空间/);
   assert.equal(teamErrorText(e("invite_invalid", "邀请码不正确、已过期或已被使用：请向团队管理员重新获取")), "邀请码不正确、已过期或已被使用：请向团队管理员重新获取");
   assert.match(adminErrorText(e("seats_full")), /席位已用满/);
+  assert.equal(adminErrorText(e("left_requires_invite")), "他是自己退出的：请重新邀请他加入");
   assert.match(adminErrorText(e("cannot_remove_self")), /退出团队/);
   assert.match(adminErrorText(e("no_other_workspace")), /唯一的工作空间/, "管理员层也认律师层的补充");
   assert.equal(teamErrorText({}), "没有完成，请稍后重试");
@@ -281,7 +287,7 @@ test("评分第一轮：日期通用写法、被移出后的一次性提示、�
   assert.equal(dueLabel("2026-12-04T04:49:00Z", now), "12 月 4 日 12:49", "北京时间，同年不写年");
   assert.equal(dueLabel("2027-01-02T00:00:00Z", now), "2027 年 1 月 2 日 08:00");
   assert.equal(dueLabel(null, now), "—");
-  assert.equal(leftNoticeText({ team: "陈氏律师事务所", how: "removed" }, "李律师的工作室"), "你已不在「陈氏律师事务所」，已切到「李律师的工作室」。团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除。");
+  assert.equal(leftNoticeText({ team: "陈氏律师事务所", how: "removed" }, "李律师的工作室"), "你已不在「陈氏律师事务所」，已切到「李律师的工作室」。团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除。");
   assert.match(leftNoticeText({ team: "某所", how: "left" }, null), /^你已退出「某所」。/);
   assert.equal(parseLeftNotice(JSON.stringify({ team: "某所", how: "removed", at: Date.now() }))?.team, "某所");
   assert.equal(parseLeftNotice(JSON.stringify({ team: "某所", how: "removed", at: Date.now() - 2 * 86_400_000 })), null, "过时不提");

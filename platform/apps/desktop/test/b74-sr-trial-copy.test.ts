@@ -15,7 +15,7 @@ import { personalView, usageStatus } from "../src/lib/personal-usage.ts";
 import { pausedText } from "../src/lib/firm-usage.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
-const keep = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除";
+const keep = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除";
 
 test("重新登录页：工作室带试用额度 / 没有 AI 额度 / 不知道（不提额度）", () => {
   assert.equal(STUDIO_NO_AI, "工作室没有 AI 额度：要用 AI 请购买套餐或联系中软");

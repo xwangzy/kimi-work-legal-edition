@@ -37,7 +37,7 @@ import { accountErrorText, dropAccountSession, dropLoginRequired, maskedPhoneOrN
 import { allocateWorkspace, findProfile, listProfiles, profileScopeId, validHandoff, writeProfile, type ProfileHandoff } from "./profiles.ts";
 import { writeActivationFile } from "./services/onboarding.ts";
 import { DeviceShareConfirm } from "./services/device-share.ts";
-import { dropLock, lockTextOf, noteLock, PURGE_AFTER_MS, PURGE_REASONS, purgeAfterOf, readLock, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
+import { dropLock, governedKindOf, hasSealedLock, lockTextOf, noteLock, noteSealedKind, PURGE_AFTER_MS, PURGE_REASONS, purgeAfterOf, readEffectiveLock, readLock, sealedKindOf, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
 import { signedDepartedOf } from "./services/departed.ts";
 import type { DepartedReason } from "@zr-legal/firm-trust";
 import { activationInfo, dropActivationClaim, membersApi, OnboardingService, ONBOARDING_METHODS, readActivationClaim, reconcilePendingRestore, removePendingWorkspace, writeJoinFailure, writePendingActivation } from "./services/onboarding.ts";
@@ -244,9 +244,9 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       try {
         writeAccountSession(keysDir, handoff.session);
         dropLoginRequired(keysDir);
-        // 第 74 批（D-325）：云端为这个账号发了会话（团队重新启用了他）——解除本机的锁定
-        if (readLock(config.workspaceDir)) {
-          dropLock(config.workspaceDir);
+        // 第 74 批（D-325）：云端为这个账号发了会话（团队重新启用了他）——解除本机的锁定（FX3：连同封装副本）
+        if (readLock(config.workspaceDir) || hasSealedLock(keysDir)) {
+          dropLock(config.workspaceDir, keysDir);
           slog.event("KERNEL_DEPARTED_LOCK", { action: "unlocked", source: "login" });
         }
         slog.event("KERNEL_PROFILE_SESSION_HANDOFF", {});
@@ -438,15 +438,27 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
    * 第 74 批（D-325）：这个团队空间是否已锁定（成员离开团队后）。锁定期间内核只回登录、状态与诊断类方法（invoke 门禁），
    * 不再备份、不再与同事之间同步；重新登录成功（团队重新启用了他）即解锁。到期清除由主进程拉起的核对进程做（services/departed-check.ts）。
    */
-  // 个人工作室从不锁定（锁定记录被放进个人工作室也不认）
-  const lockOwner = config.activation && !config.onboarding && readAccountMeta(config.workspaceDir)?.workspace_kind !== "personal" ? { tid: config.activation.tid, member_slug: config.activation.member_slug } : null;
-  let departedLock: DepartedLock | null = lockOwner ? readLock(config.workspaceDir, lockOwner) : null;
+  // 个人工作室从不锁定（锁定记录被放进个人工作室也不认）。
+  // 第 74 批 FX3（SR2-P2-4）：“是个人工作室”只认 keys/ 下的封装副本（取自云端应答，只往“团队”走）；明文 account-meta.json 只能把旧档案补记为团队——
+  // 改明文的 workspace_kind（或再删掉封装副本）不再能让团队空间不锁
+  const acct = config.activation && !config.onboarding ? { tid: config.activation.tid, member_slug: config.activation.member_slug } : null;
+  if (acct && readAccountMeta(config.workspaceDir)?.workspace_kind === "team") noteSealedKind(keysDir, acct, "team");
+  const lockOwner = acct && sealedKindOf(keysDir, acct) !== "personal" ? acct : null;
+  // 锁定以封装副本为准（FX3）：明文被删、被改都照旧锁定；明文不在时按封装副本补回（主进程据明文安排核对）
+  let departedLock: DepartedLock | null = lockOwner ? readEffectiveLock(config.workspaceDir, keysDir, lockOwner) : null;
+  if (lockOwner && departedLock && !readLock(config.workspaceDir, lockOwner)) {
+    try {
+      departedLock = noteLock(config.workspaceDir, lockOwner, { source: departedLock.source }, keysDir);
+    } catch {
+      // 写不进去：这次运行期间仍在内存里锁定
+    }
+  }
   let departedDueSent = 0;
   const noteDeparted = (o: { source: LockSource; reason?: DepartedReason | null; signed?: { at: string; reason: DepartedReason } }): void => {
     if (!lockOwner) return;
     const was = departedLock;
     try {
-      departedLock = noteLock(config.workspaceDir, lockOwner, o);
+      departedLock = noteLock(config.workspaceDir, lockOwner, o, keysDir);
     } catch {
       // 写不进去：这次运行期间仍在内存里锁定
       departedLock = { v: 1, tid: lockOwner.tid, member_slug: lockOwner.member_slug, reason: o.signed?.reason ?? o.reason ?? null, locked_at: was?.locked_at ?? new Date().toISOString(), signed_at: o.signed?.at ?? was?.signed_at ?? null, checked_at: was?.checked_at ?? null, source: o.source };
@@ -543,10 +555,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       } catch (e) {
         slog.event("KERNEL_ACCOUNT_MARK_FAILED", errFields(e));
       }
-      // 第 74 批（D-325）：这个账号重新登录成功 = 团队重新启用了他：解锁、不删
+      // 第 74 批（D-325）：这个账号重新登录成功 = 团队重新启用了他：解锁、不删（FX3：连同封装副本）
       if (departedLock) {
         try {
-          dropLock(config.workspaceDir);
+          dropLock(config.workspaceDir, keysDir);
         } catch {
           // 删不掉：下次启动按会话再判断
         }
@@ -597,6 +609,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       noteDepartedHints(j);
       const m = accountMetaOf(j);
       if (m) accountMeta = writeAccountMeta(config.workspaceDir, accountMeta, m);
+      // 第 74 批 FX3（SR2-P2-4）：类型另记封装副本（只往“团队”走），锁定与清除以它为准
+      if (m?.workspace_kind && acct) noteSealedKind(keysDir, acct, m.workspace_kind);
       // 第 72 批（复测 N8）：本机记的律所 / 工作室名称跟着云端当前工作空间走（升级为团队并改名、团队改名后）——
       // 对外文书的署名与页眉（doc_style）、修订作者、恢复包名称、成员入组核对都读它；只认同一租户的应答
       noteFirmName(j);
@@ -749,10 +763,12 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
    * 已锁定、满 30 天时请主进程重启（重启前主进程为这个档案拉起签名核对，确认后清除）。至多每 6 小时请一次。
    */
   const noteSignedDeparture = (): void => {
-    if (!lockOwner || (accountMeta?.workspace_kind ?? null) !== "team") return;
+    if (!lockOwner) return;
     const sig = signedDepartedOf(db, identity.tenantId);
     const me = sig.list.get(identity.userId);
     if (!me || !sig.fresh) return;
+    // FX3（SR2-P2-4）：类型以封装副本为准；签名目录列出本人“被移出 / 本人退出”本身就证明这是团队空间（不看明文 account-meta）
+    if (governedKindOf(keysDir, lockOwner, accountMeta?.workspace_kind ?? null) !== "team" && !PURGE_REASONS.includes(me.reason)) return;
     noteDeparted({ source: "directory", signed: { at: me.at, reason: me.reason } });
     const t = Date.parse(me.at);
     if (PURGE_REASONS.includes(me.reason) && Number.isFinite(t) && Date.now() - t >= PURGE_AFTER_MS && Date.now() - departedDueSent >= 6 * 3600_000) {

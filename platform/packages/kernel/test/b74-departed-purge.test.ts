@@ -126,7 +126,7 @@ test("锁定：被移出 → 团队空间在内核接口上立即打不开（同
   for (const m of ["matters.list", "matters.get"]) {
     await assert.rejects(call(kc, m, { matter_id: matter }), (e: any) => e.code === "forbidden" && e.detail?.reason === "departed_locked" && e.message === `${LOCK_TEXT}。`, m);
   }
-  assert.equal(LOCK_TEXT, "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后在这台电脑上自动清除");
+  assert.equal(LOCK_TEXT, "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除");
   assert.ok((await call(kc, "kernel.status")).departed_lock, "kernel.status 照常、带锁定");
   const lockRaw = readFileSync(join(dirC, teamWs, LOCK_FILE), "utf8");
   assert.doesNotMatch(lockRaw, /丙在团队空间|乙律师事务所|c-b74purge/, "锁定记录不含案件信息、团队名称与邮箱");
