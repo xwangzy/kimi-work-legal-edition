@@ -458,7 +458,8 @@ export const actionableNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code
 export function handoverOf(m) {
   const x = m?.handover ?? m?.handover_status ?? m?.acc?.handover ?? null;
   if (!x || typeof x !== "object") return null;
-  const lead = Number(x.sole_lead_matters ?? x.lead_matters ?? x.owner_matters ?? 0) || 0;
+  // 控制面字段（第 74 批 D-316）：sole_owner_matters / controller_matters / reported_at
+  const lead = Number(x.sole_owner_matters ?? x.sole_lead_matters ?? x.lead_matters ?? x.owner_matters ?? 0) || 0;
   const ctrl = Number(x.control_matters ?? x.controller_matters ?? 0) || 0;
   return { pending: lead + ctrl, lead, ctrl, reported_at: x.reported_at ?? x.at ?? null, unknown: x.unknown === true || (x.reported_at === null && !lead && !ctrl) };
 }

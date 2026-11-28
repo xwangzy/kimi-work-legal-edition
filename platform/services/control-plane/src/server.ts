@@ -2723,6 +2723,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       quota_limit: a.quota_limit,
       used_ratio: usedRatio,
       locked: locked(a, now()) > 0,
+      // 第 74 批（D-316 / D-313，控制台）：交接计数（只有两个数与上报时刻，不含事项信息）与离开团队的时刻（签名离开名单里记的）
+      handover: a.handover && typeof a.handover.reported_at === "string" ? { sole_owner_matters: a.handover.sole_owner_matters, controller_matters: a.handover.controller_matters, reported_at: a.handover.reported_at } : null,
+      departed_at: t?.departed?.[uidOfAccount(a)]?.at ?? null,
       locked_s: locked(a, now()),
       // 第四轮（05）：待律所管理员批准的新电脑台数；是否占席（个人客户不讲席位，给 null）
       devices_pending: t ? [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade" && j.member_slug === a.member_slug).length : 0,
