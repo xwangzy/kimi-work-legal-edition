@@ -8,6 +8,9 @@
 const { app, BrowserWindow, ipcMain, utilityProcess, safeStorage, session, dialog, protocol, Menu } = require("electron");
 // 第 67 批（V41）：界面只有中文——原生日期框、数字框按中文区域显示（系统语言是英文时日期框会显示 mm/dd/yyyy）
 app.commandLine.appendSwitch("lang", "zh-CN");
+// 第 74 批 D4（A10 §4）：Windows 文字统一用灰度抗锯齿，不用 ClearType 彩色子像素。实机截图里同一窗口两种并存——侧栏、标题等直接画在不透明底上的字是
+// 彩色子像素（边缘带橙 / 蓝色边），方法卡片等在合成层里的字退成灰度，粗细与锐度不一；macOS 与 Windows 11 自带的 Fluent 应用都是灰度。
+if (process.platform === "win32") app.commandLine.appendSwitch("disable-lcd-text");
 const { devToolsAllowed, appMenuTemplate } = require("./release-hardening.cjs");
 const path = require("node:path");
 const { createUrlPolicy } = require("./url-policy.cjs");

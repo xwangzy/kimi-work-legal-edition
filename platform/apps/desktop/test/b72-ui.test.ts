@@ -29,13 +29,15 @@ test("平台：读 preload 的 platform（其次 <html> 的 plat-*、最后 user
   for (const f of ["App.tsx", "components/Composer.tsx", "components/Sidebar.tsx"]) assert.doesNotMatch(src(f), /navigator\.platform/, f);
 });
 
-test("图标线宽：约 1.4 CSS px 对齐到整数物理像素（1x→1、1.25x→1.6、1.5x→1.333、2x→1.5）", () => {
-  assert.equal(iconStrokeFor(1), 1);
+test("图标线宽：设计值 1.5 CSS px（Mac Retina）对齐到整数物理像素，偏离超过 15% 时不对齐（1x→1.5、1.25x→1.6、1.5x→1.333、1.75x→1.714、2x→1.5；第 74 批 D4 改）", () => {
+  assert.equal(iconStrokeFor(1), 1.5, "1x：1 / 2 个物理像素都偏 33%，用设计值");
   assert.equal(iconStrokeFor(1.25), 1.6);
   assert.equal(Number(iconStrokeFor(1.5).toFixed(3)), 1.333);
+  assert.equal(Number(iconStrokeFor(1.75).toFixed(3)), 1.714);
   assert.equal(iconStrokeFor(2), 1.5);
-  assert.equal(iconStrokeFor(0), 1, "取不到像素比按 1x");
-  for (const d of [1, 1.25, 1.5, 1.75, 2, 3]) assert.ok(Number.isInteger(Math.round(iconStrokeFor(d) * d * 1000) / 1000), `${d}x 是整数物理像素`);
+  assert.equal(iconStrokeFor(0), 1.5, "取不到像素比按 1x");
+  for (const d of [1.25, 1.5, 1.75, 2, 2.5, 3]) assert.ok(Number.isInteger(Math.round(iconStrokeFor(d) * d * 1000) / 1000), `${d}x 是整数物理像素`);
+  for (const d of [1, 1.1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3]) assert.ok(Math.abs(iconStrokeFor(d) - 1.5) / 1.5 <= 0.15 + 1e-9, `${d}x 线宽与设计值相差不超过 15%`);
   assert.match(src("components/Icons.tsx"), /<svg className="ico"/);
   assert.match(src("styles.css"), /svg\.ico \{ stroke-width: var\(--icon-stroke\); \}\nsvg\.ico \* \{ vector-effect: non-scaling-stroke; \}/);
   assert.match(src("main.tsx"), /applyIconStroke\(\);/);

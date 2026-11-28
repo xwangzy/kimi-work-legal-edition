@@ -92,7 +92,8 @@ test("随包中文字体：@fontsource/noto-sans-sc 5.3.1（OFL-1.1）已声明�
 test("字体只在 Windows 引用：macOS 栈是系统 SF + 苹方；Windows 栈 Segoe UI Variable Text → Segoe UI → Noto Sans SC → 雅黑 UI", () => {
   const tokens = readFileSync(join(root, "../../packages/design-tokens/src/tokens.css"), "utf8");
   assert.match(tokens, /html\.plat-darwin \{ --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; \}/);
-  assert.match(tokens, /html\.plat-win32 \{ --font-sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif; \}/);
+  // 第 74 批 D4：最前面加了只含空格的度量面“KWL Metrics”（主字体，度量对齐 SF；见 b74-d4-parity.test.ts），其后顺序不变
+  assert.match(tokens, /html\.plat-win32 \{\s*--font-sans: "KWL Metrics", "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;/);
   const darwin = /html\.plat-darwin \{([^}]*)\}/.exec(tokens)![1]!;
   assert.doesNotMatch(darwin, /Noto/, "Mac 不引用随包字体（不下载）");
   // 字体样式表由入口引入；许可原文随源码

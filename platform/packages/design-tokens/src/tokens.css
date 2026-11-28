@@ -299,6 +299,16 @@
   --sidebar-width: 240px;
   --shell-gap: 6px;
   --preview-width: 45%;
+
+  /*
+   * 滚动条（第 74 批 D4，A10 §3）：macOS 是覆盖式滚动条，不占版面宽度；Windows 是占宽的经典滚动条。
+   * --scrollbar-size 是“滚动条占掉的版面宽度”：缺省 0（macOS 与网页开发形态），html.plat-win32 下为 10px（= styles-window.css 里自绘细滚动条的宽度）。
+   * 预留滚动条位置的滚动容器（主区 .main、弹窗正文、成果列表、侧栏）按它扣回内边距，两端内容区宽度、居中位置逐像素一致。
+   * 滑块只在悬停滚动区时出现（接近 macOS“滚动时才出现”）；颜色随明暗取正文色的透明度。
+   */
+  --scrollbar-size: 0px;
+  --scrollbar-thumb: color-mix(in srgb, var(--text-primary) 26%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--text-primary) 46%, transparent);
 }
 
 /* 深色模式：只改写语义层与组件层中直接引用基础色板的项；纸面令牌不改（保持纸面白） */
@@ -397,6 +407,15 @@
  * - macOS：系统 SF + 苹方，不引用随包字体（Mac 不下载）；
  * - Windows：拉丁用 Segoe UI Variable Text → Segoe UI；中文用随包 Noto Sans SC（OFL-1.1，400/500/600，按字符区间切片，只在用到的字下载），
  *   雅黑只作兜底——雅黑没有 500/600，500 会退成常规体、600 会退成粗体，层级失效（A2 §1.3）。
+ * - 第 74 批 D4（A10 §2）：Windows 栈最前面是“KWL Metrics”——只含空格（U+0020）的 Segoe UI 本地字形，纵向度量改写成 macOS 系统字体（SF）的值。
+ *   CSS 规定字体栈里第一个含空格的字体是“主字体”，每一行文字（中文也一样）的基线位置由主字体的上升 / 下降决定；
+ *   原先 Windows 的主字体是 Segoe UI（上升 / 下降与 SF 不同），16px、20px 的标题与小标题整体比 Mac 低约 1px，14px 恰好相同。
+ *   换成度量与 SF 相同的主字体后，同字号同行高的基线两端一致（字形仍由 Segoe UI Variable 与 Noto Sans SC 画）。见 assets/fonts/fonts.css。
+ * - 等宽：Windows 没有 SF Mono / ui-monospace，落到 Consolas；其中的中文原先走系统回退（雅黑），改为随包 Noto Sans SC，与正文同形。
  */
 html.plat-darwin { --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
-html.plat-win32 { --font-sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif; }
+html.plat-win32 {
+  --font-sans: "KWL Metrics", "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-mono: Consolas, "Noto Sans SC", monospace;
+  --scrollbar-size: 10px;
+}

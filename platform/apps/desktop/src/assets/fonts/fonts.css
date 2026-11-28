@@ -7,6 +7,26 @@
  */
 @import "./noto-sans-sc.css";
 
+/*
+ * KWL Metrics（第 74 批 D4，A10 §2）：Windows 字体栈的“主字体”。只覆盖空格 U+0020，字形取本机 Segoe UI（local，不下载），
+ * 上升 / 下降改写为 macOS 系统字体（SF）在 Chromium 里实际生效的值（97% / 22%，行距 0）——用 Mac 实测基线逐字号拟合
+ * （12～28px × 行高 1.25 / 1.5 / 1.6 共 21 组全部吻合，A10 附录）。
+ * 作用：CSS 以字体栈里第一个含空格的字体为主字体，行内框的基线由它的度量决定；这样 Windows 上每一行（中文、西文）的基线
+ * 与 macOS 同字号同行高时一致，其余字形照旧由 Segoe UI Variable（西文）与 Noto Sans SC（中文）画。
+ * 字重写成 100～900 区间：任何字重都用这一个面，不触发合成粗体（空格本身无墨迹）。本机没有 Segoe UI 时这一面加载失败、自动跳过。
+ * 只有 Windows 的字体栈引用它（tokens.css 的 html.plat-win32）。
+ */
+@font-face {
+  font-family: "KWL Metrics";
+  font-style: normal;
+  font-weight: 100 900;
+  src: local("Segoe UI"), local("SegoeUI");
+  unicode-range: U+0020;
+  ascent-override: 97%;
+  descent-override: 22%;
+  line-gap-override: 0%;
+}
+
 @font-face {
   font-family: "KWL Brand";
   font-style: normal;
