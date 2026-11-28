@@ -1,0 +1,80 @@
+[
+ {
+  "at": "2026-11-28T15:46:52.223Z",
+  "tid": "ten_qabsong",
+  "tenant_name": "宋知行的工作室",
+  "aid": "acc_Cv5rT9-9FtQgPiyb",
+  "uid": "usr_qabsong_qabsong",
+  "dev": "dev_qabsong_qabsong",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": true,
+  "value_cny": 0.0022,
+  "client_request_id": "kwlg_60c7cd21-fd27-4ec5-9540-f57eb9670bd8"
+ },
+ {
+  "at": "2026-11-28T15:35:04.062Z",
+  "tid": "ten_qabsong",
+  "tenant_name": "宋知行的工作室",
+  "aid": "acc_Cv5rT9-9FtQgPiyb",
+  "uid": "usr_qabsong_qabsong",
+  "dev": "dev_qabsong_qabsong",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": true,
+  "value_cny": 0.0013,
+  "client_request_id": "kwlg_7a79f3e8-2108-4f43-8c03-b6e047055943"
+ },
+ {
+  "at": "2026-11-28T15:33:15.466Z",
+  "tid": "ten_qabsong",
+  "tenant_name": "宋知行的工作室",
+  "aid": "acc_Cv5rT9-9FtQgPiyb",
+  "uid": "usr_qabsong_qabsong",
+  "dev": "dev_qabsong_qabsong",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": true,
+  "value_cny": 0.0023,
+  "client_request_id": "kwlg_0f1d6037-182c-4f01-b980-06e543f88216"
+ },
+ {
+  "at": "2026-11-28T15:32:26.008Z",
+  "tid": "ten_qabsong",
+  "tenant_name": "宋知行的工作室",
+  "aid": "acc_Cv5rT9-9FtQgPiyb",
+  "uid": "usr_qabsong_qabsong",
+  "dev": "dev_qabsong_qabsong",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": true,
+  "value_cny": 0.0015,
+  "client_request_id": "kwlg_28a34c00-e75d-4815-a747-f067c8faad2b"
+ },
+ {
+  "at": "2026-11-28T15:31:47.542Z",
+  "tid": "ten_qabsong",
+  "tenant_name": "宋知行的工作室",
+  "aid": "acc_Cv5rT9-9FtQgPiyb",
+  "uid": "usr_qabsong_qabsong",
+  "dev": "dev_qabsong_qabsong",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": true,
+  "value_cny": 0.0023,
+  "client_request_id": "kwlg_719abe47-3fa3-486c-800b-1c29f041f295"
+ },
+ {
+  "at": "2026-11-28T15:28:56.336Z",
+  "tid": "ten_qabsong",
+  "tenant_name": "宋知行的工作室",
+  "aid": "acc_Cv5rT9-9FtQgPiyb",
+  "uid": "usr_qabsong_qabsong",
+  "dev": "dev_qabsong_qabsong",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": true,
+  "value_cny": 0.0019,
+  "client_request_id": "kwlg_22f4cf58-a4d1-4f70-b9a3-3ca32fb652ee"
+ }
+]

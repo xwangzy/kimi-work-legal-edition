@@ -1,0 +1,86 @@
+[
+ {
+  "at": "2026-11-28T11:28:33.692Z",
+  "clientRequestId": "kwlg_c8aca62e-d048-42a9-a0ce-77d701b9bf3b",
+  "tid": "ten_qabsong",
+  "model": "legal/k3",
+  "upstreamModel": "kimi-k3.1-pro",
+  "provider": "maas",
+  "status": 200,
+  "inputTokens": 232,
+  "outputTokens": 89,
+  "anonMatter": "qa"
+ },
+ {
+  "at": "2026-11-28T11:28:42.045Z",
+  "clientRequestId": "kwlg_e819ee9e-475a-4db5-90f1-61253d18e6de",
+  "tid": "ten_qabsong",
+  "model": "legal/k2.6",
+  "upstreamModel": "kimi-k2.6",
+  "provider": "maas",
+  "status": 200,
+  "inputTokens": 146,
+  "outputTokens": 76,
+  "anonMatter": "qa"
+ },
+ {
+  "at": "2026-11-28T11:30:21.987Z",
+  "clientRequestId": "kwlg_7f904abe-723f-47a3-a9f1-80a58360967b",
+  "tid": "ten_qabsong",
+  "model": "legal/k2.6",
+  "upstreamModel": "kimi-k2.6",
+  "provider": "maas",
+  "status": 200,
+  "inputTokens": 52462,
+  "outputTokens": 384,
+  "anonMatter": "WakJP-AWrzQJvmslorflOd"
+ },
+ {
+  "at": "2026-11-28T11:30:52.963Z",
+  "clientRequestId": "kwlg_4de73354-d4c3-49e3-8413-d188cf76523e",
+  "tid": "ten_qabsong",
+  "model": "legal/k2.6",
+  "upstreamModel": "kimi-k2.6",
+  "provider": "maas",
+  "status": 200,
+  "inputTokens": 57365,
+  "outputTokens": 943,
+  "anonMatter": "WakJP-AWrzQJvmslorflOd"
+ },
+ {
+  "at": "2026-11-28T11:30:57.959Z",
+  "clientRequestId": "kwlg_715a092d-9f62-41e2-b751-202430c6ee4f",
+  "tid": "ten_qabsong",
+  "model": "legal/k2.6",
+  "upstreamModel": "kimi-k2.6",
+  "provider": "maas",
+  "status": 200,
+  "inputTokens": 58766,
+  "outputTokens": 111,
+  "anonMatter": "WakJP-AWrzQJvmslorflOd"
+ },
+ {
+  "at": "2026-11-28T11:31:27.894Z",
+  "clientRequestId": "kwlg_8849571c-b9d8-4edf-bd27-8b2a388e4a00",
+  "tid": "ten_qabsong",
+  "model": "legal/k2.6",
+  "upstreamModel": "kimi-k2.6",
+  "provider": "maas",
+  "status": 200,
+  "inputTokens": 59471,
+  "outputTokens": 935,
+  "anonMatter": "WakJP-AWrzQJvmslorflOd"
+ },
+ {
+  "at": "2026-11-28T11:31:52.641Z",
+  "clientRequestId": "kwlg_f2b474e2-67ea-45b2-bdf5-a73c4d82c9f4",
+  "tid": "ten_qabsong",
+  "model": "legal/k2.6",
+  "upstreamModel": "kimi-k2.6",
+  "provider": "maas",
+  "status": 200,
+  "inputTokens": 62064,
+  "outputTokens": 832,
+  "anonMatter": "WakJP-AWrzQJvmslorflOd"
+ }
+]

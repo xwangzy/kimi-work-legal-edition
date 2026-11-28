@@ -1,0 +1,70 @@
+{
+ "mode": "control_plane",
+ "unconfigured": false,
+ "admin_threshold": 1,
+ "admin_threshold_pinned": true,
+ "policy": {
+  "source": "control_plane",
+  "version": 2,
+  "issued_at": "2026-11-28T11:47:58.126Z",
+  "expires_at": "2026-12-28T11:47:58.126Z",
+  "body": {
+   "max_mode": "default",
+   "auto_preauthorizations": [],
+   "fetch_allowlist_extra": [],
+   "l3a_standard_model": "deny",
+   "share_relay": "allow"
+  },
+  "relaxations": [
+   "share_relay:allow"
+  ],
+  "signers": [
+   "usr_qabye_qabye"
+  ],
+  "fallback_reason": null
+ },
+ "license": {
+  "state": "valid",
+  "edition": "team",
+  "seats": 3,
+  "expires_at": "2026-12-12T11:26:30.915Z"
+ },
+ "seat": {
+  "has_token": false,
+  "sid": null,
+  "expires_at": null
+ },
+ "directory": {
+  "version": 11,
+  "devices": 4,
+  "revoked_devices": 0,
+  "expires_at": "2026-12-28T15:30:41.757Z",
+  "stale": false
+ },
+ "connectors": [],
+ "exit_mode": null,
+ "key_changes": [],
+ "pending_actions": [],
+ "alerts": [],
+ "last_sync": {
+  "at": "2026-11-28T15:30:41.787Z",
+  "ok": false,
+  "steps": {
+   "register": "ok",
+   "pending_actions": "sent:0",
+   "license": "accepted",
+   "salt": "unchanged",
+   "directory": "unchanged",
+   "policy": "unchanged",
+   "connectors": "unchanged",
+   "seat": "rate_limited",
+   "summaries": "pushed:0"
+  },
+  "ms": {
+   "register": 5,
+   "docs": 38,
+   "seat": 0,
+   "total": 45
+  }
+ }
+}

@@ -1,0 +1,98 @@
+[
+ {
+  "at": "2026-11-28T16:00:36.559Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_JH6iackfz7bS9v0Q",
+  "uid": "usr_qabye_uf8991d",
+  "dev": "dev_qabye_uf8991d",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": true,
+  "value_cny": 0.0025
+ },
+ {
+  "at": "2026-11-28T15:44:35.694Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_Vs7sDQh-cEz8NoTt",
+  "uid": "usr_qabye_qabye",
+  "dev": "dev_qabye_qabye",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": false,
+  "value_cny": 0.0928
+ },
+ {
+  "at": "2026-11-28T15:44:19.628Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_Vs7sDQh-cEz8NoTt",
+  "uid": "usr_qabye_qabye",
+  "dev": "dev_qabye_qabye",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": false,
+  "value_cny": 0.0918
+ },
+ {
+  "at": "2026-11-28T15:44:09.593Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_Vs7sDQh-cEz8NoTt",
+  "uid": "usr_qabye_qabye",
+  "dev": "dev_qabye_qabye",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": false,
+  "value_cny": 0.0979
+ },
+ {
+  "at": "2026-11-28T15:43:45.692Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_Vs7sDQh-cEz8NoTt",
+  "uid": "usr_qabye_qabye",
+  "dev": "dev_qabye_qabye",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": false,
+  "value_cny": 0.0855
+ },
+ {
+  "at": "2026-11-28T15:43:37.724Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_Vs7sDQh-cEz8NoTt",
+  "uid": "usr_qabye_qabye",
+  "dev": "dev_qabye_qabye",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": false,
+  "value_cny": 0.0765
+ },
+ {
+  "at": "2026-11-28T15:43:33.213Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_Vs7sDQh-cEz8NoTt",
+  "uid": "usr_qabye_qabye",
+  "dev": "dev_qabye_qabye",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": false,
+  "value_cny": 0.1269
+ },
+ {
+  "at": "2026-11-28T15:43:02.715Z",
+  "tid": "ten_qabye",
+  "tenant_name": "叶明远律师团队",
+  "aid": "acc_Vs7sDQh-cEz8NoTt",
+  "uid": "usr_qabye_qabye",
+  "dev": "dev_qabye_qabye",
+  "alias": "legal/k2.6",
+  "upstream_model": "kimi-k2.6",
+  "qa": false,
+  "value_cny": 0.3546
+ }
+]

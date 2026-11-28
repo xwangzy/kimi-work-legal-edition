@@ -1,0 +1,543 @@
+{
+ "run": {
+  "run_id": "run_5149dfc2-ff11-4d5f-8a0e-33f785b6cac3",
+  "tenant_id": "ten_qabsong",
+  "matter_id": "mat_848e1c4b-be43-4f7e-9f46-ff71494c3e31",
+  "scenario": "a1.agent_task",
+  "workflow_version": "v5.0.0-g0",
+  "status": "partial",
+  "status_version": 3,
+  "idempotency_key": "mat_848e1c4b-be43-4f7e-9f46-ff71494c3e31-a1.agent_task-1795866259122",
+  "input_snapshot": {
+   "matter_id": "mat_848e1c4b-be43-4f7e-9f46-ff71494c3e31",
+   "scenario": "a1.agent_task",
+   "document_version_ids": [
+    "docv_4603e3ca-2cef-4ee4-a3f6-f2243171a287"
+   ],
+   "goal": "请审查这份买卖合同，我方立场以事项为准；重点关注：付款、交割 / 验收、违约责任、知识产权。审查意见出完后，按必须修改与建议修改的意见在原件上写一份建议修订稿（修订痕迹）。文本由谁提供：对方的格式文本。\n按材料《我方交易背景与底线》审查对方稿，列出风险，按我方底线出修订稿（修订模式）并附审查意见。",
+   "estimate_id": "est_b29fdd72-d2be-4c5e-8cd0-9cdc7382cae6",
+   "title": "审合同",
+   "run_options": {
+    "mode": "default",
+    "plan_first": false,
+    "preauthorized": []
+   },
+   "skill": "contract-review",
+   "skill_title": "合同审查（风险卡）· 试用（通用辅助）",
+   "skill_version": "1.14.3",
+   "skill_primary_output": "审查意见书（内部稿）.docx",
+   "skills_sha256": "qpEPZf7SNlgK_BQPHS1WckacW0m6pW5zQI4jShJOToQ",
+   "skill_args": {
+    "type": "买卖",
+    "focus": "付款、交割 / 验收、违约责任、知识产权",
+    "redline": "要：按审查意见直接在原件上写修订",
+    "paper": "对方的格式文本"
+   }
+  },
+  "budget_points": 25,
+  "points_reserved": 25,
+  "points_charged": 25,
+  "estimate_id": "est_b29fdd72-d2be-4c5e-8cd0-9cdc7382cae6",
+  "cancel_reason": null,
+  "created_by": "usr_qabsong_qabsong",
+  "created_at": "2026-11-28T11:44:19.124Z",
+  "updated_at": "2026-11-28T12:48:25.939Z",
+  "terminal_reason": null,
+  "model": "legal/k3",
+  "is_mine": true,
+  "usage_display": "已按实际用量计入本所额度",
+  "model_label": "K3"
+ },
+ "artifacts": [
+  {
+   "title": "审查意见书（内部稿）-冷链智能分拣系统采购与实施合同.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:01:17.938Z"
+  },
+  {
+   "title": "审查意见书（内部稿）-冷链智能分拣系统采购与实施合同.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:03:08.395Z"
+  },
+  {
+   "title": "问题清单-冷链智能分拣系统采购与实施合同.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:03:08.423Z"
+  },
+  {
+   "title": "审查意见书（内部稿）-冷链智能分拣系统采购与实施合同.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 3,
+   "created_at": "2026-11-28T12:03:42.161Z"
+  },
+  {
+   "title": "本轮审查已完成。完整读取合同正文及附件一、附件二，无未读页。事项内另有《我方交易",
+   "kind": "a1_agent_draft",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:04:49.961Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:15:03.502Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:15:03.516Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:15:03.518Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:15:03.520Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:15:10.025Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:15:10.034Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:15:10.036Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:15:10.037Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 3,
+   "created_at": "2026-11-28T12:15:20.856Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 3,
+   "created_at": "2026-11-28T12:15:20.865Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 3,
+   "created_at": "2026-11-28T12:15:20.867Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 3,
+   "created_at": "2026-11-28T12:15:20.868Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 4,
+   "created_at": "2026-11-28T12:16:15.669Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 4,
+   "created_at": "2026-11-28T12:16:15.676Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 4,
+   "created_at": "2026-11-28T12:16:15.677Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 4,
+   "created_at": "2026-11-28T12:16:15.678Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 5,
+   "created_at": "2026-11-28T12:16:24.530Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 5,
+   "created_at": "2026-11-28T12:16:24.541Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 5,
+   "created_at": "2026-11-28T12:16:24.543Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 5,
+   "created_at": "2026-11-28T12:16:24.544Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 6,
+   "created_at": "2026-11-28T12:16:40.774Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 6,
+   "created_at": "2026-11-28T12:16:40.783Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 6,
+   "created_at": "2026-11-28T12:16:40.785Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 6,
+   "created_at": "2026-11-28T12:16:40.786Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 7,
+   "created_at": "2026-11-28T12:16:50.286Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 7,
+   "created_at": "2026-11-28T12:16:50.296Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 7,
+   "created_at": "2026-11-28T12:16:50.298Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 7,
+   "created_at": "2026-11-28T12:16:50.299Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 8,
+   "created_at": "2026-11-28T12:16:57.138Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 8,
+   "created_at": "2026-11-28T12:16:57.147Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 8,
+   "created_at": "2026-11-28T12:16:57.149Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 8,
+   "created_at": "2026-11-28T12:16:57.150Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 9,
+   "created_at": "2026-11-28T12:17:04.269Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 9,
+   "created_at": "2026-11-28T12:17:04.279Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 9,
+   "created_at": "2026-11-28T12:17:04.281Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 9,
+   "created_at": "2026-11-28T12:17:04.281Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 10,
+   "created_at": "2026-11-28T12:18:25.602Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 10,
+   "created_at": "2026-11-28T12:18:25.610Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 10,
+   "created_at": "2026-11-28T12:18:25.612Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 10,
+   "created_at": "2026-11-28T12:18:25.613Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 11,
+   "created_at": "2026-11-28T12:21:19.873Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 11,
+   "created_at": "2026-11-28T12:21:19.883Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 11,
+   "created_at": "2026-11-28T12:21:19.885Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 11,
+   "created_at": "2026-11-28T12:21:19.886Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 12,
+   "created_at": "2026-11-28T12:22:43.791Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 12,
+   "created_at": "2026-11-28T12:22:43.800Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 12,
+   "created_at": "2026-11-28T12:22:43.802Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 12,
+   "created_at": "2026-11-28T12:22:43.804Z"
+  },
+  {
+   "title": "独立复核意见：冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）",
+   "kind": "a1_review_note",
+   "status": "draft",
+   "version": 1,
+   "created_at": "2026-11-28T12:35:59.437Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 13,
+   "created_at": "2026-11-28T12:41:34.958Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 13,
+   "created_at": "2026-11-28T12:41:34.967Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 13,
+   "created_at": "2026-11-28T12:41:34.969Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 13,
+   "created_at": "2026-11-28T12:41:34.970Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 14,
+   "created_at": "2026-11-28T12:42:57.345Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）.docx",
+   "kind": "revision_clean",
+   "status": "draft",
+   "version": 14,
+   "created_at": "2026-11-28T12:42:57.354Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修订稿·对外版）.docx",
+   "kind": "revision_draft",
+   "status": "draft",
+   "version": 14,
+   "created_at": "2026-11-28T12:42:57.356Z"
+  },
+  {
+   "title": "冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（修改对照表）.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 14,
+   "created_at": "2026-11-28T12:42:57.358Z"
+  },
+  {
+   "title": "审查意见书（内部稿）-冷链智能分拣系统采购与实施合同.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 4,
+   "created_at": "2026-11-28T12:43:54.981Z"
+  },
+  {
+   "title": "审查意见书（内部稿）-冷链智能分拣系统采购与实施合同.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 5,
+   "created_at": "2026-11-28T12:44:54.255Z"
+  },
+  {
+   "title": "问题清单-冷链智能分拣系统采购与实施合同.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:44:54.266Z"
+  },
+  {
+   "title": "问题清单-冷链智能分拣系统采购与实施合同.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 3,
+   "created_at": "2026-11-28T12:46:06.137Z"
+  },
+  {
+   "title": "审查意见书（内部稿）-冷链智能分拣系统采购与实施合同.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 6,
+   "created_at": "2026-11-28T12:46:31.795Z"
+  },
+  {
+   "title": "本次实际读取合同 1 份；《我方交易背景与底线》属于事项内已有但本次未勾选的材料",
+   "kind": "a1_agent_draft",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:47:33.986Z"
+  },
+  {
+   "title": "独立复核意见：冷链智能分拣系统采购与实施合同（棠溪智能提供稿）（清洁稿）",
+   "kind": "a1_review_note",
+   "status": "draft",
+   "version": 2,
+   "created_at": "2026-11-28T12:48:25.935Z"
+  },
+  {
+   "title": "系统核对：修改之后，系统只对照最新版文件又核对了一遍独立复核标为“必须改”的意见",
+   "kind": "a1_agent_draft",
+   "status": "draft",
+   "version": 3,
+   "created_at": "2026-11-28T12:48:25.938Z"
+  }
+ ]
+}
