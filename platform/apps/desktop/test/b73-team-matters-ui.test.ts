@@ -260,11 +260,13 @@ test("个人事项改为一起办（D-307）：负责人、团队空间、进行
   assert.equal(canOfferShare("team", { ...m, collab_scope: "team" }), false, "已是团队共享");
   assert.equal(canOfferShare("team", { ...m, lifecycle: "closed" }), false);
   assert.equal(canOfferShare("team", { ...m, is_sample: true }), false);
+  // 第 74 批（D-323、D-324）改：先写共享的边界四句；AI 处理没有变，客户授权不用重新记录（原“要按新范围重新记录、AI 暂停”不实）
   const lines = shareMatterLines();
-  assert.equal(lines.length, 3);
-  assert.match(lines[1]!, /正在等你确认的任务也要重新确认一次/, "matters.update 是策略变更");
-  assert.match(lines[1]!, /^客户授权要按新范围（同事电脑、中软保存加密副本）重新记录，记录前这个事项的 AI 暂停/, "产品评分 G3：不可逆之前说清授权要重新记录");
-  assert.equal(lines[2], "之后不能改回“只有我”：要结束共享，把同事逐个移出，或结案。");
+  assert.equal(lines.length, 6);
+  assert.match(lines[4]!, /正在等你确认的任务要重新确认一次/, "matters.update 是策略变更");
+  assert.match(lines[4]!, /^AI 怎么处理没有变，客户授权不用重新记录/);
+  assert.ok(!lines.some((l) => /AI 暂停|按新范围.*重新记录/.test(l)));
+  assert.equal(lines[5], "之后不能改回“只有我”：要结束共享，把同事逐个移出，或结案。");
   assert.equal(levelOfMatter({ data_level: "L3b" }), "strict");
   assert.equal(levelOfMatter({ data_level: "L3a" }), "high");
   assert.equal(levelOfMatter({ data_level: "L2" }), "normal");
@@ -489,10 +491,10 @@ test("接线：两处新建表单都有“谁能看到”（完整弹窗在“�
   assert.match(nm, /\.\.\.sc\.submit,/, "一个事务里建事项、加人（matters.create 带 collab_scope 与 members）");
   assert.match(nm, /<div className="modal-actions modal-actions-sticky nm-actions">\s*\{err && <div className="banner banner-red" role="alert">\{err\}<\/div>\}/);
   assert.match(css0(), /\.modal:has\(\.nm-actions\) > \.modal-head \{ position: sticky; top: 0;/, "实拍：滚动时标题栏留在顶上");
-  assert.match(nm, /initial\?: \{ title\?: string; stance\?: string; confidentiality\?: string; scope\?: CollabScope; members\?: string\[\] \}/);
+  assert.match(nm, /initial\?: \{ title\?: string; stance\?: string; confidentiality\?: string; scope\?: CollabScope; members\?: string\[\]; basis\?: ShareBasisDraft \}/, "第 74 批：连同共享依据");
   const mp = code("components/MatterPlace.tsx");
   assert.match(mp, /<ScopeField variant="place" scope=\{sc\.scope\}/);
-  assert.match(mp, /onMore\(\{ title, stance, confidentiality: level, scope: sc\.scope, members: sc\.picked \}\)/);
+  assert.match(mp, /onMore\(\{ title, stance, confidentiality: level, scope: sc\.scope, members: sc\.picked, basis: sc\.basis \}\)/);
   assert.match(mp, /markPrefix\(\[m\.client_name, m\.counterparty\]\.filter\(Boolean\)\.join\(" \/ "\) \|\| `我方：\$\{stanceLabel\(m\.stance\)\}`, matterMark\(m, kind\)\)/);
   assert.match(mp, /\{m\.title\}<MatterMarkBadge mark=\{matterMark\(m, kind\)\} \/><\/span>/);
   // 个人空间：ScopeField 不渲染（show = false 时返回 null）
@@ -545,7 +547,8 @@ test("接线：事项页胶囊、常驻“事项成员”标签、“⋯ → 和
   assert.match(tm, /\{!owner && <p className="mm-foot">\{ownerHint\(rows\)\}<\/p>\}/);
   assert.match(tm, /notice\.enable && canEnable/, "只有管理员有“去开通 →”");
   assert.match(tm, /matterMembers\.setRole\(/);
-  assert.match(tm, /if \(mode === "share"\) await api\.updateMatter\(matter\.matter_id, \{ collab_scope: "team" \}\);/);
+  // 第 74 批（D-324）：转团队共享时带上共享依据
+  assert.match(tm, /if \(mode === "share"\) \{[\s\S]{0,200}await api\.updateMatter\(matter\.matter_id, \{ collab_scope: "team", share_basis: sb \}\);/);
   // “加入（n）”在 n = 0 时禁用（深色禁用主按钮用全局同一修法）
   assert.match(tm, /disabled=\{busy \|\| \(mode === "add" && n === 0\)/);
   // 设计评分第一轮 T2：没人可加时整块换成一句话 +“知道了”；三个入口同一个选同事组件、都不再单独选角色（加进来一律一起办）
@@ -677,15 +680,20 @@ test("验收修四项（内核 919fcafa）：授权卡按事项范围的数据�
   assert.match(consent, /\{flowRows\.map\(\(f\) => \(/);
   assert.match(consent, /const flowRows = split \? aiRows : flows\.rows\.filter\(\(f\) => !\(f\.key === "zr_relay" && list\.some\(\(p\) => \/加密副本\/\.test\(p\.role\)\)\)\);/, "实拍：中软那条已写在次处理者说明里、又没有单独一段时不再单列");
   // 事项头授权一行：改为一起办引起的重新确认如实说
-  assert.equal(authorizationStatus({ basis_state: "reconfirm", collab_scope: "team", authorization_history: [{ scope: "personal" }] }).label, "改为团队共享，待重新确认");
+  // 第 74 批（D-323）：只有旧内核（清单仍是团队那一份）才会因改范围要重新确认；新内核如实说清单更新
+  assert.equal(authorizationStatus({ basis_state: "reconfirm", collab_scope: "team", authorization_history: [{ scope: "personal" }], subprocessors: { version: "sp-2026-11-team" } }).label, "改为团队共享，待重新确认");
+  assert.equal(authorizationStatus({ basis_state: "reconfirm", collab_scope: "team", authorization_history: [{ scope: "personal" }], subprocessors: { version: "sp-2026-11" } }).label, "次处理者清单已更新，待重新确认");
   assert.equal(authorizationStatus({ basis_state: "reconfirm", collab_scope: "personal" }).label, "次处理者清单已更新，待重新确认");
   assert.doesNotMatch(consent, /换成代号；案卷只存这台电脑<\/dd>/, "不再写死");
   // ② 重新确认：按事项范围的清单版本；只有我转一起办后如实引导
   const rs = code("components/RunSheet.tsx");
   assert.match(rs, /\.aiAuthorization\(matter\.matter_id\)/);
   assert.match(rs, /const scopeVersion = matter\.subprocessors\?\.version \?\? defaults\?\.subprocessors\?\.version;\s*const reconfirm = needsRef \|\| !!estimate\.data_where\?\.reconfirm \|\| needsReconfirm\(matter, scopeVersion\);/);
-  assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "personal" }] }), "scope");
-  assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "team" }] }), "list");
+  // 第 74 批（D-323）改：“scope”只在旧内核（当前清单以 -team 结尾）出现
+  assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "personal" }] }, "sp-2026-11-team"), "scope");
+  assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "personal" }] }, "sp-2026-11"), "list", "新内核：转团队共享不再要求重新确认");
+  assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "personal" }] }), "list");
+  assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "team" }] }, "sp-2026-11-team"), "list");
   assert.equal(reconfirmReason({ collab_scope: "team", basis_notice_version: "sp-2026-11" }, "sp-2026-11-team"), "scope", "事项列表里取的事项：按版本判断");
   assert.equal(reconfirmReason({ collab_scope: "personal", authorization_history: [{ scope: "personal" }] }), "list");
   assert.match(consent, /这个事项改为团队共享了，请重新确认本案授权/);

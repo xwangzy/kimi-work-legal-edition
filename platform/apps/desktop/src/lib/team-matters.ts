@@ -8,6 +8,7 @@
  */
 import type { MatterMemberRow, MatterRole, MatterSync, RelayStatus, ShareRelayStatus, TeamRoster, TeamRosterMember } from "../api.ts";
 import { shareReadyText, WS_ROLE_LABEL, type WorkspaceKind, type WorkspaceRole } from "./workspace.ts";
+import { shareBoundaryLines } from "./share-basis.ts";
 
 export type CollabScope = "personal" | "team";
 
@@ -384,12 +385,16 @@ export function addResultText(added: readonly { name: string; can_receive: boole
   return parts.join("");
 }
 
-/** 个人事项改为和同事一起办（D-307）：二次确认要写清的三件事（不可改回在最后）。纯函数。 */
+/**
+ * 个人事项改为团队共享（D-307）：二次确认要写清的几件事（不可改回在最后）。纯函数。
+ * 第 74 批（D-324）：先写共享的边界（与新建表单同一套 shareBoundaryLines）；D-323：AI 处理没有变，客户授权不用重新记录
+ * （原来写“要按新范围重新记录、记录前 AI 暂停”——同事之间同步不是 AI 次处理，那句不实）。
+ */
 export function shareMatterLines(): string[] {
   return [
-    "加进来的同事在自己的电脑上也能看到这个事项的材料、任务和成果，内容在你们的电脑之间加密同步。",
-    // 产品评分 G3：不可逆之前说清授权要重新记录、记录前 AI 暂停
-    "客户授权要按新范围（同事电脑、中软保存加密副本）重新记录，记录前这个事项的 AI 暂停；正在等你确认的任务也要重新确认一次。",
+    ...shareBoundaryLines(),
+    // 策略类变更作废待确认的出站批准（内核 matters.update APPROVAL_FIELDS 含 collab_scope），这半句如实保留
+    "AI 怎么处理没有变，客户授权不用重新记录；正在等你确认的任务要重新确认一次。",
     "之后不能改回“只有我”：要结束共享，把同事逐个移出，或结案。",
   ];
 }
@@ -554,7 +559,8 @@ export function localOnlyBlocked(m: { collab_scope?: string | null }): { short: 
 /** 旧内核没有 data_flows 时团队共享事项的兜底（与内核 dataFlowsFor 同一说法）：固定列出同事电脑与中软加密副本。 */
 const TEAM_FLOWS_FALLBACK: readonly { key: string; label: string; text: string; when?: string }[] = [
   { key: "colleagues", label: "同事电脑", text: "经加密同步到事项成员的电脑；他们电脑上也有材料与成果" },
-  { key: "zr_relay", label: "中软", text: "保存加密副本，打不开内容；负责人删除事项时一并删除" },
+  // 第 74 批（D-323）：中软在这里是“同事之间同步的服务方”，不是 AI 次处理者
+  { key: "zr_relay", label: "中软", text: "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项时一并删除" },
 ];
 
 /** 同事电脑那一条的人数：内核给 count 用 count；否则从“本所同事 n 人”读；“之后加进来的同事”= 0；都没有为 null。纯函数。 */
@@ -636,11 +642,14 @@ export function authzScopeReady(o: { team: boolean; flows: readonly { key: strin
  */
 export function reconfirmReason(m: { collab_scope?: string | null; basis_notice_version?: string | null; authorization_history?: readonly { scope?: string }[] | null }, currentVersion?: string | null): "scope" | "list" {
   if (m.collab_scope !== "team") return "list";
+  // 第 74 批（D-323）：团队共享事项与只有我用同一份 AI 次处理者清单，转团队共享不再触发重新确认——
+  // 只有旧内核（当前清单仍是团队那一份，版本以 -team 结尾）才会因为改范围要重新确认
+  const team = (v: string | null | undefined) => !!v && /-team$/.test(v);
+  if (!team(currentVersion)) return "list";
   const last = m.authorization_history?.[0];
   if (last?.scope) return last.scope === "personal" ? "scope" : "list";
   // 没有带范围的历史（事项列表里取的事项）：按清单版本判断——现在是团队共享的清单、原来记的不是
-  const team = (v: string | null | undefined) => !!v && /-team$/.test(v);
-  return team(currentVersion) && !!m.basis_notice_version && !team(m.basis_notice_version) ? "scope" : "list";
+  return !!m.basis_notice_version && !team(m.basis_notice_version) ? "scope" : "list";
 }
 
 /** 团队共享事项的材料区说明（设计评分第一轮跨页：收到 / 放进材料的地方写明也会同步给加进来的同事）。纯函数。 */

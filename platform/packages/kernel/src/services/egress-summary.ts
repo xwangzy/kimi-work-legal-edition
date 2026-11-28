@@ -15,6 +15,8 @@ export interface EgressSummary {
   exec: { runs: number };
   blocked: { purpose: string; reason: string; at: string }[];
   unresolved: number;
+  /** 第 74 批：同事电脑上发起的任务（团队共享事项经同步收到）——记录只读，结果不明的不计入 unresolved、不要求本机核对。 */
+  foreign?: boolean;
   sentence: string;
 }
 
@@ -45,7 +47,7 @@ function json<T>(s: string | null | undefined, d: T): T {
   }
 }
 
-export function summarizeEgress(db: KernelDb, runId: string): EgressSummary {
+export function summarizeEgress(db: KernelDb, runId: string, opts: { foreign?: boolean } = {}): EgressSummary {
   const rows = db.all<RecordRow>(
     `SELECT destination_kind, destination_host, chars, segments, pseudonym_counts, doc_refs, note, outcome, created_at FROM egress_records WHERE run_id = ? ORDER BY created_at`,
     [runId],
@@ -66,7 +68,8 @@ export function summarizeEgress(db: KernelDb, runId: string): EgressSummary {
   for (const r of rows) {
     const note = json<Record<string, any>>(r.note, {});
     const purpose = String(note.purpose ?? (r.destination_kind in MODEL_DEST ? "model" : ""));
-    if (r.outcome === "unknown") s.unresolved += 1;
+    // 第 74 批：同事电脑上的任务——它的结果不明只有他的电脑能核对，这里不计
+    if (r.outcome === "unknown" && !opts.foreign) s.unresolved += 1;
     if (r.outcome === "blocked") {
       s.blocked.push({ purpose, reason: String(note.reason ?? ""), at: r.created_at });
       if (purpose === "search") s.search.blocked += 1;
@@ -102,6 +105,10 @@ export function summarizeEgress(db: KernelDb, runId: string): EgressSummary {
   s.fetch.domains = [...domains];
   s.exec.runs = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM run_events WHERE run_id = ? AND type = 'agent.exec.finished'`, [runId])?.n ?? 0;
   s.sentence = sentence(s);
+  if (opts.foreign) {
+    s.foreign = true;
+    s.sentence = `这是同事在他电脑上发起的任务，下面是随同步收到的记录（只读，以他电脑上的为准）：${s.sentence}`;
+  }
   return s;
 }
 

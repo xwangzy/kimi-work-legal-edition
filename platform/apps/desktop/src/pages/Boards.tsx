@@ -57,7 +57,8 @@ export function MatterBoard({ matter, runs, docs, onChanged, onGo, readOnly: loc
         setEgress({
           sent: r.records.filter((x) => (x.outcome ?? "sent") === "sent").length,
           blocked: r.records.filter((x) => x.outcome === "blocked").length,
-          unknown: r.records.filter((x) => x.outcome === "unknown").length,
+          // 第 74 批：同事电脑上发起的任务留下的记录只读，不要求在这台电脑上核对
+          unknown: r.records.filter((x) => x.outcome === "unknown" && !x.foreign).length,
         }),
       )
       .catch(() => {});

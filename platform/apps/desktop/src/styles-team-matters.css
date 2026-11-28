@@ -169,3 +169,14 @@
 /* 11d：确认框要点不再按“均分”折行（会把括号拆行、看着像手动换行，960 / Windows 还会二次折行）——回到 styles.css 的 pretty，句子写短 */
 /* 被移出灰条里的“从我的电脑移除…”不折行（960 实拍折成两行） */
 .removed-me-note .btn-link { flex: none; white-space: nowrap; }
+
+/* 第 74 批（D-324）：共享依据——与客户授权同一种选择卡（单列，说法较长）；边界四句用次要字；数据去向记录页“同事之间同步”一段沿用授权卡的灰底列表 */
+.share-basis { display: flex; flex-direction: column; gap: var(--sp-2); }
+.share-basis .authz-kinds { grid-template-columns: 1fr; }
+.share-basis-k { font-size: var(--fs-caption); color: var(--text-label); }
+.share-basis-req { margin-left: 6px; font-size: var(--fs-xs); color: var(--text-secondary); }
+.share-basis-compact .authz-kind { padding: var(--sp-2) var(--sp-3); }
+.share-basis-lines { font-size: var(--fs-caption); line-height: 1.65; color: var(--text-secondary); }
+.share-sync { margin: 0 0 var(--sp-3); }
+.share-sync .btn-link { padding: 0; font-size: inherit; }
+.share-basis-note .btn-link { padding: 0; font-size: inherit; }

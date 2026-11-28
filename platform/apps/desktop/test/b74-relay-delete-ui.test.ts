@@ -51,7 +51,8 @@ test("对外说法按新行为改写（收窄）：开通确认框、授权卡�
   assert.ok(shareRelayEnableLines(1).includes(RELAY_COPY_RETENTION_TEXT));
   for (const l of shareRelayEnableLines(2)) assert.doesNotMatch(l, OLD, l);
   const tm = code("lib/team-matters.ts");
-  assert.match(tm, /\{ key: "zr_relay", label: "中软", text: "保存加密副本，打不开内容；负责人删除事项时一并删除" \}/);
+  // 第 74 批（D-323）：中软在这里写作“同事之间同步的服务方”
+  assert.match(tm, /\{ key: "zr_relay", label: "中软", text: "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项时一并删除" \}/);
   assert.equal(aiRoleOf("云端转发 AI 请求，不保存内容；同事之间同步时保存加密副本，打不开内容；负责人删除事项时一并删除", true), "云端转发 AI 请求，不保存内容", "AI 次处理者那段仍不写同步");
   const cn = code("pages/Connections.tsx");
   assert.doesNotMatch(cn, OLD);

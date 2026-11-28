@@ -79,9 +79,16 @@ export function recordReady(r: AuthRecord, needSensitive: boolean): boolean {
   return !!r.kind && ref.length > 0 && ref.length <= BASIS_REF_MAX && (!needSensitive || r.sensitive);
 }
 
-/** 本事项的授权是否因次处理者清单更新而须重新确认（旧记录没有版本的不算）。纯函数。 */
+/**
+ * 当前清单覆盖得了的旧版本（第 74 批 D-323）：团队共享事项曾另记一份 sp-2026-11-team（多写了同事之间同步的加密副本），
+ * 范围比现在的 sp-2026-11 宽——按它记的授权视为已覆盖，不要求重新确认（与内核 noticeCovered 同一口径）。
+ */
+const NOTICE_COVERS: Readonly<Record<string, readonly string[]>> = { "sp-2026-11": ["sp-2026-11-team"] };
+
+/** 本事项的授权是否因次处理者清单更新而须重新确认（旧记录没有版本的不算；当前清单覆盖得了的旧版本不算）。纯函数。 */
 export function needsReconfirm(m: { basis_notice_version?: string | null }, current: string | null | undefined): boolean {
-  return !!m.basis_notice_version && !!current && m.basis_notice_version !== current;
+  if (!m.basis_notice_version || !current || m.basis_notice_version === current) return false;
+  return !(NOTICE_COVERS[current] ?? []).includes(m.basis_notice_version);
 }
 
 /* ── D-225：逐项记录同样要出处；授权记录可回溯（事项页、签发页一行只读 + 历史；设置里各事项总览） ── */

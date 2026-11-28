@@ -9,6 +9,7 @@
  * - 闸门新识别的令牌条目写回事项令牌表（按事项密钥重算校验）。
  */
 import { takeEarlyDigest, type EarlyDigest } from "./runtime-digest.ts";
+import { localEgressSql } from "../services/egress-origin.ts";
 import { runtimeReady } from "../executor/child-env.ts";
 import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync, readFileSync, statSync } from "node:fs";
@@ -29,6 +30,11 @@ import { checkUpstream, type CpRelayRequest, type CpRelayResult, type DistRelayR
 
 export interface KernelGateDeps {
   db: KernelDb;
+  /**
+   * 第 74 批：本机设备编号——清扫“未补全的预写”只清这台电脑写的去向记录（同事电脑上的经同步收到、补全在他那边，见 services/egress-origin.ts）。
+   * 不给（只测闸门的用例）时照旧清扫全部。
+   */
+  deviceId?: string;
   env: NodeJS.ProcessEnv;
   socketPath: string;
   entryPath: string;
@@ -232,9 +238,11 @@ export class KernelGate {
    */
   sweepUnresolved(): number {
     const { db, signer } = this.d;
+    // 第 74 批：只清这台电脑写的（同事任务的记录同步过来时可能正是预写状态；它不是本机发出的，本机也补全不了）
+    const self = this.d.deviceId;
     const open = db.all<{ record_id: string; tenant_id: string; matter_id: string; note: string | null }>(
-      `SELECT record_id, tenant_id, matter_id, note FROM egress_records WHERE completed = 0`,
-      [],
+      `SELECT e.record_id, e.tenant_id, e.matter_id, e.note FROM egress_records e WHERE e.completed = 0${self ? ` AND ${localEgressSql("e")}` : ""}`,
+      self ? [self, self] : [],
     );
     for (const r of open) {
       let note: Record<string, unknown> = {};

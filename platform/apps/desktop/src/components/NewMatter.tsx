@@ -19,6 +19,7 @@ import { Select } from "./Select.tsx";
 import { eventDateProblem, STAGE_LABELS, stagesFor } from "../lib/matter-stage.ts";
 import { createErrorText, pickableColleagues, scopeAvailability, scopeToSubmit, type CollabScope } from "../lib/team-matters.ts";
 import { ScopeField, useDeviceShareApplied, useRelayState, useRoster, useTeamKind } from "./TeamMatter.tsx";
+import { EMPTY_SHARE_BASIS, shareBasisMissing, shareBasisToSubmit, type ShareBasisDraft } from "../lib/share-basis.ts";
 
 // 我方立场（v9.4：补上劳动争议、借贷担保、委托服务、建设工程与二审的立场——S1 评审 §2.4；按业务类型分组提示）
 export const STANCE_GROUPS: [string, string[]][] = [
@@ -35,11 +36,14 @@ export const LEVELS = [
   { v: "strict", label: "客户要求不上云", hint: "只在这台电脑上处理：不用云端 AI，也不联网查询" },
 ];
 
+/** “谁能看到”要提交的部分（第 74 批：团队共享另带共享依据）。 */
+export type MatterScopeSubmit = ReturnType<typeof scopeToSubmit> & { share_basis?: ReturnType<typeof shareBasisToSubmit> };
+
 /**
  * 精简新建（第 72 批，D-301）：首页发送时就地新建事项，只问名称、我方立场、处理方式三项；其余与完整弹窗的缺省相同
  * （中国大陆、标准 AI 端点、四项依据待确认——第一次用 AI 时在“开始前确认”逐案记录，D-216）。
  */
-export async function quickCreateMatter(f: { title: string; stance: string; confidentiality: string }, team: ReturnType<typeof scopeToSubmit> = {}): Promise<Matter> {
+export async function quickCreateMatter(f: { title: string; stance: string; confidentiality: string }, team: MatterScopeSubmit = {}): Promise<Matter> {
   const basis: MatterBasis = basisForChoice("pending", f.confidentiality === "high");
   const r = await api.createMatter({
     title: f.title.trim(),
@@ -58,11 +62,13 @@ export async function quickCreateMatter(f: { title: string; stance: string; conf
 }
 
 /** 两处表单共用：“谁能看到”的状态、可用性与要提交的部分（个人空间 show = false，什么也不提交）。 */
-export function useMatterScope(level: string, initial?: { scope?: CollabScope; members?: string[] }) {
+export function useMatterScope(level: string, initial?: { scope?: CollabScope; members?: string[]; basis?: ShareBasisDraft }) {
   // 类型不知道（刚接受邀请切到的团队档案，内核约 2 分钟内补记）时按名单推断，入口照常给、由内核最终判断（useTeamKind）
   const { ws, kind } = useTeamKind();
   const [scope, setScope] = useState<CollabScope>(initial?.scope ?? "personal");
   const [picked, setPicked] = useState<string[]>(initial?.members ?? []);
+  // 第 74 批（D-324）：选团队共享时的共享依据（必选、无缺省）
+  const [basis, setBasis] = useState<ShareBasisDraft>(initial?.basis ?? EMPTY_SHARE_BASIS);
   const team = kind === "team";
   // 团队空间里先取同事名单（60 秒内共用一份）：点“和同事一起办”时列表已就绪；云端还没有同事名单能力（not_supported）时整块不出现——
   // 直接登录、还没经确认的电脑也取（要先知道云端支不支持，再说“去申请”）
@@ -73,10 +79,14 @@ export function useMatterScope(level: string, initial?: { scope?: CollabScope; m
   // 只提交名单里还能加的人（“更多设置”带过来的选择可能已过时）；名单还没取到时原样交给内核核验
   const ok = roster && roster.members.length > 0 ? new Set(pickableColleagues(roster).map((m) => m.user_id)) : null;
   const nameOf = (id: string) => roster?.members.find((m) => m.user_id === id)?.name ?? null;
-  return { scope, setScope, picked, setPicked, avail, relay, nameOf, submit: scopeToSubmit(scope, avail, ok ? picked.filter((id) => ok.has(id)) : picked) };
+  const base = scopeToSubmit(scope, avail, ok ? picked.filter((id) => ok.has(id)) : picked);
+  // 真要提交团队共享时才要依据（选了一起办但不能选、回落到只有我时不要）
+  const basisNeed = base.collab_scope === "team" ? shareBasisMissing(basis) : null;
+  const sb = base.collab_scope === "team" ? shareBasisToSubmit(basis) : null;
+  return { scope, setScope, picked, setPicked, basis, setBasis, basisNeed, avail, relay, nameOf, submit: sb ? { ...base, share_basis: sb } : base };
 }
 
-export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () => void; onCreated: (m: Matter) => void; /** 第 72 批：从首页“放进哪个事项”的“更多设置”进来时带上已填的三项（第 73 批：连同“谁能看到”与选的同事）。 */ initial?: { title?: string; stance?: string; confidentiality?: string; scope?: CollabScope; members?: string[] } }) {
+export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () => void; onCreated: (m: Matter) => void; /** 第 72 批：从首页“放进哪个事项”的“更多设置”进来时带上已填的三项（第 73 批：连同“谁能看到”与选的同事；第 74 批：连同共享依据）。 */ initial?: { title?: string; stance?: string; confidentiality?: string; scope?: CollabScope; members?: string[]; basis?: ShareBasisDraft } }) {
   const [f, setF] = useState({ title: initial?.title ?? "", client_name: "", counterparty: "", stance: initial?.stance || "原告", jurisdiction: "中国大陆", confidentiality: initial?.confidentiality ?? "normal", model_endpoint: "standard", analysis_as_of: "", stage: "", event_date: "", region: "" });
   const sc = useMatterScope(f.confidentiality, initial);
   const [more, setMore] = useState(false);
@@ -102,6 +112,7 @@ export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () =
     if (!f.title.trim()) return setErr("请填写事项名称");
     const ep = eventDateProblem(f.event_date);
     if (ep) return setErr(`事件时点：${ep}`);
+    if (sc.basisNeed) return setErr(sc.basisNeed);
     setBusy(true);
     setErr("");
     // 四项依据一律待确认（第 51 批）：第一次用 AI 时在“开始前确认”逐案记录依据与出处；敏感事项的“敏感信息特别条件”同样逐案确认
@@ -196,7 +207,7 @@ export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () =
         <p className="authz-note">{LEVELS.find((l) => l.v === f.confidentiality)?.hint}</p>
       </div>
       {/* 谁能看到（第 73 批）：保密边界，与“怎么处理”同级，放在“更多设置”之前、不折叠；个人空间不出现 */}
-      <ScopeField variant="modal" scope={sc.scope} onScope={sc.setScope} picked={sc.picked} onPicked={sc.setPicked} avail={sc.avail} relay={sc.relay} />
+      <ScopeField variant="modal" scope={sc.scope} onScope={sc.setScope} picked={sc.picked} onPicked={sc.setPicked} avail={sc.avail} relay={sc.relay} basis={sc.basis} onBasis={sc.setBasis} />
       <button type="button" className="btn-link nm-more-toggle" onClick={() => setMore((v) => !v)}>{more ? "收起更多设置" : "更多设置（事件时点、地域、使用哪种 AI、分析截止日）"}</button>
       {more && (
         <div className="form-grid">
@@ -226,8 +237,10 @@ export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () =
       {/* 第 73 批：底部按钮吊底（与开始面板、发起前确认同一修法），出错的一句写在按钮旁 */}
       <div className="modal-actions modal-actions-sticky nm-actions">
         {err && <div className="banner banner-red" role="alert">{err}</div>}
+        {/* 第 74 批（D-324）：团队共享还没选共享依据时，按钮旁说一句 */}
+        {!err && sc.basisNeed && <span className="authz-wait-note">{sc.basisNeed}</span>}
         <button className="btn-ghost" onClick={onClose}>取消</button>
-        <button className="btn-primary" disabled={busy} onClick={() => void submit()}>创建事项</button>
+        <button className="btn-primary" disabled={busy || !!sc.basisNeed} onClick={() => void submit()}>创建事项</button>
       </div>
     </Modal>
   );

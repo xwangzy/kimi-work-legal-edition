@@ -18,12 +18,15 @@ import type { KapAgentClient, KapMatterPolicy } from "../executor/kap-agent-clie
 import type { EgressApprovalStore } from "../services/egress-approvals.ts";
 import { buildApprovalCard, type PendingApproval } from "../services/interaction-cards.ts";
 import { summarizeEgress } from "../services/egress-summary.ts";
+import { runForeign } from "../services/egress-origin.ts";
 import type { QaChatService } from "../services/qa-chat.ts";
 
 type Handler = (params: any, id: Identity) => unknown;
 
 export interface W1Deps {
   db: KernelDb;
+  /** 第 74 批：本机设备编号（同事电脑上发起的任务，去向摘要只读、结果不明不计入“已进入对账”）。 */
+  deviceId?: string;
   tokens: MatterTokenStore | null;
   approvals: EgressApprovalStore | null;
   qa: QaChatService | null;
@@ -168,7 +171,7 @@ export function createW1Api(d: W1Deps): Record<string, Handler> {
 
     "egress.summary": (p, id) => {
       const run = d.requireRunAccess(String(p?.run_id ?? ""), id);
-      return summarizeEgress(d.db, run.run_id);
+      return summarizeEgress(d.db, run.run_id, { foreign: !!d.deviceId && runForeign(d.db, run.run_id, d.deviceId) });
     },
 
     // 第 47 批：问答可选的模型（与 kernel.status 的 model_choices 同一份）；send 时 route 不在其中即拒绝

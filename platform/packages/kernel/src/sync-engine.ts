@@ -45,6 +45,7 @@ import {
   writeAnchor,
 } from "./member-log.ts";
 import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TABLES, TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE, tokenExportRows } from "./egress/matter-token-sync.ts";
+import { importShareBasisRows, SHARE_BASIS_TABLE, shareBasisExportRows } from "./services/share-basis.ts";
 
 export interface SyncDeps {
   db: KernelDb;
@@ -115,8 +116,9 @@ export interface SyncImportResult {
 /**
  * 每段都会附带的行（与事项内容是否变化无关）：中继介质按它们的摘要判断是否需要出段。
  * 第 74 批（D-326）：团队令牌钥匙与当事人词典也在这一组——同事先拿到钥匙再拿成果；词典别名取并集，没有行级水位。
+ * 第 74 批（D-324）：共享依据（负责人设备签名、行数很少）同样每段都带——迟到加入的同事也能看到依据与记录人。
  */
-const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE, ...TOKEN_ALWAYS_TABLES]);
+const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE, ...TOKEN_ALWAYS_TABLES, SHARE_BASIS_TABLE]);
 /** 第 74 批（D-326）：令牌相关三张表（钥匙、代号行、词典）由 egress/matter-token-sync.ts 导出与摄取，不走通用合并。 */
 const TOKEN_TABLES = new Set([TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE]);
 
@@ -329,6 +331,8 @@ export function syncExport(
     if (!state) db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ? AND medium = ?`, [m.matter_id, relay ? "relay" : "folder"]);
     const tok = tokenExportRows(deps, m.matter_id, relay ? "relay" : "folder");
     for (const r of [...tok.always, ...tok.tokens]) rows.push({ t: r.t, pk: r.pk, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r.row });
+    // 第 74 批（D-324）：共享依据（每段全量附带；同样只在团队事项、非暂停的出段里）
+    for (const r of shareBasisExportRows(db, m.matter_id)) rows.push({ t: SHARE_BASIS_TABLE, pk: r.record_id, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r as unknown as Record<string, unknown> });
     // 中继介质（第三轮复核 S11B-28/29/30 后的规则，取代按内容摘要比对）：
     // ①“总是附带的行”（事项行、全部成员行、用户行、IM 绑定、本机设备行）每段都带、不过滤——迟到成员与新设备据此引导事项、认出负责人；
     // ② 其余行凡是经同步（中继或共享文件夹）收下的，一律不经中继发回；状态类表另要求来源是本机（只发本机写入的，第四轮复核 S11B-34）；
@@ -350,6 +354,8 @@ export function syncExport(
       if (r.t === MEMBER_EVENTS_TABLE) return true;
       // 团队令牌钥匙只在本机是来源电脑时触发（转发的不触发：钥匙不变，没有新东西要发）；词典照常触发（本机补录或并入的别名要发出）
       if (r.t === TOKEN_KEY_TABLE) return (r.row as { origin_device?: unknown }).origin_device === keyctx.device.deviceId;
+      // 共享依据只在本机是记录它的电脑时触发（转发的不触发）
+      if (r.t === SHARE_BASIS_TABLE) return (r.row as { author_device?: unknown }).author_device === keyctx.device.deviceId;
       return true;
     };
     // 中继介质：只有总是附带的行、且其中会触发出段的与上次出段时相同 → 不出段（否则每个周期都会给每个团队事项写一段）
@@ -615,6 +621,8 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
     if (table === "matter_keys") return false; // matter_keys 走 key_rows 通道
     const cols = Object.keys(row);
     const res = db.run(`INSERT OR IGNORE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, cols.map((c) => row[c]));
+    // 第 74 批：同事电脑上写的去向记录记下来源（不是本机发出的）——本机不清扫它、不要求本机核对（见 services/egress-origin.ts）
+    if (res.changes > 0 && table === "egress_records") stampOrigin(db, table, String(row.record_id), r.src_device, r.src_lamport);
     return res.changes > 0;
   }
   if (table === "users") {
@@ -1098,7 +1106,7 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       const applied: SyncRow[] = [];
       for (const r of rows) {
         // 中继介质的块清单行只供取块，不落库；成员行在下面按因果顺序整批处理
-        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t)) continue;
+        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE) continue;
         if (applyRow(deps, r, ctx)) {
           result.rowsApplied += 1;
           applied.push(r);
@@ -1206,6 +1214,9 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
           });
         }
       }
+      // ── 共享依据（第 74 批，D-324）：成员链处理之后（负责人此时已确定），逐条核验签名与记录人再收 ──
+      const basisRows = rows.filter((r) => r.t === SHARE_BASIS_TABLE).map((r) => r.row as Record<string, unknown>);
+      if (basisRows.length > 0) result.rowsApplied += importShareBasisRows(deps, h.matter_id, basisRows, { warnings: ctx.warnings });
       // 引用的密文块：从介质复制进本机块库（同一份密文）。复制前核对“解开后的明文摘要 = 块名”（密钥已随本事务落库）：
       // 不符的不复制；本机已有同名块但核对不符（被预先放入）的，用核对通过的这一份替换（第 11 批复核 S11A-01，两种介质都适用）
       for (const r of rows) {

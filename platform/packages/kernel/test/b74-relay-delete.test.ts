@@ -18,7 +18,7 @@ import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { relayCopyOf, RELAY_COPY_WHERE } from "../src/services/matter-lifecycle.ts";
-import { AI_SUBPROCESSORS_TEAM, dataFlowsFor } from "../src/services/ai-authorization.ts";
+import { AI_SUBPROCESSORS, LEGACY_TEAM_NOTICE_VERSION, SHARE_SYNC_SERVICE, dataFlowsFor } from "../src/services/ai-authorization.ts";
 
 const FIRM = "b74d-firm";
 const TID = `ten_${FIRM}`;
@@ -86,10 +86,12 @@ test("纯函数：中软那一项的四种写法——已删除写明备份与�
   assert.match(relayCopyOf({ outcome: "pending", error: "not_allowed" }).note, /会自动重试（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）/);
   assert.equal(relayCopyOf({ outcome: "planned", plan: { by: "other", name: null } }).note.startsWith("这个事项的同步由另一位负责人管理"), true);
   for (const c of [del, relayCopyOf({ outcome: "not_controller", name: "王律师" }), relayCopyOf({ outcome: "pending" }), relayCopyOf({ outcome: "planned", plan: { by: "me" } })]) assert.doesNotMatch(c.note, JARGON, c.note);
-  // 对外说法：次处理者清单只改说明（收窄），不换版本号——不会让所有团队共享事项都“授权须重新确认”
-  assert.equal(AI_SUBPROCESSORS_TEAM.version, "sp-2026-11-team");
-  assert.doesNotMatch(JSON.stringify(AI_SUBPROCESSORS_TEAM), /本机删除事项不会删除中软上的加密副本/);
-  assert.match(AI_SUBPROCESSORS_TEAM.items[0]!.role, /负责人删除事项时一并删除/);
+  // 对外说法：第 74 批（D-323）团队共享事项的 AI 次处理者清单回到与只有我相同；“负责人删除事项时一并删除”写在同事之间同步的服务方那里
+  // （旧团队清单 sp-2026-11-team 记录的授权视为已覆盖，不会让团队共享事项“授权须重新确认”——见 b74-share-basis）
+  assert.equal(LEGACY_TEAM_NOTICE_VERSION, "sp-2026-11-team");
+  assert.doesNotMatch(JSON.stringify(AI_SUBPROCESSORS), /加密副本/);
+  assert.doesNotMatch(SHARE_SYNC_SERVICE.role, /本机删除事项不会删除中软上的加密副本/);
+  assert.match(SHARE_SYNC_SERVICE.role, /负责人删除事项时一并删除/);
   assert.match(dataFlowsFor("team", 2).find((f) => f.key === "zr_relay")!.text, /负责人删除事项时一并删除/);
 });
 

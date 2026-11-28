@@ -10,8 +10,9 @@
  *    律师设了常用条款时预选并预填（一键确认）；次处理者清单变了再请律师确认一次；敏感事项另勾敏感个人信息的单独同意。
  * 内核仍分别记录四项依据（第 02 篇 §8.1，闸门、宿主、网关口径不变）。
  */
-import type { AiSubprocessors, DataFlowEntry, MatterBasis } from "../api.ts";
+import type { AiSubprocessors, DataFlowEntry, MatterBasis, ShareBasisView } from "../api.ts";
 import { aiRoleOf, authzFlowRows } from "../lib/team-matters.ts";
+import { shareBasisLine, SYNC_STOP_TEXT } from "../lib/share-basis.ts";
 import { useRelayState } from "./TeamMatter.tsx";
 import { BasisEditor } from "./MatterHeader.tsx";
 import "../styles-authz.css";
@@ -43,7 +44,13 @@ export function AuthorizationRecord({
   dataFlows = null,
   reconfirmWhy = "list",
   team = false,
+  shareBasis,
+  isOwner = null,
 }: {
+  /** 第 74 批（D-324）：团队共享事项的共享依据（“选团队共享时已发生”一段的一行；undefined = 旧内核没给，不出这一行）。 */
+  shareBasis?: ShareBasisView | null;
+  /** 本人是不是负责人（没有依据时：负责人“请补记”，同事“负责人还没补记”；不知道为 null）。 */
+  isOwner?: boolean | null;
   /** 事项是团队共享（collab_scope = team）：内核没给数据去向时也固定列出“同事电脑”；所内还没开通同事之间同步时写成“开通后会同步到…”。 */
   team?: boolean;
   /** 第 73 批（验收 P2-3）：按事项范围的数据去向（只有我 = 案卷只存这台电脑；和同事一起办 = 同事电脑、中软加密副本）。 */
@@ -80,6 +87,7 @@ export function AuthorizationRecord({
   const flowRows = split ? aiRows : flows.rows.filter((f) => !(f.key === "zr_relay" && list.some((p) => /加密副本/.test(p.role))));
   // 第二段的标题：所内已开通同步时是“已发生”，没开通时如实说“开通后发生”
   const teamHead = team && relay.ready === false ? "选团队共享后、所内开通同事之间同步时发生" : "选团队共享时已发生（律所已开通同事之间同步）";
+  const basisLine = team ? shareBasisLine(shareBasis, isOwner) : null;
   const pick = (k: BasisKind) => onChange({ ...value, kind: k, ref: value.kind === k ? value.ref : k === "engagement_terms" && value.kind === null ? value.ref : "" });
   return (
     <section className="authz-record" aria-labelledby="authz-record-h">
@@ -176,7 +184,16 @@ export function AuthorizationRecord({
                     <dd>{f.text}</dd>
                   </div>
                 ))}
+                {/* 第 74 批（D-324）：共享依据——本所内部扩大知悉范围的依据，不是这张卡要记录的客户授权 */}
+                {basisLine && (
+                  <div>
+                    <dt>共享依据</dt>
+                    <dd>{basisLine}</dd>
+                  </div>
+                )}
               </dl>
+              {/* 第 74 批（D-323）：撤回 AI 授权停不了同步——怎么停写清 */}
+              <p className="authz-always">{SYNC_STOP_TEXT}</p>
             </div>
           )}
           {/* D-312：总是如此的（只有我的事项：案卷只存这台电脑）放卡片底部一行 */}
