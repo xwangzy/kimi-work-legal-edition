@@ -117,9 +117,29 @@
 
 **验证（1.8.0 回滚）**：草稿区脚本 `rb/run.ts`：新代码 `make` → `{"remove":200,"studio":[200,"personal","辛律师的工作室"],"has_team_exit":true}`；1.8.0 代码 `check` 读回同一份状态 → `{"studio_login":[200,"personal","辛律师的工作室","needs_founder_setup"],"admin_members":[200,[["甲律师","active",false],["辛律师","disabled",false]]],"meta_features_has_exit":false}`。（回滚后 `/v1/teams/leave` 对只有一个工作空间的人回到 409，属预期。）
 
-**提交**：见下（第 4 项）。
+**提交**：`7cef4de0`。
 
 **未完成与风险**
 - 本批之前已被移出、至今登不进的人（没有工作室）不会自动补开：只在移出 / 退出那一刻开。需要时可由运营再“启用 → 移出”一次触发，或另做补开工具。
 - 条件是“没有别的可用工作空间”，不限 `created_via: team_invite`：运营代建、在本团队之外没有工作空间的人被移出同样会有工作室（都是同一条路径上的人）。注册关闭（`registration: closed`）时也照开（D-317 未设例外）。
 - 界面（重新登录页、移出确认框、退出团队）没有在真实客户端截图验证。
+
+## 5. 回归与类型检查（收尾）
+
+- `npx tsc -b tsconfig.check.json`（platform/）与 `apps/desktop` 的 `npx tsc --noEmit`：干净。
+- 内核全部 286 个文件：1326 条，1325 过、1 败——`b41-fact-quote-label` 第二条读 `apps/desktop/kwl-testdocs/V14/...docx`（真实合同样本，本 worktree 没有这份测试文档，ENOENT），与本批改动无关。
+- 其余 packages 与 services 全部：1373 条，1368 过、0 败（余为跳过）。
+- 客户端全部 `apps/desktop/test`：755 / 755（收尾时修了一处 `styles-team.css` 的 `var()` 回退值，样式令牌门禁不许写回退）。
+
+## 汇总：提交与新用例
+
+| 项 | 提交 | 新用例 |
+|---|---|---|
+| 1 D-314 负责人转让 | `a0b1b58d` | 内核 `b74-owner-transfer`（一、二条）；客户端 `b74-owner-transfer-ui` |
+| 2 U-6 离所交接清单如实 | `3957ddfb` | 内核 `b74-owner-transfer` 第三条；客户端 `b74-handover-ui` |
+| 3 D-316 交接状态 | `e83c5e05` | 控制面 `b74-handover-personal` H1～H5；内核 `b74-owner-transfer` 第三条；闸门 `cp-relay` 一条；客户端 `b74-handover-ui` |
+| 3b 10a F-1 注册页团队邀请码 | `40206b7c` | 内核 `b74-invite-register` 第一条；客户端 `b74-register-team-code` |
+| 4 D-317 离所者个人工作室 | `7cef4de0` | 控制面 `b74-handover-personal` S1～S5；内核 `b74-invite-register` 第二条；客户端 `b74-handover-ui` |
+| 收尾 | 见下 | — |
+
+**与另两位开发人的边界**：没动 `member-log.ts` 包钥逻辑、`requireRelayController`、`relay-api`、`governance.ts`、`recovery-package.ts`、`Sidebar.tsx`、`relay-text.ts`、`matter-lifecycle.ts`、TeamAdmin 名额横幅区、`TeamMatter.tsx` 负责人行的移出按钮。可能与 D1a 合并时相邻的地方：`api/index.ts` 的 `matters.relay_handoff`（只给拒绝补了 `detail.reason`）与 `offboardingItem`（加了名单筛选与 `roster` 参数）。

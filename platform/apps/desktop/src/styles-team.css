@@ -38,7 +38,7 @@
 .team-lines.is-check li.is-warn::before { content: "!"; color: var(--status-warning-text); }
 .team-ack { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-body); color: var(--text-primary); }
 /* 第 74 批（D-316）：移出确认框顶上的交接状态（还有没交接的用提醒底色） */
-.team-handover { margin: 0 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--bg-subtle, var(--bg-hover)); font-size: var(--fs-body); line-height: 1.6; color: var(--text-secondary); }
+.team-handover { margin: 0 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--bg-subtle); font-size: var(--fs-body); line-height: 1.6; color: var(--text-secondary); }
 .team-handover.is-warn { border: 1px solid var(--status-warning-border); background: var(--status-warning-bg-soft); color: var(--text-primary); }
 
 /* ── 设置 · 团队 ── */
