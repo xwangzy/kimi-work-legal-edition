@@ -1598,6 +1598,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /**
    * 第 74 批（v1.9.0，D-313）：离开团队的成员按账号现状核对（与团队名单同一口径：rosterStatusOf 不是 active 的）。
    * - 新离开的记下第一次看到的时刻；原因变了（例如移出后又被平台停用）只改原因、不改时刻；重新启用的撤出；
+   * - 例外（FX3，SR2-P2-3）：原因由 disabled（停用：只锁不清）变为 removed / left（进入 30 天清除）时，时刻改为这次变更的时刻——
+   *   30 天清除从被移出 / 退出起算，不把停用期间算进去（先停用一个多月再移出，不会在移出后第一次核对就被清除）。
+   *   只改时刻的取值、不加字段：1.8.0 原样读回写回；回滚期间发生的 disabled → removed 在升级回来后第一次核对时按“这次看到的时刻”记（偏晚、偏保守）；
    * - 有任何变化：该租户目录版本 +1、订阅版本 +1（客户端只认更高版本的目录——不会把旧名单当新的；回放的旧目录照旧被拒）。
    * 只依据账号状态，不吊销任何设备（D-313：停用可随时启用）。调用点：每次落盘前（persistNow）、签目录与订阅之前。
    */
@@ -1609,7 +1612,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (st === "active") continue;
       const uid = uidOfAccount(a);
       const was = cur[uid];
-      next[uid] = { at: was?.at ?? iso(), reason: st };
+      const restart = was?.reason === "disabled" && (st === "removed" || st === "left");
+      next[uid] = { at: was && !restart ? was.at : iso(), reason: st };
     }
     const keys = Object.keys(next).sort();
     const same = keys.length === Object.keys(cur).length && keys.every((k) => cur[k]?.at === next[k]!.at && cur[k]?.reason === next[k]!.reason);
@@ -3554,10 +3558,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (sub === "disable")
         return w("account.disable", (a, b, who) => {
           if (b.reason !== undefined && (typeof b.reason !== "string" || b.reason.length > 100)) throw new CpError(400, "reason_invalid", "原因至多 100 个字符");
+          // FX3：已被团队移出 / 本人退出的身份再被平台停用——保留“移出 / 退出”的记法（平台启用时据此回到原状，退出的不会因此变回在用）
+          const teamKind = a.status === "disabled" && (a.disabled_kind === "left" || a.disabled_kind === "removed") ? a.disabled_kind : null;
           a.status = "disabled";
           // 第 72 批（A3 R2）：记下是平台停用的——团队管理员不能启用
           a.disabled_by = "platform";
-          a.disabled_kind = "disabled";
+          a.disabled_kind = teamKind ?? "disabled";
           a.disabled_reason = typeof b.reason === "string" ? b.reason : null;
           // 安全审查 P2-2：停用主账号 = 停用这个人——撤他全部工作空间的会话
           const ids = a.person ? new Set([a.aid]) : personAids(a);
@@ -3568,10 +3574,19 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         });
       if (sub === "enable")
         return w("account.enable", (a, _b, who) => {
-          a.status = "active";
-          a.disabled_by = null;
-          a.disabled_kind = null;
-          a.disabled_reason = null;
+          // FX3（D-325 前提）：本人退出团队的身份不能被“启用”——回到团队只能重新邀请、由本人接受（409 left_requires_invite）；
+          // 退出后又被平台停用的：启用只解除平台停用，回到“已退出”（不变回在用）。被移出的照旧可启用（记审计）
+          const left = a.status === "disabled" && a.disabled_kind === "left";
+          if (left && a.disabled_by !== "platform") throw new CpError(409, "left_requires_invite", "他是自己退出的：请重新邀请他加入");
+          if (left) {
+            a.disabled_by = "team";
+            a.disabled_reason = null;
+          } else {
+            a.status = "active";
+            a.disabled_by = null;
+            a.disabled_kind = null;
+            a.disabled_reason = null;
+          }
           a.failed = { count: 0, first_at: null, locked_until: null };
           // 安全审查 P2-5：解锁作用于凭证所在的主账号（关联账号没有自己的失败计数），并在主账号所在租户记审计
           const pr = primaryOf(a);
@@ -3581,7 +3596,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           }
           feedVersion += 1;
           accountAudit(a, "account.enable", who);
-          return { ok: true, account: accountRow(a) };
+          return { ok: true, account: accountRow(a), ...(left ? { still_left: true } : {}) };
         }, "account.support");
       if (sub === "reset-code")
         return w("account.reset_code", (a0, _b, who) => {
@@ -6214,11 +6229,13 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 个人工作室开出来的那条审计（记在新工作室自己的流水里，执行者是这个人在工作室的账号；不记原团队任何信息）。 */
   const exitStudioEntry = (y: AccountRecord): Omit<AuditEntry, "result"> => ({ tid: y.tid, actor: { kind: "account", id: y.aid }, action: "workspace.exit_studio", target: y.aid, detail: { trial: tenants.get(y.tid)?.plan === NO_AI_PLAN_ID ? 0 : 1 } });
   const removeMember = (t: TenantRecord, x: AccountRecord, reason: string): { sessions_revoked: number; seat_released: number; invites_revoked: number; studio: AccountRecord | null } => {
+    // FX3：已是本人退出的再被“移出”仍记退出（否则“移出 → 启用”就绕过了“退出的只能重新邀请”）
+    const wasLeft = x.status === "disabled" && x.disabled_kind === "left";
     x.status = "disabled";
     // 安全审查 P0-1：已被平台停用的保持 platform（否则“移出 → 启用”就绕过了平台停用）
     if (x.disabled_by !== "platform") x.disabled_by = "team";
     // 设计评分 C12：记下是被移出还是本人退出（成员列表与“用户”页据此分开显示；启用时清掉）
-    if (x.disabled_by !== "platform") x.disabled_kind = reason === "team_left" ? "left" : "removed";
+    if (x.disabled_by !== "platform") x.disabled_kind = reason === "team_left" || wasLeft ? "left" : "removed";
     const seat = releaseSeat(t, uidOfAccount(x)) ? 1 : 0;
     const n = revokeSessions((y) => y.aid === x.aid, reason);
     const inv = revokeInvitesBy(t, x);
@@ -6359,7 +6376,20 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       minVersionGate(b.client);
       const person = primaryOf(a);
       const { t: tt, r } = findTeamInvite(sourceOf(req), b.code, true, person.phone?.masked ?? null);
-      if (workspacesOf(person).some((x) => x.tid === tt.tid)) throw new CpError(409, "already_member", "你已经是这个团队的成员：在工作空间里切换过去即可");
+      const prior = workspacesOf(person).find((x) => x.tid === tt.tid);
+      // FX3：本人退出（或被团队移出）后重新受邀——由本人接受即恢复原来的成员身份（成员编号、电脑与资料接得上）；角色按这份邀请。
+      // 平台停用的、团队停用的、在用的照旧 409 already_member（停用的由管理员启用）
+      if (prior && prior.status === "disabled" && prior.disabled_by === "team" && (prior.disabled_kind === "left" || prior.disabled_kind === "removed")) {
+        const at0 = iso();
+        const was = prior.disabled_kind;
+        Object.assign(prior, { status: "active", disabled_by: null, disabled_kind: null, disabled_reason: null, role: r.role });
+        Object.assign(r, { status: "accepted", accepted_by: prior.aid, accepted_at: at0 });
+        feedVersion += 1;
+        const out0 = enterWorkspace(req, prior, me.s.kind, null, b.client);
+        auditCtx.set(res, { entry: { tid: tt.tid, actor: { kind: "account", id: person.aid }, action: "team.invite_accept", target: r.id, detail: { rejoined: 1, was_left: was === "left" ? 1 : 0 } }, written: false });
+        return send(res, 200, out0);
+      }
+      if (prior) throw new CpError(409, "already_member", "你已经是这个团队的成员：在工作空间里切换过去即可");
       const at = iso();
       const x: AccountRecord = { aid: newId("acc"), email: null, name: r.name, status: "active", disabled_reason: null, tid: tt.tid, member_slug: newMemberSlug(tt, null), role: r.role, pw: null, pw_changed_at: null, created_at: at, created_via: "team_invite", last_login_at: null, failed: { count: 0, first_at: null, locked_until: null }, device_limit: null, quota_limit: null, person: person.aid };
       accounts.set(x.aid, x);
@@ -6557,9 +6587,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         // 第 72 批（A3 R5）：停用 = 吊销会话 + 释放席位（设备保留便于恢复）；记下是团队停用的
         const seatReleased = x.status === "active" && releaseSeat(t, uidOfAccount(x)) ? 1 : 0;
         mark("account.disable", x.aid, { seat_released: seatReleased });
+        // FX3：已被移出 / 本人退出的再“停用”不改记法（否则“退出 → 停用 → 启用”就绕过了“退出的只能重新邀请”）
+        const keepKind = x.status === "disabled" && (x.disabled_kind === "left" || x.disabled_kind === "removed");
         x.status = "disabled";
         if (x.disabled_by !== "platform") x.disabled_by = "team";
-        if (x.disabled_by !== "platform") x.disabled_kind = "disabled";
+        if (x.disabled_by !== "platform" && !keepKind) x.disabled_kind = "disabled";
         x.disabled_reason = typeof b.reason === "string" ? b.reason : null;
         const n = revokeSessions((y) => y.aid === x.aid, "firm_admin_disabled");
         // 停用的成员：设备进暂停名单，网关下一次订阅（≤ 15 秒）即拒绝
@@ -6571,6 +6603,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (x.status === "active") return send(res, 200, { ok: true, unchanged: true, seat_reassigned: false, member: memberRow(x) });
         // 第 72 批（A3 R2）：平台停用的（风控、欠费），团队侧不能启用
         if (x.status === "disabled" && x.disabled_by === "platform") throw new CpError(403, "platform_disabled", "这个账号由平台停用，团队管理员不能启用：请联系中软客服");
+        // FX3（D-325 前提）：本人退出团队的不能被“启用”（不经本人）——请重新邀请，由他本人接受；被移出的照旧可启用（30 天内重新启用可恢复）
+        if (x.status === "disabled" && x.disabled_kind === "left") throw new CpError(409, "left_requires_invite", "他是自己退出的：请重新邀请他加入");
         // 停用时释放的席位：有空席就还给他（没有空席照样启用，AI 用不了，由管理员分配席位）
         const s0 = t.seatsByUser.get(uidOfAccount(x));
         const reseat = x.status === "disabled" && !!s0 && !!s0.revoked_at && [...t.seatsByUser.values()].filter((y) => !y.revoked_at).length < t.seats;
