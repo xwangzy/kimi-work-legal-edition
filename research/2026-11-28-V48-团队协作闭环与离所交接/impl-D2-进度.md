@@ -17,7 +17,7 @@
 - 事项成员页：`syncNotice("expired")` 给说明行 `RELAY_EXPIRED_TEXT`；`relaySyncOf` 认 expired；`addResultText` 过期期间不说“下次同步时收到”。
 - 成员到期前 7 天：团队页“协作与离开”那一行（`TeamShare.tsx`，只给不能续期的人）一行橙字 `memberExpiringText`，不给按钮；侧栏底部“本所同事之间同步 n 天后到期 · 请提醒管理员续期”，过期后“同事之间同步已暂停 · 本所规则已过期，请提醒管理员续期”。
 - 管理员：侧栏过期后不消失（“同事之间同步已过期，已暂停 · 到设置 → 团队续期”）；律所版“另一位管理员已发起续期 / 开通，等你确认”排在到期之前。
-- 续期卡 `ShareRelayRenewPrompt`（`ShareRelayRow.tsx`，挂在 `App.tsx` 外壳，新手引导时不挂）：团队管理员电脑启动 / 登录后取一次 `firm_policy.share_relay_status`，`renewPromptOf` 判定（≤3 天、已过期、或别人已发起等我确认）弹一次（同一身份本次启动只弹一次，会话存储兜底）；卡上就是续期弹窗那几条与带上的放宽项（所见即所签），“以后再说”只关掉，点“确认续期 / 确认开通”才签。
+- 续期卡 `ShareRelayRenewPrompt`（`ShareRelayRow.tsx`，挂在 `App.tsx` 外壳，新手引导时不挂）：团队管理员电脑启动 / 登录后取一次 `firm_policy.share_relay_status`，`renewPromptOf` 判定（≤3 天、已过期、或别人已发起等我确认）弹一次（同一身份本次启动只弹一次，只记在内存里——渲染存储门禁不收 sessionStorage，第 2 项提交时改）；卡上就是续期弹窗那几条与带上的放宽项（所见即所签），“以后再说”只关掉，点“确认续期 / 确认开通”才签。
 
 用例
 - 新增 `packages/kernel/test/b74-policy-expiry.test.ts`（3 个：纯函数两个 + 律所版门限 2 真实控制面 / 中继全流程；过期用改本机已接受规则的到期时刻模拟），`apps/desktop/test/b74-relay-reminders.test.ts`（5 个）。
@@ -39,3 +39,35 @@
 | F-7（P3）虚机开机中继先于控制面启动失败一次 | 新附加单元 `deploy/systemd/kwl@relay.service.d/10-after-control-plane.conf`（`After=` / `Wants=` kwl@control-plane）；`kwl@.service` 加 `ConditionPathExists=/etc/kwl/%i.json`（多机部署时本机没有控制面配置，被 Wants 拉起的实例跳过、不报失败不重启）；`install.sh` / `upgrade.sh` / `relay-setup.sh` 都装附加单元（relay-setup 装完 daemon-reload 再起）；`cloud-serve.mjs` 首次取订阅等控制面最多约 20 秒（`KWL_FEED_START_WAIT_MS`，签名不符 `rejected` 不等）。运维手册排障行同步 | `services/control-plane/test/b74-relay-deploy.test.ts`；`cloud-serve.test.ts` 的 IP 不符用例改为 `KWL_FEED_START_WAIT_MS=0`（要的是立即判失败）；cloud-serve / cloud-obs / cloud-serve-ops / b73-relay-deploy 全过 |
 
 未验证：F-2 没在账号体系真实栈上跑第二位“账号签发”管理员（b73 账号用例只有一位管理员）；F-7 没在虚机上重启验证（只做了 `bash -n` 与模板断言）。
+
+## 2 D-320 删除团队共享事项时删中软上的加密副本 — 已完成
+
+中继（`services/relay-api/src/index.ts`）
+- 新接口 `DELETE /v1/relay/matters/<事项>`：设备凭据 + 律所策略照常核对（同步暂停时同样拒绝：不放宽）；只有当前控制成员的设备能删（非控制成员 403 `not_controller` 并回告控制成员；非读者 403；没有的事项 404）。
+- 顺序：先写访问审计（`access.jsonl`，`action: matter_delete`，成员编号、设备、删除字节；`RelayAccessRecord` 的运营字段改为可选）→ 追加墓碑 `{k:"deleted",mid,at,by}` 并 fsync → 内存里段变空位、事项状态删掉 → 删块目录 → 压缩登记日志（临时文件 + fsync + 改名）：该事项的段登记换成不带任何元数据的空位 `{k:"gap",from,to}`（相邻合并，保住其他事项的游标），移交 / 重置记录删掉，只留墓碑一行。
+- 墓碑永久：之后查缺、传块（含读完请求体后的复查）、登记、取历史、取块一律 410 `matter_deleted`；取新段不再出现；运营“按事项重置”对它也 410。回复丢失：同一成员重试回 200（`existed: true`，另记一条 `already_deleted` 审计），别人 410。
+- 读回：认墓碑与空位（空位须接着序号；墓碑之后又出现该事项的记录、墓碑多字段即该租户不可用）；写墓碑后、压缩前中断——读回时删残留块并补做压缩。
+- 与运营“按事项重置”分开（重置保留元数据、允许重新登记；删除不允许）。
+
+出站闸门：`packages/egress-gate/src/share-relay.ts` 第八种请求 `{step:"delete", credential, matter_id}`（固定路径、无请求体）；`docs/privacy/egress-paths.json` 登记 `/v1/relay/matters/{}`。
+
+内核
+- `ShareRelaySync.deleteRemote(matter)`：只对本机已擦除（purged）的事项发（先本机擦除后删中继）；结果 deleted / absent（中软上没登记过）/ not_controller（记下中继告知的控制成员）/ pending（没删成，排进 `relay_kv rdel:<事项>`，发件循环按 1 分钟起翻倍、至多 6 小时重试，不放弃；手动“立即同步”不等退避）。有了结果回调 `onRemoteDelete` → `index.ts` 补发删除回执（`reissueReceiptRelayCopy`：只改中软那一项，新编号、`supersedes` 指向上一份、本机设备签名；同样结果不重复补发），广播 `matter.receipt_updated`。
+- `matters.purge`：团队共享且经中继同步过的事项，本机所知的控制成员是别人 → 回执“这个事项的同步由某某管理：中软上的加密副本由他删除”（不调中继）；是我或不知道 → 本机擦除（回执先签“正在删除，删不成会自动重试”）→ 调中继，最多等 10 秒（`ZR_REMOTE_DELETE_WAIT_MS`），回来了即补发回执；这一次就没删成时补发“这次没删成，会自动重试”（同步暂停另说明“续期或重新开通后自动删除”）。本机审计 `matter.relay_copy_delete`。“其他成员设备”一项补一句“中软上的副本删除后，这些电脑停止同步、显示负责人已删除，可以自己删除”。
+- 同事一侧收到 410：`deleted:<事项>` 记号（永久）——发件丢段（`matter_deleted_by_owner`）、取历史 / 取段 / 取块 / 重试都停；`relay.status.deleted_by_owner` 计数；`matters.members.list.sync = deleted`、`deleted_by_owner`、不能管理；`matters.list / get` 带 `deleted_by_owner`；写入一律 403 `deleted_by_owner`（律师话）；`matters.remove_local_copy` 放行（回执 `reason` 与两项副本按“负责人已删除”写：中软那一项 deleted）。
+- 对外说法（收窄、不换次处理者清单版本 `sp-2026-11-team`）：`ai-authorization.ts` 中软角色与数据去向改为“负责人删除事项时一并删除”；`docs/privacy/residency.json` 两处。
+
+界面
+- 事项页：负责人已删除时一条说明 `OWNER_DELETED_TEXT` + “从我的电脑移除…”（与被移出同一处、同样转只读、不给结案与删除），“⋯”菜单同样有；移除确认框第二条按情形写。成员页说明行 `syncNotice("deleted")`。
+- 回执：中软那一项待处理写“联网后自动删除”；“能不能恢复”去掉“运维按事项处理”。“立即同步”结果句认 `matter_deleted_by_owner`。
+- 对外说法：开通确认框 `RELAY_COPY_RETENTION_TEXT`、授权卡数据去向、数据去向页两处、规则起草说明改写；`aiRoleOf` 认新句子。
+
+用例
+- 新增 `services/relay-api/test/b74-delete.test.ts`（3）、`packages/kernel/test/b74-relay-delete.test.ts`（4：真实控制面 + 中继——控制成员删除、同事 410 后只读与删本机副本、本机误以为是控制成员被中继拒、同步暂停排队后自动删除并补发回执）、`packages/egress-gate/test/b74-share-relay-delete.test.ts`（1）、`apps/desktop/test/b74-relay-delete-ui.test.ts`（3）。
+- 旧用例按新行为改：`share-relay.test.ts`“删除事项”一条（中软一项由 pending 改 deleted；B 删除后再写的不再发出）；`b73-team-matters.test.ts` 次处理者角色原话；`b73-team-matters-ui.test.ts` 事项页四处接线断言（加 `ownerDeleted`）。
+- 跑过：kernel 全部 relay / lifecycle / b73 / b74 / member-log（33 个文件）、relay-api 全部、egress-gate 全部、desktop 全部、safe-log、privacy-residency。
+
+判断与未做
+- 删除接口仍核对律所策略：本所规则过期或关闭期间删不了，排队等恢复（不放宽“不允许即拒绝”）；律所关闭后一直不重开的，回执如实“待处理”，退约整体删除照旧由运营做（Q-E 本批不做）。
+- 重置后、重新登记前（中继上没有这个事项）删除：中继回 404，回执写“中软上没有登记过”，但重置前的段元数据行仍留在日志里（重置本来就不压缩）——极少见，未处理。
+- 侧栏 / 列表的记号没有为“负责人已删除”另加一种（`MatterMarkBadge` 在 `TeamMatter.tsx`，另一位开发人在改）；事项页本身有说明。

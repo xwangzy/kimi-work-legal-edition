@@ -12,6 +12,8 @@
  *   审计与签名事件链的元数据保留（可证明做过什么，不再含内容）；挂载原件属律师自己的文件夹，不删除；
  * - 删除回执：本机设备签名的 JSON，逐项写明各副本状态——本机已删除；其他成员设备与共享文件夹里的密文副本须经同步删除指令（G1），
  *   当前状态如实为“待处理”；已外发（模型、检索）的内容不可撤回。回执可离线验签。
+ * - 第 74 批（D-320）：团队共享事项删除时，本机是中软共享中继上的控制成员即在本机擦除之后删掉中软上的副本（ShareRelaySync.deleteRemote）；
+ *   回执先按“正在删除（会自动重试）”签出，有了结果再补发一份（supersedes 指向上一份）：已删除 / 待处理 / 同步管理在某某那里、由他删除。
  */
 import { createHash, randomUUID } from "node:crypto";
 import { DomainError, notFound } from "@zr-legal/domain";
@@ -135,6 +137,50 @@ export interface DeletionReceipt {
   copies: { where: string; status: "deleted" | "pending" | "irrevocable" | "kept" | "none"; note: string }[];
   /** 第 73 批：local_copy = 被负责人移出的成员删除本机副本（不碰中继与同事，事项在负责人与其他同事那边照旧）；没有该字段即事项删除。 */
   mode?: "local_copy";
+  /** 第 74 批：这份回执取代的上一份（中软上的副本有了删除结果后补发；没有为首份）。 */
+  supersedes?: string;
+}
+
+/** 第 74 批（D-320）：中软共享中继那一项在删除回执里的写法（where 原话不变，界面按它认）。 */
+export const RELAY_COPY_WHERE = "中软共享中继（同步段与块的密文）";
+/** 中软“已删除”不包括的两处（如实写进回执；运维手册同口径）。 */
+const RELAY_DELETE_LIMITS = "中软的每日备份（保留最近 14 份）里的旧副本随备份轮换在 14 天内删除；中软访问日志里的随机事项编号保留 190 天";
+
+/**
+ * 删除团队共享事项时中软上的副本怎么处理（matters.purge 按本机所知的中继控制成员给出）：
+ * me = 本机是控制成员（或还不知道）——本机擦除后由这台电脑删除；other = 同步由另一位负责人管理，由他删除。
+ */
+export type RelayDeletePlan = { by: "me" } | { by: "other"; name: string | null };
+
+/** 删除结果 → 回执里中软那一项（纯函数）。 */
+export function relayCopyOf(r: { outcome: "deleted"; already?: boolean } | { outcome: "absent" } | { outcome: "not_controller"; name: string | null } | { outcome: "pending"; error?: string | null } | { outcome: "planned"; plan: RelayDeletePlan }): DeletionReceipt["copies"][number] {
+  const where = RELAY_COPY_WHERE;
+  switch (r.outcome) {
+    case "deleted":
+      return {
+        where,
+        status: "deleted",
+        note: `中软上本事项的同步段与材料块已删除，登记记录只留一条删除记录（随机事项编号、时刻、删除人）；同事的电脑随之停止同步这个事项。${RELAY_DELETE_LIMITS}`,
+      };
+    case "absent":
+      return { where, status: "deleted", note: "中软上没有登记过本事项的内容；上传到一半、没有登记的密文块 24 小时内自动删除" };
+    case "not_controller":
+      return {
+        where,
+        status: "kept",
+        note: `这个事项的同步由${r.name ?? "另一位负责人"}管理：中软上的加密副本由${r.name ? "他" : "那位负责人"}删除（他删除这个事项时一并删除）；在此之前，持有事项密钥的同事电脑仍可取回`,
+      };
+    case "pending":
+      return {
+        where,
+        status: "pending",
+        note: `本机的事项密钥与收发件目录已删除；中软上的加密副本这次没删成，会自动重试${r.error && /not_allowed/.test(r.error) ? "（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）" : ""}`,
+      };
+    case "planned":
+      return r.plan.by === "me"
+        ? { where, status: "pending", note: "本机的事项密钥与收发件目录已删除；正在删除中软上的加密副本（同步段与材料块），删不成会自动重试" }
+        : relayCopyOf({ outcome: "not_controller", name: r.plan.name });
+  }
 }
 
 /**
@@ -156,6 +202,10 @@ export async function purgeMatter(
      * 法律保全照样拦；回执写明只删了这台电脑上的副本、负责人与同事那边不受影响。
      */
     mode?: "local_copy";
+    /** 第 74 批：local_copy 的缘由——removed 被负责人移出（缺省）/ owner_deleted 负责人已删除这个事项（中软上的副本已删）。 */
+    localCopyReason?: "removed" | "owner_deleted";
+    /** 第 74 批（D-320）：团队共享事项删除时中软上的副本怎么处理（不给 = 旧口径“待处理”）。 */
+    relayPlan?: RelayDeletePlan;
   },
 ): Promise<{ receipt: DeletionReceipt; signature: string; public_key_pem: string; redaction_digest: string }> {
   const r = row(d.db, matterId);
@@ -165,7 +215,8 @@ export async function purgeMatter(
   if (String(input.confirm_title ?? "") !== r.title) throw new DomainError("validation", "请输入事项名称以确认删除（删除不可恢复）", 422);
   const now = new Date().toISOString();
   const early = !localCopy && !!r.retention_until && r.retention_until > now;
-  const reason = localCopy ? "已被负责人移出：删除这台电脑上的副本" : typeof input.reason === "string" ? input.reason.trim().slice(0, 300) : "";
+  const ownerDeleted = localCopy && input.localCopyReason === "owner_deleted";
+  const reason = localCopy ? (ownerDeleted ? "负责人已删除这个事项：删除这台电脑上的副本" : "已被负责人移出：删除这台电脑上的副本") : typeof input.reason === "string" ? input.reason.trim().slice(0, 300) : "";
   if (early && (input.early !== true || !reason)) throw new DomainError("validation", `保留期至 ${r.retention_until?.slice(0, 10)}：提前删除须勾选“提前删除”并写明原因（例如客户书面要求）`, 422);
   if (d.db.get<{ n: number }>(OPEN_RUN, [matterId])!.n > 0) throw new DomainError("conflict", "事项还有进行中的任务", 409);
 
@@ -299,26 +350,30 @@ export async function purgeMatter(
       device_id: d.deviceId,
       inventory,
       ...(localCopy ? { mode: "local_copy" as const } : {}),
-      copies: localCopy ? localCopyCopies(inventory, d.backupConfigured?.() ?? false) : [
+      copies: localCopy ? localCopyCopies(inventory, d.backupConfigured?.() ?? false, ownerDeleted ? "owner_deleted" : "removed") : [
         { where: "本机（本设备）", status: "deleted", note: "密钥包裹已删除（密码学擦除）；导入副本块、解析文本、令牌表、当事人词典、风险卡、事实行、成果正文、挂载路径与 Agent 会话及工作区已删除；审计与签名事件链保留元数据" },
         {
           where: "其他成员设备",
           status: otherDevices.length > 0 ? "pending" : "none",
-          note: otherDevices.length > 0 ? `${otherDevices.length} 台成员设备持有本事项密钥：须经同步删除指令在其上线后执行（G1），在此之前那些设备上的副本仍可读` : "没有其他成员设备持有本事项密钥",
+          note:
+            otherDevices.length > 0
+              ? `${otherDevices.length} 台成员设备持有本事项密钥：须经同步删除指令在其上线后执行（G1），在此之前那些设备上的副本仍可读${input.relayPlan?.by === "me" && inventory.relay! > 0 ? "；中软上的副本删除后，这些电脑停止同步这个事项、显示“负责人已删除这个事项”，可以自己从电脑上删除" : ""}`
+              : "没有其他成员设备持有本事项密钥",
         },
         {
           where: "律所共享文件夹（同步段）",
           status: team ? "pending" : "none",
           note: team ? "同步段为密文；本机密钥已删除，但持有密钥的成员设备仍可解密——待同步删除指令（G1）" : "个人事项不同步，共享文件夹中没有本事项内容",
         },
-        {
-          where: "中软共享中继（同步段与块的密文）",
-          status: inventory.relay! > 0 ? "pending" : "none",
-          note:
-            inventory.relay! > 0
-              ? "本事项的同步段与材料块以密文保存在中软共享中继上（中软没有事项密钥）：本机密钥与本机收发件目录已删除，但持有密钥的成员设备仍可取回并解密——待团队删除指令（G1）；律所退约时由中软整体删除"
-              : "本事项没有经中软共享中继同步"
-        },
+        inventory.relay! > 0
+          ? input.relayPlan
+            ? relayCopyOf({ outcome: "planned", plan: input.relayPlan })
+            : {
+                where: RELAY_COPY_WHERE,
+                status: "pending",
+                note: "本事项的同步段与材料块以密文保存在中软共享中继上（中软没有事项密钥）：本机密钥与本机收发件目录已删除，但持有密钥的成员设备仍可取回并解密；律所退约时由中软整体删除",
+              }
+          : { where: RELAY_COPY_WHERE, status: "none", note: "本事项没有经中软共享中继同步" },
         // 复核 C-A03：团队事项的恢复托管包裹已随同步段写入共享文件夹、也在其他成员设备上——只有本机那份已删
         team
           ? { where: "律所恢复托管", status: "pending", note: "本机保存的恢复托管包裹行已删除；同步段与其他成员设备上的托管包裹待同步删除指令（G1）" }
@@ -386,12 +441,20 @@ export async function purgeMatter(
   return { receipt: receipt!, signature, public_key_pem: d.signPublicKeyPem, redaction_digest: redactionDigest(d.db, matterId) };
 }
 
-/** 第 73 批：被移出的成员删除本机副本时回执的各处副本（只删这台电脑上的；负责人、同事与中软那边不受影响）。纯函数。 */
-function localCopyCopies(inventory: Record<string, number>, backupConfigured: boolean): DeletionReceipt["copies"] {
+/**
+ * 第 73 批：被移出的成员删除本机副本时回执的各处副本（只删这台电脑上的；负责人、同事与中软那边不受影响）。纯函数。
+ * 第 74 批（D-320）：why = owner_deleted——负责人已删除这个事项、删掉了中软上的副本（本机据中继 410 得知），这次删的是这台电脑上留着的那份。
+ */
+function localCopyCopies(inventory: Record<string, number>, backupConfigured: boolean, why: "removed" | "owner_deleted" = "removed"): DeletionReceipt["copies"] {
+  const owner = why === "owner_deleted";
   return [
     { where: "本机（本设备）", status: "deleted", note: "这台电脑上的本事项副本已删除：密钥包裹（密码学擦除）、材料块、解析文本、令牌表、成果正文与 Agent 会话及工作区；审计与签名事件链保留元数据" },
-    { where: "负责人与其他同事的电脑", status: "kept", note: "你已被负责人移出这个事项：事项在负责人与其他同事那边照旧，这次只删了你这台电脑上的副本" },
-    { where: "中软共享中继（同步段与块的密文）", status: "kept", note: "中继上的密文属于这个事项，由负责人那边管理；这台电脑已不是读者，拿不到此后的内容" },
+    owner
+      ? { where: "负责人与其他同事的电脑", status: "kept", note: "负责人已删除这个事项；其他同事电脑上若还留着副本，由他们自己删除" }
+      : { where: "负责人与其他同事的电脑", status: "kept", note: "你已被负责人移出这个事项：事项在负责人与其他同事那边照旧，这次只删了你这台电脑上的副本" },
+    owner
+      ? { where: RELAY_COPY_WHERE, status: "deleted", note: `负责人删除这个事项时已删掉中软上的加密副本（这台电脑据中软的答复得知）。${RELAY_DELETE_LIMITS}` }
+      : { where: RELAY_COPY_WHERE, status: "kept", note: "中继上的密文属于这个事项，由负责人那边管理；这台电脑已不是读者，拿不到此后的内容" },
     {
       where: "已外发的内容（模型推理、联网检索）",
       status: (inventory.egress_sent ?? 0) > 0 ? "irrevocable" : "none",
@@ -419,9 +482,34 @@ export function verifyDeletionReceipt(receipt: DeletionReceipt, signature: strin
   return verifyBytes(publicKeyPem, new TextEncoder().encode(canonicalJson(receipt)), signature);
 }
 
-/** 读取事项的删除回执（事项负责人与成员可读；内容不含名称与案卷内容）。 */
+/** 读取事项的删除回执（事项负责人与成员可读；内容不含名称与案卷内容）。第 74 批：补发过的取最新一份（同一毫秒按写入先后）。 */
 export function deletionReceiptOf(db: KernelDb, matterId: string): { receipt: DeletionReceipt; signature: string } | null {
-  const r = db.get<{ receipt_json: string; signature: string }>(`SELECT receipt_json, signature FROM deletion_receipts WHERE matter_id = ? ORDER BY created_at DESC LIMIT 1`, [matterId]);
+  const r = db.get<{ receipt_json: string; signature: string }>(`SELECT receipt_json, signature FROM deletion_receipts WHERE matter_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, [matterId]);
   return r ? { receipt: JSON.parse(r.receipt_json) as DeletionReceipt, signature: r.signature } : null;
+}
+
+/**
+ * 第 74 批（D-320）：中软上的副本有了删除结果——按最新一份回执补发一份（只改中软那一项；新编号，supersedes 指向上一份；本机设备签名）。
+ * 那一项已经是同样的结果、或事项没有回执（不是事项删除）时不补发。返回新回执编号或 null。
+ */
+export function reissueReceiptRelayCopy(d: { db: KernelDb; signer: DeviceSyncSigner; deviceId: string }, matterId: string, copy: DeletionReceipt["copies"][number]): string | null {
+  const last = deletionReceiptOf(d.db, matterId);
+  if (!last || last.receipt.mode === "local_copy") return null;
+  const i = last.receipt.copies.findIndex((c) => c.where === RELAY_COPY_WHERE);
+  if (i < 0) return null;
+  const cur = last.receipt.copies[i]!;
+  if (cur.status === copy.status && cur.note === copy.note) return null;
+  const receipt: DeletionReceipt = { ...last.receipt, receipt_id: `drc_${randomUUID()}`, device_id: d.deviceId, supersedes: last.receipt.receipt_id, copies: last.receipt.copies.map((c, j) => (j === i ? copy : c)) };
+  const signature = d.signer.signSync(new TextEncoder().encode(canonicalJson(receipt)));
+  d.db.run(`INSERT INTO deletion_receipts (receipt_id, tenant_id, matter_id, created_by, signer_device_id, receipt_json, signature) VALUES (?,?,?,?,?,?,?)`, [
+    receipt.receipt_id,
+    receipt.tenant_id,
+    matterId,
+    receipt.by,
+    d.deviceId,
+    canonicalJson(receipt),
+    signature,
+  ]);
+  return receipt.receipt_id;
 }
 

@@ -184,23 +184,15 @@ export function ShareRelayExpiring() {
   );
 }
 
-/** 这次启动里已经弹过续期卡的身份（租户:成员）；渲染进程重载时另记在会话存储里（读写失败当作没弹过）。 */
+/**
+ * 这次启动里已经弹过续期卡的身份（租户:成员）。只记在内存里（渲染存储门禁不收会话存储）：重新打开应用、换账号登录（内核重启、界面重载）即算新的一次启动 / 登录。
+ */
 const promptedThisRun = new Set<string>();
 function promptSeen(key: string): boolean {
-  if (promptedThisRun.has(key)) return true;
-  try {
-    return sessionStorage.getItem(`kwl.renew-prompt:${key}`) === "1";
-  } catch {
-    return false;
-  }
+  return promptedThisRun.has(key);
 }
 function markPromptSeen(key: string): void {
   promptedThisRun.add(key);
-  try {
-    sessionStorage.setItem(`kwl.renew-prompt:${key}`, "1");
-  } catch {
-    // 只记在内存里
-  }
 }
 
 /**

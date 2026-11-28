@@ -498,7 +498,8 @@ test("P2-3：团队共享事项的客户授权按团队共享的次处理者清�
   try {
     // 清单与去向（纯函数口径）
     assert.notEqual(AI_SUBPROCESSORS_TEAM.version, AI_SUBPROCESSORS.version);
-    assert.match(AI_SUBPROCESSORS_TEAM.items[0]!.role, /保存加密副本，打不开内容；本机删除事项不会删除中软上的加密副本/);
+    // 第 74 批（D-320，Q-J）：负责人删除事项时一并删除中软上的副本——只改说明（收窄），不换清单版本号
+    assert.match(AI_SUBPROCESSORS_TEAM.items[0]!.role, /保存加密副本，打不开内容；负责人删除事项时一并删除/);
     assert.deepEqual(dataFlowsFor("personal").map((f) => f.text), ["案卷只存这台电脑"]);
     assert.deepEqual(dataFlowsFor("team", 2).map((f) => f.key), ["colleagues", "zr_relay"]);
     // 团队共享事项：记录时按团队清单版本；授权记录里落下范围与去向

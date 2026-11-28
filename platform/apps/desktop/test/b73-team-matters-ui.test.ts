@@ -649,7 +649,8 @@ test("端到端验收 P3-2～P3-4：已申请等确认不再给“去申请 →�
   assert.match(code("components/NewMatter.tsx"), /const applied = useDeviceShareApplied\(team && ws\.issuer === "account_ca"\);/);
   // 只看：内核 can_write（旧内核按 my_role）；发起任务、加材料、关联案卷文件夹、材料用途、授权都收起，并说一句
   const mt = code("pages/Matter.tsx");
-  assert.match(mt, /const viewOnly = !removedMe && \(matter\.can_write === false \|\| \(matter\.can_write === undefined && matter\.my_role === "viewer"\)\);\s*const locked = closed \|\| viewOnly \|\| removedMe;/);
+  // 第 74 批（D-320）：负责人已删除（ownerDeleted）与被移出同样转只读
+  assert.match(mt, /const viewOnly = !removedMe && !ownerDeleted && \(matter\.can_write === false \|\| \(matter\.can_write === undefined && matter\.my_role === "viewer"\)\);\s*const locked = closed \|\| viewOnly \|\| removedMe \|\| ownerDeleted;/);
   assert.match(mt, /\{!locked && \(\s*<button className="btn-ghost" aria-expanded=\{composerOpen/);
   assert.match(mt, /\{matView === "list" && !locked && \(\s*<MaterialPicker/);
   assert.match(mt, /readOnly=\{locked\} disabled=\{busy\} onChanged=\{reload\}/);
@@ -692,7 +693,7 @@ test("验收修四项（内核 919fcafa）：授权卡按事项范围的数据�
   assert.deepEqual(syncNotice("removed"), { text: REMOVED_ME_TEXT, enable: false });
   const mt = code("pages/Matter.tsx");
   assert.match(mt, /const removedMe = !!matter\.removed_me \|\| members\?\.removed_me === true \|\| members\?\.sync === "removed";/);
-  assert.match(mt, /\{removedMe && \(\s*<div className="banner banner-gray banner-inline removed-me-note" role="note">\s*<span>\{REMOVED_ME_TEXT\}<\/span>/);
+  assert.match(mt, /\{\(removedMe \|\| ownerDeleted\) && \(\s*<div className="banner banner-gray banner-inline removed-me-note" role="note">\s*<span>\{ownerDeleted \? OWNER_DELETED_TEXT : REMOVED_ME_TEXT\}<\/span>/);
   // ④ 没有名额：我这边、同事那边（律师层说“AI 使用名额”，不说席位——lawyer-copy 门禁）
   assert.deepEqual(syncNotice("no_seat"), { text: NO_SEAT_TEXT, enable: false });
   assert.equal(relaySyncOf({ blocked: null, credential_error: "credential_no_seat" }), "no_seat");
@@ -818,9 +819,9 @@ test("第二轮复评 T13：被移出的说法与“从我的电脑移除”；�
   assert.equal(removeLocalCopyLines().length, 3);
   assert.match(removeLocalCopyLines()[1]!, /负责人和其他同事电脑上的这个事项、中软那里的加密副本都不受影响/);
   const mt = code("pages/Matter.tsx");
-  assert.match(mt, /\{removedMe && \(\s*<button role="menuitem" className="menu-item" onClick=\{\(\) => \{ setRemovingLocal\(true\); setMoreOpen\(false\); \}\}>\s*<span className="menu-label">从我的电脑移除…<\/span>/);
+  assert.match(mt, /\{\(removedMe \|\| ownerDeleted\) && \(\s*<button role="menuitem" className="menu-item" onClick=\{\(\) => \{ setRemovingLocal\(true\); setMoreOpen\(false\); \}\}>\s*<span className="menu-label">从我的电脑移除…<\/span>/);
   assert.match(mt, /\.\.\.\(canLifecycle \? \[\["lifecycle", "结案与删除"\]\] : \[\]\)/, "只有负责人有“结案与删除”");
-  assert.match(mt, /const canLifecycle = !removedMe && \(matter\.my_role \?\? "owner"\) === "owner";/, "11c T6（34）：非负责人、被移出的人都不给");
+  assert.match(mt, /const canLifecycle = !removedMe && !ownerDeleted && \(matter\.my_role \?\? "owner"\) === "owner";/, "11c T6（34）：非负责人、被移出的人、负责人已删除的都不给");
   assert.match(mt, /await api\.removeLocalCopy\(matter\.matter_id, title\);/);
   assert.match(mt, /disabled=\{busy \|\| title !== matter\.title\}/, "输入事项名称才能移除");
   assert.match(code("api.ts"), /invoke<[^>]*>\("matters\.remove_local_copy", \{ matter_id: id, confirm_title: confirmTitle \}\)/);

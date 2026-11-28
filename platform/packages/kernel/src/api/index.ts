@@ -103,7 +103,7 @@ import { activeRules, discardDraft, listRuleSets, retireRules, RULES_SKILLS, sav
 import { clearWritingPrefs, getWritingPrefs, hasPrefs, setWritingPrefs } from "../services/writing-prefs.ts";
 import { pendingChecks, unsignedLatestArtifacts } from "../services/pending-checks.ts";
 import { buildMatterArchive } from "../services/matter-archive.ts";
-import { closeMatter, deletionReceiptOf, lifecycleOf, purgeMatter, reopenMatter, requireActiveMatter, RETENTION_YEARS, setLegalHold, verifyDeletionReceipt, type LifecycleDeps } from "../services/matter-lifecycle.ts";
+import { closeMatter, deletionReceiptOf, lifecycleOf, purgeMatter, reissueReceiptRelayCopy, relayCopyOf, reopenMatter, requireActiveMatter, RETENTION_YEARS, setLegalHold, verifyDeletionReceipt, type LifecycleDeps, type RelayDeletePlan } from "../services/matter-lifecycle.ts";
 import { buildRedlineFromCards, counterChanges, decideBatch, rejectMissingCard, cardCells, cardPages, quotePages, exportReviewTable, previewRedlineFromCards, decideFact, decideRiskCard, setRiskCardNature, listFacts, listRiskCards, riskCardProgress, scrubRelatedQuotes, submitRiskCards } from "../services/review-cards.ts";
 import { LIT_SAMPLE_ISSUES, LIT_SAMPLE_TITLE, SAMPLE_CARDS, SAMPLE_FILENAME, SAMPLE_TITLE, assertNotSample, litigationSampleMaterials, sampleContract } from "../services/sample-matter.ts";
 import { probeEnvironment, type EnvProbeResult } from "../services/env-probe.ts";
@@ -1126,6 +1126,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           ...(samples.has(m.matter_id) ? { is_sample: true } : {}),
           // 第 73 批：已被负责人移出（与 matters.get 同一判定；侧栏、列表、搜索标“已移出”、不挂团队共享记号）
           removed_me: m.collab_scope === CollabScope.team && removedFromMatter(m.matter_id),
+          // 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删）
+          deleted_by_owner: m.collab_scope === CollabScope.team && deletedByOwner(m.matter_id),
           activity: { ...(act.get(m.matter_id) ?? { waiting: 0, running: 0, waiting_run_id: null }), pending_review: pendingReview.get(m.matter_id) ?? 0, last_at: lastAt.get(m.matter_id) ?? m.created_at },
         })),
       };
@@ -1214,6 +1216,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           // 第 73 批（P3-3、P2-2）：能不能在这台电脑上写（只看成员、已结案、已被负责人移出都不能）与“已被移出这个事项”
           can_write: canWriteMatter(matter.matter_id, id),
           removed_me: removedFromMatter(matter.matter_id),
+          deleted_by_owner: matter.collab_scope === CollabScope.team && deletedByOwner(matter.matter_id),
         },
         documents: docs,
         runs,
@@ -1768,6 +1771,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "matters.purge": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterOwner(db, matter.matter_id, id, "删除事项数据需要事项负责人角色");
+      // 第 74 批（D-320）：团队共享事项经中软同步过——本机是中继上的控制成员（或还不知道）就由这台电脑删掉中软上的副本；
+      // 同步由另一位负责人管理时如实写“由他删除”（中继只认控制成员）
+      const sr = deps.shareRelay;
+      const onRelay = matter.collab_scope === CollabScope.team && !!sr && !!db.get(`SELECT 1 AS x FROM relay_matters WHERE matter_id = ?`, [matter.matter_id]);
+      const ctl = onRelay ? sr!.controllerOf(matter.matter_id) : null;
+      const relayPlan: RelayDeletePlan | undefined = onRelay ? (ctl && ctl !== id.userId ? { by: "other", name: realNameOf(ctl, id.tenantId) } : { by: "me" }) : undefined;
       await purgeMatter(lifecycleDeps(), matter.matter_id, {
         by: id.userId,
         confirm_title: p?.confirm_title,
@@ -1775,7 +1784,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         reason: p?.reason,
         // 删除清单摘要进签名的删除审计事件（同一事务）：链复核据此区分“按清单清除”与篡改
         audit: (digest) => audit(db, id, "matter.purged", "matter", matter.matter_id, digest, keyctx),
+        ...(relayPlan ? { relayPlan } : {}),
       });
+      // 先本机擦除（上面已完成、回执已签），再删中软上的副本：最多等 10 秒；没回来就在后台继续，有了结果补发回执（ShareRelaySync.onRemoteDelete）；
+      // 没删成排队自动重试
+      if (relayPlan?.by === "me" && sr) {
+        const remote = sr.deleteRemote(matter.matter_id).catch(() => null);
+        const res = await Promise.race([remote, new Promise<null>((r) => setTimeout(() => r(null), REMOTE_DELETE_WAIT_MS).unref())]);
+        // 这一次就没删成（同步暂停、连不上）：回执里写明原因与“会自动重试”（以后的重试结果到了再补发）
+        if (res?.outcome === "pending") reissueReceiptRelayCopy({ db, signer: keyctx.device.signer, deviceId: keyctx.device.deviceId }, matter.matter_id, relayCopyOf(res));
+        audit(db, id, "matter.relay_copy_delete", "matter", matter.matter_id, undefined, keyctx);
+      }
       return { lifecycle: lifecycleOf(db, matter.matter_id), receipt: receiptView(matter.matter_id) };
     },
 
@@ -1784,17 +1803,24 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // 另记 matter.local_copy_removed；不碰中继与同事。之后 matters.list 不再列出
     "matters.remove_local_copy": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
-      if (matter.collab_scope !== CollabScope.team || !removedFromMatter(matter.matter_id)) {
-        throw new DomainError("forbidden", "只有已被负责人移出的团队共享事项才能在这里删除本机副本；要删除事项，请找负责人（结案后删除）", 403, { reason: "not_removed" });
+      // 第 74 批（D-320）：负责人已删除这个事项（中软上的副本已删、本机据中继 410 得知）——同样可以删本机副本
+      const ownerDeleted = matter.collab_scope === CollabScope.team && deletedByOwner(matter.matter_id);
+      if (matter.collab_scope !== CollabScope.team || (!removedFromMatter(matter.matter_id) && !ownerDeleted)) {
+        throw new DomainError("forbidden", "只有已被负责人移出、或负责人已删除的团队共享事项才能在这里删除本机副本；要删除事项，请找负责人（结案后删除）", 403, { reason: "not_removed" });
       }
       await purgeMatter(lifecycleDeps(), matter.matter_id, {
         by: id.userId,
         confirm_title: p?.confirm_title,
         mode: "local_copy",
+        localCopyReason: ownerDeleted && !removedFromMatter(matter.matter_id) ? "owner_deleted" : "removed",
         audit: (digest) => audit(db, id, "matter.purged", "matter", matter.matter_id, digest, keyctx),
       });
       audit(db, id, "matter.local_copy_removed", "matter", matter.matter_id, undefined, keyctx);
-      return { lifecycle: lifecycleOf(db, matter.matter_id), receipt: receiptView(matter.matter_id), lawyer_note: "已删除这台电脑上的副本：负责人与其他同事那边的事项不受影响" };
+      return {
+        lifecycle: lifecycleOf(db, matter.matter_id),
+        receipt: receiptView(matter.matter_id),
+        lawyer_note: ownerDeleted ? "已删除这台电脑上的副本：负责人已删除这个事项，中软上的加密副本也已删除" : "已删除这台电脑上的副本：负责人与其他同事那边的事项不受影响",
+      };
     },
 
     // 结案归档导出（第 02 篇 §9.13 开放格式；services/matter-archive.ts）：含案卷原文，只由事项负责人发起并记审计
@@ -4875,8 +4901,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         collab_scope: matter.collab_scope,
         my_role: myRole,
         is_owner: isOwner,
-        can_manage: isOwner && !foreign && !blocked && !removedMe && (matter.lifecycle ?? "active") === "active",
+        can_manage: isOwner && !foreign && !blocked && !removedMe && !(team && deletedByOwner(matter.matter_id)) && (matter.lifecycle ?? "active") === "active",
         removed_me: removedMe,
+        // 第 74 批（D-320）：负责人已删除这个事项（中软上的副本已删；sync 为 deleted）
+        deleted_by_owner: team && deletedByOwner(matter.matter_id),
         relay_controller: deps.shareRelay?.controllerOf(matter.matter_id) ?? null,
         members,
         sync: syncStateOf(matter.matter_id, team),
@@ -6173,6 +6201,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return [...out].map(([user_id, matter_role]) => ({ user_id, matter_role }));
   }
 
+  /** 第 74 批（D-320）：删除事项后等中软删副本的最长时间（之后在后台继续、结果到了补发回执）；用例可调。 */
+  const REMOTE_DELETE_WAIT_MS = Math.min(60_000, Math.max(0, Number(config.env.ZR_REMOTE_DELETE_WAIT_MS ?? 10_000) || 0));
+
   /** team.refresh_share_state 的节流：距上次由这里发起的同步不足此间隔不再同步（例行同步不计；缺省 60 秒；用例可调短，至少 1 秒）。 */
   const SHARE_REFRESH_MIN_MS = Math.min(600_000, Math.max(1_000, Number(config.env.ZR_SHARE_REFRESH_MS ?? 60_000) || 60_000));
   let shareRefreshAt = 0;
@@ -6313,9 +6344,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 同事之间同步的状态（契约 §2.3 sync）：not_configured（没配中继）/ not_allowed（所内还没开通，如实，不再折成“不知道”）/
    * unreachable（最近一次收发连不上）/ pending（这个事项有还没发出的内容）/ ok / unknown（退出模式等）。
    */
-  function syncStateOf(matterId: string, team: boolean): "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" {
+  function syncStateOf(matterId: string, team: boolean): "ok" | "not_configured" | "not_allowed" | "unreachable" | "pending" | "unknown" | "no_seat" | "removed" | "expired" | "deleted" {
     const sr = deps.shareRelay;
     if (!sr) return "not_configured";
+    // 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删）
+    if (team && matterId && sr.deletedByOwner(matterId)) return "deleted";
     // 第 73 批（P2-2）：负责人已把本机移出这个团队共享事项
     if (team && matterId && sr.removedFrom(matterId)) return "removed";
     const st = sr.status() as { blocked: string | null; policy_fallback?: boolean; policy_fallback_reason?: string | null; push_last_ok_at?: string | null; push_last_error?: string | null; push_last_error_at?: string | null; pull_last_ok_at?: string | null; pull_last_error?: string | null; pull_last_error_at?: string | null };
@@ -6599,6 +6632,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (!row) throw forbidden("你不是该事项成员（或已被移出）");
     // 第 73 批（P2-2）：负责人已把这台电脑的主人移出这个团队共享事项（本机还没收到移出、中继已不认它为读者）：转只读，已有内容保留
     if (removedFromMatter(matterId)) throw new DomainError("forbidden", "负责人已把你移出这个事项：之后的改动不会再同步给同事；已有内容留在你的电脑上，只能查看", 403, { reason: "removed_from_matter" });
+    // 第 74 批（D-320）：负责人已删除这个事项——不再和同事同步，转只读（已有内容保留，可以从这台电脑上删除）
+    if (deletedByOwner(matterId)) throw new DomainError("forbidden", "负责人已删除这个事项：之后不会再和同事同步；你电脑上已有的内容保留，只能查看，也可以从你的电脑上删除", 403, { reason: "deleted_by_owner" });
     // 第 73 批（P3-3）：律师层的话（D-310 角色只说“只看”），带负责人姓名
     if (row.matter_role === "viewer") {
       const owner = db2.get<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND matter_role = 'owner' AND removed_at IS NULL ORDER BY added_at LIMIT 1`, [matterId])?.user_id ?? null;
@@ -6636,6 +6671,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   /** 第 73 批（P2-2）：这台电脑的主人已被负责人移出这个团队共享事项（据中继：不再是读者；见 ShareRelaySync.removedFrom）。 */
   function removedFromMatter(matterId: string): boolean {
     return !!deps.shareRelay?.removedFrom(matterId);
+  }
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项、删掉了中软上的副本（据中继 410；见 ShareRelaySync.deletedByOwner）。 */
+  function deletedByOwner(matterId: string): boolean {
+    return !!deps.shareRelay?.deletedByOwner(matterId);
   }
 
   /** 成员链与同步引擎的依赖（第 12 批：带中继上的控制成员，锚定者与自动轮换据此判断）。 */

@@ -102,6 +102,9 @@ export const EVENTS = {
   KERNEL_SYNC_TIMER_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_REMINDER_TICK_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_RELAY_PUSH_FAILED: { level: "warn", fields: { ...ERR } },
+  // 第 74 批（D-320）：负责人删除事项后，中软上的副本有了删除结果（只记结果种类，不记事项编号）；补发回执失败另记
+  KERNEL_RELAY_REMOTE_DELETE: { level: "info", fields: { outcome: ["deleted", "absent", "not_controller", "pending"] } },
+  KERNEL_RELAY_REMOTE_DELETE_RECEIPT_FAILED: { level: "warn", fields: { ...ERR } },
   /** 成员链自动处置（锚定、补轮换、补包裹、吊销标记）失败的事项数（第 12 批第三轮复核 S12B-40）。 */
   KERNEL_MEMBER_LOG_MAINTAIN_FAILED: { level: "warn", fields: { count: "int" } },
   /** 云端送来、核对不通过而丢弃的提醒条数（解不开、签名不符、发出设备已吊销等；第 10 批 S9）。 */

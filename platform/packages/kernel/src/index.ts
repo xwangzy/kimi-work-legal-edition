@@ -66,6 +66,7 @@ import { isModelRejection, ModelCatalogService } from "./services/model-catalog.
 import { selectedModelOf } from "./services/model-prefs.ts";
 import { ReminderService } from "./services/reminders.ts";
 import { ShareRelaySync } from "./services/share-relay.ts";
+import { reissueReceiptRelayCopy, relayCopyOf } from "./services/matter-lifecycle.ts";
 import { mintTaskToken } from "./identity.ts";
 import { FileSink, errFields, loadOrCreateSalt, slog } from "@zr-legal/safe-log";
 
@@ -1014,6 +1015,17 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     },
     relay: (req) => gate.relay(req),
     onApplied: (n) => broadcastRef.current?.({ type: "sync.applied", segments: n }),
+    // 第 74 批（D-320）：中软上的副本有了删除结果——补发删除回执（只改中软那一项；本机设备签名）；界面据广播重读
+    onRemoteDelete: (mid, r) => {
+      try {
+        const name = r.outcome === "not_controller" && r.controller ? (db.get<{ display_name: string }>(`SELECT display_name FROM users WHERE user_id = ?`, [r.controller])?.display_name ?? null) : null;
+        const copy = r.outcome === "not_controller" ? relayCopyOf({ outcome: "not_controller", name: name && name !== r.controller ? name : null }) : relayCopyOf(r);
+        if (reissueReceiptRelayCopy({ db, signer: keyctx.device.signer, deviceId: keyctx.device.deviceId }, mid, copy)) broadcastRef.current?.({ type: "matter.receipt_updated", matter_id: mid });
+        slog.event("KERNEL_RELAY_REMOTE_DELETE", { outcome: r.outcome });
+      } catch (e) {
+        slog.event("KERNEL_RELAY_REMOTE_DELETE_RECEIPT_FAILED", errFields(e));
+      }
+    },
     // 开发与测试：小值验证大段拆分（下限 4 KiB）
     ...(env.ZR_RELAY_PART_BYTES ? { partBytes: Math.max(4096, Number(env.ZR_RELAY_PART_BYTES) || 0) } : {}),
     ...(env.ZR_RELAY_PROBE_MS !== undefined && Number.isFinite(Number(env.ZR_RELAY_PROBE_MS)) ? { probeMinMs: Math.min(600_000, Math.max(0, Number(env.ZR_RELAY_PROBE_MS))) } : {}),

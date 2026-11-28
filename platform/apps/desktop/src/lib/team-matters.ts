@@ -28,15 +28,20 @@ export const NO_SEAT_TEXT = "你还没有分配到 AI 使用名额，同事之�
 export const NO_SEAT_CONFIRMED_TEXT = "这台电脑已经管理员确认；但你还没有分配到 AI 使用名额，同事之间同步暂时用不了：请找管理员在“设置 → 团队”里分配。";
 /** 第 73 批（验收 P2-2）：负责人已把我移出这个事项（本机如实得知）。 */
 export const REMOVED_ME_TEXT = "负责人已把你移出这个事项：之后同事的改动你不会再收到，你的改动也不会再同步给同事；你电脑上已有的内容保留，只能查看。";
-/** 被移出的成员“从我的电脑移除”（第二轮复评 T13，内核 matters.remove_local_copy）：确认框要写清的三件事。纯函数。 */
-export function removeLocalCopyLines(): string[] {
+/**
+ * 被移出的成员“从我的电脑移除”（第二轮复评 T13，内核 matters.remove_local_copy）：确认框要写清的三件事。纯函数。
+ * 第 74 批（D-320）：ownerDeleted = 负责人已删除这个事项（中软上的副本已删）——第二条换成如实的一句。
+ */
+export function removeLocalCopyLines(ownerDeleted = false): string[] {
   // 11d：句子写短，靠 text-wrap: pretty 折行，不手动断行
   return [
     "这台电脑上这个事项的全部内容（材料、代号对照、审查意见、事实、成果）都会删除，无法恢复。",
-    "负责人和其他同事电脑上的这个事项、中软那里的加密副本都不受影响。",
+    ownerDeleted ? "负责人已删除这个事项，中软上的加密副本也已删除；其他同事电脑上的副本由他们自己处理。" : "负责人和其他同事电脑上的这个事项、中软那里的加密副本都不受影响。",
     "删除后生成删除回执；法律保全中的事项不能删除。",
   ];
 }
+/** 第 74 批（D-320）：负责人已删除这个团队共享事项（本机据中软的答复得知；事项页一条说明，旁边“从我的电脑移除…”）。 */
+export const OWNER_DELETED_TEXT = "负责人已删除这个事项：中软上的加密副本已删除，之后不会再和同事同步；你电脑上已有的内容保留，只能查看。";
 /** 第 74 批（D-319）：本所规则已过期，同事之间同步暂停（事项成员页同步状态的说明行；成员看得懂、知道找谁）。 */
 export const RELAY_EXPIRED_TEXT = "本所规则已过期，同事之间同步已暂停：请管理员在 设置 → 团队 里续期。改动先留在这台电脑上，续期后自动同步给同事。";
 /** 连不上 Kimi Work（离线）时的统一说法开头（第二轮复评 T14：“联 / 连”、服务叫法统一）。 */
@@ -202,6 +207,8 @@ export function syncNotice(sync: MatterSync | null | undefined): { text: string;
       return { text: REMOVED_ME_TEXT, enable: false };
     case "expired":
       return { text: RELAY_EXPIRED_TEXT, enable: false };
+    case "deleted":
+      return { text: OWNER_DELETED_TEXT, enable: false };
     default:
       return null;
   }
@@ -448,7 +455,7 @@ export function localOnlyBlocked(m: { collab_scope?: string | null }): { short: 
 /** 旧内核没有 data_flows 时团队共享事项的兜底（与内核 dataFlowsFor 同一说法）：固定列出同事电脑与中软加密副本。 */
 const TEAM_FLOWS_FALLBACK: readonly { key: string; label: string; text: string; when?: string }[] = [
   { key: "colleagues", label: "同事电脑", text: "经加密同步到事项成员的电脑；他们电脑上也有材料与成果" },
-  { key: "zr_relay", label: "中软", text: "保存加密副本，打不开内容；本机删除事项不会删除中软上的加密副本" },
+  { key: "zr_relay", label: "中软", text: "保存加密副本，打不开内容；负责人删除事项时一并删除" },
 ];
 
 /** 同事电脑那一条的人数：内核给 count 用 count；否则从“本所同事 n 人”读；“之后加进来的同事”= 0；都没有为 null。纯函数。 */
@@ -508,7 +515,8 @@ export function flowWhen(f: { key: string; when?: string }): "on_ai_use" | "on_t
  */
 export function aiRoleOf(role: string, teamSection: boolean): string {
   if (!teamSection) return role;
-  const kept = role.split("；").filter((seg) => !/同事之间同步|加密副本/.test(seg));
+  // 第 74 批：中软那一段的新说法“负责人删除事项时一并删除”同属同步副本，一并去掉
+  const kept = role.split("；").filter((seg) => !/同事之间同步|加密副本|删除事项时一并删除/.test(seg));
   return kept.length > 0 ? kept.join("；") : role;
 }
 
@@ -630,8 +638,8 @@ const FALLBACK_REASON_TEXT: Readonly<Record<string, string>> = {
   unrecognized_newer: "本所规则比这台电脑上的软件新，暂按最严规则运行：请更新软件",
 };
 
-/** 开通弹窗里“服务方存的加密副本”那一条（第 74 批抽成常量：D-320 删除事项时一并删副本后改写）。 */
-export const RELAY_COPY_RETENTION_TEXT = "服务方存的加密副本保留到律所停止使用，本机删除事项、关闭同步都不删。";
+/** 开通弹窗里“服务方存的加密副本”那一条（第 74 批，D-320：负责人删除团队共享事项时一并删除；关闭同步不删）。 */
+export const RELAY_COPY_RETENTION_TEXT = "服务方存的加密副本在负责人删除团队共享事项时一并删除；关闭同步不删已存的副本。";
 
 /**
  * 开通弹窗的后果（A5 §5.2）。threshold > 1 时补一句还需另一位管理员；signsPending = 我是第二位、确认后即生效。纯函数。

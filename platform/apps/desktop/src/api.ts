@@ -335,6 +335,8 @@ export interface Matter {
   can_write?: boolean;
   /** 第 73 批：负责人已把我移出这个事项（本机如实得知；已有内容只能查看）。 */
   removed_me?: boolean;
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；本机转只读，可删本机副本）；旧内核没有。 */
+  deleted_by_owner?: boolean;
   /** 第 73 批：按事项范围的次处理者清单与数据去向（matters.get）。 */
   subprocessors?: AiSubprocessors;
   data_flows?: DataFlowEntry[];
@@ -2051,6 +2053,8 @@ export interface MatterMembersView {
   relay_controller?: string | null;
   /** 负责人已把我移出这个事项（本机如实得知；sync 为 removed）。 */
   removed_me?: boolean;
+  /** 第 74 批（D-320）：负责人已删除这个团队共享事项（中软上的副本已删；本机转只读，可删本机副本）；旧内核没有。 */
+  deleted_by_owner?: boolean;
   members: MatterMemberRow[];
   sync: MatterSync;
 }
