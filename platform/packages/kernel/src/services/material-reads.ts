@@ -55,7 +55,12 @@ export type MaterialsCheck =
   | { note: string }
   | { loaded: number; requested: number; failed: number }
   | { on_demand: true; total: number; read: number; unread_files: string[]; tracked: true }
-  | { on_demand: true; tracked: false };
+  | { on_demand: true; tracked: false }
+  /**
+   * 第 74 批 FX4（10-真实端到端验收-A P2-2）：任务是在另一台电脑上发起、执行的（团队共享事项里同事的任务，或本人另一台电脑上的）——
+   * 逐份读取记录（工具账本）只在那台电脑上、不随同步过来，这里如实说没有，不写成“已读 0 份”。by_name：发起的同事（本人另一台电脑为 null，mine 为 true）。
+   */
+  | { on_demand: true; tracked: false; elsewhere: { by_name: string | null; mine: boolean } };
 
 /**
  * 由 materials.loaded 的记录与实际读取记录得出“材料读取”一项。纯函数（文件名由调用方按编号查好传入）。

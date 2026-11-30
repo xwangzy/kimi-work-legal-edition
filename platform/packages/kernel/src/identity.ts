@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { newId } from "@zr-legal/domain";
 import { issueToken } from "@zr-legal/service-auth";
 import type { KernelDb } from "./db.ts";
+import { runIsLocal } from "./services/run-ownership.ts";
 
 export interface Identity {
   tenantId: string;
@@ -110,7 +111,11 @@ export function tokenLiveness(
   return typeof r === "string" ? r : null;
 }
 
-/** 同 tokenLiveness，但有效时返回任务记录派生的上下文（端点据此裁决，不采信令牌里的 mid/pur/fx）。 */
+/**
+ * 同 tokenLiveness，但有效时返回任务记录派生的上下文（端点据此裁决，不采信令牌里的 mid/pur/fx）。
+ * selfDevice（第 74 批 FX4，P0-1 纵深防御）：给出时另核任务是这台电脑发起的——同事电脑上发起、经同步收到的任务即使本机
+ * 误起了尝试，出站闸门与本机工具端点也一律拒绝（foreign_run），模型请求不会记到这台电脑的席位上。
+ */
 export function liveRunForClaims(
   db: KernelDb,
   claims: {
@@ -124,6 +129,7 @@ export function liveRunForClaims(
     pur?: string | undefined;
   },
   revoked: { rids: ReadonlySet<string>; jtis: ReadonlySet<string> },
+  selfDevice?: string,
 ): LiveRun | string {
   if (claims.jti && revoked.jtis.has(claims.jti)) return "token_revoked";
   if (!claims.rid || !claims.aid || typeof claims.fen !== "number") return "token_not_attempt_bound";
@@ -134,6 +140,7 @@ export function liveRunForClaims(
     [claims.aid, claims.rid],
   );
   if (!row) return "attempt_unknown";
+  if (selfDevice && !runIsLocal(db, claims.rid, selfDevice)) return "foreign_run";
   if (row.status !== "running") return "attempt_not_running";
   if (row.fence_token !== claims.fen) return "fence_mismatch";
   if (!(LIVE_RUN_STATUSES as readonly string[]).includes(row.run_status)) return "run_not_live";

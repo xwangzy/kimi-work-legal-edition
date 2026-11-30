@@ -34,6 +34,8 @@ export interface W1Deps {
   kap: KapAgentClient | null;
   matterPolicy(matterId: string): KapMatterPolicy;
   requireRunAccess(runId: string, id: Identity): { run_id: string; matter_id: string; created_by: string; status: string };
+  /** 第 74 批 FX4：执行类入口只受理这台电脑发起的任务（同事电脑上的只读；不给 = 不经同步的单机用例）。 */
+  assertLocalRun?(run: { run_id: string; created_by: string }, id: Identity): void;
   requireMatterWriter(matterId: string, id: Identity): void;
   audit(id: Identity, action: string, kind: string, objectId: string, detailHash: string): void;
   deviceFacts(): Promise<Record<string, unknown> | null>;
@@ -74,6 +76,8 @@ export function createW1Api(d: W1Deps): Record<string, Handler> {
     "runs.interactions": async (p, id) => {
       const run = d.requireRunAccess(String(p?.run_id ?? ""), id);
       if (SETTLED_RUN_STATUSES.has(run.status)) return { approvals: [], questions: [], state_version: null, live_text: null, progress: null };
+      // 同事电脑上发起的任务：确认卡与提问在他电脑上（第 74 批 FX4），这里没有可回应的
+      if (d.deviceId && runForeign(d.db, run.run_id, d.deviceId)) return { approvals: [], questions: [], state_version: null, live_text: null, progress: null, foreign: true };
       const { approvals, questions } = cardsFor(run.run_id, run.matter_id);
       // 状态版本：界面作答时带回（第 04 篇 §3.3 answers 的 expected_state_version；版本已变 = 期间有新的提问或决定，须按最新卡片作答）
       const state_version = questions.length > 0 && d.kap ? await d.kap.stateVersion(run.run_id).catch(() => null) : null;
@@ -83,6 +87,7 @@ export function createW1Api(d: W1Deps): Record<string, Handler> {
 
     "runs.approve": async (p, id) => {
       const run = d.requireRunAccess(String(p?.run_id ?? ""), id);
+      d.assertLocalRun?.(run, id);
       d.requireMatterWriter(run.matter_id, id);
       // 第 02 篇 §9.6：桌面渠道能确认“本人事项内全部”——运行须是本人发起的
       if (run.created_by !== id.userId) throw new DomainError("forbidden", "只能确认本人发起的任务", 403);
@@ -147,6 +152,7 @@ export function createW1Api(d: W1Deps): Record<string, Handler> {
 
     "runs.answer": async (p, id) => {
       const run = d.requireRunAccess(String(p?.run_id ?? ""), id);
+      d.assertLocalRun?.(run, id);
       d.requireMatterWriter(run.matter_id, id);
       if (run.created_by !== id.userId) throw new DomainError("forbidden", "只能回答本人发起的任务", 403);
       if (SETTLED_RUN_STATUSES.has(run.status)) throw new DomainError("conflict", "任务已结束：这个问题已失效或已处理，不再受理", 409);

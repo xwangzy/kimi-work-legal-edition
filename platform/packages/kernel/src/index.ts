@@ -25,6 +25,7 @@ import { activationFilePath, loadConfig, defaultGatePath, defaultPipePath, valid
 import { KernelDb } from "./db.ts";
 import { BlobStore } from "./blobs.ts";
 import { TaskQueue } from "./queue.ts";
+import { localRunSql, purgeForeignEventsOnLocalRuns, runIsLocal } from "./services/run-ownership.ts";
 import { createApi } from "./api/index.ts";
 import { parseWithPipeline } from "./services/parse-pipeline.ts";
 import { runChildSelftest, type ChildSelftestResult } from "./services/child-selftest.ts";
@@ -872,7 +873,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   });
   broker.setCatalog(modelCatalog.models());
   modelCatalogRef.current = modelCatalog;
-  const queue = new TaskQueue(db, { concurrency: Number(env.ZR_KERNEL_CONCURRENCY ?? 2) });
+  // 第 74 批 FX4（P0-1）：只执行、恢复这台电脑发起的任务（同事电脑上发起、经同步收到的任务只读）
+  const queue = new TaskQueue(db, { concurrency: Number(env.ZR_KERNEL_CONCURRENCY ?? 2), isLocalRun: (runId) => runIsLocal(db, runId, device.deviceId) });
   const ioMutex = new AsyncMutex(); // §4.5：材料解析与 OCR 批次排队（8 GB 笔记本内存预算；Agent 运行另有独立槽位）
   const localStats = { rejectedPathRequests: 0, rejectedPaths: [] as string[], rejectedToolCalls: 0 }; // 探针 2：管道非白名单请求/工具调用取证
 
@@ -990,7 +992,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 第 58 批（D-235）：独立复核与回看缺省高强度推理（第 57 批两卡对照：high 都抓到评分认定的头号问题，low 都漏了；每单多约 1.5～5.5 分钟、0.1～0.15 元）。
   // ZR_REVIEW_EFFORT=low 可调回低强度（例如额度紧张时）
   const reviewEffort = env.ZR_REVIEW_EFFORT === "low" ? ("low" as const) : ("high" as const);
-  const workflowDeps = { db, blobs, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentWallMs, skillPrimaryOf, independentReview, reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
+  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentWallMs, skillPrimaryOf, independentReview, reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
   queue.register("legalRun", createLegalWorkflow(workflowDeps));
 
   const ocrModelPaths = {
@@ -1237,9 +1239,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const cancelOpenRuns = (): void => {
     const failed = (runId: string, e: unknown) =>
       governance.alert("revocation", "run_cancel_failed", runId, `本设备被吊销后未能终止任务 ${runId}（${String((e as Error)?.message ?? e).slice(0, 120)}）：其本机步骤可能继续运行，出站已由闸门拒绝`);
+    // 只终止这台电脑发起的任务（第 74 批 FX4：同事电脑上发起的任务不在这里运行，状态以发起电脑为准）
     for (const r of db.all<{ run_id: string; status_version: number }>(
-      `SELECT run_id, status_version FROM runs WHERE tenant_id = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
-      [identity.tenantId],
+      `SELECT r.run_id, r.status_version FROM runs r WHERE r.tenant_id = ? AND r.status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling') AND ${localRunSql("r")}`,
+      [identity.tenantId, device.deviceId],
     )) {
       try {
         void Promise.resolve(api["runs.cancel"]!({ run_id: r.run_id, expected_version: r.status_version, reason: "本设备已被吊销" }, identity)).catch((e) => failed(r.run_id, e));
@@ -1285,9 +1288,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         // 先终止该事项进行中的任务（复核 B3-A20：被移出或被吊销后不能继续运行、继续写会话与工作区），再擦除；
         // 任务收尾需要片刻，本轮擦除若因“仍在运行”失败，下一次同步或启动时再试
         // 内核自身的终止（不经成员校验：被移出的律师已过不了 runs.cancel 的成员门禁）：标为已取消并立即撤销任务令牌
+        // 只终止这台电脑发起的任务（第 74 批 FX4：同事电脑上发起的任务不在这里运行，本机副本随擦除一并处理）
         for (const r of db.all<{ run_id: string }>(
-          `SELECT run_id FROM runs WHERE matter_id = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
-          [matter_id],
+          `SELECT r.run_id FROM runs r WHERE r.matter_id = ? AND r.status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling') AND ${localRunSql("r")}`,
+          [matter_id, device.deviceId],
         )) {
           const why = all ? "本设备已被吊销" : "你已被移出该事项";
           const changed = db.run(
@@ -1341,12 +1345,25 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 退出模式下启动（复核 S6-B34）：中断与排队的任务不重新拉起（暂停）；退出模式解除后由同步回调恢复。本设备已被吊销则终止它们
   // 运行中进入退出模式时，排队的任务同样暂停、不拉起（复核 S6-C12）
   queue.setStartGate(() => !governance.exitMode());
+  // 第 74 批 FX4（P0-1 已写坏的数据）：修前同事电脑写进本机任务、经同步收下的运行事件删除，任务过程以本机写的为准（口径见 services/run-ownership.ts）
+  try {
+    const removed = purgeForeignEventsOnLocalRuns(db, device.deviceId, (runId, matterId, n) =>
+      appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action: "run.foreign_events_removed", kind: "run", objectId: runId, matterId, detailHash: createHash("sha256").update(`foreign_run_events:${n}`).digest("hex") }),
+    );
+    if (removed > 0) slog.event("KERNEL_FOREIGN_RUN_EVENTS_REMOVED", { count: removed });
+  } catch (e) {
+    slog.event("KERNEL_FOREIGN_RUN_EVENTS_PURGE_FAILED", errFields(e));
+  }
   const exitAtStart = governance.exitMode();
   const recovered = queue.recover({ start: !exitAtStart });
+  // 第 74 批 FX4：本机库里未结束、但是同事电脑上发起的任务（不恢复；只记条数）
+  const foreignOpen =
+    db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM runs r WHERE r.status IN ('queued','running','recovering','waiting_approval','waiting_input') AND NOT (${localRunSql("r")})`, [device.deviceId])?.n ?? 0;
+  const foreignField = foreignOpen > 0 ? { foreign: foreignOpen } : {};
   if (exitAtStart) {
     if (exitAtStart.code === "device_revoked") cancelOpenRuns();
-    if (recovered > 0) slog.event("KERNEL_RUNS_RECOVERED", { count: recovered, parked: true });
-  } else if (recovered > 0) slog.event("KERNEL_RUNS_RECOVERED", { count: recovered, parked: false });
+    if (recovered > 0 || foreignOpen > 0) slog.event("KERNEL_RUNS_RECOVERED", { count: recovered, parked: true, ...foreignField });
+  } else if (recovered > 0 || foreignOpen > 0) slog.event("KERNEL_RUNS_RECOVERED", { count: recovered, parked: false, ...foreignField });
   // 等待律师中的开放任务：待决项只在宿主内存，重启后按“过期”收尾并作废其批准（复核 S5-B03）
   for (const rid of await expireOrphanedAgentWaits(workflowDeps)) approvals.revokeRun(rid);
 
@@ -1412,7 +1429,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 本机端点：回环 TCP（开发/桥接；ZR_KERNEL_TCP=off 关闭以验证纯管道模式）+ 命名管道（Agent 宿主通道）
   const tcpOff = env.ZR_KERNEL_TCP === "off";
   const servers: LocalServers = await startLocalServer(
-    { db, blobs, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null },
+    { db, blobs, selfDeviceId: device.deviceId, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null },
     { port: tcpOff ? -1 : Number(env.ZR_KERNEL_LOCAL_PORT ?? 0), pipePath },
   );
   const localPort = localServerPort(servers.tcp);

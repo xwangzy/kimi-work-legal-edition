@@ -214,7 +214,12 @@ function collectRows(deps: SyncDeps, matterId: string, deviceId: string, lamport
     push("parse_texts", (r as any).parse_version_id, r as Record<string, unknown>);
   }
   for (const r of db.all(`SELECT * FROM runs WHERE matter_id = ? AND updated_at > ?`, [matterId, w])) push("runs", (r as any).run_id, withoutWritingPrefs(r as Record<string, unknown>));
-  for (const r of db.all(`SELECT re.* FROM run_events re JOIN runs rn ON rn.run_id = re.run_id WHERE rn.matter_id = ? AND re.created_at > ?`, [matterId, w])) {
+  // 运行事件只发这台电脑发起的任务的（第 74 批 FX4）：任务过程只由发起电脑写；同事的任务的事件同事电脑自己发，这里不转发
+  // （共享文件夹里本来就有各台电脑自己的段；转发的那份会被收方按“不是发起电脑写的”拒收）
+  for (const r of db.all(
+    `SELECT re.* FROM run_events re JOIN runs rn ON rn.run_id = re.run_id WHERE rn.matter_id = ? AND re.created_at > ? AND NOT EXISTS (SELECT 1 FROM sync_row_origin o WHERE o.table_name = 'runs' AND o.row_pk = rn.run_id AND o.origin_device <> ?) ORDER BY re.event_id`,
+    [matterId, w, deviceId],
+  )) {
     push("run_events", String((r as any).event_id), r as Record<string, unknown>);
   }
   for (const r of db.all(`SELECT * FROM artifact_versions WHERE matter_id = ? AND created_at > ?`, [matterId, w])) push("artifact_versions", (r as any).artifact_version_id, r as Record<string, unknown>);
@@ -637,7 +642,23 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
   const row = r.row as any;
   if (APPEND_ONLY_TABLES.has(table)) {
     if (table === "matter_keys") return false; // matter_keys 走 key_rows 通道
-    const cols = Object.keys(row);
+    // 第 74 批 FX4（P0-1）：运行事件只收发起这个任务的那台电脑写的——同事电脑（旧客户端、被改的客户端）往别人的任务里写的
+    // “失败”“过期”等事件不收、记同步告警；任务行还没到的照旧（外键决定）
+    if (table === "run_events") {
+      // 按段签发设备判（段头经设备签名核过；行里自带的 src_device 由发出方填写，不作依据）
+      const why = r.src_device !== ctx.segDeviceId ? `行声称来自设备 ${r.src_device}，段由设备 ${ctx.segDeviceId} 签发，不收` : foreignRunEventReason(db, String(row.run_id ?? ""), ctx.segDeviceId, keyctx.device.deviceId);
+      if (why) {
+        const runId = String(row.run_id ?? "");
+        ctx.warnings.push(`run_event_rejected:${runId}（${why}）`);
+        // 同步告警（同一任务、同一来源设备只记一次；不用 sync_alerts——它会暂停整个事项的同步）
+        const cid = `fre_${createHash("sha256").update(`${runId}|${ctx.segDeviceId}`).digest("hex").slice(0, 32)}`;
+        db.run(`INSERT OR IGNORE INTO sync_conflicts (conflict_id, matter_id, kind, detail) VALUES (?,?,?,?)`, [cid, ctx.matterId, "foreign_run_event", JSON.stringify({ run_id: runId, why, from_device: ctx.segDeviceId })]);
+        return false;
+      }
+    }
+    // 第 74 批 FX4：运行事件的编号（本机自增）不随行带过来——各台电脑各自编号，带过来会和本机别的事件撞号而被静默丢掉
+    // （同事电脑上看不全发起人任务的过程）；去重靠“任务 + 序号”唯一
+    const cols = Object.keys(row).filter((c) => !(table === "run_events" && c === "event_id"));
     const res = db.run(`INSERT OR IGNORE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, cols.map((c) => row[c]));
     // 第 74 批：同事电脑上写的去向记录记下来源（不是本机发出的）——本机不清扫它、不要求本机核对（见 services/egress-origin.ts）
     if (res.changes > 0 && table === "egress_records") stampOrigin(db, table, String(row.record_id), r.src_device, r.src_lamport);
@@ -691,6 +712,11 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
     // 只属于本机的列（第 48 批：案卷文件夹的完整路径）一律不收：对端给的路径会让本机去读对端指定的位置
     const row = withoutDeviceLocal(table, r.row as Record<string, unknown>) as any;
     const pk = String(row[pkCol]);
+    // 第 74 批 FX4：任务行的来源按段签发设备核——行里自带的 src_device 由发出方填写，冒充发起电脑改别人任务状态的行不收
+    if (table === "runs" && r.src_device !== ctx.segDeviceId) {
+      ctx.warnings.push(`run_row_rejected:${pk}（行声称来自设备 ${r.src_device}，段由设备 ${ctx.segDeviceId} 签发，不收）`);
+      return false;
+    }
     const existing = db.get(`SELECT * FROM ${table} WHERE ${pkCol} = ?`, [row[pkCol]]);
     // 第 74 批（FX5，A·P2-1）：客户授权由授权记录决定的团队事项，同步来的事项行不改那五列（按最新一条授权记录写回，见 services/authorization-sync.ts）
     const authLocal: readonly string[] = table === "matters" && existing && authorizationGoverned(db, pk) ? AUTH_COLUMNS : [];
@@ -719,6 +745,18 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
     return true;
   }
   return false;
+}
+
+/**
+ * 入段的运行事件是不是发起这个任务的电脑写的（第 74 批 FX4）：返回拒收原因，可以收返回 null。
+ * 任务的发起电脑：本机库里任务行记着的来源电脑（sync_row_origin，摄取任务行时记下）；没有来源记录 = 本机发起的任务——
+ * 别的电脑发来的、本机任务的事件一律不收（本机的任务只由本机写事件）。任务行本机还没有：不在这里判（照旧由外键决定）。
+ */
+function foreignRunEventReason(db: KernelDb, runId: string, srcDevice: string, selfDevice: string): string | null {
+  if (!runId || !db.get(`SELECT 1 AS x FROM runs WHERE run_id = ?`, [runId])) return null;
+  const origin = originOf(db, "runs", runId, selfDevice).device;
+  if (origin === srcDevice) return null;
+  return origin === selfDevice ? `本机发起的任务，事件来自设备 ${srcDevice}，不收` : `任务由设备 ${origin} 发起，事件来自设备 ${srcDevice}，不收`;
 }
 
 /** 同步时保留本机值、不被入段行覆盖的列（复核 C-A02）。 */
@@ -1286,8 +1324,10 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       // 经同步（中继或共享文件夹）收下的行另记（复核 S11B-03、第三轮 S11B-30）：中继介质导出时不把它们发回中继；
       // 只记本机实际应用了的（第四轮复核 S11B-34：共享文件夹回声送回的本机自己的行已存在、不应用，不记）；
       // “总是附带的行”不记（每段都带）；按事项记，删除事项时清理（S11B-24）
+      // 运行事件不记（第 74 批 FX4）：本机按自己的编号落库，入段编号不是本机的——记下会误挡本机同编号事件的导出；
+      // 同事任务的事件导出时已按任务来源排除（collectRows）
       for (const r of applied) {
-        if (ALWAYS_TABLES.has(r.t)) continue;
+        if (ALWAYS_TABLES.has(r.t) || r.t === "run_events") continue;
         db.run(`INSERT OR IGNORE INTO relay_imported (t, pk, matter_id) VALUES (?, ?, ?)`, [r.t, String(r.pk), h.matter_id]);
       }
       // 告警解除（第七轮复核 S11A-54/55、S11B-52/54）：纪元冲突只在冲突的另一方发来更高纪元、本机解开并收下时解除

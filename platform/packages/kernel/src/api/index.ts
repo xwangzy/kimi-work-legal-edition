@@ -76,6 +76,7 @@ import { applyStructuredPatches, registerCleanCopy } from "../services/structure
 import { authorizationStateOf, basisCompleteOf, dataLevelOf, parseBasis, BASIS_KEYS } from "../egress/gate-host.ts";
 import { egressRecordForeign, localEgressSql } from "../services/egress-origin.ts";
 import { recordAuthorization, sameAuth } from "../services/authorization-sync.ts";
+import { assertLocalRun, localRunSql, runIsLocal } from "../services/run-ownership.ts";
 import { currentShareBasis, insertShareBasis, normalizeShareBasis, SHARE_BASIS_AUDIT_ACTION, shareBasisAuditDetail, shareBasisHistory, shareBasisViewOf, type ShareBasisInput, type ShareBasisView } from "../services/share-basis.ts";
 import { AI_NOTICE_VERSION, AI_SUBPROCESSORS, AUTHORIZATION_AUDIT_ACTION, BASIS_SOURCES, NEEDS_REF_REASON, authorizationHistory, dataFlowsFor, noticeCovered, noticeVersionFor, NOTICE_RECONFIRM_REASON, normalizeRef, subprocessorsFor, type BasisSource, type DataFlowEntry } from "../services/ai-authorization.ts";
 import type { EgressApprovalStore } from "../services/egress-approvals.ts";
@@ -448,10 +449,15 @@ void registerParsedDocumentRemoved;
  * 发起前就如实告诉律师，而不是先受理、排队后再以“已有运行中的任务”失败（2026-10-14 联调发现）。对账中的任务宿主已不在运行，不计入。
  * 复核 B4-B11：崩溃恢复中的任务（recovering）会重新入队并再次拉起宿主，计入；waiting_device 目前没有任何代码路径会让开放任务进入，不列。
  */
-function liveAgentRunOf(db: KernelDb, matterId: string): { run_id: string; goal: string } | null {
+/**
+ * 这个事项里这台电脑上进行中的 Agent 任务（同一事项同一时间只跑一个：助手会话与工作区在本机，复核 B4-B12）。
+ * 第 74 批 FX4：只看这台电脑发起的——同事在他电脑上跑的任务不占这台电脑的会话，这里也取消不了它（只读）；算进来会让同事
+ * 一直在跑或他电脑离线时停在“进行中”的任务挡住本机开始任务。
+ */
+function liveAgentRunOf(db: KernelDb, matterId: string, selfDevice: string): { run_id: string; goal: string } | null {
   const rows = db.all<{ run_id: string; status: string; input_snapshot: string | null }>(
-    `SELECT run_id, status, input_snapshot FROM runs WHERE matter_id = ? AND scenario = 'a1.agent_task' AND status IN ('queued','running','recovering','waiting_input','waiting_approval','budget_paused') ORDER BY created_at DESC LIMIT 1`,
-    [matterId],
+    `SELECT r.run_id, r.status, r.input_snapshot FROM runs r WHERE r.matter_id = ? AND r.scenario = 'a1.agent_task' AND r.status IN ('queued','running','recovering','waiting_input','waiting_approval','budget_paused') AND ${localRunSql("r")} ORDER BY r.created_at DESC LIMIT 1`,
+    [matterId, selfDevice],
   );
   const r = rows[0];
   if (!r) return null;
@@ -640,6 +646,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (scope !== CollabScope.team) return dataFlowsFor(scope, null, ai);
     const n = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM matter_members WHERE matter_id = ? AND removed_at IS NULL AND user_id <> ? AND user_id <> 'node_service'`, [matterId, keyctx.device.cert.memberId])?.n ?? 0;
     return dataFlowsFor(scope, n, ai);
+  }
+
+  /**
+   * 第 74 批 FX4（P0-1）：执行类入口（重新运行、继续 / 回答、批准、取消、人工对账、追问）只受理这台电脑发起的任务；
+   * 同事电脑上发起的任务只读，回明确的拒绝（谁的任务、到哪台电脑上操作）。
+   */
+  function ownRun(run: { run_id: string; created_by: string }, id: Identity): void {
+    assertLocalRun(db, run, keyctx.device.deviceId, id.userId, (u) => personNameOf(u, id.tenantId));
   }
 
   /** 第 74 批：同事电脑上写的去向记录——发起那个任务的同事（显示“某某的任务”）。 */
@@ -2106,7 +2120,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 退出模式（许可到期或未取得、本设备被吊销；第 02 篇 §10）：新任务不可用
       const exitMode = deps.governance?.exitMode() ?? null;
       const blockReason = modelBlockReason(matter);
-      const busy = p.scenario === "a1.agent_task" ? liveAgentRunOf(db, matterId) : null;
+      const busy = p.scenario === "a1.agent_task" ? liveAgentRunOf(db, matterId, keyctx.device.deviceId) : null;
       // 第 46 批（主文 §5-1）：要重新登录、客户端过旧、额度暂停时不排队，直接说原因与办法（只看缓存的用量视图；过时则后台刷新、不拦）
       const viaGateway = usesModel && matter.model_endpoint === "standard";
       if (viaGateway) deps.controlPlane?.refreshQuotaIfStale(QUOTA_VIEW_MAX_AGE_MS / 2);
@@ -2349,6 +2363,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (!prev || prev.matter_id !== matterId) throw notFound("上一次任务");
         if (prev.scenario !== "a1.agent_task" || !["succeeded", "partial"].includes(prev.status)) throw validation("只能在已完成的 Agent 任务上追问");
         if (prev.created_by !== id.userId) throw forbidden("只能追问自己发起的任务");
+        // 追问在原会话上继续：会话在发起上一轮的那台电脑上（第 74 批 FX4：在另一台电脑上发起的不在这里接着问）
+        ownRun(prev, id);
         const started = db.all<{ payload: string }>(`SELECT payload FROM run_events WHERE run_id = ? AND type = 'agent.started' ORDER BY event_id DESC LIMIT 1`, [prev.run_id])[0];
         const sid = started ? parseJson<any>(started.payload, {})?.session_id : null;
         if (typeof sid !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sid)) throw validation("上一次任务没有可继续的对话记录，请新建任务");
@@ -2426,7 +2442,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (s.suspects.unreviewed > 0) throw validation(`这是敏感事项：还有 ${s.suspects.unreviewed} 处像姓名的文字没有核对，核对完才能开始`, { start_blocked: true, block_kind: "suspects" });
       }
       if (est.scenario === "a1.agent_task") {
-        const busy = liveAgentRunOf(db, matterId);
+        const busy = liveAgentRunOf(db, matterId, keyctx.device.deviceId);
         if (busy) throw new DomainError("conflict", `这个事项里还有一个任务在进行${busy.goal ? `（“${busy.goal}”）` : ""}。请等它完成，或在它的执行页取消后再开始`, 409, { run_id: busy.run_id });
       }
 
@@ -2488,16 +2504,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           : 0;
       // is_mine：追问只对发起人显示（复核 B3-B13；内核同样只接受发起人追问）
       // 第 66 批：这次任务用的模型（runs.model；旧任务为空）与显示名，执行页可显示“由 K3 完成”
-      return { run: { ...runOut(run), is_mine: run.created_by === id.userId, usage_display: chargedDisplay(Number(run.points_charged) || 0, Number(run.budget_points) || 0), model: run.model ?? null, model_label: run.model ? modelLabel(String(run.model)) : null }, artifacts: artifactsOut, inflight, unresolved_operations, waiting_ahead };
+      // 第 74 批 FX4：同事电脑上发起的任务（只读：界面收起取消、重新运行、回答、批准、对账、追问，写明在谁的电脑上）
+      const foreign = !runIsLocal(db, run.run_id, keyctx.device.deviceId);
+      const foreignOut = foreign ? { foreign: true, by_name: run.created_by === id.userId ? null : personNameOf(run.created_by, id.tenantId), on_my_other_device: run.created_by === id.userId } : { foreign: false };
+      return { run: { ...runOut(run), ...foreignOut, is_mine: run.created_by === id.userId, usage_display: chargedDisplay(Number(run.points_charged) || 0, Number(run.budget_points) || 0), model: run.model ?? null, model_label: run.model ? modelLabel(String(run.model)) : null }, artifacts: artifactsOut, inflight, unresolved_operations, waiting_ahead };
     },
 
     "runs.events": (p, id) => {
       const run = requireRunAccess(db, String(p?.run_id ?? ""), id);
       const cursor = Number(p?.cursor ?? 0);
       const limit = Math.min(Number(p?.limit ?? 100), 500);
+      // 第 74 批 FX4：同事电脑上发起的任务，过程以发起电脑写的事件为准——这台电脑自己写进去的（修前误执行留下的，本机账本有签名见证）不显示
+      const foreign = !runIsLocal(db, run.run_id, keyctx.device.deviceId);
       const rows = db.all(
-        `SELECT event_id, seq, type, payload, created_at FROM run_events
-          WHERE run_id = ? AND event_id > ? ORDER BY event_id LIMIT ?`,
+        `SELECT event_id, seq, type, payload, created_at FROM run_events re
+          WHERE run_id = ? AND event_id > ?${foreign ? ` AND NOT EXISTS (SELECT 1 FROM signed_events s WHERE s.kind = 'run_event' AND s.ref_id = CAST(re.event_id AS TEXT))` : ""} ORDER BY event_id LIMIT ?`,
         [run.run_id, Number.isFinite(cursor) ? cursor : 0, limit],
       );
       const events = rows.map((e: any) => ({ ...e, payload: parseJson(e.payload, {}) }));
@@ -2623,7 +2644,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
      */
     "runs.reconcile": (p, id) => {
       const runId = String(p?.run_id ?? "");
-      requireRunAccess(db, runId, id);
+      ownRun(requireRunAccess(db, runId, id), id);
       requireMatterWriter(db, db.get(`SELECT matter_id FROM runs WHERE run_id = ?`, [runId]).matter_id, id, { allowClosed: true });
       const opId = String(p?.tool_operation_id ?? "");
       const resolution = String(p?.resolution ?? "");
@@ -2666,7 +2687,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "runs.retry": (p, id) => {
       assertNotExitMode("重新发起任务");
       const runId = String(p?.run_id ?? "");
-      requireRunAccess(db, runId, id);
+      ownRun(requireRunAccess(db, runId, id), id);
       requireMatterWriter(db, db.get(`SELECT matter_id FROM runs WHERE run_id = ?`, [runId]).matter_id, id);
       const unresolved = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM tool_operations WHERE run_id = ? AND status IN ('pending','unknown')`, [runId])!.n;
       if (unresolved > 0) throw new DomainError("conflict", `仍有 ${unresolved} 个副作用调用结果不明，须先人工对账（runs.reconcile）`, 409);
@@ -2676,7 +2697,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 不先改回排队、再在宿主失败
       const retried = db.get<{ matter_id: string; scenario: string }>(`SELECT matter_id, scenario FROM runs WHERE run_id = ?`, [runId]);
       if (retried?.scenario === "a1.agent_task") {
-        const busy = liveAgentRunOf(db, retried.matter_id);
+        const busy = liveAgentRunOf(db, retried.matter_id, keyctx.device.deviceId);
         if (busy && busy.run_id !== runId) {
           throw new DomainError("conflict", `这个事项里还有一个任务在进行${busy.goal ? `（“${busy.goal}”）` : ""}。请等它完成，或在它的执行页取消后再重新运行`, 409, { run_id: busy.run_id });
         }
@@ -2695,7 +2716,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     },
 
     "runs.cancel": (p, id) => {      const runId = String(p?.run_id ?? "");
-      requireRunAccess(db, runId, id);
+      ownRun(requireRunAccess(db, runId, id), id);
       requireMatterWriter(db, db.get(`SELECT matter_id FROM runs WHERE run_id = ?`, [runId]).matter_id, id, { allowClosed: true });
       const expected = Number(p?.expected_version);
       if (!Number.isInteger(expected)) throw validation("需要 expected_version（乐观并发）");
@@ -3011,7 +3032,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           }
         }
         // 第 71 批 D1：没勾材料（D-183）按实际读过的份数写，读取记录含追问链上此前各轮（同一会话里读过的不再读）
-        if (loadedPayload) {
+        // 第 74 批 FX4（P2-2）：任务在另一台电脑上执行——没勾材料时的逐份读取记录只在那台电脑上（工具账本不同步），不在这里按 0 份算
+        const runBy = db.get<{ created_by: string }>(`SELECT created_by FROM runs WHERE run_id = ?`, [String(art.run_id)])?.created_by ?? null;
+        const elsewhere = runBy !== null && !runIsLocal(db, String(art.run_id), keyctx.device.deviceId);
+        if (loadedPayload && elsewhere && !(Number(loadedPayload.requested ?? 0) > 0)) {
+          const mine = runBy === id.userId;
+          materials = { on_demand: true, tracked: false, elsewhere: { by_name: mine ? null : personNameOf(runBy, id.tenantId), mine } };
+        } else if (loadedPayload) {
           const readIds = Number(loadedPayload.requested ?? 0) > 0 ? new Set<string>() : materialIdsRead(db, followUpChain(db, String(art.run_id)));
           materials = materialsCheckOf(loadedPayload, readIds, (docId) => db.get<{ filename: string }>(`SELECT filename FROM document_versions WHERE document_version_id = ? AND matter_id = ?`, [docId, art.matter_id])?.filename ?? null);
         }
@@ -7712,6 +7739,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         return deps.matterPolicy(mid);
       },
       requireRunAccess: (rid, id) => requireRunAccess(db, rid, id),
+      assertLocalRun: (run, id) => ownRun(run, id),
       requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
       audit: (id, action, kind, objectId, detailHash) => audit(db, id, action, kind, objectId, detailHash, keyctx),
       deviceFacts: async () => {

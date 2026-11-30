@@ -107,7 +107,8 @@ export const EVENTS = {
   KERNEL_AI_READY: { level: "info", fields: { since_boot_ms: "ms" } },
   // 第 74 批（QB-5）：只取席位的重试（还没分到名额时按退避、名单显示有名额或问答时立即）
   KERNEL_CP_SEAT_RETRY: { level: "info", fields: { seat: ["accepted", "unchanged", "valid", "skipped", "rejected", "error", "none"], ok: "bool" } },
-  KERNEL_RUNS_RECOVERED: { level: "warn", fields: { count: "int", parked: "bool" } },
+  // 第 74 批 FX4：foreign = 本机库里状态未结束、但是同事电脑上发起的任务条数（不恢复，只读）
+  KERNEL_RUNS_RECOVERED: { level: "warn", fields: { count: "int", parked: "bool", "foreign?": "int" } },
   KERNEL_CHECKPOINT_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_SYNC_TIMER_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_REMINDER_TICK_FAILED: { level: "warn", fields: { ...ERR } },
@@ -128,6 +129,11 @@ export const EVENTS = {
   EXECUTOR_MARK_RECONCILING_FAILED: { level: "error", fields: { run: "id", ...ERR } },
   EXECUTOR_LEASE_LOST: { level: "warn", fields: { attempt: "id", status: "ident", ...ERR } },
   QUEUE_WORKFLOW_ERROR: { level: "error", fields: { run: "id", ...ERR } },
+  // 第 74 批 FX4（P0-1）：同事电脑上发起、经同步收到的任务不在这台电脑上执行或改写；at = 在哪一处被挡下
+  // 第 74 批 FX4：启动时删除修前同事电脑写进本机任务的运行事件（count = 删了几条；失败只记异常名）
+  KERNEL_FOREIGN_RUN_EVENTS_REMOVED: { level: "warn", fields: { count: "int" } },
+  KERNEL_FOREIGN_RUN_EVENTS_PURGE_FAILED: { level: "warn", fields: { ...ERR } },
+  QUEUE_FOREIGN_RUN_SKIPPED: { level: "warn", fields: { run: "id", at: ["enqueue", "drain", "executor", "event", "terminal"] } },
   TOOLS_LOCK_UNAVAILABLE: { level: "error", fields: { ...ERR } },
   TOOLS_TOOL_HIDDEN: { level: "error", fields: { tool: "ident" } },
   // 文书与表格修改工具的结果分布（V13 第 38 批；V16 第 41 批加表格逐格修改）：只记写入几处、各类定位失败几处，不记任何文字——用于查“改了很多次只写进几次”的原因

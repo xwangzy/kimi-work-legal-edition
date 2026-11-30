@@ -20,6 +20,11 @@ export function materialsCheck(m: any): Check {
   const label = "材料读取";
   if (!m || typeof m !== "object") return { label, ok: null, text: "不是任务产出（无材料读取记录）" };
   if (m.on_demand) {
+    // 第 74 批 FX4（P2-2）：任务在另一台电脑上执行，逐份读取记录只在那台电脑上（不随同步过来）——如实说，不写“已读 0 份”
+    if (m.elsewhere && typeof m.elsewhere === "object") {
+      const where = m.elsewhere.mine ? "你的另一台电脑" : `${typeof m.elsewhere.by_name === "string" && m.elsewhere.by_name ? m.elsewhere.by_name : "同事"}的电脑`;
+      return { label, ok: null, text: `没有勾选材料：任务在${where}上按需读取本事项的材料，逐份读取记录只在那台电脑上，这台电脑看不到读了哪几份` };
+    }
     if (!m.tracked) return { label, ok: null, text: "没有勾选材料：按需读取本事项的材料（这次任务没有逐份读取记录）" };
     const total = n(m.total);
     const read = n(m.read);

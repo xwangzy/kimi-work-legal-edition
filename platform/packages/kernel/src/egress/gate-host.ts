@@ -166,6 +166,8 @@ export interface GateAuthorizerDeps {
   exitMode?(): { code: string; message: string } | null;
   /** 内核为本任务担保过的文字（交回修改那一轮的提示，已只换已知名单；V16 第 41 批）：闸门对逐字出现的这一段只替换已知名单。 */
   knownOnlyTexts?(runId: string): readonly string[];
+  /** 第 74 批 FX4：本机设备编号——只放行这台电脑发起的任务的出站（同事电脑上发起的任务拒绝，foreign_run）。 */
+  selfDevice?: string | undefined;
 }
 
 /** 匿名事项编号：HMAC-SHA256(租户盐, 租户‖事项) 截 22 字符（闸门出站与事项匿名摘要上报同一口径；不能还原事项）。 */
@@ -185,7 +187,7 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
     const exit = d.exitMode?.();
     if (exit) return { ok: false, status: 403, reason: exit.code };
     if (req.purpose === "qa") return authorizeQa(d, claims, req);
-    const live = liveRunForClaims(d.db, claims, d.revoked);
+    const live = liveRunForClaims(d.db, claims, d.revoked, d.selfDevice);
     if (typeof live === "string") return { ok: false, status: 403, reason: live };
     if (live.matterId !== req.matterId) return { ok: false, status: 403, reason: "matter_mismatch" };
     const m = d.db.get<{ tenant_id: string; client_name: string | null; counterparty: string | null; confidentiality: string; consent_status: string; basis: string | null; basis_source: string | null; basis_ref: string | null; basis_notice_version: string | null; model_endpoint: string; policy_version: number; full_pseudonym: number; collab_scope: string }>(

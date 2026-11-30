@@ -30,6 +30,8 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 export interface LocalServerDeps {
   db: KernelDb;
   blobs: BlobStore;
+  /** 第 74 批 FX4：本机设备编号——工具端点只接受这台电脑发起的任务的令牌（同事电脑上发起的任务拒绝，foreign_run）。 */
+  selfDeviceId?: string | undefined;
   broker: ModelBroker;
   lawdb: Lawdb;
   /** 律所名称（对外修订稿署名的缺省，V14 第 39 批）。 */
@@ -123,7 +125,7 @@ export async function startLocalServer(deps: LocalServerDeps, opts: { host?: str
   const revoked = deps.revoked ?? { rids: new Set<string>(), jtis: new Set<string>() };
   /** 活性 + 令牌与任务记录一致；有效时返回任务记录派生的上下文（复审 N-01/N-03）。 */
   const requireLive = (claims: CapabilityClaims): LiveRun => {
-    const r = liveRunForClaims(db, claims, revoked);
+    const r = liveRunForClaims(db, claims, revoked, deps.selfDeviceId);
     if (typeof r === "string") throw new DomainError("cancelled", `任务令牌已失效：${r}`, 401);
     return r;
   };
