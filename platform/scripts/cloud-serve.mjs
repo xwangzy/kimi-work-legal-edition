@@ -64,7 +64,7 @@
  *              },   // console.staff_mfa（平台人员两步验证）已废弃（D-218）：出现只提示“已忽略”、不失败
  *   // 控制台、登录入口与 /v1/ops/* 对任意来源开放；安全靠 TLS + 账号密码 + 角色权限 + 登录限流与锁定 + 危险操作密码复核 + 访问审计（均在服务端）
  *   "clients": { "min_version": "0.2.0" },                                // 可选：客户端最低版本（首次启动导入状态，之后在控制台改）；低于它登录、注册、续期席位令牌回 426
- *                                                                         // 可选 "team_min_version": "0.13.0"（缺省即 0.13.0；只读配置、每次启动按它）：团队工作空间里低于它的客户端不签发席位令牌与中继凭据（426 client_upgrade_required）
+ *                                                                         // 可选 "team_min_version": "0.13.0"（缺省即 0.13.0；只读配置、每次启动按它）：团队工作空间里低于它的客户端不签发席位令牌与中继凭据（426 client_outdated，scope team）
  *   "usage_dir": "/srv/kwl-shared/usage",                                 // 可选：用量账本目录（缺省 <data_dir>/control-plane/usage）；一主多备时须放共享存储
  *   "sms": { "allow_dry_run": true },                                     // 控制面可选（第 62 批）：只给测试 / 联调部署——允许运营在控制台打开短信 dry-run（验证码随应答返回、不发短信）；
  *                                                                         //   缺省 false；ops.deployment 以 prod 开头时配 true 即拒绝启动。短信通道本身（赛邮云 AppID、AppKey、签名、模板）在控制台“注册管理”里配

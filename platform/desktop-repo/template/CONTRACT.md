@@ -30,7 +30,7 @@
 - 共享契约包：`packages/firm-trust`（入组与批准字节格式）、`seat-token`（席位令牌）、`keys`（签名原语）、`design-tokens`；
 - 控制面路径白名单：`packages/egress-gate/src/cp-relay.ts`（客户端只经出站闸门调用白名单内的路径）；
 - 模型别名：`legal/k3`、`legal/k2.6`（运营在控制台改别名指向的上游与型号，别名本身不改）；
-- 接口版本：`GET /v1/meta` 的 `api` 为 `kwl-cp/2`；云端可用 `clients.min_version` 要求客户端升级（426 `client_outdated`）。v1.9.0 起团队工作空间另按 `clients.team_min_version`（缺省 0.13.0）：低于它的电脑取席位令牌、中继凭据得 426 `client_upgrade_required`（+`min_version`）。
+- 接口版本：`GET /v1/meta` 的 `api` 为 `kwl-cp/2`；云端可用 `clients.min_version` 要求客户端升级（426 `client_outdated`）。v1.9.0 起团队工作空间另按 `clients.team_min_version`（缺省 0.13.0）：低于它的电脑取席位令牌、中继凭据得 426 `client_outdated`（+`min_version`、`scope: "team"`；客户端按 scope 说“团队共享需要 x.y.z 或更新的客户端：请升级”）。
 
 ## 4. 版本对应
 

@@ -404,10 +404,14 @@ export const SEAT_RATE_LIMITED_REASON = `${SEAT_RATE_LIMITED_TEXT}：取 AI 使�
 export const SEAT_PENDING_REASON = "席位令牌未取得或已失效（联网后自动续期）：经标准端点的推理与联网检索暂不可用";
 
 /** seatStep：控制面同步报告里 steps.seat 的值（如 "no_seat"、"seat_revoked"、"rate_limited"、"cp_unreachable"；没同步过为 null）。纯函数。 */
-export function seatBlockReason(seatStep: string | null | undefined): string {
+export function seatBlockReason(seatStep: string | null | undefined, outdated?: { min_version: string | null; team?: boolean } | null): string {
   if (seatStep === "no_seat") return SEAT_NONE_REASON;
-  // 第 74 批（SR3-P1-1）：团队工作空间要求更新的客户端——云端不再签发，等不来、重新登录也没用
-  if (seatStep === "client_upgrade_required") return `${teamUpgradeLead(null)}：这台电脑的客户端版本低于本团队要求，云端不再签发 AI 使用授权，请升级（重新登录不能解决；经标准端点的推理与联网检索暂不可用）`;
+  // 第 74 批（SR3-P1-1）：客户端版本低于要求（团队工作空间 scope = team）——云端不再签发，等不来、重新登录也没用
+  if (seatStep === "client_outdated" || seatStep === "client_upgrade_required") {
+    const v = outdated?.min_version ?? null;
+    const lead = outdated?.team || seatStep === "client_upgrade_required" ? teamUpgradeText(v) : clientOutdatedText(v);
+    return `${lead}（云端不再签发 AI 使用授权，重新登录不能解决；经标准端点的推理与联网检索暂不可用）`;
+  }
   if (seatStep === "seat_revoked") return SEAT_REVOKED_REASON;
   if (seatStep === "rate_limited") return SEAT_RATE_LIMITED_REASON;
   return SEAT_PENDING_REASON;
@@ -417,9 +421,12 @@ export function seatBlockReason(seatStep: string | null | undefined): string {
  * 第 74 批（QB-5）：问答取不到回答（闸门答“这台电脑暂时没有取得 AI 使用授权”）时，本机没有席位令牌的原因——没有名额、名额被收回、
  * 签发被限流各说各的；其余（还没同步、连不上）返回 null，照通用说法。纯函数。
  */
-export function seatQaReason(seatStep: string | null | undefined): string | null {
+export function seatQaReason(seatStep: string | null | undefined, outdated?: { min_version: string | null; team?: boolean } | null): string | null {
   if (seatStep === "no_seat") return `${SEAT_NONE_TEXT}；分到后这台电脑会自动取得，不用重新登录`;
-  if (seatStep === "client_upgrade_required") return `${teamUpgradeLead(null)}，这次没有取得回答：请升级（重新登录不能解决）`;
+  if (seatStep === "client_outdated" || seatStep === "client_upgrade_required") {
+    if (outdated?.team || seatStep === "client_upgrade_required") return `${teamUpgradeLead(outdated?.min_version ?? null)}，这次没有取得回答：请升级（重新登录不能解决）`;
+    return `${clientOutdatedText(outdated?.min_version ?? null)}（这次没有取得回答，重新登录不能解决）`;
+  }
   if (seatStep === "seat_revoked") return "你的名额已被收回，这次没有取得回答：请团队管理员在 设置 → 团队 里重新分配";
   if (seatStep === "rate_limited") return `${SEAT_RATE_LIMITED_TEXT}（不用重新登录），这次没有取得回答`;
   return null;

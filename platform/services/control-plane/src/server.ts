@@ -367,7 +367,7 @@ export interface ControlPlaneOptions {
   /** 客户端最低版本（clients.min_version）：首次启动导入状态，之后以状态里的为准（运营在控制台改）。 */
   /**
    * 第 74 批（v1.9.0，SR3-P1-1）：clients.team_min_version——团队工作空间（kind = team，含律所版）里低于它的客户端，不签发席位令牌与中继凭据
-   * （426 client_upgrade_required）；缺省 "0.13.0"（任务只在发起电脑执行自 0.13.0 起）。只读配置、不进状态（1.8.0 回滚不受影响），每次启动按配置。
+   * （426 client_outdated，scope = "team"）；缺省 "0.13.0"（任务只在发起电脑执行自 0.13.0 起）。只读配置、不进状态（1.8.0 回滚不受影响），每次启动按配置。
    */
   clients?: { min_version?: string | null; team_min_version?: string | null };
   /** 运营访问审计（每个通过鉴权的运营请求：先记“已请求”、记不进去即不执行，执行后补记结果）；缺省不记（开发与测试）。 */
@@ -1600,9 +1600,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
    */
   const teamClientBelow = (t: TenantRecord, d: DeviceRecord): boolean =>
     kindOf(t) === "team" && !(typeof d.client_version === "string" && CLIENT_VERSION_RE.test(d.client_version) && compareVersion(d.client_version, teamMinVersion) >= 0);
-  /** 不签发席位令牌与中继凭据：0.12.0 会在重启时接管并执行同步来的同事任务（费用记在它的席位上），FX4 只在 0.13.0 内核里生效。 */
+  /**
+   * 不签发席位令牌与中继凭据：0.12.0 会在重启时接管并执行同步来的同事任务（费用记在它的席位上），FX4 只在 0.13.0 内核里生效。
+   * 代码用旧客户端认识的 client_outdated（426 + min_version）：0.12.0 据此在发起任务、问答时提示“客户端版本过旧，请升级到 0.13.0 或以上”
+   * （按 e885a24f 核对：只记在这个工作空间内核的内存里、只挡经中软的 AI 任务与说法，不吊销、不清数据、不进退出模式；个人工作室是另一个内核，不受影响）。
+   * scope = "team" 让新客户端说“团队共享需要 x.y.z 或更新的客户端”。
+   */
   const teamVersionGate = (t: TenantRecord, d: DeviceRecord): void => {
-    if (teamClientBelow(t, d)) throw new CpError(426, "client_upgrade_required", `团队共享需要 ${teamMinVersion} 或更新的客户端：请升级`, { min_version: teamMinVersion });
+    if (teamClientBelow(t, d)) throw new CpError(426, "client_outdated", `团队共享需要 ${teamMinVersion} 或更新的客户端：请升级`, { min_version: teamMinVersion, scope: "team" });
   };
 
   /** 服务间凭据（网关、检索服务；G0 共享密钥，生产为 mTLS）。 */
