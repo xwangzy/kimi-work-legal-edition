@@ -45,6 +45,7 @@ import { docFindings, runDocIssues } from "./doc-reconcile.ts";
 import { scrubLocalPaths } from "../services/reply-local-paths.ts";
 import { materialRepealedPromptLine, materialRepealedReviewLines } from "../services/material-repealed.ts";
 import { onDemandMaterialsOf } from "../services/material-reads.ts";
+import { runIsLocal } from "../services/run-ownership.ts";
 import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
 
@@ -110,6 +111,11 @@ function taskModelArgs(deps: Pick<ExecutorDeps, "db" | "modelSpecOf">, runId: st
 export interface ExecutorDeps {
   db: KernelDb;
   blobs: BlobStore;
+  /**
+   * 第 74 批 FX4（P0-1）：本机设备编号。给出时执行器只执行、只改写这台电脑发起的任务——同事电脑上发起、经同步收到的任务
+   * 不执行、不写运行事件、不改状态（纵深防御：队列已不拉起它们）。未给出 = 不经同步的单机用例，全部按本机。
+   */
+  selfDeviceId?: string | undefined;
   broker: ModelBroker;
   agentClient: AgentClient;
   /** 第 66 批：任务所选模型的能力与上下文窗口（取自云端模型目录；随 startRun 下发给助手宿主生成引擎配置）。 */
@@ -207,8 +213,18 @@ function attemptSeqOffset(db: KernelDb, runId: string, attemptId: string | null)
   return Math.max(0, n - 1) * ATTEMPT_SEQ_SPAN;
 }
 
+/** 第 74 批 FX4：这个任务是不是这台电脑发起的（未给本机设备编号时按本机）。 */
+function ownsRun(deps: ExecutorDeps, runId: string): boolean {
+  return !deps.selfDeviceId || runIsLocal(deps.db, runId, deps.selfDeviceId);
+}
+
 function appendEvent(deps: ExecutorDeps, runId: string, attemptId: string | null, seq0: number, type: string, payload: Record<string, unknown>): void {
   const { db, signer } = deps;
+  // 同事电脑上发起的任务：运行事件只由发起它的电脑写（写了也会被同事电脑拒收；第 74 批 FX4）
+  if (!ownsRun(deps, runId)) {
+    slog.event("QUEUE_FOREIGN_RUN_SKIPPED", { run: runId, at: "event" });
+    return;
+  }
   const seq = seq0 + attemptSeqOffset(db, runId, attemptId);
   if (!signer) {
     db.run(`INSERT OR IGNORE INTO run_events (run_id, attempt_id, seq, type, payload) VALUES (?,?,?,?,?)`, [
@@ -2885,6 +2901,11 @@ class RunTerminal extends Error {
  */
 async function markTerminal(deps: ExecutorDeps, runId: string, status: "failed" | "cancelled" | "timed_out" | "expired", err: unknown): Promise<void> {
   const db = deps.db;
+  // 同事电脑上发起的任务：状态以发起它的电脑为准，这里不收尾（第 74 批 FX4）
+  if (!ownsRun(deps, runId)) {
+    slog.event("QUEUE_FOREIGN_RUN_SKIPPED", { run: runId, at: "terminal" });
+    return;
+  }
   const message = (err as Error)?.message?.slice(0, 500) ?? null;
   try {
     // 复审 R-05：reconciling 只能经人工对账（runs.reconcile）迁出，执行器的终态迁移不改写它
@@ -2918,7 +2939,10 @@ async function markTerminal(deps: ExecutorDeps, runId: string, status: "failed" 
  * 按“过期”收尾（预留点数释放、终态事件留痕），可重新发起；不静默拉起（人的决策点不得自动越过）。
  */
 export async function expireOrphanedAgentWaits(deps: ExecutorDeps): Promise<string[]> {
-  const rows = deps.db.all<{ run_id: string }>(`SELECT run_id FROM runs WHERE status IN ('waiting_approval','waiting_input') AND scenario = 'a1.agent_task'`, []);
+  // 第 74 批 FX4：只收尾这台电脑发起的任务——同事电脑上发起的任务等的是他电脑上的确认与提问，这台电脑重启与它无关
+  const rows = deps.db
+    .all<{ run_id: string }>(`SELECT run_id FROM runs WHERE status IN ('waiting_approval','waiting_input') AND scenario = 'a1.agent_task'`, [])
+    .filter((r) => ownsRun(deps, r.run_id));
   for (const r of rows) {
     await markTerminal(deps, r.run_id, "expired", new Error("内核重启：等待中的确认与提问只在 Agent 宿主内存中，无法恢复；任务已过期，可重新发起"));
   }
@@ -2943,6 +2967,10 @@ export function verifyOfficeArtifact(filename: string, read: () => Buffer): void
 /** F6：副作用结果不明 → reconciling（人工对账；不重跑、不结算、保留预留点数直至对账结论）。 */
 function markReconciling(deps: ExecutorDeps, runId: string, err: Error): void {
   const db = deps.db;
+  if (!ownsRun(deps, runId)) {
+    slog.event("QUEUE_FOREIGN_RUN_SKIPPED", { run: runId, at: "terminal" });
+    return;
+  }
   try {
     // CAS：只从 running / recovering 迁入（状态机允许的源），已在终态的任务不改写
     db.run(`UPDATE runs SET status = 'reconciling', status_version = status_version + 1, updated_at = ?, terminal_reason = ? WHERE run_id = ? AND status IN ('running','recovering')`, [
@@ -2963,6 +2991,11 @@ export function createLegalWorkflow(deps: ExecutorDeps) {
     const c: Ctx = { ...ctx, deps };
     const runId = ctx.runId;
     let attemptId: string | null = null;
+    // 第 74 批 FX4（P0-1）：同事电脑上发起的任务不在这里执行——不起尝试、不发模型请求、不写事件（纵深防御：队列已不拉起它们）
+    if (!ownsRun(deps, runId)) {
+      slog.event("QUEUE_FOREIGN_RUN_SKIPPED", { run: runId, at: "executor" });
+      return;
+    }
     try {
       // start 不检查点（可重入：断电恢复后须重新插入尝试并推进状态）
       const started = await stepStart(c, runId);

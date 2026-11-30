@@ -458,6 +458,7 @@ export class KernelGate {
       exitMode: () => gov.exitMode(),
       ...(this.d.preauth ? { preauth: this.d.preauth } : {}),
       knownOnlyTexts: (rid) => this.vouched.get(rid) ?? [],
+      ...(this.d.deviceId ? { selfDevice: this.d.deviceId } : {}),
     });
     const approvals = this.d.approvals;
     const t0 = Date.now();

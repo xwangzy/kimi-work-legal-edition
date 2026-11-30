@@ -8,7 +8,7 @@
  * | 幂等 | 工具操作以「任务 ID + 步骤 + 输入 hash」为键（executor 内）；成果写入以内容 hash 去重 |
  * | 取消与急停 | 协作式：每步前检查权威状态；取消后不再批准新动作（Agent 急停另经任务令牌撤销） |
  * | 预算 | 入队预留、成功结算、失败/取消释放（executor 内） |
- * | 归属 | 任务由发起它的主机执行；事件同步后其他成员可见（同步在 G0 第 5–6 周） |
+ * | 归属 | 任务由发起它的主机执行；事件同步后其他成员可见（同步在 G0 第 5–6 周）。第 74 批 FX4：同事电脑上同步来的任务不恢复、不入队、不执行（isLocalRun） |
  *
  * 崩溃恢复：内核启动时把中断的（running/queued）任务重新排队；被中断的尝试标记
  * interrupted，新尝试从检查点续跑（已完成步骤不重放）。步骤至少执行一次，步骤函数
@@ -59,10 +59,16 @@ export class TaskQueue {
   private onSettle: ((runId: string) => void) | null = null;
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
+  /**
+   * 第 74 批 FX4（P0-1）：任务是不是这台电脑发起的（services/run-ownership.ts）。团队共享事项里同事的任务随同步到这台电脑、
+   * 状态可能是 running——它只在发起它的电脑上执行；这里不恢复、不入队、不拉起。未给出 = 全部按本机（不经同步的单机用例）。
+   */
+  private readonly isLocalRun: (runId: string) => boolean;
 
-  constructor(db: KernelDb, opts: { concurrency?: number } = {}) {
+  constructor(db: KernelDb, opts: { concurrency?: number; isLocalRun?: (runId: string) => boolean } = {}) {
     this.db = db;
     this.concurrency = Math.max(1, opts.concurrency ?? 2);
+    this.isLocalRun = opts.isLocalRun ?? (() => true);
   }
 
   register(name: string, fn: WorkflowFn): void {
@@ -82,6 +88,11 @@ export class TaskQueue {
   enqueue(runId: string): void {
     if (this.stopped) return;
     if (this.running.has(runId) || this.pending.some((p) => p.runId === runId)) return;
+    // 同事电脑上发起的任务：只读，不在这台电脑上执行（第 74 批 FX4）
+    if (!this.isLocalRun(runId)) {
+      slog.event("QUEUE_FOREIGN_RUN_SKIPPED", { run: runId, at: "enqueue" });
+      return;
+    }
     this.pending.push({ runId });
     this.kick();
   }
@@ -92,6 +103,8 @@ export class TaskQueue {
    * queued/recovering 重新入队；waiting_* 与 budget_paused 是人的决策点，保持原状等人处理。
    * start=false（退出模式下启动；v9 阶段 6 复核 S6-B34）：只做状态迁移、不入队——任务暂停，退出模式解除后由 resumeParked 入队
    * （不再调用 recover：那会把解除之后新起的尝试也标成中断）。
+   * 第 74 批 FX4（P0-1）：只恢复这台电脑发起的任务——同事电脑上发起、经同步收到的任务保持原状（状态以发起电脑为准，只读显示），
+   * 不改状态、不入队、不计入返回的条数。
    */
   recover(o: { start?: boolean } = {}): number {
     const interrupted = this.db.all<{ attempt_id: string }>(`SELECT attempt_id FROM attempts WHERE status = 'running'`, []);
@@ -108,6 +121,7 @@ export class TaskQueue {
     );
     let n = 0;
     for (const r of stuck) {
+      if (!this.isLocalRun(r.run_id)) continue;
       if (r.status === "running") {
         this.db.run(`UPDATE runs SET status = 'recovering', status_version = status_version + 1, updated_at = ? WHERE run_id = ? AND status = 'running'`, [
           new Date().toISOString(),
@@ -144,6 +158,12 @@ export class TaskQueue {
       const run = this.db.get<{ status: string; scenario: string }>(`SELECT status, scenario FROM runs WHERE run_id = ?`, [runId]);
       if (!run || (run.status !== "queued" && run.status !== "recovering")) {
         this.pending.splice(i, 1);
+        continue;
+      }
+      // 拉起前再核一次归属（入队之后才经同步认出是同事的任务时，同样不在这里执行）
+      if (!this.isLocalRun(runId)) {
+        this.pending.splice(i, 1);
+        slog.event("QUEUE_FOREIGN_RUN_SKIPPED", { run: runId, at: "drain" });
         continue;
       }
       const local = LOCAL_SCENARIOS.has(run.scenario);
