@@ -1160,7 +1160,16 @@ function activationPanel(t, d, reload) {
       "div",
       { class: "stack-sm" },
       t.root_enrolled
-        ? note("已完成开通：负责人已在电脑上用开通码开通（律所根已登记）。")
+        ? d.activation_reset?.allowed
+          ? h(
+              "div",
+              { class: ["banner", "warn"] },
+              icon("alert"),
+              // 第 74 批（QB-7）：律所根已登记、却没有任何管理员账号——负责人多半是在登录页“使用开通码”开通的（那台电脑上没有账号），律所卡在这一步
+              h("span", { class: "spacer" }, "律所根已登记，但这家律所还没有任何管理员账号：负责人多半在登录页“使用开通码”开通、没有注册账号，同码、新码都用不了。由客户运营“重置开通”后，开通专员重发创始开通码，负责人在注册页填码注册即可。"),
+              btn("重置开通…", () => resetActivation(t, reload), { size: "sm", kind: "danger", disabled: !can("tenant.manage"), title: needs("tenant.manage") }),
+            )
+          : note("已完成开通：负责人已在电脑上用开通码开通（律所根已登记）。")
         : t.status === "terminated"
           ? note("订阅已终止：开通码都不能再用来开通（终止时没用过的码会一并作废）。")
           : h(
@@ -1208,6 +1217,27 @@ function activationPanel(t, d, reload) {
     ),
     { flush: false, actions: t.status === "terminated" || t.root_enrolled ? null : [can("activation.issue") ? null : h("span", { class: "muted small" }, "由开通专员发"), btn(open.length ? "重发开通码…" : "发创始开通码…", () => issueFounder(t, reload), { size: "sm", kind: !open.length && can("activation.issue") ? "primary" : undefined, disabled: !can("activation.issue"), title: can("activation.issue") ? undefined : "由开通专员发：与客户运营职责分离" })] },
   );
+}
+/**
+ * 第 74 批（QB-7）：重置开通——只对“律所根已登记、没有任何管理员账号”的律所（服务端同样核对）；危险操作：输入客户编号确认，并要复核身份（api.js 遇 reauth_required 弹复核框）。
+ * 新的创始开通码仍由开通专员发（职责分离不变）。
+ */
+async function resetActivation(t, reload) {
+  const ok = await confirmAction({
+    title: "重置开通",
+    danger: true,
+    lead: h("p", {}, `${t.name ?? t.tid}：律所根已登记，但没有任何管理员账号。`),
+    consequences: [
+      `撤下已登记的律所根，以及它签发的 ${t.devices ?? 0} 台电脑的登记（那些电脑上没有账号，本来就用不了 AI）；`,
+      "收回没有账号的成员占着的名额，作废还没用的开通码与待批准的入组申请；",
+      "律所回到“待开通”：由开通专员重发创始开通码，负责人在客户端注册页填码注册；记入这家客户的操作记录。",
+    ],
+    typeToConfirm: t.tid,
+    typeLabel: "再输入一次客户编号以确认：",
+    confirmLabel: "重置开通",
+    run: () => api.post(`${api.T(t.tid)}/activation-reset`, { confirm: t.tid }),
+  });
+  if (ok) (toast("已重置开通：请开通专员重发创始开通码"), reload());
 }
 /** 多张待使用的开通码只保留最新一张（逐张作废，失败的列出） */
 async function keepNewest(t, open, reload) {
@@ -1304,6 +1334,7 @@ const ACTION_LABEL = {
   "activation.issue": "发创始开通码",
   "activation.revoke": "作废开通码",
   "activation.redeem": "使用开通码",
+  "tenant.activation_reset": "重置开通",
   "invitation.create": "发成员邀请",
   "invitation.revoke": "作废成员邀请",
   "join.request": "新电脑申请（待批准）",

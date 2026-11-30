@@ -592,6 +592,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (authState === "reconfirm") return NOTICE_RECONFIRM_REASON;
     if (level === "L3a" && matter.model_endpoint === "standard" && !l3aAllowed) return "敏感事项（L3a）经标准端点推理须由律所管理员放开（或改用律所私有端点）";
     if (matter.model_endpoint === "standard" && deps.governance?.mode === "control_plane" && !deps.governance.seatToken()) {
+      // 第 74 批（QB-5）：顺带立即再取一次席位（不等；节流 10 秒）——管理员刚分配了名额，律师再点一次即可发起
+      void deps.controlPlane?.seatHint?.().catch(() => false);
       // 第 55 批 K3：席位用完 / 被收回时说清找谁、做什么（原因码取最近一次同步“取席位令牌”那一步）
       return seatBlockReason(deps.controlPlane?.lastSync?.steps?.seat ?? null);
     }
@@ -4420,6 +4422,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "control_plane.status": () => ({
       ...(deps.governance?.status() ?? { mode: "local_dev" }),
       last_sync: deps.controlPlane?.lastSync ?? null,
+      // 第 74 批（QB-5）：取席位令牌在等什么（还没有名额 / 被限流、下次再看的时刻）；不在等为 null
+      seat_wait: deps.controlPlane?.seatWaitState?.() ?? null,
     }),
     "control_plane.sync": async () => {
       if (!deps.controlPlane || !deps.governance) return { mode: "local_dev", edition, note: edition === "trial" ? "试用版：不连接中软服务" : "开发形态：律所策略取本机配置项，不检查许可" };
@@ -6914,6 +6918,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     }
     const at = new Date();
     rosterMem = { tid: id.tenantId, at: at.getTime(), fetched_at: at.toISOString(), members, live: true };
+    // 第 74 批（QB-5）：名单显示本人“有名额”而本机还没有席位令牌（管理员刚分配）——立即再取一次席位，不等下一次同步
+    if (members.find((m) => m.user_id === id.userId)?.seat === true && deps.governance?.mode === "control_plane" && !deps.governance.seatToken()) void deps.controlPlane?.seatHint?.().catch(() => false);
     try {
       writeRosterCache(keyctx.keysDir, id.tenantId, members, at);
     } catch (e) {

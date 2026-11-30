@@ -7,13 +7,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { SEAT_NONE_REASON, SEAT_PENDING_REASON, SEAT_REVOKED_REASON, seatBlockReason } from "../src/account-session.ts";
 
-test("no_seat → 席位已用完，联系管理员释放或增购", () => {
+test("no_seat → 还没有分到名额，请团队管理员分配（用满时先释放）；第 74 批 QB-5 起不说“登录已失效”", () => {
   const r = seatBlockReason("no_seat");
   assert.equal(r, SEAT_NONE_REASON);
-  assert.match(r, /本所席位已用完/);
-  assert.match(r, /律所管理员/);
-  assert.match(r, /释放闲置席位或增购席位/);
-  assert.doesNotMatch(r, /席位令牌/);
+  assert.match(r, /^还没有分到名额：请团队管理员在 设置 → 团队 里分配/);
+  assert.match(r, /释放不用的名额/);
+  assert.match(r, /不用重新登录/);
+  assert.doesNotMatch(r, /席位令牌|登录已失效/);
 });
 
 test("seat_revoked → 席位被收回；其余（网络、未同步）仍是“联网后自动续期”", () => {

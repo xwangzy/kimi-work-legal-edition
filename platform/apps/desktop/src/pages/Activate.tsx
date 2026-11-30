@@ -13,7 +13,7 @@ import { AuthCard, AuthPage, AuthPrivacy, MetaGate } from "../components/AuthShe
 import { PasswordField } from "../components/PasswordField.tsx";
 import { LoginMethodTabs, SmsCodeFields, useLoginMethod, useRegistrationMetaState } from "../components/SmsCodeFields.tsx";
 import { setAsideAutoOpen, setAsideNotice } from "../lib/activate-text.ts";
-import { accountWho, maskPhoneTight, passwordIdOk, checkPassword, codeLengthOk, dayLabel, deviceLine, emailLooksValid, nameLooksValid, notRegisteredActions, phoneLooksValid, phoneNotRegistered, registerCodeHint, registerCodeLengthOk, registrationFields, resetNextText, roleLabel, saveLoginMethod, smsCodeLooksValid, waitApprovalLead, type AccountDevice, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
+import { accountWho, maskPhoneTight, passwordIdOk, checkPassword, codeLengthOk, dayLabel, deviceLine, emailLooksValid, nameLooksValid, needsAccountFor, notRegisteredActions, phoneLooksValid, phoneNotRegistered, registerCodeHint, registerCodeLengthOk, registrationFields, resetNextText, roleLabel, saveLoginMethod, smsCodeLooksValid, waitApprovalLead, type AccountDevice, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
 import { fmtTime } from "../lib/labels.ts";
 import { DeviceLimitList } from "../components/DeviceLimitList.tsx";
 import { ResetPasswordForm } from "../components/AccountPanel.tsx";
@@ -273,6 +273,8 @@ function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfi
   const [done, setDone] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<Blocked | null>(null);
   const [hold, setHold] = useState<SmsHold | null>(null);
+  // 第 74 批（QB-7）：“使用开通码”遇到要求账号登录的律所——带着这个码到注册页（码在注册的同一步里用）
+  const [codeForRegister, setCodeForRegister] = useState("");
   const stuck = (t: string) => {
     setDone(null);
     if (view === "restore") setView("login");
@@ -460,7 +462,7 @@ function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfi
         </MetaGate>
       )}
       {view === "register" && (
-        <MetaGate state={metaState}>{(meta) => <RegisterForm meta={meta} email={email} setEmail={setEmail} phone={phone} setPhone={setPhone} err={err} setErr={setErr} onResult={outcome} onLogin={() => go("login")} />}</MetaGate>
+        <MetaGate state={metaState}>{(meta) => <RegisterForm meta={meta} email={email} setEmail={setEmail} phone={phone} setPhone={setPhone} err={err} setErr={setErr} onResult={outcome} onLogin={() => go("login")} code0={codeForRegister} key={codeForRegister || "plain"} />}</MetaGate>
       )}
       {view === "forgot" && (
         <MetaGate state={metaState}>
@@ -481,6 +483,10 @@ function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfi
       {view === "code" && <EnterCode onPending={onPending} onFounder={(t) => {
             setDone(t);
             void waitForActivated(stuck, LANDING);
+          }} onNeedAccount={(code, message) => {
+            setCodeForRegister(code);
+            go("register");
+            setNote(message || NEEDS_ACCOUNT_NOTE);
           }} failed={err} onBack={() => go("login")} />}
       {/* 第 69 批第二轮：“使用开通码 / 从备份恢复”只在登录与凭码页出现（注册、找回时用不上，也让各卡同高） */}
       {(view === "login" || view === "code") && alt}
@@ -645,11 +651,12 @@ function LoginForm(p: {
  * 原来一屏七个输入框 + 复选框 + 三段说明小字（“不勾选即自助注册试用的个人工作室，本机为第一台电脑”“凭码注册时律所以码对应的为准”……），
  * 在 900 高的窗口里放不下；这些说明要么显而易见、要么在用到时才有意义，按需出现或删去。
  */
-function RegisterForm(p: { meta: RegistrationMeta | null; email: string; setEmail: (v: string) => void; phone: string; setPhone: (v: string) => void; err: string; setErr: (v: string) => void; onResult: (r: any) => void; onLogin: () => void }) {
+function RegisterForm(p: { meta: RegistrationMeta | null; email: string; setEmail: (v: string) => void; phone: string; setPhone: (v: string) => void; err: string; setErr: (v: string) => void; onResult: (r: any) => void; onLogin: () => void; code0?: string }) {
   const [pw, setPw] = useState("");
   const [name, setName] = useState("");
   const [org, setOrg] = useState("");
-  const [code, setCode] = useState("");
+  // 第 74 批（QB-7）：从“使用开通码”转来时码已填好（码框展开）
+  const [code, setCode] = useState(p.code0 ?? "");
   // 第 63 批：手机号由开通页持有（验证码登录发现没注册时带过来）
   const { phone, setPhone } = p;
   const [smsCode, setSmsCode] = useState("");
@@ -660,7 +667,7 @@ function RegisterForm(p: { meta: RegistrationMeta | null; email: string; setEmai
   const [step, setStep] = useState<1 | 2>(phoneStep ? 1 : 2);
   const [skippedPhone, setSkippedPhone] = useState(false);
   // 云端要求凭码注册时码框常显；否则收在“律所名称或邀请码”里
-  const [more, setMore] = useState(f.code === "required");
+  const [more, setMore] = useState(f.code === "required" || !!p.code0);
   const codeOn = f.code === "required" || (more && code.trim() !== "");
   const codeLen = code.replace(/[^0-9A-Z]/g, "").length;
   const phoneOn = !skippedPhone && (f.phone === "required" || (f.phone === "optional" && phone.trim() !== ""));
@@ -882,8 +889,15 @@ function BlockedView({ b, onBack, onUnbind, onSignout }: { b: Blocked; onBack: (
   );
 }
 
-/** 直接输入开通码或邀请码（第 13 批原流程，第 44 批起为次要入口）。 */
-function EnterCode({ onPending, onFounder, failed, onBack }: { onPending: (s: Status) => void; onFounder: (t: string) => void; failed: string; onBack: () => void }) {
+/** 第 74 批（QB-7）：“使用开通码”转到注册页时的说明（内核没给说明时用）。 */
+const NEEDS_ACCOUNT_NOTE = "这家律所要用账号登录：请在这里注册账号，开通码已帮你填好，注册完成即开通（码没有用掉）。";
+
+/**
+ * 直接输入开通码或邀请码（第 13 批原流程，第 44 批起为次要入口）。
+ * 第 74 批（QB-7）：要求账号登录的律所（运营开通的律所版缺省如此）不在这里用码——云端答 account_required、码不认领不消耗，
+ * 转到注册页并带上这个码（原来在这里直接开通，律所根登记在一台没有账号的电脑上，落到“你已退出登录”，律所卡死）。
+ */
+function EnterCode({ onPending, onFounder, onNeedAccount, failed, onBack }: { onPending: (s: Status) => void; onFounder: (t: string) => void; onNeedAccount: (code: string, message: string) => void; failed: string; onBack: () => void }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(failed);
@@ -897,6 +911,7 @@ function EnterCode({ onPending, onFounder, failed, onBack }: { onPending: (s: St
       if (r.kind === "founder") onFounder(`已为「${r.firm?.name ?? "本所"}」激活，正在打开…`);
       else onPending({ mode: "member_pending", firm: r.firm, member: r.member, check_code: r.check_code, requested_at: new Date().toISOString() });
     } catch (e) {
+      if (needsAccountFor(e)) return onNeedAccount(code, NEEDS_ACCOUNT_NOTE);
       setErr((e as Error).message || "激活没有完成，请稍后重试");
     } finally {
       setBusy(false);

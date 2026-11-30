@@ -47,6 +47,8 @@ export const EVENTS = {
   KERNEL_CONTENT_KEYS_DEV_DROPPED: { level: "warn", fields: { n: "int" } },
   /** 开通与成员入组（第 13 批）：只记发生了什么，不记码、律所或成员。 */
   KERNEL_ONBOARDING_REDEEM_FAILED: { level: "warn", fields: {} },
+  // 第 74 批（QB-7）：律所要求账号登录，开通码转去注册页（码没有用掉）
+  KERNEL_ONBOARDING_REDEEM_NEEDS_ACCOUNT: { level: "info", fields: {} },
   KERNEL_ONBOARDING_ACTIVATED: { level: "info", fields: {} },
   KERNEL_ONBOARDING_JOIN_REQUESTED: { level: "info", fields: {} },
   KERNEL_ONBOARDING_JOINED: { level: "info", fields: {} },
@@ -103,6 +105,8 @@ export const EVENTS = {
   KERNEL_CP_SYNC: { level: "info", fields: { ms: "ms", register_ms: "ms", "docs_ms?": "ms", "seat_ms?": "ms", ok: "bool", register_ok: "bool", seat: ["accepted", "unchanged", "valid", "skipped", "rejected", "error", "none"], first: "bool" } },
   // 第 72 批：这个内核进程第一次持有有效席位令牌（AI 从此可用）；since_boot_ms = 内核进程启动以来
   KERNEL_AI_READY: { level: "info", fields: { since_boot_ms: "ms" } },
+  // 第 74 批（QB-5）：只取席位的重试（还没分到名额时按退避、名单显示有名额或问答时立即）
+  KERNEL_CP_SEAT_RETRY: { level: "info", fields: { seat: ["accepted", "unchanged", "valid", "skipped", "rejected", "error", "none"], ok: "bool" } },
   KERNEL_RUNS_RECOVERED: { level: "warn", fields: { count: "int", parked: "bool" } },
   KERNEL_CHECKPOINT_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_SYNC_TIMER_FAILED: { level: "warn", fields: { ...ERR } },

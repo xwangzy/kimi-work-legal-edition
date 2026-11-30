@@ -32,7 +32,7 @@ import { resolveIdentity, taskTokenKey, type Identity } from "./identity.ts";
 import { startEarlyDigest } from "./egress/runtime-digest.ts";
 import { accountMetaOf, readAccountMeta, writeAccountMeta, type AccountMeta } from "./services/workspaces.ts";
 import { applyStagedJoin, applyStagedRecovery, configureSecretSealing, ensureFirmIdentity, ensureDevice, getFirmRootPrivateKey, keysDirOf } from "./devices.ts";
-import { onboardingStateText } from "./account-session.ts";
+import { onboardingStateText, seatQaReason } from "./account-session.ts";
 import { accountErrorText, dropAccountSession, dropLoginRequired, maskedPhoneOrNull, modelRejectionProblem, readAccountSession, readLoginRequired, writeAccountSession, writeLoginRequired, type AccountSessionFile } from "./account-session.ts";
 import { allocateWorkspace, findProfile, listProfiles, profileScopeId, validHandoff, writeProfile, type ProfileHandoff } from "./profiles.ts";
 import { writeActivationFile } from "./services/onboarding.ts";
@@ -1025,6 +1025,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       const req = { model: route.alias, messages: input.messages, stream: true, ...thinkingParams(route, input.deep) };
       // 第 71 批第三轮：律师点“停止”时不再产出，并关闭上游连接（abortableChunks 调用源迭代器 return()）
       if (route.provider === "mock") return collectStreamText(abortableChunks((await mockProvider.chatStream(route, req)).chunks, input.signal), input.onDelta, input.onReasoning);
+      // 第 74 批（QB-5）：本机没有席位令牌（还没分到名额、刚分到还没取）时先立即取一次（至多等 4 秒、节流 10 秒）——管理员刚分配了名额，律师一问即可用
+      if (governance.mode === "control_plane" && !governance.seatToken() && !governance.exitMode()) await controlPlaneRef.current?.seatHint({ wait: true, waitMs: 4_000 }).catch(() => false);
       const meta = { nonce: randomUUID(), clientIdempotencyId: `qa_${randomUUID()}`, task: { tid: input.tenantId, uid: input.userId, mid: "qa", rid: input.conversationId }, routePrefix: `/q/${encodeURIComponent(input.conversationId)}` };
       return collectStreamText(abortableChunks((await qaGate.chatStream(route, req, meta)).chunks, input.signal), input.onDelta, input.onReasoning);
     },
@@ -1033,6 +1035,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     onProgress: (streamId, p, conversationId) => broadcastRef.current?.({ type: "chat.progress", stream_id: streamId, phase: p.phase, thought_chars: p.thought_chars, ...(conversationId ? { conversation_id: conversationId } : {}) }),
     // 不选时用不用深度思考：缺省快速回答；ZR_QA_THINKING=on 恢复为深度思考
     defaultDeep: env.ZR_QA_THINKING === "on",
+    // 第 74 批（QB-5）：取不到回答时，本机没有席位令牌的原因（没有名额 / 被收回 / 被限流）照实说，不说成“登录已失效”
+    seatReason: () => (governance.mode === "control_plane" && !governance.seatToken() ? seatQaReason(controlPlaneRef.current?.lastSync?.steps.seat ?? null) : null),
   });
 
   /** 清理一个事项的本机 Agent 数据（关闭引擎、删除会话、事件日志、工作区与材料快照），再删除本机的事项工作区密钥。有进行中任务时抛错。 */
