@@ -176,6 +176,10 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   const cursor = useRef(0);
   const inflight = useRef(false);
   const terminal = TERMINAL_STATUSES.includes(status);
+  // 第 74 批 FX4（P0-1）：同事电脑上发起的任务（团队共享事项）——进度与结果照常显示；取消、停止、重新运行、回答、批准、对账、追问
+  // 都在发起它的那台电脑上（内核同样拒收），这里收起这些入口、写明在谁的电脑上
+  const foreign = !!run?.foreign;
+  const foreignWhere = run?.on_my_other_device ? "你的另一台电脑" : `${typeof run?.by_name === "string" && run.by_name ? run.by_name : "同事"}的电脑`;
   // 结果与之前某次任务逐字相同、沿用了那次的文件（第 27 批，走查 W-5）：不再只写“成果 0”
   const reused = artifacts.length === 0 ? reusedArtifacts(events) : [];
   // 本任务的成果名用本任务的名字补（第 27 批走查：执行页取成果的接口不带任务名，没有内容标题的助手草稿仍显示“助手草稿”）
@@ -751,7 +755,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
               {/* 整个任务的已用时间（第 51 批：真实计时，不画进度；律师最长、最频繁的等待在这里） */}
               {status !== "queued" && run?.created_at && <RunElapsed since={run.created_at} />}
             </div>
-            {retryStoppable(pv) && run && (
+            {retryStoppable(pv) && run && !foreign && (
               <div className="banner-actions">
                 <ConfirmButton
                   label="停止，稍后再试"
@@ -804,8 +808,8 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
             <span className="muted">（{fmtShortTime(op.created_at)}）</span>
           </span>
           <span className="reconcile-actions">
-            <button className="btn-ghost" disabled={busy} onClick={() => void reconcile(op, "applied")}>已完成</button>
-            <button className="btn-ghost" disabled={busy} onClick={() => void reconcile(op, "not_applied")}>未完成</button>
+            {!foreign && <button className="btn-ghost" disabled={busy} onClick={() => void reconcile(op, "applied")}>已完成</button>}
+            {!foreign && <button className="btn-ghost" disabled={busy} onClick={() => void reconcile(op, "not_applied")}>未完成</button>}
           </span>
         </div>
       ))}
@@ -828,7 +832,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
         </ul>
       )}
       {run?.terminal_reason && !issues.some((s) => s.title === String(run.terminal_reason) || s.detail === String(run.terminal_reason)) && <p className="muted">{String(run.terminal_reason)}</p>}
-      {status === "failed" && run && (
+      {status === "failed" && run && !foreign && (
         <div className="card-actions">
           <button className="btn-primary" disabled={busy} onClick={() => void retry()}>
             重新运行
@@ -981,7 +985,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   );
   // 复核建议（D-223）：只有建议时没有自动修改；必须改没落实或没改完的同样列出。逐条勾选后复用追问链路发出修改指示
   // （带 review_apply：这一轮不再另做复核与自动修改）。只有能追问的人（本人、事项未归档）看得到
-  const canFollowUp = run?.scenario === "a1.agent_task" && !!run?.is_mine && (matter?.lifecycle ?? "active") === "active" && (status === "succeeded" || status === "partial");
+  const canFollowUp = run?.scenario === "a1.agent_task" && !!run?.is_mine && !foreign && (matter?.lifecycle ?? "active") === "active" && (status === "succeeded" || status === "partial");
   const reviewHead = pendingReview
     ? pendingReview.mode === "suggestions"
       ? `复核建议 ${pendingReview.items.length} 条（未自动修改）`
@@ -1074,7 +1078,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                     ))}
                     {/* 没勾材料时 requested 为 0：不写“已读 0/0 份”（第 71 批 D1；实际读了几份见复核页“系统已核对”） */}
                     {loaded && Number(loaded.requested) > 0 && <div className="muted">已读 {loaded.loaded}/{loaded.requested} 份{loaded.failed ? `，${loaded.failed} 份读不了（已列出，可换成 Word 或 PDF）` : ""}。</div>}
-                    <div className="muted">在这台电脑上处理 · 原件不会被修改 · 结果都是草稿</div>
+                    <div className="muted">{foreign ? `在${foreignWhere}上处理` : "在这台电脑上处理"} · 原件不会被修改 · 结果都是草稿</div>
                   </div>
                 )}
               </span>
@@ -1082,7 +1086,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
               )}
             </div>
           </div>
-          {!terminal && run && (
+          {!terminal && run && !foreign && (
             // 误点可撤回（UIUX 增量评审 R-10）；危险操作红字描边、原位二次确认（Y4 V-5，复核 S7B-04）
             <ConfirmButton
               label="取消任务"
@@ -1114,6 +1118,13 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
           ) : (
             String(run.goal ?? run.input_snapshot.goal).replace(/\s+/g, " ").trim().length > 30 && <div className="goal-bubble">{renderTokens(String(run.goal ?? run.input_snapshot.goal), tokenMap)}</div>
           ))}
+        {foreign && (
+          <div className="banner banner-gray run-foreign-note" role="note">
+            {run?.on_my_other_device ? "这是你在另一台电脑上发起的任务" : `这是${typeof run?.by_name === "string" && run.by_name ? run.by_name : "同事"}在自己的电脑上发起的任务`}：这里只显示进度与结果，随同步更新。
+            {!terminal && (status.startsWith("waiting") ? `正在等${run?.on_my_other_device ? "你在那台电脑上" : `${run?.by_name || "同事"}在自己的电脑上`}确认或回答。` : "")}
+            取消、回答、重新运行都在{foreignWhere}上操作。
+          </div>
+        )}
         {doneLayout ? (
           <>
             {/* V18 A1：结束后“结果在上、过程收起”。①哪里出了问题（部分完成、失败、取消时）②结论 ③交付文件 ④下一步；过程收成一行 */}
@@ -1197,7 +1208,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
             {nextEl}
           </>
         )}
-        {run?.scenario === "a1.agent_task" && run?.is_mine && (matter?.lifecycle ?? "active") === "active" && (status === "succeeded" || status === "partial") && (
+        {run?.scenario === "a1.agent_task" && run?.is_mine && !foreign && (matter?.lifecycle ?? "active") === "active" && (status === "succeeded" || status === "partial") && (
           <div className="followup-wrap" ref={followWrapRef}>
             <div className="followup">
               <textarea
