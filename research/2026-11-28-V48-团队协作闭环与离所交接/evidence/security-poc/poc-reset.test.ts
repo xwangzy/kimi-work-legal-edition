@@ -1,0 +1,44 @@
+// SR 第三轮 PoC：单个客户运营把一家“有管理员、正常在用”的律所做成可“重置开通”。只读审查用。
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { sign } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const P = "/Users/wangzeyu/Documents/Coding/Kimi Work Legal/.claude/worktrees/kimi-legal-b72/platform";
+const { generateFirmRoot } = await import(`${P}/packages/keys/src/index.ts`);
+const { enrollProofBytes, firmBundleBytes } = await import(`${P}/packages/firm-trust/src/index.ts`);
+const { createAuditLog, createControlPlane, devControlPlaneKeys, UsageBook } = await import(`${P}/services/control-plane/src/index.ts`);
+const { devStaffOf, staffEmail, staffToken, call } = await import(`${P}/services/control-plane/test/staff-fixture.ts`);
+const keys = devControlPlaneKeys({ accountCa: true });
+const PW = "Lawyer2026secure";
+let cp: any; let base = "";
+const auditLog = createAuditLog();
+before(async () => {
+  cp = createControlPlane({ keys, auditLog, serviceSecret: "sr3-poc-service-secret-0123456789abcdef", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "sr3-")), "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_9301: ["operator"] }), sms: { dryRunRevealAll: true } });
+  await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
+  base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
+});
+after(async () => { cp.server.closeAllConnections(); await new Promise<void>((r) => cp.server.close(() => r())); });
+const post = async (p: string, b: unknown, s?: string) => { const r = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...(s ? { "x-kwl-session": s } : {}) }, body: JSON.stringify(b) }); return { status: r.status, json: (await r.json()) as any }; };
+let tok = "";
+const ops = async (m: string, p: string, b?: unknown) => { tok ||= await staffToken(base, staffEmail("op_9301"), { reauth: true }); return call(base, m, p, b, { authorization: `Bearer ${tok}` }); };
+test("SR3-RESET：停用唯一管理员 → 改成律师 → 重置开通", async () => {
+  const reg = await post("/v1/auth/register", { email: "boss@example.cn", password: PW, name: "甲律师", org_name: "甲工作室", client: { version: "0.13.0", platform: "darwin" } });
+  assert.equal(reg.status, 200, JSON.stringify(reg.json));
+  const onb = reg.json.onboarding, tid = onb.claim.tid, aid = reg.json.account.aid;
+  const root = generateFirmRoot(), rec = generateFirmRoot(), ts = Date.now();
+  const en = await post("/v1/enroll", { tid, root_public_key_pem: root.publicKeyPem, ts, proof: sign(null, enrollProofBytes(tid, root.publicKeyPem, ts), root.privateKeyPem).toString("base64url"), activation_id: onb.claim.activation_id, claim_secret: onb.claim.claim_secret, firm_bundle: { recovery_public_key_pem: rec.publicKeyPem, sig: sign(null, firmBundleBytes(tid, root.publicKeyPem, rec.publicKeyPem), root.privateKeyPem).toString("base64url") } });
+  assert.equal(en.status, 200, JSON.stringify(en.json));
+  assert.equal((await post("/v1/workspace/upgrade", { name: "甲律师事务所" }, reg.json.session_token)).status, 200);
+  const out: Record<string, unknown> = {};
+  out.resetBefore = (await ops("POST", `/v1/ops/tenants/${tid}/activation-reset`, { confirm: tid })).json?.error?.code;
+  out.disable = (await ops("POST", `/v1/ops/accounts/${aid}/disable`, { reason: "核查" })).status;
+  out.demote = (await ops("POST", `/v1/ops/tenants/${tid}/members/${aid}/role`, { role: "lawyer" })).json;
+  const r = await ops("POST", `/v1/ops/tenants/${tid}/activation-reset`, { confirm: tid });
+  out.reset = [r.status, r.json?.error?.code ?? "ok"];
+  out.rootAfter = cp.ops.tenant(tid)?.root_public_key_pem ? "still" : "removed";
+  out.audit = auditLog.list(tid, 0, 100).map((x: any) => x.action).filter((a: string) => /disable|role|reset/.test(a));
+  console.log("SR3-RESET", JSON.stringify(out));
+});
