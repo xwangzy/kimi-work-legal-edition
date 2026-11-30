@@ -102,7 +102,9 @@ test("D-322：缺省套餐说明按实测口径（审合同含修订稿、问答
   assert.doesNotMatch(billing, /约 5 单/, "删掉与说明自相矛盾的注释");
   assert.match(billing, /只有两个样本/, "估算依据写在注释里");
   assert.match(billing, /36\.5 元 \/ 单/, "第二个样本（B·QB-3）写在注释里");
-  assert.match(read(join(docs, "运维手册.md")), /线上已存的套餐目录不随代码变，须在控制台 套餐 改说明/);
+  // FX10（M5）：1.9.0 启动迁移自动换仍是旧版缺省原文的说明；运营改过的需手工核对
+  assert.match(read(join(docs, "运维手册.md")), /1\.9\.0 首次启动时自动迁移一次/);
+  assert.match(read(join(docs, "运维手册.md")), /若说明被运营改过（哪怕一个字）、额度改过、或是自建的套餐，迁移不动——需手工核对/);
   const old = join(root, "docs/部署-云端控制台与桌面端对接.md");
   const { existsSync: ex } = await import("node:fs");
   if (ex(old)) {

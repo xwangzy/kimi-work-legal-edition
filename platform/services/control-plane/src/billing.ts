@@ -53,7 +53,17 @@ export interface Catalog {
    * 状态迁移记录（第 62 批起）：键为迁移编号。缺 b62_billing = 第 62 批之前写下的状态（读回时迁移一次）；
    * status：native（第 62 批起新建的状态，无需迁移）、applied（已迁移，带原值可还原）、reverted（已还原，不再自动迁移）。
    */
-  migrations?: Record<string, B62MigrationRecord>;
+  migrations?: { b62_billing?: B62MigrationRecord; b74_plan_notes?: PlanNotesMigrationRecord };
+}
+
+/**
+ * 第 74 批 FX10（M5）：1.9.0 启动迁移“套餐说明换新口径”的记录（server.ts runB74PlanNotes）。只做一次：记录在即不再做（运营之后改回旧原文也不再动）。
+ * plans = 换了的档（id、原文 from、新文 to）；原文留在这里，要退回原说明可照抄回控制台“套餐”。
+ */
+export interface PlanNotesMigrationRecord {
+  status: "applied";
+  at: string;
+  plans: { id: string; from: string; to: string }[];
 }
 
 /** 第 62 批“额度改按金额”迁移的记录（原值留存，可还原；见 server.ts runB62Migration / revertB62Migration）。 */
@@ -114,7 +124,8 @@ const money = (v: unknown): v is number => typeof v === "number" && Number.isFin
  * 旗舰 1,260 元 ≈ 34.5～55.5 单（“约 34～55 单”）；问答按 0.1% / 次（两次实测一致）：试用约千次（写“数百次”，留余量）、标准约 2,500 次（“上千次”）、
  * 专业约 6,000 次（“数千次”）、旗舰约 15,000 次（“上万次”）。**只有两个样本**，线上 1.6.0 与之后版本的价目是否相同未核实；
  * 定稿前用 platform/eval 流水线按方法类型各跑 3～5 单取中位。tokens 目录与金额目录按 4.2 元 / 百万 token 折算等价（见 B62_CNY_PER_MTOK），沿用同一组单数。
- * 额度本身不改（商务决定）。线上已存的套餐目录不随代码变（migrateCatalog 原样采用已存目录）：须由运维在控制台“套餐”改说明（运维手册升级说明）。
+ * 额度本身不改（商务决定）。线上已存的套餐目录不随代码变（migrateCatalog 原样采用已存目录）；第 74 批 FX10（M5）起 1.9.0 启动迁移把**仍是旧版代码缺省原文**
+ * 的说明换成上面的新口径（planNoteUpdates；运营改过的不动、记审计），运营改过的说明仍须运维在控制台“套餐”手工核对（运维手册升级说明）。
  */
 /**
  * 金额套餐目录（第 62 批起的生产缺省：配置给了 billing 段而没写 plans，或补试用套餐时用它）：额度 = 每席位每月若干元，按价目售价 × 实际用量扣
@@ -265,6 +276,50 @@ export function catalogFromConfig(raw: unknown): Catalog {
   if (!plans.some((p) => p.id === "trial")) plans.push(structuredClone(CNY_CATALOG.plans.find((p) => p.id === "trial")!));
   const settings = validateSettings(b.registration ?? {}, plans, strict);
   return native({ plans, default_plan: def, settings });
+}
+
+/**
+ * 第 74 批 FX10（M5）：历来各版代码缺省的套餐说明原文（按额度单位、套餐代码），用来认出“运营没改过的说明”——
+ * - 金额目录（cny）：第 62 批起 CNY_CATALOG 的“约 N 单常规任务”（1.1.0～1.8.0）、第 74 批 D-322 中间稿“约 9 / 23 / 55 / 3 单”（只在 1.9.0 开发版），
+ *   以及第 62 批读回迁移把 tokens 套餐换成金额时生成的“原每席位 X 万 token，按 4.2 元/百万 token 折算”（与 server.ts runB62Migration 同一写法；第 62 批之前建的状态都是这一句）；
+ * - tokens 目录：第 40 批配置样例“每席位每月约 80 / 200 / 480 单常规任务”（第 44 批导入时原样保留）、第 44 批起 DEFAULT_CATALOG 的“约 N 单常规任务”、D-322 中间稿。
+ * 逐字比较；不在这里的一律当作运营或部署配置写的，不动。
+ */
+const b62Note = (tokens: number): string => `原每席位 ${tokens >= 10_000 ? `${Math.round(tokens / 1_000) / 10} 万` : String(tokens)} token，按 ${B62_CNY_PER_MTOK} 元/百万 token 折算`.slice(0, 60);
+export const LEGACY_PLAN_NOTES: Record<QuotaUnit, Record<string, readonly string[]>> = {
+  cny: {
+    standard: ["每席位每月 210 元额度（按价目计），约 25 单常规任务", "每席位每月 210 元额度（按价目计），审合同（含修订稿）约 9 单，问答可用上千次", b62Note(50_000_000)],
+    pro: ["每席位每月 525 元额度（按价目计），约 65 单常规任务", "每席位每月 525 元额度（按价目计），审合同（含修订稿）约 23 单，问答可用数千次", b62Note(125_000_000)],
+    max: ["每席位每月 1,260 元额度（按价目计），约 160 单常规任务", "每席位每月 1,260 元额度（按价目计），审合同（含修订稿）约 55 单，问答可用上万次", b62Note(300_000_000)],
+    trial: ["自助注册试用 14 天，84 元额度（按价目计），约 10 单常规任务", "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 3 单，问答可用数百次", b62Note(20_000_000)],
+  },
+  tokens: {
+    standard: ["每席位每月约 80 单常规任务", "每席位每月 5,000 万 token，约 25 单常规任务", "每席位每月 5,000 万 token，审合同（含修订稿）约 9 单，问答可用上千次"],
+    pro: ["每席位每月约 200 单常规任务", "每席位每月 1.25 亿 token，约 65 单常规任务", "每席位每月 1.25 亿 token，审合同（含修订稿）约 23 单，问答可用数千次"],
+    max: ["每席位每月约 480 单常规任务", "每席位每月 3 亿 token，约 160 单常规任务", "每席位每月 3 亿 token，审合同（含修订稿）约 55 单，问答可用上万次"],
+    trial: ["自助注册试用 14 天，2,000 万 token，约 10 单常规任务", "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 3 单，问答可用数百次"],
+  },
+};
+
+/**
+ * 第 74 批 FX10（M5，D-322 / 产品评分 M5）：线上已持久化的套餐目录不随代码缺省变化（migrateCatalog 原样采用）——1.9.0 启动时算出哪些档的说明要换成新口径。
+ * 一档要换，须同时满足：
+ *   ① 说明**逐字等于**这一档历来某一版代码缺省原文（LEGACY_PLAN_NOTES[额度单位][套餐代码]）——说明运营没改过；
+ *   ② 额度单位与每席位额度仍等于现行代码缺省（金额档对 CNY_CATALOG、tokens 档对 DEFAULT_CATALOG）——说明里写着额度数，额度改过的档不能换成写着缺省额度的新说明；
+ *   ③ 现行缺省说明与原文不同。
+ * 不满足的（说明为空、改过一个字、额度改过、运营自建的档、内置“无 AI 额度”）一律不动，运维手册写“需手工核对”。纯函数：不改目录，只返回要换的档。
+ */
+export function planNoteUpdates(c: Catalog): { id: string; from: string; to: string }[] {
+  const out: { id: string; from: string; to: string }[] = [];
+  for (const p of c.plans) {
+    if (typeof p.note !== "string") continue;
+    const legacy = LEGACY_PLAN_NOTES[p.quota_unit]?.[p.id];
+    if (!legacy?.includes(p.note)) continue;
+    const cur = (p.quota_unit === "cny" ? CNY_CATALOG : DEFAULT_CATALOG).plans.find((x) => x.id === p.id);
+    if (!cur || cur.quota_unit !== p.quota_unit || cur.seat_quota !== p.seat_quota || !cur.note || cur.note === p.note) continue;
+    out.push({ id: p.id, from: p.note, to: cur.note });
+  }
+  return out;
 }
 
 export function migrateCatalog(raw: unknown, fallback: Catalog): Catalog {

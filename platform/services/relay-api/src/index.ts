@@ -224,7 +224,13 @@ export interface RelayAccessRecord {
   previous?: string;
   tid: string;
   mid?: string;
+  /**
+   * 这次**实际从磁盘删掉**的密文字节（第 74 批 FX10，M8 / 验收 P3-7 理顺）：matter_purge（7 天到期清除）、matter_reset、tenant_purge 为删掉的块字节；
+   * matter_delete 是软删除，删除那一刻什么都没删——恒为 0（1.9.0 早期开发版这里记的是事项字节，与磁盘不符）；matter_restore、control_claim 为 0。
+   */
   removed_bytes: number;
+  /** 第 74 批 FX10（M8）：只在 matter_delete（result ok）上带——这个事项此刻在中继上的块字节，7 天软删除到期清除时才删（届时 matter_purge 的 removed_bytes 记实际删掉的）。 */
+  pending_bytes?: number;
   result: string;
 }
 
@@ -246,6 +252,11 @@ export interface RelayApiOptions {
   production?: boolean;
   now?: () => number;
   waitMs?: number;
+  /**
+   * 第 74 批 FX10（M8）：只给用例——定时清扫（未登记块 24 小时、删除满 7 天的清除）的间隔，缺省 1 小时。生产入口（cloud-serve.mjs）不传、relay.json 没有这一项；
+   * 用例配合注入的 now 在真实服务进程里走“时钟到期 → 定时清扫删块 → 压缩登记日志”的原路径，不直接调 purgeDeleted。
+   */
+  sweepIntervalMs?: number;
   /** 测试用：登记日志写入时注入失败（复核 S11A-08）。 */
   journalWrite?: (fd: number, buf: Buffer) => void;
 }
@@ -496,6 +507,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   if (!Number.isSafeInteger(tenantMax) || tenantMax < 1) throw new Error("tenantMaxBytes 须为正整数（字节）");
   const devicePendingMax = o.devicePendingBytes ?? RELAY_DEFAULT_DEVICE_PENDING_BYTES;
   const waitMs = o.waitMs ?? RELAY_WAIT_MS;
+  const sweepEvery = o.sweepIntervalMs ?? 3600_000;
+  if (!Number.isSafeInteger(sweepEvery) || sweepEvery < 10) throw new Error("sweepIntervalMs 须为不小于 10 的整数（毫秒）");
   mkdirSync(join(o.dir, "t"), { recursive: true, mode: 0o700 });
   // 实例编号（复核 S11B-13）：中继重建或迁移后编号变化，客户端据此重置游标与历史
   const instPath = join(o.dir, "instance");
@@ -838,7 +851,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     } catch {
       // 下个周期再试
     }
-  }, 3600_000);
+  }, sweepEvery);
   timer.unref();
 
   const revoked = (tid: string, dev: string) => !!o.feed?.revokedDevice(tid, dev);
@@ -1311,16 +1324,17 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (!statementBound(statement, { tid: c.tid, mid, dev: c.dev, now: now(), notBefore: Date.parse(t.restoredAt.get(mid) ?? "") || null })) throw new HttpError(400, "statement_mismatch");
       // D-330 第 4 条：中继上没有该事项（从没登记过、或刚被运营重置）时同样写墓碑——之后同事的待发段不能把事项重新建起来；
       // FX3（SR2-P2-2）：这种墓碑记 unreg，运营任何时候都能撤销
+      // 第 74 批 FX10（M8 / P3-7）：软删除这一刻什么都没删——removed_bytes 记 0，事项此刻的块字节记 pending_bytes（7 天到期清除时 matter_purge 记实际删掉的）
       const bytes = matterBytes(t, mid);
       const at = iso();
-      access({ at, action: "matter_delete", member: c.uid, device: c.dev, control: m ? m.ctl.via : "none", ...(m ? { control_at: m.ctl.at } : {}), ...(claimed ? { claimed_at: claimed } : {}), tid: c.tid, mid, removed_bytes: bytes, result: "ok" });
+      access({ at, action: "matter_delete", member: c.uid, device: c.dev, control: m ? m.ctl.via : "none", ...(m ? { control_at: m.ctl.at } : {}), ...(claimed ? { claimed_at: claimed } : {}), tid: c.tid, mid, removed_bytes: 0, pending_bytes: bytes, result: "ok" });
       // 墓碑先落盘（之后的读写一律 410）；块与登记行留到 7 天后清除（期内运营可撤销）
       const rec: DeleteRecord = { k: "deleted", mid, at, by: c.uid, statement, ...(m ? {} : { unreg: true as const }) };
       appendTomb(t, rec);
       t.deleted.set(mid, { at, by: c.uid, statement, purged: false, logged: false, unreg: !m });
       // 在长轮询的读者照样醒一次（取新段里已不再出现这个事项）
       if (m) wake(c.tid, new Set([...m.readers].filter((d) => d !== c.dev)));
-      return send(res, 200, { ok: true, deleted: true, existed: false, registered: !!m, removed_bytes: bytes, at, purge_after: iso(Date.parse(at) + RELAY_DELETE_GRACE_MS) });
+      return send(res, 200, { ok: true, deleted: true, existed: false, registered: !!m, removed_bytes: 0, pending_bytes: bytes, at, purge_after: iso(Date.parse(at) + RELAY_DELETE_GRACE_MS) });
     }
 
     // ─── 运营：律所退约时按租户整体删除；中继上的事项状态异常时按事项重置（先记访问审计，记不进去即不删） ───

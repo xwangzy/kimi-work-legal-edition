@@ -25,8 +25,13 @@ export const editionOf = (kind: "personal" | "team", edition: string | undefined
  * - members_locked           有成员登录被锁定（失败次数过多）
  * - no_ai                    第 74 批（D-329）：内置“无 AI 额度”套餐（离所工作室没领到试用时）——只作提示（info，不计入待办）；
  *                            这时不报 paused / expiring / expired（没有额度不是“用完”，它也还不是要续订的客户）
+ * - no_admin                 第 74 批 FX10（产品评分 M9，QB-7）：已开通但没有管理员账号——团队 / 律所版、要求账号登录、律所根已登记，却没有任何启用的管理员账号
+ *                            （负责人在登录页“使用开通码”开通、没注册账号，或管理员账号都被停用）：负责人登不进来管理、新电脑没人确认，整所卡住（danger，计入待办）；
+ *                            处理入口在客户详情“订阅与账单 → 开通”（重置开通，或启用停用的管理员）。admins_active 没给（旧调用）不判
+ * - single_admin_device      第 74 批 FX10（产品评分 M2，10a F-9）：团队 / 律所版里由律所根确认过的在用管理员电脑只有 1 台——那台电脑丢了就不能续期团队共享规则、
+ *                            不能确认新电脑；只作提示（info，不计入待办），只用控制面已有的电脑登记（不新增客户端上报）。admin_devices 没给不判
  */
-export type NeedCode = "activation_code_missing" | "activation_pending" | "first_login_pending" | "seats_short" | "devices_pending" | "alerts_open" | "paused" | "expiring" | "expired" | "members_locked" | "no_ai";
+export type NeedCode = "activation_code_missing" | "activation_pending" | "first_login_pending" | "seats_short" | "devices_pending" | "alerts_open" | "paused" | "expiring" | "expired" | "members_locked" | "no_ai" | "no_admin" | "single_admin_device";
 export type NeedLevel = "danger" | "warn" | "info";
 export interface Need {
   code: NeedCode;
@@ -50,6 +55,12 @@ export interface CustomerFacts {
   founder_codes_open: number;
   /** 第 74 批（D-329）：套餐是内置“无 AI 额度”（缺省 false） */
   no_ai?: boolean;
+  /** 第 74 批 FX10（M9）：要求账号登录（运营开通缺省是）；律所根已登记（已开通）；启用的管理员账号数（role admin、status active）。没给 admins_active 不判 no_admin */
+  accounts_required?: boolean;
+  root_enrolled?: boolean;
+  admins_active?: number;
+  /** 第 74 批 FX10（M2）：由律所根确认过（证书签发者 firm_root）、没移除的管理员电脑台数（有账号的按账号现在是不是启用的管理员，没账号的按证书角色）。没给不判 */
+  admin_devices?: number;
 }
 /** 第 74 批（D-329）：开通方式的说法（客户行、客户详情）；team_exit = 离开团队时云端开的个人工作室 */
 export const CREATED_VIA_LABEL: Record<string, string> = { ops: "运营开通", self: "自助注册", team_exit: "离所工作室" };
@@ -78,11 +89,29 @@ export function customerNeeds(f: CustomerFacts, now: number): Need[] {
   if (f.pending_joins > 0) push("devices_pending", "warn", f.pending_joins);
   if (f.alerts_open > 0) push("alerts_open", "warn", f.alerts_open);
   if (f.locked_members > 0) push("members_locked", "info", f.locked_members);
+  // 第 74 批 FX10（M9 / M2）：只看已开通（律所根已登记）的团队 / 律所版
+  if (f.kind === "team" && f.root_enrolled === true) {
+    if (f.accounts_required === true && typeof f.admins_active === "number" && f.admins_active === 0) push("no_admin", "danger");
+    if (typeof f.admin_devices === "number" && f.admin_devices === 1) push("single_admin_device", "info", 1);
+  }
   return out;
 }
 
+/**
+ * 第 74 批 FX10（M2）：由律所根确认过的在用管理员电脑台数（只用控制面的电脑登记）——没移除、证书签发者是律所根（firm_root；账号签发钥直接登记的 account_ca 不算：
+ * 它们还没被律所根确认，不能接收团队共享事项）；是不是管理员：有账号的按账号现在是启用的管理员，没账号的（第 44 批之前入组）按证书角色。
+ */
+export function adminDeviceCount(devices: Iterable<{ revoked: boolean; issuer: string; account: { role: string; status: string } | null; cert_role: string }>): number {
+  let n = 0;
+  for (const d of devices) {
+    if (d.revoked || d.issuer !== "firm_root") continue;
+    if (d.account ? d.account.role === "admin" && d.account.status === "active" : d.cert_role === "admin") n += 1;
+  }
+  return n;
+}
+
 /** 汇总给“要处理的事”一排信号：只数客户家数（一家多条同类只算一家）；first_login_pending 只作提示，单列 */
-export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "seats" | "devices" | "paused" | "expiring" | "expired" | "alerts" | "locked" | "first_login", number> {
+export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "seats" | "devices" | "paused" | "expiring" | "expired" | "alerts" | "locked" | "first_login" | "no_admin" | "single_admin_device", number> {
   const has = (r: { needs: Need[] }, ...codes: NeedCode[]) => r.needs.some((n) => codes.includes(n.code));
   const count = (...codes: NeedCode[]) => rows.filter((r) => has(r, ...codes)).length;
   return {
@@ -95,5 +124,8 @@ export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "
     alerts: count("alerts_open"),
     locked: count("members_locked"),
     first_login: count("first_login_pending"),
+    // 第 74 批 FX10：已开通但没有管理员账号（M9，计入待办）；只有一台管理员电脑（M2，只作提示）
+    no_admin: count("no_admin"),
+    single_admin_device: count("single_admin_device"),
   };
 }

@@ -336,6 +336,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .panel.flush > .note, .panel.flush > .banner { margin: var(--sp-3) var(--sp-5) 0; }
 .panel.flush > .state { border: 0; border-radius: 0; }
 .panel.tone-warn { border-color: var(--status-warning-border); }
+/* 第 74 批 FX10（M9）：要处理的事里有 danger 级（AI 已暂停、已开通但没有管理员账号）时整卡红边 */
+.panel.tone-danger { border-color: var(--status-danger-border); }
 
 /* ── 指标条：一张卡片里用 1px 分隔的一排数字 ── */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--bg-surface); overflow: hidden; }
@@ -974,7 +976,8 @@ button.banner { width: 100%; text-align: left; font: inherit; font-size: var(--f
 .need-strip { display: flex; flex-direction: column; gap: var(--sp-2); }
 .need-strip-head { display: flex; align-items: baseline; gap: var(--sp-2); }
 .need-strip-head b { font-size: var(--fs-subtitle); font-weight: 600; }
-.need-strip .signals { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* 第 74 批 FX10（M9）：信号由 6 个增至 7 个（加“没有管理员”），宽屏一行放下 */
+.need-strip .signals { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 button.signal.active { border-color: var(--text-primary); box-shadow: 0 0 0 1px var(--text-primary) inset; }
 .filter-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-strong); background: var(--bg-active); color: var(--text-primary); border-radius: var(--r-full); padding: 2px 6px 2px 10px; font-size: var(--fs-caption); }
 .filter-chip .icon { width: 13px; height: 13px; }
@@ -998,7 +1001,7 @@ button.signal.active { border-color: var(--text-primary); box-shadow: 0 0 0 1px 
 .field-radio.radio-cards .radio:has(input:checked) { border-color: var(--text-primary); background: var(--bg-subtle); box-shadow: 0 0 0 1px var(--text-primary) inset; }
 .field-radio.radio-cards .radio span { gap: 2px; font-weight: 600; }
 .field-radio.radio-cards .radio small { font-weight: 400; }
-@media (max-width: 1180px) { .need-strip .signals { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1280px) { .need-strip .signals { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .need-strip .signals { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sub-grid { grid-template-columns: minmax(0, 1fr); } }
 /* 用户详情：正常的检查收起（第 74 批） */
 details.diag-ok { border-top: 1px solid var(--border-subtle); margin-top: 2px; }

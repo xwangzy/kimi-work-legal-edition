@@ -256,7 +256,10 @@ test("读回迁移（第 62 批之前的状态）：价目改按型号、tokens 
   assert.deepEqual(mig.plans.find((p: any) => p.id === "standard"), { id: "standard", quota_unit: "tokens", seat_quota: 50_000_000, note: "每席位每月 5,000 万 token，审合同（含修订稿）约 5～9 单，问答可用上千次" }, "原值留存（第 74 批 D-322：缺省说明改按实测口径）");
   const plans = (await e2.ops("sys_1", "GET", "/v1/ops/plans")).json.plans;
   assert.deepEqual(plans.map((p: any) => [p.id, p.quota_unit, p.seat_quota]), [["standard", "cny", 210], ["pro", "cny", 525], ["max", "cny", 1260], ["trial", "cny", 84]]);
-  assert.match(plans[0].note, /原每席位 5000 万 token，按 4.2 元\/百万 token 折算/);
+  // 第 74 批 FX10（M5）：同一次启动里随后的套餐说明迁移把第 62 批生成的说明（仍是代码原文、额度是缺省额度）换成新口径，第 62 批生成的原文留在 b74_plan_notes 里
+  assert.equal(plans[0].note, CNY_CATALOG.plans[0]!.note);
+  const m74 = (await e2.ops("fin_1", "GET", "/v1/ops/billing/migrations")).json.b74_plan_notes;
+  assert.deepEqual(m74.plans.map((p: any) => [p.id, p.from]), [["standard", "原每席位 5000 万 token，按 4.2 元/百万 token 折算"], ["pro", "原每席位 12500 万 token，按 4.2 元/百万 token 折算"], ["max", "原每席位 30000 万 token，按 4.2 元/百万 token 折算"], ["trial", "原每席位 2000 万 token，按 4.2 元/百万 token 折算"]]);
   // 价目：按型号的新版本，与官方价一致、无覆盖
   const pv = (await e2.ops("sys_1", "GET", "/v1/ops/pricing")).json;
   assert.deepEqual([pv.version, pv.basis, pv.markup, pv.by], [v2 + 1, "model", 1, "migration:b62"]);

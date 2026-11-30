@@ -6,7 +6,7 @@
  *   ② 指标条：本期应收、毛利与毛利率、模型成本、用量价值、请求（错误率）、token；金额一律两位小数。
  *   ③ 用量趋势 + 上游健康；④ 按模型 + 规模。
  * 接口：GET /v1/ops/overview?days=7|30；“即将用完”另读 GET /v1/ops/tenants（按 forecast_exhaust_at 与 used_ratio 挑，不另算）。
- * 第 74 批（A9 §4.1）：客户类的待办与“客户”页同一口径（GET /v1/ops/customers 的 summary.needs）：待开通、席位不够、电脑待批准、到期；
+ * 第 74 批（A9 §4.1）：客户类的待办与“客户”页同一口径（GET /v1/ops/customers 的 summary.needs）：待开通、已开通但没有管理员账号（第 74 批 FX10，M9）、席位不够、电脑待批准、到期；
  *   “律所”改说“客户”（个人版也是客户），“设备”改说“电脑”；点进去落到客户页对应的“要处理的事”筛选。旧云端没有这个接口时退回原口径。
  * 后端按权限裁剪（hidden: usage / billing）：裁掉的指标与待办整项不出现，不显示成 0。
  */
@@ -160,6 +160,8 @@ function draw(box, ov, tenants, cs = null, people = null) {
     hide.has("usage")
       ? null
       : { label: "待对账", count: Number(t.pending_reconcile) || 0, sev: "warn", text: `${fmt.int(t.pending_reconcile)} 条请求待对账`, sub: `上游没给真实用量、按估算记：不计费、不扣额度${hide.has("billing") ? "" : `；估算 ${fmt.cny(t.est_value_cny)}`}`, action: ["看明细", "ops/usage?view=records"] },
+    // 第 74 批 FX10（M9）：已开通但没有管理员账号（律所根已登记、没有启用的管理员）——整所卡住，恢复入口在客户详情“开通”栏
+    cs && cs.needs?.no_admin !== undefined ? { label: "管理员", count: cs.needs.no_admin, sev: "danger", text: `${fmt.int(cs.needs.no_admin)} 家客户已开通但没有管理员账号`, sub: "律所根已登记、没有任何启用的管理员账号：负责人登不进来管理、新电脑没人确认；在客户详情“订阅与账单 → 开通”处理", action: ["查看", "ops/tenants?need=noadmin"] } : null,
     cs ? { label: "席位", count: cs.needs?.seats ?? null, sev: "warn", text: `${fmt.int(cs.needs?.seats)} 家客户席位不够`, sub: "有成员占不到席位、用不了 AI：加席位或释放不用的席位", action: ["查看", "ops/tenants?need=seats"] } : null,
     cs ? { label: "新电脑", count: cs.needs?.devices ?? null, sev: "neutral", text: `${fmt.int(cs.needs?.devices)} 家客户有新电脑待批准`, sub: "由团队管理员在管理员电脑上批准；平台这里只能查看", action: ["查看", "ops/tenants?need=devices"] } : null,
     { label: "到期", count: cs ? (cs.needs?.expiring ?? null) : tn.expiring_30d ?? null, sev: "warn", text: `${fmt.int(cs ? cs.needs?.expiring : tn.expiring_30d)} 家客户 30 天内到期或已到期`, sub: "到期后不再签发用 AI 的凭证：请续订", action: ["查看", "ops/tenants?need=expiring"] },
