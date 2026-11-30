@@ -172,6 +172,14 @@ export function phoneNotRegistered(e: unknown): boolean {
 }
 
 /**
+ * 第 74 批（QB-7）：“使用开通码”时云端答“这个码要在注册账号时一起填写”（account_required：律所要求账号登录，码没有认领、没有用掉）——
+ * 开通页据此带着这个码转到注册页。纯函数。
+ */
+export function needsAccountFor(e: unknown): boolean {
+  return errorReason(e) === "account_required";
+}
+
+/**
  * 手机号没注册时表单里给哪些动作：开通页（还没激活）可以“用这个手机号注册”或“改用密码登录”；
  * 已激活电脑的重新登录框只能登这台电脑已登记的成员，不能在这里注册新账号，只给“改用密码登录”。纯函数。
  */

@@ -182,6 +182,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   "activation.issue": "发出开通码",
   "activation.revoke": "作废开通码",
   "activation.redeem": "使用开通码",
+  "tenant.activation_reset": "重置开通",
   "invitation.create": "发出邀请",
   "join.request": "申请加入本所",
   "join.withdraw": "撤回入组申请",
@@ -364,6 +365,8 @@ export function auditSentence(r: AuditRowLike): { who: string; what: string; imp
     "activation.issue": () => "发出开通码",
     "activation.revoke": () => "作废了一个开通码",
     "activation.redeem": () => "用开通码激活了本所",
+    // 第 74 批（QB-7）：中软重置了开通（之前的律所根与电脑登记作废，本所重新开通）
+    "tenant.activation_reset": () => (d.devices ? `重置了本所的开通（作废了之前登记的 ${d.devices} 台电脑）` : "重置了本所的开通"),
     "device.register": () => (sameAsActor || !name ? (r.target_ordinal && r.target_ordinal.of > 1 ? `登记了第 ${r.target_ordinal.n} 台电脑` : "登记了一台电脑") : `登记了${device()}`),
     "device.revoke": () => `停用了${device()}`,
     "account.device_unbind": () => `解绑了${device()}`,
