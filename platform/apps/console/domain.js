@@ -424,7 +424,7 @@ export const editionTag = (t) => ((e) => h("span", { class: ["ed-tag", `ed-${e}`
 export const customerName = (t) => (editionOf(t) === "personal" ? t?.contact?.name ?? String(t?.name ?? t?.tid ?? "").replace(/的工作室$/, "") : t?.name ?? t?.tid);
 
 /** 第 74 批 FX10（M2）：只有一台管理员电脑时的说法（客户详情提示与“负责人”卡同一句） */
-export const SINGLE_ADMIN_DEVICE_TIP = "律所根所在电脑丢失将导致无法续期与确认新电脑：请提醒客户导出恢复包或让第二位管理员完成确认";
+export const SINGLE_ADMIN_DEVICE_TIP = "律所根所在电脑丢失将导致无法续期与确认新电脑：请提醒客户在这台电脑上导出整机恢复包并妥善保管";
 /**
  * 要处理的事（与控制面 ops-customers.ts 的 needs 代码一一对应）：label = 信号与筛选名；text(n) = 一句话；hint = 下一步；tab = 在客户详情哪里处理。
  * group = 归到哪个信号（列表页的一排“要处理的事”）；quiet = 只作提示（不进“要处理”）。

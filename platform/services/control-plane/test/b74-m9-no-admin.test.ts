@@ -83,7 +83,7 @@ test("控制台与控制面同一口径：apps/console/domain.js 的 needsFrom �
   // 说法与入口：没有管理员直达“订阅与账单 → 开通”栏；只有一台管理员电脑写明后果与要客户做什么
   assert.deepEqual([NEED.no_admin.text(), NEED.no_admin.tab, NEED.no_admin.anchor, NEED.no_admin.group], ["已开通但没有管理员账号", "subscription", "activation", "noadmin"]);
   assert.ok(NEED_GROUPS.some(([g, , tone]: string[]) => g === "noadmin" && tone === "danger"), "客户页一排信号里有“没有管理员”");
-  assert.equal(NEED.single_admin_device.hint, "律所根所在电脑丢失将导致无法续期与确认新电脑：请提醒客户导出恢复包或让第二位管理员完成确认");
+  assert.equal(NEED.single_admin_device.hint, "律所根所在电脑丢失将导致无法续期与确认新电脑：请提醒客户在这台电脑上导出整机恢复包并妥善保管");
 });
 
 /** 运营开通 → 开通专员发码 → 负责人凭码注册（创始管理员账号）→ 律所根登记 → 律所根签发的管理员电脑登记（与 b62 用例同一流程） */
