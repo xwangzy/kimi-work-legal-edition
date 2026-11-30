@@ -162,6 +162,10 @@ export function leftNoticeText(n: { team: string; how: "removed" | "left" }, now
   // 第 74 批（D-325）：团队空间的资料已锁定、到期清除（不再说“仍在这台电脑上”）
   return `${n.how === "left" ? "你已退出" : "你已不在"}「${n.team}」${to}。团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除。`;
 }
+/** 第 74 批 FX9（设计评分 P22）：侧栏只留一行（“你已不在「某所」”）；完整说明在主区顶部的横幅里。纯函数。 */
+export function leftNoticeShort(n: { team: string; how: "removed" | "left" }): string {
+  return `${n.how === "left" ? "你已退出" : "你已不在"}「${n.team}」`;
+}
 export function parseLeftNotice(raw: string | null): { team: string; how: "removed" | "left"; at: number } | null {
   try {
     const j = raw ? JSON.parse(raw) : null;

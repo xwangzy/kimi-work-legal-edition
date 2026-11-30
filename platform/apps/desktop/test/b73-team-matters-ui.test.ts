@@ -530,7 +530,7 @@ test("接线：事项页胶囊、常驻“事项成员”标签、“⋯ → 和
   assert.match(tm, /const editable = manage && !m\.is_me && !m\.departed && /, "实拍：已离开团队的人不给改角色，只留移出");
   assert.match(tm, /\{note && asking !== m\.user_id && \(\s*<p className="mm-sub">\s*\{note\.text\}/, "实拍：长句放在名字下面整行；就地确认条出现时收起（11c T10）");
   // 设计评分第一轮 T10：人数只数在团队里的；已离开的角色列写“已离开团队”、按钮写“从事项移出”；浮层角色列写“已离开”并另计人数
-  assert.match(tm, /事项成员 <span className="team-count">\{counts\.active\}<\/span>/);
+  assert.match(tm, /事项成员\{" "\}[\s\S]{0,200}counts\.departed > 0 \? <span className="mm-count-off">\{`\$\{counts\.active\} 人在用 · \$\{counts\.departed\} 人已离开`\}<\/span> : <span className="team-count">\{counts\.active\}<\/span>/);
   // 第 74 批 FX9（P3-3、P4-1）：角色字经 memberRoleText（已离开写“已离开团队”/“负责人 · 已离开团队”，交入方“负责人 · 交接中”）
   assert.match(tm, /\{memberRoleText\(m, view\.transfer_pending\?\.to_user \?\? null\)\}/);
   // 第 74 批（U-2）：已离开团队、中软已确认的负责人行写“从事项移出…”（带确认）；其余照旧

@@ -85,7 +85,9 @@ export function checkItemText(t: string): string {
 /** 已签发 / 已发出后，原“签发前须处理”的那几条改说成签发时已知悉（第 74 批 FX9，设计评分 P11-4）。纯函数。 */
 export function signedBlockersText(blockers: readonly string[], signer: string | null): string | null {
   if (blockers.length === 0) return null;
-  return `签发时已知悉：${blockers.join("；")}${signer ? `（${signer}）` : ""}`;
+  // 只留事实那半句（“文件里还有 10 处待补占位（【待填】等）”），去掉签发前的操作说明（“：发出前须补齐，签发时勾选……”）
+  const facts = blockers.map((b) => b.split("：")[0]!.trim()).filter(Boolean);
+  return `签发时已知悉：${facts.join("；")}${signer ? `（${signer}）` : ""}`;
 }
 
 export interface FlowStep {
@@ -143,10 +145,17 @@ export function reviewFlowNote(status: string, flow: ReviewFlowView): string | n
   }
   if (status === "draft" && flow.returned_by && flow.submitted_by) {
     const when = flow.returned_at ? `（${dayTime(flow.returned_at)}）` : "";
+    // 第 74 批 FX9（设计评分第二轮 P11-2）：复核人自己的页面——已退回给提交人，等他改完再交回
+    if (returnedToOther(flow)) return `已退回给${personName(flow.submitted_by)}${when}${flow.return_note ? `：${flow.return_note.replace(/[。．.！!？?；;，,\s]+$/, "")}` : ""}。等他改完再交回。`;
     return flow.return_note ? `${personName(flow.returned_by)}退回${when}：${flow.return_note}` : `${personName(flow.returned_by)}退回了${when}：改好后重新提交。`;
   }
   if (status === "draft" && flow.withdrawn_by) return `${personName(flow.withdrawn_by)}撤回了复核：可以重新提交。`;
   return null;
+}
+
+/** 这台电脑上的本人退回了同事提交的稿子（稿子回到提交人手里；第 74 批 FX9，P11-2）。纯函数。 */
+export function returnedToOther(flow: Pick<ReviewFlowView, "returned_by" | "submitted_by">): boolean {
+  return !!flow.returned_by?.is_me && !!flow.submitted_by && !flow.submitted_by.is_me;
 }
 
 /** 有核对不通过、没计入的签发或复核记录时的一句（如实说没计入、为什么可能）。纯函数。 */

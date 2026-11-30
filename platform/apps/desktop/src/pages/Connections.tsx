@@ -45,7 +45,7 @@ import { DocStyle } from "../components/DocStyle.tsx";
 import { WritingPrefs } from "../components/WritingPrefs.tsx";
 import { Select } from "../components/Select.tsx";
 import { SettingRow } from "../components/SettingRow.tsx";
-import { FirmRootRow } from "../components/FirmRootBackup.tsx";
+import { FirmRootBanner, FirmRootRow } from "../components/FirmRootBackup.tsx";
 import { Icon } from "../components/Icons.tsx";
 import { ConnectionCheck, ConnectionResult } from "../components/ConnectionCheck.tsx";
 import { BusyLabel, KimiPulse } from "../components/Loading.tsx";
@@ -214,7 +214,7 @@ function ReviewNoticeSwitch() {
     <div className="notify-switch">
       <span className="notify-switch-text">
         <b>同事交给你复核、退回你提交的成果时通知我</b>
-        <span>通知只写“某某请你复核 1 份成果”，不写事项名称和内容。</span>
+        <span>通知只写“有成果等你复核”“有成果被退回”，不写同事姓名、事项名称和内容。</span>
       </span>
       <button role="switch" aria-checked={on} aria-label="同事交给你复核、退回你提交的成果时通知我" className="switch" disabled={busy} onClick={() => void flip()} />
       {err && <p className="activate-error">{err}</p>}
@@ -267,7 +267,7 @@ function GeneralTab({ version }: { version: string }) {
         </SettingRow>
         {/* 标题“通知”（审计 1.2：原“提醒”与侧栏“期限提醒”撞名） */}
         <SettingRow label="通知" hint="有任务等你确认时，系统会通知你；通知里不写事项内容。">
-          {/* 第 74 批 FX9（M6）：同事交给你复核、退回你提交的成果时的系统通知（只写“某某请你复核 1 份成果”；可关） */}
+          {/* 第 74 批 FX9（M6）：同事交给你复核、退回你提交的成果时的系统通知（只写“有成果等你复核 / 有成果被退回”；可关） */}
           <ReviewNoticeSwitch />
           <details className="quiet-details">
             <summary>怎么关闭全部通知</summary>
@@ -838,6 +838,8 @@ function TeamTab({ ws, mySafety }: { ws: WorkspaceState; mySafety: string | null
     <div className="device team-page">
       {/* 第 73 批：同事之间同步 7 天内到期时管理员页顶一行提醒（续期在下面“团队策略”首行） */}
       {f.adminTab && <ShareRelayExpiring />}
+      {/* 第 74 批 FX9（M2，设计评分第二轮）：持有律所根、还没备份——页顶置顶条（下面“团队策略”里另有常显的一行） */}
+      <FirmRootBanner />
       <TeamHeader ws={ws}>
         {firm?.firm_check_code && (
           <details className="quiet-details team-check">

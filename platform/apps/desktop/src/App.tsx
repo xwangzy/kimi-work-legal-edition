@@ -32,7 +32,7 @@ import { AskHost } from "./components/AskHost.tsx";
 import { fmtDate } from "./lib/labels.ts";
 import { GuideTour } from "./components/GuideTour.tsx";
 import { ShareRelayRenewPrompt } from "./components/ShareRelayRow.tsx";
-import { FirmRootBackupPrompt } from "./components/FirmRootBackup.tsx";
+import { FirmRootHomeNotice } from "./components/FirmRootBackup.tsx";
 import { guideSeenKey, markGuideSeen } from "./lib/guide-steps.ts";
 import { newTaskHref } from "./lib/nav-target.ts";
 import { useElapsed, WaitBlock } from "./components/Loading.tsx";
@@ -43,6 +43,8 @@ import { scopedKey, setProfileScope } from "./lib/profile-scope.ts";
 export const OPEN_GUIDE = "kwl:guide";
 /** 指南最后一步“新建第一个事项”：首页收到后打开新建事项对话框。 */
 export const NEW_MATTER = "kwl:new-matter";
+/** 第 74 批 FX9（设计评分 P22）：主区顶部的提示位（侧栏的一次性说明放到这里显示）。 */
+export const SHELL_NOTICE_SLOT = "shell-notice-slot";
 /** 本机偏好存储（读不到时为 null）；上手清单（components/GuideChecklist.tsx）经它记收起状态。 */
 export const safeStorage = (): Storage | null => {
   try {
@@ -493,6 +495,9 @@ export function App() {
             )}
           </div>
         )}
+        <div id={SHELL_NOTICE_SLOT} className="shell-notice-slot" />
+        {/* 第 74 批 FX9（M2，设计评分第二轮）：持有律所根的电脑还没备份——首次进入首页时一枚提示胶囊（不弹窗、不挡操作；侧栏与团队页另有常显提醒） */}
+        <FirmRootHomeNotice onHome={route.page === "home"} />
         <ErrorBoundary key={routeKey} routeLabel={route.page}>
           <Page route={route} />
         </ErrorBoundary>
@@ -501,8 +506,6 @@ export function App() {
       {guide && route.page === "home" && <GuideTour hasMatters={guide.hasMatters} onFinish={finishGuide} onNewMatter={() => window.dispatchEvent(new Event(NEW_MATTER))} />}
       {/* 第 74 批（D-319）：管理员电脑启动 / 登录后，同事之间同步 ≤ 3 天到期或已过期（或另一位管理员已发起、等你确认）弹一次续期卡；点了才确认，不自动签 */}
       {!guide && <ShareRelayRenewPrompt />}
-      {/* 第 74 批 FX9（M2）：持有律所根的电脑上还没备份过——提示一次（“稍后”只关这次启动） */}
-      {!guide && route.page !== "welcome" && <FirmRootBackupPrompt />}
       <AskHost />
     </div>
   );

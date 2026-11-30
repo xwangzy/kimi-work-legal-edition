@@ -13,7 +13,7 @@ import { CitationClaims } from "../components/CitationClaims.tsx";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { BusyLabel, ListSkeleton, LoadError, WaitBlock } from "../components/Loading.tsx";
 import { Select } from "../components/Select.tsx";
-import { cannotSignText, checkItemText, defaultReviewer, invalidRecordsText, personName, returnNoteOf, RETURN_NOTE_MAX, reviewerOptions, reviewFlowNote, signedBlockersText, submitLabel, teamReviewSteps, type ReviewFlowView } from "../lib/review-flow.ts";
+import { cannotSignText, checkItemText, defaultReviewer, returnedToOther, invalidRecordsText, personName, returnNoteOf, RETURN_NOTE_MAX, reviewerOptions, reviewFlowNote, signedBlockersText, submitLabel, teamReviewSteps, type ReviewFlowView } from "../lib/review-flow.ts";
 
 /** 正在进行的文件动作（第 51 批）：只让点下的那个按钮显示圆环，其余文件按钮一起禁用，防止连点出多份文件、多条下载留痕。 */
 type FileAction = "download" | "pdf" | "office" | "revise";
@@ -300,6 +300,19 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
   const canSubmit = !flow || flow.my_role !== "viewer";
   const flowNote = flow && data ? reviewFlowNote(data.status, flow) : null;
   const openItems: unknown[] = data?.completeness?.open_items ?? [];
+  // 第 74 批 FX9（设计评分第二轮 P11-2）：复核人退回之后，稿子回到提交人手里——复核人这边不再给“交给某某复核”（那是提交人的动作）
+  const returnedByMe = !!flow && draft && returnedToOther(flow);
+  const submitHere = canSubmit && !returnedByMe;
+  // 页头次要动作（P11-1：窄屏收进“⋯”）
+  const secondary: { key: "download" | "pdf" | "revise" | "office"; label: string; busyText: string; title?: string; run: () => void }[] = !data
+    ? []
+    : [
+        { key: "download" as const, label: downloadPlan(data.filename).label, busyText: "正在保存…", run: download },
+        ...(/\.docx$/i.test(data.filename) && data.kind !== "revision_draft" ? [{ key: "pdf" as const, label: "导出 PDF", busyText: "正在导出…", title: "与“下载 Word”同一份文件，排版后存成 PDF（修订稿请用清洁稿导出）", run: exportPdf }] : []),
+        // 第 74 批 FX9（验收 A·P3-1）：只看成员不能往事项里加材料——不给“作为底稿继续修改”
+        ...(/\.docx$/i.test(data.filename) && canSubmit ? [{ key: "revise" as const, label: "作为底稿继续修改", busyText: "正在加入材料…", title: "把这份 Word 作为新材料加入本事项，在它上面按你的意见继续修改（下一轮修订痕迹以它为底稿；原件与这份成果都不变）", run: reviseFurther }] : []),
+        ...(/\.(docx|xlsx)$/i.test(data.filename) ? [{ key: "office" as const, label: `在 ${/\.xlsx$/i.test(data.filename) ? "Excel" : "Word"} 中打开`, busyText: "正在打开…", title: "保存到你选的位置，再用 Word / WPS 打开那一份", run: () => openInOffice() }] : []),
+      ];
   return (
     <main className="main">
       <div className="review-page">
@@ -307,49 +320,50 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
         <Breadcrumb items={[{ label: "成果", href: "/deliverables" }, { label: title ?? data?.filename ?? "…" }]} />
         <div className="page-head">
           <h1 className="page-title" title={data?.filename ?? ""}>{title ?? data?.filename ?? "…"}</h1>
-          <span className="page-head-actions">
+          <span className="page-head-actions rv-head-actions">
             {data?.run_id && data?.matter_id && (
               <button className="btn-link" onClick={() => nav(`/run/${data.run_id}/${data.matter_id}`)}>
                 查看任务过程
               </button>
             )}
-            {data && (
-              <button className="btn-ghost" disabled={fileDoing !== null} aria-busy={fileDoing === "download"} onClick={download}>
-                <BusyLabel busy={fileDoing === "download"} busyText="正在保存…">{downloadPlan(data.filename).label}</BusyLabel>
-              </button>
+            {/* 第 74 批 FX9（设计评分第二轮 P11-1）：下载 / 导出 / 底稿 / 在 Word 中打开是次要动作——宽屏平铺，窄屏（≤1180）收进“⋯”，按钮一律不折行 */}
+            {secondary.length > 0 && (
+              <span className="rv-secondary">
+                {secondary.map((a) => (
+                  <button key={a.key} className="btn-ghost" disabled={fileDoing !== null} aria-busy={fileDoing === a.key} onClick={a.run} title={a.title}>
+                    <BusyLabel busy={fileDoing === a.key} busyText={a.busyText}>{a.label}</BusyLabel>
+                  </button>
+                ))}
+              </span>
             )}
-            {data && /\.docx$/i.test(data.filename) && data.kind !== "revision_draft" && (
-              <button className="btn-ghost" disabled={fileDoing !== null} aria-busy={fileDoing === "pdf"} onClick={exportPdf} title="与“下载 Word”同一份文件，排版后存成 PDF（修订稿请用清洁稿导出）">
-                <BusyLabel busy={fileDoing === "pdf"} busyText="正在导出…">导出 PDF</BusyLabel>
-              </button>
+            {secondary.length > 0 && (
+              <details className="rv-more">
+                <summary className="btn-ghost" aria-label="更多操作">
+                  <Icon.more />
+                </summary>
+                <div className="rv-more-menu" role="menu">
+                  {secondary.map((a) => (
+                    <button key={a.key} role="menuitem" className="rv-more-item" disabled={fileDoing !== null} onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); a.run(); }}>
+                      {fileDoing === a.key ? a.busyText : a.label}
+                    </button>
+                  ))}
+                </div>
+              </details>
             )}
-            {/* 第 74 批 FX9（验收 A·P3-1）：只看成员不能往事项里加材料——不给“作为底稿继续修改” */}
-            {data && /\.docx$/i.test(data.filename) && canSubmit && (
-              <button className="btn-ghost" disabled={fileDoing !== null} aria-busy={fileDoing === "revise"} onClick={reviseFurther} title="把这份 Word 作为新材料加入本事项，在它上面按你的意见继续修改（下一轮修订痕迹以它为底稿；原件与这份成果都不变）">
-                <BusyLabel busy={fileDoing === "revise"} busyText="正在加入材料…">作为底稿继续修改</BusyLabel>
-              </button>
-            )}
-            {data && /\.(docx|xlsx)$/i.test(data.filename) && (
-              <button className="btn-ghost" disabled={fileDoing !== null} aria-busy={fileDoing === "office"} onClick={() => openInOffice()} title="保存到你选的位置，再用 Word / WPS 打开那一份">
-                <BusyLabel busy={fileDoing === "office"} busyText="正在打开…">在 {/\.xlsx$/i.test(data.filename) ? "Excel" : "Word"} 中打开</BusyLabel>
-              </button>
+            {/* 第 74 批 FX9（设计评分 P11-1）：“交给谁复核”放在主按钮旁（原在右栏核对清单最底部，要滚过十来条才找到） */}
+            {data && draft && latest && submitHere && flow && flow.candidates.length > 0 && (
+              <span className="rv-submit-group">
+                <span className="rv-assignee-k">交给</span>
+                <Select aria-label="交给谁复核" className="rv-assignee" value={assignee ?? ""} disabled={busy} options={reviewerOptions(flow.candidates)} onChange={(v) => setReviewer(v)} />
+                <button className="btn-primary" disabled={busy || !assignee} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
+                  <BusyLabel busy={signing === "submit"} busyText="正在提交…">{submitLabel(flow, assignee)}</BusyLabel>
+                </button>
+              </span>
             )}
             {/* 第 71 批（区域 8）：顶栏最右给一个主按钮——草稿“提交复核”直接提交；待复核“去签发”滚到签发区（签发须先勾选确认，不在顶栏一键签发） */}
-            {/* 第 74 批 FX9（设计评分 P11-1）：“交给谁复核”放在主按钮旁（原在右栏核对清单最底部，要滚过十来条才找到） */}
-            {data && draft && latest && canSubmit && flow && flow.candidates.length > 0 && <span className="rv-assignee-k">交给</span>}
-            {data && draft && latest && canSubmit && flow && flow.candidates.length > 0 && (
-              <Select
-                aria-label="交给谁复核"
-                className="rv-assignee"
-                value={assignee ?? ""}
-                disabled={busy}
-                options={reviewerOptions(flow.candidates)}
-                onChange={(v) => setReviewer(v)}
-              />
-            )}
-            {data && draft && latest && canSubmit && (
-              <button className="btn-primary" disabled={busy || (!!flow && !assignee)} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
-                <BusyLabel busy={signing === "submit"} busyText="正在提交…">{flow ? submitLabel(flow, assignee) : "提交复核"}</BusyLabel>
+            {data && draft && latest && submitHere && !flow && (
+              <button className="btn-primary" disabled={busy} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
+                <BusyLabel busy={signing === "submit"} busyText="正在提交…">提交复核</BusyLabel>
               </button>
             )}
             {data && pending && latest && canSign && (
@@ -644,25 +658,26 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
                 </label>
               )}
               {/* 第 74 批 FX9（验收 A·P3-1）：不能签发的人（只看、一起办）不给这个勾选——它只为签发 */}
-              {canSign && (
+              {canSign && !returnedByMe && (
                 <label className="review-ack" id="review-sign">
                   <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
                   我已实质复核全部内容{openItems.length > 0 ? "与需要确认的事项" : ""}（点选不等于复核，系统会记录这次确认）
                 </label>
               )}
               <div className="review-actions">
-                {canSign && (
+                {canSign && !returnedByMe && (
                   <button className="btn-ghost" disabled={busy || !pending} aria-busy={signing === "rejected"} onClick={() => void act("rejected")}>
                     <BusyLabel busy={signing === "rejected"} busyText="正在退回…">退回</BusyLabel>
                   </button>
                 )}
-                {flow && pending && flow.can_withdraw && (
+                {/* 第 74 批 FX9（设计评分第二轮 P11-3）：“撤回复核”是提交人的动作——复核人页面不给（复核人要不签就写意见退回） */}
+                {flow && pending && flow.can_withdraw && flow.submitted_by?.is_me && (
                   <button className="btn-ghost" disabled={busy} aria-busy={signing === "withdraw"} onClick={() => void flowAct("withdraw", () => api.withdrawReview(data.artifact_version_id), "已撤回复核：回到草稿，同事电脑上的“等你复核”同步后消失")}>
                     <BusyLabel busy={signing === "withdraw"} busyText="正在撤回…">撤回复核</BusyLabel>
                   </button>
                 )}
                 {draft ? (
-                  canSubmit && (
+                  submitHere && (
                     <button className="btn-primary" disabled={busy || !latest || (!!flow && !assignee)} aria-busy={signing === "submit"} onClick={() => void submitForReview()}>
                       <BusyLabel busy={signing === "submit"} busyText="正在提交…">{flow ? submitLabel(flow, assignee) : "提交复核"}</BusyLabel>
                     </button>

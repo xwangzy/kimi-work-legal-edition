@@ -49,8 +49,8 @@ export function authorizationLine(m: { consent_status?: string; basis_complete?:
 /** 授权依据的类型（内核 basis_source）。 */
 export type BasisKind = "engagement_terms" | "separate_consent";
 export const BASIS_KIND_LABELS: Record<BasisKind, { label: string; hint: string; placeholder: string }> = {
-  engagement_terms: { label: "委托合同中的 AI 条款", hint: "合同里写明使用 AI 辅助及次处理者", placeholder: "合同名称或编号、条款号，如：委托代理合同（2026）沪律字第 123 号 第 9 条" },
-  separate_consent: { label: "客户单独书面同意", hint: "补充协议、确认函、邮件等", placeholder: "日期与方式，如：2026-11-18 客户邮件书面同意" },
+  engagement_terms: { label: "委托合同中的 AI 条款", hint: "合同里写明使用 AI 辅助及次处理者", placeholder: "如：委托代理合同第 9 条" },
+  separate_consent: { label: "客户单独书面同意", hint: "补充协议、确认函、邮件等", placeholder: "如：11 月 18 日客户邮件同意" },
 };
 /** 出处最长 200 字（与内核同一上限）。 */
 export const BASIS_REF_MAX = 200;

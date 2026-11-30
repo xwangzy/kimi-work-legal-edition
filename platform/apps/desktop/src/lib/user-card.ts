@@ -34,6 +34,8 @@ export function sidebarFoot(s: {
   relayMember?: boolean;
   /** 第 74 批（D-319）：律所版另一位管理员已发起开通 / 续期、等你确认（只管理员电脑）。 */
   relayPending?: "enable" | "renew" | null;
+  /** 第 74 批 FX9（M2）：这台电脑持有律所根、还没导出过整机恢复包（团队 / 律所空间）。 */
+  firmRootUnbacked?: boolean;
 }): {
   title: string;
   note: string;
@@ -55,6 +57,8 @@ export function sidebarFoot(s: {
   const exp = relayExpiringText(s.relayExpiring);
   // 第 74 批 FX9（设计评分 P7-3）：侧栏只放一行短标题（原成员侧“本所同事之间同步 1 天后到期”在 1440 折两行、960 折三行），细节在团队页
   if (exp) return s.relayMember ? { title: exp, note: "请提醒管理员续期", tone: "dot-warn", href: "/connections/team" } : { title: exp, note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" };
+  // 第 74 批 FX9（M2，设计评分第二轮）：律所根未备份——侧栏常显一行，直到导出（原为弹窗）
+  if (s.firmRootUnbacked) return { title: "律所根未备份", note: "到“设置 → 团队”导出恢复包", tone: "dot-warn", href: "/connections/team" };
   if (s.execOk === false) return { title: "本机运行 · 代码分析暂不可用", note: "其余功能正常", tone: "dot-warn", href: "/connections/backup" };
   return { title: "本机运行 · 防护正常", note: "", tone: "dot-ok", href: "/connections" };
 }

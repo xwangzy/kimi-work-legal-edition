@@ -19,9 +19,9 @@ const keep = "团队空间的资料已锁定；30 天内团队重新启用你可
 
 test("重新登录页：工作室带试用额度 / 没有 AI 额度 / 不知道（不提额度）", () => {
   assert.equal(STUDIO_NO_AI, "工作室没有 AI 额度：要用 AI 请购买套餐或联系中软");
-  assert.equal(leaveWhere({ other: 0, studio: true, trial: true }), `已为你开好个人工作室（带试用额度），用原手机号登录即可（这台电脑会为它重新登记）；${keep}。`);
-  assert.equal(leaveWhere({ other: 0, studio: true, trial: false }), `已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；工作室没有 AI 额度：要用 AI 请购买套餐或联系中软；${keep}。`);
-  assert.equal(leaveWhere({ other: 0, studio: true, trial: null }), `已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。`, "不知道时不提额度");
+  assert.equal(leaveWhere({ other: 0, studio: true, trial: true }), `已为你开好个人工作室（带试用额度），用原手机号登录即可；${keep}。`);
+  assert.equal(leaveWhere({ other: 0, studio: true, trial: false }), `已为你开好个人工作室，用原手机号登录即可；工作室没有 AI 额度：要用 AI 请购买套餐或联系中软；${keep}。`);
+  assert.equal(leaveWhere({ other: 0, studio: true, trial: null }), `已为你开好个人工作室，用原手机号登录即可；${keep}。`, "不知道时不提额度");
   assert.match(leaveWhere({ other: null, studio: true, trial: false }), /原先只有这个团队的，已为你开好个人工作室，用原手机号登录即可；工作室没有 AI 额度：要用 AI 请购买套餐或联系中软）/);
   assert.match(leaveWhere({ other: null, studio: true, trial: true }), /已为你开好个人工作室（带试用额度），用原手机号登录即可）/);
   assert.equal(leaveWhere({ other: 2, studio: true, trial: false }), `重新登录会进入你的其他工作空间；${keep}。`, "有别的工作空间：不讲工作室");

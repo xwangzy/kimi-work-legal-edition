@@ -558,7 +558,26 @@ export const DEPARTED_LOCK_TEXT = "团队空间的资料已锁定；30 天内团
 export const DISABLED_LOCK_TEXT = "团队空间的资料已锁定；恢复后可继续使用";
 /** 第 74 批 FX2（D-329）：没有 AI 额度时的一句（工作室可登录、看本机内容）。 */
 export const STUDIO_NO_AI = "工作室没有 AI 额度：要用 AI 请购买套餐或联系中软";
-export function reloginView(reason: string | null | undefined, team?: string | null, ctx: LeaveContext = {}): { title: string; lead: string } {
+/**
+ * 第 74 批 FX9（设计评分 P16）：离开团队后重新登录页拆成两行——“你的去处：……”“团队资料：……”（原来一段话讲两件事）。纯函数。
+ */
+export function leaveLinesOf(ctx: LeaveContext): [string, string] {
+  const quota = ctx.trial === true ? "（带试用额度）" : "";
+  const noAi = ctx.trial === false ? `；${STUDIO_NO_AI}` : "";
+  const where =
+    typeof ctx.other === "number" && ctx.other > 0
+      ? "重新登录会进入你的其他工作空间"
+      : ctx.other === 0 && ctx.studio === true
+        ? `个人工作室${quota}，用原手机号登录${noAi}`
+        : ctx.other === 0 && ctx.studio === false
+          ? "这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你"
+          : ctx.studio === true
+            ? `重新登录会进入你的其他工作空间；原先只有这个团队的，已为你开好个人工作室${quota}，用原手机号登录${noAi}`
+            : "重新登录会进入你还能用的工作空间";
+  return [`你的去处：${where}`, "团队资料：已锁定 · 30 天内团队重新启用可恢复 · 到期后这台电脑联网时清除"];
+}
+
+export function reloginView(reason: string | null | undefined, team?: string | null, ctx: LeaveContext = {}): { title: string; lead: string; lines?: [string, string] } {
   const keep = "这台电脑上的事项、材料和成果都还在；登录后 AI 恢复可用。";
   // 第 69 批（V43）：主动退出时不再解释——律师刚点了退出，标题已说明一切；其余原因各一句，只说律师需要知道的
   void keep;
@@ -581,6 +600,7 @@ export function reloginView(reason: string | null | undefined, team?: string | n
     return {
       title: t ? `你已不在「${t}」` : "你已不在这个团队",
       lead: `${reason === "session_team_left" ? "你已退出这个团队" : "团队管理员把你移出了这个团队"}。${leaveWhere(ctx)}`,
+      lines: leaveLinesOf(ctx),
     };
   }
   if (reason === "device_revoked") return { title: "这台电脑已从账号移除", lead: "这个账号不能再在这台电脑上使用，本机资料仍加密保存在这里。如果不是你本人移除的，请尽快在另一台电脑上修改密码。" };
@@ -600,7 +620,8 @@ export function leaveWhere(ctx: LeaveContext): string {
   // 第 74 批 FX2（D-329）：按“工作室有没有试用额度”如实写；不知道时不提额度
   const quota = ctx.trial === true ? "（带试用额度）" : "";
   const noAi = ctx.trial === false ? `；${STUDIO_NO_AI}` : "";
-  if (ctx.other === 0 && ctx.studio === true) return `已为你开好个人工作室${quota}，用原手机号登录即可（这台电脑会为它重新登记）${noAi}；${keep}。`;
+  // 第 74 批 FX9（设计评分 P16）：去掉“（这台电脑会为它重新登记）”（实现细节）
+  if (ctx.other === 0 && ctx.studio === true) return `已为你开好个人工作室${quota}，用原手机号登录即可${noAi}；${keep}。`;
   if (ctx.other === 0 && ctx.studio === false) return `这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你；${keep}。`;
   if (ctx.studio === true) return `重新登录会进入你的其他工作空间（原先只有这个团队的，已为你开好个人工作室${quota}，用原手机号登录即可${noAi}）；${keep}。`;
   return `重新登录会进入你还能用的工作空间；${keep}。`;

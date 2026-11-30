@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { FIRM_ROOT_LEAD, firmRootOf, firmRootPromptDue, firmRootRelevant, firmRootStatusLine, secondAdminHint } from "../src/lib/firm-root.ts";
 import { renewPromptDue, renewPromptLines, renewPromptOf, shareRelayRenewLines, transferCancelResult, transferPendingLine, memberRoleText } from "../src/lib/team-matters.ts";
 import { TRIAL_CAPACITY_DEFAULT, trialCapacityText } from "../src/lib/personal-usage.ts";
-import { checkItemText, returnedNoticeText, signedBlockersText, submitLabel } from "../src/lib/review-flow.ts";
+import { checkItemText, returnedNoticeText, returnedToOther, reviewFlowNote, signedBlockersText, submitLabel } from "../src/lib/review-flow.ts";
+import { sidebarFoot } from "../src/lib/user-card.ts";
 import { derivedTodoText } from "../src/lib/todos.ts";
 import { receiptPlain, receiptRestoreText, receiptWhere } from "../src/lib/deletion-receipt.ts";
 import { handoverLines, removeLines } from "../src/lib/team-admin.ts";
@@ -43,10 +44,16 @@ test("M2：律所根——只在团队 / 律所空间、持有律所根的电脑
   assert.match(secondAdminHint(1)!, /^请第二位管理员也在自己的电脑上完成确认/);
   // 接线：App 外壳挂一次；“稍后”只关这次启动；导出复用设置 → 备份与安全的恢复包导出；导出后重读
   const app = src("App.tsx");
-  assert.match(app, /\{!guide && route\.page !== "welcome" && <FirmRootBackupPrompt \/>\}/);
+  // 第二轮（设计评分）：不再弹窗——首页顶部提示胶囊（首次进入首页时一次）、团队页置顶条、侧栏底部提醒
+  assert.match(app, /<FirmRootHomeNotice onHome=\{route\.page === "home"\} \/>/);
+  assert.doesNotMatch(src("components/FirmRootBackup.tsx"), /<Modal\b/, "不弹窗、不挡操作");
+  assert.match(src("pages/Connections.tsx"), /<FirmRootBanner \/>/);
+  assert.match(src("components/Sidebar.tsx"), /firmRootUnbacked,/);
+  assert.deepEqual(sidebarFoot({ gate: true, unresolved: 0, execOk: true, pendingJoins: 0, firmRootUnbacked: true }), { title: "律所根未备份", note: "到“设置 → 团队”导出恢复包", tone: "dot-warn", href: "/connections/team" });
+  assert.equal(sidebarFoot({ gate: true, unresolved: 0, execOk: true, pendingJoins: 1, firmRootUnbacked: true }).title, "有 1 台电脑等你确认", "入组申请仍排在前面");
   const fr = src("components/FirmRootBackup.tsx");
   assert.match(fr, /稍后/);
-  assert.match(fr, /laterThisRun = true/);
+  assert.match(fr, /homeNoticeDone = true/);
   assert.match(fr, /window\.location\.hash = "#\/connections\/backup"/);
   assert.match(fr, /window\.dispatchEvent\(new Event\(RECOVERY_CREATE\)\)/);
   const rb = src("components/RecoveryBackup.tsx");
@@ -103,8 +110,8 @@ test("P18：没有 AI 额度的工作空间——不写“受律所共用额度�
 
 test("M6：复核小修——只看 / 不能签发的人不给勾选与“作为底稿继续修改”；交给谁复核在主按钮旁；清单不露内部路径；签发后改说“签发时已知悉”", () => {
   const rv = src("pages/Review.tsx");
-  assert.match(rv, /\{canSign && \(\s*<label className="review-ack" id="review-sign">/);
-  assert.match(rv, /\{data && \/\\\.docx\$\/i\.test\(data\.filename\) && canSubmit && \(/, "只看成员不给“作为底稿继续修改”");
+  assert.match(rv, /\{canSign && !returnedByMe && \(\s*<label className="review-ack" id="review-sign">/);
+  assert.match(rv, /\/\\\.docx\$\/i\.test\(data\.filename\) && canSubmit \? \[\{ key: "revise" as const, label: "作为底稿继续修改"/, "只看成员不给“作为底稿继续修改”");
   assert.match(rv, /placeholders\.total > 0 && canSign &&/);
   assert.match(rv, /className="rv-assignee"/);
   assert.match(rv, /\{checkItemText\(t\)\}/);
@@ -114,6 +121,7 @@ test("M6：复核小修——只看 / 不能签发的人不给勾选与“作为
   assert.equal(checkItemText("合同类型的必查点（见 contract-review/references/contract-types.md）逐条核过"), "合同类型的必查点逐条核过");
   assert.equal(checkItemText("引用的法条都已核对"), "引用的法条都已核对", "没有路径的不变");
   assert.equal(signedBlockersText(["文件里还有 8 处待补占位"], "方承泽"), "签发时已知悉：文件里还有 8 处待补占位（方承泽）");
+  assert.equal(signedBlockersText(["文件里还有 10 处待补占位（【待填】等）：发出前须补齐，签发时勾选“已知悉”"], "方承泽"), "签发时已知悉：文件里还有 10 处待补占位（【待填】等）（方承泽）", "去掉签发前的操作说明");
   assert.equal(signedBlockersText([], "x"), null);
 });
 
@@ -224,4 +232,29 @@ test("文案门禁：本批新句子不讲技术词", () => {
     returnedNoticeText([{ returned_by_name: "方承泽" }])!,
   ];
   for (const t of texts) assert.doesNotMatch(t, JARGON, t);
+});
+
+test("第二轮 P11：960 宽页头按钮不折行（次要动作收进“⋯”，“交给 / 主按钮”整组换行）；复核人退回后不再有“交给某某复核”；“撤回复核”只给提交人", () => {
+  const rv = src("pages/Review.tsx");
+  assert.match(rv, /<span className="rv-secondary">/);
+  assert.match(rv, /<details className="rv-more">/);
+  assert.match(rv, /<span className="rv-submit-group">/);
+  const css = readFileSync(fileURLToPath(new URL("../src/styles-review.css", import.meta.url)), "utf8");
+  assert.match(css, /\.rv-head-actions button, [^{]*\{ white-space: nowrap; flex: none; \}/);
+  assert.match(css, /@media \(max-width: 1180px\) \{\s*\.rv-secondary \{ display: none; \}\s*\.rv-more \{ display: inline-flex; \}/);
+  // 复核人退回之后：稿子回到提交人手里
+  const P = (user_id: string, name: string, is_me = false) => ({ user_id, name, is_me });
+  const base = { team: true as const, my_role: "issuer", can_sign: true, candidates: [], default_assignee: null, submitted_at: null, assignee: null, approved_by: null, approved_at: null, return_note: "第三条再补一条依据", returned_at: null, withdrawn_by: null, sent_by: null, sent_at: null, invalid: 0, pending: 0, can_reassign: false, can_withdraw: false };
+  const asReviewer = { ...base, submitted_by: P("u_han", "韩启明"), returned_by: P("u_bing", "丙", true) };
+  const asSubmitter = { ...base, submitted_by: P("u_han", "韩启明", true), returned_by: P("u_bing", "丙律师") };
+  assert.equal(returnedToOther(asReviewer), true);
+  assert.equal(returnedToOther(asSubmitter), false);
+  assert.equal(reviewFlowNote("draft", asReviewer), "已退回给韩启明：第三条再补一条依据。等他改完再交回。");
+  assert.equal(reviewFlowNote("draft", { ...asReviewer, return_note: "请核对后再提交。" }), "已退回给韩启明：请核对后再提交。等他改完再交回。", "意见自带句号时不叠两个");
+  assert.match(reviewFlowNote("draft", asSubmitter)!, /^丙律师退回：第三条再补一条依据$/);
+  assert.match(rv, /const returnedByMe = !!flow && draft && returnedToOther\(flow\);/);
+  assert.match(rv, /const submitHere = canSubmit && !returnedByMe;/);
+  assert.match(rv, /\{data && draft && latest && submitHere && flow && flow\.candidates\.length > 0 && \(/);
+  assert.match(rv, /submitHere && \(\s*<button className="btn-primary" disabled=\{busy \|\| !latest/);
+  assert.match(rv, /\{flow && pending && flow\.can_withdraw && flow\.submitted_by\?\.is_me && \(/, "撤回复核只给提交人");
 });

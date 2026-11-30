@@ -416,7 +416,9 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       .then((r) => setSent(sentByToolCall(r.records)))
       .catch(() => {});
   }, [networkDone, runId]);
-  const allSteps = useMemo(() => mergeRepeatSteps(buildSteps(events, skillTitles, sent), risk?.total), [events, skillTitles, sent, risk?.total]);
+  // 第 74 批 FX9（设计评分第二轮 P20）：同事电脑上，要确认 / 回答的是发起人
+  const stepWho = foreign ? (run?.on_my_other_device ? "你在另一台电脑上" : typeof run?.by_name === "string" && run.by_name ? run.by_name : "同事") : "你";
+  const allSteps = useMemo(() => mergeRepeatSteps(buildSteps(events, skillTitles, sent, stepWho), risk?.total), [events, skillTitles, sent, risk?.total, stepWho]);
   // 律师层只在关键步骤显示时刻（Y4 R-12，复核 S7B-06）
   const keySteps = useMemo(() => keyStepKeys(allSteps), [allSteps]);
   const pv = useMemo(() => progressView(progress), [progress]);
@@ -741,7 +743,18 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
           </div>
         </div>
       )}
-      {!terminal && approvals.length === 0 && questions.length === 0 && !liveText && (
+      {/* 第 74 批 FX9（设计评分第二轮 P20）：同事电脑上别人发起、在等他确认或回答——画成等待（不是处理中），写等谁，不走本机计时 */}
+      {!terminal && foreign && status.startsWith("waiting") && (
+        <div className="step step-you step-foreign-wait">
+          <span className="step-dot" aria-hidden="true" />
+          <div className="step-body">
+            <div className="step-line">
+              <span className="step-title">{`等${stepWho}确认或回答`}</span>
+            </div>
+          </div>
+        </div>
+      )}
+      {!terminal && !(foreign && status.startsWith("waiting")) && approvals.length === 0 && questions.length === 0 && !liveText && (
         <div className={`step ${status === "queued" ? "step-queued" : "step-active"}${pv.retry ? " step-retry" : ""}`}>
           <span className="step-dot" aria-hidden="true">{status === "queued" ? null : <KimiPulse />}</span>
           <div className="step-body" role="status" aria-live="polite">
@@ -753,7 +766,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                   : (pv.retry ?? (silentFor > stallThresholdMs(progress) ? "已经有一阵子没有新进展了。任务仍在运行；如果长时间没有变化，可以取消后重新运行。" : phaseLine(progress, now, toolLabel) ?? "正在处理…"))}
               </span>
               {/* 整个任务的已用时间（第 51 批：真实计时，不画进度；律师最长、最频繁的等待在这里） */}
-              {status !== "queued" && run?.created_at && <RunElapsed since={run.created_at} />}
+              {status !== "queued" && run?.created_at && !foreign && <RunElapsed since={run.created_at} />}
             </div>
             {retryStoppable(pv) && run && !foreign && (
               <div className="banner-actions">

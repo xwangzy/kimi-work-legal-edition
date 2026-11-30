@@ -58,12 +58,17 @@ test("D-316（U-4）：移出确认框写交接状态——旧云端不写；没
 test("D-317（U-5）：重新登录页按“有没有别的工作空间”如实写去处；团队空间的资料已锁定（第 74 批 D-325 改说法）", () => {
   const keep = "团队空间的资料已锁定；30 天内团队重新启用你可恢复，到期后这台电脑联网时自动清除";
   assert.equal(leaveWhere({ other: 1, studio: true }), `重新登录会进入你的其他工作空间；${keep}。`);
-  assert.equal(leaveWhere({ other: 0, studio: true }), `已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。`);
+  assert.equal(leaveWhere({ other: 0, studio: true }), `已为你开好个人工作室，用原手机号登录即可；${keep}。`);
   assert.equal(leaveWhere({ other: 0, studio: false }), `这是你唯一的工作空间，重新登录也进不去：请联系团队管理员重新启用你；${keep}。`, "旧云端不开工作室：如实说进不去");
   assert.match(leaveWhere({ other: null, studio: true }), /原先只有这个团队的，已为你开好个人工作室/);
   assert.equal(leaveWhere({}), `重新登录会进入你还能用的工作空间；${keep}。`, "都不知道：不说“会进入你的其他工作空间”");
   const v = reloginView("session_team_removed", "陈氏律师事务所", { other: 0, studio: true });
-  assert.deepEqual(v, { title: "你已不在「陈氏律师事务所」", lead: `团队管理员把你移出了这个团队。已为你开好个人工作室，用原手机号登录即可（这台电脑会为它重新登记）；${keep}。` });
+  assert.deepEqual(v, {
+    title: "你已不在「陈氏律师事务所」",
+    lead: `团队管理员把你移出了这个团队。已为你开好个人工作室，用原手机号登录即可；${keep}。`,
+    // 第 74 批 FX9（设计评分 P16）：页面上拆成两行（去处 / 团队资料），不带“这台电脑会为它重新登记”
+    lines: ["你的去处：个人工作室，用原手机号登录", "团队资料：已锁定 · 30 天内团队重新启用可恢复 · 到期后这台电脑联网时清除"],
+  });
   assert.match(reloginView("session_team_left", null, { other: 2 }).lead, /^你已退出这个团队。重新登录会进入你的其他工作空间/);
   const rl = src("pages/Relogin.tsx");
   assert.match(rl, /const v = reloginView\(p\.reason, teamGone \? p\.firm : null, leave\);/);
@@ -88,9 +93,12 @@ test("D-317（U-4 / U-5）：移出确认框第 4 条、离所提示、退出团
   assert.match(leaveHow({ back: false, studio: true }), /^可以直接退出团队（退出后会为你开一个个人工作室，与团队完全隔离）/);
   assert.match(leaveHow({ back: false, studio: false }), /^这是你唯一的工作空间，不能自己退出：请管理员.*把你移出（移出后登录不了，要回来需管理员重新启用）/);
   assert.equal(offboardingSummary({ matters: [], pending: 0 }), "你没有负责的事项，不用交接。可以直接退出团队，或请管理员在“设置 · 团队”里把你移出。");
-  assert.equal(offboardingSummary({ matters: [{} as any], pending: 0 }), "都交接好了。请把导出的归档交给律所，再退出团队，或请管理员在“设置 · 团队”里把你移出。");
-  assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: true }), /^都交接好了。请把导出的归档交给律所，再退出团队（退出后会为你开一个个人工作室/);
-  assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: false }), /^都交接好了。请把导出的归档交给律所，再请管理员.*把你移出（这是你唯一的工作空间，不能自己退出/);
+  // 第 74 批 FX9（设计评分 P21）：没导出过归档不提“归档”；导出过的交给“团队负责人”（不说“律所”）
+  assert.equal(offboardingSummary({ matters: [{} as any], pending: 0 }), "都交接好了。可以退出团队，或请管理员在“设置 · 团队”里把你移出。");
+  assert.equal(offboardingSummary({ matters: [{ archived_at: "2026-12-01T00:00:00Z" } as any], pending: 0 }), "都交接好了。请把导出的归档交给团队负责人，再退出团队，或请管理员在“设置 · 团队”里把你移出。");
+  assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: true }), /^都交接好了。可以退出团队（退出后会为你开一个个人工作室/);
+  assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: false }), /^都交接好了。请管理员.*把你移出（这是你唯一的工作空间，不能自己退出/);
+  for (const m of [[{}], [{ archived_at: "x" }]] as any[]) assert.doesNotMatch(offboardingSummary({ matters: m, pending: 0 }), /律所/);
   assert.match(src("components/Offboarding.tsx"), /offboardingSummary\(data, how\)/);
   // 退出团队：没有别的工作空间、云端会开工作室的成员也能退出，第 3 条写去处
   // 第 74 批 FX2（D-329）：试用按人只给一次——不知道带不带试用时不再一律写“试用套餐”（带 / 不带的写法见 b74-sr-trial-copy）
