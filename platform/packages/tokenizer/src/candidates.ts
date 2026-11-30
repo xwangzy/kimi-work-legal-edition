@@ -7,15 +7,16 @@
  * - 高：姓名后隔着标点与说明词直接是证件号、电话、账号或地址的代号（“王明，电话〔电话·…〕”）；
  * - 中：与已替换的自然人代号并列（“〔自然人·…〕与王明”“王明、〔自然人·…〕”）；
  * - 中：后接言语动词、前面紧跟单字动词（“经查王明表示”；规则识别要求前面是句首、标点或功能字，这种写法不认）；
+ * - 中：职务、岗位、部门称谓之后（“司机刘晓峰驾车”；规则识别只认右边界清楚的，第 74 批 FX6）；
  * 中档候选还须“像名字”（名里至少一个常见名字用字），名词并列与技术文字里的“姓氏字 + 普通字”由此排除。
  * 结果只在本机使用：闸门的去向记录只存计数；具体值只回给本机界面供律师核对（加入当事人词典后，后续发送即被替换）。
  * 召回与误报在独立评测集上报告（S8），不在此宣称。
  */
-import { GIVEN_CHARS, NAME_RULES, readName } from "./names.ts";
+import { GIVEN_CHARS, jobCueStarts, jobNameAt, NAME_RULES, readName } from "./names.ts";
 import { surnameAt } from "./surnames.ts";
 
 export type SuspectConfidence = "high" | "medium";
-export type SuspectCue = "gender_header" | "id_header" | "contact_token" | "beside_person_token" | "paired_names" | "speech_verb";
+export type SuspectCue = "gender_header" | "id_header" | "contact_token" | "beside_person_token" | "paired_names" | "speech_verb" | "job_title";
 
 export interface SuspectedName {
   value: string;
@@ -148,6 +149,12 @@ export function suspectedNames(text: string): SuspectedName[] {
     const n = nameEndingAt(text, m.index!);
     if (!n || n.start === 0 || !VERB_PREFIX.has(text[n.start - 1]!)) continue;
     add(n.start, n.value, "medium", "speech_verb");
+  }
+
+  // 中：职务、岗位、部门称谓之后像名字的词（“司机刘晓峰驾车”“业务员孙浩然……”）——规则识别要求右边界清楚，其余在这里提示（第 74 批 FX6）
+  for (const { at, colon } of jobCueStarts(text)) {
+    const v = jobNameAt(text, at, colon, "suspect");
+    if (v) add(at, v, "medium", "job_title");
   }
 
   return [...found.values()].sort((a, b) => a.index - b.index);
