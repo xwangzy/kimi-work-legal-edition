@@ -880,7 +880,8 @@ function notifyReminder(count) {
 
 /**
  * 第 74 批 FX9（M6）：同事交给你复核 / 退回你提交的成果——发系统通知（无论窗口是否在前台：这是同事那边的事，不在前台时另闪烁任务栏）。
- * 正文由 review-notify.cjs 生成（不含事项名称、当事人、文件名）；点击回到应用，一份时打开那份成果，几份时打开首页。
+ * 正文只用固定文字（“有成果等你复核 / 有成果被退回”，复核 B4-B14 门禁：不含姓名、事项、当事人、文件名）；同事姓名与份数只在应用内显示（review-notify.cjs 只做字段白名单与格式核对）。
+ * 点击回到应用，一份时打开那份成果，几份时打开首页。
  * 律师在“设置 → 通用 → 通知”关掉后内核不再广播（notify_prefs）。
  */
 function notifyReview(rn) {
@@ -890,7 +891,11 @@ function notifyReview(rn) {
     if (win && !wins.some((w) => w.isFocused())) win.flashFrame(true);
     const { Notification } = require("electron");
     if (!Notification.isSupported()) return;
-    const n = new Notification({ title: "Kimi Work 法律版", body: rn.body, silent: false });
+    // 复核 B4-B14 门禁：系统通知正文只用固定文字（通知中心会留存、锁屏可见）——不带同事姓名、份数、事项与案情；姓名只在应用内显示
+    const n =
+      rn.kind === "assigned"
+        ? new Notification({ title: "Kimi Work 法律版", body: "有成果等你复核", silent: false })
+        : new Notification({ title: "Kimi Work 法律版", body: "有成果被退回", silent: false });
     n.on("click", () => {
       if (!win) return;
       if (win.isMinimized()) win.restore();

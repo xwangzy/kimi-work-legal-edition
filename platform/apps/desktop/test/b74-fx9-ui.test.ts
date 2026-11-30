@@ -133,7 +133,7 @@ test("M6：被退回——首页“方承泽退回了 1 份 · 去看意见 →�
   assert.match(home, /if \(m\?\.type !== "review\.notice"\) return;/, "收到同事的复核记录后当场刷新");
 });
 
-test("M6：“等你复核 / 被退回”系统通知——只写人名与份数，不写事项、当事人、文件名；格式不对不发；设置里可关", () => {
+test("M6：“等你复核 / 被退回”系统通知——系统通知正文只用固定文字（复核 B4-B14：不带姓名、份数、事项），姓名与份数只在应用内显示；格式不对不发；设置里可关", () => {
   assert.deepEqual(reviewNoticeOf({ type: "review.notice", kind: "assigned", count: 1, from_name: "周时雨", artifact_version_id: "av_123456" }), { body: "周时雨请你复核 1 份成果", kind: "assigned", count: 1, from_name: "周时雨", artifact_version_id: "av_123456" });
   assert.equal(reviewNoticeOf({ type: "review.notice", kind: "returned", count: 2, from_name: "方承泽", artifact_version_id: null })!.body, "方承泽退回了 2 份成果");
   assert.equal(reviewNoticeOf({ type: "review.notice", kind: "assigned", count: 3, from_name: null })!.body, "有 3 份成果等你复核");
@@ -150,7 +150,7 @@ test("M6：“等你复核 / 被退回”系统通知——只写人名与份数
   assert.match(main, /const \{ reviewNoticeOf \} = require\("\.\/review-notify\.cjs"\);/);
   assert.match(main, /if \(msg && msg\.type === "review\.notice"\) \{\s*const rn = reviewNoticeOf\(msg\);/);
   assert.match(main, /\{ type: "review\.notice", kind: rn\.kind, count: rn\.count, from_name: rn\.from_name, artifact_version_id: rn\.artifact_version_id \}/);
-  assert.match(main, /function notifyReview\(rn\) \{[\s\S]{0,600}new Notification\(\{ title: "Kimi Work 法律版", body: rn\.body, silent: false \}\)/);
+  assert.match(main, /function notifyReview\(rn\) \{[\s\S]{0,900}body: "有成果等你复核"[\s\S]{0,200}body: "有成果被退回"/);
   assert.match(main, /\{ type: "focus\.review", artifact_version_id: rn\.artifact_version_id \}/);
   assert.match(src("App.tsx"), /if \(m\?\.type !== "focus\.review"\) return;/);
   // 开发桥同一形状（开发形态没有系统通知）
