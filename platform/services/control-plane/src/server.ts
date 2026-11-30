@@ -300,6 +300,11 @@ export interface TenantRecord {
    * 随签名设备目录（departed_members）与网关订阅下发；重新启用即撤出。普通对象（按 ...t 原样落盘）：只回滚代码到 1.8.0 时随状态原样读回、写回，不被使用。
    */
   departed?: Record<string, { at: string; reason: DepartedReason }>;
+  /**
+   * 第 74 批（QB-7）：“重置开通”时收回的席位编号（那些成员没有账号；记录从席位表移走，同一成员编号可以重新分到新席位）——
+   * 照旧列进签名目录与网关订阅的吊销席位，已签出的旧席位令牌不会因记录移走而重新有效。普通数组（按 ...t 原样落盘）。
+   */
+  retired_seats?: string[];
 }
 
 /** 第 72 批（契约 §1）：团队邀请。码 16 位（人读格式 XXXX-XXXX-XXXX-XXXX），只在发出时返回一次明文，存 HMAC。 */
@@ -1481,6 +1486,16 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     w.n += 1;
     return w.n <= 12;
   };
+  /**
+   * 第 74 批（QB-5）：限额只按真正签发计——原来先计数、再判“没有席位 / 许可到期 / 要登录 / 版本过旧”，等席位的电脑每次同步都来问一次，
+   * 不签发的答复也占了限额，很快被限流；分到席位后要等到下一个整点小时才拿得到（实测 37 分钟）。现在各项核对都通过、马上要签发时才计数；
+   * 超限答 429 并附到下一个整点的秒数（客户端据此退避，不再每次同步都来）。被拒的请求另有“被拒绝记录限速”（rejectedAllowed），不会撑大流水。
+   */
+  const issueGate = (tid: string, dev: string, action: string): void => {
+    if (issueAllowed(tid, dev, action)) return;
+    const wait = Math.max(1, Math.ceil((3600_000 - (now() % 3600_000)) / 1000));
+    throw new CpError(429, "rate_limited", "签发过于频繁，请稍后再试", { retry_after_s: wait });
+  };
   const rejectedWindow = new Map<string, { minute: number; n: number }>();
   const rejectedAllowed = (e: Omit<AuditEntry, "result">): boolean => {
     const minute = Math.floor(now() / 60_000);
@@ -1723,7 +1738,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       ...[...t.devices.values()].filter((d) => d.revoked_at).map((d) => ({ device_id: d.cert.deviceId, revoked_at: d.revoked_at! })),
       ...[...t.preRevoked].map(([device_id, r]) => ({ device_id, revoked_at: r.revoked_at })),
     ],
-    revoked_seats: [...t.seatsByUser.values()].filter((s) => s.revoked_at).map((s) => s.sid),
+    revoked_seats: [...[...t.seatsByUser.values()].filter((s) => s.revoked_at).map((s) => s.sid), ...(t.retired_seats ?? [])],
     departed_members: departedList(t),
   });
 
@@ -1739,6 +1754,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       for (const d of t.devices.values()) if (d.revoked_at) revokedDevices.push({ tid: t.tid, device_id: d.cert.deviceId });
       for (const id of t.preRevoked.keys()) revokedDevices.push({ tid: t.tid, device_id: id });
       for (const s of t.seatsByUser.values()) if (s.revoked_at) revokedSeats.push(s.sid);
+      for (const sid of t.retired_seats ?? []) revokedSeats.push(sid);
       for (const m of t.anon.values()) matters.push({ ...m, tid: t.tid });
       for (const x of departedList(t)) departedMembers.push({ tid: t.tid, uid: x.uid });
       // 放宽类策略按当前吊销集重算管理员签名是否仍够门限（复核 S9B-07：与客户端 signers_insufficient 回退同一口径）
@@ -3967,6 +3983,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             // 只列创始开通码（运营的事）；律所管理员发的成员邀请码只给计数（复核 RA10B-06）
             activation_codes: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account).map((r) => ({ id: r.id, kind: r.kind, status: r.status, created_at: r.created_at, expires_at: r.expires_at, issued_by: issuerKind(r.created_by) })),
             member_invitations: { total: [...t.activations.values()].filter((r) => r.kind === "member" && !r.via_account).length, open: [...t.activations.values()].filter((r) => r.kind === "member" && !r.via_account && r.status === "open").length },
+            // 第 74 批（QB-7）：能否“重置开通”（律所根已登记、没有任何管理员账号）；不能时给原因代码
+            activation_reset: ((x) => ({ allowed: x === null, reason: x?.code ?? null }))(activationResetProblem(t)),
             usage,
             bill: canMoney ? billRow(t, periodBounds("month", now()).key) : null,
             license: { issued_at: t.license.issued_at, expires_at: t.license.expires_at },
@@ -4159,6 +4177,24 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           if (tenantOf(tid).activations.get(ac[1]!)?.kind !== "founder") throw new CpError(404, "activation_unknown", "没有这个开通码");
           ops.revokeActivationCode(tid, ac[1]!);
           return { ok: true };
+        },
+      };
+    // 第 74 批（QB-7）：重置开通（卡死律所的恢复出路）——客户运营做（要复核），新的创始开通码仍由开通专员发：两人各做一半，职责分离不变
+    if (rest === "activation-reset")
+      return {
+        perm: "tenant.manage",
+        danger: true,
+        action: "tenant.activation_reset",
+        tid: at,
+        target: at,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          if (b.confirm !== t.tid) throw new CpError(400, "confirm_mismatch", "请再输入一次这家客户的编号以确认");
+          const why = activationResetProblem(t);
+          if (why) throw new CpError(409, why.code, why.message);
+          const n = resetActivation(t, who.operator);
+          audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "tenant.activation_reset", target: t.tid, result: "ok", detail: n });
+          return { ok: true, ...n, tenant: tenantRow(t) };
         },
       };
     if (rest === "renew") return { perm: "tenant.manage", action: "license.renew", tid: at, target: none, run: (b) => ({ ok: true, license: ops.renewLicense(tid, intIn(b.days, 1, 3650, "days_invalid", "续订天数")) }) };
@@ -5313,6 +5349,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const t = ht;
       const r = hr;
       if (!licenseValid(t)) throw new CpError(402, "license_expired", "律所订阅已到期，请联系中软开通");
+      // 第 74 批（QB-7）：要求账号登录的律所，码必须在注册（建账号）的同一步里用——原来这里不看账号就认领，创始码随后在登记律所根时用掉，
+      // 律所根登记在一台没有账号的电脑上（落到“你已退出登录”、没有注册入口），之后同码、新码都被“根已登记即拒创始码”挡住，律所卡死。
+      // 现在不改任何状态（码不认领、不消耗），告诉客户端改去注册页带上这个码（与注册页填码同一路径：建账号与认领在同一个请求里）
+      if (t.accounts_required === true) throw new CpError(409, "account_required", "这个码要在注册账号时一起填写：请到注册页注册（码不会因此用掉）", { next: "register" });
       const secret = newClaimSecret();
       r.status = "claimed";
       r.claim_hash = claimSecretHash(secret);
@@ -5512,7 +5552,6 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     if (method === "POST" && p === "/v1/seat-token") {
       mark("seat_token.issue", t.seatsByUser.get(dev.cert.memberId)?.sid ?? null);
-      if (!issueAllowed(t.tid, dev.cert.deviceId, "seat_token")) throw new CpError(429, "rate_limited", "签发过于频繁，请稍后再试");
       if (!licenseValid(t)) throw new CpError(402, "license_expired", "许可已到期：不签发席位令牌");
       requireDeviceMemberActive(t, dev);
       const seat = t.seatsByUser.get(dev.cert.memberId);
@@ -5521,43 +5560,44 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       accountGate(req, t, dev);
       // 客户端最低版本（契约 §2.5）：已登录的旧客户端在续期席位令牌时拿到 426
       if (clients.min_version && dev.client_version && dev.client_version !== "legacy" && compareVersion(dev.client_version, clients.min_version) < 0) throw new CpError(426, "client_outdated", `客户端版本过旧，请升级到 ${clients.min_version} 或以上`, { min_version: clients.min_version });
+      issueGate(t.tid, dev.cert.deviceId, "seat_token");
       return send(res, 200, await seatToken(t, dev, seat.sid, seatTtl));
     }
     // 支持服务专用的短期凭据（第 9 批复核 S9B-03）：受众只有 "support"、15 分钟；网关、检索、分发拒收——诊断包上传不再把通用席位令牌交给支持域
     if (method === "POST" && p === "/v1/support-token") {
       mark("support_token.issue", t.seatsByUser.get(dev.cert.memberId)?.sid ?? null);
-      if (!issueAllowed(t.tid, dev.cert.deviceId, "support_token")) throw new CpError(429, "rate_limited", "签发过于频繁，请稍后再试");
       if (!licenseValid(t)) throw new CpError(402, "license_expired", "许可已到期：不签发");
       requireDeviceMemberActive(t, dev);
       const seat = t.seatsByUser.get(dev.cert.memberId);
       if (!seat) throw new CpError(402, "no_seat", "该成员没有席位");
       if (seat.revoked_at) throw new CpError(403, "seat_revoked", "席位已吊销");
       accountGate(req, t, dev);
+      issueGate(t.tid, dev.cert.deviceId, "support_token");
       return send(res, 200, await seatToken(t, dev, seat.sid, SUPPORT_TOKEN_TTL_SECONDS, "support"));
     }
     // 通知服务专用凭据（第 10 批 S9）：受众只有 "notify"；网关、检索、分发、支持服务都拒收——期限提醒的密文与投递不用通用席位令牌
     if (method === "POST" && p === "/v1/notify-token") {
       mark("notify_token.issue", t.seatsByUser.get(dev.cert.memberId)?.sid ?? null);
-      if (!issueAllowed(t.tid, dev.cert.deviceId, "notify_token")) throw new CpError(429, "rate_limited", "签发过于频繁，请稍后再试");
       if (!licenseValid(t)) throw new CpError(402, "license_expired", "许可已到期：不签发");
       requireDeviceMemberActive(t, dev);
       const seat = t.seatsByUser.get(dev.cert.memberId);
       if (!seat) throw new CpError(402, "no_seat", "该成员没有席位");
       if (seat.revoked_at) throw new CpError(403, "seat_revoked", "席位已吊销");
       accountGate(req, t, dev);
+      issueGate(t.tid, dev.cert.deviceId, "notify_token");
       return send(res, 200, await seatToken(t, dev, seat.sid, NOTIFY_TOKEN_TTL_SECONDS, "notify"));
     }
     // 共享中继专用凭据（第 11 批 S11）：受众只有 "relay"；网关、检索、分发、支持、通知服务都拒收——团队事项的密文同步不用通用席位令牌。
     // 是否允许按律所策略由中继服务核对（订阅里的 share_relay）；这里只看席位与许可
     if (method === "POST" && p === "/v1/relay-token") {
       mark("relay_token.issue", t.seatsByUser.get(dev.cert.memberId)?.sid ?? null);
-      if (!issueAllowed(t.tid, dev.cert.deviceId, "relay_token")) throw new CpError(429, "rate_limited", "签发过于频繁，请稍后再试");
       if (!licenseValid(t)) throw new CpError(402, "license_expired", "许可已到期：不签发");
       requireDeviceMemberActive(t, dev);
       const seat = t.seatsByUser.get(dev.cert.memberId);
       if (!seat) throw new CpError(402, "no_seat", "该成员没有席位");
       if (seat.revoked_at) throw new CpError(403, "seat_revoked", "席位已吊销");
       accountGate(req, t, dev);
+      issueGate(t.tid, dev.cert.deviceId, "relay_token");
       return send(res, 200, await seatToken(t, dev, seat.sid, RELAY_TOKEN_TTL_SECONDS, "relay"));
     }
     if (method === "GET" && p === "/v1/policy") return send(res, 200, await seal("kwl-firm-policy-current", t.policy));
@@ -6143,6 +6183,63 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return true;
   };
   /** 手动分配席位（团队管理员 / 运营）：不超过席位数。 */
+  /**
+   * 第 74 批（QB-7）：“重置开通”的前提——运营恢复“律所根已登记、却没有任何管理员账号”的律所（负责人在登录页“使用开通码”开通、电脑上没有账号，
+   * 之后同码、新码都被“根已登记即拒创始码”挡住）。要求账号登录、要求开通码、律所根已登记、订阅没终止，且没有任何管理员账号（停用的也算）。
+   * 返回不满足的原因（null = 可以重置）。“根已登记即拒创始码”本身不放宽：重置之前那条照旧拒；重置要复核、记审计，重置后的新码另由开通专员发。
+   */
+  const activationResetProblem = (t: TenantRecord): { code: string; message: string } | null => {
+    if (t.accounts_required !== true) return { code: "reset_not_applicable", message: "这家客户不要求账号登录：不适用重置开通" };
+    if (t.activation_required !== true) return { code: "reset_not_applicable", message: "这家客户开通不要求开通码（旧租户）：不适用重置开通" };
+    if (tenantStatus(t) === "terminated") return { code: "tenant_terminated", message: "订阅已终止：不能重置开通" };
+    if (!t.root_public_key_pem) return { code: "not_enrolled", message: "这家律所还没有开通：由开通专员发创始开通码即可，不用重置" };
+    if ([...accounts.values()].some((a) => a.tid === t.tid && a.role === "admin")) return { code: "has_admin", message: "这家律所已有管理员账号：不能重置开通" };
+    return null;
+  };
+  /**
+   * 重置开通：撤下已登记的律所根，连同它签发的电脑（账号签发钥登记的电脑不靠律所根，保留）、律所公钥包、管理员签过的策略与连接器；
+   * 收回没有账号的成员的席位（席位编号记入 retired_seats，照旧按吊销下发）；作废还没用的开通码、成员邀请与待批准的入组申请。
+   * 之后这家律所回到“待开通”，由开通专员重发创始开通码，负责人在注册页填码注册。返回各项件数（进审计 detail，只有数字）。
+   */
+  const resetActivation = (t: TenantRecord, by: string): { devices: number; seats: number; codes: number; join_requests: number } => {
+    const withAccount = new Set([...accounts.values()].filter((a) => a.tid === t.tid).map((a) => uidOfAccount(a)));
+    let devices = 0;
+    for (const [id, d] of [...t.devices]) {
+      if (certIssuerOf(d.cert) === "account_ca") continue;
+      t.devices.delete(id);
+      devices += 1;
+    }
+    t.preRevoked.clear();
+    let seats = 0;
+    for (const [uid, x] of [...t.seatsByUser]) {
+      if (withAccount.has(uid)) continue;
+      t.retired_seats = [...(t.retired_seats ?? []), x.sid];
+      t.seatsByUser.delete(uid);
+      seats += 1;
+    }
+    let codes = 0;
+    for (const r of t.activations.values()) {
+      if (r.via_account || (r.status !== "open" && r.status !== "claimed")) continue;
+      r.status = "revoked";
+      r.member.name = null;
+      codes += 1;
+    }
+    let joinRequests = 0;
+    for (const jr of t.joinRequests.values()) {
+      if (jr.status !== "pending") continue;
+      Object.assign(jr, { status: "rejected", decided_at: iso(), decided_by: by });
+      joinRequests += 1;
+    }
+    t.root_public_key_pem = null;
+    t.firm_bundle = null;
+    t.connectors.clear();
+    t.connectorsVersion += 1;
+    t.drafts.clear();
+    publishStrictest(t);
+    t.directoryVersion += 1;
+    feedVersion += 1;
+    return { devices, seats, codes, join_requests: joinRequests };
+  };
   const assignSeat = (t: TenantRecord, x: AccountRecord): SeatRecord => {
     const uid = uidOfAccount(x);
     const cur = t.seatsByUser.get(uid);
