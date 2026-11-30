@@ -601,7 +601,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 第 74 批（QB-5）：顺带立即再取一次席位（不等；节流 10 秒）——管理员刚分配了名额，律师再点一次即可发起
       void deps.controlPlane?.seatHint?.().catch(() => false);
       // 第 55 批 K3：席位用完 / 被收回时说清找谁、做什么（原因码取最近一次同步“取席位令牌”那一步）
-      return seatBlockReason(deps.controlPlane?.lastSync?.steps?.seat ?? null);
+      return seatBlockReason(deps.controlPlane?.lastSync?.steps?.seat ?? null, deps.controlPlane?.clientOutdated() ?? null);
     }
     return null;
   }
@@ -6420,8 +6420,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (code === "rate_limited") throw new DomainError("rate_limited", controlPlaneErrorText(code), 429, { reason: code });
       if (CP_RULE_REJECTIONS.has(code)) throw new DomainError("conflict", controlPlaneErrorText(code), 409, { reason: code });
       slog.event("KERNEL_ACCOUNT_CALL_FAILED", { reason: code }); // 控制面调用失败与账号接口共用这条事件（只记代码）
-      const text = controlPlaneErrorText(code, { min_version: deps.controlPlane?.clientOutdated()?.min_version ?? null });
-      const status = code === "client_outdated" ? 426 : code === "admin_required" || code === "firm_role_required" || code === "device_revoked" || code === "staff_client_forbidden" ? 403 : 502;
+      const text = code === "client_outdated" && deps.controlPlane?.clientOutdated()?.team ? controlPlaneErrorText("client_upgrade_required", { min_version: deps.controlPlane.clientOutdated()?.min_version ?? null }) : controlPlaneErrorText(code, { min_version: deps.controlPlane?.clientOutdated()?.min_version ?? null });
+      const status = code === "client_outdated" || code === "client_upgrade_required" ? 426 : code === "admin_required" || code === "firm_role_required" || code === "device_revoked" || code === "staff_client_forbidden" ? 403 : 502;
       throw new DomainError(status === 502 ? "provider_unavailable" : "validation", text, status, { reason: code });
     }
   }

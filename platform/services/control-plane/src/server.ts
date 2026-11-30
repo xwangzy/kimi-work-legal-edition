@@ -365,7 +365,11 @@ export interface ControlPlaneOptions {
   /** 已废弃（第 53 批 D-218）：平台人员登录与运营接口不再按来源 IP 限制（任意公网 IP 可访问，靠账号、角色、限流与锁定）；传了也不用。 */
   staffSourceAllowed?: unknown;
   /** 客户端最低版本（clients.min_version）：首次启动导入状态，之后以状态里的为准（运营在控制台改）。 */
-  clients?: { min_version?: string | null };
+  /**
+   * 第 74 批（v1.9.0，SR3-P1-1）：clients.team_min_version——团队工作空间（kind = team，含律所版）里低于它的客户端，不签发席位令牌与中继凭据
+   * （426 client_outdated，scope = "team"）；缺省 "0.13.0"（任务只在发起电脑执行自 0.13.0 起）。只读配置、不进状态（1.8.0 回滚不受影响），每次启动按配置。
+   */
+  clients?: { min_version?: string | null; team_min_version?: string | null };
   /** 运营访问审计（每个通过鉴权的运营请求：先记“已请求”、记不进去即不执行，执行后补记结果）；缺省不记（开发与测试）。 */
   opsAccessLog?: (r: CpOpsAccessRecord) => void;
   /** 配置文件里的 billing 段（首次启动导入套餐目录与注册设置；之后以状态里的为准，运营在控制台改）。 */
@@ -508,6 +512,8 @@ export const SUPPORT_TOKEN_TTL_SECONDS = 15 * 60;
 export const NOTIFY_TOKEN_TTL_SECONDS = 6 * 3600;
 /** 共享中继专用凭据的有效期（第 11 批 S11；客户端在线时持续收发，与通知凭据同为 6 小时）。 */
 export const RELAY_TOKEN_TTL_SECONDS = 6 * 3600;
+/** 第 74 批（SR3-P1-1）：团队工作空间要求的客户端最低版本缺省值——0.13.0 起任务只在发起电脑执行（FX4），更旧的客户端会接管并执行同事的任务。 */
+export const TEAM_MIN_CLIENT_VERSION_DEFAULT = "0.13.0";
 
 /** 席位令牌缺省签发时长（96 小时，复核 S6-A01）。 */
 export const SEAT_TTL_DEFAULT_SECONDS = 96 * 3600;
@@ -540,6 +546,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const clientsDefault = { min_version: typeof o.clients?.min_version === "string" && SEMVER_RE.test(o.clients.min_version) ? o.clients.min_version : null };
   if (o.clients?.min_version != null && clientsDefault.min_version === null) throw new Error("clients.min_version 须为 x.y.z");
   let clients = { ...clientsDefault };
+  // 第 74 批（SR3-P1-1）：团队工作空间的客户端最低版本（只读配置；不设 = 0.13.0，不能关掉——要放宽只能显式写更低的版本）
+  if (o.clients?.team_min_version != null && !(typeof o.clients.team_min_version === "string" && SEMVER_RE.test(o.clients.team_min_version))) throw new Error("clients.team_min_version 须为 x.y.z");
+  const teamMinVersion: string = typeof o.clients?.team_min_version === "string" ? o.clients.team_min_version : TEAM_MIN_CLIENT_VERSION_DEFAULT;
   if (o.staffMfa !== undefined) console.warn("[control-plane] staffMfa 已废弃（第 53 批取消平台人员两步验证）：已忽略");
   if (o.staffSourceAllowed !== undefined) console.warn("[control-plane] staffSourceAllowed 已废弃（第 53 批取消来源 IP 限制）：已忽略");
   if (o.opsGuard !== undefined) console.warn("[control-plane] opsGuard 已不用于控制面（第 46 批改为平台人员账号）：请改用 devStaff / bootstrapAdmin");
@@ -1620,6 +1629,24 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (me.s.kind === "desktop" && deviceRoomOf(me.a, dev.cert.deviceId) !== "ok") throw new CpError(401, "session_device_limit", `这个账号同时登录的电脑已达上限（${deviceLimitOf(me.a)} 台）：请重新登录，并选一台电脑退出登录`);
       bindSession(me.s, dev.cert.deviceId);
     }
+  };
+
+  /**
+   * 第 74 批（SR3-P1-1）：团队工作空间（kind = team，含律所版）里客户端版本低于 clients.team_min_version 的设备。
+   * 版本取设备记录上的 client_version——每次同步第一步的 /v1/devices/register（设备签名覆盖请求体）带的 client.version，升级 / 降级后下一次登记即更新；
+   * 没报版本（记为 legacy）、记录里没有、格式不对的一律按低版本处理。不用会话里的 client（登录时的版本，升级后不更新，会误拦）。
+   * 个人工作室不受影响。
+   */
+  const teamClientBelow = (t: TenantRecord, d: DeviceRecord): boolean =>
+    kindOf(t) === "team" && !(typeof d.client_version === "string" && CLIENT_VERSION_RE.test(d.client_version) && compareVersion(d.client_version, teamMinVersion) >= 0);
+  /**
+   * 不签发席位令牌与中继凭据：0.12.0 会在重启时接管并执行同步来的同事任务（费用记在它的席位上），FX4 只在 0.13.0 内核里生效。
+   * 代码用旧客户端认识的 client_outdated（426 + min_version）：0.12.0 据此在发起任务、问答时提示“客户端版本过旧，请升级到 0.13.0 或以上”
+   * （按 e885a24f 核对：只记在这个工作空间内核的内存里、只挡经中软的 AI 任务与说法，不吊销、不清数据、不进退出模式；个人工作室是另一个内核，不受影响）。
+   * scope = "team" 让新客户端说“团队共享需要 x.y.z 或更新的客户端”。
+   */
+  const teamVersionGate = (t: TenantRecord, d: DeviceRecord): void => {
+    if (teamClientBelow(t, d)) throw new CpError(426, "client_outdated", `团队共享需要 ${teamMinVersion} 或更新的客户端：请升级`, { min_version: teamMinVersion, scope: "team" });
   };
 
   /** 服务间凭据（网关、检索服务；G0 共享密钥，生产为 mTLS）。 */
@@ -2751,7 +2778,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const since = dayOf(now() - 30 * DAY_MS);
     if (!d.revoked_at && (!d.client_seen_on || d.client_seen_on < since)) flags.push("stale");
     // 第 71 批（V45，B-6）：“版本过旧”与本所 · 电脑同一口径——低于云端设置的最低版本（原先比的是全平台见过的最新版本，且每台都全表扫一遍）
-    if (!d.revoked_at && d.client_version && (d.client_version === "legacy" || (clients.min_version && cmpVer(d.client_version, clients.min_version) < 0))) flags.push("outdated");
+    if (!d.revoked_at && ((d.client_version && (d.client_version === "legacy" || (clients.min_version && cmpVer(d.client_version, clients.min_version) < 0))) || teamClientBelow(t, d))) flags.push("outdated");
     // suspended 的实际口径：账号闸开着且这台电脑没有有效登录（不看有没有请求）；控制台标“未登录（账号闸）”，中性色
     if (!d.revoked_at && t.accounts_required === true && !live) flags.push("suspended");
     // 没有账号的成员：设备编号与成员编号里含成员标识（可能是姓名拼音），只给证书指纹（复核 RA10B-05）
@@ -3919,7 +3946,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       return read("system.read", () => {
         const all = [...staff.values()];
         // 第 46 批：控制面不再读运营名册（名册只给 support / relay / notify）；“系统”页显示人员概况
-        return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts } };
+        return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version, team_min_version: teamMinVersion }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts } };
       }, "system.read");
     // ─── 客户（律所） ───
     if (method === "POST" && p === "/v1/ops/tenants")
@@ -4160,7 +4187,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           }
           const role = b.role;
           if (role !== "admin" && role !== "partner" && role !== "lawyer" && role !== "assistant") throw new CpError(400, "role_invalid", "角色须为 admin / partner / lawyer / assistant");
-          if (role !== "admin" && lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能降级");
+          // 第 74 批（SR3-P1-2）：已停用的最后一个管理员账号同样不能降级
+          const blocked = demoteBlocked(t, x, role);
+          if (blocked) throw blocked;
           const invRevoked = x.role === "admin" && role !== "admin" ? revokeInvitesBy(t, x) : 0;
           audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "account.role", target: x.aid, result: "ok", detail: { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked } });
           x.role = role;
@@ -5625,6 +5654,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       accountGate(req, t, dev);
       // 客户端最低版本（契约 §2.5）：已登录的旧客户端在续期席位令牌时拿到 426
       if (clients.min_version && dev.client_version && dev.client_version !== "legacy" && compareVersion(dev.client_version, clients.min_version) < 0) throw new CpError(426, "client_outdated", `客户端版本过旧，请升级到 ${clients.min_version} 或以上`, { min_version: clients.min_version });
+      // 第 74 批（SR3-P1-1）：团队工作空间另按 clients.team_min_version（没报版本按低版本）
+      teamVersionGate(t, dev);
       issueGate(t.tid, dev.cert.deviceId, "seat_token");
       return send(res, 200, await seatToken(t, dev, seat.sid, seatTtl));
     }
@@ -5662,6 +5693,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (!seat) throw new CpError(402, "no_seat", "该成员没有席位");
       if (seat.revoked_at) throw new CpError(403, "seat_revoked", "席位已吊销");
       accountGate(req, t, dev);
+      // 第 74 批（SR3-P1-1）：旧客户端收不到同事的任务行（中继凭据）；全局 clients.min_version 同样适用
+      if (clients.min_version && dev.client_version && dev.client_version !== "legacy" && compareVersion(dev.client_version, clients.min_version) < 0) throw new CpError(426, "client_outdated", `客户端版本过旧，请升级到 ${clients.min_version} 或以上`, { min_version: clients.min_version });
+      teamVersionGate(t, dev);
       issueGate(t.tid, dev.cert.deviceId, "relay_token");
       return send(res, 200, await seatToken(t, dev, seat.sid, RELAY_TOKEN_TTL_SECONDS, "relay"));
     }
@@ -6250,7 +6284,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 手动分配席位（团队管理员 / 运营）：不超过席位数。 */
   /**
    * 第 74 批（QB-7）：“重置开通”的前提——运营恢复“律所根已登记、却没有任何管理员账号”的律所（负责人在登录页“使用开通码”开通、电脑上没有账号，
-   * 之后同码、新码都被“根已登记即拒创始码”挡住）。要求账号登录、要求开通码、律所根已登记、订阅没终止，且没有任何管理员账号（停用的也算）。
+   * 之后同码、新码都被“根已登记即拒创始码”挡住）。要求账号登录、要求开通码、律所根已登记、订阅没终止，且没有任何管理员账号（停用的也算），
+   * 也没有曾为管理员的账号（第 74 批 SR3-P1-2：创始 / 自助注册的账号即使已被降级也算；最后一个管理员账号不能降级）。
    * 返回不满足的原因（null = 可以重置）。“根已登记即拒创始码”本身不放宽：重置之前那条照旧拒；重置要复核、记审计，重置后的新码另由开通专员发。
    */
   const activationResetProblem = (t: TenantRecord): { code: string; message: string } | null => {
@@ -6259,6 +6294,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (tenantStatus(t) === "terminated") return { code: "tenant_terminated", message: "订阅已终止：不能重置开通" };
     if (!t.root_public_key_pem) return { code: "not_enrolled", message: "这家律所还没有开通：由开通专员发创始开通码即可，不用重置" };
     if ([...accounts.values()].some((a) => a.tid === t.tid && a.role === "admin")) return { code: "has_admin", message: "这家律所已有管理员账号：不能重置开通" };
+    // 第 74 批（SR3-P1-2）：曾为管理员的账号也算——创始 / 自助注册 / 离所工作室的账号建立时即管理员（1.9.0 之前可能已被先停用、再降级）。
+    // 1.9.0 起最后一个管理员账号（含停用的）不能降级（demoteBlocked），管理员账号不会从有变成没有，所以“此刻没有”即“从没有过”
+    if ([...accounts.values()].some((a) => a.tid === t.tid && (a.created_via === "founder_code" || a.created_via === "self" || a.created_via === "team_exit"))) return { code: "has_admin", message: "这家律所有过管理员账号（创始账号已停用或被降级也算）：不能重置开通" };
     return null;
   };
   /**
@@ -6320,6 +6358,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return rec;
   };
   const lastAdmin = (t: TenantRecord, x: AccountRecord): boolean => x.role === "admin" && x.status === "active" && ![...accounts.values()].some((y) => y.tid === t.tid && y.aid !== x.aid && y.role === "admin" && y.status === "active");
+  /**
+   * 第 74 批（SR3-P1-2）：这是本律所 / 团队里最后一个管理员**账号**（不论启用、停用、已移出）。降级（运营代办、团队侧）与按邀请回到团队改角色都不能让
+   * 管理员账号从有变成没有——“重置开通”的前提“没有任何管理员账号”因此只对从没有过管理员的律所成立（原来先停用、再降级即可绕过）。
+   */
+  const lastAdminAccount = (t: TenantRecord, x: AccountRecord): boolean => x.role === "admin" && ![...accounts.values()].some((y) => y.tid === t.tid && y.aid !== x.aid && y.role === "admin");
+  /** 降级前的管理员保护（有效管理员 + 管理员账号两道）；不拦返回 null。 */
+  const demoteBlocked = (t: TenantRecord, x: AccountRecord, role: string): CpError | null => {
+    if (role === "admin") return null;
+    if (lastAdmin(t, x)) return new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能降级");
+    if (lastAdminAccount(t, x)) return new CpError(409, "last_admin", "这是本团队最后一个管理员账号（已停用的也算），不能降级：请先把另一位成员设为管理员");
+    return null;
+  };
   /**
    * 移出团队（契约 §3.4；退出团队同一效果）：停用这个成员身份（disabled_by = team）+ 释放席位 + 吊销会话；设备记录保留（离所交接后再移除）。
    * 停用的成员设备随订阅进暂停名单（网关 ≤ 15 秒拒绝）；这个人的其他工作空间不受影响。
@@ -6542,6 +6592,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // FX3：本人退出（或被团队移出）后重新受邀——由本人接受即恢复原来的成员身份（成员编号、电脑与资料接得上）；角色按这份邀请。
       // 平台停用的、团队停用的、在用的照旧 409 already_member（停用的由管理员启用）
       if (prior && prior.status === "disabled" && prior.disabled_by === "team" && (prior.disabled_kind === "left" || prior.disabled_kind === "removed")) {
+        // 第 74 批（SR3-P1-2）：按邀请回到团队同样不能让最后一个管理员账号变成别的角色（纵深防御：正常情况下发不出这样的邀请）
+        if (r.role !== "admin" && lastAdminAccount(tt, prior)) throw new CpError(409, "last_admin", "你是这个团队最后一个管理员账号，不能按这份邀请改为其他角色：请联系中软客服");
         const at0 = iso();
         const was = prior.disabled_kind;
         Object.assign(prior, { status: "active", disabled_by: null, disabled_kind: null, disabled_reason: null, role: r.role });
@@ -6734,7 +6786,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (act === "role") {
         const role = b.role;
         if (role !== "admin" && role !== "partner" && role !== "lawyer" && role !== "assistant") throw new CpError(400, "role_invalid", "角色须为 admin / partner / lawyer / assistant");
-        if (role !== "admin" && lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能降级");
+        // 第 74 批（SR3-P1-2）：已停用的最后一个管理员账号同样不能降级
+        const blocked = demoteBlocked(t, x, role);
+        if (blocked) throw blocked;
         // 安全审查 P2-3：从管理员降级时，撤回他发出、还没被接受的团队邀请
         const invRevoked = x.role === "admin" && role !== "admin" ? revokeInvitesBy(t, x) : 0;
         mark("account.role", x.aid, { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked });
@@ -6817,7 +6871,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const acc = accountOfMember(t.tid, d.cert.memberId);
         const flags: string[] = [];
         if (!d.revoked_at && (!d.client_seen_on || d.client_seen_on < since)) flags.push("stale_30d");
-        if (!d.revoked_at && d.client_version && (d.client_version === "legacy" || (clients.min_version && compareVersion(d.client_version, clients.min_version) < 0))) flags.push("old_client");
+        if (!d.revoked_at && ((d.client_version && (d.client_version === "legacy" || (clients.min_version && compareVersion(d.client_version, clients.min_version) < 0))) || teamClientBelow(t, d))) flags.push("old_client");
         if (!d.revoked_at && susp.has(d.cert.deviceId)) flags.push("rejected_after_logout");
         const last = [...sessions.values()].filter((x) => x.device_id === d.cert.deviceId && !isStaffId(x.aid) && accounts.get(x.aid)?.tid === t.tid).sort((x, y) => y.last_seen_at.localeCompare(x.last_seen_at))[0];
         // 第 71 批（G2）：状态三态——有有效桌面登录 = 登录中；没有 = 已退出登录；吊销 = 已移除

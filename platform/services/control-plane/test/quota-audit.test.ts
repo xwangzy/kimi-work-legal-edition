@@ -46,7 +46,7 @@ function makeDevice(tid: string, role: DeviceRole, member: string, id: string) {
     const r = await fetch(`${base}${path}`, { method, headers: { ...h, ...(raw ? { "content-type": "application/json" } : {}) }, ...(raw ? { body: raw } : {}) });
     return { status: r.status, json: await r.json() };
   };
-  return { cert, call, register: () => call("POST", "/v1/devices/register", { tid, cert }) };
+  return { cert, call, register: () => call("POST", "/v1/devices/register", { tid, cert, client: { version: "0.13.0" } }) };
 }
 
 async function enroll(tid: string): Promise<void> {

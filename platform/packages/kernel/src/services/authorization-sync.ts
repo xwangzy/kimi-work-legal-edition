@@ -15,7 +15,8 @@
  * - 收到的电脑逐条核验后才收（importAuthorizationRows）：属于本段事项与租户；快照合规（validateSnapshot：必须有四项；记了依据类型的
  *   必须有出处与次处理者清单版本、且“委托/保密授权”已确认；同意状态与四项一致；不收“当事人拒绝”）；记录时刻规整、不晚于本机时间 5 分钟以上；
  *   证书由律所根签发、设备编号 = 记录的电脑、证书成员 = 记录人；签名覆盖全部字段（含链头）；记录的电脑在记录时刻之前没有停用；
- *   记录人在记录时是本事项能写的在册成员（按链头的因果过去；此刻已被移出、且移出写于记录之前的不算——同共享依据 FX2 的做法）。
+ *   记录人在记录时是本事项能写的在册成员（按链头的因果过去），且按本机当前成员链此刻仍是能写的在册成员（第 74 批 SR3-P2-1：链头与时刻由作者自报，
+ *   被降级的人可以倒填到降级之前；此刻已不能写的一律不收，已收下的不回溯）。
  *   链头本机还没有 → 先不收（每段都带，下一段再判）。不合规的记告警、不收：宁可显示“尚未记录”，也不按伪造的记录放开 AI。
  * - 事项的客户授权 = 最新一条（按 min(记录时刻, 本机收下时刻) 取新、同刻按本机收下的先后），写回本机事项行的五列（applyCurrentAuthorization）。
  *   出站闸门、宿主事项策略、网关摘要、内核前置检查照旧只读事项行、只经 aiAuthorizedOf 判定——放开模型推理的依据只来自本机写的或核验过的记录。
@@ -338,7 +339,7 @@ export function importAuthorizationRows(d: Deps, matterId: string, rows: readonl
 
 /**
  * 记录人在记录时是不是本事项能写的在册成员（负责人、一起办、可签发；只看与服务成员不算）。
- * - 有成员链：按链头的因果过去（链头为空 = 记录时本机还没有链，按成员链起点）；记录人此刻已不能写、且决定他现在角色的链上事件写于记录之前 → 不算。
+ * - 有成员链：按链头的因果过去（链头为空 = 记录时本机还没有链，按成员链起点）；另按本机当前成员链，记录人此刻已不能写（改为只看、移出）→ 不收（SR3-P2-1）。
  * - 没有成员链（未锚定的旧团队事项）：本机在册成员行。
  */
 function writerAtRecording(db: KernelDb, matterId: string, view: ReturnType<typeof chainView> | null, user: string, heads: string[], at: string): "ok" | "pending" | { why: string } {
@@ -350,7 +351,9 @@ function writerAtRecording(db: KernelDb, matterId: string, view: ReturnType<type
   const r = roleAtHeads(view, heads.length > 0 ? heads : [view.root.id], user);
   if (!r.known) return "pending";
   if (!r.role || !WRITE_ROLES.has(r.role)) return { why: "记录时记录人不是这个事项能写的成员" };
+  // 第 74 批（SR3-P2-1）：再按本机**当前**成员链，记录人此刻仍须是能写的在册成员——链头与记录时刻都由作者自报，被改为只看 / 移出的人
+  // 可以把两者倒填到降级之前（原来只在“决定他现角色的链上事件写于记录之前”时才拒，倒填即可绕过）。已收下的不回溯（只管导入）。
   const cur = view.members.get(user);
-  if (!(cur?.role && WRITE_ROLES.has(cur.role)) && cur && Date.parse(cur.decider.p.at) <= Date.parse(at)) return { why: "记录人记录时已被移出或改为只看（过时的成员链）" };
+  if (!(cur?.role && WRITE_ROLES.has(cur.role))) return { why: "记录人现在已不是这个事项能写的成员（已被移出或改为只看），不收他的授权记录" };
   return "ok";
 }

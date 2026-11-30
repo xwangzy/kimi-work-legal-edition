@@ -64,6 +64,7 @@
  *              },   // console.staff_mfa（平台人员两步验证）已废弃（D-218）：出现只提示“已忽略”、不失败
  *   // 控制台、登录入口与 /v1/ops/* 对任意来源开放；安全靠 TLS + 账号密码 + 角色权限 + 登录限流与锁定 + 危险操作密码复核 + 访问审计（均在服务端）
  *   "clients": { "min_version": "0.2.0" },                                // 可选：客户端最低版本（首次启动导入状态，之后在控制台改）；低于它登录、注册、续期席位令牌回 426
+ *                                                                         // 可选 "team_min_version": "0.13.0"（缺省即 0.13.0；只读配置、每次启动按它）：团队工作空间里低于它的客户端不签发席位令牌与中继凭据（426 client_outdated，scope team）
  *   "usage_dir": "/srv/kwl-shared/usage",                                 // 可选：用量账本目录（缺省 <data_dir>/control-plane/usage）；一主多备时须放共享存储
  *   "sms": { "allow_dry_run": true },                                     // 控制面可选（第 62 批）：只给测试 / 联调部署——允许运营在控制台打开短信 dry-run（验证码随应答返回、不发短信）；
  *                                                                         //   缺省 false；ops.deployment 以 prod 开头时配 true 即拒绝启动。短信通道本身（赛邮云 AppID、AppKey、签名、模板）在控制台“注册管理”里配
@@ -260,6 +261,7 @@ if (consoleCfg.origins !== undefined) {
 if (consoleCfg.staff_mfa !== undefined) console.error("[cloud-serve] console.staff_mfa（平台人员两步验证）已废弃（D-218：平台人员登录只要账号密码，另有登录限流与锁定、危险操作密码复核），已忽略");
 if (consoleCfg.bootstrap_admin !== undefined && (typeof consoleCfg.bootstrap_admin?.email !== "string" || typeof consoleCfg.bootstrap_admin?.name !== "string")) fail("console.bootstrap_admin 须为 { email, name }");
 if (cfg.clients !== undefined && (typeof cfg.clients !== "object" || cfg.clients === null || (cfg.clients.min_version !== undefined && cfg.clients.min_version !== null && !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(String(cfg.clients.min_version))))) fail("clients.min_version 须为 x.y.z");
+if (cfg.clients?.team_min_version !== undefined && cfg.clients.team_min_version !== null && !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(String(cfg.clients.team_min_version))) fail("clients.team_min_version 须为 x.y.z（缺省 0.13.0）");
 /** 控制台跨源调用的路径（控制面）：账号、本人、本所、团队邀请（第 72 批，/v1/team/*，团队管理员会话）、元信息与运营接口；设备签名接口、订阅、额度租约与健康检查不回 CORS。 */
 const CONSOLE_PATH_RE = cpRole ? /^\/v1\/(?:auth|me|firm|team|ops)(?:\/|$)|^\/v1\/meta$/ : opsMod.OPS_PATH_RE;
 /**
@@ -509,7 +511,8 @@ if (cfg.role === "cp-signer") {
     opsAccessLog: (r) => opsMod.appendLineSynced(join(dir, "ops", "access.jsonl"), r),
     dataDir: dir,
     ...(consoleCfg.bootstrap_admin ? { bootstrapAdmin: { email: String(consoleCfg.bootstrap_admin.email), name: String(consoleCfg.bootstrap_admin.name) } } : {}),
-    ...(cfg.clients?.min_version ? { clients: { min_version: String(cfg.clients.min_version) } } : {}),
+    // 第 74 批（SR3-P1-1）：team_min_version 不写即控制面缺省 0.13.0
+    ...(cfg.clients?.min_version || cfg.clients?.team_min_version ? { clients: { ...(cfg.clients.min_version ? { min_version: String(cfg.clients.min_version) } : {}), ...(cfg.clients.team_min_version ? { team_min_version: String(cfg.clients.team_min_version) } : {}) } } : {}),
     // 第 44 批：套餐目录与注册设置的初始值（配置错误启动即失败；之后以状态里的为准，运营在控制台改）
     // 一律给 billing（缺省 {}）：新状态的注册方式缺省 code（第 46 批，凭开通码 / 邀请码注册；open 要运营在控制台显式打开）
     billing: (() => {

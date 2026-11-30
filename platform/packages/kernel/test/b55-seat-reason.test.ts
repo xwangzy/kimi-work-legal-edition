@@ -26,5 +26,6 @@ test("seat_revoked → 席位被收回；其余（网络、未同步）仍是“
 
 test("估价与发起的阻断原因接上同步结果码（不是只看有没有席位令牌）", () => {
   const src = readFileSync(new URL("../src/api/index.ts", import.meta.url), "utf8");
-  assert.match(src, /seatBlockReason\(deps\.controlPlane\?\.lastSync\?\.steps\?\.seat \?\? null\)/);
+  // 第 74 批（SR3-P1-1）：另带记下的最低版本（团队工作空间的说法）
+  assert.match(src, /seatBlockReason\(deps\.controlPlane\?\.lastSync\?\.steps\?\.seat \?\? null, deps\.controlPlane\?\.clientOutdated\(\) \?\? null\)/);
 });

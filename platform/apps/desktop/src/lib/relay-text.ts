@@ -72,6 +72,8 @@ export function teamShareLine(st: { blocked: string | null; alerts?: unknown[] |
   if (st.blocked === "exit_mode") return "同事之间同步：已暂停 · 这台电脑的许可失效或已被停用";
   // 第 73 批（验收 P2-1）：没有名额时如实说（原来落到“连不上”）
   if (credentialNoSeat(st)) return "同事之间同步：用不了 · 你还没有分配到 AI 使用名额，请找管理员在“设置 → 团队”里分配";
+  // 第 74 批（SR3-P1-1）：客户端版本低于要求（中继凭据 426 client_outdated，团队共享要求 0.13.0 起）
+  if (/client_upgrade_required|client_outdated/.test(st.credential_error ?? "")) return "同事之间同步：用不了 · 这台电脑的客户端版本低于要求，请升级到最新版本";
   // 第 73 批（D-309）：规则没允许如实说“未开通”（与事项成员页、选同事处同一说法）
   // 第 74 批（D-319，A7 U-2）：规则回退按原因如实说——过期要管理员续期（原来一律写“联网后自动恢复”，与实情不符）
   if (st.blocked === "not_allowed") return st.policy_fallback ? `同事之间同步：已暂停 · ${FALLBACK_LINE[st.policy_fallback_reason ?? ""] ?? FALLBACK_LINE.none_received}` : "同事之间同步：未开通 · 管理员开通后，团队共享事项才会在同事电脑之间同步";
@@ -113,6 +115,8 @@ export function relayErrorText(code: string | null | undefined): string | null {
   if (/timeout|connect|unreachable|gate_|http_5|relay_error/.test(code)) return "暂时连不上 Kimi Work：会自动重试";
   // 第三轮实拍：名额被释放 / 收回（立即同步的结果句）与没有名额同一说法，不说“账号或许可不可用”
   if (/no_seat|seat_revoked/.test(code)) return "你还没有分配到 AI 使用名额，同事之间同步用不了：请找管理员在“设置 → 团队”里分配";
+  // 第 74 批（SR3-P1-1）：客户端版本低于要求（团队共享要求 0.13.0 起），云端不签发同步凭据——如实说要升级，不说成“账号或许可不可用”
+  if (/client_upgrade_required|client_outdated/.test(code)) return "这台电脑的客户端版本低于要求，同事之间同步用不了：请升级到最新版本";
   if (/credential_|license/.test(code)) return "本所账号或许可暂时不可用，同事之间同步已暂停";
   if (code === "relay_not_allowed") return "同步服务按本所规则拒绝了请求（规则可能刚更改），稍后自动重试";
   if (/digest_mismatch|blob_mismatch|blob_ref_invalid/.test(code)) return "有一份同事的改动核对不通过，已跳过并会重试";

@@ -7,6 +7,7 @@ import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readSecretFile, writeStagedSecret } from "./devices.ts";
 import { cloudFailureText } from "./services/cloud-connection.ts";
+import { teamUpgradeLead } from "./services/launch-check.ts";
 
 export interface AccountSessionFile {
   v: 1;
@@ -294,6 +295,8 @@ export function accountErrorText(code: string, fallback?: string): string {
       return "连不上中软服务，请检查网络后重试";
     case "client_outdated":
       return clientOutdatedText(fallback);
+    case "client_upgrade_required":
+      return teamUpgradeText(fallback);
     case "staff_client_forbidden":
       return "这是中软平台人员账号，请在网页控制台登录";
     default:
@@ -305,6 +308,11 @@ export function accountErrorText(code: string, fallback?: string): string {
 export function clientOutdatedText(minVersion?: string | null): string {
   const v = typeof minVersion === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,6}(?:[-+][0-9A-Za-z.-]{1,32})?$/.test(minVersion) ? minVersion : null;
   return v ? `客户端版本过旧，请升级到 ${v} 或以上` : "客户端版本过旧，请升级到最新版本";
+}
+
+/** 第 74 批（SR3-P1-1）：团队工作空间要求更新的客户端（控制面 426 client_upgrade_required）：不签发席位令牌与中继凭据。 */
+export function teamUpgradeText(minVersion?: string | null): string {
+  return `${teamUpgradeLead(minVersion)}：请升级`;
 }
 
 /** 第 62 批：短信频控类（429）与短信服务类（502，云端或短信平台的问题）的代码。 */
@@ -330,7 +338,7 @@ export function accountFailure(code: string, cpMessage?: string | null, extra?: 
               ? 403
               : c === "phone_not_registered"
                 ? 404
-              : c === "client_outdated"
+              : c === "client_outdated" || c === "client_upgrade_required"
                 ? 426
                 : c.startsWith("cp_") || c === "gate_unavailable" || SMS_SERVICE_CODES.has(c)
                   ? 502
@@ -348,7 +356,7 @@ export function accountFailure(code: string, cpMessage?: string | null, extra?: 
         : c === "phone_taken" && typeof cpMessage === "string" && /^这个手机号已绑定在别的账号上[^<>]{0,40}$/.test(cpMessage)
           ? cpMessage
           : undefined;
-  const text = c === "client_outdated" ? clientOutdatedText(extra?.min_version ?? null) : accountErrorText(c, useCp ? cpMessage! : smsText);
+  const text = c === "client_outdated" ? clientOutdatedText(extra?.min_version ?? null) : c === "client_upgrade_required" ? teamUpgradeText(extra?.min_version ?? null) : accountErrorText(c, useCp ? cpMessage! : smsText);
   return { status, fault: status === 502 ? "provider_unavailable" : status === 429 ? "rate_limited" : "validation", text, reason: c };
 }
 
@@ -396,8 +404,14 @@ export const SEAT_RATE_LIMITED_REASON = `${SEAT_RATE_LIMITED_TEXT}：取 AI 使�
 export const SEAT_PENDING_REASON = "席位令牌未取得或已失效（联网后自动续期）：经标准端点的推理与联网检索暂不可用";
 
 /** seatStep：控制面同步报告里 steps.seat 的值（如 "no_seat"、"seat_revoked"、"rate_limited"、"cp_unreachable"；没同步过为 null）。纯函数。 */
-export function seatBlockReason(seatStep: string | null | undefined): string {
+export function seatBlockReason(seatStep: string | null | undefined, outdated?: { min_version: string | null; team?: boolean } | null): string {
   if (seatStep === "no_seat") return SEAT_NONE_REASON;
+  // 第 74 批（SR3-P1-1）：客户端版本低于要求（团队工作空间 scope = team）——云端不再签发，等不来、重新登录也没用
+  if (seatStep === "client_outdated" || seatStep === "client_upgrade_required") {
+    const v = outdated?.min_version ?? null;
+    const lead = outdated?.team || seatStep === "client_upgrade_required" ? teamUpgradeText(v) : clientOutdatedText(v);
+    return `${lead}（云端不再签发 AI 使用授权，重新登录不能解决；经标准端点的推理与联网检索暂不可用）`;
+  }
   if (seatStep === "seat_revoked") return SEAT_REVOKED_REASON;
   if (seatStep === "rate_limited") return SEAT_RATE_LIMITED_REASON;
   return SEAT_PENDING_REASON;
@@ -407,8 +421,12 @@ export function seatBlockReason(seatStep: string | null | undefined): string {
  * 第 74 批（QB-5）：问答取不到回答（闸门答“这台电脑暂时没有取得 AI 使用授权”）时，本机没有席位令牌的原因——没有名额、名额被收回、
  * 签发被限流各说各的；其余（还没同步、连不上）返回 null，照通用说法。纯函数。
  */
-export function seatQaReason(seatStep: string | null | undefined): string | null {
+export function seatQaReason(seatStep: string | null | undefined, outdated?: { min_version: string | null; team?: boolean } | null): string | null {
   if (seatStep === "no_seat") return `${SEAT_NONE_TEXT}；分到后这台电脑会自动取得，不用重新登录`;
+  if (seatStep === "client_outdated" || seatStep === "client_upgrade_required") {
+    if (outdated?.team || seatStep === "client_upgrade_required") return `${teamUpgradeLead(outdated?.min_version ?? null)}，这次没有取得回答：请升级（重新登录不能解决）`;
+    return `${clientOutdatedText(outdated?.min_version ?? null)}（这次没有取得回答，重新登录不能解决）`;
+  }
   if (seatStep === "seat_revoked") return "你的名额已被收回，这次没有取得回答：请团队管理员在 设置 → 团队 里重新分配";
   if (seatStep === "rate_limited") return `${SEAT_RATE_LIMITED_TEXT}（不用重新登录），这次没有取得回答`;
   return null;
@@ -445,6 +463,8 @@ export function controlPlaneErrorText(code: string, o: { min_version?: string | 
       return "律所订阅已到期，请联系中软续订";
     case "client_outdated":
       return clientOutdatedText(o.min_version ?? null);
+    case "client_upgrade_required":
+      return teamUpgradeText(o.min_version ?? null);
     case "staff_client_forbidden":
       return "这是中软平台人员账号，请在网页控制台登录";
     // 第 56 批（真实流程验收）：律所策略草稿被规则拒绝时，原先一律说“中软服务暂时不可用”——管理员以为服务坏了，其实是没签名或草稿过时

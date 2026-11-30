@@ -1038,7 +1038,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     // 不选时用不用深度思考：缺省快速回答；ZR_QA_THINKING=on 恢复为深度思考
     defaultDeep: env.ZR_QA_THINKING === "on",
     // 第 74 批（QB-5）：取不到回答时，本机没有席位令牌的原因（没有名额 / 被收回 / 被限流）照实说，不说成“登录已失效”
-    seatReason: () => (governance.mode === "control_plane" && !governance.seatToken() ? seatQaReason(controlPlaneRef.current?.lastSync?.steps.seat ?? null) : null),
+    seatReason: () => (governance.mode === "control_plane" && !governance.seatToken() ? seatQaReason(controlPlaneRef.current?.lastSync?.steps.seat ?? null, controlPlaneRef.current?.clientOutdated() ?? null) : null),
   });
 
   /** 清理一个事项的本机 Agent 数据（关闭引擎、删除会话、事件日志、工作区与材料快照），再删除本机的事项工作区密钥。有进行中任务时抛错。 */
