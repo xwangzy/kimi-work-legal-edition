@@ -240,7 +240,13 @@ export class FirmGovernance {
     });
     const unrecognized = this.highWater("policy_unrecognized");
     if (unrecognized && (!doc || unrecognized.version > doc.version)) return fallback("unrecognized_newer");
-    if (!row || !doc) return fallback("none_received");
+    if (!row || !doc) {
+      // 第 74 批（F-8）：规则过期之后才登记的电脑从没接受过任何一份规则，但收到过控制面签名的、已过期的那一份——如实说“已过期”而不是“还没收到”；
+      // 只是说法：生效仍为最严模板，不带任何放宽项
+      const seen = this.expiredSeenDoc();
+      if (seen) return { ...fallback("expired"), version: seen.version, issued_at: seen.issued_at, expires_at: seen.expires_at };
+      return fallback("none_received");
+    }
     if (Date.parse(doc.expires_at) <= this.now()) return fallback("expired");
     const relaxations = JSON.parse(row.relaxations_json) as string[];
     const signers = JSON.parse(row.signers_json) as { members: string[]; devices: string[]; device_members?: Record<string, string> };
@@ -259,9 +265,22 @@ export class FirmGovernance {
   latestPolicyDoc(): FirmPolicyDoc | null {
     if (this.mode === "local_dev") return null;
     const row = this.d.db.get<{ doc_json: string }>(`SELECT doc_json FROM firm_policies WHERE tenant_id = ? ORDER BY version DESC LIMIT 1`, [this.d.tenantId]);
-    if (!row) return null;
+    // 第 74 批（F-8）：从没接受过规则、但见过控制面签名的已过期规则——说法与续期底稿按它（续期仍须管理员在律所根确认的电脑上签名、过门限）
+    if (!row) return this.expiredSeenDoc();
     try {
       return JSON.parse(row.doc_json) as FirmPolicyDoc;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 第 74 批（F-8）：本机从没接受过规则时见过的、只因已过期而拒收的那份规则（迁移 0090）；接受过任何一份后不再使用。 */
+  private expiredSeenDoc(): FirmPolicyDoc | null {
+    if (this.d.db.get(`SELECT 1 AS x FROM firm_policies WHERE tenant_id = ? LIMIT 1`, [this.d.tenantId])) return null;
+    const r = this.d.db.get<{ doc_json: string }>(`SELECT doc_json FROM firm_policy_expired_seen WHERE tenant_id = ?`, [this.d.tenantId]);
+    if (!r) return null;
+    try {
+      return JSON.parse(r.doc_json) as FirmPolicyDoc;
     } catch {
       return null;
     }
@@ -921,6 +940,19 @@ export class FirmGovernance {
             }`,
           );
         }
+      }
+      // 第 74 批（F-8）：信封已由控制面签名核验；本机从没接受过规则时，记下“见过已过期的 v 与它的到期时刻”，只供生效规则给出“已过期”的说法（不改 policy 高水位、不放宽）
+      // 只记“在到期那一刻按同一规则核验得过”（签名、门限、吊销）的那份：控制面单方面下发、管理员签名不足的过期规则不记
+      const verifiedAtExpiry =
+        v.code === "expired" && !hw && pre.ok
+          ? evaluatePolicy(o.body, { tid: this.d.tenantId, rootPublicKeyPem: this.d.rootPublicKeyPem, adminThreshold: pinned ?? 1, highWater: null, revokedDevices: this.revokedDeviceIds(), now: new Date(Date.parse(pre.value.expires_at) - 1000) }).ok
+          : false;
+      if (verifiedAtExpiry && pre.ok) {
+        this.d.db.run(
+          `INSERT INTO firm_policy_expired_seen (tenant_id, version, doc_json, seen_at) VALUES (?,?,?,?)
+           ON CONFLICT(tenant_id) DO UPDATE SET version = excluded.version, doc_json = excluded.doc_json, seen_at = excluded.seen_at WHERE excluded.version > firm_policy_expired_seen.version`,
+          [this.d.tenantId, pre.value.version, JSON.stringify(pre.value), new Date(this.now()).toISOString()],
+        );
       }
       return this.reject("policy", v.code, v.version !== null ? `v${v.version}` : null, `${POLICY_REJECT_TEXT[v.code] ?? v.code}：${v.detail}`);
     }

@@ -183,6 +183,38 @@ test("门限：律所版首次取得许可即固定为 2 名，之后只升不�
   assert.equal(g.pinnedThreshold(), 2, "只升不降");
 });
 
+test("F-8（第 74 批虚机复验）：规则过期之后才登记的电脑——收到控制面签名、管理员签名足够的已过期规则：回退原因如实为“已过期”、仍是最严模板不带放宽；签名不足的过期规则不记；之后接受新规则即恢复", () => {
+  const fRoot = generateFirmRoot();
+  const TIDF = "ten_cpd_f8";
+  const later = Date.now() + 40 * DAY;
+  const g = gov({ tenantId: TIDF, rootPub: fRoot.publicKeyPem, now: () => later });
+  const licR = g.applyLicense(seal("kwl-license", { tid: TIDF, edition: "firm", seats: 5, issued_at: new Date(later - 1000).toISOString(), expires_at: new Date(later + 5 * DAY).toISOString() }));
+  assert.equal(licR.accepted, true, JSON.stringify(licR));
+  assert.equal(g.pinnedThreshold(), 2);
+  const a = device(fRoot.privateKeyPem, "admin", "usr_f8_a", "dev_f8_a");
+  const b = device(fRoot.privateKeyPem, "admin", "usr_f8_b", "dev_f8_b");
+  const two = (d: FirmPolicyDoc) => [adminSign(policySigningBytes(d), a.cert, a.signPrivateKeyPem), adminSign(policySigningBytes(d), b.cert, b.signPrivateKeyPem)];
+  // 签名不足（门限 2 只有 1 名）的过期规则：拒收且不记，仍是“还没收到”
+  const d1 = policyDoc(TIDF, 1, RELAXED, Date.now() - 60_000, 1);
+  assert.equal(g.applyPolicy(seal("kwl-firm-policy-current", { doc: d1, admin_signatures: [adminSign(policySigningBytes(d1), a.cert, a.signPrivateKeyPem)] })).code, "expired");
+  assert.equal(g.effectivePolicy().fallback_reason, "none_received");
+  assert.equal(g.latestPolicyDoc(), null);
+  // 签名足够的过期规则：拒收（不生效），但如实记为“已过期”，续期底稿可用
+  const d2 = policyDoc(TIDF, 2, RELAXED, Date.now() - 60_000, 1);
+  assert.equal(g.applyPolicy(seal("kwl-firm-policy-current", { doc: d2, admin_signatures: two(d2) })).code, "expired");
+  const eff = g.effectivePolicy();
+  assert.deepEqual([eff.source, eff.fallback_reason, eff.version, eff.expires_at], ["strictest_fallback", "expired", 2, d2.expires_at]);
+  assert.deepEqual(eff.relaxations, [], "只是说法：不带任何放宽项");
+  assert.deepEqual(eff.body, strictestTemplate());
+  assert.equal(g.latestPolicyDoc()?.version, 2);
+  // 之后接受一份有效的新规则：恢复生效，不再用过期记录
+  const d3 = policyDoc(TIDF, 3, RELAXED, later - 1000, 30);
+  assert.equal(g.applyPolicy(seal("kwl-firm-policy-current", { doc: d3, admin_signatures: two(d3) })).accepted, true);
+  const eff3 = g.effectivePolicy();
+  assert.deepEqual([eff3.source, eff3.fallback_reason, eff3.version], ["control_plane", null, 3]);
+  assert.equal(g.latestPolicyDoc()?.version, 3);
+});
+
 test("租户盐固定：控制面之后下发不同的盐即拒绝并告警，匿名编号不变", () => {
   const g = gov();
   const before = tk.kernel.db.get<{ salt_b64: string }>(`SELECT salt_b64 FROM tenant_salts WHERE tenant_id = ? AND purpose = 'anon_matter'`, [TID])!.salt_b64;
