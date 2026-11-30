@@ -8,7 +8,7 @@ import { api, type DeletionReceiptView, type Matter, type MatterLifecycle } from
 import { fmtTime } from "../lib/labels.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { Select } from "./Select.tsx";
-import { receiptOwnerDeleted, receiptRelayNote, receiptRestoreText, receiptRows, receiptTitle, shortReceiptId } from "../lib/deletion-receipt.ts";
+import { receiptOwnerDeleted, receiptPlain, receiptRelayNote, receiptRestoreText, receiptRows, receiptTitle, shortReceiptId } from "../lib/deletion-receipt.ts";
 
 const YEAR_CHOICES = [1, 3, 5, 10, 15, 20, 30];
 const COPY_STATUS: Record<string, string> = { deleted: "已删除", pending: "待处理", irrevocable: "不可撤回", kept: "保留（未删除）", none: "不涉及" };
@@ -253,16 +253,17 @@ export function DeletionReceipt({ view, title = null }: { view: DeletionReceiptV
       </p>
       <details>
         <summary>删除清单</summary>
-        {/* 内核签名回执的原话，原样保留供核对；完整回执编号在这里（正文只写前 8 位，11d） */}
+        {/* 内核签名回执的原话换成白话显示（FX9，P14-3），原话在“保存删除证明”的文件里；完整回执编号在这里（正文只写前 8 位，11d） */}
         <p className="muted receipt-full-id">回执编号：<span className="mono">{r.receipt_id}</span></p>
         <table className="data receipt-detail">
           <thead><tr><th>副本所在</th><th className="receipt-st">状态</th><th>说明</th></tr></thead>
           <tbody>
             {r.copies.map((c) => (
               <tr key={c.where}>
-                <td>{c.where}</td>
+                {/* 第 74 批 FX9（设计评分 P14-3）：显示白话；保存的删除证明里仍是签名回执原话 */}
+                <td>{receiptPlain(c.where)}</td>
                 <td className="receipt-st">{COPY_STATUS[c.status] ?? c.status}</td>
-                <td className="muted">{c.note}</td>
+                <td className="muted">{receiptPlain(c.note)}</td>
               </tr>
             ))}
           </tbody>

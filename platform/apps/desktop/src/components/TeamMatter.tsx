@@ -57,6 +57,8 @@ import {
   transferLines,
   transferResult,
   transferPendingLine,
+  transferCancelResult,
+  memberRoleText,
   TRANSFER_ROLE_OPTIONS,
   type CollabScope,
   type MatterMark,
@@ -533,32 +535,63 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
       )}
       {pending && view.transfer_pending && (
         // 第 74 批（修复 FX5，A·P2-4）：负责人转让停在“等对方同步一次”——重进页面也看得到状态与续做入口（原来只在点“确定”后的那一次提示）
-        <div className="mm-notice mm-notice-warn" role="status">
-          <Icon.alert />
-          <span>{pending.text}</span>
-          <button
-            type="button"
-            className="btn-link"
-            disabled={busy !== null || closed}
-            onClick={() => {
-              const p = view.transfer_pending!;
-              setBusy("transfer");
-              setRowErr(null);
-              setMsg(null);
-              matterMembers
-                .transferOwner(matter.matter_id, p.to_user, p.my_role_after)
-                .then((r) => {
-                  const t = transferResult(r);
-                  setMsg({ text: t.text, tone: t.tone });
-                  notifyDataChanged();
-                  onReload();
-                })
-                .catch((e) => setRowErr({ id: "transfer", text: transferErrorText(e) }))
-                .finally(() => setBusy(null));
-            }}
-          >
-            {busy === "transfer" ? "正在继续…" : pending.action}
-          </button>
+        // 第 74 批 FX9（设计评分 P3）：进行中用信息色（不是警告）；文字整段在左、按钮在右；平时也能“撤销交接”；对方已离开团队时作废、给“改交给…”
+        <div className={`mm-notice mm-transfer${view.transfer_pending.departed ? " is-void" : ""}`} role="status">
+          {view.transfer_pending.departed ? <Icon.alert /> : <Icon.clock />}
+          <span className="mm-transfer-text">{pending.text}</span>
+          <span className="mm-transfer-acts">
+            {pending.action && (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                disabled={busy !== null || closed}
+                onClick={() => {
+                  const p = view.transfer_pending!;
+                  setBusy("transfer");
+                  setRowErr(null);
+                  setMsg(null);
+                  matterMembers
+                    .transferOwner(matter.matter_id, p.to_user, p.my_role_after)
+                    .then((r) => {
+                      const t = transferResult(r);
+                      setMsg({ text: t.text, tone: t.tone });
+                      notifyDataChanged();
+                      onReload();
+                    })
+                    .catch((e) => setRowErr({ id: "transfer", text: transferErrorText(e) }))
+                    .finally(() => setBusy(null));
+                }}
+              >
+                {busy === "transfer" ? "正在继续…" : pending.action}
+              </button>
+            )}
+            {pending.retarget && (
+              <button type="button" className="btn-ghost btn-sm" disabled={busy !== null || closed} onClick={() => setTransferring(true)}>
+                改交给…
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-link"
+              disabled={busy !== null}
+              onClick={() => {
+                setBusy("transfer-cancel");
+                setRowErr(null);
+                setMsg(null);
+                matterMembers
+                  .cancelTransfer(matter.matter_id)
+                  .then((r) => {
+                    setMsg({ text: transferCancelResult(r), tone: "ok" });
+                    notifyDataChanged();
+                    onReload();
+                  })
+                  .catch((e) => setRowErr({ id: "transfer", text: transferErrorText(e) }))
+                  .finally(() => setBusy(null));
+              }}
+            >
+              {busy === "transfer-cancel" ? "正在撤销…" : pending.cancel}
+            </button>
+          </span>
         </div>
       )}
       {rowErr?.id === "transfer" && (
@@ -612,7 +645,8 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
                     />
                   ) : (
                     // 已离开的人：角色列只写“已离开团队”（设计评分第一轮 T10）
-                    <span className={`mm-role-text${m.departed ? " is-off" : ""}`}>{m.departed ? "已离开团队" : matterRoleLabel(m.matter_role)}</span>
+                    // 第 74 批 FX9（设计评分 P3-3、P4-1）：交入方写“负责人 · 交接中”；已离开的负责人写“负责人 · 已离开团队”
+                    <span className={`mm-role-text${m.departed ? " is-off" : ""}`}>{memberRoleText(m, view.transfer_pending?.to_user ?? null)}</span>
                   )}
                 </span>
                 <span className="mm-acts">

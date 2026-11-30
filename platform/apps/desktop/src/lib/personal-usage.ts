@@ -145,6 +145,18 @@ export function planNoteText(note: string | null | undefined): string {
     .trim();
 }
 
+/**
+ * 第 74 批 FX9（产品评分 M5，D-322）：试用期“套餐与用量”页写试用额度大约够做多少（律师原来看不到这句）。
+ * 云端下发的套餐说明里有这一段（“审合同（含修订稿）约 2～3 单，问答可用数百次”）时以云端为准；没有时用与控制面缺省目录同一句。纯函数。
+ */
+export const TRIAL_CAPACITY_DEFAULT = "约 2～3 单审合同（含修订稿），问答可用数百次";
+export function trialCapacityText(note: string | null | undefined): string {
+  const n = planNoteText(note)
+    .replace(/^自助注册试用\s*\d+\s*天[，,]?\s*/, "")
+    .trim();
+  return n && /审合同|问答/.test(n) && /单|次/.test(n) ? n : TRIAL_CAPACITY_DEFAULT;
+}
+
 const DAY = 86_400_000;
 const bj = (iso: string | null | undefined): Date | null => {
   const t = iso ? Date.parse(iso) : NaN;

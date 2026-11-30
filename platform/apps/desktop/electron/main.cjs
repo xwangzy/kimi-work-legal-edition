@@ -22,6 +22,7 @@ const { planKeySlot, quarantineScope, validHandoffShape, keyFileOf, PENDING_WORK
 const { createDepartedSweeper, noteHint: noteDepartedHint } = require("./departed-purge.cjs");
 const { kernelChildEnv, loadReleaseConfig, applyEndpointProfile, OS_ENV_ALLOW } = require("./release-config.cjs");
 const trialMode = require("./trial-mode.cjs");
+const { reviewNoticeOf } = require("./review-notify.cjs");
 const { initUpdater } = require("./updater.cjs");
 const { parseSmokeArg, writeSmokeResult, SmokeFailure, sanitizeChildren, childrenFailure } = require("./smoke-io.cjs");
 const { createIdentityRestart } = require("./identity-restart.cjs");
@@ -789,6 +790,14 @@ async function startKernel() {
     if (msg && msg.type === "account.login_required" && typeof msg.reason === "string" && /^[a-z_]{1,40}$/.test(msg.reason)) {
       for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "account.login_required", reason: msg.reason });
     }
+    // 第 74 批 FX9（M6）：同事交给你复核 / 退回你提交的成果——只转发核过格式的种类、份数、人名与成果编号，系统通知只写“某某请你复核 1 份成果”
+    if (msg && msg.type === "review.notice") {
+      const rn = reviewNoticeOf(msg);
+      if (rn) {
+        for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "review.notice", kind: rn.kind, count: rn.count, from_name: rn.from_name, artifact_version_id: rn.artifact_version_id });
+        notifyReview(rn);
+      }
+    }
     // 期限提醒到时（第 10 批 S9）：只转发条数，系统通知只写“有 N 条期限提醒”
     if (msg && msg.type === "reminder.due" && Number.isInteger(msg.count) && msg.count > 0) {
       for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "reminder.due", count: msg.count });
@@ -862,6 +871,31 @@ function notifyReminder(count) {
       if (win.isMinimized()) win.restore();
       win.focus();
       win.webContents.send("kwl:event", { type: "focus.reminders" });
+    });
+    n.show();
+  } catch (e) {
+    slog.event("MAIN_NOTIFY_FAILED", errFields(e));
+  }
+}
+
+/**
+ * 第 74 批 FX9（M6）：同事交给你复核 / 退回你提交的成果——发系统通知（无论窗口是否在前台：这是同事那边的事，不在前台时另闪烁任务栏）。
+ * 正文由 review-notify.cjs 生成（不含事项名称、当事人、文件名）；点击回到应用，一份时打开那份成果，几份时打开首页。
+ * 律师在“设置 → 通用 → 通知”关掉后内核不再广播（notify_prefs）。
+ */
+function notifyReview(rn) {
+  const wins = BrowserWindow.getAllWindows();
+  const win = wins[0];
+  try {
+    if (win && !wins.some((w) => w.isFocused())) win.flashFrame(true);
+    const { Notification } = require("electron");
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title: "Kimi Work 法律版", body: rn.body, silent: false });
+    n.on("click", () => {
+      if (!win) return;
+      if (win.isMinimized()) win.restore();
+      win.focus();
+      win.webContents.send("kwl:event", { type: "focus.review", artifact_version_id: rn.artifact_version_id });
     });
     n.show();
   } catch (e) {

@@ -221,6 +221,9 @@
     "node_tasks": [
       26
     ],
+    "notify_prefs": [
+      19
+    ],
     "parse_pages": [
       2
     ],

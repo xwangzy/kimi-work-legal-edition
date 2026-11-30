@@ -169,6 +169,8 @@ export interface QaDeps {
   defaultRoute?: string | (() => string);
   /** 第 74 批（QB-5）：本机此刻没有席位令牌的原因（没有名额、被收回、被限流；见 seatQaReason）；有令牌或原因不明为 null。 */
   seatReason?: () => string | null;
+  /** 第 74 批 FX9（QB-10）：这个工作空间本期没有任何 AI 额度（控制面 quota firm.no_allowance；取不到为 false）。 */
+  noAllowance?: () => boolean;
 }
 
 /**
@@ -178,8 +180,13 @@ export interface QaDeps {
 /**
  * 问答取不到回答时的说明（第 46 批）：闸门把网关错误代码以“[kwl:代码]”附在说明末尾——额度、登录类按代码说人话，其余照原话、去掉代码。纯函数。
  */
-export function qaFailureText(message: string, route?: string | null, names?: { labelOf?: (alias: string) => string | null; defaultAlias?: string; seatReason?: string | null }): string {
+/** 第 74 批 FX9（QB-10）：没有 AI 额度的工作空间里问答被拒（与首页、用量页同口径）。 */
+export const QA_NO_ALLOWANCE_TEXT = "没有 AI 额度：要用 AI 请购买套餐或联系中软";
+
+export function qaFailureText(message: string, route?: string | null, names?: { labelOf?: (alias: string) => string | null; defaultAlias?: string; seatReason?: string | null; noAllowance?: boolean }): string {
   const code = /\[kwl:([a-z0-9_]{1,60})\]/.exec(message)?.[1] ?? "";
+  // 第 74 批 FX9（真实端到端验收 B·QB-10）：这个工作空间根本没有 AI 额度（离所工作室的“无 AI 额度”套餐）——不会自己恢复，不写“暂时用到限制……稍后再问”
+  if (names?.noAllowance && (code === "quota_none" || code.startsWith("quota_") || code.startsWith("seat_"))) return QA_NO_ALLOWANCE_TEXT;
   // 第 52 批（第 50 批 IP 部署演练发现）：证书被换时原来落到下面的通用说法（说明里带“模型通道 502”）——证书类、安装包配置类单独说，与“连不上”分开
   const cloud = cloudFailureKind(code);
   if (cloud === "cert") return CLOUD_CERT_TEXT;
@@ -566,6 +573,14 @@ export class QaChatService {
     return (typeof d === "function" ? d() : d) ?? DEFAULT_MODEL;
   }
 
+  private noAllowanceNow(): boolean {
+    try {
+      return this.d.noAllowance?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
   private seatReasonNow(): string | null {
     try {
       return this.d.seatReason?.() ?? null;
@@ -673,7 +688,7 @@ export class QaChatService {
       }
       if (streamId) this.streams.delete(streamId);
       partial?.stop();
-      this.addMessage(c.conversation_id, "notice", `未能取得回答：${qaFailureText(qaErrorMessage(e), route, { labelOf: (a) => qaRouteLabel(a, this.catalog()), defaultAlias: this.defaultRoute(), seatReason: this.seatReasonNow() })}`, route);
+      this.addMessage(c.conversation_id, "notice", `未能取得回答：${qaFailureText(qaErrorMessage(e), route, { labelOf: (a) => qaRouteLabel(a, this.catalog()), defaultAlias: this.defaultRoute(), seatReason: this.seatReasonNow(), noAllowance: this.noAllowanceNow() })}`, route);
       return { conversation_id: c.conversation_id, messages: this.get(c.conversation_id, tenantId, userId) };
     }
     if (streamId) this.streams.delete(streamId);

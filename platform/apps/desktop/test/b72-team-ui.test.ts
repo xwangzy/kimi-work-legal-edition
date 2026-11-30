@@ -31,7 +31,7 @@ import {
 } from "../src/lib/workspace.ts";
 import { dayTime } from "../src/lib/labels.ts";
 import { auditResultShort, auditRunText, auditSentence, mergeAuditRuns } from "../src/lib/firm-usage.ts";
-import { adminErrorText, devicesCell, JOIN_FOOT, MEMBER_DEVICE_POLICY, upgradeErrorText, twelveDigits, memberActions, memberMenu, memberStatus, removeLines, sameCheckCode, seatSummary, splitInvites, upgradeTitle, type TeamMemberRow } from "../src/lib/team-admin.ts";
+import { adminErrorText, devicesCell, JOIN_FOOT, MEMBER_DEVICE_POLICY, upgradeErrorText, twelveDigits, memberActions, memberMenu, memberStatus, removeDetails, removeLines, sameCheckCode, seatSummary, splitInvites, upgradeTitle, type TeamMemberRow } from "../src/lib/team-admin.ts";
 import { deviceLimitOf, switchOutcome, waitForProfileSwitch } from "../src/lib/account-switch.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
@@ -104,7 +104,8 @@ test("危险操作的后果写清（D-305）：升级四件事（不可撤回在
   assert.match(lv.join(""), /重新启用，或重新邀请/, "C12：与列表里的“重新启用”同一口径");
   assert.match(lv.join(""), /切到「王律师的工作室」/);
   assert.match(lv.join(""), /不能自己撤回/);
-  const rm = removeLines("张律师");
+  // 第 74 批 FX9（P6）：三条短句 + 折叠的细节（removeDetails）
+  const rm = [...removeLines("张律师"), ...removeDetails()];
   assert.match(rm.join(""), /2 分钟内退出这个团队/);
   assert.match(rm.join(""), /管理员也看不到/);
   assert.match(rm.join(""), /离所交接/);
@@ -259,10 +260,10 @@ test("接线：团队共享提示、范本库名称、团队管理的危险操�
   assert.match(a, /ask\?\.kind === "release"[\s\S]{0,600}className="btn-primary btn-sm"/);
   // 第二轮评分：停用可逆，不用危险红；危险红只给移出
   assert.match(a, /ask\?\.kind === "disable"[\s\S]{0,900}className="btn-primary btn-sm"/);
-  assert.match(a, /ask\?\.kind === "remove"[\s\S]{0,1400}className="btn-danger-solid btn-sm"/);
+  assert.match(a, /ask\?\.kind === "remove"[\s\S]{0,2600}className="btn-danger-solid btn-sm"/);
   assert.match(a, /\{dueLabel\(x\.expires_at\)\} 前有效/, "C10 第 4 条：日期通用写法");
   assert.match(a, /<ConfirmButton label="撤回"/);
-  assert.match(a, /disabled=\{!ask\.ack \|\| busy !== null\} onClick=\{\(\) => void run\(`rm-/, "移出要勾选“已交接完”");
+  assert.match(a, /disabled=\{\(needAck && !ask\.ack\) \|\| busy !== null\} onClick=\{\(\) => void run\(`rm-/, "移出要勾选“已交接完”");
   assert.match(a, /事项内容只在成员自己的电脑上，这里只管谁能用、能用几台。/, "C10 第 5 条：一行");
   assert.match(a, /if \(data && data\.supported === false\) return canEdit \? <MembersAdmin \/> : null;/, "旧云端退回原成员页");
   assert.match(a, /只显示这一次/);

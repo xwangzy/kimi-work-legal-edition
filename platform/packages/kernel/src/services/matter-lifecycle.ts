@@ -36,6 +36,11 @@ export interface LifecycleDeps {
   purgeAgentData: (matterId: string) => Promise<void>;
   /** 是否设置了本应用的自动备份位置（第 14 批：删除回执写明备份位置上的副本怎么处理）。 */
   backupConfigured?: () => boolean;
+  /**
+   * 第 74 批 FX9（设计评分 P14-1）：是否开了律所共享文件夹同步（ZR_SYNC_SHARE_DIR）。不给 = 按旧口径（团队事项一律写“待删除”）。
+   * 没开时团队事项只经中软同步：共享文件夹一行写“不涉及”；恢复托管只剩本机那份（同事电脑上的随“其他成员设备”一行）。
+   */
+  shareFolderConfigured?: () => boolean;
 }
 
 interface MatterRow {
@@ -265,6 +270,8 @@ export async function purgeMatter(
     [matterId, d.deviceId],
   );
   const team = d.db.get<{ collab_scope: string }>(`SELECT collab_scope FROM matters WHERE matter_id = ?`, [matterId])?.collab_scope === "team";
+  // 不知道（旧调用方没给）时按旧口径当作开了
+  const folder = d.shareFolderConfigured ? d.shareFolderConfigured() : true;
 
   // 1. 本机 Agent 数据（会话、工作区、材料快照）与工作区密钥
   await d.purgeAgentData(matterId);
@@ -383,8 +390,8 @@ export async function purgeMatter(
         },
         {
           where: "律所共享文件夹（同步段）",
-          status: team ? "pending" : "none",
-          note: team ? "同步段为密文；本机密钥已删除，但持有密钥的成员设备仍可解密——待同步删除指令（G1）" : "个人事项不同步，共享文件夹中没有本事项内容",
+          status: team && folder ? "pending" : "none",
+          note: !team ? "个人事项不同步，共享文件夹中没有本事项内容" : folder ? "同步段为密文；本机密钥已删除，但持有密钥的成员设备仍可解密——待同步删除指令（G1）" : "没有开律所共享文件夹：本事项只经中软同步，共享文件夹中没有本事项内容",
         },
         inventory.relay! > 0
           ? input.relayPlan
@@ -396,9 +403,11 @@ export async function purgeMatter(
               }
           : { where: RELAY_COPY_WHERE, status: "none", note: "本事项没有经中软共享中继同步" },
         // 复核 C-A03：团队事项的恢复托管包裹已随同步段写入共享文件夹、也在其他成员设备上——只有本机那份已删
-        team
+        team && folder
           ? { where: "律所恢复托管", status: "pending", note: "本机保存的恢复托管包裹行已删除；同步段与其他成员设备上的托管包裹待同步删除指令（G1）" }
-          : { where: "律所恢复托管", status: "deleted", note: "本机保存的恢复托管包裹行已删除（个人事项不同步，没有其他副本）" },
+          : team
+            ? { where: "律所恢复托管", status: "deleted", note: "本机保存的恢复托管包裹行已删除；同事电脑上的那份随“其他成员设备”一行处理" }
+            : { where: "律所恢复托管", status: "deleted", note: "本机保存的恢复托管包裹行已删除（个人事项不同步，没有其他副本）" },
         {
           where: "已外发的内容（模型推理、联网检索）",
           status: inventory.egress_sent! > 0 ? "irrevocable" : "none",

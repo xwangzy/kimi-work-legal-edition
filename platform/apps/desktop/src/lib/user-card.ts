@@ -53,7 +53,8 @@ export function sidebarFoot(s: {
       : { title: "同事之间同步已过期，已暂停", note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" };
   // 第 73 批（D-309）：同事之间同步到期前 7 天提醒管理员续期；第 74 批：成员同样提示（请提醒管理员续期）
   const exp = relayExpiringText(s.relayExpiring);
-  if (exp) return s.relayMember ? { title: `本所${exp}`, note: "请提醒管理员续期", tone: "dot-warn", href: "/connections/team" } : { title: exp, note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" };
+  // 第 74 批 FX9（设计评分 P7-3）：侧栏只放一行短标题（原成员侧“本所同事之间同步 1 天后到期”在 1440 折两行、960 折三行），细节在团队页
+  if (exp) return s.relayMember ? { title: exp, note: "请提醒管理员续期", tone: "dot-warn", href: "/connections/team" } : { title: exp, note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" };
   if (s.execOk === false) return { title: "本机运行 · 代码分析暂不可用", note: "其余功能正常", tone: "dot-warn", href: "/connections/backup" };
   return { title: "本机运行 · 防护正常", note: "", tone: "dot-ok", href: "/connections" };
 }

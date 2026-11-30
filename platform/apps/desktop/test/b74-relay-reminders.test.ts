@@ -50,7 +50,7 @@ test("侧栏底部：管理员过期后提醒不消失；律所版“等你确�
   const ok = { gate: true, unresolved: 0, execOk: true, pendingJoins: 0 };
   assert.deepEqual(sidebarFoot({ ...ok, relayExpiring: 3 }), { title: "同事之间同步 3 天后到期", note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" }, "第 73 批管理员原样");
   assert.deepEqual(sidebarFoot({ ...ok, relayExpired: true }), { title: "同事之间同步已过期，已暂停", note: "到“设置 → 团队”续期", tone: "dot-warn", href: "/connections/team" });
-  assert.deepEqual(sidebarFoot({ ...ok, relayExpiring: 5, relayMember: true }), { title: "本所同事之间同步 5 天后到期", note: "请提醒管理员续期", tone: "dot-warn", href: "/connections/team" });
+  assert.deepEqual(sidebarFoot({ ...ok, relayExpiring: 5, relayMember: true }), { title: "同事之间同步 5 天后到期", note: "请提醒管理员续期", tone: "dot-warn", href: "/connections/team" }, "FX9（P7-3）：侧栏一行，不带“本所”");
   assert.deepEqual(sidebarFoot({ ...ok, relayExpired: true, relayMember: true }), { title: "同事之间同步已暂停", note: "本所规则已过期，请提醒管理员续期", tone: "dot-warn", href: "/connections/team" });
   assert.deepEqual(sidebarFoot({ ...ok, relayExpiring: 5, relayPending: "renew" }), { title: "另一位管理员已发起续期，等你确认", note: "到“设置 → 团队”确认", tone: "dot-warn", href: "/connections/team" });
   assert.equal(sidebarFoot({ ...ok, relayPending: "enable" }).title, "另一位管理员已发起开通，等你确认");

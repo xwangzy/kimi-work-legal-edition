@@ -1054,7 +1054,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                 <span className="pill pill-orange" title="任务已完成；成果都是草稿，等你复核">{unreviewed} 份待复核</span>
               ) : (
                 // 运行中“执行中”与“AI 处理中”意思重复（V18 A1 #5）：有说明当前在做什么的徽标时只留徽标
-                (terminal || status.startsWith("waiting") || badges.length === 0) && <span className={`pill ${terminal ? (status === "succeeded" ? "pill-green" : "pill-gray") : status.startsWith("waiting") ? "pill-orange" : "pill-blue"}`}>{RUN_STATUS_LABELS[status] ?? status}</span>
+                (terminal || status.startsWith("waiting") || badges.length === 0) && <span className={`pill ${terminal ? (status === "succeeded" ? "pill-green" : "pill-gray") : status.startsWith("waiting") ? "pill-orange" : "pill-blue"}`}>{foreign && status.startsWith("waiting") ? `等${run?.on_my_other_device ? "你在另一台电脑上" : (typeof run?.by_name === "string" && run.by_name ? run.by_name : "同事")}确认` : RUN_STATUS_LABELS[status] ?? status}</span>
               )}
               {!status.startsWith("waiting") && badges.map((b) => <span key={b.label} className={`pill pill-${b.tone}`} title={b.title}>{b.label}</span>)}
               {/* 原左栏“在哪里处理”每个任务都一样，收成一枚胶囊（Z3 #29） */}
@@ -1395,7 +1395,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                   <table className="data">
                     <tbody>
                       <tr><th>任务编号</th><td className="mono">{run.run_id}</td></tr>
-                      <tr><th>状态</th><td>{RUN_STATUS_LABELS[run.status] ?? run.status}</td></tr>
+                      <tr><th>状态</th><td>{foreign && run.status.startsWith("waiting") ? `等待确认（在${foreignWhere}上处理）` : RUN_STATUS_LABELS[run.status] ?? run.status}</td></tr>
                       <tr><th>用量</th><td>{run.usage_display ?? "—"}</td></tr>
                       <tr><th>发起</th><td>{fmtTime(run.created_at)}</td></tr>
                       {run.reason && <tr><th>原因</th><td>{reasonLabel(String(run.reason))}</td></tr>}

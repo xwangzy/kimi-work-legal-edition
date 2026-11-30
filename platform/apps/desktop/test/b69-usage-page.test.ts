@@ -120,7 +120,7 @@ test("源码门禁：每日图只用云端 personal.daily；不拼 own_recent、
   assert.match(fn, /q\.personal\?\.daily/);
   assert.doesNotMatch(fn, /own_recent|own_models|Math\.random/);
   const page = strip(src("pages/PersonalUsage.tsx"));
-  assert.match(page, /\{series && \(/, "旧云端没有 daily 时整块不显示");
+  assert.match(page, /\{series && !noAi && \(/, "旧云端没有 daily 时整块不显示（第 74 批 FX9：没有 AI 额度时也不显示）");
   const charts = strip(src("components/UsageCharts.tsx"));
   for (const code of [page, charts]) {
     assert.doesNotMatch(code, /本所|by_member|value_cny|点数|积分|¥|元/);

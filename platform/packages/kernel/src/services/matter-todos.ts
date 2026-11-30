@@ -28,7 +28,8 @@ export interface TodoRow {
 
 /** 推出的待办：kind 决定点开去哪里（任务页、复核页）。 */
 export interface DerivedTodo {
-  kind: "run_waiting" | "drafts_to_review" | "to_sign";
+  /** returned：第 74 批 FX9（A·P3-2）团队共享事项里我提交的成果被同事退回了（改好后重新提交）。 */
+  kind: "run_waiting" | "drafts_to_review" | "to_sign" | "returned";
   /** 任务目标前 40 字（没有目标时界面用场景名）、场景、成果文件名：界面据此写一句话。 */
   goal: string;
   scenario: string | null;
@@ -41,8 +42,10 @@ export interface DerivedTodo {
   artifact_version_id: string | null;
   count: number;
   at: string;
-  /** 第 74 批（D-327）：团队共享事项里谁交给我复核的（姓名；取不到为 null，本人提交的不写）。 */
+  /** 第 74 批（D-327）：团队共享事项里谁交给我复核的（姓名；取不到为 null，本人提交的不写）。returned：谁退回的。 */
   from_name?: string | null;
+  /** 第 74 批 FX9：退回时写的一句意见（≤200 字；没写为 null）。 */
+  note?: string | null;
 }
 
 const text = (v: unknown, max: number, field: string, required = false): string | null => {
@@ -174,12 +177,16 @@ export function derivedTodos(db: KernelDb, matterId: string, me?: { userId: stri
   }
   // 只看每份文件的最新版本（旧版本被取代的不算；按同一份文件，复核 Q7-02）
   const latest = `NOT EXISTS (SELECT 1 FROM artifact_versions b WHERE b.matter_id = a.matter_id AND b.kind = a.kind AND b.audience = a.audience AND b.lineage IS a.lineage AND b.version > a.version)`;
+  // 第 74 批 FX9：我提交、被同事退回的那份单列“某某退回了 1 份”（下面），不再同时算进“复核 n 份草稿”
+  const notMyReturned = me
+    ? `NOT EXISTS (SELECT 1 FROM artifact_review_state rs WHERE rs.artifact_version_id = a.artifact_version_id AND rs.returned_by IS NOT NULL AND rs.returned_by <> ? AND rs.submitted_by = ?)`
+    : "1 = 1";
   for (const r of db.all<{ run_id: string; scenario: string; input_snapshot: string | null; n: number; at: string }>(
     `SELECT r.run_id, r.scenario, r.input_snapshot, COUNT(*) AS n, MAX(a.created_at) AS at
        FROM artifact_versions a JOIN runs r ON r.run_id = a.run_id
-      WHERE a.matter_id = ? AND a.status = 'draft' AND r.status IN ('succeeded','partial') AND ${latest}
+      WHERE a.matter_id = ? AND a.status = 'draft' AND r.status IN ('succeeded','partial') AND ${latest} AND ${notMyReturned}
       GROUP BY r.run_id ORDER BY at DESC LIMIT 20`,
-    [matterId],
+    me ? [matterId, me.userId, me.userId] : [matterId],
   )) {
     outList.push({ kind: "drafts_to_review", goal: goalOf(r.input_snapshot), scenario: r.scenario, filename: null, done_by_ai: true, run_id: r.run_id, artifact_version_id: null, count: r.n, at: r.at });
   }
@@ -195,5 +202,29 @@ export function derivedTodos(db: KernelDb, matterId: string, me?: { userId: stri
     const from = me && a.submitted_by && a.submitted_by !== me.userId ? me.nameOf(a.submitted_by) : null;
     outList.push({ kind: "to_sign", goal: goalOf(a.input_snapshot), scenario: null, filename: a.filename, artifact_kind: a.kind, done_by_ai: false, run_id: null, artifact_version_id: a.artifact_version_id, count: 1, at: a.submitted_at ?? a.created_at, ...(me && a.assignee_id ? { from_name: from } : {}) });
   }
+  // 第 74 批 FX9（真实端到端验收 A·P3-2）：团队共享事项里我提交、被同事退回的成果——“方承泽退回了 1 份”，点开看意见（重新提交或出新版后消失）
+  if (me) {
+    for (const a of returnedToMe(db, me.userId, matterId)) {
+      outList.push({ kind: "returned", goal: goalOf(a.input_snapshot), scenario: null, filename: a.filename, artifact_kind: a.kind, done_by_ai: false, run_id: null, artifact_version_id: a.artifact_version_id, count: 1, at: a.returned_at ?? a.created_at, from_name: me.nameOf(a.returned_by), note: a.return_note });
+    }
+  }
   return outList;
+}
+
+/**
+ * 第 74 批 FX9（A·P3-2）：我提交、被同事退回、还是草稿的成果（每份文件只看最新版本；本人退回自己的不算）。matterId 不给 = 全部事项（首页）。
+ */
+export function returnedToMe(
+  db: KernelDb,
+  userId: string,
+  matterId?: string,
+): { artifact_version_id: string; matter_id: string; filename: string; kind: string; created_at: string; input_snapshot: string | null; returned_by: string; returned_at: string | null; return_note: string | null }[] {
+  return db.all(
+    `SELECT a.artifact_version_id, a.matter_id, a.filename, a.kind, a.created_at, r.input_snapshot, rs.returned_by, rs.returned_at, rs.return_note
+       FROM artifact_versions a JOIN artifact_review_state rs ON rs.artifact_version_id = a.artifact_version_id LEFT JOIN runs r ON r.run_id = a.run_id
+      WHERE ${matterId ? "a.matter_id = ? AND" : ""} a.status = 'draft' AND rs.status = 'draft' AND rs.returned_by IS NOT NULL AND rs.returned_by <> ? AND rs.submitted_by = ?
+        AND NOT EXISTS (SELECT 1 FROM artifact_versions b WHERE b.matter_id = a.matter_id AND b.kind = a.kind AND b.audience = a.audience AND b.lineage IS a.lineage AND b.version > a.version)
+      ORDER BY COALESCE(rs.returned_at, a.created_at) DESC LIMIT 20`,
+    matterId ? [matterId, userId, userId] : [userId, userId],
+  );
 }

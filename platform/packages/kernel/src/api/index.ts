@@ -99,7 +99,8 @@ import { detectClassifiedMarking, type ClassifiedFinding } from "../services/cla
 import { restoreArtifactBytes } from "../services/export-restore.ts";
 import { decideOutline, hasOutlineUnconfirmed, listOutlines, outlineFactsToConfirm, outlineUnconfirmedReason, refreshOutlineFacts, scrubOutlineFacts } from "../services/argument-outlines.ts";
 import { addColumn, cellContext, createTable, decideCell, draftFromTable, exportTable, getTable, ledgerReminderCandidates, listTables, pushCellsToFacts, removeColumn, TABLE_TEMPLATES } from "../services/review-tables.ts";
-import { createTodo, deleteTodo, derivedTodos, listTodos, updateTodo } from "../services/matter-todos.ts";
+import { createTodo, deleteTodo, derivedTodos, listTodos, returnedToMe, updateTodo } from "../services/matter-todos.ts";
+import { reviewNoticeEnabled, setReviewNoticeEnabled } from "../services/review-notices.ts";
 import { deriveReviewFlow, headsNow, isTeamMatter, markLocalWrite, nextReviewSeq, reconcileArtifactStatus, reviewNoteOf, signDelivery, SIGN_ROLES, writeReviewEvent } from "../services/review-flow.ts";
 import { triageMatter } from "../services/material-triage.ts";
 import { findHits, getTemplate, HIT_KIND_TEXT, listTemplates, matchClauses, prepareTemplate, removeTemplate, replaceHits, saveTemplate, TEMPLATE_CONTRACT_TYPES, TEMPLATE_PLACEHOLDER, textHits } from "../services/firm-templates.ts";
@@ -553,6 +554,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     signPublicKeyPem: keyctx.device.cert.signPublicKeyPem,
     purgeAgentData: deps.purgeAgentData ?? (async () => {}),
     ...(deps.backupConfigured ? { backupConfigured: deps.backupConfigured } : {}),
+    // 第 74 批 FX9（设计评分 P14-1）：没开律所共享文件夹时，回执不写“律所共享文件夹 待删除”
+    shareFolderConfigured: () => !!config.syncShareDir,
   });
   /** 删除回执（含签名与签名设备证书，可离线验签：证书由律所根公钥签发）。 */
   const receiptView = (matterId: string) => {
@@ -1159,12 +1162,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       );
       // 进行中与等你确认的任务（UIUX 增量评审 P0-F：侧栏状态点、窗口标题与系统通知，离开执行页也知道有任务在等你）
       const act = new Map<string, { waiting: number; running: number; waiting_run_id: string | null }>();
-      for (const r of db.all<{ matter_id: string; run_id: string; status: string }>(
-        `SELECT matter_id, run_id, status FROM runs WHERE tenant_id = ? AND status IN ('queued','running','waiting_approval','waiting_input') ORDER BY created_at DESC`,
-        [id.tenantId],
+      // 第 74 批（FX4 后续，FX9 观察）：同事电脑上发起、正在等他确认的任务只算“进行中”，不算“等你确认”（不进侧栏橙点、窗口标题计数与系统通知）
+      for (const r of db.all<{ matter_id: string; run_id: string; status: string; local: number }>(
+        `SELECT matter_id, run_id, status, CASE WHEN ${localRunSql("runs")} THEN 1 ELSE 0 END AS local FROM runs WHERE tenant_id = ? AND status IN ('queued','running','waiting_approval','waiting_input') ORDER BY created_at DESC`,
+        [keyctx.device.deviceId, id.tenantId],
       )) {
         const a = act.get(r.matter_id) ?? { waiting: 0, running: 0, waiting_run_id: null };
-        if (r.status === "waiting_approval" || r.status === "waiting_input") {
+        if (r.local === 1 && (r.status === "waiting_approval" || r.status === "waiting_input")) {
           a.waiting += 1;
           a.waiting_run_id ??= r.run_id;
         } else a.running += 1;
@@ -3631,8 +3635,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       );
       const waiting = db.all<{ run_id: string; matter_id: string }>(
         `SELECT r.run_id, r.matter_id FROM runs r JOIN matter_members mm ON mm.matter_id = r.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
-          WHERE r.tenant_id = ? AND r.status IN ('waiting_approval','waiting_input') ORDER BY r.updated_at DESC LIMIT 50`,
-        [id.userId, id.tenantId],
+          WHERE r.tenant_id = ? AND r.status IN ('waiting_approval','waiting_input') AND ${localRunSql("r")} ORDER BY r.updated_at DESC LIMIT 50`,
+        [id.userId, id.tenantId, keyctx.device.deviceId],
       );
       return {
         runs: rows.map((r) => ({
@@ -3667,7 +3671,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         [id.userId, id.tenantId, id.userId],
       ) as { submitted_by: string | null }[];
       const pending = rows.map(({ submitted_by, ...r }) => ({ ...r, submitted_by_name: submitted_by && submitted_by !== id.userId ? realNameOf(submitted_by, id.tenantId) : null }));
-      return { pending, count: pending.length };
+      // 第 74 批 FX9（A·P3-2）：我提交、被同事退回的成果（首页“某某退回了 1 份”）；只列我仍在册的事项
+      const mine = new Set(db.all<{ matter_id: string }>(`SELECT matter_id FROM matter_members WHERE user_id = ? AND removed_at IS NULL`, [id.userId]).map((r) => r.matter_id));
+      const returned = returnedToMe(db, id.userId)
+        .filter((r) => mine.has(r.matter_id))
+        .map((r) => ({ artifact_version_id: r.artifact_version_id, matter_id: r.matter_id, filename: r.filename, kind: r.kind, returned_at: r.returned_at, returned_by_name: realNameOf(r.returned_by, id.tenantId), note: r.return_note }));
+      return { pending, count: pending.length, returned };
     },
 
     // ─── 数据去向（§15.2 egress.records：只读） ───
@@ -4237,6 +4246,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       );
       audit(db, id, "ai_notice.ack", "user", id.userId, sha256Hex(JSON.stringify({ version: AI_NOTICE_VERSION, subprocessors: AI_SUBPROCESSORS.version })), keyctx);
       return aiNoticeOf(id.tenantId, id.userId);
+    },
+    // 第 74 批 FX9（M6）：“同事交给你复核、退回你提交的成果时发系统通知”这一项（只在本机；缺省开）
+    "notify_prefs.get": (_p, id) => ({ review: reviewNoticeEnabled(db, id.tenantId, id.userId) }),
+    "notify_prefs.set": (p, id) => {
+      if (typeof p?.review !== "boolean") throw validation("review 须为 true 或 false");
+      setReviewNoticeEnabled(db, id.tenantId, id.userId, p.review);
+      return { review: p.review };
     },
     "writing_prefs.get": (_p, id) => getWritingPrefs(db, id.tenantId, id.userId),
     "writing_prefs.set": (p, id) => {
@@ -5461,6 +5477,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ② 链上把对方设为负责人（他还不是时）；③ 本人是中继上的控制成员则移交控制（对方还没在这个事项里同步过自己的改动 → 停在这一步，
     // 如实返回 waiting_sync，本人仍是负责人；再调一次即从这里续做）；④ 前三步都成才把本人降为“一起办 / 只看”。
     // 每一步都是本人负责人设备签名的成员事件；不经管理员、律所根与恢复托管；控制权没交出之前一律不降级本人（同 members.add 的保护）。
+    /**
+     * 第 74 批 FX9（设计评分 P3-2）：撤销一次停在“等对方同步一次”的负责人转让（选错人、对方已离开团队）。只记一条本机审计、收起待续状态；
+     * 不改同事名单——对方已被设为负责人的仍是负责人（界面如实说，要改回在他那一行改角色，已离开的走“从事项移出…”）。
+     */
+    "matters.owner_transfer_cancel": async (p, id) => {
+      const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
+      const mid = matter.matter_id as string;
+      requireMatterOwner(db, mid, id, "只有事项负责人能撤销交接");
+      const roster = matter.collab_scope === CollabScope.team ? await rosterForMutation(id).catch(() => null) : null;
+      const pend = transferPendingOf(mid, id, roster);
+      if (!pend) throw new DomainError("conflict", "这个事项没有进行中的负责人交接（可能已经交完或已撤销）：请刷新后查看", 409, { reason: "no_pending_transfer" });
+      audit(db, id, "matter.owner_transfer_cancelled", "matter", mid, canonicalJson({ to: pend.to_user }), keyctx);
+      const stillOwner = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [mid, pend.to_user])?.matter_role === "owner";
+      return { matter_id: mid, cancelled: true, to_user: pend.to_user, name: pend.name, departed: pend.departed, to_still_owner: stillOwner };
+    },
     "matters.owner_transfer": async (p, id) => {
       assertNotExitMode("把负责人交给同事");
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
@@ -6800,13 +6831,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 没有本人的 matter.owner_transfer（交完）；本人此刻仍是负责人、同步的管理仍在本人；对方仍在事项里且是负责人。
    * peer_synced：这台电脑已收到过对方电脑在这个事项里发出的改动（只作提示——是否交得完以中软为准，点“继续交接”时再核）。
    */
-  function transferPendingOf(matterId: string, id: Identity, roster: Map<string, RosterMember> | null): { to_user: string; name: string | null; my_role_after: "editor" | "viewer"; at: string; peer_synced: boolean } | null {
+  function transferPendingOf(matterId: string, id: Identity, roster: Map<string, RosterMember> | null): { to_user: string; name: string | null; my_role_after: "editor" | "viewer"; at: string; peer_synced: boolean; departed: boolean } | null {
     const w = db.get<{ audit_event_id: number; detail_hash: string | null; created_at: string }>(
       `SELECT audit_event_id, detail_hash, created_at FROM audit_events WHERE action = 'matter.owner_transfer_waiting' AND object_kind = 'matter' AND object_id = ? AND actor_id = ? ORDER BY audit_event_id DESC LIMIT 1`,
       [matterId, id.userId],
     );
     if (!w) return null;
-    if (db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'matter.owner_transfer' AND object_kind = 'matter' AND object_id = ? AND actor_id = ? AND audit_event_id > ?`, [matterId, id.userId, w.audit_event_id])) return null;
+    // 交完（matter.owner_transfer）或本人撤销了这次交接（第 74 批 FX9：matter.owner_transfer_cancelled）之后不再算待续
+    if (db.get(`SELECT 1 AS x FROM audit_events WHERE action IN ('matter.owner_transfer', 'matter.owner_transfer_cancelled') AND object_kind = 'matter' AND object_id = ? AND actor_id = ? AND audit_event_id > ?`, [matterId, id.userId, w.audit_event_id])) return null;
     // detail：{to, after}（本批起）；更早只记了对方编号
     let to = String(w.detail_hash ?? "");
     let after: "editor" | "viewer" = "editor";
@@ -6824,7 +6856,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     const role = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, to])?.matter_role;
     if (role !== "owner") return null;
     const peerSynced = !!db.get(`SELECT 1 AS x FROM sync_segments_seen s JOIN devices d ON d.device_id = s.from_device WHERE s.matter_id = ? AND d.member_id = ? LIMIT 1`, [matterId, to]);
-    return { to_user: to, name: roster?.get(to)?.name ?? realNameOf(to, id.tenantId), my_role_after: after, at: w.created_at, peer_synced: peerSynced };
+    // 第 74 批 FX9（设计评分 P3-1）：交接对象已离开团队（签名的离开名单，或团队名单里已不在用）——这次交接作废，界面给“撤销 / 改交给…”，不再给“继续交接”
+    const rm = roster?.get(to) ?? null;
+    const departed = departedNow(id).has(to) || (!!roster && (!rm || rm.status !== "active"));
+    return { to_user: to, name: rm?.name ?? realNameOf(to, id.tenantId), my_role_after: after, at: w.created_at, peer_synced: peerSynced, departed };
   }
 
   function departedNow(id: Identity): Map<string, DepartedInfo> {
@@ -8065,6 +8100,7 @@ const HANDOVER_TRIGGERS = [
   "matters.members.remove",
   "matters.relay_handoff",
   "matters.owner_transfer",
+  "matters.owner_transfer_cancel",
   "matters.sync_rebootstrap",
   "members.offboard_handoff",
 ] as const;

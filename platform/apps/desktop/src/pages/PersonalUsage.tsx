@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type QuotaStatus } from "../api.ts";
 import { fmtCount, fmtLeft, fmtPct, modelLabel, periodRange } from "../lib/firm-usage.ts";
-import { bjClock, bjDayTime, burstView, collapseFree, dailySeries, dayGroups, kindSplit, limitedNote, ownModels, paceView, personalView, planNoteText, resetIn, rowScale, usageStatus, usageTone, whereView, type UsageRow } from "../lib/personal-usage.ts";
+import { bjClock, bjDayTime, burstView, collapseFree, dailySeries, dayGroups, kindSplit, limitedNote, ownModels, paceView, personalView, planNoteText, resetIn, rowScale, trialCapacityText, usageStatus, usageTone, whereView, type UsageRow } from "../lib/personal-usage.ts";
 export { personalView };
 import { ListSkeleton, LoadError } from "../components/Loading.tsx";
 import { DailyBars, UsageRing } from "../components/UsageCharts.tsx";
@@ -86,13 +86,15 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
 
   const v = personalView(q);
   const per = q.period?.kind === "week" ? "本周" : "本月";
-  const tone = usageTone(v);
+  // 第 74 批 FX9（设计评分 P18、验收 B·QB-10）：没有 AI 额度的工作空间（离所工作室）——不写“受律所共用额度限制”、重置、节奏、可用模型，0% 不用红色
+  const noAi = q.firm?.no_allowance === true;
+  const tone = noAi ? "ok" : usageTone(v);
   const range = periodRange(q.period);
   const resetAt = bjDayTime(q.period?.resets_at);
   const until = resetIn(q.period?.resets_at, nowMs);
   const burst = q.burst ?? null;
   const status = usageStatus(q, v, resetAt, bjClock(burst?.resets_at));
-  const note = limitedNote(v);
+  const note = q.firm?.no_allowance === true ? null : limitedNote(v);
   const pace = paceView(q, v, nowMs);
   const series = dailySeries(q, nowMs);
   const kinds = kindSplit(q);
@@ -156,7 +158,13 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
         )}
 
         <div className="pu-hero-body">
-          <UsageRing used={v.used} inFlight={v.inFlight} elapsed={pace?.elapsed ?? null} center={pctParts(v.used)} label={`${per}已用 ${fmtPct(v.used)}${pace ? `，${per}时间已过 ${fmtPct(pace.elapsed)}` : ""}`} />
+          <UsageRing used={v.used} inFlight={v.inFlight} elapsed={noAi ? null : (pace?.elapsed ?? null)} center={pctParts(v.used)} label={noAi ? "这个工作空间没有 AI 额度" : `${per}已用 ${fmtPct(v.used)}${pace ? `，${per}时间已过 ${fmtPct(pace.elapsed)}` : ""}`} />
+          {noAi ? (
+            <div className="pu-noai">
+              <b>这个工作空间没有 AI 额度</b>
+              <span>要用 AI：请购买套餐，或联系中软开通。本机的事项和文件照常可用。</span>
+            </div>
+          ) : (
           <dl className="pu-facts">
             <div className="pu-fact">
               <dt>剩余</dt>
@@ -188,7 +196,8 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
               </div>
             )}
           </dl>
-          {pace && (
+          )}
+          {pace && !noAi && (
             <p className="pu-ring-cap" aria-hidden="true">
               <i className="sw-time" />
               刻度：{per}时间已过 {fmtPct(pace.elapsed)}
@@ -198,7 +207,7 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
 
         {/* 5 小时频率限制：窗口是全所共用的，单席位时就是本人的才显示；多人律所被窗口卡住时只在上面的状态句里说 */}
         {/* 第五轮：本期额度已用完时 5 小时一行没有意义（新任务本来就发不起），不显示 */}
-        {burst && v.solo && !(v.capped && v.left <= 0) && (() => {
+        {burst && v.solo && !noAi && !(v.capped && v.left <= 0) && (() => {
           const w = burstView(burst, v);
           const wt = w.used >= 1 || v.paused === "burst" ? "full" : w.used >= 0.8 ? "high" : "ok";
           return (
@@ -223,7 +232,7 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
       </section>
 
       {/* ── 每天用了多少（旧云端没有按日聚合时整块不显示） ── */}
-      {series && (
+      {series && !noAi && (
         <section className={`pu-card pu-daily${series.active < 3 ? " sparse" : ""}`} aria-labelledby="pu-daily-h">
           <header className="pu-sec-head">
             <h2 className="pu-h" id="pu-daily-h">
@@ -322,9 +331,16 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
             {/* 第三轮（独立评审 R2）：试用到期日——云端 plan.valid_until（律所订阅有效期；试用即试用结束），旧云端没有就不写 */}
             {validUntil && <span className="pu-plan-until">{plan?.id === "trial" ? "试用至" : "有效期至"} {validUntil}</span>}
             {/* 第六轮：试用已写“试用至 X 月 X 日”时，不再重复“自助注册试用 14 天……”这句说明 */}
-            {planNote && !(validUntil && plan?.id === "trial") && <span>{planNote}</span>}
+            {planNote && !(validUntil && plan?.id === "trial") && !noAi && <span>{planNote}</span>}
           </div>
-          {plan?.models && plan.models.length > 0 && (
+          {/* 第 74 批 FX9（M5，D-322）：试用期写试用额度大约够做多少（云端说明有这一段时以云端为准） */}
+          {plan?.id === "trial" && !noAi && (
+            <p className="pu-plan-cap">
+              <span className="pu-k">试用额度</span>
+              <span>{trialCapacityText(plan.note)}</span>
+            </p>
+          )}
+          {plan?.models && plan.models.length > 0 && !noAi && (
             <div className="pu-plan-models">
               <span className="pu-k">可用模型</span>
               <ul>

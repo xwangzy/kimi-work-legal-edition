@@ -12,6 +12,8 @@ export function derivedTodoText(d: DerivedTodo, labelOf: (scenario: string) => s
   const what = d.goal || (d.scenario ? labelOf(d.scenario) : "任务");
   if (d.kind === "run_waiting") return { title: `回答任务里的确认：${what}`, who: "我" };
   if (d.kind === "drafts_to_review") return { title: `复核 ${d.count} 份草稿：${what}`, who: "AI 已完成 · 待你复核" };
+  // 第 74 批 FX9（验收 A·P3-2）：我提交、被同事退回的——“方承泽退回了 1 份：修订稿（审合同）”，谁做写“改好后重新提交”
+  if (d.kind === "returned") return { title: `${d.from_name?.trim() ? `${d.from_name.trim()}退回了 1 份` : "退回了 1 份"}：${signName(d)}${d.goal ? `（${d.goal}）` : ""}`, who: "去看意见" };
   // 第 74 批（D-327）：团队共享事项里同事交给我复核的——“复核签发：修订稿（审合同）”，谁做写“张律师交给你”
   if (d.from_name !== undefined) return { title: `复核签发：${signName(d)}${d.goal ? `（${d.goal}）` : ""}`, who: d.from_name ? `${d.from_name}交给你` : "交给你复核" };
   // 第 27 批（评审 U3-10）：成果名不带扩展名与日期，后面括上是哪次任务——“签发：修订稿（审合同）”

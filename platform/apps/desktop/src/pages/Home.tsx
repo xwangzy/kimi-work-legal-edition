@@ -6,7 +6,8 @@
  * 所有场景尚未通过法律质量门槛：胶囊上不逐张标“试用”，页脚统一写一行（Z3 #16、V-a）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type Matter, type MaterialFile, type QuotaStatus, type ReminderItem, type RunPolicyView } from "../api.ts";
+import { api, onKernelEvent, type Matter, type MaterialFile, type QuotaStatus, type ReminderItem, type ReturnedItem, type RunPolicyView } from "../api.ts";
+import { returnedNoticeText } from "../lib/review-flow.ts";
 import { modelChoices } from "../lib/model-choices.ts";
 import { useModelCatalog } from "../components/ModelPicker.tsx";
 import { consumeNewMatterRequest, nav, NEW_MATTER } from "../App.tsx";
@@ -71,6 +72,8 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   const [policy, setPolicy] = useState<RunPolicyView | null>(null);
   const [value, setValue] = useState<ComposerValue>({ goal: "", scenario: "a1.agent_task", documentIds: [], choice: defaultChoice(null) });
   const [pendingReview, setPendingReview] = useState<any[]>([]);
+  // 第 74 批 FX9（验收 A·P3-2）：我提交、被同事退回的成果
+  const [returned, setReturned] = useState<ReturnedItem[]>([]);
   // 等你处理 / 继续工作（UIUX 增量评审 H-1）
   const [recent, setRecent] = useState<{ run_id: string; matter_id: string; matter_title: string; scenario: string; status: string; updated_at: string; goal: string; skill?: string | null }[]>([]);
   // 额度提示条（第 47 批，Kimi 输入框上方“月额度已不足 10%……”同位）
@@ -199,7 +202,13 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   };
   useEffect(() => {
     loadMatters();
-    api.pending().then((r) => setPendingReview(r.pending)).catch(() => {});
+    api
+      .pending()
+      .then((r) => {
+        setPendingReview(r.pending);
+        setReturned(r.returned ?? []);
+      })
+      .catch(() => {});
     api
       .reminders()
       .then((r) => {
@@ -218,6 +227,21 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
       })
       .catch(() => {});
   }, [loadMatters]);
+  // 第 74 批 FX9（M6）：同步收下同事“交给你复核 / 退回”后（内核广播 review.notice）当场刷新提示条，不等换页
+  useEffect(
+    () =>
+      onKernelEvent((m) => {
+        if (m?.type !== "review.notice") return;
+        api
+          .pending()
+          .then((r) => {
+            setPendingReview(r.pending);
+            setReturned(r.returned ?? []);
+          })
+          .catch(() => {});
+      }),
+    [],
+  );
   const loadMatter = useCallback((id: string) => {
     api
       .getMatter(id)
@@ -299,8 +323,9 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
       // 记不住时只在本次打开期间生效
     }
   };
+  const returnedText = returnedNoticeText(returned);
   const waitingRow =
-    waiting.length > 0 || pendingReview.length > 0 ? (
+    waiting.length > 0 || pendingReview.length > 0 || returnedText ? (
       <div className="notice-row">
         <span className="act-dot act-wait" aria-hidden="true" />
         {waiting.length > 0 && (
@@ -309,9 +334,17 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
           </button>
         )}
         {waiting.length > 0 && pendingReview.length > 0 && <span aria-hidden="true">·</span>}
+        {/* 第 74 批 FX9（设计评分 P13-1）：写成可点的样子——“1 份草稿待你复核 · 去复核 →” */}
         {pendingReview.length > 0 && (
-          <button className="btn-link" onClick={() => nav(pendingReview.length === 1 ? `/review/${pendingReview[0].artifact_version_id}` : "/deliverables")}>
-            {pendingReview.length} 份草稿待你复核
+          <button className="btn-link notice-strong" onClick={() => nav(pendingReview.length === 1 ? `/review/${pendingReview[0].artifact_version_id}` : "/deliverables")}>
+            {pendingReview.length} 份草稿待你复核 · 去复核 →
+          </button>
+        )}
+        {(waiting.length > 0 || pendingReview.length > 0) && returnedText && <span aria-hidden="true">·</span>}
+        {/* 第 74 批 FX9（验收 A·P3-2）：提交人被退回时首页也提示（原来只能进复核页才看到意见） */}
+        {returnedText && (
+          <button className="btn-link notice-strong" onClick={() => nav(returned.length === 1 ? `/review/${returned[0]!.artifact_version_id}` : "/deliverables")}>
+            {returnedText} · 去看意见 →
           </button>
         )}
       </div>

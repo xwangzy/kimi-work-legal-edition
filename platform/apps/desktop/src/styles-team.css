@@ -244,3 +244,10 @@
 .share-expiring { margin: var(--sp-1) 0 0; font-size: var(--fs-caption); color: var(--status-warning-text); }
 /* 设计评分第四轮 C8：电脑的状态写“状态点 + 文字”（与审计表、成员表同款） */
 .dev-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-caption); color: var(--text-label); white-space: nowrap; }
+/* 第 74 批 FX9（设计评分 P6-3）：移出确认框的细节折叠 */
+.team-remove-more { margin-top: var(--sp-2); font-size: var(--fs-caption); }
+/* 第 74 批 FX9（M2）：律所根备份 */
+.firm-root-lead { margin: 0 0 var(--sp-2); font-size: var(--fs-body); line-height: 1.65; color: var(--text-primary); font-weight: var(--fw-medium); }
+.firm-root-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.firm-root-state { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-body); color: var(--text-primary); }
+.firm-root-hint { margin-top: var(--sp-2); }

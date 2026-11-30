@@ -60,6 +60,8 @@ import { startLocalServer, localServerPort, type LocalServers } from "./local-se
 import { legalToolManifests, setLegalToolLock } from "./tools/registry.ts";
 import { MatterTokenStore } from "./egress/matter-tokens.ts";
 import { createHash, randomUUID } from "node:crypto";
+import { ReviewNotices } from "./services/review-notices.ts";
+import { readRosterCache } from "./services/team-roster.ts";
 import { gateRuntimePath, KernelGate } from "./egress/kernel-gate.ts";
 import { aiAuthorizedOf, dataLevelOf, GATE_KNOWN_ONLY_SCOPE } from "./egress/gate-host.ts";
 import { EgressApprovalStore } from "./services/egress-approvals.ts";
@@ -1039,6 +1041,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     defaultDeep: env.ZR_QA_THINKING === "on",
     // 第 74 批（QB-5）：取不到回答时，本机没有席位令牌的原因（没有名额 / 被收回 / 被限流）照实说，不说成“登录已失效”
     seatReason: () => (governance.mode === "control_plane" && !governance.seatToken() ? seatQaReason(controlPlaneRef.current?.lastSync?.steps.seat ?? null, controlPlaneRef.current?.clientOutdated() ?? null) : null),
+    // 第 74 批 FX9（QB-10）：没有 AI 额度的工作空间（离所工作室“无 AI 额度”）问答被拒时如实说
+    noAllowance: () => controlPlaneRef.current?.cachedQuota()?.view.firm?.no_allowance === true,
   });
 
   /** 清理一个事项的本机 Agent 数据（关闭引擎、删除会话、事件日志、工作区与材料快照），再删除本机的事项工作区密钥。有进行中任务时抛错。 */
@@ -1112,6 +1116,25 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
 
   /** 第 74 批（D-316）：中继收到同事改动后的交接计数检查（api 建好后接上）。 */
   const handoverAfterSync: { current: (() => void) | null } = { current: null };
+  // 第 74 批 FX9（M6）：同步收下同事的复核记录后，“交给我复核 / 我提交的被退回”有新的就广播 review.notice（主进程发系统通知；设置里可关）
+  const reviewNotices = new ReviewNotices({
+    db,
+    tenantId: identity.tenantId,
+    userId: identity.userId,
+    nameOf: (u) => {
+      const fromRoster = readRosterCache(keysDir, identity.tenantId)?.members.find((m) => m.user_id === u)?.name;
+      if (fromRoster) return fromRoster;
+      const n = db.get<{ display_name: string }>(`SELECT display_name FROM users WHERE user_id = ?`, [u])?.display_name ?? null;
+      return n && n !== u && n !== u.split("_").slice(2).join("_") ? n : null;
+    },
+    // 与首页同一来源取对方姓名（pending.list 先按需取团队名单）；api 建好后才有
+    namesByArtifact: async () => {
+      const r = (await apiRef.current?.["pending.list"]?.({}, identity)) as { pending?: { artifact_version_id: string; submitted_by_name: string | null }[]; returned?: { artifact_version_id: string; returned_by_name: string | null }[] } | undefined;
+      return new Map([...(r?.pending ?? []).map((x) => [x.artifact_version_id, x.submitted_by_name] as const), ...(r?.returned ?? []).map((x) => [x.artifact_version_id, x.returned_by_name] as const)]);
+    },
+    emit: (m) => broadcastRef.current?.({ ...m }),
+  });
+  const apiRef: { current: Record<string, ((p: any, id: any) => unknown) | undefined> | null } = { current: null };
   // 团队事项经中软共享中继同步（第 11 批 S11）：只在律所策略允许、中继已配置且接入控制面时收发；段与块都是密文
   const shareRelay = new ShareRelaySync({
     db,
@@ -1132,6 +1155,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     relay: (req) => gate.relay(req),
     onApplied: (n) => {
       broadcastRef.current?.({ type: "sync.applied", segments: n });
+      void reviewNotices.check().catch((e) => slog.event("KERNEL_REVIEW_NOTICE_FAILED", errFields(e)));
       // 第 74 批（D-316）：收到同事的改动（可能是成员变更、同步管理移交）：30 秒后看一眼交接计数，变了才报
       handoverAfterSync.current?.();
     },
@@ -1233,6 +1257,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     shareRelay,
     deviceShare,
   });
+  // 第 74 批 FX9（M6）：“等你复核 / 被退回”通知按首页同一来源取对方姓名
+  apiRef.current = api as unknown as Record<string, ((p: any, id: any) => unknown) | undefined>;
 
   // 本设备被吊销（第 02 篇 §9.13；复核 S6-A02、S6-B01）：终止进行中的任务（闸门在退出模式下已拒绝一切出站）；
   // 取消失败的记告警（其本机步骤可能继续运行；复核 S6-B34）
@@ -1622,6 +1648,26 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
           recent: db.all<{ at: string }>(`SELECT created_at AS at FROM audit_events WHERE action = 'recovery.package_created' AND tenant_id = ? ORDER BY audit_event_id DESC LIMIT 5`, [identity.tenantId]).map((r) => r.at),
         };
       })());
+    /**
+     * 第 74 批 FX9（M2，10a F-9）：这台电脑是否持有律所根（能确认新电脑、签续期规则的那把钥匙）、最近一次把它导出进恢复包的时刻（本机记录）。
+     * 记录按根公钥摘要对上才算；更早的版本没有这条记录——持根电脑上生成的恢复包都带律所根，退回按最近一次生成恢复包算。
+     */
+    const firmRootMark = (pem: string) => createHash("sha256").update(`kwl-firm-root-packaged:${pem}`).digest("hex");
+    const firmRootBackup = (): { held: boolean; packaged_at: string | null } => {
+      let pem: string;
+      try {
+        pem = getFirmRootPrivateKey(keysDir).publicKeyPem;
+      } catch {
+        return { held: false, packaged_at: null };
+      }
+      const mine = db.get<{ at: string }>(
+        `SELECT created_at AS at FROM audit_events WHERE action = 'recovery.firm_root_packaged' AND tenant_id = ? AND detail_hash = ? ORDER BY audit_event_id DESC LIMIT 1`,
+        [identity.tenantId, firmRootMark(pem)],
+      );
+      if (mine) return { held: true, packaged_at: mine.at };
+      const anyMark = db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'recovery.firm_root_packaged' AND tenant_id = ? LIMIT 1`, [identity.tenantId]);
+      return { held: true, packaged_at: anyMark ? null : (packageStats().recent[0] ?? null) };
+    };
     api["recovery.create_package"] = (p) => {
       notRevoked();
       const target = String(p?.path ?? "");
@@ -1643,6 +1689,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       const sealed = sealRecoveryPackage(content, config.activation?.firm_name ?? config.firmSlug);
       const w = writeExportFile(target, sealed.bytes, config.dataRoot);
       auditLocal("recovery.package_created", device.deviceId, packageMark(sealed.setId));
+      // 第 74 批 FX9（M2）：这份恢复包带着律所根——记下导出时刻（本机审计，不上传；摘要绑定根公钥，换过根的旧记录不算）
+      if (content.firm_root) auditLocal("recovery.firm_root_packaged", device.deviceId, firmRootMark(content.firm_root.publicKeyPem));
       return { file_name: w.name, code_text: sealed.codeText, set_id: sealed.setId, includes_firm_root: !!content.firm_root, created_at: content.created_at, firm_name: config.activation?.firm_name ?? config.firmSlug };
     };
     api["recovery.verify_package"] = (p) => {
@@ -1677,7 +1725,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       const st = readBackupState(backupDeps.stateFile);
       const { created: pk, verified: pv, latestVerified, recent } = packageStats();
       const staleDays = st.last_ok_at ? Math.floor((Date.now() - Date.parse(st.last_ok_at)) / 86400_000) : null;
-      return { configured: !!st.dir, last_ok_at: st.last_ok_at, last_error: st.last_error, stale_days: staleDays, running: backupProgress, files: st.last_files, bytes: st.last_bytes, packages_created: pk, packages_verified: pv, latest_package_verified: latestVerified, recent_packages: recent, revoked: revoked() };
+      return { configured: !!st.dir, last_ok_at: st.last_ok_at, last_error: st.last_error, stale_days: staleDays, running: backupProgress, files: st.last_files, bytes: st.last_bytes, packages_created: pk, packages_verified: pv, latest_package_verified: latestVerified, recent_packages: recent, revoked: revoked(), firm_root: firmRootBackup() };
     };
     api["backup.configure"] = (p) => {
       notRevoked();

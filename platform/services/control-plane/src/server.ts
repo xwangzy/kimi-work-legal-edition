@@ -6708,6 +6708,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         usage: { used: unitOut(unit, u), used_ratio_of_firm: ratio(u, tot.total), requests: ag.requests },
         // 第 74 批（D-316）：他的电脑最近一次上报的交接计数（没上报过为 null；只有计数与时刻）
         handover: handoverOf(x),
+        // 第 74 批（D-329，客户端设计评分 P6）：现在移出他、云端为他开的离所工作室带不带试用额度（只给一个布尔，不说他还有哪些工作空间；他另有可用工作空间、不会开工作室时为 null）
+        exit_studio_trial: hasOtherWorkspace(x) ? null : exitStudioTrial(x),
       };
     };
     if (method === "GET" && p === "/v1/firm/overview") {

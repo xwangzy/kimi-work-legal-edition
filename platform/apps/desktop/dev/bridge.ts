@@ -11,6 +11,9 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { createKernel } from "@zr-legal/kernel";
 import { bridgeToken } from "./bridge-token.ts";
+import { createRequire } from "node:module";
+
+const { reviewNoticeOf } = createRequire(import.meta.url)("../electron/review-notify.cjs") as { reviewNoticeOf: (m: unknown) => { body: string; kind: string; count: number; from_name: string | null; artifact_version_id: string | null } | null };
 
 // 起内核前按源文件重建方法模板包与工具清单锁（第 28 批；约 1 秒）：浏览器联调用的始终是当前源文件，不会带着旧包跑
 const contentRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -44,6 +47,16 @@ const watchIdentity = (k: typeof kernel) =>
     if (m.type === "account.login_required" && typeof m.reason === "string" && /^[a-z_]{1,40}$/.test(m.reason)) {
       const line = `${JSON.stringify({ type: "account.login_required", reason: m.reason })}\n`;
       for (const c of eventClients) c.write(line);
+      return;
+    }
+    // 第 74 批 FX9（M6）：“等你复核 / 被退回”——与主进程同一形状（开发形态没有系统通知，界面据此刷新首页）
+    if (m.type === "review.notice") {
+      const rn = reviewNoticeOf(m);
+      if (rn) {
+        const line = `${JSON.stringify({ type: "review.notice", kind: rn.kind, count: rn.count, from_name: rn.from_name, artifact_version_id: rn.artifact_version_id })}\n`;
+        for (const c of eventClients) c.write(line);
+        console.log(`[bridge] review.notice（开发形态不发系统通知）：${rn.body}`);
+      }
       return;
     }
     // 从备份恢复（第 14 批）：开发形态没有 DPAPI，直接以恢复的主密钥重建内核（只在待激活模式）
