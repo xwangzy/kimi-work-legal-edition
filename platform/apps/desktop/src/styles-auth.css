@@ -259,3 +259,6 @@ button.auth-device-row.off { cursor: default; }
 .auth-page[data-auth-page="relogin"] .auth-card:has([data-auth-step="device-limit"]) { min-height: 0; }
 /* 第 72 批（A1 H6）：正在打开——阶段 + 已用时间（数字等宽，不抖） */
 .auth-elapsed { margin-left: var(--sp-2); color: var(--text-label); font-variant-numeric: tabular-nums; }
+/* 第 74 批 FX9（设计评分 P16）：离开团队后的重新登录页——谁做的一句 + “你的去处”“团队资料”各一行 */
+.auth-leave p { margin: 0 0 4px; }
+.auth-leave p:last-child { margin-bottom: 0; }

@@ -75,7 +75,16 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
             </button>
           )}
         </div>
-        {!other && v.lead && <p className="auth-lead">{v.lead}</p>}
+        {/* 第 74 批 FX9（设计评分 P16）：离开团队时分两行写——谁做的一句，下面“你的去处”“团队资料”各一行 */}
+        {!other && v.lead && !v.lines && <p className="auth-lead">{v.lead}</p>}
+        {!other && v.lines && (
+          <div className="auth-lead auth-leave">
+            <p>{v.lead.split("。")[0]}。</p>
+            {v.lines.map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </div>
+        )}
         {/* 第三轮（独立评分区域 7）：本机还有别的账号——不列姓名（b68 隐私决定）；第 72 批评分 C16：入口只留标题行的“换个账号”一个，个数在进去之后说 */}
         {(other || revoked) && others > 0 && <p className="auth-lead">这台电脑上还有 {others} 个账号，登录对应账号即可打开。</p>}
         {!other && known && !revoked && (

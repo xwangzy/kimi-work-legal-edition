@@ -1,11 +1,10 @@
 /**
- * 第 74 批 FX9（产品评分 M2，10a F-9）：律所根备份——开通成功后的强提示卡（App 外壳挂一次，“稍后”只关这一次启动）与设置 → 团队里常显的一行。
+ * 第 74 批 FX9（产品评分 M2，10a F-9）：律所根备份——首页顶部提示胶囊（首次进入首页时一次，不打断操作）、设置 → 团队页置顶条与常显的一行、侧栏底部提醒（Sidebar）。
  * “导出整机恢复包…”复用设置 → 备份与安全里的恢复包导出（同一套保存位置、恢复码只显示一次、试一下）。说法见 lib/firm-root.ts。
  */
 import { useEffect, useState } from "react";
 import { recovery, team } from "../api.ts";
-import { FIRM_ROOT_ACTION, FIRM_ROOT_HOW, RECOVERY_CHANGED, RECOVERY_CREATE, FIRM_ROOT_LEAD, FIRM_ROOT_TITLE, firmRootOf, firmRootPromptDue, firmRootRelevant, firmRootStatusLine, secondAdminHint, type FirmRootStatus } from "../lib/firm-root.ts";
-import { Modal } from "./Modal.tsx";
+import { FIRM_ROOT_ACTION, FIRM_ROOT_NOTICE, RECOVERY_CHANGED, RECOVERY_CREATE, FIRM_ROOT_LEAD, firmRootOf, firmRootPromptDue, firmRootRelevant, firmRootStatusLine, secondAdminHint, type FirmRootStatus } from "../lib/firm-root.ts";
 import { SettingRow } from "./SettingRow.tsx";
 import { useWorkspace } from "./WorkspaceSwitch.tsx";
 
@@ -58,41 +57,63 @@ function useFirmRoot(): { f: FirmRootStatus | null; otherAdmins: number; kind: "
   return { f, otherAdmins, kind: ws.kind, ready: ws.ready && loaded };
 }
 
-/** 这次启动里已经弹过（“稍后”）——只记在内存里：重新打开应用会再提示，直到导出。 */
-let laterThisRun = false;
+/**
+ * 这次启动里首页已经提示过——只记在内存里：重新打开应用会再提示一次，直到导出。
+ * 第 74 批 FX9（设计评分第二轮）：原来是弹窗，开发形态下几次在律师打开事项 / 复核页之后才弹出、盖住正在看的页面；
+ * 改成不打断的提示：首页顶部一枚提示胶囊（首次进入首页时出现，离开首页后这次启动不再出现）+ 团队页置顶条 + 侧栏底部提醒。
+ */
+let homeNoticeDone = false;
 
-/** 开通成功后的强提示卡（App 外壳挂一次）。 */
-export function FirmRootBackupPrompt() {
-  const { f, otherAdmins, kind, ready } = useFirmRoot();
-  const [open, setOpen] = useState(!laterThisRun);
-  if (!ready || !open || laterThisRun || !firmRootPromptDue(kind, f)) return null;
+/** 首页顶部的提示胶囊（App 外壳只在首页挂）。不是弹窗，不挡操作。 */
+export function FirmRootHomeNotice({ onHome }: { onHome: boolean }) {
+  const { f, kind, ready } = useFirmRoot();
+  const [shown, setShown] = useState(false);
+  const [hidden, setHidden] = useState(homeNoticeDone);
+  const due = ready && firmRootPromptDue(kind, f);
+  useEffect(() => {
+    if (due && onHome && !hidden) setShown(true);
+    // 提示过之后离开首页：这次启动不再出现
+    if (!onHome && shown) {
+      homeNoticeDone = true;
+      setHidden(true);
+    }
+  }, [due, onHome, hidden, shown]);
+  if (!due || !onHome || hidden) return null;
   const later = () => {
-    laterThisRun = true;
-    setOpen(false);
+    homeNoticeDone = true;
+    setHidden(true);
   };
-  const hint = secondAdminHint(otherAdmins);
   return (
-    <Modal title={FIRM_ROOT_TITLE} onClose={later}>
-      <p className="firm-root-lead">{FIRM_ROOT_LEAD}</p>
-      <p className="muted">{FIRM_ROOT_HOW}</p>
-      {hint && <p className="muted">{hint}</p>}
-      <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={later}>
-          稍后
-        </button>
-        <button
-          type="button"
-          className="btn-primary"
-          autoFocus
-          onClick={() => {
-            later();
-            startRecoveryExport();
-          }}
-        >
-          {FIRM_ROOT_ACTION}
-        </button>
-      </div>
-    </Modal>
+    <div className="top-notice tone-orange firm-root-notice" role="status">
+      <span className="top-notice-text">{FIRM_ROOT_NOTICE}</span>
+      <button
+        type="button"
+        className="btn-link"
+        onClick={() => {
+          later();
+          startRecoveryExport();
+        }}
+      >
+        {FIRM_ROOT_ACTION}
+      </button>
+      <button type="button" className="btn-link banner-later" onClick={later}>
+        稍后
+      </button>
+    </div>
+  );
+}
+
+/** 设置 → 团队页顶的置顶条（持有律所根、还没导出过）。 */
+export function FirmRootBanner() {
+  const { f, kind, ready } = useFirmRoot();
+  if (!ready || !firmRootPromptDue(kind, f)) return null;
+  return (
+    <div className="banner banner-orange team-expiring firm-root-banner" role="status">
+      <span>{FIRM_ROOT_LEAD}请导出一份整机恢复包，与恢复码分开保管。</span>
+      <button type="button" className="btn-ghost btn-sm" onClick={startRecoveryExport}>
+        {FIRM_ROOT_ACTION}
+      </button>
+    </div>
   );
 }
 

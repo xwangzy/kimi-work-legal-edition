@@ -187,3 +187,5 @@
 .mm-transfer-text { flex: 1; min-width: 0; }
 .mm-transfer-acts { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); }
 @media (max-width: 1000px) { .mm-transfer { flex-wrap: wrap; } .mm-transfer-acts { margin-left: 24px; } }
+/* 第 74 批 FX9（设计评分 P4-2）：事项成员计数旁写“n 人在用 · m 人已离开” */
+.mm-count-off { margin-left: var(--sp-2); font-size: var(--fs-caption); font-weight: var(--fw-regular); color: var(--text-secondary); }

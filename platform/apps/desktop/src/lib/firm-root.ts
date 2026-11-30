@@ -32,10 +32,10 @@ export function firmRootPromptDue(kind: "personal" | "team" | null | undefined, 
   return firmRootRelevant(kind, f) && !f!.packaged_at;
 }
 
-export const FIRM_ROOT_TITLE = "请备份律所根";
 export const FIRM_ROOT_LEAD = "律所根只在这台电脑上；这台电脑丢失或损坏，全所将无法续期规则、无法确认新电脑。";
-export const FIRM_ROOT_HOW = "导出一份整机恢复包（里面带着律所根），连同恢复码分开保管——例如恢复包放 U 盘、恢复码打印后锁进柜子。导出后这里会记下备份时间（只记在这台电脑上）。";
 export const FIRM_ROOT_ACTION = "导出整机恢复包…";
+/** 首页顶部提示胶囊的一句（第 74 批 FX9 第二轮：不再弹窗）。 */
+export const FIRM_ROOT_NOTICE = "律所根只在这台电脑上，还没备份：这台电脑丢失或损坏，全所将无法续期规则、无法确认新电脑";
 
 /** 设置 → 团队那一行的状态。 */
 export function firmRootStatusLine(f: FirmRootStatus): { text: string; tone: "warn" | "ok" } {

@@ -251,3 +251,9 @@
 .firm-root-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .firm-root-state { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-body); color: var(--text-primary); }
 .firm-root-hint { margin-top: var(--sp-2); }
+/* 第 74 批 FX9（设计评分 P22）：侧栏只留一行（团队名过长省略）；完整说明在主区顶部横幅 */
+.ws-left-note-short { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.ws-left-note-short > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-left-note-short .btn-link { flex: none; }
+.shell-notice-slot:empty { display: none; }
+.ws-left-banner { margin: var(--sp-3) var(--sp-4) 0; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }

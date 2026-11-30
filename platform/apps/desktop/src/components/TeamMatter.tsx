@@ -472,7 +472,9 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
     <section className="mm" aria-labelledby="mm-title">
       <div className="mm-head">
         <h2 id="mm-title" className="h-section mm-title">
-          事项成员 <span className="team-count">{counts.active}</span>
+          事项成员{" "}
+          {/* 第 74 批 FX9（设计评分 P4-2）：列表里还有已离开的人时写“n 人在用 · m 人已离开”（原来标题“1”、列表 2 行） */}
+          {counts.departed > 0 ? <span className="mm-count-off">{`${counts.active} 人在用 · ${counts.departed} 人已离开`}</span> : <span className="team-count">{counts.active}</span>}
         </h2>
         <span className="mm-head-acts">
           {manage && (

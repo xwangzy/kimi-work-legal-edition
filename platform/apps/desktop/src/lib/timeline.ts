@@ -365,8 +365,11 @@ function sentDetail(s: SentInfo): string {
   return `发出：${s.text}${note}`;
 }
 
-/** 事件 → 时间线步骤（只说事实）。sent：联网步骤实际发出的内容（没有则只提示去“数据去向”看）。 */
-export function buildSteps(events: RunEvent[], skillTitles: Record<string, string> = {}, sent: ReadonlyMap<string, SentInfo> = new Map()): Step[] {
+/**
+ * 事件 → 时间线步骤（只说事实）。sent：联网步骤实际发出的内容（没有则只提示去“数据去向”看）。
+ * who：要确认、要回答的人——本机任务是“你”；第 74 批 FX9（设计评分第二轮 P20）同事电脑上看别人发起的任务写发起人（“需要韩启明定一下”），与页头“等韩启明确认”一致。
+ */
+export function buildSteps(events: RunEvent[], skillTitles: Record<string, string> = {}, sent: ReadonlyMap<string, SentInfo> = new Map(), who = "你"): Step[] {
   const steps: Step[] = [];
   const toolIndex = new Map<string, number>();
   const approvalIndex = new Map<string, number>();
@@ -446,7 +449,7 @@ export function buildSteps(events: RunEvent[], skillTitles: Record<string, strin
         break;
       case "agent.approval_requested":
         approvalIndex.set(String(p.approval_id), steps.length);
-        steps.push({ key: `${e.event_id}`, icon: "wait", level: "lawyer", title: `需要你确认：${toolLabel(String(p.tool ?? ""))}`, at });
+        steps.push({ key: `${e.event_id}`, icon: "wait", level: "lawyer", title: `需要${who}确认：${toolLabel(String(p.tool ?? ""))}`, at });
         break;
       case "agent.approval_auto":
         steps.push({ key: `${e.event_id}`, icon: "ok", level: "detail", title: "未要求先看计划，直接执行", at });
@@ -482,7 +485,7 @@ export function buildSteps(events: RunEvent[], skillTitles: Record<string, strin
         break;
       case "agent.question":
         questionIndex.set(String(p.question_id), steps.length);
-        steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "wait", title: "需要你定一下", at });
+        steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "wait", title: `需要${who}定一下`, at });
         break;
       case "agent.question_answered": {
         const i = questionIndex.get(String(p.question_id));

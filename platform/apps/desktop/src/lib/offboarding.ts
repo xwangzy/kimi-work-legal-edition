@@ -44,8 +44,12 @@ export function offboardingSummary(r: { matters: OffboardingItem[]; pending: num
   if (!r) return "";
   if (r.matters.length === 0) return `你没有负责的事项，不用交接。${leaveHow(how)}`;
   if (r.pending === 0) {
-    if (how.back === false && how.studio === false) return "都交接好了。请把导出的归档交给律所，再请管理员在“设置 · 团队”里把你移出（这是你唯一的工作空间，不能自己退出；移出后登录不了，要回来需管理员重新启用）。";
-    return `都交接好了。请把导出的归档交给律所，再${leaveHow(how).replace(/^可以直接/, "")}`;
+    // 第 74 批 FX9（设计评分 P21）：导出过归档才提“归档”；交给“团队负责人”（团队空间不说“律所”）
+    const archived = r.matters.some((m) => !!m.archived_at);
+    const hand = archived ? "请把导出的归档交给团队负责人，再" : "";
+    if (how.back === false && how.studio === false) return `都交接好了。${hand}请管理员在“设置 · 团队”里把你移出（这是你唯一的工作空间，不能自己退出；移出后登录不了，要回来需管理员重新启用）。`;
+    const next = leaveHow(how).replace(/^可以直接/, "");
+    return archived ? `都交接好了。${hand}${next}` : `都交接好了。可以${next}`;
   }
   return `你负责的 ${r.matters.length} 个事项里，还有 ${r.pending} 个没有交接好。`;
 }

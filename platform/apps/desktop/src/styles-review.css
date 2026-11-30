@@ -31,3 +31,22 @@
 /* 第 74 批 FX9（设计评分 P11-1）：页头主按钮旁的“交给谁复核” */
 .rv-assignee { min-width: 150px; max-width: 220px; }
 .rv-assignee-k { font-size: var(--fs-caption); color: var(--text-secondary); white-space: nowrap; }
+
+/* 第 74 批 FX9（设计评分第二轮 P11-1）：复核页页头——按钮一律不折行；窄屏把次要动作收进“⋯”，“交给 / 主按钮”整组可换到下一行 */
+.rv-head-actions { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--sp-2); min-width: 0; }
+.rv-head-actions button, .rv-head-actions .btn-ghost, .rv-head-actions .btn-primary, .rv-head-actions .btn-link { white-space: nowrap; flex: none; }
+.rv-secondary, .rv-submit-group { display: inline-flex; align-items: center; gap: var(--sp-3); flex: none; }
+.rv-submit-group { gap: var(--sp-2); }
+.rv-more { display: none; position: relative; flex: none; }
+.rv-more > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; min-width: 36px; cursor: pointer; }
+.rv-more > summary::-webkit-details-marker { display: none; }
+details.rv-more[class] > summary.btn-ghost:not(.pill):not(:has(.step-dot))::before { content: none; display: none; }
+.rv-more > summary svg { width: 16px; height: 16px; }
+.rv-more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 180px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--border-default); border-radius: var(--r-md); background: var(--bg-elevated); box-shadow: var(--shadow-md); }
+.rv-more-item { text-align: left; padding: 8px 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-primary); font-size: var(--fs-body); white-space: nowrap; cursor: pointer; }
+.rv-more-item:hover:not(:disabled) { background: var(--bg-hover); }
+@media (max-width: 1180px) {
+  .rv-secondary { display: none; }
+  .rv-more { display: inline-flex; }
+  .review-page .page-head .page-title { white-space: normal; flex: 1 1 280px; }
+}
