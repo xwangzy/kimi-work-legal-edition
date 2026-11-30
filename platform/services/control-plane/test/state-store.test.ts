@@ -151,7 +151,7 @@ test("写盘失败（复核 B4-R01）：HTTP 请求得到 500、进程不退出�
         const r = await fetch(`${base}${path}`, { method, headers: { ...h, ...(raw ? { "content-type": "application/json" } : {}) }, ...(raw ? { body: raw } : {}) });
         return { status: r.status, json: (await r.json()) as any };
       };
-      return { call, register: () => call("POST", "/v1/devices/register", { tid, cert }) };
+      return { call, register: () => call("POST", "/v1/devices/register", { tid, cert, client: { version: "0.13.0" } }) };
     };
     const admin = device("admin", "usr_a", "dev_a");
     const lawyer = device("lawyer", "usr_l", "dev_l");

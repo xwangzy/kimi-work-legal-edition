@@ -8,7 +8,8 @@
 | 项 | 现值 | 说明 |
 |---|---|---|
 | 接口版本 | `kwl-cp/2` | `GET /v1/meta` 返回 `{api, min_client_version, registration}`；第 62 批起另有 `registration_policy`、`sms_available`、`features`（客户端据此判断是否显示手机号与邀请码，缺这些字段即按旧流程）。第 53 批 D-218 起不再有 `staff_mfa` |
-| 客户端最低版本 | 控制面配置 `clients.min_version`（缺省不限） | 低于它的客户端登录、注册、取席位令牌得 426 `client_outdated`，客户端提示“请升级到 x.y.z 或以上” |
+| 客户端最低版本 | 控制面配置 `clients.min_version`（缺省不限） | 低于它的客户端登录、注册、取席位令牌（v1.9.0 起另含中继凭据）得 426 `client_outdated`，客户端提示“请升级到 x.y.z 或以上” |
+| 团队工作空间的客户端最低版本（v1.9.0） | 控制面配置 `clients.team_min_version`（缺省 `0.13.0`，只读配置） | 团队工作空间（kind = team，含律所版）里低于它的电脑（按设备登记时上报的 `client.version`；没报版本按低版本）取席位令牌、中继凭据得 426 `client_upgrade_required`（+`min_version`），说明“团队共享需要 x.y.z 或更新的客户端：请升级”；个人工作室不受影响 |
 | 共享契约包 | `packages/firm-trust`、`packages/seat-token`、`packages/keys`、`packages/design-tokens` | 两端共用同一份源码（来源 monorepo，见 `SOURCE.json`）；CI 的 `npm run verify:source` 确认这里没被单独改过 |
 
 **变更规则**
@@ -51,7 +52,7 @@
 
 错误体一律 `{ "error": { "code": "...", "message": "中文说明", ...附加字段 } }`。客户端按 `code` 分支（`message` 只作兜底显示）：
 
-- 账号：`auth_invalid`、`account_locked`(+`retry_after_s`)、`account_disabled`、`registration_closed`、`code_required`、`code_invalid`、`email_invalid`、`email_taken`、`member_taken`、`password_weak`(+`rules`)、`session_required`、`session_invalid`、`session_expired`、`session_member_mismatch`、`device_limit`、`device_mismatch`、`rate_limited`、`client_outdated`(+`min_version`)、`staff_client_forbidden`
+- 账号：`auth_invalid`、`account_locked`(+`retry_after_s`)、`account_disabled`、`registration_closed`、`code_required`、`code_invalid`、`email_invalid`、`email_taken`、`member_taken`、`password_weak`(+`rules`)、`session_required`、`session_invalid`、`session_expired`、`session_member_mismatch`、`device_limit`、`device_mismatch`、`rate_limited`、`client_outdated`(+`min_version`)、`client_upgrade_required`(+`min_version`，v1.9.0，团队工作空间)、`staff_client_forbidden`
 - 设备与许可：`device_revoked`(+`notice`)、`device_auth_stale`(+`server_time`)、`license_expired`、`no_seat`、`admin_required`、`cap_invalid`
 - 网关：401 `seat_token_missing`、`seat_session_inactive`；402 `quota_exhausted`、`quota_cap_reached`、`quota_burst`、`quota_seat_limit`、`price_unconfigured`；429 `upstream_busy`(+`Retry-After`)；502/503/504 `upstream_*`
 

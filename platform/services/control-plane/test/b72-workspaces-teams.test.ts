@@ -57,7 +57,7 @@ function deviceOf(tid: string, cert: DeviceCertificate, k: ReturnType<typeof gen
     const r = await fetch(`${base}${path}`, { method, headers: { ...h, ...(raw ? { "content-type": "application/json" } : {}), ...(session ? S(session) : {}) }, ...(raw ? { body: raw } : {}) });
     return { status: r.status, json: (await r.json()) as any };
   };
-  return { k, cert, call: callDev, register: (session?: string) => callDev("POST", "/v1/devices/register", { tid, cert }, session) };
+  return { k, cert, call: callDev, register: (session?: string) => callDev("POST", "/v1/devices/register", { tid, cert, client: { version: "0.13.0" } }, session) };
 }
 
 /** 自助注册个人工作室 → 创始开通（上传律所公钥包）→ 登记创始电脑（会话绑上）。 */

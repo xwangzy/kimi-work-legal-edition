@@ -125,6 +125,8 @@ export async function startCloudCp(o: { tenant: string; edition?: "team" | "firm
       ZR_CONTROL_PLANE_KEYS: JSON.stringify(cp.publicKeys.envelope),
       ZR_SEAT_KEYS: JSON.stringify(cp.publicKeys.seat),
       ZR_CONTROL_PLANE_SYNC_MS: "off",
+      // 第 74 批（SR3-P1-1）：团队工作空间按设备登记上报的客户端版本签发凭据（缺省要求 0.13.0）；桌面端总会带 ZR_APP_VERSION，用例同样带上
+      ZR_APP_VERSION: "0.13.0",
       ZR_GATEWAY_BASE: gatewayUrl,
       ZR_SEARCH_BASE: `http://127.0.0.1:${(searchSvc.address() as AddressInfo).port}/search`,
       ZR_SUPPORT_BASE: supportBase,

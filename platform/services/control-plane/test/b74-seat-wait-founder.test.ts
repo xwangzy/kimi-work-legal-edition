@@ -64,7 +64,7 @@ function device(tid: string, rootPriv: string, memberId: string, deviceId: strin
     const r = await fetch(`${base}${path}`, { method, headers: { ...h, ...(raw ? { "content-type": "application/json" } : {}), ...(session ? { "x-kwl-session": session } : {}) }, ...(raw ? { body: raw } : {}) });
     return { status: r.status, json: (await r.json()) as any };
   };
-  return { cert, call, register: (session?: string) => call("POST", "/v1/devices/register", { tid, cert }, session) };
+  return { cert, call, register: (session?: string) => call("POST", "/v1/devices/register", { tid, cert, client: { version: "0.13.0" } }, session) };
 }
 
 async function enroll(tid: string, root: { publicKeyPem: string; privateKeyPem: string }, claim?: { activation_id: string; claim_secret: string }) {
