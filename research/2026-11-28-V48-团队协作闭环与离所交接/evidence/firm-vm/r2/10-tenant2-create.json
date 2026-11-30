@@ -1,0 +1,48 @@
+{
+ "ok": true,
+ "tenant": {
+  "tid": "ten_b74firm2",
+  "name": "演练律师事务所二",
+  "edition": "firm",
+  "plan": {
+   "id": "standard",
+   "label": "标准"
+  },
+  "seats": 4,
+  "seats_used": 0,
+  "status": "pending",
+  "subscription_until": "2027-11-30T16:49:16.298Z",
+  "created_at": "2026-11-30T16:49:16.298Z",
+  "created_via": "ops",
+  "accounts_required": true,
+  "unit": "cny",
+  "period": {
+   "kind": "month",
+   "key": "2026-12",
+   "start": "2026-11-30T16:00:00.000Z",
+   "resets_at": "2026-12-31T16:00:00.000Z"
+  },
+  "used": 0,
+  "total": 840,
+  "used_ratio": 0,
+  "in_flight_ratio": 0,
+  "cap_pct": null,
+  "boost_pct": 0,
+  "paused": null,
+  "forecast_exhaust_at": null,
+  "accounts": 0,
+  "devices": 0,
+  "alerts_open": 0,
+  "value_cny": 0,
+  "cost_cny": 0,
+  "requests": 0,
+  "legacy_used_ratio": null,
+  "root_enrolled": false,
+  "personal": false,
+  "kind": "team",
+  "member_device_policy": "auto",
+  "member_count": 0,
+  "members_removed": 0,
+  "seat_used": 0
+ }
+}

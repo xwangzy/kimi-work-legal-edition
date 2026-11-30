@@ -1,0 +1,4 @@
+2 /var/lib/kwl/relay/t/ten_b74firm2/journal.jsonl
+{"seq":1,"mid":"mat_df1a31fe-53e4-45f5-8b8e-ec6a0e550595","sid":"seg_dev_b74firm2_admin_mx3iccg9_254c52a8","dev":"dev_b74firm2_admin","uid":"usr_b74firm2_admin","sha":"620943aa4f823b2ed69ff054bef724462613062f0ffe172b54a6e2992069d3f3","size":18989,"chunks":["620943aa4f823b2ed69ff054bef724462613062f0ffe172b54a6e2992069d3f3"],"blobs":["b798a24f35d322f1f2989e6da0babb67676c42910cd10c20b46d2edf27f175d2"
+{"seq":2,"mid":"mat_df1a31fe-53e4-45f5-8b8e-ec6a0e550595","sid":"seg_dev_b74firm2_u5ec4c0_mx3ie8b0_c010f2f5","dev":"dev_b74firm2_u5ec4c0","uid":"usr_b74firm2_u5ec4c0","sha":"c84292c9cbfc5587c91e2fc2c96a0ffb81454753f3d262b18a01e2d7f3e5138b","size":17212,"chunks":["c84292c9cbfc5587c91e2fc2c96a0ffb81454753f3d262b18a01e2d7f3e5138b"],"blobs":["2963f145a793e24ac69cf1800aa25c86f8ad289f9a1110548c094223e89
+no plaintext hits
