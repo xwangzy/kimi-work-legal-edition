@@ -4134,7 +4134,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           }
           const role = b.role;
           if (role !== "admin" && role !== "partner" && role !== "lawyer" && role !== "assistant") throw new CpError(400, "role_invalid", "角色须为 admin / partner / lawyer / assistant");
-          if (role !== "admin" && lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能降级");
+          // 第 74 批（SR3-P1-2）：已停用的最后一个管理员账号同样不能降级
+          const blocked = demoteBlocked(t, x, role);
+          if (blocked) throw blocked;
           const invRevoked = x.role === "admin" && role !== "admin" ? revokeInvitesBy(t, x) : 0;
           audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "account.role", target: x.aid, result: "ok", detail: { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked } });
           x.role = role;
@@ -6229,7 +6231,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 手动分配席位（团队管理员 / 运营）：不超过席位数。 */
   /**
    * 第 74 批（QB-7）：“重置开通”的前提——运营恢复“律所根已登记、却没有任何管理员账号”的律所（负责人在登录页“使用开通码”开通、电脑上没有账号，
-   * 之后同码、新码都被“根已登记即拒创始码”挡住）。要求账号登录、要求开通码、律所根已登记、订阅没终止，且没有任何管理员账号（停用的也算）。
+   * 之后同码、新码都被“根已登记即拒创始码”挡住）。要求账号登录、要求开通码、律所根已登记、订阅没终止，且没有任何管理员账号（停用的也算），
+   * 也没有曾为管理员的账号（第 74 批 SR3-P1-2：创始 / 自助注册的账号即使已被降级也算；最后一个管理员账号不能降级）。
    * 返回不满足的原因（null = 可以重置）。“根已登记即拒创始码”本身不放宽：重置之前那条照旧拒；重置要复核、记审计，重置后的新码另由开通专员发。
    */
   const activationResetProblem = (t: TenantRecord): { code: string; message: string } | null => {
@@ -6238,6 +6241,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (tenantStatus(t) === "terminated") return { code: "tenant_terminated", message: "订阅已终止：不能重置开通" };
     if (!t.root_public_key_pem) return { code: "not_enrolled", message: "这家律所还没有开通：由开通专员发创始开通码即可，不用重置" };
     if ([...accounts.values()].some((a) => a.tid === t.tid && a.role === "admin")) return { code: "has_admin", message: "这家律所已有管理员账号：不能重置开通" };
+    // 第 74 批（SR3-P1-2）：曾为管理员的账号也算——创始 / 自助注册 / 离所工作室的账号建立时即管理员（1.9.0 之前可能已被先停用、再降级）。
+    // 1.9.0 起最后一个管理员账号（含停用的）不能降级（demoteBlocked），管理员账号不会从有变成没有，所以“此刻没有”即“从没有过”
+    if ([...accounts.values()].some((a) => a.tid === t.tid && (a.created_via === "founder_code" || a.created_via === "self" || a.created_via === "team_exit"))) return { code: "has_admin", message: "这家律所有过管理员账号（创始账号已停用或被降级也算）：不能重置开通" };
     return null;
   };
   /**
@@ -6299,6 +6305,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return rec;
   };
   const lastAdmin = (t: TenantRecord, x: AccountRecord): boolean => x.role === "admin" && x.status === "active" && ![...accounts.values()].some((y) => y.tid === t.tid && y.aid !== x.aid && y.role === "admin" && y.status === "active");
+  /**
+   * 第 74 批（SR3-P1-2）：这是本律所 / 团队里最后一个管理员**账号**（不论启用、停用、已移出）。降级（运营代办、团队侧）与按邀请回到团队改角色都不能让
+   * 管理员账号从有变成没有——“重置开通”的前提“没有任何管理员账号”因此只对从没有过管理员的律所成立（原来先停用、再降级即可绕过）。
+   */
+  const lastAdminAccount = (t: TenantRecord, x: AccountRecord): boolean => x.role === "admin" && ![...accounts.values()].some((y) => y.tid === t.tid && y.aid !== x.aid && y.role === "admin");
+  /** 降级前的管理员保护（有效管理员 + 管理员账号两道）；不拦返回 null。 */
+  const demoteBlocked = (t: TenantRecord, x: AccountRecord, role: string): CpError | null => {
+    if (role === "admin") return null;
+    if (lastAdmin(t, x)) return new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能降级");
+    if (lastAdminAccount(t, x)) return new CpError(409, "last_admin", "这是本团队最后一个管理员账号（已停用的也算），不能降级：请先把另一位成员设为管理员");
+    return null;
+  };
   /**
    * 移出团队（契约 §3.4；退出团队同一效果）：停用这个成员身份（disabled_by = team）+ 释放席位 + 吊销会话；设备记录保留（离所交接后再移除）。
    * 停用的成员设备随订阅进暂停名单（网关 ≤ 15 秒拒绝）；这个人的其他工作空间不受影响。
@@ -6521,6 +6539,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // FX3：本人退出（或被团队移出）后重新受邀——由本人接受即恢复原来的成员身份（成员编号、电脑与资料接得上）；角色按这份邀请。
       // 平台停用的、团队停用的、在用的照旧 409 already_member（停用的由管理员启用）
       if (prior && prior.status === "disabled" && prior.disabled_by === "team" && (prior.disabled_kind === "left" || prior.disabled_kind === "removed")) {
+        // 第 74 批（SR3-P1-2）：按邀请回到团队同样不能让最后一个管理员账号变成别的角色（纵深防御：正常情况下发不出这样的邀请）
+        if (r.role !== "admin" && lastAdminAccount(tt, prior)) throw new CpError(409, "last_admin", "你是这个团队最后一个管理员账号，不能按这份邀请改为其他角色：请联系中软客服");
         const at0 = iso();
         const was = prior.disabled_kind;
         Object.assign(prior, { status: "active", disabled_by: null, disabled_kind: null, disabled_reason: null, role: r.role });
@@ -6713,7 +6733,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (act === "role") {
         const role = b.role;
         if (role !== "admin" && role !== "partner" && role !== "lawyer" && role !== "assistant") throw new CpError(400, "role_invalid", "角色须为 admin / partner / lawyer / assistant");
-        if (role !== "admin" && lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能降级");
+        // 第 74 批（SR3-P1-2）：已停用的最后一个管理员账号同样不能降级
+        const blocked = demoteBlocked(t, x, role);
+        if (blocked) throw blocked;
         // 安全审查 P2-3：从管理员降级时，撤回他发出、还没被接受的团队邀请
         const invRevoked = x.role === "admin" && role !== "admin" ? revokeInvitesBy(t, x) : 0;
         mark("account.role", x.aid, { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked });
