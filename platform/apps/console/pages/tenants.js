@@ -16,7 +16,7 @@ import * as api from "../api.js";
 import {
   accountBadge, alertList, can, canSupport, ctx, customerName, departedAt, deviceState, deviceTable, EDITION, editionOf, editionTag, factsOf, go, handoverCell, handoverOf, kindOf,
   LEAVE_ENABLE_TIP, LIMIT_SOURCE, NEED, NEED_GROUPS, needs, needsFrom, isNoAiPlan, isNoAiTenant, isTrialPlan, tipNeeds, todoNeeds, unpricedText, pageHead, PAUSED, pendingRow, periodText, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, setCrumbs, tenantBadge, unconfirmed,
-  UNSEATED_TIP, wsStatus, wsStatusCell,
+  SINGLE_ADMIN_DEVICE_TIP, UNSEATED_TIP, wsStatus, wsStatusCell,
 } from "../domain.js";
 import {
   add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
@@ -60,7 +60,8 @@ export const isNoAi = (t) => isNoAiTenant(t);
  */
 export function customerState(t) {
   const todo = todoNeeds(t);
-  const tips = tipNeeds(t).filter((x) => x.code !== "expiring");
+  // 第 74 批 FX10（M2）：“只有一台管理员电脑”只在客户详情标出，不占列表的次行
+  const tips = tipNeeds(t).filter((x) => x.code !== "expiring" && x.code !== "single_admin_device");
   const why = (x) => (x ? NEED[x.code].text(x.count ?? 0, t) : null);
   const more = todo.length > 1 ? ` 等 ${todo.length} 项` : "";
   const warn = todo.length > 0;
@@ -422,13 +423,15 @@ function drawDetail(head, body, d, reload) {
   setCrumbs([["客户", "ops/tenants"], [personal ? customerName({ ...t, contact: person }) : t.name ?? t.tid]]);
   const tabs = TABS.filter(([id]) => !(personal && TEAM_ONLY_TABS.has(id)));
   if (!tabs.some(([id]) => id === st.tab)) st.tab = "overview";
-  const setTab = (id, dstatus) => {
+  const setTab = (id, dstatus, anchor) => {
     st.tab = id;
     if (dstatus !== undefined) st.dstatus = dstatus;
     history.replaceState(null, "", `#/ops/tenants/${encodeURIComponent(t.tid)}?tab=${id}`);
     drawActions();
     drawTabs();
     drawPane();
+    // 第 74 批 FX10（M9）：“要处理的事”直达页签里的某一栏（如“开通”）——滚到那一栏
+    if (anchor) requestAnimationFrame(() => pane.querySelector(`[data-anchor="${anchor}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
   };
   /**
    * 页头写操作（评审 R3 + O5 / O11 建议）：
@@ -578,7 +581,7 @@ function needsPanel(t, d, reload, o) {
   const tabOf = (n) => ((m) => (m.tab && m.act && !(o.personal && TEAM_ONLY_TABS.has(m.tab)) ? m.tab : null))(NEED[n.code]);
   // 评审 O5：没有续订 / 加量权限的人，“去续订 / 去加量”改成“查看订阅”（点进去不再是一排置灰按钮）
   const actLabel = (n) => ((a) => ((a === "去续订" && !can("tenant.manage")) || (a === "去加量" && !can("quota.manage")) ? "查看订阅" : a))(NEED[n.code].act);
-  const actOf = (n) => (tabOf(n) ? btn(actLabel(n), () => o.setTab(tabOf(n), NEED[n.code].dstatus), { size: "sm" }) : null);
+  const actOf = (n) => (tabOf(n) ? btn(actLabel(n), () => o.setTab(tabOf(n), NEED[n.code].dstatus, NEED[n.code].anchor), { size: "sm", ...(n.level === "danger" ? { kind: "primary" } : {}) }) : null);
   const textOf = (n) => NEED[n.code].text(n.count ?? 0, t);
   const hintOf = (n) => (typeof NEED[n.code].hint === "function" ? NEED[n.code].hint(t) : NEED[n.code].hint);
   const heavy = list.filter((n) => n.level !== "info");
@@ -590,7 +593,7 @@ function needsPanel(t, d, reload, o) {
       "div",
       { class: "tip-strip", role: "status" },
       stateCell("没有要处理的事", "ok"),
-      light.map((n) => h("span", { class: "tip-item", title: hintOf(n) }, dot("neutral"), textOf(n), tabOf(n) ? h("button", { type: "button", class: "link small", onclick: () => o.setTab(tabOf(n), NEED[n.code].dstatus) }, actLabel(n)) : null)),
+      light.map((n) => h("span", { class: "tip-item", title: hintOf(n) }, dot("neutral"), textOf(n), tabOf(n) ? h("button", { type: "button", class: "link small", onclick: () => o.setTab(tabOf(n), NEED[n.code].dstatus, NEED[n.code].anchor) }, actLabel(n)) : null)),
       lease ? h("span", { class: "tip-item" }, dot("neutral"), lease) : null,
     );
   }
@@ -648,15 +651,34 @@ function subscriptionCard(t, o) {
     { actions: h("button", { type: "button", class: "link small", onclick: () => o.setTab("subscription") }, "订阅与账单", icon("chevron")) },
   );
 }
+/**
+ * 第 74 批 FX10（M2）：管理员电脑（只读状态，只用控制面的电脑登记）——由律所根确认过的在用管理员电脑台数；只有 1 台时写明后果与该提醒客户做什么。
+ * 旧云端没给 admin_devices、或还没开通（律所根未登记）时不显示。
+ */
+const adminDevicesLine = (t) =>
+  typeof t.admin_devices === "number" && t.root_enrolled
+    ? h(
+        "div",
+        { class: "stack-sm", "data-anchor": "admin-devices" },
+        facts([["管理员电脑", h("span", { title: "由律所根确认过、没移除的管理员电脑（账号签发直接登记、还没被确认的不算）" }, `${fmt.int(t.admin_devices)} 台（律所根确认过）`)]]),
+        t.admin_devices === 1 ? h("div", { class: ["banner", "info"], role: "note" }, icon("info"), h("span", { class: "spacer" }, SINGLE_ADMIN_DEVICE_TIP)) : null,
+      )
+    : null;
 /** 团队、律所版：负责人（有效管理员，点进用户详情）。个人版的“使用人”在关键数里，点进用户详情 */
 function peopleCard(d, o) {
-  if (o.hidden.has("accounts")) return panel("负责人", note("你的角色没有“查看账号”权限：这里不显示姓名与联系方式。"));
+  const t = d.tenant ?? {};
+  if (o.hidden.has("accounts")) return panel("负责人", h("div", { class: "stack-sm" }, note("你的角色没有“查看账号”权限：这里不显示姓名与联系方式。"), adminDevicesLine(t)));
   const admins = (d.members ?? []).filter((m) => m.aid && m.role === "admin");
   return panel(
     "负责人",
-    admins.length
-      ? h("ul", { class: "mini-list" }, admins.map((m) => h("li", {}, h("span", { class: "avatar", "aria-hidden": "true" }, String(m.name || "?").slice(0, 1)), h("div", { class: "cell-2" }, h("b", {}, m.name ?? "—"), h("small", {}, m.email ?? "")), h("button", { type: "button", class: "link small", onclick: () => go(`people/${encodeURIComponent(m.aid)}`) }, "用户详情"))))
-      : note("还没有管理员：运营开通的客户在负责人用开通码开通后出现"),
+    h(
+      "div",
+      { class: "stack-sm" },
+      admins.length
+        ? h("ul", { class: "mini-list" }, admins.map((m) => h("li", {}, h("span", { class: "avatar", "aria-hidden": "true" }, String(m.name || "?").slice(0, 1)), h("div", { class: "cell-2" }, h("b", {}, m.name ?? "—"), h("small", {}, m.email ?? "")), h("button", { type: "button", class: "link small", onclick: () => go(`people/${encodeURIComponent(m.aid)}`) }, "用户详情"))))
+        : note(t.root_enrolled ? "已开通，但没有管理员账号：见“要处理的事”" : "还没有管理员：运营开通的客户在负责人用开通码开通后出现"),
+      adminDevicesLine(t),
+    ),
     { sub: `${admins.length} 位管理员` },
   );
 }
@@ -1148,13 +1170,21 @@ function controlsPanel(t, reload, d = {}) {
     ),
   );
 }
-/** ④ 开通（运营开通的团队 / 律所版）：创始开通码；多张待使用时提示作废旧码 */
+/**
+ * 第 74 批 FX10（M9）：已开通但没有管理员账号、却不能“重置开通”时，按服务端给的原因说下一步（重置开通只用于从没有管理员账号的律所）。
+ */
+const NO_ADMIN_REASON = {
+  has_admin: "这家律所有管理员账号，但都已停用：重置开通只用于从没有管理员账号的律所。请到“成员与席位”找到停用的管理员——平台停用的可在用户详情里启用；本人退出或被移出团队的不能由运营启用。",
+  reset_not_applicable: "这家客户不是凭开通码开通的（或不要求账号登录），不适用重置开通：请到“成员与席位”启用停用的管理员，或联系研发评估。",
+};
+/** ④ 开通（运营开通的团队 / 律所版）：创始开通码；多张待使用时提示作废旧码。第 74 批 FX10（M9）：“已开通但没有管理员账号”直达这一栏（data-anchor = activation） */
 function activationPanel(t, d, reload) {
   const T = api.T(t.tid);
   const codes = d.activation_codes ?? [];
-  if (t.created_via !== "ops" && !codes.length) return null;
+  const noAdmin = (t.needs ?? []).some((n) => n.code === "no_admin");
+  if (t.created_via !== "ops" && !codes.length && !noAdmin) return null;
   const open = codes.filter(actOpen);
-  return panel(
+  const el = panel(
     "开通",
     h(
       "div",
@@ -1169,7 +1199,9 @@ function activationPanel(t, d, reload) {
               h("span", { class: "spacer" }, "律所根已登记，但这家律所还没有任何管理员账号：负责人多半在登录页“使用开通码”开通、没有注册账号，同码、新码都用不了。由客户运营“重置开通”后，开通专员重发创始开通码，负责人在注册页填码注册即可。"),
               btn("重置开通…", () => resetActivation(t, reload), { size: "sm", kind: "danger", disabled: !can("tenant.manage"), title: needs("tenant.manage") }),
             )
-          : note("已完成开通：负责人已在电脑上用开通码开通（律所根已登记）。")
+          : noAdmin
+            ? h("div", { class: ["banner", "danger"] }, icon("alert"), h("span", { class: "spacer" }, `律所根已登记，但没有任何启用的管理员账号。${NO_ADMIN_REASON[d.activation_reset?.reason] ?? `暂时不能重置开通（${d.activation_reset?.reason ?? "原因未知"}）：请联系研发。`}`), btn("去看成员与席位", () => go(`tenants/${encodeURIComponent(t.tid)}?tab=members`), { size: "sm" }))
+            : note("已完成开通：负责人已在电脑上用开通码开通（律所根已登记）。")
         : t.status === "terminated"
           ? note("订阅已终止：开通码都不能再用来开通（终止时没用过的码会一并作废）。")
           : h(
@@ -1215,8 +1247,10 @@ function activationPanel(t, d, reload) {
           })
         : null,
     ),
-    { flush: false, actions: t.status === "terminated" || t.root_enrolled ? null : [can("activation.issue") ? null : h("span", { class: "muted small" }, "由开通专员发"), btn(open.length ? "重发开通码…" : "发创始开通码…", () => issueFounder(t, reload), { size: "sm", kind: !open.length && can("activation.issue") ? "primary" : undefined, disabled: !can("activation.issue"), title: can("activation.issue") ? undefined : "由开通专员发：与客户运营职责分离" })] },
+    { flush: false, tone: noAdmin ? "danger" : undefined, actions: t.status === "terminated" || t.root_enrolled ? null : [can("activation.issue") ? null : h("span", { class: "muted small" }, "由开通专员发"), btn(open.length ? "重发开通码…" : "发创始开通码…", () => issueFounder(t, reload), { size: "sm", kind: !open.length && can("activation.issue") ? "primary" : undefined, disabled: !can("activation.issue"), title: can("activation.issue") ? undefined : "由开通专员发：与客户运营职责分离" })] },
   );
+  el.dataset.anchor = "activation";
+  return el;
 }
 /**
  * 第 74 批（QB-7）：重置开通——只对“律所根已登记、没有任何管理员账号”的律所（服务端同样核对）；危险操作：输入客户编号确认，并要复核身份（api.js 遇 reauth_required 弹复核框）。

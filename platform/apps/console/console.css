@@ -336,6 +336,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .panel.flush > .note, .panel.flush > .banner { margin: var(--sp-3) var(--sp-5) 0; }
 .panel.flush > .state { border: 0; border-radius: 0; }
 .panel.tone-warn { border-color: var(--status-warning-border); }
+/* 第 74 批 FX10（M9）：要处理的事里有 danger 级（AI 已暂停、已开通但没有管理员账号）时整卡红边 */
+.panel.tone-danger { border-color: var(--status-danger-border); }
 
 /* ── 指标条：一张卡片里用 1px 分隔的一排数字 ── */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--bg-surface); overflow: hidden; }

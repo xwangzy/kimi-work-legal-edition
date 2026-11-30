@@ -21,7 +21,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { StateStore } from "./state-store.ts";
 import { createAuditLog, type AuditEntry, type AuditLog } from "./audit-log.ts";
 import { availability, boostPct as quotaBoost, chargeLease, closeLease, emptyQuota, ensurePeriod, forecastExhaust, leaseQuota, memberLimitOf, migrateQuota, outstanding, pausedOf, QuotaError, quotaView, ratio, setCap as quotaSetCap, sweepLeases, totalsOf, usedOf, type QuotaCtx, type QuotaState, revokeLeases } from "./quota.ts";
-import { B62_CNY_PER_MTOK, catalogFromConfig, isBuiltinPlan, microToCny, migrateCatalog, NO_AI_PLAN_ID, periodBill, periodBounds, planOf, PlanError, seatQuotaUnits, tokensToCny, tokensToMicro, unitOut, validatePlan, validateSettings, withBuiltinPlans, type B62MigrationRecord, type Catalog, type PlanSpec } from "./billing.ts";
+import { B62_CNY_PER_MTOK, catalogFromConfig, isBuiltinPlan, microToCny, migrateCatalog, NO_AI_PLAN_ID, periodBill, periodBounds, planNoteUpdates, planOf, PlanError, seatQuotaUnits, tokensToCny, tokensToMicro, unitOut, validatePlan, validateSettings, withBuiltinPlans, type B62MigrationRecord, type Catalog, type PlanNotesMigrationRecord, type PlanSpec } from "./billing.ts";
 import { amountOf, billedOf, bootstrapRouting, modelMetaOf, currentPrices, deleteModel, deleteProvider, migratePricingToModels, migrateRouting, modelCatalogBody, moneyOf, priceTableOf, pricingView, recordHealth, requestProbe, reserveRates, resolvePrice, routingFeedBody, RoutingError, routingView, setPrices, setPricing, upsertModel, upsertProvider, type RoutingState, unpricedAliasesIn, validatePrices, type PriceTable } from "./routing.ts";
 import { addAgg, dayOf, emptyAgg, rowAgg, splitRatios, UsageBook, usedIn, type Agg, type UsageRow, type UsageTokens } from "./usage-ledger.ts";
 import {
@@ -66,7 +66,7 @@ import { canonicalJson, signAlgOfPublicKey, verifyBytes, verifyDeviceCertificate
 import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, type CpPermission, type PlatformRole } from "./rbac.ts";
-import { customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated } from "./ops-customers.ts";
+import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated } from "./ops-customers.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -913,6 +913,30 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     feedVersion += 1;
     return { restored_plans: restoredPlans, skipped, migration: rec };
   };
+  /**
+   * 第 74 批 FX10（M5）：1.9.0 启动迁移——套餐说明换新口径。线上已存的目录不随代码缺省变（migrateCatalog 原样采用），这里只把**仍逐字等于旧版代码缺省原文、
+   * 且额度仍是缺省额度**的档换成现行缺省说明（判定见 billing.ts planNoteUpdates）；运营改过的不动。只做一次（catalog.migrations.b74_plan_notes 在即不做）。
+   * 审计：每换一档先记平台访问审计“已请求”（action billing.plan_note_migrate、operator system、目标 = 套餐代码），记不进去这次不迁（下次启动再试）；
+   * 写盘后补记 ok。原文留在迁移记录里（GET /v1/ops/billing/migrations），可照抄回控制台还原。
+   * 只回滚代码到 1.8.0：1.8.0 的 migrateCatalog 原样采用目录，新说明只是 ≤ 60 字的字符串，迁移记录是 1.8.0 不读的键（它只看 b62_billing）——读回不报错，
+   * 再升级回 1.9.0 时记录在、不重做。
+   */
+  const runB74PlanNotes = (): PlanNotesMigrationRecord | null => {
+    if (catalog.migrations?.b74_plan_notes) return null;
+    const ups = planNoteUpdates(catalog);
+    const at = iso();
+    try {
+      for (const u of ups) o.opsAccessLog?.({ at, action: "billing.plan_note_migrate", operator: "system", op_key: "startup", roster_version: 0, tid: null, target: u.id, result: "requested" });
+    } catch {
+      console.warn("[control-plane] 第 74 批套餐说明迁移：平台访问审计写不进去，这次不迁（下次启动再试）");
+      return null;
+    }
+    for (const u of ups) catalog.plans.find((x) => x.id === u.id)!.note = u.to;
+    const rec: PlanNotesMigrationRecord = { status: "applied", at, plans: ups };
+    catalog.migrations = { ...(catalog.migrations ?? {}), b74_plan_notes: rec };
+    if (ups.length) console.warn(`[control-plane] 第 74 批套餐说明迁移：${ups.map((u) => u.id).join("、")} 的说明仍是旧版代码缺省原文，已换成新口径；其余档未动（运营改过的需手工核对）`);
+    return rec;
+  };
   if (o.stateStore) {
     const raw = o.stateStore.load();
     if (raw !== null) {
@@ -925,6 +949,21 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         o.stateStore.save(json);
         lastSaved = json;
         lastSavedState = stateOnly();
+      }
+      // 第 74 批 FX10（M5）：套餐说明换新口径（在第 62 批迁移之后：第 62 批生成的说明同样认作代码缺省），迁完即写盘（写不进去即启动失败），写成后补记审计 ok
+      const notes = runB74PlanNotes();
+      if (notes) {
+        const json = snapshot();
+        o.stateStore.save(json);
+        lastSaved = json;
+        lastSavedState = stateOnly();
+        for (const u of notes.plans) {
+          try {
+            o.opsAccessLog?.({ at: iso(), action: "billing.plan_note_migrate", operator: "system", op_key: "startup", roster_version: 0, tid: null, target: u.id, result: "ok" });
+          } catch {
+            // 结果补记不进去：“已请求”一条已在，迁移记录在状态里
+          }
+        }
       }
       // 第 72 批：kind 定型、路由纪元同样迁完即写盘（写不进去即启动失败）
       if (migratedOnLoad) {
@@ -2643,6 +2682,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       member_count: tAccounts.filter((x) => x.status === "active").length,
       members_removed: tAccounts.filter((x) => x.status === "disabled" && x.disabled_by === "team").length,
       seat_used: [...t.seatsByUser.values()].filter((x) => !x.revoked_at).length,
+      // 第 74 批 FX10（M9 / M2，只读计数）：启用的管理员账号数；由律所根确认过的在用管理员电脑台数——ops-customers.ts 据此判“已开通但没有管理员账号”“只有一台管理员电脑”
+      admins_active: tAccounts.filter((x) => x.role === "admin" && x.status === "active").length,
+      admin_devices: adminDeviceCount(
+        [...t.devices.values()].map((d) => {
+          const a = accountOfMember(t.tid, d.cert.memberId);
+          return { revoked: !!d.revoked_at, issuer: certIssuerOf(d.cert), account: a ? { role: a.role, status: a.status } : null, cert_role: d.cert.role };
+        }),
+      ),
     };
   };
   /** 第 71 批（B-8）：客户行与客户详情按权限裁剪——金额只给 billing.read，成员与电脑清单只给 account.read（与总览 overviewFor 同一规则） */
@@ -3746,7 +3793,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         },
       };
     // ─── 第 62 批迁移（额度改按金额、价目改按上游型号）：查看与还原 ───
-    if (method === "GET" && p === "/v1/ops/billing/migrations") return read("billing.migrations", () => ({ b62_billing: catalog.migrations?.b62_billing ?? null }), "billing.read");
+    if (method === "GET" && p === "/v1/ops/billing/migrations") return read("billing.migrations", () => ({ b62_billing: catalog.migrations?.b62_billing ?? null, b74_plan_notes: catalog.migrations?.b74_plan_notes ?? null }), "billing.read");
     if (method === "POST" && p === "/v1/ops/billing/migrations/b62/revert")
       return { perm: "plan.manage", danger: true, action: "billing.migration_revert", tid: none, target: () => "b62_billing", run: (_b, who) => ({ ok: true, ...revertB62Migration(who.operator) }) };
     // ─── 用量 ───
@@ -3912,7 +3959,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             const live = mine.filter((a) => a.status === "active");
             const admins = live.filter((a) => a.role === "admin").sort((x, y) => x.created_at.localeCompare(y.created_at));
             const c = kindOf(t) === "personal" ? (mine[0] ?? null) : (admins[0] ?? null);
-            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length, no_ai: row.no_ai };
+            // 第 74 批 FX10（M9 / M2）：另给律所根是否登记、要求账号登录、启用的管理员账号数、律所根确认过的在用管理员电脑台数
+            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length, no_ai: row.no_ai, accounts_required: row.accounts_required, root_enrolled: row.root_enrolled, admins_active: admins.length, admin_devices: row.admin_devices };
             const edition = customerEdition(row.kind, row.edition);
             return {
               ...trimTenantRow(row, who.perms),

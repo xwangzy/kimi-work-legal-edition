@@ -423,6 +423,8 @@ export const editionTag = (t) => ((e) => h("span", { class: ["ed-tag", `ed-${e}`
 /** 个人版的显示名：优先这个人的姓名（工作空间名“某某的工作室”只是自动起的） */
 export const customerName = (t) => (editionOf(t) === "personal" ? t?.contact?.name ?? String(t?.name ?? t?.tid ?? "").replace(/的工作室$/, "") : t?.name ?? t?.tid);
 
+/** 第 74 批 FX10（M2）：只有一台管理员电脑时的说法（客户详情提示与“负责人”卡同一句） */
+export const SINGLE_ADMIN_DEVICE_TIP = "律所根所在电脑丢失将导致无法续期与确认新电脑：请提醒客户导出恢复包或让第二位管理员完成确认";
 /**
  * 要处理的事（与控制面 ops-customers.ts 的 needs 代码一一对应）：label = 信号与筛选名；text(n) = 一句话；hint = 下一步；tab = 在客户详情哪里处理。
  * group = 归到哪个信号（列表页的一排“要处理的事”）；quiet = 只作提示（不进“要处理”）。
@@ -442,10 +444,16 @@ export const NEED = {
   // 第 74 批（D-329）：离所工作室没领到试用（领过试用、或平台注册不开放）——内置“无 AI 额度”套餐；只作提示，不计入待办
   no_ai: { label: "无 AI 额度", text: () => "没有 AI 额度（离开团队后开的个人工作室）", hint: "要用 AI：改为付费套餐并续订", tab: "subscription", act: "去改套餐", group: null, tone: "neutral" },
   members_locked: { label: "成员被锁定", text: (n, t) => (kindOf(t) === "personal" ? "登录被锁定" : `${n} 位成员登录被锁定`), hint: "输错密码次数过多，约 15 分钟后自动解除；急用可在用户详情里解锁", tab: "members", act: "去看成员", group: null, tone: "info" },
+  // 第 74 批 FX10（产品评分 M9，QB-7）：律所根已登记、却没有任何启用的管理员账号——整所卡住；处理入口在“订阅与账单 → 开通”（FX7 的“重置开通”）
+  no_admin: { label: "没有管理员", text: () => "已开通但没有管理员账号", hint: "律所根已登记，却没有任何启用的管理员账号：负责人登不进来管理，新电脑没人确认。在“订阅与账单 → 开通”处理（重置开通，或启用停用的管理员）", tab: "subscription", anchor: "activation", act: "去开通栏处理", group: "noadmin", tone: "danger" },
+  // 第 74 批 FX10（产品评分 M2，10a F-9）：由律所根确认过的在用管理员电脑只有 1 台（只读状态，只作提示）
+  single_admin_device: { label: "只有一台管理员电脑", text: () => "只有一台管理员电脑", hint: SINGLE_ADMIN_DEVICE_TIP, tab: "devices", act: "去看电脑", group: null, tone: "info" },
 };
 /** 列表页一排信号（顺序即重要程度） */
 export const NEED_GROUPS = [
   ["paused", "AI 已暂停", "danger", "额度用完或到上限"],
+  // 第 74 批 FX10（M9）：卡死律所的恢复入口原先只在详情页，运营发现不了
+  ["noadmin", "没有管理员", "danger", "已开通但没有管理员账号"],
   ["activation", "待开通", "warn", "团队 / 律所版还没完成开通"],
   ["seats", "席位不够", "warn", "有成员用不了 AI"],
   ["devices", "电脑待批准", "warn", "等团队管理员批准"],
@@ -490,7 +498,8 @@ export const LEAVE_ENABLE_TIP = { left: "本人退出团队：要再加入请团
 /**
  * 由事实推“要处理的事”——与控制面 ops-customers.ts 的 customerNeeds 同一口径（用例 b74-console-customers 逐条对照）。
  * 用在两处：客户详情（详情接口已有开通码、待批准入组）与旧云端没有 /v1/ops/customers 时的列表降级。
- * f: {kind, status, created_via, paused, alerts_open, subscription_until, seats, seats_used, member_count, pending_joins, locked_members, founder_codes_open, no_ai}
+ * f: {kind, status, created_via, paused, alerts_open, subscription_until, seats, seats_used, member_count, pending_joins, locked_members, founder_codes_open, no_ai,
+ *     accounts_required, root_enrolled, admins_active, admin_devices}（后四项第 74 批 FX10：旧云端没给 admins_active / admin_devices 时不判 no_admin / single_admin_device）
  */
 export function needsFrom(f, now = Date.now()) {
   const out = [];
@@ -513,10 +522,15 @@ export function needsFrom(f, now = Date.now()) {
   if (f.pending_joins > 0) push("devices_pending", "warn", f.pending_joins);
   if (f.alerts_open > 0) push("alerts_open", "warn", Number(f.alerts_open));
   if (f.locked_members > 0) push("members_locked", "info", f.locked_members);
+  // 第 74 批 FX10（M9 / M2）：只看已开通（律所根已登记）的团队 / 律所版（与 ops-customers.ts 同一口径）
+  if (f.kind === "team" && f.root_enrolled === true) {
+    if (f.accounts_required === true && typeof f.admins_active === "number" && f.admins_active === 0) push("no_admin", "danger");
+    if (typeof f.admin_devices === "number" && f.admin_devices === 1) push("single_admin_device", "info", 1);
+  }
   return out;
 }
 /** 客户行（/v1/ops/tenants 或 /v1/ops/customers）→ needsFrom 的事实；云端给了的数（待批准、锁定、开通码）照用 */
-export const factsOf = (t, extra = {}) => ({ kind: kindOf(t), status: t.status, created_via: t.created_via ?? "ops", paused: t.paused ?? null, alerts_open: Number(t.alerts_open) || 0, subscription_until: t.subscription_until, seats: Number(t.seats) || 0, seats_used: Number(t.seats_used) || 0, member_count: Number(t.member_count ?? t.accounts) || 0, pending_joins: Number(t.pending_joins) || 0, locked_members: Number(t.locked_members) || 0, founder_codes_open: Number(t.founder_codes_open) || 0, no_ai: t.no_ai === true || t.plan?.id === "no-ai", ...extra });
+export const factsOf = (t, extra = {}) => ({ kind: kindOf(t), status: t.status, created_via: t.created_via ?? "ops", paused: t.paused ?? null, alerts_open: Number(t.alerts_open) || 0, subscription_until: t.subscription_until, seats: Number(t.seats) || 0, seats_used: Number(t.seats_used) || 0, member_count: Number(t.member_count ?? t.accounts) || 0, pending_joins: Number(t.pending_joins) || 0, locked_members: Number(t.locked_members) || 0, founder_codes_open: Number(t.founder_codes_open) || 0, no_ai: t.no_ai === true || t.plan?.id === "no-ai", accounts_required: t.accounts_required === true, root_enrolled: t.root_enrolled === true, ...(typeof t.admins_active === "number" ? { admins_active: t.admins_active } : {}), ...(typeof t.admin_devices === "number" ? { admin_devices: t.admin_devices } : {}), ...extra });
 /** 交接状态（D-316 占位）：已离开 / n 个事项未交接 / 已交接 / 不知道（没上报） */
 export function handoverCell(m) {
   const left = departedAt(m);
