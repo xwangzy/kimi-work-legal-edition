@@ -383,16 +383,35 @@ export function onboardingStateText(state: string, o: { admin?: boolean } = {}):
   }
 }
 
-/** 席位令牌取不到时的发起阻断原因（第 55 批 K3；审计 B 5.3）：按最近一次同步“取席位令牌”那一步的结果码说清原因与办法。 */
-export const SEAT_NONE_REASON = "本所席位已用完或还没有给你分配席位：请联系律所管理员释放闲置席位或增购席位，分到席位后联网即可继续（经标准端点的推理与联网检索暂不可用）";
+/**
+ * 席位令牌取不到时的发起阻断原因（第 55 批 K3；审计 B 5.3）：按最近一次同步“取席位令牌”那一步的结果码说清原因与办法。
+ * 第 74 批（QB-5）：没有名额写“还没有分到名额：请团队管理员在 设置 → 团队 里分配”（分到后本机自动取得，不用重新登录）；
+ * 签发被限流写“请求太频繁，稍后自动重试”——都不再说成“登录已失效”。
+ */
+export const SEAT_NONE_TEXT = "还没有分到名额：请团队管理员在 设置 → 团队 里分配";
+export const SEAT_RATE_LIMITED_TEXT = "请求太频繁，稍后自动重试";
+export const SEAT_NONE_REASON = `${SEAT_NONE_TEXT}（名额用满时先释放不用的名额）；分到后这台电脑会自动取得，不用重新登录（经标准端点的推理与联网检索暂不可用）`;
 export const SEAT_REVOKED_REASON = "你的席位已被律所收回：请联系律所管理员重新分配席位（经标准端点的推理与联网检索暂不可用）";
+export const SEAT_RATE_LIMITED_REASON = `${SEAT_RATE_LIMITED_TEXT}：取 AI 使用授权的请求太频繁，这台电脑稍后会自动再取，不用重新登录（经标准端点的推理与联网检索暂不可用）`;
 export const SEAT_PENDING_REASON = "席位令牌未取得或已失效（联网后自动续期）：经标准端点的推理与联网检索暂不可用";
 
-/** seatStep：控制面同步报告里 steps.seat 的值（如 "no_seat"、"seat_revoked"、"cp_unreachable"；没同步过为 null）。纯函数。 */
+/** seatStep：控制面同步报告里 steps.seat 的值（如 "no_seat"、"seat_revoked"、"rate_limited"、"cp_unreachable"；没同步过为 null）。纯函数。 */
 export function seatBlockReason(seatStep: string | null | undefined): string {
   if (seatStep === "no_seat") return SEAT_NONE_REASON;
   if (seatStep === "seat_revoked") return SEAT_REVOKED_REASON;
+  if (seatStep === "rate_limited") return SEAT_RATE_LIMITED_REASON;
   return SEAT_PENDING_REASON;
+}
+
+/**
+ * 第 74 批（QB-5）：问答取不到回答（闸门答“这台电脑暂时没有取得 AI 使用授权”）时，本机没有席位令牌的原因——没有名额、名额被收回、
+ * 签发被限流各说各的；其余（还没同步、连不上）返回 null，照通用说法。纯函数。
+ */
+export function seatQaReason(seatStep: string | null | undefined): string | null {
+  if (seatStep === "no_seat") return `${SEAT_NONE_TEXT}；分到后这台电脑会自动取得，不用重新登录`;
+  if (seatStep === "seat_revoked") return "你的名额已被收回，这次没有取得回答：请团队管理员在 设置 → 团队 里重新分配";
+  if (seatStep === "rate_limited") return `${SEAT_RATE_LIMITED_TEXT}（不用重新登录），这次没有取得回答`;
+  return null;
 }
 
 /**

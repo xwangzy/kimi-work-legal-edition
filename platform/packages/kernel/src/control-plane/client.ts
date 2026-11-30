@@ -63,10 +63,22 @@ export interface ControlPlaneClientDeps {
   onSessionProblem?: (code: string, sentSession: string | null) => void;
   /** 第 72 批（A1 H2）：首次同步没成的退避重试间隔（毫秒；用例调短）。缺省 2、4、8、16、30 秒。 */
   firstSyncRetryMs?: readonly number[];
+  /** 第 74 批（QB-5）：还没分到名额时再看的间隔（毫秒；用例调短）。缺省 SEAT_WAIT_RETRY_MS。 */
+  seatWaitRetryMs?: readonly number[];
 }
 
 /** 第 72 批（A1 H2）：首次同步（register 或席位令牌）没成时按此退避重试，用尽后回到常规间隔。 */
 export const FIRST_SYNC_RETRY_MS: readonly number[] = [2_000, 4_000, 8_000, 16_000, 30_000];
+
+/**
+ * 第 74 批（QB-5）：还没分到名额时，多久再看一次（登记请求就会答“这名成员有没有席位”，不签发、不记流水）——分到后至多约 4 分钟内取到席位令牌；
+ * 打开团队页名单显示“有名额”、发问答时没有席位令牌，都立即再取一次（节流 10 秒）。
+ */
+export const SEAT_WAIT_RETRY_MS: readonly number[] = [15_000, 30_000, 60_000, 120_000, 240_000];
+/** 签发被限流（429）且控制面没给出要等多久时，等 5 分钟再取；给了按它（钳在 30 秒～1 小时）。 */
+export const SEAT_RATE_LIMITED_WAIT_MS = 5 * 60_000;
+/** “名单显示有名额”“问答时没有席位令牌”立即再取的节流。 */
+export const SEAT_HINT_MIN_MS = 10_000;
 
 /**
  * 同步间隔上限（复核 S6-A21）：席位令牌签发 96 小时、剩余不足 73 小时即续期，“控制面停机后仍有 ≥ 72 小时”依赖同步间隔 ≤ 1 小时。
@@ -315,6 +327,7 @@ export class ControlPlaneClient {
           const again = await this.call("POST", "/v1/devices/register", body);
           if (again.ok) {
             this.d.onEnrolled?.();
+            this.noteRegisteredSeat(again.json);
             return "ok";
           }
         }
@@ -323,7 +336,16 @@ export class ControlPlaneClient {
       if (claim) this.d.onEnrolled?.();
       r = await this.call("POST", "/v1/devices/register", body);
     }
+    if (r.ok) this.noteRegisteredSeat(r.json);
     return r.ok ? "ok" : r.error;
+  }
+
+  /**
+   * 第 74 批（QB-5）：登记的答复里带着这名成员的席位编号（没有席位为 null；旧控制面不带这一项 = 不知道）。
+   * 没有席位时不再去取席位令牌（原来每次同步都去取、每次都被拒，控制面把这些拒绝也算进每小时 12 次的签发限额，等席位的电脑很快被限流）。
+   */
+  private noteRegisteredSeat(json: Record<string, unknown>): void {
+    this.regSeat = typeof json.seat === "string" ? json.seat : json.seat === null ? null : undefined;
   }
 
   private clockAlert(serverTime: unknown): void {
@@ -388,7 +410,8 @@ export class ControlPlaneClient {
       // 第 72 批（A1 S6）：席位令牌与五份文档同时发出（省一次往返：首次登记后 AI 早一个往返可用）。只在本机此刻没有因吊销 / 未配置而停用时
       // 预先请求；许可还没取到或已到期的照样先请求（新许可可能正好解除），应用完许可后仍在退出模式就丢弃这份令牌、不采用——采用与否仍以应用后的许可为准
       const preExit = gov.exitMode();
-      const wantSeat = (!preExit || preExit.code === "license_missing" || preExit.code === "license_expired") && (gov.seatInfo().renew_due || !gov.seatToken());
+      // 第 74 批（QB-5）：登记答复说这名成员没有席位、或签发正被限流（退避中）时不预先请求
+      const wantSeat = (!preExit || preExit.code === "license_missing" || preExit.code === "license_expired") && (gov.seatInfo().renew_due || !gov.seatToken()) && this.regSeat !== null && !this.seatRateLimited();
       const tDocs = Date.now();
       const seatEarly = wantSeat ? this.call("POST", "/v1/seat-token", {}).catch((e: unknown) => ({ ok: false as const, error: `error:${(e as Error)?.message ?? e}`.slice(0, 200) })) : null;
       const fetched = await Promise.all(docs.map(([, path]) => this.call("GET", path).catch((e: unknown) => ({ ok: false as const, error: `error:${(e as Error)?.message ?? e}`.slice(0, 200) }))));
@@ -403,14 +426,10 @@ export class ControlPlaneClient {
         const exit = gov.exitMode();
         if (exit) return `skipped:${exit.code}`;
         if (!seatEarly && !gov.seatInfo().renew_due && gov.seatToken()) return "valid";
-        const r = (await seatEarly) ?? (await this.call("POST", "/v1/seat-token", {}));
-        if (!r.ok) {
-          // 控制面答复席位已吊销：清掉本机席位令牌（收紧）
-          if (r.error === "seat_revoked") gov.seatRevokedByControlPlane();
-          return r.error;
-        }
-        if (typeof r.json.token === "string") this.outdated = null;
-        return typeof r.json.token === "string" ? outcome(gov.applySeatToken(r.json.token)) : "seat_reply_invalid";
+        // 第 74 批（QB-5）：登记答复说没有席位 → 不请求，记“还没有分到名额”并按退避再看；签发被限流 → 等到控制面给的时刻
+        if (!seatEarly && this.regSeat === null) return this.seatWaitFor("no_seat");
+        if (!seatEarly && this.seatRateLimited()) return "rate_limited";
+        return this.seatOutcome((await seatEarly) ?? (await this.call("POST", "/v1/seat-token", {})));
       });
       ms.seat = Date.now() - tSeat;
       await step("summaries", async () => `pushed:${await this.pushSummaries()}`);
@@ -429,6 +448,141 @@ export class ControlPlaneClient {
       // 回调异常不影响同步结果
     }
     return this.last;
+  }
+
+  /** 取席位令牌的答复 → 同步报告里 seat 这一步的值（应用令牌、清掉吊销的令牌、记下要不要退避）。 */
+  private seatOutcome(r: CallResult): string {
+    const gov = this.d.gov;
+    if (!r.ok) {
+      // 控制面答复席位已吊销：清掉本机席位令牌（收紧）
+      if (r.error === "seat_revoked") gov.seatRevokedByControlPlane();
+      if (r.error === "no_seat") return this.seatWaitFor("no_seat");
+      if (r.error === "rate_limited") return this.seatWaitFor("rate_limited", r.retry_after_s);
+      return r.error;
+    }
+    if (typeof r.json.token !== "string") return "seat_reply_invalid";
+    this.outdated = null;
+    const o = gov.applySeatToken(r.json.token);
+    if (o.accepted) this.clearSeatWait();
+    return o.accepted ? (o.changed ? "accepted" : "unchanged") : `rejected:${o.code ?? "?"}`;
+  }
+
+  /**
+   * 第 74 批（QB-5）：还没分到名额 / 签发被限流——记下下次再看的时刻并排一次只取席位的重试（定时同步已开时；不开同步的形态与用例不排）。
+   * 没有名额按 SEAT_WAIT_RETRY_MS 逐级拉长；限流按控制面给的秒数（到下一个整点）。返回同步报告里 seat 这一步的值。
+   */
+  private seatWaitFor(code: "no_seat" | "rate_limited", retryAfterS?: number): string {
+    const now = this.d.now?.() ?? Date.now();
+    const attempts = this.seatWait?.code === code ? this.seatWait.attempts + 1 : 1;
+    const delay =
+      code === "rate_limited"
+        ? Math.min(3600_000, Math.max(30_000, retryAfterS ? retryAfterS * 1000 : SEAT_RATE_LIMITED_WAIT_MS))
+        : (this.d.seatWaitRetryMs ?? SEAT_WAIT_RETRY_MS)[Math.min(attempts, (this.d.seatWaitRetryMs ?? SEAT_WAIT_RETRY_MS).length) - 1] ?? 240_000;
+    this.seatWait = { code, attempts, next_at: now + delay };
+    if (this.timer && !this.stopped) {
+      if (this.seatRetryTimer) clearTimeout(this.seatRetryTimer);
+      this.seatRetryTimer = setTimeout(() => {
+        this.seatRetryTimer = null;
+        void this.retrySeat().catch(() => undefined);
+      }, delay);
+      this.seatRetryTimer.unref?.();
+    }
+    return code;
+  }
+
+  private clearSeatWait(): void {
+    this.seatWait = null;
+    if (this.seatRetryTimer) clearTimeout(this.seatRetryTimer);
+    this.seatRetryTimer = null;
+  }
+
+  /** 签发正被限流、还没到控制面给的时刻。 */
+  private seatRateLimited(): boolean {
+    return this.seatWait?.code === "rate_limited" && (this.d.now?.() ?? Date.now()) < this.seatWait.next_at;
+  }
+
+  /** 第 74 批（QB-5）：取席位令牌在等什么（界面与诊断用）：没有名额 / 被限流、第几次、下次再看的时刻；不在等为 null。 */
+  seatWaitState(): { code: "no_seat" | "rate_limited"; attempts: number; next_at: string } | null {
+    return this.seatWait ? { code: this.seatWait.code, attempts: this.seatWait.attempts, next_at: new Date(this.seatWait.next_at).toISOString() } : null;
+  }
+
+  /**
+   * 第 74 批（QB-5）：只取席位（不做整轮同步）：先登记（答复带有没有席位；不签发、不记流水），有席位才取席位令牌。
+   * 有整轮同步在跑就等它；同一时刻只有一个。结果写回最近一次同步报告的 seat 一步，并照常回调 onSynced（界面据此恢复）。
+   */
+  retrySeat(): Promise<string> {
+    if (this.stopped) return Promise.resolve("stopped");
+    if (this.running) return this.running.then((r) => r.steps.seat ?? "none", () => "error");
+    if (this.seatRetrying) return this.seatRetrying;
+    this.seatRetrying = this.exclusive(() => this.doRetrySeat()).finally(() => {
+      this.seatRetrying = null;
+    });
+    return this.seatRetrying;
+  }
+
+  private async doRetrySeat(): Promise<string> {
+    const gov = this.d.gov;
+    const out = await (async (): Promise<string | null> => {
+      const exit = gov.exitMode();
+      if (exit) return `skipped:${exit.code}`;
+      if (gov.seatToken() && !gov.seatInfo().renew_due) {
+        this.clearSeatWait();
+        return "valid";
+      }
+      if (this.seatRateLimited()) return "rate_limited";
+      const reg = await this.register().catch((e: unknown) => `error:${(e as Error)?.message ?? e}`.slice(0, 200));
+      if (reg !== "ok") {
+        // 登记这一步没成（连不上等）：还在等名额就按退避再看，报告不改
+        if (this.seatWait?.code === "no_seat") this.seatWaitFor("no_seat");
+        return null;
+      }
+      if (this.regSeat === null) return this.seatWaitFor("no_seat");
+      return this.seatOutcome(await this.call("POST", "/v1/seat-token", {}).catch((e: unknown) => ({ ok: false as const, error: `error:${(e as Error)?.message ?? e}`.slice(0, 200) })));
+    })();
+    if (out === null) return this.last?.steps.seat ?? "none";
+    if (this.last) {
+      const steps = { ...this.last.steps, seat: out };
+      const ok = Object.values(steps).every((v) => v === "ok" || v === "accepted" || v === "unchanged" || v === "valid" || v.startsWith("pushed:") || v.startsWith("sent:"));
+      this.last = { ...this.last, at: new Date(this.d.now?.() ?? Date.now()).toISOString(), ok, steps };
+      slog.event("KERNEL_CP_SEAT_RETRY", { seat: seatOutcomeOf(out), ok });
+      if (!this.aiReadyLogged && gov.seatToken()) {
+        this.aiReadyLogged = true;
+        slog.event("KERNEL_AI_READY", { since_boot_ms: Math.round(process.uptime() * 1000) });
+      }
+      try {
+        this.d.onSynced?.(this.last);
+      } catch {
+        // 回调异常不影响结果
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 第 74 批（QB-5）：有迹象表明名额已经分到（团队名单显示“有名额”、律师发问答而本机没有席位令牌）——立即只取一次席位（节流 10 秒；
+   * 签发正被限流时不取）。wait = 等它取完（问答发出前用，封顶 waitMs）；缺省不等。返回本机此刻有没有席位令牌。
+   */
+  async seatHint(o: { wait?: boolean; waitMs?: number } = {}): Promise<boolean> {
+    const gov = this.d.gov;
+    if (gov.seatToken() && !gov.seatInfo().renew_due) return true;
+    if (gov.exitMode() || this.seatRateLimited()) return !!gov.seatToken();
+    const now = this.d.now?.() ?? Date.now();
+    const inflight = this.seatRetrying ?? this.running;
+    let p: Promise<unknown> | null = inflight;
+    if (!p && now - this.seatHintAt >= SEAT_HINT_MIN_MS) {
+      this.seatHintAt = now;
+      p = this.retrySeat();
+    }
+    if (p && o.wait) {
+      await Promise.race([
+        p.catch(() => undefined),
+        new Promise<void>((r) => {
+          const t = setTimeout(r, o.waitMs ?? 4_000);
+          t.unref?.();
+        }),
+      ]);
+    }
+    return !!gov.seatToken();
   }
 
   /**
@@ -544,6 +698,8 @@ export class ControlPlaneClient {
     this.timer = null;
     if (this.firstRetryTimer) clearTimeout(this.firstRetryTimer);
     this.firstRetryTimer = null;
+    if (this.seatRetryTimer) clearTimeout(this.seatRetryTimer);
+    this.seatRetryTimer = null;
     this.settleRegister();
   }
 
@@ -556,6 +712,12 @@ export class ControlPlaneClient {
   }
   private firstRetryPending = false;
   private firstRetryTimer: NodeJS.Timeout | null = null;
+  /** 第 74 批（QB-5）：最近一次登记答复里的席位编号（null = 这名成员没有席位；undefined = 不知道，旧控制面或还没登记成）。 */
+  private regSeat: string | null | undefined = undefined;
+  private seatWait: { code: "no_seat" | "rate_limited"; attempts: number; next_at: number } | null = null;
+  private seatRetryTimer: NodeJS.Timeout | null = null;
+  private seatRetrying: Promise<string> | null = null;
+  private seatHintAt = 0;
   private inFirstRound = false;
   private stopped = false;
   private aiReadyLogged = false;

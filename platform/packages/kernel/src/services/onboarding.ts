@@ -119,6 +119,9 @@ function cpErrorText(code: string): string {
       return "律所订阅已到期，请联系中软开通";
     case "claim_invalid":
       return "这次激活已失效，请重新输入开通码或邀请码";
+    // 第 74 批（QB-7）：要求账号登录的律所——码要在注册账号时一起填（码没有用掉）
+    case "account_required":
+      return "这个码要在注册账号时一起填写：已带你到注册页并填好这个码，注册完成即开通（码没有用掉）";
     case "join_attempts_exceeded":
       return "申请次数已用完，请向管理员重新获取邀请码";
     case "device_exists":
@@ -425,6 +428,11 @@ export class OnboardingService {
     if (!input) throw new DomainError("validation", "开通码是 20 位、邀请码是 36 位字母与数字（可带连字符），请核对后重新输入", 400);
     rmSync(join(this.root, JOIN_FAILED_FILE), { force: true });
     const r = await cpPost(this.d.relay, "/v1/activation/redeem", { code: input.code });
+    // 第 74 批（QB-7）：律所要求账号登录——码不在这里用（控制面没有认领、没有消耗），界面改去注册页并带上这个码（注册与认领同一步）
+    if (!r.ok && r.code === "account_required") {
+      slog.event("KERNEL_ONBOARDING_REDEEM_NEEDS_ACCOUNT", {});
+      throw new DomainError("conflict", cpErrorText(r.code), 409, { reason: "account_required", next: "register" });
+    }
     if (!r.ok) {
       slog.event("KERNEL_ONBOARDING_REDEEM_FAILED", {});
       throw new DomainError(r.code === "code_invalid" ? "validation" : r.code === "rate_limited" ? "rate_limited" : "provider_unavailable", cpErrorText(r.code), r.code === "code_invalid" ? 400 : r.code === "rate_limited" ? 429 : 502, { reason: r.code });
