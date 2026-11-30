@@ -257,12 +257,14 @@ export function MatterTodos({ matter, readOnly, othersCount = 0 }: { matter: Mat
   };
   if (failed) return <p className="muted">待办没有读出来，请稍后再试。</p>;
   if (!list) return <p className="muted">载入中…</p>;
-  const nothing = list.derived.length === 0 && list.open.length === 0;
+  // 第 74 批修复 FX5（真实端到端验收 A·P3-8）：只读的事项（结案、只看、被移出、负责人已删除）不再列“复核 N 份草稿”这类他做不了的事
+  const derived = readOnly ? [] : list.derived;
+  const nothing = derived.length === 0 && list.open.length === 0;
   return (
     <div className="todos">
       {/* 与上面的待核合在“等你处理”里（第 27 批，评审 U2-29）：两边都空时才说“没有” */}
       {nothing && !adding && othersCount === 0 && <p className="muted">{readOnly ? "没有等你处理的事。" : "没有等你处理的事。AI 完成的任务会自动出现在这里，等你复核。"}</p>}
-      {list.derived.map((d, i) => {
+      {derived.map((d, i) => {
         const t = derivedTodoText(d, (s) => SCENARIO_LABELS[s] ?? "任务");
         return (
           <button

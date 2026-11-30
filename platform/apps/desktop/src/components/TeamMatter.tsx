@@ -56,6 +56,7 @@ import {
   transferErrorText,
   transferLines,
   transferResult,
+  transferPendingLine,
   TRANSFER_ROLE_OPTIONS,
   type CollabScope,
   type MatterMark,
@@ -445,6 +446,7 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
   const blockedNote = manageBlockedText(view, closed);
   // 第 74 批（U-3，D-315）：负责同步的同事已离开团队——由我接手（一步确认）
   const takeover = takeoverOffer(view, closed);
+  const pending = transferPendingLine(view.transfer_pending);
   const rows = sortMembers(view.members);
   const counts = memberCounts(rows);
   const notice = syncNotice(view.sync);
@@ -525,6 +527,41 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
         </div>
       )}
       {rowErr?.id === "takeover" && (
+        <p className="activate-error mm-row-err" role="alert">
+          {rowErr.text}
+        </p>
+      )}
+      {pending && view.transfer_pending && (
+        // 第 74 批（修复 FX5，A·P2-4）：负责人转让停在“等对方同步一次”——重进页面也看得到状态与续做入口（原来只在点“确定”后的那一次提示）
+        <div className="mm-notice mm-notice-warn" role="status">
+          <Icon.alert />
+          <span>{pending.text}</span>
+          <button
+            type="button"
+            className="btn-link"
+            disabled={busy !== null || closed}
+            onClick={() => {
+              const p = view.transfer_pending!;
+              setBusy("transfer");
+              setRowErr(null);
+              setMsg(null);
+              matterMembers
+                .transferOwner(matter.matter_id, p.to_user, p.my_role_after)
+                .then((r) => {
+                  const t = transferResult(r);
+                  setMsg({ text: t.text, tone: t.tone });
+                  notifyDataChanged();
+                  onReload();
+                })
+                .catch((e) => setRowErr({ id: "transfer", text: transferErrorText(e) }))
+                .finally(() => setBusy(null));
+            }}
+          >
+            {busy === "transfer" ? "正在继续…" : pending.action}
+          </button>
+        </div>
+      )}
+      {rowErr?.id === "transfer" && (
         <p className="activate-error mm-row-err" role="alert">
           {rowErr.text}
         </p>

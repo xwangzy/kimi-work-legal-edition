@@ -128,6 +128,26 @@ export function authorizationRecordLine(m: { consent_status?: string; basis_comp
   return `客户授权：${ref}${when || who ? ` · ${[when, who].filter(Boolean).join(" ")}` : ""}`;
 }
 
+/**
+ * 第 74 批（修复 FX5，A·P2-1）：团队共享事项的事项头“客户授权”一行另写记录人——同事记录的授权在本机同样有效，看得出是谁记的。
+ * 个人事项、未记录、待补记 / 待重新确认时与 authorizationLine 相同。纯函数。
+ */
+export function authorizationLineWithRecorder(m: Parameters<typeof authorizationLine>[0] & { collab_scope?: string; basis_recorded_by?: string | null }): string {
+  const line = authorizationLine(m);
+  return m.collab_scope === "team" && /^已取得/.test(line) && m.basis_recorded_by ? `${line} · ${m.basis_recorded_by}记录` : line;
+}
+
+/**
+ * 第 74 批（修复 FX5，A·P2-1）：还没有客户授权时事项头的说法。团队共享事项的客户授权按事项记录、随同步——
+ * 事项里能写的成员（负责人、一起办、可签发）任一人记录，同事电脑即按它显示与判定；只看成员不能记。纯函数。
+ */
+export function authorizationPendingText(o: { viewer: boolean; team: boolean }): { pill: string; line: string } {
+  if (o.viewer) return o.team ? { pill: "由负责人或同事记录客户授权", line: "尚未记录：由负责人或一起办的同事记录客户授权，记录后你这里同步显示" } : { pill: "由负责人记录客户授权", line: "尚未记录：由负责人记录客户授权" };
+  return o.team
+    ? { pill: "客户授权待记录 · 第一次用 AI 时记录", line: "尚未记录：第一次用 AI 时记录授权依据（事项成员记录一次即可，同事电脑同步生效）；在此之前只能用不联网的本机功能" }
+    : { pill: "客户授权待记录 · 第一次用 AI 时记录", line: "尚未记录：第一次用 AI 时记录授权依据；在此之前只能用不联网的本机功能" };
+}
+
 /** 授权状态（总览表与一行只读共用）：有效 / 待补记 / 次处理者清单已更新待重新确认 / 尚未记录 / 客户要求不上云。纯函数。 */
 export function authorizationStatus(m: {
   consent_status?: string;

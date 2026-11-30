@@ -8,7 +8,7 @@ import { api, type DeletionReceiptView, type Matter, type MatterLifecycle } from
 import { fmtTime } from "../lib/labels.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { Select } from "./Select.tsx";
-import { receiptRestoreText, receiptRows, receiptTitle, shortReceiptId } from "../lib/deletion-receipt.ts";
+import { receiptOwnerDeleted, receiptRelayNote, receiptRestoreText, receiptRows, receiptTitle, shortReceiptId } from "../lib/deletion-receipt.ts";
 
 const YEAR_CHOICES = [1, 3, 5, 10, 15, 20, 30];
 const COPY_STATUS: Record<string, string> = { deleted: "已删除", pending: "待处理", irrevocable: "不可撤回", kept: "保留（未删除）", none: "不涉及" };
@@ -173,7 +173,7 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
         <div className="card lifecycle-card lifecycle-danger">
           <h3>删除本事项数据</h3>
           {!archived && <div className="banner banner-orange">删除前建议先“导出结案归档”，按律所档案制度保存。</div>}
-          <p>会删除这个事项在本机的全部内容（材料副本、代号对照、审查意见、事实、成果正文，以及记录里的文件名、任务目标与检索原文），删除后任何人都无法恢复。</p>
+          <p>会删除这个事项在本机的全部内容（材料副本、代号对照、审查意见、事实、成果正文，以及记录里的文件名、任务目标与检索原文），删除后在这台电脑上无法恢复{matter.collab_scope === "team" ? "；中软上的加密副本 7 天内彻底清除" : ""}。</p>
           <p className="muted">
             不会删除：挂载的原件（在你自己的文件夹里）。操作记录只保留“何时做过什么”（时间、去向、字数），不再含内容。
             已发给模型或检索服务的内容（均为代号化后的文字）无法撤回；团队事项在其他成员电脑上的副本须等对方上线后处理，删除证明会如实写明。
@@ -246,7 +246,11 @@ export function DeletionReceipt({ view, title = null }: { view: DeletionReceiptV
           ))}
         </tbody>
       </table>
-      <p className="receipt-restore">{receiptRestoreText(localCopy)}</p>
+      <p className="receipt-restore">
+        {receiptRestoreText(localCopy, receiptOwnerDeleted(r.copies))}
+        {/* 第 74 批修复 FX5（A·P3-6）：中软副本 7 天软删除写在正文里（负责人已删除的同事回执已在上一句写了） */}
+        {!receiptOwnerDeleted(r.copies) && receiptRelayNote(r.copies) ? ` ${receiptRelayNote(r.copies)}` : ""}
+      </p>
       <details>
         <summary>删除清单</summary>
         {/* 内核签名回执的原话，原样保留供核对；完整回执编号在这里（正文只写前 8 位，11d） */}

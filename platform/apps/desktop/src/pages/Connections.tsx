@@ -36,6 +36,7 @@ import { MemberDevicePolicy, TeamAdmin } from "../components/TeamAdmin.tsx";
 import { LeaveTeam, TeamHeader, WorkspaceSection } from "../components/TeamSpace.tsx";
 import { useWorkspace, type WorkspaceState } from "../components/WorkspaceSwitch.tsx";
 import { dueLabel, shareIssuerNote } from "../lib/workspace.ts";
+import { relayPoint, residencyPoint, residencySpaceOf } from "../lib/ai-notice.ts";
 import { BackupTrack } from "../components/RecoveryBackup.tsx";
 import { AuthorizationOverview } from "../components/AuthorizationOverview.tsx";
 import { Offboarding } from "../components/Offboarding.tsx";
@@ -268,7 +269,8 @@ function WritingTab() {
 /**
  * “数据去向”（第 48 批重做；第 49 批对照表；第 51 批再重做信息架构）：回答“东西在哪、经过谁、留下什么”，可打印给客户。
  * 第 51 批（第 49 批的对照表有 21 格、12 格是“—”，读者要在表里横竖找；结论被埋在格子里）：
- * - 先三句要点（案卷只在这台电脑 / 发出前换成代号 / 中转不留内容），读一行就知道结论；
+ * - 先三句要点（案卷只在这台电脑 / 发出前换成代号 / 中转不留内容；第 74 批起团队空间写“只有我的事项只在这台电脑”与团队共享事项的加密同步，
+ *   lib/ai-notice.ts residencyPoint），读一行就知道结论；
  * - 再一张“去向图”：以“律所内 | 律所外（云端）”为边界，三站（这台电脑 → 中软云端服务 → Kimi 模型）各写“留下什么”，
  *   站与站之间写“经过的是什么”；同一件事只说一遍，没有空格子；示例请求（本机现场生成、代号高亮）挂在图下，说明“换成代号”长什么样；
  * - 替换规则、其他联网功能、需要知道的局限、未启用的功能收成可展开的行（打印时全部展开）；
@@ -282,7 +284,8 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
   const [updatesOn, setUpdatesOn] = useState(false);
   const [contentOn, setContentOn] = useState(false);
   // 产品评分第二轮（13b）：团队空间里同事名单彼此可见的范围如实写（姓名、角色、是否已分配 AI 使用名额；不含邮箱、手机号）
-  const inTeam = useWorkspace().kind === "team";
+  const ws = useWorkspace();
+  const inTeam = ws.kind === "team";
   useEffect(() => {
     api.exampleRequest().then(setExample).catch(() => setExample(null));
     // 本机经中继收发过：律所关闭开关后，已保存在中软的密文仍在（复核 S11B-10）
@@ -312,6 +315,10 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
   // 第 11 批 S11：团队共享经中软共享中继（本所策略开启且已配置）
   const relayOn = !!gate?.relay_configured && !!gate?.share_relay_allowed;
   const relayStored = relayOn || (!!gate?.relay_configured && relayUsed);
+  // 第 74 批（FX5，A·P1-2）：页首总述按空间如实写——团队空间（或本所开过团队共享）里团队共享事项会到同事电脑、中软保存加密副本
+  const space = residencySpaceOf(ws.kind, ws.issuer, relayStored || syncOn);
+  const keep = residencyPoint(space, "page", !relayStored && syncOn ? "folder" : "relay");
+  const relayLine = relayPoint(space);
   // 去向图三站（口径同第 49 批对照表：替换了什么、哪些按原文、中软保存哪些字段、待签署的书面确认）
   const stations: Station[] = [
     {
@@ -395,8 +402,8 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
       <ul className="dfm-points" aria-label="要点">
         <li>
           <span className="dfm-point-ico dfm-tone-keep" aria-hidden="true">{Icon.lock()}</span>
-          <b>案卷只在这台电脑</b>
-          <span>原件、成果和代号对照表加密保存在本机，不上传到任何地方。</span>
+          <b>{keep.title}</b>
+          <span>{keep.body}</span>
         </li>
         <li>
           <span className="dfm-point-ico" aria-hidden="true">{Icon.eye()}</span>
@@ -405,8 +412,8 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
         </li>
         <li>
           <span className="dfm-point-ico" aria-hidden="true">{Icon.shield()}</span>
-          <b>中转不留内容</b>
-          <span>中软只转发，不保存内容；只记录账号与用量。</span>
+          <b>{relayLine.title}</b>
+          <span>{relayLine.body}</span>
         </li>
       </ul>
 

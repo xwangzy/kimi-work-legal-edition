@@ -1,17 +1,22 @@
 /**
  * 首次使用 AI 的数据去向告知（第 51 批，D-216；逻辑见 lib/ai-notice.ts）。挂在 AskHost 里（App 根上），任何地方 await ensureAiNotice() 即可。
- * 内容只有三件事：数据去哪（三句要点，与“设置 · 数据去向”同一口径）、AI 结果都是草稿须你核对、客户授权按事项另记（这不是客户授权）。
+ * 内容只有三件事：数据去哪（三句要点，与“设置 · 数据去向”同一口径；第 74 批起按个人 / 团队空间如实写，lib/ai-notice.ts residencyPoint）、
+ * AI 结果都是草稿须你核对、客户授权按事项另记（这不是客户授权）。
  */
 import { useEffect, useState } from "react";
-import { setAiNoticeHost } from "../lib/ai-notice.ts";
+import { residencyPoint, residencySpaceOf, setAiNoticeHost } from "../lib/ai-notice.ts";
 import { nav } from "../App.tsx";
 import { Icon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
+import { useWorkspace } from "./WorkspaceSwitch.tsx";
 import "../styles-authz.css";
 import "../styles-motion.css";
 
 export function AiNoticeHost() {
   const [cur, setCur] = useState<{ done: (v: boolean) => void } | null>(null);
+  // 第 74 批（FX5，A·P1-2）：团队空间里团队共享事项会到同事电脑、中软保存加密副本——第一条按空间如实写
+  const ws = useWorkspace();
+  const keep = residencyPoint(residencySpaceOf(ws.kind, ws.issuer), "notice");
   useEffect(() => {
     setAiNoticeHost(() => new Promise<boolean>((resolve) => setCur({ done: resolve })));
     return () => setAiNoticeHost(null);
@@ -29,8 +34,8 @@ export function AiNoticeHost() {
           <li>
             <span className="ai-notice-ico keep" aria-hidden="true">{Icon.lock()}</span>
             <span>
-              <b>案卷只在这台电脑</b>
-              原件、成果和代号对照表加密保存在本机。
+              <b>{keep.title}</b>
+              {keep.body}
             </span>
           </li>
           <li>

@@ -9,9 +9,9 @@ import { TeamPill } from "./TeamMatter.tsx";
 import { BASIS_FIELDS, BASIS_VALUE_LABELS, ENDPOINT_LABELS } from "../lib/labels.ts";
 import { jurisdictionLabel, stanceLabel } from "../lib/labels.ts";
 import { Icon } from "./Icons.tsx";
-import { authorizationLine } from "./Consent.tsx";
 import { AuthorizationTrail } from "./AuthorizationTrail.tsx";
 import { STAGE_LABELS, type Stage } from "../lib/matter-stage.ts";
+import { authorizationLineWithRecorder, authorizationPendingText } from "../lib/authorization.ts";
 
 export function basisComplete(b: MatterBasis | undefined): boolean {
   if (!b) return false;
@@ -44,14 +44,16 @@ export function MatterHeader({ matter, policy, onEditBasis, onToggleFullPseudony
   const fullPseudonym = !!matter.full_pseudonym || level === "L3a";
   // 只看成员：授权没齐 / 待重新确认 / 待补记时不催他，写“由负责人记录客户授权”
   const authzPending = !complete || matter.basis_state === "needs_ref" || matter.basis_state === "reconfirm";
+  // 第 74 批（FX5，A·P2-1）：团队共享事项的客户授权按事项记录、随同步，事项成员记录一次即可
+  const pendingText = authorizationPendingText({ viewer, team: matter.collab_scope === "team" });
   const protect =
     viewer && !refused && level !== "L3b" && authzPending
-      ? { icon: Icon.lock, label: "由负责人记录客户授权", tone: "pill-gray" }
+      ? { icon: Icon.lock, label: pendingText.pill, tone: "pill-gray" }
       : refused || level === "L3b"
       ? { icon: Icon.lock, label: "客户要求不上云 · 只用本机功能", tone: "pill-red" }
       : !complete
         ? // 第 56 批：新事项没有授权记录是常态，不写成“AI 暂不可用”的告警口吻——一句话说清状态和什么时候记
-          { icon: Icon.question, label: "客户授权待记录 · 第一次用 AI 时记录", tone: "pill-orange" }
+          { icon: Icon.question, label: pendingText.pill, tone: "pill-orange" }
         : matter.basis_state === "needs_ref" || matter.basis_state === "reconfirm"
           ? // D-225：早期记录缺出处、次处理者清单更新——下次用 AI 时在开始前确认里补记 / 重新确认
             { icon: Icon.question, label: matter.basis_state === "needs_ref" ? "AI 暂不可用：客户授权待补记出处" : "AI 暂不可用：客户授权待重新确认", tone: "pill-orange" }
@@ -79,7 +81,7 @@ export function MatterHeader({ matter, policy, onEditBasis, onToggleFullPseudony
           <div className="protect-pop" role="group" aria-label="本事项的保护状态">
             <div className="protect-line">
               <span className="protect-k">客户授权</span>
-              <span title={complete && matter.basis_ref ? `授权依据出处：${matter.basis_ref}` : undefined}>{refused ? "客户要求不上云（已记录）" : complete ? authorizationLine(matter) : viewer ? "尚未记录：由负责人记录客户授权" : "尚未记录：第一次用 AI 时记录授权依据；在此之前只能用不联网的本机功能"}</span>
+              <span title={complete && matter.basis_ref ? `授权依据出处：${matter.basis_ref}` : undefined}>{refused ? "客户要求不上云（已记录）" : complete ? authorizationLineWithRecorder(matter) : pendingText.line}</span>
               {onEditBasis && !refused && (
                 <button className="btn-link" onClick={onEditBasis}>
                   {complete ? "调整" : "记录授权"}
@@ -102,7 +104,8 @@ export function MatterHeader({ matter, policy, onEditBasis, onToggleFullPseudony
             </div>
             <div className="protect-line">
               <span className="protect-k">案卷保存</span>
-              <span>存在这台电脑，已加密 · 使用 {ENDPOINT_LABELS[matter.model_endpoint] ?? matter.model_endpoint}</span>
+              {/* 第 74 批（修复 FX5，A·P1-2 同一口径）：团队共享事项不只在这台电脑 */}
+              <span>{matter.collab_scope === "team" ? "这台电脑与事项成员的电脑，已加密（中软只保存打不开的加密副本）" : "存在这台电脑，已加密"} · 使用 {ENDPOINT_LABELS[matter.model_endpoint] ?? matter.model_endpoint}</span>
             </div>
             {(level === "L3a" || level === "L3b") && (
               <div className="protect-line">

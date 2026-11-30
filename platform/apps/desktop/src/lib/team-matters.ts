@@ -949,6 +949,22 @@ export function transferResult(r: { state?: string; lawyer_note?: string; name?:
   return { text: r?.lawyer_note || `已把负责人交给${who}。`, tone: "ok", waiting: false };
 }
 
+/**
+ * 第 74 批（修复 FX5，A·P2-4）：负责人转让停在“等对方同步一次”时，事项成员页常显的一行（重进页面也在）与“继续交接”。
+ * 对方已同步过（本机收到过他在这个事项里的改动）时写“可以继续”；否则写清等谁、要他做什么、在那之前谁是负责人。纯函数。
+ */
+export function transferPendingLine(p: { name: string | null; my_role_after: "editor" | "viewer"; peer_synced: boolean } | null | undefined): { text: string; action: string } | null {
+  if (!p) return null;
+  const who = (p.name ?? "").trim() && !/^usr_/.test(String(p.name)) ? String(p.name).trim() : "对方";
+  const role = p.my_role_after === "viewer" ? "只看" : "一起办";
+  return p.peer_synced
+    ? { text: `负责人还没交完：${who}的电脑已在这个事项里同步过，可以继续交接；交完后你改为“${role}”。在那之前你仍是负责人。`, action: "继续交接" }
+    : {
+        text: `负责人还没交完：要等${who}的电脑在这个事项里同步一次自己的改动（例如导入一份材料或改一处内容），才能把同事之间同步的管理交给${who}；在那之前你仍是负责人。${who}做完后点“继续交接”。`,
+        action: "继续交接",
+      };
+}
+
 /** 转让没成功的一句：旧内核没有这个方法时说更新；其余按团队共享事项的统一口径（名单拒 → 已不在团队里）。纯函数。 */
 export function transferErrorText(e: unknown): string {
   const f = teamFaultOf(e);
