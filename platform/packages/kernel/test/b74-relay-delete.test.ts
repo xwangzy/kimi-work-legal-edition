@@ -117,6 +117,10 @@ test("负责人（控制成员）删除：先本机擦除、再删中软上的�
   const first = kA.kernel.db.get<{ receipt_json: string }>(`SELECT receipt_json FROM deletion_receipts WHERE receipt_id = ?`, [out.receipt.receipt.supersedes]);
   assert.equal(JSON.parse(first!.receipt_json).copies.find((c: any) => c.where === RELAY_COPY_WHERE).status, "pending", "首份签在本机擦除的事务里：那时还没删中软");
   assert.match(out.receipt.receipt.copies.find((c: any) => c.where === "其他成员设备").note, /显示“负责人已删除这个事项”/);
+  // 第 74 批 FX9（设计评分 P14-1）：没开律所共享文件夹（只经中软同步）——共享文件夹一行“不涉及”、恢复托管只剩本机那份（已删）
+  const byWhere = (w: string) => out.receipt.receipt.copies.find((c: any) => c.where === w);
+  assert.deepEqual([byWhere("律所共享文件夹（同步段）").status, byWhere("律所恢复托管").status], ["none", "deleted"]);
+  assert.match(byWhere("律所共享文件夹（同步段）").note, /没有开律所共享文件夹/);
   assert.equal((await kA.inv("matters.deletion_receipt", { matter_id: mid })).receipt.receipt_id, out.receipt.receipt.receipt_id, "读回执取最新一份");
   // 中继上（D-330）：墓碑另存，带负责人设备签名的删除声明（成员链 deleted 事件：只有编号、链头、时刻、证书与签名，不含标题）；
   // 7 天软删除——块与登记行还在，谁都取不到

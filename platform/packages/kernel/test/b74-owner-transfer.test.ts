@@ -106,6 +106,17 @@ test("负责人转让：门禁；对方没同步过 → 如实停在“等对方
   const p0 = (await kC.inv("matters.members.list", { matter_id: m })).transfer_pending;
   assert.deepEqual([p0?.to_user, p0?.my_role_after, p0?.peer_synced], [usr("bob"), "viewer", false], JSON.stringify(p0));
   assert.equal((await kB.inv("matters.members.list", { matter_id: m })).transfer_pending ?? null, null, "只在发起转让的负责人电脑上");
+  assert.equal(p0?.departed, false, "对方仍在团队里");
+  // 第 74 批 FX9（设计评分 P3-2）：平时也能撤销这次交接——只记一条本机审计、收起待续状态，不改同事名单（乙仍是负责人，如实说）
+  await assert.rejects(kB.inv("matters.owner_transfer_cancel", { matter_id: m }), (e: any) => e.code === "forbidden");
+  const cx = await kC.inv("matters.owner_transfer_cancel", { matter_id: m });
+  assert.deepEqual([cx.cancelled, cx.to_user, cx.departed, cx.to_still_owner], [true, usr("bob"), false, true]);
+  assert.equal((await kC.inv("matters.members.list", { matter_id: m })).transfer_pending ?? null, null, "撤销后不再显示");
+  await assert.rejects(kC.inv("matters.owner_transfer_cancel", { matter_id: m }), fault("conflict", "no_pending_transfer"));
+  assert.equal(roleOf(kC, m, usr("bob")), "owner", "撤销不改同事名单");
+  // 重新发起：又停在“等对方同步一次”
+  assert.equal((await kC.inv("matters.owner_transfer", { matter_id: m, to_user: usr("bob"), my_role_after: "viewer" })).state, "waiting_sync");
+  assert.equal((await kC.inv("matters.members.list", { matter_id: m })).transfer_pending?.to_user, usr("bob"));
 
   // 乙同步、改一处内容 → 丙再点：交出同步管理，丙降为只看
   await syncAll();
@@ -126,7 +137,7 @@ test("负责人转让：门禁；对方没同步过 → 如实停在“等对方
   assert.ok(mine.some((e: any) => e.kind === "member" && e.user === usr("carol") && e.role === "viewer"), "本人降为只看");
   assert.ok(log.events.every((e: any) => e.author_member !== usr("test-lawyer")), "管理员不经任何成员事件");
   const au = kC.kernel.db.all<{ action: string }>(`SELECT action FROM audit_events WHERE object_id = ? AND action LIKE 'matter.owner_transfer%'`, [m]).map((r) => r.action);
-  assert.deepEqual(au.sort(), ["matter.owner_transfer", "matter.owner_transfer_waiting", "matter.owner_transfer_waiting"]);
+  assert.deepEqual(au.sort(), ["matter.owner_transfer", "matter.owner_transfer_cancelled", "matter.owner_transfer_waiting", "matter.owner_transfer_waiting", "matter.owner_transfer_waiting"]);
   assert.equal((await kC.inv("matters.members.list", { matter_id: m })).transfer_pending ?? null, null, "交完后不再显示");
 
   // 交出之后：丙不能再转让、不能再改同事；乙同步后是负责人且能加人

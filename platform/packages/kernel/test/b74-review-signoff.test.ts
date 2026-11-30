@@ -36,6 +36,17 @@ const JIA = usr("jia");
 const BING = usr("bing");
 const DING = usr("ding");
 let M = "";
+/** 第 74 批 FX9（M6）：各台电脑收到的 review.notice 广播（主进程据此发系统通知）。 */
+const notices: Record<string, any[]> = { jia: [], bing: [], yi: [] };
+/** 通知在同步收下之后异步广播（先按首页同一来源取姓名）：至多等 5 秒。 */
+async function waitNotice(who: string, ok: (m: any) => boolean): Promise<any | null> {
+  for (let i = 0; i < 50; i++) {
+    const m = notices[who]!.find(ok);
+    if (m) return m;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return null;
+}
 
 before(async () => {
   cloud = await startCloudCp({ tenant: TID });
@@ -53,6 +64,7 @@ before(async () => {
   jia = await second("jia");
   bing = await second("bing");
   ding = await second("ding");
+  for (const [k, n] of [[jia, "jia"], [bing, "bing"], [yi, "yi"]] as const) k.kernel.onBroadcast((m: any) => m?.type === "review.notice" && notices[n]!.push(m));
   for (const k of [jia, bing, ding, yi, jia, bing, ding]) await k.inv("control_plane.sync");
   const body = { max_mode: "default", auto_preauthorizations: [], fetch_allowlist_extra: [], l3a_standard_model: "deny", share_relay: "allow" };
   const { draft } = await yi.inv("firm_policy.create_draft", { kind: "policy", body });
@@ -133,6 +145,17 @@ test("交给谁复核：候选只有负责人与可签发成员（缺省负责�
   const mine = todosB.derived.filter((t: any) => t.kind === "to_sign" && t.artifact_version_id === opinion.artifact_version_id);
   assert.equal(mine.length, 1, "丙的事项待办里有这份");
   assert.ok((await bing.inv("pending.list")).pending.some((p: any) => p.artifact_version_id === opinion.artifact_version_id), "丙的首页待你复核");
+  // 第 74 批 FX9（M6）：同步收下后丙的电脑广播一次“等你复核”（主进程据此发系统通知）——只带种类、份数、人名与成果编号
+  assert.ok(await waitNotice("bing", (m) => m.kind === "assigned"), JSON.stringify(notices.bing));
+  const nb = notices.bing!.filter((m) => m.kind === "assigned");
+  assert.equal(nb.length, 1, JSON.stringify(notices.bing));
+  assert.equal(nb[0].from_name, (await bing.inv("pending.list")).pending.find((p: any) => p.artifact_version_id === opinion.artifact_version_id).submitted_by_name, "与首页同一个名字");
+  assert.deepEqual([nb[0].count, nb[0].artifact_version_id], [1, opinion.artifact_version_id]);
+  assert.deepEqual(Object.keys(nb[0]).sort(), ["artifact_version_id", "count", "from_name", "kind", "type"], "通知不带事项名称、文件名");
+  assert.equal(notices.yi!.length, 0, "交给丙的不通知乙");
+  await cycle([jia, yi, bing, ding]);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(notices.bing!.filter((m) => m.kind === "assigned").length, 1, "同一份不重复通知");
   // 乙：不在乙的待复核里，流程写“等丙复核”
   assert.ok(!(await yi.inv("pending.list")).pending.some((p: any) => p.artifact_version_id === opinion.artifact_version_id), "交给丙的不算乙的待复核");
   assert.ok(!(await yi.inv("todos.list", { matter_id: M })).derived.some((t: any) => t.kind === "to_sign" && t.artifact_version_id === opinion.artifact_version_id));
@@ -204,11 +227,19 @@ test("退回带一句意见 → 甲电脑回到草稿并看到意见；再提交
   assert.equal(statusOf(jia, a.artifact_version_id), "draft", "甲电脑回到草稿");
   const fj = await flowOf(jia, a.artifact_version_id);
   assert.deepEqual([fj.returned_by.user_id, fj.return_note], [YI, "第三条的依据再补一条司法解释， 其余可以。"]);
+  // 第 74 批 FX9（A·P3-2）：甲的首页与事项待办出现“乙退回了 1 份”（带意见）；甲的电脑广播一次“被退回”
+  const ret = (await jia.inv("pending.list")).returned;
+  assert.ok(ret.some((r: any) => r.artifact_version_id === a.artifact_version_id && r.note === "第三条的依据再补一条司法解释， 其余可以。"), JSON.stringify(ret));
+  assert.ok(!(await yi.inv("pending.list")).returned.some((r: any) => r.artifact_version_id === a.artifact_version_id), "退回人自己那里不算");
+  const dj = (await jia.inv("todos.list", { matter_id: M })).derived;
+  assert.ok(dj.some((t: any) => t.kind === "returned" && t.artifact_version_id === a.artifact_version_id), JSON.stringify(dj.map((t: any) => t.kind)));
+  assert.ok(await waitNotice("jia", (m) => m.kind === "returned" && m.artifact_version_id === a.artifact_version_id), JSON.stringify(notices.jia));
   assert.equal(statusOf(bing, a.artifact_version_id), "draft");
   // 再提交：又到乙那里
   await jia.inv("review.submit", { artifact_version_id: a.artifact_version_id });
   await cycle([jia, yi]);
   assert.equal(statusOf(yi, a.artifact_version_id), "pending_review", "新的提交之前的退回不算");
+  assert.ok(!(await jia.inv("pending.list")).returned.some((r: any) => r.artifact_version_id === a.artifact_version_id), "重新提交后“被退回”消失");
   // 撤回：只看不能；一起办的非提交人不能（这里没有第二位一起办——用只看验证）；提交人能
   await cycle([ding]);
   await assert.rejects(ding.inv("review.withdraw", { artifact_version_id: a.artifact_version_id }), (e: any) => e.code === "forbidden");
@@ -219,8 +250,16 @@ test("退回带一句意见 → 甲电脑回到草稿并看到意见；再提交
   // 改交给：提交后乙改交给丙
   await jia.inv("review.submit", { artifact_version_id: a.artifact_version_id, assignee: YI });
   await cycle([jia, yi]);
+  // 第 74 批 FX9（M6）：丙在设置里关了这类通知——照样进“待你复核”，但不广播
+  assert.deepEqual(await bing.inv("notify_prefs.get"), { review: true }, "缺省开");
+  await bing.inv("notify_prefs.set", { review: false });
+  await assert.rejects(bing.inv("notify_prefs.set", { review: "no" }), (e: any) => e.code === "validation");
+  const before = notices.bing!.length;
   await yi.inv("review.assign", { artifact_version_id: a.artifact_version_id, assignee: BING });
   await cycle([yi, bing, jia]);
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(notices.bing!.length, before, "关了就不通知");
+  await bing.inv("notify_prefs.set", { review: true });
   assert.equal((await flowOf(bing, a.artifact_version_id)).assignee.user_id, BING);
   assert.ok((await bing.inv("pending.list")).pending.some((p: any) => p.artifact_version_id === a.artifact_version_id), "改交给后出现在丙的待复核");
   assert.ok(!(await yi.inv("pending.list")).pending.some((p: any) => p.artifact_version_id === a.artifact_version_id));
