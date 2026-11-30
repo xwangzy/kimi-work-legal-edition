@@ -155,7 +155,9 @@ test("负责人（控制成员）删除：先本机擦除、再删中软上的�
   const del = await kB.inv("matters.remove_local_copy", { matter_id: mid, confirm_title: title });
   assert.equal(del.receipt.receipt.mode, "local_copy");
   assert.equal(del.receipt.receipt.reason, "负责人已删除这个事项：删除这台电脑上的副本");
-  assert.deepEqual([relayCopy(del.receipt).status, del.receipt.receipt.copies.find((c: any) => /负责人与其他同事/.test(c.where)).note], ["deleted", "负责人已删除这个事项；其他同事电脑上若还留着副本，由他们自己删除"]);
+  // 修复 FX5（A·P2-5）：负责人那份已删（不再写“负责人与其他同事的电脑 保留”）；其他同事电脑上留着的由他们自己删
+  assert.deepEqual([relayCopy(del.receipt).status, del.receipt.receipt.copies.find((c: any) => /^其他同事的电脑/.test(c.where)).note], ["deleted", "负责人已删除这个事项；其他同事电脑上若还留着副本，由他们自己删除"]);
+  assert.deepEqual(del.receipt.receipt.copies.filter((c: any) => /负责人/.test(c.where)).map((c: any) => [c.where, c.status]), [["负责人的电脑", "deleted"]]);
   assert.match(del.lawyer_note, /中软上的加密副本也已删除/);
   assert.equal(kB.kernel.db.get(`SELECT COUNT(*) AS n FROM matter_keys WHERE matter_id = ?`, [mid])!.n, 0);
   // 没被移出、负责人也没删的事项，照旧不能借此删除
