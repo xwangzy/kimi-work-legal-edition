@@ -447,13 +447,13 @@ export const NEED = {
   // 第 74 批 FX10（产品评分 M9，QB-7）：律所根已登记、却没有任何启用的管理员账号——整所卡住；处理入口在“订阅与账单 → 开通”（FX7 的“重置开通”）
   no_admin: { label: "没有管理员", text: () => "已开通但没有管理员账号", hint: "律所根已登记，却没有任何启用的管理员账号：负责人登不进来管理，新电脑没人确认。在“订阅与账单 → 开通”处理（重置开通，或启用停用的管理员）", tab: "subscription", anchor: "activation", act: "去开通栏处理", group: "noadmin", tone: "danger" },
   // 第 74 批 FX10（产品评分 M2，10a F-9）：由律所根确认过的在用管理员电脑只有 1 台（只读状态，只作提示）
-  single_admin_device: { label: "只有一台管理员电脑", text: () => "只有一台管理员电脑", hint: SINGLE_ADMIN_DEVICE_TIP, tab: "devices", act: "去看电脑", group: null, tone: "info" },
+  single_admin_device: { label: "只有一台管理员电脑", text: () => "只有一台管理员电脑", hint: SINGLE_ADMIN_DEVICE_TIP, showHint: true, tab: "devices", act: "去看电脑", group: null, tone: "info" },
 };
 /** 列表页一排信号（顺序即重要程度） */
 export const NEED_GROUPS = [
   ["paused", "AI 已暂停", "danger", "额度用完或到上限"],
   // 第 74 批 FX10（M9）：卡死律所的恢复入口原先只在详情页，运营发现不了
-  ["noadmin", "没有管理员", "danger", "已开通但没有管理员账号"],
+  ["noadmin", "没有管理员", "danger", "已开通、无管理员账号"],
   ["activation", "待开通", "warn", "团队 / 律所版还没完成开通"],
   ["seats", "席位不够", "warn", "有成员用不了 AI"],
   ["devices", "电脑待批准", "warn", "等团队管理员批准"],
