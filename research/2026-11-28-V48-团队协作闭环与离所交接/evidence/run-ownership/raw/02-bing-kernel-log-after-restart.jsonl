@@ -1,0 +1,3 @@
+{"t":"2026-11-30T16:43:03Z","lvl":"info","code":"KERNEL_CLOSED","proc":"kernel","f":{"ms":7}}
+{"t":"2026-11-30T16:43:07Z","lvl":"info","code":"KERNEL_STARTED","proc":"kernel","f":{"engine":"kap","at_rest":"on","control_plane":"configured"}}
+{"t":"2026-11-30T16:43:08Z","lvl":"warn","code":"KERNEL_RUNS_RECOVERED","proc":"kernel","f":{"count":0,"parked":false,"foreign":1}}

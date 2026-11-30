@@ -1,0 +1,11 @@
+== 丙电脑直调执行类入口（与界面同一内核方法）
+-- runs.cancel
+{ "code": "forbidden", "message": "这是沈知远在自己的电脑上发起的任务：继续、回答、批准、取消、重新运行都请在沈知远的电脑上操作；这里只显示进度与结果。", "detail": {  "reason": "foreign_run",  "by_name": "沈知远",  "mine": false }}
+-- runs.retry
+{ "code": "forbidden", "message": "这是沈知远在自己的电脑上发起的任务：继续、回答、批准、取消、重新运行都请在沈知远的电脑上操作；这里只显示进度与结果。", "detail": {  "reason": "foreign_run",  "by_name": "沈知远",  "mine": false }}
+-- runs.answer
+{ "code": "forbidden", "message": "这是沈知远在自己的电脑上发起的任务：继续、回答、批准、取消、重新运行都请在沈知远的电脑上操作；这里只显示进度与结果。", "detail": {  "reason": "foreign_run",  "by_name": "沈知远",  "mine": false }}
+-- runs.approve
+{ "code": "forbidden", "message": "这是沈知远在自己的电脑上发起的任务：继续、回答、批准、取消、重新运行都请在沈知远的电脑上操作；这里只显示进度与结果。", "detail": {  "reason": "foreign_run",  "by_name": "沈知远",  "mine": false }}
+-- runs.reconcile
+{ "code": "forbidden", "message": "这是沈知远在自己的电脑上发起的任务：继续、回答、批准、取消、重新运行都请在沈知远的电脑上操作；这里只显示进度与结果。", "detail": {  "reason": "foreign_run",  "by_name": "沈知远",  "mine": false }}

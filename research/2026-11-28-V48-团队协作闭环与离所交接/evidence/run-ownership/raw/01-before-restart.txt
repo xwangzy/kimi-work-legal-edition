@@ -1,0 +1,15 @@
+== 2026-11-30T16:42:58Z 丙重启前：丙电脑 runs.get
+  "status": "running",
+  "status_version": 2,
+  "created_by": "usr_fx4yi_fx4yi",
+  "updated_at": "2026-11-30T16:42:39.912Z",
+  "foreign": true,
+  "by_name": "沈知远",
+  "is_mine": false,
+== 丙 runs.events 条数
+5
+== 乙电脑 runs.get
+  "status": "running",
+  "status_version": 2,
+  "updated_at": "2026-11-30T16:42:39.912Z",
+  "foreign": false,

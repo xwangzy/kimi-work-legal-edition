@@ -1,0 +1,4 @@
+网关计量（全部） {"seat_ten_fx4yi_1 reserve":15,"seat_ten_fx4yi_1 settle":15}
+丙重启（2026-11-30T16:43:03Z）之后 {"seat_ten_fx4yi_1 settle":15,"seat_ten_fx4yi_1 reserve":14}
+各席位 输入/输出 token {"seat_ten_fx4yi_1":[1030368,31983]}
+控制面用量账本 {"seat_ten_fx4yi_1 usr_fx4yi_fx4yi":15}
