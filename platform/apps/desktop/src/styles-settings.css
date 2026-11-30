@@ -245,3 +245,9 @@
 .account-inline-note .btn-link { padding: 0; font-size: var(--fs-caption); }
 @keyframes account-note-in { from { transform: translateX(-4px); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .account-inline-note { animation: none; } }
+/* 第 74 批 FX9（M6）：设置 → 通用 → 通知里“同事交给你复核、退回时通知我”的开关（与授权预填同一种开关行） */
+.notify-switch { display: flex; align-items: flex-start; gap: var(--sp-4); margin-bottom: var(--sp-2); }
+.notify-switch-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.notify-switch-text b { font-weight: var(--fw-medium); color: var(--text-primary); }
+.notify-switch-text span { font-size: var(--fs-caption); line-height: 1.6; color: var(--text-secondary); }
+.notify-switch .activate-error { flex-basis: 100%; }

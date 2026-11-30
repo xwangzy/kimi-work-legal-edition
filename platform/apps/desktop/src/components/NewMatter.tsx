@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { api, type Matter, type MatterBasis, type MatterTemplate } from "../api.ts";
 import { loadTemplates } from "./MatterSetup.tsx";
 import { LINE_LABELS } from "../lib/scenarios.ts";
-import { clientPlaceholder, ENDPOINT_LABELS } from "../lib/labels.ts";
+import { clientHint, clientPlaceholder, ENDPOINT_LABELS } from "../lib/labels.ts";
 import { basisForChoice } from "../lib/authorization.ts";
 import { Modal } from "./Modal.tsx";
 import { notifyDataChanged } from "../lib/events.ts";
@@ -176,6 +176,8 @@ export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () =
           <span>客户</span>
           {/* 第 74 批 QB-4：如实写——自然人姓名换代号，公司名称一般事项照常发送（敏感事项也换；不上云的不发给 AI） */}
           <input value={f.client_name} onChange={set("client_name")} placeholder={clientPlaceholder(f.confidentiality)} />
+          {/* 第 74 批 FX9（设计评分 P8-1）：处理方式写在栏下（随“怎么处理”切换），占位只留“委托人” */}
+          <small className="muted">{clientHint(f.confidentiality)}</small>
         </label>
         <label className="field">
           <span>相对方</span>

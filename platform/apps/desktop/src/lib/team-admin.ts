@@ -15,20 +15,31 @@ export const ROLE_ORDER: readonly WorkspaceRole[] = ["lawyer", "partner", "assis
 
 /**
  * 管理员“移出团队”的后果说明。纯函数。
- * 第 74 批（D-317，U-4）：第 4 条按事实写——exitStudio = 云端会为没有别的工作空间的人开个人工作室（team.members.list 的 exit_studio_supported）；
- * 管理员不知道他有没有别的工作空间（那是他在别处的信息），所以两种情形都说；旧云端如实说只在本团队的人移出后登录不了。
- * 第 74 批 FX2（D-329）：工作室带不带试用额度同样不知道（看这个人领没领过试用、平台注册开不开放），如实说规则。
+ * 第 74 批（D-317，U-4）：第 3 条按事实写——exitStudio = 云端会为没有别的工作空间的人开个人工作室（team.members.list 的 exit_studio_supported）；
+ * 管理员不知道他有没有别的工作空间（那是他在别处的信息），所以只说“只在本团队的人”。
+ * 第 74 批 FX9（设计评分 P6、验收 A·P3-4）：压成三条短句（他会怎样 / 他电脑上的团队资料 / 他的去处），细节收进 removeDetails（折叠）；
+ * 工作室带不带试用额度按这个人写（成员行 exit_studio_trial；云端没给时如实说“看他以前领没领过试用”）；
+ * “移出前请先交接好”只在不知道交接状态时（旧云端）写——知道时上面的状态卡已经说了，不再重复、不再与“已没有要交接的”矛盾。
  */
-export function removeLines(who: string, exitStudio?: boolean): string[] {
+export function removeLines(who: string, exitStudio?: boolean, o: { trial?: boolean | null; handoverKnown?: boolean } = {}): string[] {
+  const trial = o.trial === true ? "带试用额度" : o.trial === false ? "没有 AI 额度，要用 AI 须购买套餐或联系中软" : "带不带试用额度看他以前领没领过试用";
   return [
-    `${who}不再是团队成员：他的所有电脑在 2 分钟内退出这个团队，席位释放。`,
-    // 第 74 批（D-325）：原写“不会被删除”——离开团队后他电脑上的团队空间锁定、30 天后自动清除。
-    // FX3（SR2-P2-4）：只写能保证的——清除发生在他电脑联网核对时；他断网或改动本机文件时无法保证；离开前已复制走的收不回
-    "他电脑上的团队资料会锁定；30 天后在他电脑联网核对时自动清除，期间重新启用可恢复。他断网或改动本机文件时无法保证，离开前已复制走的内容也收不回。锁定期间管理员也看不到这些资料。",
-    `移出前，请先请${who}在自己电脑的“设置 → 团队 → 离所交接”里把负责的事项交接好。`,
+    `${who}的所有电脑在 2 分钟内退出这个团队，席位释放。`,
+    // 第 74 批（D-325）：离开团队后他电脑上的团队空间锁定、30 天后自动清除（细节与不能保证的情形在 removeDetails）
+    "他电脑上的团队资料会锁定；30 天后在他电脑联网核对时自动清除，期间重新启用可恢复。",
     exitStudio === true
-      ? "他的个人空间和他加入的其他团队不受影响；只在本团队的人，云端会为他开一个个人工作室（与本团队完全隔离，看不到本团队的任何事项），他用原手机号就能登录——他从没领过试用、且中软开放注册时工作室带试用额度，否则没有 AI 额度（要用 AI 须购买套餐或联系中软）。之后可在成员列表里重新启用，或重新邀请。"
-      : "他的个人空间和他加入的其他团队不受影响；只在本团队的人移出后登录不了，要回来需重新启用。之后可在成员列表里重新启用，或重新邀请。",
+      ? `只在本团队的人，云端会为他开一个个人工作室（${trial}），用原手机号登录，与本团队完全隔离。`
+      : "只在本团队的人移出后登录不了，要回来需重新启用。",
+    ...(o.handoverKnown ? [] : [`移出前，请先请${who}在自己电脑的“设置 → 团队 → 离所交接”里把负责的事项交接好。`]),
+  ];
+}
+
+/** 移出确认框折叠的细节（第 74 批 FX9，P6-3）。纯函数。 */
+export function removeDetails(): string[] {
+  // FX3（SR2-P2-4）：只写能保证的——清除发生在他电脑联网核对时；他断网或改动本机文件时无法保证；离开前已复制走的收不回
+  return [
+    "他断网或改动本机文件时无法保证清除，离开前已复制走的内容也收不回；锁定期间管理员也看不到这些资料。",
+    "他的个人空间和他加入的其他团队不受影响。之后可在成员列表里重新启用，或重新邀请。",
   ];
 }
 
@@ -67,22 +78,36 @@ export interface TeamMemberRow {
   created_via?: string | null;
   /** 第 74 批（D-316）：他的电脑最近一次上报的交接计数（云端 member_handover；没上报过为 null；旧云端没有这一项）。 */
   handover?: { sole_owner_matters: number; controller_matters: number; reported_at: string } | null;
+  /** 第 74 批 FX9（验收 A·P3-4）：若现在移出、云端为他开的个人工作室带不带试用（云端按人给；没给为缺省）。 */
+  exit_studio_trial?: boolean | null;
 }
+
+/** 交接计数“新鲜”的时长：24 小时内上报的“没有要交接的”才不要求勾选（第 74 批 FX9，M7）。 */
+export const HANDOVER_FRESH_MS = 24 * 3600_000;
 
 /**
  * 第 74 批（D-316，A6 U-4）：移出确认框里的交接状态。supported = 云端有交接计数能力（team.members.list 的 handover_supported）；
- * 旧云端不写这一段（与原来一样）。计数 > 0 时 waive = true：须勾选“放弃交接”才能移出（云端记审计）。纯函数。
+ * 旧云端不写这一段（与原来一样）。计数 > 0 时 waive = true：须勾选“放弃交接”才能移出（云端记审计）。
+ * 第 74 批 FX9（M7）：ack = 要不要勾选才能移出——计数为 0 且 24 小时内上报的不要求（"none"）；上报旧了、没上报过、旧云端照旧勾“已交接完”（"done"）；
+ * 计数 > 0 勾“放弃交接”（"waive"）。纯函数。
  */
-export function handoverLines(m: Pick<TeamMemberRow, "handover">, who: string, supported: boolean | undefined, now = Date.now()): { lines: string[]; waive: boolean } {
-  if (supported !== true) return { lines: [], waive: false };
+export function handoverLines(m: Pick<TeamMemberRow, "handover">, who: string, supported: boolean | undefined, now = Date.now()): { lines: string[]; waive: boolean; ack: "none" | "done" | "waive" } {
+  if (supported !== true) return { lines: [], waive: false, ack: "done" };
   const h = m.handover ?? null;
-  if (!h) return { lines: [`不知道${who}还有没有没交接的事项（他的电脑没上报过）：移出前请先确认他已在自己电脑的“设置 → 团队 → 离所交接”里交接完。`], waive: false };
+  if (!h) return { lines: [`不知道${who}还有没有没交接的事项（他的电脑没上报过）：移出前请先确认他已在自己电脑的“设置 → 团队 → 离所交接”里交接完。`], waive: false, ack: "done" };
   const when = dueLabel(h.reported_at, now);
-  if (h.sole_owner_matters <= 0 && h.controller_matters <= 0) return { lines: [`${who}的电脑上报：已没有要交接的团队共享事项（${when}）。`], waive: false };
+  if (h.sole_owner_matters <= 0 && h.controller_matters <= 0) {
+    const t = Date.parse(h.reported_at);
+    const fresh = Number.isFinite(t) && now - t <= HANDOVER_FRESH_MS && t - now <= 5 * 60_000;
+    return fresh
+      ? { lines: [`${who}的电脑上报：已没有要交接的团队共享事项（${when}）。`], waive: false, ack: "none" }
+      : { lines: [`${who}的电脑上报：已没有要交接的团队共享事项（${when}，超过一天了，之后可能有变化）。`], waive: false, ack: "done" };
+  }
   const parts = [h.sole_owner_matters > 0 ? `还是 ${h.sole_owner_matters} 个还在办的团队共享事项的唯一负责人` : "", h.controller_matters > 0 ? `还管着 ${h.controller_matters} 个事项的同事之间同步` : ""].filter(Boolean);
   return {
     lines: [`${who}${parts.join("，")}（他的电脑 ${when} 上报）。没交接就移出，这些事项以后加人、移人都会受影响：请先请他在自己电脑的“设置 → 团队 → 离所交接”里交给同事。`],
     waive: true,
+    ack: "waive",
   };
 }
 

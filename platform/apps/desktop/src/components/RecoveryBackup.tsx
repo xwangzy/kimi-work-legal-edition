@@ -16,6 +16,7 @@ import { backupPlan, type StepState } from "../lib/device-status.ts";
 import { WaitBlock } from "./Loading.tsx";
 import { Icon } from "./Icons.tsx";
 import { countProgress } from "../lib/waiting.ts";
+import { RECOVERY_CHANGED, RECOVERY_CREATE } from "../lib/firm-root.ts";
 
 interface Created {
   code: string;
@@ -69,6 +70,8 @@ function useRecoveryBackup(onChanged?: () => void) {
       setBusy(false);
       void load();
       onChanged?.();
+      // 第 74 批 FX9（M2）：设置 → 团队里“律所根未备份 / 已于 x 备份”与开通后的提示卡重读
+      window.dispatchEvent(new Event(RECOVERY_CHANGED));
     }
   };
 
@@ -302,6 +305,16 @@ export function BackupTrack({ safe, onChanged }: { safe: { tone: "ok" | "warn" |
     if (kind === "folder") return needPath("auto") || void chooseFolder();
     return void runNow();
   };
+  // 第 74 批 FX9（M2）：律所根提示卡与设置 → 团队的“导出整机恢复包…”带过来时直接开始生成恢复包（同一条导出流程）
+  const doActionRef = useRef(doAction);
+  doActionRef.current = doAction;
+  useEffect(() => {
+    const on = () => {
+      if (!revoked) doActionRef.current("create");
+    };
+    window.addEventListener(RECOVERY_CREATE, on);
+    return () => window.removeEventListener(RECOVERY_CREATE, on);
+  }, [revoked]);
   const isOpen = (key: "create" | "verify" | "auto", state: StepState) => state === "now" || open === key;
   const pathField = (hint: string) =>
     dialogs ? null : (

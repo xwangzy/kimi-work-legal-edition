@@ -11,11 +11,13 @@
  */
 import { useEffect, useState } from "react";
 import { api, teamMatters, type ShareRelayStatus } from "../api.ts";
-import { carriedLine, dayOnly, relayExpiringText, renewPromptOf, shareRelayDoneText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
+import { carriedLine, dayOnly, relayExpiringText, renewPromptDue, renewPromptLines, renewPromptOf, shareRelayDoneText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
 import { Icon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { SettingRow } from "./SettingRow.tsx";
 import { notifyDataChanged } from "../lib/events.ts";
+import { scopedKey } from "../lib/profile-scope.ts";
+import { localDay } from "../lib/recovery-reminder.ts";
 import { useRoster } from "./TeamMatter.tsx";
 import "../styles-team-matters.css";
 
@@ -188,6 +190,23 @@ export function ShareRelayExpiring() {
  * 这次启动里已经弹过续期卡的身份（租户:成员）。只记在内存里（渲染存储门禁不收会话存储）：重新打开应用、换账号登录（内核重启、界面重载）即算新的一次启动 / 登录。
  */
 const promptedThisRun = new Set<string>();
+/** 第 74 批 FX9（M3）：续期卡上次自动弹出的本机日期（登记在 docs/privacy/residency.json）。 */
+const RENEW_PROMPT_DAY_KEY = "kwl.relay.renew-prompted";
+/** 上次自动弹出续期卡的本机日期（按账号档案分键；读写失败时只按这次启动记）。 */
+function readPromptDay(): string | null {
+  try {
+    return localStorage.getItem(scopedKey(RENEW_PROMPT_DAY_KEY));
+  } catch {
+    return null;
+  }
+}
+function writePromptDay(day: string): void {
+  try {
+    localStorage.setItem(scopedKey(RENEW_PROMPT_DAY_KEY), day);
+  } catch {
+    // 存不下：只按这次启动记
+  }
+}
 function promptSeen(key: string): boolean {
   return promptedThisRun.has(key);
 }
@@ -213,9 +232,12 @@ export function ShareRelayRenewPrompt() {
         if (!live || k?.member_role !== "firm_admin" || k?.workspace_kind === "personal") return;
         const key = `${k?.tenant_id ?? ""}:${k?.user_id ?? ""}`;
         if (promptSeen(key)) return;
+        // 第 74 批 FX9（M3）：每天最多自动弹一次（按本机日期记住；侧栏与团队页的提醒照旧）
+        if (!renewPromptDue(readPromptDay(), localDay())) return;
         const st = await teamMatters.shareRelayStatus();
         if (!live || !renewPromptOf(st)) return;
         markPromptSeen(key);
+        writePromptDay(localDay());
         setS(st);
         setOpen(true);
       })
@@ -226,7 +248,8 @@ export function ShareRelayRenewPrompt() {
   }, []);
   const p = renewPromptOf(s);
   if (!open || !s || !p) return null;
-  const lines = p.kind === "renew" ? shareRelayRenewLines(s.threshold ?? 1, p.second, p.expired, p.second ? s.pending : null) : shareRelayEnableLines(s.threshold ?? 1, p.second, p.second ? s.pending : null);
+  // 设计评分 P7-2：卡头已写“到期后暂停同步……”，列表里不再重复这一句
+  const lines = renewPromptLines(p.lead, p.kind === "renew" ? shareRelayRenewLines(s.threshold ?? 1, p.second, p.expired, p.second ? s.pending : null) : shareRelayEnableLines(s.threshold ?? 1, p.second, p.second ? s.pending : null));
   const carried = p.kind === "renew" ? carriedLine(s.carry_relaxations?.renew, p.expired ? "restore" : "renew") : carriedLine(s.carry_relaxations?.enable);
   const what = p.kind === "renew" ? "续期" : "开通";
   const go = async () => {

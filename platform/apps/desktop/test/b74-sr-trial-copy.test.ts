@@ -37,8 +37,11 @@ test("退出团队与离所交接：按有没有试用额度写去处；管理�
   assert.match(leaveHow({ back: false, studio: true, trial: true }), /^可以直接退出团队（退出后会为你开一个个人工作室，与团队完全隔离，带试用额度）/);
   assert.match(leaveHow({ back: false, studio: true, trial: false }), /与团队完全隔离；工作室没有 AI 额度，要用 AI 请购买套餐或联系中软）/);
   assert.match(offboardingSummary({ matters: [{} as any], pending: 0 }, { back: false, studio: true, trial: false }), /^都交接好了。.*没有 AI 额度，要用 AI 请购买套餐或联系中软/);
-  const four = removeLines("乙律师", true)[3]!;
-  assert.match(four, /他从没领过试用、且中软开放注册时工作室带试用额度，否则没有 AI 额度（要用 AI 须购买套餐或联系中软）/);
+  // 第 74 批 FX9（验收 A·P3-4、设计评分 P6-2）：按这个人写——云端给了就写结论，没给如实说看他以前领没领过试用
+  assert.match(removeLines("乙律师", true, { trial: true })[2]!, /个人工作室（带试用额度）/);
+  assert.match(removeLines("乙律师", true, { trial: false })[2]!, /个人工作室（没有 AI 额度，要用 AI 须购买套餐或联系中软）/);
+  assert.match(removeLines("乙律师", true)[2]!, /个人工作室（带不带试用额度看他以前领没领过试用）/);
+  assert.doesNotMatch(removeLines("乙律师", true, { trial: true })[2]!, /否则/, "不再是给管理员读的条件句");
   // 接线：退出团队与离所交接取 workspaces.list 的 person.exit_studio_trial
   const ts = src("components/TeamSpace.tsx");
   assert.match(ts, /const trial = typeof ws\.list\.person\?\.exit_studio_trial === "boolean" \? ws\.list\.person\.exit_studio_trial : null;/);

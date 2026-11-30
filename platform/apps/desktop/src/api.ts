@@ -423,8 +423,20 @@ export interface TodoRow extends TodoInput {
   created_at: string;
   done_at: string | null;
 }
+/** 第 74 批 FX9（A·P3-2）：我提交、被同事退回的成果。 */
+export interface ReturnedItem {
+  artifact_version_id: string;
+  matter_id: string;
+  filename: string;
+  kind: string;
+  returned_at: string | null;
+  returned_by_name: string | null;
+  note: string | null;
+}
+
 export interface DerivedTodo {
-  kind: "run_waiting" | "drafts_to_review" | "to_sign";
+  /** returned：第 74 批 FX9 我提交、被同事退回的成果。 */
+  kind: "run_waiting" | "drafts_to_review" | "to_sign" | "returned";
   goal: string;
   scenario: string | null;
   filename: string | null;
@@ -435,8 +447,10 @@ export interface DerivedTodo {
   artifact_version_id: string | null;
   count: number;
   at: string;
-  /** 第 74 批（D-327）：团队共享事项里交给我复核的同事姓名（本人提交的、个人事项没有；取不到名字为 null）。 */
+  /** 第 74 批（D-327）：团队共享事项里交给我复核的同事姓名（本人提交的、个人事项没有；取不到名字为 null）。returned：谁退回的。 */
   from_name?: string | null;
+  /** 第 74 批 FX9：退回时写的一句意见。 */
+  note?: string | null;
 }
 export interface TodoList {
   open: TodoRow[];
@@ -1476,7 +1490,11 @@ export const api = {
   approve: (artifactVersionId: string, body: { decision: "approved" | "rejected"; expected_sha256: string; checklist?: Record<string, unknown>; note?: string }) =>
     invoke<any>("review.approve", { artifact_version_id: artifactVersionId, ...body }),
   deliver: (body: { artifact_version_id: string; action: "download" | "external_send" | "archive"; audience?: string }) => invoke<any>("deliveries.create", body),
-  pending: () => invoke<{ pending: any[]; count: number }>("pending.list"),
+  /** returned：第 74 批 FX9（A·P3-2）我提交、被同事退回的成果（首页“某某退回了 1 份”）。 */
+  pending: () => invoke<{ pending: any[]; count: number; returned?: ReturnedItem[] }>("pending.list"),
+  /** 第 74 批 FX9（M6）：“同事交给你复核、退回你提交的成果时发系统通知”（只在本机；缺省开）。 */
+  notifyPrefs: () => invoke<{ review: boolean }>("notify_prefs.get"),
+  setNotifyPrefs: (body: { review: boolean }) => invoke<{ review: boolean }>("notify_prefs.set", body),
   /** 全局搜索（余项续复核 RC-A-05、RC-B-06/07）：内核里按标题找，只返回命中的几条。 */
   searchTitles: (q: string, labels: Record<string, string>) =>
     invoke<{
@@ -1815,6 +1833,7 @@ export const recovery = {
   pickPackageSave: () => window.zrKernel?.pickSave?.({ name: "Kimi Work 恢复包.kwlr" }) ?? Promise.resolve(null),
   createPackage: (o: { save_handle?: string; path?: string }) => invoke<any>("recovery.create_package", o),
   verifyPackage: (o: { file_handle?: string; file?: string; code: string }) => invoke<any>("recovery.verify_package", o),
+  /** firm_root（第 74 批 FX9，M2）：这台电脑是否持有律所根、最近一次导出进恢复包的时刻（本机记录）。 */
   backupStatus: () => invoke<any>("backup.status"),
   configureBackup: (o: { folder_handle?: string; dir?: string }) => invoke<any>("backup.configure", o),
   runBackup: () => invoke<any>("backup.run"),
@@ -2117,7 +2136,8 @@ export interface MatterMembersView {
    * 第 74 批（修复 FX5，A·P2-4）：这台电脑发起的负责人转让停在“等对方同步一次”、还没交完（本人仍是负责人）。
    * peer_synced = 这台电脑已收到过对方在这个事项里的改动（只作提示；交不交得完以点“继续交接”时为准）。没有时为 null；旧内核没有。
    */
-  transfer_pending?: { to_user: string; name: string | null; my_role_after: "editor" | "viewer"; at: string; peer_synced: boolean } | null;
+  /** departed：第 74 批 FX9（P3-1）交接对象已离开团队——这次交接作废（不能“继续交接”，只能撤销或改交给别人）。 */
+  transfer_pending?: { to_user: string; name: string | null; my_role_after: "editor" | "viewer"; at: string; peer_synced: boolean; departed?: boolean } | null;
   members: MatterMemberRow[];
   sync: MatterSync;
 }
@@ -2183,6 +2203,8 @@ export const matterMembers = {
    * state = waiting_sync：对方还没在这个事项里同步过自己的改动，停在这一步（本人仍是负责人）；再调一次即续做。
    */
   transferOwner: (matterId: string, toUser: string, myRoleAfter: "editor" | "viewer") => invoke<OwnerTransferResult>("matters.owner_transfer", { matter_id: matterId, to_user: toUser, my_role_after: myRoleAfter }),
+  /** 第 74 批 FX9（P3-2）：撤销停在“等对方同步一次”的负责人交接（不改同事名单）。 */
+  cancelTransfer: (matterId: string) => invoke<{ matter_id: string; cancelled: true; to_user: string; name: string | null; departed: boolean; to_still_owner: boolean }>("matters.owner_transfer_cancel", { matter_id: matterId }),
   /** 第 74 批（K-3）：把已离开团队的负责人从事项移出（内核要求中软已确认他离开、本机另有在用负责人；移出即换新密钥）。 */
   removeDeparted: (matterId: string, userId: string) => invoke<{ matter_id: string; removed: string; name?: string | null; lawyer_note?: string; note?: string }>("matters.members.remove", { matter_id: matterId, user_id: userId, confirm_departed: true }),
   /** 第 74 批（D-315）：由我接手同步管理（负责同步的同事已离开团队）。 */

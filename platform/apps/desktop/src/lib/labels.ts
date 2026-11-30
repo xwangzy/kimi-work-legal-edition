@@ -426,8 +426,12 @@ export function materialStateLabel(d: { quarantined_at?: string | null; quaranti
  * 新建事项“客户”一栏的占位说明（第 74 批 QB-4）：原先一律写“发给 AI 前会替换为代号”，但一般事项的公司名称按设计照常发送（第 02 篇 §8.3），
  * 客户是公司时这句话不实。按“怎么处理”（一般 / 敏感 / 客户要求不上云）分开写。
  */
-export function clientPlaceholder(confidentiality: string): string {
-  if (confidentiality === "strict") return "委托人（只在这台电脑上处理，不发给 AI）";
-  if (confidentiality === "high") return "委托人（自然人姓名和公司名称发给 AI 前都会换成代号）";
-  return "委托人（自然人姓名发给 AI 前会换成代号；公司名称照常发送）";
+export function clientHint(confidentiality: string): string {
+  if (confidentiality === "strict") return "只在这台电脑上处理，不发给 AI";
+  if (confidentiality === "high") return "自然人姓名和公司名称发给 AI 前都会换成代号";
+  return "自然人姓名发给 AI 前会换成代号；公司名称照常发送";
+}
+/** 第 74 批 FX9（设计评分 P8-1）：占位只留“委托人”（半宽输入框里长占位在 1440 与 960 都被截断），处理方式写在栏下（clientHint）。 */
+export function clientPlaceholder(_confidentiality?: string): string {
+  return "委托人";
 }

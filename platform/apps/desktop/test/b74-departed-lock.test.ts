@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validLock as kernelValidLock, LOCK_TEXT, LOCK_TEXT_DISABLED } from "../../../packages/kernel/src/services/departed-lock.ts";
 import { DEPARTED_LOCK_TEXT, DISABLED_LOCK_TEXT, leaveWhere, reloginView } from "../src/lib/account.ts";
-import { disableLines, removeLines } from "../src/lib/team-admin.ts";
+import { disableLines, removeDetails, removeLines } from "../src/lib/team-admin.ts";
 import { leftNoticeText } from "../src/lib/workspace.ts";
 
 const require = createRequire(import.meta.url);
@@ -206,9 +206,11 @@ test("界面：重新登录页、侧栏提示、移出与停用确认框都写�
   const rl = src("src/pages/Relogin.tsx");
   assert.match(rl, /locked: !!x\.departed_lock/);
   // 管理员侧：移出与停用确认框
-  const rm = removeLines("乙律师", true);
-  assert.equal(rm.length, 4, "按现有结构：仍是四条");
-  assert.equal(rm[1], "他电脑上的团队资料会锁定；30 天后在他电脑联网核对时自动清除，期间重新启用可恢复。他断网或改动本机文件时无法保证，离开前已复制走的内容也收不回。锁定期间管理员也看不到这些资料。");
+  // 第 74 批 FX9（设计评分 P6）：三条短句（他会怎样 / 团队资料 / 去处），断网与已复制走的细节收进折叠（removeDetails）
+  const rm = removeLines("乙律师", true, { handoverKnown: true });
+  assert.equal(rm.length, 3, "知道交接状态时三条");
+  assert.equal(rm[1], "他电脑上的团队资料会锁定；30 天后在他电脑联网核对时自动清除，期间重新启用可恢复。");
+  assert.equal(removeDetails()[0], "他断网或改动本机文件时无法保证清除，离开前已复制走的内容也收不回；锁定期间管理员也看不到这些资料。");
   assert.doesNotMatch(rm.join(""), /不会被删除/, "原“不会被删除”与 D-325 冲突，已改");
   assert.match(disableLines("乙律师")[0]!, /他电脑上的团队资料会锁定，重新启用后可继续使用。$/, "团队停用成员：只锁不清");
   assert.doesNotMatch(disableLines("乙律师").join(""), /清除/);

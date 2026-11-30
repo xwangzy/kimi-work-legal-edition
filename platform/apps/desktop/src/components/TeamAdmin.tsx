@@ -19,6 +19,7 @@ import {
   memberStatus,
   noSeatBanner,
   releaseSeatLine,
+  removeDetails,
   removeLines,
   ROLE_HINT,
   ROLE_ORDER,
@@ -333,7 +334,9 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
       {ask?.kind === "remove" &&
         (() => {
           // 第 74 批（D-316）：他的电脑上报的交接状态（旧云端不写）；还有没交接的 → 勾选的是“放弃交接”，云端记审计
+          // 第 74 批 FX9（M7、设计评分 P6）：计数为 0 且 24 小时内上报的不要求勾选；后果压成三条短句，细节折叠；工作室带不带试用按这个人写
           const ho = handoverLines(ask.m, nameOf(ask.m), data?.handover_supported);
+          const needAck = ho.ack !== "none";
           return (
             <Modal title={`把${nameOf(ask.m)}移出团队？`} onClose={() => setAsk(null)}>
               {ho.lines.length > 0 && (
@@ -342,19 +345,25 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
                 </p>
               )}
               <ul className="team-lines">
-                {removeLines(nameOf(ask.m), data?.exit_studio_supported).map((l, i) => (
+                {removeLines(nameOf(ask.m), data?.exit_studio_supported, { trial: ask.m.exit_studio_trial ?? null, handoverKnown: data?.handover_supported === true }).map((l, i) => (
                   <li key={i}>{l}</li>
                 ))}
               </ul>
-              <label className="team-ack">
-                <input type="checkbox" checked={ask.ack} onChange={(e) => setAsk({ ...ask, ack: e.target.checked })} />{" "}
-                {ho.waive ? "放弃交接：不等他交接就移出（记入本所操作记录）" : `${nameOf(ask.m)}已交接完，或团队决定不再等`}
-              </label>
+              <details className="quiet-details team-remove-more">
+                <summary>更多说明</summary>
+                {removeDetails().join("")}
+              </details>
+              {needAck && (
+                <label className="team-ack">
+                  <input type="checkbox" checked={ask.ack} onChange={(e) => setAsk({ ...ask, ack: e.target.checked })} />{" "}
+                  {ho.waive ? "放弃交接：不等他交接就移出（记入本所操作记录）" : `${nameOf(ask.m)}已交接完，或团队决定不再等`}
+                </label>
+              )}
               <div className="modal-actions">
                 <button className="btn-ghost btn-sm" autoFocus onClick={() => setAsk(null)}>
                   取消
                 </button>
-                <button className="btn-danger-solid btn-sm" disabled={!ask.ack || busy !== null} onClick={() => void run(`rm-${ask.m.aid}`, () => team.remove(ask.m.aid, ho.waive), `已把${nameOf(ask.m)}移出团队`)}>
+                <button className="btn-danger-solid btn-sm" disabled={(needAck && !ask.ack) || busy !== null} onClick={() => void run(`rm-${ask.m.aid}`, () => team.remove(ask.m.aid, ho.waive), `已把${nameOf(ask.m)}移出团队`)}>
                   {busy ? "正在移出…" : "移出团队"}
                 </button>
               </div>

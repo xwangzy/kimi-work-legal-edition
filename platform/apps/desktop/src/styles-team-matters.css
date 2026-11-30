@@ -180,3 +180,10 @@
 .share-sync { margin: 0 0 var(--sp-3); }
 .share-sync .btn-link { padding: 0; font-size: inherit; }
 .share-basis-note .btn-link { padding: 0; font-size: inherit; }
+/* 第 74 批 FX9（设计评分 P3）：负责人交接进行中——信息色；文字在左、按钮在右垂直居中；对方已离开时作废（警示色图标） */
+.mm-transfer { flex-wrap: nowrap; align-items: center; }
+.mm-transfer > svg { flex: none; width: 16px; height: 16px; color: var(--status-info-text); }
+.mm-transfer.is-void > svg { color: var(--status-warning-text); }
+.mm-transfer-text { flex: 1; min-width: 0; }
+.mm-transfer-acts { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); }
+@media (max-width: 1000px) { .mm-transfer { flex-wrap: wrap; } .mm-transfer-acts { margin-left: 24px; } }

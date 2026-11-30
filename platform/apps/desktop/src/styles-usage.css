@@ -274,3 +274,10 @@ a.pu-what:hover .pu-what-main { text-decoration: underline; text-underline-offse
 .pu-what.is-elsewhere { color: var(--text-secondary); }
 .pu-what.is-elsewhere .pu-what-main { font-weight: var(--fw-regular); }
 .pu-day-rows .pu-model { justify-self: end; color: var(--text-secondary); }
+
+/* 第 74 批 FX9（M5）：试用额度大约够做多少；（P18）没有 AI 额度时三格换成一张说明卡 */
+.pu-plan-cap { margin: 0 0 20px; font-size: var(--fs-caption); line-height: 1.6; color: var(--text-primary); }
+.pu-plan-cap .pu-k { display: block; margin-bottom: 2px; }
+.pu-noai { grid-area: facts; align-self: center; display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border-radius: var(--r-md); background: var(--bg-subtle); border: 1px solid var(--border-subtle); }
+.pu-noai b { font-size: var(--fs-body); font-weight: var(--fw-strong); color: var(--text-strong); }
+.pu-noai span { font-size: var(--fs-caption); line-height: 1.6; color: var(--text-secondary); }

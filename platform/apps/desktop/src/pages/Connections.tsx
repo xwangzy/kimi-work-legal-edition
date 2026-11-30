@@ -45,6 +45,7 @@ import { DocStyle } from "../components/DocStyle.tsx";
 import { WritingPrefs } from "../components/WritingPrefs.tsx";
 import { Select } from "../components/Select.tsx";
 import { SettingRow } from "../components/SettingRow.tsx";
+import { FirmRootRow } from "../components/FirmRootBackup.tsx";
 import { Icon } from "../components/Icons.tsx";
 import { ConnectionCheck, ConnectionResult } from "../components/ConnectionCheck.tsx";
 import { BusyLabel, KimiPulse } from "../components/Loading.tsx";
@@ -186,6 +187,41 @@ function SampleRow() {
   );
 }
 
+/** 第 74 批 FX9（M6）：“同事交给你复核、退回你提交的成果时通知我”开关（内核 notify_prefs，只在本机；缺省开）。 */
+function ReviewNoticeSwitch() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api
+      .notifyPrefs()
+      .then((r) => setOn(r.review))
+      .catch(() => setOn(null));
+  }, []);
+  if (on === null) return null;
+  const flip = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      setOn((await api.setNotifyPrefs({ review: !on })).review);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="notify-switch">
+      <span className="notify-switch-text">
+        <b>同事交给你复核、退回你提交的成果时通知我</b>
+        <span>通知只写“某某请你复核 1 份成果”，不写事项名称和内容。</span>
+      </span>
+      <button role="switch" aria-checked={on} aria-label="同事交给你复核、退回你提交的成果时通知我" className="switch" disabled={busy} onClick={() => void flip()} />
+      {err && <p className="activate-error">{err}</p>}
+    </div>
+  );
+}
+
 function GeneralTab({ version }: { version: string }) {
   const [zoom, setZoom] = useState(readUiZoom());
   const [theme, setTheme] = useState(readUiTheme());
@@ -231,8 +267,10 @@ function GeneralTab({ version }: { version: string }) {
         </SettingRow>
         {/* 标题“通知”（审计 1.2：原“提醒”与侧栏“期限提醒”撞名） */}
         <SettingRow label="通知" hint="有任务等你确认时，系统会通知你；通知里不写事项内容。">
+          {/* 第 74 批 FX9（M6）：同事交给你复核、退回你提交的成果时的系统通知（只写“某某请你复核 1 份成果”；可关） */}
+          <ReviewNoticeSwitch />
           <details className="quiet-details">
-            <summary>怎么关闭</summary>
+            <summary>怎么关闭全部通知</summary>
             在 Windows“设置 → 系统 → 通知”里关闭 Kimi Work 的通知。
           </details>
         </SettingRow>
@@ -822,6 +860,8 @@ function TeamTab({ ws, mySafety }: { ws: WorkspaceState; mySafety: string | null
                 <MemberDevicePolicy />
               </SettingRow>
             )}
+            {/* 第 74 批 FX9（M2）：持有律所根的电脑上常显“律所根未备份 / 已于 x 备份” */}
+            <FirmRootRow />
           </div>
           <PolicyTab key={policyKey} relayRowAbove />
         </section>

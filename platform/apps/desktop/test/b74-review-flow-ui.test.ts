@@ -59,7 +59,7 @@ test("交给谁复核：选项是负责人与可签发成员（写明角色）�
   assert.equal(defaultReviewer(flow({ candidates: [] })), null);
   assert.equal(defaultReviewer(null), null);
   assert.equal(submitLabel(f, "u_bing"), "交给丙律师复核");
-  assert.equal(submitLabel(flow({ candidates: [{ ...P("u_me", "我", true), role: "owner" }] }), "u_me"), "交给自己复核");
+  assert.equal(submitLabel(flow({ candidates: [{ ...P("u_me", "我", true), role: "owner" }] }), "u_me"), "自己复核签发", "FX9（P11-2）：缺省是自己时写“自己复核签发”");
   assert.equal(submitLabel(f, null), "提交复核");
   assert.equal(personName({ name: null, is_me: false }), "本所同事");
   assert.equal(personName({ name: "  ", is_me: false }), "本所同事");
@@ -121,7 +121,9 @@ test("复核页接线：团队共享事项走 review_flow（交给谁复核、�
   const rv = src("pages/Review.tsx");
   assert.match(rv, /teamReviewSteps\(data\.status, flow\) : reviewSteps\(data\.status\)/, "个人事项仍用 reviewSteps");
   assert.match(rv, /api\.submitReview\(data\.artifact_version_id, flow \? assignee : undefined\)/);
-  assert.match(rv, /"交给谁复核" : "改交给"/);
+  // 第 74 批 FX9（P11-1）：草稿“交给谁复核”在页头主按钮旁；待复核的“改交给”留在右栏
+  assert.match(rv, /aria-label="交给谁复核"[\s\S]{0,200}onChange=\{\(v\) => setReviewer\(v\)\}/);
+  assert.match(rv, /aria-label="改交给谁复核"/);
   assert.match(rv, /api\.reassignReview\(/);
   assert.match(rv, /api\.withdrawReview\(/);
   assert.match(rv, /note: returnNoteOf\(returnNote\)/);

@@ -899,6 +899,19 @@ export function renewPromptOf(s: ShareRelayStatus | null | undefined): { kind: "
 }
 
 /**
+ * 第 74 批 FX9（产品评分 M3、验收 A·P3-5）：续期卡每天最多自动弹一次——按本机日期记住（YYYY-MM-DD，localStorage 按账号档案分键）。
+ * 侧栏与团队页的提醒照旧。纯函数。
+ */
+export function renewPromptDue(lastDay: string | null | undefined, today: string): boolean {
+  return !lastDay || lastDay !== today;
+}
+
+/** 续期卡里的说明：卡头已写“到期后暂停同步、各人电脑上的内容不受影响”时，不再列同一句（设计评分 P7-2）。纯函数。 */
+export function renewPromptLines(lead: string, lines: readonly string[]): string[] {
+  return /暂停同步/.test(lead) ? lines.filter((l) => !/暂停同步/.test(l)) : [...lines];
+}
+
+/**
  * 上手清单团队版底注（D-310，A5 §6.3）：按事项范围如实说——只有我的在你电脑上，一起办的也在加进来的同事电脑上。纯函数。
  */
 export function guideScopeNote(): string {
@@ -951,18 +964,41 @@ export function transferResult(r: { state?: string; lawyer_note?: string; name?:
 
 /**
  * 第 74 批（修复 FX5，A·P2-4）：负责人转让停在“等对方同步一次”时，事项成员页常显的一行（重进页面也在）与“继续交接”。
- * 对方已同步过（本机收到过他在这个事项里的改动）时写“可以继续”；否则写清等谁、要他做什么、在那之前谁是负责人。纯函数。
+ * 对方已同步过（本机收到过他在这个事项里的改动）时写“可以继续”；否则写清等谁、要他做什么、在那之前谁是负责人。
+ * 第 74 批 FX9（设计评分 P3-1、P3-2）：交接对象已离开团队 → 这次交接作废（不给“继续交接”，给“撤销这次交接 / 改交给…”）；平时也能“撤销交接”。纯函数。
  */
-export function transferPendingLine(p: { name: string | null; my_role_after: "editor" | "viewer"; peer_synced: boolean } | null | undefined): { text: string; action: string } | null {
+export function transferPendingLine(
+  p: { name: string | null; my_role_after: "editor" | "viewer"; peer_synced: boolean; departed?: boolean } | null | undefined,
+): { text: string; action: string | null; cancel: string; retarget: boolean } | null {
   if (!p) return null;
   const who = (p.name ?? "").trim() && !/^usr_/.test(String(p.name)) ? String(p.name).trim() : "对方";
   const role = p.my_role_after === "viewer" ? "只看" : "一起办";
+  if (p.departed) return { text: `${who}已离开团队，这次交接没有完成；你仍是负责人。`, action: null, cancel: "撤销这次交接", retarget: true };
   return p.peer_synced
-    ? { text: `负责人还没交完：${who}的电脑已在这个事项里同步过，可以继续交接；交完后你改为“${role}”。在那之前你仍是负责人。`, action: "继续交接" }
+    ? { text: `负责人还没交完：${who}的电脑已在这个事项里同步过，可以继续交接；交完后你改为“${role}”。在那之前你仍是负责人。`, action: "继续交接", cancel: "撤销交接", retarget: false }
     : {
         text: `负责人还没交完：要等${who}的电脑在这个事项里同步一次自己的改动（例如导入一份材料或改一处内容），才能把同事之间同步的管理交给${who}；在那之前你仍是负责人。${who}做完后点“继续交接”。`,
         action: "继续交接",
+        cancel: "撤销交接",
+        retarget: false,
       };
+}
+
+/** 撤销交接之后的一句（第 74 批 FX9）：对方已被设为负责人的仍是负责人——如实说怎么改回。纯函数。 */
+export function transferCancelResult(r: { name?: string | null; departed?: boolean; to_still_owner?: boolean } | null | undefined): string {
+  const who = (r?.name ?? "").trim() && !/^usr_/.test(String(r?.name)) ? String(r!.name).trim() : "对方";
+  if (!r?.to_still_owner) return "已撤销这次交接：你仍是负责人。";
+  return r.departed
+    ? `已撤销这次交接：你仍是负责人。${who}已离开团队，可在他那一行“从事项移出…”。`
+    : `已撤销这次交接：你仍是负责人。${who}现在也是负责人，如不需要，可在他那一行改为“一起办”。`;
+}
+
+/** 事项成员行的角色字：交接进行中的交入方写“负责人 · 交接中”（设计评分 P3-3）；已离开的写“负责人 · 已离开团队”（P4-1）。纯函数。 */
+export function memberRoleText(m: { matter_role: string; departed?: boolean; user_id: string }, transferTo: string | null | undefined): string {
+  const base = matterRoleLabel(m.matter_role);
+  if (m.departed) return m.matter_role === "owner" ? "负责人 · 已离开团队" : "已离开团队";
+  if (transferTo && m.user_id === transferTo && m.matter_role === "owner") return "负责人 · 交接中";
+  return base;
 }
 
 /** 转让没成功的一句：旧内核没有这个方法时说更新；其余按团队共享事项的统一口径（名单拒 → 已不在团队里）。纯函数。 */

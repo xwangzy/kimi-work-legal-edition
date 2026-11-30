@@ -28,3 +28,6 @@
 .check-info .check-mark { background: transparent; color: var(--border-hover); }
 .review-actions { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border-subtle); }
 .review-signer { font-size: var(--fs-xs); line-height: 1.6; }
+/* 第 74 批 FX9（设计评分 P11-1）：页头主按钮旁的“交给谁复核” */
+.rv-assignee { min-width: 150px; max-width: 220px; }
+.rv-assignee-k { font-size: var(--fs-caption); color: var(--text-secondary); white-space: nowrap; }

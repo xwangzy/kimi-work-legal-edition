@@ -63,11 +63,29 @@ export function defaultReviewer(flow: Pick<ReviewFlowView, "candidates" | "defau
   return flow.candidates.some((c) => c.user_id === flow.default_assignee) ? flow.default_assignee : flow.candidates[0]!.user_id;
 }
 
-/** 主按钮的字：“交给乙复核” / “交给自己复核”。纯函数。 */
+/** 主按钮的字：“交给乙复核” / “自己复核签发”（第 74 批 FX9，设计评分 P11-2：原“交给自己复核”）。纯函数。 */
 export function submitLabel(flow: Pick<ReviewFlowView, "candidates"> | null | undefined, assignee: string | null): string {
   const c = flow?.candidates.find((x) => x.user_id === assignee);
   if (!c) return "提交复核";
-  return c.is_me ? "交给自己复核" : `交给${personName(c)}复核`;
+  return c.is_me ? "自己复核签发" : `交给${personName(c)}复核`;
+}
+
+/**
+ * 核对清单里的检查项去掉方法包内部的文件路径（第 74 批 FX9，设计评分 P11-3：“函件类型的必备要素（见 references/letter-types.md）齐全”）。
+ * 只删括注里的路径与单独露出的 *.md 路径，检查项本身的字不改（签发记录按原清单摘要核对）。纯函数。
+ */
+export function checkItemText(t: string): string {
+  return t
+    .replace(/[（(]\s*(?:见|参见|详见)?\s*[\w./-]*\.md\s*[）)]/g, "")
+    .replace(/(?:见|参见|详见)\s*[\w./-]+\.md/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/** 已签发 / 已发出后，原“签发前须处理”的那几条改说成签发时已知悉（第 74 批 FX9，设计评分 P11-4）。纯函数。 */
+export function signedBlockersText(blockers: readonly string[], signer: string | null): string | null {
+  if (blockers.length === 0) return null;
+  return `签发时已知悉：${blockers.join("；")}${signer ? `（${signer}）` : ""}`;
 }
 
 export interface FlowStep {
@@ -147,4 +165,14 @@ export function cannotSignText(flow: Pick<ReviewFlowView, "my_role" | "assignee"
 export function returnNoteOf(v: string): string | undefined {
   const s = v.replace(/\s+/g, " ").trim();
   return s ? [...s].slice(0, RETURN_NOTE_MAX).join("") : undefined;
+}
+
+/**
+ * 首页提示条里“被退回”的一句（第 74 批 FX9，验收 A·P3-2）：一份写“方承泽退回了 1 份”，几份同一人写“方承泽退回了 3 份”，几位同事写“3 份被退回”。纯函数。
+ */
+export function returnedNoticeText(items: readonly { returned_by_name: string | null }[]): string | null {
+  if (items.length === 0) return null;
+  const names = new Set(items.map((x) => x.returned_by_name?.trim() || ""));
+  const one = names.size === 1 ? [...names][0] : "";
+  return one ? `${one}退回了 ${items.length} 份` : `${items.length} 份被退回`;
 }
