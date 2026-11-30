@@ -1,0 +1,48 @@
+统一云端控制台已打包：/tmp/kwl-dist-console-ci
+  api.js                     13816 B  e7a822c3c9a2e4d2
+  app.js                     28178 B  76ca3afa38a284eb
+  auth.js                    13924 B  ebade8b2135d8d7d
+  console.css                92717 B  332a3cb76f055d6d
+  domain.js                  49462 B  dc785ea49a8d1eff
+  index.html                  7069 B  52ff7410e956ab1a
+  pages/alerts.js             2485 B  fcda271f159391d9
+  pages/billing.js           11689 B  12aeffd01ff64599
+  pages/devices.js            5935 B  93f76f0e4173c0bc
+  pages/firm-billing.js       4398 B  908ac36ddf404def
+  pages/firm-devices.js       8620 B  0602e9ed1cd27683
+  pages/firm-members.js      28632 B  d16f512f26a428c3
+  pages/firm-overview.js      9637 B  28dd858ab696a97c
+  pages/firm-usage.js        11006 B  46fb1246c7487574
+  pages/me-devices.js         9279 B  50b4e08116ef2be7
+  pages/me-overview.js       12165 B  979237698f3d3ca4
+  pages/me-security.js        6910 B  6b43c0aa3c5105b7
+  pages/overview.js          18969 B  ab432ed71a2598ac
+  pages/people.js            42487 B  35c2d1ed1d932f81
+  pages/plans.js             14880 B  1596df9e4aa6c4bd
+  pages/pricing.js           25908 B  0e24cbcd2a7709d1
+  pages/registration.js      53387 B  f3a09b2273f931fe
+  pages/routing.js           28281 B  5584436871ccae04
+  pages/staff.js             11018 B  371177b77025f54b
+  pages/system.js             5965 B  934f7cdfb4ddb9a0
+  pages/tenants.js          115266 B  7e6dd9edf926dce8
+  pages/usage.js             21354 B  36787cc1e10c3eed
+  reauth.js                   2501 B  1549bac4fce509da
+  seal-key.js                 6465 B  1af57381c7faae83
+  tokens.css                 20040 B  e6dc481378223d2c
+  ui.js                      62424 B  f6f929cb89cd01c3
+页内 CSP connect-src：'self' https://cp.ci.invalid:8443
+部署：把整个目录拷到 Web 服务器，另放 config.json（字段见 apps/console/config.example.json：control_plane_base、deployment、label）。
+✓ 控制面健康检查
+✓ 接口版本 /v1/meta：kwl-cp/2，注册策略 code
+✓ 首个系统管理员（引导文件 → 设置码设密码）：admin@kwl-local.example
+✓ 统一账号登录（网页）：会话 web
+✓ 登录入口不按来源拦（未列出的来源也能到达，但不回 CORS）：HTTP 401 auth_invalid
+✓ 人员身份 /v1/auth/me：角色 sysadmin
+✓ 平台运营接口 /v1/ops/overview
+✓ 没有会话的平台接口被拒
+✓ 网关健康检查
+✓ 网关拒绝没有席位令牌的模型请求
+✓ 控制台页面与运行配置
+
+冒烟通过：11 项
+console+smoke rc=0 2s

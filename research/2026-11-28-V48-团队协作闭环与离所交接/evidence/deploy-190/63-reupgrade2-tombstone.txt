@@ -1,0 +1,5 @@
+C throwaway members.sync deleted None None
+C main members.sync ok
+{"at":"2026-11-30T17:56:33.589Z","action":"matter_delete","member":"usr_b74firm2_admin","device":"dev_b74firm2_admin","control":"first","control_at":"2026-11-30T17:56:16.433Z","tid":"ten_b74firm2","mi
+journal lines: 5
+{"k":"deleted","mid":"mat_8f4f5b9b-a5bc-4ed2-9830-00350384e25d","at":"2026-11-30T17:56:33.589Z","by":"usr_b74firm2_admin

@@ -1,0 +1,1 @@
+{"features":["sms_send","phone_register","phone_reset","registration_invites","phone_login","phone_bind","account_switch","device_limit_unbind","device_name","usage_request_ids","device_signout","device_auto_enroll","workspaces","team_invites","team_member_auto_enroll","device_share_confirm","onboarding_state","catalog_epoch","team_roster"]}

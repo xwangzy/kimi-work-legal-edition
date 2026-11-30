@@ -1,0 +1,11 @@
+system server_version 1.8.0 clients {'min_version': '0.2.0'}
+plans [('standard', None), ('trial', None), ('no-ai', '离开团队后开的个人工作室：可登录、看本机内容；要用 AI 请购买套餐')]
+{
+ "b62_billing": {
+  "status": "native",
+  "at": "1970-01-01T00:00:00.000Z"
+ }
+}
+
+tenant {'tid': 'ten_b74firm2', 'edition': 'firm', 'status': 'active', 'seats_used': 3, 'devices': 3, 'root_enrolled': True}
+meta features 19 member_handover:false team_exit_studio:false departed_members:false

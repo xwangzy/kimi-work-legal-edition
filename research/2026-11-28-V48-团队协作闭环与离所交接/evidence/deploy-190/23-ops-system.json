@@ -1,0 +1,23 @@
+{
+ "deployment": "stg-b73-drill",
+ "server_version": "1.9.0",
+ "started_at": "2026-11-30T17:44:00.138Z",
+ "usage_book": {
+  "rows_loaded": 1,
+  "load_errors": 0
+ },
+ "roster": null,
+ "staff": {
+  "total": 3,
+  "active": 3,
+  "sysadmins": 1
+ },
+ "clients": {
+  "min_version": "0.2.0",
+  "team_min_version": "0.13.0"
+ },
+ "client_versions": {
+  "legacy": 16
+ },
+ "quota_counters": {}
+}

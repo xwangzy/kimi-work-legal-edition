@@ -1,0 +1,2 @@
+C relay {'deleted_by_owner': 0, 'relay_copy_missing': 0, 'matters': 2, 'stuck_errors': []}
+journal lines: 5

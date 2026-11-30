@@ -1,0 +1,10 @@
+{
+ "__error": {
+  "code": "validation",
+  "message": "席位令牌未取得或已失效（联网后自动续期）：经标准端点的推理与联网检索暂不可用。开放任务离不开模型：补齐后才能发起",
+  "detail": {
+   "start_blocked": true,
+   "block_kind": "policy"
+  }
+ }
+}

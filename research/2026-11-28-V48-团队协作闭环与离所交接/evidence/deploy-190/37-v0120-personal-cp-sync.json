@@ -1,0 +1,67 @@
+{
+ "report": {
+  "at": "2026-11-30T17:48:30.516Z",
+  "ok": true,
+  "steps": {
+   "register": "ok",
+   "pending_actions": "sent:0",
+   "license": "accepted",
+   "salt": "unchanged",
+   "directory": "unchanged",
+   "policy": "unchanged",
+   "connectors": "unchanged",
+   "seat": "valid",
+   "summaries": "pushed:0"
+  },
+  "ms": {
+   "register": 4,
+   "docs": 10,
+   "seat": 0,
+   "total": 14
+  }
+ },
+ "status": {
+  "mode": "control_plane",
+  "unconfigured": false,
+  "admin_threshold": 1,
+  "admin_threshold_pinned": true,
+  "policy": {
+   "source": "control_plane",
+   "version": 1,
+   "issued_at": "2026-11-28T05:19:10.485Z",
+   "expires_at": "2026-12-28T05:19:10.485Z",
+   "body": {
+    "max_mode": "default",
+    "auto_preauthorizations": [],
+    "fetch_allowlist_extra": [],
+    "l3a_standard_model": "deny"
+   },
+   "relaxations": [],
+   "signers": [],
+   "fallback_reason": null
+  },
+  "license": {
+   "state": "valid",
+   "edition": "team",
+   "seats": 3,
+   "expires_at": "2026-12-12T05:19:10.485Z"
+  },
+  "seat": {
+   "has_token": true,
+   "sid": "seat_ten_guqinghe_1",
+   "expires_at": "2026-12-04T17:48:23.000Z"
+  },
+  "directory": {
+   "version": 3,
+   "devices": 2,
+   "revoked_devices": 0,
+   "expires_at": "2026-12-30T17:48:30.619Z",
+   "stale": false
+  },
+  "connectors": [],
+  "exit_mode": null,
+  "key_changes": [],
+  "pending_actions": [],
+  "alerts": []
+ }
+}

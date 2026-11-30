@@ -1,0 +1,12 @@
+回滚到 6b3576c1e067
+
+added 14 packages in 82ms
+✓ control-plane：healthz 200，readyz 200
+✓ cp-signer：active（mTLS，只许控制面调用，不做 HTTP 探测）
+✓ gateway：healthz 200，readyz 200
+✓ relay：healthz 200，readyz 200
+✓ search：healthz 200，readyz 200
+回滚完成：v1.8.0
+ROLLBACK_RC=0
+  "version": "1.8.0",
+10-after-control-plane.conf

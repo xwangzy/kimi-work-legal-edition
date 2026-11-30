@@ -6,7 +6,7 @@
  * 只接受来自本机 vite 开发页（127.0.0.1:5173 / localhost:5173）且带开发桥令牌的请求（W1：审批、还原等接口在开发形态同样不能被其他网页调用）。
  */
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { createKernel } from "@zr-legal/kernel";
@@ -21,6 +21,16 @@ if (existsSync(`${contentRoot}content/keys/content-signing-dev.json`)) {
   for (const s of ["content/skills/build-skills.mjs", "content/tool-manifest/build-lock.mjs"]) execFileSync(process.execPath, [`${contentRoot}${s}`], { stdio: "inherit", cwd: contentRoot });
 }
 
+// 第 74 批（1.9.0 部署演练 P-4）：开发形态也上报客户端版本（取 package.json，与安装包同一口径）——否则 1.9.0 云端把团队工作空间里没报版本的电脑
+// 按低于 clients.team_min_version 处理（426 client_outdated），开发形态的律师端拿不到席位令牌与中继凭据
+if (!process.env.ZR_APP_VERSION) {
+  try {
+    const v = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version;
+    if (typeof v === "string") process.env.ZR_APP_VERSION = v;
+  } catch {
+    /* 取不到就不报（与旧行为相同） */
+  }
+}
 const PORT = Number(process.env.ZR_DEV_BRIDGE_PORT ?? 7720);
 let kernel = await createKernel();
 console.log(`[bridge] kernel up, localPort=${kernel.localPort}, workspace=${kernel.config.workspaceDir}`);

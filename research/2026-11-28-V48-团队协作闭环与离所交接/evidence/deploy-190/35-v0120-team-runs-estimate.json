@@ -1,0 +1,71 @@
+{
+ "estimate_id": "est_83535d7e-3302-4263-a4a6-b39c4b1d6002",
+ "scenario": "a1.agent_task",
+ "points": 20,
+ "breakdown": [
+  {
+   "item": "基础",
+   "points": 20
+  },
+  {
+   "item": "材料 ×0",
+   "points": 0
+  },
+  {
+   "item": "页数 ×0",
+   "points": 0
+  }
+ ],
+ "valid_seconds": 900,
+ "assumptions": [
+  "这类任务有单任务用量上限，到了会先停下来问你",
+  "因软件或服务出错没做完的不计入用量；你中途取消的，只计已经做完的部分"
+ ],
+ "points_display": "按实际用量计入本月额度（本月已用 0%）",
+ "data_where": {
+  "model_endpoint": "standard",
+  "consent_status": "not_required",
+  "collab_scope": "personal",
+  "data_flows": [
+   {
+    "key": "local",
+    "label": "案卷",
+    "text": "案卷只存这台电脑",
+    "when": "always"
+   },
+   {
+    "key": "ai_forward",
+    "label": "AI",
+    "text": "用 AI 时：任务用到的内容先把姓名、证件号、电话等换成代号，经中软转发给 Kimi 模型（月之暗面）；中软不保存内容",
+    "when": "on_ai_use"
+   }
+  ],
+  "subprocessors": {
+   "version": "sp-2026-11",
+   "items": [
+    {
+     "name": "中软国际",
+     "role": "云端转发，不保存内容"
+    },
+    {
+     "name": "月之暗面",
+     "role": "Kimi 模型推理"
+    }
+   ]
+  },
+  "bullets": [
+   "不会发送：席位令牌未取得或已失效（联网后自动续期）：经标准端点的推理与联网检索暂不可用"
+  ],
+  "bullet_kinds": [
+   "blocked"
+  ],
+  "preview": "不会发送：席位令牌未取得或已失效（联网后自动续期）：经标准端点的推理与联网检索暂不可用",
+  "warning": "席位令牌未取得或已失效（联网后自动续期）：经标准端点的推理与联网检索暂不可用。开放任务离不开模型：补齐后才能发起",
+  "start_blocked": true,
+  "block_kind": "policy",
+  "caps": {
+   "per_request_chars": 200000,
+   "per_task_chars": 1000000
+  }
+ }
+}

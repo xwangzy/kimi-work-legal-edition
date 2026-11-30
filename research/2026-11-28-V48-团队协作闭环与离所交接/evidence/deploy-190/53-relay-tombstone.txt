@@ -1,0 +1,3 @@
+{"k":"deleted","mid":"mat_8f4f5b9b-a5bc-4ed2-9830-00350384e25d","at":"2026-11-30T17:56:33.589Z","by":"usr_b74firm2_admin","statement":"{\"p\":{\"v\":\"kwl-member-event/1\",\"tenant\":\"ten_b74firm2\",\"matter_id\":\"mat_8f4f5b9b-a5bc-4ed2-9830-00350384e25d\",\"kind\":\"deleted\",\"prev\":[\"6c2b2888
+journal lines: 4
+{"at":"2026-11-30T17:56:33.589Z","action":"matter_delete","member":"usr_b74firm2_admin","device":"dev_b74firm2_admin","control":"first","control_at":"2026-11-30T17:56:16.433Z","tid":"ten_b74firm2","mid":"mat_8f4f5b9b-a5bc-4ed2-9830-00350384e25d","removed_bytes

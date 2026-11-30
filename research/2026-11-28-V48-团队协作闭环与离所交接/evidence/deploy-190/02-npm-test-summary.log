@@ -1,0 +1,11 @@
+ℹ tests 532
+ℹ suites 5
+ℹ pass 530
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 98643.799917
+ℹ todo 0
+ℹ duration_ms 98643.799917
+npm test rc=0 99s

@@ -1,0 +1,8 @@
+boot: 2026-12-01 01:44:37
+active active active active active 
+NRestarts=0
+2026-12-01T01:44:41+08:00 lima-kwl-deploy systemd[1]: Started kwl@control-plane.service - Kimi Work 法律版云端服务 control-plane.
+2026-12-01T01:44:41+08:00 lima-kwl-deploy systemd[1]: Started kwl@relay.service - Kimi Work 法律版云端服务 relay.
+2026-12-01T01:44:42+08:00 lima-kwl-deploy node[831]: [cloud-serve] 告警：已允许短信 dry-run（验证码随应答返回、不发短信）——只用于测试与联调部署
+2026-12-01T01:44:42+08:00 lima-kwl-deploy node[831]: [cloud-serve] control-plane 已就绪（https 0.0.0.0:8443）
+2026-12-01T01:44:44+08:00 lima-kwl-deploy node[834]: [cloud-serve] relay 已就绪（https 0.0.0.0:8446）

@@ -1,0 +1,11 @@
+{'tid': 'ten_b74firm2', 'edition': 'firm', 'status': 'active', 'seats_used': 3, 'member_count': 3, 'devices': 3, 'root_enrolled': True}
+{'tid': 'ten_b74firm', 'edition': 'firm', 'status': 'active', 'seats_used': 3, 'member_count': 3, 'devices': 7, 'root_enrolled': True}
+ten_b74firm journal=3 deleted=none
+ten_b74firm2 journal=2 deleted=none
+ten_ab73drill journal=4 deleted=none
+kwl-cert-renew.service
+kwl-cert-renew.timer
+kwl@.service
+kwl@.service.d
+no relay dropin
+no clients section

@@ -1,0 +1,13 @@
+6b3576c1e067e0064664f9f04a838e85b3e5fb59
+回滚到 6b3576c1e067
+
+added 14 packages in 134ms
+✓ control-plane：healthz 200，readyz 200
+✓ cp-signer：active（mTLS，只许控制面调用，不做 HTTP 探测）
+✓ gateway：healthz 200，readyz 200
+✓ relay：healthz 200，readyz 200
+✓ search：healthz 200，readyz 200
+回滚完成：v1.8.0
+ROLLBACK_RC=0
+6b3576c sync: 自 monorepo 8006a4b972af（含未提交改动） 导出（kwl-cp/2）
+  "version": "1.8.0",

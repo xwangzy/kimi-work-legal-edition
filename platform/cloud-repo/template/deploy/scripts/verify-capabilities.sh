@@ -14,7 +14,7 @@ port=$(jget "$cfg" listen.port)
 meta=$(curl -sSk --max-time 5 "https://127.0.0.1:$port/v1/meta" 2>/dev/null || true)
 [ -n "$meta" ] || { echo "✖ 控制面 /v1/meta 没有应答（https://127.0.0.1:$port）"; exit 2; }
 bad=0
-for f in device_auto_enroll device_signout account_switch workspaces team_invites team_member_auto_enroll onboarding_state catalog_epoch device_share_confirm team_roster; do
+for f in device_auto_enroll device_signout account_switch workspaces team_invites team_member_auto_enroll onboarding_state catalog_epoch device_share_confirm team_roster member_handover team_exit_studio departed_members; do
   if printf '%s' "$meta" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.exit((j.features||[]).includes(process.argv[1])?0:1)})' "$f"; then echo "✓ $f"; else echo "✖ 缺 $f"; bad=1; fi
 done
 

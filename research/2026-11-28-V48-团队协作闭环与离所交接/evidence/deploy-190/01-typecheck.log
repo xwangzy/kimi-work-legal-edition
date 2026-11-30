@@ -1,0 +1,5 @@
+
+> kimi-work-legal-cloud@1.9.0 typecheck
+> tsc -b tsconfig.check.json
+
+typecheck rc=0 2s
