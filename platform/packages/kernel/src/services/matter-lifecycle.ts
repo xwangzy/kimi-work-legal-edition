@@ -283,6 +283,8 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM matter_token_sync_state WHERE matter_id = ?`, [matterId]);
     // 第 74 批（D-324）：共享依据（说明与出处可能含当事人名称；签名审计里只有依据类型与摘要）
     d.db.run(`DELETE FROM matter_share_basis WHERE matter_id = ?`, [matterId]);
+    // 第 74 批（FX5）：团队共享事项的客户授权记录（出处可能含当事人名称）
+    d.db.run(`DELETE FROM matter_ai_authorizations WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_parties WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_suspect_reviews WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM document_roles WHERE matter_id = ?`, [matterId]);
@@ -468,9 +470,13 @@ function localCopyCopies(inventory: Record<string, number>, backupConfigured: bo
   const owner = why === "owner_deleted";
   return [
     { where: "本机（本设备）", status: "deleted", note: "这台电脑上的本事项副本已删除：密钥包裹（密码学擦除）、材料块、解析文本、令牌表、成果正文与 Agent 会话及工作区；审计与签名事件链保留元数据" },
-    owner
-      ? { where: "负责人与其他同事的电脑", status: "kept", note: "负责人已删除这个事项；其他同事电脑上若还留着副本，由他们自己删除" }
-      : { where: "负责人与其他同事的电脑", status: "kept", note: "你已被负责人移出这个事项：事项在负责人与其他同事那边照旧，这次只删了你这台电脑上的副本" },
+    // 第 74 批（修复 FX5，A·P2-5）：负责人已删除时如实写——负责人那份已删（原来写“负责人与其他同事的电脑 保留”），其他同事电脑上留着的由他们自己删
+    ...(owner
+      ? [
+          { where: "负责人的电脑", status: "deleted" as const, note: "负责人已删除这个事项（这台电脑核验过负责人签名的删除声明）" },
+          { where: "其他同事的电脑", status: "pending" as const, note: "负责人已删除这个事项；其他同事电脑上若还留着副本，由他们自己删除" },
+        ]
+      : [{ where: "负责人与其他同事的电脑", status: "kept" as const, note: "你已被负责人移出这个事项：事项在负责人与其他同事那边照旧，这次只删了你这台电脑上的副本" }]),
     owner
       ? { where: RELAY_COPY_WHERE, status: "deleted", note: `负责人删除这个事项时已删掉中软上的加密副本（这台电脑核验过负责人签名的删除声明），${RELAY_DELETE_WINDOW}。${RELAY_DELETE_LIMITS}` }
       : { where: RELAY_COPY_WHERE, status: "kept", note: "中继上的密文属于这个事项，由负责人那边管理；这台电脑已不是读者，拿不到此后的内容" },

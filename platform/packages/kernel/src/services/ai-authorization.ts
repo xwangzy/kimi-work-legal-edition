@@ -142,20 +142,34 @@ export interface AuthorizationRecordEntry {
   recorded_at: string;
 }
 
-/** 事项的授权记录历史（新的在前）。只读审计表；内核接口与事项归档共用。 */
+/**
+ * 事项的授权记录历史（新的在前）。只读审计表与团队共享事项的签名授权记录（matter_ai_authorizations，第 74 批 FX5）；内核接口与事项归档共用。
+ * 团队共享事项里同事记录、经核验收下的授权记录（记了依据类型的那些）一并列出；同一次记录（审计 detail 带签名记录编号，第 74 批 FX5 起团队共享事项的每次记录）只列一次；本机没收下的签名记录对应的审计行不列。
+ */
 export function authorizationHistory(db: { all<T>(sql: string, params?: unknown[]): T[] }, matterId: string): AuthorizationRecordEntry[] {
   const out: AuthorizationRecordEntry[] = [];
+  const covered = new Set<string>();
+  const signed = db.all<{ record_id: string; basis: string; basis_source: string; basis_ref: string; basis_notice_version: string | null; recorded_by: string; recorded_at: string }>(
+    `SELECT record_id, basis, basis_source, basis_ref, basis_notice_version, recorded_by, recorded_at FROM matter_ai_authorizations WHERE matter_id = ? AND basis_source IS NOT NULL AND basis_ref IS NOT NULL`,
+    [matterId],
+  );
+  const signedIds = new Set(signed.map((r) => r.record_id));
   for (const r of db.all<{ actor_id: string; detail_hash: string | null; created_at: string }>(
     `SELECT actor_id, detail_hash, created_at FROM audit_events WHERE action = ? AND object_kind = 'matter' AND object_id = ? ORDER BY audit_event_id DESC`,
     [AUTHORIZATION_AUDIT_ACTION, matterId],
   )) {
-    let d: { basis_source?: unknown; basis_ref?: unknown; basis_notice_version?: unknown; basis?: unknown; scope?: unknown; data_flows?: unknown } | null = null;
+    let d: { basis_source?: unknown; basis_ref?: unknown; basis_notice_version?: unknown; basis?: unknown; scope?: unknown; data_flows?: unknown; record_id?: unknown } | null = null;
     try {
       d = JSON.parse(String(r.detail_hash ?? ""));
     } catch {
       d = null;
     }
     if (!d || typeof d.basis_ref !== "string") continue;
+    // 带签名记录编号的审计行以签名记录为准：本机收下了这条记录才列（用审计行——它另带记录时的范围与去向），没收下的（核验不通过、还在等）不列
+    if (typeof d.record_id === "string") {
+      if (!signedIds.has(d.record_id)) continue;
+      covered.add(d.record_id);
+    }
     out.push({
       basis_source: String(d.basis_source ?? ""),
       basis_ref: d.basis_ref,
@@ -167,7 +181,20 @@ export function authorizationHistory(db: { all<T>(sql: string, params?: unknown[
       recorded_at: r.created_at,
     });
   }
-  return out;
+  if (signed.length === covered.size) return out;
+  for (const r of signed) {
+    if (covered.has(r.record_id)) continue;
+    let basis: Record<string, string> | null = null;
+    try {
+      const b = JSON.parse(r.basis) as unknown;
+      basis = b && typeof b === "object" ? (b as Record<string, string>) : null;
+    } catch {
+      basis = null;
+    }
+    out.push({ basis_source: r.basis_source, basis_ref: r.basis_ref, basis_notice_version: r.basis_notice_version ?? "", basis, scope: "team", data_flows: null, recorded_by_id: r.recorded_by, recorded_at: r.recorded_at });
+  }
+  // 两处来源合并后按记录时刻排（新的在前）；同一时刻保持原顺序
+  return out.map((e, i) => ({ e, i, t: Date.parse(e.recorded_at) || 0 })).sort((a, b) => b.t - a.t || a.i - b.i).map((x) => x.e);
 }
 
 /** 事项的授权记录是否按旧的次处理者清单（版本非空且当前清单覆盖不了；第 74 批 D-323：旧团队清单视为已覆盖）。版本为空（此前的事项、未记来源）不算。 */

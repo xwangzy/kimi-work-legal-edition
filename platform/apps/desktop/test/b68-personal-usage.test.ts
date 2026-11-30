@@ -19,7 +19,7 @@ const OWN = { used_ratio: 0.6178, denominator: "seat_quota" as const, enforced: 
 const q = (over: Partial<QuotaStatus> = {}, firm: Partial<NonNullable<QuotaStatus["firm"]>> = {}): QuotaStatus =>
   ({
     mode: "control_plane",
-    plan: { id: "trial", label: "试用", note: "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 3 单，问答可用数百次", period: "month", burst: { hours: 5, pct: 50 }, models: ["K3", "K3 高速", "K2.6"] },
+    plan: { id: "trial", label: "试用", note: "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 2～3 单，问答可用数百次", period: "month", burst: { hours: 5, pct: 50 }, models: ["K3", "K3 高速", "K2.6"] },
     unit: "cny",
     period: PERIOD,
     firm: { used_ratio: 0.3089, remaining_ratio: 0.6911, in_flight_ratio: 0, paused: null, cap_pct: null, boost_pct: 100, legacy_used_ratio: null, used: null, total: null, seats: 1, ...firm },
@@ -102,10 +102,10 @@ test("明细“计入额度”折到大数字的分母：真实租户 own 0.6178
 });
 
 test("套餐说明去掉金额与原始计数；倒计时、“今天”刻度与按日分组按北京时间", () => {
-  // 第 74 批（D-322）：缺省说明按实测口径（审合同含修订稿约 3 单，问答可用数百次）
-  assert.equal(planNoteText("自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 3 单，问答可用数百次"), "自助注册试用 14 天，审合同（含修订稿）约 3 单，问答可用数百次");
-  assert.equal(planNoteText("自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 3 单，问答可用数百次"), "自助注册试用 14 天，审合同（含修订稿）约 3 单，问答可用数百次");
-  assert.equal(planNoteText("每席位每月 1.25 亿 token，审合同（含修订稿）约 23 单，问答可用数千次"), "每席位每月，审合同（含修订稿）约 23 单，问答可用数千次");
+  // 第 74 批（D-322）：缺省说明按实测口径（审合同含修订稿约 2～3 单，问答可用数百次；修复 FX5 按两次实测写区间）
+  assert.equal(planNoteText("自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 2～3 单，问答可用数百次"), "自助注册试用 14 天，审合同（含修订稿）约 2～3 单，问答可用数百次");
+  assert.equal(planNoteText("自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 2～3 单，问答可用数百次"), "自助注册试用 14 天，审合同（含修订稿）约 2～3 单，问答可用数百次");
+  assert.equal(planNoteText("每席位每月 1.25 亿 token，审合同（含修订稿）约 14～23 单，问答可用数千次"), "每席位每月，审合同（含修订稿）约 14～23 单，问答可用数千次");
   assert.equal(planNoteText("自助注册试用 14 天，84 元额度（按价目计），约 10 单常规任务"), "自助注册试用 14 天，约 10 单常规任务", "线上旧说明照原样去金额（由运维改说明）");
   assert.equal(planNoteText("每月 84 元额度（按价目计）"), "每月");
   assert.equal(planNoteText(null), "");

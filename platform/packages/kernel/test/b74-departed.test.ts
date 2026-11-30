@@ -27,7 +27,8 @@ import { parsePublicKeyMap } from "@zr-legal/firm-trust";
 import { generateDeviceKeys, generateFirmRoot } from "@zr-legal/keys";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { collectRecoveryContent, openRecoveryPackage, sealRecoveryPackage, type RecoveryContent } from "../src/services/recovery-package.ts";
-import { writeRosterCache } from "../src/services/team-roster.ts";
+import { readRosterCache, writeRosterCache } from "../src/services/team-roster.ts";
+import { keysDirOf } from "../src/devices.ts";
 
 /** 律师层的话不讲这些词（D-310）。 */
 const JARGON = /中继|控制成员|纪元|包裹|证书|成员链/;
@@ -227,6 +228,19 @@ test("D-313：甲被移出团队——提醒列出、事项成员标已离开且
   await call(kB, "team.members.remove", { aid: aidA });
   // 先只更新名单（签名目录还没取）：收紧照样生效
   assert.equal((await call(kB, "team.roster")).members.find((m: any) => m.user_id === userA)?.status, "removed");
+  {
+    // 修复 FX5（真实端到端验收 A·P2-3）：本机磁盘上的名单缓存还是旧的（没打开过团队页的负责人电脑上常见）——提醒与事项成员页同一来源，照样列出已离开的负责人
+    const kd = keysDirOf(kB.config.workspaceDir);
+    const tid = kB.identity.tenantId;
+    const fresh = readRosterCache(kd, tid)!;
+    writeRosterCache(kd, tid, fresh.members.map((m) => (m.user_id === userA ? { ...m, status: "active" as const } : m)));
+    try {
+      const d = (await call(kB, "members.departed_in_matters")).items.find((x: any) => x.user_id === userA && x.matter_id === mid);
+      assert.deepEqual([d?.reason, d?.matter_role, d?.confirmed], ["removed", "owner", false], JSON.stringify(d));
+    } finally {
+      writeRosterCache(kd, tid, fresh.members);
+    }
+  }
   cloud!.setControlPlaneAvailable(false);
   try {
     const l0 = await call(kB, "matters.members.list", { matter_id: mid });

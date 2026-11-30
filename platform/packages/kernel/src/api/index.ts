@@ -75,6 +75,7 @@ import { upstreamTransport, type KernelGate } from "../egress/kernel-gate.ts";
 import { applyStructuredPatches, registerCleanCopy } from "../services/structured-patch.ts";
 import { authorizationStateOf, basisCompleteOf, dataLevelOf, parseBasis, BASIS_KEYS } from "../egress/gate-host.ts";
 import { egressRecordForeign, localEgressSql } from "../services/egress-origin.ts";
+import { recordAuthorization, sameAuth } from "../services/authorization-sync.ts";
 import { currentShareBasis, insertShareBasis, normalizeShareBasis, SHARE_BASIS_AUDIT_ACTION, shareBasisAuditDetail, shareBasisHistory, shareBasisViewOf, type ShareBasisInput, type ShareBasisView } from "../services/share-basis.ts";
 import { AI_NOTICE_VERSION, AI_SUBPROCESSORS, AUTHORIZATION_AUDIT_ACTION, BASIS_SOURCES, NEEDS_REF_REASON, authorizationHistory, dataFlowsFor, noticeCovered, noticeVersionFor, NOTICE_RECONFIRM_REASON, normalizeRef, subprocessorsFor, type BasisSource, type DataFlowEntry } from "../services/ai-authorization.ts";
 import type { EgressApprovalStore } from "../services/egress-approvals.ts";
@@ -714,9 +715,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 依据类型、出处原文（≤200 字）、次处理者清单版本、四项；记录人与时间即审计行的 actor_id 与 created_at。
    * 出处是“委托合同第 X 条”这类文字，不是案件内容，可以明文留存；审计表只增不改（随签名链、事项同步与归档 ledger 一起走）。
    */
-  function auditAuthorization(id: Identity, matterId: string, rec: { source: BasisSource; ref: string; notice: string }, basisJson: string | null, scope: string | null | undefined): void {
+  function auditAuthorization(id: Identity, matterId: string, rec: { source: BasisSource; ref: string; notice: string }, basisJson: string | null, scope: string | null | undefined, recordId: string | null = null): void {
     // 第 73 批（P2-3）：授权记录里落下记录时的事项范围与数据去向（团队共享事项：同事电脑、中软加密副本）
-    const detail = canonicalJson({ v: 1, basis_source: rec.source, basis_ref: rec.ref, basis_notice_version: rec.notice, basis: parseBasis(basisJson), scope: scope === CollabScope.team ? "team" : "personal", data_flows: dataFlowsOf(matterId, scope) });
+    // 第 74 批（FX5）：团队共享事项另带同时写下的签名授权记录编号（授权历史按它去重：同一次记录不在同事电脑上出现两次）
+    const detail = canonicalJson({ v: 1, basis_source: rec.source, basis_ref: rec.ref, basis_notice_version: rec.notice, basis: parseBasis(basisJson), scope: scope === CollabScope.team ? "team" : "personal", data_flows: dataFlowsOf(matterId, scope), ...(recordId ? { record_id: recordId } : {}) });
     audit(db, id, AUTHORIZATION_AUDIT_ACTION, "matter", matterId, detail, keyctx);
   }
 
@@ -1113,8 +1115,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       });
       audit(db, id, "matter.create", "matter", matterId, plan || basisSource ? sha256Hex(JSON.stringify({ ...(plan ? { template: plan.template.id, todos: todosAdded, deadline: !!plan.deadline } : {}), ...(basisRec ? { basis_source: basisRec.source, basis_notice_version: basisRec.notice, has_ref: !!basisRec.ref } : {}) })) : undefined, keyctx);
       for (const a of added) audit(db, id, "matter.member_add", "matter", matterId, a.user_id, keyctx);
+      // 第 74 批（FX5，A·P2-1）：团队共享事项的客户授权另记一条签名的授权记录（随同步，同事电脑按它显示与判定）
+      const authRec = scope === CollabScope.team && basisJson ? recordAuthorization({ db, keyctx, tenantId: id.tenantId }, { matterId, userId: id.userId }) : null;
       // D-225：授权记录明文留痕（只增不改）
-      if (basisRec) auditAuthorization(id, matterId, basisRec, basisJson, scope);
+      if (basisRec) auditAuthorization(id, matterId, basisRec, basisJson, scope, authRec?.record_id ?? null);
       if (shareBasisIn) auditShareBasis(id, matterId);
       // 事项匿名摘要（阶段 6；经控制面下发网关做二次检查，收敛 D-20）：只有匿名编号与数据级别、端点、依据是否齐备
       deps.governance?.enqueueSummary(matterId);
@@ -1173,6 +1177,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         `SELECT object_id, actor_id, created_at FROM audit_events WHERE tenant_id = ? AND action = ? AND object_kind = 'matter' ORDER BY audit_event_id`,
         [id.tenantId, AUTHORIZATION_AUDIT_ACTION],
       )) lastAuth.set(r.object_id, { at: r.created_at, by: r.actor_id });
+      // 第 74 批（FX5，A·P2-1）：团队共享事项里同事记录、经核验收下的授权记录（审计事件可能没同步到）
+      for (const r of db.all<{ matter_id: string; recorded_by: string; recorded_at: string }>(
+        `SELECT a.matter_id, a.recorded_by, a.recorded_at FROM matter_ai_authorizations a JOIN matters m ON m.matter_id = a.matter_id WHERE m.tenant_id = ? AND a.basis_source IS NOT NULL ORDER BY a.recorded_at`,
+        [id.tenantId],
+      )) {
+        const cur = lastAuth.get(r.matter_id);
+        if (!cur || Date.parse(r.recorded_at) > Date.parse(cur.at)) lastAuth.set(r.matter_id, { at: r.recorded_at, by: r.recorded_by });
+      }
       // 列表同样经 matterOut：数据级别（L2/L3a/L3b）、四项依据与全部化名常显（第 03 篇 §4.1；复核 S5-A05）
       return {
         matters: rows.map((m: any) => ({
@@ -1468,9 +1480,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 审计只记变更了哪些字段（当事人名称等低熵内容不进摘要；同阶段 4 审查 S4-14 口径）
       // 只改端点触发的四项依据自动改写同样记入审计（复核 A 第二次复核建议）
       audit(db, id, "matter.update", "matter", matter.matter_id, sha256Hex(JSON.stringify({ fields: Object.keys(body).sort(), ...(basisReopened ? { basis_reopened: "subprocessor" } : {}), ...(basisSourceNext ? { basis_source: basisSourceNext.v?.source ?? null, basis_notice_version: basisSourceNext.v?.notice ?? null } : {}) })), keyctx);
-      const after = db.get<any>(`SELECT * FROM matters WHERE matter_id = ?`, [matter.matter_id]);
+      let after = db.get<any>(`SELECT * FROM matters WHERE matter_id = ?`, [matter.matter_id]);
+      // 第 74 批（FX5，A·P2-1）：团队共享事项的客户授权改动了（记录、重新确认、改四项、撤回）——记一条签名的授权记录，随同步给同事电脑
+      const authRec = after?.collab_scope === CollabScope.team && !sameAuth(matter, after) ? recordAuthorization({ db, keyctx, tenantId: id.tenantId }, { matterId: matter.matter_id, userId: id.userId }) : null;
+      if (authRec) after = db.get<any>(`SELECT * FROM matters WHERE matter_id = ?`, [matter.matter_id]);
       // D-225：每次记录或重新确认授权都追加一条明文记录（历史不覆盖）
-      if (basisSourceNext?.v) auditAuthorization(id, matter.matter_id, basisSourceNext.v, after?.basis ?? null, after?.collab_scope ?? scopeAfter);
+      if (basisSourceNext?.v) auditAuthorization(id, matter.matter_id, basisSourceNext.v, after?.basis ?? null, after?.collab_scope ?? scopeAfter, authRec?.record_id ?? null);
       if (shareBasisIn) auditShareBasis(id, matter.matter_id);
       return {
         matter: matterOut(after),
@@ -5189,6 +5204,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 第 74 批（D-315）：同步管理由一位已离开团队的同事负责时，在册负责人可以接手（confirmed = 签名的离开名单；只有名单说离开时先同步一次再接手）。
       // D-330 第 1 条：“他的电脑全部停用”不再算（中软那边同样不认：在职的人换电脑时同事不能抢走同步管理）
       const ctlGone = !!foreign && foreign !== "~" && foreign !== "?" && gone.has(foreign);
+      // 第 74 批（修复 FX5，A·P2-4）：负责人转让停在“等对方同步一次”（本机发起、还没交完）：成员页持续显示状态行与“继续交接”
+      const transferPending = team && isOwner && !removedMe ? transferPendingOf(matter.matter_id, id, roster) : null;
       const takeover =
         team && isOwner && ctlGone && !removedMe
           ? { available: true, controller_user_id: foreign!, controller_name: realNameOf(foreign!, id.tenantId), confirmed: !!gone.get(foreign!)?.confirmed }
@@ -5206,6 +5223,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         relay_copy_missing: team && relayCopyMissing(matter.matter_id),
         relay_controller: deps.shareRelay?.controllerOf(matter.matter_id) ?? null,
         takeover,
+        transfer_pending: transferPending,
         members,
         sync: syncStateOf(matter.matter_id, team),
       };
@@ -5468,7 +5486,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         }
       }
       if (control === "waiting_sync") {
-        audit(db, id, "matter.owner_transfer_waiting", "matter", mid, to, keyctx);
+        // 第 74 批（修复 FX5，A·P2-4）：记下交给谁、交出后自己是什么——事项成员页据此持续显示“还没交完”与“继续交接”（transferPendingOf）
+        audit(db, id, "matter.owner_transfer_waiting", "matter", mid, canonicalJson({ to, after }), keyctx);
         return {
           matter_id: mid,
           to_user: to,
@@ -5787,7 +5806,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       };
     },
     // 团队事项里电脑已全部停用、但还在事项里的成员（复核 R15A-05）：负责人电脑上提醒移出（移出会换新密钥，他拿不到此后的新内容）
-    "members.departed_in_matters": (_p, id) => {
+    "members.departed_in_matters": async (_p, id) => {
+      // 第 74 批（修复 FX5，真实端到端验收 A·P2-3）：与事项成员页（matters.members.list）同一来源——同事名单两分钟内取过的直接用、否则现取，
+      // 取不到用缓存。原来只读磁盘上的名单缓存：没打开过团队页的负责人电脑上缓存是旧的，事项成员页已标“已离开团队”的负责人（11-28 丙的 M3 里的丁）不进提醒
+      let roster: Map<string, RosterMember> | null = null;
+      try {
+        const r = await loadRoster(id, 120_000);
+        roster = r.members.length > 0 ? new Map(r.members.map((m) => [m.user_id, m])) : null;
+      } catch {
+        const c = cachedRoster(id);
+        roster = c ? new Map(c.members.map((m) => [m.user_id, m])) : null;
+      }
       const rows = db.all<{ matter_id: string; title: string; user_id: string }>(
         `SELECT m.matter_id, m.title, mm2.user_id FROM matters m
            JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL AND mm.matter_role = 'owner'
@@ -5802,12 +5831,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         .map((r) => {
           const devs = db.all<{ status: string }>(`SELECT status FROM devices WHERE tenant_id = ? AND member_id = ? AND role <> 'node'`, [id.tenantId, r.user_id]);
           const stopped = devs.length > 0 && devs.every((d) => d.status !== "active");
-          const g = gone.get(r.user_id) ?? null;
+          const rm = roster?.get(r.user_id) ?? null;
+          // 名单（未签名）只用来提醒，不放宽任何事：离开原因按签名名单优先，其次名单上的状态
+          const g = gone.get(r.user_id) ?? (rm && rm.status !== "active" ? { reason: (["removed", "left", "disabled"].includes(rm.status) ? rm.status : "disabled") as "removed" | "left" | "disabled" } : null);
           if (!g && !stopped) return null;
           const role = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [r.matter_id, r.user_id])?.matter_role ?? null;
           return {
             ...r,
-            name: (g ? realNameOf(r.user_id, id.tenantId) : null) ?? displayNameOf(r.user_id, null),
+            name: (g ? (rm?.name ?? realNameOf(r.user_id, id.tenantId)) : null) ?? displayNameOf(r.user_id, null),
             removed_from_firm: !!db.get(`SELECT 1 AS x FROM member_removals WHERE tenant_id = ? AND member_id = ?`, [id.tenantId, r.user_id]),
             reason: g ? g.reason : ("devices_stopped" as const),
             confirmed: departedConfirmed(id, r.user_id),
@@ -6733,6 +6764,38 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   /** 第 74 批（D-313）：本机知道的离开团队的成员（签名的设备目录 + 同事名单缓存；本人除外；services/departed.ts）。 */
+  /**
+   * 第 74 批（修复 FX5，A·P2-4）：本机发起的负责人转让停在“等对方同步一次”、还没交完——最近一次 matter.owner_transfer_waiting（本人记的）之后
+   * 没有本人的 matter.owner_transfer（交完）；本人此刻仍是负责人、同步的管理仍在本人；对方仍在事项里且是负责人。
+   * peer_synced：这台电脑已收到过对方电脑在这个事项里发出的改动（只作提示——是否交得完以中软为准，点“继续交接”时再核）。
+   */
+  function transferPendingOf(matterId: string, id: Identity, roster: Map<string, RosterMember> | null): { to_user: string; name: string | null; my_role_after: "editor" | "viewer"; at: string; peer_synced: boolean } | null {
+    const w = db.get<{ audit_event_id: number; detail_hash: string | null; created_at: string }>(
+      `SELECT audit_event_id, detail_hash, created_at FROM audit_events WHERE action = 'matter.owner_transfer_waiting' AND object_kind = 'matter' AND object_id = ? AND actor_id = ? ORDER BY audit_event_id DESC LIMIT 1`,
+      [matterId, id.userId],
+    );
+    if (!w) return null;
+    if (db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'matter.owner_transfer' AND object_kind = 'matter' AND object_id = ? AND actor_id = ? AND audit_event_id > ?`, [matterId, id.userId, w.audit_event_id])) return null;
+    // detail：{to, after}（本批起）；更早只记了对方编号
+    let to = String(w.detail_hash ?? "");
+    let after: "editor" | "viewer" = "editor";
+    try {
+      const d = JSON.parse(to) as { to?: unknown; after?: unknown };
+      if (d && typeof d === "object" && typeof d.to === "string") {
+        to = d.to;
+        if (d.after === "viewer") after = "viewer";
+      }
+    } catch {
+      // 旧记录：detail 就是对方编号
+    }
+    if (!to || to === id.userId) return null;
+    if (deps.shareRelay && deps.shareRelay.controllerOf(matterId) !== id.userId) return null;
+    const role = db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, to])?.matter_role;
+    if (role !== "owner") return null;
+    const peerSynced = !!db.get(`SELECT 1 AS x FROM sync_segments_seen s JOIN devices d ON d.device_id = s.from_device WHERE s.matter_id = ? AND d.member_id = ? LIMIT 1`, [matterId, to]);
+    return { to_user: to, name: roster?.get(to)?.name ?? realNameOf(to, id.tenantId), my_role_after: after, at: w.created_at, peer_synced: peerSynced };
+  }
+
   function departedNow(id: Identity): Map<string, DepartedInfo> {
     return departedMembers(db, keyctx.keysDir, id.tenantId, { self: id.userId });
   }

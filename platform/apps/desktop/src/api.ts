@@ -2113,6 +2113,11 @@ export interface MatterMembersView {
    * 否则接手时内核先同步一次再看）。不能接手时为 null；旧内核没有。
    */
   takeover?: { available: boolean; controller_user_id: string; controller_name: string | null; confirmed: boolean } | null;
+  /**
+   * 第 74 批（修复 FX5，A·P2-4）：这台电脑发起的负责人转让停在“等对方同步一次”、还没交完（本人仍是负责人）。
+   * peer_synced = 这台电脑已收到过对方在这个事项里的改动（只作提示；交不交得完以点“继续交接”时为准）。没有时为 null；旧内核没有。
+   */
+  transfer_pending?: { to_user: string; name: string | null; my_role_after: "editor" | "viewer"; at: string; peer_synced: boolean } | null;
   members: MatterMemberRow[];
   sync: MatterSync;
 }

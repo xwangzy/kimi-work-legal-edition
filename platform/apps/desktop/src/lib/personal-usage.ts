@@ -125,12 +125,14 @@ export function rowCharge(r: UsageRow, scale: number): { counted: boolean; text:
   const zero = ratio !== null ? ratio <= 0 : r.charge === 0;
   if (r.outcome !== "ok" && zero) return { counted: false, text: "未计入 · 未成功" };
   if (ratio === null) return { counted: true, text: "已计入" };
+  // 第 74 批修复 FX5（真实端到端验收 B·QB-2）：成功且有用量（有 token）、比例小到云端舍成 0 的一行写“<0.1%”，不写“0%”（易被读成不计费）
+  if (ratio <= 0 && r.outcome === "ok" && (r.tokens_in ?? 0) + (r.tokens_out ?? 0) > 0) return { counted: true, text: `<0.1%${r.estimated ? "（估算）" : ""}` };
   return { counted: true, text: `${fmtPct(ratio)}${r.estimated ? "（估算）" : ""}` };
 }
 
 /**
  * 套餐说明给律师看的版本：去掉金额与原始计数（“84 元额度（按价目计）”“2,000 万 token”），只留时长与“审合同约 N 单、问答可用数百次”这类说法。
- * 第 74 批（D-322）：缺省说明改为按“审合同（含修订稿）”实测的口径；线上已存的旧说明（“约 10 单常规任务”）由运维在控制台改，这里不替它改写。
+ * 第 74 批（D-322）：缺省说明改为按“审合同（含修订稿）”实测的口径（修复 FX5 起按两次实测写区间，如“约 2～3 单”）；线上已存的旧说明（“约 10 单常规任务”）由运维在控制台改，这里不替它改写。
  */
 export function planNoteText(note: string | null | undefined): string {
   return String(note ?? "")

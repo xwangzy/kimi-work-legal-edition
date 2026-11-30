@@ -107,9 +107,12 @@ const money = (v: unknown): v is number => typeof v === "number" && Number.isFin
  * 试用原为 600 万 token、5 小时窗口 40%：真实任务做到第 24 次请求即被窗口拦下（11-14 验收），改为 2,000 万、窗口 50%。
  *
  * 第 74 批（D-322，A7 §5.2～5.3）：说明改按“审合同（含修订稿）”实测写，不再写含糊的“常规任务”（第 72 批 Windows 实机、线上 1.6.0：一单审合同 + 修订稿
- * 43 次调用——任务 42、问答 1——记入试用月额度 27%，≈ 22.7 元 / 单；问答一次 ≈ 0.1%）。折算：试用 84 元 ≈ 3.7 单（写“约 3 单”，取下限），
- * 标准 210 元 ≈ 9 单、专业 525 元 ≈ 23 单、旗舰 1,260 元 ≈ 55 单；问答按 0.1% / 次：试用约千次（写“数百次”，留余量）、标准约 2,500 次（“上千次”）、
- * 专业约 6,000 次（“数千次”）、旗舰约 15,000 次（“上万次”）。**只有一个样本**，线上 1.6.0 与之后版本的价目是否相同未核实；
+ * 43 次调用——任务 42、问答 1——记入试用月额度 27%，≈ 22.7 元 / 单；问答一次 ≈ 0.1%）。
+ * 第 74 批修复 FX5（真实端到端验收 B·QB-3）：第二个样本——本机真实栈 1.9.0、真实 K3，一单审合同 + 修订稿 64 分钟、修订段重出到第 14 版，记入试用额度 43%，
+ * ≈ 36.5 元 / 单（同时段上游 429 共 12 次，环境放大了耗时与重试）。两次实测 22.7～36.5 元 / 单，说明改写区间、两端都取下限：
+ * 试用 84 元 ≈ 2.3～3.7 单（“约 2～3 单”）、标准 210 元 ≈ 5.8～9.3 单（“约 5～9 单”）、专业 525 元 ≈ 14.4～23.1 单（“约 14～23 单”）、
+ * 旗舰 1,260 元 ≈ 34.5～55.5 单（“约 34～55 单”）；问答按 0.1% / 次（两次实测一致）：试用约千次（写“数百次”，留余量）、标准约 2,500 次（“上千次”）、
+ * 专业约 6,000 次（“数千次”）、旗舰约 15,000 次（“上万次”）。**只有两个样本**，线上 1.6.0 与之后版本的价目是否相同未核实；
  * 定稿前用 platform/eval 流水线按方法类型各跑 3～5 单取中位。tokens 目录与金额目录按 4.2 元 / 百万 token 折算等价（见 B62_CNY_PER_MTOK），沿用同一组单数。
  * 额度本身不改（商务决定）。线上已存的套餐目录不随代码变（migrateCatalog 原样采用已存目录）：须由运维在控制台“套餐”改说明（运维手册升级说明）。
  */
@@ -119,10 +122,10 @@ const money = (v: unknown): v is number => typeof v === "number" && Number.isFin
  */
 export const CNY_CATALOG: Catalog = {
   plans: [
-    plan({ id: "standard", label: "标准", note: "每席位每月 210 元额度（按价目计），审合同（含修订稿）约 9 单，问答可用上千次", quota_unit: "cny", seat_quota: 210, origin: "default" }),
-    plan({ id: "pro", label: "专业", note: "每席位每月 525 元额度（按价目计），审合同（含修订稿）约 23 单，问答可用数千次", quota_unit: "cny", seat_quota: 525, origin: "default" }),
-    plan({ id: "max", label: "旗舰", note: "每席位每月 1,260 元额度（按价目计），审合同（含修订稿）约 55 单，问答可用上万次", quota_unit: "cny", seat_quota: 1260, origin: "default" }),
-    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 3 单，问答可用数百次", quota_unit: "cny", seat_quota: 84, burst: { hours: 5, pct: 50 }, device_limit: 2, origin: "default" }),
+    plan({ id: "standard", label: "标准", note: "每席位每月 210 元额度（按价目计），审合同（含修订稿）约 5～9 单，问答可用上千次", quota_unit: "cny", seat_quota: 210, origin: "default" }),
+    plan({ id: "pro", label: "专业", note: "每席位每月 525 元额度（按价目计），审合同（含修订稿）约 14～23 单，问答可用数千次", quota_unit: "cny", seat_quota: 525, origin: "default" }),
+    plan({ id: "max", label: "旗舰", note: "每席位每月 1,260 元额度（按价目计），审合同（含修订稿）约 34～55 单，问答可用上万次", quota_unit: "cny", seat_quota: 1260, origin: "default" }),
+    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 2～3 单，问答可用数百次", quota_unit: "cny", seat_quota: 84, burst: { hours: 5, pct: 50 }, device_limit: 2, origin: "default" }),
   ],
   default_plan: "standard",
   settings: { registration: "open", trial_plan: "trial", trial_days: 14, trial_seats: 1, default_device_limit: 2 },
@@ -130,10 +133,10 @@ export const CNY_CATALOG: Catalog = {
 
 export const DEFAULT_CATALOG: Catalog = {
   plans: [
-    plan({ id: "standard", label: "标准", note: "每席位每月 5,000 万 token，审合同（含修订稿）约 9 单，问答可用上千次", quota_unit: "tokens", seat_quota: 50_000_000, origin: "default" }),
-    plan({ id: "pro", label: "专业", note: "每席位每月 1.25 亿 token，审合同（含修订稿）约 23 单，问答可用数千次", quota_unit: "tokens", seat_quota: 125_000_000, origin: "default" }),
-    plan({ id: "max", label: "旗舰", note: "每席位每月 3 亿 token，审合同（含修订稿）约 55 单，问答可用上万次", quota_unit: "tokens", seat_quota: 300_000_000, origin: "default" }),
-    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 3 单，问答可用数百次", quota_unit: "tokens", seat_quota: 20_000_000, burst: { hours: 5, pct: 50 }, device_limit: 2, origin: "default" }),
+    plan({ id: "standard", label: "标准", note: "每席位每月 5,000 万 token，审合同（含修订稿）约 5～9 单，问答可用上千次", quota_unit: "tokens", seat_quota: 50_000_000, origin: "default" }),
+    plan({ id: "pro", label: "专业", note: "每席位每月 1.25 亿 token，审合同（含修订稿）约 14～23 单，问答可用数千次", quota_unit: "tokens", seat_quota: 125_000_000, origin: "default" }),
+    plan({ id: "max", label: "旗舰", note: "每席位每月 3 亿 token，审合同（含修订稿）约 34～55 单，问答可用上万次", quota_unit: "tokens", seat_quota: 300_000_000, origin: "default" }),
+    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 2～3 单，问答可用数百次", quota_unit: "tokens", seat_quota: 20_000_000, burst: { hours: 5, pct: 50 }, device_limit: 2, origin: "default" }),
   ],
   default_plan: "standard",
   settings: { registration: "open", trial_plan: "trial", trial_days: 14, trial_seats: 1, default_device_limit: 2, phone_required: false },

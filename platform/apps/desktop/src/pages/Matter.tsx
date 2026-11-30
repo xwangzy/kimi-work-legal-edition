@@ -435,7 +435,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
           policy={policy}
           onParties={() => setTab("parties")}
           team={teamShared && !removedMe ? { view: members, error: membersErr } : null}
-          removed={removedMe}
+          removed={removedMe || ownerDeleted}
           viewer={viewOnly}
           onMembers={() => setTab("members")}
           {...(locked

@@ -895,7 +895,7 @@ test("第 73 批收尾：被移出的事项页头不给要行动的提示；只�
   assert.match(mh, /\{!removed && !\(viewer && authzPending\) && matter\.authorization_history !== undefined/);
   assert.match(mh, /\{!removed && !viewer && basis && !complete && !refused && level !== "L3b" && \(/);
   const mt = code("pages/Matter.tsx");
-  assert.match(mt, /removed=\{removedMe\}/);
+  assert.match(mt, /removed=\{removedMe \|\| ownerDeleted\}/);
   assert.match(mt, /\{locked && docs\.length === 0 && <p className="muted mat-empty-locked">这台电脑上没有这个事项的材料。<\/p>\}/);
 });
 
@@ -1041,9 +1041,10 @@ test("产品评分第二轮（13b）：读不到数据去向的原因与重试�
   assert.doesNotMatch(rs, /authz-scope-wait/, "卡片底部不再单放");
   assert.match(code("pages/Matter.tsx"), /<div className="modal-actions">\s*(\{\}\s*)?\{!complete && !scopeReady\.ready && scopeReady\.note && \(\s*<span className="authz-wait-note"/);
   const mh = code("components/MatterHeader.tsx");
-  assert.match(mh, /viewer && !refused && level !== "L3b" && authzPending\s*\? \{ icon: Icon\.lock, label: "由负责人记录客户授权", tone: "pill-gray" \}/);
-  assert.match(mh, /viewer \? "尚未记录：由负责人记录客户授权"/);
-  assert.match(code("pages/Matter.tsx"), /removed=\{removedMe\}\s*viewer=\{viewOnly\}/);
+  // 第 74 批（FX5，A·P2-1）：说法收进 lib/authorization.ts authorizationPendingText（团队共享事项写“负责人或同事”）
+  assert.match(mh, /viewer && !refused && level !== "L3b" && authzPending\s*\? \{ icon: Icon\.lock, label: pendingText\.pill, tone: "pill-gray" \}/);
+  assert.match(mh, /complete \? authorizationLineWithRecorder\(matter\) : pendingText\.line/);
+  assert.match(code("pages/Matter.tsx"), /removed=\{removedMe \|\| ownerDeleted\}\s*viewer=\{viewOnly\}/);
   assert.equal(TEAM_ROSTER_VISIBILITY_TEXT, "团队同事能看到彼此的姓名、角色以及是否已分配 AI 使用名额（不含邮箱、手机号）");
   assert.match(code("pages/Connections.tsx"), /\.\.\.\(inTeam \? \[\{ name: "团队同事名单", line: TEAM_ROSTER_VISIBILITY_TEXT \}\] : \[\]\)/);
 });

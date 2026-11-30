@@ -102,11 +102,16 @@ test("负责人转让：门禁；对方没同步过 → 如实停在“等对方
   // 等待期间再点一次：照样停在这一步（不重复设负责人）
   const t1 = await kC.inv("matters.owner_transfer", { matter_id: m, to_user: usr("bob"), my_role_after: "viewer" });
   assert.deepEqual([t1.state, t1.owner_set], ["waiting_sync", false]);
+  // 修复 FX5（A·P2-4）：重进事项成员页仍看得到“还没交完、等谁、怎么继续”（交给谁、交出后自己是什么都记着；对方还没同步过）
+  const p0 = (await kC.inv("matters.members.list", { matter_id: m })).transfer_pending;
+  assert.deepEqual([p0?.to_user, p0?.my_role_after, p0?.peer_synced], [usr("bob"), "viewer", false], JSON.stringify(p0));
+  assert.equal((await kB.inv("matters.members.list", { matter_id: m })).transfer_pending ?? null, null, "只在发起转让的负责人电脑上");
 
   // 乙同步、改一处内容 → 丙再点：交出同步管理，丙降为只看
   await syncAll();
   await imp(kB, m, "乙的材料.txt", "乙");
   await syncAll();
+  assert.equal((await kC.inv("matters.members.list", { matter_id: m })).transfer_pending?.peer_synced, true, "收到过乙的改动：提示可以继续");
   const t2 = await kC.inv("matters.owner_transfer", { matter_id: m, to_user: usr("bob"), my_role_after: "viewer" });
   assert.deepEqual([t2.state, t2.owner_set, t2.control, t2.my_role], ["done", false, "done", "viewer"], JSON.stringify(t2));
   assert.match(t2.lawyer_note, /^已把负责人交给.+：你现在是“只看”。以后加人、移出、改角色都由.+来做，同事之间同步的管理也已交给他。$/);
@@ -122,6 +127,7 @@ test("负责人转让：门禁；对方没同步过 → 如实停在“等对方
   assert.ok(log.events.every((e: any) => e.author_member !== usr("test-lawyer")), "管理员不经任何成员事件");
   const au = kC.kernel.db.all<{ action: string }>(`SELECT action FROM audit_events WHERE object_id = ? AND action LIKE 'matter.owner_transfer%'`, [m]).map((r) => r.action);
   assert.deepEqual(au.sort(), ["matter.owner_transfer", "matter.owner_transfer_waiting", "matter.owner_transfer_waiting"]);
+  assert.equal((await kC.inv("matters.members.list", { matter_id: m })).transfer_pending ?? null, null, "交完后不再显示");
 
   // 交出之后：丙不能再转让、不能再改同事；乙同步后是负责人且能加人
   await assert.rejects(kC.inv("matters.owner_transfer", { matter_id: m, to_user: usr("bob") }), (e: any) => e.code === "forbidden" && /只有事项负责人/.test(e.message));

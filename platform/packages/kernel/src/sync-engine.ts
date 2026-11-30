@@ -48,6 +48,7 @@ import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TAB
 import { importShareBasisRows, SHARE_BASIS_TABLE, shareBasisExportRows } from "./services/share-basis.ts";
 import { REVIEW_SYNC_TABLES, applyReviewRow, collectReviewRows, reconcileArtifactStatus } from "./services/review-flow.ts";
 import { FACT_TABLE, factExportRows, factsBackfilled, importFactRows, markFactsBackfilled, resetFactBackfill } from "./services/fact-sync.ts";
+import { AUTH_COLUMNS, AUTH_RECORD_TABLE, applyCurrentAuthorization, authorizationExportRows, authorizationGoverned, importAuthorizationRows } from "./services/authorization-sync.ts";
 
 export interface SyncDeps {
   db: KernelDb;
@@ -113,14 +114,17 @@ export interface SyncImportResult {
   warnings: { tmpFiles: string[]; conflictCopies: string[] };
   /** 每段的去向（按段编号）。 */
   dispositions: { segment_id: string; matter_id: string; path: string; outcome: SegmentOutcome }[];
+  /** 第 74 批（FX5）：按同步来的授权记录改了客户授权的事项（调用方据此重报网关摘要）；旧调用方可以不看。 */
+  authorizationChanged?: string[];
 }
 
 /**
  * 每段都会附带的行（与事项内容是否变化无关）：中继介质按它们的摘要判断是否需要出段。
  * 第 74 批（D-326）：团队令牌钥匙与当事人词典也在这一组——同事先拿到钥匙再拿成果；词典别名取并集，没有行级水位。
  * 第 74 批（D-324）：共享依据（负责人设备签名、行数很少）同样每段都带——迟到加入的同事也能看到依据与记录人。
+ * 第 74 批（FX5，A·P2-1）：客户授权记录（记录人设备签名、行数很少）同样每段都带——负责人与其他成员按它显示与判定。
  */
-const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE, ...TOKEN_ALWAYS_TABLES, SHARE_BASIS_TABLE]);
+const ALWAYS_TABLES = new Set(["users", "matters", "devices", "im_bindings", "matter_members", MEMBER_EVENTS_TABLE, ...TOKEN_ALWAYS_TABLES, SHARE_BASIS_TABLE, AUTH_RECORD_TABLE]);
 /** 第 74 批（D-326）：令牌相关三张表（钥匙、代号行、词典）由 egress/matter-token-sync.ts 导出与摄取，不走通用合并。 */
 const TOKEN_TABLES = new Set([TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE]);
 
@@ -338,6 +342,8 @@ export function syncExport(
     for (const r of [...tok.always, ...tok.tokens]) rows.push({ t: r.t, pk: r.pk, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r.row });
     // 第 74 批（D-324）：共享依据（每段全量附带；同样只在团队事项、非暂停的出段里）
     for (const r of shareBasisExportRows(db, m.matter_id)) rows.push({ t: SHARE_BASIS_TABLE, pk: r.record_id, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r as unknown as Record<string, unknown> });
+    // 第 74 批（FX5，A·P2-1）：客户授权记录（每段全量附带；同样只在团队事项、非暂停的出段里）
+    for (const r of authorizationExportRows(db, m.matter_id)) rows.push({ t: AUTH_RECORD_TABLE, pk: r.record_id, src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r as unknown as Record<string, unknown> });
     // 第 74 批（D9）：事实行与事实确认（升级后第一次导出把本机已有的全部补发一次；中继介质上经同步收下的下面照常去掉）
     const factBackfill = !factsBackfilled(db, m.matter_id, relay ? "relay" : "folder");
     for (const r of factExportRows(db, m.matter_id, since, factBackfill)) rows.push({ t: FACT_TABLE, pk: String(r.fact_id), src_device: keyctx.device.deviceId, src_lamport: toLamport, row: r });
@@ -364,6 +370,8 @@ export function syncExport(
       if (r.t === TOKEN_KEY_TABLE) return (r.row as { origin_device?: unknown }).origin_device === keyctx.device.deviceId;
       // 共享依据只在本机是记录它的电脑时触发（转发的不触发）
       if (r.t === SHARE_BASIS_TABLE) return (r.row as { author_device?: unknown }).author_device === keyctx.device.deviceId;
+      // 客户授权记录同样只在本机是记录它的电脑时触发
+      if (r.t === AUTH_RECORD_TABLE) return (r.row as { author_device?: unknown }).author_device === keyctx.device.deviceId;
       return true;
     };
     // 中继介质：只有总是附带的行、且其中会触发出段的与上次出段时相同 → 不出段（否则每个周期都会给每个团队事项写一段）
@@ -684,6 +692,8 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
     const row = withoutDeviceLocal(table, r.row as Record<string, unknown>) as any;
     const pk = String(row[pkCol]);
     const existing = db.get(`SELECT * FROM ${table} WHERE ${pkCol} = ?`, [row[pkCol]]);
+    // 第 74 批（FX5，A·P2-1）：客户授权由授权记录决定的团队事项，同步来的事项行不改那五列（按最新一条授权记录写回，见 services/authorization-sync.ts）
+    const authLocal: readonly string[] = table === "matters" && existing && authorizationGoverned(db, pk) ? AUTH_COLUMNS : [];
     if (!existing) {
       const cols = Object.keys(row);
       db.run(`INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, cols.map((c) => row[c]));
@@ -693,7 +703,7 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
     const origin = originOf(db, table, pk, keyctx.device.deviceId);
     if (origin.device !== r.src_device) {
       // 回波免告警（应当-3：合法 A→B→A 回流行与本机逐字段一致时不记冲突，仅跳过）；本机专属列不参与比对
-      if (canonicalJson(withoutDeviceLocal(table, existing as Record<string, unknown>)) === canonicalJson(row)) return false;
+      if (canonicalJson(withoutCols(withoutDeviceLocal(table, existing as Record<string, unknown>), authLocal)) === canonicalJson(withoutCols(row, authLocal))) return false;
       ctx.warnings.push(`origin_conflict:${table}/${pk}（本机归属 ${origin.device}，入段来自 ${r.src_device}，已保留本机行）`);
       return false;
     }
@@ -701,7 +711,7 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
     // 本机权威的列不随归属设备的行覆盖（复核 C-A02）：事项的结案、保留期与法律保全是本机律师在本机做的决定，
     // 被归属设备的旧状态静默改回会让保全失效、结案后又能写入（团队范围的生命周期指令随 G1 删除与撤权指令下发）；
     // 材料隔离单向生效：对端已隔离则本机跟随，本机已隔离不被对端改回
-    const localOnly = LOCAL_AUTHORITATIVE[table] ?? [];
+    const localOnly = [...(LOCAL_AUTHORITATIVE[table] ?? []), ...authLocal];
     const keepLocalQuarantine = table === "document_versions" && (existing as Record<string, unknown>).quarantined_at != null;
     const cols = Object.keys(row).filter((c) => c !== pkCol && !localOnly.includes(c) && !(keepLocalQuarantine && (c === "quarantined_at" || c === "quarantine_reason")));
     db.run(`UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE ${pkCol} = ?`, [...cols.map((c) => row[c]), row[pkCol]]);
@@ -723,6 +733,13 @@ const LOCAL_AUTHORITATIVE: Readonly<Record<string, readonly string[]>> = {
 export const DEVICE_LOCAL_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   matters: ["folder_root", "folder_linked_at", "folder_synced_at"],
 };
+
+function withoutCols(row: Record<string, unknown>, cols: readonly string[]): Record<string, unknown> {
+  if (cols.length === 0) return row;
+  const out = { ...row };
+  for (const c of cols) delete out[c];
+  return out;
+}
 
 export function withoutDeviceLocal(table: string, row: Record<string, unknown>): Record<string, unknown> {
   const cols = DEVICE_LOCAL_COLUMNS[table];
@@ -1122,7 +1139,7 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       const applied: SyncRow[] = [];
       for (const r of rows) {
         // 中继介质的块清单行只供取块，不落库；成员行在下面按因果顺序整批处理
-        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE || r.t === FACT_TABLE) continue;
+        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE || r.t === AUTH_RECORD_TABLE || r.t === FACT_TABLE) continue;
         if (applyRow(deps, r, ctx)) {
           result.rowsApplied += 1;
           applied.push(r);
@@ -1233,6 +1250,12 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       // ── 共享依据（第 74 批，D-324）：成员链处理之后（负责人此时已确定），逐条核验签名与记录人再收 ──
       const basisRows = rows.filter((r) => r.t === SHARE_BASIS_TABLE).map((r) => r.row as Record<string, unknown>);
       if (basisRows.length > 0) result.rowsApplied += importShareBasisRows(deps, h.matter_id, basisRows, { warnings: ctx.warnings });
+      // ── 客户授权记录（第 74 批，FX5，A·P2-1）：成员链处理之后（记录人是不是能写的成员此时已确定），逐条核验签名与记录人再收；
+      //    收下之后按最新一条写回事项行。本段的事项行先落地的（首同步）同样在这里按记录改写 ──
+      const authRows = rows.filter((r) => r.t === AUTH_RECORD_TABLE).map((r) => r.row as Record<string, unknown>);
+      const auth = authRows.length > 0 ? importAuthorizationRows(deps, h.matter_id, authRows, { warnings: ctx.warnings }) : { applied: 0, changed: applyCurrentAuthorization(db, h.matter_id) };
+      result.rowsApplied += auth.applied;
+      if (auth.changed) (result.authorizationChanged ??= []).push(h.matter_id);
       // ── 事实行与事实确认（第 74 批，D9）：成员行处理之后（确认人、发出者是不是能写的成员此时已确定），规则见 services/fact-sync.ts ──
       const factRows = rows.filter((r) => r.t === FACT_TABLE);
       if (factRows.length > 0) {

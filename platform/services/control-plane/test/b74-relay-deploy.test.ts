@@ -84,17 +84,24 @@ test("运维手册（第 74 批）：重置 ≠ 删除；删除后每日备份 1
 test("D-322：缺省套餐说明按实测口径（审合同含修订稿、问答），≤ 60 字、不再写“常规任务”；运维手册写明线上已存的目录要在控制台改；过时文档已更正", async () => {
   const { CNY_CATALOG, DEFAULT_CATALOG } = await import("../src/billing.ts");
   const trial = CNY_CATALOG.plans.find((p) => p.id === "trial")!;
-  assert.equal(trial.note, "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 3 单，问答可用数百次");
-  assert.equal(DEFAULT_CATALOG.plans.find((p) => p.id === "trial")!.note, "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 3 单，问答可用数百次");
-  assert.deepEqual(CNY_CATALOG.plans.map((p) => /约 (\d+) 单/.exec(p.note ?? "")?.[1]), ["9", "23", "55", "3"], "按 22.7 元 / 单折算（标准 210、专业 525、旗舰 1,260、试用 84）");
+  assert.equal(trial.note, "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 2～3 单，问答可用数百次");
+  assert.equal(DEFAULT_CATALOG.plans.find((p) => p.id === "trial")!.note, "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 2～3 单，问答可用数百次");
+  // 修复 FX5（B·QB-3）：两次实测 22.7 / 36.5 元一单，写区间、两端取下限（标准 210、专业 525、旗舰 1,260、试用 84）
+  assert.deepEqual(CNY_CATALOG.plans.map((p) => /约 (\d+～\d+) 单/.exec(p.note ?? "")?.[1]), ["5～9", "14～23", "34～55", "2～3"]);
+  for (const p of CNY_CATALOG.plans) {
+    const [lo, hi] = /约 (\d+)～(\d+) 单/.exec(p.note ?? "")!.slice(1).map(Number);
+    assert.deepEqual([lo, hi], [Math.floor(p.seat_quota / 36.5), Math.floor(p.seat_quota / 22.7)], `${p.id}：按 36.5～22.7 元 / 单折算`);
+  }
+  assert.deepEqual(DEFAULT_CATALOG.plans.map((p) => /约 (\d+～\d+) 单/.exec(p.note ?? "")?.[1]), ["5～9", "14～23", "34～55", "2～3"], "tokens 目录沿用同一组单数");
   for (const p of [...CNY_CATALOG.plans, ...DEFAULT_CATALOG.plans]) {
     assert.ok((p.note ?? "").length <= 60, `${p.id}：控制台说明至多 60 字`);
     assert.doesNotMatch(p.note ?? "", /常规任务/);
-    assert.match(p.note ?? "", /审合同（含修订稿）约 \d+ 单，问答可用/);
+    assert.match(p.note ?? "", /审合同（含修订稿）约 \d+～\d+ 单，问答可用/);
   }
   const billing = read(join(root, "services/control-plane/src/billing.ts"));
   assert.doesNotMatch(billing, /约 5 单/, "删掉与说明自相矛盾的注释");
-  assert.match(billing, /只有一个样本/, "估算依据写在注释里");
+  assert.match(billing, /只有两个样本/, "估算依据写在注释里");
+  assert.match(billing, /36\.5 元 \/ 单/, "第二个样本（B·QB-3）写在注释里");
   assert.match(read(join(docs, "运维手册.md")), /线上已存的套餐目录不随代码变，须在控制台 套餐 改说明/);
   const old = join(root, "docs/部署-云端控制台与桌面端对接.md");
   const { existsSync: ex } = await import("node:fs");
