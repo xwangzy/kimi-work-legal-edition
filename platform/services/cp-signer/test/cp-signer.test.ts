@@ -181,7 +181,7 @@ test("控制面接签名服务：设备照常取许可、目录与四类凭据�
       const r = await fetch(`${base}${path}`, { method, headers: { ...h, ...(raw ? { "content-type": "application/json" } : {}) }, ...(raw ? { body: raw } : {}) });
       return { status: r.status, json: (await r.json()) as any };
     };
-    assert.equal((await call("POST", "/v1/devices/register", { tid, cert })).status, 200);
+    assert.equal((await call("POST", "/v1/devices/register", { tid, cert, client: { version: "0.13.0" } })).status, 200);
     const envKeys = publicKeyMap(cp.publicKeys.envelope);
     assert.ok(openEnvelope((await call("GET", "/v1/license")).json, "kwl-license", envKeys).ok);
     assert.ok(openEnvelope((await call("GET", "/v1/directory")).json, "kwl-device-directory", envKeys).ok);
@@ -397,7 +397,7 @@ test("远程签名者先验回复再交付（复核 RB16A-04）；等签名期�
       const r = await fetch(`${cbase}${path}`, { method, headers: { ...h, ...(raw ? { "content-type": "application/json" } : {}) }, ...(raw ? { body: raw } : {}) });
       return { status: r.status, json: (await r.json()) as any };
     };
-    assert.equal((await call("POST", "/v1/devices/register", { tid, cert })).status, 200);
+    assert.equal((await call("POST", "/v1/devices/register", { tid, cert, client: { version: "0.13.0" } })).status, 200);
     const r = await call("POST", "/v1/seat-token");
     assert.equal(r.status, 403);
     assert.equal(r.json.error.code, "seat_revoked");
