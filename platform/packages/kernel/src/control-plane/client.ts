@@ -213,8 +213,11 @@ export class ControlPlaneClient {
   /** 最近一次取到并验过签的用量视图与取到的时刻（第 46 批：发起任务前按它判断额度是否暂停，不在发起时同步请求控制面）。 */
   private quotaCache: { view: QuotaView; at: number } | null = null;
   private quotaRefreshing: Promise<unknown> | null = null;
-  /** 控制面答复“客户端版本过旧”（426 client_outdated，主文 §2.5）：记下最低版本；之后签出席位令牌即清除。 */
-  private outdated: { min_version: string | null; at: number } | null = null;
+  /**
+   * 控制面答复“客户端版本过旧”（426 client_outdated，主文 §2.5）：记下最低版本；之后签出席位令牌即清除。
+   * 第 74 批（SR3-P1-1）：团队工作空间要求的版本（426 client_upgrade_required）同样记下，team = true（说法是“团队共享需要 x.y.z 或更新的客户端”）。
+   */
+  private outdated: { min_version: string | null; at: number; team?: boolean } | null = null;
 
   constructor(d: ControlPlaneClientDeps) {
     this.d = d;
@@ -255,8 +258,8 @@ export class ControlPlaneClient {
       });
   }
 
-  /** 控制面最近答复过“客户端版本过旧”（null = 没有）。 */
-  clientOutdated(): { min_version: string | null; at: number } | null {
+  /** 控制面最近答复过“客户端版本过旧”（null = 没有）；team = 团队工作空间要求的版本（client_upgrade_required）。 */
+  clientOutdated(): { min_version: string | null; at: number; team?: boolean } | null {
     return this.outdated;
   }
 
@@ -295,9 +298,10 @@ export class ControlPlaneClient {
       // 第 44 批：会话无效、过期或账号停用 → 提示重新登录（席位令牌不再续期，网关按订阅暂停本设备）
       if (SESSION_PROBLEMS.has(code)) this.d.onSessionProblem?.(code, session);
       // 第 46 批：客户端版本低于控制面要求（426）——记下最低版本，发起任务前与诊断据此提示升级
-      if (code === "client_outdated") {
+      // 第 74 批（SR3-P1-1）：团队工作空间要求更新的客户端（426 client_upgrade_required：不签发席位令牌与中继凭据）——同样记下，说法另写
+      if (code === "client_outdated" || code === "client_upgrade_required") {
         const mv = (json.error as { min_version?: unknown } | undefined)?.min_version;
-        this.outdated = { min_version: typeof mv === "string" && mv.length <= 40 ? mv : null, at: this.d.now?.() ?? Date.now() };
+        this.outdated = { min_version: typeof mv === "string" && mv.length <= 40 ? mv : null, at: this.d.now?.() ?? Date.now(), ...(code === "client_upgrade_required" ? { team: true } : {}) };
       }
       // 第 63 批：验证码重发、锁定还要等几秒（已激活电脑上的验证码登录与绑定手机号按它倒计时）
       const ra = (json.error as { retry_after_s?: unknown } | undefined)?.retry_after_s;

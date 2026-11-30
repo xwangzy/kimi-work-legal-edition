@@ -208,6 +208,7 @@ export function qaFailureText(message: string, route?: string | null, names?: { 
   if (code === "account_disabled" || /账号已停用/.test(message)) return "你的账号已被停用，这次没有取得回答：请联系律所管理员或中软客服";
   if (code.startsWith("session_") || /登录已失效|登录已过期/.test(message)) return "登录已失效，这次没有取得回答：请重新登录后再问";
   if (code === "client_outdated" || /客户端版本过旧/.test(message)) return "客户端版本过旧，这次没有取得回答：请升级到最新版本";
+  if (code === "client_upgrade_required" || /团队共享需要/.test(message)) return "团队共享需要更新版本的客户端，这次没有取得回答：请升级";
   // 其余：去掉错误码与“模型通道错误 4xx：”这类前缀；剩下的是中文说明就照写，否则给通用说法（原文在诊断日志里）
   const plain = message.replace(/\s*\[kwl:[a-z0-9_]{1,60}\]/g, "").replace(/^模型通道错误\s*\d{3}\s*[:：]\s*/, "").trim();
   if (plain && /[\u4e00-\u9fff]/.test(plain) && !/[A-Za-z]{4,}|\b\d{3}\b/.test(plain)) return plain;

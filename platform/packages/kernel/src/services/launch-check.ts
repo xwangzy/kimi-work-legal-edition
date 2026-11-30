@@ -42,12 +42,18 @@ function passed(iso: string | null | undefined, now: number): boolean {
   return Number.isFinite(t) && now >= t;
 }
 
+/** 第 74 批（SR3-P1-1）：“团队共享需要 x.y.z 或更新的客户端”（控制面没给版本号时不编造）。纯函数。 */
+export function teamUpgradeLead(minVersion: string | null | undefined): string {
+  const v = typeof minVersion === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(minVersion) ? minVersion : null;
+  return v ? `团队共享需要 ${v} 或更新的客户端` : "团队共享需要更新版本的客户端";
+}
+
 export function launchCheck(i: {
   /** 这个任务会不会经中软转发调用 AI（本机流程、律所自己的 AI 为 false）。 */
   viaGateway: boolean;
   /** 内核记下的“要重新登录”原因（null = 没有）。 */
   accountProblem: string | null;
-  clientOutdated: { min_version: string | null } | null;
+  clientOutdated: { min_version: string | null; team?: boolean } | null;
   quota: { view: LaunchQuotaView; at: number } | null;
   now: number;
 }): LaunchHint | null {
@@ -59,6 +65,8 @@ export function launchCheck(i: {
   }
   if (i.clientOutdated) {
     const v = i.clientOutdated.min_version;
+    // 第 74 批（SR3-P1-1）：团队工作空间要求更新的客户端（云端不签发席位令牌与中继凭据）
+    if (i.clientOutdated.team) return { kind: "outdated", code: "client_upgrade_required", message: `${teamUpgradeLead(v)}，AI 任务与同事之间同步暂时不能用：请升级（本机的事项和文件照常可用）`, action: null };
     return { kind: "outdated", code: "client_outdated", message: `客户端版本过旧，AI 任务暂时不能开始：请升级到 ${v ? `${v} 或以上` : "最新版本"}（本机的事项和文件照常可用）`, action: null };
   }
   const q = i.quota;
