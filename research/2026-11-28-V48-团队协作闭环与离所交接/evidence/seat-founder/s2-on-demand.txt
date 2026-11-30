@@ -1,0 +1,3 @@
+seat revoke → member sync: seat_revoked, has_token false
+assign seat_ten_fx7lawfirm_3 at 16:50:35.369Z; member chat.send started 136 ms later
+seat token accepted at 16:50:35.461Z (on-demand seatHint before the question), answer in 11.0 s (K2.6)

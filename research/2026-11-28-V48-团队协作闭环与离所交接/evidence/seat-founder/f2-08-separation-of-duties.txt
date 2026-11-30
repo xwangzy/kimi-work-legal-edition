@@ -1,0 +1,3 @@
+客户运营 POST activation-codes → 403 perm_denied need activation.issue
+开通专员 POST activation-reset → 403 perm_denied need tenant.manage
+开通专员重发创始码 → 200（act 见 code-stuck3）
