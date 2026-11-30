@@ -115,8 +115,9 @@ test("C-2：只有当前控制成员能删；删前先写访问审计；墓碑�
   const d = await del(base, mid, cred("devB"));
   assert.equal(d.status, 200, JSON.stringify(d.json));
   assert.deepEqual([d.json.deleted, d.json.existed, d.json.registered, d.json.purge_after], [true, false, true, new Date(clock + 7 * DAY).toISOString()]);
-  assert.ok(d.json.removed_bytes > 0);
-  assert.deepEqual(log.map((r) => [r.action, r.member, r.device, r.control, r.tid, r.mid, r.result]), [["matter_delete", "u-devB", "devB", "handoff", "t1", mid, "ok"]], "访问审计：删除人、删除量与控制来源");
+  // FX10（M8 / P3-7）：软删除这一刻什么都没删——removed_bytes 为 0，事项字节记 pending_bytes（到期清除时 matter_purge 记实际删掉的）
+  assert.deepEqual([d.json.removed_bytes, d.json.pending_bytes > 0], [0, true]);
+  assert.deepEqual(log.map((r) => [r.action, r.member, r.device, r.control, r.tid, r.mid, r.result, r.removed_bytes, r.pending_bytes]), [["matter_delete", "u-devB", "devB", "handoff", "t1", mid, "ok", 0, d.json.pending_bytes]], "访问审计：删除人、待清除字节与控制来源");
   // 墓碑另存（1.8.0 不读）；7 天内块与登记行都还在
   assert.deepEqual(tombs(dir), [{ k: "deleted", mid, at: new Date(clock).toISOString(), by: "u-devB", statement: STMT(mid, "devB") }]);
   assert.equal(readdirSync(join(dir, "t", "t1", "m", mid)).length, 4, "软删除：块保留 7 天");
@@ -147,7 +148,7 @@ test("C-2：只有当前控制成员能删；删前先写访问审计；墓碑�
   // 还没到 7 天：清扫不动；到期：先记审计，删块，登记日志里该事项的段登记换成占位登记、移交记录删掉，末尾一条占位重置记录
   assert.equal(s.purgeDeleted(clock + 7 * DAY - 1), 0);
   assert.equal(s.purgeDeleted(clock + 7 * DAY), 1);
-  assert.deepEqual(log.at(-1) && [log.at(-1)!.action, log.at(-1)!.mid, log.at(-1)!.result, log.at(-1)!.removed_bytes > 0], ["matter_purge", mid, "ok", true]);
+  assert.deepEqual(log.at(-1) && [log.at(-1)!.action, log.at(-1)!.mid, log.at(-1)!.result, log.at(-1)!.removed_bytes], ["matter_purge", mid, "ok", d.json.pending_bytes], "清除时记实际删掉的字节（= 删除时待清除的字节）");
   assert.equal(existsSync(join(dir, "t", "t1", "m", mid)), false, "块已删");
   const raw = readFileSync(join(dir, "t", "t1", "journal.jsonl"), "utf8");
   assert.equal(raw.includes(mid), false, "登记日志里不再有这个事项的编号");
