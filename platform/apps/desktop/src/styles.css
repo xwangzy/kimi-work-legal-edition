@@ -920,6 +920,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .banner-inline { display: flex; align-items: center; gap: var(--sp-3); }
 .banner-inline .banner-actions { margin: 0 0 0 auto; flex: 0 0 auto; }
 .banner .banner-later { margin-left: var(--sp-3); color: var(--text-secondary); }
+/* 第 74 批（客户端设计评分 P22）：横幅里的按钮不折行、不被文字挤窄（960 宽时“知道了”曾被挤成竖排三字） */
+.banner button { white-space: nowrap; flex-shrink: 0; }
 .today-empty { margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 @media (max-width: 980px) { .today { grid-template-columns: minmax(0, 1fr); } }
 .recent-row { width: 100%; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto auto; gap: 12px; align-items: center; text-align: left; background: none; border: 0; border-radius: var(--r-sm); padding: 8px 10px; font-size: var(--fs-base); }

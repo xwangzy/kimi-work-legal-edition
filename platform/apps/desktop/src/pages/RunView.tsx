@@ -839,12 +839,14 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
           {issues.map((s) => (
             <li key={s.key}>
               <span>{s.title}</span>
-              {s.detail && <div className="muted">{renderTokens(s.detail, tokenMap)}</div>}
+              {s.detail && !(foreign && /重新运行|导出诊断/.test(s.detail)) && <div className="muted">{renderTokens(s.detail, tokenMap)}</div>}
             </li>
           ))}
         </ul>
       )}
-      {run?.terminal_reason && !issues.some((s) => s.title === String(run.terminal_reason) || s.detail === String(run.terminal_reason)) && <p className="muted">{String(run.terminal_reason)}</p>}
+      {/* 第 74 批（客户端设计评分 P20）：同事电脑上发起的任务——失败说明里“点重新运行 / 导出诊断”是发起那台电脑上的操作，这里如实指向那台电脑 */}
+      {foreign && status === "failed" && <p className="muted">{`这个任务是在${foreignWhere}上发起的：要重新运行或导出诊断信息，请在${foreignWhere}上操作。`}</p>}
+      {run?.terminal_reason && !foreign && !issues.some((s) => s.title === String(run.terminal_reason) || s.detail === String(run.terminal_reason)) && <p className="muted">{String(run.terminal_reason)}</p>}
       {status === "failed" && run && !foreign && (
         <div className="card-actions">
           <button className="btn-primary" disabled={busy} onClick={() => void retry()}>
