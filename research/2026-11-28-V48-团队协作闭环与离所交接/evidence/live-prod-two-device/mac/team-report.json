@@ -1,0 +1,74 @@
+{
+ "at": "2026-12-01T03:45:48.913Z",
+ "required": [
+  "upgrade",
+  "relay_enable",
+  "invite",
+  "confirm_share",
+  "matter_create",
+  "submit_review",
+  "signed_seen",
+  "material_seen"
+ ],
+ "steps": {
+  "upgrade": {
+   "ok": true,
+   "at": "2026-12-01T02:24:24.621Z",
+   "workspace": {
+    "kind": "team",
+    "name": "第74批验收团队",
+    "role": "admin"
+   }
+  },
+  "relay_enable": {
+   "ok": true,
+   "at": "2026-12-01T02:24:33.299Z",
+   "state": "已开通 · 12 月 31 日前有效"
+  },
+  "invite": {
+   "ok": true,
+   "at": "2026-12-01T02:24:33.437Z",
+   "skipped": true,
+   "reason": "same_account：同一账号两台电脑，不发邀请"
+  },
+  "confirm_share": {
+   "ok": true,
+   "at": "2026-12-01T02:32:36.148Z",
+   "result": "已确认Mac验收负责人的 Windows 电脑 · 第 2 台（10:32），它现在可接收团队共享事项"
+  },
+  "matter_create": {
+   "ok": true,
+   "at": "2026-12-01T02:32:51.522Z",
+   "matter_id": "mat_1ddc21e2-e522-4ec8-9486-32d4f340b485",
+   "mode": "same_account",
+   "member": "本人（同一账号）",
+   "role": "owner",
+   "materials_added": 1
+  },
+  "submit_review": {
+   "ok": false,
+   "at": "2026-12-01T02:43:32.823Z",
+   "why": "locator.click: Timeout 20000ms exceeded.\nCall log:\n  - waiting for locator('button:visible').filter({ hasText: /^\\s*(交给自己复核|提交复核)\\s*$/ }).first()\n"
+  },
+  "signed_seen": {
+   "ok": false,
+   "at": "2026-12-01T02:44:30.230Z",
+   "why": "没有交给同事复核的成果（先跑 team-submit-review）"
+  },
+  "material_seen": {
+   "ok": false,
+   "at": "2026-12-01T03:44:31.895Z",
+   "why": "等待超时：同事加的材料"
+  },
+  "shots_mac": {
+   "ok": true,
+   "at": "2026-12-01T03:44:51.804Z",
+   "shots": [
+    "T90-mac-团队-浅",
+    "T91-mac-事项成员-浅",
+    "T90-mac-团队-深",
+    "T91-mac-事项成员-深"
+   ]
+  }
+ }
+}

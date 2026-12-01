@@ -1,0 +1,412 @@
+{
+ "ok": true,
+ "result": {
+  "mode": "control_plane",
+  "tid": "ten_b74verify",
+  "issued_at": "2026-12-01T03:37:19.663Z",
+  "plan": {
+   "id": "trial",
+   "label": "试用",
+   "note": "原每席位 2000 万 token，按 4.2 元/百万 token 折算",
+   "period": "month",
+   "burst": {
+    "hours": 5,
+    "pct": 50
+   },
+   "models": [
+    "K3",
+    "K2.6"
+   ],
+   "valid_until": "2026-12-15T02:24:15.544Z"
+  },
+  "account": {
+   "aid": "acc_tMDGHLXQXZQNfyuc",
+   "email": "b74-verify@kwl-test.example",
+   "name": "Mac验收负责人"
+  },
+  "accounts_required": true,
+  "unit": "cny",
+  "unit_label": "元",
+  "period": {
+   "kind": "month",
+   "key": "2026-12",
+   "start": "2026-11-30T16:00:00.000Z",
+   "resets_at": "2026-12-31T16:00:00.000Z"
+  },
+  "firm": {
+   "used_ratio": 0.0163,
+   "remaining_ratio": 0.9837,
+   "in_flight_ratio": 0.0346,
+   "paused": null,
+   "cap_pct": null,
+   "cap_set_at": null,
+   "boost_pct": 0,
+   "legacy_used_ratio": null,
+   "used": 4.1164,
+   "total": 252,
+   "seats": 3,
+   "denominator": "plan_seat_quota"
+  },
+  "burst": {
+   "hours": 5,
+   "pct": 50,
+   "used_ratio": 0.0327,
+   "resets_at": "2026-12-01T07:00:00.000Z"
+  },
+  "own": {
+   "used_ratio": 0.049,
+   "denominator": "seat_quota",
+   "enforced": false,
+   "used": 4.1164,
+   "total": 84,
+   "requests": 13,
+   "tokens": 915527,
+   "value_cny": 4.1164,
+   "estimated_rows": 0
+  },
+  "history": [],
+  "models": [
+   {
+    "alias": "legal/k3",
+    "used": 4.1164,
+    "share": 1,
+    "requests": 13,
+    "label": "K3"
+   }
+  ],
+  "by_member": [
+   {
+    "uid": "usr_b74verify_b74verify",
+    "name": "Mac验收负责人",
+    "used": 4.1164,
+    "used_ratio_of_firm": 0.0163,
+    "requests": 13
+   }
+  ],
+  "boosts": [],
+  "unreconciled_leases": 0,
+  "own_recent": [
+   {
+    "at": "2026-12-01T02:42:58.722Z",
+    "client_request_id": "kwlg_f95b7103-6001-4087-b1f6-2bfa1629b21c",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 8809,
+    "tokens_cached": 0,
+    "tokens_out": 3594,
+    "charge": 358909,
+    "charge_ratio": 0.0043,
+    "unit": "cny",
+    "value_cny": 0.3589,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:41:07.344Z",
+    "client_request_id": "kwlg_ef0dbb87-6955-480f-a3b0-91e49fcda480",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 92959,
+    "tokens_cached": 90880,
+    "tokens_out": 1046,
+    "charge": 216299,
+    "charge_ratio": 0.0026,
+    "unit": "cny",
+    "value_cny": 0.2163,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:40:32.965Z",
+    "client_request_id": "kwlg_c58fac7e-8aa8-4499-b5fe-524bd1ff046e",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 90931,
+    "tokens_cached": 90112,
+    "tokens_out": 153,
+    "charge": 138197,
+    "charge_ratio": 0.0016,
+    "unit": "cny",
+    "value_cny": 0.1382,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:40:00.387Z",
+    "client_request_id": "kwlg_bf404bff-3603-4250-890d-84fe18c675d4",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 90312,
+    "tokens_cached": 88576,
+    "tokens_out": 171,
+    "charge": 149345,
+    "charge_ratio": 0.0018,
+    "unit": "cny",
+    "value_cny": 0.1493,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:39:49.451Z",
+    "client_request_id": "kwlg_fef304e7-c39c-4327-b067-e7042323c732",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 88718,
+    "tokens_cached": 85504,
+    "tokens_out": 1190,
+    "charge": 233857,
+    "charge_ratio": 0.0028,
+    "unit": "cny",
+    "value_cny": 0.2339,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:39:21.109Z",
+    "client_request_id": "kwlg_3365e744-49b4-4ff7-9675-9c2b42334fae",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 85633,
+    "tokens_cached": 79104,
+    "tokens_out": 1436,
+    "charge": 285360,
+    "charge_ratio": 0.0034,
+    "unit": "cny",
+    "value_cny": 0.2854,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:38:37.578Z",
+    "client_request_id": "kwlg_8447259c-95e2-4152-95fb-f68de5206f6d",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 79277,
+    "tokens_cached": 72192,
+    "tokens_out": 5556,
+    "charge": 563763,
+    "charge_ratio": 0.0067,
+    "unit": "cny",
+    "value_cny": 0.5638,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:36:56.761Z",
+    "client_request_id": "kwlg_d09f7586-b091-483c-abae-c40d606d1358",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 72208,
+    "tokens_cached": 65536,
+    "tokens_out": 3938,
+    "charge": 439717,
+    "charge_ratio": 0.0052,
+    "unit": "cny",
+    "value_cny": 0.4397,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:35:30.733Z",
+    "client_request_id": "kwlg_f20d0bcb-6b6a-4e52-9db6-6f26b6eadc48",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 65638,
+    "tokens_cached": 57088,
+    "tokens_out": 1567,
+    "charge": 291920,
+    "charge_ratio": 0.0035,
+    "unit": "cny",
+    "value_cny": 0.2919,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:35:01.074Z",
+    "client_request_id": "kwlg_537c5dff-53f2-47e7-9193-78bad73831f6",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 57246,
+    "tokens_cached": 56320,
+    "tokens_out": 2887,
+    "charge": 281570,
+    "charge_ratio": 0.0034,
+    "unit": "cny",
+    "value_cny": 0.2816,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:34:06.125Z",
+    "client_request_id": "kwlg_06375534-5037-49a3-8673-b18ee3ace5dc",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 56528,
+    "tokens_cached": 54272,
+    "tokens_out": 100,
+    "charge": 106682,
+    "charge_ratio": 0.0013,
+    "unit": "cny",
+    "value_cny": 0.1067,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:33:44.197Z",
+    "client_request_id": "kwlg_7eae667c-5d54-4519-962f-69c467ecb363",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 54480,
+    "tokens_cached": 30720,
+    "tokens_out": 396,
+    "charge": 375744,
+    "charge_ratio": 0.0045,
+    "unit": "cny",
+    "value_cny": 0.3757,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   },
+   {
+    "at": "2026-12-01T02:33:24.391Z",
+    "client_request_id": "kwlg_6b110b7e-6f50-4e5d-a0f3-61a43bdb9811",
+    "this_device": false,
+    "kind": "task",
+    "alias": "legal/k3",
+    "label": "K3",
+    "tokens_in": 50477,
+    "tokens_cached": 0,
+    "tokens_out": 277,
+    "charge": 675037,
+    "charge_ratio": 0.008,
+    "unit": "cny",
+    "value_cny": 0.675,
+    "outcome": "ok",
+    "partial": false,
+    "estimated": false,
+    "pending": false,
+    "where": {
+     "elsewhere": true
+    }
+   }
+  ],
+  "personal": {
+   "used_ratio": 0.049,
+   "daily": [
+    {
+     "day": "2026-12-01",
+     "ratio": 0.049,
+     "requests": 13,
+     "qa_requests": 0
+    }
+   ],
+   "by_kind": {
+    "task": {
+     "ratio": 0.049,
+     "requests": 13
+    },
+    "qa": {
+     "ratio": 0,
+     "requests": 0
+    }
+   },
+   "in_flight_ratio": 0.1037,
+   "remaining_ratio": 1,
+   "limited_by": null,
+   "paused": null
+  },
+  "own_models": [
+   {
+    "alias": "legal/k3",
+    "label": "K3",
+    "share": 1,
+    "requests": 13,
+    "used_ratio": 0.049
+   }
+  ],
+  "ratio_basis": "personal"
+ }
+}

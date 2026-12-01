@@ -1,0 +1,50 @@
+{
+ "at": "2026-12-01T03:38:31.177Z",
+ "required": [
+  "join",
+  "share_request",
+  "share_confirmed",
+  "matter_received",
+  "verify_names",
+  "sign",
+  "add_material"
+ ],
+ "steps": {
+  "join": {
+   "ok": true,
+   "at": "2026-12-01T02:32:19.954Z",
+   "already": true,
+   "workspace": {
+    "kind": "team",
+    "name": "第74批验收团队",
+    "role": "admin"
+   }
+  },
+  "share_request": {
+   "ok": true,
+   "at": "2026-12-01T02:32:24.080Z",
+   "state": "pending",
+   "code_file": "team-check-code.txt"
+  },
+  "share_confirmed": {
+   "ok": true,
+   "at": "2026-12-01T02:32:47.195Z",
+   "waited_ms": 7434,
+   "relay_blocked": "unknown",
+   "share_line": "团队共享 这台电脑已可接收团队共享事项（12 月 1 日 10:32 由Mac验收负责人确认） 同事之间同步：已开通 立即同步 同步明细（管理员）"
+  },
+  "matter_received": {
+   "ok": false,
+   "at": "2026-12-01T03:32:52.212Z",
+   "why": "等待超时：团队共享事项「沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收）」到达"
+  },
+  "shots_win": {
+   "ok": true,
+   "at": "2026-12-01T03:33:00.440Z",
+   "shots": [
+    "T90-win-团队-浅",
+    "T90-win-团队-深"
+   ]
+  }
+ }
+}

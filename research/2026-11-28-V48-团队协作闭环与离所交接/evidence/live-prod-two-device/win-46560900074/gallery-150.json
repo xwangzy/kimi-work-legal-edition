@@ -1,0 +1,116 @@
+{
+ "facts": {
+  "inner": [
+   1052,
+   643
+  ],
+  "outer": [
+   1066,
+   650
+  ],
+  "screen_avail": [
+   1280,
+   688
+  ],
+  "screen_pos": [
+   108,
+   24
+  ],
+  "dpr": 1.5,
+  "html_class": "frameless plat-win32",
+  "body_font_family": "\"KWL Metrics\", \"Segoe UI Variable Text\", \"Segoe UI\", \"Noto Sans SC\", \"Microsoft YaHei UI\", sans-serif",
+  "noto_500": true,
+  "noto_600": true,
+  "metrics_face": "loaded",
+  "baseline_mismatch": [
+   "12px/1.25:11≠12",
+   "12px/1.6:13≠14",
+   "13px/1.5:15≠14",
+   "14px/1.25:13≠14",
+   "14px/1.5:15≠16",
+   "16px/1.6:19≠18",
+   "20px/1.25:19≠20",
+   "28px/1.6:33≠32"
+  ],
+  "icon_stroke": "1.333px",
+  "scrollbar_size": "10px"
+ },
+ "layout": {
+  "首页": {
+   "content_w": 741,
+   "scrollbar_w": 10,
+   "scrolls": true
+  },
+  "方法库": {
+   "content_w": 709,
+   "scrollbar_w": 10,
+   "scrolls": true
+  },
+  "问答": null,
+  "成果": {
+   "content_w": 709,
+   "scrollbar_w": 10,
+   "scrolls": false
+  },
+  "期限提醒": {
+   "content_w": 709,
+   "scrollbar_w": 10,
+   "scrolls": false
+  },
+  "设置-通用": {
+   "content_w": 709,
+   "scrollbar_w": 10,
+   "scrolls": true
+  },
+  "设置-账号": {
+   "content_w": 709,
+   "scrollbar_w": 10,
+   "scrolls": true
+  },
+  "设置-用量": {
+   "content_w": 709,
+   "scrollbar_w": 10,
+   "scrolls": true
+  }
+ },
+ "text_chroma": 7,
+ "team": {
+  "团队": "已截：团队页、成员表",
+  "事项成员": "跳过：这台电脑上没有团队共享事项（collab_scope = team）"
+ },
+ "fonts": {
+  "首页": {
+   "cjk span.home-wordmark-tag「法律版」": "Noto Sans SC Thin SemiBold（随包）×3",
+   "latin text「Kimi Work」": "Inter ExtraBold（随包）×9"
+  },
+  "方法库": {
+   "cjk h1.page-title「方法库」": "Noto Sans SC Thin SemiBold（随包）×3"
+  },
+  "问答": {
+   "cjk h2「法律问答」": "Noto Sans SC Thin SemiBold（随包）×4"
+  },
+  "成果": {
+   "cjk h1.page-title「成果」": "Noto Sans SC Thin SemiBold（随包）×2"
+  },
+  "期限提醒": {
+   "cjk h1.page-title「期限提醒」": "Noto Sans SC Thin SemiBold（随包）×4"
+  },
+  "设置-通用": {
+   "cjk h1.page-title「设置」": "Noto Sans SC Thin SemiBold（随包）×2"
+  },
+  "设置-账号": {
+   "cjk h1.page-title「设置」": "Noto Sans SC Thin SemiBold（随包）×2",
+   "latin div.muted「b74-verify@k」": "Segoe UI Variable×27"
+  },
+  "设置-用量": {
+   "cjk h1.page-title「设置」": "Noto Sans SC Thin SemiBold（随包）×2"
+  },
+  "侧栏": {
+   "cjk text「法律版」": "Noto Sans SC Thin SemiBold（随包）×3",
+   "latin text「Kimi Work」": "Inter ExtraBold（随包）×9"
+  },
+  "品牌": {
+   "sidebar": "Inter ExtraBold（随包）×9"
+  }
+ }
+}
