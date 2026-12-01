@@ -1,0 +1,128 @@
+{
+ "ok": true,
+ "r": {
+  "lifecycle": {
+   "lifecycle": "purged",
+   "closed_at": "2026-12-01T17:12:51.871Z",
+   "retention_until": "2027-12-01T17:12:51.871Z",
+   "legal_hold": false,
+   "legal_hold_reason": null,
+   "purged_at": "2026-12-01T17:12:52.032Z",
+   "purge_eligible": false
+  },
+  "receipt": {
+   "receipt": {
+    "by": "usr_b74verify_b74verify",
+    "closed_at": "2026-12-01T17:12:51.871Z",
+    "copies": [
+     {
+      "note": "密钥包裹已删除（密码学擦除）；导入副本块、解析文本、令牌表、当事人词典、风险卡、事实行、成果正文、挂载路径与 Agent 会话及工作区已删除；审计与签名事件链保留元数据",
+      "status": "deleted",
+      "where": "本机（本设备）"
+     },
+     {
+      "note": "2 台成员设备持有本事项密钥：须经同步删除指令在其上线后执行（G1），在此之前那些设备上的副本仍可读；中软上的副本删除后，这些电脑停止同步这个事项、显示“负责人已删除这个事项”，可以自己从电脑上删除",
+      "status": "pending",
+      "where": "其他成员设备"
+     },
+     {
+      "note": "没有开律所共享文件夹：本事项只经中软同步，共享文件夹中没有本事项内容",
+      "status": "none",
+      "where": "律所共享文件夹（同步段）"
+     },
+     {
+      "note": "本机的事项密钥与收发件目录已删除；中软上的加密副本这次没删成，会自动重试",
+      "status": "pending",
+      "where": "中软共享中继（同步段与块的密文）"
+     },
+     {
+      "note": "本机保存的恢复托管包裹行已删除；同事电脑上的那份随“其他成员设备”一行处理",
+      "status": "deleted",
+      "where": "律所恢复托管"
+     },
+     {
+      "note": "共有 13 次已发出的请求（令牌化后的内容）：不可撤回；上游留存以模型服务企业协议为准",
+      "status": "irrevocable",
+      "where": "已外发的内容（模型推理、联网检索）"
+     },
+     {
+      "note": "没有导出或下载记录",
+      "status": "none",
+      "where": "已导出或下载的文件（成果下载、账本导出、结案归档）"
+     },
+     {
+      "note": "没有设置备份位置",
+      "status": "none",
+      "where": "本应用的自动备份（设置 · 恢复与备份里选的备份位置）"
+     },
+     {
+      "note": "不在本次删除范围：备份与快照里的块文件是密文，但旧的密钥包裹与解封所需材料可能一并留在快照中，同一 Windows 账户可以取回并解开（隐私安全增量评审 F9）——按律所备份保留期到期删除；恢复旧备份前须先核对本回执",
+      "status": "pending",
+      "where": "电脑与律所的系统备份（Windows 系统还原点与卷影副本、文件历史、NAS 快照、备份软件）"
+     },
+     {
+      "note": "没有交给中软通知服务的提醒",
+      "status": "none",
+      "where": "中软通知服务（期限提醒）"
+     },
+     {
+      "note": "没有送达其他设备的提醒",
+      "status": "none",
+      "where": "已送达其他设备的期限提醒"
+     },
+     {
+      "note": "0 份挂载原件属律师自己的文件夹，本产品未删除",
+      "status": "none",
+      "where": "挂载原件（律师文件夹中的原文件）"
+     }
+    ],
+    "device_id": "dev_b74verify_b74verify",
+    "early": true,
+    "inventory": {
+     "artifacts": 7,
+     "document_versions_imported": 2,
+     "document_versions_mounted": 0,
+     "egress_records": 13,
+     "egress_sent": 13,
+     "exports": 0,
+     "facts": 7,
+     "key_wrappings": 4,
+     "outlines": 0,
+     "parse_texts": 2,
+     "redacted_signed_rows": 95,
+     "relay": 1,
+     "reminders": 0,
+     "reminders_cloud": 0,
+     "reminders_elsewhere": 0,
+     "review_cells": 0,
+     "review_rules": 0,
+     "review_tables": 0,
+     "risk_cards": 0,
+     "todos": 0,
+     "tokens": 5
+    },
+    "kind": "kwl-deletion-receipt/1",
+    "matter_id": "mat_1ddc21e2-e522-4ec8-9486-32d4f340b485",
+    "purged_at": "2026-12-01T17:12:52.032Z",
+    "reason": "第 74 批线上两机实测验收后清理",
+    "receipt_id": "drc_4b7bdaea-fe20-472e-8c03-2a7ad14d8f66",
+    "retention_until": "2027-12-01T17:12:51.871Z",
+    "supersedes": "drc_e484314e-3697-4423-8634-060856acb7e9",
+    "tenant_id": "ten_b74verify"
+   },
+   "signature": "djYYjf5vl98Fc0RHLe5ozWXcisvWlSrlbyrzLHGtivKawiu0KBV3-cxU67wuQMeeucndULVcWG4xolLwVgUOAw",
+   "signer_cert": {
+    "certId": "cert_dev_b74verify_b74verify_mx42pu2u",
+    "memberId": "usr_b74verify_b74verify",
+    "deviceId": "dev_b74verify_b74verify",
+    "role": "admin",
+    "signPublicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAQm8+WKG9XXrbZJDQrGLWsX73fY5MDeg6xy2nE5Nvnu8=\n-----END PUBLIC KEY-----\n",
+    "encPublicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAAn4WynsZF5t6251okwHcDJLrKSnXnvE/FvCQR5N2x20=\n-----END PUBLIC KEY-----\n",
+    "issuedAt": "2026-12-01T02:24:16.518Z",
+    "expiresAt": "2027-12-01T02:24:16.518Z",
+    "signature": "UNnxRmABefJFrEYvbXODd0qyQEeXWZAl-SP3jYEX5HCFe6TIK8qdZjIjWPasPQTyCTBAGjs8_O66RSN8XzaqCA"
+   },
+   "signature_valid": true
+  }
+ }
+}

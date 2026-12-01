@@ -1,0 +1,15 @@
+{
+ "ok": true,
+ "r": {
+  "lifecycle": {
+   "lifecycle": "closed",
+   "closed_at": "2026-12-01T17:12:51.871Z",
+   "retention_until": "2027-12-01T17:12:51.871Z",
+   "legal_hold": false,
+   "legal_hold_reason": null,
+   "purged_at": null,
+   "purge_eligible": false
+  },
+  "agent_data_purged": true
+ }
+}
