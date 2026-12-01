@@ -1,0 +1,40 @@
+{
+ "matter_id": "mat_df1a31fe-53e4-45f5-8b8e-ec6a0e550595",
+ "collab_scope": "team",
+ "my_role": "editor",
+ "is_owner": false,
+ "can_manage": false,
+ "removed_me": false,
+ "deleted_by_owner": false,
+ "relay_copy_missing": false,
+ "relay_controller": "usr_b74firm2_admin",
+ "takeover": null,
+ "transfer_pending": null,
+ "members": [
+  {
+   "user_id": "usr_b74firm2_admin",
+   "name": "周以宁",
+   "matter_role": "owner",
+   "can_receive": true,
+   "seat": true,
+   "departed": false,
+   "departed_reason": null,
+   "departed_confirmed": false,
+   "is_me": false,
+   "added_at": "2026-11-30T16:53:54.857Z"
+  },
+  {
+   "user_id": "usr_b74firm2_u5ec4c0",
+   "name": "沈既白",
+   "matter_role": "editor",
+   "can_receive": true,
+   "seat": true,
+   "departed": false,
+   "departed_reason": null,
+   "departed_confirmed": false,
+   "is_me": true,
+   "added_at": "2026-11-30T16:53:54.857Z"
+  }
+ ],
+ "sync": "expired"
+}

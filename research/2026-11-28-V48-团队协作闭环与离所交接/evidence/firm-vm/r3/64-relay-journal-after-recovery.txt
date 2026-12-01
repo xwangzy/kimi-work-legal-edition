@@ -1,0 +1,2 @@
+6
+{"seq":6,"mid":"mat_df1a31fe-53e4-45f5-8b8e-ec6a0e550595","sid":"seg_dev_b74firm2_u5ec4c0_mx4ya2gw_33ca99e2","dev":"dev_b74firm2_u5ec4c0","uid":"usr_b74firm2_u5ec4c0","sha":"3be9abef878d1d7186aa3b6f9e7b1f74cc271b84a8f287196a058dd3c633c692","size":17214,"chunks":["3be9abef878d1d7186aa3b6f9e7b1f74cc271b84a8f287196a058dd3c633c692"],"blobs":["486f0149ab9db18ada26758367279bf486e4961ffd3b2356f5c93de80ec3648b"],"epoch":1,"readers":["dev_b74firm2_u5ec4c0","dev_b74firm2_admin"],"at":"2026-12-01T17:07:48.703Z"}

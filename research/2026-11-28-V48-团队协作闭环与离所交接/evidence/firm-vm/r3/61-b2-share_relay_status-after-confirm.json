@@ -1,0 +1,20 @@
+{
+ "relay_configured": true,
+ "state": "allowed",
+ "closed": false,
+ "closed_at": null,
+ "expires_at": "2026-12-31T17:00:46.644Z",
+ "days_left": 30,
+ "expiring": null,
+ "can_manage": true,
+ "manage_blocked": null,
+ "threshold": 2,
+ "signatures": 0,
+ "pending": null,
+ "carry_relaxations": {
+  "enable": [],
+  "renew": []
+ },
+ "fallback_reason": null,
+ "policy_version": 4
+}

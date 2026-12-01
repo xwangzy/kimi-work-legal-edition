@@ -1,0 +1,28 @@
+{
+ "relay_configured": true,
+ "state": "pending_second_signature",
+ "closed": false,
+ "closed_at": null,
+ "expires_at": null,
+ "days_left": null,
+ "expiring": null,
+ "can_manage": true,
+ "manage_blocked": null,
+ "threshold": 2,
+ "signatures": 1,
+ "pending": {
+  "draft_id": "drf_fb264f7ab63f23f2",
+  "kind": "renew",
+  "digest": "z565WCOXxOpYPP8GJtNu_RxUPf2GsmgVZcerMZ0Wk3I",
+  "signatures": 1,
+  "signed_by_me": true,
+  "expires_at": "2026-12-31T17:00:46.644Z",
+  "shortens_from": null
+ },
+ "carry_relaxations": {
+  "enable": [],
+  "renew": []
+ },
+ "fallback_reason": "expired",
+ "policy_version": 3
+}

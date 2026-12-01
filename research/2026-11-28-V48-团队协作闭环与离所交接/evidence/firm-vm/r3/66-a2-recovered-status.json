@@ -1,0 +1,212 @@
+{
+ "at": "2026-12-01T17:08:21.638Z",
+ "kernel_status": {
+  "tenant_id": "ten_b74firm2",
+  "user_id": "usr_b74firm2_admin",
+  "member_role": "firm_admin",
+  "device_issuer": "firm_root",
+  "share_relay_expiring": null,
+  "control_plane": {
+   "mode": "control_plane",
+   "unconfigured": false,
+   "admin_threshold": 2,
+   "admin_threshold_pinned": true,
+   "policy": {
+    "source": "control_plane",
+    "version": 4,
+    "issued_at": "2026-12-01T17:00:46.644Z",
+    "expires_at": "2026-12-31T17:00:46.644Z",
+    "body": {
+     "max_mode": "default",
+     "auto_preauthorizations": [],
+     "fetch_allowlist_extra": [],
+     "l3a_standard_model": "deny",
+     "share_relay": "allow"
+    },
+    "relaxations": [
+     "share_relay:allow"
+    ],
+    "signers": [
+     "usr_b74firm2_admin",
+     "usr_b74firm2_u682c55"
+    ],
+    "fallback_reason": null
+   },
+   "license": {
+    "state": "valid",
+    "edition": "firm",
+    "seats": 4,
+    "expires_at": "2026-12-31T17:07:39.078Z"
+   },
+   "seat": {
+    "has_token": true,
+    "sid": "seat_ten_b74firm2_1",
+    "expires_at": "2026-12-05T16:57:39.000Z"
+   },
+   "directory": {
+    "version": 6,
+    "devices": 3,
+    "revoked_devices": 0,
+    "expires_at": "2026-12-31T17:07:39.080Z",
+    "stale": false
+   },
+   "connectors": [],
+   "exit_mode": null,
+   "key_changes": [],
+   "pending_actions": [],
+   "alerts": [],
+   "last_sync": {
+    "at": "2026-12-01T17:07:39.016Z",
+    "ok": true,
+    "steps": {
+     "register": "ok",
+     "pending_actions": "sent:0",
+     "license": "accepted",
+     "salt": "unchanged",
+     "directory": "unchanged",
+     "policy": "accepted",
+     "connectors": "unchanged",
+     "seat": "valid",
+     "summaries": "pushed:0"
+    },
+    "ms": {
+     "register": 12,
+     "docs": 21,
+     "seat": 0,
+     "total": 33
+    }
+   }
+  },
+  "egress_gate": {
+   "socket": "/Users/wangzeyu/kwl-b74-work/vm/firm2-a/b74firm2/run/gate.sock",
+   "running": true,
+   "routes": {
+    "search": true,
+    "fetch": true
+   },
+   "search_configured": true,
+   "support_configured": false,
+   "notify_configured": false,
+   "support_upload_allowed": false,
+   "relay_configured": true,
+   "share_relay_allowed": true,
+   "fetch": "local",
+   "fetch_allowlist_size": 29,
+   "stats": {
+    "starts": 1,
+    "exits": 0,
+    "records": 0,
+    "recordFailures": 0,
+    "tokenEntries": 0
+   },
+   "transport": {
+    "model": "pinned",
+    "byok": "none",
+    "private": "none",
+    "search": "pinned",
+    "control_plane": "pinned",
+    "dist": "none",
+    "support": "none",
+    "notify": "none",
+    "relay": "pinned"
+   },
+   "sole_exit": "应用层约束",
+   "unresolved": 0
+  }
+ },
+ "share_relay_status": {
+  "relay_configured": true,
+  "state": "allowed",
+  "closed": false,
+  "closed_at": null,
+  "expires_at": "2026-12-31T17:00:46.644Z",
+  "days_left": 30,
+  "expiring": null,
+  "can_manage": true,
+  "manage_blocked": null,
+  "threshold": 2,
+  "signatures": 0,
+  "pending": null,
+  "carry_relaxations": {
+   "enable": [],
+   "renew": []
+  },
+  "fallback_reason": null,
+  "policy_version": 4
+ },
+ "relay_status": {
+  "blocked": null,
+  "configured": true,
+  "allowed": true,
+  "credential_error": null,
+  "removed_matters": 0,
+  "deleted_by_owner": 0,
+  "relay_copy_missing": 0,
+  "remote_delete_pending": 0,
+  "policy_fallback": false,
+  "policy_fallback_reason": null,
+  "alerts": [],
+  "push_last_ok_at": "2026-12-01T17:08:19.206Z",
+  "push_last_error": null,
+  "push_last_error_at": null,
+  "pull_last_ok_at": "2026-12-01T17:08:09.049Z",
+  "pull_last_error": null,
+  "pull_last_error_at": "2026-11-30T17:58:43.573Z",
+  "pending_upload": 0,
+  "stuck": 0,
+  "stuck_matters": 0,
+  "stuck_errors": [],
+  "waiting_blob": 0,
+  "waiting_key": 0,
+  "deferred": 0,
+  "retrying": 0,
+  "dropped_total": 0,
+  "chain_last_error": null,
+  "matters": 2,
+  "share_relay_expiring": null
+ },
+ "matters_members_list": {
+  "matter_id": "mat_df1a31fe-53e4-45f5-8b8e-ec6a0e550595",
+  "collab_scope": "team",
+  "my_role": "owner",
+  "is_owner": true,
+  "can_manage": true,
+  "removed_me": false,
+  "deleted_by_owner": false,
+  "relay_copy_missing": false,
+  "relay_controller": "usr_b74firm2_admin",
+  "takeover": null,
+  "transfer_pending": null,
+  "members": [
+   {
+    "user_id": "usr_b74firm2_admin",
+    "name": "周以宁",
+    "matter_role": "owner",
+    "can_receive": true,
+    "seat": true,
+    "departed": false,
+    "departed_reason": null,
+    "departed_confirmed": false,
+    "is_me": true,
+    "added_at": "2026-11-30T16:53:50.466Z"
+   },
+   {
+    "user_id": "usr_b74firm2_u5ec4c0",
+    "name": "沈既白",
+    "matter_role": "editor",
+    "can_receive": true,
+    "seat": true,
+    "departed": false,
+    "departed_reason": null,
+    "departed_confirmed": false,
+    "is_me": false,
+    "added_at": "2026-11-30T16:53:50.469Z"
+   }
+  ],
+  "sync": "ok"
+ },
+ "team_refresh_share_state": {
+  "refreshed": false,
+  "sync": "ok"
+ }
+}

@@ -1,0 +1,76 @@
+{
+ "report": {
+  "at": "2026-12-01T17:09:14.802Z",
+  "ok": false,
+  "steps": {
+   "register": "ok",
+   "pending_actions": "sent:0",
+   "license": "accepted",
+   "salt": "unchanged",
+   "directory": "unchanged",
+   "policy": "rejected:expired",
+   "connectors": "unchanged",
+   "seat": "valid",
+   "summaries": "pushed:0"
+  },
+  "ms": {
+   "register": 4,
+   "docs": 15,
+   "seat": 0,
+   "total": 19
+  }
+ },
+ "status": {
+  "mode": "control_plane",
+  "unconfigured": false,
+  "admin_threshold": 2,
+  "admin_threshold_pinned": true,
+  "policy": {
+   "source": "strictest_fallback",
+   "version": 6,
+   "issued_at": "2026-11-28T05:24:49.391Z",
+   "expires_at": "2026-11-29T05:24:49.391Z",
+   "body": {
+    "max_mode": "default",
+    "auto_preauthorizations": [],
+    "fetch_allowlist_extra": [],
+    "l3a_standard_model": "deny"
+   },
+   "relaxations": [],
+   "signers": [],
+   "fallback_reason": "expired"
+  },
+  "license": {
+   "state": "valid",
+   "edition": "firm",
+   "seats": 4,
+   "expires_at": "2026-12-31T17:09:14.972Z"
+  },
+  "seat": {
+   "has_token": true,
+   "sid": "seat_ten_b74firm_3",
+   "expires_at": "2026-12-05T17:09:05.000Z"
+  },
+  "directory": {
+   "version": 12,
+   "devices": 8,
+   "revoked_devices": 0,
+   "expires_at": "2026-12-31T17:09:14.975Z",
+   "stale": false
+  },
+  "connectors": [],
+  "exit_mode": null,
+  "key_changes": [],
+  "pending_actions": [],
+  "alerts": [
+   {
+    "alert_id": 1,
+    "area": "policy",
+    "code": "expired",
+    "subject": "v6",
+    "detail": "律所策略已过期：已于 2026-11-29T05:24:49.391Z 过期",
+    "created_at": "2026-11-30T16:46:14.350Z"
+   }
+  ]
+ }
+}

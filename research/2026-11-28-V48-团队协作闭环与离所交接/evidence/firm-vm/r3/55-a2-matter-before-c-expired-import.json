@@ -1,0 +1,188 @@
+{
+ "matter": {
+  "matter_id": "mat_df1a31fe-53e4-45f5-8b8e-ec6a0e550595",
+  "tenant_id": "ten_b74firm2",
+  "title": "律所版演练二：启明物流仓储合同纠纷",
+  "client_name": "启明物流有限公司（演练）",
+  "counterparty": "恒川贸易有限公司（演练）",
+  "stance": "被告",
+  "jurisdiction": "内地民商事",
+  "key_dates": {},
+  "confidentiality": "normal",
+  "model_endpoint": "standard",
+  "collab_scope": "team",
+  "consent_status": "not_required",
+  "policy_version": 1,
+  "status": "active",
+  "created_by": "usr_b74firm2_admin",
+  "created_at": "2026-11-30T16:53:50.466Z",
+  "node_allowed": 0,
+  "full_pseudonym": false,
+  "basis": {
+   "engagement": "confirmed",
+   "personal_info": "confirmed",
+   "sensitive": "not_applicable",
+   "subprocessor": "confirmed"
+  },
+  "lifecycle": "active",
+  "closed_at": null,
+  "retention_until": null,
+  "legal_hold": false,
+  "legal_hold_reason": null,
+  "purged_at": null,
+  "stage": null,
+  "event_date": null,
+  "region": null,
+  "template_id": null,
+  "basis_source": null,
+  "folder_root": null,
+  "folder_linked_at": null,
+  "folder_synced_at": null,
+  "basis_ref": null,
+  "basis_notice_version": null,
+  "data_level": "L2",
+  "basis_complete": true,
+  "basis_state": "valid",
+  "basis_reconfirm": false,
+  "purge_eligible": false,
+  "my_role": "owner",
+  "folder": null,
+  "basis_recorded_at": null,
+  "basis_recorded_by": null,
+  "authorization_history": [],
+  "subprocessors": {
+   "version": "sp-2026-11",
+   "items": [
+    {
+     "name": "中软国际",
+     "role": "云端转发，不保存内容"
+    },
+    {
+     "name": "月之暗面",
+     "role": "Kimi 模型推理"
+    }
+   ]
+  },
+  "data_flows": [
+   {
+    "key": "colleagues",
+    "label": "同事电脑",
+    "count": 1,
+    "text": "经加密同步到事项成员的电脑（本所同事 1 人）；他们电脑上也有材料与成果",
+    "when": "on_team_share"
+   },
+   {
+    "key": "zr_relay",
+    "label": "中软",
+    "text": "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内彻底清除",
+    "when": "on_team_share"
+   },
+   {
+    "key": "ai_forward",
+    "label": "AI",
+    "text": "用 AI 时：任务用到的内容先把姓名、证件号、电话等换成代号，经中软转发给 Kimi 模型（月之暗面）；中软不保存内容",
+    "when": "on_ai_use"
+   }
+  ],
+  "can_write": true,
+  "removed_me": false,
+  "deleted_by_owner": false,
+  "relay_copy_missing": false,
+  "share_basis": {
+   "basis": "engagement_team",
+   "label": "委托合同 / 授权委托书约定由本所律师团队承办",
+   "note": null,
+   "ref": "委托合同第 3 条（演练）",
+   "recorded_by": "usr_b74firm2_admin",
+   "recorded_by_name": "周以宁",
+   "recorded_at": "2026-11-30T16:53:50.469Z"
+  },
+  "share_basis_history": [
+   {
+    "basis": "engagement_team",
+    "label": "委托合同 / 授权委托书约定由本所律师团队承办",
+    "note": null,
+    "ref": "委托合同第 3 条（演练）",
+    "recorded_by": "usr_b74firm2_admin",
+    "recorded_by_name": "周以宁",
+    "recorded_at": "2026-11-30T16:53:50.469Z"
+   }
+  ]
+ },
+ "documents": [
+  {
+   "document_version_id": "docv_45e2f3c1-3da6-4ee2-bd25-7b8ac7d94283",
+   "filename": "回滚期间补充（沈既白）.txt",
+   "sha256": "8e7a86145c41104565c214c538d445f1053647bb5120821628e3713f3ba11f35",
+   "size_bytes": 63,
+   "mime": "text/plain",
+   "storage_mode": "import",
+   "created_at": "2026-11-30T17:57:17.463Z",
+   "quarantined_at": null,
+   "quarantine_reason": null,
+   "rel_path": null,
+   "supersedes": null,
+   "role": null
+  },
+  {
+   "document_version_id": "docv_f2c8529c-788a-4e3f-b3e6-04c9c6b04aac",
+   "filename": "升级后补充（沈既白）.txt",
+   "sha256": "722cb24cba3d4e15cb4d287a5c0f973eb64d541caa3b2581dc7a1467fcddebeb",
+   "size_bytes": 93,
+   "mime": "text/plain",
+   "storage_mode": "import",
+   "created_at": "2026-11-30T17:56:02.012Z",
+   "quarantined_at": null,
+   "quarantine_reason": null,
+   "rel_path": null,
+   "supersedes": null,
+   "role": null
+  },
+  {
+   "document_version_id": "docv_44559b3a-7ce4-42c8-ae77-a065bfd86715",
+   "filename": "答辩要点-补充（沈既白）.txt",
+   "sha256": "fa3f6ab8a2d8028c1a8f39ab87d1246f5f6489fbaacc956f55df2d1d8e654620",
+   "size_bytes": 92,
+   "mime": "text/plain",
+   "storage_mode": "import",
+   "created_at": "2026-11-30T16:55:22.397Z",
+   "quarantined_at": null,
+   "quarantine_reason": null,
+   "rel_path": null,
+   "supersedes": null,
+   "role": null
+  },
+  {
+   "document_version_id": "docv_e3eaa06e-40e6-41d4-ad72-176be3216fad",
+   "filename": "答辩要点.txt",
+   "sha256": "aa6e15b938c25cd6f7a94591bb9b8893c76bd05b28402b58044c5999769df193",
+   "size_bytes": 116,
+   "mime": "text/plain",
+   "storage_mode": "import",
+   "created_at": "2026-11-30T16:53:50.563Z",
+   "quarantined_at": null,
+   "quarantine_reason": null,
+   "rel_path": null,
+   "supersedes": null,
+   "role": null
+  }
+ ],
+ "runs": [],
+ "run_policy": {
+  "allowed_modes": [
+   "chat",
+   "manual",
+   "default"
+  ],
+  "default_mode": "default",
+  "plan_first_default": true,
+  "preauthorizations": [],
+  "budget": {
+   "max_tool_calls": 200,
+   "max_subagents": 2
+  },
+  "data_level": "L2",
+  "basis_complete": true,
+  "execution_location": "本机"
+ }
+}

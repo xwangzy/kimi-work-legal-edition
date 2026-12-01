@@ -1,0 +1,11 @@
+{
+ "document_version_id": "docv_336f1b4a-a547-48f5-8889-f8714d5d391f",
+ "parse_version_id": "psv_2c47b637-d5d3-44f3-982a-441e732db762",
+ "quality_flags": [
+  "plain_text"
+ ],
+ "chars": 32,
+ "marking_notice": null,
+ "sha256": "adf00a38e2b626ae42bcf1f35f85b2774a21284e0d3422f224b498a89a2fcd77",
+ "note": "导入副本进入内容寻址块（不可变）；纠错请上传新版本"
+}
