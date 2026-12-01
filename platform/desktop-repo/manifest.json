@@ -105,6 +105,9 @@
     "apps/desktop/test/b49-app-icon.test.ts": "桌面端与控制台 favicon 同一 Logomark（读 apps/console）",
     "apps/desktop/test/privacy-disclosure-link.test.ts": "网关计量落盘字段与隐私披露一致（读 services/legal-gateway）",
     "packages/kap-host/test/p1-kap-host.test.ts": "能力账本的证据用例跨两端核对（证据之一 kernel/test/kap-compaction 要起本机云端栈）",
-    "packages/kernel/test/privacy-residency.test.ts": "驻留面清单跨两端（强制点含云端服务，证据含要起本机云端栈的联调用例）"
+    "packages/kernel/test/privacy-residency.test.ts": "驻留面清单跨两端（强制点含云端服务，证据含要起本机云端栈的联调用例）",
+    "apps/desktop/test/b74-departed-lock.test.ts": "按路径读取运营控制台源码（apps/console/pages/people.js、firm-members.js）核对停用 / 移出确认框的说法——控制台不在桌面仓库，第 74 批",
+    "apps/desktop/test/b74-founder-code-register.test.ts": "按路径读取运营控制台源码（apps/console/pages/tenants.js）核对“重置开通”入口——控制台不在桌面仓库，第 74 批",
+    "apps/desktop/test/b74-fx9-ui.test.ts": "按路径读取控制面源码（services/control-plane/src/billing.ts）核对试用口径与客户端缺省一致——控制面不在桌面仓库，第 74 批"
   }
 }
