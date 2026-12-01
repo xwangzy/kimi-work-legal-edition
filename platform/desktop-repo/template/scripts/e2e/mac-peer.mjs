@@ -22,6 +22,9 @@
  *   3) 验收后清理（手动）：node scripts/e2e/mac-peer.mjs cleanup [--cdp 9333] [--out e2e-mac]
  *   本机自测：node scripts/e2e/mac-peer.mjs run --role windows-sim …（在 Mac 上按工作流里 Windows 的团队步骤顺序跑一遍，见方案 §6）
  *   node scripts/e2e/mac-peer.mjs steps [--role mac|windows-sim] 列出步骤
+ *   同一账号两台电脑：KWL_TEAM_MODE=same_account（不发邀请、不加同事；复核交给本人，Windows 那台以同一人签发；工作流输入 team_mode=same_account）。
+ *     Mac 这台必须是这个账号团队的律所根所在电脑——账号在这台 Mac 上首次登录 / 注册时开通的；账号的律所根若在别的电脑上（例如已销毁的运行器），
+ *     升级后“开通同事之间同步”“电脑待确认”都做不了（team-relay-enable 会停在“这台电脑经团队确认后才能在这里开通或续期”）。
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -177,6 +180,7 @@ async function launch() {
 const CARD = () => resolve(ROOT, opt("card", "scripts/e2e/cards/team-demand-T1.json"));
 const cardJson = () => JSON.parse(readFileSync(CARD(), "utf8"));
 const OUT = () => resolve(ROOT, opt("out", process.env.KWL_E2E_OUT || (opt("role", "mac") === "mac" ? "e2e-mac" : "e2e-winsim")));
+const SAME_ACCOUNT = process.env.KWL_TEAM_MODE === "same_account";
 const stateOf = () => {
   const f = join(OUT(), "state.json");
   return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {};
@@ -206,7 +210,7 @@ function stepsOf(role) {
     ...(entry === "none" ? [] : [{ id: entry, phase: entry, sms: true }]),
     { id: "team-upgrade", phase: "team-upgrade" },
     { id: "team-relay-enable", phase: "team-relay-enable" },
-    { id: "team-invite", phase: "team-invite", after: () => inviteNotice() },
+    { id: "team-invite", phase: "team-invite", after: () => inviteNotice(), ...(SAME_ACCOUNT ? { note: "same_account：记跳过" } : {}) },
     // 等 Windows 上传核对码：构建 + 安装 + 登录约 30～50 分钟，缺省等 120 分钟；没给 --run 时只认 3 小时内上传的最新一份 team-check-*.txt
     { id: "team-confirm-share", phase: "team-confirm-share", args: [opt("confirm-wait-min", "120")], env: () => ({ KWL_TEAM_CHECK_RELAY: checkRelay(), GITHUB_TOKEN: ghToken(), ...(opt("run") || opt("check-relay") ? {} : { KWL_TEAM_CHECK_SINCE: String(Date.now() - 3 * 3600_000) }) }) },
     { id: "team-matter-create", phase: "team-matter-create", args: [CARD()] },
@@ -235,6 +239,13 @@ function copyCheckCode() {
   say(`核对码已转交到 ${to}（模拟工作流上传预发布附件）`);
 }
 function inviteNotice() {
+  if (SAME_ACCOUNT) {
+    say("──────────────────────────────────────────────");
+    say("same_account：不发邀请。下一步由你发起 Windows 实机运行（windows-e2e，entry=login-sms、team_mode=same_account、phone=同一个手机号），");
+    say("运行开始后，脚本接着等 Windows 上传核对码附件（team-check-<运行编号>.txt）。");
+    say("──────────────────────────────────────────────");
+    return;
+  }
   const f = join(OUT(), "team-invite.txt");
   if (!existsSync(f)) return;
   say("──────────────────────────────────────────────");
@@ -328,7 +339,7 @@ try {
   if (cmd === "launch") await launch();
   else if (cmd === "run") await runSteps(opt("role", "mac"));
   else if (cmd === "cleanup") await cleanup();
-  else if (cmd === "steps") for (const s of stepsOf(opt("role", "mac"))) console.log(`${s.id}${s.soft ? "（失败不停）" : ""}`);
+  else if (cmd === "steps") for (const s of stepsOf(opt("role", "mac"))) console.log(`${s.id}${s.soft ? "（失败不停）" : ""}${s.note ? `（${s.note}）` : ""}`);
   else {
     console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("*/")[0]);
     process.exit(cmd === "help" ? 0 : 2);

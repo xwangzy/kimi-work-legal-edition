@@ -63,6 +63,11 @@ on:
       team_invite_code:
         description: "第 74 批：团队共享两机验收——Mac 上团队负责人“设置 → 团队 → 邀请成员”生成的 16 位团队邀请码（作业里屏蔽）；给了才跑团队步骤（加入团队、申请接收团队共享事项并把核对码作为预发布附件 team-check-<运行编号>.txt 上传、等确认、等事项、核真名、签发、加材料）。方案见 V48 研究记录 16"
         default: ""
+      team_mode:
+        description: "第 74 批：团队共享两机验收的形态——colleague＝两个账号（Mac 负责人邀请 Windows 同事，要 team_invite_code）；same_account＝同一账号两台电脑（Mac 是这个账号的团队负责人且持律所根，Windows 是同一账号的另一台电脑：不要邀请码，复核交给本人、在这台以同一人签发）"
+        type: choice
+        options: [colleague, same_account]
+        default: colleague
       team_matter_title:
         description: "第 74 批：要等的团队共享事项标题（含这段文字即可；与 Mac 上新建的一致）"
         default: "沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收）"
@@ -87,6 +92,8 @@ defaults:
 env:
   KWL_E2E_OUT: C:\kwl-e2e\out
   KWL_CDP_PORT: "9222"
+  # 第 74 批：团队共享形态（ui.mjs 的 team-* 阶段按它分支；输入只经 env 进入脚本）
+  KWL_TEAM_MODE: ${{ inputs.team_mode }}
   PW_CORE: C:\kwl-e2e\pw
 
 jobs:
@@ -272,9 +279,9 @@ jobs:
         run: node scripts/e2e/ui.mjs diagnose expect-ok
       # 第 74 批（V48 D6）：团队共享两机验收（Windows 是成员，Mac 是团队负责人；方案 V48 研究记录 16）。放在双端截图之前，截图里就有团队页与事项成员。
       # 每步 continue-on-error：没过的写出可读原因（state.json 的 team.steps、失败截图），不依赖它的步骤照常跑；最后“团队共享验收结论”汇总，没全过则作业标红（EXE 照常回传）。
-      - name: 团队共享：凭团队邀请码加入团队
+      - name: 团队共享：凭团队邀请码加入团队（same_account：账号本身就在团队空间，只核对）
         id: team_join
-        if: inputs.team_invite_code != '' && inputs.entry != 'install-only'
+        if: (inputs.team_invite_code != '' || inputs.team_mode == 'same_account') && inputs.entry != 'install-only'
         continue-on-error: true
         timeout-minutes: 10
         env:
@@ -513,7 +520,7 @@ jobs:
           gh release upload "$TAG" "$f" apps/desktop/release/SHA256-windows.txt --clobber
       - name: 团队共享验收结论（汇总 state.json 的 team.steps，写 team-report.json）
         id: team_report
-        if: always() && inputs.team_invite_code != '' && inputs.entry != 'install-only'
+        if: always() && (inputs.team_invite_code != '' || inputs.team_mode == 'same_account') && inputs.entry != 'install-only'
         continue-on-error: true
         run: node scripts/e2e/ui.mjs team-report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

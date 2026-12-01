@@ -34,6 +34,8 @@
  *   负责人 / 管理员（Mac，scripts/e2e/mac-peer.mjs 按顺序调用）：team-upgrade（KWL_TEAM_NAME）→ team-relay-enable → team-invite（KWL_TEAM_MEMBER_NAME；码写 team-invite.txt）
  *     → team-confirm-share [分钟]（KWL_TEAM_CHECK_RELAY）→ team-matter-create <卡片> → task <卡片>（KWL_MATTER_ID）→ team-submit-review
  *     → team-await-signed [分钟] → team-await-material [分钟]（KWL_TEAM_PEER_MATERIAL）→ team-shots mac；验收后手动 team-cleanup
+ *   KWL_TEAM_MODE=same_account（同一账号两台电脑）：team-invite 记跳过；建事项不加同事、不改角色；复核交给本人，在另一台电脑上以同一人签发；
+ *     Mac 必须是这个账号团队的律所根所在电脑（账号在 Mac 上首次登录开通的），否则开通同步、确认电脑都做不了
  * 保存对话框：Windows 上由 scripts/e2e/win-save-dialog.ps1 按 $KWL_E2E_OUT/next-save-path.txt 填路径并点“保存”；
  * macOS 上没有辅助功能权限时由人点“存储”（脚本等文件出现，最多 5 分钟）。
  */
@@ -1058,6 +1060,10 @@ async function usage() {
 // 只经真实界面操作；读状态、核对结果时只调只读方法（workspaces.list、kernel.status、team.deviceShare.status、relay.status、team.roster、
 // matters.list / matters.get、artifacts.list、artifacts.render_html、review.completeness、control_plane.status）。
 // 每一步把结论写进 state.json 的 team.steps.<步>（ok / why / 证据文件名），team-report 汇总；码（团队邀请码、核对码）只进本机文件，不进日志与 state.json。
+// 第 74 批（D6 加急）：KWL_TEAM_MODE=same_account——同一账号两台电脑（Mac 是团队负责人且持律所根，Windows 是同一账号的另一台电脑）：
+// 不发邀请、不加同事、不改角色；复核交给本人，在另一台电脑上以同一人签发。其余步骤与“同事”模式相同。
+const TEAM_MODE = process.env.KWL_TEAM_MODE === "same_account" ? "same_account" : "colleague";
+const SAME_ACCOUNT = TEAM_MODE === "same_account";
 const teamSt = () => (state.team ??= { steps: {} });
 const teamMark = (step, ok, extra = {}) => {
   teamSt().steps[step] = { ok, at: new Date().toISOString(), ...extra };
@@ -1356,9 +1362,16 @@ async function teamShareAwait(minutes = 45) {
     }, 120000, 3000, "同步状态").catch(() => null);
     const ready2 = relay ? relay.blocked === null || relay.blocked === undefined : false;
     const row = page.locator(".device-row").filter({ has: page.locator(".device-k", { hasText: "团队共享" }) }).first();
+    // 换证后页面可能还停在“已申请”那一块：重开团队页直到它换成已确认的说法（至多 1 分钟）
+    await until(async () => {
+      if (!/入组核对码/.test((await row.innerText().catch(() => "")) || "")) return true;
+      await goTeam();
+      return null;
+    }, 60000, 3000, "团队共享一行更新").catch(() => {});
     await row.scrollIntoViewIfNeeded().catch(() => {});
     await shot("T03-已可接收团队共享事项");
-    const line = ((await row.innerText().catch(() => "")) || "").replace(/\s+/g, " ").slice(0, 200);
+    // 核对码不进日志与 state.json（本机对跑发现：换证后这一行若还没刷新，会把“入组核对码 xxx xxx xxx xxx”带进来）
+    const line = ((await row.innerText().catch(() => "")) || "").replace(/\s+/g, " ").replace(/\d{3}\s?\d{3}\s?\d{3}\s?\d{3}/g, "<核对码>").slice(0, 200);
     if (!ready2) log("::warning::这台电脑已确认，但同事之间同步还不可用：", relay?.blocked ?? "读不到");
     return { waited_ms: confirmMs, relay_blocked: relay?.blocked ?? "unknown", share_line: line };
   });
@@ -1464,7 +1477,8 @@ async function teamVerify(minutes = 60) {
       waiting_for_me: /等你复核/.test(stages + hint),
     };
     writeFileSync(join(OUT, "team-verify.json"), JSON.stringify({ ...ev, names_missing: names.filter((n) => !found.includes(n)).length }, null, 1));
-    if (!ev.waiting_for_me) throw new Error(`流程条没有显示“等你复核”：${ev.flow}`);
+    // same_account：交给本人复核，流程条的写法以界面为准（只记下）；同事模式必须是“等你复核”
+    if (!ev.waiting_for_me && !SAME_ACCOUNT) throw new Error(`流程条没有显示“等你复核”：${ev.flow}`);
     if (residue.length) throw new Error(`预览里还有 ${residue.length} 个没还原的当事人代号（D-326 回归）`);
     if (found.length < names.length) throw new Error(`预览里没找到 ${names.length - found.length} 个当事人姓名（共 ${names.length} 个）`);
     if (!ev.painted) log("::warning::预览框架出图核对没过（文字核对已过）：", painted.why ?? painted.dark);
@@ -1651,6 +1665,7 @@ async function teamRelayEnable() {
 async function teamInvite() {
   await ready();
   await teamStep("invite", async () => {
+    if (SAME_ACCOUNT) return { skipped: true, reason: "same_account：同一账号两台电脑，不发邀请" };
     const name = process.env.KWL_TEAM_MEMBER_NAME || "Windows验收律师";
     await goTeam();
     await page.locator("button:visible").filter({ hasText: /邀请成员/ }).first().click({ timeout: 30000 });
@@ -1677,7 +1692,7 @@ async function teamConfirmShare(minutes = 60) {
   await teamStep("confirm_share", async () => {
     const relay = process.env.KWL_TEAM_CHECK_RELAY || "";
     if (!relay) throw new Error("没有给 KWL_TEAM_CHECK_RELAY（file:<路径> 或 gh-release:<owner/repo>:<tag>:team-check-<运行编号>.txt）");
-    const name = process.env.KWL_TEAM_MEMBER_NAME || "";
+    const name = SAME_ACCOUNT ? "" : process.env.KWL_TEAM_MEMBER_NAME || "";
     const code = await relayRead(relay, { re: /\d{3}\s?\d{3}\s?\d{3}\s?\d{3}/, what: "成员电脑的核对码", minutes: Number(minutes), since: Number(process.env.KWL_TEAM_CHECK_SINCE || 0) });
     await goTeam();
     const row = await until(
@@ -1748,13 +1763,15 @@ async function teamMatterCreate(cardFile) {
       await basis.waitFor({ state: "visible", timeout: 10000 });
       await basis.locator("[role=radio]").filter({ hasText: /委托合同 \/ 授权委托书约定由本所律师团队承办/ }).first().click();
       await dlg.locator('input[aria-label="共享依据的出处"]').fill(card.share_basis_ref ?? "委托代理合同（验收用虚构案例）第 3 条");
-      const pick = dlg.locator("label.cp-row").filter({ has: page.locator(".cp-name", { hasText: who }) }).first();
-      await until(async () => ((await pick.count()) ? true : null), 30000, 1000, `同事名单里有「${who}」`).catch(async () => {
-        const toggle = dlg.locator("button.cp-toggle").first();
-        if (await toggle.count()) await toggle.click();
-        await pick.waitFor({ state: "visible", timeout: 10000 });
-      });
-      await pick.locator("input[type=checkbox]").check();
+      if (!SAME_ACCOUNT) {
+        const pick = dlg.locator("label.cp-row").filter({ has: page.locator(".cp-name", { hasText: who }) }).first();
+        await until(async () => ((await pick.count()) ? true : null), 30000, 1000, `同事名单里有「${who}」`).catch(async () => {
+          const toggle = dlg.locator("button.cp-toggle").first();
+          if (await toggle.count()) await toggle.click();
+          await pick.waitFor({ state: "visible", timeout: 10000 });
+        });
+        await pick.locator("input[type=checkbox]").check();
+      }
       await shot("M10-新建团队共享事项");
       await dlg.locator("button").filter({ hasText: /^\s*创建事项\s*$/ }).click();
       await until(async () => {
@@ -1767,20 +1784,23 @@ async function teamMatterCreate(cardFile) {
     teamSt().matter_id = id;
     teamSt().matter_title = title;
     saveState();
-    // 事项成员：把同事改为“一起办 · 可签发”
+    // 事项成员：把同事改为“一起办 · 可签发”（same_account：只有本人，是负责人，不改角色）
     await go(`#/matter/${encodeURIComponent(id)}`);
     await sleep(2500);
     await page.getByRole("tab", { name: "事项成员" }).first().click();
     await sleep(1800);
+    if (SAME_ACCOUNT) await shot("M11-事项成员-只有本人");
     const rowM = page.locator(".mm-row").filter({ has: page.locator(".mm-name", { hasText: who }) }).first();
-    await rowM.waitFor({ state: "visible", timeout: 30000 });
-    const sel = rowM.locator("button.select-trigger").first();
-    if (!/一起办 · 可签发/.test(await sel.innerText().catch(() => ""))) {
-      await selectOption(sel, /^一起办 · 可签发/);
-      await until(async () => (/一起办 · 可签发/.test(await sel.innerText().catch(() => "")) ? true : null), 30000, 800, "角色改为一起办 · 可签发");
+    if (!SAME_ACCOUNT) {
+      await rowM.waitFor({ state: "visible", timeout: 30000 });
+      const sel = rowM.locator("button.select-trigger").first();
+      if (!/一起办 · 可签发/.test(await sel.innerText().catch(() => ""))) {
+        await selectOption(sel, /^一起办 · 可签发/);
+        await until(async () => (/一起办 · 可签发/.test(await sel.innerText().catch(() => "")) ? true : null), 30000, 800, "角色改为一起办 · 可签发");
+      }
+      await sleep(1200);
+      await shot("M11-事项成员-一起办可签发");
     }
-    await sleep(1200);
-    await shot("M11-事项成员-一起办可签发");
     // 材料
     const have = (await docsOf(id)).documents.map((d) => String(d.filename ?? ""));
     const added = [];
@@ -1789,7 +1809,7 @@ async function teamMatterCreate(cardFile) {
       added.push(await addMaterialFile(id, resolve(base, f)));
     }
     await shot("M12-团队事项-材料");
-    return { matter_id: id, member: who, role: "issuer", materials_added: added.length };
+    return { matter_id: id, mode: TEAM_MODE, ...(SAME_ACCOUNT ? { member: "本人（同一账号）", role: "owner" } : { member: who, role: "issuer" }), materials_added: added.length };
   });
 }
 
@@ -1805,10 +1825,13 @@ async function teamSubmitReview() {
     await go(`#/review/${prim.artifact_version_id}`);
     await sleep(3500);
     const sel = page.locator('button.select-trigger[aria-label^="交给谁复核"]').first();
-    await sel.waitFor({ state: "visible", timeout: 30000 });
-    if (!(await sel.innerText()).includes(who)) await selectOption(sel, new RegExp(`^${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    const hasSel = await sel.waitFor({ state: "visible", timeout: SAME_ACCOUNT ? 10000 : 30000 }).then(() => true, () => false);
+    if (!hasSel && !SAME_ACCOUNT) throw new Error("复核页没有“交给谁复核”（这件事项不是团队共享事项，或还没有能复核签发的同事）");
+    // same_account：交给本人（候选里本人写“你”，按钮是“交给自己复核”），在另一台电脑上以同一人签发
+    const pickRe = SAME_ACCOUNT ? /^你/ : new RegExp(`^${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+    if (hasSel && !pickRe.test((await sel.innerText()).replace(/^.*：/, "").trim())) await selectOption(sel, pickRe);
     await sleep(800);
-    const btn = page.locator("button:visible").filter({ hasText: new RegExp(`^\\s*交给${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}复核\\s*$`) }).first();
+    const btn = page.locator("button:visible").filter({ hasText: SAME_ACCOUNT ? /^\s*(交给自己复核|提交复核)\s*$/ : new RegExp(`^\\s*交给${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}复核\\s*$`) }).first();
     await shot("M20-交给谁复核");
     await btn.click();
     await until(async () => {
