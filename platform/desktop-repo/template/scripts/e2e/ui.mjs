@@ -1827,11 +1827,11 @@ async function teamSubmitReview() {
     const sel = page.locator('button.select-trigger[aria-label^="交给谁复核"]').first();
     const hasSel = await sel.waitFor({ state: "visible", timeout: SAME_ACCOUNT ? 10000 : 30000 }).then(() => true, () => false);
     if (!hasSel && !SAME_ACCOUNT) throw new Error("复核页没有“交给谁复核”（这件事项不是团队共享事项，或还没有能复核签发的同事）");
-    // same_account：交给本人（候选里本人写“你”，按钮是“交给自己复核”），在另一台电脑上以同一人签发
+    // same_account：交给本人（候选里本人写“你”，按钮是“自己复核签发”——第 74 批 FX9 改名，点了只是交给自己复核、不当场签发；旧名“交给自己复核”），在另一台电脑上以同一人签发
     const pickRe = SAME_ACCOUNT ? /^你/ : new RegExp(`^${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
     if (hasSel && !pickRe.test((await sel.innerText()).replace(/^.*：/, "").trim())) await selectOption(sel, pickRe);
     await sleep(800);
-    const btn = page.locator("button:visible").filter({ hasText: SAME_ACCOUNT ? /^\s*(交给自己复核|提交复核)\s*$/ : new RegExp(`^\\s*交给${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}复核\\s*$`) }).first();
+    const btn = page.locator("button:visible").filter({ hasText: SAME_ACCOUNT ? /^\s*(自己复核签发|交给自己复核|提交复核)\s*$/ : new RegExp(`^\\s*交给${who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}复核\\s*$`) }).first();
     await shot("M20-交给谁复核");
     await btn.click();
     await until(async () => {
@@ -2010,7 +2010,7 @@ async function authPages() {
  * 品牌字标应落到随包 Inter）。只读：不发起任务、不改设置；主题切换只改界面主题偏好并在结束时恢复。
  * 第 74 批（V48 D4，A10 双端一致性审计）加：
  * - 字体实测改为在页面里找“直接含文字”的节点再问 CDP（原先问 main / .sidebar 这类容器，容器自己没有文字，结果多为空）；
- * - 基线核对：用界面实际字体栈在 6 个字号 × 4 个行高下量基线位置，与 macOS 实测表（MAC_BASELINES）逐项比，记不一致的组数（应为 0）；
+ * - 基线核对：用界面实际字体栈在 6 个字号 × 4 个行高下量基线位置，与 macOS 实测表（MAC_BASELINES）逐项比，差满 1 个 CSS 像素才记不一致（应为 0；分数像素缩放下的取整差不算）；
  * - 主区内容宽度（应与 macOS 同宽：滚动条占宽已扣回）、图标线宽令牌、文字抗锯齿彩边（侧栏文字的平均色差：灰度约 0～3，ClearType 约 15～30）；
  * - 团队相关页（第 73、74 批）：设置 · 团队（含成员表）、团队共享事项的“事项成员”。前置：登录的账号在团队工作空间里（管理员看得到成员表的管理列），
  *   这台电脑上有至少一个团队共享事项（collab_scope = team，需云端 1.8.0 及以上与所内同步中继）；不满足时如实记“跳过”及原因，不改任何状态。
@@ -2049,11 +2049,13 @@ async function gallery(tag = "100") {
       d.style.cssText = `font-family:${fam};font-size:${s}px;line-height:${lh}`;
       d.innerHTML = '期限<span style="display:inline-block;width:0;height:0;vertical-align:baseline"></span>Ab';
       host.appendChild(d);
-      got.push(Math.round((d.lastElementChild ? d.querySelector("span").getBoundingClientRect().top : 0) - d.getBoundingClientRect().top));
+      got.push(Math.round(((d.lastElementChild ? d.querySelector("span").getBoundingClientRect().top : 0) - d.getBoundingClientRect().top) * 100) / 100);
       d.remove();
     }
     host.remove();
-    const mismatch = got.map((v, i) => (v === ref.baseline[i] ? null : `${ref.sizes[Math.floor(i / ref.lhs.length)]}px/${ref.lhs[i % ref.lhs.length]}:${v}≠${ref.baseline[i]}`)).filter(Boolean);
+    // 第 74 批实机复核：基准表是 1 倍像素下取整的值；Retina（2 倍）与 125% / 150% 下位置落在半像素 / 分数像素上，四舍五入会差 1 而实际相差不到 1 像素。
+    // 改为按原始小数比，差满 1 个 CSS 像素才算不一致；原始值记在 baseline_raw 里备查。
+    const mismatch = got.map((v, i) => (Math.abs(v - ref.baseline[i]) < 1 ? null : `${ref.sizes[Math.floor(i / ref.lhs.length)]}px/${ref.lhs[i % ref.lhs.length]}:${v}≠${ref.baseline[i]}`)).filter(Boolean);
     return {
       inner: [window.innerWidth, window.innerHeight],
       outer: [window.outerWidth, window.outerHeight],
@@ -2067,6 +2069,7 @@ async function gallery(tag = "100") {
       // 度量面（只含空格的 Segoe UI 本地面）是否真的加载上了：Windows 应为 loaded；macOS 不引用它（没有这一项或 unloaded）
       metrics_face: [...document.fonts].filter((f) => f.family.replace(/"/g, "") === "KWL Metrics").map((f) => f.status).join(",") || "无",
       baseline_mismatch: mismatch,
+      baseline_raw: got,
       icon_stroke: getComputedStyle(document.documentElement).getPropertyValue("--icon-stroke").trim(),
       scrollbar_size: getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-size").trim(),
     };

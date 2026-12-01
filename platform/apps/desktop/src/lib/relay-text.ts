@@ -67,7 +67,16 @@ export function credentialNoSeat(st: { credential_error?: string | null } | null
  * 律师层一行状态（Z3 评审 5.5）。第 73 批第二轮复评（T8 / 跨页 D）：全库一套状态词——“同事之间同步：<已开通 / 未开通 / 已暂停 / 用不了>[ · 一句说明]”，
  * 与团队策略首行（已开通 / 未开通 / 已过期）同一套，不再写“正常”。纯函数。
  */
-export function teamShareLine(st: { blocked: string | null; alerts?: unknown[] | null; stuck?: number | null; stuck_matters?: number | null; policy_fallback?: boolean | null; policy_fallback_reason?: string | null; credential_error?: string | null }): string {
+/**
+ * 第 74 批（线上两机实测 12-01：8446 被拦，中继从没连通，21 段积压，团队页却只写“已开通”）：最近一次收发因网络失败、且晚于上次成功——
+ * 与内核 syncStateOf 的 unreachable 同一判定（不含 tls_ / credential_，它们各有说法）。纯函数。
+ */
+export function relayOffline(st: { push_last_error?: string | null; push_last_error_at?: string | null; push_last_ok_at?: string | null; pull_last_error?: string | null; pull_last_error_at?: string | null; pull_last_ok_at?: string | null }): boolean {
+  const failed = (err?: string | null, at?: string | null, ok?: string | null) => !!err && !!at && (!ok || at > ok) && /timeout|connect|unreachable|gate_|http_5\d\d|relay_error/.test(err);
+  return failed(st.push_last_error, st.push_last_error_at, st.push_last_ok_at) || failed(st.pull_last_error, st.pull_last_error_at, st.pull_last_ok_at);
+}
+
+export function teamShareLine(st: { blocked: string | null; alerts?: unknown[] | null; stuck?: number | null; stuck_matters?: number | null; policy_fallback?: boolean | null; policy_fallback_reason?: string | null; credential_error?: string | null; push_last_error?: string | null; push_last_error_at?: string | null; push_last_ok_at?: string | null; pull_last_error?: string | null; pull_last_error_at?: string | null; pull_last_ok_at?: string | null }): string {
   const n = st.alerts?.length ?? 0;
   if (st.blocked === "exit_mode") return "同事之间同步：已暂停 · 这台电脑的许可失效或已被停用";
   // 第 73 批（验收 P2-1）：没有名额时如实说（原来落到“连不上”）
@@ -77,6 +86,8 @@ export function teamShareLine(st: { blocked: string | null; alerts?: unknown[] |
   // 第 73 批（D-309）：规则没允许如实说“未开通”（与事项成员页、选同事处同一说法）
   // 第 74 批（D-319，A7 U-2）：规则回退按原因如实说——过期要管理员续期（原来一律写“联网后自动恢复”，与实情不符）
   if (st.blocked === "not_allowed") return st.policy_fallback ? `同事之间同步：已暂停 · ${FALLBACK_LINE[st.policy_fallback_reason ?? ""] ?? FALLBACK_LINE.none_received}` : "同事之间同步：未开通 · 管理员开通后，团队共享事项才会在同事电脑之间同步";
+  // 第 74 批（线上实测）：连不上时如实说（与事项成员页、名单处同一说法“暂时连不上 Kimi Work”）
+  if (relayOffline(st)) return "同事之间同步：已开通 · 暂时连不上 Kimi Work，改动先留在这台电脑上，连上后自动同步";
   if (n > 0) return `同事之间同步：已开通 · 有 ${n} 个事项暂停同步，负责人处理后自动恢复`;
   if (st.stuck) return `同事之间同步：已开通 · 有 ${st.stuck_matters ?? 1} 个事项的改动暂时发不出去，会自动重试`;
   return "同事之间同步：已开通";
