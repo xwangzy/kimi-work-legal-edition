@@ -1,0 +1,21 @@
+probe (ubuntu-latest)	﻿2026-12-01T06:00:36.2189691Z ##[group]Run echo "runner egress: $(curl -s -m 8 https://api.ipify.org)"
+probe (ubuntu-latest)	2026-12-01T06:00:36.3913424Z runner egress: 172.185.31.215
+probe (ubuntu-latest)	2026-12-01T06:00:36.3929618Z utc: 2026-12-01T06:00:36Z
+probe (ubuntu-latest)	2026-12-01T06:00:36.9662928Z port 8443 -> 200 connect=0.182108s
+probe (ubuntu-latest)	2026-12-01T06:00:37.5593217Z port 8444 -> 200 connect=0.192608s
+probe (ubuntu-latest)	2026-12-01T06:00:38.1497841Z port 8445 -> 200 connect=0.186559s
+probe (ubuntu-latest)	2026-12-01T06:00:46.1634558Z ##[error]Process completed with exit code 28.
+probe (macos-latest)	﻿2026-12-01T06:00:34.4078030Z ##[group]Run echo "runner egress: $(curl -s -m 8 https://api.ipify.org)"
+probe (macos-latest)	2026-12-01T06:00:34.6315930Z runner egress: 13.105.220.107
+probe (macos-latest)	2026-12-01T06:00:34.6328050Z utc: 2026-12-01T06:00:34Z
+probe (macos-latest)	2026-12-01T06:00:35.2983890Z port 8443 -> 200 connect=0.210813s
+probe (macos-latest)	2026-12-01T06:00:35.8854380Z port 8444 -> 200 connect=0.186882s
+probe (macos-latest)	2026-12-01T06:00:36.5416430Z port 8445 -> 200 connect=0.208771s
+probe (macos-latest)	2026-12-01T06:00:44.5975270Z ##[error]Process completed with exit code 28.
+probe (windows-latest)	﻿2026-12-01T06:00:35.5072916Z ##[group]Run echo "runner egress: $(curl -s -m 8 https://api.ipify.org)"
+probe (windows-latest)	2026-12-01T06:00:37.2548737Z runner egress: 48.217.228.129
+probe (windows-latest)	2026-12-01T06:00:37.3145890Z utc: 2026-12-01T06:00:37Z
+probe (windows-latest)	2026-12-01T06:00:38.3615092Z port 8443 -> 200 connect=0.253020s
+probe (windows-latest)	2026-12-01T06:00:39.1177240Z port 8444 -> 200 connect=0.240943s
+probe (windows-latest)	2026-12-01T06:00:39.8904119Z port 8445 -> 200 connect=0.248408s
+probe (windows-latest)	2026-12-01T06:00:47.9293651Z ##[error]Process completed with exit code 28.

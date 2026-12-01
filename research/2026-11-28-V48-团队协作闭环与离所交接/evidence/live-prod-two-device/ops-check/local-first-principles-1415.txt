@@ -1,0 +1,32 @@
+# 12-01 本机逐层探测（北京时间 14:02:25）。本机办公网 172.16.x，开着 Clash TUN（fake-ip 198.18.x）
+## A 绕开 TUN 直连（套接字绑定 en0）：同一台服务器各端口
+116.63.192.237:22    TIMEOUT        6001 ms
+116.63.192.237:80    CONNECTED      31 ms
+116.63.192.237:443   CONNECTED      35 ms
+116.63.192.237:8443  CONNECTED      36 ms
+116.63.192.237:8444  CONNECTED      35 ms
+116.63.192.237:8445  CONNECTED      35 ms
+116.63.192.237:8446  TIMEOUT        6001 ms
+116.63.192.237:8447  TIMEOUT        6001 ms
+116.63.192.237:9446  TIMEOUT        6001 ms
+## B 同一出口连别的主机的 8446（portquiz.net 所有端口都开）：本机网络不拦 8446 出站
+13.216.200.40:8443  CONNECTED      251 ms
+13.216.200.40:8446  CONNECTED      247 ms
+13.216.200.40:8447  CONNECTED      248 ms
+## C 常见“测端口”方式在开着 TUN 的电脑上：任何端口都“成功”（TUN 在本机完成握手）
+nc -vz legal.matetrip.cn 8446 -> Connection to legal.matetrip.cn port 8446 [tcp/*] succeeded!
+nc -vz legal.matetrip.cn 8447 -> Connection to legal.matetrip.cn port 8447 [tcp/*] succeeded!
+nc -vz legal.matetrip.cn 31337 -> Connection to legal.matetrip.cn port 31337 [tcp/*] succeeded!
+## D 经 TUN 真正做 TLS（客户端实际走的路）
+8443 via TUN: http=200 err=
+8446 via TUN: http=000 err=LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to legal.matetrip.cn:8446 
+## E 暂停律师端出网进程 110 秒后单次探测（排除按来源限速）——见 14:00～14:02 记录
+  pause egress 14:00:11
+  probe after 110 s of quiet 14:02:01
+  try 1: 8446 TIMEOUT 2500 ms
+  try 2: 8446 TIMEOUT 2501 ms
+  try 3: 8446 TIMEOUT 2501 ms
+  control 8443 readyz=200
+  resumed egress 14:02:12
+  
+  [exited with code 0]
