@@ -1,0 +1,10 @@
+[mac-peer 06:12:07] ▶ team-confirm-share
+[e2e 06:12:07 +0s] 主窗口： Kimi Work 法律版 Work Chat 新建任务 ⌘ K 成果 1 期限提醒 方法库 事项 沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收） 团队共享 任务 律师函 / 催告函 M Mac验收负责人 试用 律所根未备份 账号与设置 设置 通用 文书与写作 账号 团队 套餐与用量 备份与安全 数据去向 审计与支持 
+[e2e 06:12:07 +0s] 地址： kwl://app/index.html#/connections/account
+[e2e 06:12:07 +0s] 等待对侧转交成员电脑的核对码： gh-release:xwangzy/kimi-work-legal-desktop:installers-b74-20261201:…
+[e2e 06:23:18 +671s] 截图 M05a-电脑待确认-已填核对码.png
+[e2e 06:23:20 +673s] 截图 M05-已确认成员电脑.png
+[e2e 06:23:20 +673s] 团队步骤 confirm_share：通过 {"result":"已确认Mac验收负责人的 Windows 电脑 · 第 3 台（14:23），它现在可接收团队共享事项"}
+[e2e 06:23:20 +673s] 阶段 team-confirm-share 完成
+[mac-peer 06:23:20] ✔ team-confirm-share（673 秒）
+[mac-peer 06:23:20] 小结： team-confirm-share✔

@@ -1,0 +1,14 @@
+{
+ "artifact": "律师函.docx",
+ "status": "pending_review",
+ "painted": true,
+ "text_source": "preview_frame",
+ "names_expected": 2,
+ "names_found": 2,
+ "token_residue": 0,
+ "token_samples": [],
+ "flow": "你提交 等你复核 签发",
+ "flow_hint": "交给你自己复核了：核对后签发。",
+ "waiting_for_me": true,
+ "names_missing": 0
+}

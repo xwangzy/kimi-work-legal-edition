@@ -2010,7 +2010,7 @@ async function authPages() {
  * 品牌字标应落到随包 Inter）。只读：不发起任务、不改设置；主题切换只改界面主题偏好并在结束时恢复。
  * 第 74 批（V48 D4，A10 双端一致性审计）加：
  * - 字体实测改为在页面里找“直接含文字”的节点再问 CDP（原先问 main / .sidebar 这类容器，容器自己没有文字，结果多为空）；
- * - 基线核对：用界面实际字体栈在 6 个字号 × 4 个行高下量基线位置，与 macOS 实测表（MAC_BASELINES）逐项比，差满 1 个 CSS 像素才记不一致（应为 0；分数像素缩放下的取整差不算）；
+ * - 基线核对：用界面实际字体栈在 6 个字号 × 4 个行高下量基线位置，与 macOS 实测表（MAC_BASELINES）逐项比（应为 0）：DPR 1 须完全相同，缩放下容差取量化上限 0.5 + 1/DPR（表的取整误差 + 设备像素格子），超出才记不一致；
  * - 主区内容宽度（应与 macOS 同宽：滚动条占宽已扣回）、图标线宽令牌、文字抗锯齿彩边（侧栏文字的平均色差：灰度约 0～3，ClearType 约 15～30）；
  * - 团队相关页（第 73、74 批）：设置 · 团队（含成员表）、团队共享事项的“事项成员”。前置：登录的账号在团队工作空间里（管理员看得到成员表的管理列），
  *   这台电脑上有至少一个团队共享事项（collab_scope = team，需云端 1.8.0 及以上与所内同步中继）；不满足时如实记“跳过”及原因，不改任何状态。
@@ -2053,9 +2053,13 @@ async function gallery(tag = "100") {
       d.remove();
     }
     host.remove();
-    // 第 74 批实机复核：基准表是 1 倍像素下取整的值；Retina（2 倍）与 125% / 150% 下位置落在半像素 / 分数像素上，四舍五入会差 1 而实际相差不到 1 像素。
-    // 改为按原始小数比，差满 1 个 CSS 像素才算不一致；原始值记在 baseline_raw 里备查。
-    const mismatch = got.map((v, i) => (Math.abs(v - ref.baseline[i]) < 1 ? null : `${ref.sizes[Math.floor(i / ref.lhs.length)]}px/${ref.lhs[i % ref.lhs.length]}:${v}≠${ref.baseline[i]}`)).filter(Boolean);
+    // 第 74 批实机复核：基准表是 1 倍像素下取整的整数值（本身有 ±0.5 的取整误差）；缩放下基线还要对齐到设备像素，
+    // 即落在 1/DPR 个 CSS 像素的格子上（125% 时 0.8、150% 时 0.67、Retina 0.5）。所以容差按量化上限取：
+    // DPR 1 时两边都是整数，必须完全相同；其余 0.5 + 1/DPR（例：125% 下 24.0 对表中 25 是格子造成的，同一台 100% 正好 25）。
+    // 原始值记在 baseline_raw、容差记在 baseline_tolerance 里备查。
+    const dpr = window.devicePixelRatio || 1;
+    const tol = dpr === 1 ? 0 : 0.5 + 1 / dpr;
+    const mismatch = got.map((v, i) => (Math.abs(v - ref.baseline[i]) <= tol + 1e-6 ? null : `${ref.sizes[Math.floor(i / ref.lhs.length)]}px/${ref.lhs[i % ref.lhs.length]}:${v}≠${ref.baseline[i]}`)).filter(Boolean);
     return {
       inner: [window.innerWidth, window.innerHeight],
       outer: [window.outerWidth, window.outerHeight],
@@ -2070,6 +2074,7 @@ async function gallery(tag = "100") {
       metrics_face: [...document.fonts].filter((f) => f.family.replace(/"/g, "") === "KWL Metrics").map((f) => f.status).join(",") || "无",
       baseline_mismatch: mismatch,
       baseline_raw: got,
+      baseline_tolerance: Math.round(tol * 100) / 100,
       icon_stroke: getComputedStyle(document.documentElement).getPropertyValue("--icon-stroke").trim(),
       scrollbar_size: getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-size").trim(),
     };

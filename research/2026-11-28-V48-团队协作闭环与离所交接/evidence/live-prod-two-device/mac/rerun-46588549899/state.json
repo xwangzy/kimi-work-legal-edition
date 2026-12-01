@@ -1,0 +1,169 @@
+{
+ "auth_first_screen": {
+  "form_ready_ms": 23,
+  "saw_skeleton": false,
+  "methods": [
+   "验证码登录",
+   "密码登录"
+  ],
+  "app_uptime_s": 0
+ },
+ "register_timing": {
+  "outcome": "in",
+  "click_to_result_ms": 2285,
+  "phases": [
+   {
+    "at_ms": 21,
+    "text": "正在注册…"
+   },
+   {
+    "at_ms": 1665,
+    "text": "正在打开…"
+   }
+  ]
+ },
+ "team": {
+  "steps": {
+   "upgrade": {
+    "ok": true,
+    "at": "2026-12-01T02:24:24.621Z",
+    "workspace": {
+     "kind": "team",
+     "name": "第74批验收团队",
+     "role": "admin"
+    }
+   },
+   "relay_enable": {
+    "ok": true,
+    "at": "2026-12-01T02:24:33.299Z",
+    "state": "已开通 · 12 月 31 日前有效"
+   },
+   "invite": {
+    "ok": true,
+    "at": "2026-12-01T02:24:33.437Z",
+    "skipped": true,
+    "reason": "same_account：同一账号两台电脑，不发邀请"
+   },
+   "confirm_share": {
+    "ok": true,
+    "at": "2026-12-01T06:23:20.987Z",
+    "result": "已确认Mac验收负责人的 Windows 电脑 · 第 3 台（14:23），它现在可接收团队共享事项"
+   },
+   "matter_create": {
+    "ok": true,
+    "at": "2026-12-01T02:32:51.522Z",
+    "matter_id": "mat_1ddc21e2-e522-4ec8-9486-32d4f340b485",
+    "mode": "same_account",
+    "member": "本人（同一账号）",
+    "role": "owner",
+    "materials_added": 1
+   },
+   "submit_review": {
+    "ok": true,
+    "at": "2026-12-01T02:44:20Z",
+    "via": "kernel_api",
+    "note": "驱动按钮名未跟上 FX9 改名（“自己复核签发”），改用同一接口 review.submit 交给本人复核；结果 pending_review、复核人本人。驱动已修。",
+    "prior_failure": {
+     "ok": false,
+     "at": "2026-12-01T02:43:32.823Z",
+     "why": "locator.click: Timeout 20000ms exceeded.\nCall log:\n  - waiting for locator('button:visible').filter({ hasText: /^\\s*(交给自己复核|提交复核)\\s*$/ }).first()\n"
+    }
+   },
+   "signed_seen": {
+    "ok": true,
+    "at": "2026-12-01T06:24:26.293Z",
+    "artifact": "律师函.docx",
+    "status": "approved",
+    "approved_by": "你",
+    "flow": "你提交 你复核 你签发"
+   },
+   "material_seen": {
+    "ok": true,
+    "at": "2026-12-01T06:24:32.107Z",
+    "filename": "补充材料-微信催款截图文字（Windows律师补充）.txt"
+   },
+   "shots_mac": {
+    "ok": true,
+    "at": "2026-12-01T06:25:01.134Z",
+    "shots": [
+     "T90-mac-团队-浅",
+     "T91-mac-事项成员-浅",
+     "T92-mac-复核页-浅",
+     "T90-mac-团队-深",
+     "T91-mac-事项成员-深",
+     "T92-mac-复核页-深"
+    ]
+   }
+  },
+  "matter_id": "mat_1ddc21e2-e522-4ec8-9486-32d4f340b485",
+  "matter_title": "沈嘉禾诉顾承志买卖合同货款纠纷（团队共享验收）",
+  "submitted": {
+   "id": "artv_1e2b8b9d-e71b-4ba6-91e1-46a5fb779642",
+   "filename": "律师函.docx"
+  }
+ },
+ "matter_id": "mat_1ddc21e2-e522-4ec8-9486-32d4f340b485",
+ "run_id": "run_0118f31f-2bb2-4868-bb84-104631f3e152",
+ "card": "demand-lit",
+ "artifacts": [
+  {
+   "id": "artv_a77339a8-614a-400f-915c-226d6842460f",
+   "filename": "草稿-2026-12-01.md",
+   "kind": "a1_agent_draft",
+   "status": "draft",
+   "version": 1,
+   "is_latest": true
+  },
+  {
+   "id": "artv_c7b5f654-e619-4662-ab93-eb6caa6776ad",
+   "filename": "独立复核意见-律师函.md",
+   "kind": "a1_review_note",
+   "status": "draft",
+   "version": 1,
+   "is_latest": true
+  },
+  {
+   "id": "artv_1e2b8b9d-e71b-4ba6-91e1-46a5fb779642",
+   "filename": "律师函.docx",
+   "kind": "agent_report",
+   "status": "draft",
+   "version": 1,
+   "is_latest": true
+  },
+  {
+   "id": "artv_1ae6e533-8fd2-4e40-9bd1-0a16482e1020",
+   "filename": "依据与发送前核对-茶叶货款.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 2,
+   "is_latest": true
+  },
+  {
+   "id": "artv_56e124d2-6afd-470a-91df-d42893f1cbe3",
+   "filename": "依据与发送前核对-茶叶货款.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 1,
+   "is_latest": false
+  },
+  {
+   "id": "artv_cab25240-ed69-4ea0-acc7-64842d3c7417",
+   "filename": "金额测算-茶叶货款-截至2026年12月1日.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 2,
+   "is_latest": true
+  },
+  {
+   "id": "artv_1b0b414a-3bf1-4d12-91b2-94875308d336",
+   "filename": "金额测算-茶叶货款-截至2026年12月1日.xlsx",
+   "kind": "agent_table",
+   "status": "draft",
+   "version": 1,
+   "is_latest": false
+  }
+ ],
+ "run_status": "succeeded",
+ "run_hash": "#/run/run_0118f31f-2bb2-4868-bb84-104631f3e152/mat_1ddc21e2-e522-4ec8-9486-32d4f340b485",
+ "run_minutes": 10
+}

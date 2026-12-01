@@ -1,0 +1,40 @@
+{
+ "execution_domain": {
+  "available": null,
+  "label": "运行时隔离（W）",
+  "status": "未知（Agent 宿主尚未启动；首次运行任务时自检）",
+  "detail": "无网络、只见本事项、原件只读、工作区可回滚；非操作系统沙箱"
+ },
+ "customer_rows": [
+  {
+   "feature": "AI 起草、审查与问答",
+   "status": "未知",
+   "note": "每次发给 AI 的内容都有记录"
+  },
+  {
+   "feature": "读写本事项的材料与草稿",
+   "status": "可用",
+   "note": "原件只读；草稿可回到任一版"
+  },
+  {
+   "feature": "AI 写的计算（如金额表）",
+   "status": "未知",
+   "note": "在隔离环境里运行，不能联网"
+  },
+  {
+   "feature": "联网检索",
+   "status": "可用",
+   "note": "默认去掉当事人名称再查"
+  },
+  {
+   "feature": "打开网页",
+   "status": "可用",
+   "note": "只限官方网站与本所允许的网站"
+  },
+  {
+   "feature": "操作网页与电脑",
+   "status": "本版本没有",
+   "note": "AI 不会替你点网页、操作电脑"
+  }
+ ]
+}

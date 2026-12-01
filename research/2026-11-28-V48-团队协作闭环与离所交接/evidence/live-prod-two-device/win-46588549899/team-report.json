@@ -1,0 +1,87 @@
+{
+ "at": "2026-12-01T06:30:18.232Z",
+ "required": [
+  "join",
+  "share_request",
+  "share_confirmed",
+  "matter_received",
+  "verify_names",
+  "sign",
+  "add_material"
+ ],
+ "steps": {
+  "join": {
+   "ok": true,
+   "at": "2026-12-01T06:23:07.572Z",
+   "already": true,
+   "workspace": {
+    "kind": "team",
+    "name": "第74批验收团队",
+    "role": "admin"
+   }
+  },
+  "share_request": {
+   "ok": true,
+   "at": "2026-12-01T06:23:11.841Z",
+   "state": "pending",
+   "code_file": "team-check-code.txt"
+  },
+  "share_confirmed": {
+   "ok": true,
+   "at": "2026-12-01T06:23:34.911Z",
+   "waited_ms": 7320,
+   "relay_blocked": "unknown",
+   "share_line": "团队共享 这台电脑已可接收团队共享事项（12 月 1 日 14:23 由Mac验收负责人确认） 同事之间同步：已开通 立即同步 同步明细（管理员）"
+  },
+  "matter_received": {
+   "ok": true,
+   "at": "2026-12-01T06:23:45.841Z",
+   "matter_id": "mat_1ddc21e2-e522-4ec8-9486-32d4f340b485",
+   "waited_ms": 10542,
+   "my_role": "owner",
+   "documents": 0,
+   "members_line": "M Mac验收负责人 我 负责人"
+  },
+  "verify_names": {
+   "ok": true,
+   "at": "2026-12-01T06:24:04.585Z",
+   "artifact": "律师函.docx",
+   "status": "pending_review",
+   "painted": true,
+   "text_source": "preview_frame",
+   "names_expected": 2,
+   "names_found": 2,
+   "token_residue": 0,
+   "token_samples": [],
+   "flow": "你提交 等你复核 签发",
+   "flow_hint": "交给你自己复核了：核对后签发。",
+   "waiting_for_me": true
+  },
+  "sign": {
+   "ok": true,
+   "at": "2026-12-01T06:24:13.649Z",
+   "artifact": "律师函.docx",
+   "status": "approved",
+   "approved_by": "你",
+   "flow": "你提交 你复核 你签发"
+  },
+  "add_material": {
+   "ok": true,
+   "at": "2026-12-01T06:24:26.543Z",
+   "filename": "补充材料-微信催款截图文字（Windows律师补充）.txt",
+   "document_version_id": "docv_ec1f027a-b852-4c8d-8a26-a8a00eafd820"
+  },
+  "shots_win": {
+   "ok": true,
+   "at": "2026-12-01T06:24:55.769Z",
+   "shots": [
+    "T90-win-团队-浅",
+    "T91-win-事项成员-浅",
+    "T92-win-复核页-浅",
+    "T90-win-团队-深",
+    "T91-win-事项成员-深",
+    "T92-win-复核页-深"
+   ]
+  }
+ }
+}
