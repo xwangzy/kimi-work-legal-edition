@@ -1,0 +1,26 @@
+{
+ "shipped_release_json_sha256": "f6b3036d8e127d9beb695694913f7694ba321620d3d960c2aea761bd859afa1d",
+ "relay_base_shipped": "https://legal.matetrip.cn:8446",
+ "relay_base_from_ops_spec": "https://legal.matetrip.cn:8446",
+ "relay_pins_prefix_shipped": [
+  "sha256/VqxKS+dPG4ye",
+  "sha256/6h66361wAXGV"
+ ],
+ "relay_pins_prefix_from_ops": [
+  "sha256/VqxKS+dPG4ye",
+  "sha256/6h66361wAXGV"
+ ],
+ "fields_equal": {
+  "control_plane_base": true,
+  "control_plane_keys": true,
+  "control_plane_pins": true,
+  "gateway_base": true,
+  "gateway_pins": true,
+  "relay_base": true,
+  "relay_pins": true,
+  "search_base": true,
+  "search_pins": true,
+  "seat_keys": true
+ },
+ "canonical_equal": true
+}
