@@ -1,0 +1,34 @@
+运行 46844626956（b74-live 2880d00，entry=login-sms，结论 success）
+- Set up job：success
+- Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262：success
+- 导出来源核对：success
+- Run actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020：success
+- 下载缓存（OCR 模型与 Windows 随包运行时；取出后仍按脚本里的摘要逐个核验）：success
+- Run npm ci：success
+- Run npm run fetch:ocr-models：success
+- 屏蔽一次性输入：success
+- 发行配置（从预发布取 release.json 并核对摘要）：success
+- 云端地址解析（断网演练按 IP 封锁；防火墙规则不认域名）：success
+- 构建 EXE（Windows 原生；随包 Node 按锁文件核验；正式发布用生产签名内容包；尚无代码签名证书）：success
+- 静默安装并核对卸载登记与快捷方式：success
+- 驱动工具（playwright-core，只连本机调试端口，不下载浏览器）：success
+- 桌面分辨率（尽力设为 1920×1080）：success
+- 启动已安装的程序与保存对话框助手：success
+- 注册或验证码登录（开放注册 / 注册邀请码 / 成员邀请码 / 已有账号用手机号验证码登录；云端要求时验证手机号）：success
+- 批准后现场（截图与本机日志）：success
+- 上传批准后现场：success
+- 检测连接：success
+- 双端统一实机截图（100%、125% 与 150%）：success
+- 问答（真实模型）：success
+- 套餐与用量：success
+- 断网演练（防火墙封住云端地址）：success
+- 退出登录（验收后清理）：success
+- 收集本机日志：success
+- 关闭程序并核对无残留进程：success
+- 静默卸载并核对清理：success
+- Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02：success
+- Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02：success
+- Post 下载缓存（OCR 模型与 Windows 随包运行时；取出后仍按脚本里的摘要逐个核验）：success
+- Post Run actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020：success
+- Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262：success
+- Complete job：success
