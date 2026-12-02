@@ -3,22 +3,47 @@
  * 留出顶部 40px 拖动条、给 macOS 红绿灯与 Windows 窗口控件让位；界面明暗变了通知主进程给 Windows 控件浮层换色。
  * 网页开发形态（浏览器里的开发桥）没有 zrKernel，什么都不做。preload 的接口只经 api.ts 取（windowBridge），这里不直接碰 window.zrKernel。
  */
-export function applyWindowChrome(w: { zrKernel?: { frameless?: boolean; platform?: string; setWindowTheme?: (t: "light" | "dark") => void } }, doc: Document = document): void {
+export function applyWindowChrome(w: { zrKernel?: { frameless?: boolean; platform?: string; setWindowTheme?: (t: "light" | "dark", dim?: boolean) => void } }, doc: Document = document): void {
   const k = w.zrKernel;
   if (!k?.frameless) return;
   const root = doc.documentElement;
-  root.classList.add("frameless", `plat-${k.platform === "darwin" ? "darwin" : k.platform === "win32" ? "win32" : "other"}`);
-  if (k.platform === "win32") wireScrollReveal(doc);
+  const win32 = k.platform === "win32";
+  root.classList.add("frameless", `plat-${k.platform === "darwin" ? "darwin" : win32 ? "win32" : "other"}`);
+  if (win32) wireScrollReveal(doc);
   if (!k.setWindowTheme) return;
   let last = "";
   const sync = () => {
     const t = root.dataset.theme === "dark" ? "dark" : "light";
-    if (t === last) return;
-    last = t;
-    k.setWindowTheme!(t);
+    const dim = win32 && overlayOpen(doc);
+    const key = dim ? `${t}:dim` : t;
+    if (key === last) return;
+    last = key;
+    if (dim) k.setWindowTheme!(t, true);
+    else k.setWindowTheme!(t);
   };
   sync();
   new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  // 0.13.1（第 74 批 D16）：Windows 窗口控件浮层是系统画的、不在网页里，界面遮罩盖不到——弹层开着时请主进程把浮层换成叠了遮罩的颜色。
+  // 弹层挂上 / 卸下都是 DOM 子树变化；一帧内合并成一次检查（流式输出等频繁变化时不逐条查）
+  if (win32 && doc.body && typeof requestAnimationFrame === "function") {
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        sync();
+      });
+    }).observe(doc.body, { childList: true, subtree: true });
+  }
+}
+
+/** 盖住整个窗口的遮罩（--bg-overlay）：弹窗与搜索面板、放进事项、切换工作空间、上手引导。 */
+export const WINDOW_OVERLAY_SELECTOR = ".modal-mask, .place-mask, .ws-switching, .guide-layer";
+
+/** 现在有没有盖住整个窗口的遮罩。 */
+export function overlayOpen(doc: Document): boolean {
+  return typeof doc.querySelector === "function" && doc.querySelector(WINDOW_OVERLAY_SELECTOR) !== null;
 }
 
 /** 滚动停下后滑块再留多久（毫秒）：与 macOS 覆盖式滚动条停下后淡出的时长相近。 */

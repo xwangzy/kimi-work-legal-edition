@@ -32,14 +32,14 @@ declare global {
       restartKernel?: () => Promise<{ ok: boolean; result?: string; reason?: string; retry_after_ms?: number }>;
       /** 第 64 批：无边框窗口（界面顶部自绘拖动条）。 */
       frameless?: boolean;
-      /** 界面明暗变了：Windows 窗口控件浮层跟着换色。 */
-      setWindowTheme?: (theme: "light" | "dark") => void;
+      /** 界面明暗变了：Windows 窗口控件浮层跟着换色；dim：界面正开着带遮罩的弹层（0.13.1）。 */
+      setWindowTheme?: (theme: "light" | "dark", dim?: boolean) => void;
     };
   }
 }
 
 /** 第 64 批：无边框窗口要用的 preload 接口（是否无边框、平台、给 Windows 窗口控件浮层换色）；渲染层只经这里接触 preload。 */
-export function windowBridge(): { zrKernel?: { frameless?: boolean; platform?: string; setWindowTheme?: (t: "light" | "dark") => void } } {
+export function windowBridge(): { zrKernel?: { frameless?: boolean; platform?: string; setWindowTheme?: (t: "light" | "dark", dim?: boolean) => void } } {
   const k = window.zrKernel;
   return k ? { zrKernel: { ...(k.frameless !== undefined ? { frameless: k.frameless } : {}), ...(k.platform !== undefined ? { platform: k.platform } : {}), ...(k.setWindowTheme ? { setWindowTheme: k.setWindowTheme } : {}) } } : {};
 }

@@ -1143,11 +1143,12 @@ ipcMain.handle("kwl:update-install", async (e) => {
   return { ok: true };
 });
 // 第 64 批：界面明暗变了（跟随系统或显式选择）→ Windows 窗口控件浮层的底色与图标色跟着换；只认应用主框架发来的、只认两个取值
-ipcMain.on("kwl:window-theme", (e, theme) => {
+// 0.13.1（D16）：第二个参数 dim（只认 true）表示界面正开着带遮罩的弹层，浮层换成叠了遮罩的颜色
+ipcMain.on("kwl:window-theme", (e, theme, dim) => {
   if (!fromAppMainFrame(e) || (theme !== "light" && theme !== "dark") || process.platform !== "win32") return;
   const win = BrowserWindow.fromWebContents(e.sender);
   try {
-    if (win && !win.isDestroyed()) win.setTitleBarOverlay({ ...WINDOW_CHROME[theme], height: TITLEBAR_HEIGHT });
+    if (win && !win.isDestroyed()) win.setTitleBarOverlay({ ...(dim === true ? WINDOW_CHROME_DIM : WINDOW_CHROME)[theme], height: TITLEBAR_HEIGHT });
   } catch {
     // 浮层不可用（旧系统）：忽略
   }
@@ -1220,6 +1221,9 @@ function wireContentProtection(win) {
  */
 const TITLEBAR_HEIGHT = 40;
 const WINDOW_CHROME = { light: { color: "#fbfaf9", symbolColor: "#0e1219" }, dark: { color: "#141312", symbolColor: "#ecebe9" } };
+// 0.13.1（第 74 批 D16）：界面打开弹层（遮罩 --bg-overlay 盖住整个窗口）时，系统画的窗口控件浮层不在网页里、遮罩盖不到，原来留着一块亮的实底；
+// 改为把浮层底色与图标色换成“令牌颜色 + 遮罩”叠出来的颜色（浅色 rgba(14,18,25,.28)、深色 rgba(0,0,0,.55)；style-tokens 用例按令牌重算核对）
+const WINDOW_CHROME_DIM = { light: { color: "#b9b9ba", symbolColor: "#0e1219" }, dark: { color: "#090908", symbolColor: "#6a6a69" } };
 function frameOptions(dark) {
   if (process.platform === "darwin") return { titleBarStyle: "hidden", trafficLightPosition: { x: 18, y: 14 } };
   if (process.platform === "win32") return { titleBarStyle: "hidden", titleBarOverlay: { ...WINDOW_CHROME[dark ? "dark" : "light"], height: TITLEBAR_HEIGHT } };

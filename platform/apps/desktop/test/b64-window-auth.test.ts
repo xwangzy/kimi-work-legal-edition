@@ -76,8 +76,8 @@ test("主进程：先放行闸门（scope gate）再全量；记录核对耗时�
   assert.ok(chrome, "浮层颜色常量写法变了，请同步本用例");
   assert.deepEqual(chrome!.slice(1).map((x) => x.toLowerCase()), [tokenValue("--bg-sidebar"), tokenValue("--text-primary"), tokenValue("--bg-sidebar", "dark"), tokenValue("--text-primary", "dark")]);
   // 换色只认应用主框架、只认 light / dark
-  assert.match(main, /ipcMain\.on\("kwl:window-theme", \(e, theme\) => \{\s*if \(!fromAppMainFrame\(e\) \|\| \(theme !== "light" && theme !== "dark"\)/);
-  assert.match(src("electron/preload.cjs"), /setWindowTheme: \(theme\) => ipcRenderer\.send\("kwl:window-theme", theme === "dark" \? "dark" : "light"\)/);
+  assert.match(main, /ipcMain\.on\("kwl:window-theme", \(e, theme, dim\) => \{\s*if \(!fromAppMainFrame\(e\) \|\| \(theme !== "light" && theme !== "dark"\)/);
+  assert.match(src("electron/preload.cjs"), /setWindowTheme: \(theme, dim\) => ipcRenderer\.send\("kwl:window-theme", theme === "dark" \? "dark" : "light", dim === true\)/);
 });
 
 test("界面：无边框类名与平台类、明暗变化通知主进程（只在桌面端）", () => {

@@ -3,8 +3,8 @@
  * “导出整机恢复包…”复用设置 → 备份与安全里的恢复包导出（同一套保存位置、恢复码只显示一次、试一下）。说法见 lib/firm-root.ts。
  */
 import { useEffect, useState } from "react";
-import { recovery, team } from "../api.ts";
-import { FIRM_ROOT_ACTION, FIRM_ROOT_NOTICE, RECOVERY_CHANGED, RECOVERY_CREATE, FIRM_ROOT_LEAD, firmRootOf, firmRootPromptDue, firmRootRelevant, firmRootStatusLine, secondAdminHint, type FirmRootStatus } from "../lib/firm-root.ts";
+import { api, recovery, team, teamMatters } from "../api.ts";
+import { FIRM_ROOT_ACTION, RECOVERY_CHANGED, RECOVERY_CREATE, firmRootCoverOf, firmRootLead, firmRootNotice, firmRootOf, firmRootPromptDue, firmRootRelevant, firmRootStatusLine, secondAdminHint, type FirmRootCover, type FirmRootStatus } from "../lib/firm-root.ts";
 import { SettingRow } from "./SettingRow.tsx";
 import { useWorkspace } from "./WorkspaceSwitch.tsx";
 
@@ -18,11 +18,12 @@ export function startRecoveryExport(): void {
   }, 350);
 }
 
-function useFirmRoot(): { f: FirmRootStatus | null; otherAdmins: number; kind: "personal" | "team" | null; ready: boolean } {
+function useFirmRoot(): { f: FirmRootStatus | null; otherAdmins: number; cover: FirmRootCover | null; kind: "personal" | "team" | null; ready: boolean } {
   const ws = useWorkspace();
   const [f, setF] = useState<FirmRootStatus | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [otherAdmins, setOtherAdmins] = useState(0);
+  const [cover, setCover] = useState<FirmRootCover | null>(null);
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -50,11 +51,13 @@ function useFirmRoot(): { f: FirmRootStatus | null; otherAdmins: number; kind: "
       .members()
       .then((d) => live && setOtherAdmins((d.members ?? []).filter((m) => m.role === "admin" && m.status === "active" && m.aid !== me).length))
       .catch(() => undefined);
+    // 0.13.1：其他管理员有没有经律所根确认过的电脑（本机设备清单，按人计）、本所规则要几位确认——决定“这台电脑丢了还能不能续期”怎么说
+    void Promise.all([api.devices().catch(() => null), teamMatters.shareRelayStatus()]).then(([devs, sr]) => live && setCover(firmRootCoverOf(devs, sr?.threshold)));
     return () => {
       live = false;
     };
   }, [ws.ready, ws.kind, f?.held, ws.list?.current?.aid]);
-  return { f, otherAdmins, kind: ws.kind, ready: ws.ready && loaded };
+  return { f, otherAdmins, cover, kind: ws.kind, ready: ws.ready && loaded };
 }
 
 /**
@@ -66,7 +69,7 @@ let homeNoticeDone = false;
 
 /** 首页顶部的提示胶囊（App 外壳只在首页挂）。不是弹窗，不挡操作。 */
 export function FirmRootHomeNotice({ onHome }: { onHome: boolean }) {
-  const { f, kind, ready } = useFirmRoot();
+  const { f, cover, kind, ready } = useFirmRoot();
   const [shown, setShown] = useState(false);
   const [hidden, setHidden] = useState(homeNoticeDone);
   const due = ready && firmRootPromptDue(kind, f);
@@ -85,7 +88,7 @@ export function FirmRootHomeNotice({ onHome }: { onHome: boolean }) {
   };
   return (
     <div className="top-notice tone-orange firm-root-notice" role="status">
-      <span className="top-notice-text">{FIRM_ROOT_NOTICE}</span>
+      <span className="top-notice-text">{firmRootNotice(cover)}</span>
       <button
         type="button"
         className="btn-link"
@@ -105,11 +108,11 @@ export function FirmRootHomeNotice({ onHome }: { onHome: boolean }) {
 
 /** 设置 → 团队页顶的置顶条（持有律所根、还没导出过）。 */
 export function FirmRootBanner() {
-  const { f, kind, ready } = useFirmRoot();
+  const { f, cover, kind, ready } = useFirmRoot();
   if (!ready || !firmRootPromptDue(kind, f)) return null;
   return (
     <div className="banner banner-orange team-expiring firm-root-banner" role="status">
-      <span>{FIRM_ROOT_LEAD}请导出一份整机恢复包，与恢复码分开保管。</span>
+      <span>{firmRootLead(cover)}请导出一份整机恢复包，与恢复码分开保管。</span>
       <button type="button" className="btn-ghost btn-sm" onClick={startRecoveryExport}>
         {FIRM_ROOT_ACTION}
       </button>
@@ -119,12 +122,12 @@ export function FirmRootBanner() {
 
 /** 设置 → 团队里常显的一行（持有律所根的电脑上）：“律所根未备份 / 已于 x 备份”。 */
 export function FirmRootRow() {
-  const { f, otherAdmins, kind, ready } = useFirmRoot();
+  const { f, otherAdmins, cover, kind, ready } = useFirmRoot();
   if (!ready || !f || !firmRootRelevant(kind, f)) return null;
   const st = firmRootStatusLine(f);
-  const hint = secondAdminHint(otherAdmins);
+  const hint = secondAdminHint(otherAdmins, cover);
   return (
-    <SettingRow label="律所根" hint={FIRM_ROOT_LEAD} id="row-firm-root">
+    <SettingRow label="律所根" hint={firmRootLead(cover)} id="row-firm-root">
       <div className="firm-root-row">
         <span className="firm-root-state">
           <span className={`sdot ${st.tone === "ok" ? "sdot-ok" : "sdot-warn"}`} aria-hidden="true" />
