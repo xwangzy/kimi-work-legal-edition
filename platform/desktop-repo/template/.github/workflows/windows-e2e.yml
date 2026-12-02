@@ -367,11 +367,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Output "::warning::gallery 100 未全部完成" }
           node scripts/e2e/ui.mjs open-overlay
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $sb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $sbmp = New-Object System.Drawing.Bitmap $sb.Width, $sb.Height
-          $sg = [System.Drawing.Graphics]::FromImage($sbmp); $sg.CopyFromScreen($sb.Location, [System.Drawing.Point]::Empty, $sb.Size)
-          $sbmp.Save((Join-Path $env:KWL_E2E_OUT "00-桌面-弹层与窗口控件.png")); $sg.Dispose(); $sbmp.Dispose()
+          # 0.13.1（D16）：系统画的窗口控件浮层与旁边网页拖动条同在遮罩下应同色——按窗口可见边界（DWM 扩展边框）各取一点像素比对，遮罩开 / 关各一次
+          Add-Type -Namespace KwlD16 -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int s); [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L; public int T; public int R; public int B; }'
+          function Test-KwlChrome([string]$label, [string]$png) {
+            $sb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $sbmp = New-Object System.Drawing.Bitmap $sb.Width, $sb.Height
+            $sg = [System.Drawing.Graphics]::FromImage($sbmp); $sg.CopyFromScreen($sb.Location, [System.Drawing.Point]::Empty, $sb.Size)
+            $sbmp.Save((Join-Path $env:KWL_E2E_OUT $png))
+            $p = Get-Process KimiWorkLegal -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+            $line = "${label}：取不到主窗口"
+            if ($p) {
+              $r = New-Object KwlD16.Dwm+RECT
+              [KwlD16.Dwm]::DwmGetWindowAttribute($p.MainWindowHandle, 9, [ref]$r, 16) | Out-Null
+              $c = $sbmp.GetPixel($r.R - 69, $r.T + 6); $w = $sbmp.GetPixel($r.R - 320, $r.T + 6)
+              $d = [Math]::Max([Math]::Abs($c.R - $w.R), [Math]::Max([Math]::Abs($c.G - $w.G), [Math]::Abs($c.B - $w.B)))
+              $hex = { param($x) '#{0:x2}{1:x2}{2:x2}' -f $x.R, $x.G, $x.B }
+              $line = "${label}：窗口 [$($r.L),$($r.T),$($r.R),$($r.B)]，控件浮层 $(& $hex $c)、旁边拖动条 $(& $hex $w)，最大通道差 $d → $(if ($d -le 8) { 'PASS' } else { 'FAIL' })"
+              if ($d -gt 8) { Write-Output "::warning::D16 ${label} 窗口控件浮层与拖动条不同色（差 $d）" }
+            }
+            $sg.Dispose(); $sbmp.Dispose()
+            Write-Output $line
+            Add-Content -Path (Join-Path $env:KWL_E2E_OUT "d16-window-controls.txt") -Value $line -Encoding utf8
+          }
+          Start-Sleep -Milliseconds 800
+          Test-KwlChrome "搜索弹层开着" "00-桌面-弹层与窗口控件.png"
           node scripts/e2e/ui.mjs close-overlays
+          Start-Sleep -Milliseconds 800
+          Test-KwlChrome "弹层关掉后" "00-桌面-弹层关闭后窗口控件.png"
           Get-Process KimiWorkLegal -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
           Start-Sleep -Seconds 12
           Start-Process $env:KWL_APP -ArgumentList "--remote-debugging-port=$env:KWL_CDP_PORT","--force-device-scale-factor=1.25"
@@ -466,6 +488,11 @@ jobs:
           Start-Sleep -Seconds 5
           node scripts/e2e/ui.mjs diagnose expect-ok
           if ($diag -ne 0) { throw "断网时检测连接没有如实报错" }
+      # 0.13.1：登录过的运行结束前在应用里退出登录——运行器用完即毁，不退出的话这台电脑在账号的“登录过的电脑”里一直算已登录（第 74 批两次线上实测都要在 Mac 上手动让它退出）
+      - name: 退出登录（验收后清理）
+        if: (always() && env.KWL_APP != '') && inputs.entry != 'install-only'
+        timeout-minutes: 5
+        run: node scripts/e2e/ui.mjs logout || true
       - name: 收集本机日志
         if: always() && env.KWL_APP != ''
         timeout-minutes: 3
