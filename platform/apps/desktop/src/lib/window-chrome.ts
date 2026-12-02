@@ -9,7 +9,7 @@ export function applyWindowChrome(w: { zrKernel?: { frameless?: boolean; platfor
   const root = doc.documentElement;
   const win32 = k.platform === "win32";
   root.classList.add("frameless", `plat-${k.platform === "darwin" ? "darwin" : win32 ? "win32" : "other"}`);
-  if (win32) wireScrollReveal(doc);
+  if (k.platform === "win32") wireScrollReveal(doc);
   if (!k.setWindowTheme) return;
   let last = "";
   const sync = () => {
