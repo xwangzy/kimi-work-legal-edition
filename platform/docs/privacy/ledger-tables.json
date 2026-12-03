@@ -137,6 +137,9 @@
     "key_epochs": [
       20
     ],
+    "material_removals": [
+      1
+    ],
     "matter_ai_authorizations": [
       26
     ],

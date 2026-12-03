@@ -367,8 +367,11 @@ test("A4：留存分组与本用例按定义暴算的结果逐组一致；没有
   assert.equal((await ops("op_7502", "GET", "/v1/ops/activity/cohorts?by=foo")).json.error.code, "by_invalid");
 });
 
+/** A5 那一批最早一条（发起，1 小时前）的北京日：北京时间 0～1 点跑用例时是前一天（第 76 批全量回归 00:2x 撞上）。 */
+let firstEventDay = "";
 test("A5：使用统计上报——接收、去重、过期、时钟偏差、白名单整批拒收、条数上限、每台每天 500 条、节点设备", async () => {
   const now = Date.now();
+  firstEventDay = bjDay(now - 3600_000);
   const batch = [ev.started(new Date(now - 3600_000).toISOString()), ev.finished(new Date(now - 1800_000).toISOString()), ev.approved(new Date(now - 900_000).toISOString()), ev.exported(new Date(now - 600_000).toISOString())];
   const r1 = await report(C, batch);
   assert.equal(r1.status, 200, r1.text);
@@ -441,7 +444,7 @@ test("A6：客户详情成员使用（姓名要 account.read）；团队管理�
   assert.deepEqual([sys.json.usage.tasks_done_30d, sys.json.usage.deliveries_30d], [1, 2]);
   assert.equal(sys.json.seat_use.active_30d, 2);
   assert.ok(sys.json.funnel && sys.json.funnel.effective_first_at, "开通 30 天内给上手漏斗");
-  assert.equal(sys.json.coverage.events_since, strOf(T));
+  assert.equal(sys.json.coverage.events_since, firstEventDay, "最早一条事件的北京日（不是“今天”）");
   assert.equal(sys.json.funnel.task_known, true);
   // 丙的个人空间：有有效使用、但这家没有电脑上报过使用统计——“首次任务完成”不知道，不判卡在这一步
   const cpers = await ops("op_7501", "GET", `/v1/ops/tenants/${C.personal.tid}/activity`);
