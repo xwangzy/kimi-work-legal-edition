@@ -602,6 +602,29 @@ const isNum = (n) => n !== null && n !== undefined && n !== "" && Number.isFinit
 /** 就近可见的口径说明（悬停 title 或小字） */
 export const USE_DEF = "在用 = 当天至少一次由本人发起、真实模型成功作答的问答或任务；登录、挂着客户端不算";
 export const ONLINE_DEF = "在线 = 客户端在跑、连得上云端（后台每 30 秒同步、每 2 分钟核对一次登录）；不表示在用";
+/** 控制台评审 P1-3：四层口径写全（A3 §2.2）——登录、在线只用于客服与电脑巡检，不进活跃；在用是活跃；价值交付来自客户端上报 */
+export const LOGIN_DEF = "登录 = 输入密码或验证码通过身份验证；只用于客服与安全核对，不进活跃";
+export const VALUE_DEF = "价值交付 = 客户端上报的任务完成或成果交付（复核通过、导出）；只含次数，需新版客户端，旧版不上报";
+export const LAYER_DEFS = [
+  ["登录", LOGIN_DEF],
+  ["在线", ONLINE_DEF],
+  ["在用", USE_DEF],
+  ["价值交付", VALUE_DEF],
+];
+/**
+ * 可展开的“口径”说明（P1-3）：一段文字写全四层，总览“使用与留存”、规模区与留存表脚注共用（不各写各的）。
+ * o.coverage：有就补一句“自某日起统计”；o.events = true 时补任务与交付数的起算说明。
+ */
+export function defsNote(o = {}) {
+  const extra = [sinceLedger(o.coverage), o.events ? sinceEvents(o.coverage?.events_since ?? null) : null].filter(Boolean);
+  return h(
+    "details",
+    { class: "defs" },
+    h("summary", {}, "口径", h("small", {}, LAYER_DEFS.map(([k]) => k).join(" · "))),
+    h("ul", { class: "defs-list" }, LAYER_DEFS.map(([k, v]) => h("li", {}, h("b", {}, k), h("span", {}, v.replace(/^[^=]*=\s*/, ""))))),
+    extra.length ? h("p", { class: "defs-extra" }, extra.join("。")) : null,
+  );
+}
 export const SESSION_SEEN_TIP = "客户端每 2 分钟核对一次，表示在线，不表示在用";
 /** 人 / 成员的使用标签：[文字, 缺省色调]；控制面给了 tone 用它 */
 export const PERSON_USE = { not_activated: ["未激活", "warn"], new: ["新激活", "accent"], dormant: ["沉睡", "warn"], declining: ["下滑", "warn"], habit: ["习惯形成", "ok"], occasional: ["偶尔使用", "neutral"] };

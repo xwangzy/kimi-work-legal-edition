@@ -495,6 +495,18 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   assert.match(text, /使用与留存/);
   assert.match(text, /近 7 日在用律师9 人较上周 \+2/);
   assert.match(text, /近 30 日在用14 人/);
+  // 控制台评审 P2-1：今天在用人数直接写在“近 30 日在用”一行
+  assert.match(text, new RegExp(`近 30 日在用14 人 · 今天 ${OV_NEW.activity.dau_today} 人`));
+  // 控制台评审 P1-3：四层口径一段写全（可展开），“使用与留存”与规模区共用
+  const defs = page.querySelectorAll("details").filter((x: any) => x.classList.contains("defs"));
+  assert.ok(defs.length >= 2, "使用与留存、规模区各一处");
+  for (const d of defs) {
+    assert.match(d.textContent, /^口径登录 · 在线 · 在用 · 价值交付/);
+    assert.match(d.textContent, /登录输入密码或验证码通过身份验证.*不进活跃/);
+    assert.match(d.textContent, /在线客户端在跑、连得上云端/);
+    assert.match(d.textContent, /在用当天至少一次由本人发起、真实模型成功作答/);
+    assert.match(d.textContent, /价值交付客户端上报的任务完成或成果交付/);
+  }
   assert.match(text, /新用户 7 日激活率.*（5\/8）/);
   assert.match(text, /7 日留存.*（4\/6）/);
   assert.match(text, /30 日留存统计中/, "未成熟写“统计中”，不写 0%");
@@ -515,6 +527,7 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   assert.match(dt, /2026-11-16 起6.*（3\/6）.*（4\/6）统计中.*（2\/3）/);
   assert.match(dt, /2026-11-23 起5.*（3\/5）统计中统计中统计中/);
   assert.doesNotMatch(dt, /2026-07-20/, "账本启用之前的整周不出");
+  assert.match(dt, /口径登录 · 在线 · 在用 · 价值交付/, "留存表脚注与首页同一段口径");
   assert.match(dt, /2026-10-26 起4.*（3\/4）统计中—（客户端没上报）/, "窗口已定稿、没人上报：不写“统计中”");
   assert.ok(calls.some((c) => /\/v1\/ops\/activity\/cohorts\?.*by=activation/.test(c.url) && /weeks=12/.test(c.url)));
   click(buttonOf(drawer, "按注册周"));

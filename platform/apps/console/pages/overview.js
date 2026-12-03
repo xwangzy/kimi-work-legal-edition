@@ -18,7 +18,7 @@
  *   旧云端没有 activity 时：不出“使用与留存”与三条待办（不显示成 0），版面退回原样。
  */
 import * as api from "../api.js";
-import { ALERT_KIND, can, ctx, go, ONLINE_DEF, pageHead, providerBadge, PROVIDER_STATE, sinceEvents, sinceLedger, USE_DEF } from "../domain.js";
+import { ALERT_KIND, can, ctx, defsNote, go, LOGIN_DEF, ONLINE_DEF, pageHead, providerBadge, PROVIDER_STATE, USE_DEF } from "../domain.js";
 import { btn, clear, dataTable, emptyBlock, errorBlock, fmt, h, hbars, icon, load, loadingBlock, marginBar, metaLine, note, openDrawer, panel, segmented, sparkline, stat, toast, trendChart } from "../ui.js";
 
 const st = { days: 30, metric: "tokens" };
@@ -239,8 +239,8 @@ function draw(box, ov, tenants, cs = null, people = null) {
   const userScale = effUse
     ? scaleItem("用户", people !== null && Number.isFinite(people) ? people : act?.people?.total ?? null, [["近 7 日在用", act?.wau?.value ?? a.active_7d, `${USE_DEF}；不含内部 / 测试客户`], ["未激活", act?.people?.not_activated ?? null, "注册后还没用过 AI 的人（不含内部 / 测试客户）"]], act?.people?.internal_excluded ? `另有 ${fmt.int(act.people.internal_excluded)} 人在内部 / 测试客户里，不进在用与未激活` : undefined)
     : people !== null && Number.isFinite(people)
-      ? scaleItem("用户", people, [["成员身份", a.total], ["近 7 日登录的身份", a.active_7d, "云端版本较旧：按 7 天内登录过算，不是在用"], ["已停用身份", a.disabled]])
-      : scaleItem("成员身份", a.total, [["近 7 日登录", a.active_7d, "云端版本较旧：按 7 天内登录过算，不是在用"], ["7 日新增", a.new_7d], ["已停用", a.disabled]]);
+      ? scaleItem("用户", people, [["成员身份", a.total], ["近 7 日登录的身份", a.active_7d, `云端版本较旧：按 7 天内登录过算，不是在用。${LOGIN_DEF}`], ["已停用身份", a.disabled]])
+      : scaleItem("成员身份", a.total, [["近 7 日登录", a.active_7d, `云端版本较旧：按 7 天内登录过算，不是在用。${LOGIN_DEF}`], ["7 日新增", a.new_7d], ["已停用", a.disabled]]);
   const deviceScale = scaleItem("电脑", dv.total, [["近 7 日在线", dv.active_7d, ONLINE_DEF], ["标记异常", dv.flagged]]);
   const health = panel(
     "上游健康",
@@ -254,7 +254,8 @@ function draw(box, ov, tenants, cs = null, people = null) {
     { sub: ov.routing?.version !== undefined ? `路由 v${ov.routing.version}` : undefined, actions: can("route.read") ? h("button", { type: "button", class: "link small", onclick: () => go("ops/routing") }, "路由", icon("chevron")) : null },
   );
   const modelPanel = panel("按模型", hide.has("usage") ? emptyBlock("需要“用量”查看权限") : hbars(models, { format: (v) => `${fmt.tokens(v)} token`, empty: "本期还没有模型用量" }), { sub: "本期 token" });
-  const scalePanel = panel("规模", h("div", { class: "scale" }, cs ? scaleItem("客户", cs.total, [["个人版", cs.by_edition?.personal], ["团队版", cs.by_edition?.team], ["律所版", cs.by_edition?.firm]]) : scaleItem("客户", tn.total, [["在用", tn.active], ["待开通", tn.pending], ["30 天内到期", tn.expiring_30d]]), userScale, deviceScale));
+  // 控制台评审 P1-3：规模区与“使用与留存”共用同一段四层口径（defsNote）
+  const scalePanel = panel("规模", h("div", { class: "stack-sm" }, h("div", { class: "scale" }, cs ? scaleItem("客户", cs.total, [["个人版", cs.by_edition?.personal], ["团队版", cs.by_edition?.team], ["律所版", cs.by_edition?.firm]]) : scaleItem("客户", tn.total, [["在用", tn.active], ["待开通", tn.pending], ["30 天内到期", tn.expiring_30d]]), userScale, deviceScale), defsNote()));
 
   clear(
     box,
@@ -298,12 +299,14 @@ export function usePanel(act) {
       h(
         "ul",
         { class: "use-lines" },
-        line("近 30 日在用", Number.isFinite(Number(act.mau)) && act.mau !== null ? `${fmt.int(act.mau)} 人` : pending("还没有数据"), [`今天 ${fmt.int(act.dau_today)} 人在用`, act.dau_mau === null || act.dau_mau === undefined ? "DAU/MAU 还算不出" : `DAU/MAU ${fmt.pct(act.dau_mau)}（近 30 日平均每天在用 ÷ 近 30 日在用）`].join("；")),
+        // 控制台评审 P2-1：“今天 N 人”直接写在这一行（不只在悬停里）
+        line("近 30 日在用", Number.isFinite(Number(act.mau)) && act.mau !== null ? h("b", {}, `${fmt.int(act.mau)} 人`, has(act.dau_today) ? h("small", { class: "use-today" }, ` · 今天 ${fmt.int(act.dau_today)} 人`) : null) : pending("还没有数据"), [has(act.dau_today) ? `今天 ${fmt.int(act.dau_today)} 人在用` : null, act.dau_mau === null || act.dau_mau === undefined ? "DAU/MAU 还算不出" : `DAU/MAU ${fmt.pct(act.dau_mau)}（近 30 日平均每天在用 ÷ 近 30 日在用）`].filter(Boolean).join("；")),
         line("新用户 7 日激活率", ratioText(act7) ?? pending("近 4 个已满 7 天的注册周里还没有可算的人"), act7 ? `${act7.from_week ?? "—"} 起的 ${fmt.int(act7.weeks)} 个注册周：注册后 7 日内（第 0～6 天）首次有效使用` : undefined),
         line("7 日留存", retText(ret.d7, "7 日留存（激活后第 1～7 天任一天再用）")),
         line("30 日留存", retText(ret.d30, "30 日留存（激活后第 24～30 天任一天再用）")),
       ),
-      h("p", { class: "use-def" }, [USE_DEF, sinceLedger(act.coverage)].filter(Boolean).join("。")),
+      // 控制台评审 P1-3：四层口径（登录 / 在线 / 在用 / 价值交付）一段写全，可展开
+      defsNote({ coverage: act.coverage, events: true }),
     ),
     { sub: act.today ? `截至 ${act.today} · 北京时间` : undefined, actions: can("usage.read") ? h("button", { type: "button", class: "link small", onclick: () => openCohorts(act) }, "留存表", icon("chevron")) : null },
   );
@@ -356,7 +359,9 @@ function openCohorts(act) {
                 { key: "activation_7d", label: "7 日内激活", sortable: false, title: "注册后 7 日内（第 0～6 天）首次有效使用", render: (x) => cell(x.activation_7d, "还没满 7 天") },
               ],
       }),
-      note([USE_DEF, sinceLedger(cov) ?? null, "账本启用之前注册的人首次使用只是“约”，不进分组", by === "activation" ? sinceEvents(cov?.events_since) : null].filter(Boolean).join("。")),
+      // 控制台评审 P1-3：脚注与首页同一段四层口径
+      defsNote({ coverage: cov, events: by === "activation" }),
+      note("账本启用之前注册的人首次使用只是“约”，不进分组；账本启用之前的整周不出（没有数据，不是 0 人）"),
     );
   };
   const loadCohorts = () => {

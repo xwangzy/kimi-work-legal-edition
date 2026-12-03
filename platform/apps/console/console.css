@@ -1118,3 +1118,15 @@ th .fold-sel { margin-right: var(--sp-2); vertical-align: middle; }
 @media (max-width: 1366px) { .tbl .opt-lg { display: none; } }
 /* 操作记录（P1-4）：动作明细可折行，不把整表撑宽 */
 .tbl td.col-action { white-space: normal; min-width: 160px; max-width: 340px; }
+/* 控制台评审 P1-3：四层口径（登录 / 在线 / 在用 / 价值交付），可展开 */
+details.defs { margin-top: var(--sp-2); font-size: var(--fs-meta); color: var(--text-secondary); }
+details.defs > summary { cursor: pointer; display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-label); font-weight: 500; list-style: none; }
+details.defs > summary::-webkit-details-marker { display: none; }
+details.defs > summary::before { content: "▸"; font-size: 10px; color: var(--text-secondary); transition: transform var(--motion-fast); }
+details.defs[open] > summary::before { transform: rotate(90deg); }
+details.defs > summary small { font-weight: 400; color: var(--text-secondary); }
+.defs-list { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+.defs-list li { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: var(--sp-2); }
+.defs-list b { color: var(--text-strong); font-weight: 500; }
+.defs-extra { margin: var(--sp-2) 0 0; }
+.use-lines b small.use-today { color: var(--text-secondary); font-weight: 400; }
