@@ -143,23 +143,6 @@ button.brand-mark-btn:focus-visible { outline: 2px solid var(--focus-ring); outl
 .home .today { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 var(--sp-4); }
 .home-foot { margin: 0; padding: var(--sp-3) 0 var(--sp-4); text-align: center; font-size: var(--fs-xs); color: var(--text-secondary); }
 
-/* 首页上手清单（第 46 批）：与“今天”同一套卡片样式；四步一行一项，做完打勾 */
-.guide-checklist { margin: var(--sp-4) 0 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--bg-surface); padding: var(--sp-3) var(--sp-4); }
-.guide-checklist-head { display: flex; align-items: center; gap: var(--sp-2); }
-.guide-checklist-title { margin: 0; font-size: var(--fs-body); font-weight: var(--fw-strong); color: var(--text-primary); }
-.guide-checklist-count { font-size: var(--fs-caption); }
-.guide-checklist-lead { margin: var(--sp-2) 0 0; font-size: var(--fs-body); color: var(--text-secondary); }
-.guide-checklist-items { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: var(--sp-1); }
-.guide-checklist-item { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--border-subtle); }
-.guide-checklist-item:first-child { border-top: 0; }
-.guide-checklist-mark { flex: 0 0 auto; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-full); border: 1px solid var(--border-default); font-size: var(--fs-caption); color: var(--text-secondary); }
-.guide-checklist-item.is-done .guide-checklist-mark { border-color: var(--status-success-border); background: var(--status-success-bg); color: var(--status-success-text); }
-.guide-checklist-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.guide-checklist-item-title { font-size: var(--fs-body); color: var(--text-primary); }
-.guide-checklist-item.is-done .guide-checklist-item-title { color: var(--text-secondary); }
-.guide-checklist-item-body { font-size: var(--fs-caption); }
-.guide-checklist-state { flex: 0 0 auto; font-size: var(--fs-caption); color: var(--status-success-text); }
-.guide-checklist-done { border-color: var(--status-success-border); }
 .start-hint .banner-actions { margin-top: var(--sp-2); }
 
 /* 首次上手指南（2026-11）：整页遮罩 + 聚光框 + 说明卡 */
@@ -177,6 +160,56 @@ button.brand-mark-btn:focus-visible { outline: 2px solid var(--focus-ring); outl
 .guide-actions { display: flex; align-items: center; gap: var(--sp-2); }
 .guide-skip { color: var(--text-secondary); padding: 0; }
 @media (prefers-reduced-motion: reduce) { .guide-spot { transition: none; } }
+/* 上手进度浮标与情境提示（第 75 批，D-331）：主区右下角，position: fixed 不进版面流；低于模态框（50）与聚光导览（90），高于页面内容 */
+.coach { position: fixed; right: var(--sp-5); bottom: var(--sp-5); z-index: 40; display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); pointer-events: none; }
+.coach > * { pointer-events: auto; }
+.coach-pill { display: inline-flex; align-items: center; height: 32px; border-radius: var(--r-full); background: var(--bg-elevated); border: 1px solid var(--border-subtle); box-shadow: var(--shadow-md); color: var(--text-primary); animation: coach-in 0.16s ease-out; }
+.coach-pill-main { display: inline-flex; align-items: center; gap: 6px; height: 100%; border: 0; background: none; padding: 0 6px 0 10px; border-radius: var(--r-full); color: inherit; font-size: var(--fs-caption); cursor: pointer; }
+.coach-pill-main:hover { background: var(--bg-hover-soft); }
+.coach-pill-main:focus-visible, .coach-pill-min-btn:focus-visible, .coach-pill-min:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.coach-pill-label { font-weight: var(--fw-medium); }
+.coach-pill-count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.coach-pill-min-btn { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; border: 0; background: none; border-radius: var(--r-full); color: var(--text-label); cursor: pointer; }
+.coach-pill-min-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.coach-pill-min-btn svg { width: 14px; height: 14px; }
+.coach-pill.is-open { padding-right: 4px; }
+.coach-pill-min { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--bg-elevated); border: 1px solid var(--border-subtle); box-shadow: var(--shadow-md); cursor: pointer; animation: coach-in 0.16s ease-out; }
+.coach-ring-track { fill: none; stroke: var(--border-default); stroke-width: 2.5; }
+.coach-ring-fill { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; transition: stroke-dasharray 0.3s ease; }
+.coach-panel { width: 320px; max-height: calc(100vh - 96px); overflow-y: auto; background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); padding: var(--sp-4) var(--sp-4) var(--sp-3); animation: coach-in 0.16s ease-out; }
+.coach-head { display: flex; align-items: flex-start; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.coach-head-text { flex: 1 1 auto; min-width: 0; }
+.coach-title { font-size: var(--fs-sectiontitle); font-weight: var(--fw-strong); color: var(--text-primary); }
+.coach-sub { margin-top: 2px; font-size: var(--fs-caption); color: var(--text-secondary); }
+.coach-icon { color: var(--text-label); margin: -2px -4px 0 0; }
+.coach-icon svg { width: 16px; height: 16px; }
+.coach-steps { list-style: none; margin: 0; padding: 0; }
+.coach-step { display: flex; align-items: flex-start; gap: var(--sp-3); padding: 10px 0; border-top: 1px solid var(--border-subtle); }
+.coach-step:first-child { border-top: 0; }
+.coach-mark { flex: 0 0 auto; width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: 50%; border: 1px solid var(--border-default); font-size: var(--fs-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.coach-mark svg { width: 13px; height: 13px; }
+.coach-step.is-done .coach-mark { border-color: var(--status-success-border); background: var(--status-success-bg); color: var(--status-success-text); }
+.coach-step.is-next .coach-mark { border-color: var(--accent); color: var(--accent-text); }
+.coach-step-text { flex: 1 1 auto; min-width: 0; padding-top: 1px; }
+.coach-step-title { font-size: var(--fs-body); color: var(--text-primary); }
+.coach-step.is-done .coach-step-title { color: var(--text-secondary); }
+.coach-step-body { margin-top: 2px; font-size: var(--fs-caption); line-height: 1.55; color: var(--text-secondary); }
+.coach-go { flex: 0 0 auto; }
+.coach-go-link { flex: 0 0 auto; font-size: var(--fs-caption); color: var(--text-label); padding: 2px 0 0; }
+.coach-note { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); line-height: 1.55; color: var(--text-secondary); }
+.coach-device { width: 300px; }
+.coach-device-body { margin: var(--sp-1) 0 0; font-size: var(--fs-caption); line-height: 1.6; color: var(--text-secondary); }
+.coach-foot { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--border-subtle); }
+.coach-foot-link { padding: 0; font-size: var(--fs-caption); color: var(--text-secondary); }
+.coach-confirm { flex-wrap: wrap; }
+.coach-confirm-text { flex: 1 1 100%; font-size: var(--fs-caption); color: var(--text-secondary); }
+.coach-confirm .btn-ghost { margin-left: auto; }
+.hint-ring { position: fixed; z-index: 41; border-radius: var(--r-md); outline: 2px solid var(--accent); outline-offset: 0; pointer-events: none; animation: hint-pulse 1.6s ease-in-out 2; }
+.hint-card { position: fixed; z-index: 41; background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--r-md); box-shadow: var(--shadow-md); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-caption); line-height: 1.55; color: var(--text-strong); pointer-events: none; animation: coach-in 0.16s ease-out; }
+@keyframes coach-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes hint-pulse { 0%, 100% { outline-offset: 0; } 50% { outline-offset: 3px; } }
+@media (prefers-reduced-motion: reduce) { .coach-pill, .coach-pill-min, .coach-panel, .hint-card, .hint-ring { animation: none; } .coach-ring-fill { transition: none; } }
+@media print { .coach, .hint-ring, .hint-card { display: none !important; } }
 .section-title { font-size: var(--fs-sectiontitle); font-weight: var(--fw-strong); margin: 26px 0 8px; }
 .section-title.h-sub { font-size: var(--fs-subtitle); }
 .muted { color: var(--text-secondary); font-size: var(--fs-body); }
@@ -1876,14 +1909,6 @@ button.sidebar-empty:hover { color: var(--text-primary); }
 .scene-row-more { grid-column: 1 / -1; display: block; text-align: center; color: var(--text-secondary); font-size: var(--fs-caption); padding: 6px; }
 .scene-list .coming-row { grid-column: 1 / -1; text-align: center; font-size: var(--fs-caption); padding-top: var(--sp-1); }
 @media (max-width: 760px) { .scene-list { grid-template-columns: minmax(0, 1fr); } }
-/* 上手清单收成一行 */
-.guide-checklist { margin-top: var(--sp-5); padding: 10px var(--sp-4); }
-.guide-checklist-head { flex-wrap: wrap; row-gap: 6px; }
-.guide-checklist-dots { display: inline-flex; gap: 3px; }
-.guide-dot { width: 14px; height: 4px; border-radius: var(--r-full); background: var(--bg-active); }
-.guide-dot.is-done { background: var(--status-success-text); }
-.guide-checklist-next { font-size: var(--fs-caption); color: var(--text-label); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.guide-checklist.is-expanded .guide-checklist-items { margin-top: var(--sp-2); }
 /* 近期期限一栏 */
 .home .today.today-single { grid-template-columns: minmax(0, 1fr); }
 
@@ -1909,36 +1934,3 @@ button.sidebar-empty:hover { color: var(--text-primary); }
 /* 第 71 批第二轮：运行中“提交复核”禁用时旁边的说明与按钮垂直居中 */
 .art-submit-why { align-self: center; font-size: var(--fs-caption); }
 
-/* 上手清单（第 72 批，D-302）：输入框正上方、首访展开成一排步骤；当前一步白底描边 + 去做，做完的打勾变灰，还不到时候的（备份）灰字 */
-.home-center > .guide-checklist { margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4) var(--sp-4); border: 1px solid var(--border-subtle); border-radius: var(--r-lg); background: var(--bg-surface); }
-.home-center > .guide-checklist:not(.is-expanded) { padding-bottom: var(--sp-3); }
-.guide-checklist-head .btn-link { font-size: var(--fs-caption); }
-.guide-steps { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); }
-.guide-steps-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.guide-steps-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.guide-step { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; align-content: start; gap: var(--sp-1) var(--sp-2); min-width: 0; padding: var(--sp-3); border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--bg-subtle); }
-/* 还不到做的时候（备份：有材料后）：去底色、编号虚化，与可做的步骤区分 */
-.guide-step.is-locked { background: transparent; }
-.guide-step.is-locked .guide-step-mark { color: var(--text-secondary); border-color: var(--border-subtle); }
-.guide-step-body, .guide-step-cta { grid-column: 1 / -1; }
-.guide-step-cta { justify-self: start; }
-.guide-step.is-current { background: var(--bg-surface); border-color: var(--border-default); }
-.guide-step-mark { width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: var(--r-full); border: 1px solid var(--border-default); background: var(--bg-surface); font-size: var(--fs-xs); color: var(--text-label); font-variant-numeric: tabular-nums; }
-.guide-step-mark svg { width: 12px; height: 12px; }
-.guide-step.is-current .guide-step-mark { border-color: var(--text-primary); color: var(--text-primary); }
-.guide-step.is-done .guide-step-mark { border-color: transparent; background: var(--status-success-bg); color: var(--status-success-text); }
-.guide-step-title { min-width: 0; line-height: 20px; word-break: keep-all; overflow-wrap: anywhere; font-size: var(--fs-body); font-weight: var(--fw-medium); color: var(--text-primary); }
-.guide-step.is-done .guide-step-title, .guide-step.is-locked .guide-step-title { color: var(--text-secondary); }
-.guide-step-body { font-size: var(--fs-xs); line-height: 1.5; color: var(--text-secondary); }
-.guide-step-cta { margin-top: var(--sp-1); }
-.guide-team { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-3) 0 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); background: var(--bg-subtle); font-size: var(--fs-caption); }
-.guide-team .btn-link { padding: 0; font-size: inherit; }
-.guide-team-k { color: var(--text-label); font-weight: var(--fw-medium); }
-.guide-team-skip { color: var(--text-secondary); }
-.guide-checklist-note { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--text-secondary); }
-@media (max-width: 900px) {
-  .guide-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-/* 收成一行时在输入框下方（第 72 批第二轮 C1） */
-.home-center > .guide-checklist:not(.is-expanded) { margin: var(--sp-4) 0 0; }

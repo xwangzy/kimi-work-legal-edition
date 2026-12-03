@@ -30,10 +30,9 @@ import { updateBannerView } from "./lib/update-banner.ts";
 import { SearchPalette } from "./components/SearchPalette.tsx";
 import { AskHost } from "./components/AskHost.tsx";
 import { fmtDate } from "./lib/labels.ts";
-import { GuideTour } from "./components/GuideTour.tsx";
+import { OnboardingHost } from "./components/GuideCoach.tsx";
 import { ShareRelayRenewPrompt } from "./components/ShareRelayRow.tsx";
 import { FirmRootHomeNotice } from "./components/FirmRootBackup.tsx";
-import { guideSeenKey, markGuideSeen } from "./lib/guide-steps.ts";
 import { newTaskHref } from "./lib/nav-target.ts";
 import { useElapsed, WaitBlock } from "./components/Loading.tsx";
 import { waitLevel } from "./lib/waiting.ts";
@@ -45,7 +44,7 @@ export const OPEN_GUIDE = "kwl:guide";
 export const NEW_MATTER = "kwl:new-matter";
 /** 第 74 批 FX9（设计评分 P22）：主区顶部的提示位（侧栏的一次性说明放到这里显示）。 */
 export const SHELL_NOTICE_SLOT = "shell-notice-slot";
-/** 本机偏好存储（读不到时为 null）；上手清单（components/GuideChecklist.tsx）经它记收起状态。 */
+/** 本机偏好存储（读不到时为 null）；上手引导（components/GuideCoach.tsx）经它记本机状态。 */
 export const safeStorage = (): Storage | null => {
   try {
     return window.localStorage;
@@ -280,26 +279,8 @@ export function App() {
       off();
     };
   }, [boot]);
-  // 首次上手（第 46 批，主文 §5-5）：首页的“上手清单”卡片是第一入口（components/GuideChecklist.tsx）；这里的聚光讲解不再自动弹出，
-  // 由清单上的“看看界面”与设置 · 通用里的“再看一遍”打开（OPEN_GUIDE）。看完记“看过了”（按律所与成员分键）
-  const [guide, setGuide] = useState<{ hasMatters: boolean } | null>(null);
-  const guideKey = boot ? guideSeenKey(boot.firm, boot.user) : null;
-  useEffect(() => {
-    const open = () => {
-      if (onboardingRef.current) return;
-      nav("/");
-      void api
-        .listMatters()
-        .then((r) => setGuide({ hasMatters: r.matters.some((m) => !m.is_sample) }))
-        .catch(() => setGuide({ hasMatters: true }));
-    };
-    window.addEventListener(OPEN_GUIDE, open);
-    return () => window.removeEventListener(OPEN_GUIDE, open);
-  }, []);
-  const finishGuide = () => {
-    if (guideKey) markGuideSeen(safeStorage(), guideKey);
-    setGuide(null);
-  };
+  // 上手引导（第 75 批，D-331）：悬浮式导览 + 上手进度浮标，见 components/GuideCoach.tsx（OPEN_GUIDE 也由它接）。导览打开期间续期卡让位
+  const [tourOpen, setTourOpen] = useState(false);
   const clearRevokedPersonal = async () => {
     try {
       setRevokedNote((await members.offboardClearPersonal()).note);
@@ -503,9 +484,9 @@ export function App() {
         </ErrorBoundary>
       </div>
       {searching && <SearchPalette onClose={() => setSearching(false)} />}
-      {guide && route.page === "home" && <GuideTour hasMatters={guide.hasMatters} onFinish={finishGuide} onNewMatter={() => window.dispatchEvent(new Event(NEW_MATTER))} />}
+      <OnboardingHost route={route} onTourChange={setTourOpen} />
       {/* 第 74 批（D-319）：管理员电脑启动 / 登录后，同事之间同步 ≤ 3 天到期或已过期（或另一位管理员已发起、等你确认）弹一次续期卡；点了才确认，不自动签 */}
-      {!guide && <ShareRelayRenewPrompt />}
+      {!tourOpen && <ShareRelayRenewPrompt />}
       <AskHost />
     </div>
   );

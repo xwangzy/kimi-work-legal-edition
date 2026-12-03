@@ -1507,7 +1507,7 @@ export const api = {
     }>("search.titles", { q, labels }),
   /** 上手清单（第 46 批）：自己建的事项、自己导入的材料、自己发起的任务与其成果的数目，以及“去做”直达的目标。 */
   guideProgress: () =>
-    invoke<{ firm: string | null; user: string | null; own_matters: number; created_matters?: number; shared_matters?: number; materials: number; runs: number; deliverables: number; latest_matter_id: string | null; latest_run: { run_id: string; matter_id: string } | null }>("guide.progress"),
+    invoke<{ firm: string | null; user: string | null; own_matters: number; created_matters?: number; shared_matters?: number; materials: number; runs: number; deliverables: number; method_runs?: number; delivered?: number; latest_matter_id: string | null; latest_run: { run_id: string; matter_id: string } | null }>("guide.progress"),
   recentRuns: (limit = 5) =>
     invoke<{ runs: { run_id: string; matter_id: string; matter_title: string; scenario: string; status: string; updated_at: string; goal: string; title?: string | null; skill?: string | null }[]; waiting: { run_id: string; matter_id: string }[] }>("runs.list_recent", { limit }),
 

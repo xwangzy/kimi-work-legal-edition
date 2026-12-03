@@ -109,9 +109,10 @@ test("设置·账号：登录记录“Mac 电脑 · 第 1 台”、账号卡状�
   assert.doesNotMatch(panel, />已登录</);
   assert.match(panel, /undo: prev/);
   assert.doesNotMatch(panel, /setMsg\(`已移除/);
-  const g = src("components/GuideChecklist.tsx");
-  assert.match(g, /className="icon-btn guide-checklist-close" onClick=\{hide\}/);
-  assert.doesNotMatch(g, />\s*收起\s*</);
+  // 第 75 批（D-331）：上手清单改悬浮浮标——收成圆点是图标按钮，关闭要再确认一次并说明去哪里重新打开
+  const g = src("components/GuideCoach.tsx");
+  assert.match(g, /className="coach-pill-min-btn" title="收成圆点"/);
+  assert.match(g, /关闭后可在头像菜单 → 上手指南 重新打开/);
 });
 
 test("第二轮：重新登录页用内核给的打码手机号（last_account.phone）与本机其他账号个数（other_profiles）", () => {

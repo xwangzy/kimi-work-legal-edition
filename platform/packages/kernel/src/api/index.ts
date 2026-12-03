@@ -3608,6 +3608,22 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           WHERE a.tenant_id = ? AND r.created_by = ? AND a.status NOT IN ('superseded','withdrawn') AND a.${notSample}`,
         [id.tenantId, id.userId],
       )?.n ?? 0;
+      // 第 75 批（D-331）：上手五步里的“选法律方法”与“交付成果”。
+      // 带方法的任务 = 业务场景卡（非自由描述的 a1）或输入里指定了方法（input_snapshot.skill）；
+      // 交付 = 本人任务的成果被复核签发（approved / issued）或导出过（审计 artifact.exported）。
+      const methodRuns =
+        db.get<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM runs WHERE tenant_id = ? AND created_by = ? AND ${notSample} AND (scenario <> 'a1.agent_task' OR input_snapshot LIKE '%"skill":"%')`,
+          [id.tenantId, id.userId],
+        )?.n ?? 0;
+      const delivered =
+        db.get<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM artifact_versions a JOIN runs r ON r.run_id = a.run_id
+            WHERE a.tenant_id = ? AND r.created_by = ? AND a.${notSample}
+              AND (a.status IN ('approved','issued')
+                   OR EXISTS (SELECT 1 FROM audit_events e WHERE e.action = 'artifact.exported' AND e.object_id = a.artifact_version_id AND e.actor_id = ?))`,
+          [id.tenantId, id.userId, id.userId],
+        )?.n ?? 0;
       return {
         firm: config.firmSlug,
         user: config.userSlug,
@@ -3617,6 +3633,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         materials: docs?.n ?? 0,
         runs: runCount,
         deliverables: art,
+        method_runs: methodRuns,
+        delivered,
         // “去做”直达用：最近一个我在其中的事项（含同事加我的团队共享事项）、最近一次自己发起的任务
         latest_matter_id: own[0]?.matter_id ?? null,
         latest_run: runs[0] ? { run_id: runs[0].run_id, matter_id: runs[0].matter_id } : null,

@@ -17,7 +17,6 @@ import { recommendedCards } from "../lib/recommend.ts";
 import { Composer, type ComposerValue } from "../components/Composer.tsx";
 import { defaultChoice } from "../components/ModeSelector.tsx";
 import { NewMatterDialog } from "../components/NewMatter.tsx";
-import { GuideChecklist } from "../components/GuideChecklist.tsx";
 import { CloudDownNotice, useCloudDown } from "../components/CloudNotice.tsx";
 import { prepareStart, RunSheet, type PendingStart } from "../components/RunSheet.tsx";
 import { ScenarioStart } from "../components/ScenarioStart.tsx";
@@ -145,7 +144,6 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   /** 第 72 批（D-301）：从“放进哪个事项 › 更多设置”打开的完整新建弹窗——建好后接着发起；带着已填的三项。 */
   const placeThenSubmit = useRef(false);
   /** 上手清单展开与否（null = 还没定，清单取到进度后定一次）；收起时清单放到输入框下方。 */
-  const [guideExpanded, setGuideExpanded] = useState<boolean | null>(null);
   const [newMatterInitial, setNewMatterInitial] = useState<{ title: string; stance: string; confidentiality: string; scope?: "personal" | "team"; members?: string[] } | null>(null);
   const loadMatters = useCallback(() => {
     api
@@ -392,8 +390,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
             </svg>
             <span className="home-wordmark-tag">法律版</span>
           </h1>
-          {/* 上手清单（第 46 批；第 72 批 D-302 移到输入框正上方、首访缺省展开）：新律师第一次进首页时出现，按真实数据自动打勾 */}
-          {mattersLoaded && guideExpanded !== false && <GuideChecklist onNewMatter={() => setNewMatter(true)} expanded={guideExpanded} onExpanded={setGuideExpanded} />}
+          {/* 第 75 批（D-331）：首页不再嵌上手清单（占视觉重心与首屏高度）；上手改为悬浮导览 + 右下角进度浮标，见 components/GuideCoach.tsx */}
           <Composer
             matters={matters}
             matterId={matterId}
@@ -440,8 +437,6 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
                 : null
             }
           />
-          {/* 第 72 批第二轮（C1）：做过一步后清单收成一行，放在输入框下方 */}
-          {mattersLoaded && guideExpanded === false && <GuideChecklist onNewMatter={() => setNewMatter(true)} expanded={false} onExpanded={setGuideExpanded} />}
           {importing && (
             <WaitBlock
               title={importing.total > 1 ? `正在导入第 ${countProgress(importing.done + 1, importing.total)?.text ?? ""} 份…` : "正在导入材料…"}

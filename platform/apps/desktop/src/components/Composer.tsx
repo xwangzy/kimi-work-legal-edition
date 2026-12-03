@@ -166,6 +166,7 @@ export function Composer(props: {
                 “+”= 往本事项加文件：打开材料面板并直接弹出选择文件，进度与逐份结果就在面板里（看得到存进了哪个事项）；
                 “@ 材料”= 选这次读哪些。没选事项时“+”先让律师选放进哪个事项 */}
             <button
+              data-tour="composer-add"
               className={`tool tool-plus${menu === "material" ? " open" : ""}`}
               title={props.matterId ? `添加材料到「${matter?.title ?? "本事项"}」` : "添加材料（先选放进哪个事项）"}
               aria-label="添加材料"

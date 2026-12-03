@@ -1,13 +1,12 @@
 /**
- * 第 46 批（主文 §5，D-195）客户端产品化修补的界面侧：发起前检查的提示与入口、上手清单、试用版文案、换电脑批准文案、正式包强制 release.json。
+ * 第 46 批（主文 §5，D-195）客户端产品化修补的界面侧：发起前检查的提示与入口、上手清单（第 75 批改为悬浮引导）、试用版文案、换电脑批准文案、正式包强制 release.json。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startHintActionLabel, startHintOf, startHintTarget } from "../src/lib/start-block.ts";
-import { CHECKLIST, checklistAction, checklistCounter, checklistItems, checklistKey, checklistState, checklistVisibility, setChecklistState, type GuideProgress } from "../src/lib/guide-checklist.ts";
-import { GUIDE_STEPS, guideSeenKey } from "../src/lib/guide-steps.ts";
+import { GUIDE_STEPS } from "../src/lib/guide-steps.ts";
 import { userCardText } from "../src/lib/user-card.ts";
 
 const SRC = join(import.meta.dirname, "..", "src");
@@ -47,66 +46,12 @@ test("开始前确认与开始面板：登录、额度拦下时显示橙色可�
   assert.doesNotMatch(banner, /banner-red/);
 });
 
-const P = (o: Partial<GuideProgress> = {}): GuideProgress => ({ own_matters: 0, materials: 0, runs: 0, deliverables: 0, latest_matter_id: null, latest_run: null, ...o });
-
-test("上手清单：按真实数据打勾，顺序是 建事项 → 加材料 → 发起任务 → 复核成果 → 备份这台电脑（第 72 批 D-302 加第五项）", () => {
-  assert.deepEqual(CHECKLIST.map((c) => c.key), ["matter", "material", "task", "result", "backup"]);
-  for (const c of CHECKLIST) {
-    assert.ok(c.title.length <= 10 && c.body.length <= 30, c.key);
-    assert.doesNotMatch(`${c.title}${c.body}`, /执行域|出站闸门|令牌|Agent|计点|点数/);
-  }
-  assert.deepEqual(checklistItems(P()).map((i) => i.done), [false, false, false, false, false]);
-  assert.deepEqual(checklistItems(P({ own_matters: 1, materials: 2 })).map((i) => i.done), [true, true, false, false, false]);
-  assert.equal(checklistCounter(checklistItems(P({ own_matters: 1, materials: 2, runs: 1 }))), "已完成 3 / 5");
-  // 备份：没有材料时不点亮（之前没有可丢的数据）；有恢复包且设了备份位置才算完成
-  assert.equal(checklistItems(P()).at(-1)!.locked, true);
-  assert.equal(checklistItems(P({ own_matters: 1, materials: 1 })).at(-1)!.locked, undefined);
-  assert.equal(checklistItems(P({ materials: 1 }), { packages_created: 1, configured: true }).at(-1)!.done, true);
-  assert.equal(checklistItems(P({ materials: 1 }), { packages_created: 1, configured: false }).at(-1)!.done, false);
-});
-
-test("上手清单：“去做”直达对应界面", () => {
-  // 第 72 批（D-301 合流）：第一步“建事项”= 写任务、按发送时就地新建
-  assert.deepEqual(checklistAction("matter", P()), { kind: "composer" });
-  assert.deepEqual(checklistAction("backup", P()), { kind: "nav", path: "/connections/backup" });
-  assert.deepEqual(checklistAction("material", P()), { kind: "new_matter" }, "还没有事项：先建事项");
-  assert.deepEqual(checklistAction("material", P({ own_matters: 1, latest_matter_id: "mat_1" })), { kind: "nav", path: "/matter/mat_1" });
-  assert.deepEqual(checklistAction("task", P({ own_matters: 1 })), { kind: "composer" });
-  assert.deepEqual(checklistAction("result", P({ latest_run: { run_id: "run_1", matter_id: "mat_1" } })), { kind: "nav", path: "/run/run_1/mat_1" });
-  assert.deepEqual(checklistAction("result", P()), { kind: "nav", path: "/deliverables" });
-});
-
-test("上手清单：第一次见到就显示；老用户（四项都已完成）不打扰；收起后按账号分键记住；存储不可用不抛错", () => {
-  assert.equal(checklistVisibility(null, P()), "show");
-  assert.equal(checklistVisibility(null, P({ own_matters: 3, materials: 5, runs: 2, deliverables: 4 })), "retire");
-  assert.equal(checklistVisibility("shown", P({ own_matters: 3, materials: 5, runs: 2, deliverables: 4 })), "show", "做完后显示完成态，可收起");
-  assert.equal(checklistVisibility("hidden", P()), "hide");
-  assert.equal(checklistVisibility(null, null), "hide", "进度没取到不显示");
-  assert.notEqual(checklistKey("firm-a", "zhang"), checklistKey("firm-a", "li"));
-  assert.match(checklistKey("firm-a", "zhang"), /^kwl\.checklist\.v1\.[0-9a-f]{8}$/);
-  assert.doesNotMatch(checklistKey("firm-a", "zhang"), /firm-a|zhang/, "键里不写身份原文");
-  assert.equal(checklistKey("f", "u").slice(-8), guideSeenKey("f", "u").slice(-8), "与“看过指南”同一摘要");
-  const mem = new Map<string, string>();
-  const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
-  setChecklistState(store, checklistKey("f", "u"), "hidden");
-  assert.equal(checklistState(store, checklistKey("f", "u")), "hidden");
-  assert.equal(checklistState(store, checklistKey("f", "v")), null);
-  const broken = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); } };
-  assert.equal(checklistState(broken, "k"), null);
-  assert.doesNotThrow(() => setChecklistState(broken, "k", "shown"));
-});
-
-test("上手清单：首页渲染卡片；按“自己建的”判断（内核 guide.progress）；聚光讲解改由“看看界面”打开、不再自动弹出", () => {
-  // 第 72 批第二轮：展开与否由首页掌握（展开在输入框上方、收起在下方）
-  assert.match(src("pages/Home.tsx"), /<GuideChecklist onNewMatter=\{\(\) => setNewMatter\(true\)\} expanded=\{guideExpanded\} onExpanded=\{setGuideExpanded\} \/>/);
-  const card = src("components/GuideChecklist.tsx");
-  assert.match(card, /api\s*\.guideProgress\(\)/);
-  assert.match(card, /new Event\(OPEN_GUIDE\)/);
-  assert.match(card, />\s*界面导览\s*</); // 第 72 批第二轮（设计评分 C1）：“看看界面”说不清会发生什么，改“界面导览”
-  assert.doesNotMatch(card, /localStorage/, "本机存储经 App.tsx 的 safeStorage（登记过的文件）");
-  const app = src("App.tsx");
-  assert.doesNotMatch(app, /shouldAutoOpenGuide\(/);
-  assert.doesNotMatch(app, /主进程与开发桥目前不转发这条广播/, "过时注释已改");
+// 第 75 批（D-331）：首页嵌入式“上手清单”（components/GuideChecklist.tsx、lib/guide-checklist.ts）已删除，改为悬浮导览 + 上手进度浮标；
+// 五步判定、显示规则、按账号分键的本机状态见 lib/onboarding.ts 与 test/b75-onboarding.test.ts。这里只留仍然成立的口径。
+test("上手进度来自内核 guide.progress（按“我在其中的事项”算）；聚光讲解最后一步框出设置入口", () => {
+  assert.match(src("components/GuideCoach.tsx"), /api\s*\.guideProgress\(\)/);
+  assert.doesNotMatch(src("components/GuideCoach.tsx"), /localStorage/, "本机存储经 App.tsx 的 safeStorage（登记过的文件）");
+  assert.doesNotMatch(src("App.tsx"), /主进程与开发桥目前不转发这条广播/, "过时注释已改");
   const kernel = readFileSync(join(import.meta.dirname, "../../../packages/kernel/src/api/index.ts"), "utf8");
   // 第 73 批：第 1 步按“我在其中的事项”算（含同事加进来的团队共享事项），另给自己建的数（created_by）
   assert.match(kernel, /"guide\.progress": \(_p, id\) => \{[\s\S]{0,600}JOIN matter_members mm ON mm\.matter_id = m\.matter_id AND mm\.user_id = \?[\s\S]{0,400}m\.created_by === id\.userId/);

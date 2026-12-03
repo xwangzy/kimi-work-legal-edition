@@ -81,7 +81,7 @@ import { shareReadyText, upgradeLines } from "../src/lib/workspace.ts";
 import { searchGroups } from "../src/lib/search.ts";
 import { sidebarFoot } from "../src/lib/user-card.ts";
 import { credentialNoSeat, relayErrorText, teamShareLine } from "../src/lib/relay-text.ts";
-import { checklistItems, matterStepText } from "../src/lib/guide-checklist.ts";
+import { onboardSteps } from "../src/lib/onboarding.ts";
 import { authorizationScopeLabel, authorizationStatus } from "../src/lib/authorization.ts";
 import { receiptRestoreText, receiptRows, receiptTitle, receiptWhere, shortReceiptId } from "../src/lib/deletion-receipt.ts";
 import type { MatterMemberRow, ShareRelayStatus, TeamRosterMember } from "../src/api.ts";
@@ -464,8 +464,10 @@ test("开通同事之间同步（D-309）：三态 + 待确认 + 过期；到期
 test("用语（A5 §6.3）：升级确认第 2 条改说怎么做；上手清单按事项范围如实说", () => {
   assert.equal(upgradeLines("某所")[1], "你原有的事项仍只属于你，同事看不到；要和同事共享，在那件事项里点“⋯ → 改为团队共享…”。");
   assert.equal(guideScopeNote(), "“只有我”的事项只在你的电脑上；“团队共享”的也在加进来的同事电脑上。团队管理员都看不到内容。");
-  const g = code("components/GuideChecklist.tsx");
-  assert.match(g, /<p className="guide-checklist-note">\{guideScopeNote\(\)\}<\/p>/);
+  // 第 75 批（D-331）：上手清单改为悬浮浮标，团队空间面板里同一句说明
+  const g = code("components/GuideCoach.tsx");
+  assert.match(g, /note=\{role === "personal" \? null : guideScopeNote\(\)\}/);
+  assert.match(g, /<p className="coach-note">\{note\}<\/p>/);
   assert.doesNotMatch(g, /事项内容只在你的电脑上，团队管理员看不到内容/);
 });
 
@@ -637,15 +639,15 @@ test("实拍补（内核 team.refresh_share_state）：提示可见时各问一�
   for (const f of ["components/TeamMatter.tsx", "pages/Matter.tsx", "components/TeamShare.tsx"]) assert.equal((code(f).match(/refreshShareState\(/g) ?? []).length, 1, `${f} 只有一处调用`);
 });
 
-test("实拍补（内核 guide.progress 口径变了）：上手清单第 1 步只是被同事加进来时写“已有事项”，不写“建事项”", () => {
+test("实拍补（内核 guide.progress 口径变了）：上手第 1 步只是被同事加进来时写“已有事项”，不写“建事项”（第 75 批沿用到悬浮浮标）", () => {
   const base = { materials: 0, runs: 0, deliverables: 0, latest_matter_id: null, latest_run: null };
-  const shared = checklistItems({ ...base, own_matters: 2, created_matters: 0, shared_matters: 2 })[0]!;
+  const shared = onboardSteps({ ...base, own_matters: 2, created_matters: 0, shared_matters: 2 })[0]!;
   assert.deepEqual([shared.title, shared.done], ["已有事项", true]);
   assert.equal(shared.body, "同事把你加进了 2 个事项；自己的事项也可以随时新建");
-  const mine = checklistItems({ ...base, own_matters: 3, created_matters: 1, shared_matters: 2 })[0]!;
-  assert.deepEqual([mine.title, mine.done], ["建事项", true], "自己建过：照旧");
-  assert.deepEqual([checklistItems({ ...base, own_matters: 0, created_matters: 0, shared_matters: 0 })[0]!.title, checklistItems({ ...base, own_matters: 0 })[0]!.done], ["建事项", false]);
-  assert.deepEqual(matterStepText({ own_matters: 2 }), {}, "旧内核没有 created / shared：照旧");
+  const mine = onboardSteps({ ...base, own_matters: 3, created_matters: 1, shared_matters: 2 })[0]!;
+  assert.deepEqual([mine.title, mine.done], ["建一个事项", true], "自己建过：照旧");
+  assert.deepEqual([onboardSteps({ ...base, own_matters: 0, created_matters: 0, shared_matters: 0 })[0]!.title, onboardSteps({ ...base, own_matters: 0 })[0]!.done], ["建一个事项", false]);
+  assert.equal(onboardSteps({ ...base, own_matters: 2 })[0]!.title, "建一个事项", "旧内核没有 created / shared：照旧");
 });
 
 test("端到端验收 P3-2～P3-4：已申请等确认不再给“去申请 →”；“只看”成员的事项页收起写入口并说明；团队空间上手清单第 2 卡按事项范围如实说", () => {
@@ -663,11 +665,11 @@ test("端到端验收 P3-2～P3-4：已申请等确认不再给“去申请 →�
   assert.match(mt, /\{matView === "list" && !locked && \(\s*<MaterialPicker/);
   assert.match(mt, /readOnly=\{locked\} disabled=\{busy\} onChanged=\{reload\}/);
   assert.match(mt, /你在这个事项里是“只看”：可以看材料、AI 记录和成果，不能加材料、发起任务或改动。/);
-  // 上手清单第 2 卡
+  // 上手第 2 步（第 75 批悬浮浮标）：按空间如实说
   const base = { own_matters: 1, materials: 0, runs: 0, deliverables: 0, latest_matter_id: null, latest_run: null };
-  assert.equal(checklistItems(base, null, { team: true })[1]!.body, "导入合同、起诉状等；团队共享事项会同步给同事");
-  assert.equal(checklistItems(base, null)[1]!.body, "导入合同、起诉状等，只存本机", "个人空间照旧");
-  assert.match(code("components/GuideChecklist.tsx"), /checklistItems\(p, backup, \{ team: role !== "personal" \}\)/);
+  assert.match(onboardSteps(base, "team_member")[1]!.body, /团队共享事项的材料会同步给同事/);
+  assert.match(onboardSteps(base, "personal")[1]!.body, /只存在这台电脑/, "个人空间照旧");
+  assert.match(code("components/GuideCoach.tsx"), /onboardSteps\(p, role\)/);
 });
 
 test("验收修四项（内核 919fcafa）：授权卡按事项范围的数据去向与清单版本；被移出如实、收起写入口；没有名额如实；只看的原句", () => {
@@ -881,7 +883,7 @@ test("第二轮复评 T8 / T14 / 跨页：同步状态一套词；规则没生�
   assert.match(base, /input\[type="checkbox"\]:checked \{ background: var\(--accent\); border-color: var\(--accent\); \}/);
   assert.doesNotMatch(base, /input\[type="checkbox"\], input\[type="radio"\] \{ accent-color/);
   // 叫法：律师层正文不再用“和同事一起办”（注释除外）；内核原句里的旧叫法换掉
-  for (const f of ["lib/team-matters.ts", "lib/workspace.ts", "lib/authorization.ts", "lib/guide-checklist.ts", "lib/relay-text.ts", "lib/offboarding.ts", "components/TeamMatter.tsx", "components/ShareRelayRow.tsx", "components/Consent.tsx", "components/RunSheet.tsx", "pages/Matter.tsx"]) {
+  for (const f of ["lib/team-matters.ts", "lib/workspace.ts", "lib/authorization.ts", "lib/onboarding.ts", "lib/relay-text.ts", "lib/offboarding.ts", "components/TeamMatter.tsx", "components/ShareRelayRow.tsx", "components/Consent.tsx", "components/RunSheet.tsx", "pages/Matter.tsx"]) {
     const lines = code(f).split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(l));
     assert.ok(!lines.some((l) => /和同事一起办/.test(l.replace(/\/\/.*$/, "").replace(/replace\(\/[^/]*\//g, ""))), f);
   }
