@@ -27,6 +27,11 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$host" ] || { echo "用法：bash $0 <控制面主机名或 IP> [--cacert <证书>] [--ports \"443 8443 8444 8445 8446\"] [--console-host <主机名>]"; exit 2; }
 [ -z "$cacert" ] || [ -f "$cacert" ] || { echo "✖ --cacert 文件不在：$cacert"; exit 2; }
+# 第 76 批（独立审查 R4-14）：--ports 逐个核是端口号（1～65535）——否则会拼进地址被报成“连不上”，误导排障
+[ -n "${ports// /}" ] || { echo "✖ --ports 是空的"; exit 2; }
+for p in $ports; do
+  if ! [[ "$p" =~ ^[0-9]{1,5}$ ]] || [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then echo "✖ --ports 里的“$p”不是端口号（1～65535，空格分隔）"; exit 2; fi
+done
 command -v curl >/dev/null && command -v openssl >/dev/null || { echo "✖ 需要 curl 与 openssl"; exit 2; }
 console_host="${console_host:-$host}"
 

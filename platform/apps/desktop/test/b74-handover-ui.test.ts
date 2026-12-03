@@ -80,7 +80,7 @@ test("D-317（U-5）：重新登录页按“有没有别的工作空间”如实
 test("D-317（U-4 / U-5）：移出确认框第 4 条、离所提示、退出团队的说明都按事实写", () => {
   // 第 74 批 FX9（P6）：第 3 条是去处；“个人空间与其他团队不受影响”收进折叠细节
   const three = (x?: boolean) => removeLines("乙律师", x)[2]!;
-  assert.match(three(true), /^只在本团队的人，云端会为他开一个个人工作室（.+），用原手机号登录，与本团队完全隔离。$/);
+  assert.match(three(true), /^只在本团队的人，云端会为他开一个个人工作室（.+），他用原来的账号登录即可，与本团队完全隔离。$/);
   assert.match(three(false), /只在本团队的人移出后登录不了，要回来需重新启用/, "旧云端");
   assert.match(three(undefined), /只在本团队的人移出后登录不了/);
   assert.match(removeDetails()[1]!, /^他的个人空间和他加入的其他团队不受影响/);
