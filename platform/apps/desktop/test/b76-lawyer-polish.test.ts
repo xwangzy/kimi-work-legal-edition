@@ -48,3 +48,20 @@ test("T-9：门限 2 的律所，过期后一位管理员发起续期、等另�
   assert.match(rr, /<span>\{banner\.text\}<\/span>/);
   assert.match(rr, /\{banner\.action\}/);
 });
+
+test("U-1：空白问答页标题、示例与输入框成组居中（不再示例居中、输入框钉底、中间约 300px 空白）；可用高度不够时并入 styles-density 两档收紧；删掉“没有停止回答”的过时注释", () => {
+  const css = code("styles.css");
+  assert.match(css, /\.chat-blank \.chat-main \{ justify-content: center; padding-bottom: 12vh; \}/);
+  assert.match(css, /\.chat-blank \.chat-messages \{ flex: 0 1 auto; justify-content: center; padding-bottom: var\(--sp-6\); \}/);
+  const density = code("styles-density.css");
+  // 只有原来的两档，没开第三套
+  assert.equal([...density.matchAll(/@media/g)].length, 2);
+  const tier1 = density.slice(density.indexOf("@media (max-height: 819.98px)"), density.indexOf("@media (max-height: 739.98px)"));
+  const tier2 = density.slice(density.indexOf("@media (max-height: 739.98px)"));
+  assert.match(tier1, /\.chat-blank \.chat-main \{ padding-bottom: 6vh; \}\s*\.chat-blank \.chat-messages \{ padding-bottom: var\(--sp-4\); \}/);
+  assert.match(tier2, /\.chat-blank \.chat-main \{ padding-bottom: 3vh; \}\s*\.chat-blank \.chat-messages \{ padding-top: var\(--sp-2\); padding-bottom: var\(--sp-3\); \}/);
+  const chat = code("pages/Chat.tsx");
+  assert.match(chat, /className=\{`chat\$\{messages\.length === 0 && !pending && !opening && loadErr === null \? " chat-blank" : ""\}`\}/, "发出第一问后不再是空白页：恢复记录在上、输入框在底");
+  assert.doesNotMatch(chat, /没有“停止回答”/, "停止回答第 71 批已做，注释过时");
+  assert.match(chat, /send=\{<SendButton busy=\{busy\} onStop=\{stop\}/);
+});
