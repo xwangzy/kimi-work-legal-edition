@@ -20,7 +20,7 @@ import { NewMatterDialog } from "../components/NewMatter.tsx";
 import { CloudDownNotice, useCloudDown } from "../components/CloudNotice.tsx";
 import { prepareStart, RunSheet, type PendingStart } from "../components/RunSheet.tsx";
 import { ScenarioStart } from "../components/ScenarioStart.tsx";
-import { cardGets, cardGives, COMING_SOON, getsPlain, LINE_LABELS, SCENARIOS, suggestScenario, type BusinessLine, type ScenarioCard, startMatterFor } from "../lib/scenarios.ts";
+import { cardGets, COMING_SOON, sceneRowTitle, getsPlain, LINE_LABELS, SCENARIOS, suggestScenario, type BusinessLine, type ScenarioCard, startMatterFor } from "../lib/scenarios.ts";
 import { Icon } from "../components/Icons.tsx";
 import { backendDownText, importFailText } from "../lib/errors.ts";
 import { dueText, dueTone, reminderKindLabel, upcomingDeadlines } from "../lib/reminders.ts";
@@ -463,7 +463,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
             </div>
             <div className="scene-list" role="tabpanel" aria-label={TAB_LABELS[line]}>
               {shown.map((c) => (
-                <button key={c.id} className="scene-row" title={`需要：${cardGives(c)}`} aria-label={`${c.title}：给 ${c.gives}；得到 ${c.gets.join("、")}`} onClick={() => openCard(c)}>
+                <button key={c.id} className="scene-row" title={sceneRowTitle(c)} aria-label={`${c.title}：给 ${c.gives}；得到 ${c.gets.join("、")}`} onClick={() => openCard(c)}>
                   <span className="scene-row-icon" aria-hidden="true">{scenarioIcon(c)}</span>
                   <span className="scene-row-title">{c.title}</span>
                   <span className="scene-row-gets">得到：{cardGets(c)}</span>

@@ -1,6 +1,7 @@
 /**
  * 事项页 · 事实（v9.3 复核 R15B-01；第 55 批重做版式）：整理案卷（第一段）与 Agent 提交的事实都在这里，律师逐条确认或驳回。
- * 只有确认过的事实会被“争点与证据分析”、起诉状等文书采用；驳回的不再出现在文书里，可以撤销。
+ * 确认过的事实文书照写；还没确认的，助手起草时也会用（写得保守、列进核对清单），文书预览里标“未确认事实”；驳回的不再出现在文书里，可以撤销。
+ * 第 75 批（V49 评审 §4 第 6 条）：页面说明照实际行为写（原句“只有你确认过的，才会被……采用”与内核起草不符）。
  *
  * 原先是一张五列表格：日期列太窄被折成两行（“2025-03-” / “10”），每行右侧上下叠着“确认”“驳回”两个同样大小的按钮，
  * 出处也被挤成两行——八条事实占满一屏，看不出先后。现在是一条按日期排的时间线：
@@ -10,7 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { api, type FactRow } from "../api.ts";
-import { factCounts, factRef, factSourceText, sortFactsByDate } from "../lib/facts.ts";
+import { FACTS_NOTE, factCounts, factRef, factSourceText, sortFactsByDate } from "../lib/facts.ts";
 import { FACT_BADGE } from "../lib/safe-preview.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { restoreTokens } from "../lib/tokens.ts";
@@ -113,7 +114,7 @@ export function FactsPanel({ matterId, docs, readOnly }: { matterId: string; doc
           </span>
         )}
       </div>
-      <p className="facts-note muted">都是“材料里这么写”的记载，不是认定。只有你确认过的，才会被“争点与证据分析”、起诉状等文书采用。</p>
+      <p className="facts-note muted">{FACTS_NOTE}</p>
       {list.length === 0 ? (
         <div className="facts-empty muted">
           {show === "proposed" ? (facts.length === 0 ? "还没有事实。先在首页做一次“整理案卷”，抽出的日期、金额与主体会放到这里。" : "没有待确认的事实。") : show === "confirmed" ? "还没有确认过的事实。" : "没有驳回的事实。"}

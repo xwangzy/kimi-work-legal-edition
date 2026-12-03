@@ -229,6 +229,18 @@ export function smsSentHint(r: { phone?: string | null; expires_in_s?: number; d
 }
 
 /**
+ * 第 75 批（V49 评审 §4 第 19 条）：“可能已发出”（delivery = unconfirmed）不知道发没发出，用提醒色（.sms-hint-warn，警示文字令牌），
+ * 不用灰色说明样式；已发送、测试环境给码仍是灰色说明。纯函数。
+ */
+export function smsHintWarn(r: { delivery?: string }): boolean {
+  return r.delivery === "unconfirmed";
+}
+/** 验证码框下那一句的样式类。 */
+export function smsHintClass(warn: boolean): string {
+  return warn ? "sms-hint sms-hint-warn" : "muted sms-hint";
+}
+
+/**
  * 第 71 批（V45）：称呼本人——“姓名（138****0000）”（登录以手机号为主，邮箱不一定认得）；没有手机号写姓名，再没有写邮箱。纯函数。
  */
 export function accountWho(o: { name?: string | null; phone?: string | null; email?: string | null } | null | undefined): string | null {

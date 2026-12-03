@@ -16,7 +16,8 @@ import { backupPlan, type StepState } from "../lib/device-status.ts";
 import { WaitBlock } from "./Loading.tsx";
 import { Icon } from "./Icons.tsx";
 import { countProgress } from "../lib/waiting.ts";
-import { RECOVERY_CHANGED, RECOVERY_CREATE } from "../lib/firm-root.ts";
+import { RECOVERY_CHANGED, RECOVERY_CREATE, RELAY_RESUME_ACTION, RELAY_RESUME_TEXT, clearRelayResume, relayExportPending, requestRelayBack } from "../lib/firm-root.ts";
+import { nav } from "../App.tsx";
 
 interface Created {
   code: string;
@@ -316,6 +317,12 @@ export function BackupTrack({ safe, onChanged }: { safe: { tone: "ok" | "warn" |
     return () => window.removeEventListener(RECOVERY_CREATE, on);
   }, [revoked]);
   const isOpen = (key: "create" | "verify" | "auto", state: StepState) => state === "now" || open === key;
+  // 第 75 批（V49 评审 §4 第 18 条）：这次导出是从“开通同事之间同步”确认框来的——恢复码显示过、律师勾了“我已抄下或打印好”并收起之后，
+  // 给一条明显的“回去开通同事之间同步”（不在恢复码还显示着时跳走：恢复码只显示这一次）
+  const [relayBack, setRelayBack] = useState(false);
+  useEffect(() => {
+    if (rb.created && relayExportPending()) setRelayBack(true);
+  }, [rb.created]);
   const pathField = (hint: string) =>
     dialogs ? null : (
       <label className="field bk-path">
@@ -353,6 +360,35 @@ export function BackupTrack({ safe, onChanged }: { safe: { tone: "ok" | "warn" |
         </p>
       )}
       <CreatedCard rb={rb} />
+      {relayBack && !rb.created && (
+        <section className="relay-resume" role="status" aria-label="回去开通同事之间同步">
+          <span className="sdot sdot-ok" aria-hidden="true" />
+          <span className="relay-resume-text">{RELAY_RESUME_TEXT}</span>
+          <span className="relay-resume-acts">
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => {
+                clearRelayResume();
+                setRelayBack(false);
+              }}
+            >
+              以后再说
+            </button>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              onClick={() => {
+                requestRelayBack();
+                setRelayBack(false);
+                nav("/connections/team");
+              }}
+            >
+              {RELAY_RESUME_ACTION}
+            </button>
+          </span>
+        </section>
+      )}
 
       {s1 && s2 && s3 && (
         <ol className="bk-track" aria-label="备份三步">

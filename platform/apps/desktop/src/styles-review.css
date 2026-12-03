@@ -17,6 +17,13 @@
 .rv-version { padding-left: var(--sp-4); border-left: 1px solid var(--border-subtle); font-variant-numeric: tabular-nums; }
 .rv-hint { color: var(--text-secondary); }
 
+/* 第 75 批（V49 评审 §4 第 21 条）：两栏时右栏签发清单很长、滚到底部时左侧预览整块空白——预览栏也停在视口里（右栏短时两栏都停；
+   右栏比预览长时右栏照常滚动、预览停住）。预览框高度随视口，停住时整块看得见（框内自己滚动）；单栏（≤ 1280px）不停 */
+@media (min-width: 1281px) {
+  .review-preview { position: sticky; top: var(--sp-3); }
+  .review-preview .sp-frame { height: calc(100vh - 96px); min-height: 360px; }
+}
+
 /* 右栏：签发前检查 */
 .review-checks { padding: var(--sp-5); border-radius: var(--r-lg); }
 .review-checks > .section-title { margin: 0 0 var(--sp-2); font-size: var(--fs-body); font-weight: var(--fw-strong); }

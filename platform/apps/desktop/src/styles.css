@@ -213,6 +213,8 @@ button.brand-mark-btn:focus-visible { outline: 2px solid var(--focus-ring); outl
 .section-title { font-size: var(--fs-sectiontitle); font-weight: var(--fw-strong); margin: 26px 0 8px; }
 .section-title.h-sub { font-size: var(--fs-subtitle); }
 .muted { color: var(--text-secondary); font-size: var(--fs-body); }
+/* 第 75 批（V49 评审 §4 第 19 条）：验证码“可能已发出”（短信平台没回应）不确定发没发出——提醒色，不用灰色说明 */
+.sms-hint-warn { color: var(--status-warning-text); font-size: var(--fs-body); }
 /* v9.4 视觉基础（U1 §3.6）：复选框与单选框跟黑白选中态一致；折叠三角换成线性箭头（胶囊与时间线步骤不加） */
 input[type="radio"] { accent-color: var(--btn-primary); }
 /* 复选框：产品样式（第 73 批第二轮复评跨页 5：不用系统原生方框）——选中用 Kimi 蓝底 + 白色对勾（与“授权依据”选择卡的选中点同一用法） */
@@ -557,6 +559,9 @@ dl.cc-body dd { margin: 0; word-break: break-word; }
 .md-table { overflow: auto; margin: 8px 0; }
 .md-link { color: var(--accent-text); text-decoration: underline dotted; cursor: default; }
 .tok-restored { color: var(--text-on-paper); background: var(--hl-restored); border-bottom: 1px dotted var(--hl-restored-line); }
+/* 第 75 批（V49 评审 §4 第 20 条）：深色界面里浅色纸面底的还原高亮太扎眼——换深色主题的提醒浅底，文字随所在处；纸面容器（文书工作台、证据原文）深色下仍是白纸，照旧用纸面高亮 */
+:root[data-theme="dark"] .tok-restored { color: inherit; background: var(--status-warning-bg); border-bottom-color: var(--status-warning-border); }
+:root[data-theme="dark"] :is(.wb-doc, .ev-text, .ev-quote) .tok-restored { color: var(--text-on-paper); background: var(--hl-restored); border-bottom-color: var(--hl-restored-line); }
 .tok-raw { color: var(--status-warning-text); font-family: var(--font-mono); font-size: var(--fs-caption); }
 
 /* ── 当事人词典 ── */
@@ -1616,6 +1621,9 @@ table.data.visibility-table th:first-child, table.data.visibility-table td:first
 .done-summary .pane-title { margin: 0 0 var(--sp-1); }
 .done-summary p { font-size: var(--fs-base); line-height: 1.7; color: var(--text-primary); margin: 2px 0; }
 .done-summary .btn-link { font-size: var(--fs-caption); margin-top: 2px; }
+/* 第 75 批（评审 §4 第 22 条）：摘要没有段落角标——一句全文里事项事实的确认情况；有未确认的用提醒色 */
+.done-summary .done-summary-facts { font-size: var(--fs-caption); line-height: 1.6; color: var(--text-secondary); margin: var(--sp-1) 0 0; }
+.done-summary .done-summary-facts.is-warn { color: var(--status-warning-text); }
 .done-files .pane-title { margin: 0 0 var(--sp-1); }
 .done-files .done-file-list { list-style: none; margin: 0; padding: 0; display: block; border-top: 1px solid var(--border-subtle); }
 .done-files .done-file-list li { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-1); border-bottom: 1px solid var(--border-subtle); }
@@ -1916,7 +1924,8 @@ button.sidebar-empty:hover { color: var(--text-primary); }
 .scene-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .scene-row-icon { grid-row: 1 / span 2; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-sm); background: var(--bg-muted); color: var(--text-label); }
 .scene-row-title { font-size: var(--fs-base); color: var(--text-primary); font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scene-row-gets { font-size: var(--fs-caption); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 第 75 批（V49 评审 §4 第 7 条，否决项）：“得到：……”不再单行省略号截断——折行读全（按“ · ”分项处断行，一项不拆开；悬停另有“需要 / 得到”全文） */
+.scene-row-gets { font-size: var(--fs-caption); line-height: 1.45; color: var(--text-secondary); white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .scene-row-more { grid-column: 1 / -1; display: block; text-align: center; color: var(--text-secondary); font-size: var(--fs-caption); padding: 6px; }
 .scene-list .coming-row { grid-column: 1 / -1; text-align: center; font-size: var(--fs-caption); padding-top: var(--sp-1); }
 @media (max-width: 760px) { .scene-list { grid-template-columns: minmax(0, 1fr); } }
