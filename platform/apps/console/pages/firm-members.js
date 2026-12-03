@@ -11,11 +11,21 @@
  *       POST /v1/firm/seats/{aid}/assign|release；GET|POST /v1/team/invites[/{id}/revoke]；PUT /v1/firm/policy/member-device。
  */
 import * as api from "../api.js";
-import { CREATED_VIA, ctx, departedAt, deviceCell, deviceStateCell, handoverCell, handoverOf, isMe, LEAVE_ENABLE_TIP, LIMIT_SOURCE, pageHead, pendingRow, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, UNSEATED_TIP, versionText, WS_STATUS, wsStatus, wsStatusCell } from "../domain.js";
+import { CREATED_VIA, ctx, departedAt, deviceCell, DEVICE_SEEN_TIP, deviceSeenCell, deviceStateCell, handoverCell, handoverOf, isMe, LEAVE_ENABLE_TIP, LIMIT_SOURCE, pageHead, pendingRow, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, UNSEATED_TIP, versionText, WS_STATUS, wsStatus, wsStatusCell } from "../domain.js";
 import { readOnly } from "./firm-overview.js";
 import { add, btn, clear, confirmAction, dataTable, facts, fmt, h, icon, load, matches, mono, openDrawer, panel, rowMenu, searchInput, segmented, settingRow, showSecret, stateCell, toast } from "../ui.js";
 
 const st = { q: "", status: "", table: { sort: "name", asc: true }, invTable: { sort: "created_at", asc: false } };
+/** 第 75 批（A3 §4.7）：在用的口径（团队管理员看到的“最近使用”“近 30 日在用”） */
+const USE_TIP = "在用 = 当天至少一次由本人发起、真实模型成功作答的问答或任务；登录、挂着客户端不算";
+/** 成员的“最近使用”格：日期（只到日）+ 近 30 日在用 / 没在用；悬浮最近登录。从未使用写“从未使用”，不写 0 天 */
+const lastUsedCell = (m) =>
+  h(
+    "div",
+    { class: "cell-2", title: `${USE_TIP}。最近登录 ${m.last_login_at ? fmt.full(m.last_login_at) : "从未"}` },
+    m.last_used_on ? h("span", {}, fmt.ago(m.last_used_on)) : h("span", { class: "muted" }, "从未使用"),
+    h("small", {}, m.in_use_30d ? "近 30 日在用" : "近 30 日没在用"),
+  );
 const seatOf = (m) => (m.seat !== undefined ? !!m.seat : !!m.seat_used);
 const onlineOf = (m) => m.devices_summary?.signed_in ?? (m.devices ?? []).filter((d) => (d.state ? d.state === "signed_in" : !d.revoked)).length;
 const limitOf = (m) => m.devices_summary?.limit ?? m.device_limit;
@@ -60,6 +70,8 @@ export function render(page) {
         h("div", { class: "banner warn soft" }, icon("info"), h("span", { class: "spacer" }, pending.map((p, i) => [i ? "、" : null, h("b", {}, `${p.member_name ?? "成员"}的新电脑`), `（申请于 ${fmt.time(p.created_at)}）`]), "等你确认：请在管理员电脑的“设置 → 团队 → 电脑待确认”里核对校验码与本人一致后再批准。")),
       );
     const rows = members.filter((m) => f(m) && matches(st.q, m.name, m.email, m.person_phone_masked, m.member_slug, roleText(m.role)));
+    const useAware = members.some((m) => typeof m.in_use_30d === "boolean");
+    if (useAware && st.table.sort === "last_login_at") st.table.sort = "last_used_on";
     box.append(
       dataTable({
         rows,
@@ -72,7 +84,10 @@ export function render(page) {
           { key: "name", label: "成员", render: (m) => h("div", { class: "cell-2" }, h("b", {}, m.name ?? "—", isMe(m.aid) || m.aid === ctx.me?.workspace?.aid ? h("span", { class: "kind-tag" }, "我") : null), h("small", {}, m.person_phone_masked ?? m.email ?? "未绑定手机号")) },
           { key: "role", label: "角色", value: (m) => roleText(m.role) },
           { key: "status", label: "状态", value: (m) => (m.status === "disabled" ? 2 : Number(m.locked_s) > 0 ? 1 : 0), render: (m) => statusCell(m) },
-          { key: "last_login_at", label: "最近登录", value: (m) => m.last_login_at ?? "", render: (m) => h("span", { title: fmt.full(m.last_login_at) }, m.last_login_at ? fmt.ago(m.last_login_at) : "从未登录") },
+          // 第 75 批（A3 §4.7）：“最近登录”改“最近使用”（last_used_on 只到日 + 近 30 日在用 / 没在用；悬浮最近登录）；旧云端没有 in_use_30d 时照旧
+          useAware
+            ? { key: "last_used_on", label: "最近使用", title: USE_TIP, value: (m) => m.last_used_on ?? "", render: (m) => lastUsedCell(m) }
+            : { key: "last_login_at", label: "最近登录", value: (m) => m.last_login_at ?? "", render: (m) => h("span", { title: fmt.full(m.last_login_at) }, m.last_login_at ? fmt.ago(m.last_login_at) : "从未登录") },
           {
             key: "devices",
             label: "电脑",
@@ -316,7 +331,8 @@ function openMember(m, pending, reload) {
     });
     if (r) (toast("已退出登录"), closeDrawer(), reload());
   };
-  const devs = [...(m.devices ?? []).map((d) => ({ ...d, member_name: m.name, client_version: d.version, last_seen_on: d.last_seen_at })), ...pending.map((p) => pendingRow({ ...p, member_name: m.name }))];
+  // 第 75 批（A3 §4.7）：成员接口的电脑摘要里 last_seen_on 是客户端报到日、last_seen_at 是这台电脑最近一次调用 AI 或在上面登录的时刻——分开写，不混成一列
+  const devs = [...(m.devices ?? []).map((d) => ({ ...d, member_name: m.name, client_version: d.version, last_seen_on: d.last_seen_on ?? null, last_active_at: d.last_seen_at ?? null })), ...pending.map((p) => pendingRow({ ...p, member_name: m.name }))];
   openDrawer({
     title: m.name ?? m.email,
     subtitle: h("span", { class: "sub-row" }, m.person_phone_masked ?? m.email, roleText(m.role), statusCell(m)),
@@ -334,7 +350,7 @@ function openMember(m, pending, reload) {
           columns: [
             { key: "name", label: "电脑", render: (d) => deviceCell(d) },
             { key: "version", label: "客户端", render: (d) => (d.pending ? "—" : d.version && d.version !== "legacy" ? mono(d.version) : h("span", { class: "muted" }, versionText(d.version))) },
-            { key: "last_seen_at", label: "最近在线", render: (d) => (d.pending ? "—" : d.last_seen_at ? fmt.ago(d.last_seen_at) : "从未在线") },
+            { key: "last_seen_on", label: "最近在线", title: DEVICE_SEEN_TIP, render: (d) => (d.pending ? "—" : deviceSeenCell(d.last_seen_on, d.last_active_at)) },
             { key: "state", label: "状态", value: (d) => ({ pending: 0, signed_in: 1, signed_out: 2, revoked: 3 })[d.state ?? (d.revoked ? "revoked" : "signed_out")], render: (d) => deviceStateCell(d) },
             { key: "_act", label: "", sortable: false, class: "act", render: (d) => (d.pending ? null : rowMenu([d.state === "signed_in" ? { label: "让它退出登录…", onClick: () => signoutOne(d), disabled: ro, title: ro ? "只有团队管理员能操作" : undefined } : null, d.state === "revoked" ? null : { label: "移除（在管理员电脑上完成）", disabled: true, title: "移除只能在管理员电脑的“设置 → 团队”里完成" }])) },
           ],
@@ -346,6 +362,7 @@ function openMember(m, pending, reload) {
         facts([
           ["加入方式", CREATED_VIA[m.created_via] ?? (m.created_via === "team_invite" ? "团队邀请" : m.created_via ?? "—")],
           ["状态", m.status === "disabled" ? `${WS_STATUS[wsStatus(m)][0]}${m.disabled_reason ? `（${m.disabled_reason}）` : ""}` : "正常"],
+          typeof m.in_use_30d === "boolean" ? ["最近使用", h("span", { title: USE_TIP }, m.last_used_on ? `${m.last_used_on}（${fmt.ago(m.last_used_on)}）` : "从未使用", " · ", m.in_use_30d ? "近 30 日在用" : "近 30 日没在用")] : null,
           ["最近登录", m.last_login_at ? fmt.full(m.last_login_at) : "从未登录"],
           ["登录锁定", Number(m.locked_s) > 0 ? `锁定中，约 ${Math.ceil(m.locked_s / 60)} 分钟后自动解除（可立即解锁）` : "无"],
           ["席位", m.status === "disabled" ? "—" : seatOf(m) ? `已占席（可以用 AI）${m.seat?.assigned_at ? `，${fmt.date(m.seat.assigned_at)} 起` : ""}` : "未占席（有空席时第一次用 AI 自动占用，也可直接分配）"],

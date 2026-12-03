@@ -9,18 +9,24 @@
  *   详情   页头（名称 + 版本 + 状态；主按钮随状态）；页签：概览 / 成员与席位（团队、律所版）/ 电脑 / 用量 / 订阅与账单 / 操作记录。
  *          概览 = 要处理的事 + 四个关键数 + 摘要；“用量”只讲消耗，“订阅与账单”讲买了什么、付多少、怎么调（改套餐、续订、加量、上限、开通码、终止）。
  *          旧页签名 ?tab=people|plan|quota|bill|onboarding 照认（bill → 订阅与账单）。
+ * 第 75 批（V49，A3 §4.3、§4.5）：客户活跃与留存——
+ *   列表   新列“使用”（客户使用标签 + 一句话 + 12 周小趋势；悬浮最近使用、首个有效使用日）与“最近使用”（可排序，从未使用写“从未”）；
+ *          “使用”筛选（全部 / 未激活 / 新激活 / 稳定使用 / 下滑 / 沉睡 / 席位闲置 / 续费风险，带计数，?use=）；信号排加续费风险 / 未激活 / 沉睡
+ *          （与首页同口径，?filter=renewal_risk|inactive|dormant 直达）；内部 / 测试客户灰标“内部”。数据：客户行的 usage、internal（旧云端没有就不出这些，不显示成 0）。
+ *   详情   概览“席位”格改“席位 · 在用”；新“成员使用”小表与上手漏斗（GET /v1/ops/tenants/{tid}/activity）；使用类“要处理的事”由 activity.usage 推（同控制面规则）；
+ *          成员表“最近登录”改“最近使用”（悬浮最近登录）；订阅与账单的危险操作旁加“标为内部 / 测试客户”（PUT …/internal，复核 + 审计）。
  * 接口：GET /v1/ops/customers、GET /v1/ops/tenants、POST /v1/ops/tenants、GET /v1/ops/tenants/{tid}（hidden、join_requests、activation_codes）、
  *       GET …/{tid}/audit、…/invites、GET /v1/ops/accounts?tid、GET /v1/ops/people、GET /v1/ops/alerts，以及各写操作（权限与复核沿用控制面 RBAC）。
  */
 import * as api from "../api.js";
 import {
-  accountBadge, alertList, can, canSupport, ctx, customerName, departedAt, deviceState, deviceTable, EDITION, editionOf, editionTag, factsOf, go, handoverCell, handoverOf, kindOf,
+  accountBadge, alertList, can, canSupport, ctx, customerName, customerUseCell, daysAgoText, departedAt, deviceState, deviceTable, EDITION, editionOf, editionTag, factsOf, go, handoverCell, handoverOf, kindOf, lastUseCell, personUseBadge, personUseRank, qaOnlyTag, sinceEvents, sinceLedger, USE_DEF,
   LEAVE_ENABLE_TIP, LIMIT_SOURCE, NEED, NEED_GROUPS, needs, needsFrom, isNoAiPlan, isNoAiTenant, isTrialPlan, tipNeeds, todoNeeds, unpricedText, pageHead, PAUSED, pendingRow, periodText, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, setCrumbs, tenantBadge, unconfirmed,
   SINGLE_ADMIN_DEVICE_TIP, UNSEATED_TIP, wsStatus, wsStatusCell,
 } from "../domain.js";
 import {
   add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
-  periodBars, rowMenu, saveCsv, searchInput, segmented, settingRow, showSecret, signals, stateCell, tabBar, toast, trendChart,
+  periodBars, rowMenu, saveCsv, searchInput, segmented, settingRow, showSecret, signals, stateCell, tabBar, toast, trendChart, dayDiff, weekDots,
 } from "../ui.js";
 
 /** 电脑页签的状态筛选（第三轮 27：从提示进来只看待批准，待批准排最前） */
@@ -33,7 +39,7 @@ const DSTATUS = [
   ["confirm", "待确认共享", (d) => unconfirmed(d)],
   ["revoked", "已移除", (d) => deviceState(d) === "revoked"],
 ];
-const st = { dstatus: "", edition: "", status: "", need: "", q: "", table: { sort: "_rank", asc: true }, tab: "overview", tabTid: null, pq: "", pstatus: "", memberTable: { sort: "name", asc: true }, devTable: { sort: "state", asc: true }, acctTable: {}, sel: new Set() };
+const st = { dstatus: "", edition: "", status: "", need: "", use: "", q: "", table: { sort: "_rank", asc: true }, tab: "overview", tabTid: null, pq: "", pstatus: "", memberTable: { sort: "name", asc: true }, devTable: { sort: "state", asc: true }, acctTable: {}, sel: new Set() };
 const DAY = 86_400_000;
 
 /** 一个人有效的团队身份（个人版行“另在 N 个团队”） */
@@ -60,22 +66,26 @@ export const isNoAi = (t) => isNoAiTenant(t);
  */
 export function customerState(t) {
   const todo = todoNeeds(t);
+  // 第 75 批：使用类的事（未激活、沉睡、续费风险……）照样算“要处理”（行橙条、状态筛选“要处理”），但原因写在“使用”列，不占状态列的次行
+  const own = todo.filter((x) => !NEED[x.code]?.usage);
   // 第 74 批 FX10（M2）：“只有一台管理员电脑”只在客户详情标出，不占列表的次行
-  const tips = tipNeeds(t).filter((x) => x.code !== "expiring" && x.code !== "single_admin_device");
+  const tips = tipNeeds(t).filter((x) => x.code !== "expiring" && x.code !== "single_admin_device" && !NEED[x.code]?.usage);
   const why = (x) => (x ? NEED[x.code].text(x.count ?? 0, t) : null);
-  const more = todo.length > 1 ? ` 等 ${todo.length} 项` : "";
+  const more = own.length > 1 ? ` 等 ${own.length} 项` : "";
   const warn = todo.length > 0;
+  // 第 75 批（A3 §4.3）：危险级的事（续费风险、没有管理员）与暂停一起排最前
+  const first = todo.some((x) => x.level === "danger") ? 0 : 1;
   // 第 74 批（D-329，评审 S1）：没有 AI 额度的（离所工作室没领到试用）优先于暂停 / 到期 / 未激活——统一中性的“无 AI 额度”（终止除外）；
   // 新开的离所工作室在本人首次在电脑上登录前是 pending，这正是默认状态。no_ai 是 info 级，不计入要处理
-  if (isNoAi(t) && t.status !== "terminated") return { text: "无 AI 额度", tone: "neutral", sub: [isExitStudio(t) ? "离所工作室" : null, t.status === "pending" ? "还没在电脑上登录过" : null, "要用 AI 须改为付费套餐"].filter(Boolean).join(" · "), warn, rank: warn ? 1 : 7 };
+  if (isNoAi(t) && t.status !== "terminated") return { text: "无 AI 额度", tone: "neutral", sub: [isExitStudio(t) ? "离所工作室" : null, t.status === "pending" ? "还没在电脑上登录过" : null, "要用 AI 须改为付费套餐"].filter(Boolean).join(" · "), warn, rank: warn ? first : 7 };
   const life =
     t.status === "terminated" ? ["已终止", "neutral", 9]
     : t.status === "expired" ? ["已到期", "warn", 2]
     : t.paused ? ["AI 已暂停", "danger", 0]
     : t.status === "pending" ? (kindOf(t) === "personal" ? ["未激活", "neutral", 6] : ["待开通", "info", 3])
     : ["正常", "ok", 5];
-  const sub = t.status === "terminated" ? null : t.paused && !todo.some((x) => x.code !== "paused") ? PAUSED[t.paused] ?? "额度用完或到上限" : t.status === "expired" ? "AI 不可用，续订后恢复" : warn ? why(todo.find((x) => x.code !== "paused" && x.code !== "expired") ?? todo[0]) + more : why(tips[0]);
-  return { text: life[0], tone: life[1], sub, warn, rank: warn ? Math.min(life[2], 1) : life[2] };
+  const sub = t.status === "terminated" ? null : t.paused && !own.some((x) => x.code !== "paused") ? PAUSED[t.paused] ?? "额度用完或到上限" : t.status === "expired" ? "AI 不可用，续订后恢复" : own.length ? why(own.find((x) => x.code !== "paused" && x.code !== "expired") ?? own[0]) + more : warn ? null : why(tips[0]);
+  return { text: life[0], tone: life[1], sub, warn, rank: warn ? Math.min(life[2], first) : life[2] };
 }
 const stateOf = (t) => ((s) => h("div", { class: "cell-2" }, stateCell(s.text, s.tone), s.sub ? h("small", { class: s.warn ? "tone-text-warn" : "", title: s.sub }, s.sub) : null))(customerState(t));
 /** 兼容旧调用（用户详情等）：只给主状态格 */
@@ -92,8 +102,27 @@ const STATUS = [
   ["noai", "无 AI 额度", (t) => customerState(t).text === "无 AI 额度"],
   ["closed", "已到期 / 终止", (t) => t.status === "expired" || t.status === "terminated"],
 ];
-/** 旧地址 ?filter= → 新筛选 */
-const FILTER_ALIAS = { attention: ["status", "todo"], pending: ["status", "pending"], expiring: ["need", "expiring"], paused: ["need", "paused"], closed: ["status", "closed"], all: ["status", ""] };
+/** 旧地址 ?filter= → 新筛选；第 75 批加首页使用类待办的直达（与首页同口径：按“要处理的事”的类别筛） */
+const FILTER_ALIAS = { attention: ["status", "todo"], pending: ["status", "pending"], expiring: ["need", "expiring"], paused: ["need", "paused"], closed: ["status", "closed"], all: ["status", ""], inactive: ["need", "unused"], not_activated: ["need", "unused"], dormant: ["need", "dormant"], renewal_risk: ["need", "renewal"], renewal: ["need", "renewal"] };
+/**
+ * 第 75 批（A3 §4.3）：“使用”筛选（按客户使用标签；席位闲置、续费风险是附加标记）。计数按当前版本。
+ * 与上面一排信号的区别：信号是“要处理的事”（如未激活只算开通满 3 天、状态正常的），这里是标签本身。
+ */
+const USE_FILTERS = [
+  ["", "全部", () => true],
+  ["not_activated", "未激活", (u) => u?.label === "not_activated"],
+  ["new", "新激活", (u) => u?.label === "new"],
+  ["stable", "稳定使用", (u) => u?.label === "stable"],
+  ["declining", "下滑", (u) => u?.label === "declining"],
+  ["dormant", "沉睡", (u) => u?.label === "dormant"],
+  ["seats_idle", "席位闲置", (u) => u?.seats_idle === true],
+  ["renewal_risk", "续费风险", (u) => u?.renewal_risk === true],
+];
+const USE_RANK = { not_activated: 2, dormant: 1, declining: 3, new: 5, stable: 6, internal: 9 };
+const useRank = (u) => (!u?.label ? 10 : u.renewal_risk ? 0 : u.seats_idle && u.label === "stable" ? 4 : USE_RANK[u.label] ?? 8);
+/** “最近使用”的排序值：有用过按时刻；从未使用按开通天数（开通越久越靠后）；没有使用数据（旧云端）为空 */
+const lastUseValue = (t) => (!t.usage ? null : t.usage.last_effective_at ? Date.parse(t.usage.last_effective_at) || 0 : -1 - (dayDiff(t.usage.opened_at ?? t.created_at) ?? 0));
+const isInternal = (t) => t?.internal === true || t?.usage?.internal === true || t?.usage?.label === "internal";
 /** 信号计数：“待开通”与状态筛选“待开通”同一判定（团队 / 律所版还没完成开通）；其余按要处理的事的类别（到期含提示级的 30 天内到期） */
 const hasNeed = (t, group) => (group === "activation" ? customerState(t).text === "待开通" : (t.needs ?? []).some((n) => NEED[n.code]?.group === group));
 /** “团队版 + 律所版”（旧“团队客户”页签、?type=team 的含义）：不在版本分段里，作为一枚可清除的筛选小标 */
@@ -104,6 +133,7 @@ const syncUrl = () => {
   if (st.edition) q.set("edition", st.edition);
   if (st.status) q.set("status", st.status);
   if (st.need) q.set("need", st.need);
+  if (st.use) q.set("use", st.use);
   if (st.q) q.set("q", st.q);
   history.replaceState(null, "", `#/ops/tenants${q.size ? `?${q}` : ""}`);
 };
@@ -111,7 +141,7 @@ const syncUrl = () => {
 export function render(page, r) {
   if (r.arg) return renderDetail(page, r.arg, r.params);
   // 筛选只认地址：从侧栏进来（不带筛选）就是全部；总览、计费等处带着筛选进来就只按地址筛（评审 O3：筛选不再黏住）
-  Object.assign(st, { edition: "", status: "", need: "", q: r.params.q ?? "" });
+  Object.assign(st, { edition: "", status: "", need: "", use: "", q: r.params.q ?? "" });
   // 旧地址：?kind=team|personal、?type=team|firm|personal|all → 团队客户页签 = 团队版 + 律所版（org）
   const k = r.params.edition ?? ({ personal: "personal", team: "org", firm: "org", all: "" })[r.params.kind ?? r.params.type];
   if (k !== undefined) st.edition = EDITION[k] || k === "org" ? k : "";
@@ -122,6 +152,7 @@ export function render(page, r) {
     st.status = key === "status" ? v : "";
   }
   if (r.params.need !== undefined) st.need = NEED_GROUPS.some(([g]) => g === r.params.need) ? r.params.need : "";
+  if (r.params.use !== undefined) st.use = USE_FILTERS.some(([id]) => id === r.params.use) ? r.params.use : "";
   const box = h("div", { class: "stack" });
   page.append(
     pageHead("客户", "每家客户是一份订阅：个人版是一个人，团队版、律所版是一个组织", btn("开通客户", () => createCustomer(), { kind: "primary", icon: icon("plus"), disabled: !can("tenant.manage"), title: needs("tenant.manage") })),
@@ -134,7 +165,7 @@ export function render(page, r) {
 async function loadCustomers() {
   try {
     const d = await api.get("/v1/ops/customers");
-    return { rows: d.customers ?? [], hidden: new Set(d.hidden ?? []), legacy: false };
+    return { rows: d.customers ?? [], hidden: new Set(d.hidden ?? []), legacy: false, coverage: d.summary?.usage?.coverage ?? null };
   } catch (e) {
     if (e?.code !== "not_ready") throw e;
   }
@@ -188,7 +219,9 @@ function customerCell(t) {
   const sub = personal ? c?.phone_masked ?? (c ? "未绑定手机号" : "个人空间") : c ? `负责人 ${c.name}` : t.status === "pending" && t.created_via === "ops" ? "负责人还没开通" : "还没有管理员";
   // 第 74 批（D-329）：离所工作室单独标出（离开团队时云端为他开的个人工作室；没领到试用的没有 AI 额度）
   const exit = isExitStudio(t) ? h("span", { class: ["ed-tag", "ed-exit"], title: isNoAi(t) ? "离开团队时云端为他开的个人工作室；他领过试用或注册不开放，没有 AI 额度" : "离开团队时云端为他开的个人工作室（带试用）" }, "离所工作室") : null;
-  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: `客户编号 ${t.tid}` }, customerName(t), editionTag(t), exit), h("small", {}, sub));
+  // 第 75 批：内部 / 测试客户灰标（使用不计入活跃、激活、留存统计，计费照常）
+  const internal = isInternal(t) ? h("span", { class: "ed-tag ed-personal", title: "内部 / 测试客户：使用不计入活跃、激活、留存统计，计费照常" }, "内部") : null;
+  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: `客户编号 ${t.tid}` }, customerName(t), editionTag(t), exit, internal), h("small", {}, sub));
 }
 
 function drawList(box, d) {
@@ -202,12 +235,16 @@ function drawList(box, d) {
   // 搜索框只建一次（重画工具条时不重建，输入不丢焦点）
   const search = searchInput({ placeholder: "名称、姓名或手机号后四位", value: st.q, onInput: (v) => ((st.q = v), syncUrl(), redraw()) });
   const segBox = h("span", { class: "toolbar-group" });
+  // 第 75 批：客户行带 usage 才出使用类信号、“使用”筛选与两列（旧云端没有使用数据，不显示成 0）
+  const usageAware = rows.some((t) => t.usage && typeof t.usage === "object");
+  const groups = NEED_GROUPS.filter((g) => !g[4] || usageAware);
   const chipBox = h("span");
   tools.append(search, segBox, chipBox, h("span", { class: "spacer" }), count);
   const redraw = () => {
     const base = ofEdition();
     const sf = STATUS.find(([id]) => id === st.status)?.[2] ?? (() => true);
-    const list = base.filter((t) => sf(t) && (!st.need || hasNeed(t, st.need)) && matches(st.q, t.name, customerName(t), t.tid, t.plan?.label, t.contact?.name, t.contact?.phone_masked));
+    const uf = USE_FILTERS.find(([id]) => id === st.use)?.[2] ?? (() => true);
+    const list = base.filter((t) => sf(t) && (!st.need || hasNeed(t, st.need)) && (!st.use || !usageAware || uf(t.usage)) && matches(st.q, t.name, customerName(t), t.tid, t.plan?.label, t.contact?.name, t.contact?.phone_masked));
     // ① 需要关注：一排信号（按当前版本计数；0 退灰）；点一下筛出、再点取消。“待开通”与状态筛选“待开通”同一判定
     clear(
       sigBox,
@@ -215,15 +252,16 @@ function drawList(box, d) {
         "div",
         { class: "need-strip" },
         h("div", { class: "need-strip-head" }, h("b", {}, "需要关注"), h("span", { class: "muted small" }, st.edition && EDITION[st.edition] ? `${EDITION[st.edition].label} · 点一项筛出对应客户` : "点一项筛出对应客户")),
-        signals(NEED_GROUPS.map(([g, label, tone, hint]) => ({ label, count: base.filter((t) => hasNeed(t, g)).length, tone, hint, zeroHint: "没有", title: st.need === g ? "再点一次取消筛选" : `只看“${label}”的客户`, onClick: () => ((st.need = st.need === g ? "" : g), syncUrl(), redraw()) }))),
+        signals(groups.map(([g, label, tone, hint]) => ({ label, count: base.filter((t) => hasNeed(t, g)).length, tone, hint, zeroHint: "没有", title: st.need === g ? "再点一次取消筛选" : `只看“${label}”的客户`, onClick: () => ((st.need = st.need === g ? "" : g), syncUrl(), redraw()) }))),
       ),
     );
-    sigBox.querySelectorAll(".signal").forEach((el, i) => el.classList.toggle("active", st.need === NEED_GROUPS[i][0]));
+    sigBox.querySelectorAll(".signal").forEach((el, i) => el.classList.toggle("active", st.need === groups[i]?.[0]));
     // ② 工具条：版本、状态（计数与行状态同名同口径）；信号筛选与“团队版 + 律所版”写成可清除的小标
     clear(
       segBox,
       h("span", { class: "tool-field" }, h("span", { class: "seg-label" }, "版本"), segmented([{ id: "", label: "全部", count: rows.length }, ...Object.entries(EDITION).map(([id, e]) => ({ id, label: e.label, count: rows.filter((t) => editionOf(t) === id).length }))], st.edition, (v) => ((st.edition = v), syncUrl(), redraw()), "版本")),
       h("span", { class: "tool-field" }, h("span", { class: "seg-label" }, "状态"), segmented(STATUS.map(([id, label, fn]) => ({ id, label, count: base.filter(fn).length })), st.status, (v) => ((st.status = v), syncUrl(), redraw()), "状态")),
+      usageAware ? h("span", { class: "tool-field", title: USE_DEF }, h("span", { class: "seg-label" }, "使用"), segmented(USE_FILTERS.map(([id, label, fn]) => ({ id, label, count: id ? base.filter((t) => fn(t.usage)).length : base.length })), st.use, (v) => ((st.use = v), syncUrl(), redraw()), "使用")) : null,
     );
     clear(
       chipBox,
@@ -238,13 +276,24 @@ function drawList(box, d) {
         rows: list,
         onRow: (t) => go(`tenants/${encodeURIComponent(t.tid)}`),
         empty: rows.length
-          ? h("div", { class: "empty-cta" }, "没有符合条件的客户", btn("清除筛选", () => ((st.status = ""), (st.need = ""), (st.q = ""), (st.edition = ""), (search.value = ""), syncUrl(), redraw()), { size: "sm", kind: "ghost" }))
+          ? h("div", { class: "empty-cta" }, "没有符合条件的客户", btn("清除筛选", () => ((st.status = ""), (st.need = ""), (st.use = ""), (st.q = ""), (st.edition = ""), (search.value = ""), syncUrl(), redraw()), { size: "sm", kind: "ghost" }))
           : "还没有客户：团队版、律所版由运营开通；个人版在律师自助注册后自动出现。",
         rowClass: (t) => ((s) => (s.tone === "danger" ? "danger-row" : s.warn ? "flagged" : t.status === "terminated" ? "dim" : ""))(customerState(t)),
         caption: "客户",
         columns: [
           { key: "name", label: "客户", value: (t) => customerName(t), render: customerCell },
           { key: "_rank", label: "状态", class: "col-state", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
+          usageAware ? { key: "_use", label: "使用", title: `${USE_DEF}；团队写近 30 日在用的持席成员 / 已购席位，个人版写近 30 日用了几天`, value: (t) => useRank(t.usage), render: (t) => customerUseCell(t, { coverage: d.coverage }) } : null,
+          usageAware
+            ? {
+                key: "_last",
+                label: "最近使用",
+                class: "nowrap",
+                title: "任一成员最近一次有效使用；从未使用的按开通天数排",
+                value: lastUseValue,
+                render: (t) => (!t.usage ? h("span", { class: "muted" }, "—") : t.usage.last_effective_at ? h("div", { class: "cell-2", title: `最近使用 ${fmt.full(t.usage.last_effective_at)}${t.usage.first_effective_at ? `；首个有效使用 ${fmt.date(t.usage.first_effective_at)}` : ""}` }, daysAgoText(t.usage.days_idle, t.usage.last_effective_at), h("small", {}, fmt.date(t.usage.last_effective_at))) : h("span", { class: "muted", title: [d.coverage?.ledger_since ? `自 ${d.coverage.ledger_since} 起没有有效使用` : "还没有有效使用", t.usage.opened_at ? `开通于 ${fmt.date(t.usage.opened_at)}` : null].filter(Boolean).join("；") }, "从未")),
+              }
+            : null,
           { key: "plan", label: "套餐", class: "nowrap opt", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
           { key: "seats", label: "成员 · 席位", class: "col-seats", title: SEAT_NOTE, value: (t) => (editionOf(t) === "personal" ? -1 : activeMembersOf(t)), render: seatCell },
           { key: "used_ratio", label: "本期额度", value: (t) => Number(t.used_ratio) || 0, class: "col-meter", render: (t) => (isNoAi(t) ? h("span", { class: "muted", title: "内置“无 AI 额度”套餐：没有额度，不收费" }, "无额度") : meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true })) },
@@ -271,11 +320,11 @@ function drawList(box, d) {
                 { label: "复制客户编号", onClick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) },
               ], { aria: `操作：${customerName(t)}` }),
           },
-        ],
+        ].filter(Boolean),
       }),
     );
   };
-  clear(box, sigBox, tools, tableBox, d.legacy ? note("云端版本较旧：“要处理的事”按客户列表在本页推算，不含待批准电脑与锁定成员。") : null);
+  clear(box, sigBox, tools, tableBox, d.legacy ? note("云端版本较旧：“要处理的事”按客户列表在本页推算，不含待批准电脑与锁定成员；也还没有使用统计。") : usageAware ? note([USE_DEF, sinceLedger(d.coverage)].filter(Boolean).join("。")) : null);
   redraw();
 }
 
@@ -404,15 +453,20 @@ function renderDetail(page, tid, params) {
   const head = h("div");
   const body = h("div", { class: "stack" });
   page.append(head, body);
-  const reload = () => load(body, () => api.get(api.T(tid)), (d) => drawDetail(head, body, d, reload), "正在读取客户详情…");
+  // 第 75 批（A3 §4.5）：同时读使用情况（/activity）；旧云端没有这个接口、或读不到时照旧（不出使用类的事、成员使用表与漏斗）
+  const reload = () =>
+    load(body, () => Promise.all([api.get(api.T(tid)), api.get(`${api.T(tid)}/activity`).catch(() => null)]), ([d, act]) => drawDetail(head, body, act && typeof act === "object" && act.usage ? { ...d, activity: act } : d, reload), "正在读取客户详情…");
   reload();
 }
 
 /** 详情接口 → 这家客户的“要处理的事”（与列表同一口径；详情接口有开通码与待批准入组，没有锁定数） */
-const detailNeeds = (d) => needsFrom(factsOf(d.tenant ?? {}, { pending_joins: (d.join_requests ?? []).length, founder_codes_open: (d.activation_codes ?? []).filter(actOpen).length }));
+const detailNeeds = (d) => needsFrom(factsOf(d.tenant ?? {}, { pending_joins: (d.join_requests ?? []).length, founder_codes_open: (d.activation_codes ?? []).filter(actOpen).length, ...(d.activity?.usage ? { usage: { ...d.activity.usage, internal: d.activity.internal === true || d.activity.usage.internal === true } } : {}) }));
 
 function drawDetail(head, body, d, reload) {
   const t = { ...(d.tenant ?? {}) };
+  // 第 75 批：使用摘要与内部标记取 /activity（详情接口的 tenant 不带 usage）
+  if (d.activity?.usage) t.usage = d.activity.usage;
+  if (typeof d.activity?.internal === "boolean" && typeof t.internal !== "boolean") t.internal = d.activity.internal;
   t.needs = detailNeeds(d);
   const hidden = new Set(d.hidden ?? []);
   const personal = editionOf(t) === "personal";
@@ -478,7 +532,7 @@ function drawDetail(head, body, d, reload) {
       { class: "stack" },
       pageHead(
         // 评审 O5：页头标签只表订阅阶段（正常 / 待开通 / 未激活 / AI 已暂停 / 已到期 / 已终止）；待办在“要处理的事”里
-        h("span", { class: "title-row" }, personal ? customerName({ ...t, contact: person }) : t.name ?? t.tid, editionTag(t), badge(s.text, { ok: "ok", warn: "warn", danger: "danger", info: "info", neutral: "neutral" }[s.tone])),
+        h("span", { class: "title-row" }, personal ? customerName({ ...t, contact: person }) : t.name ?? t.tid, editionTag(t), badge(s.text, { ok: "ok", warn: "warn", danger: "danger", info: "info", neutral: "neutral" }[s.tone]), isInternal(t) ? h("span", { class: "ed-tag ed-personal", title: "内部 / 测试客户：使用不计入活跃、激活、留存统计，计费照常（在“订阅与账单 → 危险操作”里改）" }, "内部") : null),
         metaLine(`${t.plan?.label ?? "—"}套餐 · ${seatsText}`, `${VIA[t.created_via] ?? "开通"}于 ${fmt.date(t.created_at)}`, h("span", { class: "tid", title: "客户编号（点复制）" }, mono(t.tid), h("button", { type: "button", class: "icon-btn xs", "aria-label": "复制客户编号", onclick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) }, icon("copy")))),
         actionsBox,
       ),
@@ -618,6 +672,12 @@ function keyStats(t, d, o) {
   const unseated = unseatedOf(t);
   const sn = o.personal ? null : seatNote(unseated, t.seats, t.seats_used);
   const cell = (label, value, sub, tone, title) => h("div", { class: ["head-stat", "stat", tone && `tone-${tone}`], title }, h("span", { class: "stat-label" }, label), h("span", { class: "stat-value num" }, value), sub ? h("span", { class: "stat-sub" }, sub) : null);
+  // 第 75 批（A3 §4.5）：“席位”格改“席位 · 在用”（5 席 · 近 30 日 3 人在用）；个人版“使用人”副文写“近 30 日 12 天”。没有 /activity（旧云端）照旧
+  const act = d.activity ?? null;
+  const su = act?.seat_use && typeof act.seat_use === "object" ? act.seat_use : null;
+  const uu = act?.usage ?? null;
+  const inUse30 = su && Number.isFinite(Number(su.active_30d)) ? Number(su.active_30d) : null;
+  const personUse = !uu || isInternal(t) ? null : uu.label === "not_activated" ? "还没用过 AI" : Number.isFinite(Number(uu.days_30)) ? `近 30 日 ${fmt.int(uu.days_30)} 天` : null;
   return h(
     "div",
     { class: "head-stats" },
@@ -626,9 +686,11 @@ function keyStats(t, d, o) {
     isNoAi(t) ? cell("本期额度", "无额度", "不收费；要用 AI 须改为付费套餐") : cell("本期额度", fmt.pct(t.used_ratio), [t.used !== undefined && t.total !== undefined ? `${fmt.amount(t.used, t.unit)} / ${fmt.amount(t.total, t.unit)}` : null, t.forecast_exhaust_at ? `预计 ${fmt.date(t.forecast_exhaust_at).slice(5)} 用完` : fmt.resetLine(t.period?.resets_at)].filter(Boolean).join(" · "), usedTone),
     o.personal
       ? o.person?.aid && !o.hidden.has("accounts")
-        ? h("button", { type: "button", class: "head-stat stat clickable", title: "打开这个人的用户详情：登录、电脑上限、他加入的团队", onclick: () => go(`people/${encodeURIComponent(o.person.aid)}`) }, h("span", { class: "stat-label" }, "使用人"), h("span", { class: "stat-value num" }, o.person.name ?? "—", icon("chevron")), h("span", { class: "stat-sub" }, o.person.email ?? "用户详情"))
-        : cell("使用人", o.person?.name ?? "—", o.hidden.has("accounts") ? "需要“查看账号”权限" : "还没有账号", undefined)
-      : cell("席位", `${fmt.int(t.seats_used)} / ${fmt.int(t.seats)}`, sn ? (sn.full ? `${unseated} 人占不到席位，用不了 AI` : `${unseated} 人未占席 · 还有 ${sn.free} 个空席`) : `${fmt.int(activeMembersOf(t))} 人 · ${Math.max(0, Number(t.seats) - Number(t.seats_used))} 个空席`, sn?.full ? "warn" : undefined, SEAT_NOTE),
+        ? h("button", { type: "button", class: "head-stat stat clickable", title: `打开这个人的用户详情：登录、电脑上限、他加入的团队${personUse ? `。${USE_DEF}` : ""}`, onclick: () => go(`people/${encodeURIComponent(o.person.aid)}`) }, h("span", { class: "stat-label" }, "使用人"), h("span", { class: "stat-value num" }, o.person.name ?? "—", icon("chevron")), h("span", { class: "stat-sub" }, personUse ?? o.person.email ?? "用户详情"))
+        : cell("使用人", o.person?.name ?? "—", [o.hidden.has("accounts") ? "需要“查看账号”权限" : o.person ? null : "还没有账号", personUse].filter(Boolean).join(" · ") || null, undefined, personUse ? USE_DEF : undefined)
+      : inUse30 !== null
+        ? cell("席位 · 在用", `${fmt.int(su.seats ?? t.seats)} 席`, [`近 30 日 ${fmt.int(inUse30)} 人在用`, sn ? (sn.full ? `${unseated} 人占不到席位` : `${unseated} 人未占席`) : Number.isFinite(Number(su.assigned)) ? `已分配 ${fmt.int(su.assigned)}` : null].filter(Boolean).join(" · "), sn?.full ? "warn" : undefined, `${SEAT_NOTE}。“在用”只数占着席位的成员：${USE_DEF}`)
+        : cell("席位", `${fmt.int(t.seats_used)} / ${fmt.int(t.seats)}`, sn ? (sn.full ? `${unseated} 人占不到席位，用不了 AI` : `${unseated} 人未占席 · 还有 ${sn.free} 个空席`) : `${fmt.int(activeMembersOf(t))} 人 · ${Math.max(0, Number(t.seats) - Number(t.seats_used))} 个空席`, sn?.full ? "warn" : undefined, SEAT_NOTE),
     cell("电脑", `${on} 台在线`, [`共登记 ${liveDevs.length} 台`, joins ? `${joins} 台待批准` : null].filter(Boolean).join(" · "), joins ? "warn" : undefined),
   );
 }
@@ -701,10 +763,86 @@ function paneOverview(pane, d, reload, o) {
         "div",
         { class: "stack" },
         panel("近 30 天用量", h("div", { class: "stack-sm" }, u.burst ? h("div", { class: "burst-line", title: `近 ${u.burst.hours} 小时内至多用本期总额度的一定比例，随时间逐步恢复` }, meter({ label: `近 ${u.burst.hours} 小时用量`, ratio: u.burst.used_ratio, resetText: "随时间逐步恢复" })) : null, daily), { sub: t.forecast_exhaust_at ? `按现在的速度，预计 ${fmt.date(t.forecast_exhaust_at)} 用完` : Number(t.used) > 0 || Number(t.used_ratio) > 0 ? "按现在的速度，本期内不会用完" : undefined, actions: h("button", { type: "button", class: "link small", onclick: () => o.setTab("usage") }, "全部用量", icon("chevron")) }),
-        o.personal ? null : panel("用量最多的成员", top.length ? hbars(top.map((x) => ({ label: x.name ?? (x.uid ? "未关联账号" : "—"), value: Number(x.used_ratio_of_firm) || 0, note: `${fmt.int(x.requests)} 次` })), { format: (v) => fmt.pct(v), max: 1 }) : emptyBlock("本期还没有成员用量"), { sub: "占本期额度" }),
+        // 第 75 批（A3 §4.5）：有 /activity 时“成员使用”小表替代“用量最多的成员”（谁在用、谁没在用，比谁用得多更要紧）
+        o.personal ? null : d.activity ? memberUsePanel(d, o) : panel("用量最多的成员", top.length ? hbars(top.map((x) => ({ label: x.name ?? (x.uid ? "未关联账号" : "—"), value: Number(x.used_ratio_of_firm) || 0, note: `${fmt.int(x.requests)} 次` })), { format: (v) => fmt.pct(v), max: 1 }) : emptyBlock("本期还没有成员用量"), { sub: "占本期额度" }),
       ),
-      h("div", { class: "stack" }, subscriptionCard(t, o), o.personal ? null : peopleCard(d, o)),
+      h("div", { class: "stack" }, funnelPanel(d, o), subscriptionCard(t, o), o.personal ? null : peopleCard(d, o)),
     ),
+  );
+}
+
+/**
+ * 第 75 批（A3 §4.5）：成员使用小表（GET /v1/ops/tenants/{tid}/activity 的 members）——成员、使用标签、近 30 日天数 + 4 周圆点、最近使用、
+ * 近 30 日任务完成 / 成果交付（客户端没上报的写“—”并悬浮说明）。排序：长期不活跃、沉睡、未激活、下滑在前。行点开用户详情。
+ * 底部一行：席位使用率（近 30 日在用持席成员 ÷ 已购席位）、已分配。没有“查看账号”权限时控制面不给姓名（hidden 含 accounts）。
+ */
+function memberUsePanel(d, o) {
+  const a = d.activity ?? {};
+  const noNames = new Set(a.hidden ?? []).has("accounts") || o.hidden.has("accounts");
+  const rows = (a.members ?? []).slice().sort((x, y) => personUseRank(x) - personUseRank(y) || (Date.parse(y.last_effective_at ?? "") || 0) - (Date.parse(x.last_effective_at ?? "") || 0));
+  const su = a.seat_use;
+  const foot = su && Number(su.seats) > 0 ? `席位使用率 ${Number.isFinite(Number(su.ratio)) ? fmt.pct(su.ratio) : "—"}（近 30 日 ${fmt.int(su.active_30d)}/${fmt.int(su.seats)} 席在用），已分配 ${fmt.int(su.assigned)}/${fmt.int(su.seats)}` : null;
+  const evTip = (m) => sinceEvents(m.events_since ?? a.coverage?.events_since ?? null);
+  const evCell = (m, k) => (Number.isFinite(Number(m[k])) && m[k] !== null ? h("span", { class: "num", title: evTip(m) }, fmt.int(m[k])) : h("span", { class: "muted", title: `${evTip(m)}；这位成员的电脑还没上报，不是 0` }, "—"));
+  return panel(
+    "成员使用",
+    rows.length
+      ? h(
+          "div",
+          { class: "stack-sm" },
+          dataTable({
+            rows,
+            onRow: (m) => (m.aid && !noNames ? go(`people/${encodeURIComponent(m.aid)}`) : null),
+            columns: [
+              { key: "name", label: "成员", value: (m) => m.name ?? "", render: (m) => h("div", { class: "cell-2" }, h("b", {}, noNames ? h("span", { class: "muted", title: "需要“查看账号”权限才显示姓名" }, "成员") : m.name ?? (m.no_account ? "未建账号" : "—")), h("small", {}, [m.role === "admin" ? "管理员" : "成员", m.seat ? null : "未占席", m.no_account ? "未建账号" : null].filter(Boolean).join(" · "))) },
+              { key: "_use", label: "使用", title: USE_DEF, value: (m) => personUseRank(m), render: (m) => h("div", { class: "cell-2 use-cell" }, h("span", { class: "use-line" }, personUseBadge(m), qaOnlyTag(m), m.label === "not_activated" ? null : weekDots(m.weeks4)), h("small", {}, Number.isFinite(Number(m.days_30)) && m.days_30 !== null ? `近 30 日 ${fmt.int(m.days_30)} 天` : "—")) },
+              { key: "last_effective_at", label: "最近使用", class: "nowrap", value: (m) => m.last_effective_at ?? "", render: (m) => lastUseCell(m, { coverage: a.coverage, today: a.today }) },
+              { key: "tasks_done_30d", label: "任务完成", num: true, title: "近 30 日任务完成数（新版客户端上报）", value: (m) => m.tasks_done_30d ?? "", render: (m) => evCell(m, "tasks_done_30d") },
+              { key: "deliveries_30d", label: "成果交付", num: true, title: "近 30 日成果交付（复核通过或导出）数（新版客户端上报）", value: (m) => m.deliveries_30d ?? "", render: (m) => evCell(m, "deliveries_30d") },
+            ],
+          }),
+          h("p", { class: "muted small" }, [foot, sinceLedger(a.coverage)].filter(Boolean).join("。")),
+        )
+      : emptyBlock("还没有成员", "成员加入团队后出现"),
+    { sub: noNames ? "需要“查看账号”权限才显示姓名" : "要跟进的在前", actions: h("button", { type: "button", class: "link small", onclick: () => o.setTab("members") }, "全部成员", icon("chevron")) },
+  );
+}
+/** 上手漏斗：开通 → 负责人首次在电脑上登录 → 首次有效使用 → 首次任务完成 → 第二周再次使用（只在开通 30 天内，控制面不给就不出） */
+const FUNNEL = [
+  ["opened_at", "开通", null, null],
+  ["admin_desktop_first_at", "负责人首次在电脑上登录", "desktop", "帮负责人装客户端、在电脑上登录"],
+  ["effective_first_at", "首次有效使用", "effective", "带做第一次问答或示例任务"],
+  ["task_done_first_at", "首次任务完成", "task", "引导试一个任务（审合同、起草文书），任务才是价值主体"],
+  ["second_week_return_at", "第二周再次使用", "second_week", "第 2 周回访：问卡点（额度、效果、换电脑）"],
+];
+function funnelPanel(d, o) {
+  const f = d.activity?.funnel;
+  if (!f || typeof f !== "object") return null;
+  const stuckAt = FUNNEL.findIndex((x) => x[2] && x[2] === f.stuck);
+  const evNote = !d.activity?.coverage?.events_since ? "首次任务完成要新版客户端上报：还没有电脑上报过" : null;
+  return panel(
+    "上手进度",
+    h(
+      "div",
+      { class: "stack-sm" },
+      h(
+        "ol",
+        { class: "funnel" },
+        FUNNEL.map(([k, label, code, act], i) => {
+          const at = f[k];
+          const stuck = i === stuckAt;
+          const label2 = o.personal && k === "admin_desktop_first_at" ? "首次在电脑上登录" : label;
+          return h(
+            "li",
+            { class: ["funnel-step", at ? "done" : stuck ? "stuck" : "later"], title: k === "task_done_first_at" && !at && evNote ? evNote : undefined },
+            h("span", { class: `dot tone-${at ? "ok" : stuck ? "warn" : "neutral"}`, "aria-hidden": "true" }),
+            h("div", { class: "cell-2" }, h("b", {}, label2), h("small", {}, at ? fmt.date(at) : stuck ? `卡在这一步 · ${act}` : "还没到")),
+          );
+        }),
+      ),
+      f.stuck ? null : h("p", { class: "muted small" }, "上手顺利：五步都走完了"),
+    ),
+    { sub: "开通 30 天内显示", tone: f.stuck ? "warn" : undefined },
   );
 }
 
@@ -726,7 +864,8 @@ function drawMembers(box, d, accs, reload, people = new Map()) {
   const usage = new Map((d.usage?.by_account ?? []).filter((x) => x.aid).map((x) => [x.aid, x]));
   const joins = d.join_requests ?? [];
   const pendingOf = (aid) => joins.filter((j) => j.aid && j.aid === aid).length;
-  const rows = (d.members ?? []).map((m) => ({ ...m, acc: m.aid ? byAid.get(m.aid) ?? null : null, use: m.aid ? usage.get(m.aid) ?? null : null, pend: m.aid ? pendingOf(m.aid) : 0, seated: !!(m.seat && !m.seat.revoked_at) }));
+  const actBy = new Map((d.activity?.members ?? []).filter((x) => x.aid).map((x) => [x.aid, x]));
+  const rows = (d.members ?? []).map((m) => ({ ...m, acc: m.aid ? byAid.get(m.aid) ?? null : null, use: m.aid ? usage.get(m.aid) ?? null : null, au: m.aid ? actBy.get(m.aid) ?? null : null, pend: m.aid ? pendingOf(m.aid) : 0, seated: !!(m.seat && !m.seat.revoked_at) }));
   const unseated = rows.filter((m) => m.aid && !m.seated && m.acc?.status !== "disabled").length;
   const free = Math.max(0, (Number(t.seats) || 0) - (Number(t.seats_used) || 0));
   const tools = h("div", { class: "toolbar" });
@@ -776,7 +915,10 @@ function drawMembers(box, d, accs, reload, people = new Map()) {
             { key: "name", label: "成员", value: (m) => m.name ?? "", render: (m) => (m.aid ? ((pr) => h("div", { class: "cell-2" }, h("b", {}, m.name ?? "—"), h("small", {}, [pr && pr.name && pr.name !== m.name ? `本人：${pr.name}` : null, m.acc?.phone, m.email].filter(Boolean).join(" · "))))(m.acc?.person ? people.get(m.acc.person) : null) : h("div", { class: "cell-2" }, h("b", { class: "muted" }, "未建账号的成员"), h("small", {}, m.seat ? `席位 ${m.seat.sid}` : "旧租户入组"))) },
             { key: "role", label: "角色", value: (m) => roleText(m.role) },
             { key: "status", label: "状态", value: (m) => (m.acc ? (m.acc.status === "disabled" ? 2 : m.acc.locked ? 1 : 0) : 3), render: statusOf },
-            { key: "last_login_at", label: "最近登录", value: (m) => m.acc?.last_login_at ?? "", render: (m) => (m.acc ? h("span", { title: fmt.full(m.acc.last_login_at) }, m.acc.last_login_at ? fmt.ago(m.acc.last_login_at) : "从未登录") : "—") },
+            // 第 75 批（A3 §4.7）：“最近登录”改“最近使用”（有效使用，悬浮最近登录）；旧云端没有 /activity 时照旧写最近登录
+            d.activity
+              ? { key: "_last_use", label: "最近使用", title: USE_DEF, value: (m) => m.au?.last_effective_at ?? "", render: (m) => (m.aid ? lastUseCell(m.au, { lastLogin: m.acc ? m.acc.last_login_at ?? null : undefined, coverage: d.activity.coverage, today: d.activity.today }) : "—") }
+              : { key: "last_login_at", label: "最近登录", value: (m) => m.acc?.last_login_at ?? "", render: (m) => (m.acc ? h("span", { title: fmt.full(m.acc.last_login_at) }, m.acc.last_login_at ? fmt.ago(m.acc.last_login_at) : "从未登录") : "—") },
             {
               key: "devices",
               label: "电脑",
@@ -1300,7 +1442,9 @@ function paneSubscription(pane, d, reload) {
     billPanel(d),
     // 已终止的客户不再发放额度：不出额度控制与终止按钮，只写一句怎么恢复
     t.status === "terminated" ? note("订阅已终止：不再发放额度，全部电脑不能再用 AI；要恢复须重新开通。") : controlsPanel(t, reload, d),
-    t.status === "terminated" ? null : dangerZone("危险操作", [
+    dangerZone("危险操作", [
+      internalRow(t, reload),
+      t.status === "terminated" ? null :
       {
         title: "终止订阅",
         desc: "终止后立即失效：全部电脑不能再用 AI，额度不再发放。客户本机数据不受影响；不可撤销。",
@@ -1319,6 +1463,28 @@ function paneSubscription(pane, d, reload) {
       },
     ]),
   );
+}
+/**
+ * 第 75 批（A3 §2.1，契约二）：标为内部 / 测试客户（PUT /v1/ops/tenants/{tid}/internal，tenant.manage，复核 + 审计）。
+ * 只在云端给了 internal（客户详情 tenant 或 /activity）时出——旧云端没有这个接口。复核由 api.js 遇 reauth_required 自动弹出。
+ */
+function internalRow(t, reload) {
+  if (typeof t.internal !== "boolean") return null;
+  const on = t.internal;
+  return {
+    title: on ? "内部 / 测试客户（已标记）" : "标为内部 / 测试客户",
+    desc: on ? "这家客户的使用不计入活跃、激活、留存统计；计费照常。取消后从今天起重新计入。" : "本公司自己、演示、测试用的客户：标记后使用不计入活跃、激活、留存统计，计费照常。",
+    action: btn(on ? "取消内部标记…" : "标为内部客户…", async () => {
+      const r = await confirmAction({
+        title: on ? `取消 ${customerName(t)} 的内部标记` : `把 ${customerName(t)} 标为内部 / 测试客户`,
+        lead: h("p", {}, on ? "取消后，这家客户的使用重新计入活跃、激活、留存统计。" : "内部客户的使用不计入活跃、激活、留存统计，计费照常。"),
+        consequences: [on ? "这家客户的成员重新计入首页“在用”、留存表与客户列表的使用标签；" : "内部客户的使用不计入活跃、激活、留存统计，计费照常；", "客户本身、额度与账单都不受影响；", "需要复核身份，并记入操作记录。"],
+        confirmLabel: on ? "取消内部标记" : "标为内部客户",
+        run: () => api.put(`${api.T(t.tid)}/internal`, { internal: !on }),
+      });
+      if (r) (toast(on ? "已取消内部标记" : "已标为内部客户"), reload());
+    }, { disabled: !can("tenant.manage"), title: needs("tenant.manage") }),
+  };
 }
 
 // ─── 操作记录（第三轮 08：全部事件中文、映射不到写原始事件码；申请人与入组申请可读可点；按动作、操作人、时间、结果筛选；加载更多；导出 CSV） ───
@@ -1378,6 +1544,8 @@ const ACTION_LABEL = {
   "join.reject": "拒绝新电脑",
   "tenant.create": "开通客户",
   "tenant.enroll_root": "完成律所开通",
+  "tenant.internal": "标为 / 取消内部客户",
+  "tenant.internal_set": "标为 / 取消内部客户",
   "connector.remove": "移除连接器",
   "draft.create": "新建草稿",
   "anon_summary.update": "更新匿名统计",

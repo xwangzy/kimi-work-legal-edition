@@ -2,10 +2,11 @@
  * 系统：部署信息、身份与安全策略（注册方式、客户端最低版本）、平台访问记录、客户端版本分布、邮件通道状态。
  * 接口：GET /v1/ops/system（system.read）、GET /v1/ops/settings（mail、clients.min_version）。
  * 第 46 批：运营名册不再用于控制台登录（统一账号，契约 §2.4），本页不再列名册；人员在“人员与权限”管理。
+ * 第 75 批（V49，A3）：“部署”里加“使用统计 → 重建索引”（POST /v1/ops/activity/rebuild，settings.manage，复核）——从用量账本重算每人每日的有效使用。
  */
 import * as api from "../api.js";
 import { can, go, isMe, pageHead } from "../domain.js";
-import { badge, btn, clear, dataTable, facts, fmt, h, hbars, load, matches, mono, panel, searchInput } from "../ui.js";
+import { badge, btn, clear, confirmAction, dataTable, facts, fmt, h, hbars, load, matches, mono, panel, searchInput, toast } from "../ui.js";
 
 const st = { q: "", log: { sort: "at", asc: false } };
 
@@ -62,6 +63,7 @@ function draw(box, s, mail, set) {
           ["账本", s.usage_book ? `已载入 ${fmt.int(s.usage_book.rows_loaded)} 行${s.usage_book.load_errors ? `，${fmt.int(s.usage_book.load_errors)} 行读不出` : ""}` : "—"],
           // 第 62 批计费迁移状态（详情与还原在“计费”页底部）
           s.b62 === undefined ? null : ["计费口径", h("span", { class: "sub-row" }, { native: "新部署（金额额度、按型号价目）", applied: `已迁移 ${fmt.date(s.b62?.at)}`, reverted: "迁移已还原" }[s.b62?.status] ?? "没有记录", h("button", { type: "button", class: "link small", onclick: () => go("ops/billing") }, "详情"))],
+          can("settings.manage") ? ["使用统计", h("span", { class: "sub-row" }, h("span", { class: "muted small" }, "由用量账本算出（客户活跃与留存）"), btn("重建索引…", rebuildActivity, { size: "sm" }))] : null,
           ["网关路由公钥", can("route.read") ? h("button", { type: "button", class: "link", onclick: () => go("ops/routing") }, "在“模型与路由”核对指纹") : "由控制面下发（需查看路由权限）"],
         ]),
       ),
@@ -91,4 +93,16 @@ function draw(box, s, mail, set) {
     ),
     panel("平台访问记录", logBox, { flush: true, sub: "最近 100 条；先记审计再执行", actions: searchInput({ placeholder: "筛选动作、人员、律所", value: st.q, onInput: (v) => ((st.q = v), drawLog()) }) }),
   );
+}
+
+/** 第 75 批：重建使用统计索引（只重算“有效使用”的按人按日索引，不改账本、不改计费）；复核由 api.js 遇 reauth_required 自动弹出 */
+async function rebuildActivity() {
+  const r = await confirmAction({
+    title: "重建使用统计索引",
+    lead: h("p", {}, "从用量账本重算每人每日的有效使用（首页“使用与留存”、客户与用户的使用标签都从这里来）。"),
+    consequences: ["不改用量账本、不改计费；", "数据多时要几十秒，期间使用统计可能短暂不全；", "需要复核身份，并记入操作记录。"],
+    confirmLabel: "重建",
+    run: () => api.post("/v1/ops/activity/rebuild"),
+  });
+  if (r?.ok) toast(`已重建：扫描 ${fmt.int(r.rows_scanned)} 行账本，得 ${fmt.int(r.member_days)} 个人日${r.ledger_since ? `（自 ${r.ledger_since} 起）` : ""}`);
 }

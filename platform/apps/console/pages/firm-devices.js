@@ -8,7 +8,7 @@
  *   标“待确认（可接收团队共享事项前）”，确认沿用入组批准，在管理员电脑上完成。控制面的电脑行带 issuer 时才显示（见 03 契约变更记录 W-1）。
  */
 import * as api from "../api.js";
-import { CONFIRM_TIP, confirmCell, deviceCell, shownFlags, deviceState, deviceStateCell, FIRM_DEVICE_FLAG, flagBadge, pageHead, pendingRow, platformText, unconfirmed, versionText } from "../domain.js";
+import { CONFIRM_TIP, confirmCell, deviceCell, DEVICE_SEEN_TIP, deviceSeenCell, shownFlags, deviceState, deviceStateCell, FIRM_DEVICE_FLAG, flagBadge, pageHead, pendingRow, platformText, unconfirmed, versionText } from "../domain.js";
 import { badge } from "../ui.js";
 import { readOnly } from "./firm-overview.js";
 import { clear, confirmAction, dataTable, fmt, h, hbars, load, matches, mono, panel, rowMenu, searchInput, segmented, toast } from "../ui.js";
@@ -71,7 +71,8 @@ export function render(page) {
           { key: "member", label: "成员", value: (d) => d.member ?? "" },
           { key: "platform", label: "系统", value: (d) => platformText(d.platform) },
           { key: "version", label: "客户端", render: (d) => (d.pending ? h("span", { class: "muted" }, "—") : d.version && d.version !== "legacy" ? h("span", {}, d.version) : h("span", { class: "muted" }, versionText(d.version))) },
-          { key: "last_seen_at", label: "最近在线", value: (d) => d.last_seen_at ?? "", render: (d) => (d.pending ? h("span", { class: "muted" }, "—") : d.last_active_at ? h("span", { title: fmt.full(d.last_active_at) }, fmt.ago(d.last_active_at)) : h("span", { title: fmt.full(d.last_seen_at) }, d.last_seen_at ? fmt.ago(d.last_seen_at) : "从未在线")) },
+          // 第 75 批（A3 §4.7）：一列只取一种口径——主行是客户端报到的日子（/v1/firm/devices 的 last_seen_at 即报到日），“调用或登录”另起一行
+          { key: "last_seen_at", label: "最近在线", title: DEVICE_SEEN_TIP, value: (d) => d.last_seen_at ?? "", render: (d) => (d.pending ? h("span", { class: "muted" }, "—") : deviceSeenCell(d.last_seen_at, d.last_active_at)) },
           { key: "state", label: "状态", value: (d) => ({ pending: 0, signed_in: 1, signed_out: 2, revoked: 3 })[deviceState(d)] - (unconfirmed(d) ? 0.5 : 0), render: (d) => (unconfirmed(d) ? confirmCell(d, "到管理员电脑上的 Kimi Work：设置 → 团队 → 电脑待确认") : deviceStateCell(d)) },
           anyFlag ? { key: "flags", label: "标记", value: (d) => (d.flags ?? []).length, render: (d) => (shownFlags(d).length ? h("span", { class: "badges" }, shownFlags(d).map((f) => flagBadge(f, d))) : "") } : null,
           {

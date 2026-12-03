@@ -4,15 +4,33 @@
  *   详情   #/ops/people/<aid>：身份与登录诊断、工作空间（个人 / 各团队 + 角色、状态、席位）、按工作空间分组的电脑、会话、告警。
  *          传团队成员身份的编号也认：控制面回 primary_aid，地址就地换成这个人的主账号。
  *          旧 #/ops/accounts/<aid> 由 app.js 转到这里。代建成员不在这里：只在组织详情“成员与席位 → 邀请成员”。
+ * 第 75 批（V49，A3 §4.4、§4.6）：客户活跃与留存——
+ *   列表   “最近登录”换“最近使用”（有效使用；悬浮最近登录），缺省按最近使用倒序（服务端缺省 sort=last_effective_at）；
+ *          新列“使用”（标签 + 一句话 + 4 周圆点 + “只用问答”）；“使用”筛选（?usage=，计数取 usage_counts）。
+ *   详情   第 4 格“最近登录”改“最近使用”（副文写最近登录）；新段“使用”（标签与下一步、12 周点阵、里程碑含“约”、近 30 日任务数）；
+ *          会话表“最近活动”改“最近在线”（客户端每 2 分钟核对一次，表示在线，不表示在用）。
+ *   旧云端（行里没有 usage、应答没有 usage_counts）：照旧显示最近登录，不出使用列与筛选（不显示成 0）。
  * 接口：GET /v1/ops/people/{aid}；诊断所需的客户摘要、席位、待批准入组、本期用量逐工作空间取 GET /v1/ops/accounts/{aid}（第 71 批已有）；
  *       写操作沿用 /v1/ops/accounts/{aid}/reset-code|enable|disable|limits|sessions/revoke、
  *       POST /v1/ops/tenants/{tid}/seats/{aid}/assign（契约 §8，权限 device.revoke，C-9）与 …/seats/{uid}/revoke。
  */
 import * as api from "../api.js";
-import { alertList, can, canSupport, CREATED_VIA, customerName, isNoAiPlan, LEAVE_ENABLE_TIP, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, kindOf, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, platformText, revokeDevice, roleText, SEAT_NOTE, setCrumbs, signoutDevice, UNSEATED_TIP, wsChip, wsStatus, wsStatusCell } from "../domain.js";
-import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, icon, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, showSecret, stateCell, toast } from "../ui.js";
+import { alertList, can, canSupport, CREATED_VIA, customerName, daysAgoText, isNoAiPlan, LEAVE_ENABLE_TIP, DENOMINATOR, deviceLabel, deviceState, deviceTable, editionTag, go, internalTag, kindOf, lastUseCell, LIMIT_SOURCE, needs, pageHead, PAUSED, pendingRow, PERSON_USE_ACT, personUseBadge, personUseCell, personUseLine, personUseRank, platformText, qaOnlyTag, revokeDevice, roleText, SEAT_NOTE, SESSION_SEEN_TIP, setCrumbs, signoutDevice, sinceEvents, sinceLedger, UNSEATED_TIP, USE_DEF, wsChip, wsStatus, wsStatusCell } from "../domain.js";
+import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, icon, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, segmented, showSecret, stateCell, toast, weekGrid } from "../ui.js";
 
-const st = { q: "", table: { sort: "last_login_at", asc: false } };
+// 第 75 批：缺省排序等拿到数据再定——新云端按“最近使用”倒序（与服务端缺省一致），旧云端按“最近登录”
+const st = { q: "", usage: "", table: { sort: null, asc: false } };
+/** 第 75 批（A3 §4.4）：“使用”筛选（服务端 ?usage=；计数取 usage_counts，按搜索之后、筛选之前计） */
+const USAGE_FILTERS = [
+  ["", "全部", "all"],
+  ["not_activated", "未激活"],
+  ["new", "新激活"],
+  ["habit", "习惯形成"],
+  ["occasional", "偶尔使用"],
+  ["declining", "下滑"],
+  ["dormant", "沉睡"],
+  ["qa_only", "只用问答"],
+];
 const isNum = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
 // 评审 R10：个人版与客户页同一个显示名——“何文静（个人版）”；表格里写人名 + 个人版标签
 const wsLabel = (w) => (kindOf(w) === "personal" ? `${customerName({ kind: "personal", name: w.name ?? w.tid })}（个人版）` : w.name ?? w.tid);
@@ -20,6 +38,7 @@ const wsLabel = (w) => (kindOf(w) === "personal" ? `${customerName({ kind: "pers
 export function render(page, r) {
   if (r.arg) return renderDetail(page, r.arg, r.params);
   if (r.params.q !== undefined) st.q = r.params.q;
+  if (r.params.usage !== undefined) st.usage = USAGE_FILTERS.some(([id]) => id === r.params.usage) ? r.params.usage : "";
   const jump = r.params.jump === "1";
   const count = h("span", { class: "toolbar-count" });
   const tools = h("div", { class: "toolbar" });
@@ -31,13 +50,17 @@ export function render(page, r) {
   let total = 0;
   let seq = 0;
   let first = true;
+  let counts = null;
+  let coverage = null;
   const fetchPage = async (append) => {
     const my = ++seq;
     if (!append) clear(box, loadingBlock("正在读取用户…"));
     try {
-      const res = await api.get("/v1/ops/people", { q: st.q, page: append ? pageNo + 1 : 1 });
+      const res = await api.get("/v1/ops/people", { q: st.q, usage: st.usage, page: append ? pageNo + 1 : 1 });
       if (my !== seq) return;
       rows = append ? rows.concat(res.people ?? []) : res.people ?? [];
+      counts = res.usage_counts && typeof res.usage_counts === "object" ? res.usage_counts : null;
+      coverage = res.coverage ?? null;
       pageNo = Number(res.page) || 1;
       pages = Number(res.pages) || 1;
       total = Number(res.total ?? rows.length);
@@ -49,8 +72,24 @@ export function render(page, r) {
       clear(box, errorBlock(e, () => fetchPage(false)));
     }
   };
+  const useBox = h("span", { class: "tool-field" });
   const draw = () => {
     count.textContent = `共 ${fmt.int(total)} 人`;
+    // 第 75 批：新云端（应答有 usage_counts 或行里有 usage）才出使用列与筛选；旧云端照旧
+    const usageAware = !!counts || rows.some((p) => p.usage && typeof p.usage === "object");
+    if (st.table.sort === null) st.table.sort = usageAware ? "_last_use" : "last_login_at";
+    if (!usageAware && st.table.sort === "_last_use") st.table.sort = "last_login_at";
+    clear(
+      useBox,
+      counts
+        ? [
+            h("span", { class: "seg-label", title: USE_DEF }, "使用"),
+            segmented(USAGE_FILTERS.map(([id, label, k]) => ({ id, label, count: Number.isFinite(Number(counts[k ?? id])) ? Number(counts[k ?? id]) : undefined })), st.usage, (v) => ((st.usage = v), syncUrl(), fetchPage(false)), "使用"),
+          ]
+        : null,
+    );
+    const wsName = (p, tid) => ((w) => (w ? (kindOf(w) === "personal" ? "个人空间" : w.name ?? tid) : tid))((p.workspaces ?? []).find((w) => w.tid === tid));
+    const byWs = (p) => ((list) => (list.length > 1 ? `按工作空间：${list.map((x) => `${wsName(p, x.tid)} 近 30 日 ${Number.isFinite(Number(x.days_30)) && x.days_30 !== null ? `${fmt.int(x.days_30)} 天` : "—"}`).join("；")}` : undefined))(p.usage?.by_workspace ?? []);
     clear(
       box,
       dataTable({
@@ -64,7 +103,10 @@ export function render(page, r) {
           { key: "name", label: "用户", value: (p) => p.name ?? "", render: (p) => h("div", { class: "cell-2" }, h("b", {}, p.name || "—"), h("small", {}, [p.phone_masked, p.email_masked].filter(Boolean).join(" · ") || "未绑定手机号")) },
           { key: "workspaces", label: "工作空间", sortable: false, render: (p) => h("span", { class: "ws-chips" }, (p.workspaces ?? []).map((w) => wsChip(w))) },
           { key: "status", label: "状态", value: (p) => (p.status === "disabled" ? 1 : 0), render: (p) => personState(p) },
-          { key: "last_login_at", label: "最近登录", value: (p) => p.last_login_at ?? "", render: (p) => h("span", { title: fmt.full(p.last_login_at) }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未登录") },
+          usageAware ? { key: "_use", label: "使用", title: `${USE_DEF}；圆点是近 4 周每周用没用过（最右是近 7 日）`, value: (p) => personUseRank(p.usage), render: (p) => personUseCell(p.usage, { title: byWs(p) }) } : null,
+          usageAware
+            ? { key: "_last_use", label: "最近使用", class: "nowrap", title: `${USE_DEF}；悬浮看最近登录`, value: (p) => p.usage?.last_effective_at ?? "", render: (p) => (p.usage ? lastUseCell(p.usage, { lastLogin: p.last_login_at ?? null, coverage }) : h("span", { class: "muted", title: "云端版本较旧：还没有使用统计" }, "—")) }
+            : { key: "last_login_at", label: "最近登录", value: (p) => p.last_login_at ?? "", render: (p) => h("span", { title: fmt.full(p.last_login_at) }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未登录") },
           { key: "created_at", label: "注册于", class: "nowrap", value: (p) => p.created_at ?? "", render: (p) => fmt.date(p.created_at) },
           {
             key: "_act",
@@ -78,12 +120,18 @@ export function render(page, r) {
                 { label: "复制用户编号", onClick: () => navigator.clipboard?.writeText(p.aid).then(() => toast("已复制"), () => toast(p.aid, "info")) },
               ], { aria: `操作：${p.name ?? p.aid}` }),
           },
-        ],
+        ].filter(Boolean),
       }),
-      pageNo < pages ? h("div", { class: "more" }, btn(`加载更多（已显示 ${rows.length} / ${total}）`, (ev) => ((ev.currentTarget.disabled = true), fetchPage(true)))) : rows.length ? h("p", { class: "muted small center" }, `共 ${fmt.int(total)} 人`) : null,
+      pageNo < pages ? h("div", { class: "more" }, btn(`加载更多（已显示 ${rows.length} / ${total}）`, (ev) => ((ev.currentTarget.disabled = true), fetchPage(true)))) : rows.length ? h("p", { class: "muted small center" }, [`共 ${fmt.int(total)} 人`, usageAware ? sinceLedger(coverage) : null].filter(Boolean).join(" · ")) : null,
     );
   };
-  tools.append(searchInput({ placeholder: "手机号、邮箱、姓名或团队名", value: st.q, onInput: (v) => ((st.q = v.trim()), fetchPage(false)), delay: 300 }), h("span", { class: "spacer" }), count);
+  const syncUrl = () => {
+    const q = new URLSearchParams();
+    if (st.q) q.set("q", st.q);
+    if (st.usage) q.set("usage", st.usage);
+    history.replaceState(null, "", `#/ops/people${q.size ? `?${q}` : ""}`);
+  };
+  tools.append(searchInput({ placeholder: "手机号、邮箱、姓名或团队名", value: st.q, onInput: (v) => ((st.q = v.trim()), fetchPage(false)), delay: 300 }), useBox, h("span", { class: "spacer" }), count);
   fetchPage(false);
 }
 
@@ -182,7 +230,10 @@ function draw(head, body, d, accs, reload, params) {
         ),
         h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "工作空间"), h("span", { class: "stat-value num" }, `${ws.length} 个`), h("span", { class: "stat-sub" }, [nPersonal ? "个人空间 1" : "没有个人空间", nTeam ? `团队 ${nTeam}` : null, nRemoved ? `已离开 ${nRemoved}` : null, nStopped ? `已停用 ${nStopped}` : null].filter(Boolean).join(" · "))),
         h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "电脑"), h("span", { class: "stat-value num" }, `${signedIn.length} 台在线`), h("span", { class: "stat-sub" }, `共登记 ${live.length} 台 · 各工作空间分别计上限`)),
-        h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
+        // 第 75 批（A3 §4.6）：第 4 格“最近登录”改“最近使用”（有效使用），副文写最近登录；旧云端没有 usage 时照旧
+        d.usage
+          ? h("div", { class: "head-stat stat", title: `${USE_DEF}${d.usage.last_effective_at ? `。最近使用 ${fmt.full(d.usage.last_effective_at)}` : ""}${p.last_login_at ? `；最近登录 ${fmt.full(p.last_login_at)}` : ""}` }, h("span", { class: "stat-label" }, "最近使用"), h("span", { class: "stat-value num" }, d.usage.last_effective_at ? daysAgoText(d.usage.days_idle, d.usage.last_effective_at) : "从未使用"), h("span", { class: "stat-sub" }, `最近登录 ${p.last_login_at ? fmt.ago(p.last_login_at) : "从未"}`))
+          : h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
       ),
     ),
   );
@@ -190,6 +241,7 @@ function draw(head, body, d, accs, reload, params) {
   clear(
     body,
     diagnosis({ p, a, ws, locked, enable, reload }),
+    personUsePanel(d.usage, ws, d.coverage ?? null),
     panel("工作空间", wsTable(ws, p, reload), { flush: true, sub: "个人空间与每个团队各是一个工作空间：角色、席位、电脑上限、用量分开算；点名称进客户详情" }),
     add(devBox, ...devicePanels(ws, devsOf, reload)),
     usagePanel(ws),
@@ -368,10 +420,77 @@ function sessionsPanel(sessions, devs) {
         { key: "ws", label: "工作空间", value: (s) => wsLabel(s.ws) },
         { key: "kind", label: "类型", value: (s) => ({ desktop: "桌面端", web: "网页" })[s.kind] ?? s.kind },
         { key: "device_id", label: "电脑", value: (s) => s.device_id ?? "", render: (s) => ((x) => (s.device_id ? (x ? deviceLabel(x) : "已移除的电脑") : h("span", { class: "muted" }, "—")))(devs.find((y) => y.device_id === s.device_id)) },
-        { key: "last_seen_at", label: "最近活动", value: (s) => s.last_seen_at ?? "", render: (s) => h("span", { title: `登录于 ${fmt.full(s.created_at)}` }, fmt.ago(s.last_seen_at)) },
+        // 第 75 批（A3 §4.7）：“最近活动”改“最近在线”——会话的 last_seen_at 是客户端每 2 分钟核对登录时刷新的，表示在线，不表示在用
+        { key: "last_seen_at", label: "最近在线", title: SESSION_SEEN_TIP, value: (s) => s.last_seen_at ?? "", render: (s) => h("span", { title: `${SESSION_SEEN_TIP}。登录于 ${fmt.full(s.created_at)}` }, fmt.ago(s.last_seen_at)) },
       ],
     }),
-    { flush: true, sub: "一台电脑同一时间只有一个登录" },
+    { flush: true, sub: `一台电脑同一时间只有一个登录；最近在线：${SESSION_SEEN_TIP}` },
+  );
+}
+
+/**
+ * 第 75 批（A3 §4.6）：用户详情的“使用”段——标签与下一步、近 12 周每周有效使用天数点阵、里程碑（“约”字标近似）、近 30 日任务数、各工作空间。
+ * 没有 usage（旧云端）不出；任务与交付数要新版客户端上报，没上报写“—”（不写 0）。
+ */
+const MILESTONES = [
+  ["registered_at", "注册"],
+  ["desktop_first_at", "首次在电脑上登录"],
+  ["effective_first_at", "首次有效使用"],
+  ["task_done_first_at", "首次任务完成", true],
+  ["delivery_first_at", "首次成果交付", true],
+];
+function personUsePanel(u, ws, coverage) {
+  if (!u || typeof u !== "object" || !u.label) return null;
+  const approx = new Set(Array.isArray(u.milestones?.approx) ? u.milestones.approx : []);
+  const ms = u.milestones ?? {};
+  const evTip = sinceEvents(u.events_since ?? null);
+  const msVal = (k, ev) => {
+    const at = ms[k];
+    if (at) return h("span", { title: approx.has(k) ? "约：早于统计起点，取的是能查到的最早记录" : fmt.full(at) }, `${approx.has(k) ? "约 " : ""}${fmt.date(at)}`);
+    if (ev && !u.events_since) return h("span", { class: "muted", title: evTip }, "—");
+    return h("span", { class: "muted" }, "还没有");
+  };
+  const c = u.counts_30d;
+  const num = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? fmt.int(v) : "—");
+  const counts = c && typeof c === "object"
+    ? facts([
+        ["任务发起", num(c.started)],
+        ["任务完成", h("span", { title: Number(c.done_other) > 0 ? `另有 ${fmt.int(c.done_other)} 个没完成好（失败、取消或中止）` : undefined }, num(c.done_ok), Number(c.done_other) > 0 ? h("small", { class: "muted" }, ` · 另 ${fmt.int(c.done_other)} 个未完成`) : null)],
+        ["成果交付", `复核通过 ${num(c.approved)} · 导出 ${num(c.exported)}`],
+        ["新开事项", num(c.matters_first)],
+      ])
+    : h("p", { class: "muted small", title: evTip }, "任务与交付数：—（这个人的电脑还没上报过，要新版客户端）");
+  const act = PERSON_USE_ACT[u.label];
+  const multi = (u.by_workspace ?? []).length > 1;
+  return panel(
+    "使用",
+    h(
+      "div",
+      { class: "stack-sm" },
+      h("div", { class: "use-hero" }, h("span", { class: "use-line" }, personUseBadge(u), qaOnlyTag(u), internalTag(u)), h("span", {}, personUseLine(u, { weekly: u.weekly_days }) ?? "")),
+      act && u.label !== "habit" ? h("p", { class: "small" }, h("b", {}, "下一步："), act) : null,
+      h(
+        "div",
+        { class: "grid-2" },
+        h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "近 12 周每周用了几天"), weekGrid(u.weekly_days) ?? h("span", { class: "muted" }, "—"), h("span", { class: "muted small" }, "近 30 日"), counts),
+        h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "里程碑"), h("ul", { class: "milestones" }, MILESTONES.map(([k, label, ev]) => h("li", {}, h("span", {}, label), msVal(k, ev))))),
+      ),
+      multi
+        ? dataTable({
+            state: {},
+            rows: u.by_workspace,
+            caption: "各工作空间的使用",
+            columns: [
+              { key: "name", label: "工作空间", sortable: false, render: (x) => ((w) => (w && kindOf(w) === "personal" ? "个人空间" : x.name ?? w?.name ?? x.tid))(ws.find((w) => w.tid === x.tid)) },
+              { key: "label", label: "使用", sortable: false, render: (x) => personUseBadge({ label: x.label }) ?? "—" },
+              { key: "days_30", label: "近 30 日", num: true, sortable: false, render: (x) => (x.days_30 === null || x.days_30 === undefined ? "—" : `${fmt.int(x.days_30)} 天`) },
+              { key: "last", label: "最近使用", sortable: false, render: (x) => lastUseCell(x) },
+            ],
+          })
+        : null,
+      h("p", { class: "use-def" }, [USE_DEF, sinceLedger(coverage), u.events_since ? evTip : null].filter(Boolean).join("。")),
+    ),
+    { sub: multi ? "人的标签按全部工作空间合计" : undefined },
   );
 }
 
