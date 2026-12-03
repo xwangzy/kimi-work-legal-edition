@@ -1178,7 +1178,10 @@ function weeklyUsePanel(a, personal) {
     h(
       "div",
       { class: "stack-sm" },
-      trendChart({ labels, series: [{ name, values: w.map((x) => (x === null || x === undefined ? null : Number(x) || 0)), kind: "bar" }], format: (v) => fmt.int(v), tick: (l) => l.slice(0, 5), height: 150, empty: `近 12 周没有${personal ? "用过 AI" : "成员用过 AI"}` }),
+      // 一根柱都没有时自己写空状态：trendChart 的空状态会说“全为 0”，而账本启用之前的段是无数据、不是 0
+      w.some((x) => Number(x) > 0)
+        ? trendChart({ labels, series: [{ name, values: w.map((x) => (x === null || x === undefined ? null : Number(x) || 0)), kind: "bar" }], format: (v) => fmt.int(v), tick: (l) => l.slice(0, 5), height: 150 })
+        : emptyBlock(`近 12 周没有${personal ? "用过 AI" : "成员用过 AI"}`, w.some((x) => x === null || x === undefined) ? "账本启用之后的段都是 0；之前的段无数据" : null),
       h("p", { class: "muted small" }, [`7 天一段，截至 ${a.today}`, w.some((x) => x === null) ? "账本启用之前的段不画（无数据，不是 0）" : null, sinceLedger(a.coverage)].filter(Boolean).join("；")),
     ),
     { sub: "近 12 周" },

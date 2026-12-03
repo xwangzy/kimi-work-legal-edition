@@ -944,6 +944,12 @@ test("控制台评审 P2-4（A3 §4.5）：用量页签“每周在用成员数�
   const acct = page.querySelectorAll("section.panel").find((x: any) => x.getAttribute("aria-label") === "按成员");
   assert.ok(acct.querySelectorAll("th").some((x: any) => /近 30 日天数/.test(x.textContent)));
   assert.match(rowsOf(acct)[0].textContent, /甲主任.*14 天$/);
+  // 一根柱都没有（账本前无数据、之后都是 0）：不说“全为 0”
+  act = { ...ACT_A, weekly_active: [null, null, null, null, null, null, null, null, null, null, null, 0] };
+  page = await show();
+  const wk0 = page.querySelectorAll("section.panel").find((x: any) => x.getAttribute("aria-label") === "每周在用成员数");
+  assert.match(wk0.textContent, /近 12 周没有成员用过 AI账本启用之后的段都是 0；之前的段无数据/);
+  assert.doesNotMatch(wk0.textContent, /全为 0/);
   // 旧云端：没有 /activity——不出这两样
   act = null;
   routes[0] = [/\/v1\/ops\/tenants\/ten_a\/activity/, () => { throw Object.assign(new Error("404"), { status: 404 }); }];
