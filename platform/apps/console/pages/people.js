@@ -462,7 +462,9 @@ function personUsePanel(u, ws, coverage) {
         ["成果交付", `复核通过 ${num(c.approved)} · 导出 ${num(c.exported)}`],
         ["新开事项", num(c.matters_first)],
       ])
-    : h("p", { class: "muted small", title: evTip }, "任务与交付数：—（还没收到这个人电脑上报的使用统计）");
+    : null;
+  // 控制台评审 P2-5：有数时“近 30 日”是下面四个数的小标题；没数时不留空标题，并成一行
+  const countsBlock = counts ? [h("span", { class: "muted small" }, "近 30 日"), counts] : [h("p", { class: "muted small", title: evTip }, "近 30 日任务与交付：—（还没收到这个人电脑上报的使用统计）")];
   const act = PERSON_USE_ACT[u.label];
   const multi = (u.by_workspace ?? []).length > 1;
   return panel(
@@ -475,7 +477,7 @@ function personUsePanel(u, ws, coverage) {
       h(
         "div",
         { class: "grid-2" },
-        h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "近 12 周每周用了几天"), weekGrid(u.weekly_days) ?? h("span", { class: "muted" }, "—"), h("span", { class: "muted small" }, "近 30 日"), counts),
+        h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "近 12 周每周用了几天"), weekGrid(u.weekly_days) ?? h("span", { class: "muted" }, "—"), ...countsBlock),
         h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "里程碑"), h("ul", { class: "milestones" }, MILESTONES.map(([k, label, ev]) => h("li", {}, h("span", {}, label), msVal(k, ev))))),
       ),
       multi

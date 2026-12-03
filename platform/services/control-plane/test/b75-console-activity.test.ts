@@ -1054,7 +1054,8 @@ test("用户详情：第 4 格“最近使用”（副文最近登录）、“�
   await settle();
   text = page.textContent;
   assertNoFake(page, "用户详情（未上报）");
-  assert.match(text, /任务与交付数：—/);
+  assert.match(text, /近 30 日任务与交付：—（还没收到这个人电脑上报的使用统计）/);
+  assert.doesNotMatch(text, /近 30 日近 30 日|近 30 日任务与交付数/, "控制台评审 P2-5：没数时不留空的“近 30 日”小标题");
   assert.match(text, /首次任务完成—首次成果交付—/);
   assert.doesNotMatch(text, /任务发起0/);
   // 旧云端：没有 usage——第 4 格照旧“最近登录”，不出“使用”段
