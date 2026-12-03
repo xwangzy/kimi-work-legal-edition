@@ -908,7 +908,7 @@ test("控制台评审 P2-2 / P2-11：律所根未备份——“要处理的事�
   page = new FakeEl("div");
   tenants.render(page, { section: "ops", page: "tenants", arg: null, params: {} });
   await settle();
-  assert.match(page.querySelector(".need-strip").textContent, /1律所根未备份律所根只在一台电脑上、没离线备份/);
+  assert.match(page.querySelector(".need-strip").textContent, /1律所根未备份没离线备份或情况未知/);
   page = new FakeEl("div");
   tenants.render(page, { section: "ops", page: "tenants", arg: null, params: { need: "root" } });
   await settle();
