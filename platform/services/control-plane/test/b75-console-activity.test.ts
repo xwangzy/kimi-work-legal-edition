@@ -59,6 +59,8 @@ class FakeEl extends FakeNode {
   constructor(tag: string) {
     super();
     this.tagName = tag.toLowerCase();
+    // 与浏览器一致：输入框的 value 缺省是空串（注册页按 value.trim() 判断）
+    if (this.tagName === "input" || this.tagName === "textarea") this.value = "";
   }
   get classList() {
     const get = () => new Set((this.attrs.get("class") ?? "").split(/\s+/).filter(Boolean));
@@ -233,6 +235,7 @@ Object.assign(g, {
     documentElement: new FakeEl("html"),
     querySelector: (s: string) => body.querySelector(s),
     querySelectorAll: (s: string) => body.querySelectorAll(s),
+    getElementById: (id: string) => body.querySelector(`#${id}`),
     addEventListener() {},
     activeElement: null,
   },
@@ -1152,6 +1155,50 @@ test("控制台评审 P2-9：团队用量页“有调用的成员”（不叫“
   assertNoFake(page, "团队用量");
   assert.match(page.textContent, /有调用的成员1近 \d+ 日有 AI 调用/);
   assert.doesNotMatch(page.textContent, /活跃成员|有请求的成员/);
+});
+
+test("控制台评审第一轮（既有缺陷）：网页注册——团队邀请码放进 team_invite_code、开通码照放 code；个人版注册后的下一步不提“律所”", async () => {
+  await boot();
+  for (const id of ["auth-card", "boot", "app", "auth"]) {
+    if (body.querySelector(`#${id}`)) continue;
+    const d = new FakeEl("div");
+    d.setAttribute("id", id);
+    body.append(d);
+  }
+  const auth = await mod("apps/console/auth.js");
+  let authed: any = null;
+  auth.initAuth({ onAuthed: (r: any) => void (authed = r), meta: { registration: "open" } });
+  const card = body.querySelector("#auth-card");
+  const fill = async (code: string) => {
+    auth.showRegister();
+    const set = (id: string, v: string) => void (card.querySelector(`#${id}`).value = v);
+    set("rg-email", "ren@b75.test");
+    set("rg-name", "壬");
+    set("rg-code", code);
+    set("rg-pw", "Lawyer2026secure");
+    set("rg-again", "Lawyer2026secure");
+    calls = [];
+    for (const f of card.querySelector("form").listeners.submit ?? []) await f({ preventDefault() {} });
+    await settle();
+    return calls.find((c) => /\/v1\/auth\/register/.test(c.url))?.body;
+  };
+  // 个人版（不带码）：下一步写“在客户端登录一次即开通”，整张卡不出现“律所”
+  routes = [[/\/v1\/auth\/register/, () => ({ ok: true, kind: "member", session_token: "kws1.p", account: { email: "ren@b75.test", org: { name: "壬的工作室" } }, onboarding: { state: "needs_founder_setup", tid: "ten_p", firm: { name: "壬的工作室" } }, workspace: { kind: "personal" } })]];
+  let sent = await fill("");
+  assert.ok(sent && !("code" in sent) && !("team_invite_code" in sent), JSON.stringify(sent));
+  assert.match(card.textContent, /下一步：在客户端登录一次即开通/);
+  assert.match(card.textContent, /第一次登录即在这台电脑上开通你的个人工作室，不用开通码/);
+  assert.doesNotMatch(card.textContent, /律所|Windows 客户端/);
+  // 团队邀请码（16 位）：放 team_invite_code，不放 code
+  routes = [[/\/v1\/auth\/register/, () => ({ ok: true, kind: "member", session_token: "kws1.t", account: { email: "ren@b75.test" }, onboarding: { state: "needs_device_auto", tid: "ten_t" }, workspace: { kind: "team" } })]];
+  sent = await fill("abcd-efgh-jkmn-pqrs");
+  assert.deepEqual([sent.team_invite_code, "code" in sent], ["abcd-efgh-jkmn-pqrs", false]);
+  assert.equal(authed?.session_token, "kws1.t", "入组直接进控制台");
+  // 律所开通码（20 位）：照放 code；凭开通码的负责人下一步仍是“完成律所开通”
+  routes = [[/\/v1\/auth\/register/, () => ({ ok: true, kind: "member", session_token: "kws1.f", account: { email: "ren@b75.test" }, onboarding: { state: "needs_founder_setup", tid: "ten_f", firm: { name: "某律所" } }, workspace: { kind: "team" } })]];
+  sent = await fill("ABCD-EFGH-JKMN-PQRS-TVWX");
+  assert.deepEqual([sent.code, "team_invite_code" in sent], ["ABCD-EFGH-JKMN-PQRS-TVWX", false]);
+  assert.match(card.textContent, /下一步：在客户端完成律所开通/);
 });
 
 test("口径改名（A3 §4.7）：个人“账号与安全”会话列改“最近在线”；电脑列一列一种口径（报到日 + 另起一行“调用或登录”）", async () => {

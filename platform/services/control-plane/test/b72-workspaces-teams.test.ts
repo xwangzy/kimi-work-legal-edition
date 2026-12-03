@@ -421,7 +421,7 @@ test("契约 §8：运营代发团队邀请（码可用）、手动分配席位�
   const au = await ops("op_7202", "GET", `/v1/ops/tenants/${P.tid}/audit`);
   assert.ok(au.json.records.some((x: any) => x.action === "workspace.upgrade_team" && x.actor?.kind === "ops"), JSON.stringify(au.json.records.map((x: any) => [x.action, x.actor])));
   const inv = await ops("op_7202", "POST", `/v1/ops/tenants/${P.tid}/invites`, { name: "辛律师", role: "lawyer" });
-  assert.equal(inv.status, 200, inv.text);
+  assert.equal(inv.status, 200, JSON.stringify(inv.json));
   const j = await post("/v1/teams/join", { code: inv.json.code }, D.session);
   assert.equal(j.status, 200, JSON.stringify(j.json));
   const xin = j.json.account.aid as string;
@@ -505,4 +505,38 @@ test("邀请码限流：同一来源 10 分钟内 10 次没核对上即 429（�
   let last = 0;
   for (let i = 0; i < 12; i++) last = (await post("/v1/teams/join", { code: `ZZZZ-ZZZZ-ZZZZ-ZZ${String(i).padStart(2, "2").replace(/[01]/g, "2")}` }, B.session)).status;
   assert.equal(last, 429);
+});
+
+// 放在最后：本用例给甲的团队加一名成员，免得影响前面按人数、席位断言的用例
+test("控制台评审第一轮（既有缺陷）：网页注册页填团队邀请码——控制台按格式放进 team_invite_code，真实注册入组；开通码、平台注册邀请码仍走 code；自助注册是个人版", async () => {
+  const { registerCodeField, isTeamInviteCode } = await import(new URL("../../../apps/console/auth.js", import.meta.url).href);
+  // 前面的用例故意试过错码（同一来源 10 分钟内 10 次即限流）：时钟拨到下一个 10 分钟窗口，免得本用例被限流
+  skew = 11 * 60_000;
+  try {
+    const inv = await post("/v1/team/invites", { name: "庚律师", role: "lawyer" }, A.session);
+    assert.equal(inv.status, 200, JSON.stringify(inv.json));
+    // 律师照邀请里的样子抄（分组连字符）或小写、带空格输入，都认成团队邀请码
+    const typed = ` ${String(inv.json.code).toLowerCase().replace(/(.{4})(?=.)/g, "$1-")} `;
+    assert.ok(isTeamInviteCode(typed), typed);
+    const body = registerCodeField(typed);
+    assert.deepEqual(Object.keys(body), ["team_invite_code"]);
+    const r = await post("/v1/auth/register", { email: "b75reg-team@example.cn", password: PW, name: "庚", ...body, client: { platform: "web" } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual([r.json.account.tid, r.json.account.name, r.json.workspace.kind], [A.tid, "庚律师", "team"]);
+    // 原先只发 code：控制面按开通码 / 平台注册邀请码核对，16 位的团队邀请码两样都不是——这就是评审看到的“邀请码或开通码不正确”
+    const inv2 = await post("/v1/team/invites", { name: "辛律师", role: "lawyer" }, A.session);
+    const wrong = await post("/v1/auth/register", { email: "b75reg-wrong@example.cn", password: PW, name: "辛", code: inv2.json.code, client: { platform: "web" } });
+    assert.deepEqual([wrong.status, wrong.json.error.code], [400, "code_invalid"]);
+    // 开通码（20 位）与平台注册邀请码（12 位）不会被认成团队邀请码
+    assert.deepEqual(registerCodeField("ABCD-EFGH-JKMN-PQRS-TVWX"), { code: "ABCD-EFGH-JKMN-PQRS-TVWX" });
+    assert.deepEqual(registerCodeField("ABCD-EFGH-JKMN"), { code: "ABCD-EFGH-JKMN" });
+    assert.deepEqual(registerCodeField("  "), {});
+    // 不带码的网页注册：个人版（workspace.kind = personal），上手状态 needs_founder_setup——控制台据此写“在客户端登录一次即开通”，不写律所
+    const self = await post("/v1/auth/register", { email: "b75reg-self@example.cn", password: PW, name: "壬", ...registerCodeField(""), client: { platform: "web" } });
+    assert.equal(self.status, 200, JSON.stringify(self.json));
+    assert.deepEqual([self.json.workspace.kind, self.json.onboarding.state], ["personal", "needs_founder_setup"]);
+    await post(`/v1/team/invites/${inv2.json.invite.id}/revoke`, {}, A.session);
+  } finally {
+    skew = 0;
+  }
 });
