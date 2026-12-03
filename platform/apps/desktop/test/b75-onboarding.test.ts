@@ -173,6 +173,8 @@ test("界面：首页不再嵌上手清单；App 挂上手宿主（OPEN_GUIDE �
   assert.match(tour, /开始第一件工作/);
   assert.match(tour, /if \(hasMatters\) onFinish\("done", "compose"\);/);
   assert.match(tour, /steps = GUIDE_STEPS/);
+  // 第三轮复核 R6：打开导览时焦点在 body（头像菜单关了焦点没处去）——关导览不“还给 body”，走浮标兜底
+  assert.match(tour, /if \(back && back !== document\.body && back\.isConnected\) back\.focus\(\);\s*else \{/);
 });
 
 test("视觉：浮标固定在主区右下角、不进版面流；层级低于模态框与导览；两套主题只用令牌；减少动效与打印时不出现", () => {
@@ -252,5 +254,5 @@ test("第 75 批复评 P1-9：导览焦点锁在说明卡里，关闭后焦点�
   const t = src("components/GuideTour.tsx");
   assert.match(t, /e\.key === "Tab"[\s\S]*?querySelectorAll<HTMLElement>\("button:not\(\[disabled\]\)"\)[\s\S]*?e\.preventDefault\(\)/);
   assert.match(t, /document\.addEventListener\("focusin", keep\)/);
-  assert.match(t, /before\.current\.focus\(\)/);
+  assert.match(t, /const back = before\.current;[\s\S]*?back\.focus\(\)/);
 });

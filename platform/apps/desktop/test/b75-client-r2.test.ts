@@ -37,7 +37,7 @@ test("N5：上手面板中文按词断行、末行不留孤字", () => {
 
 test("N6：导览关闭后打开它的按钮已卸载时，焦点还给上手浮标，不落到 body", () => {
   const c = src("components/GuideTour.tsx");
-  assert.match(c, /if \(before\.current\?\.isConnected\) before\.current\.focus\(\);\s*else \{/);
+  assert.match(c, /if \(back && back !== document\.body && back\.isConnected\) back\.focus\(\);\s*else \{/);
   assert.match(c, /button\.coach-pill-main, button\.coach-pill-min/);
 });
 

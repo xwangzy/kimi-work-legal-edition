@@ -59,7 +59,9 @@ export function GuideTour({
       if (a && a !== document.body && a.isConnected) return;
       // 打开导览的按钮还在就还给它；第 75 批第二轮评审 N6：从上手面板里点“看一遍界面导览”时，那个按钮随面板关闭已卸载——
       // 焦点会落到 body，改还给上手浮标（还没挂上时等一帧）
-      if (before.current?.isConnected) before.current.focus();
+      // 第三轮复核 R6：打开时焦点本来就在 body（菜单关闭后焦点没处去）——body 始终“连着”，还给它等于没还，也走浮标兜底
+      const back = before.current;
+      if (back && back !== document.body && back.isConnected) back.focus();
       else {
         const pill = () => document.querySelector<HTMLElement>("button.coach-pill-main, button.coach-pill-min, .coach-pill button");
         const el = pill();
