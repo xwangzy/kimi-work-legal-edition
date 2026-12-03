@@ -65,7 +65,7 @@ import {
 import { canonicalJson, signAlgOfPublicKey, verifyBytes, verifyDeviceCertificate, DEVICE_ID_PATTERN, type DeviceCertificate } from "@zr-legal/keys";
 import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
-import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, type CpPermission, type PlatformRole } from "./rbac.ts";
+import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
 import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated } from "./ops-customers.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -414,6 +414,8 @@ export interface CpOpsAccessRecord {
   session?: string;
   /** 平台人员邮箱（第 46 批：operator 为 stf_… 编号）。 */
   email?: string;
+  /** 第 75 批（A2）：职责分离兜底——本人同时持有“开通租户”与“发开通码”（只有系统管理员），这一次用的是其中一项（已要求复核）。 */
+  sod?: "admin_override";
 }
 
 export interface ControlPlaneOps {
@@ -4518,7 +4520,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (method === "GET" && p === "/v1/ops/me") return send(res, 200, { ok: true, kind: "staff", account: staffView(st), session: staffSessionView(s, s.sid) });
     const spec = opsSpec(method, p, new URLSearchParams(qi < 0 ? "" : path.slice(qi + 1)));
     if (!spec) throw new CpError(404, "not_found", "没有这条路由");
-    const base = { action: spec.action, operator: st.aid, email: st.email, op_key: "session", roster_version: 0, via: "session" as const, session: s.sid.slice(0, 12) };
+    // 第 75 批（A2）：系统管理员持有全部权限，“开通租户 ⟂ 发开通码”的职责分离对他不再由角色表保证——这两类写操作改为一律要复核，访问审计标 sod
+    const sod = method !== "GET" && sodOverride(perms, spec.perm);
+    const base = { action: spec.action, operator: st.aid, email: st.email, op_key: "session", roster_version: 0, via: "session" as const, session: s.sid.slice(0, 12), ...(sod ? { sod: "admin_override" as const } : {}) };
     const reject = (code: string, err: CpError): never => {
       try {
         opsAccess({ at: iso(), ...base, tid: null, target: null, result: `rejected:${code}` });
@@ -4529,7 +4533,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     };
     // 先鉴权（权限、复核）后解析请求体（复核 RA10B-21）
     if (spec.perm !== null && !perms.includes(spec.perm)) reject("perm_denied", new CpError(403, "perm_denied", "没有这项权限：请联系系统管理员调整你的角色", { need: spec.perm }));
-    const danger = spec.danger ?? (method !== "GET" && spec.perm !== null && DANGER_PERMISSIONS.has(spec.perm));
+    const danger = sod || (spec.danger ?? (method !== "GET" && spec.perm !== null && DANGER_PERMISSIONS.has(spec.perm)));
     if (danger && !(s.reauth_until && Date.parse(s.reauth_until) > now())) reject("reauth_required", new CpError(401, "reauth_required", "这是敏感操作：请重新输入密码确认后再试"));
     const b = method === "GET" ? {} : parseJson(raw);
     const rec = { ...base, tid: spec.tid(b), target: spec.target(b) };

@@ -47,12 +47,20 @@ export const PERM_LABEL = {
   "settings.manage": "管理设置",
   "registration.read": "查看注册管理",
   "registration.manage": "管理注册",
+  // 第 75 批：以下三项只在诊断包 / 中继服务的签名运营名册里用（控制台会话调不到），列出来是为了“系统管理员 = 全部权限”时有中文名
+  "support.read": "看诊断包",
+  "support.delete": "删诊断包",
+  "relay.reset": "重置中继事项",
 };
 export const needs = (perm) => (can(perm) ? undefined : `你的角色没有“${PERM_LABEL[perm] ?? perm}”权限`);
-/** 平台角色（GET /v1/ops/roles 未就绪时的兜底，与控制面 rbac.ts 同表；第 62 批加注册管理两项、客户运营加改价目） */
+/**
+ * 平台角色（GET /v1/ops/roles 未就绪时的兜底，与控制面 rbac.ts 同表；第 62 批加注册管理两项、客户运营加改价目）。
+ * 第 75 批（A2）：系统管理员 = 全部平台权限（all: true，取 PERM_LABEL 的全部键），不再手工列；页面显隐只按权限，不按角色名。
+ */
 const READS = ["tenant.read", "account.read", "usage.read", "billing.read", "route.read", "system.read", "registration.read"];
+export const ALL_PERMS = Object.keys(PERM_LABEL).sort();
 export const PLATFORM_ROLES = [
-  { id: "sysadmin", label: "系统管理员", description: "人员与权限、系统设置（含短信通道）、注册管理、模型与路由、套餐与价目、清除数据", perms: ["staff.manage", "settings.manage", "registration.manage", "route.manage", "price.manage", "plan.manage", "tenant.purge", ...READS] },
+  { id: "sysadmin", label: "系统管理员", all: true, description: "平台运营管理的全部功能（含今后新增的管理功能）；敏感操作要复核并留审计；看不到律师的事项与文书", perms: ALL_PERMS },
   { id: "operator", label: "客户运营", description: "开通与管理客户、额度、套餐与价目、注册邀请码、账号、电脑", perms: ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "plan.manage", "price.manage", "registration.manage", "account.manage", "account.support", "device.revoke", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "registration.read"] },
   { id: "issuer", label: "开通专员", description: "签发开通码（与客户运营互斥）", perms: ["activation.issue", "tenant.read", "account.read"] },
   { id: "finance", label: "财务", description: "查看客户、用量与账单", perms: ["tenant.read", "usage.read", "billing.read"] },
