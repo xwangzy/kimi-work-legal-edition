@@ -43,7 +43,8 @@ export function unsignedLatestArtifacts(db: KernelDb, matterId: string, limit = 
 export function pendingChecks(db: KernelDb, matterId: string): PendingCheck[] {
   const out: PendingCheck[] = [];
   const facts = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM matter_facts WHERE matter_id = ? AND status = 'proposed'`, [matterId])!.n;
-  if (facts > 0) out.push({ kind: "facts", count: facts, text: `${facts} 条事实等你确认（确认过的才进文书）`, target: { tab: "facts" } });
+  // 第 75 批（评审 §4 第 6 条）：起草也会用到未确认的事实，原括注“确认过的才进文书”与事实页说明、预览角标矛盾
+  if (facts > 0) out.push({ kind: "facts", count: facts, text: `${facts} 条事实等你确认（文书里写到的会标“未确认事实”，签发前请确认或改正）`, target: { tab: "facts" } });
 
   // 审阅表：没核的格子（AI 值、冲突），条件不满足（不适用）的不算（复核 Q3-05，与界面同一口径）
   for (const t of db.all<{ table_id: string }>(`SELECT table_id FROM review_tables WHERE matter_id = ? ORDER BY created_at`, [matterId])) {
