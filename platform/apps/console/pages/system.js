@@ -35,7 +35,8 @@ function draw(box, s, mail, set) {
   const all = s.access_log ?? [];
   const keep = s.access_log_keep ?? { routine: 500, notable: 1000 };
   const drawLog = () => {
-    const rows = all.filter((x) => LOG_KINDS[st.kind](x) && matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result));
+    // 第三轮复核：按页面上看到的字（“被拒 · 没有权限”“成功”“复核放行”）也能筛，不只认结果代码
+    const rows = all.filter((x) => LOG_KINDS[st.kind](x) && matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result, resultLabel(x.result), x.sod ? "复核放行" : null));
     const filtered = st.kind !== "all" || st.q.trim() !== "";
     const count = (k) => all.filter(LOG_KINDS[k]).length;
     const more = rows.length - st.shown;
@@ -129,14 +130,16 @@ function draw(box, s, mail, set) {
 }
 
 /** 访问结果：ok = 成功；rejected:<代码> = 被拒（权限不够、要复核、接口报错等），代码原样留着便于对照审计文件 */
+function resultLabel(r) {
+  if (r === "ok") return "成功";
+  if (typeof r === "string" && r.startsWith("rejected:")) return { perm_denied: "被拒 · 没有权限", reauth_required: "被拒 · 要先复核" }[r.slice("rejected:".length)] ?? "被拒";
+  return String(r ?? "—");
+}
 function resultBadge(r) {
-  if (r === "ok") return badge("成功", "ok");
-  if (typeof r === "string" && r.startsWith("rejected:")) {
-    const code = r.slice("rejected:".length);
-    const label = { perm_denied: "被拒 · 没有权限", reauth_required: "被拒 · 要先复核" }[code] ?? "被拒";
-    return badge(label, "danger", code);
-  }
-  return badge(String(r ?? "—"), "warn");
+  const label = resultLabel(r);
+  if (r === "ok") return badge(label, "ok");
+  if (typeof r === "string" && r.startsWith("rejected:")) return badge(label, "danger", r.slice("rejected:".length));
+  return badge(label, "warn");
 }
 
 /** 第 75 批：重建使用统计索引（只重算“有效使用”的按人按日索引，不改账本、不改计费）；复核由 api.js 遇 reauth_required 自动弹出 */

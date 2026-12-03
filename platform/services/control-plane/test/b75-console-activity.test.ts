@@ -1281,6 +1281,13 @@ test("控制台第三轮 P1-A′ / P2-A / P2-B / P2-C：访问记录按“全部
   click(buttonOf(page, /^改动/));
   assert.equal(rowsOf(tbl()).length, 3, "改动 = 写操作（含被拒的写、人员登录）");
   assert.ok(tbl().classList.contains("sticky-first"), "窄屏横向滚动时首列（时间）冻结");
+  // 按页面上看到的字筛：输入“被拒”（结果代码是 rejected:…）也找得到
+  click(buttonOf(page, /^全部/));
+  const box = page.querySelectorAll("input")[0];
+  box.value = "被拒";
+  for (const f of box.listeners.input ?? []) f({ target: box, currentTarget: box });
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(rowsOf(tbl()).length, 1, "搜“被拒”");
   // 筛空：说清楚是“最近的记录里”没有，以及留存口径
   const { render } = await mod("apps/console/pages/system.js");
   const page2 = new FakeEl("div");
