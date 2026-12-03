@@ -371,7 +371,7 @@ export const isPersonalSpace = () => ctx.kind === "member" && workspaceKind() ==
 export const WS_STATUS = { active: ["正常", "ok"], team: ["已移出团队", "neutral"], left: ["已退出团队", "neutral"], platform: ["平台停用", "warn"], disabled: ["已停用", "neutral"] };
 /** 云端给 disabled_kind（disabled / removed / left）时按它；旧云端按 disabled_by */
 export const wsStatus = (w) => (w?.status !== "disabled" ? "active" : w.disabled_kind === "left" ? "left" : w.disabled_kind === "removed" ? "team" : w.disabled_by === "platform" ? "platform" : w.disabled_by === "team" ? "team" : "disabled");
-export const wsStatusCell = (w) => ((k) => stateCell(WS_STATUS[k][0], WS_STATUS[k][1], k === "platform" ? "由中软平台停用：团队管理员不能启用" : k === "team" ? "团队管理员已把他移出（或本人退出）：凭证保留，团队里的电脑记录保留" : undefined))(wsStatus(w));
+export const wsStatusCell = (w) => ((k) => stateCell(WS_STATUS[k][0], WS_STATUS[k][1], k === "platform" ? "由中软平台停用：团队管理员不能启用" : k === "team" ? (w.disabled_kind === "removed" ? "团队管理员已把他移出：凭证保留，团队里的电脑记录保留" : "团队管理员停用了他（没有移出）：可由团队管理员启用；凭证与团队里的电脑记录保留") : undefined))(wsStatus(w));
 /** 团队邀请（契约 §3.2；运营侧 GET /v1/ops/tenants/{tid}/invites 与本所 GET /v1/team/invites 同一形状，不含码） */
 export const INVITE_STATUS = { open: ["待接受", "info"], accepted: ["已接受", "ok"], revoked: ["已撤销", "neutral"], expired: ["已过期", "neutral"] };
 export function inviteTable(all, { state, onRevoke, revokeTitle, memberNames } = {}) {

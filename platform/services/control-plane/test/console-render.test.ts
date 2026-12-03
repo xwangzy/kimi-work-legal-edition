@@ -422,7 +422,10 @@ test("第 74 批第二轮评审 S3：用户列表里离开团队的人按原因�
   const studioFirst = personState({ aid: "acc_s1", status: "active", workspaces: [studio, { ...team, disabled_kind: "removed", disabled_by: "team" }] }).textContent;
   assert.match(studioFirst, /^已离开“评审R2离所演练团队”被移出 · 还有 1 个工作空间可用，照常能登录$/);
   const two = personState({ aid: "acc_s1", status: "active", workspaces: [studio, { ...team, disabled_kind: "left", disabled_by: "team" }, { ...team, aid: "acc_p2", tid: "ten_r3", name: "另一团队", disabled_kind: "removed", disabled_by: "team" }] }).textContent;
-  assert.match(two, /^已离开 2 个团队本人退出或被移出 · 还有 1 个工作空间可用/);
+  assert.match(two, /^已离开 2 个团队本人退出 1 个、被移出 1 个 · 还有 1 个工作空间可用/);
+  // 第二轮 P3-B：团队停用（没有移出）的写“被团队停用”，不写成“被移出”
+  const teamDisabled = personState({ aid: "acc_s1", status: "active", workspaces: [studio, { ...team, disabled_by: "team" }] }).textContent;
+  assert.match(teamDisabled, /^已离开“评审R2离所演练团队”被团队停用 · /);
   // 锁定优先于已离开；平台停用优先于已离开
   assert.match(personState({ aid: "acc_s1", status: "active", locked: true, workspaces: [studio, { ...team, disabled_kind: "removed", disabled_by: "team" }] }).textContent, /^已锁定/);
   assert.match(personState({ aid: "acc_s1", status: "disabled", workspaces: [{ ...studio, status: "disabled", disabled_by: "platform" }, { ...team, disabled_kind: "removed", disabled_by: "team" }] }).textContent, /^已停用/);

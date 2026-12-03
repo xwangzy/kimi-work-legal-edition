@@ -184,9 +184,10 @@ export function personState(p) {
     const gone = ws.filter((w) => ((s) => s === "left" || s === "team")(wsStatus(w)));
     if (gone.length) {
       const g = gone.find((w) => w.aid === p.aid) ?? gone[0];
-      const gk = wsStatus(g);
       const what = gone.length > 1 ? ` ${gone.length} 个团队` : kindOf(g) === "personal" ? "个人空间" : `“${g.name ?? g.tid}”`;
-      const how = gone.length > 1 ? "本人退出或被移出" : gk === "left" ? "本人退出" : "被移出";
+      // 控制台评分第二轮 P3-B：团队停用（不是移出）的写“被团队停用”；离开两个以上团队的分别计数，不笼统写“本人退出或被移出”
+      const howOf = (w) => (wsStatus(w) === "left" ? "本人退出" : w.disabled_kind === "removed" ? "被移出" : "被团队停用");
+      const how = gone.length > 1 ? ((c) => [...c].map(([k, n]) => `${k} ${n} 个`).join("、"))(gone.reduce((m, w) => m.set(howOf(w), (m.get(howOf(w)) ?? 0) + 1), new Map())) : howOf(g);
       return h("span", { class: "cell-2" }, stateCell(`已离开${what}`, "neutral", tail), h("small", {}, `${how} · ${tail}`));
     }
   }
