@@ -549,6 +549,8 @@ export function segmented(items, active, onChange, aria) {
         "aria-checked": it.id === active ? "true" : "false",
         class: ["seg", it.id === active && "active"],
         title: it.title,
+        // 第 76 批：带悬停说明的分段，读屏名仍用看得见的字（WCAG 2.5.3），说明放进 aria-description（Chrome 把 role=radio 的 title 当名称）
+        ...(it.title ? { "aria-label": `${it.label}${it.count !== undefined && it.count !== null ? ` ${it.count}` : ""}`, "aria-description": it.title } : {}),
         onclick: () => onChange(it.id),
       }, it.label, it.count !== undefined && it.count !== null ? h("span", { class: "seg-count" }, String(it.count)) : null),
     );
