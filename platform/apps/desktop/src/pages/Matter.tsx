@@ -650,9 +650,11 @@ export function MatterPage({ matterId }: { matterId: string }) {
                                 className="btn-link mat-remove"
                                 confirmLabel="移除"
                                 question={
-                                  d.storage_mode === "mount"
+                                  (d.storage_mode === "mount"
                                     ? `解除对《${d.filename}》的引用：删除本产品保存的解析文字及据此提取的事实和审查意见，原文件不动，留审计记录。用过它的成果会标出待核对。`
-                                    : `从本事项移除《${d.filename}》：删除本产品保存的副本与解析文字及据此提取的事实和审查意见，原文件不动，留审计记录。用过它的成果会标出待核对。`
+                                    : `从本事项移除《${d.filename}》：删除本产品保存的副本与解析文字及据此提取的事实和审查意见，原文件不动，留审计记录。用过它的成果会标出待核对。`) +
+                                  // 第 76 批（U-8）：团队共享事项里移除随同步发给同事，同事电脑上已同步到的副本一并移除
+                                  (matter.collab_scope === "team" ? "同事电脑上的副本也会在下次同步时一并移除。" : "")
                                 }
                                 onConfirm={() => removeDoc(d)}
                               />

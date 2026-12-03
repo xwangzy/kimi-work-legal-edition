@@ -74,6 +74,8 @@ test("事项页：材料区用 MaterialPicker 添加；行内预览、用于 n �
   assert.match(m, /nav\(`\/run\/\$\{r\.run_id\}\/\$\{matterId\}`\)/);
   assert.match(m, /MATERIAL_ORIGIN_LABELS\[materialOrigin\(d\)\]/);
   assert.match(m, /<ConfirmButton[\s\S]{0,120}label="移除"[\s\S]{0,600}原文件不动，留审计记录/);
+  // 第 76 批（U-8）：团队共享事项里移除，确认框写清同事电脑上的副本也一并移除
+  assert.match(m, /<ConfirmButton[\s\S]{0,120}label="移除"[\s\S]{0,1200}matter\.collab_scope === "team" \? "同事电脑上的副本也会在下次同步时一并移除。" : ""/);
   assert.match(m, /api\.removeMaterial\(d\.document_version_id\)/);
   assert.match(m, /const \[showOld, setShowOld\] = useState\(false\)/, "旧版本默认折叠");
   assert.match(m, /onImport=\{\(f\) => void upload\(f, "import", true\)\}/, "输入框导入后自动勾选");
