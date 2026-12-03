@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { api, recovery, teamMatters, type ShareRelayStatus } from "../api.ts";
-import { carriedLine, dayOnly, relayExpiringText, renewPromptDue, renewPromptLines, renewPromptOf, shareRelayDoneText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
+import { carriedLine, relayBannerOf, renewPromptDue, renewPromptLines, renewPromptOf, shareRelayDoneText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
 import { FIRM_ROOT_ACTION, RECOVERY_CHANGED, ROOT_BACKUP_FIRST_TEXT, ROOT_BACKUP_FIRST_TITLE, clearRelayResume, enableNeedsRootBackup, firmRootOf, markRelayExport, takeRelayBack, type FirmRootStatus } from "../lib/firm-root.ts";
 import { startRecoveryExport } from "./FirmRootBackup.tsx";
 import { Icon } from "./Icons.tsx";
@@ -227,19 +227,19 @@ export function ShareRelayRow() {
   );
 }
 
-/** 团队页顶部（管理员）：同事之间同步 7 天内到期或已过期时一行提醒，点“去续期”到团队策略那一行。 */
+/**
+ * 团队页顶部（管理员）：同事之间同步 7 天内到期或已过期时一行提醒，点“去续期”到团队策略那一行。
+ * 第 76 批（T-9）：已发起续期、等另一位管理员确认时也说（原来过期后发起续期横幅就消失，同步其实仍暂停）。见 relayBannerOf。
+ */
 export function ShareRelayExpiring() {
   const [s] = useShareRelay();
-  const text = s && s.can_manage && s.relay_configured && (s.state === "allowed" || s.state === "expired") ? (s.state === "expired" ? "同事之间同步已过期，已暂停" : relayExpiringText(s.days_left)) : null;
-  if (!text) return null;
+  const banner = relayBannerOf(s);
+  if (!banner) return null;
   return (
     <div className="banner banner-orange team-expiring" role="status">
-      <span>
-        {text}
-        {s?.expires_at && s.state !== "expired" ? `（${dayOnly(s.expires_at)}前有效）` : ""}：{s?.state === "expired" ? "续期后恢复" : "到期后，团队共享事项暂停同步"}，各人电脑上的内容不受影响。
-      </span>
+      <span>{banner.text}</span>
       <button type="button" className="btn-ghost btn-sm" onClick={() => document.getElementById("row-share-relay")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
-        去续期 →
+        {banner.action}
       </button>
     </div>
   );

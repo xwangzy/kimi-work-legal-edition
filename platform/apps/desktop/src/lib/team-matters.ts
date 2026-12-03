@@ -873,6 +873,30 @@ export function relayExpiringText(daysLeft: number | null | undefined): string |
 }
 
 /**
+ * 第 76 批（T-9）：团队页顶部（管理员）同事之间同步的提醒横幅。门限 2 的律所里一位管理员发起续期、等另一位确认时如实说：
+ * - 已过期后发起（内核 state = pending_second_signature、pending.kind = renew）：原来横幅整条消失、同步其实仍暂停，律师以为已恢复——
+ *   改为“已发起续期，等另一位管理员确认；确认前同步仍暂停”；
+ * - 生效中、7 天内到期时发起（state 仍 allowed、等签名在 pending 里）：说已发起、等确认，到期前没确认就会暂停。
+ * 别人发起、我还没确认：说“等你确认”，按钮“去确认 →”；自己发起的按钮只是“查看 →”。不能管理、服务没开通、没有要提醒的为 null。纯函数。
+ */
+export function relayBannerOf(s: ShareRelayStatus | null | undefined, now = Date.now()): { text: string; action: string } | null {
+  if (!s || !s.can_manage || !s.relay_configured) return null;
+  const p = s.pending?.kind === "renew" ? s.pending : null;
+  const mine = !!p && (p.signed_by_me || (p.signatures ?? 0) < 1);
+  const more = Math.max(1, (s.threshold || 2) - (s.signatures || p?.signatures || 0));
+  const started = mine ? `已发起续期，${more > 1 ? `等另外 ${more} 位管理员确认` : "等另一位管理员确认"}` : "另一位管理员已发起续期，等你确认";
+  const action = mine ? "查看 →" : "去确认 →";
+  if (s.state === "pending_second_signature") return p ? { text: `同事之间同步已过期：${started}；确认前同步仍暂停，各人电脑上的内容不受影响。`, action } : null;
+  if (s.state === "expired") return { text: "同事之间同步已过期，已暂停：续期后恢复，各人电脑上的内容不受影响。", action: "去续期 →" };
+  if (s.state !== "allowed") return null;
+  const soon = relayExpiringText(s.days_left);
+  if (!soon) return null;
+  const until = s.expires_at ? `（${dayOnly(s.expires_at, now)}前有效）` : "";
+  if (p) return { text: `${soon}${until}：${started}；到期前没确认，团队共享事项会暂停同步。`, action };
+  return { text: `${soon}${until}：到期后，团队共享事项暂停同步，各人电脑上的内容不受影响。`, action: "去续期 →" };
+}
+
+/**
  * 第 74 批（D-319，A7 U-1）：成员一侧的到期提醒（团队页“协作与离开”那一行、侧栏）：只提示、不给按钮——续期要管理员在自己的电脑上确认。
  * 内核 share_relay_expiring：生效中 7 天内 { days_left }；已过期（state = expired）不在这里说（那一行与事项成员页另写“已暂停 · 本所规则已过期”）。纯函数。
  */
