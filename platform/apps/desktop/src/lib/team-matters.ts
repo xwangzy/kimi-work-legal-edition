@@ -796,19 +796,6 @@ export function shareRelayEnableLines(threshold: number, signsPending = false, d
 }
 
 /**
- * 第 75 批（V49，S-3 方案 A）：开通“同事之间同步”前，持有律所根、还没导出过整机恢复包的这台电脑必须先导出——
- * 同步开通后，续期要管理员确认、新电脑要律所根确认；律所根只在这台电脑上，丢了只能请中软重置开通。
- * 只看开通（含确认另一位管理员发起的开通）；续期、关闭不拦（拦续期会让同步暂停）。读不到（旧内核没有 firm_root）为 false（内核自己会拒，界面照原句说）。纯函数。
- */
-export function enableNeedsRootBackup(f: { held: boolean; packaged_at: string | null } | null | undefined): boolean {
-  return !!f?.held && !f.packaged_at;
-}
-/** 开通确认框里的第一步（必做）：说清为什么、做什么、做完怎么办。 */
-export const ROOT_BACKUP_FIRST_TITLE = "第一步：先导出整机恢复包";
-export const ROOT_BACKUP_FIRST_TEXT = "律所根只在这台电脑上：这台电脑丢失或损坏后，全所将无法续期规则、无法确认新电脑。请先导出整机恢复包（恢复码与恢复包分开保管），导出后回到这里再开通。";
-export const ROOT_BACKUP_FIRST_ACTION = "导出整机恢复包…";
-
-/**
  * 开通 / 续期之后的一次性结果（有效期就在状态行里，这里不再写）。纯函数。
  * 第 74 批（10a F-3，P1）：生效中发起的续期没发布（还差一位管理员）时 state 仍是 allowed——按“是否已发布 / 还在等签名”说，不说“已续期”。
  */

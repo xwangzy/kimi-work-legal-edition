@@ -11,8 +11,8 @@
  */
 import { useEffect, useState } from "react";
 import { api, recovery, teamMatters, type ShareRelayStatus } from "../api.ts";
-import { ROOT_BACKUP_FIRST_ACTION, ROOT_BACKUP_FIRST_TEXT, ROOT_BACKUP_FIRST_TITLE, carriedLine, dayOnly, enableNeedsRootBackup, relayExpiringText, renewPromptDue, renewPromptLines, renewPromptOf, shareRelayDoneText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
-import { RECOVERY_CHANGED, firmRootOf, type FirmRootStatus } from "../lib/firm-root.ts";
+import { carriedLine, dayOnly, relayExpiringText, renewPromptDue, renewPromptLines, renewPromptOf, shareRelayDoneText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
+import { FIRM_ROOT_ACTION, RECOVERY_CHANGED, ROOT_BACKUP_FIRST_TEXT, ROOT_BACKUP_FIRST_TITLE, enableNeedsRootBackup, firmRootOf, type FirmRootStatus } from "../lib/firm-root.ts";
 import { startRecoveryExport } from "./FirmRootBackup.tsx";
 import { Icon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
@@ -201,7 +201,7 @@ export function ShareRelayRow() {
                   startRecoveryExport();
                 }}
               >
-                {ROOT_BACKUP_FIRST_ACTION}
+                {FIRM_ROOT_ACTION}
               </button>
             ) : (
               <button type="button" className="btn-primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void run(asking)}>
@@ -352,7 +352,7 @@ export function ShareRelayRenewPrompt() {
                   startRecoveryExport();
                 }}
               >
-                {ROOT_BACKUP_FIRST_ACTION}
+                {FIRM_ROOT_ACTION}
               </button>
             ) : (
               <button type="button" className="btn-primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void go()}>
