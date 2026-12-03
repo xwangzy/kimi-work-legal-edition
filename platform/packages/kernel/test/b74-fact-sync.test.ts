@@ -141,7 +141,8 @@ test("甲的任务提交事实、自己确认一条 → 丙电脑的事实页有
     [ART, TID, M, RUN, put.sha256, put.storage_uri, JIA, `doc:letter-${randomUUID().slice(0, 8)}`],
   );
   const mine = await marksOf(jia);
-  assert.deepEqual(view(mine), [["2026 年 3 月 1 日", 1, "proposed"], ["2026年4月2日", 1, "proposed"], ["2026-05-10", 1, "confirmed"], ["2026 年 3 月 1 日", 2, "proposed"]], "甲电脑上的角标");
+  // 第 75 批（D-332）关联收紧：第二处“自 2026 年 3 月 1 日起至今仍未付清”所在句写的不是“买方签收全部货物”，不再挂这条事实、不出角标
+  assert.deepEqual(view(mine), [["2026 年 3 月 1 日", 1, "proposed"], ["2026年4月2日", 1, "proposed"], ["2026-05-10", 1, "confirmed"]], "甲电脑上的角标");
 
   await cycle([jia, yi, bing, ding]);
   // 丙电脑：同样的事实、同一序号与状态
@@ -156,7 +157,7 @@ test("甲的任务提交事实、自己确认一条 → 丙电脑的事实页有
   // 丙电脑的预览：与甲电脑一致的“未确认”角标（D6 实测：负责人 6 处、签发人 0 处）
   const theirs = await marksOf(bing);
   assert.deepEqual(view(theirs), view(mine), "签发人电脑上的角标与作者电脑一致");
-  assert.equal(theirs.filter((m) => m.status === "proposed").length, 3);
+  assert.equal(theirs.filter((m) => m.status === "proposed").length, 2);
   const f3 = theirs.find((m) => m.raw === "2026-05-10")!.facts[0]!;
   // 确认人是甲、不是“我”（姓名在有同事名单后才有——见最后一个用例；用例里的用户行没有姓名）
   assert.deepEqual([f3.status, f3.decided_by_me], ["confirmed", false], "确认人是甲（不是“我”）");
@@ -174,7 +175,7 @@ test("丙确认一处 → 甲、乙电脑显示已确认（确认人丙）；丙
     assert.deepEqual([f.status, f.kind, f.decided_by], ["confirmed", "confirmed", BING], "丙的确认到了");
   }
   const mj = await marksOf(jia);
-  assert.deepEqual(view(mj).filter((m) => m[0] === "2026 年 3 月 1 日").map((m) => m[2]), ["confirmed", "confirmed"], "甲的预览：两处都已确认");
+  assert.deepEqual(view(mj).filter((m) => m[0] === "2026 年 3 月 1 日").map((m) => m[2]), ["confirmed"], "甲的预览：签收那一处已确认（第二处不挂这条事实，见上）");
   const n = mj.find((m) => m.raw === "2026 年 3 月 1 日")!.facts[0]!;
   assert.equal(n.decided_by_me, false, "甲电脑上是同事确认的");
   // 撤销确认：只在丙本机，不同步
