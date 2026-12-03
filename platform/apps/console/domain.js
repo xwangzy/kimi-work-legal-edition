@@ -65,7 +65,7 @@ export const PLATFORM_ROLES = [
   { id: "issuer", label: "开通专员", description: "签发开通码（与客户运营互斥）", perms: ["activation.issue", "tenant.read", "account.read"] },
   { id: "finance", label: "财务", description: "查看客户、用量与账单", perms: ["tenant.read", "usage.read", "billing.read"] },
   { id: "support", label: "客服", description: "账号客服（解锁、重置码）、看注册记录与只读", perms: ["account.support", "tenant.read", "account.read", "usage.read", "registration.read"] },
-  { id: "viewer", label: "只读", description: "全部只读", perms: READS },
+  { id: "viewer", label: "只读", description: "看客户、用户、用量、计费、路由、系统与注册记录，不能改；不含人员与权限", perms: READS },
 ];
 export const roleLabel = (id, roles = PLATFORM_ROLES) => roles.find((r) => r.id === id)?.label ?? id;
 /** 三分区：#/me/…、#/firm/…、#/ops/…；旧页面里的 go("tenants/…") 等不带分区的路径一律归平台运营 */

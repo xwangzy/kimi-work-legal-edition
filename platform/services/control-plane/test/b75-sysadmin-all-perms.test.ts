@@ -67,6 +67,11 @@ test("控制台：兜底角色表里系统管理员覆盖控制面全部权限�
   assert.equal(sys.all, true);
   assert.deepEqual([...sys.perms].sort(), [...ALL_PERMISSIONS]);
   for (const r of d.PLATFORM_ROLES.filter((x: { id: string }) => x.id !== "sysadmin")) assert.deepEqual([...r.perms].sort(), permsOf([r.id]), r.id);
+  // 控制台评审 P2-6：只读员没有“人员与权限”（staff.manage），说明不写“看全部 / 全部只读”；控制面与控制台同一句
+  const viewer = d.PLATFORM_ROLES.find((r: { id: string }) => r.id === "viewer");
+  assert.equal(permsOf(["viewer"]).includes("staff.manage" as never), false);
+  assert.equal(ROLE_TABLE.viewer.note, "看客户、用户、用量、计费、路由、系统与注册记录，不能改；不含人员与权限");
+  assert.equal(viewer.description, ROLE_TABLE.viewer.note);
 });
 
 // ─── 真实 HTTP（进程内控制面） ───
