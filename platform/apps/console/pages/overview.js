@@ -275,7 +275,9 @@ const signed = (n) => (!Number.isFinite(n) ? "" : n > 0 ? `较上周 +${fmt.int(
 export function usePanel(act) {
   const wau = act.wau ?? {};
   const weekly = Array.isArray(wau.weekly) ? wau.weekly : [];
-  const delta = Number.isFinite(Number(wau.value)) && Number.isFinite(Number(wau.prev)) ? Number(wau.value) - Number(wau.prev) : NaN;
+  // 上周没有数（账本启用之前，prev = null）就不写“较上周”——Number(null) 是 0，会算出假的“+n”
+  const has = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
+  const delta = has(wau.value) && has(wau.prev) ? Number(wau.value) - Number(wau.prev) : NaN;
   const act7 = act.activation_7d ?? null;
   const ret = act.retention ?? {};
   const pending = (why) => h("span", { class: "cohort-pending", title: why }, "统计中");
@@ -290,7 +292,7 @@ export function usePanel(act) {
         "div",
         { class: "use-hero" },
         stat("近 7 日在用律师", Number.isFinite(Number(wau.value)) && wau.value !== null ? `${fmt.int(wau.value)} 人` : "统计中", signed(delta), { hero: true, title: `${USE_DEF}；按人（多台电脑、多个工作空间只算一人）；不含内部 / 测试客户` }),
-        weekly.length > 1 ? h("span", { class: "use-spark", title: `近 12 周每周在用人数（从早到近）：${weekly.map((x) => fmt.int(x)).join("、")}` }, sparkline(weekly, { width: 132, height: 36 })) : null,
+        weekly.filter(has).length > 1 ? h("span", { class: "use-spark", title: `近 12 周每周在用人数（从早到近；“—”= 统计起算日之前，无数据）：${weekly.map((x) => (has(x) ? fmt.int(x) : "—")).join("、")}` }, sparkline(weekly, { width: 132, height: 36 })) : null,
       ),
       h(
         "ul",

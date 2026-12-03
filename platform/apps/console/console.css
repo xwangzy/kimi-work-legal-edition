@@ -1063,10 +1063,12 @@ details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
 .wdots { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; }
 .wdot { width: 7px; height: 7px; border-radius: var(--r-full); border: 1px solid var(--border-strong); background: transparent; flex: none; }
 .wdot.on { background: var(--accent); border-color: var(--accent); }
+.wdot.na { border-style: dashed; opacity: 0.5; }
 .wgrid { display: inline-flex; flex-direction: column; gap: 4px; }
 .wgrid-cells { display: grid; grid-auto-flow: column; grid-auto-columns: 14px; gap: 3px; }
 .wcell { width: 14px; height: 14px; border-radius: var(--r-xs); background: var(--bg-muted); }
 .wcell.lv-1, .wcell.lv-2, .wcell.lv-3, .wcell.lv-4 { background: var(--accent); }
+.wcell.na { background: transparent; border: 1px dashed var(--border-strong); opacity: 0.6; }
 .wcell.lv-1 { opacity: 0.3; }
 .wcell.lv-2 { opacity: 0.5; }
 .wcell.lv-3 { opacity: 0.75; }

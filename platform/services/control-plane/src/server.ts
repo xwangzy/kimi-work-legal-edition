@@ -67,7 +67,7 @@ import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, 
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
 import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated, usageNeeds } from "./ops-customers.ts";
-import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, customerUsage, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
+import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -2845,7 +2845,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const kind = kindOf(t);
       const own = kind === "personal" ? (tAcc.find((a) => a.status === "active") ?? tAcc[0]) : undefined;
       customers.set(t.tid, {
-        ...customerUsage({ kind, status: tenantStatus(t), internal: t.internal === true, seats: t.seats, members: ms, personalLabel: own ? (members.get(own.aid)?.usage.label ?? null) : null, openedAt: openedAtOf(t), subscriptionUntil: t.subscription_until, now: t0, tasksDone30: since === null ? null : (c30?.done_ok ?? 0), deliveries30: since === null ? null : (c30 ? c30.approved + c30.exported : 0), eventsSince: since }),
+        ...customerUsage({ kind, status: tenantStatus(t), internal: t.internal === true, seats: t.seats, members: ms, personalLabel: own ? (members.get(own.aid)?.usage.label ?? null) : null, openedAt: openedAtOf(t), subscriptionUntil: t.subscription_until, now: t0, ledgerSince, tasksDone30: since === null ? null : (c30?.done_ok ?? 0), deliveries30: since === null ? null : (c30 ? c30.approved + c30.exported : 0), eventsSince: since }),
         keys,
         no_account_keys: noAcc,
       });
@@ -2876,7 +2876,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const T = s.today;
     const ps = [...s.persons.values()].filter((p) => !p.usage.internal);
     const act = (from: number, to: number) => ps.filter((p) => daysIn(p.days, from, to) > 0).length;
-    const weekly = Array.from({ length: 12 }, (_, j) => act(T - 6 - 7 * (11 - j), T - 7 * (11 - j)));
+    // 账本启用之前的块是“无数据”（null），不是 0：上周没有账本时不出“较上周”（A3 §1.3，不显示假 0）
+    const weekly = Array.from({ length: 12 }, (_, j) => (blockKnown(T, 11 - j, s.ledgerSince) ? act(T - 6 - 7 * (11 - j), T - 7 * (11 - j)) : null));
     const mau = act(T - 29, T);
     let dauSum = 0;
     for (let d = T - 29; d <= T; d++) dauSum += ps.filter((p) => p.days.has(d)).length;
@@ -2890,7 +2891,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       today: dayStr(T),
       as_of: iso(s.t0),
       coverage: coverageOut(),
-      wau: { value: weekly[11]!, prev: weekly[10]!, weekly },
+      wau: { value: act(T - 6, T), prev: weekly[10] ?? null, weekly },
       mau,
       dau_today: ps.filter((p) => p.days.has(T)).length,
       dau_mau: mau > 0 ? Math.round((dauSum / 30 / mau) * 10_000) / 10_000 : null,
@@ -2916,7 +2917,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const since = minNum(live.map(eventsSinceOfAccount));
     return {
       ...p.usage,
-      weekly_days: Array.from({ length: 12 }, (_, j) => blockDays(p.days, T, 11 - j)),
+      weekly_days: Array.from({ length: 12 }, (_, j) => (blockKnown(T, 11 - j, s.ledgerSince) ? blockDays(p.days, T, 11 - j) : null)),
       milestones: { registered_at: p.pr.created_at, desktop_first_at: df.at, effective_first_at: p.usage.first_effective_at, task_done_first_at: minIso(live.map(taskDoneFirstOfAccount)), delivery_first_at: minIso(live.map(deliveryFirstOfAccount)), approx: [...(df.approx ? ["desktop_first_at"] : []), ...(p.usage.approx_first ? ["effective_first_at"] : [])] },
       counts_30d: sumCounts(live.map((x) => countsOfKeys(x.tid, memberKeysOfAccount(x), T - 29, T))),
       events_since: since === null ? null : dayStr(since),
@@ -3356,7 +3357,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       daily: lastDays(days).map((day) => {
         const a = daily.get(day) ?? emptyAgg();
         // 第 75 批：active_people = 那天有效使用的人数（DAU，按人、不含内部客户），与用量同一时间轴
-        return { day, requests: a.requests, tokens: a.tokens_in + a.tokens_out, value_cny: cny(a.value_micro), cost_cny: cny(a.cost_micro), errors: a.errors, active_people: peopleLive.filter((p) => p.days.has(dayNum(day))).length };
+        return { day, requests: a.requests, tokens: a.tokens_in + a.tokens_out, value_cny: cny(a.value_micro), cost_cny: cny(a.cost_micro), errors: a.errors, active_people: dayKnown(dayNum(day), snap0.ledgerSince) ? peopleLive.filter((p) => p.days.has(dayNum(day))).length : null };
       }),
       by_model: [...byModel].map(([alias, a]) => ({ alias, label: modelLabel(alias), requests: a.requests, tokens: a.tokens_in + a.tokens_out, value_cny: cny(a.value_micro), share: ratio(a.tokens_in + a.tokens_out, allTok) })).sort((x, y) => y.tokens - x.tokens),
       attention: alerts.filter((x) => !x.acked_at).slice(0, 20).map(alertView),

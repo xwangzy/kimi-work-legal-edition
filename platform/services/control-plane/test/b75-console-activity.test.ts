@@ -514,6 +514,38 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   assertNoFake(drawer, "留存表");
 });
 
+test("统计起算日之前是“无数据”：上周没有数不写“较上周”、小趋势从第一个有数的周画起、4 周圆点 / 12 周点阵画成虚线（不当成“没用”）", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const weekly = [...Array.from({ length: 11 }, () => null), 2];
+  routes = [
+    [/\/v1\/ops\/overview/, () => ({ ...OV_NEW, activity: { ...OV_NEW.activity, wau: { value: 2, prev: null, weekly } } })],
+    [/\/v1\/ops\/tenants(\?|$)/, () => ({ tenants: [] })],
+    [/\/v1\/ops\/customers/, () => CUST_NEW],
+    [/\/v1\/ops\/people/, () => PEOPLE_NEW],
+    [/\/v1\/ops\/activity\/cohorts/, (u) => COHORTS(new URL(u).searchParams.get("by") ?? "activation")],
+  ];
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/overview.js")).render(page);
+  await settle();
+  const text = page.textContent;
+  assert.match(text, /近 7 日在用律师2 人/);
+  assert.doesNotMatch(text, /较上周/, "prev = null：不拿 0 去比");
+  assert.equal(page.querySelectorAll(".use-spark").length, 0, "只有 1 周有数：不画趋势");
+  assertNoFake(page, "首页（统计起算日之后第一周）");
+  const ui = await mod("apps/console/ui.js");
+  const dots = ui.weekDots([null, null, false, true]);
+  assert.deepEqual(dots.childNodes.map((x: any) => x.getAttribute("class")), ["wdot na", "wdot na", "wdot", "wdot on"]);
+  assert.match(dots.getAttribute("title"), /无数据（统计起算日之前）.*再往前 7 天没用 · 近 7 日用过/);
+  const grid = ui.weekGrid([null, null, 0, 2]);
+  const cells = grid.querySelectorAll(".wcell");
+  assert.equal(cells.filter((c: any) => c.classList.contains("na")).length, 2);
+  assert.match(grid.getAttribute("aria-label"), /无数据、无数据、0、2/);
+  const sp = ui.sparkline([null, null, 1, 3], { width: 40, height: 20 });
+  const line = sp.querySelectorAll("polyline")[0];
+  assert.equal(String(line.getAttribute("points")).split(" ").length, 2, "从第一个有数的点画起");
+});
+
 test("首页：没有 usage.read 不出“留存表”入口；旧云端（没有 activity）照旧——不出使用类待办与面板，规模如实写“近 7 日登录”", async () => {
   await boot();
   await asStaff(["tenant.read", "account.read", "billing.read"]);

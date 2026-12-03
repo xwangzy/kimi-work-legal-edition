@@ -249,7 +249,9 @@ test("A1：首页使用与留存——WAU / MAU / 今日按人、只认有效计
   assert.deepEqual([a.wau.value, a.wau.prev, a.mau, a.dau_today], [activeIn(T - 6, T), activeIn(T - 13, T - 7), activeIn(T - 29, T), 0]);
   assert.deepEqual([a.wau.value, a.wau.prev, a.mau], [3, 2, 4], "甲乙丙 / 甲己 / 甲乙丙己");
   assert.equal(a.wau.weekly.length, 12);
-  assert.deepEqual(a.wau.weekly, Array.from({ length: 12 }, (_, j) => activeIn(T - 6 - 7 * (11 - j), T - 7 * (11 - j))));
+  // 账本最早一天是 T−45：结束日早于它的 7 日块（第 7 块及更早）是“无数据”null，不是 0
+  assert.deepEqual(a.wau.weekly, Array.from({ length: 12 }, (_, j) => (T - 7 * (11 - j) >= T - 45 ? activeIn(T - 6 - 7 * (11 - j), T - 7 * (11 - j)) : null)));
+  assert.deepEqual(a.wau.weekly.slice(0, 5), [null, null, null, null, null]);
   // DAU/MAU = 近 30 日日均有效人数 / MAU
   let sum = 0;
   for (let d = T - 29; d <= T; d++) sum += [...truth().values()].filter((ds) => ds.includes(d)).length;
@@ -265,6 +267,9 @@ test("A1：首页使用与留存——WAU / MAU / 今日按人、只认有效计
   const day = (n: number) => o.json.daily.find((x: any) => x.day === strOf(n));
   assert.deepEqual([day(T - 1).active_people, day(T - 2).active_people, day(T).active_people, day(T - 27).active_people], [1, 1, 0, 2]);
   assert.ok(day(T).requests >= 5, "今天有请求（无效行）——请求数不等于活跃");
+  const o90 = await ops("op_7501", "GET", "/v1/ops/overview?days=90");
+  assert.equal(o90.json.daily.find((x: any) => x.day === strOf(T - 46)).active_people, null, "账本启用前一天：无数据（null），不是 0");
+  assert.equal(o90.json.daily.find((x: any) => x.day === strOf(T - 45)).active_people, 1, "启用当天起有数");
 });
 
 test("A2：账号列表按最近使用排、标签计数与筛选；详情 12 周点阵、关联账号折叠为一人一天", async () => {
@@ -293,7 +298,7 @@ test("A2：账号列表按最近使用排、标签计数与筛选；详情 12 �
   const d = await ops("op_7501", "GET", `/v1/ops/people/${A.aid}`);
   assert.equal(d.status, 200, d.text);
   const wk = (k: number) => truth().get("甲")!.filter((x) => x <= T - 7 * k && x >= T - 7 * k - 6).length;
-  assert.deepEqual(d.json.usage.weekly_days, Array.from({ length: 12 }, (_, j) => wk(11 - j)));
+  assert.deepEqual(d.json.usage.weekly_days, Array.from({ length: 12 }, (_, j) => (T - 7 * (11 - j) >= T - 45 ? wk(11 - j) : null)));
   assert.equal(d.json.usage.milestones.effective_first_at.slice(0, 10), strOf(T - 27));
   assert.equal(d.json.usage.counts_30d, null, "电脑没上报过事件：null（界面写“—”），不是 0");
   const dc = await ops("op_7501", "GET", `/v1/ops/people/${C.aid}`);

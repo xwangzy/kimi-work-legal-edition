@@ -860,7 +860,10 @@ export function hbars(rows, { format = (v) => String(v), empty = "暂无数据",
 }
 /** 迷你折线（表格里的走势） */
 export function sparkline(values, { width = 88, height = 24, cls = "" } = {}) {
-  const v = values.map((x) => (Number.isFinite(Number(x)) ? Number(x) : 0));
+  // 第 75 批：开头的 null 是“那时还没有数据”（账本启用之前），不画成 0——从第一个有数的点画起
+  const known = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
+  const start = values.findIndex(known);
+  const v = (start < 0 ? [] : values.slice(start)).map((x) => (known(x) ? Number(x) : 0));
   const root = svg("svg", { class: `spark ${cls}`, width, height, viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
   if (v.length < 2) return root;
   const max = Math.max(...v, 1e-9);
@@ -890,8 +893,9 @@ export function weekDots(weeks) {
   if (!Array.isArray(weeks) || !weeks.length) return null;
   const n = weeks.length;
   const name = (i) => (i === n - 1 ? "近 7 日" : i === n - 2 ? "再往前 7 天" : `${n - 1 - i} 周前`);
-  const title = `近 ${n} 周（每 7 天一格，最右是含今天的近 7 日）：${weeks.map((b, i) => `${name(i)}${b ? "用过" : "没用"}`).join(" · ")}`;
-  return h("span", { class: "wdots", title, role: "img", "aria-label": title }, weeks.map((b) => h("span", { class: ["wdot", b && "on"] })));
+  // null = 那 7 天在账本启用之前（无数据）：画成虚线圈、悬浮写“无数据”，不当成“没用”
+  const title = `近 ${n} 周（每 7 天一格，最右是含今天的近 7 日）：${weeks.map((b, i) => `${name(i)}${b === null || b === undefined ? "无数据（统计起算日之前）" : b ? "用过" : "没用"}`).join(" · ")}`;
+  return h("span", { class: "wdots", title, role: "img", "aria-label": title }, weeks.map((b) => h("span", { class: ["wdot", b === null || b === undefined ? "na" : b && "on"] })));
 }
 /**
  * 近 12 周每周有效使用天数的点阵（A3 §4.6）：一格 = 一个滚动 7 日块（下标 n−1 = 含今天），颜色深浅 = 那 7 天用了几天。
@@ -907,8 +911,9 @@ export function weekGrid(days, { today } = {}) {
   const lv = (d) => (!(d > 0) ? 0 : d === 1 ? 1 : d <= 3 ? 2 : d <= 5 ? 3 : 4);
   return h(
     "div",
-    { class: "wgrid", role: "img", "aria-label": `近 ${n} 周每周有效使用天数（从早到近）：${days.map((d) => fmt.int(d)).join("、")}` },
-    h("div", { class: "wgrid-cells" }, days.map((d, i) => h("span", { class: `wcell lv-${lv(Number(d))}`, title: `${range(i)}：${Number(d) > 0 ? `用了 ${fmt.int(d)} 天` : "没用"}` }))),
+    { class: "wgrid", role: "img", "aria-label": `近 ${n} 周每周有效使用天数（从早到近）：${days.map((d) => (d === null || d === undefined ? "无数据" : fmt.int(d))).join("、")}` },
+    // null = 统计起算日（账本启用日）之前，无数据：另一种格子，不当成“没用”
+    h("div", { class: "wgrid-cells" }, days.map((d, i) => (d === null || d === undefined ? h("span", { class: "wcell na", title: `${range(i)}：无数据（统计起算日之前）` }) : h("span", { class: `wcell lv-${lv(Number(d))}`, title: `${range(i)}：${Number(d) > 0 ? `用了 ${fmt.int(d)} 天` : "没用"}` })))),
     h("div", { class: "wgrid-axis" }, h("span", {}, `${n - 1} 周前`), h("span", {}, "近 7 日")),
   );
 }

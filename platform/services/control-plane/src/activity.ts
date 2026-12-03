@@ -104,6 +104,13 @@ export const daysIn = (d: DaySet | undefined, from: number, to: number): number 
 };
 /** 第 k 个滚动 7 日块（W0 = T−6～T，W1 = T−13～T−7，…）里的有效使用天数 */
 export const blockDays = (d: DaySet | undefined, today: number, k: number): number => daysIn(d, today - 6 - 7 * k, today - 7 * k);
+/**
+ * 第 k 个滚动 7 日块是否有数：块的最后一天不早于账本启用日（活跃索引覆盖的第一天）。账本启用之前的块是“无数据”（null），
+ * 不是 0——历史不能回填（A3 §1.3），界面写“自某日起统计”，不画成“没人用”。块跨启用日的照常给数（覆盖说明里写起算日）。
+ */
+export const blockKnown = (today: number, k: number, ledgerSince: number | null): boolean => ledgerSince !== null && today - 7 * k >= ledgerSince;
+/** 某一天是否有数（同上口径） */
+export const dayKnown = (day: number, ledgerSince: number | null): boolean => ledgerSince !== null && day >= ledgerSince;
 export const firstLast = (d: DaySet | undefined): { first: number | null; last: number | null } => {
   let first: number | null = null;
   let last: number | null = null;
@@ -129,8 +136,8 @@ export interface PersonUsage {
   days_idle: number | null;
   days_7: number;
   days_30: number;
-  /** 下标 0 = W3（最早），3 = W0（含今天的近 7 日） */
-  weeks4: boolean[];
+  /** 下标 0 = W3（最早），3 = W0（含今天的近 7 日）；null = 这 7 天在账本启用之前（无数据，界面不画成“没用”） */
+  weeks4: (boolean | null)[];
   approx_first: boolean;
   internal: boolean;
 }
@@ -163,7 +170,7 @@ export function personUsage(i: PersonUsageInput): PersonUsage {
     days_idle: last === null ? null : Math.max(0, T - last),
     days_7: daysIn(i.days, T - 6, T),
     days_30: days30,
-    weeks4: [W(3) > 0, W(2) > 0, W(1) > 0, W(0) > 0],
+    weeks4: [3, 2, 1, 0].map((k) => (blockKnown(T, k, i.ledgerSince) ? W(k) > 0 : null)),
     approx_first: i.ledgerSince !== null && reg < i.ledgerSince,
     internal: i.internal,
   };
@@ -195,7 +202,8 @@ export interface CustomerUsage {
   active_seated_30d: number;
   seat_use_ratio: number | null;
   days_30: number | null;
-  weekly_active: number[];
+  /** 近 12 周每周在用（团队：成员数；个人：天数）；null = 那 7 天在账本启用之前（无数据） */
+  weekly_active: (number | null)[];
   tasks_done_30d: number | null;
   deliveries_30d: number | null;
   events_since: string | null;
@@ -215,6 +223,8 @@ export interface CustomerUsageInput {
   tasksDone30: number | null;
   deliveries30: number | null;
   eventsSince: number | null;
+  /** 账本启用日（活跃索引覆盖的第一天）；undefined = 按全部已知（纯函数用例） */
+  ledgerSince?: number | null;
 }
 const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
 /** 客户（订阅）的使用摘要与标签（A3 §4.1“客户”）。纯函数。 */
@@ -231,6 +241,7 @@ export function customerUsage(i: CustomerUsageInput): CustomerUsage & { opened_d
   const ratio = team && i.seats > 0 ? r4(seated30 / i.seats) : null;
   const weekly = Array.from({ length: 12 }, (_, j) => {
     const k = 11 - j;
+    if (i.ledgerSince !== undefined && !blockKnown(T, k, i.ledgerSince)) return null;
     return team ? i.members.filter((m) => blockDays(m.days, T, k) > 0).length : blockDays(all, T, k);
   });
   let label: CustomerLabel;

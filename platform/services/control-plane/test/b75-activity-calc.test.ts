@@ -100,6 +100,9 @@ test("C2 人 / 成员标签的边界（按优先级取第一个命中的）", ()
   assert.equal(pu(daysOf(T - 40, T - 1, T - 2, T - 3)).qa_only, true);
   assert.equal(pu(mergeDays([daysOf(T - 40, T - 1, T - 2), taskDays(T - 3)])).qa_only, false);
   assert.equal(pu(daysOf(T - 40, T - 1, T - 2)).qa_only, false, "只 2 天不判");
+  // 账本启用之前的 7 日块：weeks4 为 null（无数据），不是 false
+  assert.deepEqual(pu(daysOf(T - 3), { reg: T - 30, since: T - 10 }).weeks4, [null, null, false, true], "W3（T−27～T−21）、W2（T−20～T−14）结束日早于 T−10");
+  assert.deepEqual(pu(daysOf(T - 3), { reg: T - 30, since: T - 14 }).weeks4, [null, false, false, true], "W2 结束于 T−14 = 启用日：有数");
   // 注册早于账本启用日：首次有效使用为“约”
   assert.equal(pu(daysOf(T - 3), { reg: T - 10, since: T - 5 }).approx_first, true);
   assert.equal(pu(daysOf(T - 3), { reg: T - 10, since: T - 20 }).approx_first, false);
