@@ -1329,6 +1329,17 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .cite-tone-gray { color: var(--text-secondary); }
 .cite-tone-confirmed { color: var(--cite-lawyer-confirmed); }
 .cite-tone-ack { color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--r-xs); }
+/* 第 75 批（D-332）：事实确认状态角标——事实所在段落右上角一枚（Markdown 预览；框架内 Word 预览见 lib/safe-preview.ts）；
+   日期只加细虚下划线表示对上的位置。角标浮在段落右上角首行，不压正文；不可选中，复制正文时不带走 */
+.fact-badge { float: right; margin: 2px 0 4px var(--sp-3); padding: 0 6px; border-radius: var(--r-xs); border: 1px solid; font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 18px; letter-spacing: 0; text-indent: 0; white-space: nowrap; cursor: help; user-select: none; }
+.fact-badge-confirmed { color: var(--fact-confirmed-text); background: var(--fact-confirmed-bg); border-color: var(--fact-confirmed-border); }
+.fact-badge-proposed { color: var(--fact-proposed-text); background: var(--fact-proposed-bg); border-color: var(--fact-proposed-border); }
+.fact-badge-rejected { color: var(--text-secondary); background: var(--bg-muted); border-color: var(--border-subtle); }
+.fact-body > .fact-badge { margin-top: 1px; }
+.fact-at { text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.fact-at-proposed { text-decoration-color: var(--fact-proposed-underline); }
+.fact-at-confirmed { text-decoration-color: var(--fact-confirmed-border); }
+.md li.fact-block::after, .md td.fact-block::after { content: ""; display: block; clear: both; }
 .claims { display: flex; flex-direction: column; gap: var(--sp-3); }
 .claims-summary { font-size: var(--fs-caption); color: var(--text-secondary); }
 .claim { border: 1px solid var(--border-subtle); border-radius: var(--radius-card); padding: var(--sp-2) var(--sp-3); background: var(--bg-surface); }

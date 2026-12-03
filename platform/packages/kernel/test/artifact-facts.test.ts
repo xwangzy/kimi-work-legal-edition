@@ -71,6 +71,7 @@ test("编号与界面一致（复核 Q3-04）：“2026.3.15”在前、“2026.
   const m = matter.matter_id;
   const live = liveTaskIdentity(tk, m, "nth");
   submitFacts({ db: kernel.db, blobs: kernel.blobs }, { tenantId: live.tid, matterId: m, runId: live.rid }, { facts: [{ statement: "签收", kind: "claimed", occurred_on: "2026-03-01" }] });
+  // 第 75 批（D-332）：“`2026.3.1` 见附件”一句与“签收”无关，照样计数、不再标；其余两处句中写的就是签收
   const text = "2026.3.15 发货。`2026.3.1` 见附件。2026.3.1 签收，2026年3月1日 再确认。";
   const marks = artifactFactMarks(kernel.db, m, text);
   // 界面：只知道内核给的写法，逐处扫描，按（写法，第几次）对上才加角标
@@ -79,8 +80,41 @@ test("编号与界面一致（复核 Q3-04）：“2026.3.15”在前、“2026.
   const placed = scanMarks(text, raws, seen).filter((h) => marks.some((x) => x.raw === h.raw && x.nth === h.nth));
   assert.deepEqual(
     placed.map((h) => text.slice(h.start, h.end + 3)),
-    ["2026.3.1` 见", "2026.3.1 签收", "2026年3月1日 再确"],
-    "“2026.3.15”里的那处计数、不加角标；其余各处按（写法，第几次）对上（Markdown 里代码段照样计数、只是不显示角标）",
+    ["2026.3.1 签收", "2026年3月1日 再确"],
+    "“2026.3.15”里的那处与写别的事的那处都计数、不加角标；其余各处按（写法，第几次）对上",
   );
-  assert.deepEqual(marks.map((x) => [x.raw, x.nth]), [["2026.3.1", 2], ["2026.3.1", 3], ["2026年3月1日", 1]]);
+  assert.deepEqual(marks.map((x) => [x.raw, x.nth]), [["2026.3.1", 3], ["2026年3月1日", 1]]);
+});
+
+test("第 75 批（D-332）：关联收紧——法条施行日期不算事实、同日多条取最像的一条、写别的事的同日句子不标、并列取较弱状态", { timeout: 60_000 }, async () => {
+  const { inv, kernel } = tk;
+  const { matter } = await inv("matters.create", { title: "事实关联", stance: "原告", consent_status: "agreed" });
+  const m = matter.matter_id;
+  const live = liveTaskIdentity(tk, m, "assoc");
+  submitFacts({ db: kernel.db, blobs: kernel.blobs }, { tenantId: live.tid, matterId: m, runId: live.rid }, {
+    facts: [
+      { statement: "原告向被告交付首批设备", kind: "claimed", occurred_on: "2024-07-01" },
+      { statement: "被告支付预付款 50000 元", kind: "claimed", occurred_on: "2024-07-01", amount_yuan: 50000 },
+      { statement: "双方签订买卖合同", kind: "claimed", occurred_on: "2024-03-05" },
+    ],
+  });
+  const facts = (await inv("facts.list", { matter_id: m })).facts as any[];
+  await inv("facts.decide", { matter_id: m, fact_id: facts.find((f) => f.statement.startsWith("被告支付")).fact_id, decision: "confirm" });
+  const text = [
+    "2024 年 3 月 5 日，双方签订《设备买卖合同》。",
+    "2024 年 7 月 1 日，原告交付首批设备。",
+    "同日即 2024 年 7 月 1 日，被告支付预付款 5 万元。",
+    "依据《中华人民共和国公司法》（2024 年 7 月 1 日起施行）第二十一条。",
+    "2024 年 7 月 1 日天气晴好。",
+  ].join("\n");
+  const marks = artifactFactMarks(kernel.db, m, text);
+  assert.deepEqual(
+    marks.map((x) => [x.raw, x.nth, x.status, x.facts.map((f) => f.statement)]),
+    [
+      ["2024 年 3 月 5 日", 1, "proposed", ["双方签订买卖合同"]],
+      ["2024 年 7 月 1 日", 1, "proposed", ["原告向被告交付首批设备"]],
+      ["2024 年 7 月 1 日", 2, "confirmed", ["被告支付预付款 50000 元"]],
+    ],
+    "施行日期（第 3 次）与写别的事的同日句子（第 4 次）计数但不标；交付与付款各对各的，状态不串",
+  );
 });

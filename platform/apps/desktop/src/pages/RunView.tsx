@@ -2,6 +2,7 @@
  * 任务执行态（第 03 篇 §4.3 三栏：左 材料与覆盖；中 计划、进度、澄清、确认卡、子任务；右 成果预览与文件历史；§8.3 执行域徽标；§8.4 数据去向卡）。
  * 事件先落本机事项账本，本页按游标续读；离开本页不会取消任务。确认卡独立于聊天文本（模型文本里的“已批准”不触发权限）。
  */
+import { onDataChanged } from "../lib/events.ts";
 import { downloadPlan } from "../lib/download.ts";
 import { isSendEnter } from "../lib/send-key.ts";
 import { ConfirmButton } from "../components/ConfirmButton.tsx";
@@ -376,6 +377,9 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   }, [selected, artifacts, previewNonce]);
   // 论断—依据（v9.4 第 20 批 C-03）：选中成果的逐处引用；预览加角标、右栏“引用”列对照
   const [claims, setClaims] = useState<{ id: string; c: ArtifactCitations | null; facts?: FactMarkView[] } | null>(null);
+  // 第 75 批（D-332）：事实确认 / 驳回后重新取事实角标（状态只来自确认记录）
+  const [factsNonce, setFactsNonce] = useState(0);
+  useEffect(() => onDataChanged(() => setFactsNonce((n) => n + 1)), []);
   useEffect(() => {
     if (!selected) return;
     let live = true;
@@ -386,7 +390,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
     return () => {
       live = false;
     };
-  }, [selected]);
+  }, [selected, factsNonce]);
   const selClaims = claims && claims.id === selected ? claims.c : null;
   // 事实角标（v9.4 第 21 批，C1 §4.3）与引用角标一起加在预览里
   const selFacts = claims && claims.id === selected ? claims.facts : undefined;

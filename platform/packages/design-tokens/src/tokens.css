@@ -74,6 +74,7 @@
   --p-green-700: #067647;
   --p-green-800: #05603a;
   --p-purple-50: #f4f3ff;
+  --p-purple-200: #d9d6fe;
   --p-purple-700: #5925dc;
   --p-paper: #fffdf9;
   --p-paper-ink: #1f1d1a;
@@ -138,6 +139,14 @@
   --status-neutral-solid: var(--p-slate-400);
   --status-purple-text: var(--p-purple-700);
   --status-purple-bg: var(--p-purple-50);
+  /* 第 75 批（D-332）：事实确认状态角标（预览段落右上角、事项 · 事实）。已确认用律师已确认色、未确认用待判色；框架内手抄值见 lib/safe-preview.ts BASE_STYLE */
+  --fact-confirmed-text: var(--p-purple-700);
+  --fact-confirmed-bg: var(--p-purple-50);
+  --fact-confirmed-border: var(--p-purple-200);
+  --fact-proposed-text: var(--p-orange-700);
+  --fact-proposed-bg: var(--p-orange-50);
+  --fact-proposed-border: var(--p-orange-200);
+  --fact-proposed-underline: var(--p-orange-500);
   /* 阴影 */
   --shadow-xs: 0 1px 4px rgba(14, 18, 25, 0.04);
   --shadow-sm: 0 1px 6px rgba(14, 18, 25, 0.06);
@@ -373,6 +382,13 @@
   --status-neutral-solid: #7d8796;
   --status-purple-text: #bba3ff;
   --status-purple-bg: #251d3d;
+  --fact-confirmed-text: #bba3ff;
+  --fact-confirmed-bg: #251d3d;
+  --fact-confirmed-border: #3d3166;
+  --fact-proposed-text: #fbb24c;
+  --fact-proposed-bg: #2c2112;
+  --fact-proposed-border: #5a4419;
+  --fact-proposed-underline: #f5a02a;
 
   --shadow-xs: 0 1px 4px rgba(0, 0, 0, 0.3);
   --shadow-sm: 0 1px 6px rgba(0, 0, 0, 0.35);

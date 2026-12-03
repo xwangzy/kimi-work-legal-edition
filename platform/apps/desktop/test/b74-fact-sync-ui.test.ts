@@ -29,11 +29,11 @@ test("事实角标：同事确认的写“某某确认”，本人确认的与�
   assert.equal(factConfirmNote({ status: "confirmed" }), "", "旧内核没有确认人");
   assert.equal(factConfirmNote({ status: "confirmed", decided_by_name: null, decided_by_me: false }), "", "不知道是谁不替他编名字");
   const p = previewFactMarks(MARKS);
-  assert.deepEqual(p.map((m) => [m.mark, m.tone]), [["已确认", "confirmed"], ["未确认", "orange"], ["已确认", "confirmed"]]);
+  assert.deepEqual(p.map((m) => [m.mark, m.tone]), [["已确认事实", "confirmed"], ["未确认事实", "orange"], ["已确认事实", "confirmed"]]);
   assert.match(p[0]!.title, /买方签收全部货物（周时雨确认）\n  出处《对账确认书\.txt》/);
   assert.match(p[1]!.title, /卖方发出催款函（未确认）/);
   assert.doesNotMatch(p[2]!.title, /确认）/, "本人确认的不另写");
-  assert.equal(factMarksSummary(MARKS), "文中 3 处日期对上事实：已确认 2 · 未确认 1");
+  assert.equal(factMarksSummary(MARKS), "文中 3 处写到事项事实：已确认 2 · 未确认 1");
 });
 
 test("复核页的事实角标与汇总都来自内核 artifacts.citations（同事电脑上同一份成果、同一套事实）", () => {
