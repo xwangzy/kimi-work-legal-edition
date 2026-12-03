@@ -3617,7 +3617,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       )?.n ?? 0;
       // 第 75 批（D-331）：上手五步里的“选法律方法”与“交付成果”。
       // 带方法的任务 = 业务场景卡（非自由描述的 a1）或输入里指定了方法（input_snapshot.skill）；
-      // 交付 = 本人任务的成果被复核签发（approved / issued）或导出过（审计 artifact.exported）。
+      // 交付 = 本人任务的成果被复核签发（approved / issued）或导出过：保存到本机（artifact.saved，桌面“下载 Word / Excel”）、
+      // 导出 PDF（artifact.print_pdf）、还原真名的导出（artifact.exported）——集成走查补：原先只认最后一种，普通导出不算交付
       const methodRuns =
         db.get<{ n: number }>(
           `SELECT COUNT(*) AS n FROM runs WHERE tenant_id = ? AND created_by = ? AND ${notSample} AND (scenario <> 'a1.agent_task' OR input_snapshot LIKE '%"skill":"%')`,
@@ -3628,7 +3629,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           `SELECT COUNT(*) AS n FROM artifact_versions a JOIN runs r ON r.run_id = a.run_id
             WHERE a.tenant_id = ? AND r.created_by = ? AND a.${notSample}
               AND (a.status IN ('approved','issued')
-                   OR EXISTS (SELECT 1 FROM audit_events e WHERE e.action = 'artifact.exported' AND e.object_id = a.artifact_version_id AND e.actor_id = ?))`,
+                   OR EXISTS (SELECT 1 FROM audit_events e WHERE e.action IN ('artifact.exported','artifact.saved','artifact.print_pdf') AND e.object_id = a.artifact_version_id AND e.actor_id = ?))`,
           [id.tenantId, id.userId, id.userId],
         )?.n ?? 0;
       return {
