@@ -511,7 +511,7 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
         </div>
       )}
       {takeover && askTakeover && (
-        <div className="mm-confirm" role="alertdialog" aria-label="由你接手同步管理">
+        <div className="mm-confirm" role="alertdialog" aria-label="改由你负责同步这个事项">
           <p>{takeover.question}</p>
           <span className="mm-confirm-acts">
             <button

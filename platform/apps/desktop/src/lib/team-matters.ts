@@ -352,9 +352,9 @@ export function takeoverOffer(
   const named = (t.controller_name ?? "").trim();
   const who = named && !/^usr_/.test(named) ? named : row ? memberName(row) : "负责同步的同事";
   return {
-    text: `这个事项的同事之间同步由${who}管理，他已离开团队：由你接手后，就能在你的电脑上加人、改角色或移出。`,
-    action: "由你接手同步管理…",
-    question: `由你接手同步管理？之后这个事项的加人、移出、换新密钥都在你的电脑上做；${who}已离开团队，接手后可以把他从事项移出。`,
+    text: `这个事项的同事之间同步由${who}管理，他已离开团队：改由你负责同步后，就能在你的电脑上加人、改角色或移出。`,
+    action: "改由你负责同步…",
+    question: `改由你负责同步这个事项？之后这个事项的加人、移出、换新密钥都在你的电脑上做；${who}已离开团队，接手后可以把他从事项移出。`,
     confirm: "确定接手",
   };
 }
@@ -383,7 +383,7 @@ export function departedItemQuestion(name: string, reason: DepartedItemReason | 
 }
 
 export function takeoverResult(name: string | null): string {
-  return name ? `已由你接手同步管理：现在可以把${name}从事项移出。` : "已由你接手同步管理：现在可以在这台电脑上加人、改角色或移出。";
+  return name ? `已改由你负责同步这个事项：现在可以把${name}从事项移出。` : "已改由你负责同步这个事项：现在可以在这台电脑上加人、改角色或移出。";
 }
 
 /**
@@ -539,7 +539,7 @@ export function teamFaultText(e: unknown): string {
   // 同事名单由别人管理（经中软同步的事项，只有最先同步它的负责人能调整成员）：写“由某某管理”，与成员页表尾同一说法
   if (f.reason === "relay_controller_other" && f.manager) return `这个事项的同事名单由${f.manager}管理：要加人、改角色或移出，请找他。`;
   // 第 74 批（U-3）：负责同步的同事已离开团队——指向“由你接手同步管理”，不叫人去找已离开的人、不叫联系客服
-  if (f.reason === "relay_controller_departed") return `这个事项的同事之间同步由${f.manager ?? "一位已离开团队的同事"}管理，他已离开团队：请先在事项成员里点“由你接手同步管理…”。`;
+  if (f.reason === "relay_controller_departed") return `这个事项的同事之间同步由${f.manager ?? "一位已离开团队的同事"}管理，他已离开团队：请先在事项成员里点“改由你负责同步…”。`;
   if (f.reason && DEPARTED_REASON_TEXT[f.reason]) return DEPARTED_REASON_TEXT[f.reason]!;
   // 其余已知原因：内核原句就是律师层的话（仍过一遍兜底替换）
   if (f.reason && (KERNEL_LAWYER_REASONS.has(f.reason) || f.reason === "relay_controller_other") && f.message) return lawyerize(null, f.message);
