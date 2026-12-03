@@ -4050,8 +4050,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           accountAudit(a, "account.enable", who);
           return { ok: true, account: accountRow(a), ...(left ? { still_left: true } : {}) };
         }, "account.support");
+      // 第 76 批（D-353，对抗式审查 R1-04）：明文重置码能直接接管律师的云端身份与额度——列为危险操作（10 分钟内复核过才可发）。
+      // 本人丢了手机、收不到短信时仍要靠客服当面 / 电话核验后给码，所以不取消这条路，只加复核（团队侧已改为发到本人手机）
       if (sub === "reset-code")
-        return w("account.reset_code", (a0, _b, who) => {
+        return { ...w("account.reset_code", (a0, _b, who) => {
           // 第 72 批：凭证在主账号上——关联账号的重置码发给这个人（主账号）
           const a = primaryOf(a0);
           const c = issueAccountCode(a, a.pw ? "reset" : "setup", (a.pw ? 30 * 60_000 : 24 * 3600_000), who.operator);
@@ -4059,7 +4061,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           accountAudit(a, "account.reset_code", who);
           if (a !== a0) accountAudit(a0, "account.reset_code", who);
           return { ok: true, reset_code: formatOneTimeCode(c.code), expires_at: c.expires_at, purpose: a.pw ? "reset" : "setup", ...(a !== a0 ? { person: a.aid } : {}) };
-        }, "account.support");
+        }, "account.support"), danger: true };
       if (sub === "sessions/revoke")
         return w("account.sessions_revoke", (a, _b, who) => {
           const n = revokeSessions((x) => x.aid === a.aid, "ops_revoked");
@@ -4242,6 +4244,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (method === "POST" && p === "/v1/ops/usage/backfill")
       return {
         perm: "plan.manage",
+        // 第 76 批（D-353，对抗式审查 R1-05）：补录的行与正常用量一样计入已用与账单，clear_legacy 反向清掉历史用量——危险操作（要复核）
+        danger: true,
         action: "usage.backfill",
         tid: (b) => (typeof b.tid === "string" ? b.tid : null),
         target: none,
@@ -6395,8 +6399,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const s = validateSummary(parseJson(raw));
       if (!s.ok) throw new CpError(400, s.reason, "事项匿名摘要不合法");
       if (s.value.anon !== anon) throw new CpError(400, "summary_anon_mismatch", "匿名编号与路径不符");
-      // 版本更高的才替换；同一版本按更严合并（信息落后的设备不能把摘要改回较宽——复核 S6-A07）
+      // 第 76 批（D-352，对抗式审查 R1-03）：已停用 / 移出成员的电脑不能再改本所事项的摘要；版本一次至多前进 10,000——
+      // 原来任一设备推一份版本 2^53−1 的摘要即可把事项钉死（负责人之后 +1 的更新一律被忽略，网关对该事项一直拒绝，只能改库恢复）
+      requireDeviceMemberActive(t, dev);
       const prev = t.anon.get(anon);
+      if (s.value.version > (prev?.version ?? 0) + SUMMARY_VERSION_STEP_MAX) throw new CpError(409, "summary_version_jump", "事项摘要的版本跳得太多，没有采用");
+      // 版本更高的才替换；同一版本按更严合并（信息落后的设备不能把摘要改回较宽——复核 S6-A07）
       const next = !prev || s.value.version > prev.version ? s.value : s.value.version === prev.version ? stricterSummary(prev, s.value) : prev;
       if (!prev || canonicalJson(prev) !== canonicalJson(next)) {
         t.anon.set(anon, next);
@@ -7676,6 +7684,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
   }
 }
+
+/** 第 76 批（D-352）：事项匿名摘要一次至多前进的版本数（诚实客户端每次改动 +1）。 */
+const SUMMARY_VERSION_STEP_MAX = 10_000;
 
 /** 测试与运维：设备证书指纹（日志里只记指纹，不记公钥全文）。 */
 export function certFingerprint(cert: Pick<DeviceCertificate, "signPublicKeyPem">): string {

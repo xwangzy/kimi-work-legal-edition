@@ -36,15 +36,16 @@ async function close(k: Kernel): Promise<void> {
   await k.close();
   open.splice(open.indexOf(k), 1);
 }
+const inv = (k: Kernel, m: string, a?: unknown): Promise<any> => (k as any).invoke(m, a) as Promise<any>;
 const nextBroadcast = (k: Kernel, type: string) => new Promise<any>((resolve) => (k as any).onBroadcast((m: any) => m.type === type && resolve(m)));
 async function founder(cloud: CloudCp, dir: string, email: string, name: string): Promise<Kernel> {
   let k = await boot(cloud, dir);
   const r = nextBroadcast(k, "kernel.restart_for_identity");
-  await k.invoke("account.register", { email, password: PW, name });
+  await inv(k, "account.register", { email, password: PW, name });
   await r;
   await close(k);
   k = await boot(cloud, dir);
-  assert.equal((await k.invoke("control_plane.sync")).report.steps.seat, "accepted");
+  assert.equal((await inv(k, "control_plane.sync")).report.steps.seat, "accepted");
   return k;
 }
 const parkedFiles = (dir: string) =>
@@ -60,18 +61,18 @@ test("别人接手后 P 的申请不显示、不自动取回；P 本人回来登
   cloud.cp.ops.account("p-b76@example.cn")!.device_limit = 2;
   const dirC = mkdtempSync(join(tmpdir(), "kwl-b76-c-"));
   let c = await founder(cloud, dirC, "z-b76@example.cn", "丁律师");
-  const stZ0 = await c.invoke("kernel.status");
-  await c.invoke("account.logout", {});
+  const stZ0 = await inv(c, "kernel.status");
+  await inv(c, "account.logout", {});
   // P 在共用电脑上登录 → 待激活内核为 P 提交“等批准”
   let sw = nextBroadcast(c, "kernel.switch_profile");
-  const r = await c.invoke("account.login", { email: "p-b76@example.cn", password: PW });
+  const r = await inv(c, "account.login", { email: "p-b76@example.cn", password: PW });
   assert.deepEqual([r.switched, r.enrolling], [true, true], JSON.stringify(r));
   const h1 = (await sw).handoff;
   await close(c);
   c = await boot(cloud, dirC, { keySlot: "pending", handoff: h1 });
   let st: any = null;
   for (let i = 0; i < 100; i++) {
-    st = await c.invoke("onboarding.status");
+    st = await inv(c, "onboarding.status");
     if (st?.mode === "member_pending" || (st?.handoff && st.handoff.next !== "working")) break;
     await new Promise((res) => setTimeout(res, 100));
   }
@@ -79,49 +80,49 @@ test("别人接手后 P 的申请不显示、不自动取回；P 本人回来登
   const checkCode = st.check_code;
   // Z 回来登录回自己的档案 → P 的申请移进 P 自己的工作区
   sw = nextBroadcast(c, "kernel.switch_profile");
-  const rz = await c.invoke("account.login", { email: "z-b76@example.cn", password: PW });
+  const rz = await inv(c, "account.login", { email: "z-b76@example.cn", password: PW });
   assert.equal(rz.next, "switch", JSON.stringify(rz));
   const h2 = (await sw).handoff;
   await close(c);
   assert.equal(existsSync(join(dirC, "onboarding.json")), false, "数据根下不再留着 P 的申请");
   assert.equal(parkedFiles(dirC).length, 1, "移进了 P 自己的工作区");
   c = await boot(cloud, dirC, { handoff: h2 });
-  const stZ = await c.invoke("kernel.status");
+  const stZ = await inv(c, "kernel.status");
   assert.equal(stZ.account.logged_in, true);
   assert.equal(stZ.tenant_id, stZ0.tenant_id);
   // P 的管理员批准
-  const list = await p.invoke("members.list");
+  const list = await inv(p, "members.list");
   const jr = list.join_requests.find((x: any) => x.via === "account");
   assert.ok(jr, JSON.stringify(list.join_requests));
-  await p.invoke("members.approve", { join_request_id: jr.id, check_code: String(checkCode).replace(/ /g, "") });
+  await inv(p, "members.approve", { join_request_id: jr.id, check_code: String(checkCode).replace(/ /g, "") });
   // Z 换新账号 Q，交接没走完（应用被关）→ 下次启动待激活、没有交接
   const regQ = await fetch(`${cloud.base}/v1/auth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "q-b76@example.cn", password: PW, name: "戊律师", client: { platform: "web" } }) });
   assert.equal(regQ.status, 200);
-  await c.invoke("account.logout", {});
+  await inv(c, "account.logout", {});
   sw = nextBroadcast(c, "kernel.switch_profile");
-  const rq = await c.invoke("account.login", { email: "q-b76@example.cn", password: PW });
+  const rq = await inv(c, "account.login", { email: "q-b76@example.cn", password: PW });
   assert.equal(rq.switched, true);
   await sw;
   await close(c);
   assert.ok(!existsSync(join(dirC, "activation.json")));
   c = await boot(cloud, dirC, { keySlot: "pending" });
-  const shown = await c.invoke("onboarding.status");
+  const shown = await inv(c, "onboarding.status");
   assert.notEqual(shown.mode, "member_pending", JSON.stringify(shown));
   assert.equal(JSON.stringify(shown).includes("丙律师"), false, "激活页不显示 P 的姓名");
   assert.equal(JSON.stringify(shown).includes(String(checkCode)), false, "也不显示 P 的核对码");
   // 定时器 / 界面再取结果都不会把这台电脑开成 P
-  await c.invoke("onboarding.check").catch(() => null);
+  await inv(c, "onboarding.check").catch(() => null);
   await new Promise((res) => setTimeout(res, 500));
   assert.equal(existsSync(join(dirC, "activation.json")), false, "没有写 P 的激活记录");
   // P 本人回来，在激活页登录 → 取回申请，管理员已批准 → 按 P 的身份打开（不必再批一次）
   const back = nextBroadcast(c, "kernel.restart_for_identity");
-  const rp = await c.invoke("account.login", { email: "p-b76@example.cn", password: PW });
+  const rp = await inv(c, "account.login", { email: "p-b76@example.cn", password: PW });
   assert.equal(rp.next, "restart", JSON.stringify(rp));
   await back;
   await close(c);
   assert.equal(parkedFiles(dirC).length, 0);
   c = await boot(cloud, dirC, { keySlot: "profile" });
-  const stP = await c.invoke("kernel.status");
+  const stP = await inv(c, "kernel.status");
   assert.equal(stP.account.logged_in, true);
   assert.equal(stP.account.email, "p-b76@example.cn");
   await close(c);
@@ -136,14 +137,14 @@ test("升级前留下的旧状态：申请之后别的档案又被用过——�
   cloud.cp.ops.account("p2-b76@example.cn")!.device_limit = 2;
   const dirC = mkdtempSync(join(tmpdir(), "kwl-b76-sc-"));
   let c = await founder(cloud, dirC, "z2-b76@example.cn", "庚律师");
-  await c.invoke("account.logout", {});
+  await inv(c, "account.logout", {});
   let sw = nextBroadcast(c, "kernel.switch_profile");
-  await c.invoke("account.login", { email: "p2-b76@example.cn", password: PW });
+  await inv(c, "account.login", { email: "p2-b76@example.cn", password: PW });
   const h1 = (await sw).handoff;
   await close(c);
   c = await boot(cloud, dirC, { keySlot: "pending", handoff: h1 });
   for (let i = 0; i < 100; i++) {
-    const st = await c.invoke("onboarding.status");
+    const st = await inv(c, "onboarding.status");
     if (st?.mode === "member_pending") break;
     await new Promise((res) => setTimeout(res, 100));
   }
@@ -156,7 +157,7 @@ test("升级前留下的旧状态：申请之后别的档案又被用过——�
   const t = new Date();
   utimesSync(join(dirC, zWs, "ledger.db"), t, t);
   c = await boot(cloud, dirC, { keySlot: "pending" });
-  const shown = await c.invoke("onboarding.status");
+  const shown = await inv(c, "onboarding.status");
   assert.notEqual(shown.mode, "member_pending", JSON.stringify(shown));
   assert.equal(JSON.stringify(shown).includes("己律师"), false);
   assert.equal(existsSync(join(dirC, "onboarding.json")), false);
@@ -169,7 +170,7 @@ test("升级前留下的旧状态：申请之后别的档案又被用过——�
   writeFileSync(parked, JSON.stringify(fresh));
   renameSync(parked, join(dirC, "onboarding.json"));
   c = await boot(cloud, dirC, { keySlot: "pending" });
-  const own = await c.invoke("onboarding.status");
+  const own = await inv(c, "onboarding.status");
   assert.equal(own.mode, "member_pending", "申请人自己的等批准不受影响");
   await close(c);
   await close(p);
