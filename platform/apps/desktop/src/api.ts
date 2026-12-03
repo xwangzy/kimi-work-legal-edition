@@ -791,6 +791,11 @@ export interface ModelCatalogView {
   selected_unavailable?: { id: string; label: string; reason: string; reason_text: string | null };
   /** 该入口的模型（按排序；含不可用的）。 */
   models: ModelOption[];
+  /**
+   * 第 75 批（V49，A1）：目录没有更新成功（最近一次向云端取失败）：原因代码、律师话说明、现在显示的这份是何时取到的（null = 内置列表）。
+   * 取到即没有这一项。界面在选择器里如实写出并给“重试”。
+   */
+  problem?: { code: string; at: string; cached_at: string | null; text: string };
 }
 
 /** 内核广播：要重新登录（第 44 批同步；第 47 批起模型请求被网关按身份拒绝时也立即广播）。 */

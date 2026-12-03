@@ -61,6 +61,11 @@ export interface ControlPlaneClientDeps {
   /** 控制面答复“要重新登录”（会话无效、过期、账号停用）时回调（内核据此提示重新登录）。 */
   /** 第 64 批：第二个参数是这次请求带的会话令牌（没带为 null）——答复回来时本机已换了会话（刚重新登录），就不是现在这次登录的问题。 */
   onSessionProblem?: (code: string, sentSession: string | null) => void;
+  /**
+   * 第 75 批（V49，A1）：这台电脑的设备签名在云端持续无效时回调（自上次登记成功以来累计 2 次签名不符；或登记被拒为
+   * device_key_conflict / cert_invalid）。内核据此转入“这台电脑需要重新验证”。
+   */
+  onDeviceAuthBroken?: (code: string) => void;
   /** 第 72 批（A1 H2）：首次同步没成的退避重试间隔（毫秒；用例调短）。缺省 2、4、8、16、30 秒。 */
   firstSyncRetryMs?: readonly number[];
   /** 第 74 批（QB-5）：还没分到名额时再看的间隔（毫秒；用例调短）。缺省 SEAT_WAIT_RETRY_MS。 */
@@ -205,6 +210,8 @@ const SESSION_PROBLEMS: ReadonlySet<string> = new Set(["session_required", "sess
 export class ControlPlaneClient {
   private readonly d: ControlPlaneClientDeps;
   private last: SyncReport | null = null;
+  /** 第 75 批：自上次登记成功以来，设备签名请求被云端判“签名不符”的次数。 */
+  private deviceAuthMisses = 0;
   private running: Promise<SyncReport> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private pushing: Promise<number> | null = null;
@@ -291,6 +298,12 @@ export class ControlPlaneClient {
     }
     if (r.status >= 400) {
       const code = (json.error as { code?: string } | undefined)?.code ?? `http_${r.status}`;
+      // 第 75 批（V49，A1）：签名不符不是暂时性错误（时钟偏差、重放各有代码）——云端目录里这个编号挂着的不是本机的公钥。
+      // 一次可能是并发换钥的瞬间，累计 2 次（期间没有一次登记成功）即判定；登记被拒为“同一编号换钥须重新验证 / 证书链不上”当场判定
+      if (code === "device_auth_signature_invalid" || code === "device_key_conflict" || (code === "cert_invalid" && path === "/v1/devices/register")) {
+        this.deviceAuthMisses += 1;
+        if (code !== "device_auth_signature_invalid" || this.deviceAuthMisses >= 2) this.d.onDeviceAuthBroken?.(code);
+      }
       // 本设备已吊销：验过控制面签名的通知即进入退出模式（收紧信号，控制面可单方面给出）
       if (code === "device_revoked" && json.notice) this.d.gov.applyRevocationNotice(json.notice);
       // 本机时钟偏差超过 5 分钟：控制面拒绝签名请求，同步、续期都会失败——告警写明原因（复核 S6-B37）
@@ -342,8 +355,27 @@ export class ControlPlaneClient {
       if (claim) this.d.onEnrolled?.();
       r = await this.call("POST", "/v1/devices/register", body);
     }
-    if (r.ok) this.noteRegisteredSeat(r.json);
+    if (r.ok) {
+      this.deviceAuthMisses = 0;
+      this.noteRegisteredSeat(r.json);
+    }
     return r.ok ? "ok" : r.error;
+  }
+
+  /**
+   * 第 75 批（V49，A1）：这台电脑重新验证——本人刚用验证码 / 密码登录拿到的新会话 + 本机设备签名，带 reverify 重新登记本机证书。
+   * 云端核对“会话是 10 分钟内新建的、就是证书上这名成员”后把目录里这个编号的公钥换回本机的（审计、告警），并把会话绑到这台电脑。
+   * 不改本机任何密钥：本机设备编号、私钥、证书都不变，变的是云端目录。失败返回云端的代码（证书链不上 = cert_invalid，须客服处理）。
+   */
+  async reverifyDevice(session: string): Promise<{ ok: true } | { ok: false; code: string }> {
+    const v = this.d.clientVersion;
+    const fb = this.d.firmBundle?.() ?? null;
+    const body = { tid: this.d.tenantId, cert: this.d.device.cert, reverify: true, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}) };
+    const r = await this.call("POST", "/v1/devices/register", body, session);
+    if (!r.ok) return { ok: false, code: r.error };
+    this.deviceAuthMisses = 0;
+    this.noteRegisteredSeat(r.json);
+    return { ok: true };
   }
 
   /**
@@ -443,7 +475,7 @@ export class ControlPlaneClient {
     ms.total = Date.now() - t0;
     const ok = Object.values(steps).every((v) => v === "ok" || v === "accepted" || v === "unchanged" || v === "valid" || v.startsWith("pushed:") || v.startsWith("sent:"));
     this.last = { at: new Date(this.d.now?.() ?? Date.now()).toISOString(), ok, steps, ms };
-    slog.event("KERNEL_CP_SYNC", { ms: ms.total, register_ms: ms.register ?? 0, ...(ms.docs !== undefined ? { docs_ms: ms.docs } : {}), ...(ms.seat !== undefined ? { seat_ms: ms.seat } : {}), ok, register_ok: steps.register === "ok", seat: seatOutcomeOf(steps.seat), first: this.inFirstRound });
+    slog.event("KERNEL_CP_SYNC", { ms: ms.total, register_ms: ms.register ?? 0, ...(ms.docs !== undefined ? { docs_ms: ms.docs } : {}), ...(ms.seat !== undefined ? { seat_ms: ms.seat } : {}), ok, register_ok: steps.register === "ok", seat: seatOutcomeOf(steps.seat), first: this.inFirstRound, ...(steps.register !== "ok" ? { register_code: registerCodeOf(steps.register) } : {}) });
     if (!this.aiReadyLogged && gov.seatToken()) {
       this.aiReadyLogged = true;
       slog.event("KERNEL_AI_READY", { since_boot_ms: Math.round(process.uptime() * 1000) });
@@ -1049,4 +1081,11 @@ function seatOutcomeOf(v: string | undefined): "accepted" | "unchanged" | "valid
   if (v.startsWith("skipped:")) return "skipped";
   if (v.startsWith("rejected:")) return "rejected";
   return "error";
+}
+
+/** 第 75 批（V49，A1）：登记这一步的结果 → 只含小写字母、数字、下划线的代码（进日志；原来只记 register_ok:false，定位不了原因）。 */
+export function registerCodeOf(step: string | undefined): string {
+  const s = String(step ?? "").toLowerCase();
+  const tail = s.startsWith("error:") ? "error" : s.includes(":") ? s.slice(s.lastIndexOf(":") + 1) : s;
+  return /^[a-z][a-z0-9_]{0,47}$/.test(tail) ? tail : "other";
 }

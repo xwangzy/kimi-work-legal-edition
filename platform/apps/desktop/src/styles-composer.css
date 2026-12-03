@@ -47,6 +47,11 @@
 .mdl-default { font-size: var(--fs-xs); font-weight: var(--fw-regular); color: var(--text-label); background: var(--bg-muted); border-radius: var(--r-xs); padding: 0 5px; line-height: 16px; }
 .mdl-desc { font-size: var(--fs-caption); color: var(--text-secondary); line-height: 1.5; }
 .mdl-off { font-size: var(--fs-xs); color: var(--status-warning-text); }
+/* 第 75 批（V49，A1）：模型目录没有更新成功——按钮上一个小点，弹层顶部如实说明 + 重试 */
+.mdl-stale-dot { display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: var(--r-full); background: var(--status-warning-solid); vertical-align: middle; }
+.mdl-problem { display: flex; gap: var(--sp-2); align-items: flex-start; margin: 0 var(--sp-2) var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--status-warning-bg-soft); color: var(--status-warning-text); font-size: var(--fs-xs); line-height: 1.6; text-wrap: pretty; }
+.mdl-problem > span { flex: 1; }
+.mdl-retry { flex: none; border: 1px solid currentColor; background: transparent; color: inherit; border-radius: var(--r-sm); padding: 0 var(--sp-2); font-size: var(--fs-xs); line-height: 1.8; cursor: pointer; }
 .mdl-check { flex: none; display: inline-flex; color: var(--accent-text); margin-top: 2px; }
 .mdl-check svg { width: 14px; height: 14px; }
 .mdl-foot { margin-top: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--border-subtle); font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.6; }

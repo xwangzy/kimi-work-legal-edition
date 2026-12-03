@@ -603,6 +603,8 @@ export function reloginView(reason: string | null | undefined, team?: string | n
       lines: leaveLinesOf(ctx),
     };
   }
+  // 第 75 批（V49，A1）：云端登记的这台电脑的密钥与本机不一致（设备签名持续无效）——用手机号 + 验证码重新验证即可恢复，资料都在
+  if (reason === "device_reverify_required") return { title: "这台电脑需要重新验证", lead: "云端登记的这台电脑的验证信息与本机不一致，暂时取不到模型列表和 AI 额度。请用账号绑定的手机号接收验证码重新验证；本机的事项与成果都还在。" };
   if (reason === "device_revoked") return { title: "这台电脑已从账号移除", lead: "这个账号不能再在这台电脑上使用，本机资料仍加密保存在这里。如果不是你本人移除的，请尽快在另一台电脑上修改密码。" };
   // 真的过期才说“过期”；原因还没取到或不认识时说中性的“需要重新登录”（第 72 批评分 C16：不把别的原因说成过期或安全事件）
   if (reason === "session_expired") return { title: "登录已过期", lead: "很久没有使用，请重新登录。本机的事项与成果都还在。" };

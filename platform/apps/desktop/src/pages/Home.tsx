@@ -186,7 +186,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   // 本机的事项、材料、上手清单与上次的模型照常显示
   const cloudDown = useCloudDown(setQuota);
   // 第 66 批（V40 P0-4）：任务模型来自云端模型目录（套餐与路由决定哪些可选）；选了记在本机，发起任务时带给内核
-  const [taskModels, setTaskModels] = useModelCatalog("task");
+  const [taskModels, setTaskModels, retryTaskModels] = useModelCatalog("task");
   const [modelMsg, setModelMsg] = useState("");
   const unavail = taskModels?.selected_unavailable;
   useEffect(() => {
@@ -422,7 +422,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
             onImport={(f) => void importFiles(f)}
             importOne={(f) => api.importMaterial(matterId!, f)}
             onImported={() => matterId && loadMatter(matterId)}
-            {...(taskModels ? { models: modelChoices(taskModels), model: taskModels.selected, onModelChange: chooseTaskModel } : {})}
+            {...(taskModels ? { models: modelChoices(taskModels), model: taskModels.selected, onModelChange: chooseTaskModel, modelProblem: taskModels.problem ? { text: taskModels.problem.text, onRetry: retryTaskModels } : null } : {})}
             onToggleDoc={(id, on) => setValue((v) => ({ ...v, goal: v.goal.replace(/@$/, ""), documentIds: on ? (v.documentIds.includes(id) ? v.documentIds : [...v.documentIds, id]) : v.documentIds.filter((x) => x !== id) }))}
             onSubmit={() => void submit()}
             busy={busy}

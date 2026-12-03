@@ -98,13 +98,14 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
             </span>
           </div>
         )}
+        {/* 第 75 批（V49，A1）：这台电脑要重新验证时不走“只填验证码”（knownPhone = null）——那条要靠设备签名反查手机号，而签名正是云端验不过的那一项 */}
         <LoginBox
           key={other || revoked ? "other" : "me"}
           page
           subtle
           email={other || revoked ? "" : p.email}
           // 团队成员身份本身没有手机号（只在这个人的主账号上）：本机没记到打码号时仍先按“只填验证码”显示，发码时云端按这台电脑找到这个人的手机号
-          knownPhone={acct === undefined || (teamGone && acct.phone === null) ? undefined : acct.phone}
+          knownPhone={p.reason === "device_reverify_required" ? null : acct === undefined || (teamGone && acct.phone === null) ? undefined : acct.phone}
           onDone={p.onDone}
         />
         {/* 第三轮（独立评审 R2-3）：“不是本人移除的？”在标题下的说明里（reloginView），不放在登录按钮下面——那里像登录报错 */}

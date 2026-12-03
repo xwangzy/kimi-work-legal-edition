@@ -101,7 +101,7 @@ export function dropLoginRequired(keysDir: string): void {
 
 /** 控制面答复里表示“要重新登录”的错误代码。 */
 // 第 71 批（V45，D-298）：session_signed_out = 本人在别的电脑上选了让这台退出登录；session_device_limit = 会话第一次绑这台电脑时同时登录已满
-export const SESSION_PROBLEM_CODES: ReadonlySet<string> = new Set(["session_required", "session_invalid", "session_expired", "account_disabled", "session_member_mismatch", "session_signed_out", "session_signed_out_admin", "session_signed_out_support", "session_device_limit", "session_team_removed", "session_team_left"]);
+export const SESSION_PROBLEM_CODES: ReadonlySet<string> = new Set(["session_required", "session_invalid", "session_expired", "account_disabled", "session_member_mismatch", "session_signed_out", "session_signed_out_admin", "session_signed_out_support", "session_device_limit", "session_team_removed", "session_team_left", "device_reverify_required"]);
 
 /**
  * 模型调用被法律模型网关**确定地**按身份拒绝 → 本机“要重新登录”的原因代码（第 47 批，第 46 批遗留 11）。
@@ -152,6 +152,14 @@ export function accountErrorText(code: string, fallback?: string): string {
       return fallback ?? "密码错误次数过多，请稍后再试，或找回密码";
     case "account_disabled":
       return "账号已停用，请联系律所管理员或中软客服";
+    // ─── 第 75 批（V49，A1）：这台电脑的设备签名在云端持续无效（云端登记的这台电脑的密钥与本机不同）───
+    case "device_reverify_required":
+    case "device_auth_signature_invalid":
+    case "device_key_conflict":
+      return "这台电脑在云端的验证已失效（云端登记的密钥与本机不一致），暂时取不到模型列表和 AI 额度：请用账号绑定的手机号接收验证码重新验证这台电脑。本机的事项与成果都还在";
+    case "device_reverify_failed":
+    case "cert_invalid":
+      return "这台电脑的开通凭据与云端记录对不上，无法自动重新验证：请联系中软客服处理（本机的事项与成果都还在，不要删除本机数据）";
     // ─── 第 72 批：首次登记的暂时性错误、工作空间与团队（契约 02 §2～§3）───
     case "enroll_in_progress":
       return "这个账号正在登记另一台电脑，已自动重试几次仍没有完成：请等半分钟后再登录一次";
