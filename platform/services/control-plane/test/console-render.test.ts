@@ -479,3 +479,32 @@ test("第 76 批 C-1：用户列表有状态筛选（正常 / 已锁定 / 已停
   assert.equal(personState({ aid: "acc_x", status: "active", locked: false, workspaces: [] }).textContent, "正常");
   assert.equal(personState({ aid: "acc_x", status: "disabled", locked: false, workspaces: [] }).textContent, "已停用", "停用的不另写锁定");
 });
+
+test("第 76 批 C-1：平台访问记录的“律所”“对象”写客户名 / 人名，编号放悬停；没给名字的照旧写编号", async () => {
+  const log = [
+    { at: "2026-12-03T10:00:02Z", action: "seat.revoke", operator: "stf_aaaaaaaaaaaaaaaa", email: "admin@csi.example.cn", tid: "ten_b76x", tenant_name: "七六甲律师团队", target: "seat_ten_b76x_1", target_name: "甲律师的席位", result: "ok", write: true },
+    { at: "2026-12-03T10:00:01Z", action: "people.read", operator: "stf_aaaaaaaaaaaaaaaa", email: "admin@csi.example.cn", tid: null, target: "acc_bbbbbbbbbbbbbbbb", target_name: "乙律师", result: "ok" },
+    { at: "2026-12-03T10:00:00Z", action: "routing.probe", operator: "stf_aaaaaaaaaaaaaaaa", email: "admin@csi.example.cn", tid: "ten_gone", target: "kimi-main", result: "ok", write: true },
+  ];
+  g.fetch = async (url: string) => {
+    const u = String(url);
+    const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+    if (u.endsWith("config.json")) return json({ control_plane_base: "https://cp.test", deployment: "test", label: "测试" });
+    if (u.includes("/v1/ops/system")) return json({ deployment: "test", server_version: "1.10.0", started_at: "2026-12-03T09:00:00Z", client_versions: {}, access_log: log, access_log_keep: { routine: 500, notable: 1000 } });
+    if (u.includes("/v1/ops/settings")) return json({ registration: "code", clients: { min_version: null }, mail: { configured: false, from: null } });
+    return new Response(JSON.stringify({ error: { code: "not_found", message: "没有这条路由" } }), { status: 404 });
+  };
+  await asStaff(["system.read", "staff.manage", "tenant.read", "account.read"]);
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/system.js")).render(page, { section: "ops", page: "system", arg: null, params: {} });
+  await settle();
+  const text = page.textContent;
+  assert.doesNotMatch(text, /读不出来|is not defined/);
+  assert.match(text, /七六甲律师团队甲律师的席位/, "律所、对象两列写名字");
+  assert.match(text, /乙律师/);
+  assert.doesNotMatch(text, /seat_ten_b76x_1|acc_bbbbbbbbbbbbbbbb/, "有名字时编号不进正文");
+  assert.match(text, /ten_gonekimi-main/, "没给名字的照旧写编号");
+  const titles = page.querySelectorAll("span").map((x: any) => x.getAttribute("title")).filter(Boolean);
+  assert.ok(titles.includes("seat_ten_b76x_1") && titles.includes("ten_b76x") && titles.includes("acc_bbbbbbbbbbbbbbbb"), `编号在悬停里：${titles.join(" | ")}`);
+  assert.ok(titles.includes("对象：甲律师的席位（seat_ten_b76x_1）"), "动作格悬停也写名字 + 编号（≤ 1180 宽收起“对象”列时用）");
+});

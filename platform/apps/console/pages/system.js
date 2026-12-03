@@ -36,7 +36,7 @@ function draw(box, s, mail, set) {
   const keep = s.access_log_keep ?? { routine: 500, notable: 1000 };
   const drawLog = () => {
     // 第三轮复核：按页面上看到的字（“被拒 · 没有权限”“成功”“复核放行”）也能筛，不只认结果代码
-    const rows = all.filter((x) => LOG_KINDS[st.kind](x) && matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result, resultLabel(x.result), x.sod && x.result === "ok" ? "复核放行" : null));
+    const rows = all.filter((x) => LOG_KINDS[st.kind](x) && matches(st.q, x.action, x.operator, x.email, x.tid, x.tenant_name, x.target, x.target_name, x.result, resultLabel(x.result), x.sod && x.result === "ok" ? "复核放行" : null));
     const filtered = st.kind !== "all" || st.q.trim() !== "";
     const count = (k) => all.filter(LOG_KINDS[k]).length;
     const more = rows.length - st.shown;
@@ -68,9 +68,10 @@ function draw(box, s, mail, set) {
           { key: "result", label: "结果", render: (x) => h("span", { class: "sub-row" }, resultBadge(x.result), x.sod && x.result === "ok" ? badge("复核放行", "warn", "系统管理员同时持有“开通”与“发码”两项权限：这次要求了复核身份") : null) },
           { key: "operator", label: "人员", render: (x) => h("span", { class: "cell-2" }, h("span", {}, x.operator_email ?? x.email ?? mono(x.operator), isMe(x.operator) || isMe(x.operator_email) ? badge("我", "accent") : null), x.operator_email || x.email ? mono(x.operator) : null) },
           // 控制台第三轮 P2-B：1024 宽表格不横向溢出太多——“对象”（多数是“—”）≤ 1180 宽收起，对象编号放在动作的悬停里
-          { key: "action", label: "动作", render: (x) => h("span", { title: x.target ? `对象：${x.target}` : undefined }, mono(x.action)) },
-          { key: "tid", label: "律所", render: (x) => mono(x.tid ?? "—") },
-          { key: "target", label: "对象", class: "opt", render: (x) => mono(x.target ?? "—") },
+          { key: "action", label: "动作", render: (x) => h("span", { title: x.target ? `对象：${x.target_name ? `${x.target_name}（${x.target}）` : x.target}` : undefined }, mono(x.action)) },
+          // 第 76 批（C-1）：律所、对象写客户名 / 人名（控制面按类型只读反查，按查看人权限给），编号放悬停；没给名字的照旧写编号
+          { key: "tid", label: "律所", value: (x) => x.tenant_name ?? x.tid ?? "", render: (x) => named(x.tenant_name, x.tid) },
+          { key: "target", label: "对象", class: "opt", value: (x) => x.target_name ?? x.target ?? "", render: (x) => named(x.target_name, x.target) },
         ],
       }),
       more > 0 ? h("div", { class: "log-more" }, btn(`再显示 ${fmt.int(Math.min(LOG_PAGE, more))} 条`, () => ((st.shown += LOG_PAGE), drawLog()), { size: "sm" }), h("span", { class: "muted small" }, `已显示 ${fmt.int(st.shown)} / ${fmt.int(rows.length)} 条`)) : null,
@@ -131,6 +132,11 @@ function draw(box, s, mail, set) {
   );
 }
 
+/** 有可读名写名字、编号放悬停；没有名字写编号（等宽）；都没有写“—” */
+function named(name, id) {
+  if (name) return h("span", { title: id ?? undefined }, name);
+  return id ? mono(id) : "—";
+}
 /** 访问结果：ok = 成功；rejected:<代码> = 被拒（权限不够、要复核、接口报错等），代码原样留着便于对照审计文件 */
 function resultLabel(r) {
   if (r === "ok") return "成功";

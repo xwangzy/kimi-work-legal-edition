@@ -12,8 +12,10 @@ import { devStaffOf, staffClient } from "./staff-fixture.ts";
 let cp: ControlPlane;
 let base = "";
 const ops = staffClient(() => base);
+/** 写进访问审计文件的记录（opsAccessLog 收到的同一批对象） */
+const written: Record<string, unknown>[] = [];
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b76-console-c1-secret-00000000000", devStaff: devStaffOf({ op_7601: ["operator"], op_7602: ["finance"], op_7603: ["support"], op_7604: ["viewer"], op_7605: ["sysadmin"] }), opsAccessLog: () => {} });
+  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b76-console-c1-secret-00000000000", devStaff: devStaffOf({ op_7601: ["operator"], op_7602: ["finance"], op_7603: ["support"], op_7604: ["viewer"], op_7605: ["sysadmin"] }), opsAccessLog: (r) => void written.push(r as unknown as Record<string, unknown>) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -86,4 +88,52 @@ test("未知取值回 400；权限口径不变（要 account.read）", async () 
     assert.equal(r.json.error.code, "state_filter_invalid");
   }
   assert.equal((await ops("op_7602", "GET", "/v1/ops/people?state=locked")).status, 403, "财务没有 account.read");
+});
+
+// ─── 访问记录与操作记录的“对象”写人名 / 客户名（R48/12d §4：要控制面给团队邀请与席位的可读名） ───
+let sid = "";
+test("平台访问记录：律所写客户名、对象写人名，席位写“某某的席位”；编号照留，记录本身不改", async () => {
+  ok(await ops("op_7605", "POST", `/v1/ops/tenants/ten_b76c1a/seats/${aids.a}/assign`), "给甲占席");
+  sid = [...cp.ops.tenant("ten_b76c1a")!.seatsByUser.values()].find((x) => !x.revoked_at)!.sid;
+  assert.match(sid, /^seat_/);
+  ok(await ops("op_7605", "POST", `/v1/ops/tenants/ten_b76c1a/seats/${encodeURIComponent(sid)}/revoke`), "收回甲的席位");
+  ok(await ops("op_7605", "GET", `/v1/ops/people/${aids.b}`), "看乙的详情");
+  const log = ok(await ops("op_7605", "GET", "/v1/ops/system"), "系统管理员看系统页").json.access_log as any[];
+  const assign = log.find((x) => x.action === "seat.assign" && x.result === "ok");
+  assert.deepEqual([assign.tid, assign.tenant_name, assign.target, assign.target_name], ["ten_b76c1a", "七六甲律师团队", aids.a, "甲律师"]);
+  const revoke = log.find((x) => x.action === "seat.revoke" && x.result === "ok");
+  assert.deepEqual([revoke.target, revoke.target_name], [sid, "甲律师的席位"]);
+  const read = log.find((x) => x.action === "people.read" && x.target === aids.b);
+  assert.equal(read.target_name, "乙律师");
+  // 没有对象的不给 target_name；没有律所的不给 tenant_name
+  for (const x of log) {
+    if (!x.target) assert.ok(!("target_name" in x), JSON.stringify(x));
+    if (!x.tid) assert.ok(!("tenant_name" in x), JSON.stringify(x));
+  }
+  // 查不到的编号（客户不在）不编名字：界面照旧写编号
+  assert.equal((await ops("op_7605", "GET", "/v1/ops/tenants/ten_b76nonexist")).status, 404);
+  const log2 = ok(await ops("op_7605", "GET", "/v1/ops/system"), "再看系统页").json.access_log as any[];
+  const miss = log2.find((x) => x.tid === "ten_b76nonexist");
+  assert.ok(miss && !("tenant_name" in miss), JSON.stringify(miss));
+  // 名字只在应答里补：审计文件与内存里的记录（同一批对象）仍只有编号
+  assert.ok(written.length > 0);
+  for (const r of written) assert.ok(!("target_name" in r) && !("tenant_name" in r), JSON.stringify(r));
+});
+
+test("访问记录口径不变：只读员仍拿不到访问记录，名字也不从别处漏出来", async () => {
+  const v = ok(await ops("op_7604", "GET", "/v1/ops/system"), "只读员看系统页").json;
+  assert.equal(v.access_log, null);
+  assert.equal(v.access_log_need, "staff.manage");
+  assert.doesNotMatch(JSON.stringify(v), /甲律师|七六甲律师团队/);
+});
+
+test("客户操作记录：席位写“某某的席位”（原先只写“席位”）；没有 account.read 的只给泛称", async () => {
+  const a = ok(await ops("op_7601", "GET", "/v1/ops/tenants/ten_b76c1a/audit"), "客户运营看操作记录").json;
+  const rec = a.records.find((r: { action: string }) => r.action === "seat.assign");
+  assert.equal(rec.target, sid);
+  assert.equal(a.labels[sid], "甲律师的席位");
+  assert.equal(a.kinds[sid], "seat");
+  const f = ok(await ops("op_7602", "GET", "/v1/ops/tenants/ten_b76c1a/audit"), "财务看操作记录").json;
+  assert.equal(f.labels[sid], "席位", "财务没有 account.read：不给人名");
+  assert.doesNotMatch(JSON.stringify(f.labels), /甲律师/);
 });
