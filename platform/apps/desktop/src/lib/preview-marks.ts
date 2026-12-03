@@ -2,7 +2,7 @@
  * 预览角标的接线（第 75 批，V49 评审 §4 第 2、3、22 条）：任务页、复核页、成果页三处预览用同一来源（内核 artifacts.citations 的
  * citations 与 facts）、同一口径拼角标；角标的数据形状与文字见 lib/citation-review.ts（FactMarkView、previewCites、previewFactMarks）。纯函数。
  */
-import { previewCites, previewFactMarks, type ArtifactCitations, type FactMarkView } from "./citation-review.ts";
+import { factParaCounts, previewCites, previewFactMarks, type ArtifactCitations, type FactMarkView } from "./citation-review.ts";
 import type { PreviewCite } from "./safe-preview.ts";
 
 /** 一份成果的引用核验与事实角标（内核 artifacts.citations 的结果，记着是哪一份）。 */
@@ -50,14 +50,14 @@ export function summaryFactsLine(sources: readonly SummaryFactsSource[]): { text
   const parts: string[] = [];
   let pending = 0;
   for (const s of sources) {
-    const list = s.marks ?? [];
-    if (list.length === 0) continue;
-    const ok = list.filter((m) => m.status === "confirmed").length;
-    const p = list.length - ok;
+    // 按段数（第 75 批第二轮评审 N3）：与预览里的角标枚数一致
+    const { total, confirmed: ok } = factParaCounts(s.marks);
+    if (total === 0) continue;
+    const p = total - ok;
     pending += p;
     const counts = [ok ? `已确认 ${ok}` : "", p ? `未确认 ${p}` : ""].filter(Boolean).join(" · ");
-    // 书名号后不再空格（“《民事起诉状》4 处”）
-    parts.push(`${s.name}${/》$/.test(s.name) ? "" : " "}${list.length} 处写到事项事实（${counts}）`);
+    // 书名号后不再空格（“《民事起诉状》4 段”）
+    parts.push(`${s.name}${/》$/.test(s.name) ? "" : " "}${total} 段写到事项事实（${counts}）`);
   }
   if (parts.length === 0) return null;
   return { text: `摘要不带事实角标：${parts.join("；")}。逐段状态见右侧成果预览的角标${pending ? "；签发前请到事项“事实”里确认或改正" : ""}。`, warn: pending > 0 };

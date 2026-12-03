@@ -63,7 +63,10 @@ test("“去做”去到真实位置，并在目标旁弹情境提示；提示�
   assert.deepEqual(onboardAction("method", P()), { kind: "home", hint: "scenarios" });
   assert.deepEqual(onboardAction("task", P()), { kind: "home", hint: "composer" });
   assert.deepEqual(onboardAction("deliver", P({ latest_run: { run_id: "run_1", matter_id: "mat_1" } })), { kind: "nav", path: "/run/run_1/mat_1" });
-  assert.deepEqual(onboardAction("deliver", P()), { kind: "nav", path: "/deliverables", hint: "nav-deliverables" });
+  assert.deepEqual(onboardAction("deliver", P({ runs: 2 })), { kind: "nav", path: "/deliverables", hint: "nav-deliverables" });
+  // 第 75 批第二轮评审 N8：这台电脑上还没有任务（换了电脑）——不跳到空的成果页，在输入框旁就地说明
+  assert.deepEqual(onboardAction("deliver", P()), { kind: "home", hint: "composer#deliver-elsewhere" });
+  assert.match(src("components/GuideCoach.tsx"), /data-tour="\$\{anchor\.split\("#"\)\[0\]\}"/, "“锚点#说法”按锚点找目标");
   assert.match(src("components/Composer.tsx"), /data-tour="composer"/);
   assert.match(src("components/Composer.tsx"), /data-tour="composer-add"\s+className=\{`tool tool-plus/);
   assert.match(src("pages/Home.tsx"), /data-tour="scenarios"/);
@@ -196,7 +199,8 @@ test("内核 guide.progress：补“带法律方法的任务数”与“签发�
 test("真实走查补（12-03）：导入材料后即时广播数据变更（上手进度不等定时刷新）；导览说明卡随窗口尺寸重排", () => {
   const mp = src("components/MaterialPicker.tsx");
   assert.match(mp, /p\.onImported\?\.\(out\);\s*\/\/[^\n]*\n\s*if \(out\.some\(\(o\) => o\.ok !== false\)\) notifyDataChanged\(\);/);
-  assert.match(src("components/GuideCoach.tsx"), /const off = onDataChanged\(load\);/);
+  // 数据变更即刷新进度；第二轮评审 N7 起角色（升级成团队后出“邀请同事”）也随之重读
+  assert.match(src("components/GuideCoach.tsx"), /const off = onDataChanged\(\(\) => \{\s*load\(\);\s*loadRole\(\);\s*\}\);/);
   const tour = src("components/GuideTour.tsx");
   assert.match(tour, /const on = \(\) => \{\s*measure\(\);\s*setViewTick\(\(t\) => t \+ 1\);\s*\};\s*window\.addEventListener\("resize", on\);/);
 });
@@ -232,7 +236,7 @@ test("第 75 批复评 P1-4：设备级提示不再漏掉“关闭过上手”�
   const host = src("components/GuideCoach.tsx");
   assert.match(host, /account\.onboardingMark\(\{ steps: todo \}\)/);
   assert.match(host, /account\.onboardingMark\(\{ tour_seen: true \}\)/);
-  assert.match(host, /这台电脑是新的：上面打勾的是你在别的电脑上做过的/);
+  assert.match(host, /这台电脑是新的：下面打勾的是你在别的电脑上做过的/);
   // 团队管理员：面板顶部“邀请同事”一行（可跳过，不计入五步；D-331 §6）
   assert.match(host, /invite=\{role === "team_admin" && !local\.inviteSkipped\}/);
   assert.match(host, /邀请同事（可选）/);

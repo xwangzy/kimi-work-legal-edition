@@ -20,6 +20,7 @@ import { MatterPlace } from "./MatterPlace.tsx";
 import { MatterMarkBadge } from "./TeamMatter.tsx";
 import { useWorkspace } from "./WorkspaceSwitch.tsx";
 import { markPrefix, matterMark } from "../lib/team-matters.ts";
+import { bindDismiss } from "../lib/dismiss.ts";
 
 export interface ComposerValue {
   goal: string;
@@ -97,13 +98,10 @@ export function Composer(props: {
     window.addEventListener("kwl:focus-composer", focus);
     return () => window.removeEventListener("kwl:focus-composer", focus);
   }, []);
+  // 事项 / 材料弹层：点外面或按 Esc 收起（第 75 批第二轮评审 N12：原来只认点外面，Esc 关不掉；Esc 只收起弹层、不关外面的模态框）
   useEffect(() => {
     if (!menu) return;
-    const close = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setMenu(null);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    return bindDismiss(document, (t) => !boxRef.current || boxRef.current.contains(t as Node), () => setMenu(null));
   }, [menu]);
   const matter = props.matters?.find((m) => m.matter_id === props.matterId) ?? null;
   // 第 73 批（D-310）：团队共享事项在芯片与事项菜单里带同一个灰色记号（个人空间不出现）

@@ -32,6 +32,8 @@ export interface FactMark {
    * 如由“验收合格之日起 30 日内”推算出的“2026年4月14日”。有则整段“未确认事实”；没有时不给这个字段。
    */
   unmatched?: string[];
+  /** 第 75 批第二轮评审 N3：所在段落的序号（按换行数，从 0 起）。界面每段只画一枚角标，汇总按段数（同段几处日期只算一段）。 */
+  para: number;
 }
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -206,7 +208,9 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
   const out: FactMark[] = [];
   let hi = 0;
   let paras = 0;
+  let pi = -1;
   for (let ps = 0; ps < text.length && out.length < 500; ) {
+    pi++;
     let pe = text.indexOf("\n", ps);
     if (pe < 0) pe = text.length;
     const pHits: Hit[] = [];
@@ -287,7 +291,7 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
     const status: FactMark["status"] = unmatched.length === 0 && related.every((r) => r.status === "confirmed") ? "confirmed" : "proposed";
     const listed = related.length > MAX_FACTS ? [...related.filter((r) => r.status !== "confirmed"), ...related.filter((r) => r.status === "confirmed")].slice(0, MAX_FACTS) : related;
     const facts = listed.map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote, decided_by: f.decided_by ?? null }));
-    const mark = (raw: string, nth: number): FactMark => ({ raw, nth, status, facts, ...(unmatched.length > 0 ? { unmatched: unmatched.slice(0, 4) } : {}) });
+    const mark = (raw: string, nth: number): FactMark => ({ raw, nth, status, facts, ...(unmatched.length > 0 ? { unmatched: unmatched.slice(0, 4) } : {}), para: pi });
     const marked = pHits.filter((h) => h.facts);
     if (marked.length > 0) for (const h of marked) out.push(mark(h.raw, h.nth));
     else {

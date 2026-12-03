@@ -205,7 +205,7 @@ export function PendingChecks({ matter, onGo, onCount, hideEmpty }: { matter: Ma
       {list.map((c, i) => (
         <button key={i} role="listitem" className="todo-row todo-derived" onClick={() => go(c.target)} disabled={!onGo && !("run_id" in c.target) && !("artifact_version_id" in c.target)}>
           <span className="todo-mark" aria-hidden="true" />
-          <span className="todo-title">{c.text}</span>
+          <span className="todo-title" title={c.text}>{c.text}</span>
           <span className="todo-meta todo-go">去处理</span>
         </button>
       ))}
@@ -273,7 +273,7 @@ export function MatterTodos({ matter, readOnly, othersCount = 0 }: { matter: Mat
             onClick={() => (d.artifact_version_id ? nav(`/review/${d.artifact_version_id}`) : d.run_id ? nav(`/run/${d.run_id}/${matter.matter_id}`) : undefined)}
           >
             <span className="todo-mark" aria-hidden="true" />
-            <span className="todo-title">{t.title}</span>
+            <span className="todo-title" title={t.title}>{t.title}</span>
             <span className="todo-meta todo-go">{t.who}</span>
           </button>
         );
@@ -284,7 +284,7 @@ export function MatterTodos({ matter, readOnly, othersCount = 0 }: { matter: Mat
         return (
           <div key={t.todo_id} className="todo-row">
             <input type="checkbox" aria-label={`完成：${t.title}`} disabled={readOnly} checked={false} onChange={() => void act(api.updateTodo(matter.matter_id, t.todo_id, { done: true }))} />
-            <span className="todo-title">{t.title}</span>
+            <span className="todo-title" title={t.title}>{t.title}</span>
             {meta && <span className="todo-meta">{meta}</span>}
             {t.due_date && (
               <span className={`todo-due${tone === "red" ? " due-red" : tone === "orange" ? " due-orange" : ""}`} title={t.due_date}>
@@ -331,7 +331,7 @@ export function MatterTodos({ matter, readOnly, othersCount = 0 }: { matter: Mat
         list.done.map((t) => (
           <div key={t.todo_id} className="todo-row todo-done">
             <input type="checkbox" aria-label={`改回未完成：${t.title}`} disabled={readOnly} checked onChange={() => void act(api.updateTodo(matter.matter_id, t.todo_id, { done: false }))} />
-            <span className="todo-title">{t.title}</span>
+            <span className="todo-title" title={t.title}>{t.title}</span>
           </div>
         ))}
       {err && <div className="banner banner-red">{err}</div>}

@@ -71,23 +71,32 @@ export function OnboardingHost({ route, onTourChange }: { route: Route; onTourCh
       })
       .catch(() => {});
   }, []);
-  useEffect(() => {
-    load();
-    void account.onboarding().then(setAcct);
+  // 角色（个人 / 团队管理员 / 团队成员）：第 75 批第二轮评审 N7——升级成团队后“邀请同事（可选）”要刷新才出现，
+  // 原来只在挂载时读一次；现在数据变更与换页时也重读
+  const loadRole = useCallback(() => {
     void Promise.all([api.kernelStatus().catch(() => null), account.me().catch(() => null)]).then(([s, me]) =>
       setRole(onboardRole(s as { workspace_kind?: string; member_role?: string } | null, me?.personal ?? null)),
     );
-    const off = onDataChanged(load);
+  }, []);
+  useEffect(() => {
+    load();
+    void account.onboarding().then(setAcct);
+    loadRole();
+    const off = onDataChanged(() => {
+      load();
+      loadRole();
+    });
     const t = setInterval(load, 20_000);
     return () => {
       off();
       clearInterval(t);
     };
-  }, [load]);
+  }, [load, loadRole]);
   // 换页即刷新一次进度（导入、发起、签发后回到首页时打勾）
   useEffect(() => {
     load();
-  }, [route.page, load]);
+    loadRole();
+  }, [route.page, load, loadRole]);
 
   // 头像菜单 / 设置 · 通用“上手指南”：重新打开导览与浮标（压过账号级完成 / 关闭，直到再次关闭）
   useEffect(() => {
@@ -142,7 +151,7 @@ export function OnboardingHost({ route, onTourChange }: { route: Route; onTourCh
     if (a.kind === "home") {
       if (route.page !== "home") nav("/");
       setHint(a.hint);
-      if (a.hint === "composer") setTimeout(focusComposer, 80);
+      if (a.hint.split("#")[0] === "composer") setTimeout(focusComposer, 80);
       return;
     }
     nav(a.path);
@@ -341,7 +350,7 @@ export function GuideCoach({
           )}
           {!allDone && deviceLine && (
             <p className="coach-device-line">
-              这台电脑是新的：上面打勾的是你在别的电脑上做过的；那台电脑上的事项与材料不会自动同步过来，有恢复包时可在
+              这台电脑是新的：下面打勾的是你在别的电脑上做过的；那台电脑上的事项与材料不会自动同步过来，有恢复包时可在
               <button className="btn-link coach-inline-link" onClick={() => (setOpen(false), nav("/connections/backup"))}>
                 备份与安全
               </button>
@@ -438,7 +447,8 @@ export function GuideHint({ anchor, onClose }: { anchor: string; onClose: () => 
   const cardRef = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(64);
   const measure = useCallback(() => {
-    const el = document.querySelector<HTMLElement>(`[data-tour="${anchor}"]`);
+    // “锚点#说法”：同一个锚点可配不同说法（HINT_TEXT 按整个键取）
+    const el = document.querySelector<HTMLElement>(`[data-tour="${anchor.split("#")[0]}"]`);
     if (!el) return setRect(null);
     el.scrollIntoView({ block: "nearest" });
     const r = el.getBoundingClientRect();

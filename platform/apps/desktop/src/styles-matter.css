@@ -40,6 +40,11 @@
 .board-col button.todo-row:hover .todo-go { color: var(--accent-text); }
 .board-col button.todo-row:hover .todo-go::after { color: var(--accent-text); transform: translateX(2px); }
 .board-col .todo-derived:hover .todo-title { color: var(--text-primary); }
+/* 第 75 批第二轮评审 N2：系统推出的待办（“7 条事实等你确认（文书里写到的会标……）”）窄窗口下不截成一行——最多两行，再长看悬停全文（title） */
+.board-col .todo-derived { align-items: flex-start; padding-top: 8px; padding-bottom: 8px; }
+.board-col .todo-derived .todo-title { white-space: normal; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.board-col .todo-derived .todo-mark { margin-top: 7px; }
+.board-col .todo-derived .todo-go { padding-top: 1px; }
 .board-col .todos > .btn-link { margin: var(--sp-1) var(--sp-2) 0; font-size: var(--fs-caption); }
 .board-col .todos > p { margin: 0 var(--sp-2); }
 .board-col .todo-add { margin: var(--sp-2); }

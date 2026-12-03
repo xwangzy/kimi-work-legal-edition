@@ -56,7 +56,16 @@ export function GuideTour({
     return () => {
       document.removeEventListener("focusin", keep);
       const a = document.activeElement;
-      if ((!a || a === document.body || !a.isConnected) && before.current?.isConnected) before.current.focus();
+      if (a && a !== document.body && a.isConnected) return;
+      // 打开导览的按钮还在就还给它；第 75 批第二轮评审 N6：从上手面板里点“看一遍界面导览”时，那个按钮随面板关闭已卸载——
+      // 焦点会落到 body，改还给上手浮标（还没挂上时等一帧）
+      if (before.current?.isConnected) before.current.focus();
+      else {
+        const pill = () => document.querySelector<HTMLElement>("button.coach-pill-main, button.coach-pill-min, .coach-pill button");
+        const el = pill();
+        if (el) el.focus();
+        else requestAnimationFrame(() => pill()?.focus());
+      }
     };
   }, []);
   const step = steps[i]!;
