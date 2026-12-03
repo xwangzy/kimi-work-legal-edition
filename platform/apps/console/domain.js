@@ -683,7 +683,7 @@ export function customerUseLine(u, t, o = {}) {
 /** “自某日起”：有效使用从用量账本启用之日起统计（更早的不可回填，不显示成 0） */
 export const sinceLedger = (cov) => (cov?.ledger_since ? `有效使用自 ${cov.ledger_since} 起统计（用量账本启用之日）` : null);
 /** 任务与交付数只来自新版客户端上报（历史不补报） */
-export const sinceEvents = (since) => (since ? `任务与交付数自 ${since} 起（新版客户端上报）` : "任务与交付数要新版客户端上报：还没有电脑上报过");
+export const sinceEvents = (since) => (since ? `任务与交付数自 ${since} 起（新版客户端上报）` : "任务与交付数来自客户端上报：还没收到过（旧版客户端不上报，或上报没送到云端）");
 /** 客户的“使用”格：标签 + 续费风险 / 席位闲置小标 + 12 周小趋势；副文一句话；悬浮最近使用、首个有效使用日 */
 export function customerUseCell(t, o = {}) {
   const u = t?.usage;

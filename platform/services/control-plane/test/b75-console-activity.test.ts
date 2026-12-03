@@ -693,8 +693,8 @@ test("客户详情：“席位 · 在用”、成员使用表（要跟进的在�
   assert.match(rows[1], /丙律师.*未激活.*从未使用/);
   assert.match(rows[2], /甲主任.*习惯形成.*近 30 日 14 天.*今天.*83$/);
   assert.match(rows[0], /——$/, "客户端未上报：任务 / 交付写“—”");
-  const dash = panelEl.querySelectorAll("span.muted").find((x: any) => x.textContent === "—" && /新版客户端/.test(x.getAttribute("title") ?? ""));
-  assert.ok(dash, "“—”悬浮说明要新版客户端上报");
+  const dash = panelEl.querySelectorAll("span.muted").find((x: any) => x.textContent === "—" && /客户端上报.*这位成员的电脑还没上报，不是 0/.test(x.getAttribute("title") ?? ""));
+  assert.ok(dash, "“—”悬浮说明来自客户端上报、这位成员还没上报（不是 0）");
   assert.ok(panelEl.querySelectorAll(".wdot.on").length === 4, "甲主任 4 周全亮");
   assert.match(panelEl.textContent, /席位使用率 40%（近 30 日 2\/5 席在用），已分配 5\/5/);
   // 上手漏斗

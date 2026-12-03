@@ -819,7 +819,7 @@ function funnelPanel(d, o) {
   const f = d.activity?.funnel;
   if (!f || typeof f !== "object") return null;
   const stuckAt = FUNNEL.findIndex((x) => x[2] && x[2] === f.stuck);
-  const evNote = !d.activity?.coverage?.events_since ? "首次任务完成要新版客户端上报：还没有电脑上报过" : null;
+  const evNote = !d.activity?.coverage?.events_since ? "首次任务完成来自客户端上报：这家客户还没收到过（旧版客户端不上报，或上报没送到云端）" : null;
   // 控制面说“不知道”（task_known = false：本客户还没有电脑上报过使用统计）：这一步写“无数据”，不算卡住
   const taskUnknown = f.task_known === false;
   const allDone = FUNNEL.every(([k]) => !!f[k]);

@@ -430,7 +430,7 @@ function sessionsPanel(sessions, devs) {
 
 /**
  * 第 75 批（A3 §4.6）：用户详情的“使用”段——标签与下一步、近 12 周每周有效使用天数点阵、里程碑（“约”字标近似）、近 30 日任务数、各工作空间。
- * 没有 usage（旧云端）不出；任务与交付数要新版客户端上报，没上报写“—”（不写 0）。
+ * 没有 usage（旧云端）不出；任务与交付数来自客户端上报，没收到写“—”（不写 0）。
  */
 const MILESTONES = [
   ["registered_at", "注册"],
@@ -459,7 +459,7 @@ function personUsePanel(u, ws, coverage) {
         ["成果交付", `复核通过 ${num(c.approved)} · 导出 ${num(c.exported)}`],
         ["新开事项", num(c.matters_first)],
       ])
-    : h("p", { class: "muted small", title: evTip }, "任务与交付数：—（这个人的电脑还没上报过，要新版客户端）");
+    : h("p", { class: "muted small", title: evTip }, "任务与交付数：—（还没收到这个人电脑上报的使用统计）");
   const act = PERSON_USE_ACT[u.label];
   const multi = (u.by_workspace ?? []).length > 1;
   return panel(
