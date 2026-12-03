@@ -486,6 +486,16 @@ test("第 76 批 C-1：用户列表有状态筛选（正常 / 已锁定 / 已停
   assert.doesNotMatch(text, /在用\d/, "“在用”专指有效使用，不拿来叫账号状态");
   assert.match(text, /甲律师.*已锁定/, "锁定的人状态列写“已锁定”");
   assert.ok(seen.some((u) => u.includes("/v1/ops/people") && /[?&]state=locked(&|$)/.test(u)), `请求带 state=locked：${seen.join(" ")}`);
+  // 第二轮 P3-1：先开 ?state=left&usage=not_activated，再开 ?state=active——“使用”回到缺省，不沿用上一次的
+  const people_ = await mod("apps/console/pages/people.js");
+  people_.render(new FakeEl("div"), { section: "ops", page: "people", arg: null, params: { state: "left", usage: "not_activated" } });
+  await settle();
+  seen.length = 0;
+  people_.render(new FakeEl("div"), { section: "ops", page: "people", arg: null, params: { state: "active" } });
+  await settle();
+  const last = seen.filter((u) => u.includes("/v1/ops/people")).at(-1) ?? "";
+  assert.match(last, /[?&]state=active(&|$)/, last);
+  assert.doesNotMatch(last, /usage=/, `地址只带 state 时不沿用上一次的 usage：${last}`);
   const { personState } = await mod("apps/console/pages/people.js");
   assert.equal(personState({ aid: "acc_x", status: "active", locked: false, workspaces: [] }).textContent, "正常");
   assert.equal(personState({ aid: "acc_x", status: "disabled", locked: false, workspaces: [] }).textContent, "已停用", "停用的不另写锁定");

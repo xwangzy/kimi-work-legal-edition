@@ -49,9 +49,12 @@ const wsLabel = (w) => (kindOf(w) === "personal" ? `${customerName({ kind: "pers
 
 export function render(page, r) {
   if (r.arg) return renderDetail(page, r.arg, r.params);
-  if (r.params.q !== undefined) st.q = r.params.q;
-  if (r.params.usage !== undefined) st.usage = USAGE_FILTERS.some(([id]) => id === r.params.usage) ? r.params.usage : "";
-  if (r.params.state !== undefined) st.state = STATE_FILTERS.some(([id]) => id === r.params.state) ? r.params.state : "";
+  // 控制台评分第二轮 P3-1：地址里带了任一筛选，就按地址整套来（没写的回到缺省），不沿用上一次的；什么都没带（从侧栏进来）才保留上一次的筛选
+  if (["q", "usage", "state"].some((k) => r.params[k] !== undefined)) {
+    st.q = r.params.q ?? "";
+    st.usage = USAGE_FILTERS.some(([id]) => id === r.params.usage) ? r.params.usage : "";
+    st.state = STATE_FILTERS.some(([id]) => id === r.params.state) ? r.params.state : "";
+  }
   const jump = r.params.jump === "1";
   const count = h("span", { class: "toolbar-count" });
   const tools = h("div", { class: "toolbar" });
