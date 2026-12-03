@@ -135,12 +135,13 @@ test("整窗重新登录：标题按原因、可见“你已退出登录”；�
   assert.match(app, /if \(login\)\s*return \(\s*<>\s*<ReloginPage/, "要重新登录时整页换成重新登录页");
   assert.ok(app.indexOf("<ReloginPage") < app.indexOf('<div className="shell">'), "在工作区之前返回");
   assert.doesNotMatch(app, /login-banner/);
-  assert.match(app, /setLogin\(needsLogin\(st\) \?[\s\S]{0,200}\);\s*setBoot\(\{/, "登录状态与启动状态同一次渲染生效");
+  // 第 76 批：要不要整页换成重新登录页按 workspaceLockReason（账号要重新登录，或账号已登录而这台电脑等待授权）
+  assert.match(app, /const login = lock \?[\s\S]{0,200};\s*setLogin\(login\);\s*setBoot\(\{[\s\S]{0,300}\blogin,/, "登录状态与启动状态同一次渲染生效");
   assert.match(app, /onboardingRef\.current = boot === null \|\| !!boot\.onboarding \|\| !!login;/, "登录页期间快捷键、搜索、指南不响应");
   const relogin = src("src/pages/Relogin.tsx");
   assert.match(relogin, /<AuthPage kind="relogin">/);
   // 第 69 批：缺省预填上次账号的邮箱；“换个账号”或这台电脑已从账号移除时清空预填（登录框按 key 重新挂载）
   // 第 72 批（评分 C16）：被移出 / 退出团队时本机没记到打码号也先按“只填验证码”显示（knownPhone 传 undefined），其余不变
-  assert.match(relogin, /<LoginBox\s+key=\{other \|\| revoked \? "other" : "me"\}\s+page\s+subtle\s+email=\{other \|\| revoked \? "" : p\.email\}[\s\S]{0,200}knownPhone=\{p\.reason === "device_reverify_required" \? null : acct === undefined \|\| \(teamGone && acct\.phone === null\) \? undefined : acct\.phone\}\s+onDone=\{p\.onDone\}\s+\/>/);
+  assert.match(relogin, /<LoginBox\s+key=\{other \|\| revoked \? "other" : "me"\}\s+page\s+subtle\s+email=\{other \|\| revoked \? "" : p\.email\}[\s\S]{0,200}knownPhone=\{pendingDevice \|\| p\.reason === "device_reverify_required" \? null : acct === undefined \|\| \(teamGone && acct\.phone === null\) \? undefined : acct\.phone\}\s+onDone=\{p\.onDone\}\s+onSwitch=\{[\s\S]{0,400}?\}\s+\/>/);
   assert.doesNotMatch(relogin.replace(/\/\*[\s\S]*?\*\//g, ""), /register|注册/i, "重新登录页不能注册新账号");
 });

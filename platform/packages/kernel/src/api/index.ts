@@ -4886,7 +4886,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 只能写“成员（编号 xxxx）”）；取不到名单（旧云端、个人空间、离线）就只认本人，与原来相同。名单只在这次调用里用、不落盘
       const roster = new Map<string, string>();
       try {
-        if (deps.controlPlane && deps.account && ((await deps.account.features?.()) ?? []).includes("workspaces")) {
+        // 名单是账号会话接口：没有会话（从未登录的档案）不去取——取了只会被云端答“要登录”，并把这台电脑误判为“登录已失效”
+        if (session && deps.controlPlane && deps.account && ((await deps.account.features?.()) ?? []).includes("workspaces")) {
           const r = (await deps.controlPlane.account("GET", "/v1/firm/members")) as { members?: { aid?: unknown; name?: unknown; person_aid?: unknown; member_slug?: unknown; seat?: { sid?: unknown } | null; devices?: { device_id?: unknown }[] }[] };
           for (const m of r?.members ?? []) {
             if (typeof m.aid !== "string" || typeof m.name !== "string" || !m.name.trim()) continue;

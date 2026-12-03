@@ -5788,7 +5788,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const previousCert = existing.cert;
       enrollingAccounts.add(a.aid);
       try {
-        const cert = await signer.issueAccountDeviceCert!({ certId: newId("cert"), memberId: uidOfAccount(a), deviceId, role: a.role, signPublicKeyPem: signPub, encPublicKeyPem: encPub, issuedAt: iso(at), expiresAt: iso(at + ACCOUNT_DEVICE_CERT_DAYS * DAY_MS), issuer: "account_ca", ...(alg !== "ed25519" ? { signAlg: alg } : {}) }, at);
+        const cert = await signerCall(() => signer.issueAccountDeviceCert!({ certId: newId("cert"), memberId: uidOfAccount(a), deviceId, role: a.role, signPublicKeyPem: signPub, encPublicKeyPem: encPub, issuedAt: iso(at), expiresAt: iso(at + ACCOUNT_DEVICE_CERT_DAYS * DAY_MS), issuer: "account_ca", ...(alg !== "ed25519" ? { signAlg: alg } : {}) }, at));
         const envelope = await response(cert);
         // 等待签发期间可能移除设备、停用账号、切换团队模式或占走名额。重新校验和状态提交之间没有异步调用。
         checkSession();
@@ -5858,7 +5858,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       let cert: DeviceCertificate;
       enrollingAccounts.add(a.aid);
       try {
-        cert = await signer.issueAccountDeviceCert!({ certId: `cert_${deviceId}_${at.toString(36)}`, memberId: uidOfAccount(a), deviceId, role: a.role, signPublicKeyPem: signPub, encPublicKeyPem: encPub, issuedAt: iso(at), expiresAt: iso(at + ACCOUNT_DEVICE_CERT_DAYS * DAY_MS), issuer: "account_ca", ...(alg !== "ed25519" ? { signAlg: alg } : {}) }, at);
+        cert = await signerCall(() => signer.issueAccountDeviceCert!({ certId: `cert_${deviceId}_${at.toString(36)}`, memberId: uidOfAccount(a), deviceId, role: a.role, signPublicKeyPem: signPub, encPublicKeyPem: encPub, issuedAt: iso(at), expiresAt: iso(at + ACCOUNT_DEVICE_CERT_DAYS * DAY_MS), issuer: "account_ca", ...(alg !== "ed25519" ? { signAlg: alg } : {}) }, at));
       } catch {
         throw new CpError(503, "signer_unavailable", "云端签名服务暂时不可用，请稍后重试");
       } finally {

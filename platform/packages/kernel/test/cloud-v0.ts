@@ -22,14 +22,21 @@ export interface CloudV0 {
   close(): Promise<void>;
 }
 
-export async function startCloudV0(o: { tenant: string }): Promise<CloudV0> {
+/**
+ * l3aAllowed：给网关一份最小订阅、写明本所已放开敏感事项（L3a）经标准端点推理。
+ * 第 76 批起网关在没有订阅、订阅过旧时一律拒绝 L3a（生产网关总有控制面订阅，cloud-serve 没有订阅不启动）。
+ */
+export async function startCloudV0(o: { tenant: string; l3aAllowed?: boolean }): Promise<CloudV0> {
   const { privateKey, publicKey } = devSeatKeyPair();
   const keys = new Map([["dev1", publicKey]]);
   const model = new MockProvider();
   const meter = memoryMeter();
   const gatewayAccess: AccessRecord[] = [];
   const searchAccess: SearchAccessRecord[] = [];
-  const gateway: Server = createLegalGateway({ keys, provider: model, routes: DEFAULT_ROUTES, meter, budgets: new Map([[o.tenant, 50_000_000]]), tenantConcurrency: 4, accessLog: (r) => void gatewayAccess.push(r) });
+  const feed = o.l3aAllowed
+    ? { ready: () => true, fresh: () => true, revokedDevice: () => false, revokedSeat: () => false, matter: () => null, l3aStandardAllowed: (tid: string) => tid === o.tenant, refresh: async () => {} }
+    : undefined;
+  const gateway: Server = createLegalGateway({ keys, provider: model, routes: DEFAULT_ROUTES, meter, budgets: new Map([[o.tenant, 50_000_000]]), tenantConcurrency: 4, accessLog: (r) => void gatewayAccess.push(r), ...(feed ? { feed } : {}) });
   const search = new MockSearchProvider();
   const searchMeter: SearchMeterRecord[] = [];
   const searchSvc: Server = createSearchService({ keys, provider: search, meter: { append: (r) => void searchMeter.push(r) }, accessLog: (r) => void searchAccess.push(r) });

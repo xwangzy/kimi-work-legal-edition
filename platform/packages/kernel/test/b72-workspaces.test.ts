@@ -118,7 +118,9 @@ test("一个人多个工作空间：乙升级为团队并发邀请 → 甲接受
   const h1 = (await sw).handoff as ProfileHandoff;
   assert.equal(h1.kind, "auth");
   // 切走前本档案的会话已删（安全复核 P-2：切回来要用那个档案自己的会话）
-  await assert.rejects(k.invoke("teams.join", { code: inv.code }), /登录已失效/);
+  // 第 76 批：切换进行中，旧档案的内核除状态外一律不受理（不再等到云端答“登录已失效”）
+  await assert.rejects(k.invoke("teams.join", { code: inv.code }), /正在切换账号/);
+  assert.equal(((await k.invoke("kernel.status")) as any).account.logged_in, false, "本档案的会话已删");
   await close(k);
   k = await boot(dir, { keySlot: "pending", handoff: h1 });
   const rb = nextBroadcast(k, "kernel.restart_for_identity");

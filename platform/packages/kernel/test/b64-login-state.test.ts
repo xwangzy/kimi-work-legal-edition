@@ -47,7 +47,7 @@ test("同步答复只认当时带的会话；开通写会话删旧记录；删�
   assert.match(cl, /if \(SESSION_PROBLEMS\.has\(code\)\) this\.d\.onSessionProblem\?\.\(code, session\);/);
   const ix = src("index.ts");
   assert.match(ix, /onSessionProblem: \(code, sent\) => \{\s*if \(\(accountSession\?\.token \?\? null\) !== sent\) return;\s*markAccountProblem\(code, "sync"\);/);
-  assert.match(ix, /clearProblem: \(\) => \{[\s\S]{0,300}try \{\s*dropLoginRequired\(keysDir\);\s*\} catch \(e\) \{/);
+  assert.match(ix, /clearProblem: \((?:unlock = true)?\) => \{[\s\S]{0,300}try \{\s*dropLoginRequired\(keysDir\);\s*\} catch \(e\) \{/);
   assert.match(ix, /Date\.parse\(accountSession\.saved_at\) > Date\.parse\(p\.at\)/);
   // 第 72 批补：第 71 批起写会话时另带打码手机号（`...account, ...(maskedPhoneOrNull…)`），原正则要求 `...account }` 紧接，HEAD 55d75f32 上即已不过
   assert.match(src("services/onboarding.ts"), /writeAccountSession\(keysDir, \{ token: j\.session_token, \.\.\.account(?:, [^\n]{0,120})? \}\);[\s\S]{0,200}dropLoginRequired\(keysDir\);/);

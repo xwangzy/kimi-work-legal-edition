@@ -24,7 +24,8 @@ let tk: TestKernel;
 let cloud: CloudV0;
 
 before(async () => {
-  cloud = await startCloudV0({ tenant: "ten_w1-disp-firm" });
+  // 律所已放开 L3a 经标准端点（网关按订阅判；第 76 批起没有订阅即拒绝 L3a）
+  cloud = await startCloudV0({ tenant: "ten_w1-disp-firm", l3aAllowed: true });
   tk = await makeKernel(
     { ...cloud.env, ZR_MODEL_PROVIDER: "upstream", ZR_KERNEL_TCP: "off", ZR_FIRM_MAX_MODE: "auto", ZR_FIRM_L3A_STANDARD_MODEL: "allow" },
     "w1-disp-firm",
