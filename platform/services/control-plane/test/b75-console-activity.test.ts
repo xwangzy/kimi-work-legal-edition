@@ -345,6 +345,10 @@ const COHORTS = (by: string) => ({
   cohorts:
     by === "activation"
       ? [
+          // 控制台评审 P1-1：旧云端会给账本启用日（08-01）之前的整周（size 0）——界面滤掉，不写“激活人数 0”
+          { week: "2026-07-20", size: 0, d1: { num: 0, den: 0 }, d7: { num: 0, den: 0 }, d30: { num: 0, den: 0 }, task_done_14d: null, activation_7d: null },
+          // 窗口已定稿、这组没人上报过：no_reports
+          { week: "2026-10-26", size: 4, d1: { num: 2, den: 4 }, d7: { num: 3, den: 4 }, d30: null, task_done_14d: { num: 0, den: 0, no_reports: true }, activation_7d: null },
           { week: "2026-11-16", size: 6, d1: { num: 3, den: 6 }, d7: { num: 4, den: 6 }, d30: null, task_done_14d: { num: 2, den: 3 }, activation_7d: null },
           { week: "2026-11-23", size: 5, d1: { num: 3, den: 5 }, d7: null, d30: null, task_done_14d: null, activation_7d: null },
         ]
@@ -510,6 +514,8 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   assert.match(dt, /按激活周/);
   assert.match(dt, /2026-11-16 起6.*（3\/6）.*（4\/6）统计中.*（2\/3）/);
   assert.match(dt, /2026-11-23 起5.*（3\/5）统计中统计中统计中/);
+  assert.doesNotMatch(dt, /2026-07-20/, "账本启用之前的整周不出");
+  assert.match(dt, /2026-10-26 起4.*（3\/4）统计中—（客户端没上报）/, "窗口已定稿、没人上报：不写“统计中”");
   assert.ok(calls.some((c) => /\/v1\/ops\/activity\/cohorts\?.*by=activation/.test(c.url) && /weeks=12/.test(c.url)));
   click(buttonOf(drawer, "按注册周"));
   await settle();

@@ -187,6 +187,17 @@ test("C4 留存分组（区间口径、成熟才出数）与激活率", () => {
   const rc = registrationCohorts(regPs, T, 12);
   assert.deepEqual(rc.find((c) => c.week === "2026-11-09")!.activation_7d, { num: 1, den: 3 });
   assert.equal(rc.find((c) => c.week === "2026-11-30")!.activation_7d, null, "本周注册的还没满 7 天");
+  // 控制台评审 P1-1：账本启用日（2026-12-03，周四）之前的整周不出（不是“0 人”）；跨启用日的那周（11-30 起）照出；还没有账本（null）一组都不出
+  const since = dayNum("2026-12-03");
+  assert.deepEqual(activationCohorts(ps, T, 12, since).map((c) => c.week), ["2026-11-30"]);
+  assert.deepEqual(registrationCohorts(regPs, T, 12, since).map((c) => c.week), ["2026-11-30"]);
+  assert.deepEqual(activationCohorts(ps, T, 12, null), []);
+  assert.equal(activationCohorts(ps, T, 12, dayNum("2026-10-20")).length, 7, "10-19 那周跨启用日照出：10-19 … 11-30 共 7 周");
+  // 14 日内完成任务：窗口已定稿、组里有人但没有一个人上报过 → { 0, 0, no_reports }；空组 → { 0, 0 }；没定稿 → null
+  const nr = activationCohorts([P(tw, [], { eventsSince: null })], T, 12);
+  assert.deepEqual(nr.find((c) => c.week === "2026-10-19")!.task_done_14d, { num: 0, den: 0, no_reports: true });
+  assert.deepEqual(nr.find((c) => c.week === "2026-10-12")!.task_done_14d, { num: 0, den: 0 }, "空组：没有可算的人");
+  assert.equal(nr.find((c) => c.week === "2026-11-23")!.task_done_14d, null, "窗口没定稿：统计中");
 });
 
 test("C5 请求体白名单（整批拒收）与时钟校正", () => {

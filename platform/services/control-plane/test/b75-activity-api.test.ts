@@ -337,17 +337,28 @@ test("A4：留存分组与本用例按定义暴算的结果逐组一致；没有
   const yday = T - 1;
   const cur = mondayOf(T);
   const people = [...truth().values()].filter((ds) => ds.length > 0);
-  const want = Array.from({ length: 12 }, (_, j) => {
-    const w = cur - 7 * (11 - j);
-    const g = people.filter((ds) => Math.min(...ds) >= w && Math.min(...ds) <= w + 6);
-    const hit = (lo: number, hi: number) => g.filter((ds) => ds.some((d) => d >= Math.min(...ds) + lo && d <= Math.min(...ds) + hi)).length;
-    return { week: strOf(w), size: g.length, d1: w + 7 <= yday ? { num: hit(1, 1), den: g.length } : null, d7: w + 13 <= yday ? { num: hit(1, 7), den: g.length } : null, d30: w + 36 <= yday ? { num: hit(24, 30), den: g.length } : null };
-  });
+  // 控制台评审 P1-1：整周早于账本启用日（T − 45）的组不出（没有数据，不是 0 人）
+  const since = numOf(r.json.coverage.ledger_since);
+  assert.equal(since, T - 45);
+  const want = Array.from({ length: 12 }, (_, j) => cur - 7 * (11 - j))
+    .filter((w) => w + 6 >= since)
+    .map((w) => {
+      const g = people.filter((ds) => Math.min(...ds) >= w && Math.min(...ds) <= w + 6);
+      const hit = (lo: number, hi: number) => g.filter((ds) => ds.some((d) => d >= Math.min(...ds) + lo && d <= Math.min(...ds) + hi)).length;
+      return { week: strOf(w), size: g.length, d1: w + 7 <= yday ? { num: hit(1, 1), den: g.length } : null, d7: w + 13 <= yday ? { num: hit(1, 7), den: g.length } : null, d30: w + 36 <= yday ? { num: hit(24, 30), den: g.length } : null };
+    });
+  assert.ok(want.length < 12, "12 周里有整周早于账本启用日的");
   assert.deepEqual(
     r.json.cohorts.map((c: any) => ({ week: c.week, size: c.size, d1: c.d1, d7: c.d7, d30: c.d30 })),
     want,
   );
-  assert.ok(r.json.cohorts.every((c: any) => c.task_done_14d === null), "没有电脑上报过事件：首次任务完成率不出数");
+  // 没有电脑上报过事件：窗口（激活周末日 + 13 天 + 3 天迟到）已定稿、组里有人的写 no_reports（不是“统计中”）；没定稿的 null；空组 0/0
+  for (const c of r.json.cohorts) {
+    const w = numOf(c.week);
+    const want14 = w + 6 + 13 + 3 > yday ? null : c.size > 0 ? { num: 0, den: 0, no_reports: true } : { num: 0, den: 0 };
+    assert.deepEqual(c.task_done_14d, want14, `首次任务完成率 ${c.week}`);
+  }
+  assert.ok(r.json.cohorts.some((c: any) => c.task_done_14d?.no_reports), "用例里有窗口已定稿、没人上报的组");
   const reg = await ops("op_7502", "GET", "/v1/ops/activity/cohorts?by=registration&weeks=4");
   assert.equal(reg.json.cohorts.at(-1).size, 6, "都在本周注册");
   assert.equal(reg.json.cohorts.at(-1).activation_7d, null, "本周注册的 7 日窗口没结束：统计中");

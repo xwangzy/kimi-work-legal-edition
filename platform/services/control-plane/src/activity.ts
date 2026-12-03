@@ -311,6 +311,8 @@ export interface CohortPerson {
 export interface Ratio {
   num: number;
   den: number;
+  /** 控制台评审 P1-1：窗口已定稿、这组有人，但没有一个人的电脑上报过事件（客户端未升级）——不是“统计中”，也不是 0% */
+  no_reports?: true;
 }
 export interface Cohort {
   week: string;
@@ -324,37 +326,47 @@ export interface Cohort {
 /** 窗口 [lo, hi]（相对激活日）内任一天有有效使用 */
 const hitIn = (p: CohortPerson, lo: number, hi: number) => daysIn(p.days, p.first! + lo, p.first! + hi) > 0;
 /**
+ * 分组周是否有数（控制台评审 P1-1，A3 §2“早于 ledger_since 的激活组不出”）：整周都在账本启用日之前的周没有数据——不是“0 人”，不出。
+ * ledgerSince：undefined = 不按账本裁（纯函数用例）；null = 还没有账本，一组都不出。
+ */
+const weekKnown = (w: number, ledgerSince: number | null | undefined): boolean => ledgerSince === undefined || (ledgerSince !== null && w + 6 >= ledgerSince);
+/**
  * 按激活周分组的留存：次日 = 第 1 天；7 日 = 第 1～7 天内任一天；30 日 = 第 24～30 天内任一天（区间口径，对周节律稳健）。
  * 只给窗口已全部结束（最晚激活的人窗口末日 ≤ 昨天）的组，否则 null（“统计中”）。T+1：只用已结束的自然日。
+ * 整周早于账本启用日的组不出（weekKnown）。
  */
-export function activationCohorts(ps: readonly CohortPerson[], today: number, weeks: number): Cohort[] {
+export function activationCohorts(ps: readonly CohortPerson[], today: number, weeks: number, ledgerSince?: number | null): Cohort[] {
   const D = ACTIVITY_DEFAULTS;
   const yday = today - 1;
   const cur = weekStart(today);
   const out: Cohort[] = [];
   for (let w = cur - 7 * (weeks - 1); w <= cur; w += 7) {
+    if (!weekKnown(w, ledgerSince)) continue;
     const g = ps.filter((p) => p.first !== null && !p.approx && p.first >= w && p.first <= w + 6);
     const ratio = (end: number, hit: (p: CohortPerson) => boolean): Ratio | null => (w + 6 + end <= yday ? { num: g.filter(hit).length, den: g.length } : null);
     const reporting = g.filter((p) => p.eventsSince !== null && p.eventsSince <= p.first! + D.taskDoneWindowDays - 1);
+    const taskFinal = w + 6 + D.taskDoneWindowDays - 1 + D.lateWindowDays <= yday;
     out.push({
       week: dayStr(w),
       size: g.length,
       d1: ratio(1, (p) => hitIn(p, 1, 1)),
       d7: ratio(7, (p) => hitIn(p, 1, 7)),
       d30: ratio(30, (p) => hitIn(p, 24, 30)),
-      // 首次有效任务完成率：分母只含这个人的电脑已上报过事件的（客户端已升级）；窗口末日再等 3 天迟到窗口才定稿
-      task_done_14d: w + 6 + D.taskDoneWindowDays - 1 + D.lateWindowDays <= yday && reporting.length > 0 ? { num: reporting.filter((p) => p.taskDoneFirst !== null && p.taskDoneFirst >= p.first! && p.taskDoneFirst <= p.first! + D.taskDoneWindowDays - 1).length, den: reporting.length } : null,
+      // 首次有效任务完成率：分母只含这个人的电脑已上报过事件的（客户端已升级）；窗口末日再等 3 天迟到窗口才定稿。
+      // 控制台评审 P1-1：已定稿但这组没有一个人上报过 → { 0, 0, no_reports }（界面写“客户端没上报”，不写“统计中”）；没定稿才是 null
+      task_done_14d: !taskFinal ? null : reporting.length > 0 ? { num: reporting.filter((p) => p.taskDoneFirst !== null && p.taskDoneFirst >= p.first! && p.taskDoneFirst <= p.first! + D.taskDoneWindowDays - 1).length, den: reporting.length } : g.length > 0 ? { num: 0, den: 0, no_reports: true } : { num: 0, den: 0 },
     });
   }
   return out;
 }
-/** 按注册周分组的 7 日激活率：注册后第 0～6 天内首次有效使用；只给全组都满 7 天的周。注册早于账本启用日、空号不进分母。 */
-export function registrationCohorts(ps: readonly CohortPerson[], today: number, weeks: number): Cohort[] {
+/** 按注册周分组的 7 日激活率：注册后第 0～6 天内首次有效使用；只给全组都满 7 天的周。注册早于账本启用日、空号不进分母；整周早于账本启用日的组不出。 */
+export function registrationCohorts(ps: readonly CohortPerson[], today: number, weeks: number, ledgerSince?: number | null): Cohort[] {
   const D = ACTIVITY_DEFAULTS;
   const yday = today - 1;
   const cur = weekStart(today);
   const out: Cohort[] = [];
   for (let w = cur - 7 * (weeks - 1); w <= cur; w += 7) {
+    if (!weekKnown(w, ledgerSince)) continue;
     const g = ps.filter((p) => !p.approx && !p.placeholder && p.reg >= w && p.reg <= w + 6);
     out.push({ week: dayStr(w), size: g.length, activation_7d: w + 6 + D.activationWindowDays - 1 <= yday ? { num: g.filter((p) => p.first !== null && p.first - p.reg <= D.activationWindowDays - 1).length, den: g.length } : null });
   }

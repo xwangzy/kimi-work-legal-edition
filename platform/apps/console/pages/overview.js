@@ -309,34 +309,50 @@ export function usePanel(act) {
   );
 }
 
-/** 留存表抽屉：按激活周（次日 / 7 日 / 30 日、14 日内完成任务）或按注册周（7 日激活）；未成熟写“统计中” */
+/**
+ * 留存表抽屉：按激活周（次日 / 7 日 / 30 日、14 日内完成任务）或按注册周（7 日激活）；未成熟写“统计中”。
+ * 控制台评审 P1-1：整周早于账本启用日的组不出（控制面已不给；旧云端给了也在这里滤掉——那是“无数据”，不是“0 人”）；
+ * 人数为 null 写“无数据”；14 日内完成任务窗口已定稿、这组没人上报（no_reports）写“—（客户端没上报）”，不写“统计中”。
+ */
+const DAY_MS = 86_400_000;
+export const weekEnd = (week) => (Number.isFinite(Date.parse(`${week}T00:00:00Z`)) ? new Date(Date.parse(`${week}T00:00:00Z`) + 6 * DAY_MS).toISOString().slice(0, 10) : null);
+export const cohortsInLedger = (rows, ledgerSince) => (ledgerSince ? rows.filter((x) => !x.week || (weekEnd(x.week) ?? ledgerSince) >= ledgerSince) : rows);
+export const cohortCell = (c, why) =>
+  c && c.no_reports
+    ? h("span", { class: "muted", title: "窗口已结束，但这组没有一个人的电脑上报过使用统计（客户端需新版）：不知道，不是 0%" }, "—（客户端没上报）")
+    : c && Number(c.den) > 0
+      ? h("span", { title: `${fmt.int(c.num)}/${fmt.int(c.den)}` }, ratioText(c))
+      : c && Number(c.den) === 0
+        ? h("span", { class: "muted", title: "没有可算的人" }, "—")
+        : h("span", { class: "cohort-pending", title: why }, "统计中");
 function openCohorts(act) {
   const body = h("div", { class: "stack-sm" });
   const seg = h("div");
   let by = "activation";
-  const cell = (c, why) => (c && Number(c.den) > 0 ? h("span", { title: `${fmt.int(c.num)}/${fmt.int(c.den)}` }, ratioText(c)) : c && Number(c.den) === 0 ? h("span", { class: "muted", title: "没有可算的人" }, "—") : h("span", { class: "cohort-pending", title: why }, "统计中"));
+  const cell = cohortCell;
+  const sizeCell = (x) => (x.size === null || x.size === undefined ? h("span", { class: "muted", title: "账本启用之前：没有数据" }, "无数据") : fmt.int(x.size));
   const draw = (r) => {
     const cov = r.coverage ?? act.coverage;
     clear(
       body,
       dataTable({
         state: { sort: "week", asc: false },
-        rows: r.cohorts ?? [],
+        rows: cohortsInLedger(r.cohorts ?? [], cov?.ledger_since ?? null),
         empty: "还没有可分组的人",
         caption: "留存表",
         columns:
           by === "activation"
             ? [
                 { key: "week", label: "激活周", value: (x) => x.week ?? "", render: (x) => `${x.week ?? "—"} 起` },
-                { key: "size", label: "激活人数", num: true, value: (x) => Number(x.size) || 0, render: (x) => fmt.int(x.size) },
+                { key: "size", label: "激活人数", num: true, value: (x) => (x.size === null || x.size === undefined ? -1 : Number(x.size) || 0), render: sizeCell },
                 { key: "d1", label: "次日", sortable: false, render: (x) => cell(x.d1, "窗口还没结束") },
                 { key: "d7", label: "7 日", sortable: false, title: "激活后第 1～7 天任一天再用", render: (x) => cell(x.d7, "窗口还没结束") },
                 { key: "d30", label: "30 日", sortable: false, title: "激活后第 24～30 天任一天再用", render: (x) => cell(x.d30, "窗口还没结束") },
-                { key: "task_done_14d", label: "14 日内完成任务", sortable: false, title: "分母只含客户端已上报过事件的人", render: (x) => cell(x.task_done_14d, "窗口还没结束，或这组还没有客户端上报过事件的人") },
+                { key: "task_done_14d", label: "14 日内完成任务", sortable: false, title: "分母只含客户端已上报过事件的人", render: (x) => cell(x.task_done_14d, "窗口还没结束（激活后 14 日 + 3 天迟到窗口）") },
               ]
             : [
                 { key: "week", label: "注册周", value: (x) => x.week ?? "", render: (x) => `${x.week ?? "—"} 起` },
-                { key: "size", label: "注册人数", num: true, value: (x) => Number(x.size) || 0, render: (x) => fmt.int(x.size) },
+                { key: "size", label: "注册人数", num: true, value: (x) => (x.size === null || x.size === undefined ? -1 : Number(x.size) || 0), render: sizeCell },
                 { key: "activation_7d", label: "7 日内激活", sortable: false, title: "注册后 7 日内（第 0～6 天）首次有效使用", render: (x) => cell(x.activation_7d, "还没满 7 天") },
               ],
       }),
@@ -348,6 +364,6 @@ function openCohorts(act) {
     clear(body, loadingBlock("正在读取留存表…"));
     api.get("/v1/ops/activity/cohorts", { by, weeks: 12 }).then(draw, (e) => clear(body, errorBlock(e, loadCohorts)));
   };
-  openDrawer({ title: "留存表", subtitle: "按周分组；只给窗口已全部结束的组，未成熟的写“统计中”", body: h("div", { class: "stack-sm" }, seg, body), wide: true });
+  openDrawer({ title: "留存表", subtitle: "按周分组；账本启用之前的周不出；窗口没结束的写“统计中”", body: h("div", { class: "stack-sm" }, seg, body), wide: true });
   loadCohorts();
 }

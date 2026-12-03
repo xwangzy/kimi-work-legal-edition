@@ -2894,8 +2894,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const weekly = Array.from({ length: 12 }, (_, j) => (blockKnown(T, 11 - j, s.ledgerSince) ? act(T - 6 - 7 * (11 - j), T - 7 * (11 - j)) : null));
     const mau = act(T - 29, T);
     const cps = cohortPersons(s);
-    const reg = registrationCohorts(cps, T, 12).filter((c) => c.activation_7d && c.activation_7d.den > 0).slice(-4);
-    const actC = activationCohorts(cps, T, 12);
+    const reg = registrationCohorts(cps, T, 12, s.ledgerSince).filter((c) => c.activation_7d && c.activation_7d.den > 0).slice(-4);
+    const actC = activationCohorts(cps, T, 12, s.ledgerSince);
     const latest = (k: "d1" | "d7" | "d30") => ((c) => (c ? { week: c.week, num: c[k]!.num, den: c[k]!.den } : null))([...actC].reverse().find((c) => c[k] && c[k]!.den > 0));
     const cus = [...tenants.values()].map((t) => ({ needs: usageNeeds({ usage: s.customers.get(t.tid)!, status: tenantStatus(t), subscription_until: t.subscription_until }, s.t0) }));
     const n = needsSummary(cus);
@@ -4255,7 +4255,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const weeks = Math.min(26, Math.max(1, Math.floor(Number(qs.get("weeks") ?? "12")) || 12));
         const s0 = actSnap();
         const cps = cohortPersons(s0);
-        return { by, today: dayStr(s0.today), weeks, coverage: coverageOut(), cohorts: by === "activation" ? activationCohorts(cps, s0.today, weeks) : registrationCohorts(cps, s0.today, weeks), notes: { d1: "激活日后第 1 天有有效使用", d7: "激活日后第 1～7 天内任一天", d30: "激活日后第 24～30 天内任一天", task_done_14d: "激活后 14 日内首次有效任务完成；分母只含电脑已上报使用统计的人（客户端需新版）", activation_7d: "注册后 7 日内（第 0～6 天）首次有效使用；注册早于账本启用日、运营代建未设密码的空号不进分母", mature: "只给窗口已全部结束的组；没结束为 null（统计中）" } };
+        return { by, today: dayStr(s0.today), weeks, coverage: coverageOut(), cohorts: by === "activation" ? activationCohorts(cps, s0.today, weeks, s0.ledgerSince) : registrationCohorts(cps, s0.today, weeks, s0.ledgerSince), notes: { d1: "激活日后第 1 天有有效使用", d7: "激活日后第 1～7 天内任一天", d30: "激活日后第 24～30 天内任一天", task_done_14d: "激活后 14 日内首次有效任务完成；分母只含电脑已上报使用统计的人（客户端需新版）；窗口已定稿但这组没人上报过为 { num: 0, den: 0, no_reports: true }", activation_7d: "注册后 7 日内（第 0～6 天）首次有效使用；注册早于账本启用日、运营代建未设密码的空号不进分母", mature: "只给窗口已全部结束的组；没结束为 null（统计中）", ledger: "整周早于账本启用日（coverage.ledger_since）的组不出：没有数据，不是 0 人" } };
       }, "usage.read");
     if (method === "POST" && p === "/v1/ops/activity/rebuild")
       return {
