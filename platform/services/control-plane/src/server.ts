@@ -69,7 +69,7 @@ import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, 
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
 import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, rootHolding, unseatedOf as customerUnseated, usageNeeds } from "./ops-customers.ts";
-import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dauMau, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
+import { ACTIVITY_DEFAULTS, ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dauMau, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -2968,8 +2968,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const step = { opened_at: opened, admin_desktop_first_at: minIso(admins.map((a) => desktopFirstOf(a).at)), effective_first_at: c.first_effective_at, task_done_first_at: minIso(tAcc.map(taskDoneFirstOfAccount)), second_week_return_at: back === undefined || back === null ? null : (all.get(back)?.at ?? null) };
       // “首次任务完成”只能靠客户端使用统计知道：本客户还没有电脑上报过（旧版客户端、上报被拦）就是“不知道”，不判“卡在这一步”（不出假信号）
       const taskKnown = c.events_since !== null;
-      const stuck = !step.admin_desktop_first_at ? "desktop" : !step.effective_first_at ? "effective" : !step.task_done_first_at && taskKnown ? "task" : !step.second_week_return_at && f0 !== null && T - f0 >= 14 ? "second_week" : null;
-      funnel = { ...step, task_known: taskKnown, stuck };
+      // 控制台评审 P1-6：前三步与“需要关注 · 开通 3 天未用”用同一个阈值（ACTIVITY_DEFAULTS.notActivatedWarnDays）——开通没满这几天不判卡住，
+      // 免得开通当天就去催客户；第二周回访仍按“首次有效使用满 14 天还没回来”
+      const openedDays = Math.max(0, T - dayNumOfIso(opened));
+      const due = openedDays >= ACTIVITY_DEFAULTS.notActivatedWarnDays;
+      const stuck = !step.admin_desktop_first_at ? (due ? "desktop" : null) : !step.effective_first_at ? (due ? "effective" : null) : !step.task_done_first_at && taskKnown ? (due ? "task" : null) : !step.second_week_return_at && f0 !== null && T - f0 >= 14 ? "second_week" : null;
+      funnel = { ...step, task_known: taskKnown, stuck, opened_days: openedDays, stuck_after_days: ACTIVITY_DEFAULTS.notActivatedWarnDays };
     }
     return {
       today: dayStr(T),

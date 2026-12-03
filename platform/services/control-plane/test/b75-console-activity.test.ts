@@ -825,7 +825,7 @@ test("客户详情：“席位 · 在用”、成员使用表（要跟进的在�
   assert.ok(page.querySelectorAll(".ed-tag").some((x: any) => x.textContent === "内部"), "页头出“内部”灰标");
 });
 
-test("上手漏斗：这家客户的电脑还没上报过使用统计（task_known = false）——“首次任务完成”写“无数据”、不判卡住；没走完五步不写“上手顺利”", async () => {
+test("上手漏斗：这家客户的电脑还没上报过使用统计（task_known = false）——“首次任务完成”写“无数据”、不判卡住；没走完五步不写“上手顺利”；开通不满 3 天写“进行中”（P1-6）", async () => {
   await boot();
   await asStaff(ALL_READ);
   const act = (funnel: any, events_since: string | null) => ({ ...ACT_A, coverage: { ...ACT_A.coverage, events_since }, funnel });
@@ -855,8 +855,23 @@ test("上手漏斗：这家客户的电脑还没上报过使用统计（task_kno
   cur = act({ opened_at: ago(5), admin_desktop_first_at: ago(5), effective_first_at: ago(4), task_done_first_at: ago(4), second_week_return_at: null, task_known: true, stuck: null }, "2026-12-01");
   page = await show();
   text = page.textContent;
-  assert.match(text, /第二周再次使用还没到/);
+  assert.match(text, /第二周再次使用进行中 · 首次有效使用满 14 天还没回来才算卡住/);
   assert.doesNotMatch(text, /上手顺利|卡在这一步/);
+  // 控制台评审 P1-6：今天开通、还没用过——控制面不判卡住（开通满 3 天才判），这一步写“进行中”，后面的写“还没到”
+  cur = act({ opened_at: ago(0), admin_desktop_first_at: ago(0), effective_first_at: null, task_done_first_at: null, second_week_return_at: null, task_known: true, stuck: null, opened_days: 0, stuck_after_days: 3 }, "2026-12-01");
+  page = await show();
+  text = page.textContent;
+  assert.match(text, /首次有效使用进行中 · 今天开通，满 3 天还没走到才算卡住/);
+  assert.match(text, /首次任务完成还没到/);
+  assert.match(text, /第二周再次使用还没到/);
+  assert.doesNotMatch(text, /卡在这一步/);
+  assert.equal(page.querySelectorAll(".funnel-step.current").length, 1);
+  // 满 3 天：控制面判卡住，照写“卡在这一步”
+  cur = act({ opened_at: ago(3), admin_desktop_first_at: ago(3), effective_first_at: null, task_done_first_at: null, second_week_return_at: null, task_known: true, stuck: "effective", opened_days: 3, stuck_after_days: 3 }, "2026-12-01");
+  page = await show();
+  text = page.textContent;
+  assert.match(text, /首次有效使用卡在这一步 · 带做第一次问答或示例任务/);
+  assert.equal(page.querySelectorAll(".funnel-step.current").length, 0);
   // 五步都走完：才写“上手顺利”
   cur = act({ opened_at: ago(25), admin_desktop_first_at: ago(25), effective_first_at: ago(24), task_done_first_at: ago(24), second_week_return_at: ago(10), task_known: true, stuck: null }, "2026-12-01");
   page = await show();

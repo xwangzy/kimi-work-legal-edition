@@ -39,8 +39,9 @@ const DAY = 86_400_000;
 const dir = mkdtempSync(join(tmpdir(), "kwl-b75act-"));
 const auditLog = createAuditLog();
 const STAFF = { op_7501: ["sysadmin"], op_7502: ["finance"], op_7503: ["issuer"], op_7504: ["support"] } as const;
-const mkCp = () =>
+const mkCp = (now?: () => number) =>
   createControlPlane({
+    ...(now ? { now } : {}),
     keys,
     auditLog,
     serviceSecret: SECRET,
@@ -512,6 +513,30 @@ test("A8：重建索引后数字不变（settings.manage）；重启后从磁盘
     await new Promise<void>((r) => c2.server.close(() => r()));
   }
   assert.equal((await ops("op_7501", "PUT", `/v1/ops/tenants/${E.tid}/internal`, { internal: false })).status, 200);
+});
+
+test("A8b：上手漏斗与“需要关注 · 开通 3 天未用”同一阈值（控制台评审 P1-6）——开通不满 3 天不判卡住，满 3 天才判", async () => {
+  // 今天：丁的个人空间今天开通、还没用过
+  const f0 = (await ops("op_7501", "GET", `/v1/ops/tenants/${Dm.personal.tid}/activity`)).json.funnel;
+  assert.ok(f0.admin_desktop_first_at, "注册时在电脑上登录过");
+  assert.equal(f0.effective_first_at, null);
+  assert.deepEqual([f0.stuck, f0.opened_days, f0.stuck_after_days], [null, 0, 3], JSON.stringify(f0));
+  // 同一份磁盘状态、时钟拨到 3 天后：漏斗判“卡在首次有效使用”，客户列表同时出“开通 3 天未用”——两边同一天翻
+  const c3 = mkCp(() => Date.now() + 3 * DAY);
+  try {
+    const b3 = await listen(c3);
+    const f3 = (await ops("op_7501", "GET", `/v1/ops/tenants/${Dm.personal.tid}/activity`, undefined, b3)).json.funnel;
+    assert.deepEqual([f3.stuck, f3.opened_days], ["effective", 3], JSON.stringify(f3));
+    const rows = (await ops("op_7501", "GET", "/v1/ops/customers", undefined, b3)).json.customers;
+    const row = rows.find((x: any) => x.tid === Dm.personal.tid);
+    assert.ok(row.needs.some((n: any) => n.code === "not_activated"), JSON.stringify(row.needs));
+    // 团队乙：首次有效使用在 T−3，第二周回访要到首次使用满 14 天才判——3 天后仍不判卡住
+    const fb = (await ops("op_7501", "GET", `/v1/ops/tenants/${B.tid}/activity`, undefined, b3)).json.funnel;
+    assert.notEqual(fb.stuck, "second_week");
+  } finally {
+    c3.server.closeAllConnections();
+    await new Promise<void>((r) => c3.server.close(() => r()));
+  }
 });
 
 test("A9：隐私——活跃目录、账本目录、状态文件里搜不到事项标题、文件名、问题原文", () => {

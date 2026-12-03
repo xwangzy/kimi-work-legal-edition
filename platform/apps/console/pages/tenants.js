@@ -847,6 +847,11 @@ function funnelPanel(d, o) {
   // 控制面说“不知道”（task_known = false：本客户还没有电脑上报过使用统计）：这一步写“无数据”，不算卡住
   const taskUnknown = f.task_known === false;
   const allDone = FUNNEL.every(([k]) => !!f[k]);
+  // 控制台评审 P1-6：第一个还没走到的步写“进行中”，后面的写“还没到”；前三步开通满 N 天（与“需要关注 · 开通 3 天未用”同一阈值，控制面给）
+  // 还没走到才由控制面判“卡在这一步”，第二周回访按首次有效使用满 14 天
+  const openAt = FUNNEL.findIndex(([k]) => !f[k]);
+  const warnDays = Number.isFinite(f.stuck_after_days) ? f.stuck_after_days : 3;
+  const going = (k) => (k === "second_week_return_at" ? "进行中 · 首次有效使用满 14 天还没回来才算卡住" : Number.isFinite(f.opened_days) ? `进行中 · ${f.opened_days === 0 ? "今天开通" : `开通 ${f.opened_days} 天`}，满 ${warnDays} 天还没走到才算卡住` : `进行中 · 开通满 ${warnDays} 天还没走到才算卡住`);
   return panel(
     "上手进度",
     h(
@@ -860,11 +865,12 @@ function funnelPanel(d, o) {
           const stuck = i === stuckAt;
           const label2 = o.personal && k === "admin_desktop_first_at" ? "首次在电脑上登录" : label;
           const unknown = k === "task_done_first_at" && !at && taskUnknown;
+          const cur = !at && !stuck && !unknown && i === openAt;
           return h(
             "li",
-            { class: ["funnel-step", at ? "done" : stuck ? "stuck" : "later"], title: k === "task_done_first_at" && !at && evNote ? evNote : undefined },
-            h("span", { class: `dot tone-${at ? "ok" : stuck ? "warn" : "neutral"}`, "aria-hidden": "true" }),
-            h("div", { class: "cell-2" }, h("b", {}, label2), h("small", {}, at ? fmt.date(at) : stuck ? `卡在这一步 · ${act}` : unknown ? "无数据 · 这家客户的电脑还没上报过使用统计" : "还没到")),
+            { class: ["funnel-step", at ? "done" : stuck ? "stuck" : cur ? "current" : "later"], title: k === "task_done_first_at" && !at && evNote ? evNote : undefined },
+            h("span", { class: `dot tone-${at ? "ok" : stuck ? "warn" : cur ? "info" : "neutral"}`, "aria-hidden": "true" }),
+            h("div", { class: "cell-2" }, h("b", {}, label2), h("small", {}, at ? fmt.date(at) : stuck ? `卡在这一步 · ${act}` : unknown ? "无数据 · 这家客户的电脑还没上报过使用统计" : cur ? going(k) : "还没到")),
           );
         }),
       ),
