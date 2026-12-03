@@ -4,7 +4,7 @@
  * 第 26 批（评审 U2-21）：说明超过 20 字的改成居中的对话框（标题“{label}？”，正文是后果），不再把长句塞进表格行；
  * 放弃按钮缺省“取消”（原来“不了”）；危险操作的确认按钮红色实心，和放弃按钮分得开；默认焦点在放弃上，Esc 放弃。
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Modal } from "./Modal.tsx";
 
 /** 行内确认的说明上限（字）；更长的用对话框。 */
@@ -24,6 +24,8 @@ export function ConfirmButton(p: {
   /** 第一下的按钮样式（缺省红字描边）；只有不属于危险操作的确认（例如发布）才换样式。 */
   className?: string;
   danger?: boolean;
+  /** 对话框里接在说明后面的内容（第 76 批第三轮评分 N1-1：要逐位对照的号码直接放进框里，不用关框回表格看）。行内确认不显示。 */
+  detail?: ReactNode;
 }) {
   const [asking, setAsking] = useState(false);
   const danger = p.danger ?? true;
@@ -59,6 +61,7 @@ export function ConfirmButton(p: {
         </button>
         <Modal title={`${p.label.replace(/[…?？]+$/, "")}？`} onClose={() => setAsking(false)}>
           <p className="confirm-dialog-q">{p.question}</p>
+          {p.detail}
           <div className="modal-actions">
             {keep}
             {confirm}

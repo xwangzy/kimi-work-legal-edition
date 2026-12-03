@@ -594,6 +594,7 @@ function LoginForm(p: {
           phone={p.phone}
           setPhone={(v) => {
             p.setPhone(v);
+            setPendingOther(false);
             if (unreg) {
               setUnreg(false);
               p.setErr("");
@@ -612,22 +613,26 @@ function LoginForm(p: {
         <>
           <label className="field">
             <span>{p.meta?.password_by_phone ? "手机号或邮箱" : "邮箱"}</span>
-            <input className="auth-input" type={p.meta?.password_by_phone ? "text" : "email"} value={p.email} onChange={(e) => (lm.lock(), p.setEmail(e.target.value))} autoComplete="username" autoFocus spellCheck={false} placeholder={p.meta?.password_by_phone ? "手机号或邮箱" : "请输入邮箱"} />
+            <input className="auth-input" type={p.meta?.password_by_phone ? "text" : "email"} value={p.email} onChange={(e) => (lm.lock(), setPendingOther(false), p.setEmail(e.target.value))} autoComplete="username" autoFocus spellCheck={false} placeholder={p.meta?.password_by_phone ? "手机号或邮箱" : "请输入邮箱"} />
           </label>
-          <PasswordField label="密码" value={pw} onChange={(v) => (lm.lock(), setPw(v))} placeholder="请输入密码" />
+          <PasswordField label="密码" value={pw} onChange={(v) => (lm.lock(), setPendingOther(false), setPw(v))} placeholder="请输入密码" />
         </>
       )}
-      {p.err && (
-        <p className="activate-error" role="alert">
-          {p.err}
-        </p>
-      )}
+      {/* 第 76 批第三轮评分 9-5：“别人的申请待批准”不是错误——中性提示；下一步“留给他本人，用这个账号继续”做主按钮并获得焦点，原“登录”收起（改了账号或密码再恢复） */}
+      {p.err &&
+        (pendingOther ? (
+          <p className="activate-notice" role="status">
+            {p.err}
+          </p>
+        ) : (
+          <p className="activate-error" role="alert">
+            {p.err}
+          </p>
+        ))}
       {pendingOther && (
-        <div className="auth-unreg">
-          <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void abandon()}>
-            把那个申请留给他本人，用这个账号继续
-          </button>
-        </div>
+        <button type="button" className="btn-primary activate-submit" autoFocus disabled={busy} onClick={() => void abandon()}>
+          {busy ? "正在继续…" : "把那个申请留给他本人，用这个账号继续"}
+        </button>
       )}
       {unreg && (
         <div className="auth-unreg">
@@ -644,9 +649,11 @@ function LoginForm(p: {
           )}
         </div>
       )}
-      <button type="submit" className="btn-primary activate-submit" disabled={!ready || busy}>
-        {busy ? "正在登录…" : "登录"}
-      </button>
+      {!pendingOther && (
+        <button type="submit" className="btn-primary activate-submit" disabled={!ready || busy}>
+          {busy ? "正在登录…" : "登录"}
+        </button>
+      )}
       <div className="auth-links">
         <span>
           还没有账号？
@@ -1171,14 +1178,13 @@ function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status
       <div className="activate-checkcode" aria-label="入组核对码">
         {status.check_code}
       </div>
-      {note && (
-        <p className={rejected ? "activate-error" : "muted"} role="status">
-          {note}
-        </p>
-      )}
+      {/* 第 76 批第三轮评分 9-7：结果行预留一行高度，“还在等批准”出现时按钮不下移；9-6：回到等待页时焦点落在“现在查一下” */}
+      <p className={`activate-note-slot ${rejected ? "activate-error" : "muted"}`} role="status">
+        {note}
+      </p>
       <div className="activate-actions">
         {!rejected && (
-          <button className="btn-primary" disabled={busy} onClick={() => void check(true)}>
+          <button className="btn-primary" autoFocus disabled={busy} onClick={() => void check(true)}>
             {busy ? "正在查询…" : "现在查一下"}
           </button>
         )}

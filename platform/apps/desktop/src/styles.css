@@ -271,6 +271,8 @@ button.card:hover { border-color: var(--border-hover); background: var(--bg-hove
 .btn-danger-solid:hover:not(:disabled) { background: var(--status-danger-strong); border-color: var(--status-danger-strong); }
 .btn-danger-solid.btn-sm { padding: 4px 10px; }
 .confirm-dialog-q { margin: 0; line-height: 1.7; }
+/* 第 76 批第三轮评分 N1-1：确认框里直接给出要逐位对照的号码 */
+.confirm-dialog-code { margin: var(--sp-3) 0 0; font-family: var(--font-mono); font-size: 22px; letter-spacing: 0.08em; color: var(--text-primary); }
 /* 第 70 批（V44，全库统一）：文字链不再用蓝色——黑字 + 浅灰下划线，悬停时下划线变实（独立评审第 69 批：蓝色链接打破单色体系）。
    各处另有写法的（灰字、无下划线）在各自的样式里覆盖 */
 .btn-link { background: none; border: 0; color: var(--text-primary); padding: 0 4px; text-decoration: underline; text-decoration-color: var(--border-hover); text-decoration-thickness: 1px; text-underline-offset: 3px; }

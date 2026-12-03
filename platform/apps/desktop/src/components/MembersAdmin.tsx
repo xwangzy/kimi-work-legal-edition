@@ -3,7 +3,7 @@
  * 邀请：填姓名与角色 → 生成一次性邀请码（只显示这一次）→ 经微信或当面交给同事。
  * 批准：同事在新装的客户端输入邀请码后，这里出现待批准申请；请对方念出他屏幕上的 12 位数字，与这里一致再批准。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, members, type RosterMember } from "../api.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { dayTime, fmtTime } from "../lib/labels.ts";
@@ -178,6 +178,15 @@ export function MembersAdmin() {
  * （姓名 + 灰字电脑名）；核对说明只在列头与表下一句；接收共享的申请不显示号码，填进本行由这台电脑逐位核对。
  */
 export function JoinRequestTable({ requests, act, relay = null }: { requests: any[]; act: RowAct; relay?: boolean | (() => Promise<boolean | null>) | null }) {
+  // 第 76 批第三轮评分 N1-2：批准 / 拒绝成功即移除这一行（原来要等重新读取，约 3 秒内“已批准”与仍可点的按钮同屏）
+  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
+  const settle = (id: string, fn: () => Promise<unknown>) => async () => {
+    const out = await fn();
+    setGone((g) => new Set(g).add(id));
+    return out;
+  };
+  const codeBox = (code: unknown) => (code ? <p className="confirm-dialog-code" aria-label="入组核对码">{String(code)}</p> : null);
+  const rows = requests.filter((r) => !gone.has(r.id));
   return (
     <>
       <table className="members-table join-table">
@@ -196,7 +205,7 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
           </tr>
         </thead>
         <tbody>
-          {requests.map((r) => (
+          {rows.map((r) => (
             <tr key={r.id}>
               <td className="join-who">
                 <div className="join-name">{r.name ?? (r.via === "account" ? (r.account_email ?? "本所成员") : "（不是在这台电脑上邀请的）")}</div>
@@ -210,10 +219,10 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
                   r.verified === false ? (
                     <span className="settings-choice">
                       <span className="activate-error">这份申请的电脑编号或角色与成员对不上，不要确认；请拒绝，并联系 Kimi Work 客服</span>
-                      <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这份申请？对方可以重新申请。" confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), rejectedText(r))} />
+                      <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这份申请？对方可以重新申请。" confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), rejectedText(r))} />
                     </span>
                   ) : (
-                    <UpgradeConfirm r={r} act={act} relay={relay} />
+                    <UpgradeConfirm r={r} act={(fn, ok, onErr) => act(settle(r.id, fn), ok, onErr)} relay={relay} />
                   )
                 ) : (
                   <span className="settings-choice join-legacy">
@@ -222,10 +231,11 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
                       ((t) => (
                         <>
                           {/* 第 76 批第二轮评分 N1：只是角色与本机记录不一致——如实写，核对后可按申请的角色批准（不再报“被改动过”） */}
-                          <span className="activate-error">{t.line}</span>
+                          {/* 第三轮评分 N1-3：这是“请核对”，不是篡改告警——提醒色，红色留给真篡改 */}
+                          <span className="join-warn">{t.line}</span>
                           <span className="join-actions">
-                            <ConfirmButton label={t.button} danger={false} className="btn-primary btn-sm" question={t.question(r.name ?? r.account_email ?? "本所成员")} confirmLabel="都已核对，批准" onConfirm={() => act(() => members.approve(r.id, undefined, r.role_mismatch.requested), `已批准${r.name ?? ""}`)} />
-                            <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这台新电脑的申请？对方可以重新登录后再申请。" confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), "已拒绝")} />
+                            <ConfirmButton label={t.button} danger={false} className="btn-primary btn-sm" question={t.question(r.name ?? r.account_email ?? "本所成员")} detail={codeBox(r.check_code)} confirmLabel="都已核对，批准" onConfirm={() => act(settle(r.id, () => members.approve(r.id, undefined, r.role_mismatch.requested)), `已批准${r.name ?? ""}`)} />
+                            <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这台新电脑的申请？对方可以重新登录后再申请。" confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), "已拒绝")} />
                           </span>
                         </>
                       ))(roleMismatchText(r.role_mismatch.requested, r.role_mismatch.local))
@@ -233,12 +243,12 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
                       <>
                         <span className="activate-error">这份申请在传送中被改动过，不要批准；请拒绝并重新发邀请，同时告知 Kimi Work 客服</span>
                         {/* 第 54 批真实联调：原来只有这句提示、没有“拒绝”按钮，管理员照提示做不了 */}
-                        <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={`拒绝${r.name ? ` ${r.name} ` : ""}的这份申请？他需要新的邀请码才能再次申请。`} confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), "已拒绝")} />
+                        <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={`拒绝${r.name ? ` ${r.name} ` : ""}的这份申请？他需要新的邀请码才能再次申请。`} confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), "已拒绝")} />
                       </>
                     ) : r.local_invite ? (
                       <span className="join-actions">
-                        <ConfirmButton label="批准" danger={false} className="btn-primary btn-sm" question={r.via === "account" ? `这是${r.name ?? r.account_email ?? "本所成员"}的账号在一台新电脑上申请加入。请先电话或当面联系本人，请他读出新电脑屏幕上的 12 位入组核对码，与这里逐位对照。号码一致吗？` : `请先电话或当面联系${r.name ?? "对方"}，请他读出屏幕上的入组核对码，与这里逐位对照。号码一致吗？`} confirmLabel="已核对一致，批准" onConfirm={() => act(() => members.approve(r.id), `已批准${r.name ?? ""}`)} />
-                        <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={r.via === "account" ? "拒绝这台新电脑的申请？对方可以重新登录后再申请。" : `拒绝${r.name ? ` ${r.name} ` : ""}的申请？他需要新的邀请码才能再次申请。`} confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), "已拒绝")} />
+                        <ConfirmButton label="批准" danger={false} className="btn-primary btn-sm" question={r.via === "account" ? `这是${r.name ?? r.account_email ?? "本所成员"}的账号在一台新电脑上申请加入。请先电话或当面联系本人，请他读出新电脑屏幕上的 12 位入组核对码，与这里逐位对照。号码一致吗？` : `请先电话或当面联系${r.name ?? "对方"}，请他读出屏幕上的入组核对码，与这里逐位对照。号码一致吗？`} detail={codeBox(r.check_code)} confirmLabel="已核对一致，批准" onConfirm={() => act(settle(r.id, () => members.approve(r.id)), `已批准${r.name ?? ""}`)} />
+                        <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={r.via === "account" ? "拒绝这台新电脑的申请？对方可以重新登录后再申请。" : `拒绝${r.name ? ` ${r.name} ` : ""}的申请？他需要新的邀请码才能再次申请。`} confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), "已拒绝")} />
                       </span>
                     ) : (
                       <span className="muted">请在发出邀请的电脑上处理</span>
@@ -323,6 +333,11 @@ export function PendingDevices() {
   const [data, setData] = useState<any | null>(null);
   const [err, setErr] = useState("");
   const [done, setDone] = useState<{ tone: "ok" | "rejected" | "error"; text: string } | null>(null);
+  // 第 76 批第三轮评分 N1-5：处理完那一行随即移除，焦点不能落到 body——放到结果句上（读屏也读到）
+  const doneRef = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    if (done) doneRef.current?.focus();
+  }, [done]);
   // 设计评分第四轮：确认结果按“所内是否已开通同事之间同步”写（与成员团队页同一口径）
   const [relay, setRelay] = useState<boolean | null>(null);
   useEffect(() => {
@@ -375,7 +390,7 @@ export function PendingDevices() {
     <div className="team-pending">
       <p className="team-pending-lead">成员申请接收团队共享事项后，在这里确认他的电脑。</p>
       {done && (
-        <p className={`join-done is-${done.tone}`} role="status">
+        <p ref={doneRef} tabIndex={-1} className={`join-done is-${done.tone}`} role="status">
           {done.tone === "ok" ? <span className="join-done-icon">{Icon.check()}</span> : done.tone === "rejected" ? <span className="join-done-icon is-rejected">{Icon.x()}</span> : null}
           {done.text}
         </p>

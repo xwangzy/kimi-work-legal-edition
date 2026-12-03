@@ -535,12 +535,28 @@ function UserCard(props: {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [logoutMsg, setLogoutMsg] = useState("");
   const ref = useRef<HTMLDivElement>(null);
+  // 第 76 批第三轮评分 2-5：取消退出确认后焦点回“退出登录”菜单项；Esc 关菜单时回头像按钮（原来都落到 body）
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const logoutRowRef = useRef<HTMLButtonElement>(null);
+  const backToLogoutRow = useRef(false);
+  useEffect(() => {
+    if (!confirmLogout && backToLogoutRow.current) {
+      backToLogoutRow.current = false;
+      logoutRowRef.current?.focus();
+    }
+  }, [confirmLogout]);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const active = document.activeElement;
+      const wasInside = !active || active === document.body || !!ref.current?.contains(active);
+      setOpen(false);
+      if (wasInside) triggerRef.current?.focus();
+    };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", esc);
     return () => {
@@ -711,14 +727,21 @@ function UserCard(props: {
                   退出登录
                 </button>
                 {/* 第 76 批第二轮评分 2-3：确认条替换了打开它的菜单项，焦点原来落到 body——放到“取消”（较安全的一项） */}
-                <button className="btn-ghost btn-sm" autoFocus onClick={() => setConfirmLogout(false)}>
+                <button
+                  className="btn-ghost btn-sm"
+                  autoFocus
+                  onClick={() => {
+                    backToLogoutRow.current = true;
+                    setConfirmLogout(false);
+                  }}
+                >
                   取消
                 </button>
               </div>
               {logoutMsg && <p className="user-menu-err" role="alert">{logoutMsg}</p>}
             </div>
           ) : (
-            <button className="menu-row" role="menuitem" onClick={() => setConfirmLogout(true)}>
+            <button ref={logoutRowRef} className="menu-row" role="menuitem" onClick={() => setConfirmLogout(true)}>
               <span className="nav-icon">{Icon.logout()}</span>
               <span className="menu-row-text">退出登录</span>
             </button>
@@ -726,6 +749,7 @@ function UserCard(props: {
         </div>
       )}
       <button
+        ref={triggerRef}
         className={`sidebar-foot${open || props.settingsActive ? " active" : ""}`}
         onClick={() => {
           if (!open) props.onOpen();

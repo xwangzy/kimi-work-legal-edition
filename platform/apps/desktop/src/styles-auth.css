@@ -263,3 +263,6 @@ button.auth-device-row.off { cursor: default; }
 /* 第 74 批 FX9（设计评分 P16）：离开团队后的重新登录页——谁做的一句 + “你的去处”“团队资料”各一行 */
 .auth-leave p { margin: 0 0 4px; }
 .auth-leave p:last-child { margin-bottom: 0; }
+
+/* 第 76 批第三轮评分 9-7：等批准页的结果行预留一行高度（“还在等批准”出现时按钮不跳） */
+.activate-note-slot { min-height: 1.6em; margin: 0; }

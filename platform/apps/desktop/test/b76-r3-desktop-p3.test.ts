@@ -1,0 +1,69 @@
+/**
+ * 第 76 批第三轮律师端评分（报告 24）的 P3：
+ * - 2-5 头像菜单：取消退出确认后焦点回“退出登录”菜单项；Esc 关菜单时回头像按钮。
+ * - 2-4′ 账号面板未登录说明与 loginRequiredText 同一口径（事项、文件和成果都保留在本机）。
+ * - 9-5 D-351“别人的申请待批准”：说明不按错误呈现；“把那个申请留给他本人，用这个账号继续”是主按钮并取得焦点，原“登录”收起。
+ * - 9-6 / 9-7 等批准页：“现在查一下”取得焦点；结果行预留位置，按钮不下移。
+ * - N1-1～N1-5 电脑待确认：确认框里显示 12 位核对码；处理成功即移除该行；角色不一致用提醒色；处理后焦点到结果句。
+ *   N1-4 申请人的邮箱与成员表同一口径打码（云端列出申请时打码，见 kernel b44-account 用例）。
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const code = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
+
+test("2-5：取消退出确认 → 焦点回“退出登录”；Esc 关菜单 → 焦点回头像按钮", () => {
+  const src = code("components/Sidebar.tsx");
+  assert.match(src, /<button ref=\{logoutRowRef\} className="menu-row" role="menuitem" onClick=\{\(\) => setConfirmLogout\(true\)\}>/);
+  assert.match(src, /backToLogoutRow\.current = true;\s*setConfirmLogout\(false\);/);
+  assert.match(src, /if \(!confirmLogout && backToLogoutRow\.current\) \{\s*backToLogoutRow\.current = false;\s*logoutRowRef\.current\?\.focus\(\);/);
+  assert.match(src, /setOpen\(false\);\s*if \(wasInside\) triggerRef\.current\?\.focus\(\);/);
+  assert.match(src, /<button\s+ref=\{triggerRef\}\s+className=\{`sidebar-foot/);
+});
+
+test("2-4′：账号面板未登录说明不再写“照常可用”", () => {
+  const src = code("components/AccountPanel.tsx");
+  assert.doesNotMatch(src, /本机的事项和文件照常可用/);
+  assert.match(src, /登录后才能使用 AI；事项、文件和成果都保留在本机。/);
+});
+
+test("9-5：“别人的申请待批准”时说明用提醒样式、继续按钮为主按钮并取得焦点，“登录”收起；改输入即回到普通登录", () => {
+  const src = code("pages/Activate.tsx");
+  assert.match(src, /<button type="button" className="btn-primary activate-submit" autoFocus disabled=\{busy\} onClick=\{\(\) => void abandon\(\)\}>\s*\{busy \? "正在继续…" : "把那个申请留给他本人，用这个账号继续"\}/);
+  assert.match(src, /\{!pendingOther && \(/, "有待处理的别人申请时不再显示“登录”主按钮");
+  assert.match(src, /pendingOther \? \(\s*<p className="activate-notice" role="status">/, "说明不按错误（role=alert）呈现");
+  assert.ok((src.match(/setPendingOther\(false\)/g) ?? []).length >= 3, "改邮箱 / 密码 / 手机号即回到普通登录");
+});
+
+test("9-6 / 9-7：等批准页“现在查一下”取得焦点；结果行始终占位", () => {
+  const src = code("pages/Activate.tsx");
+  const wait = src.slice(src.indexOf("function WaitApproval("));
+  assert.match(wait, /<p className=\{`activate-note-slot \$\{rejected \? "activate-error" : "muted"\}`\} role="status">\s*\{note\}\s*<\/p>/);
+  assert.match(wait, /<button className="btn-primary" autoFocus disabled=\{busy\} onClick=\{\(\) => void check\(true\)\}>\s*\{busy \? "正在查询…" : "现在查一下"\}/);
+  assert.match(code("styles-auth.css"), /\.activate-note-slot \{ min-height: 1\.6em; margin: 0; \}/);
+});
+
+test("N1-1～N1-5：确认框显示核对码；处理成功即移除该行；角色不一致用提醒色；结果句取得焦点", () => {
+  const cb = code("components/ConfirmButton.tsx");
+  assert.match(cb, /detail\?: ReactNode;/);
+  assert.match(cb, /<p className="confirm-dialog-q">\{p\.question\}<\/p>\s*\{p\.detail\}/);
+  const src = code("components/MembersAdmin.tsx");
+  const table = src.slice(src.indexOf("export function JoinRequestTable("), src.indexOf("function deviceWord("));
+  // N1-1：两种批准确认框都带核对码
+  assert.equal((table.match(/detail=\{codeBox\(r\.check_code\)\}/g) ?? []).length, 2);
+  assert.match(table, /<p className="confirm-dialog-code" aria-label="入组核对码">/);
+  // N1-2：所有批准 / 拒绝都经 settle（成功后加入 gone、过滤掉该行），升级确认也一样
+  assert.match(table, /const rows = requests\.filter\(\(r\) => !gone\.has\(r\.id\)\);/);
+  assert.match(table, /\{rows\.map\(\(r\) => \(/);
+  assert.doesNotMatch(table, /act\(\(\) => members\.(approve|reject)\(/, "不再有绕过 settle 的批准 / 拒绝");
+  assert.match(table, /<UpgradeConfirm r=\{r\} act=\{\(fn, ok, onErr\) => act\(settle\(r\.id, fn\), ok, onErr\)\}/);
+  // N1-3：角色不一致是提醒色，真篡改仍是红色
+  assert.match(table, /<span className="join-warn">\{t\.line\}<\/span>/);
+  assert.match(table, /<span className="activate-error">这份申请在传送中被改动过/);
+  assert.match(code("styles-team.css"), /\.join-warn \{ color: var\(--status-warning-text\);/);
+  // N1-5：结果句可取得焦点，出现即聚焦
+  assert.match(src, /<p ref=\{doneRef\} tabIndex=\{-1\} className=\{`join-done is-\$\{done\.tone\}`\} role="status">/);
+  assert.match(src, /if \(done\) doneRef\.current\?\.focus\(\);/);
+});

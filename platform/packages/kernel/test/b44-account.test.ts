@@ -142,7 +142,7 @@ test("同一账号第二台电脑：设备上限（试用 1 台）→ 调到 2 �
   assert.ok(jr, JSON.stringify(list.join_requests));
   assert.equal(jr.check_code, jb.check_code);
   assert.equal(jr.verified, true);
-  assert.equal(jr.account_email, "zhao@example.cn");
+  assert.equal(jr.account_email, "z***@example.cn", "第 76 批：与成员表同一口径，管理员只看打码邮箱");
   await a.invoke("members.approve", { join_request_id: jr.id });
   const rb = nextRestart(b);
   const chk = (await b.invoke("onboarding.check")) as any;

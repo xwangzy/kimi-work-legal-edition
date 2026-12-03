@@ -6917,7 +6917,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           }
           const r = t.activations.get(x.activation_id);
           const acc = r?.via_account ? accounts.get(r.via_account) : undefined;
-          return { id: x.id, activation_id: x.activation_id, member_slug: x.member_slug, role: x.role, device_id: x.device_id, sign_pub: x.sign_pub, enc_pub: x.enc_pub, created_at: x.created_at, mac: x.mac ?? null, via: r?.via_account ? "account" : "invitation", account: acc ? { email: emailOf(acc), name: acc.name } : null };
+          // 第 76 批第三轮评分 N1-4：与成员表同一口径（安全审查 P2-4：团队管理员只看打码邮箱）；核对靠本人读出的 12 位核对码，不靠邮箱
+          return { id: x.id, activation_id: x.activation_id, member_slug: x.member_slug, role: x.role, device_id: x.device_id, sign_pub: x.sign_pub, enc_pub: x.enc_pub, created_at: x.created_at, mac: x.mac ?? null, via: r?.via_account ? "account" : "invitation", account: acc ? { email: maskEmail(emailOf(acc)), name: acc.name } : null };
         });
       return sendRaw(res, 200, { ok: true, join_requests: list });
     }

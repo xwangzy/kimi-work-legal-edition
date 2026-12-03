@@ -268,3 +268,7 @@
 .ws-left-note-short .btn-link { flex: none; }
 .shell-notice-slot:empty { display: none; }
 .ws-left-banner { margin: var(--sp-3) var(--sp-4) 0; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+/* 第 76 批第三轮评分 N1-3：角色不一致是“请核对”，提醒色；红色留给真篡改 */
+.join-warn { color: var(--status-warning-text); font-size: var(--fs-body); line-height: 1.6; }
+/* N1-5：处理结果句接收焦点（鼠标操作时不画焦点环） */
+.join-done:focus:not(:focus-visible) { outline: none; }
