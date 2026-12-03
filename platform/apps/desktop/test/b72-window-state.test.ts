@@ -14,14 +14,18 @@ const ws = require("../electron/window-state.cjs");
 
 const WA = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 
-test("初始尺寸：工作区 82%×86%，夹在 960～1440 × 640～900，且不超过工作区；居中", () => {
-  // 1080p / 150%（逻辑工作区约 1280×672）：原来固定 1440×900、最小 1080×700，都比工作区大 → 被系统压成“铺满”
+test("初始尺寸（第 75 批 D-333）：工作区 90%×92%（小工作区 94%×94%），夹在 960～1440 × 640～900，且不超过工作区；居中、窗口化", () => {
+  // 1080p / 150%（逻辑工作区约 1280×672）：小工作区，94% → 1203×632 → 高夹到 640；不铺满
   const b150 = ws.initialBounds(WA(0, 0, 1280, 672));
-  assert.deepEqual([b150.width, b150.height], [1050, 640]);
-  assert.ok(b150.width <= 1280 && b150.height <= 672);
-  assert.deepEqual([b150.x, b150.y], [115, 16], "居中");
-  // 1080p / 125%（约 1536×816）
-  assert.deepEqual([ws.initialBounds(WA(0, 0, 1536, 816)).width, ws.initialBounds(WA(0, 0, 1536, 816)).height], [1260, 702]);
+  assert.deepEqual([b150.width, b150.height], [1203, 640]);
+  assert.ok(b150.width < 1280 && b150.height < 672, "仍是窗口化，不铺满");
+  assert.deepEqual([b150.x, b150.y], [39, 16], "居中");
+  // 1080p / 125%（约 1536×816）：原来 1260×702，逻辑视口比 Mac 常见的 1417×869 小得多
+  assert.deepEqual([ws.initialBounds(WA(0, 0, 1536, 816)).width, ws.initialBounds(WA(0, 0, 1536, 816)).height], [1382, 751]);
+  // Mac 14 寸（工作区约 1512×912）
+  assert.deepEqual([ws.initialBounds(WA(0, 33, 1512, 912)).width, ws.initialBounds(WA(0, 33, 1512, 912)).height], [1361, 839]);
+  assert.equal(ws.compactArea(WA(0, 0, 1366, 728)), true);
+  assert.equal(ws.compactArea(WA(0, 0, 1536, 816)), false);
   // 大屏：封顶 1440×900
   const big = ws.initialBounds(WA(0, 25, 2560, 1415));
   assert.deepEqual([big.width, big.height], [1440, 900]);
@@ -51,17 +55,22 @@ test("相交判定与恢复：与某屏工作区相交 ≥ 一半才用保存的
   // 一半以上在屏内但尺寸比屏大 → 不夹成满屏，回到按比例的初始尺寸居中
   const big = ws.restoreBounds({ x: 0, y: 0, width: 2000, height: 1200 }, [main], main);
   assert.deepEqual(big.bounds, ws.initialBounds(main));
-  // 第 72 批 Windows 实机：100% 下记住 1440×888（240,72），换到 150%（逻辑工作区 1280×688）→ 不铺满，按比例 1050×640 居中
+  // 第 72 批 Windows 实机：100% 下记住 1440×888（240,72），换到 150%（逻辑工作区 1280×688）→ 不铺满，按比例居中（第 75 批起 1203×647）
   const hi = { ...WA(0, 0, 1280, 688), scaleFactor: 1.5 };
   const at150 = ws.restoreBounds({ x: 240, y: 72, width: 1440, height: 888, maximized: false, scale: 1 }, [hi], hi);
   assert.deepEqual(at150.bounds, ws.initialBounds(hi));
-  assert.deepEqual(at150.bounds, { x: 115, y: 24, width: 1050, height: 640 });
+  assert.deepEqual(at150.bounds, { x: 39, y: 21, width: 1203, height: 647 });
   assert.notDeepEqual(at150.bounds, { x: 0, y: 0, width: 1280, height: 688 });
   // 150% 下记住 1050×640（115,24），回到 100%（1920×1032）→ 按比例的初始尺寸居中（不停在左上角，也不永久变小）
   const lo = { ...WA(0, 0, 1920, 1032), scaleFactor: 1 };
   const back = ws.restoreBounds({ x: 115, y: 24, width: 1050, height: 640, maximized: false, scale: 1.5 }, [lo], lo);
   assert.deepEqual(back.bounds, ws.initialBounds(lo));
-  assert.deepEqual(back.bounds, { x: 240, y: 72, width: 1440, height: 888 });
+  assert.deepEqual(back.bounds, { x: 240, y: 66, width: 1440, height: 900 });
+  // 第 75 批升级：旧版（82%×86%）算出、没拖过的缺省尺寸换成新缺省；拖过的照旧；新版写过的（v: 2）照旧
+  const w125 = { ...WA(0, 0, 1536, 816), scaleFactor: 1.25 };
+  assert.deepEqual(ws.restoreBounds({ x: 138, y: 57, width: 1260, height: 702, scale: 1.25 }, [w125], w125).bounds, ws.initialBounds(w125));
+  assert.deepEqual(ws.restoreBounds({ x: 100, y: 40, width: 1300, height: 720, scale: 1.25 }, [w125], w125).bounds, { x: 100, y: 40, width: 1300, height: 720 });
+  assert.deepEqual(ws.restoreBounds({ x: 138, y: 57, width: 1260, height: 702, scale: 1.25, v: 2 }, [w125], w125).bounds, { x: 138, y: 57, width: 1260, height: 702 });
   // 同一缩放比例：按记住的位置恢复（不重新居中）
   const same = ws.restoreBounds({ x: 100, y: 50, width: 1200, height: 800, scale: 1 }, [lo], lo);
   assert.deepEqual(same.bounds, { x: 100, y: 50, width: 1200, height: 800 });
@@ -95,12 +104,12 @@ test("记忆：resize / move / maximize 防抖写 window-state.json；最大化�
   win.emit("resize");
   win.emit("move");
   await new Promise((r) => setTimeout(r, 60));
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { x: 30, y: 40, width: 1100, height: 700, maximized: false, scale: 1.25 });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { x: 30, y: 40, width: 1100, height: 700, maximized: false, v: 2, scale: 1.25 });
   // 最大化：记标记，不把满屏尺寸当成还原尺寸
   win.max = true;
   win.b = { x: 0, y: 0, width: 1440, height: 875 };
   win.emit("close");
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { x: 30, y: 40, width: 1100, height: 700, maximized: true, scale: 1.25 });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { x: 30, y: 40, width: 1100, height: 700, maximized: true, v: 2, scale: 1.25 });
   assert.deepEqual(ws.readState(join(dir, "nope.json")), null);
 });
 

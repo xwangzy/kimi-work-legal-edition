@@ -1,0 +1,32 @@
+/*
+ * 版式密度按可用高度分档（第 75 批，D-333）。两端同一套 CSS，不按平台分支。
+ *
+ * 根因：同一版式按 CSS 像素固定，Mac 常见逻辑视口约 1417×869，Windows 1080p 在 125% / 150% 缩放下只有约 1266×716 / 1053×643，
+ * 首屏（字标 52px + 10vh 顶距 + 大间距）放不下输入框以下的内容，于是 Windows 显得“大、挤”。
+ * 处理：窗口按工作区比例放大（electron/window-state.cjs）；版式只在可用高度不够时收紧间距与字标，正文字号、行高、点击区不变（可读性优先）。
+ * Mac 窗口拖小时同样生效。主入口最后引入（main.tsx），层叠在各页样式之后。
+ */
+
+/* 第一档：可用高度 < 820（Windows 125%、Mac 小窗口） */
+@media (max-height: 819.98px) {
+  .home-center { padding-top: 6vh; padding-bottom: var(--sp-5); }
+  .home-wordmark { margin-bottom: var(--sp-5); }
+  .home-wordmark-svg { height: 44px; }
+  .home-scenes { margin-top: var(--sp-5); }
+  .scene-row { padding-top: 8px; padding-bottom: 8px; }
+  .main { padding-top: 28px; padding-bottom: 36px; }
+}
+
+/* 第二档：可用高度 < 740（Windows 150%、1366×768 笔记本） */
+@media (max-height: 739.98px) {
+  .home-center { padding-top: 3vh; padding-bottom: var(--sp-4); }
+  .home-wordmark { margin-bottom: var(--sp-4); }
+  .home-wordmark-svg { height: 38px; }
+  .home .composer textarea { min-height: 44px; }
+  .home-scenes { margin-top: var(--sp-4); }
+  .home-scenes .scene-chips { margin-bottom: var(--sp-2); }
+  .scene-row { padding-top: 6px; padding-bottom: 6px; }
+  .top-notice { margin-top: var(--sp-2); }
+  .main { padding-top: 20px; padding-bottom: 28px; }
+  .review-preview .sp-frame { min-height: 480px; }
+}
