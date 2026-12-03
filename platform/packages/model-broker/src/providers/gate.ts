@@ -199,10 +199,14 @@ export function createGateProvider(t: GateTransport): GateProvider {
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
         let buf = "";
+        let ended = false;
         try {
           for (;;) {
             const { done, value } = await reader.read();
-            if (done) break;
+            if (done) {
+              ended = true;
+              break;
+            }
             buf += decoder.decode(value, { stream: true });
             const lines = buf.split("\n");
             buf = lines.pop() ?? "";
@@ -222,6 +226,10 @@ export function createGateProvider(t: GateTransport): GateProvider {
             }
           }
         } finally {
+          // 第 75 批（A3 真实栈发现）：下游提前结束（律师点“停止”、abortableChunks 调用 return()）时关闭闸门连接。
+          // 原先只交出用量、不取消读取，连接一直开着：闸门与网关看不到断开，上游把整段回答生成完，网关按完整作答（outcome ok）结算。
+          // 取消后闸门中止上游请求，网关按“客户端断开”（client_gone）结算：读上游至多 drainMs 取真实用量，不算有效使用。
+          if (!ended) void reader.cancel().catch(() => {});
           usageResolve(captured);
         }
       }

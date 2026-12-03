@@ -19,6 +19,8 @@ const socket = join(dir, "gate.sock");
 let hits = 0;
 const seen: { path: string; auth: string; body: any }[] = [];
 let mode: "ok" | "deny" | "busy" = "ok";
+/** 流式响应的连接已关闭的请求（按 x-kwl-client-idempotency；第 75 批：下游提前结束时要关闭闸门连接）。 */
+const streamClosed = new Set<string>();
 const srv: Server = createServer((req, res) => {
   hits += 1;
   let body = "";
@@ -43,7 +45,11 @@ const srv: Server = createServer((req, res) => {
         if (res.destroyed) return clearInterval(t);
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: `片段${i++}` }, finish_reason: null }] })}\n\n`);
       }, 30);
-      res.on("close", () => clearInterval(t));
+      const idem = String(req.headers["x-kwl-client-idempotency"] ?? "");
+      res.on("close", () => {
+        clearInterval(t);
+        streamClosed.add(idem);
+      });
       return;
     }
     res.writeHead(200, { "content-type": "application/json", "x-kwl-gate-request-id": "kwlg_req_1" });
@@ -122,4 +128,19 @@ test("N-01 中止：已中止的请求不发往闸门；在途流被中止后迭
     })(),
   );
   assert.ok(Date.now() - t0 < 3_000, "中止后流立即结束");
+});
+
+test("第 75 批：下游提前结束（没有中止信号，只是不再读）时关闭闸门连接——不再让上游把整段回答生成完、按完整回答计费", async () => {
+  mode = "ok";
+  const s = await provider.chatStream(route, { model: "legal/k3", messages: [] }, { nonce: "n", clientIdempotencyId: "early-stop-1", task });
+  let n = 0;
+  for await (const _c of s.chunks) {
+    n += 1;
+    if (n === 2) break;
+  }
+  const t0 = Date.now();
+  while (!streamClosed.has("early-stop-1") && Date.now() - t0 < 2_000) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(streamClosed.has("early-stop-1"), "闸门那一端看到这条请求的连接关闭（修前一直开着，服务端照常往下写）");
+  // 读到的用量照常交出（没有 usage 行时为空用量），不挂起
+  assert.ok(await Promise.race([s.finalUsage.then(() => true), new Promise((r) => setTimeout(() => r(false), 1_000))]), "finalUsage 已交出");
 });

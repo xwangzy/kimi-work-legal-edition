@@ -1058,7 +1058,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       if (route.provider === "mock") return collectStreamText(abortableChunks((await mockProvider.chatStream(route, req)).chunks, input.signal), input.onDelta, input.onReasoning);
       // 第 74 批（QB-5）：本机没有席位令牌（还没分到名额、刚分到还没取）时先立即取一次（至多等 4 秒、节流 10 秒）——管理员刚分配了名额，律师一问即可用
       if (governance.mode === "control_plane" && !governance.seatToken() && !governance.exitMode()) await controlPlaneRef.current?.seatHint({ wait: true, waitMs: 4_000 }).catch(() => false);
-      const meta = { nonce: randomUUID(), clientIdempotencyId: `qa_${randomUUID()}`, task: { tid: input.tenantId, uid: input.userId, mid: "qa", rid: input.conversationId }, routePrefix: `/q/${encodeURIComponent(input.conversationId)}` };
+      const meta = { nonce: randomUUID(), clientIdempotencyId: `qa_${randomUUID()}`, task: { tid: input.tenantId, uid: input.userId, mid: "qa", rid: input.conversationId }, routePrefix: `/q/${encodeURIComponent(input.conversationId)}`, ...(input.signal ? { signal: input.signal } : {}) };
+      // 第 75 批：停止信号也交给闸门请求本身（undici 中止即断开连接）——流正卡在等下一段时 return() 要等下一段到来才生效，信号不用等
       return collectStreamText(abortableChunks((await qaGate.chatStream(route, req, meta)).chunks, input.signal), input.onDelta, input.onReasoning);
     },
     onPartial: (streamId, text, conversationId) => broadcastRef.current?.({ type: "chat.delta", stream_id: streamId, text, ...(conversationId ? { conversation_id: conversationId } : {}) }),
