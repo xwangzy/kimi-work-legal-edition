@@ -710,7 +710,8 @@ function UserCard(props: {
                 >
                   退出登录
                 </button>
-                <button className="btn-ghost btn-sm" onClick={() => setConfirmLogout(false)}>
+                {/* 第 76 批第二轮评分 2-3：确认条替换了打开它的菜单项，焦点原来落到 body——放到“取消”（较安全的一项） */}
+                <button className="btn-ghost btn-sm" autoFocus onClick={() => setConfirmLogout(false)}>
                   取消
                 </button>
               </div>

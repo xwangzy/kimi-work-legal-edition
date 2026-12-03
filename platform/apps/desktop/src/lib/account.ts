@@ -565,7 +565,8 @@ export function loginRequiredText(reason: string | null | undefined): string {
                   : reason === "session_team_removed" || reason === "session_team_left"
                     ? "你已不在这个团队"
                   : "登录已失效";
-  return `${why}，请重新登录（本机资料照常可用，AI 暂停）`;
+  // 第 76 批第二轮评分 2-4：D-357 起要重新登录时工作区先锁定，不再说“本机资料照常可用”
+  return `${why}，请重新登录（AI 暂停；事项、文件和成果都保留在本机）`;
 }
 
 /**

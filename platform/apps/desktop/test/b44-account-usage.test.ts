@@ -69,7 +69,7 @@ test("我的电脑与登录记录：第几台、这台电脑、最近使用、�
 });
 
 test("登录失效横幅：写清 AI 暂停、本机资料照常；按原因换说法；kernel.status 与 account.status 两种形状都认", () => {
-  for (const r of [null, "session_expired", "session_required", "account_disabled", "session_member_mismatch"]) assert.match(loginRequiredText(r), /请重新登录（本机资料照常可用，AI 暂停）$/, String(r));
+  for (const r of [null, "session_expired", "session_required", "account_disabled", "session_member_mismatch"]) assert.match(loginRequiredText(r), /请重新登录（AI 暂停；事项、文件和成果都保留在本机）$/, String(r));
   assert.match(loginRequiredText("session_required"), /^你已退出登录/);
   assert.match(loginRequiredText("account_disabled"), /账号已停用/);
   assert.equal(needsLogin({ account: { login_required: true } }), true);
