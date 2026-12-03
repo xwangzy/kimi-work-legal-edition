@@ -5,6 +5,8 @@ import "./assets/fonts/fonts.css";
 import "./styles.css";
 import "./styles-window.css";
 import { App } from "./App.tsx";
+// 第 75 批（D-333）：按可用高度收紧版式密度——放在 App 之后引入，层叠在各页样式之后
+import "./styles-density.css";
 import { applyWindowChrome } from "./lib/window-chrome.ts";
 import { applyIconStroke } from "./lib/icon-stroke.ts";
 import { windowBridge } from "./api.ts";

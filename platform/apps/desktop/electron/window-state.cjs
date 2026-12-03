@@ -1,8 +1,11 @@
 /**
  * 窗口尺寸与位置（第 72 批，D-300 第 1 条）：按所在屏幕的工作区算初始尺寸、记住上次的位置 / 尺寸 / 最大化。
  *
- * - 初始：工作区约 82% × 86%，宽夹在 960～1440、高夹在 640～900，再与工作区取小；居中。
- *   1080p / 150% 缩放（逻辑工作区约 1280×672）→ 1050×578 → 夹到 1050×640（不超过 672），不再“铺满全屏”；
+ * - 初始：工作区约 90% × 92%，宽夹在 960～1440、高夹在 640～900，再与工作区取小；居中。
+ *   第 75 批（D-333）：原先 82% × 86% 让 Windows 125% / 150% 的逻辑视口只有 1260×702 / 1050×640（Mac 常见 1417×869），
+ *   同一套版式在 Windows 上显得“大、挤”。改为 90% × 92%；工作区本身就小（逻辑宽 ≤ 1366 或高 ≤ 768，如 1080p / 150%、1366×768 笔记本）时取 94% × 94%，
+ *   仍是窗口化、居中（第 72 批用户明确不要“启动即铺满”）。1080p / 125%（约 1536×816）→ 1382×751；1080p / 150%（约 1280×688）→ 1203×647。
+ *   版式另按可用高度分档收紧（styles-density.css），两端同一套 CSS；
  * - 最小：960×600，且不超过工作区（小屏或高缩放时最小尺寸本身不能把窗口撑出屏幕）；
  * - 记忆：resize / move / maximize / unmaximize 防抖写 userData/window-state.json（逻辑像素）；
  *   启动时保存的矩形与某个显示器工作区相交不足一半就不用（外接屏拔掉后窗口不会跑到屏幕外），回到居中；
@@ -18,7 +21,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const LIMITS = Object.freeze({ minW: 960, maxW: 1440, minH: 640, maxH: 900, floorW: 960, floorH: 600, ratioW: 0.82, ratioH: 0.86 });
+const LIMITS = Object.freeze({ minW: 960, maxW: 1440, minH: 640, maxH: 900, floorW: 960, floorH: 600, ratioW: 0.9, ratioH: 0.92, compactW: 1366, compactH: 768, compactRatio: 0.94 });
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const isRect = (r) => !!r && [r.x, r.y, r.width, r.height].every((n) => typeof n === "number" && Number.isFinite(n)) && r.width > 0 && r.height > 0;
@@ -28,11 +31,29 @@ function minSize(wa) {
   return { minWidth: Math.min(LIMITS.floorW, Math.floor(wa.width)), minHeight: Math.min(LIMITS.floorH, Math.floor(wa.height)) };
 }
 
-/** 初始矩形：工作区 82%×86%，夹到 960～1440 × 640～900，再不超过工作区；在工作区内居中。 */
+/** 工作区本身就小（逻辑宽 ≤ 1366 或高 ≤ 768）。 */
+function compactArea(wa) {
+  return wa.width <= LIMITS.compactW || wa.height <= LIMITS.compactH;
+}
+
+/** 初始矩形：工作区 90%×92%（小工作区 94%×94%），夹到 960～1440 × 640～900，再不超过工作区；在工作区内居中。 */
 function initialBounds(wa) {
-  const width = Math.min(clamp(Math.round(wa.width * LIMITS.ratioW), LIMITS.minW, LIMITS.maxW), Math.floor(wa.width));
-  const height = Math.min(clamp(Math.round(wa.height * LIMITS.ratioH), LIMITS.minH, LIMITS.maxH), Math.floor(wa.height));
+  const compact = compactArea(wa);
+  const rw = compact ? LIMITS.compactRatio : LIMITS.ratioW;
+  const rh = compact ? LIMITS.compactRatio : LIMITS.ratioH;
+  const width = Math.min(clamp(Math.round(wa.width * rw), LIMITS.minW, LIMITS.maxW), Math.floor(wa.width));
+  const height = Math.min(clamp(Math.round(wa.height * rh), LIMITS.minH, LIMITS.maxH), Math.floor(wa.height));
   return { x: Math.round(wa.x + (wa.width - width) / 2), y: Math.round(wa.y + (wa.height - height) / 2), width, height };
+}
+
+/**
+ * 第 75 批升级：第 72～74 批按 82% × 86% 算出、律师没拖动过的缺省尺寸（保存的宽高恰好等于旧公式的结果）视为“没选过”，
+ * 换成新的缺省尺寸；律师自己拖过的尺寸照旧记住。
+ */
+function legacyDefault(saved, wa) {
+  const width = Math.min(clamp(Math.round(wa.width * 0.82), LIMITS.minW, LIMITS.maxW), Math.floor(wa.width));
+  const height = Math.min(clamp(Math.round(wa.height * 0.86), LIMITS.minH, LIMITS.maxH), Math.floor(wa.height));
+  return saved.v !== 2 && Math.round(saved.width) === width && Math.round(saved.height) === height && !(width === Math.floor(wa.width) && height === Math.floor(wa.height));
 }
 
 /** rect 落在 area 里的面积占 rect 自身面积的比例（0～1）。 */
@@ -64,7 +85,7 @@ function restoreBounds(saved, workAreas, fallback) {
       const maximized = s.maximized === true;
       // 放不下：回到按比例的初始尺寸（不把窗口夹成整块工作区）
       const rescaled = typeof s.scale === "number" && typeof best.scaleFactor === "number" && Math.abs(s.scale - best.scaleFactor) > 0.01;
-      if (rescaled || Math.round(s.width) > Math.floor(best.width) || Math.round(s.height) > Math.floor(best.height)) {
+      if (rescaled || legacyDefault(s, best) || Math.round(s.width) > Math.floor(best.width) || Math.round(s.height) > Math.floor(best.height)) {
         return { bounds: initialBounds(best), maximized, workArea: best };
       }
       const m = minSize(best);
@@ -130,7 +151,7 @@ function attachWindowState(win, file, delayMs = 500, scaleOf = null) {
     const maximized = win.isMaximized();
     if (!maximized && !win.isMinimized() && !win.isFullScreen()) normal = win.getBounds();
     const scale = typeof scaleOf === "function" ? scaleOf() : null;
-    writeState(file, { ...normal, maximized, ...(typeof scale === "number" ? { scale } : {}) });
+    writeState(file, { ...normal, maximized, v: 2, ...(typeof scale === "number" ? { scale } : {}) });
   };
   const schedule = () => {
     if (timer) clearTimeout(timer);
@@ -143,4 +164,4 @@ function attachWindowState(win, file, delayMs = 500, scaleOf = null) {
   });
 }
 
-module.exports = { LIMITS, minSize, initialBounds, overlapRatio, restoreBounds, windowOptions, attachWindowState, scaleOfWindow, readState, writeState };
+module.exports = { LIMITS, minSize, compactArea, legacyDefault, initialBounds, overlapRatio, restoreBounds, windowOptions, attachWindowState, scaleOfWindow, readState, writeState };
