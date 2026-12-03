@@ -5865,8 +5865,19 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         enrollingAccounts.delete(a.aid);
       }
       // 等签名期间名额或编号可能已被占（另一台电脑登录、同一编号）：再判定一次，判定与写入之间不再有等待
+      // 第 76 批（独立复核 P2-5）：签名服务调用已移到锁外（R4-01），等待期间别的请求可能改了这家律所与这次登录——开头的前提全部再核一次：
+      // 会话仍是这一次、账号未换未停、会话未绑别的电脑；律所仍允许新电脑自动登记；编号未被预先吊销、仍是这个账号的下一个编号
+      const still = (() => {
+        try {
+          return sessionOf(req, true);
+        } catch {
+          return null;
+        }
+      })();
+      if (!still || still.s !== s || still.a !== a || s.device_id !== null || s.kind !== "desktop") throw new CpError(409, "session_not_enrollable", "这次登录不能用来登记新电脑：请在新电脑上重新登录");
+      if (tenantOf(a.tid) !== t || !autoEnrollReady(t)) throw new CpError(409, "device_auto_unavailable", "这个账号的新电脑需要律所管理员批准（多人律所，或云端还没开通自动登记）：请重新登录按提示申请");
       full();
-      if (t.devices.has(deviceId) || !sessionLive(s, now())) throw new CpError(409, "device_id_mismatch", "设备编号已变化：请重新登录后再试");
+      if (t.devices.has(deviceId) || t.preRevoked.has(deviceId) || nextDeviceId(t, a, PERSONAL_DEVICE_NUMBER_MAX) !== deviceId || !sessionLive(s, now())) throw new CpError(409, "device_id_mismatch", "设备编号已变化：请重新登录后再试");
       // 这家律所认的账号设备签发钥（首次自动登记时记下；之后 /v1/devices/register 按它验 account_ca 证书）
       if (!t.account_device_ca) t.account_device_ca = { kid: ca.kid, public_key_pem: ca.public_key_pem, since: iso(at) };
       const c = clientInfo(b.client);

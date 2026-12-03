@@ -109,6 +109,9 @@ export const EVENTS = {
   KERNEL_CP_SYNC: { level: "info", fields: { ms: "ms", register_ms: "ms", "docs_ms?": "ms", "seat_ms?": "ms", ok: "bool", register_ok: "bool", seat: ["accepted", "unchanged", "valid", "skipped", "rejected", "error", "none"], first: "bool", "register_code?": "ident", "activity_sent?": "int", "activity_pending?": "int" } },
   // 第 75 批（V49，A1）：这台电脑的设备签名在云端持续无效（目录里同一编号挂着别的公钥 / 证书链不上），转入“需要重新验证”；以及重新验证的结果
   KERNEL_DEVICE_REVERIFY: { level: "warn", fields: { action: ["required", "succeeded", "failed"], reason: "ident" } },
+  // 第 76 批（D-362）：本机设备证书——持有律所根的电脑自己续发（renewed / renew_failed）；云端记录已是律所根证书、本机恢复证书作废删掉（recovery_dropped）；
+  // 设备凭据在云端轮换后旧席位令牌被拒，丢掉重取（seat_refetch）
+  KERNEL_DEVICE_CERT: { level: "info", fields: { action: ["renewed", "renew_failed", "recovery_dropped", "seat_refetch"] } },
   // 第 75 批（V49）：本档案的使用统计钥读不出也写不了（这次运行不记使用统计）
   KERNEL_ACTIVITY_UNAVAILABLE: { level: "warn", fields: { ...ERR } },
   // 第 72 批：这个内核进程第一次持有有效席位令牌（AI 从此可用）；since_boot_ms = 内核进程启动以来

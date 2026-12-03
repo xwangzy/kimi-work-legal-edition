@@ -131,6 +131,18 @@ export function identityRejectionOf(codeOrMessage: string | null | undefined): s
 }
 
 /**
+ * 第 76 批（独立复核 P2-1）：控制面暂时性失败（连不上、超时、闸门重启、云端签名服务暂不可用、5xx 网关错误）。重新验证与恢复遇到这些
+ * 隔一会儿再试一次，不因一次网络抖动把刚用验证码登录的律师留在“待授权”、再收一条验证码。纯函数。
+ */
+export const TRANSIENT_CP_CODES: ReadonlySet<string> = new Set(["cp_timeout", "cp_unreachable", "gate_unavailable", "gate_shutting_down", "cp_reply_not_json", "signer_unavailable", "state_persist_failed", "control_plane_error", "http_502", "http_503", "http_504"]);
+export function isTransientCpCode(code: unknown): boolean {
+  return typeof code === "string" && TRANSIENT_CP_CODES.has(code);
+}
+
+/** 第 76 批（独立复核 P2-4）：网关 / 各服务答“这台电脑的设备凭据已在云端更新”（旧席位令牌签于凭据轮换之前）。 */
+export const CREDENTIAL_ROTATED_RE = /(?<![a-z0-9_])(?:seat_)?credential_rotated(?![a-z0-9_])/;
+
+/**
  * 刚重新登录后的宽限（毫秒）：网关的“暂停设备”名单来自控制面订阅（缺省每 30 秒刷新），重新登录后的头一段时间里网关可能还按旧名单
  * 回 seat_session_inactive——这时不把律师再踢回登录框（否则登录→被拒→再登录来回打转）。account_disabled 是控制面当场核的，不设宽限。
  */
@@ -481,6 +493,9 @@ export function controlPlaneErrorText(code: string, o: { min_version?: string | 
     case "admin_required":
     case "firm_role_required":
       return "这项操作需要律所管理员在自己的电脑上完成";
+    // 第 76 批（独立复核 P1-1）：只能在律所根签发的电脑上做的管理动作（原来落到“中软服务暂时不可用”）
+    case "firm_root_device_required":
+      return "这项操作只能在开通这个工作空间的那台电脑上进行，或由管理员在网页控制台操作";
     case "device_revoked":
       // 第 69 批（V43）：移除可能是本人在账号的另一台电脑上做的（个人账号），不一定是“律所停用”；如实说结果与还能做什么
       return "这台电脑已从这个账号移除，不能再用这个账号登录；可以登录其他账号";

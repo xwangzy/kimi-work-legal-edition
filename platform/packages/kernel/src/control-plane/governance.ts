@@ -662,6 +662,17 @@ export class FirmGovernance {
     }
   }
 
+  /**
+   * 第 76 批（独立复核 P2-4）：这台电脑的设备凭据在云端轮换了（短信恢复、重新验证换钥：min_credential_iat），之前取的席位令牌
+   * 被网关与各服务按“凭据已更新”拒——丢掉，下次同步重取（不是收回席位：不改登录状态、不提示律师）。返回是否丢了。
+   */
+  seatDroppedForCredential(): boolean {
+    if (!this.clearSeatRow()) return false;
+    this.audit("seat.dropped", "seat", this.d.userId, { by: "credential_rotated" });
+    this.notifySeatCleared();
+    return true;
+  }
+
   seatRevokedByControlPlane(): void {
     if (this.clearSeatRow()) {
       this.audit("seat.revoked", "seat", this.d.userId, { by: "control_plane" });

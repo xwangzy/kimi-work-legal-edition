@@ -53,6 +53,8 @@ export interface ControlPlaneClientDeps {
     encPublicKeyPem: string;
     read(): DeviceCertificate | null;
     save(cert: DeviceCertificate): void;
+    /** 第 76 批（D-362）：恢复证书已作废（云端这台电脑的记录已是律所根签发的证书）时删掉。 */
+    clear?(): void;
   };
   /** G0 开发形态：创始设备的律所根密钥（开通时登记根公钥用；生产为开通流程，不在联机设备上）。 */
   firmRoot?: () => { publicKeyPem: string; privateKeyPem: string } | null;
@@ -247,6 +249,8 @@ export class ControlPlaneClient {
   private last: SyncReport | null = null;
   /** 第 75 批：自上次登记成功以来，设备签名请求被云端判“签名不符”的次数。 */
   private deviceAuthMisses = 0;
+  /** 第 76 批（D-362）：云端最近一次收下的登记证书（签名值；只在内存，重启后按 registrationCandidates 的缺省顺序重新试）。 */
+  private acceptedCertSig: string | null = null;
   private running: Promise<SyncReport> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private pushing: Promise<number> | null = null;
@@ -319,7 +323,7 @@ export class ControlPlaneClient {
     return this.call(method, path, body);
   }
 
-  private async call(method: string, path: string, body?: unknown, sessionOverride?: string): Promise<CallResult> {
+  private async call(method: string, path: string, body?: unknown, sessionOverride?: string, o: { tentative?: boolean } = {}): Promise<CallResult> {
     const raw = body === undefined ? "" : JSON.stringify(body);
     const session = sessionOverride ?? this.d.sessionToken?.() ?? null;
     const headers = { ...signDeviceRequest({ method, path, body: raw, tid: this.d.tenantId, deviceId: this.d.device.deviceId, signer: this.d.device.signer, ...(this.d.now ? { now: this.d.now() } : {}) }), ...(session ? { "x-kwl-session": session } : {}) };
@@ -335,7 +339,9 @@ export class ControlPlaneClient {
       const code = (json.error as { code?: string } | undefined)?.code ?? `http_${r.status}`;
       // 第 75 批（V49，A1）：签名不符不是暂时性错误（时钟偏差、重放各有代码）——云端目录里这个编号挂着的不是本机的公钥。
       // 一次可能是并发换钥的瞬间，累计 2 次（期间没有一次登记成功）即判定；登记被拒为“同一编号换钥须重新验证 / 证书链不上”当场判定
-      if (code === "device_auth_signature_invalid" || code === "device_key_conflict" || (code === "cert_invalid" && path === "/v1/devices/register")) {
+      // 第 76 批（D-362）：登记还有下一张证书可试（tentative）时，这一张证书被拒（cert_invalid）不算设备凭据失效——由最后一次的结果判定；
+      // 其它代码（签名不符、换钥冲突）不会再试下一张，照旧当场判定
+      if (code === "device_auth_signature_invalid" || code === "device_key_conflict" || (code === "cert_invalid" && path === "/v1/devices/register" && !o.tentative)) {
         this.deviceAuthMisses += 1;
         if (code !== "device_auth_signature_invalid" || this.deviceAuthMisses >= 2) this.d.onDeviceAuthBroken?.(code);
       }
@@ -366,10 +372,10 @@ export class ControlPlaneClient {
     const v = this.d.clientVersion;
     const fb = this.d.firmBundle?.() ?? null;
     const fr = this.firmRootReport();
-    const body = { tid: this.d.tenantId, cert: this.registrationCertificate(), ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
+    const body = { tid: this.d.tenantId, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
     // 第 71 批：刚开通的创始设备（还握着认领凭据）律所根一定还没登记——直接先登记根，省掉一次注定失败的往返
     const pendingClaim = this.d.activationClaim?.() ?? null;
-    let r: CallResult = pendingClaim && this.d.firmRoot?.() ? { ok: false, error: "root_not_enrolled" } : await this.call("POST", "/v1/devices/register", body);
+    let r: CallResult = pendingClaim && this.d.firmRoot?.() ? { ok: false, error: "root_not_enrolled" } : await this.postRegister(body);
     if (!r.ok && r.error === "root_not_enrolled") {
       const root = this.d.firmRoot?.() ?? null;
       if (!root) return "root_not_enrolled";
@@ -380,7 +386,7 @@ export class ControlPlaneClient {
       if (!e.ok) {
         // 第 71 批：跳过了第一次登记、而律所根其实已登记过（上次登记后认领凭据没来得及删）——照常登记设备，成功即删掉过期的认领凭据
         if (pendingClaim) {
-          const again = await this.call("POST", "/v1/devices/register", body);
+          const again = await this.postRegister(body);
           if (again.ok) {
             this.d.onEnrolled?.();
             this.noteRegisteredSeat(again.json);
@@ -390,7 +396,7 @@ export class ControlPlaneClient {
         return `enroll:${e.error}`;
       }
       if (claim) this.d.onEnrolled?.();
-      r = await this.call("POST", "/v1/devices/register", body);
+      r = await this.postRegister(body);
     }
     if (r.ok) {
       this.deviceAuthMisses = 0;
@@ -409,8 +415,8 @@ export class ControlPlaneClient {
     const v = this.d.clientVersion;
     const fb = this.d.firmBundle?.() ?? null;
     const fr = this.firmRootReport();
-    const body = { tid: this.d.tenantId, cert: this.registrationCertificate(), ...(reverify ? { reverify: true } : {}), ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
-    const r = await this.call("POST", "/v1/devices/register", body, session);
+    const body = { tid: this.d.tenantId, ...(reverify ? { reverify: true } : {}), ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
+    const r = await this.postRegister(body, session);
     if (!r.ok) return { ok: false, code: r.error, ...(r.detail ? { detail: r.detail } : {}) };
     this.deviceAuthMisses = 0;
     this.noteRegisteredSeat(r.json);
@@ -425,8 +431,44 @@ export class ControlPlaneClient {
     return this.accountAs(token, "POST", "/v1/auth/onboarding", {});
   }
 
-  private registrationCertificate(): DeviceCertificate {
-    return this.d.cloudCredential?.read() ?? this.d.device.cert;
+  /**
+   * 第 76 批（D-362，独立复核 P1-1/P1-2）：登记时出示哪张证书、按什么顺序。原来有恢复证书就永远用它：律所根签发的电脑恢复过一次，
+   * 云端记录就一直是账号签发的证书（律所根电脑专属的管理动作全被拒）；管理员确认“可接收团队共享事项”、云端记录换成律所根证书后，
+   * 这台电脑每次登记都被 device_cert_superseded 拒，AI 静默停用。现在：本机证书是律所根签发、未过期 → 先用本机的；
+   * 否则先用恢复证书。云端收下过哪张就先用哪张（内存）。
+   */
+  private registrationCandidates(): DeviceCertificate[] {
+    const local = this.d.device.cert;
+    const recovered = this.d.cloudCredential?.read() ?? null;
+    if (!recovered || recovered.signature === local.signature) return [local];
+    if (this.acceptedCertSig === recovered.signature) return [recovered, local];
+    if (this.acceptedCertSig === local.signature) return [local, recovered];
+    const now = this.d.now?.() ?? Date.now();
+    const localUsable = local.issuer !== "account_ca" && Date.parse(local.expiresAt) > now;
+    return localUsable ? [local, recovered] : [recovered, local];
+  }
+
+  /**
+   * 第 76 批（D-362）：按 registrationCandidates 的顺序登记；只有云端按证书本身拒（cert_invalid / device_cert_superseded）才换下一张。
+   * 恢复证书被答 device_cert_superseded（云端这台电脑的记录已是律所根证书，不再收账号签发的）：恢复证书作废，删掉。
+   */
+  private async postRegister(base: Record<string, unknown>, session?: string): Promise<CallResult> {
+    let r: CallResult = { ok: false, error: "cert_missing" };
+    const certs = this.registrationCandidates();
+    for (const [i, cert] of certs.entries()) {
+      r = await this.call("POST", "/v1/devices/register", { ...base, cert }, session, { tentative: i < certs.length - 1 });
+      if (r.ok) {
+        this.acceptedCertSig = cert.signature;
+        return r;
+      }
+      const credential = this.d.cloudCredential;
+      if (r.error === "device_cert_superseded" && cert.issuer === "account_ca" && credential?.clear && credential.read()?.signature === cert.signature) {
+        credential.clear();
+        slog.event("KERNEL_DEVICE_CERT", { action: "recovery_dropped" });
+      }
+      if (r.error !== "cert_invalid" && r.error !== "device_cert_superseded") return r;
+    }
+    return r;
   }
 
   /** 已验证本人、旧凭据不能再登记时，恢复同一台设备的云端凭据。 */
@@ -455,7 +497,10 @@ export class ControlPlaneClient {
       throw Object.assign(new Error("device_recovery_reply_invalid"), { code: "device_recovery_reply_invalid" });
     }
     credential.save(updated);
+    this.acceptedCertSig = updated.signature;
     this.deviceAuthMisses = 0;
+    // 第 76 批（独立复核 P2-4）：恢复即在云端轮换了这台电脑的凭据（min_credential_iat），之前取的席位令牌各服务都按“凭据已更新”拒——丢掉，下次同步重取
+    this.d.gov.seatDroppedForCredential();
   }
 
   /** 第 75 批（S-4）：持根上报（取不到、不合格都不报，登记照常）。 */

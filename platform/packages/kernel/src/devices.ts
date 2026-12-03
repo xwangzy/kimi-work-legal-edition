@@ -501,6 +501,44 @@ export function ensureDevice(db: KernelDb, keysDir: string, identity: Identity, 
   return { deviceId, memberId: identity.userId, cert, ...splitKeys(keys) };
 }
 
+/** 第 76 批（D-362）：持有律所根的电脑在证书到期前多少毫秒起自己续发。 */
+export const DEVICE_CERT_RENEW_BEFORE_MS = 30 * 24 * 3600 * 1000;
+
+/**
+ * 第 76 批（D-362，独立复核 P1-1）：持有律所根的电脑（个人工作室、团队开通时的那台电脑）自己续发本机证书——同一编号、同一密钥、
+ * 同一成员与角色，只换签发与到期时刻（365 天），旧证书留档（device_cert_history）。到期前 30 天内或已过期时，在启动装载设备之后做。
+ * 原来证书满一年即被云端拒（cert_invalid），只能走短信恢复换成账号签发的证书，而那张证书做不了律所根电脑专属的管理动作。
+ * 不持有律所根、证书不是本机律所根签的（按签发时刻核验，不看过期）、或证书上的编号与公钥不是本机的：不动，返回 null。
+ */
+export function renewOwnDeviceCertificate(db: KernelDb, keysDir: string, device: DeviceContext, now: number = Date.now()): DeviceCertificate | null {
+  const cert = device.cert;
+  if (cert.issuer === "account_ca") return null;
+  const exp = Date.parse(cert.expiresAt);
+  if (Number.isFinite(exp) && exp - now > DEVICE_CERT_RENEW_BEFORE_MS) return null;
+  if (!existsSync(join(keysDir, "firm-root.json"))) return null;
+  let root: { publicKeyPem: string; privateKeyPem: string };
+  try {
+    root = getFirmRootPrivateKey(keysDir);
+  } catch {
+    return null;
+  }
+  const issued = Date.parse(cert.issuedAt);
+  if (!Number.isFinite(issued) || !verifyDeviceCertificate(cert, root.publicKeyPem, new Date(issued)).ok) return null;
+  if (cert.deviceId !== device.deviceId || cert.memberId !== device.memberId || cert.signPublicKeyPem !== device.keys.signPublicKeyPem || cert.encPublicKeyPem !== device.keys.encPublicKeyPem) return null;
+  const { signature: _old, ...fields } = cert;
+  const next = issueDeviceCertificate(root.privateKeyPem, {
+    ...fields,
+    certId: `cert_${device.deviceId}_${now.toString(36)}`,
+    issuedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + 365 * 24 * 3600 * 1000).toISOString(),
+  });
+  db.tx(() => {
+    archiveDeviceCert(db, device.deviceId, "rekeyed");
+    db.run(`UPDATE devices SET cert_json = ? WHERE device_id = ?`, [JSON.stringify(next), device.deviceId]);
+  });
+  return next;
+}
+
 /** 当前 tenant 密钥纪元（无记录为 1）。 */
 export function currentTenantEpoch(db: KernelDb, tenantId: string): number {
   const r = db.get<{ e: number | null }>(`SELECT MAX(epoch) AS e FROM key_epochs WHERE scope = 'tenant' AND scope_id = ?`, [tenantId]);

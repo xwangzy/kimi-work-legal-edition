@@ -33,9 +33,9 @@ import { runChildSelftest, type ChildSelftestResult } from "./services/child-sel
 import { resolveIdentity, taskTokenKey, type Identity } from "./identity.ts";
 import { startEarlyDigest } from "./egress/runtime-digest.ts";
 import { accountMetaOf, readAccountMeta, writeAccountMeta, type AccountMeta } from "./services/workspaces.ts";
-import { applyStagedJoin, applyStagedRecovery, configureSecretSealing, ensureFirmIdentity, ensureDevice, getFirmRootPrivateKey, keysDirOf, readSecretFile, writeStagedSecret } from "./devices.ts";
+import { applyStagedJoin, applyStagedRecovery, configureSecretSealing, ensureFirmIdentity, ensureDevice, getFirmRootPrivateKey, keysDirOf, readSecretFile, renewOwnDeviceCertificate, writeStagedSecret } from "./devices.ts";
 import { onboardingStateText, seatQaReason } from "./account-session.ts";
-import { accountErrorText, dropAccountSession, dropLoginRequired, maskedPhoneOrNull, modelRejectionProblem, readAccountSession, readLoginRequired, writeAccountSession, writeLoginRequired, type AccountSessionFile } from "./account-session.ts";
+import { accountErrorText, CREDENTIAL_ROTATED_RE, dropAccountSession, dropLoginRequired, maskedPhoneOrNull, modelRejectionProblem, readAccountSession, readLoginRequired, writeAccountSession, writeLoginRequired, type AccountSessionFile } from "./account-session.ts";
 import { allocateWorkspace, findProfile, listProfiles, profileScopeId, validHandoff, writeProfile, type ProfileHandoff } from "./profiles.ts";
 import { writeActivationFile } from "./services/onboarding.ts";
 import { DeviceShareConfirm } from "./services/device-share.ts";
@@ -293,7 +293,16 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 暂存的设备恢复在任何组件装载设备密钥之前生效（复核 B4-R09）
   const recovery = applyStagedRecovery(db, keysDir, { firmSlug: config.firmSlug, userSlug: config.userSlug, ...(config.activation?.device_id ? { deviceId: config.activation.device_id } : {}) }, firm.rootPublicKeyPem);
   if (recovery.rejected) slog.event("KERNEL_RECOVERY_REJECTED", {});
-  const device = ensureDevice(db, keysDir, identity, { firmSlug: config.firmSlug, userSlug: config.userSlug, ...(config.activation?.device_id ? { deviceId: config.activation.device_id } : {}) }, { promoteSole: !config.activation });
+  const loadedDevice = ensureDevice(db, keysDir, identity, { firmSlug: config.firmSlug, userSlug: config.userSlug, ...(config.activation?.device_id ? { deviceId: config.activation.device_id } : {}) }, { promoteSole: !config.activation });
+  // 第 76 批（D-362）：持有律所根的电脑在证书到期前 30 天内自己续发（同一编号与密钥），不再等到被云端拒、走短信恢复换成账号签发的证书
+  let renewedCert: DeviceCertificate | null = null;
+  try {
+    renewedCert = renewOwnDeviceCertificate(db, keysDir, loadedDevice);
+  } catch {
+    slog.event("KERNEL_DEVICE_CERT", { action: "renew_failed" });
+  }
+  if (renewedCert) slog.event("KERNEL_DEVICE_CERT", { action: "renewed" });
+  const device = renewedCert ? { ...loadedDevice, cert: renewedCert } : loadedDevice;
   const signer = createLedgerSigner({ db, deviceId: device.deviceId, signer: device.signer, tenantId: identity.tenantId });
   bootPhase("identity_device");
   // 第 75 批（V49）：使用统计（4 种事件，services/activity-outbox.ts）。每个账号档案一把本机随机钥（keys/activity-key.json，封装、不进备份）；
@@ -793,8 +802,15 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       });
     return sessionChecking;
   };
+  let credentialRefetchAt = 0;
   const onModelRejection = (codeOrMessage: string | null | undefined): void => {
     if (!controlPlane) return;
+    // 第 76 批（独立复核 P2-4）：网关说这台电脑的设备凭据已在云端更新（恢复、换钥后旧席位令牌）——丢掉席位令牌、马上同步重取（至多 30 秒一次）；不是登录问题
+    if (CREDENTIAL_ROTATED_RE.test(String(codeOrMessage ?? "")) && Date.now() - credentialRefetchAt >= 30_000) {
+      credentialRefetchAt = Date.now();
+      if (governance.seatDroppedForCredential()) slog.event("KERNEL_DEVICE_CERT", { action: "seat_refetch" });
+      void controlPlane.sync().catch(() => undefined);
+    }
     // 第 66 批：所选模型被网关按模型拒绝（套餐不含、停用、未登记、未定价、无可用上游）→ 刷新一次模型目录（至多 30 秒一次），界面随之置灰并说明
     if (isModelRejection(codeOrMessage)) void modelCatalogRef.current?.refresh("model_rejection", { minIntervalMs: 30_000 });
     const code = modelRejectionProblem(codeOrMessage, Date.now() - accountClearedAt);
@@ -841,6 +857,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
             save: (cert) => {
               writeStagedSecret(recoveryCertPath, cert);
               recoveryCert = cert;
+            },
+            clear: () => {
+              rmSync(recoveryCertPath, { force: true });
+              recoveryCert = null;
             },
           },
           // G0 开发形态：创始工作区持律所根私钥（devices.ts 文件头声明）；开通时登记根公钥用
@@ -1301,6 +1321,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         workspaceDir: config.workspaceDir,
         call: (m, path, body) => controlPlane.request(m, path, body),
         requestRestart: () => broadcastRef.current?.({ type: "kernel.restart_for_identity" }),
+        dropRecoveryCertificate: () => {
+          rmSync(recoveryCertPath, { force: true });
+          recoveryCert = null;
+        },
         audit: (action, objectId) => appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action, kind: "device", objectId, matterId: null }),
       })
     : null;

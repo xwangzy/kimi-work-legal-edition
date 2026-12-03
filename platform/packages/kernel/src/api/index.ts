@@ -5,7 +5,7 @@
  * 策略事件的签发人角色签名在同步阶段接入（当前经审计事件上链留痕）。
  */
 import { accountMetaOf, GUIDE_STEP_KEYS, inviteCodeOf, kindOf, personOf, teamNameOf, validAid, workspaceItems, WORKSPACE_ROLES, type AccountMeta } from "../services/workspaces.ts";
-import { accountErrorText, accountFailure, controlPlaneErrorText, CP_RULE_REJECTIONS, maskedPhoneOrNull, onboardingStateText, seatBlockReason } from "../account-session.ts";
+import { accountErrorText, accountFailure, controlPlaneErrorText, CP_RULE_REJECTIONS, isTransientCpCode, maskedPhoneOrNull, onboardingStateText, seatBlockReason } from "../account-session.ts";
 import { fetchRegistrationMeta, loginBody, smsPhoneInput, smsSendResult } from "../services/onboarding.ts";
 import { diagnoseView } from "../services/cloud-connection.ts";
 import { materialIdsRead, materialsCheckOf } from "../services/material-reads.ts";
@@ -270,6 +270,8 @@ const DOC_STYLE_SAMPLE = [
 
 const SCENARIOS = new Set(["s1.contract_review", "s1b.draft_compare", "s2.case_file", "s6.redaction", "a1.agent_task"]);
 const MAX_BYTES = 100 * 1024 * 1024; // 与 IM 100MB 口径一致
+/** 第 76 批（独立复核 P2-1）：重新验证 / 恢复遇到暂时性失败时，隔多久再试一次。 */
+const REVERIFY_RETRY_MS = 1500;
 
 interface EstimateRec {
   estimate_id: string;
@@ -4660,8 +4662,16 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const session = { token, aid: String(acc.aid), email: String(acc.email), name: String(acc.name ?? ""), tid: id.tenantId, role: String(acc.role ?? ""), ...(phone ? { phone } : {}) };
       const account = { email: acc.email, name: acc.name, role: acc.role };
       if (typeof acc.aid !== "string" || !acc.aid || typeof acc.email !== "string") throw new DomainError("provider_unavailable", "中软服务的账号答复格式不对，请稍后重试", 502);
-      if (signed && onb.state === "device_limit") throw sameAccountLimit(token, onb, acc);
       const reverify = signFailure === "device_auth_signature_invalid" || signFailure === "device_key_conflict" || requiresRecovery;
+      if (signed && onb.state === "device_limit") {
+        // 第 76 批（独立复核 P2-3）：这台电脑本来就要重新验证 / 恢复凭据——先记成待授权的会话，律师选一台退出后（continueSameAccount）照样重新登记、必要时恢复；
+        // 原来直接出电脑列表、会话没记成待授权，让出之后跳过了重新登记，下一次同步又是证书被拒
+        if (reverify) {
+          deps.account!.save({ ...session, device_pending: "device_credential_pending" });
+          deps.account!.clearProblem(false);
+        }
+        throw sameAccountLimit(token, onb, acc);
+      }
       if (!reverify && signed && onb.state !== "ready") throw new DomainError("conflict", onboardingStateText(String(onb.state ?? ""), { admin: acc.role === "admin" }), 409, { reason: /^[a-z_]{1,40}$/.test(String(onb.state ?? "")) ? String(onb.state) : "unknown" });
 
       if (reverify || !signed) {
@@ -4670,16 +4680,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         deps.account!.clearProblem(false);
         let reason: string | null = null;
         try {
-          const registered = await cp.reverifyDevice(token);
+          const registered = await reverifyOrRecover(cp, token, session.aid);
           if (!registered.ok) {
             if (registered.code === "device_limit" && registered.detail) throw sameAccountLimit(token, registered.detail, acc);
-            if (registered.code === "cert_invalid") {
-              const supported = (await deps.account?.features?.())?.includes("device_credential_recovery");
-              if (!supported) reason = "device_recovery_unavailable";
-              else await cp.recoverDevice(token, session.aid);
-            } else {
-              reason = registered.code;
-            }
+            reason = registered.code;
           }
           if (!reason) {
             const verified = await cp.confirmSessionBinding(token);
@@ -6529,7 +6533,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (CP_RULE_REJECTIONS.has(code)) throw new DomainError("conflict", controlPlaneErrorText(code), 409, { reason: code });
       slog.event("KERNEL_ACCOUNT_CALL_FAILED", { reason: code }); // 控制面调用失败与账号接口共用这条事件（只记代码）
       const text = code === "client_outdated" && deps.controlPlane?.clientOutdated()?.team ? controlPlaneErrorText("client_upgrade_required", { min_version: deps.controlPlane.clientOutdated()?.min_version ?? null }) : controlPlaneErrorText(code, { min_version: deps.controlPlane?.clientOutdated()?.min_version ?? null });
-      const status = code === "client_outdated" || code === "client_upgrade_required" ? 426 : code === "admin_required" || code === "firm_role_required" || code === "device_revoked" || code === "staff_client_forbidden" ? 403 : 502;
+      const status = code === "client_outdated" || code === "client_upgrade_required" ? 426 : code === "admin_required" || code === "firm_role_required" || code === "firm_root_device_required" || code === "device_revoked" || code === "staff_client_forbidden" ? 403 : 502;
       throw new DomainError(status === 502 ? "provider_unavailable" : "validation", text, status, { reason: code });
     }
   }
@@ -6563,17 +6567,47 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       account: { name: typeof acc.name === "string" ? acc.name.slice(0, 80) : null, phone: typeof acc.phone === "string" && /^[0-9*+ ]{7,20}$/.test(acc.phone) ? acc.phone : null },
     });
   }
+  /**
+   * 第 76 批（D-356 + 独立复核 P2-1/P2-2）：用刚登录的会话重新登记这台电脑；证书被云端拒（cert_invalid）时恢复同一台电脑的云端凭据。
+   * 连不上、超时这类暂时性失败各再试一次（隔 1.5 秒）。云端功能清单取不到时照样试恢复（原来当成“不支持”，说成要联系管理员）；
+   * 旧云端没有恢复接口（404）才说不支持。返回登记结果；device_limit 带电脑列表（detail / 抛出的 cpDetail）由调用方出选择。
+   */
+  async function reverifyOrRecover(cp: ControlPlaneClient, token: string, aid: string): Promise<{ ok: true } | { ok: false; code: string; detail?: Record<string, unknown> }> {
+    const pause = () => new Promise<void>((r) => setTimeout(r, REVERIFY_RETRY_MS).unref?.());
+    let registered = await cp.reverifyDevice(token);
+    if (!registered.ok && isTransientCpCode(registered.code)) {
+      await pause();
+      registered = await cp.reverifyDevice(token);
+    }
+    if (registered.ok || registered.code !== "cert_invalid") return registered;
+    const fs = (await deps.account?.features?.().catch(() => null)) ?? null;
+    if (fs && !fs.includes("device_credential_recovery")) return { ok: false, code: "device_recovery_unavailable" };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await cp.recoverDevice(token, aid);
+        return { ok: true };
+      } catch (e) {
+        const code = String((e as { code?: unknown })?.code ?? "");
+        if (code === "not_found" || code === "http_404") return { ok: false, code: "device_recovery_unavailable" };
+        if (attempt === 0 && isTransientCpCode(code)) {
+          await pause();
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
   /** 第 71 批：让出 / 移除一台之后，用那次会话带本机签名取 onboarding——有名额即 ready（云端把会话绑到这台电脑），在本档案里完成登录。 */
   async function continueSameAccount(cp: ControlPlaneClient, token: string, id: Identity, done: string): Promise<Record<string, unknown>> {
     let o: Record<string, any>;
     const pending = deps.account?.session();
     try {
       if (pending?.token === token && pending.device_pending) {
-        const registered = await cp.reverifyDevice(token);
+        const registered = await reverifyOrRecover(cp, token, pending.aid);
         if (!registered.ok) {
           if (registered.code === "device_limit" && registered.detail) throw sameAccountLimit(token, registered.detail, pending);
-          if (registered.code !== "cert_invalid") throw Object.assign(new Error(registered.code), { code: registered.code });
-          await cp.recoverDevice(token, pending.aid);
+          throw Object.assign(new Error(registered.code), { code: registered.code });
         }
       }
       o = await cp.confirmSessionBinding(token);

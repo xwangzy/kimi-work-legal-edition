@@ -1,0 +1,21 @@
+第 76 批 D-362 真实栈复验（2026-12-04 02:10 北京时间，本机云端栈 48100 起，开发形态律师端 C 48170/48171，代码为本批修复后的工作树）
+
+工作区：~/kwl-b76-work/ws-c4（个人工作室“丙”，2026-12-04 01:2x 从篡改备份 ws-c.tampered 复制；本机证书为同一律所根签发、已过期的证书；
+旧代码下此工作区登记 cert_invalid、停在“账号已登录，设备待授权（device_recovery_sms_required）”）
+
+启动前（本机账本 devices 表）：
+  dev_bingrecoverb76_bingrecoverb76 issuer=firm_root issuedAt=2026-12-01T17:22:20.053Z expiresAt=2026-12-02T17:22:20.054Z certId=..._mx7tndl3
+  device_cert_history：无
+
+用新代码启动后（同一账本）：
+  dev_bingrecoverb76_bingrecoverb76 issuer=firm_root issuedAt=2026-12-03T18:10:50.565Z expiresAt=2027-12-03T18:10:50.565Z certId=..._mx7vetz9
+  device_cert_history：cert_id=..._mx7tndl3 reason=rekeyed superseded_at=2026-12-03T18:10:50.566Z
+  （同一编号、同一对公钥，只换签发与到期时刻）
+
+开发桥调用（结果原样摘录，邮箱手机号已遮）：
+  control_plane.sync      → steps.register = "ok"（旧代码为 cert_invalid），seat = "session_required"（复制来的会话已被旧客户端注销）
+  account.status          → logged_in=true, device_authorization={state:"pending", reason:"device_recovery_sms_required"}（旧代码留下的状态）
+  account.login（密码）   → 58 ms，{ ok:true, reverified:true }——不需要短信：重新登记用续发后的律所根证书直接通过
+  control_plane.sync      → register=ok, license=accepted, seat=accepted
+  quota.set_cap 60%       → { cap_pct: 60 }（律所根电脑专属的管理动作可用）
+  matters.list            → 1 个事项，原有事项在

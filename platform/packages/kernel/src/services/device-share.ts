@@ -33,6 +33,8 @@ export interface DeviceShareDeps {
   call: (method: string, path: string, body?: unknown) => Promise<CallResult>;
   /** 换上新证书后请主进程重启内核（kernel.restart_for_identity）。 */
   requestRestart: () => void;
+  /** 第 76 批（D-362，独立复核 P1-2）：换上律所根证书后，本机为控制面保存的账号签发恢复证书已作废——删掉（云端只收律所根证书）。 */
+  dropRecoveryCertificate?: () => void;
   /** 本机审计（只记编号）。 */
   audit: (action: string, objectId: string) => void;
   pollMs?: number;
@@ -273,6 +275,11 @@ export class DeviceShareConfirm {
       return "apply_failed";
     }
     this.adopted = true;
+    try {
+      this.d.dropRecoveryCertificate?.();
+    } catch {
+      // 删不掉也不要紧：重启后登记先用本机律所根证书（registrationCandidates），恢复证书被云端答 device_cert_superseded 时再删
+    }
     this.d.audit("device.share_confirmed", own.deviceId);
     slog.event("KERNEL_SHARE_CONFIRMED", {});
     setTimeout(() => this.d.requestRestart(), 300).unref?.();

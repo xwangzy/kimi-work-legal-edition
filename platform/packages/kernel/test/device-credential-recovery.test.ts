@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +13,8 @@ const EMAIL = "credential-review@example.cn";
 const PASSWORD = "Lawyer2026secure";
 const PHONE = "13900139678";
 
+// 第 76 批（D-362）：持有律所根的电脑会在启动时自己续发证书（device-cert-renewal.test.ts），不再走到 cert_invalid。
+// 这里把律所根暂时移开，模拟不持有律所根、证书又被云端拒的电脑——短信恢复这条路照旧要通；律所根放回后云端记录回到律所根证书（独立复核 P1-1）
 test("过期设备证书：密码完成身份认证但工作区保持锁定，短信恢复云端凭据并保留原加密工作区", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kwl-device-credential-"));
   let cloudClockAdvance = 0;
@@ -67,6 +69,8 @@ test("过期设备证书：密码完成身份认证但工作区保持锁定，�
     });
     kernel.db.run("UPDATE devices SET cert_json = ? WHERE device_id = ?", [JSON.stringify(old), row.device_id]);
     await kernel.close();
+    const rootFile = join(keysDir, "firm-root.json");
+    renameSync(rootFile, `${rootFile}.aside`);
     kernel = await boot({ sync: true });
     assert.equal((await kernel.invoke("control_plane.sync") as typeof initialSync).report.steps.register, "cert_invalid");
     // 第 76 批（真实复现）：云端已明确拒绝登记时，账号接口不再等“首次登记”的 8 秒封顶
@@ -96,7 +100,41 @@ test("过期设备证书：密码完成身份认证但工作区保持锁定，�
     assert.equal(JSON.parse(readFileSync(join(keysDir, "device-cloud-certificate.json"), "utf8")).format, "kwl-sealed/1");
     assert.match(JSON.stringify(await kernel.invoke("matters.list")), new RegExp(matter.matter.matter_id));
 
+    // 恢复出的是账号签发的证书：律所根电脑专属的管理动作被云端拒，说清原因（原来落成“中软服务暂时不可用”）
+    await assert.rejects(kernel.invoke("quota.set_cap", { monthly_cap_pct: 40 }), (e: { code?: string; message?: string; detail?: { reason?: string } }) => {
+      assert.equal(e.detail?.reason, "firm_root_device_required");
+      assert.match(String(e.message), /开通这个工作空间的那台电脑/);
+      return true;
+    });
+
     await kernel.close();
+    kernel = await boot();
+    assert.equal((await kernel.invoke("control_plane.sync") as typeof initialSync).report.steps.register, "ok");
+
+    // 律所根放回：启动时续发本机证书，登记先用本机律所根证书，云端记录回到律所根签发，管理动作恢复（独立复核 P1-1）
+    await kernel.close();
+    renameSync(`${rootFile}.aside`, rootFile);
+    kernel = await boot();
+    assert.equal((await kernel.invoke("control_plane.sync") as typeof initialSync).report.steps.register, "ok");
+    const restored = cloud.cp.ops.tenant(kernel.identity.tenantId)!.devices.get(row.device_id)!.cert;
+    assert.notEqual(restored.issuer, "account_ca");
+    assert.equal(restored.signPublicKeyPem, original.signPublicKeyPem);
+    await kernel.invoke("quota.set_cap", { monthly_cap_pct: 40 });
+    assert.match(JSON.stringify(await kernel.invoke("matters.list")), new RegExp(matter.matter.matter_id));
+
+    // 云端记录已是律所根证书、本机又拿不出有效的律所根证书时：恢复证书被答 device_cert_superseded，作废删掉（独立复核 P1-2，不再每次同步白试）
+    const renewed = JSON.parse(kernel.db.get<{ cert_json: string }>("SELECT cert_json FROM devices WHERE device_id = ?", [row.device_id])!.cert_json) as DeviceCertificate;
+    assert.notEqual(renewed.signature, old.signature);
+    kernel.db.run("UPDATE devices SET cert_json = ? WHERE device_id = ?", [JSON.stringify(old), row.device_id]);
+    await kernel.close();
+    renameSync(rootFile, `${rootFile}.aside`);
+    kernel = await boot();
+    assert.ok(existsSync(join(keysDir, "device-cloud-certificate.json")));
+    assert.equal((await kernel.invoke("control_plane.sync") as typeof initialSync).report.steps.register, "cert_invalid");
+    assert.equal(existsSync(join(keysDir, "device-cloud-certificate.json")), false);
+    kernel.db.run("UPDATE devices SET cert_json = ? WHERE device_id = ?", [JSON.stringify(renewed), row.device_id]);
+    await kernel.close();
+    renameSync(`${rootFile}.aside`, rootFile);
     kernel = await boot();
     assert.equal((await kernel.invoke("control_plane.sync") as typeof initialSync).report.steps.register, "ok");
     await kernel.invoke("account.logout");
