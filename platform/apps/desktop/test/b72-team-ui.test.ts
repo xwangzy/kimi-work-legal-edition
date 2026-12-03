@@ -306,11 +306,18 @@ test("评分第一轮：日期通用写法、被移出后的一次性提示、�
   assert.match(r, /\[teamGone \? "" : p\.firm \? p\.firm : ""/, "账号卡不把刚离开的团队当身份");
   const sb = code("components/Sidebar.tsx");
   assert.match(sb, /leftNoticeText\(leftNote!, wsCur!\.name\)/);
-  assert.match(sb, /localStorage\.removeItem\(noticeKey\)/, "显示一次即清");
+  // 第 76 批：按档案分键，调用处须是 scopedKey(登记的字面量)（隐私驻留用例的要求）
+  assert.match(sb, /localStorage\.removeItem\(scopedKey\(LEFT_NOTICE_KEY\)\)/, "显示一次即清");
   const { LEFT_NOTICE_KEY, leftNoticeKey } = await import("../src/lib/workspace.ts");
   assert.equal(leftNoticeKey("a".repeat(16)), `${LEFT_NOTICE_KEY}@${"a".repeat(16)}`);
   assert.notEqual(leftNoticeKey("a".repeat(16)), leftNoticeKey("b".repeat(16)));
   assert.equal(leftNoticeKey(null), null);
+  // 第 76 批：侧栏读的键（本文件字面量 + 档案分键）与切换时写的键（leftNoticeKey）是同一个
+  assert.equal(/const LEFT_NOTICE_KEY = "([^"]+)";/.exec(sb)?.[1], LEFT_NOTICE_KEY);
+  const { setProfileScope, scopedKey } = await import("../src/lib/profile-scope.ts");
+  setProfileScope("c".repeat(16));
+  assert.equal(scopedKey(LEFT_NOTICE_KEY), leftNoticeKey("c".repeat(16)));
+  setProfileScope(null);
 });
 
 test("第二轮评分 C10 / C16：设置页签不折行；操作记录写清动作与人；工作空间菜单按 disabled_kind 写状态；化名效果检测", async () => {

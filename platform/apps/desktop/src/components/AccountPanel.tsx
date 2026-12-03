@@ -26,7 +26,7 @@ export const notifyAccountChanged = () => window.dispatchEvent(new Event(ACCOUNT
  * 就地登录（会话失效、退出登录之后）：只登这台电脑已登记的那位成员的账号。第 63 批：云端开了验证码登录时可选两种方式，
  * 先显示上次用过的（没有记录先显示验证码登录）；手机号没有对应账号时只给“改用密码登录”（这里不能注册新账号）。
  */
-export function LoginBox({ email: initialEmail = "", onDone, compact = false, page = false, subtle = false, knownPhone, onSwitch }: { email?: string; onDone: () => void; compact?: boolean; page?: boolean; subtle?: boolean; knownPhone?: string | null; onSwitch?: (profileId: unknown, email?: string) => void }) {
+export function LoginBox({ email: initialEmail = "", onDone, compact = false, page = false, subtle = false, knownPhone, onSwitch, preferPhone = false }: { email?: string; onDone: () => void; compact?: boolean; page?: boolean; subtle?: boolean; knownPhone?: string | null; onSwitch?: (profileId: unknown, email?: string) => void; /** 第 76 批：这台电脑要用手机验证码完成授权（重新验证、待授权）——缺省显示验证码登录 */ preferPhone?: boolean }) {
   const [email, setEmail] = useState(initialEmail);
   const [pw, setPw] = useState("");
   const [phone, setPhone] = useState("");
@@ -69,7 +69,7 @@ export function LoginBox({ email: initialEmail = "", onDone, compact = false, pa
   const metaState = useRegistrationMetaState();
   const meta = metaState.status === "ready" ? metaState.meta : null;
   // 第 71 批：重新登录时验证码也只要填一项（不再为了“少填一项”强制先显示密码登录），按上次用过的方式
-  const lm = useLoginMethod(meta);
+  const lm = useLoginMethod(meta, preferPhone ? "phone" : undefined);
   const f = registrationFields(meta);
   const byPhone = lm.method === "phone";
   const ready = byPhone ? (codeOnly ? smsCodeLooksValid(smsCode, f.codeLength) : phoneLooksValid(phone) && smsCodeLooksValid(smsCode, f.codeLength)) : passwordIdOk(email, meta) && pw.length > 0;
@@ -93,7 +93,14 @@ export function LoginBox({ email: initialEmail = "", onDone, compact = false, pa
       setSmsCode("");
       if (await afterLogin(r, before)) return;
       notifyAccountChanged();
-      if (r?.device_authorization?.state === "pending") return;
+      if (r?.device_authorization?.state === "pending") {
+        // 第 76 批（真实复现）：密码已核对，但这台电脑的授权只能用手机验证码完成——直接切到验证码登录，不让律师停在密码框前
+        if (!byPhone && lm.methods.phone) {
+          switchTo("phone");
+          setNotice("密码已核对。还要用账号绑定手机号的验证码完成这台电脑的授权。");
+        }
+        return;
+      }
       onDone();
     } catch (e) {
       if ((e as { detail?: { reason?: string } })?.detail?.reason === "device_recovery_phone_required") {

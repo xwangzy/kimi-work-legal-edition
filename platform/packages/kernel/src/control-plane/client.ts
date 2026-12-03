@@ -525,7 +525,9 @@ export class ControlPlaneClient {
     ms.register = Date.now() - t0;
     // 第 71 批：首次登记这一步有结果了（成功或失败都放行，等着的请求照常发出、如实报错）。
     // 第 72 批（A1 H2）：首次同步失败会退避重试——没成时先不放行，等重试成功或重试用尽（等着的请求另有 8 秒封顶）
-    if (this.resolveRegister && (steps.register === "ok" || !this.firstRetryPending)) this.settleRegister();
+    // 第 76 批（真实复现：重新验证的第一次登录白等 8 秒）：云端已作出决定的登记结果（证书不合格、已吊销、密钥冲突……）重试也不会变，
+    // 同样放行——等着的账号接口（登录、重新验证）不再白等 8 秒封顶
+    if (this.resolveRegister && (steps.register === "ok" || !this.firstRetryPending || REGISTER_DECIDED.has(steps.register ?? ""))) this.settleRegister();
     if (steps.register === "ok") {
       await step("pending_actions", async () => `sent:${await this.flushPendingActions(!!opts.retryFailed)}`);
       // 第 71 批（V45）：五份文档并行取（原来逐个串行，开通后首次同步约 11 次往返，跨地域时要几秒），仍按原顺序逐个验签应用
@@ -808,7 +810,8 @@ export class ControlPlaneClient {
         .catch(() => null)
         .then((rep) => {
           if (this.stopped) return;
-          if ((rep && firstSyncDone(rep)) || i >= delays.length) {
+          // 第 76 批：登记被云端明确拒绝（REGISTER_DECIDED）时不再退避重试——要本人重新验证或客服处理，重试只是空跑；定时同步照常
+          if ((rep && firstSyncDone(rep)) || i >= delays.length || (rep && REGISTER_DECIDED.has(rep.steps.register ?? ""))) {
             this.inFirstRound = false;
             this.firstRetryPending = false;
             this.settleRegister();
@@ -1218,6 +1221,12 @@ export class ControlPlaneClient {
  * 第 72 批（A1 H2）：首次同步算不算“成了”——这台电脑登记上了（register ok）且席位令牌已取得或仍有效（AI 可用）；
  * 因许可到期、设备吊销等退出模式而跳过的，重试也不会好，也算结束。纯函数。
  */
+/**
+ * 第 76 批：登记这一步里云端“已作出决定”的结果——证书不合格、缺证书、设备已吊销、同编号换钥未经本人验证、证书已由律所根换发。
+ * 这些重试不会变（要本人重新验证、重启取新证书或客服处理）；网络错误、5xx、限频、登记进行中、本所根还没登记（创始电脑可能稍后登记）不在其中。
+ */
+export const REGISTER_DECIDED: ReadonlySet<string> = new Set(["cert_invalid", "cert_missing", "device_revoked", "device_key_conflict", "device_cert_superseded"]);
+
 export function firstSyncDone(rep: SyncReport): boolean {
   if (rep.steps.register !== "ok") return false;
   const seat = rep.steps.seat ?? "";

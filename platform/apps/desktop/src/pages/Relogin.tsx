@@ -98,6 +98,7 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
           // 团队成员身份本身没有手机号（只在这个人的主账号上）：本机没记到打码号时仍先按“只填验证码”显示，发码时云端按这台电脑找到这个人的手机号
           knownPhone={pendingDevice || p.reason === "device_reverify_required" ? null : acct === undefined || (teamGone && acct.phone === null) ? undefined : acct.phone}
           onDone={p.onDone}
+          preferPhone={pendingDevice || p.reason === "device_reverify_required"}
           onSwitch={(profileId, email) => {
             // 只通知离队本人，且目标档案必须来自本次认证成功后的切换结果。
             if (teamGone && p.firm && p.email && email?.toLowerCase() === p.email.toLowerCase()) {

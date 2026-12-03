@@ -21,13 +21,15 @@ test("过期设备证书：密码完成身份认证但工作区保持锁定，�
   } });
   const headers = { "content-type": "application/json" };
   let kernel: Kernel | null = null;
-  const boot = async () => createKernel({
+  // sync：开着控制面同步循环启动（首轮退避重试与“首次登记”等待都在场，同安装包）
+  const boot = async (o: { sync?: boolean } = {}) => createKernel({
     dataDir: dir,
     dbKey: "credential-review-encrypted-fixture-key",
     env: {
       ...process.env, ...cloud.env, ZR_FIRM_SLUG: undefined, ZR_USER_SLUG: undefined,
       ZR_INTERNAL_SECRET: "credential-review-internal-secret-2026", ZR_MODEL_PROVIDER: "upstream",
       ZR_KERNEL_TCP: "off", ZR_ONBOARDING: "1", ZR_BACKUP_TIMER: "off",
+      ...(o.sync ? { ZR_CONTROL_PLANE_SYNC_MS: "600000", ZR_MODEL_CATALOG_MS: "off" } : {}),
     },
   });
 
@@ -65,9 +67,12 @@ test("过期设备证书：密码完成身份认证但工作区保持锁定，�
     });
     kernel.db.run("UPDATE devices SET cert_json = ? WHERE device_id = ?", [JSON.stringify(old), row.device_id]);
     await kernel.close();
-    kernel = await boot();
+    kernel = await boot({ sync: true });
     assert.equal((await kernel.invoke("control_plane.sync") as typeof initialSync).report.steps.register, "cert_invalid");
+    // 第 76 批（真实复现）：云端已明确拒绝登记时，账号接口不再等“首次登记”的 8 秒封顶
+    const loginStarted = Date.now();
     const pending = await kernel.invoke("account.login", { email: EMAIL, password: PASSWORD }) as { ok: boolean; device_authorization?: { state: string; reason: string } };
+    assert.ok(Date.now() - loginStarted < 4000, `重新验证的密码登录用了 ${Date.now() - loginStarted} 毫秒`);
     assert.equal(pending.ok, true);
     assert.deepEqual(pending.device_authorization, { state: "pending", reason: "device_recovery_sms_required" });
     assert.equal((await kernel.invoke("account.status") as Record<string, unknown>).logged_in, true);
