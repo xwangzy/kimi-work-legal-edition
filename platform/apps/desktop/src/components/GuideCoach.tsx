@@ -1,0 +1,399 @@
+/**
+ * 上手引导宿主（第 75 批，D-331）：界面导览（悬浮聚光，第一版 GuideTour 的交互）+ 上手进度浮标（主区右下角，悬浮面板）+ 情境提示。
+ * 替代首页嵌入式“上手清单”：不进首页版面流，不压输入框；五步按真实数据打勾（lib/onboarding.ts）。
+ *
+ * - 新账号第一次进首页：自动打开导览一次；导览结束（或跳过）后浮标出现，直到五步做完或律师关闭；
+ * - 浮标可收成圆点、可关闭（记账号级 dismissed，换电脑也不再出现）；头像菜单“上手指南”重新打开导览与浮标；
+ * - 五步做完：面板说一次“上手完成”，律师点“好的”后记账号级 completed；
+ * - 只在 Work 的首页、事项、成果、方法库、期限提醒页显示；任务执行、复核、问答、设置页让位，不挡工作区。
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { account, api } from "../api.ts";
+import { nav, OPEN_GUIDE, requestNewMatter, safeStorage, type Route } from "../App.tsx";
+import { onDataChanged } from "../lib/events.ts";
+import { placeCard } from "../lib/guide-steps.ts";
+import { guideScopeNote } from "../lib/team-matters.ts";
+import {
+  deviceNoticeText,
+  deviceNoticeVisible,
+  doneCount,
+  guideTourSteps,
+  HINT_TEXT,
+  nextStep,
+  onboardAction,
+  onboardKey,
+  onboardRole,
+  onboardSteps,
+  onboardVerdict,
+  readLocal,
+  writeLocal,
+  type AccountOnboarding,
+  type LocalOnboarding,
+  type OnboardProgress,
+  type OnboardRole,
+  type OnboardStepKey,
+} from "../lib/onboarding.ts";
+import { GuideTour } from "./GuideTour.tsx";
+import { Icon } from "./Icons.tsx";
+
+type Progress = OnboardProgress & { firm: string | null; user: string | null };
+
+const COACH_PAGES: ReadonlySet<Route["page"]> = new Set(["home", "matters", "matter", "deliverables", "methods", "reminders"]);
+
+/** 只挂在已登录的主界面里（启动、开通、登录页不挂），所以不再判断“需要登录”。 */
+export function OnboardingHost({ route, onTourChange }: { route: Route; onTourChange?: (open: boolean) => void }) {
+  const [p, setP] = useState<Progress | null>(null);
+  const [acct, setAcct] = useState<AccountOnboarding | null>(null);
+  const [role, setRole] = useState<OnboardRole>("personal");
+  const [tour, setTour] = useState(false);
+  const [local, setLocal] = useState<LocalOnboarding>({ tourSeen: true, minimized: false, reopened: false, deviceAck: true });
+  const [hint, setHint] = useState<string | null>(null);
+  const autoTried = useRef(false);
+  const key = p ? onboardKey(p.firm, p.user) : null;
+
+  const load = useCallback(() => {
+    void api
+      .guideProgress()
+      .then((r) => {
+        setP(r);
+        setLocal(readLocal(safeStorage(), onboardKey(r.firm, r.user)));
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load();
+    void account.onboarding().then(setAcct);
+    void Promise.all([api.kernelStatus().catch(() => null), account.me().catch(() => null)]).then(([s, me]) =>
+      setRole(onboardRole(s as { workspace_kind?: string; member_role?: string } | null, me?.personal ?? null)),
+    );
+    const off = onDataChanged(load);
+    const t = setInterval(load, 20_000);
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, [load]);
+  // 换页即刷新一次进度（导入、发起、签发后回到首页时打勾）
+  useEffect(() => {
+    load();
+  }, [route.page, load]);
+
+  // 头像菜单 / 设置 · 通用“上手指南”：重新打开导览与浮标（压过账号级完成 / 关闭，直到再次关闭）
+  useEffect(() => {
+    const open = () => {
+      if (key) writeLocal(safeStorage(), key, "reopened", true);
+      setLocal((l) => ({ ...l, reopened: true, minimized: false }));
+      nav("/");
+      setTour(true);
+    };
+    window.addEventListener(OPEN_GUIDE, open);
+    return () => window.removeEventListener(OPEN_GUIDE, open);
+  }, [key]);
+
+  const verdict = onboardVerdict({ progress: p, account: acct, local, onHome: route.page === "home", loginRequired: false, role });
+  // 老用户 / 五步全部完成：悄悄记账号级完成（取到云端状态后才记）
+  useEffect(() => {
+    if (verdict.retire && acct?.supported && !acct.completed_at) void account.onboardingMark({ completed: true }).then((r) => r.ok && setAcct((a) => (a ? { ...a, completed_at: new Date().toISOString() } : a)));
+  }, [verdict.retire, acct]);
+  // 第一次进首页：自动打开导览一次（取到账号状态后再判定，免得老律师新电脑先弹一下）
+  useEffect(() => {
+    if (autoTried.current || !verdict.autoTour || acct === null) return;
+    autoTried.current = true;
+    setTour(true);
+  }, [verdict.autoTour, acct]);
+  useEffect(() => onTourChange?.(tour), [tour, onTourChange]);
+
+  const finishTour = (how: "done" | "skipped", then?: "compose") => {
+    if (key) writeLocal(safeStorage(), key, "tour", true);
+    setLocal((l) => ({ ...l, tourSeen: true }));
+    setTour(false);
+    if (then === "compose") focusComposer();
+    void how;
+  };
+  const steps = p ? onboardSteps(p, role) : [];
+  const act = (k: OnboardStepKey) => {
+    if (!p) return;
+    const a = onboardAction(k, p);
+    if (a.kind === "new_matter") {
+      requestNewMatter();
+      return;
+    }
+    if (a.kind === "home") {
+      if (route.page !== "home") nav("/");
+      setHint(a.hint);
+      if (a.hint === "composer") setTimeout(focusComposer, 80);
+      return;
+    }
+    nav(a.path);
+    setHint(a.hint ?? null);
+  };
+  const close = () => {
+    if (key) writeLocal(safeStorage(), key, "reopened", false);
+    setLocal((l) => ({ ...l, reopened: false }));
+    setHint(null);
+    void account.onboardingMark({ dismissed: true }).then(() => setAcct((a) => (a ? { ...a, dismissed_at: new Date().toISOString() } : { supported: false, dismissed_at: new Date().toISOString() })));
+  };
+  const complete = () => {
+    if (key) writeLocal(safeStorage(), key, "reopened", false);
+    setLocal((l) => ({ ...l, reopened: false }));
+    void account.onboardingMark({ completed: true }).then(() => setAcct((a) => (a ? { ...a, completed_at: new Date().toISOString() } : { supported: false, completed_at: new Date().toISOString() })));
+  };
+  const setMin = (v: boolean) => {
+    if (key) writeLocal(safeStorage(), key, "min", v);
+    setLocal((l) => ({ ...l, minimized: v }));
+  };
+
+  return (
+    <>
+      {tour && route.page === "home" && (
+        <GuideTour steps={guideTourSteps(role)} hasMatters={(p?.own_matters ?? 0) > 0} onFinish={finishTour} onNewMatter={requestNewMatter} />
+      )}
+      {!tour && (verdict.coach || (local.reopened && p)) && COACH_PAGES.has(route.page) && steps.length > 0 && (
+        <GuideCoach steps={steps} note={role === "personal" ? null : guideScopeNote()} minimized={local.minimized} onMinimize={setMin} onAction={act} onClose={close} onComplete={complete} onTour={() => (route.page === "home" ? setTour(true) : (nav("/"), setTour(true)))} />
+      )}
+      {!tour && !verdict.coach && deviceNoticeVisible({ progress: p, account: acct, local }) && COACH_PAGES.has(route.page) && (
+        <DeviceNotice
+          role={role}
+          onAck={() => {
+            if (key) writeLocal(safeStorage(), key, "device", true);
+            setLocal((l) => ({ ...l, deviceAck: true }));
+          }}
+        />
+      )}
+      {!tour && hint && <GuideHint anchor={hint} onClose={() => setHint(null)} />}
+    </>
+  );
+}
+
+function focusComposer() {
+  document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')?.focus();
+}
+
+/** 设备级提示（新电脑）：与上手浮标同一位置，一张小卡，点“知道了”后这台电脑不再显示。 */
+function DeviceNotice({ role, onAck }: { role: OnboardRole; onAck: () => void }) {
+  const t = deviceNoticeText(role);
+  return (
+    <div className="coach">
+      <div className="coach-panel coach-device" role="status">
+        <div className="coach-title">{t.title}</div>
+        <p className="coach-device-body">{t.body}</p>
+        <div className="coach-foot">
+          <button className="btn-link coach-foot-link" onClick={() => (onAck(), nav("/connections/backup"))}>
+            去备份与安全
+          </button>
+          <span className="spacer" />
+          <button className="btn-primary btn-sm" onClick={onAck}>
+            知道了
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 进度细环（SVG，品牌色描边）。 */
+function Ring({ done, total, size = 18 }: { done: number; total: number; size?: number }) {
+  const r = (size - 3) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg className="coach-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <circle cx={size / 2} cy={size / 2} r={r} className="coach-ring-track" />
+      <circle cx={size / 2} cy={size / 2} r={r} className="coach-ring-fill" strokeDasharray={`${(c * done) / total} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+    </svg>
+  );
+}
+
+export function GuideCoach({
+  steps,
+  note,
+  minimized,
+  onMinimize,
+  onAction,
+  onClose,
+  onComplete,
+  onTour,
+}: {
+  steps: ReturnType<typeof onboardSteps>;
+  /** 团队空间：一句事项范围说明（第 73 批 A5 §6.3 同一说法）。 */
+  note?: string | null;
+  minimized: boolean;
+  onMinimize: (v: boolean) => void;
+  onAction: (k: OnboardStepKey) => void;
+  onClose: () => void;
+  onComplete: () => void;
+  onTour: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const n = doneCount(steps);
+  const total = steps.length;
+  const next = nextStep(steps);
+  const allDone = n === total;
+  // 五步刚做完：自动展开一次面板说“上手完成”
+  const wasDone = useRef(allDone);
+  useEffect(() => {
+    if (allDone && !wasDone.current) setOpen(true);
+    wasDone.current = allDone;
+  }, [allDone]);
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const click = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (panelRef.current && !panelRef.current.contains(t) && !(t as HTMLElement).closest?.(".coach-pill")) setOpen(false);
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("mousedown", click);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("mousedown", click);
+    };
+  }, [open]);
+
+  return (
+    <div className="coach" aria-live="polite">
+      {open && (
+        <div ref={panelRef} className="coach-panel" role="dialog" aria-label="上手指南">
+          <div className="coach-head">
+            <div className="coach-head-text">
+              <div className="coach-title">{allDone ? "上手完成" : "上手指南"}</div>
+              <div className="coach-sub">{allDone ? "你已经完成了第一次真实的法律工作交付" : `用一件真实的工作走一遍 · 已完成 ${n}/${total}`}</div>
+            </div>
+            <button className="icon-btn coach-icon" title="收起" aria-label="收起" onClick={() => setOpen(false)}>
+              <Icon.down />
+            </button>
+          </div>
+          {!allDone && (
+            <ol className="coach-steps">
+              {steps.map((s, i) => {
+                const isNext = next?.key === s.key;
+                return (
+                  <li key={s.key} className={`coach-step${s.done ? " is-done" : ""}${isNext ? " is-next" : ""}`}>
+                    <span className="coach-mark" aria-hidden="true">
+                      {s.done ? <Icon.check /> : i + 1}
+                    </span>
+                    <div className="coach-step-text">
+                      <div className="coach-step-title">
+                        {s.title}
+                        {s.done && <span className="sr-only">（已完成）</span>}
+                      </div>
+                      {isNext && <div className="coach-step-body">{s.body}</div>}
+                    </div>
+                    {!s.done && (
+                      <button className={isNext ? "btn-primary btn-sm coach-go" : "btn-link coach-go-link"} onClick={() => (setOpen(false), onAction(s.key))}>
+                        {s.cta}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {!allDone && note && <p className="coach-note">{note}</p>}
+          {allDone ? (
+            <div className="coach-foot">
+              <span className="spacer" />
+              <button className="btn-primary btn-sm" onClick={onComplete}>
+                好的
+              </button>
+            </div>
+          ) : confirmClose ? (
+            <div className="coach-foot coach-confirm">
+              <span className="coach-confirm-text">关闭后可在头像菜单 → 上手指南 重新打开</span>
+              <button className="btn-ghost btn-sm" onClick={() => setConfirmClose(false)}>
+                取消
+              </button>
+              <button className="btn-primary btn-sm" onClick={onClose}>
+                关闭
+              </button>
+            </div>
+          ) : (
+            <div className="coach-foot">
+              <button className="btn-link coach-foot-link" onClick={() => (setOpen(false), onTour())}>
+                看一遍界面导览
+              </button>
+              <span className="spacer" />
+              <button className="btn-link coach-foot-link" onClick={() => setConfirmClose(true)}>
+                不再显示
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {minimized && !open ? (
+        <button className="coach-pill coach-pill-min" onClick={() => (onMinimize(false), setOpen(true))} title={`上手指南 · 已完成 ${n}/${total}`} aria-label={`上手指南，已完成 ${n}/${total}`}>
+          <Ring done={n} total={total} size={20} />
+        </button>
+      ) : (
+        <div className={`coach-pill${open ? " is-open" : ""}`}>
+          <button className="coach-pill-main" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`上手指南，已完成 ${n}/${total}${next ? `，下一步：${next.title}` : ""}`}>
+            <Ring done={n} total={total} />
+            <span className="coach-pill-label">上手</span>
+            <span className="coach-pill-count">
+              {n}/{total}
+            </span>
+            {next && !open && <span className="coach-pill-next">{next.title}</span>}
+          </button>
+          {!open && (
+            <button className="coach-pill-min-btn" title="收成圆点" aria-label="收成圆点" onClick={() => onMinimize(true)}>
+              <Icon.x />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Rect = { left: number; top: number; width: number; height: number };
+
+/** 情境提示：指向一个 data-tour 锚点的小气泡；点一下任意处、按 Esc 或点到目标即消失；找不到目标不显示。 */
+export function GuideHint({ anchor, onClose }: { anchor: string; onClose: () => void }) {
+  const [rect, setRect] = useState<Rect | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState(64);
+  const measure = useCallback(() => {
+    const el = document.querySelector<HTMLElement>(`[data-tour="${anchor}"]`);
+    if (!el) return setRect(null);
+    el.scrollIntoView({ block: "nearest" });
+    const r = el.getBoundingClientRect();
+    setRect(r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null);
+  }, [anchor]);
+  useLayoutEffect(() => {
+    measure();
+    if (cardRef.current) setH(cardRef.current.offsetHeight);
+  }, [measure]);
+  useEffect(() => {
+    // 换页后目标异步挂上：短时间内多量几次
+    const ts = [120, 400, 900].map((ms) => setTimeout(measure, ms));
+    const on = () => measure();
+    window.addEventListener("resize", on);
+    const dismiss = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      onClose();
+    };
+    const t0 = setTimeout(() => {
+      window.addEventListener("mousedown", dismiss, true);
+      window.addEventListener("keydown", dismiss);
+    }, 200);
+    return () => {
+      ts.forEach(clearTimeout);
+      clearTimeout(t0);
+      window.removeEventListener("resize", on);
+      window.removeEventListener("mousedown", dismiss, true);
+      window.removeEventListener("keydown", dismiss);
+    };
+  }, [measure, onClose]);
+  if (!rect) return null;
+  const W = 260;
+  const pos = placeCard(rect, { width: window.innerWidth, height: window.innerHeight }, { width: W, height: h }, 10);
+  return (
+    <>
+      <div className="hint-ring" style={{ left: rect.left - 4, top: rect.top - 4, width: rect.width + 8, height: rect.height + 8 }} aria-hidden="true" />
+      <div ref={cardRef} className={`hint-card hint-${pos.side}`} role="status" style={{ left: pos.left, top: pos.top, width: W }}>
+        {HINT_TEXT[anchor] ?? ""}
+      </div>
+    </>
+  );
+}

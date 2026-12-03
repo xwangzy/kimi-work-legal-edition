@@ -9,7 +9,7 @@ import { hostPlatform, isModKey, modKeyLabel } from "../src/lib/platform.ts";
 import { iconStrokeFor } from "../src/lib/icon-stroke.ts";
 import { suggestMatterTitle, suggestStance } from "../src/lib/matter-place.ts";
 import { isSendEnter } from "../src/lib/send-key.ts";
-import { checklistVariant, checklistVisibility, newDeviceItems, onboardRole, type GuideProgress } from "../src/lib/guide-checklist.ts";
+import { deviceNoticeVisible, onboardRole, onboardVerdict, type OnboardProgress } from "../src/lib/onboarding.ts";
 import { deviceMetaShort } from "../src/lib/account.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
@@ -97,30 +97,23 @@ test("就地归属（D-301）五条：未选事项可按发送；发送后浮层
   assert.match(src("components/NewMatter.tsx"), /export async function quickCreateMatter[\s\S]{0,200}basisForChoice\("pending", f\.confidentiality === "high"\)/);
 });
 
-test("上手（D-302）：角色按 workspace_kind，没有时按成员角色 + 个人标记；新电脑版；账号在别处收起过不再打扰", () => {
+test("上手（D-302，第 75 批 D-331 改悬浮）：角色按 workspace_kind，没有时按成员角色 + 个人标记；新电脑只出设备提示；账号在别处关闭过不再打扰", () => {
   assert.equal(onboardRole({ workspace_kind: "personal", member_role: "firm_admin" }), "personal");
   assert.equal(onboardRole({ workspace_kind: "team", member_role: "firm_admin" }), "team_admin");
   assert.equal(onboardRole({ workspace_kind: "team", member_role: "member" }), "team_member");
   assert.equal(onboardRole({ member_role: "firm_admin" }, true), "personal");
   assert.equal(onboardRole({ member_role: "firm_admin" }, false), "team_admin");
   assert.equal(onboardRole(null, null), "team_member");
-  const fresh: GuideProgress = { own_matters: 0, materials: 0, runs: 0, deliverables: 0, latest_matter_id: null, latest_run: null };
-  assert.equal(checklistVariant({ supported: true, completed_at: "2026-11-01T00:00:00Z" }, fresh), "new_device", "老律师新电脑");
-  assert.equal(checklistVariant({ supported: true, completed_at: null }, fresh), "full");
-  assert.equal(checklistVariant({ supported: false }, fresh), "full", "旧内核 / 旧云端只用本机");
-  assert.equal(checklistVariant({ supported: true, completed_at: "x" }, { ...fresh, own_matters: 2 }), "full");
-  assert.deepEqual(newDeviceItems(false, null).map((i) => i.key), ["device", "restore", "folder"]);
-  assert.equal(newDeviceItems(false, { configured: true })[2]!.done, true);
-  assert.equal(checklistVisibility(null, fresh, { dismissed_at: "2026-11-02" }), "retire");
-  assert.equal(checklistVisibility("shown", fresh, { dismissed_at: "2026-11-02" }), "show", "头像菜单重新打开过");
-  // 落点、位置、承诺、头像菜单恢复、恢复提醒同条件
-  // 第二轮（C1）：一步没做 → 展开在输入框上方；做过一步 → 收成一行在输入框下方
-  assert.ok(src("pages/Home.tsx").includes("{mattersLoaded && guideExpanded !== false && <GuideChecklist onNewMatter={() => setNewMatter(true)} expanded={guideExpanded} onExpanded={setGuideExpanded} />}\n          <Composer"));
-  assert.match(src("pages/Home.tsx"), /\{mattersLoaded && guideExpanded === false && <GuideChecklist onNewMatter=\{\(\) => setNewMatter\(true\)\} expanded=\{false\}/);
-  assert.match(src("components/GuideChecklist.tsx"), /onExpanded\?\.\(p\.own_matters === 0 && p\.materials === 0 && p\.runs === 0\)/);
-  assert.match(src("components/GuideChecklist.tsx"), /window\.addEventListener\(OPEN_GUIDE, reopen\);/);
-  // 别的页面点“上手指南”：模块加载时就登记（用字面量，避免与 App.tsx 循环引用时常量未初始化），挂上后恢复
-  assert.match(src("components/GuideChecklist.tsx"), /const OPEN_GUIDE_EVENT = "kwl:guide";/);
+  const fresh: OnboardProgress = { own_matters: 0, materials: 0, runs: 0, deliverables: 0, latest_matter_id: null, latest_run: null };
+  const local = { tourSeen: true, minimized: false, reopened: false };
+  // 老律师新电脑：账号级已完成 → 不出上手浮标，只出一次设备提示
+  const done = { supported: true, completed_at: "2026-11-01T00:00:00Z" };
+  assert.equal(onboardVerdict({ progress: fresh, account: done, local, onHome: true, loginRequired: false }).coach, false, "老律师新电脑");
+  assert.equal(deviceNoticeVisible({ progress: fresh, account: done, local }), true);
+  assert.equal(deviceNoticeVisible({ progress: fresh, account: { supported: false }, local }), false, "旧内核 / 旧云端只用本机，不出新电脑提示");
+  // 在别处关闭过 → 不显示；头像菜单重新打开过 → 显示
+  assert.equal(onboardVerdict({ progress: fresh, account: { supported: true, dismissed_at: "2026-11-02" }, local, onHome: true, loginRequired: false }).coach, false);
+  assert.equal(onboardVerdict({ progress: fresh, account: { supported: true, dismissed_at: "2026-11-02" }, local: { ...local, reopened: true }, onHome: true, loginRequired: false }).coach, true, "头像菜单重新打开过");
   assert.match(src("App.tsx"), /export const OPEN_GUIDE = "kwl:guide";/);
   assert.match(src("App.tsx"), /r && \(r\.kind === "package" \|\| r\.kind === "folder"\) && g && g\.materials === 0 \? null : r/);
   assert.match(src("api.ts"), /onboarding: \(\) => invoke<[^>]+>\("account\.onboarding"\)\.catch\(\(\) => \(\{ supported: false as const \}\)\)/);

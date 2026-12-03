@@ -4,7 +4,7 @@
  * 指南期间整页加一层半透明遮罩（只框出当前位置），不能误点到下面的界面；结束时由调用方记“看过了”。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { GUIDE_STEPS, placeCard, stepCounter, unionRect } from "../lib/guide-steps.ts";
+import { GUIDE_STEPS, placeCard, stepCounter, unionRect, type GuideStep } from "../lib/guide-steps.ts";
 
 type Rect = { left: number; top: number; width: number; height: number };
 
@@ -23,14 +23,28 @@ function anchorRect(anchors: string[]): Rect | null {
   return u ? { left: u.left - PAD, top: u.top - PAD, width: u.width + PAD * 2, height: u.height + PAD * 2 } : null;
 }
 
-export function GuideTour({ onFinish, hasMatters, onNewMatter }: { onFinish: (how: "done" | "skipped") => void; hasMatters: boolean; onNewMatter: () => void }) {
+/**
+ * 第 75 批（D-331）：步骤可由调用方按角色给（lib/onboarding.ts guideTourSteps）；最后一步主按钮“开始第一件工作”——
+ * 还没有事项时打开新建事项，有事项时聚焦输入框（onFinish 的第二个参数 "compose"）。
+ */
+export function GuideTour({
+  onFinish,
+  hasMatters,
+  onNewMatter,
+  steps = GUIDE_STEPS,
+}: {
+  onFinish: (how: "done" | "skipped", then?: "compose") => void;
+  hasMatters: boolean;
+  onNewMatter: () => void;
+  steps?: readonly GuideStep[];
+}) {
   const [i, setI] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
   const [cardH, setCardH] = useState(190);
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
-  const step = GUIDE_STEPS[i]!;
-  const last = i === GUIDE_STEPS.length - 1;
+  const step = steps[i]!;
+  const last = i === steps.length - 1;
 
   const measure = useCallback(() => setRect(step.anchors.length ? anchorRect(step.anchors) : null), [step]);
   useLayoutEffect(() => {
@@ -76,9 +90,9 @@ export function GuideTour({ onFinish, hasMatters, onNewMatter }: { onFinish: (ho
       )}
       <div ref={cardRef} className={`guide-card guide-${pos.side}`} style={{ left: pos.left, top: pos.top, width: CARD_W }}>
         <div className="guide-meta">
-          <span className="guide-count">{stepCounter(i)}</span>
+          <span className="guide-count">{stepCounter(i, steps.length)}</span>
           <span className="guide-dots" aria-hidden="true">
-            {GUIDE_STEPS.map((s, k) => (
+            {steps.map((s, k) => (
               <span key={s.key} className={`guide-dot${k === i ? " on" : ""}`} />
             ))}
           </span>
@@ -101,25 +115,23 @@ export function GuideTour({ onFinish, hasMatters, onNewMatter }: { onFinish: (ho
               上一步
             </button>
           )}
-          {last && !hasMatters ? (
-            <>
-              <button className="btn-ghost btn-sm" onClick={() => onFinish("done")}>
-                先看看
-              </button>
-              <button
-                ref={primaryRef}
-                className="btn-primary btn-sm"
-                onClick={() => {
+          {last ? (
+            <button
+              ref={primaryRef}
+              className="btn-primary btn-sm"
+              onClick={() => {
+                if (hasMatters) onFinish("done", "compose");
+                else {
                   onFinish("done");
                   onNewMatter();
-                }}
-              >
-                新建第一个事项
-              </button>
-            </>
+                }
+              }}
+            >
+              开始第一件工作
+            </button>
           ) : (
             <button ref={primaryRef} className="btn-primary btn-sm" onClick={next}>
-              {i === 0 ? "开始" : last ? "开始使用" : "下一步"}
+              {i === 0 ? "开始" : "下一步"}
             </button>
           )}
         </div>

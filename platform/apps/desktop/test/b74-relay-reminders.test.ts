@@ -81,7 +81,7 @@ test("U-3：续期卡——到期 ≤ 3 天或已过期、律所版另一位管�
 
   // 接线：App 外壳挂一次；组件只在团队管理员电脑上取状态；这次启动只弹一次；“以后再说”只关掉；确认才调续期 / 开通
   const app = code("App.tsx");
-  assert.match(app, /\{!guide && <ShareRelayRenewPrompt \/>\}/);
+  assert.match(app, /\{!tourOpen && <ShareRelayRenewPrompt \/>\}/);
   const row = code("components/ShareRelayRow.tsx");
   const i = row.indexOf("export function ShareRelayRenewPrompt()");
   assert.ok(i > 0);
