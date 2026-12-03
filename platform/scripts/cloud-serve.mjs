@@ -511,7 +511,7 @@ if (cfg.role === "cp-signer") {
     // 每个运营请求与人员登录另记内部访问审计
     opsAccessLog: (r) => opsMod.appendLineSynced(join(dir, "ops", "access.jsonl"), r),
     // 第 75 批：启动时载入访问审计末尾最近的记录（系统页“平台访问记录”；只读，文件不动）
-    opsAccessTail: (n) => opsMod.readJsonlTail(join(dir, "ops", "access.jsonl"), n),
+    opsAccessTail: (n) => opsMod.readJsonlTail(join(dir, "ops", "access.jsonl"), n, 4 << 20),
     dataDir: dir,
     ...(consoleCfg.bootstrap_admin ? { bootstrapAdmin: { email: String(consoleCfg.bootstrap_admin.email), name: String(consoleCfg.bootstrap_admin.name) } } : {}),
     // 第 74 批（SR3-P1-1）：team_min_version 不写即控制面缺省 0.13.0

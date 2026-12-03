@@ -376,8 +376,17 @@ export function copyBtn(text, label = "复制") {
  * @param {{ratio?:number|null, used?:number|null, total?:number|null, unit?:string, resetsAt?:string|null, inflight?:number|null,
  *          capPct?:number|null, paused?:string|null, compact?:boolean, label?:string, denominator?:string}} o
  */
+/**
+ * 已用比例（控制台第三轮 P2-C）：服务端比例取到万分之一，用量很小时是 0；有用量（used > 0）就按用量 / 总额现算，
+ * 不写“0%”“剩余 100%”。没有服务端比例时也按用量 / 总额算。
+ */
+export function usedRatio(o) {
+  const exact = isNum(o.used) && isNum(o.total) && Number(o.total) > 0 ? Number(o.used) / Number(o.total) : null;
+  if (!isNum(o.ratio)) return exact;
+  return Number(o.ratio) === 0 && exact !== null && exact > 0 ? exact : Number(o.ratio);
+}
 export function meter(o) {
-  const r = isNum(o.ratio) ? Number(o.ratio) : isNum(o.used) && isNum(o.total) && Number(o.total) > 0 ? Number(o.used) / Number(o.total) : null;
+  const r = usedRatio(o);
   const limit = isNum(o.capPct) && o.capPct > 0 ? o.capPct / 100 : 1;
   const tone = r === null ? "none" : o.paused || r >= limit ? "full" : r >= limit * 0.8 ? "high" : "ok";
   const bar = h("div", { class: `meter-bar tone-${tone}`, role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": r === null ? undefined : String(Math.round(r * 100)), "aria-label": o.label ?? "已用比例" });
@@ -1143,7 +1152,7 @@ export function ring(o) {
  *          paused?:string|null, note?:any, extra?:any, compact?:boolean}} o
  */
 export function quotaCard(o) {
-  const r = isNum(o.ratio) ? Number(o.ratio) : isNum(o.used) && isNum(o.total) && Number(o.total) > 0 ? Number(o.used) / Number(o.total) : null;
+  const r = usedRatio(o);
   const remain = r === null ? null : Math.max(0, 1 - r);
   const unitText = o.unit === "cny" ? "元" : o.unit === "tokens" ? "token" : o.unit ? String(o.unit) : "—";
   const pausedText = o.paused ? { cap: "已到团队上限", allowance: "本期额度用完", burst: "任意 5 小时窗口已满", seat: "个人额度用完" }[o.paused] ?? "已暂停" : null;

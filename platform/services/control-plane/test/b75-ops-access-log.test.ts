@@ -104,3 +104,48 @@ test("readJsonlTail：只读末尾、跳过读不出的行、文件不存在返�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("控制台第三轮 P1-A′ / P2-A：常规读取刷屏挤不掉被拒与改动（含重启前的）；只读员拿不到访问记录", async () => {
+  // 文件末尾：一条很早的被拒、之后 3,000 条常规读取（远超常规那份的 500 条）
+  const oldRejected: CpOpsAccessRecord = { at: "2026-12-01T00:00:00.000Z", action: "quota.boost", operator: "stf_old", op_key: "session", roster_version: 0, tid: "ten_old", target: null, result: "rejected:perm_denied", via: "session", email: "old@csi.example.cn", write: true };
+  const reads: CpOpsAccessRecord[] = Array.from({ length: 3000 }, (_, i) => ({ at: new Date(Date.parse("2026-12-01T01:00:00.000Z") + i * 1000).toISOString(), action: "tenant.list", operator: "stf_old", op_key: "session", roster_version: 0, tid: null, target: null, result: "ok", via: "session", email: "old@csi.example.cn" }));
+  let asked = 0;
+  const cp = createControlPlane({
+    keys: devControlPlaneKeys({ accountCa: true }),
+    auditLog: createAuditLog(),
+    serviceSecret: "probe-secret-0123456789abcdef0123456",
+    devStaff: devStaffOf({ op_admin: ["sysadmin"], op_view: ["viewer"] }),
+    opsAccessLog: () => {},
+    opsAccessTail: (n) => ((asked = n), [oldRejected, ...reads].slice(-n)),
+  });
+  await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
+  const base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
+  try {
+    assert.ok(asked >= 5000, "启动时从文件末尾多读一些（不只 500 行）");
+    const ops = staffClient(() => base);
+    const denied = await ops("op_view", "PUT", "/v1/ops/tenants/ten_probe/internal", { internal: true });
+    assert.equal(denied.status, 403);
+    // 再刷 300 次常规读取（每次“已请求”+“成功”两条，共 600 条，把常规那份整个换掉）
+    for (let i = 0; i < 300; i++) await ops("op_admin", "GET", "/v1/ops/tenants");
+    const sys = await ops("op_admin", "GET", "/v1/ops/system");
+    const log = sys.json.access_log as Array<Record<string, unknown>>;
+    assert.ok(log.some((x) => x.result === "rejected:perm_denied" && x.tid === "ten_probe" && x.write === true), "本次启动后的被拒还在");
+    assert.ok(log.some((x) => x.tid === "ten_old" && x.result === "rejected:perm_denied"), "重启前的被拒还在");
+    assert.deepEqual(sys.json.access_log_keep, { routine: 500, notable: 1000 });
+    assert.ok(log.length <= 1500);
+    const times = log.map((x) => Date.parse(String(x.at)));
+    assert.deepEqual([...times].sort((a, b) => b - a), times, "最近的在前");
+    assert.equal(new Set(log).size, log.length);
+    assert.ok(log.filter((x) => x.action === "tenant.list").every((x) => !("write" in x)), "读取不标改动");
+    // 只读员：有 system.read 但没有 staff.manage——系统页其余照常，访问记录为 null 并写明要哪项权限
+    const v = await ops("op_view", "GET", "/v1/ops/system");
+    assert.equal(v.status, 200);
+    assert.equal(v.json.access_log, null);
+    assert.equal(v.json.access_log_need, "staff.manage");
+    assert.ok(!("access_log_keep" in v.json));
+    assert.ok(v.json.staff && v.json.server_version !== undefined);
+  } finally {
+    cp.server.closeAllConnections();
+    await new Promise<void>((r) => cp.server.close(() => r()));
+  }
+});

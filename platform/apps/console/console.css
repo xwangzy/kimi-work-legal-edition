@@ -1131,8 +1131,16 @@ details.defs > summary small { font-weight: 400; color: var(--text-secondary); }
 .defs-extra { margin: var(--sp-2) 0 0; }
 .use-lines b small.use-today { color: var(--text-secondary); font-weight: 400; }
 
-/* 控制台第二轮 P2-7：1280 宽客户列表“使用”“本期额度”两格只在词组之间折行（数字与单位已用不换行空格粘住，见 ui.js glue） */
+/* 控制台第二轮 P2-7：1280 宽客户列表“使用”“本期额度”两格只在词组之间折行（数字与单位不拆开，见 ui.js glue）。
+   第三轮 P2-D：1440 宽客户列表比容器宽 1 像素——根因是表格里的额度条副行在宽屏仍整行不折（.meter.compact .meter-sub nowrap），
+   短金额改到分（“¥0.19”）后这一格的最小宽度变大。表格里的副行在所有宽度都允许在“ · ”处折行（每段仍不断开）：放得下照旧一行，放不下折一次 */
 .meter-sub .seg { white-space: nowrap; }
+.tbl td.col-meter .meter.compact .meter-sub { white-space: normal; }
 .tbl td.col-use small, .tbl td small.seat-line { word-break: keep-all; overflow-wrap: anywhere; }
 /* 控制台第二轮 P2-2：状态格的说明限宽折行（全文在悬停），不把整张电脑表撑过 1280 宽 */
 .tbl td .cell-hint { white-space: normal; max-width: 10em; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.4; }
+
+/* 控制台第三轮 P1-A′ / P2-B：系统页访问记录的结果筛选与“再显示 50 条” */
+.log-tools { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-5); border-bottom: 1px solid var(--border-subtle); }
+.log-more { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-5); border-top: 1px solid var(--border-subtle); }
+.panel.flush > div > .note { margin: var(--sp-3) var(--sp-5); }

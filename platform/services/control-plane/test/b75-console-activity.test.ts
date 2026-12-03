@@ -1248,3 +1248,63 @@ test("控制台第二轮 P1-A / P2-7 / P2-10：系统页“平台访问记录”
   assert.equal(fmt.cnyShort(84), "¥84");
   assert.equal(fmt.cnyShort(252.4), "¥252");
 });
+
+test("控制台第三轮 P1-A′ / P2-A / P2-B / P2-C：访问记录按“全部 / 被拒 / 改动”筛、一页 50 条可再显示；筛空写明留存口径；只读员看不到记录只见说明；额度条用量很小时不写 0%", async () => {
+  await boot();
+  await asStaff([...ALL_READ, "system.read", "staff.manage"]);
+  const log = [
+    { at: ago(0), action: "quota.boost", operator: "stf_view", email: "view@csi.example.cn", tid: "ten_probe", target: null, result: "rejected:perm_denied", write: true },
+    { at: ago(0), action: "tenant.internal_set", operator: "stf_admin", email: "admin@csi.example.cn", tid: "ten_probe", target: null, result: "ok", write: true },
+    { at: ago(0), action: "staff.login", operator: "stf_admin", email: "admin@csi.example.cn", tid: null, target: null, result: "ok", write: true },
+    ...Array.from({ length: 57 }, (_, i) => ({ at: ago(0.001 * (i + 1)), action: "tenant.list", operator: "stf_admin", email: "admin@csi.example.cn", tid: null, target: null, result: "ok" })),
+  ];
+  let sys: Record<string, unknown> = { deployment: "dev", server_version: "1.10.0", started_at: ago(0), usage_book: { rows_loaded: 3, load_errors: 0 }, client_versions: {}, quota_counters: {}, access_log: log, access_log_keep: { routine: 500, notable: 1000 } };
+  routes = [
+    [/\/v1\/ops\/system/, () => sys],
+    [/\/v1\/ops\/settings/, () => ({ registration: "code", clients: { min_version: null }, mail: { configured: false } })],
+  ];
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/system.js")).render(page);
+  await settle();
+  assertNoFake(page, "系统");
+  const tbl = () => page.querySelectorAll("table").at(-1);
+  assert.equal(rowsOf(tbl()).length, 50, "一页 50 条");
+  assert.match(page.textContent, /已显示 50 \/ 60 条/);
+  assert.match(page.textContent, /常规读取留最近 500 条，被拒与改动留最近 1,000 条/);
+  assert.match(page.textContent, /全部60被拒1改动3/);
+  click(buttonOf(page, "再显示 10 条"));
+  assert.equal(rowsOf(tbl()).length, 60);
+  assert.doesNotMatch(page.textContent, /再显示/);
+  click(buttonOf(page, /^被拒/));
+  assert.equal(rowsOf(tbl()).length, 1);
+  assert.match(page.textContent, /被拒 · 没有权限/);
+  click(buttonOf(page, /^改动/));
+  assert.equal(rowsOf(tbl()).length, 3, "改动 = 写操作（含被拒的写、人员登录）");
+  assert.ok(tbl().classList.contains("sticky-first"), "窄屏横向滚动时首列（时间）冻结");
+  // 筛空：说清楚是“最近的记录里”没有，以及留存口径
+  const { render } = await mod("apps/console/pages/system.js");
+  const page2 = new FakeEl("div");
+  log.splice(0, 1);
+  render(page2);
+  await settle();
+  click(buttonOf(page2, /^被拒/));
+  assert.match(page2.textContent, /最近的记录里没有符合的（常规读取只留最近 500 条，被拒与改动留最近 1,000 条/);
+  // 只读员：接口回 null，页面只写说明，不出搜索框
+  await asStaff([...ALL_READ, "system.read"]);
+  sys = { ...sys, access_log: null, access_log_keep: undefined, access_log_need: "staff.manage" };
+  const page3 = new FakeEl("div");
+  render(page3);
+  await settle();
+  assertNoFake(page3, "系统（只读员）");
+  assert.match(page3.textContent, /要有“人员与权限”权限才能看/);
+  assert.doesNotMatch(page3.textContent, /没有访问记录|admin@csi/);
+  assert.equal(page3.querySelectorAll("input").length, 0);
+  // P2-C：服务端比例四舍五入成 0 而确有用量——按用量 / 总额现算
+  const { usedRatio, meter } = await mod("apps/console/ui.js");
+  assert.ok(usedRatio({ ratio: 0, used: 0.004, total: 84 }) > 0);
+  assert.equal(usedRatio({ ratio: 0, used: 0, total: 84 }), 0);
+  assert.equal(usedRatio({ ratio: 0.25, used: 21, total: 84 }), 0.25);
+  const m = meter({ ratio: 0, used: 0.004, total: 84, unit: "cny", compact: true });
+  assert.match(m.textContent, /^<0\.1%/);
+  assert.doesNotMatch(m.textContent, /剩 100%/);
+});

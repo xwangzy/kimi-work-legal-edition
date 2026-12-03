@@ -6,9 +6,12 @@
  */
 import * as api from "../api.js";
 import { can, go, isMe, pageHead } from "../domain.js";
-import { badge, btn, clear, confirmAction, dataTable, facts, fmt, h, hbars, load, matches, mono, panel, searchInput, toast } from "../ui.js";
+import { badge, btn, clear, confirmAction, dataTable, facts, fmt, h, hbars, load, matches, mono, note, panel, searchInput, segmented, toast } from "../ui.js";
 
-const st = { q: "", log: { sort: "at", asc: false } };
+/** 控制台第三轮 P1-A′ / P2-B：访问记录按结果筛（全部 / 被拒 / 改动），一页 50 条、往下“再显示 50 条” */
+const LOG_PAGE = 50;
+const st = { q: "", kind: "all", shown: LOG_PAGE, log: { sort: "at", asc: false } };
+const LOG_KINDS = { all: () => true, rejected: (x) => typeof x.result === "string" && x.result.startsWith("rejected:"), write: (x) => x.write === true };
 
 export function render(page) {
   const box = h("div", { class: "stack" });
@@ -29,24 +32,50 @@ function draw(box, s, mail, set) {
   const cfg = api.config();
   const versions = Object.entries(s.client_versions ?? {}).sort((a, b) => b[1] - a[1]);
   const logBox = h("div");
-  const drawLog = () =>
+  const all = s.access_log ?? [];
+  const keep = s.access_log_keep ?? { routine: 500, notable: 1000 };
+  const drawLog = () => {
+    const rows = all.filter((x) => LOG_KINDS[st.kind](x) && matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result));
+    const filtered = st.kind !== "all" || st.q.trim() !== "";
+    const count = (k) => all.filter(LOG_KINDS[k]).length;
+    const more = rows.length - st.shown;
     clear(
       logBox,
+      h(
+        "div",
+        { class: "log-tools" },
+        segmented(
+          [
+            { id: "all", label: "全部", count: all.length },
+            { id: "rejected", label: "被拒", count: count("rejected") },
+            { id: "write", label: "改动", count: count("write") },
+          ],
+          st.kind,
+          (k) => ((st.kind = k), (st.shown = LOG_PAGE), drawLog()),
+          "按结果筛选访问记录",
+        ),
+      ),
       dataTable({
         state: st.log,
-        rows: (s.access_log ?? []).filter((x) => matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result)),
-        empty: "没有访问记录",
+        stickyFirst: true,
+        rows: rows.slice(0, st.shown),
+        empty: all.length === 0 ? "还没有访问记录" : filtered ? `最近的记录里没有符合的（常规读取只留最近 ${fmt.int(keep.routine)} 条，被拒与改动留最近 ${fmt.int(keep.notable)} 条；更早的在服务器的访问审计文件）` : "没有访问记录",
         columns: [
           { key: "at", label: "时间", render: (x) => fmt.full(x.at) },
           { key: "operator", label: "人员", render: (x) => h("span", { class: "cell-2" }, h("span", {}, x.operator_email ?? x.email ?? mono(x.operator), isMe(x.operator) || isMe(x.operator_email) ? badge("我", "accent") : null), x.operator_email || x.email ? mono(x.operator) : null) },
-          { key: "action", label: "动作", render: (x) => mono(x.action) },
+          // 控制台第三轮 P2-B：1024 宽表格不横向溢出太多——“对象”（多数是“—”）≤ 1180 宽收起，对象编号放在动作的悬停里
+          { key: "action", label: "动作", render: (x) => h("span", { title: x.target ? `对象：${x.target}` : undefined }, mono(x.action)) },
           { key: "tid", label: "律所", render: (x) => mono(x.tid ?? "—") },
-          { key: "target", label: "对象", render: (x) => mono(x.target ?? "—") },
+          { key: "target", label: "对象", class: "opt", render: (x) => mono(x.target ?? "—") },
           { key: "result", label: "结果", render: (x) => h("span", { class: "sub-row" }, resultBadge(x.result), x.sod ? badge("复核放行", "warn", "系统管理员同时持有“开通”与“发码”两项权限：这次要求了复核身份") : null) },
         ],
       }),
+      more > 0 ? h("div", { class: "log-more" }, btn(`再显示 ${fmt.int(Math.min(LOG_PAGE, more))} 条`, () => ((st.shown += LOG_PAGE), drawLog()), { size: "sm" }), h("span", { class: "muted small" }, `已显示 ${fmt.int(st.shown)} / ${fmt.int(rows.length)} 条`)) : null,
     );
-  drawLog();
+  };
+  // 控制台第三轮 P2-A：访问记录列出平台人员的邮箱与操作轨迹，要“人员与权限”才能看（接口对只读员回 null）
+  if (s.access_log === null) clear(logBox, note("平台访问记录列出平台人员的邮箱与操作轨迹，要有“人员与权限”权限才能看；请联系系统管理员。"));
+  else drawLog();
   clear(
     box,
     h(
@@ -91,7 +120,11 @@ function draw(box, s, mail, set) {
       panel("客户端版本分布", hbars(versions.map(([v, n]) => ({ label: v, value: n })), { format: (v) => `${fmt.int(v)} 台`, empty: "还没有设备报到" })),
       s.quota_counters ? panel("额度计数", hbars(Object.entries(s.quota_counters).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => ({ label: k, value: n })), { format: (v) => fmt.int(v), empty: "还没有计数" }), { sub: "进程启动以来的租约与回报次数" }) : null,
     ),
-    panel("平台访问记录", logBox, { flush: true, sub: "最近 200 条（成功与被拒；含重启前的）；先记审计再执行，完整记录在服务器的访问审计文件", actions: searchInput({ placeholder: "筛选动作、人员、律所", value: st.q, onInput: (v) => ((st.q = v), drawLog()) }) }),
+    panel("平台访问记录", logBox, {
+      flush: true,
+      sub: s.access_log === null ? "仅“人员与权限”可看" : `常规读取留最近 ${fmt.int(keep.routine)} 条，被拒与改动留最近 ${fmt.int(keep.notable)} 条（含重启前的）；先记审计再执行，完整记录在服务器的访问审计文件`,
+      actions: s.access_log === null ? null : searchInput({ placeholder: "筛选动作、人员、律所", value: st.q, onInput: (v) => ((st.q = v), (st.shown = LOG_PAGE), drawLog()) }),
+    }),
   );
 }
 

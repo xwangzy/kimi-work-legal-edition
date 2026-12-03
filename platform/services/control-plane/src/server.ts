@@ -434,6 +434,8 @@ export interface CpOpsAccessRecord {
   email?: string;
   /** 第 75 批（A2）：职责分离兜底——本人同时持有“开通租户”与“发开通码”（只有系统管理员），这一次用的是其中一项（已要求复核）。 */
   sod?: "admin_override";
+  /** 第 75 批（控制台第三轮 P1-A′）：写操作（运营接口的非 GET 请求，以及人员登录、退出、改密码、复核等账号动作）。系统页把被拒与写操作和常规读取分开留存，常规读取刷屏也挤不掉它们。 */
+  write?: true;
 }
 
 export interface ControlPlaneOps {
@@ -2676,18 +2678,29 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   // ─── 运营接口（v9.3 A-10；第 46 批改为平台人员会话 + 角色权限）：写操作经运维包装（审计执行者 = 人员编号），另记内部访问审计 ───
   // 第 75 批（控制台第二轮 P1-A）：最近的访问审计留一份在内存，GET /v1/ops/system 回给系统页（此前控制台读 access_log、接口从没返回，面板恒空）。
   // 先写文件、写成功才进内存：文件仍是唯一的审计依据，内存只是它的尾巴。只含人员编号、邮箱、动作、律所编号、对象编号、结果——没有正文。
+  // 第 75 批（控制台第三轮 P1-A′）：控制台每次刷新都是几条读取，只留最近 500 条时被拒与改动很快被挤掉、“只看被拒”成空——
+  // 分两份留：常规（全部结果）最近 500 条；值得查的（被拒、写操作、人员登录与账号动作）最近 1,000 条；启动时从文件末尾 5,000 行补上。
   const ACCESS_RECENT = 500;
-  const accessRecent: CpOpsAccessRecord[] = (() => {
+  const ACCESS_NOTABLE = 1000;
+  const ACCESS_SEED = 5000;
+  // 写操作含人员自己的账号动作（登录、退出、改密码、复核等，staffAccess 记的都是）；升级前写进文件的成功记录没有 write 标记，只在常规那份里
+  const notableAccess = (r: CpOpsAccessRecord): boolean => r.result !== "requested" && (r.result !== "ok" || r.write === true);
+  const [accessRecent, accessNotable] = ((): [CpOpsAccessRecord[], CpOpsAccessRecord[]] => {
     try {
-      return (o.opsAccessTail?.(ACCESS_RECENT) ?? []).slice(-ACCESS_RECENT);
+      const tail = o.opsAccessTail?.(ACCESS_SEED) ?? [];
+      return [tail.slice(-ACCESS_RECENT), tail.filter(notableAccess).slice(-ACCESS_NOTABLE)];
     } catch {
-      return [];
+      return [[], []];
     }
   })();
+  const keepTail = (ring: CpOpsAccessRecord[], r: CpOpsAccessRecord, max: number): void => {
+    ring.push(r);
+    if (ring.length > max) ring.splice(0, ring.length - max);
+  };
   const opsAccess = (r: CpOpsAccessRecord): void => {
     o.opsAccessLog?.(r);
-    accessRecent.push(r);
-    if (accessRecent.length > ACCESS_RECENT) accessRecent.splice(0, accessRecent.length - ACCESS_RECENT);
+    keepTail(accessRecent, r, ACCESS_RECENT);
+    if (notableAccess(r)) keepTail(accessNotable, r, ACCESS_NOTABLE);
   };
   const asOperator = <T>(id: string, fn: () => T): T => {
     opsActor = { kind: "ops", id };
@@ -4236,19 +4249,31 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }, "billing.read");
     }
     // ─── 系统 ───
-    // 平台访问记录：每个请求先记“已请求”再记结果，这里只列结果（成功 / 被拒），最近的在前；被拒的在鉴权前就记、没有“已请求”那一条
-    const accessLogView = () =>
-      accessRecent
-        .filter((r) => r.result !== "requested")
-        .slice(-200)
-        .reverse()
-        .map((r) => ({ at: r.at, action: r.action, operator: r.operator, email: r.email ?? null, tid: r.tid, target: r.target, result: r.result, ...(r.sod ? { sod: r.sod } : {}) }));
+    // 平台访问记录：每个请求先记“已请求”再记结果，这里只列结果（成功 / 被拒），最近的在前；被拒的在鉴权前就记、没有“已请求”那一条。
+    // 两份留存合并去重（同一条记录在两份里是同一个对象），按时间排、同一时刻保持写入顺序
+    const accessLogView = () => {
+      const seen = new Set<CpOpsAccessRecord>();
+      const rows: CpOpsAccessRecord[] = [];
+      for (const r of [...accessNotable, ...accessRecent]) if (r.result !== "requested" && !seen.has(r)) (seen.add(r), rows.push(r));
+      return rows
+        .map((r, i) => ({ r, i, t: Date.parse(r.at) || 0 }))
+        .sort((a, b) => b.t - a.t || b.i - a.i)
+        .map(({ r }) => ({ at: r.at, action: r.action, operator: r.operator, email: r.email ?? null, tid: r.tid, target: r.target, result: r.result, ...(r.write ? { write: true } : {}), ...(r.sod ? { sod: r.sod } : {}) }));
+    };
+    // 控制台第三轮 P2-A：访问记录列出平台人员的邮箱与操作轨迹，属于“人员与权限”——只读员（system.read 但没有 staff.manage）看不到，接口回 null 并写明要哪项权限
     if (method === "GET" && p === "/v1/ops/system")
-      return read("system.read", () => {
-        const all = [...staff.values()];
-        // 第 46 批：控制面不再读运营名册（名册只给 support / relay / notify）；“系统”页显示人员概况
-        return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version, team_min_version: teamMinVersion }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts }, access_log: accessLogView() };
-      }, "system.read");
+      return {
+        perm: "system.read",
+        action: "system.read",
+        tid: none,
+        target: none,
+        run: (_b, who) => {
+          const all = [...staff.values()];
+          const seeLog = who.perms.includes("staff.manage");
+          // 第 46 批：控制面不再读运营名册（名册只给 support / relay / notify）；“系统”页显示人员概况
+          return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version, team_min_version: teamMinVersion }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts }, access_log: seeLog ? accessLogView() : null, ...(seeLog ? { access_log_keep: { routine: ACCESS_RECENT, notable: ACCESS_NOTABLE } } : { access_log_need: "staff.manage" }) };
+        },
+      };
     // ─── 客户（律所） ───
     if (method === "POST" && p === "/v1/ops/tenants")
       return {
@@ -4765,7 +4790,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   // ─── 第 46 批：平台人员会话（契约 §2）；运营接口鉴权 = Bearer 会话 → 人员 → 角色权限 → 危险操作复核 → 先记访问审计再执行 ───
   /** 平台人员的内部访问审计（中软内部，不进律所流水）：不记密码、验证码与令牌。 */
   const staffAccess = (st: { aid: string; email: string } | null, action: string, result: string, sid?: string, target: string | null = null, source?: string) =>
-    opsAccess({ at: iso(), action, operator: st?.aid ?? "-", ...(st ? { email: st.email } : {}), op_key: "session", roster_version: 0, tid: null, target, result, via: "session", ...(sid ? { session: sid.slice(0, 12) } : {}), ...(source ? { source } : {}) });
+    opsAccess({ at: iso(), action, operator: st?.aid ?? "-", ...(st ? { email: st.email } : {}), op_key: "session", roster_version: 0, tid: null, target, result, via: "session", ...(sid ? { session: sid.slice(0, 12) } : {}), ...(source ? { source } : {}), write: true });
   const staffAccessQuiet = (...a: Parameters<typeof staffAccess>) => {
     try {
       staffAccess(...a);
@@ -4869,7 +4894,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (!spec) throw new CpError(404, "not_found", "没有这条路由");
     // 第 75 批（A2）：系统管理员持有全部权限，“开通租户 ⟂ 发开通码”的职责分离对他不再由角色表保证——这两类写操作改为一律要复核，访问审计标 sod
     const sod = method !== "GET" && sodOverride(perms, spec.perm);
-    const base = { action: spec.action, operator: st.aid, email: st.email, op_key: "session", roster_version: 0, via: "session" as const, session: s.sid.slice(0, 12), ...(sod ? { sod: "admin_override" as const } : {}) };
+    const base = { action: spec.action, operator: st.aid, email: st.email, op_key: "session", roster_version: 0, via: "session" as const, session: s.sid.slice(0, 12), ...(sod ? { sod: "admin_override" as const } : {}), ...(method !== "GET" ? { write: true as const } : {}) };
     // 控制台评审 P2-10：被拒的记录也写租户——只取路径里能定的（spec.tid 传空请求体：路径参数照取，开通时写在请求体里的拿不到就是 null）；
     // 请求体此时不解析（先鉴权后解析，复核 RA10B-21）
     const tidFromPath = (): string | null => {
