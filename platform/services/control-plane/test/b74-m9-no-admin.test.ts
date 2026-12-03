@@ -2,7 +2,8 @@
  * 第 74 批 FX10（V48 产品评分 M9、M2 控制台部分；QB-7 / 10a F-9）：运营控制台“要处理的事”。
  * - M9 no_admin（danger，计入待办）：团队 / 律所版、要求账号登录、律所根已登记，却没有任何启用的管理员账号——卡死律所的恢复入口（客户详情“开通”栏的“重置开通”）
  *   原先只在详情页；现在客户列表、总览、详情的“要处理的事”都列出，汇总 summary.needs.no_admin 按客户家数；
- * - M2 single_admin_device（info，只作提示）：由律所根确认过的在用管理员电脑只有 1 台（只用控制面的电脑登记：没移除、签发者 firm_root、账号是启用的管理员）；
+ * - M2 single_admin_device（info，只作提示）：第 74 批按“由律所根确认过的在用管理员电脑只有 1 台”判；第 75 批（S-4）改按律所根持有台数与离线备份判
+ *   （两位管理员各一台时律所根仍只在一台上——旧口径漏报），细节见 b75-root-holding.test.ts；这里的期望随之改写；
  * - 控制台 apps/console/domain.js 的 needsFrom / factsOf 与控制面 ops-customers.ts 的 customerNeeds 逐条对照（纯函数用例 + 真实接口返回的每一行）；
  * - 旧云端没给 admins_active / admin_devices（旧调用）：两项都不判，不误报。
  */
@@ -38,21 +39,23 @@ const rowOf = async (tid: string) => (ok(await ops("op_7501", "GET", "/v1/ops/cu
 const codes = (row: { needs: { code: string }[] }) => row.needs.map((n) => n.code);
 
 const NOW = Date.parse("2026-12-01T00:00:00Z");
-const F: CustomerFacts = { kind: "team", status: "active", created_via: "ops", paused: null, alerts_open: 0, subscription_until: "2027-12-01T00:00:00Z", seats: 5, seats_used: 1, member_count: 1, pending_joins: 0, locked_members: 0, founder_codes_open: 0, accounts_required: true, root_enrolled: true, admins_active: 1, admin_devices: 2 };
+// 健康：有管理员、两台管理员电脑、持根电脑已上报且导出过 1 份带律所根的恢复包（第 75 批 S-4）
+const F: CustomerFacts = { kind: "team", status: "active", created_via: "ops", paused: null, alerts_open: 0, subscription_until: "2027-12-01T00:00:00Z", seats: 5, seats_used: 1, member_count: 1, pending_joins: 0, locked_members: 0, founder_codes_open: 0, accounts_required: true, root_enrolled: true, admins_active: 1, admin_devices: 2, root_holders: 1, root_packages: 1 };
 
-test("纯函数口径：已开通但没有管理员账号（danger）、只有一台管理员电脑（info）；只看已开通的团队 / 律所版；没给计数不判；汇总按家数", () => {
-  assert.deepEqual(customerNeeds(F, NOW), [], "健康：有管理员、两台管理员电脑");
+test("纯函数口径：已开通但没有管理员账号（danger）、律所根单点（info）；只看已开通的团队 / 律所版；没给计数不判；汇总按家数", () => {
+  assert.deepEqual(customerNeeds(F, NOW), [], "健康：有管理员、律所根已导出恢复包");
   assert.deepEqual(customerNeeds({ ...F, admins_active: 0, member_count: 0, seats_used: 0 }, NOW), [{ code: "no_admin", level: "danger", count: null }]);
-  assert.deepEqual(customerNeeds({ ...F, admin_devices: 1 }, NOW), [{ code: "single_admin_device", level: "info", count: 1 }]);
-  assert.deepEqual(customerNeeds({ ...F, admins_active: 0, admin_devices: 1, member_count: 0, seats_used: 0 }, NOW).map((n) => n.code), ["no_admin", "single_admin_device"], "管理员账号被停用后，他律所根确认过的电脑也不再算管理员电脑——两条同时出现的只在没账号的旧成员（按证书角色）时");
+  assert.deepEqual(customerNeeds({ ...F, admin_devices: 1 }, NOW), [], "第 75 批：只有一台管理员电脑但律所根已有离线备份——不再提示");
+  assert.deepEqual(customerNeeds({ ...F, root_packages: 0 }, NOW), [{ code: "single_admin_device", level: "info", count: 1 }], "第 75 批：两台管理员电脑、律所根没备份——提示（旧口径漏报）");
+  assert.deepEqual(customerNeeds({ ...F, admins_active: 0, admin_devices: 1, root_packages: 0, member_count: 0, seats_used: 0 }, NOW).map((n) => n.code), ["no_admin", "single_admin_device"], "两条可同时出现");
   assert.deepEqual(customerNeeds({ ...F, admins_active: 0, root_enrolled: false, status: "pending", member_count: 0, seats_used: 0, founder_codes_open: 1 }, NOW).map((n) => n.code), ["activation_pending"], "还没开通（律所根未登记）：是“待开通”，不是没有管理员");
   assert.deepEqual(customerNeeds({ ...F, admins_active: 0, accounts_required: false, member_count: 0, seats_used: 0 }, NOW), [], "不要求账号登录的旧律所：管理员靠证书，不判");
   assert.deepEqual(customerNeeds({ ...F, kind: "personal", admins_active: 0, admin_devices: 1, member_count: 0, seats_used: 0 }, NOW), [], "个人版不判");
   assert.deepEqual(customerNeeds({ ...F, status: "terminated", admins_active: 0, admin_devices: 1 }, NOW), [], "已终止不判");
   const { admins_active: _a, admin_devices: _d, ...legacy } = F;
   assert.deepEqual(customerNeeds({ ...legacy, member_count: 0, seats_used: 0 }, NOW), [], "旧调用没给计数：不误报");
-  assert.deepEqual(customerNeeds({ ...F, admin_devices: 0 }, NOW), [], "0 台不在 M2 范围（只提示“只有一台”）");
-  const s = needsSummary([{ needs: customerNeeds({ ...F, admins_active: 0, member_count: 0, seats_used: 0 }, NOW) }, { needs: customerNeeds({ ...F, admin_devices: 1 }, NOW) }, { needs: [] }]);
+  assert.deepEqual(customerNeeds({ ...F, admin_devices: 0, root_holders: 0, root_packages: 0 }, NOW), [], "一台管理员电脑都没有、也没有持根上报：不提示（没有管理员账号另由 no_admin 报）");
+  const s = needsSummary([{ needs: customerNeeds({ ...F, admins_active: 0, member_count: 0, seats_used: 0 }, NOW) }, { needs: customerNeeds({ ...F, root_packages: 0 }, NOW) }, { needs: [] }]);
   assert.deepEqual([s.no_admin, s.single_admin_device], [1, 1]);
   // 管理员电脑台数：没移除、律所根签发、账号是启用的管理员（没账号的按证书角色）
   const dev = (o: Partial<{ revoked: boolean; issuer: string; account: { role: string; status: string } | null; cert_role: string }>) => ({ revoked: false, issuer: "firm_root", account: { role: "admin", status: "active" }, cert_role: "admin", ...o });
@@ -66,6 +69,10 @@ test("控制台与控制面同一口径：apps/console/domain.js 的 needsFrom �
     { ...F, admins_active: 0, member_count: 0, seats_used: 0 },
     { ...F, admin_devices: 1 },
     { ...F, admins_active: 0, admin_devices: 1 },
+    { ...F, root_packages: 0 },
+    { ...F, root_holders: 0, root_packages: 0 },
+    { ...F, root_holders: 2, root_packages: 0 },
+    { ...F, admin_devices: 0, root_holders: 0, root_packages: 0 },
     { ...F, admins_active: 0, accounts_required: false },
     { ...F, admins_active: 0, root_enrolled: false, status: "pending" },
     { ...F, kind: "personal", admins_active: 0, admin_devices: 1 },
@@ -83,7 +90,8 @@ test("控制台与控制面同一口径：apps/console/domain.js 的 needsFrom �
   // 说法与入口：没有管理员直达“订阅与账单 → 开通”栏；只有一台管理员电脑写明后果与要客户做什么
   assert.deepEqual([NEED.no_admin.text(), NEED.no_admin.tab, NEED.no_admin.anchor, NEED.no_admin.group], ["已开通但没有管理员账号", "subscription", "activation", "noadmin"]);
   assert.ok(NEED_GROUPS.some(([g, , tone]: string[]) => g === "noadmin" && tone === "danger"), "客户页一排信号里有“没有管理员”");
-  assert.equal(NEED.single_admin_device.hint, "律所根所在电脑丢失将导致无法续期与确认新电脑：请提醒客户在这台电脑上导出整机恢复包并妥善保管");
+  assert.equal(NEED.single_admin_device.hint, "律所根只在一台电脑上：那台电脑丢失或损坏，全所将无法确认新电脑、可能续不了期。请提醒客户在持有律所根的电脑上导出整机恢复包、离线另存一份");
+  assert.deepEqual([NEED.single_admin_device.label, NEED.single_admin_device.text(1), NEED.single_admin_device.text(null)], ["律所根未备份", "律所根只在一台电脑上，未导出恢复包", "律所根只在一台电脑上，备份情况未知"]);
 });
 
 /** 运营开通 → 开通专员发码 → 负责人凭码注册（创始管理员账号）→ 律所根登记 → 律所根签发的管理员电脑登记（与 b62 用例同一流程） */
@@ -110,19 +118,19 @@ async function opsFirm(tid: string, email: string) {
   return { tid, aid: reg.json.account.aid as string, memberId, certFor, d1 };
 }
 
-test("真实接口：律所根已登记、只有一位管理员一台电脑 → 只有一台管理员电脑（提示）；加第二台消失、移除一台又出现；管理员账号都停用 → 没有管理员（列表、汇总、详情一致）", async () => {
+test("真实接口：律所根已登记、一位管理员一台电脑（旧客户端不上报持根）→ 律所根备份情况未知（提示）；加第二台管理员电脑仍提示（第 75 批）；管理员账号都停用 → 没有管理员（列表、汇总、详情一致）", async () => {
   const { needsFrom, factsOf } = await mod("apps/console/domain.js");
   const f = await opsFirm("ten_b74m9a", "boss@b74m9a.example");
   let row = await rowOf(f.tid);
   assert.deepEqual([row.root_enrolled, row.accounts_required, row.admins_active, row.admin_devices], [true, true, 1, 1]);
-  assert.deepEqual(row.needs.filter((n: { code: string }) => n.code === "single_admin_device" || n.code === "no_admin"), [{ code: "single_admin_device", level: "info", count: 1 }]);
-  // 第二台律所根签发的管理员电脑（同一负责人的另一台）：不再提示
+  assert.deepEqual([row.root_holders, row.root_packages], [0, 0], "这里的登记不带持根上报（相当于旧客户端）");
+  assert.deepEqual(row.needs.filter((n: { code: string }) => n.code === "single_admin_device" || n.code === "no_admin"), [{ code: "single_admin_device", level: "info", count: null }]);
+  // 第二台律所根签发的管理员电脑（同一负责人的另一台）：律所根仍只在一台上——第 75 批起仍提示（旧口径在这里消失，是漏报）
   const d2 = f.certFor(2);
   cp.ops.tenant(f.tid)!.devices.set(d2.deviceId, { cert: d2.cert, registered_at: new Date().toISOString(), revoked_at: null });
   row = await rowOf(f.tid);
   assert.equal(row.admin_devices, 2);
-  assert.ok(!codes(row).includes("single_admin_device"));
-  // 移除一台：又只剩一台
+  assert.ok(codes(row).includes("single_admin_device"));
   cp.ops.revokeDevice(f.tid, d2.deviceId);
   row = await rowOf(f.tid);
   assert.deepEqual([row.admin_devices, codes(row).includes("single_admin_device")], [1, true]);
@@ -152,7 +160,7 @@ test("真实接口：卡死律所（律所根已登记、从没有管理员账�
   cp.ops.tenant("ten_b74m9b")!.root_public_key_pem = generateFirmRoot().publicKeyPem;
   const list = ok(await ops("op_7501", "GET", "/v1/ops/customers"), "客户聚合").json;
   const row = list.customers.find((c: { tid: string }) => c.tid === "ten_b74m9b");
-  assert.deepEqual([row.status, row.admins_active, row.admin_devices], ["active", 0, 0]);
+  assert.deepEqual([row.status, row.admins_active, row.admin_devices, row.root_holders], ["active", 0, 0, 0]);
   assert.deepEqual(row.needs, [{ code: "no_admin", level: "danger", count: null }]);
   assert.ok(list.summary.needs.no_admin >= 1, "汇总按客户家数");
   assert.equal(list.summary.needs.no_admin, list.customers.filter((c: { needs: { code: string }[] }) => codes(c).includes("no_admin")).length);

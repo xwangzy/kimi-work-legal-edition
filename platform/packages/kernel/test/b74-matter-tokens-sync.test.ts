@@ -17,7 +17,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MatterTokenizer } from "@zr-legal/tokenizer";
-import { TEAM_BASIS, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, exportRootBackup, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import type { Kernel } from "../src/index.ts";
 import { MatterTokenStore } from "../src/egress/matter-tokens.ts";
@@ -343,6 +343,7 @@ test("真实中继（控制面 + 中继服务）：同事电脑还原甲的成�
   kernels.push(rA.kernel);
   const rB = await second(rA, F, "bob", { ...cloud.env, ZR_MODEL_PROVIDER: "upstream", ZR_RELAY_PROBE_MS: "0" });
   for (const k of [rA, rB, rA, rB]) assert.equal((await k.inv("control_plane.sync")).report.ok, true);
+  await exportRootBackup(rA);
   assert.equal((await rA.inv("firm_policy.share_relay_enable")).published, true);
   await cloud.feed.refresh();
   for (const k of [rA, rB]) assert.equal((await k.inv("control_plane.sync")).report.ok, true);

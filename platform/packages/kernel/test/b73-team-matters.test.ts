@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strictestTemplate } from "@zr-legal/firm-trust";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, exportRootBackup, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import type { ProfileHandoff } from "../src/profiles.ts";
 import { rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, rosterUserId } from "../src/services/team-roster.ts";
@@ -193,6 +193,7 @@ test("旧律所体系：L3b 不能团队共享；团队 → 个人拒绝；字�
   // 开通同事之间同步（律所版门限 2）：A 签了等 B；B 在自己电脑上“开通”即签同一份并发布
   const s0 = await inv("firm_policy.share_relay_status");
   assert.deepEqual([s0.relay_configured, s0.state, s0.can_manage, s0.threshold, s0.signatures, s0.pending], [true, "not_allowed", true, 2, 0, null], JSON.stringify(s0));
+  for (const x of [inv, kB.inv]) await exportRootBackup(x); // 第 75 批 S-3A：持根电脑开通前先导出整机恢复包
   const e1 = await inv("firm_policy.share_relay_enable");
   assert.deepEqual([e1.published, e1.state, e1.signatures, e1.threshold], [false, "pending_second_signature", 1, 2], JSON.stringify(e1));
   assert.match(e1.lawyer_note, /还需另一位管理员/);
@@ -423,6 +424,7 @@ test("D-311：开通后又关闭的，closed / closed_at 如实给出（只用�
     assert.equal((await k.inv("control_plane.sync")).report.ok, true);
     const s0 = await k.inv("firm_policy.share_relay_status");
     assert.deepEqual([s0.state, s0.closed, s0.closed_at], ["not_allowed", false, null], "从没开通过");
+    await exportRootBackup(k);
     assert.equal((await k.inv("firm_policy.share_relay_enable")).published, true);
     assert.equal((await k.inv("firm_policy.share_relay_status")).closed, false);
     // 关闭（管理员起草“不允许同事之间同步”）
@@ -455,6 +457,7 @@ test("P2-1：没有席位的成员——同事之间同步用不了如实报 no_
     assert.equal((await kA3.inv("control_plane.sync")).report.steps.seat, "accepted");
     const sb = await kB3("control_plane.sync");
     assert.equal(sb.report.steps.seat, "no_seat", "1 个席位已被 A 占用");
+    await exportRootBackup(kA3);
     assert.equal((await kA3.inv("firm_policy.share_relay_enable")).published, true);
     await c.feed.refresh();
     await kB3("control_plane.sync");
@@ -704,6 +707,7 @@ test("账号体系：个人空间与未确认电脑不能选团队；同事名�
   const s0 = await call(kb, "firm_policy.share_relay_status");
   assert.deepEqual([s0.state, s0.can_manage, s0.threshold], ["not_allowed", true, 1], JSON.stringify(s0));
   assert.deepEqual(s0.carry_relaxations.enable, ["fetch_allowlist:www.court.example.cn", "l3a_standard_model:allow"]);
+  await exportRootBackup(kb);
   const en = await call(kb, "firm_policy.share_relay_enable");
   assert.deepEqual([en.published, en.state], [true, "allowed"], JSON.stringify(en));
   const body1 = (await call(kb, "kernel.status")).control_plane.policy.body;

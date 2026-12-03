@@ -18,7 +18,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { TEAM_BASIS, importText } from "./helpers.ts";
+import { TEAM_BASIS, exportRootBackup, importText } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import type { ProfileHandoff } from "../src/profiles.ts";
 import { departedMembers, signedDepartedOf } from "../src/services/departed.ts";
@@ -176,6 +176,7 @@ test("准备：乙开团队、开通同事之间同步；甲（确认过电脑�
   assert.equal((await call(kB, "workspace.upgrade", { name: "乙律师事务所" })).ok, true);
   const invA = await call(kB, "team.invites.create", { name: "甲律师", role: "lawyer" });
   const invC = await call(kB, "team.invites.create", { name: "丙律师", role: "lawyer" });
+  await exportRootBackup(kB);
   assert.equal((await call(kB, "firm_policy.share_relay_enable")).published, true);
   await close(kB);
 
