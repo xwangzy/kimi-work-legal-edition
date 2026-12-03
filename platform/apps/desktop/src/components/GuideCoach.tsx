@@ -230,8 +230,8 @@ export function GuideCoach({
   const total = steps.length;
   const next = nextStep(steps);
   const allDone = n === total;
-  // 五步刚做完：自动展开一次面板说“上手完成”
-  const wasDone = useRef(allDone);
+  // 五步刚做完（或挂上时就已做完、律师还没点“好的”，例如在复核页导出后回到首页）：自动展开面板说“上手完成”
+  const wasDone = useRef(false);
   useEffect(() => {
     if (allDone && !wasDone.current) setOpen(true);
     wasDone.current = allDone;

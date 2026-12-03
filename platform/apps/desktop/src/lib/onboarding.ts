@@ -141,7 +141,9 @@ export function onboardVerdict(o: { progress: OnboardProgress | null; account: A
   const steps = onboardSteps(o.progress, o.role);
   if (o.local.reopened) return { autoTour: false, coach: true, retire: false };
   if (o.account?.completed_at || o.account?.dismissed_at) return none;
-  if (doneCount(steps) === steps.length) return { ...none, retire: true };
+  // 五步做完：在这台电脑上走过上手（看过或跳过导览）的，浮标留着显示一次“上手完成”，律师点“好的”才记账号级完成；
+  // 没走过上手的（另一台电脑上做完、或老用户）悄悄记完成（集成走查 12-03：原先一到 5/5 浮标立刻消失，“上手完成”从未出现）
+  if (doneCount(steps) === steps.length) return o.local.tourSeen ? { autoTour: false, coach: true, retire: false } : { ...none, retire: true };
   if (!o.local.tourSeen && steps.slice(0, 4).filter((s) => s.done).length >= 3) return { ...none, retire: true };
   return { autoTour: !o.local.tourSeen && o.onHome, coach: true, retire: false };
 }

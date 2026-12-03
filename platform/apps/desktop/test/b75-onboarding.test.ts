@@ -82,7 +82,9 @@ test("显示规则：首次登录自动导览一次；未完成只显示浮标�
   // 已经在用的老用户（第一次见到时前四步做了三步以上）→ 不打扰、记完成
   assert.deepEqual(V({ progress: P({ own_matters: 4, materials: 9, runs: 3, method_runs: 0 }) }), { autoTour: false, coach: false, retire: true });
   // 五步全部完成 → 记完成
-  assert.equal(V({ local: L({ tourSeen: true }), progress: P({ own_matters: 1, materials: 1, runs: 1, method_runs: 1, delivered: 1 }) }).retire, true);
+  // 五步做完（集成走查补）：走过上手的留着浮标说一次“上手完成”（律师点“好的”才记完成）；没走过上手的悄悄记完成
+  assert.deepEqual(V({ local: L({ tourSeen: true }), progress: P({ own_matters: 1, materials: 1, runs: 1, method_runs: 1, delivered: 1 }) }), { autoTour: false, coach: true, retire: false });
+  assert.equal(V({ progress: P({ own_matters: 1, materials: 1, runs: 1, method_runs: 1, delivered: 1 }) }).retire, true);
   // 取不到进度 / 需要登录 → 都不显示
   assert.deepEqual(V({ progress: null }), { autoTour: false, coach: false, retire: false });
   assert.deepEqual(onboardVerdict({ progress: P(), account: null, local: L(), onHome: true, loginRequired: true }), { autoTour: false, coach: false, retire: false });
