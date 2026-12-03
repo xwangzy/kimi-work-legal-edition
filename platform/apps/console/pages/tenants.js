@@ -632,7 +632,9 @@ async function issueFounder(t, reload) {
   const r = await confirmAction({
     title: "发创始开通码",
     lead: h("p", {}, "给律所负责人：凭码注册即为律所创始管理员。码只显示一次。"),
-    fields: [{ name: "member_slug", label: "成员标识（可空）", placeholder: "如 zhang.wei", hint: "小写字母、数字、点；空 = 负责人注册时自填" }],
+    // 第 76 批：提示原写“小写字母、数字、点”，控制面只认小写字母、数字、下划线、连字符（填 zhang.wei 会被拒）——提示、示例与前端校验按控制面同一口径
+    fields: [{ name: "member_slug", label: "成员标识（可空）", placeholder: "如 zhangwei", hint: "小写字母或数字开头，可含小写字母、数字、下划线、连字符，最长 48 位；空 = 负责人注册时自填" }],
+    validate: (v) => (v.member_slug && !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(v.member_slug) ? { field: "member_slug", message: "成员标识只能用小写字母、数字、下划线、连字符，且以字母或数字开头（最长 48 位）" } : null),
     confirmLabel: "发码",
     run: (v) => api.post(`${api.T(t.tid)}/activation-codes`, v.member_slug ? { member_slug: v.member_slug } : {}),
   });

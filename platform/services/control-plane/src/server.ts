@@ -6211,7 +6211,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (rec.via_account) {
         const acc = accounts.get(rec.via_account);
         if (!acc || acc.status !== "active") throw new CpError(403, "claim_invalid", "开通凭据无效或已过期，请重新登录");
-        if (accountDevices(acc).filter((d) => !d.revoked_at).length >= deviceLimitOf(acc)) throw new CpError(409, "device_limit", "账号的设备数已满：请先在别的设备上解绑一台");
+        // 第 76 批（第二轮评分环境准备时发现）：这里原来按“登记过、未移除的电脑数”比“同时登录上限”——第 71 批（D-298）之前的口径。
+        // 登录时按 D-298 放行（同时登录的电脑没满），走到入组申请又按登记数拒绝；提示“去别的设备上解绑”，界面也不列出是哪几台（早已不登录的残留电脑占着名额）。
+        // 改为与登录同一口径（deviceRoomOf），拒绝时附上电脑列表（与登记、恢复两处一致）
+        const room = deviceRoomOf(acc, null);
+        if (room !== "ok") throw new CpError(409, "device_limit", room === "registered" ? `这个账号登记过的电脑已达 ${registeredCapOf(acc)} 台：请先移除一台不再使用的电脑` : `这个账号同时登录的电脑已达上限（${deviceLimitOf(acc)} 台），请选一台退出登录`, onboardingOf(acc, null, false));
       }
       if (t.devices.has(deviceId) || t.preRevoked.has(deviceId)) throw new CpError(409, "device_exists", "该设备编号已登记或已吊销");
       const proofOk = verifyBytes(signPub, joinProofBytes({ tid: t.tid, activationId: rec.id, deviceId, signPublicKeyPem: signPub, encPublicKeyPem: encPub }), String(b.proof ?? ""));
