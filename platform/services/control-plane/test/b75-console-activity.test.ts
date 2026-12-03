@@ -59,6 +59,8 @@ class FakeEl extends FakeNode {
   constructor(tag: string) {
     super();
     this.tagName = tag.toLowerCase();
+    // 与浏览器一致：输入框的 value 缺省是空串（注册页按 value.trim() 判断）
+    if (this.tagName === "input" || this.tagName === "textarea") this.value = "";
   }
   get classList() {
     const get = () => new Set((this.attrs.get("class") ?? "").split(/\s+/).filter(Boolean));
@@ -233,6 +235,7 @@ Object.assign(g, {
     documentElement: new FakeEl("html"),
     querySelector: (s: string) => body.querySelector(s),
     querySelectorAll: (s: string) => body.querySelectorAll(s),
+    getElementById: (id: string) => body.querySelector(`#${id}`),
     addEventListener() {},
     activeElement: null,
   },
@@ -345,6 +348,10 @@ const COHORTS = (by: string) => ({
   cohorts:
     by === "activation"
       ? [
+          // 控制台评审 P1-1：旧云端会给账本启用日（08-01）之前的整周（size 0）——界面滤掉，不写“激活人数 0”
+          { week: "2026-07-20", size: 0, d1: { num: 0, den: 0 }, d7: { num: 0, den: 0 }, d30: { num: 0, den: 0 }, task_done_14d: null, activation_7d: null },
+          // 窗口已定稿、这组没人上报过：no_reports
+          { week: "2026-10-26", size: 4, d1: { num: 2, den: 4 }, d7: { num: 3, den: 4 }, d30: null, task_done_14d: { num: 0, den: 0, no_reports: true }, activation_7d: null },
           { week: "2026-11-16", size: 6, d1: { num: 3, den: 6 }, d7: { num: 4, den: 6 }, d30: null, task_done_14d: { num: 2, den: 3 }, activation_7d: null },
           { week: "2026-11-23", size: 5, d1: { num: 3, den: 5 }, d7: null, d30: null, task_done_14d: null, activation_7d: null },
         ]
@@ -454,7 +461,7 @@ const USAGE_DETAIL = {
 };
 
 // ─── 用例 ───
-test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉睡客户）、“使用与留存”面板、在用人数趋势；规模改名", async () => {
+test("首页：三条使用类待办（续费风险 / 新客户开通 3 天未用 / 沉睡客户）、“使用与留存”面板、在用人数趋势；规模改名", async () => {
   await boot();
   await asStaff(ALL_READ);
   calls = [];
@@ -472,7 +479,9 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   assertNoFake(page, "首页");
   // 待办：家数取客户页汇总（summary.needs），与客户列表同一份
   assert.match(text, /1 家客户有续费风险/);
-  assert.match(text, /1 家新客户开通 3 天以上还没人用过 AI/);
+  // 控制台评审 P0-1：这条叫“新客户开通 3 天未用”，直达 ?need=unused（不再用有歧义的 ?filter=inactive）
+  assert.match(text, /1 家新客户开通满 3 天还没人用过 AI/);
+  assert.doesNotMatch(text, /新客户未激活/);
   assert.match(text, /1 家客户近 14 天没人用 AI/);
   // 点开带筛选进客户列表（首页直达，FILTER_ALIAS）
   const hashes: string[] = [];
@@ -483,10 +492,24 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   } finally {
     if (oldHash) Object.defineProperty(g.location, "hash", oldHash);
   }
+  assert.ok(hashes.includes("#/ops/tenants?need=unused"), `首页直达：${hashes.join(" ")}`);
+  assert.ok(!hashes.some((x) => /filter=inactive/.test(x)));
   // 使用与留存
   assert.match(text, /使用与留存/);
   assert.match(text, /近 7 日在用律师9 人较上周 \+2/);
   assert.match(text, /近 30 日在用14 人/);
+  // 控制台评审 P2-1：今天在用人数直接写在“近 30 日在用”一行
+  assert.match(text, new RegExp(`近 30 日在用14 人 · 今天 ${OV_NEW.activity.dau_today} 人`));
+  // 控制台评审 P1-3：四层口径一段写全（可展开），“使用与留存”与规模区共用
+  const defs = page.querySelectorAll("details").filter((x: any) => x.classList.contains("defs"));
+  assert.ok(defs.length >= 2, "使用与留存、规模区各一处");
+  for (const d of defs) {
+    assert.match(d.textContent, /^口径登录 · 在线 · 在用 · 价值交付/);
+    assert.match(d.textContent, /登录输入密码或验证码通过身份验证.*不进活跃/);
+    assert.match(d.textContent, /在线客户端在跑、连得上云端/);
+    assert.match(d.textContent, /在用当天至少一次由本人发起、真实模型成功作答/);
+    assert.match(d.textContent, /价值交付客户端上报的任务完成或成果交付/);
+  }
   assert.match(text, /新用户 7 日激活率.*（5\/8）/);
   assert.match(text, /7 日留存.*（4\/6）/);
   assert.match(text, /30 日留存统计中/, "未成熟写“统计中”，不写 0%");
@@ -506,6 +529,9 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   assert.match(dt, /按激活周/);
   assert.match(dt, /2026-11-16 起6.*（3\/6）.*（4\/6）统计中.*（2\/3）/);
   assert.match(dt, /2026-11-23 起5.*（3\/5）统计中统计中统计中/);
+  assert.doesNotMatch(dt, /2026-07-20/, "账本启用之前的整周不出");
+  assert.match(dt, /口径登录 · 在线 · 在用 · 价值交付/, "留存表脚注与首页同一段口径");
+  assert.match(dt, /2026-10-26 起4.*（3\/4）统计中—（客户端没上报）/, "窗口已定稿、没人上报：不写“统计中”");
   assert.ok(calls.some((c) => /\/v1\/ops\/activity\/cohorts\?.*by=activation/.test(c.url) && /weeks=12/.test(c.url)));
   click(buttonOf(drawer, "按注册周"));
   await settle();
@@ -608,7 +634,13 @@ test("客户列表：“使用”列（标签 + 一句话 + 12 周小趋势）�
   assert.ok(page.querySelectorAll(".ed-tag").some((x: any) => x.textContent === "内部"));
   // 信号排（计数在前）
   assert.match(text, /1续费风险快到期且没在用或用得少/);
-  assert.match(text, /1未激活开通 3 天以上没人用过 AI/);
+  // 控制台评审 P0-1：信号名“开通 3 天未用”；“未激活”只出现在“使用”筛选与“使用”列，计数 = usage.label 为 not_activated 的家数
+  assert.match(text, /1开通 3 天未用开通满 3 天没人用过 AI/);
+  const notAct = CUST_NEW.customers.filter((c: any) => c.usage?.label === "not_activated").length;
+  assert.equal((text.match(/未激活/g) ?? []).length, 1 + notAct, "“使用”筛选 1 处 + 每家未激活客户的“使用”格各 1 处");
+  assert.match(text, new RegExp(`使用全部\\d+未激活${notAct}新激活`));
+  for (const s of page.querySelectorAll(".segmented").filter((x: any) => x.getAttribute("aria-label") !== "使用")) assert.doesNotMatch(s.textContent, /未激活/, "状态、版本筛选里没有“未激活”");
+  assert.doesNotMatch(page.querySelector(".need-strip").textContent, /未激活/, "需要关注一排里没有“未激活”");
   assert.match(text, /1沉睡曾用过、近 14 天没人用/);
   // 使用筛选带计数
   assert.match(text, /使用全部5未激活1新激活0稳定使用1下滑1沉睡1席位闲置0续费风险1/);
@@ -625,8 +657,11 @@ test("客户列表：“使用”列（标签 + 一句话 + 12 周小趋势）�
   let rows = await only({ filter: "renewal_risk" });
   assert.equal(rows.length, 1);
   assert.match(rows[0], /丁律师团队/);
-  rows = await only({ filter: "inactive" });
+  rows = await only({ need: "unused" });
   assert.equal(rows.length, 1);
+  assert.match(rows[0], /乙律师事务所/);
+  rows = await only({ filter: "inactive" });
+  assert.equal(rows.length, 1, "旧地址 ?filter=inactive 照认（= ?need=unused）");
   assert.match(rows[0], /乙律师事务所/);
   rows = await only({ filter: "dormant" });
   assert.equal(rows.length, 1);
@@ -644,6 +679,69 @@ test("客户列表：“使用”列（标签 + 一句话 + 12 周小趋势）�
   rows = rowsOf(page).map((r: any) => r.textContent);
   assert.equal(rows.length, 1);
   assert.match(rows[0], /丙某/);
+});
+
+test("控制台评审 P0-2 / P2-12：客户表“最近使用”一行（日期在悬停、从未使用写“从未使用”）、“到期”只写日期（7 天内到期才另起一行）；窄屏首列冻结、行尾“⋯”并进客户格", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  routes = [[/\/v1\/ops\/customers/, () => CUST_NEW], [/\/v1\/ops\/alerts/, () => ({ alerts: [] })]];
+  const tenants = await mod("apps/console/pages/tenants.js");
+  let page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: null, params: {} });
+  await settle();
+  let rows = rowsOf(page).map((r: any) => r.textContent);
+  const rowOf = (name: string) => rows.find((x) => x.includes(name)) ?? "";
+  assert.match(rowOf("乙律师事务所"), /从未使用/, "从未使用写全（与用户列表同一个说法）");
+  assert.match(rowOf("甲律师团队"), /昨天/);
+  assert.doesNotMatch(rowOf("甲律师团队"), /昨天\d{4}-\d{2}-\d{2}/, "最近使用的日期放悬停，不另起一行");
+  assert.doesNotMatch(rowOf("丁律师团队"), /10 天后/, "10 天后到期：只写日期，“10 天后到期”在悬停");
+  const tbl = page.querySelector("table");
+  assert.ok(tbl.classList.contains("sticky-first"), "首列冻结");
+  assert.ok(!tbl.classList.contains("folded"), "宽屏：行尾“⋯”单列");
+  // 窄屏（≤ 1180）：操作列并进首列
+  const old = g.matchMedia;
+  g.matchMedia = (q: string) => ({ matches: /max-width: 1180px/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
+  try {
+    page = new FakeEl("div");
+    tenants.render(page, { section: "ops", page: "tenants", arg: null, params: {} });
+    await settle();
+    const t2 = page.querySelector("table");
+    assert.ok(t2.classList.contains("folded") && t2.classList.contains("sticky-first"));
+    const heads = t2.querySelectorAll("th").length;
+    const first = rowsOf(page)[0];
+    assert.equal(first.querySelectorAll("td").length, heads, "没有单独的操作列");
+    assert.ok(first.querySelectorAll("td")[0].querySelector(".fold-act")?.querySelector(".row-menu-btn"), "“⋯”在首列里");
+  } finally {
+    g.matchMedia = old;
+  }
+});
+
+test("控制台评审 P1-4：窄屏（≤ 1180）用户列表、客户详情成员表、电脑表首列冻结，行尾“⋯”（成员表连同选择框）并进首列；宽屏照旧单列", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const { deviceTable } = await mod("apps/console/domain.js");
+  const devs = [{ device_id: "ten_a_m1_D2", tid: "ten_a", aid: "acc_m1", member_name: "甲主任", platform: "darwin", client_version: "0.13.1", last_seen_on: "2026-12-03", state: "signed_in" }];
+  const wide = deviceTable(devs, {});
+  assert.ok(wide.querySelector("table").classList.contains("sticky-first"));
+  assert.ok(wide.querySelector("th.act") || wide.querySelectorAll("th").some((x: any) => x.classList.contains("act")), "宽屏：操作列单列");
+  const old = g.matchMedia;
+  g.matchMedia = (q: string) => ({ matches: /max-width: 1180px/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
+  try {
+    const narrow = deviceTable(devs, {});
+    assert.ok(!narrow.querySelectorAll("th").some((x: any) => x.classList.contains("act")), "窄屏：没有单独的操作列");
+    assert.ok(narrow.querySelector("tbody").querySelector("td").querySelector(".fold-act"), "电脑表：“⋯”在“电脑”格里");
+    // 用户列表
+    routes = [[/\/v1\/ops\/people/, () => PEOPLE_NEW]];
+    const page = new FakeEl("div");
+    (await mod("apps/console/pages/people.js")).render(page, { section: "ops", page: "people", arg: null, params: {} });
+    await settle();
+    const first = rowsOf(page)[0];
+    assert.equal(first.querySelectorAll("td").length, page.querySelectorAll("th").length);
+    assert.ok(first.querySelectorAll("td")[0].querySelector(".fold-act"), "用户列表：“⋯”在“用户”格里");
+    assert.ok(page.querySelectorAll("th").some((x: any) => x.classList.contains("opt") && /注册于/.test(x.textContent)), "“注册于”可收起（opt）");
+  } finally {
+    g.matchMedia = old;
+  }
 });
 
 test("客户列表（旧云端，行里没有 usage）：不出使用列、使用筛选与使用类信号；不出现“0 天”与 NaN", async () => {
@@ -730,7 +828,7 @@ test("客户详情：“席位 · 在用”、成员使用表（要跟进的在�
   assert.ok(page.querySelectorAll(".ed-tag").some((x: any) => x.textContent === "内部"), "页头出“内部”灰标");
 });
 
-test("上手漏斗：这家客户的电脑还没上报过使用统计（task_known = false）——“首次任务完成”写“无数据”、不判卡住；没走完五步不写“上手顺利”", async () => {
+test("上手漏斗：这家客户的电脑还没上报过使用统计（task_known = false）——“首次任务完成”写“无数据”、不判卡住；没走完五步不写“上手顺利”；开通不满 3 天写“进行中”（P1-6）", async () => {
   await boot();
   await asStaff(ALL_READ);
   const act = (funnel: any, events_since: string | null) => ({ ...ACT_A, coverage: { ...ACT_A.coverage, events_since }, funnel });
@@ -760,12 +858,104 @@ test("上手漏斗：这家客户的电脑还没上报过使用统计（task_kno
   cur = act({ opened_at: ago(5), admin_desktop_first_at: ago(5), effective_first_at: ago(4), task_done_first_at: ago(4), second_week_return_at: null, task_known: true, stuck: null }, "2026-12-01");
   page = await show();
   text = page.textContent;
-  assert.match(text, /第二周再次使用还没到/);
+  assert.match(text, /第二周再次使用进行中 · 首次有效使用满 14 天还没回来才算卡住/);
   assert.doesNotMatch(text, /上手顺利|卡在这一步/);
+  // 控制台评审 P1-6：今天开通、还没用过——控制面不判卡住（开通满 3 天才判），这一步写“进行中”，后面的写“还没到”
+  cur = act({ opened_at: ago(0), admin_desktop_first_at: ago(0), effective_first_at: null, task_done_first_at: null, second_week_return_at: null, task_known: true, stuck: null, opened_days: 0, stuck_after_days: 3 }, "2026-12-01");
+  page = await show();
+  text = page.textContent;
+  assert.match(text, /首次有效使用进行中 · 今天开通，满 3 天还没走到才算卡住/);
+  assert.match(text, /首次任务完成还没到/);
+  assert.match(text, /第二周再次使用还没到/);
+  assert.doesNotMatch(text, /卡在这一步/);
+  assert.equal(page.querySelectorAll(".funnel-step.current").length, 1);
+  // 满 3 天：控制面判卡住，照写“卡在这一步”
+  cur = act({ opened_at: ago(3), admin_desktop_first_at: ago(3), effective_first_at: null, task_done_first_at: null, second_week_return_at: null, task_known: true, stuck: "effective", opened_days: 3, stuck_after_days: 3 }, "2026-12-01");
+  page = await show();
+  text = page.textContent;
+  assert.match(text, /首次有效使用卡在这一步 · 带做第一次问答或示例任务/);
+  assert.equal(page.querySelectorAll(".funnel-step.current").length, 0);
   // 五步都走完：才写“上手顺利”
   cur = act({ opened_at: ago(25), admin_desktop_first_at: ago(25), effective_first_at: ago(24), task_done_first_at: ago(24), second_week_return_at: ago(10), task_known: true, stuck: null }, "2026-12-01");
   page = await show();
   assert.match(page.textContent, /上手顺利：五步都走完了/);
+});
+
+test("控制台评审 P2-2 / P2-11：律所根未备份——“要处理的事”只写短句加“去看电脑”，后果长说明只在“负责人”卡下一次；客户列表“需要关注”有这一项、?need=root 可筛", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const { SINGLE_ADMIN_DEVICE_TIP } = await mod("apps/console/domain.js");
+  routes = [
+    [/\/v1\/ops\/tenants\/ten_a\/activity/, () => ACT_A],
+    [/\/v1\/ops\/tenants\/ten_a(\?|$)/, () => ((d) => ({ ...d, tenant: { ...d.tenant, admin_devices: 1, root_holders: 1, root_packages: 0 } }))(detailA(false))],
+    [/\/v1\/ops\/accounts\?/, () => ({ accounts: [] })],
+    [/\/v1\/ops\/people/, () => ({ people: [], page: 1, pages: 1, total: 0 })],
+    [/\/v1\/ops\/alerts/, () => ({ alerts: [] })],
+  ];
+  const tenants = await mod("apps/console/pages/tenants.js");
+  let page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "overview" } });
+  await settle();
+  let text = page.textContent;
+  const strip = page.querySelector(".tip-strip");
+  assert.ok(strip, "只有提示级的事：收成一行提示条");
+  assert.match(strip.textContent, /律所根只在一台电脑上，未导出恢复包去看电脑/);
+  assert.doesNotMatch(strip.textContent, /全所将无法确认新电脑/, "提示条里不再写后果长说明");
+  assert.equal(text.split(SINGLE_ADMIN_DEVICE_TIP).length - 1, 1, "后果长说明全页只出现一次（“负责人”卡下）");
+  // 客户列表：“需要关注”一排里有“律所根未备份”，点 ?need=root 只剩这一家
+  const rowsAll = CUST_NEW.customers.map((c: any, i: number) => (i === 0 ? { ...c, needs: [...(c.needs ?? []), { code: "single_admin_device", level: "info", count: 1 }] } : c));
+  routes = [[/\/v1\/ops\/customers/, () => ({ ...CUST_NEW, customers: rowsAll })], [/\/v1\/ops\/alerts/, () => ({ alerts: [] })]];
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: null, params: {} });
+  await settle();
+  assert.match(page.querySelector(".need-strip").textContent, /1律所根未备份没离线备份或情况未知/);
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: null, params: { need: "root" } });
+  await settle();
+  const names = rowsOf(page).map((r: any) => r.textContent);
+  assert.equal(names.length, 1, names.join(" | "));
+  assert.match(page.textContent, /只看：律所根未备份/);
+});
+
+test("控制台评审 P2-4（A3 §4.5）：用量页签“每周在用成员数”（12 周，账本前的段不画）、按成员表“近 30 日天数”；旧云端没有 /activity 不出", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  let act: any = { ...ACT_A, weekly_active: [null, null, 1, 2, 3, 3, 4, 3, 3, 3, 3, 2] };
+  routes = [
+    [/\/v1\/ops\/tenants\/ten_a\/activity/, () => act],
+    [/\/v1\/ops\/tenants\/ten_a(\?|$)/, () => detailA(false)],
+    [/\/v1\/ops\/accounts\?/, () => ({ accounts: [] })],
+    [/\/v1\/ops\/people/, () => ({ people: [], page: 1, pages: 1, total: 0 })],
+    [/\/v1\/ops\/alerts/, () => ({ alerts: [] })],
+  ];
+  const tenants = await mod("apps/console/pages/tenants.js");
+  const show = async () => {
+    const page = new FakeEl("div");
+    tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "usage" } });
+    await settle();
+    return page;
+  };
+  let page = await show();
+  assertNoFake(page, "用量页签（每周在用）");
+  const wk = page.querySelectorAll("section.panel").find((x: any) => x.getAttribute("aria-label") === "每周在用成员数");
+  assert.ok(wk, "有“每周在用成员数”");
+  assert.match(wk.textContent, new RegExp(`7 天一段，截至 ${TODAY}；账本启用之前的段不画（无数据，不是 0）`));
+  assert.ok(wk.querySelector(".legend")?.textContent.includes("在用成员数"), "柱图（画在浏览器里量过；这里的 DOM 垫片不排版）");
+  const acct = page.querySelectorAll("section.panel").find((x: any) => x.getAttribute("aria-label") === "按成员");
+  assert.ok(acct.querySelectorAll("th").some((x: any) => /近 30 日天数/.test(x.textContent)));
+  assert.match(rowsOf(acct)[0].textContent, /甲主任.*14 天$/);
+  // 一根柱都没有（账本前无数据、之后都是 0）：不说“全为 0”
+  act = { ...ACT_A, weekly_active: [null, null, null, null, null, null, null, null, null, null, null, 0] };
+  page = await show();
+  const wk0 = page.querySelectorAll("section.panel").find((x: any) => x.getAttribute("aria-label") === "每周在用成员数");
+  assert.match(wk0.textContent, /近 12 周没有成员用过 AI账本启用之后的段都是 0；之前的段无数据/);
+  assert.doesNotMatch(wk0.textContent, /全为 0/);
+  // 旧云端：没有 /activity——不出这两样
+  act = null;
+  routes[0] = [/\/v1\/ops\/tenants\/ten_a\/activity/, () => { throw Object.assign(new Error("404"), { status: 404 }); }];
+  page = await show();
+  assert.ok(!page.querySelectorAll("section.panel").some((x: any) => /每周在用/.test(x.getAttribute("aria-label") ?? "")));
+  assert.doesNotMatch(page.textContent, /近 30 日天数/);
 });
 
 test("客户详情（旧云端：没有 /activity、tenant 不带 internal）：照旧——席位格、用量最多的成员、成员表最近登录；不出漏斗与内部开关", async () => {
@@ -873,7 +1063,8 @@ test("用户详情：第 4 格“最近使用”（副文最近登录）、“�
   await settle();
   text = page.textContent;
   assertNoFake(page, "用户详情（未上报）");
-  assert.match(text, /任务与交付数：—/);
+  assert.match(text, /近 30 日任务与交付：—（还没收到这个人电脑上报的使用统计）/);
+  assert.doesNotMatch(text, /近 30 日近 30 日|近 30 日任务与交付数/, "控制台评审 P2-5：没数时不留空的“近 30 日”小标题");
   assert.match(text, /首次任务完成—首次成果交付—/);
   assert.doesNotMatch(text, /任务发起0/);
   // 旧云端：没有 usage——第 4 格照旧“最近登录”，不出“使用”段
@@ -931,6 +1122,89 @@ test("团队管理员：概览“近 30 日在用 N 人”（不再写近 7 日�
   assertNoFake(page, "团队概览（旧云端）");
   assert.match(page.textContent, /近 7 日登录 \d+ 人/, "旧云端照旧写登录（如实），不写成在用");
   assert.doesNotMatch(page.textContent, /在用/);
+});
+
+test("控制台评审 P2-7：“账号与安全”登录位置按上报的系统写“客户端（macOS）/（Windows）”，不再一律写“Windows 客户端”", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const sess = (sid: string, kind: string, client: any) => ({ sid, kind, client, created_at: ago(1), last_seen_at: ago(0), current: false });
+  routes = [[/\/v1\/auth\/me/, () => ({ account: { aid: "acc_x", name: "甲", email: "a@x.test", roles: [], created_at: ago(30), last_login_at: ago(0) }, sessions: [sess("s1", "desktop", { platform: "darwin", version: "0.13.1" }), sess("s2", "desktop", { platform: "win32", version: "0.13.1" }), sess("s3", "desktop", null), sess("s4", "web", null)] })]];
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/me-security.js")).render(page);
+  await settle();
+  const text = page.textContent;
+  assertNoFake(page, "账号与安全");
+  assert.match(text, /客户端（macOS）0\.13\.1/);
+  assert.match(text, /客户端（Windows）0\.13\.1/);
+  assert.doesNotMatch(text, /Windows 客户端|darwin|win32/);
+});
+
+test("控制台评审 P2-8：交接列——在职成员没上报写“—”（不写“未上报”）；离开团队的照写“已离开团队”；有计数照写", async () => {
+  const { handoverCell } = await mod("apps/console/domain.js");
+  assert.equal(handoverCell({ name: "甲", status: "active" }).textContent, "—");
+  assert.equal(handoverCell({ name: "甲", status: "active", handover: { reported_at: null } }).textContent, "—");
+  assert.match(handoverCell({ name: "丁", status: "disabled", disabled_kind: "left" }).textContent, /已离开团队本人退出/);
+  assert.match(handoverCell({ name: "乙", handover: { sole_owner_matters: 2, controller_matters: 1, reported_at: "2026-11-28T00:00:00Z" } }).textContent, /3 个事项未交接/);
+});
+
+test("控制台评审 P2-9：团队用量页“有调用的成员”（不叫“活跃成员”，与“在用”分开）", async () => {
+  await boot();
+  const { ctx } = await mod("apps/console/domain.js");
+  Object.assign(ctx, { kind: "member", firmRole: "admin", me: { kind: "member", workspace: { kind: "team" } }, perms: new Set() });
+  routes = [
+    [/\/v1\/firm\/usage\/summary/, () => ({ totals: { requests: 5, tokens_in: 100, tokens_out: 20, value_cny: 1 }, daily: [], by_member: [{ aid: "acc_1", name: "甲", requests: 3 }, { aid: "acc_2", name: "乙", requests: 0 }], by_model: [] })],
+    [/\/v1\/firm\/members/, () => ({ members: [], pending_joins: [] })],
+  ];
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/firm-usage.js")).render(page, { section: "firm", page: "usage", arg: null, params: {} });
+  await settle();
+  assertNoFake(page, "团队用量");
+  assert.match(page.textContent, /有调用的成员1近 \d+ 日有 AI 调用/);
+  assert.doesNotMatch(page.textContent, /活跃成员|有请求的成员/);
+});
+
+test("控制台评审第一轮（既有缺陷）：网页注册——团队邀请码放进 team_invite_code、开通码照放 code；个人版注册后的下一步不提“律所”", async () => {
+  await boot();
+  for (const id of ["auth-card", "boot", "app", "auth"]) {
+    if (body.querySelector(`#${id}`)) continue;
+    const d = new FakeEl("div");
+    d.setAttribute("id", id);
+    body.append(d);
+  }
+  const auth = await mod("apps/console/auth.js");
+  let authed: any = null;
+  auth.initAuth({ onAuthed: (r: any) => void (authed = r), meta: { registration: "open" } });
+  const card = body.querySelector("#auth-card");
+  const fill = async (code: string) => {
+    auth.showRegister();
+    const set = (id: string, v: string) => void (card.querySelector(`#${id}`).value = v);
+    set("rg-email", "ren@b75.test");
+    set("rg-name", "壬");
+    set("rg-code", code);
+    set("rg-pw", "Lawyer2026secure");
+    set("rg-again", "Lawyer2026secure");
+    calls = [];
+    for (const f of card.querySelector("form").listeners.submit ?? []) await f({ preventDefault() {} });
+    await settle();
+    return calls.find((c) => /\/v1\/auth\/register/.test(c.url))?.body;
+  };
+  // 个人版（不带码）：下一步写“在客户端登录一次即开通”，整张卡不出现“律所”
+  routes = [[/\/v1\/auth\/register/, () => ({ ok: true, kind: "member", session_token: "kws1.p", account: { email: "ren@b75.test", org: { name: "壬的工作室" } }, onboarding: { state: "needs_founder_setup", tid: "ten_p", firm: { name: "壬的工作室" } }, workspace: { kind: "personal" } })]];
+  let sent = await fill("");
+  assert.ok(sent && !("code" in sent) && !("team_invite_code" in sent), JSON.stringify(sent));
+  assert.match(card.textContent, /下一步：在客户端登录一次即开通/);
+  assert.match(card.textContent, /第一次登录即在这台电脑上开通你的个人工作室，不用开通码/);
+  assert.doesNotMatch(card.textContent, /律所|Windows 客户端/);
+  // 团队邀请码（16 位）：放 team_invite_code，不放 code
+  routes = [[/\/v1\/auth\/register/, () => ({ ok: true, kind: "member", session_token: "kws1.t", account: { email: "ren@b75.test" }, onboarding: { state: "needs_device_auto", tid: "ten_t" }, workspace: { kind: "team" } })]];
+  sent = await fill("abcd-efgh-jkmn-pqrs");
+  assert.deepEqual([sent.team_invite_code, "code" in sent], ["abcd-efgh-jkmn-pqrs", false]);
+  assert.equal(authed?.session_token, "kws1.t", "入组直接进控制台");
+  // 律所开通码（20 位）：照放 code；凭开通码的负责人下一步仍是“完成律所开通”
+  routes = [[/\/v1\/auth\/register/, () => ({ ok: true, kind: "member", session_token: "kws1.f", account: { email: "ren@b75.test" }, onboarding: { state: "needs_founder_setup", tid: "ten_f", firm: { name: "某律所" } }, workspace: { kind: "team" } })]];
+  sent = await fill("ABCD-EFGH-JKMN-PQRS-TVWX");
+  assert.deepEqual([sent.code, "team_invite_code" in sent], ["ABCD-EFGH-JKMN-PQRS-TVWX", false]);
+  assert.match(card.textContent, /下一步：在客户端完成律所开通/);
 });
 
 test("口径改名（A3 §4.7）：个人“账号与安全”会话列改“最近在线”；电脑列一列一种口径（报到日 + 另起一行“调用或登录”）", async () => {

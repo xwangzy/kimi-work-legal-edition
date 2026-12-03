@@ -102,7 +102,7 @@ export function render(page) {
           { key: "seat", label: "席位", title: `${SEAT_NOTE}；${UNSEATED_TIP}`, value: (m) => (seatOf(m) ? 1 : 0), render: (m) => (m.status === "disabled" ? h("span", { class: "muted" }, "—") : seatOf(m) ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
           { key: "usage", label: "占本期额度", title: "本期用量 ÷ 本团队本期总额度", num: true, value: (m) => Number(m.usage?.used_ratio_of_firm) || 0, render: (m) => fmt.pct(m.usage?.used_ratio_of_firm) },
           // 第 74 批（D-313 / D-316 占位）：云端给了交接状态或“已离开”才出这一列；读不到不显示
-          // 评审第三轮 U3：离所交接是团队管理员的主任务——“交接”列常驻（没上报写“未上报”）
+          // 评审第三轮 U3：离所交接是团队管理员的主任务——“交接”列常驻（在职成员没上报写“—”，控制台评审 P2-8）
           { key: "handover", label: "交接", sortable: false, title: "唯一负责人的团队共享事项、作为同步控制成员的事项还剩几个没交接（成员电脑上报的计数）", render: (m) => handoverCell(m) },
           { key: "_act", label: "", sortable: false, class: "act", render: (m) => rowMenu(memberActions(m, reload).menu, { aria: `操作：${m.name ?? m.email}` }) },
         ].filter(Boolean),

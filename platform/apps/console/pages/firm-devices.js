@@ -93,7 +93,8 @@ export function render(page) {
           },
         ].filter(Boolean),
       }),
-      vs.length > 1 ? panel("客户端版本（在用）", hbars(vs.slice(0, 6).map(([v, n]) => ({ label: v, value: n })), { format: (v) => `${v} 台` })) : vs.length === 1 ? h("p", { class: "muted small" }, vs[0][0] === "未上报版本" ? `${vs[0][1]} 台电脑还没上报客户端版本：请成员把 Kimi Work 更新到最新版` : `在用的 ${vs[0][1]} 台电脑都是客户端 ${vs[0][0]}`) : null,
+      // 控制台评审 P2-9：“在用”本批专指有效使用（A3）；这里数的是登记中（没移除、不是待批准）的电脑，不叫“在用”
+      vs.length > 1 ? panel("客户端版本", hbars(vs.slice(0, 6).map(([v, n]) => ({ label: v, value: n })), { format: (v) => `${v} 台` }), { sub: "登记中的电脑（不含已移除、待批准）" }) : vs.length === 1 ? h("p", { class: "muted small" }, vs[0][0] === "未上报版本" ? `${vs[0][1]} 台电脑还没上报客户端版本：请成员把 Kimi Work 更新到最新版` : `登记中的 ${vs[0][1]} 台电脑都是客户端 ${vs[0][0]}`) : null,
     );
   };
   const reload = () =>

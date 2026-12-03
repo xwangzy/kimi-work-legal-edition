@@ -4,6 +4,7 @@
  * 只从已有状态推导，不写任何状态、不改计费口径与路由；路由与鉴权在 server.ts（GET /v1/ops/customers，tenant.read）。
  * 本文件只放纯函数（输入是一行客户的事实，输出是要处理的事），便于用例直接核对口径。
  */
+import { ACTIVITY_DEFAULTS } from "./activity.ts";
 
 /** 客户版本：个人版（个人空间）、团队版、律所版（团队共享门限 2，D-307～D-312） */
 export type CustomerEdition = "personal" | "team" | "firm";
@@ -125,7 +126,7 @@ export function usageNeeds(f: Pick<CustomerFacts, "usage" | "status" | "subscrip
   const out: Need[] = [];
   const u = f.usage;
   if (!u || u.internal || f.status === "terminated") return out;
-  if (u.label === "not_activated" && f.status === "active" && u.opened_days !== null && u.opened_days >= 3) out.push({ code: "not_activated", level: "warn", count: u.opened_days });
+  if (u.label === "not_activated" && f.status === "active" && u.opened_days !== null && u.opened_days >= ACTIVITY_DEFAULTS.notActivatedWarnDays) out.push({ code: "not_activated", level: "warn", count: u.opened_days });
   if (u.label === "dormant") out.push({ code: "dormant", level: "warn", count: u.days_idle });
   if (u.label === "declining") out.push({ code: "declining", level: "info", count: null });
   if (u.seats_idle) out.push({ code: "seats_idle", level: "info", count: u.active_seated_30d });

@@ -39,8 +39,9 @@ const DAY = 86_400_000;
 const dir = mkdtempSync(join(tmpdir(), "kwl-b75act-"));
 const auditLog = createAuditLog();
 const STAFF = { op_7501: ["sysadmin"], op_7502: ["finance"], op_7503: ["issuer"], op_7504: ["support"] } as const;
-const mkCp = () =>
+const mkCp = (now?: () => number) =>
   createControlPlane({
+    ...(now ? { now } : {}),
     keys,
     auditLog,
     serviceSecret: SECRET,
@@ -337,17 +338,28 @@ test("A4：留存分组与本用例按定义暴算的结果逐组一致；没有
   const yday = T - 1;
   const cur = mondayOf(T);
   const people = [...truth().values()].filter((ds) => ds.length > 0);
-  const want = Array.from({ length: 12 }, (_, j) => {
-    const w = cur - 7 * (11 - j);
-    const g = people.filter((ds) => Math.min(...ds) >= w && Math.min(...ds) <= w + 6);
-    const hit = (lo: number, hi: number) => g.filter((ds) => ds.some((d) => d >= Math.min(...ds) + lo && d <= Math.min(...ds) + hi)).length;
-    return { week: strOf(w), size: g.length, d1: w + 7 <= yday ? { num: hit(1, 1), den: g.length } : null, d7: w + 13 <= yday ? { num: hit(1, 7), den: g.length } : null, d30: w + 36 <= yday ? { num: hit(24, 30), den: g.length } : null };
-  });
+  // 控制台评审 P1-1：整周早于账本启用日（T − 45）的组不出（没有数据，不是 0 人）
+  const since = numOf(r.json.coverage.ledger_since);
+  assert.equal(since, T - 45);
+  const want = Array.from({ length: 12 }, (_, j) => cur - 7 * (11 - j))
+    .filter((w) => w + 6 >= since)
+    .map((w) => {
+      const g = people.filter((ds) => Math.min(...ds) >= w && Math.min(...ds) <= w + 6);
+      const hit = (lo: number, hi: number) => g.filter((ds) => ds.some((d) => d >= Math.min(...ds) + lo && d <= Math.min(...ds) + hi)).length;
+      return { week: strOf(w), size: g.length, d1: w + 7 <= yday ? { num: hit(1, 1), den: g.length } : null, d7: w + 13 <= yday ? { num: hit(1, 7), den: g.length } : null, d30: w + 36 <= yday ? { num: hit(24, 30), den: g.length } : null };
+    });
+  assert.ok(want.length < 12, "12 周里有整周早于账本启用日的");
   assert.deepEqual(
     r.json.cohorts.map((c: any) => ({ week: c.week, size: c.size, d1: c.d1, d7: c.d7, d30: c.d30 })),
     want,
   );
-  assert.ok(r.json.cohorts.every((c: any) => c.task_done_14d === null), "没有电脑上报过事件：首次任务完成率不出数");
+  // 没有电脑上报过事件：窗口（激活周末日 + 13 天 + 3 天迟到）已定稿、组里有人的写 no_reports（不是“统计中”）；没定稿的 null；空组 0/0
+  for (const c of r.json.cohorts) {
+    const w = numOf(c.week);
+    const want14 = w + 6 + 13 + 3 > yday ? null : c.size > 0 ? { num: 0, den: 0, no_reports: true } : { num: 0, den: 0 };
+    assert.deepEqual(c.task_done_14d, want14, `首次任务完成率 ${c.week}`);
+  }
+  assert.ok(r.json.cohorts.some((c: any) => c.task_done_14d?.no_reports), "用例里有窗口已定稿、没人上报的组");
   const reg = await ops("op_7502", "GET", "/v1/ops/activity/cohorts?by=registration&weeks=4");
   assert.equal(reg.json.cohorts.at(-1).size, 6, "都在本周注册");
   assert.equal(reg.json.cohorts.at(-1).activation_7d, null, "本周注册的 7 日窗口没结束：统计中");
@@ -501,6 +513,30 @@ test("A8：重建索引后数字不变（settings.manage）；重启后从磁盘
     await new Promise<void>((r) => c2.server.close(() => r()));
   }
   assert.equal((await ops("op_7501", "PUT", `/v1/ops/tenants/${E.tid}/internal`, { internal: false })).status, 200);
+});
+
+test("A8b：上手漏斗与“需要关注 · 开通 3 天未用”同一阈值（控制台评审 P1-6）——开通不满 3 天不判卡住，满 3 天才判", async () => {
+  // 今天：丁的个人空间今天开通、还没用过
+  const f0 = (await ops("op_7501", "GET", `/v1/ops/tenants/${Dm.personal.tid}/activity`)).json.funnel;
+  assert.ok(f0.admin_desktop_first_at, "注册时在电脑上登录过");
+  assert.equal(f0.effective_first_at, null);
+  assert.deepEqual([f0.stuck, f0.opened_days, f0.stuck_after_days], [null, 0, 3], JSON.stringify(f0));
+  // 同一份磁盘状态、时钟拨到 3 天后：漏斗判“卡在首次有效使用”，客户列表同时出“开通 3 天未用”——两边同一天翻
+  const c3 = mkCp(() => Date.now() + 3 * DAY);
+  try {
+    const b3 = await listen(c3);
+    const f3 = (await ops("op_7501", "GET", `/v1/ops/tenants/${Dm.personal.tid}/activity`, undefined, b3)).json.funnel;
+    assert.deepEqual([f3.stuck, f3.opened_days], ["effective", 3], JSON.stringify(f3));
+    const rows = (await ops("op_7501", "GET", "/v1/ops/customers", undefined, b3)).json.customers;
+    const row = rows.find((x: any) => x.tid === Dm.personal.tid);
+    assert.ok(row.needs.some((n: any) => n.code === "not_activated"), JSON.stringify(row.needs));
+    // 团队乙：首次有效使用在 T−3，第二周回访要到首次使用满 14 天才判——3 天后仍不判卡住
+    const fb = (await ops("op_7501", "GET", `/v1/ops/tenants/${B.tid}/activity`, undefined, b3)).json.funnel;
+    assert.notEqual(fb.stuck, "second_week");
+  } finally {
+    c3.server.closeAllConnections();
+    await new Promise<void>((r) => c3.server.close(() => r()));
+  }
 });
 
 test("A9：隐私——活跃目录、账本目录、状态文件里搜不到事项标题、文件名、问题原文", () => {

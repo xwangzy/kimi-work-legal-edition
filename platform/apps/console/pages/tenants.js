@@ -11,8 +11,11 @@
  *          旧页签名 ?tab=people|plan|quota|bill|onboarding 照认（bill → 订阅与账单）。
  * 第 75 批（V49，A3 §4.3、§4.5）：客户活跃与留存——
  *   列表   新列“使用”（客户使用标签 + 一句话 + 12 周小趋势；悬浮最近使用、首个有效使用日）与“最近使用”（可排序，从未使用写“从未”）；
- *          “使用”筛选（全部 / 未激活 / 新激活 / 稳定使用 / 下滑 / 沉睡 / 席位闲置 / 续费风险，带计数，?use=）；信号排加续费风险 / 未激活 / 沉睡
- *          （与首页同口径，?filter=renewal_risk|inactive|dormant 直达）；内部 / 测试客户灰标“内部”。数据：客户行的 usage、internal（旧云端没有就不出这些，不显示成 0）。
+ *          “使用”筛选（全部 / 未激活 / 新激活 / 稳定使用 / 下滑 / 沉睡 / 席位闲置 / 续费风险，带计数，?use=）；信号排加续费风险 / 开通 3 天未用 / 沉睡
+ *          （与首页同口径，?need=renewal|unused|dormant 直达；旧地址 ?filter=renewal_risk|inactive|dormant 照认）；内部 / 测试客户灰标“内部”。
+ *          数据：客户行的 usage、internal（旧云端没有就不出这些，不显示成 0）。
+ *   控制台评审第一轮 P0-1：“未激活”只有一个意思——从没有效使用（“使用”标签）。个人版还没在电脑上登录过（订阅状态 pending）改叫“待首次登录”；
+ *          “需要关注”里开通满 3 天没人用过 AI 的一项叫“开通 3 天未用”。
  *   详情   概览“席位”格改“席位 · 在用”；新“成员使用”小表与上手漏斗（GET /v1/ops/tenants/{tid}/activity）；使用类“要处理的事”由 activity.usage 推（同控制面规则）；
  *          成员表“最近登录”改“最近使用”（悬浮最近登录）；订阅与账单的危险操作旁加“标为内部 / 测试客户”（PUT …/internal，复核 + 审计）。
  * 接口：GET /v1/ops/customers、GET /v1/ops/tenants、POST /v1/ops/tenants、GET /v1/ops/tenants/{tid}（hidden、join_requests、activation_codes）、
@@ -60,7 +63,8 @@ export const isExitStudio = (t) => t?.created_via === "team_exit";
 export const isNoAi = (t) => isNoAiTenant(t);
 
 /**
- * 客户状态（评审 R1：一套词）：主状态只讲订阅所处的阶段——正常 / 待开通（团队、律所版还没完成开通）/ 未激活（个人版还没在电脑上登录过）/
+ * 客户状态（评审 R1：一套词）：主状态只讲订阅所处的阶段——正常 / 待开通（团队、律所版还没完成开通）/ 待首次登录（个人版还没在电脑上登录过；
+ * 控制台评审第一轮 P0-1：原叫“未激活”，与“使用”标签的“未激活 = 从没有效使用”撞名，改名）/
  * AI 已暂停 / 已到期 / 已终止；“要处理”不是一种状态，而是“有 warn / danger 级的事”（todoNeeds，与客户详情同一判定），
  * 由次行原因（橙字）与行首橙条表达，状态筛选另给一项“要处理”。
  */
@@ -69,20 +73,21 @@ export function customerState(t) {
   // 第 75 批：使用类的事（未激活、沉睡、续费风险……）照样算“要处理”（行橙条、状态筛选“要处理”），但原因写在“使用”列，不占状态列的次行
   const own = todo.filter((x) => !NEED[x.code]?.usage);
   // 第 74 批 FX10（M2）：“只有一台管理员电脑”只在客户详情标出，不占列表的次行
-  const tips = tipNeeds(t).filter((x) => x.code !== "expiring" && x.code !== "single_admin_device" && !NEED[x.code]?.usage);
+  // 控制台评审 P0-1：个人版“待首次登录”本身就说了还没在电脑上登录过，次行不再重复
+  const tips = tipNeeds(t).filter((x) => x.code !== "expiring" && x.code !== "single_admin_device" && !NEED[x.code]?.usage && !(x.code === "first_login_pending" && kindOf(t) === "personal"));
   const why = (x) => (x ? NEED[x.code].text(x.count ?? 0, t) : null);
   const more = own.length > 1 ? ` 等 ${own.length} 项` : "";
   const warn = todo.length > 0;
   // 第 75 批（A3 §4.3）：危险级的事（续费风险、没有管理员）与暂停一起排最前
   const first = todo.some((x) => x.level === "danger") ? 0 : 1;
-  // 第 74 批（D-329，评审 S1）：没有 AI 额度的（离所工作室没领到试用）优先于暂停 / 到期 / 未激活——统一中性的“无 AI 额度”（终止除外）；
+  // 第 74 批（D-329，评审 S1）：没有 AI 额度的（离所工作室没领到试用）优先于暂停 / 到期 / 待首次登录——统一中性的“无 AI 额度”（终止除外）；
   // 新开的离所工作室在本人首次在电脑上登录前是 pending，这正是默认状态。no_ai 是 info 级，不计入要处理
   if (isNoAi(t) && t.status !== "terminated") return { text: "无 AI 额度", tone: "neutral", sub: [isExitStudio(t) ? "离所工作室" : null, t.status === "pending" ? "还没在电脑上登录过" : null, "要用 AI 须改为付费套餐"].filter(Boolean).join(" · "), warn, rank: warn ? first : 7 };
   const life =
     t.status === "terminated" ? ["已终止", "neutral", 9]
     : t.status === "expired" ? ["已到期", "warn", 2]
     : t.paused ? ["AI 已暂停", "danger", 0]
-    : t.status === "pending" ? (kindOf(t) === "personal" ? ["未激活", "neutral", 6] : ["待开通", "info", 3])
+    : t.status === "pending" ? (kindOf(t) === "personal" ? ["待首次登录", "neutral", 6] : ["待开通", "info", 3])
     : ["正常", "ok", 5];
   const sub = t.status === "terminated" ? null : t.paused && !own.some((x) => x.code !== "paused") ? PAUSED[t.paused] ?? "额度用完或到上限" : t.status === "expired" ? "AI 不可用，续订后恢复" : own.length ? why(own.find((x) => x.code !== "paused" && x.code !== "expired") ?? own[0]) + more : warn ? null : why(tips[0]);
   return { text: life[0], tone: life[1], sub, warn, rank: warn ? Math.min(life[2], first) : life[2] };
@@ -97,16 +102,19 @@ const STATUS = [
   ["todo", "要处理", (t) => todoNeeds(t).length > 0],
   ["ok", "正常", (t) => customerState(t).text === "正常" && !todoNeeds(t).length],
   ["pending", "待开通", (t) => customerState(t).text === "待开通"],
-  ["inactive", "未激活", (t) => customerState(t).text === "未激活"],
+  // 控制台评审第一轮 P0-1：原键 inactive（“未激活”）改为 first_login（“待首次登录”）；旧地址 ?status=inactive 由 STATUS_ALIAS 照认
+  ["first_login", "待首次登录", (t) => customerState(t).text === "待首次登录"],
   // 评审 S1：无 AI 额度（离所工作室没领到试用）单独一片，与行状态同名同计数
   ["noai", "无 AI 额度", (t) => customerState(t).text === "无 AI 额度"],
   ["closed", "已到期 / 终止", (t) => t.status === "expired" || t.status === "terminated"],
 ];
-/** 旧地址 ?filter= → 新筛选；第 75 批加首页使用类待办的直达（与首页同口径：按“要处理的事”的类别筛） */
+/** 旧状态键（只为兼容旧地址） */
+const STATUS_ALIAS = { inactive: "first_login" };
+/** 旧地址 ?filter= → 新筛选；第 75 批加首页使用类待办的直达（与首页同口径：按“要处理的事”的类别筛）。inactive 只为兼容旧地址（首页已改用 ?need=unused） */
 const FILTER_ALIAS = { attention: ["status", "todo"], pending: ["status", "pending"], expiring: ["need", "expiring"], paused: ["need", "paused"], closed: ["status", "closed"], all: ["status", ""], inactive: ["need", "unused"], not_activated: ["need", "unused"], dormant: ["need", "dormant"], renewal_risk: ["need", "renewal"], renewal: ["need", "renewal"] };
 /**
  * 第 75 批（A3 §4.3）：“使用”筛选（按客户使用标签；席位闲置、续费风险是附加标记）。计数按当前版本。
- * 与上面一排信号的区别：信号是“要处理的事”（如未激活只算开通满 3 天、状态正常的），这里是标签本身。
+ * 与上面一排信号的区别：信号是“要处理的事”（如“开通 3 天未用”只算开通满 3 天、状态正常的），这里是标签本身。
  */
 const USE_FILTERS = [
   ["", "全部", () => true],
@@ -145,7 +153,7 @@ export function render(page, r) {
   // 旧地址：?kind=team|personal、?type=team|firm|personal|all → 团队客户页签 = 团队版 + 律所版（org）
   const k = r.params.edition ?? ({ personal: "personal", team: "org", firm: "org", all: "" })[r.params.kind ?? r.params.type];
   if (k !== undefined) st.edition = EDITION[k] || k === "org" ? k : "";
-  if (r.params.status !== undefined) st.status = STATUS.some(([id]) => id === r.params.status) ? r.params.status : "";
+  if (r.params.status !== undefined) ((s) => (st.status = STATUS.some(([id]) => id === s) ? s : ""))(STATUS_ALIAS[r.params.status] ?? r.params.status);
   if (r.params.filter && FILTER_ALIAS[r.params.filter]) {
     const [key, v] = FILTER_ALIAS[r.params.filter];
     st.need = key === "need" ? v : "";
@@ -221,7 +229,7 @@ function customerCell(t) {
   const exit = isExitStudio(t) ? h("span", { class: ["ed-tag", "ed-exit"], title: isNoAi(t) ? "离开团队时云端为他开的个人工作室；他领过试用或注册不开放，没有 AI 额度" : "离开团队时云端为他开的个人工作室（带试用）" }, "离所工作室") : null;
   // 第 75 批：内部 / 测试客户灰标（使用不计入活跃、激活、留存统计，计费照常）
   const internal = isInternal(t) ? h("span", { class: "ed-tag ed-personal", title: "内部 / 测试客户：使用不计入活跃、激活、留存统计，计费照常" }, "内部") : null;
-  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: `客户编号 ${t.tid}` }, customerName(t), editionTag(t), exit, internal), h("small", {}, sub));
+  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: [`客户编号 ${t.tid}`, t.plan ? `套餐 ${t.plan.label ?? t.plan.id}` : null].filter(Boolean).join(" · ") }, customerName(t), editionTag(t), exit, internal), h("small", {}, sub));
 }
 
 function drawList(box, d) {
@@ -280,10 +288,13 @@ function drawList(box, d) {
           : "还没有客户：团队版、律所版由运营开通；个人版在律师自助注册后自动出现。",
         rowClass: (t) => ((s) => (s.tone === "danger" ? "danger-row" : s.warn ? "flagged" : t.status === "terminated" ? "dim" : ""))(customerState(t)),
         caption: "客户",
+        // 控制台评审第一轮 P0-2：1440 宽整表放得下（不横向滚动）；≤ 1180 宽允许容器内滚动，首列冻结、行尾“⋯”并进“客户”格
+        foldActions: true,
         columns: [
-          { key: "name", label: "客户", value: (t) => customerName(t), render: customerCell },
-          { key: "_rank", label: "状态", class: "col-state", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
-          usageAware ? { key: "_use", label: "使用", title: `${USE_DEF}；团队写近 30 日在用的持席成员 / 已购席位，个人版写近 30 日用了几天`, value: (t) => useRank(t.usage), render: (t) => customerUseCell(t, { coverage: d.coverage }) } : null,
+          { key: "name", label: "客户", class: "col-customer", value: (t) => customerName(t), render: customerCell },
+          { key: "_rank", label: "状态", class: "col-state col-state-list", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
+          // P0-2：“使用”的一句话可折行（col-use），不把整表撑宽
+          usageAware ? { key: "_use", label: "使用", class: "col-use", title: `${USE_DEF}；团队写近 30 日在用的持席成员 / 已购席位，个人版写近 30 日用了几天`, value: (t) => useRank(t.usage), render: (t) => customerUseCell(t, { coverage: d.coverage }) } : null,
           usageAware
             ? {
                 key: "_last",
@@ -291,19 +302,26 @@ function drawList(box, d) {
                 class: "nowrap",
                 title: "任一成员最近一次有效使用；从未使用的按开通天数排",
                 value: lastUseValue,
-                render: (t) => (!t.usage ? h("span", { class: "muted" }, "—") : t.usage.last_effective_at ? h("div", { class: "cell-2", title: `最近使用 ${fmt.full(t.usage.last_effective_at)}${t.usage.first_effective_at ? `；首个有效使用 ${fmt.date(t.usage.first_effective_at)}` : ""}` }, daysAgoText(t.usage.days_idle, t.usage.last_effective_at), h("small", {}, fmt.date(t.usage.last_effective_at))) : h("span", { class: "muted", title: [d.coverage?.ledger_since ? `自 ${d.coverage.ledger_since} 起没有有效使用` : "还没有有效使用", t.usage.opened_at ? `开通于 ${fmt.date(t.usage.opened_at)}` : null].filter(Boolean).join("；") }, "从未")),
+                // P0-2：一行“昨天 / 3 天前”，日期放悬停；P2-12：从未使用写“从未使用”（与用户列表同一个说法）
+                render: (t) => (!t.usage ? h("span", { class: "muted" }, "—") : t.usage.last_effective_at ? h("span", { title: `最近使用 ${fmt.full(t.usage.last_effective_at)}${t.usage.first_effective_at ? `；首个有效使用 ${fmt.date(t.usage.first_effective_at)}` : ""}` }, daysAgoText(t.usage.days_idle, t.usage.last_effective_at)) : h("span", { class: "muted", title: [d.coverage?.ledger_since ? `自 ${d.coverage.ledger_since} 起没有有效使用` : "还没有有效使用", t.usage.opened_at ? `开通于 ${fmt.date(t.usage.opened_at)}` : null].filter(Boolean).join("；") }, "从未使用")),
               }
             : null,
-          { key: "plan", label: "套餐", class: "nowrap opt", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
+          // P0-2：套餐列 ≤ 1366 宽收起（opt-lg；客户格悬停写套餐），给“使用”“最近使用”让位
+          { key: "plan", label: "套餐", class: "nowrap opt opt-lg", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
           { key: "seats", label: "成员 · 席位", class: "col-seats", title: SEAT_NOTE, value: (t) => (editionOf(t) === "personal" ? -1 : activeMembersOf(t)), render: seatCell },
-          { key: "used_ratio", label: "本期额度", value: (t) => Number(t.used_ratio) || 0, class: "col-meter", render: (t) => (isNoAi(t) ? h("span", { class: "muted", title: "内置“无 AI 额度”套餐：没有额度，不收费" }, "无额度") : meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true })) },
+          { key: "used_ratio", label: "本期额度", value: (t) => Number(t.used_ratio) || 0, class: "col-meter col-quota", render: (t) => (isNoAi(t) ? h("span", { class: "muted", title: "内置“无 AI 额度”套餐：没有额度，不收费" }, "无额度") : meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true })) },
           {
             key: "subscription_until",
             label: "到期",
             class: "nowrap",
             value: (t) => (t.subscription_until ? Date.parse(t.subscription_until) : null),
-            // 评审（K1）：橙色只给 7 天内到期的；30 天内写成次级灰字，免得满屏橙色
-            render: (t) => ((left) => h("div", { class: "cell-2" }, fmt.date(t.subscription_until), left !== null && left >= 0 && left <= 30 && t.status !== "terminated" ? h("small", { class: left <= 7 ? "tone-text-warn" : "" }, left === 0 ? "今天到期" : `${left} 天后`) : left !== null && left < 0 && t.status !== "terminated" ? h("small", { class: "tone-text-warn" }, `已过期 ${-left} 天`) : null))(daysLeft(t)),
+            // 评审（K1）：橙色只给 7 天内到期的；控制台评审 P0-2：列里只写日期，“14 天后”放悬停——只有 7 天内到期、已过期才另起一行（橙字）
+            render: (t) =>
+              ((left) => {
+                const live = left !== null && t.status !== "terminated";
+                const rel = !live ? null : left < 0 ? `已过期 ${-left} 天` : left === 0 ? "今天到期" : `${left} 天后到期`;
+                return h("div", { class: "cell-2", title: rel ?? undefined }, fmt.date(t.subscription_until), live && left <= 7 ? h("small", { class: "tone-text-warn" }, left < 0 ? `已过期 ${-left} 天` : left === 0 ? "今天到期" : `${left} 天后`) : null);
+              })(daysLeft(t)),
           },
           {
             key: "_act",
@@ -531,7 +549,7 @@ function drawDetail(head, body, d, reload) {
       "div",
       { class: "stack" },
       pageHead(
-        // 评审 O5：页头标签只表订阅阶段（正常 / 待开通 / 未激活 / AI 已暂停 / 已到期 / 已终止）；待办在“要处理的事”里
+        // 评审 O5：页头标签只表订阅阶段（正常 / 待开通 / 待首次登录 / AI 已暂停 / 已到期 / 已终止）；待办在“要处理的事”里
         h("span", { class: "title-row" }, personal ? customerName({ ...t, contact: person }) : t.name ?? t.tid, editionTag(t), badge(s.text, { ok: "ok", warn: "warn", danger: "danger", info: "info", neutral: "neutral" }[s.tone]), isInternal(t) ? h("span", { class: "ed-tag ed-personal", title: "内部 / 测试客户：使用不计入活跃、激活、留存统计，计费照常（在“订阅与账单 → 危险操作”里改）" }, "内部") : null),
         metaLine(`${t.plan?.label ?? "—"}套餐 · ${seatsText}`, `${VIA[t.created_via] ?? "开通"}于 ${fmt.date(t.created_at)}`, h("span", { class: "tid", title: "客户编号（点复制）" }, mono(t.tid), h("button", { type: "button", class: "icon-btn xs", "aria-label": "复制客户编号", onclick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) }, icon("copy")))),
         actionsBox,
@@ -626,7 +644,7 @@ async function issueFounder(t, reload) {
 // ─── 概览（A9 §4.3：要处理的事 + 四个关键数 + 摘要） ────────────────
 /**
  * 要处理的事：逐条一句话 + 下一步 + 直达动作；告警就地列出、可确认。按轻重排（暂停 > 要处理 > 提示）。
- * 只有提示（未激活、30 天内到期、待结算）时收成一行安静的提示条，不占首屏重心；什么都没有就一行“没有要处理的事”。
+ * 只有提示（还没在电脑上登录过、30 天内到期、待结算）时收成一行安静的提示条，不占首屏重心；什么都没有就一行“没有要处理的事”。
  */
 const LEVEL_RANK = { danger: 0, warn: 1, info: 2 };
 function needsPanel(t, d, reload, o) {
@@ -647,8 +665,8 @@ function needsPanel(t, d, reload, o) {
       "div",
       { class: "tip-strip", role: "status" },
       stateCell("没有要处理的事", "ok"),
-      // 第 74 批 FX10（M2）：showHint 的提示（只有一台管理员电脑）把后果与该提醒客户做什么直接写出来，不只放在悬停提示里
-      light.map((n) => h("span", { class: "tip-item", title: hintOf(n) }, dot("neutral"), NEED[n.code].showHint ? `${textOf(n)}——${hintOf(n)}` : textOf(n), tabOf(n) ? h("button", { type: "button", class: "link small", onclick: () => o.setTab(tabOf(n), NEED[n.code].dstatus, NEED[n.code].anchor) }, actLabel(n)) : null)),
+      // 控制台评审 P2-2：一项一句短话加直达动作；律所根单点的后果长说明只在“负责人”卡下写一次（原先这里再写一遍，1280 / 1024 宽下被截断）
+      light.map((n) => h("span", { class: "tip-item", title: hintOf(n) }, dot("neutral"), textOf(n), tabOf(n) ? h("button", { type: "button", class: "link small", onclick: () => o.setTab(tabOf(n), NEED[n.code].dstatus, NEED[n.code].anchor) }, actLabel(n)) : null)),
       lease ? h("span", { class: "tip-item" }, dot("neutral"), lease) : null,
     );
   }
@@ -681,7 +699,7 @@ function keyStats(t, d, o) {
   return h(
     "div",
     { class: "head-stats" },
-    // 评审 R9：值永远是日期；订阅阶段（待开通 / 未激活 / 已终止）写在副文
+    // 评审 R9：值永远是日期；订阅阶段（待开通 / 待首次登录 / 已终止）写在副文
     cell("订阅到期", fmt.date(t.subscription_until), [t.status === "terminated" ? "已终止" : t.status === "pending" && !isNoAi(t) ? customerState(t).text : null, t.status === "terminated" || left === null ? null : left < 0 ? `已过期 ${-left} 天` : `还有 ${left} 天`, t.status === "terminated" ? null : `${t.plan?.label ?? "—"}套餐`].filter(Boolean).join(" · "), left !== null && left <= 7 && t.status !== "terminated" && !isNoAi(t) ? "warn" : undefined),
     isNoAi(t) ? cell("本期额度", "无额度", "不收费；要用 AI 须改为付费套餐") : cell("本期额度", fmt.pct(t.used_ratio), [t.used !== undefined && t.total !== undefined ? `${fmt.amount(t.used, t.unit)} / ${fmt.amount(t.total, t.unit)}` : null, t.forecast_exhaust_at ? `预计 ${fmt.date(t.forecast_exhaust_at).slice(5)} 用完` : fmt.resetLine(t.period?.resets_at)].filter(Boolean).join(" · "), usedTone),
     o.personal
@@ -829,6 +847,11 @@ function funnelPanel(d, o) {
   // 控制面说“不知道”（task_known = false：本客户还没有电脑上报过使用统计）：这一步写“无数据”，不算卡住
   const taskUnknown = f.task_known === false;
   const allDone = FUNNEL.every(([k]) => !!f[k]);
+  // 控制台评审 P1-6：第一个还没走到的步写“进行中”，后面的写“还没到”；前三步开通满 N 天（与“需要关注 · 开通 3 天未用”同一阈值，控制面给）
+  // 还没走到才由控制面判“卡在这一步”，第二周回访按首次有效使用满 14 天
+  const openAt = FUNNEL.findIndex(([k]) => !f[k]);
+  const warnDays = Number.isFinite(f.stuck_after_days) ? f.stuck_after_days : 3;
+  const going = (k) => (k === "second_week_return_at" ? "进行中 · 首次有效使用满 14 天还没回来才算卡住" : Number.isFinite(f.opened_days) ? `进行中 · ${f.opened_days === 0 ? "今天开通" : `开通 ${f.opened_days} 天`}，满 ${warnDays} 天还没走到才算卡住` : `进行中 · 开通满 ${warnDays} 天还没走到才算卡住`);
   return panel(
     "上手进度",
     h(
@@ -842,11 +865,12 @@ function funnelPanel(d, o) {
           const stuck = i === stuckAt;
           const label2 = o.personal && k === "admin_desktop_first_at" ? "首次在电脑上登录" : label;
           const unknown = k === "task_done_first_at" && !at && taskUnknown;
+          const cur = !at && !stuck && !unknown && i === openAt;
           return h(
             "li",
-            { class: ["funnel-step", at ? "done" : stuck ? "stuck" : "later"], title: k === "task_done_first_at" && !at && evNote ? evNote : undefined },
-            h("span", { class: `dot tone-${at ? "ok" : stuck ? "warn" : "neutral"}`, "aria-hidden": "true" }),
-            h("div", { class: "cell-2" }, h("b", {}, label2), h("small", {}, at ? fmt.date(at) : stuck ? `卡在这一步 · ${act}` : unknown ? "无数据 · 这家客户的电脑还没上报过使用统计" : "还没到")),
+            { class: ["funnel-step", at ? "done" : stuck ? "stuck" : cur ? "current" : "later"], title: k === "task_done_first_at" && !at && evNote ? evNote : undefined },
+            h("span", { class: `dot tone-${at ? "ok" : stuck ? "warn" : cur ? "info" : "neutral"}`, "aria-hidden": "true" }),
+            h("div", { class: "cell-2" }, h("b", {}, label2), h("small", {}, at ? fmt.date(at) : stuck ? `卡在这一步 · ${act}` : unknown ? "无数据 · 这家客户的电脑还没上报过使用统计" : cur ? going(k) : "还没到")),
           );
         }),
       ),
@@ -920,6 +944,8 @@ function drawMembers(box, d, accs, reload, people = new Map()) {
           empty: rows.length ? "没有符合条件的成员" : "还没有成员。点右上角“邀请成员”发团队邀请码，对方用自己的手机号登录后输入即可加入。",
           rowClass: (m) => (m.acc?.status === "disabled" ? "dim" : m.acc?.locked || m.pend ? "flagged" : ""),
           caption: "成员",
+          // 控制台评审 P1-4：≤ 1180 宽首列冻结，选择框与行尾“⋯”并进“成员”格
+          foldActions: true,
           columns: [
             { key: "_sel", label: headBox, sortable: false, class: "sel", render: (m) => (m.aid ? h("input", { type: "checkbox", "aria-label": `选择 ${m.name ?? m.email}`, checked: st.sel.has(m.aid), onchange: (ev) => (ev.currentTarget.checked ? st.sel.add(m.aid) : st.sel.delete(m.aid), drawTable()) }) : null) },
             { key: "name", label: "成员", value: (m) => m.name ?? "", render: (m) => (m.aid ? ((pr) => h("div", { class: "cell-2" }, h("b", {}, m.name ?? "—"), h("small", {}, [pr && pr.name && pr.name !== m.name ? `本人：${pr.name}` : null, m.acc?.phone, m.email].filter(Boolean).join(" · "))))(m.acc?.person ? people.get(m.acc.person) : null) : h("div", { class: "cell-2" }, h("b", { class: "muted" }, "未建账号的成员"), h("small", {}, m.seat ? `席位 ${m.seat.sid}` : "旧租户入组"))) },
@@ -1137,11 +1163,38 @@ async function batchSignout(ids, reload) {
 const byName = (accs, aid) => accs.find((a) => a.aid === aid)?.name ?? aid;
 
 // ─── 用量（只讲消耗；账单在“订阅与账单”） ────────────────────────
+/**
+ * 控制台评审 P2-4（A3 §4.5 用量页签）：近 12 周每周在用——团队按在用成员数，个人按在用天数；7 天一段、截至今天（与客户列表的 12 周小趋势同一组数）。
+ * 账本启用之前的段控制面给 null：不画柱、悬停写“无数据”（不当成 0）。
+ */
+const dayPlus = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+function weeklyUsePanel(a, personal) {
+  const w = Array.isArray(a?.weekly_active) ? a.weekly_active : null;
+  if (!w?.length || !a.today) return null;
+  const labels = w.map((_, j) => ((k) => `${dayPlus(a.today, -7 * k - 6).slice(5)}～${dayPlus(a.today, -7 * k).slice(5)}`)(w.length - 1 - j));
+  const name = personal ? "在用天数" : "在用成员数";
+  return panel(
+    `每周${name}`,
+    h(
+      "div",
+      { class: "stack-sm" },
+      // 一根柱都没有时自己写空状态：trendChart 的空状态会说“全为 0”，而账本启用之前的段是无数据、不是 0
+      w.some((x) => Number(x) > 0)
+        ? trendChart({ labels, series: [{ name, values: w.map((x) => (x === null || x === undefined ? null : Number(x) || 0)), kind: "bar" }], format: (v) => fmt.int(v), tick: (l) => l.slice(0, 5), height: 150 })
+        : emptyBlock(`近 12 周没有${personal ? "用过 AI" : "成员用过 AI"}`, w.some((x) => x === null || x === undefined) ? "账本启用之后的段都是 0；之前的段无数据" : null),
+      h("p", { class: "muted small" }, [`7 天一段，截至 ${a.today}`, w.some((x) => x === null) ? "账本启用之前的段不画（无数据，不是 0）" : null, sinceLedger(a.coverage)].filter(Boolean).join("；")),
+    ),
+    { sub: "近 12 周" },
+  );
+}
 function paneUsage(pane, d) {
   const t = d.tenant ?? {};
   const u = d.usage;
   if (!u) return pane.append(new Set(d.hidden ?? []).has("usage") ? note("用量只对有“查看用量”权限的人员显示。") : emptyBlock("暂时没有这家客户的用量明细", "控制面没有返回用量数据；稍后点右上角刷新再看"));
   const personal = editionOf(t) === "personal";
+  // 控制台评审 P2-4：按成员表加“近 30 日天数”（/activity 的成员使用，按账号对上；没有 /activity 的旧云端不出这一列）
+  const actBy = d.activity ? new Map((d.activity.members ?? []).filter((x) => x.aid).map((x) => [x.aid, x])) : null;
+  const days30 = (x) => (x.aid && actBy?.has(x.aid) && Number.isFinite(actBy.get(x.aid).days_30) ? actBy.get(x.aid).days_30 : null);
   add(
     pane,
     Number(u.unreconciled_leases) > 0 ? note(`有 ${u.unreconciled_leases} 份预留额度待结算：这部分用量还没回报，稍后会自动结算。`) : null,
@@ -1157,6 +1210,7 @@ function paneUsage(pane, d) {
         ? trendChart({ labels: u.daily.map((x) => x.day), series: [{ name: `用量（${fmt.unit(u.unit)}）`, values: u.daily.map((x) => Number(x.used) || 0), kind: "bar" }, { name: "请求", values: u.daily.map((x) => Number(x.requests) || 0), kind: "line", cls: "s-warn" }], format: (v) => (u.unit === "cny" ? fmt.num(v, 0) : fmt.tokens(v)), tick: (l) => l.slice(5), height: 170 })
         : emptyBlock("近 30 天还没有用量"),
     ),
+    weeklyUsePanel(d.activity, personal),
     h(
       "div",
       { class: personal ? "grid-2" : "grid-1-2" },
@@ -1174,6 +1228,7 @@ function paneUsage(pane, d) {
             { key: "used_ratio_of_firm", label: "占本期额度", title: "本期用量 ÷ 本期总额度", num: true, value: (x) => Number(x.used_ratio_of_firm) || 0, render: (x) => fmt.pct(x.used_ratio_of_firm) },
             personal ? null : { key: "own_ratio", label: "占个人上限", title: "管理员给这名成员单设的本期上限；没单设的不算", num: true, value: (x) => x.own_ratio ?? null, render: (x) => (x.own_ratio === null || x.own_ratio === undefined ? h("span", { class: "muted" }, "不单设") : fmt.pct(x.own_ratio)) },
             { key: "requests", label: "请求", num: true, value: (x) => Number(x.requests) || 0, render: (x) => fmt.int(x.requests) },
+            actBy ? { key: "_days30", label: "近 30 日天数", title: `近 30 日有效使用的天数（北京时间自然日）；${USE_DEF}`, num: true, value: (x) => days30(x) ?? -1, render: (x) => (days30(x) === null ? h("span", { class: "muted", title: x.aid ? "这位成员没有使用统计" : "没关联账号：对不上成员使用" }, "—") : `${fmt.int(days30(x))} 天`) } : null,
           ].filter(Boolean),
         }),
         { flush: true },
@@ -1642,13 +1697,15 @@ function paneLog(pane, d, _reload, o) {
         rows: filtered(),
         empty: rows.length ? "没有符合条件的记录" : "还没有操作记录",
         rowClass: (x) => (failed(x) ? "danger-row" : ""),
+        // 控制台评审 P1-4：1024 宽容器内滚动时“时间”列冻结；动作的明细可折行；序号 ≤ 1180 收起
+        stickyFirst: true,
         columns: [
           { key: "at", label: "时间", value: (x) => x.at ?? "", render: (x) => h("span", { class: "nowrap" }, fmt.full(x.at)) },
-          { key: "action", label: "动作", value: (x) => actionText(x.action), render: (x) => h("div", { class: "cell-2" }, ACTION_LABEL[x.action] ? h("span", { title: x.action }, ACTION_LABEL[x.action]) : mono(x.action ?? "—"), x.detail && Object.keys(x.detail).length ? h("small", {}, Object.entries(x.detail).map(([k, v]) => `${DETAIL_LABEL[k] ?? k} ${v}`).join(" · ")) : null) },
+          { key: "action", label: "动作", class: "col-action", value: (x) => actionText(x.action), render: (x) => h("div", { class: "cell-2" }, ACTION_LABEL[x.action] ? h("span", { title: x.action }, ACTION_LABEL[x.action]) : mono(x.action ?? "—"), x.detail && Object.keys(x.detail).length ? h("small", {}, Object.entries(x.detail).map(([k, v]) => `${DETAIL_LABEL[k] ?? k} ${v}`).join(" · ")) : null) },
           { key: "actor", label: "操作人", value: (x) => who(x), render: (x) => cell(x.actor?.id, who(x)) },
           { key: "target", label: "对象", value: (x) => targetText(x), render: (x) => (!x.target ? h("span", { class: "muted" }, "—") : x.target === x.actor?.id ? h("span", { class: "muted", title: nameOnly(targetText(x)).title ?? undefined }, "本人") : cell(x.target, targetText(x))) },
           { key: "result", label: "结果", value: (x) => (failed(x) ? 0 : 1), render: (x) => (failed(x) ? badge(/^rejected/.test(String(x.result)) ? "被拒绝" : "未完成", "danger", String(x.result ?? "")) : h("span", { class: "muted" }, "成功")) },
-          { key: "seq", label: "序号", num: true, class: "muted-col", value: (x) => Number(x.seq) || 0 },
+          { key: "seq", label: "序号", num: true, class: "muted-col opt", value: (x) => Number(x.seq) || 0 },
         ],
       }),
     ));

@@ -50,7 +50,8 @@ export const ROLE_TABLE: Readonly<Record<PlatformRole, { label: string; note: st
   issuer: { label: "开通专员", note: "发与作废创始开通码；看律所与账号", perms: ["activation.issue", "tenant.read", "account.read"] },
   finance: { label: "财务", note: "看律所、用量与账单", perms: ["tenant.read", "usage.read", "billing.read"] },
   support: { label: "客服", note: "帮律师解锁、发重置码、强制下线；看律所、账号、用量与注册记录", perms: ["account.support", "tenant.read", "account.read", "usage.read", "registration.read"] },
-  viewer: { label: "只读", note: "看全部，不能改", perms: [...READ_PERMISSIONS] },
+  // 控制台评审 P2-6：只读员没有 staff.manage，看不到“人员与权限”——不写“看全部”
+  viewer: { label: "只读", note: "看客户、用户、用量、计费、路由、系统与注册记录，不能改；不含人员与权限", perms: [...READ_PERMISSIONS] },
 };
 
 /** 互斥的角色对（职责分离只约束非系统管理员的角色组合；系统管理员本身持有全部权限，见 sodOverride）。 */

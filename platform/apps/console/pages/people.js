@@ -99,6 +99,8 @@ export function render(page, r) {
         empty: st.q ? `没有找到“${st.q}”。可以试试手机号后四位、邮箱前缀或团队名称` : "还没有用户：律师自助注册或接受团队邀请后出现在这里",
         rowClass: (p) => (p.status === "disabled" && (p.workspaces ?? []).every((w) => w.status === "disabled") ? "dim" : ""),
         caption: "用户",
+        // 控制台评审 P1-4：≤ 1180 宽首列冻结、行尾“⋯”并进“用户”格；“注册于”收起（详情里有）
+        foldActions: true,
         columns: [
           { key: "name", label: "用户", value: (p) => p.name ?? "", render: (p) => h("div", { class: "cell-2" }, h("b", {}, p.name || "—"), h("small", {}, [p.phone_masked, p.email_masked].filter(Boolean).join(" · ") || "未绑定手机号")) },
           { key: "workspaces", label: "工作空间", sortable: false, render: (p) => h("span", { class: "ws-chips" }, (p.workspaces ?? []).map((w) => wsChip(w))) },
@@ -107,7 +109,7 @@ export function render(page, r) {
           usageAware
             ? { key: "_last_use", label: "最近使用", class: "nowrap", title: `${USE_DEF}；悬浮看最近登录`, value: (p) => p.usage?.last_effective_at ?? "", render: (p) => (p.usage ? lastUseCell(p.usage, { lastLogin: p.last_login_at ?? null, coverage }) : h("span", { class: "muted", title: "云端版本较旧：还没有使用统计" }, "—")) }
             : { key: "last_login_at", label: "最近登录", value: (p) => p.last_login_at ?? "", render: (p) => h("span", { title: fmt.full(p.last_login_at) }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未登录") },
-          { key: "created_at", label: "注册于", class: "nowrap", value: (p) => p.created_at ?? "", render: (p) => fmt.date(p.created_at) },
+          { key: "created_at", label: "注册于", class: "nowrap opt", value: (p) => p.created_at ?? "", render: (p) => fmt.date(p.created_at) },
           {
             key: "_act",
             label: "",
@@ -233,7 +235,7 @@ function draw(head, body, d, accs, reload, params) {
         // 第 75 批（A3 §4.6）：第 4 格“最近登录”改“最近使用”（有效使用），副文写最近登录；旧云端没有 usage 时照旧
         d.usage
           ? h("div", { class: "head-stat stat", title: `${USE_DEF}${d.usage.last_effective_at ? `。最近使用 ${fmt.full(d.usage.last_effective_at)}` : ""}${p.last_login_at ? `；最近登录 ${fmt.full(p.last_login_at)}` : ""}` }, h("span", { class: "stat-label" }, "最近使用"), h("span", { class: "stat-value num" }, d.usage.last_effective_at ? daysAgoText(d.usage.days_idle, d.usage.last_effective_at) : "从未使用"), h("span", { class: "stat-sub" }, `最近登录 ${p.last_login_at ? fmt.ago(p.last_login_at) : "从未"}`))
-          : h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
+          : h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未登录"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
       ),
     ),
   );
@@ -268,7 +270,8 @@ function wsTable(ws, p, reload) {
       // 第 74 批（A9 §4.4）：名称可点到客户详情；类型小标改为客户版本（个人版 / 团队版 / 律所版），与客户页同一个说法
       { key: "name", label: "工作空间", sortable: false, render: (w) => h("div", { class: "cell-2" }, h("span", { class: "name-line" }, can("tenant.read") ? h("button", { type: "button", class: "link ws-link", title: `打开客户详情（客户编号 ${w.tid}）`, onclick: () => go(`tenants/${encodeURIComponent(w.tid)}`) }, kindOf(w) === "personal" ? customerName({ kind: "personal", name: w.name }) : wsLabel(w), icon("chevron")) : h("b", { title: `客户编号 ${w.tid}` }, kindOf(w) === "personal" ? customerName({ kind: "personal", name: w.name }) : wsLabel(w)), editionTag({ kind: kindOf(w), edition: w.dd?.tenant?.edition })), kindOf(w) === "team" && w.acc.name && w.acc.name !== p.name ? h("small", {}, `团队内名：${w.acc.name}`) : null) },
       { key: "role", label: "角色", sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted" }, "本人") : roleText(w.role)) },
-      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && isNoAiPlan(w.dd?.tenant?.plan) ? stateCell("无 AI 额度", "neutral", "内置“无 AI 额度”套餐（离开团队后开的个人工作室没领到试用）：要用 AI 须改为付费套餐") : w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? (kindOf(w) === "team" ? stateCell("待开通", "info", "团队还没完成开通：负责人在客户端登录一次即可") : stateCell("未激活", "neutral", "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通")) : wsStatusCell(w)) },
+      // 控制台评审 P1-5（随 P0-1）：个人空间还没在电脑上登录过叫“待首次登录”（与客户状态同名）；“未激活”只指从没有效使用（“使用”段）
+      { key: "status", label: "状态", sortable: false, render: (w) => (w.status !== "disabled" && isNoAiPlan(w.dd?.tenant?.plan) ? stateCell("无 AI 额度", "neutral", "内置“无 AI 额度”套餐（离开团队后开的个人工作室没领到试用）：要用 AI 须改为付费套餐") : w.status !== "disabled" && w.dd?.tenant?.status === "pending" ? (kindOf(w) === "team" ? stateCell("待开通", "info", "团队还没完成开通：负责人在客户端登录一次即可") : stateCell("待首次登录", "neutral", "还没在电脑上登录过：在电脑上用这个账号登录一次即可开通")) : wsStatusCell(w)) },
       { key: "seat", label: "席位", title: SEAT_NOTE, sortable: false, render: (w) => (kindOf(w) === "personal" ? h("span", { class: "muted", title: "个人空间不占席位" }, "—") : w.status === "disabled" ? h("span", { class: "muted" }, "—") : w.seat ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
       { key: "devices", label: "电脑", sortable: false, render: (w) => ((on, lim) => h("span", { class: lim && on >= lim ? "tone-text-warn" : "", title: `同时登录上限 ${fmt.int(lim)} 台（${LIMIT_SOURCE[w.acc.device_limit_source] ?? "上限"}）` }, `${on} 台在线 · 上限 ${fmt.int(lim)}${lim && on >= lim ? "（已满）" : ""}`))(signedOf(w), Number(w.acc.device_limit) || 0) },
       { key: "used", label: "本期用量", num: true, sortable: false, title: "个人上限或每人额度的已用比例", render: (w) => (w.acc.used_ratio === null || w.acc.used_ratio === undefined ? h("span", { class: "muted" }, "—") : fmt.pct(w.acc.used_ratio)) },
@@ -459,7 +462,9 @@ function personUsePanel(u, ws, coverage) {
         ["成果交付", `复核通过 ${num(c.approved)} · 导出 ${num(c.exported)}`],
         ["新开事项", num(c.matters_first)],
       ])
-    : h("p", { class: "muted small", title: evTip }, "任务与交付数：—（还没收到这个人电脑上报的使用统计）");
+    : null;
+  // 控制台评审 P2-5：有数时“近 30 日”是下面四个数的小标题；没数时不留空标题，并成一行
+  const countsBlock = counts ? [h("span", { class: "muted small" }, "近 30 日"), counts] : [h("p", { class: "muted small", title: evTip }, "近 30 日任务与交付：—（还没收到这个人电脑上报的使用统计）")];
   const act = PERSON_USE_ACT[u.label];
   const multi = (u.by_workspace ?? []).length > 1;
   return panel(
@@ -472,7 +477,7 @@ function personUsePanel(u, ws, coverage) {
       h(
         "div",
         { class: "grid-2" },
-        h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "近 12 周每周用了几天"), weekGrid(u.weekly_days) ?? h("span", { class: "muted" }, "—"), h("span", { class: "muted small" }, "近 30 日"), counts),
+        h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "近 12 周每周用了几天"), weekGrid(u.weekly_days) ?? h("span", { class: "muted" }, "—"), ...countsBlock),
         h("div", { class: "stack-sm" }, h("span", { class: "muted small" }, "里程碑"), h("ul", { class: "milestones" }, MILESTONES.map(([k, label, ev]) => h("li", {}, h("span", {}, label), msVal(k, ev))))),
       ),
       multi

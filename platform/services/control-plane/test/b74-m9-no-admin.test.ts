@@ -90,7 +90,12 @@ test("控制台与控制面同一口径：apps/console/domain.js 的 needsFrom �
   // 说法与入口：没有管理员直达“订阅与账单 → 开通”栏；只有一台管理员电脑写明后果与要客户做什么
   assert.deepEqual([NEED.no_admin.text(), NEED.no_admin.tab, NEED.no_admin.anchor, NEED.no_admin.group], ["已开通但没有管理员账号", "subscription", "activation", "noadmin"]);
   assert.ok(NEED_GROUPS.some(([g, , tone]: string[]) => g === "noadmin" && tone === "danger"), "客户页一排信号里有“没有管理员”");
-  assert.equal(NEED.single_admin_device.hint, "律所根只在一台电脑上：那台电脑丢失或损坏，全所将无法确认新电脑、可能续不了期。请提醒客户在持有律所根的电脑上导出整机恢复包、离线另存一份");
+  // 控制台评审 P2-2：后果的长说明只在“负责人”卡下写一次（SINGLE_ADMIN_DEVICE_TIP）；“要处理的事”里是短句；P2-11：归到“律所根未备份”信号（可筛）
+  const { SINGLE_ADMIN_DEVICE_TIP } = await mod("apps/console/domain.js");
+  assert.equal(SINGLE_ADMIN_DEVICE_TIP, "律所根只在一台电脑上：那台电脑丢失或损坏，全所将无法确认新电脑、可能续不了期。请提醒客户在持有律所根的电脑上导出整机恢复包、离线另存一份");
+  assert.equal(NEED.single_admin_device.hint, "提醒客户在持有律所根的电脑上导出整机恢复包、离线另存一份（后果见“负责人”卡）");
+  assert.equal(NEED.single_admin_device.group, "root");
+  assert.ok(NEED_GROUPS.some(([g, label]: string[]) => g === "root" && label === "律所根未备份"), "客户页一排信号里有“律所根未备份”");
   assert.deepEqual([NEED.single_admin_device.label, NEED.single_admin_device.text(1), NEED.single_admin_device.text(null)], ["律所根未备份", "律所根只在一台电脑上，未导出恢复包", "律所根只在一台电脑上，备份情况未知"]);
 });
 

@@ -26,6 +26,15 @@ export function passwordHint(next, again, email) {
   return null;
 }
 const PW_RULE = "至少 10 位，同时包含字母和数字，不含邮箱前缀。";
+/**
+ * 注册页的码分三种，控制面按字段名区分（server.ts /v1/auth/register）：律所开通码 / 成员邀请码（20 位）与平台注册邀请码（12 位）走 code，
+ * 团队邀请码走 team_invite_code（16 位，字母表无 0、1、I、L、O，与 server.ts 的 normalizeTeamCode 同一规则）。三种长度不同，不会认错。
+ * 控制台评审第一轮（既有缺陷）：原先一律放进 code，团队邀请码在网页注册页报“邀请码或开通码不正确”。
+ */
+const TEAM_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/;
+export const isTeamInviteCode = (v) => TEAM_CODE_RE.test(String(v ?? "").toUpperCase().replace(/[\s-]/g, ""));
+/** 注册请求体里的码：团队邀请码放 team_invite_code，其余放 code（控制面再按格式区分开通码与平台注册邀请码） */
+export const registerCodeField = (v) => ((c) => (!c ? {} : isTeamInviteCode(c) ? { team_invite_code: c } : { code: c }))(String(v ?? "").trim());
 
 /** 官方 Logomark（取 index.html 的模板，避免在脚本里重复一份路径）。 */
 function logomark() {
@@ -107,13 +116,13 @@ export function showRegister() {
   const reg = registration();
   const email = input("rg-email", { type: "email", autocomplete: "username", value: st.email });
   const name = input("rg-name", { type: "text", autocomplete: "name", maxlength: 40 });
-  const code = input("rg-code", { type: "text", autocomplete: "off", placeholder: reg === "code" ? "必填" : "选填：律所发的开通码或邀请码" });
+  const code = input("rg-code", { type: "text", autocomplete: "off", placeholder: reg === "code" ? "必填" : "选填：团队邀请码、律所开通码或邀请码" });
   const org = input("rg-org", { type: "text", maxlength: 40, placeholder: "选填：不填则为“你的姓名的工作室”" });
   const pw = input("rg-pw", { type: "password", autocomplete: "new-password" });
   const again = input("rg-again", { type: "password", autocomplete: "new-password" });
   const err = h("p", { class: "form-error", role: "alert" });
   const submit = h("button", { type: "submit", class: "btn primary block" }, "注册");
-  const orgField = fieldEl("律所或团队名称", org, "不带码注册会新建一个试用团队（你是管理员）");
+  const orgField = fieldEl("工作室名称", org, "不带码注册会开一个个人版试用工作室");
   const syncOrg = () => (orgField.hidden = reg === "code" || code.value.trim() !== "");
   code.addEventListener("input", syncOrg);
   const form = h(
@@ -121,7 +130,7 @@ export function showRegister() {
     { class: "auth-form", novalidate: true },
     fieldEl("邮箱", email),
     fieldEl("姓名", name),
-    fieldEl("开通码或邀请码", code, reg === "code" ? "向中软客户经理（开通码）或律所管理员（邀请码）索取" : "律所发的码会把你加入该所；不填即自建试用团队"),
+    fieldEl("开通码或邀请码", code, reg === "code" ? "向中软客户经理（开通码）或律所、团队管理员（邀请码）索取" : "团队或律所发的码会把你加入；不填即开个人版试用"),
     orgField,
     fieldEl("密码", pw, PW_RULE),
     fieldEl("再输入一次密码", again),
@@ -141,9 +150,8 @@ export function showRegister() {
     st.email = e;
     await submitting(submit, "正在注册…", async () => {
       try {
-        const body = { email: e, name: name.value.trim(), password: pw.value };
-        if (code.value.trim()) body.code = code.value.trim();
-        else if (org.value.trim()) body.org_name = org.value.trim();
+        const body = { email: e, name: name.value.trim(), password: pw.value, ...registerCodeField(code.value) };
+        if (!code.value.trim() && org.value.trim()) body.org_name = org.value.trim();
         const r = await api.auth.register(body);
         pw.value = again.value = "";
         const state = r.onboarding?.state;
@@ -154,13 +162,18 @@ export function showRegister() {
       }
     });
   });
-  shell("注册账号", reg === "code" ? "凭律所或中软发的码注册。" : "注册后可在网页查看用量；律师工作在 Windows 客户端里完成。", form, links(linkTo("已有账号，去登录", () => showLogin())));
+  shell("注册账号", reg === "code" ? "凭律所、团队或中软发的码注册。" : "注册后可在网页查看用量；律师工作在客户端里完成。", form, links(linkTo("已有账号，去登录", () => showLogin())));
   (email.value ? name : email).focus();
 }
 
-/** 注册成功但还要在客户端完成开通 / 入组：讲清下一步 */
+/**
+ * 注册成功但还要在客户端完成开通 / 入组：讲清下一步。
+ * 控制台评审第一轮（既有缺陷）：自助注册开的是个人版工作室（workspace.kind = personal）——第一次在客户端登录即开通，不用开通码；
+ * 下一步不写“律所开通 / 律所密钥”（那是凭开通码开通的团队、律所版负责人的步骤）。
+ */
 function showNextStep(r) {
   const founder = r.onboarding.state === "needs_founder_setup";
+  const personal = r.workspace?.kind === "personal";
   const firm = r.onboarding.firm?.name ?? r.account?.org?.name ?? "";
   shell(
     "账号已注册",
@@ -168,15 +181,17 @@ function showNextStep(r) {
     h(
       "div",
       { class: "next-step" },
-      h("b", {}, founder ? "下一步：在 Windows 客户端完成律所开通" : "下一步：在 Windows 客户端完成入组"),
+      h("b", {}, personal && founder ? "下一步：在客户端登录一次即开通" : founder ? "下一步：在客户端完成律所开通" : "下一步：在客户端完成入组"),
       h(
         "ol",
         {},
-        h("li", {}, "在你的办公电脑上安装并打开 Kimi Work 法律版客户端；"),
+        h("li", {}, personal ? "在你的电脑上安装并打开 Kimi Work 法律版客户端；" : "在你的办公电脑上安装并打开 Kimi Work 法律版客户端；"),
         h("li", {}, "用刚注册的邮箱和密码登录；"),
-        founder
-          ? h("li", {}, "按提示生成本所密钥并完成开通（律所密钥只在这台管理员电脑上生成与保管）。")
-          : h("li", {}, "客户端会提交入组申请，请律所管理员在其电脑上批准；批准后即可使用。"),
+        personal && founder
+          ? h("li", {}, "第一次登录即在这台电脑上开通你的个人工作室，不用开通码。")
+          : founder
+            ? h("li", {}, "按提示生成本所密钥并完成开通（律所密钥只在这台管理员电脑上生成与保管）。")
+            : h("li", {}, "客户端会提交入组申请，请律所管理员在其电脑上批准；批准后即可使用。"),
       ),
       h("p", { class: "muted small" }, "网页控制台可以查看你的用量、管理登录与电脑；律师工作在客户端里完成。"),
     ),

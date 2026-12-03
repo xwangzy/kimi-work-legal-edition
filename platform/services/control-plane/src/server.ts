@@ -69,7 +69,7 @@ import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, 
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
 import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, rootHolding, unseatedOf as customerUnseated, usageNeeds } from "./ops-customers.ts";
-import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dauMau, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
+import { ACTIVITY_DEFAULTS, ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dauMau, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -2894,8 +2894,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const weekly = Array.from({ length: 12 }, (_, j) => (blockKnown(T, 11 - j, s.ledgerSince) ? act(T - 6 - 7 * (11 - j), T - 7 * (11 - j)) : null));
     const mau = act(T - 29, T);
     const cps = cohortPersons(s);
-    const reg = registrationCohorts(cps, T, 12).filter((c) => c.activation_7d && c.activation_7d.den > 0).slice(-4);
-    const actC = activationCohorts(cps, T, 12);
+    const reg = registrationCohorts(cps, T, 12, s.ledgerSince).filter((c) => c.activation_7d && c.activation_7d.den > 0).slice(-4);
+    const actC = activationCohorts(cps, T, 12, s.ledgerSince);
     const latest = (k: "d1" | "d7" | "d30") => ((c) => (c ? { week: c.week, num: c[k]!.num, den: c[k]!.den } : null))([...actC].reverse().find((c) => c[k] && c[k]!.den > 0));
     const cus = [...tenants.values()].map((t) => ({ needs: usageNeeds({ usage: s.customers.get(t.tid)!, status: tenantStatus(t), subscription_until: t.subscription_until }, s.t0) }));
     const n = needsSummary(cus);
@@ -2968,8 +2968,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const step = { opened_at: opened, admin_desktop_first_at: minIso(admins.map((a) => desktopFirstOf(a).at)), effective_first_at: c.first_effective_at, task_done_first_at: minIso(tAcc.map(taskDoneFirstOfAccount)), second_week_return_at: back === undefined || back === null ? null : (all.get(back)?.at ?? null) };
       // “首次任务完成”只能靠客户端使用统计知道：本客户还没有电脑上报过（旧版客户端、上报被拦）就是“不知道”，不判“卡在这一步”（不出假信号）
       const taskKnown = c.events_since !== null;
-      const stuck = !step.admin_desktop_first_at ? "desktop" : !step.effective_first_at ? "effective" : !step.task_done_first_at && taskKnown ? "task" : !step.second_week_return_at && f0 !== null && T - f0 >= 14 ? "second_week" : null;
-      funnel = { ...step, task_known: taskKnown, stuck };
+      // 控制台评审 P1-6：前三步与“需要关注 · 开通 3 天未用”用同一个阈值（ACTIVITY_DEFAULTS.notActivatedWarnDays）——开通没满这几天不判卡住，
+      // 免得开通当天就去催客户；第二周回访仍按“首次有效使用满 14 天还没回来”
+      const openedDays = Math.max(0, T - dayNumOfIso(opened));
+      const due = openedDays >= ACTIVITY_DEFAULTS.notActivatedWarnDays;
+      const stuck = !step.admin_desktop_first_at ? (due ? "desktop" : null) : !step.effective_first_at ? (due ? "effective" : null) : !step.task_done_first_at && taskKnown ? (due ? "task" : null) : !step.second_week_return_at && f0 !== null && T - f0 >= 14 ? "second_week" : null;
+      funnel = { ...step, task_known: taskKnown, stuck, opened_days: openedDays, stuck_after_days: ACTIVITY_DEFAULTS.notActivatedWarnDays };
     }
     return {
       today: dayStr(T),
@@ -4255,7 +4259,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const weeks = Math.min(26, Math.max(1, Math.floor(Number(qs.get("weeks") ?? "12")) || 12));
         const s0 = actSnap();
         const cps = cohortPersons(s0);
-        return { by, today: dayStr(s0.today), weeks, coverage: coverageOut(), cohorts: by === "activation" ? activationCohorts(cps, s0.today, weeks) : registrationCohorts(cps, s0.today, weeks), notes: { d1: "激活日后第 1 天有有效使用", d7: "激活日后第 1～7 天内任一天", d30: "激活日后第 24～30 天内任一天", task_done_14d: "激活后 14 日内首次有效任务完成；分母只含电脑已上报使用统计的人（客户端需新版）", activation_7d: "注册后 7 日内（第 0～6 天）首次有效使用；注册早于账本启用日、运营代建未设密码的空号不进分母", mature: "只给窗口已全部结束的组；没结束为 null（统计中）" } };
+        return { by, today: dayStr(s0.today), weeks, coverage: coverageOut(), cohorts: by === "activation" ? activationCohorts(cps, s0.today, weeks, s0.ledgerSince) : registrationCohorts(cps, s0.today, weeks, s0.ledgerSince), notes: { d1: "激活日后第 1 天有有效使用", d7: "激活日后第 1～7 天内任一天", d30: "激活日后第 24～30 天内任一天", task_done_14d: "激活后 14 日内首次有效任务完成；分母只含电脑已上报使用统计的人（客户端需新版）；窗口已定稿但这组没人上报过为 { num: 0, den: 0, no_reports: true }", activation_7d: "注册后 7 日内（第 0～6 天）首次有效使用；注册早于账本启用日、运营代建未设密码的空号不进分母", mature: "只给窗口已全部结束的组；没结束为 null（统计中）", ledger: "整周早于账本启用日（coverage.ledger_since）的组不出：没有数据，不是 0 人" } };
       }, "usage.read");
     if (method === "POST" && p === "/v1/ops/activity/rebuild")
       return {
@@ -4843,9 +4847,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 75 批（A2）：系统管理员持有全部权限，“开通租户 ⟂ 发开通码”的职责分离对他不再由角色表保证——这两类写操作改为一律要复核，访问审计标 sod
     const sod = method !== "GET" && sodOverride(perms, spec.perm);
     const base = { action: spec.action, operator: st.aid, email: st.email, op_key: "session", roster_version: 0, via: "session" as const, session: s.sid.slice(0, 12), ...(sod ? { sod: "admin_override" as const } : {}) };
+    // 控制台评审 P2-10：被拒的记录也写租户——只取路径里能定的（spec.tid 传空请求体：路径参数照取，开通时写在请求体里的拿不到就是 null）；
+    // 请求体此时不解析（先鉴权后解析，复核 RA10B-21）
+    const tidFromPath = (): string | null => {
+      try {
+        return spec.tid({}) ?? null;
+      } catch {
+        return null;
+      }
+    };
     const reject = (code: string, err: CpError): never => {
       try {
-        opsAccess({ at: iso(), ...base, tid: null, target: null, result: `rejected:${code}` });
+        opsAccess({ at: iso(), ...base, tid: tidFromPath(), target: null, result: `rejected:${code}` });
       } catch {
         // 本来就拒绝
       }

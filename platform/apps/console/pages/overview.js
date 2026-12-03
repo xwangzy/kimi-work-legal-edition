@@ -10,7 +10,7 @@
  *   “律所”改说“客户”（个人版也是客户），“设备”改说“电脑”；点进去落到客户页对应的“要处理的事”筛选。旧云端没有这个接口时退回原口径。
  * 后端按权限裁剪（hidden: usage / billing）：裁掉的指标与待办整项不出现，不显示成 0。
  * 第 75 批（V49，A3 §4.2）：客户活跃与留存——
- *   ① 需要关注加三条使用类待办：续费风险（danger）、新客户未激活（warn）、沉睡客户（warn），家数取 /v1/ops/customers 的 summary.needs
+ *   ① 需要关注加三条使用类待办：续费风险（danger）、新客户开通 3 天未用（warn；控制台评审 P0-1 前叫“新客户未激活”）、沉睡客户（warn），家数取 /v1/ops/customers 的 summary.needs
  *      （旧一点的取 overview.activity.needs，同口径）；为 0 时收进“其余正常”，点开带筛选进客户列表；
  *   ② 新增“使用与留存”（overview.activity）：近 7 日在用律师（WAU）+ 较上周 + 12 周小趋势；近 30 日在用（悬浮 DAU/MAU）、新用户 7 日激活率、
  *      7 日 / 30 日留存（最近成熟的激活组，写分子分母）；“留存表”抽屉读 GET /v1/ops/activity/cohorts（usage.read，没有就不出入口）；
@@ -18,7 +18,7 @@
  *   旧云端没有 activity 时：不出“使用与留存”与三条待办（不显示成 0），版面退回原样。
  */
 import * as api from "../api.js";
-import { ALERT_KIND, can, ctx, go, ONLINE_DEF, pageHead, providerBadge, PROVIDER_STATE, sinceEvents, sinceLedger, USE_DEF } from "../domain.js";
+import { ALERT_KIND, can, ctx, defsNote, go, LOGIN_DEF, ONLINE_DEF, pageHead, providerBadge, PROVIDER_STATE, USE_DEF } from "../domain.js";
 import { btn, clear, dataTable, emptyBlock, errorBlock, fmt, h, hbars, icon, load, loadingBlock, marginBar, metaLine, note, openDrawer, panel, segmented, sparkline, stat, toast, trendChart } from "../ui.js";
 
 const st = { days: 30, metric: "tokens" };
@@ -169,13 +169,16 @@ function draw(box, ov, tenants, cs = null, people = null) {
     },
     // 第 75 批（A3 §4.2）：使用类待办（点开带筛选进客户列表；“席位闲置”只在客户列表筛选里，不上首页）
     { label: "续费风险", count: useCount("renewal_risk"), sev: "danger", text: `${fmt.int(useCount("renewal_risk"))} 家客户有续费风险`, sub: "30 天内到期（或刚到期）且没在用、用得少或席位闲置：续费前优先跟进", action: ["查看", "ops/tenants?filter=renewal_risk"] },
-    { label: "新客户未激活", count: useCount("not_activated"), sev: "warn", text: `${fmt.int(useCount("not_activated"))} 家新客户开通 3 天以上还没人用过 AI`, sub: "带负责人做第一次问答或示例任务；还没在电脑上登录的先帮装客户端", action: ["查看", "ops/tenants?filter=inactive"] },
+    // 控制台评审 P0-1：名字与客户列表的信号同名（“未激活”只留给使用标签）；直达 ?need=unused（旧的 ?filter=inactive 只为兼容旧地址）
+    { label: "新客户开通 3 天未用", count: useCount("not_activated"), sev: "warn", text: `${fmt.int(useCount("not_activated"))} 家新客户开通满 3 天还没人用过 AI`, sub: "带负责人做第一次问答或示例任务；还没在电脑上登录的先帮装客户端", action: ["查看", "ops/tenants?need=unused"] },
     { label: "沉睡客户", count: useCount("dormant"), sev: "warn", text: `${fmt.int(useCount("dormant"))} 家客户近 14 天没人用 AI`, sub: "曾经用过：唤醒回访，问卡点（额度、效果、换电脑）", action: ["查看", "ops/tenants?filter=dormant"] },
     hide.has("usage")
       ? null
       : { label: "待对账", count: Number(t.pending_reconcile) || 0, sev: "warn", text: `${fmt.int(t.pending_reconcile)} 条请求待对账`, sub: `上游没给真实用量、按估算记：不计费、不扣额度${hide.has("billing") ? "" : `；估算 ${fmt.cny(t.est_value_cny)}`}`, action: ["看明细", "ops/usage?view=records"] },
     // 第 74 批 FX10（M9）：已开通但没有管理员账号（律所根已登记、没有启用的管理员）——整所卡住，恢复入口在客户详情“开通”栏
     cs && cs.needs?.no_admin !== undefined ? { label: "管理员", count: cs.needs.no_admin, sev: "danger", text: `${fmt.int(cs.needs.no_admin)} 家客户已开通但没有管理员账号`, sub: "律所根已登记、没有任何启用的管理员账号：负责人登不进来管理、新电脑没人确认；在客户详情“订阅与账单 → 开通”处理", action: ["查看", "ops/tenants?need=noadmin"] } : null,
+    // 控制台评审 P2-11：律所根未备份（提示级）原先只在客户详情可见——汇总里有数就上首页，直达 ?need=root
+    cs && cs.needs?.single_admin_device !== undefined ? { label: "律所根", count: cs.needs.single_admin_device, sev: "neutral", text: `${fmt.int(cs.needs.single_admin_device)} 家客户律所根未备份`, sub: "律所根只在一台电脑上、没导出整机恢复包（或备份情况未知）：提醒客户在持有律所根的电脑上导出、离线另存", action: ["查看", "ops/tenants?need=root"] } : null,
     cs ? { label: "席位", count: cs.needs?.seats ?? null, sev: "warn", text: `${fmt.int(cs.needs?.seats)} 家客户席位不够`, sub: "有成员占不到席位、用不了 AI：加席位或释放不用的席位", action: ["查看", "ops/tenants?need=seats"] } : null,
     cs ? { label: "新电脑", count: cs.needs?.devices ?? null, sev: "neutral", text: `${fmt.int(cs.needs?.devices)} 家客户有新电脑待批准`, sub: "由团队管理员在管理员电脑上批准；平台这里只能查看", action: ["查看", "ops/tenants?need=devices"] } : null,
     { label: "到期", count: cs ? (cs.needs?.expiring ?? null) : tn.expiring_30d ?? null, sev: "warn", text: `${fmt.int(cs ? cs.needs?.expiring : tn.expiring_30d)} 家客户 30 天内到期或已到期`, sub: "到期后不再签发用 AI 的凭证：请续订", action: ["查看", "ops/tenants?need=expiring"] },
@@ -238,8 +241,8 @@ function draw(box, ov, tenants, cs = null, people = null) {
   const userScale = effUse
     ? scaleItem("用户", people !== null && Number.isFinite(people) ? people : act?.people?.total ?? null, [["近 7 日在用", act?.wau?.value ?? a.active_7d, `${USE_DEF}；不含内部 / 测试客户`], ["未激活", act?.people?.not_activated ?? null, "注册后还没用过 AI 的人（不含内部 / 测试客户）"]], act?.people?.internal_excluded ? `另有 ${fmt.int(act.people.internal_excluded)} 人在内部 / 测试客户里，不进在用与未激活` : undefined)
     : people !== null && Number.isFinite(people)
-      ? scaleItem("用户", people, [["成员身份", a.total], ["近 7 日登录的身份", a.active_7d, "云端版本较旧：按 7 天内登录过算，不是在用"], ["已停用身份", a.disabled]])
-      : scaleItem("成员身份", a.total, [["近 7 日登录", a.active_7d, "云端版本较旧：按 7 天内登录过算，不是在用"], ["7 日新增", a.new_7d], ["已停用", a.disabled]]);
+      ? scaleItem("用户", people, [["成员身份", a.total], ["近 7 日登录的身份", a.active_7d, `云端版本较旧：按 7 天内登录过算，不是在用。${LOGIN_DEF}`], ["已停用身份", a.disabled]])
+      : scaleItem("成员身份", a.total, [["近 7 日登录", a.active_7d, `云端版本较旧：按 7 天内登录过算，不是在用。${LOGIN_DEF}`], ["7 日新增", a.new_7d], ["已停用", a.disabled]]);
   const deviceScale = scaleItem("电脑", dv.total, [["近 7 日在线", dv.active_7d, ONLINE_DEF], ["标记异常", dv.flagged]]);
   const health = panel(
     "上游健康",
@@ -253,7 +256,8 @@ function draw(box, ov, tenants, cs = null, people = null) {
     { sub: ov.routing?.version !== undefined ? `路由 v${ov.routing.version}` : undefined, actions: can("route.read") ? h("button", { type: "button", class: "link small", onclick: () => go("ops/routing") }, "路由", icon("chevron")) : null },
   );
   const modelPanel = panel("按模型", hide.has("usage") ? emptyBlock("需要“用量”查看权限") : hbars(models, { format: (v) => `${fmt.tokens(v)} token`, empty: "本期还没有模型用量" }), { sub: "本期 token" });
-  const scalePanel = panel("规模", h("div", { class: "scale" }, cs ? scaleItem("客户", cs.total, [["个人版", cs.by_edition?.personal], ["团队版", cs.by_edition?.team], ["律所版", cs.by_edition?.firm]]) : scaleItem("客户", tn.total, [["在用", tn.active], ["待开通", tn.pending], ["30 天内到期", tn.expiring_30d]]), userScale, deviceScale));
+  // 控制台评审 P1-3：规模区与“使用与留存”共用同一段四层口径（defsNote）
+  const scalePanel = panel("规模", h("div", { class: "stack-sm" }, h("div", { class: "scale" }, cs ? scaleItem("客户", cs.total, [["个人版", cs.by_edition?.personal], ["团队版", cs.by_edition?.team], ["律所版", cs.by_edition?.firm]]) : scaleItem("客户", tn.total, [["在用", tn.active], ["待开通", tn.pending], ["30 天内到期", tn.expiring_30d]]), userScale, deviceScale), defsNote()));
 
   clear(
     box,
@@ -297,49 +301,69 @@ export function usePanel(act) {
       h(
         "ul",
         { class: "use-lines" },
-        line("近 30 日在用", Number.isFinite(Number(act.mau)) && act.mau !== null ? `${fmt.int(act.mau)} 人` : pending("还没有数据"), [`今天 ${fmt.int(act.dau_today)} 人在用`, act.dau_mau === null || act.dau_mau === undefined ? "DAU/MAU 还算不出" : `DAU/MAU ${fmt.pct(act.dau_mau)}（近 30 日平均每天在用 ÷ 近 30 日在用）`].join("；")),
+        // 控制台评审 P2-1：“今天 N 人”直接写在这一行（不只在悬停里）
+        line("近 30 日在用", Number.isFinite(Number(act.mau)) && act.mau !== null ? h("b", {}, `${fmt.int(act.mau)} 人`, has(act.dau_today) ? h("small", { class: "use-today" }, ` · 今天 ${fmt.int(act.dau_today)} 人`) : null) : pending("还没有数据"), [has(act.dau_today) ? `今天 ${fmt.int(act.dau_today)} 人在用` : null, act.dau_mau === null || act.dau_mau === undefined ? "DAU/MAU 还算不出" : `DAU/MAU ${fmt.pct(act.dau_mau)}（近 30 日平均每天在用 ÷ 近 30 日在用）`].filter(Boolean).join("；")),
         line("新用户 7 日激活率", ratioText(act7) ?? pending("近 4 个已满 7 天的注册周里还没有可算的人"), act7 ? `${act7.from_week ?? "—"} 起的 ${fmt.int(act7.weeks)} 个注册周：注册后 7 日内（第 0～6 天）首次有效使用` : undefined),
         line("7 日留存", retText(ret.d7, "7 日留存（激活后第 1～7 天任一天再用）")),
         line("30 日留存", retText(ret.d30, "30 日留存（激活后第 24～30 天任一天再用）")),
       ),
-      h("p", { class: "use-def" }, [USE_DEF, sinceLedger(act.coverage)].filter(Boolean).join("。")),
+      // 控制台评审 P1-3：四层口径（登录 / 在线 / 在用 / 价值交付）一段写全，可展开
+      defsNote({ coverage: act.coverage, events: true }),
     ),
     { sub: act.today ? `截至 ${act.today} · 北京时间` : undefined, actions: can("usage.read") ? h("button", { type: "button", class: "link small", onclick: () => openCohorts(act) }, "留存表", icon("chevron")) : null },
   );
 }
 
-/** 留存表抽屉：按激活周（次日 / 7 日 / 30 日、14 日内完成任务）或按注册周（7 日激活）；未成熟写“统计中” */
+/**
+ * 留存表抽屉：按激活周（次日 / 7 日 / 30 日、14 日内完成任务）或按注册周（7 日激活）；未成熟写“统计中”。
+ * 控制台评审 P1-1：整周早于账本启用日的组不出（控制面已不给；旧云端给了也在这里滤掉——那是“无数据”，不是“0 人”）；
+ * 人数为 null 写“无数据”；14 日内完成任务窗口已定稿、这组没人上报（no_reports）写“—（客户端没上报）”，不写“统计中”。
+ */
+const DAY_MS = 86_400_000;
+export const weekEnd = (week) => (Number.isFinite(Date.parse(`${week}T00:00:00Z`)) ? new Date(Date.parse(`${week}T00:00:00Z`) + 6 * DAY_MS).toISOString().slice(0, 10) : null);
+export const cohortsInLedger = (rows, ledgerSince) => (ledgerSince ? rows.filter((x) => !x.week || (weekEnd(x.week) ?? ledgerSince) >= ledgerSince) : rows);
+export const cohortCell = (c, why) =>
+  c && c.no_reports
+    ? h("span", { class: "muted", title: "窗口已结束，但这组没有一个人的电脑上报过使用统计（客户端需新版）：不知道，不是 0%" }, "—（客户端没上报）")
+    : c && Number(c.den) > 0
+      ? h("span", { title: `${fmt.int(c.num)}/${fmt.int(c.den)}` }, ratioText(c))
+      : c && Number(c.den) === 0
+        ? h("span", { class: "muted", title: "没有可算的人" }, "—")
+        : h("span", { class: "cohort-pending", title: why }, "统计中");
 function openCohorts(act) {
   const body = h("div", { class: "stack-sm" });
   const seg = h("div");
   let by = "activation";
-  const cell = (c, why) => (c && Number(c.den) > 0 ? h("span", { title: `${fmt.int(c.num)}/${fmt.int(c.den)}` }, ratioText(c)) : c && Number(c.den) === 0 ? h("span", { class: "muted", title: "没有可算的人" }, "—") : h("span", { class: "cohort-pending", title: why }, "统计中"));
+  const cell = cohortCell;
+  const sizeCell = (x) => (x.size === null || x.size === undefined ? h("span", { class: "muted", title: "账本启用之前：没有数据" }, "无数据") : fmt.int(x.size));
   const draw = (r) => {
     const cov = r.coverage ?? act.coverage;
     clear(
       body,
       dataTable({
         state: { sort: "week", asc: false },
-        rows: r.cohorts ?? [],
+        rows: cohortsInLedger(r.cohorts ?? [], cov?.ledger_since ?? null),
         empty: "还没有可分组的人",
         caption: "留存表",
         columns:
           by === "activation"
             ? [
                 { key: "week", label: "激活周", value: (x) => x.week ?? "", render: (x) => `${x.week ?? "—"} 起` },
-                { key: "size", label: "激活人数", num: true, value: (x) => Number(x.size) || 0, render: (x) => fmt.int(x.size) },
+                { key: "size", label: "激活人数", num: true, value: (x) => (x.size === null || x.size === undefined ? -1 : Number(x.size) || 0), render: sizeCell },
                 { key: "d1", label: "次日", sortable: false, render: (x) => cell(x.d1, "窗口还没结束") },
                 { key: "d7", label: "7 日", sortable: false, title: "激活后第 1～7 天任一天再用", render: (x) => cell(x.d7, "窗口还没结束") },
                 { key: "d30", label: "30 日", sortable: false, title: "激活后第 24～30 天任一天再用", render: (x) => cell(x.d30, "窗口还没结束") },
-                { key: "task_done_14d", label: "14 日内完成任务", sortable: false, title: "分母只含客户端已上报过事件的人", render: (x) => cell(x.task_done_14d, "窗口还没结束，或这组还没有客户端上报过事件的人") },
+                { key: "task_done_14d", label: "14 日内完成任务", sortable: false, title: "分母只含客户端已上报过事件的人", render: (x) => cell(x.task_done_14d, "窗口还没结束（激活后 14 日 + 3 天迟到窗口）") },
               ]
             : [
                 { key: "week", label: "注册周", value: (x) => x.week ?? "", render: (x) => `${x.week ?? "—"} 起` },
-                { key: "size", label: "注册人数", num: true, value: (x) => Number(x.size) || 0, render: (x) => fmt.int(x.size) },
+                { key: "size", label: "注册人数", num: true, value: (x) => (x.size === null || x.size === undefined ? -1 : Number(x.size) || 0), render: sizeCell },
                 { key: "activation_7d", label: "7 日内激活", sortable: false, title: "注册后 7 日内（第 0～6 天）首次有效使用", render: (x) => cell(x.activation_7d, "还没满 7 天") },
               ],
       }),
-      note([USE_DEF, sinceLedger(cov) ?? null, "账本启用之前注册的人首次使用只是“约”，不进分组", by === "activation" ? sinceEvents(cov?.events_since) : null].filter(Boolean).join("。")),
+      // 控制台评审 P1-3：脚注与首页同一段四层口径
+      defsNote({ coverage: cov, events: by === "activation" }),
+      note("账本启用之前注册的人首次使用只是“约”，不进分组；账本启用之前的整周不出（没有数据，不是 0 人）"),
     );
   };
   const loadCohorts = () => {
@@ -347,6 +371,6 @@ function openCohorts(act) {
     clear(body, loadingBlock("正在读取留存表…"));
     api.get("/v1/ops/activity/cohorts", { by, weeks: 12 }).then(draw, (e) => clear(body, errorBlock(e, loadCohorts)));
   };
-  openDrawer({ title: "留存表", subtitle: "按周分组；只给窗口已全部结束的组，未成熟的写“统计中”", body: h("div", { class: "stack-sm" }, seg, body), wide: true });
+  openDrawer({ title: "留存表", subtitle: "按周分组；账本启用之前的周不出；窗口没结束的写“统计中”", body: h("div", { class: "stack-sm" }, seg, body), wide: true });
   loadCohorts();
 }
