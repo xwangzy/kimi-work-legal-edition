@@ -1133,7 +1133,8 @@ details.defs > summary small { font-weight: 400; color: var(--text-secondary); }
 
 /* 控制台第二轮 P2-7：1280 宽客户列表“使用”“本期额度”两格只在词组之间折行（数字与单位不拆开，见 ui.js glue）。
    第三轮 P2-D：1440 宽客户列表比容器宽 1 像素——根因是表格里的额度条副行在宽屏仍整行不折（.meter.compact .meter-sub nowrap），
-   短金额改到分（“¥0.19”）后这一格的最小宽度变大。表格里的副行在所有宽度都允许在“ · ”处折行（每段仍不断开）：放得下照旧一行，放不下折一次 */
+   短金额改到分（“¥0.19”）后这一格的最小宽度变大。表格里的副行在所有宽度都允许在“ · ”处折行（每段仍不断开）：放得下照旧一行，放不下折一次。
+   第四轮 P3-3（第 76 批）：“·”已并进后一段（ui.js meter），折行时“·”在下一行行首，行尾不再悬着 */
 .meter-sub .seg { white-space: nowrap; }
 .tbl td.col-meter .meter.compact .meter-sub { white-space: normal; }
 .tbl td.col-use small, .tbl td small.seat-line { word-break: keep-all; overflow-wrap: anywhere; }

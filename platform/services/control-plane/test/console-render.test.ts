@@ -508,3 +508,20 @@ test("第 76 批 C-1：平台访问记录的“律所”“对象”写客户名
   assert.ok(titles.includes("seat_ten_b76x_1") && titles.includes("ten_b76x") && titles.includes("acc_bbbbbbbbbbbbbbbb"), `编号在悬停里：${titles.join(" | ")}`);
   assert.ok(titles.includes("对象：甲律师的席位（seat_ten_b76x_1）"), "动作格悬停也写名字 + 编号（≤ 1180 宽收起“对象”列时用）");
 });
+
+test("第 76 批（第四轮 P3-3）：额度条副行折行后行尾不留“·”——分隔符并进后一段，可折点只在“·”前的空格", async () => {
+  const { meter } = await mod("apps/console/ui.js");
+  const m = meter({ compact: true, ratio: 0.0018, used: 0.1904, total: 105, unit: "cny", resetsAt: "2027-01-01T00:00:00+08:00" });
+  const sub = m.querySelector(".meter-sub");
+  const segs = sub.querySelectorAll(".seg").map((x: any) => x.textContent);
+  assert.equal(segs.length, 3, segs.join(" | "));
+  assert.doesNotMatch(segs[0], /·/);
+  for (const s of segs.slice(1)) assert.match(s, /^· \S/, `后一段以“· ”开头：${s}`);
+  for (const s of segs) assert.doesNotMatch(s, /·\s*$/, `没有一段以“·”结尾：${s}`);
+  // 段与段之间只有一个普通空格（唯一的可折点），整行读起来与原先一样
+  for (const c of sub.childNodes) if (!c.classList) assert.equal(c.textContent, " ");
+  assert.match(sub.textContent, /^剩 \S+ · ¥0\.19 \/ ¥105 · 01-01 重置$/);
+  // 只有一段（没有金额、没有重置时间）时不加分隔符
+  const one = meter({ compact: true, ratio: 0.5 }).querySelector(".meter-sub");
+  assert.doesNotMatch(one.textContent, /·/);
+});
