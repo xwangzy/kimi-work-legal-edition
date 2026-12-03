@@ -405,8 +405,9 @@ export function meter(o) {
       "div",
       { class: "meter compact", title: [amounts, resets ? fmt.resetLine(o.resetsAt) : null].filter(Boolean).join(" · ") },
       h("div", { class: "meter-line" }, h("b", { class: `meter-pct tone-${tone}` }, r === null ? "—" : fmt.pct(r)), bar),
-      // 控制台第二轮 P2-7：窄宽折行只在“ · ”处折，每段（“¥8 / ¥84”“01-01 重置”）不从中间断开
-      h("div", { class: "meter-sub" }, [pausedText ?? (remain === null || o.noRemain ? null : `剩 ${fmt.left(remain)}`), short, rs].filter(Boolean).map((t, i) => [i ? " · " : null, h("span", { class: "seg" }, t)])),
+      // 控制台第二轮 P2-7：窄宽折行只在“ · ”处折，每段（“¥8 / ¥84”“01-01 重置”）不从中间断开。
+      // 第四轮 P3-3（第 76 批）：分隔符“·”并进后一段（“· 01-01 重置”），可折点只在它前面的空格——折行时行尾不再挂一个“·”；只有一段时不加
+      h("div", { class: "meter-sub" }, [pausedText ?? (remain === null || o.noRemain ? null : `剩 ${fmt.left(remain)}`), short, rs].filter(Boolean).map((t, i) => [i ? " " : null, h("span", { class: "seg" }, i ? `· ${t}` : t)])),
     );
   }
   return h(
@@ -547,6 +548,7 @@ export function segmented(items, active, onChange, aria) {
         role: "radio",
         "aria-checked": it.id === active ? "true" : "false",
         class: ["seg", it.id === active && "active"],
+        title: it.title,
         onclick: () => onChange(it.id),
       }, it.label, it.count !== undefined && it.count !== null ? h("span", { class: "seg-count" }, String(it.count)) : null),
     );

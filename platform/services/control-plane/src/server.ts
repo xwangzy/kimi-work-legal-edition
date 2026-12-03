@@ -3140,6 +3140,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     phone_masked: pr.phone?.masked ?? null,
     email_masked: maskEmail(pr.email),
     status: pr.status,
+    // 第 76 批（C-1）：输错密码过多、暂时锁定（列表“状态”列与 ?state=locked 同一口径）
+    locked: pr.status !== "disabled" && locked(pr, now()) > 0,
     created_at: pr.created_at,
     last_login_at: pr.last_login_at,
     workspaces: workspacesOf(pr).map((x) => {
@@ -3853,18 +3855,32 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const pu = (a: AccountRecord) => snap.persons.get(a.aid)?.usage ?? null;
         const USAGE_FILTERS = ["not_activated", "new", "habit", "occasional", "declining", "dormant", "qa_only"] as const;
         const hit = (a: AccountRecord, k: string) => ((u) => !!u && (k === "qa_only" ? u.qa_only : u.label === k))(pu(a));
-        const usageCounts: Record<string, number> = { all: list.length };
-        for (const k of USAGE_FILTERS) usageCounts[k] = list.filter((a) => hit(a, k)).length;
+        // 第 76 批（C-1，A9 L3）：状态筛选 ?state=——与列表“状态”列同一口径（看主账号）：正常 active（能登录、没被锁定）/ 已锁定 locked
+        // （输错密码过多，暂时锁定）/ 已停用 disabled（平台停用或个人空间停用）/ 已离开 left（本人退出、被移出或团队停用）。四类互斥、合起来是全部。
+        // 两组筛选互为分面：使用计数按搜索与状态筛选之后算，状态计数按搜索与使用筛选之后算；未知取值回 400
+        const STATE_FILTERS = ["active", "locked", "disabled", "left"] as const;
+        const t0 = now();
+        const stateOf = (a: AccountRecord): (typeof STATE_FILTERS)[number] =>
+          a.status !== "disabled" ? (locked(a, t0) > 0 ? "locked" : "active") : a.disabled_kind === "left" || a.disabled_kind === "removed" ? "left" : a.disabled_by === "platform" ? "disabled" : a.disabled_by === "team" ? "left" : "disabled";
         const uf = qs.get("usage");
-        if (uf !== null && uf !== "" && uf !== "all") {
-          if (!(USAGE_FILTERS as readonly string[]).includes(uf)) throw new CpError(400, "usage_filter_invalid", "usage 须为 not_activated / new / habit / occasional / declining / dormant / qa_only");
-          list = list.filter((a) => hit(a, uf));
-        }
+        const usageOn = uf !== null && uf !== "" && uf !== "all";
+        if (usageOn && !(USAGE_FILTERS as readonly string[]).includes(uf)) throw new CpError(400, "usage_filter_invalid", "usage 须为 not_activated / new / habit / occasional / declining / dormant / qa_only");
+        const sf = qs.get("state");
+        const stateOn = sf !== null && sf !== "" && sf !== "all";
+        if (stateOn && !(STATE_FILTERS as readonly string[]).includes(sf)) throw new CpError(400, "state_filter_invalid", "state 须为 active / locked / disabled / left");
+        const byState = stateOn ? list.filter((a) => stateOf(a) === sf) : list;
+        const byUsage = usageOn ? list.filter((a) => hit(a, uf)) : list;
+        const usageCounts: Record<string, number> = { all: byState.length };
+        for (const k of USAGE_FILTERS) usageCounts[k] = byState.filter((a) => hit(a, k)).length;
+        const stateCounts: Record<string, number> = { all: byUsage.length };
+        for (const k of STATE_FILTERS) stateCounts[k] = byUsage.filter((a) => stateOf(a) === k).length;
+        if (stateOn) list = byState;
+        if (usageOn) list = list.filter((a) => hit(a, uf));
         const sort = qs.get("sort") ?? "last_effective_at";
         if (sort !== "last_effective_at" && sort !== "created_at") throw new CpError(400, "sort_invalid", "sort 须为 last_effective_at 或 created_at");
         if (sort === "last_effective_at") list = [...list].sort((x, y) => ((lx, ly) => (lx && ly ? ly.localeCompare(lx) : lx ? -1 : ly ? 1 : 0))(pu(x)?.last_effective_at ?? null, pu(y)?.last_effective_at ?? null) || y.created_at.localeCompare(x.created_at) || x.aid.localeCompare(y.aid));
         const rows = list.slice((page - 1) * per, page * per).map((a) => ({ ...personRow(a), usage: personUsageRow(snap, a) }));
-        return { people: rows, total: list.length, page, pages: Math.max(1, Math.ceil(list.length / per)), usage_counts: usageCounts, coverage: coverageOut(), sort };
+        return { people: rows, total: list.length, page, pages: Math.max(1, Math.ceil(list.length / per)), usage_counts: usageCounts, state_counts: stateCounts, coverage: coverageOut(), sort };
       }, "account.read");
     const pm2 = /^\/v1\/ops\/people\/(acc_[A-Za-z0-9_-]{16})$/.exec(p);
     if (method === "GET" && pm2)
@@ -4311,14 +4327,46 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // ─── 系统 ───
     // 平台访问记录：每个请求先记“已请求”再记结果，这里只列结果（成功 / 被拒），最近的在前；被拒的在鉴权前就记、没有“已请求”那一条。
     // 两份留存合并去重（同一条记录在两份里是同一个对象），按时间排、同一时刻保持写入顺序
-    const accessLogView = () => {
+    // 第 76 批（C-1）：“对象”“律所”两列写人名 / 客户名——按对象编号的类型只读反查现有状态，不改记录本身（文件与内存里仍只有编号）。
+    // 名字按查看人的权限给（看访问记录本来就要 staff.manage）：人、席位、电脑、团队邀请、开通码要 account.read，客户名与套餐名要 tenant.read；
+    // 查不到（已删）或没有权限就不给，界面照旧显示编号
+    const accessNamer = (perms: readonly CpPermission[]) => {
+      const canAcc = perms.includes("account.read");
+      const canTen = perms.includes("tenant.read");
+      const memo = new Map<string, string | null>();
+      const tenantName = (tid: string | null | undefined): string | null => (tid && canTen ? (tenants.get(tid)?.name ?? null) : null);
+      const resolve = (r: CpOpsAccessRecord): string | null => {
+        const id = r.target;
+        if (!id) return null;
+        const sx = staff.get(id);
+        if (sx) return `平台人员 · ${sx.name}`;
+        if (id.startsWith("ten_")) return tenantName(id);
+        if (id.startsWith("acc_")) return canAcc ? (accounts.get(id)?.name ?? null) : null;
+        if (r.action.startsWith("plan.")) return canTen ? ((pl) => (pl ? `套餐 · ${pl.label}` : null))(catalog.plans.find((x) => x.id === id)) : null;
+        const t = r.tid ? tenants.get(r.tid) : undefined;
+        if (!t || !canAcc) return null;
+        if (id.startsWith("seat_")) return ((s) => ((a) => (a ? `${a.name}的席位` : null))(s ? accountOfMember(t.tid, s.uid) : undefined))([...t.seatsByUser.values()].find((x) => x.sid === id));
+        if (id.startsWith("tiv_")) return ((inv) => (inv ? `${inv.name}（团队邀请）` : null))(t.team_invites?.get(id));
+        if (id.startsWith("act_")) return ((ac) => (ac?.member.name ? `${ac.member.name}（开通码）` : null))(t.activations.get(id));
+        const d = id.startsWith("fp:") ? [...t.devices.values()].find((x) => certFingerprint(x.cert) === id.slice(3)) : t.devices.get(id);
+        return d ? `${d.name ?? "电脑"} · ${accountOfMember(t.tid, d.cert.memberId)?.name ?? "成员"}` : null;
+      };
+      const targetName = (r: CpOpsAccessRecord): string | null => {
+        const key = `${r.action}|${r.tid ?? ""}|${r.target ?? ""}`;
+        if (!memo.has(key)) memo.set(key, resolve(r));
+        return memo.get(key)!;
+      };
+      return { targetName, tenantName };
+    };
+    const accessLogView = (perms: readonly CpPermission[]) => {
       const seen = new Set<CpOpsAccessRecord>();
       const rows: CpOpsAccessRecord[] = [];
       for (const r of [...accessNotable, ...accessRecent]) if (r.result !== "requested" && !seen.has(r)) (seen.add(r), rows.push(r));
+      const nm = accessNamer(perms);
       return rows
         .map((r, i) => ({ r, i, t: Date.parse(r.at) || 0 }))
         .sort((a, b) => b.t - a.t || b.i - a.i)
-        .map(({ r }) => ({ at: r.at, action: r.action, operator: r.operator, email: r.email ?? null, tid: r.tid, target: r.target, result: r.result, ...(r.write ? { write: true } : {}), ...(r.sod ? { sod: r.sod } : {}) }));
+        .map(({ r }) => ((tn, gn) => ({ at: r.at, action: r.action, operator: r.operator, email: r.email ?? null, tid: r.tid, ...(tn ? { tenant_name: tn } : {}), target: r.target, ...(gn ? { target_name: gn } : {}), result: r.result, ...(r.write ? { write: true } : {}), ...(r.sod ? { sod: r.sod } : {}) }))(nm.tenantName(r.tid), nm.targetName(r)));
     };
     // 控制台第三轮 P2-A：访问记录列出平台人员的邮箱与操作轨迹，属于“人员与权限”——只读员（system.read 但没有 staff.manage）看不到，接口回 null 并写明要哪项权限
     if (method === "GET" && p === "/v1/ops/system")
@@ -4331,7 +4379,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           const all = [...staff.values()];
           const seeLog = who.perms.includes("staff.manage");
           // 第 46 批：控制面不再读运营名册（名册只给 support / relay / notify）；“系统”页显示人员概况
-          return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version, team_min_version: teamMinVersion }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts }, access_log: seeLog ? accessLogView() : null, ...(seeLog ? { access_log_keep: { routine: ACCESS_RECENT, notable: ACCESS_NOTABLE } } : { access_log_need: "staff.manage" }) };
+          return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version, team_min_version: teamMinVersion }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts }, access_log: seeLog ? accessLogView(who.perms) : null, ...(seeLog ? { access_log_keep: { routine: ACCESS_RECENT, notable: ACCESS_NOTABLE } } : { access_log_need: "staff.manage" }) };
         },
       };
     // ─── 客户（律所） ───
@@ -4553,6 +4601,16 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
               const nm = canAcc ? nameOfJoin(jr) : null;
               labels[key] = asActor ? (nm ? `${nm}（申请人）` : "申请人") : nm ? `${nm}的新电脑 · 入组申请` : "新电脑 · 入组申请";
               kinds[key] = "join";
+            } else if (id.startsWith("seat_")) {
+              // 第 76 批（C-1，R48/12d §4）：席位、团队邀请、开通码也给可读名（原先控制台只写“席位”或原样编号）；没有 account.read 只给泛称
+              const s0 = [...t.seatsByUser.values()].find((x) => x.sid === id);
+              const nm = canAcc && s0 ? accountOfMember(t.tid, s0.uid)?.name : undefined;
+              ((labels[key] = nm ? `${nm}的席位` : "席位"), (kinds[key] = "seat"));
+            } else if (t.team_invites?.has(id)) {
+              ((labels[key] = canAcc ? `${t.team_invites.get(id)!.name}（团队邀请）` : "团队邀请"), (kinds[key] = "invite"));
+            } else if (t.activations.has(id)) {
+              const nm = canAcc ? t.activations.get(id)!.member.name : null;
+              ((labels[key] = nm ? `${nm}（开通码）` : "开通码"), (kinds[key] = "activation"));
             }
           };
           const records = raw.map((r) => {
