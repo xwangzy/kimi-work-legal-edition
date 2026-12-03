@@ -1138,6 +1138,22 @@ test("控制台评审 P2-8：交接列——在职成员没上报写“—”（
   assert.match(handoverCell({ name: "乙", handover: { sole_owner_matters: 2, controller_matters: 1, reported_at: "2026-11-28T00:00:00Z" } }).textContent, /3 个事项未交接/);
 });
 
+test("控制台评审 P2-9：团队用量页“有调用的成员”（不叫“活跃成员”，与“在用”分开）", async () => {
+  await boot();
+  const { ctx } = await mod("apps/console/domain.js");
+  Object.assign(ctx, { kind: "member", firmRole: "admin", me: { kind: "member", workspace: { kind: "team" } }, perms: new Set() });
+  routes = [
+    [/\/v1\/firm\/usage\/summary/, () => ({ totals: { requests: 5, tokens_in: 100, tokens_out: 20, value_cny: 1 }, daily: [], by_member: [{ aid: "acc_1", name: "甲", requests: 3 }, { aid: "acc_2", name: "乙", requests: 0 }], by_model: [] })],
+    [/\/v1\/firm\/members/, () => ({ members: [], pending_joins: [] })],
+  ];
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/firm-usage.js")).render(page, { section: "firm", page: "usage", arg: null, params: {} });
+  await settle();
+  assertNoFake(page, "团队用量");
+  assert.match(page.textContent, /有调用的成员1近 \d+ 日有 AI 调用/);
+  assert.doesNotMatch(page.textContent, /活跃成员|有请求的成员/);
+});
+
 test("口径改名（A3 §4.7）：个人“账号与安全”会话列改“最近在线”；电脑列一列一种口径（报到日 + 另起一行“调用或登录”）", async () => {
   const src = (rel: string) => readFileSync(join(root, rel), "utf8");
   assert.doesNotMatch(src("apps/console/pages/me-security.js"), /label: "最近活动"/);
