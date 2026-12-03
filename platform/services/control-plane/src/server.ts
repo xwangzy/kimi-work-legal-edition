@@ -63,7 +63,7 @@ import {
   type AccountPhone,
 } from "./accounts.ts";
 import { canonicalJson, signAlgOfPublicKey, verifyBytes, verifyDeviceCertificate, DEVICE_ID_PATTERN, type DeviceCertificate } from "@zr-legal/keys";
-import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
+import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsDeliveryUnknown, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
 import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated } from "./ops-customers.ts";
@@ -4701,6 +4701,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 先落盘再等短信平台（等待期间别的请求失败回滚，不会把这条验证码与额度占用撤掉）
       persistNow();
       const r = await submailSendCode(creds, { to: phone, project: smsProject(sms, purpose)!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts);
+      // 第 75 批（V49，O-2）：超时 = 不知道发没发出（12-02 线上真实发生：律师收到了码，可码已被删、用不了）。验证码保留、
+      // 同号间隔与每日次数照常占用（不放宽），答复如实带 delivery: "unconfirmed"，律师端写“可能已发出，收到即可用；没收到请稍后重试”。
+      // 旧客户端不认这一项，按“已发送”显示倒计时与验证码框——收到的码同样能用。明确失败（赛邮云回了错误 / 连不上）才作废验证码
+      if (!r.ok && smsDeliveryUnknown(r.code)) {
+        logSms({ ...logBase, result: "unconfirmed", code: r.code, provider_code: r.provider_code });
+        persistNow();
+        return send(res, 200, { ...reply, delivery: "unconfirmed" });
+      }
       if (!r.ok) {
         reg.smsCodes.delete(rec.id);
         logSms({ ...logBase, result: "failed", code: r.code, provider_code: r.provider_code });
@@ -6495,7 +6503,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return !!masked && masked.endsWith(want);
   };
   /** 发重置短信给成员本人绑定的手机号（A3 R3：管理员拿不到明文）。dry-run 部署只记录、不回码。 */
-  const sendResetSmsTo = async (x: AccountRecord): Promise<{ phone_masked: string; expires_in_s: number; dry_run?: true }> => {
+  const sendResetSmsTo = async (x: AccountRecord): Promise<{ phone_masked: string; expires_in_s: number; dry_run?: true; delivery?: "unconfirmed" }> => {
     const pr = primaryOf(x);
     const phone = pr.phone ? openText(sealKey, pr.phone.sealed, `kwl-account-phone/1\n${pr.aid}`) : null;
     if (!phone) throw new CpError(409, "phone_unbound", "这名成员还没有绑定手机号：请让本人在登录页用“忘记密码”找回，或联系中软客服");
@@ -6518,6 +6526,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     persistNow();
     const r = await submailSendCode(creds, { to: phone, project: smsProject(sms, "reset")!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts);
+    // 第 75 批（O-2）：超时同律师端发码——保留验证码、如实说“可能已发出”
+    if (!r.ok && smsDeliveryUnknown(r.code)) {
+      logSms({ ...logBase, result: "unconfirmed", code: r.code, provider_code: r.provider_code });
+      persistNow();
+      return { ...reply, delivery: "unconfirmed" };
+    }
     if (!r.ok) {
       reg.smsCodes.delete(rec.id);
       logSms({ ...logBase, result: "failed", code: r.code, provider_code: r.provider_code });
@@ -6874,7 +6888,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         // 第 72 批（A3 R3）：不再把重置码明文给管理员——给成员本人绑定的手机号发找回密码的短信验证码（本人在登录页“忘记密码”里填）
         const r = await sendResetSmsTo(x);
         mark("account.reset_sms", x.aid);
-        return send(res, 200, { ok: true, channel: "sms", sent: true, ...r });
+        // 第 75 批（O-2）：短信平台超时时不说“已发送”（sent 不给），只给 delivery: "unconfirmed"
+        return send(res, 200, { ok: true, channel: "sms", ...(r.delivery === "unconfirmed" ? {} : { sent: true }), ...r });
       }
       // limits
       if ("quota_limit" in b) {

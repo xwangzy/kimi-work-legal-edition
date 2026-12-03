@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { account } from "../api.ts";
-import { initialLoginMethod, loginMethods, phoneLooksValid, rememberedLoginMethod, type LoginMethod, type RegistrationMeta, type SmsPurpose } from "../lib/account.ts";
+import { initialLoginMethod, loginMethods, phoneLooksValid, rememberedLoginMethod, smsSentHint, type LoginMethod, type RegistrationMeta, type SmsPurpose } from "../lib/account.ts";
 
 /**
  * 注册 / 登录策略的三态（第 64 批）：loading（取策略中）/ ready（取到：新云端的策略，或云端如实答复的旧流程 legacy）/
@@ -152,8 +152,9 @@ export function SmsCodeFields(p: {
     try {
       const r = await account.smsSend(p.phone.trim(), p.purpose);
       setWait(r.resend_after_s || p.resendSeconds);
-      // 测试环境（云端开了 dry-run）不发短信，把验证码直接给出；正式环境不会有这一项
-      setHint(r.dry_run && r.debug_code ? `测试环境：验证码是 ${r.debug_code}（正式环境会发到手机）` : `验证码已发送到 ${r.phone ?? "你的手机"}，${Math.round((r.expires_in_s || 600) / 60)} 分钟内有效`);
+      // 测试环境（云端开了 dry-run）不发短信，把验证码直接给出；正式环境不会有这一项。
+      // 第 75 批（O-2）：短信平台超时（delivery = unconfirmed）不算失败——验证码可能已发出，收到即可用
+      setHint(smsSentHint(r, r.phone ?? "你的手机"));
       // 发出后直接把光标放到验证码框
       codeRef.current?.focus();
     } catch (e) {

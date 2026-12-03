@@ -16,7 +16,7 @@ import { LoginMethodTabs, SmsCodeFields, useLoginMethod, useRegistrationMeta, us
 import { DeviceLimitList } from "./DeviceLimitList.tsx";
 import { useWorkspace } from "./WorkspaceSwitch.tsx";
 import { currentProfileMark, isSwitchResult, waitForProfileSwitch } from "../lib/account-switch.ts";
-import { accountWho, recentLoginRows, canRenameDevices, checkDeviceName, DEVICE_NAME_MAX, deviceName, deviceState, maskPhoneTight, passwordIdOk, reloginSmsFailure, resetIdKind, switchingText, type AccountDevice } from "../lib/account.ts";
+import { accountWho, recentLoginRows, canRenameDevices, checkDeviceName, DEVICE_NAME_MAX, deviceName, deviceState, maskPhoneTight, passwordIdOk, reloginSmsFailure, resetIdKind, smsSentHint, switchingText, type AccountDevice } from "../lib/account.ts";
 
 /** 账号状态变了（登录、退出）：App 顶部横幅据此立即刷新。 */
 export const ACCOUNT_CHANGED = "kwl:account-changed";
@@ -292,7 +292,8 @@ function ReloginCodeFields(p: { knownPhone: string | null; code: string; setCode
       const r = await account.smsSendRelogin();
       if (r.phone) setSent(maskPhoneTight(r.phone));
       setWait(r.resend_after_s || p.resendSeconds);
-      setHint(r.dry_run && r.debug_code ? `测试环境：验证码是 ${r.debug_code}（正式环境会发到手机）` : `验证码已发送，${Math.round((r.expires_in_s || 600) / 60)} 分钟内有效`);
+      // 第 75 批（O-2）：上面一栏已写发到哪个号，这里不重复号码；短信平台超时写“可能已发出”
+      setHint(smsSentHint(r, null));
       codeRef.current?.focus();
     } catch (e) {
       if (reloginSmsFailure(e) === "fallback") return p.onUnavailable();
@@ -377,7 +378,7 @@ export function ResetPasswordForm({ meta, prefill = "", page = true, onBack, onD
       if (kind === "phone") {
         const r = await account.smsSend(id.trim(), "reset");
         setWait(r.resend_after_s || f.resendSeconds);
-        setHint(r.dry_run && r.debug_code ? `测试环境：验证码是 ${r.debug_code}（正式环境会发到手机）` : `验证码已发送到 ${r.phone ? maskPhoneTight(r.phone) : "你的手机"}，${Math.round((r.expires_in_s || 600) / 60)} 分钟内有效`);
+        setHint(smsSentHint(r, r.phone ? maskPhoneTight(r.phone) : "你的手机"));
       } else {
         const r = await account.resetRequest(id.trim());
         setWait(60);

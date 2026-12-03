@@ -214,9 +214,12 @@ export function accountErrorText(code: string, fallback?: string): string {
       return "获取验证码过于频繁，请稍后再试";
     case "sms_phone_rejected":
       return "这个手机号收不到验证码，请换一个手机号";
+    // 第 75 批（V49，O-2）：新云端遇到短信平台超时不再回错误（保留验证码、答复 delivery = unconfirmed，界面写“可能已发出，收到即可用”）。
+    // 还会回 sms_timeout 的只有旧云端——它已把这条验证码作废，稍后收到也用不了，如实说；连不上短信平台 = 没有发出
     case "sms_timeout":
+      return "短信平台没有及时回应，这次的验证码已作废（稍后收到也不能用）：请稍后重新获取";
     case "sms_network_error":
-      return "短信发送超时，请稍后重试";
+      return "连不上短信平台，验证码没有发出：请稍后重试";
     case "sms_disabled":
     case "sms_not_configured":
       return "短信验证暂不可用，请联系中软客服";

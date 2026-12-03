@@ -1442,10 +1442,13 @@ export function smsPhoneInput(v: unknown): string {
   return phone;
 }
 
-/** 发码应答 → 界面要用的几项。dry-run（只在非生产云端）：云端随应答给出验证码，界面写明“测试环境”；生产不会有这一项。 */
+/**
+ * 发码应答 → 界面要用的几项。dry-run（只在非生产云端）：云端随应答给出验证码，界面写明“测试环境”；生产不会有这一项。
+ * 第 75 批（V49，O-2）：delivery = "unconfirmed"——短信平台超时没答复，云端保留了这条验证码（可能已发出），界面写“收到即可用；没收到请稍后重试”。
+ */
 export function smsSendResult(j: Record<string, any>): Record<string, unknown> {
   const n = (v: unknown, d: number) => (Number.isSafeInteger(v) && (v as number) > 0 && (v as number) <= 86_400 ? (v as number) : d);
-  return { ok: true, phone: typeof j.phone === "string" ? j.phone : null, resend_after_s: n(j.resend_after_s, 60), expires_in_s: n(j.expires_in_s, 600), code_length: n(j.code_length, 6), ...(j.dry_run === true && typeof j.debug_code === "string" && /^\d{4,8}$/.test(j.debug_code) ? { dry_run: true, debug_code: j.debug_code } : {}) };
+  return { ok: true, phone: typeof j.phone === "string" ? j.phone : null, resend_after_s: n(j.resend_after_s, 60), expires_in_s: n(j.expires_in_s, 600), code_length: n(j.code_length, 6), ...(j.dry_run === true && typeof j.debug_code === "string" && /^\d{4,8}$/.test(j.debug_code) ? { dry_run: true, debug_code: j.debug_code } : {}), ...(j.delivery === "unconfirmed" ? { delivery: "unconfirmed" } : {}) };
 }
 
 /** 登录请求体（第 63 批）：给了手机号、没给邮箱 → 验证码方式（phone + sms_code）；否则邮箱 + 密码。 */

@@ -113,7 +113,8 @@ export interface SmsLogEntry {
   at: string;
   purpose: SmsPurpose | "test";
   phone: string;
-  result: "sent" | "dry_run" | "failed";
+  /** 第 75 批（O-2）：unconfirmed = 短信平台超时没答复，可能已发出（验证码保留）；code 记 sms_timeout */
+  result: "sent" | "dry_run" | "failed" | "unconfirmed";
   code: string | null;
   provider_code: string | null;
   by: string | null;
@@ -206,6 +207,8 @@ export interface SmsDayStats {
   sent: number;
   failed: number;
   dry_run: number;
+  /** 第 75 批（O-2）：短信平台超时没答复、可能已发出（不计入失败）；旧快照没有这一项按 0 */
+  unconfirmed: number;
   by_purpose: Record<string, number>;
   fail_codes: Record<string, number>;
   blocked: Record<string, number>;
@@ -238,7 +241,7 @@ export class SmsStatsBook {
   }
 
   private static empty(day: string): SmsDayStats {
-    return { day, sent: 0, failed: 0, dry_run: 0, by_purpose: {}, fail_codes: {}, blocked: {}, verify_ok: 0, verify_failed: 0, attempts_exhausted: 0 };
+    return { day, sent: 0, failed: 0, dry_run: 0, unconfirmed: 0, by_purpose: {}, fail_codes: {}, blocked: {}, verify_ok: 0, verify_failed: 0, attempts_exhausted: 0 };
   }
 
   private at(t: number): SmsDayStats {
@@ -253,8 +256,8 @@ export class SmsStatsBook {
     return d;
   }
 
-  /** 一次发送的结果（sent / dry_run / failed + 失败代码）。 */
-  send(t: number, purpose: string, result: "sent" | "dry_run" | "failed", code: string | null): void {
+  /** 一次发送的结果（sent / dry_run / failed + 失败代码；unconfirmed = 超时没答复、可能已发出）。 */
+  send(t: number, purpose: string, result: "sent" | "dry_run" | "failed" | "unconfirmed", code: string | null): void {
     const d = this.at(t);
     d[result] += 1;
     if (CODE_RE.test(purpose)) d.by_purpose[purpose] = (d.by_purpose[purpose] ?? 0) + 1;

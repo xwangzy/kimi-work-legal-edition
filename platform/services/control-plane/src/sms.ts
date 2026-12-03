@@ -372,6 +372,13 @@ export const SMS_FAIL: Readonly<Record<SmsFailCode, { status: number; message: s
   sms_network_error: { status: 502, message: "连不上短信平台，请稍后重试" },
 };
 
+/**
+ * 第 75 批（V49，O-2）：短信平台没有及时回应（超时）——请求可能已经到了赛邮云、短信可能已经发出，只是答复没回来。
+ * 这时不能当“发送失败”处理：验证码保留（收到即可用），同号重发间隔与每日次数照常占用，答复如实写“未确认（可能已发出）”。
+ * 只有赛邮云明确回了错误（余额、模板、签名、号码等）或根本连不上（请求没发出去）才算失败、作废验证码。
+ */
+export const smsDeliveryUnknown = (code: SmsFailCode): boolean => code === "sms_timeout";
+
 export interface SubmailOptions {
   base?: string;
   fetchImpl?: typeof fetch;
