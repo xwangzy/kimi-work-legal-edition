@@ -46,9 +46,9 @@ test("事实角标：已确认 / 未确认的说法与颜色；悬停写事实�
   ]);
   assert.deepEqual(marks.map((m) => [m.mark, m.tone, m.fact]), [["已确认事实", "confirmed", "confirmed"], ["未确认事实", "orange", "proposed"]]);
   assert.match(marks[0]!.title, /买方签收全部货物\n  出处《签收单\.pdf》：“买方于/);
-  // 第 75 批（D-332）：含义说明由段落角标统一加在最前面（factBadgeOf），每处只写这一处的事实
+  // 第 75 批（D-332）：含义说明由段落角标统一加在最前面（factBadgeOf，复评 P0 起说的是“本段”），每处只写这一处的事实
   assert.match(marks[1]!.title, /卖方催款（未确认）/);
-  assert.match(factBadgeOf(marks.map((m) => ({ fact: m.fact!, title: m.title })))!.title, /^未确认事实：助手从材料里读到、律师还没核对。签发前请到事项“事实”里确认或改正。[\s\S]*卖方催款（未确认）/);
+  assert.match(factBadgeOf(marks.map((m) => ({ fact: m.fact!, title: m.title })))!.title, /^未确认事实：本段写到的事实有律师还没确认的，或写了已确认事实里没有的内容（如推算出的日期、金额）。签发前请到事项“事实”里确认或改正。[\s\S]*卖方催款（未确认）/);
   assert.equal(factMarksSummary([]), "");
   assert.equal(factMarksSummary([{ raw: "x", nth: 1, status: "confirmed", facts: [] }, { raw: "y", nth: 1, status: "proposed", facts: [] }]), "文中 2 处写到事项事实：已确认 1 · 未确认 1");
   assert.deepEqual(previewFactMarks(undefined), []);

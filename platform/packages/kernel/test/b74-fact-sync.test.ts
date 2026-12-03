@@ -105,7 +105,7 @@ async function syncAll(): Promise<void> {
 }
 type FactRow = { fact_id: string; no: number; statement: string; status: string; decided_by: string | null; occurred_on: string | null; anchor_status: string };
 const factsOf = async (k: K | TestKernel): Promise<FactRow[]> => (await k.inv("facts.list", { matter_id: M })).facts;
-const marksOf = async (k: K | TestKernel) => (await k.inv("artifacts.citations", { artifact_version_id: ART })).facts as { raw: string; nth: number; status: string; facts: { fact_id: string; status: string; decided_by_name: string | null; decided_by_me: boolean }[] }[];
+const marksOf = async (k: K | TestKernel) => (await k.inv("artifacts.citations", { artifact_version_id: ART })).facts as { raw: string; nth: number; status: string; unmatched?: string[]; facts: { fact_id: string; status: string; decided_by_name: string | null; decided_by_me: boolean }[] }[];
 const view = (ms: Awaited<ReturnType<typeof marksOf>>) => ms.map((m) => [m.raw, m.nth, m.status]);
 const factRow = (k: K | TestKernel, id: string) => k.kernel.db.get<{ status: string; kind: string; statement: string; decided_by: string | null; decided_at: string | null }>(`SELECT status, kind, statement, decided_by, decided_at FROM matter_facts WHERE fact_id = ?`, [id]);
 /** 同步告警（核对不通过的事实与确认）。 */
@@ -141,8 +141,10 @@ test("甲的任务提交事实、自己确认一条 → 丙电脑的事实页有
     [ART, TID, M, RUN, put.sha256, put.storage_uri, JIA, `doc:letter-${randomUUID().slice(0, 8)}`],
   );
   const mine = await marksOf(jia);
-  // 第 75 批（D-332）关联收紧：第二处“自 2026 年 3 月 1 日起至今仍未付清”所在句写的不是“买方签收全部货物”，不再挂这条事实、不出角标
-  assert.deepEqual(view(mine), [["2026 年 3 月 1 日", 1, "proposed"], ["2026年4月2日", 1, "proposed"], ["2026-05-10", 1, "confirmed"]], "甲电脑上的角标");
+  // 第 75 批（D-332）关联收紧：第二处“自 2026 年 3 月 1 日起至今仍未付清”所在句写的不是“买方签收全部货物”，不再挂这条事实、不出角标；
+  // 复评 P0：角标按段——那一句的日期不在任何已确认事实里（unmatched），对账一段整段“未确认”，不再因为对账已确认就显示“已确认事实”
+  assert.deepEqual(view(mine), [["2026 年 3 月 1 日", 1, "proposed"], ["2026年4月2日", 1, "proposed"], ["2026-05-10", 1, "proposed"]], "甲电脑上的角标");
+  assert.deepEqual(mine.find((m) => m.raw === "2026-05-10")!.unmatched, ["2026 年 3 月 1 日"]);
 
   await cycle([jia, yi, bing, ding]);
   // 丙电脑：同样的事实、同一序号与状态
@@ -157,7 +159,7 @@ test("甲的任务提交事实、自己确认一条 → 丙电脑的事实页有
   // 丙电脑的预览：与甲电脑一致的“未确认”角标（D6 实测：负责人 6 处、签发人 0 处）
   const theirs = await marksOf(bing);
   assert.deepEqual(view(theirs), view(mine), "签发人电脑上的角标与作者电脑一致");
-  assert.equal(theirs.filter((m) => m.status === "proposed").length, 2);
+  assert.equal(theirs.filter((m) => m.status === "proposed").length, 3);
   const f3 = theirs.find((m) => m.raw === "2026-05-10")!.facts[0]!;
   // 确认人是甲、不是“我”（姓名在有同事名单后才有——见最后一个用例；用例里的用户行没有姓名）
   assert.deepEqual([f3.status, f3.decided_by_me], ["confirmed", false], "确认人是甲（不是“我”）");
@@ -175,8 +177,10 @@ test("丙确认一处 → 甲、乙电脑显示已确认（确认人丙）；丙
     assert.deepEqual([f.status, f.kind, f.decided_by], ["confirmed", "confirmed", BING], "丙的确认到了");
   }
   const mj = await marksOf(jia);
-  assert.deepEqual(view(mj).filter((m) => m[0] === "2026 年 3 月 1 日").map((m) => m[2]), ["confirmed"], "甲的预览：签收那一处已确认（第二处不挂这条事实，见上）");
-  const n = mj.find((m) => m.raw === "2026 年 3 月 1 日")!.facts[0]!;
+  // 复评 P0：签收所在段还写了未确认的催款，段落角标仍“未确认”；签收这条事实本身显示已确认（确认人丙）
+  assert.deepEqual(view(mj).filter((m) => m[0] === "2026 年 3 月 1 日").map((m) => m[2]), ["proposed"], "甲的预览：签收一段还有未确认的催款（第二处不挂这条事实，见上）");
+  const n = mj.find((m) => m.raw === "2026 年 3 月 1 日")!.facts.find((f) => f.fact_id === F1)!;
+  assert.equal(n.status, "confirmed", "签收这条事实已确认");
   assert.equal(n.decided_by_me, false, "甲电脑上是同事确认的");
   // 撤销确认：只在丙本机，不同步
   await bing.inv("facts.decide", { matter_id: M, fact_id: F1, decision: "reset" });

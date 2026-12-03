@@ -98,12 +98,21 @@ export const FACT_BADGE: Readonly<Record<"confirmed" | "proposed", { label: stri
   proposed: { label: "未确认事实", meaning: "未确认事实：助手从材料里读到、律师还没核对。签发前请到事项“事实”里确认或改正。" },
 };
 
-/** 段落里出现的事实标记合成一枚角标：任一未确认即“未确认”；悬停先写含义，再逐条列事实。纯函数。 */
+/**
+ * 段落角标的悬停开头（第 75 批复评 P0）：说的是“本段”——段内写到的事实都经律师确认、且没有已确认事实里没有的具体内容，才是“已确认事实”。
+ * 单条事实的角标（事项“事实”页）仍用 FACT_BADGE 的含义。
+ */
+export const FACT_BLOCK_MEANING: Readonly<Record<"confirmed" | "proposed", string>> = {
+  confirmed: "已确认事实：本段写到的事实，律师都已在事项“事实”里核对、确认属实。不代表证据已经充分，也不是法律判断。",
+  proposed: "未确认事实：本段写到的事实有律师还没确认的，或写了已确认事实里没有的内容（如推算出的日期、金额）。签发前请到事项“事实”里确认或改正。",
+};
+
+/** 段落里出现的事实标记合成一枚角标：任一未确认即“未确认”；悬停先写本段的含义，再逐条列事实。纯函数。 */
 export function factBadgeOf(items: readonly { fact: "confirmed" | "proposed"; title: string }[]): { status: "confirmed" | "proposed"; label: string; title: string } | null {
   if (items.length === 0) return null;
   const status = items.some((i) => i.fact === "proposed") ? "proposed" : "confirmed";
   const lines = [...new Set(items.map((i) => i.title))];
-  return { status, label: FACT_BADGE[status].label, title: [FACT_BADGE[status].meaning, ...lines].join("\n") };
+  return { status, label: FACT_BADGE[status].label, title: [FACT_BLOCK_MEANING[status], ...lines].join("\n") };
 }
 
 /** 事实所在的“内容区域”：最近的段落级元素（段落、列表项、表格单元格、引用、标题）。 */

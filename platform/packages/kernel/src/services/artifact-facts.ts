@@ -13,16 +13,25 @@
  *   （集成走查 12-03：“2026 年 3 月 1 日签订合同……合同第五条约定……”一段，只确认签订就显示了“已确认事实”）；
  * - 对不上的不标（不是“没有依据”的结论）；已驳回的事实行不参与。纯读，不存结论（事实状态变了角标跟着变）。
  * 不对上的那一处照样计数（第几次出现），与界面 lib/cite-scan.ts scanMarks 的编号保持一致。
+ *
+ * 第 75 批复评 P0（否决：只按日期挂事实）：段落另按本事项全部事实算相关，段内每处具体内容（日期、金额、期限、数量）
+ * 都要有已确认事实对上才是“已确认事实”；推算出来、事实里没有的写进 unmatched。规则见 artifactFactMarks。
  */
 import type { KernelDb } from "../db.ts";
+import { extractCitations } from "../tools/tools/citations.ts";
 
 export interface FactMark {
   /** 成果里的日期原文（第 nth 次出现）。 */
   raw: string;
   nth: number;
   status: "confirmed" | "proposed";
-  /** 这一处写的事实（按相似度取最像的一条，并列的一并给出；再加同段写得很清楚的同日其他事实；至多 4 条）。 */
+  /** 这一处所在段落写到的事实（日期对上的在前，再是段落写的就是它的、写了段内具体内容的；至多 6 条，未确认的优先列出）。段内各处相同。 */
   facts: { fact_id: string; statement: string; status: "confirmed" | "proposed"; filename: string | null; quote: string | null; decided_by: string | null }[];
+  /**
+   * 第 75 批复评 P0：段内写了、却没有任何已确认事实原句对上的具体内容（日期、金额、期限、数量），
+   * 如由“验收合格之日起 30 日内”推算出的“2026年4月14日”。有则整段“未确认事实”；没有时不给这个字段。
+   */
+  unmatched?: string[];
 }
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -83,29 +92,196 @@ function amountForms(yuan: number | null): string[] {
 /** 对上的门槛（第 75 批 D-332）：句子写的就是这条事实。 */
 const STRONG = 0.34;
 const WEAK = 0.15;
-/** 同段同日其他事实的门槛：段落比句子长、字二元组更多，门槛也更高。 */
+/** 段落写的就是这条事实（第 75 批复评 P0）：事实原句的字二元组 ≥ 1/2 出现在段内，且至少一句 ≥ STRONG。 */
 const PARA = 0.5;
+/** 一处角标悬停里至多列几条事实（状态按全部相关事实算，不受这个上限影响）。 */
+const MAX_FACTS = 6;
 
 type Row = { fact_id: string; statement: string; status: string; occurred_on: string | null; quote: string | null; filename: string | null; decided_by: string | null; party: string | null; amount_yuan: number | null };
 
+/** 文中写到的一项具体内容（第 75 批复评 P0）：完整日期、年月、月日、金额、期限与数量。at 为在原文中的位置。 */
+export interface Specific {
+  key: string;
+  raw: string;
+  kind: "date" | "ym" | "md" | "amount" | "qty";
+  at: number;
+  value: number;
+}
+
+const FULL_DATE = /(?<![\d.\-])(\d{4})\s*(?:年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日|-(\d{1,2})-(\d{1,2})(?![\d-])|\.(\d{1,2})\.(\d{1,2})(?![\d.]))/g;
+const YEAR_MONTH = /(?<!\d)(\d{4})\s*年\s*(\d{1,2})\s*月(?!\s*\d)/g;
+const MONTH_DAY = /(?<![\d年])(\d{1,2})\s*月\s*(\d{1,2})\s*日/g;
+const NUM = String.raw`(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?`;
+const AMOUNT = new RegExp(String.raw`(?<![\d.,])${NUM}\s*(万)?\s*元`, "g");
+const QTY = new RegExp(String.raw`(?<![\d.,])${NUM}\s*(个工作日|工作日|个月|小时|日|天|周|台|件|套|只|份|次|吨|箱|辆|%|％)`, "g");
+
+/**
+ * 一段文字里的具体内容（第 75 批复评 P0）：先认完整日期，再认年月、月日（已认作完整日期的部分不再算），然后金额，最后期限与数量。
+ * 代号（〔…〕）里的不算；全角数字按半角。纯函数。
+ */
+export function specificsOf(text: string): Specific[] {
+  let t = text.replace(TOKEN, (m) => " ".repeat(m.length)).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  const out: Specific[] = [];
+  const p2 = (v: string) => v.padStart(2, "0");
+  const take = (re: RegExp, f: (m: RegExpMatchArray) => Omit<Specific, "raw" | "at"> | null) => {
+    const ms = [...t.matchAll(re)];
+    for (const m of ms) {
+      const at = m.index ?? 0;
+      const sp = f(m);
+      if (!sp) continue;
+      out.push({ ...sp, raw: text.slice(at, at + m[0].length), at });
+      t = t.slice(0, at) + " ".repeat(m[0].length) + t.slice(at + m[0].length);
+    }
+  };
+  const okMd = (mo: number, d: number) => mo >= 1 && mo <= 12 && d >= 1 && d <= 31;
+  take(FULL_DATE, (m) => {
+    const mo = Number(m[2] ?? m[4] ?? m[6]);
+    const d = Number(m[3] ?? m[5] ?? m[7]);
+    return okMd(mo, d) ? { key: `d:${m[1]}-${p2(String(mo))}-${p2(String(d))}`, kind: "date", value: 0 } : null;
+  });
+  take(YEAR_MONTH, (m) => (Number(m[2]) >= 1 && Number(m[2]) <= 12 ? { key: `ym:${m[1]}-${p2(m[2]!)}`, kind: "ym", value: 0 } : null));
+  take(MONTH_DAY, (m) => (okMd(Number(m[1]), Number(m[2])) ? { key: `md:${p2(m[1]!)}-${p2(m[2]!)}`, kind: "md", value: 0 } : null));
+  take(AMOUNT, (m) => {
+    const v = Math.round(Number(`${m[1]!.replace(/,/g, "")}${m[2] ? `.${m[2]}` : ""}`) * (m[3] ? 10_000 : 1));
+    return v > 0 ? { key: `a:${v}`, kind: "amount", value: v } : null;
+  });
+  take(QTY, (m) => {
+    const n = Number(`${m[1]!.replace(/,/g, "")}${m[2] ? `.${m[2]}` : ""}`);
+    const unit = ({ 天: "日", 工作日: "个工作日", "％": "%" } as Record<string, string>)[m[3]!] ?? m[3]!;
+    return n > 0 ? { key: `q:${n}${unit}`, kind: "qty", value: n } : null;
+  });
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** 具体内容的比对键；完整日期另给出年月、月日两个键（“2026年5月”“5月15日”对得上 2026-05-15）。 */
+function keysOf(specs: readonly Specific[]): Set<string> {
+  const s = new Set<string>();
+  for (const x of specs) {
+    s.add(x.key);
+    if (x.kind === "date") {
+      s.add(`ym:${x.key.slice(2, 9)}`);
+      s.add(`md:${x.key.slice(7)}`);
+    }
+  }
+  return s;
+}
+
+type Hit = { raw: string; nth: number; at: number; end: number; facts: Row[] | null; anchor: boolean };
+
+/**
+ * 成果里的事实角标（按段落）。第 75 批复评 P0（否决 1：“段落角标只按日期挂事实”）重写：
+ * - 日期仍是首选锚（规则同前：日期所在句写的就是这条事实）；
+ * - 每段另按**本事项全部事实**（含没有日期的、日期不同的）算相关：事实原句 ≥ 1/2 出现在段内、且至少一句 ≥ 1/3，即“这段写的就是它”；
+ * - 段内每一处具体内容（日期、年月、月日、金额、期限与数量）都要有已确认事实的原句（或事实行的日期、金额）对上：
+ *   对不上的，先找写了它的事实（原句或出处原文里有、所在句写的是它）挂上；连这样的事实也没有（如由“验收后 30 日内”推算出的
+ *   “2026年4月14日”），记进 unmatched、整段“未确认”，并挂上该句最像的事实作为可能的出处；
+ * - 段内状态：相关事实全部已确认、且没有 unmatched，才是“已确认事实”；否则“未确认事实”。段内每一处角标给同一状态与同一组事实。
+ * - 没有日期锚、但段落写的就是某条事实的（“合同第五条约定……由甲方所在地人民法院管辖”），取段内一小段全文唯一、
+ *   不碰日期与法条引用的文字作锚（nth 恒为 1），界面照样按（写法，第几次）落到这一段。
+ * 纯读，不存结论（事实状态变了角标跟着变）。不对上的日期那一处照样计数（第几次出现），与界面 lib/cite-scan.ts scanMarks 的编号一致。
+ */
 export function artifactFactMarks(db: KernelDb, matterId: string, text: string): FactMark[] {
+  if (!text) return [];
   const rows = db.all<Row>(
     `SELECT f.fact_id, f.statement, f.status, f.occurred_on, f.quote, d.filename, f.party, f.amount_yuan, CASE f.status WHEN 'confirmed' THEN f.decided_by END AS decided_by
        FROM matter_facts f LEFT JOIN document_versions d ON d.document_version_id = f.document_version_id
-      WHERE f.matter_id = ? AND f.status IN ('confirmed','proposed') AND f.occurred_on IS NOT NULL
+      WHERE f.matter_id = ? AND f.status IN ('confirmed','proposed')
       ORDER BY CASE f.status WHEN 'confirmed' THEN 0 ELSE 1 END, f.seq`,
     [matterId],
   );
+  if (rows.length === 0) return [];
+  const info = new Map(
+    rows.map((r) => {
+      const cover = keysOf(specificsOf(r.statement));
+      if (r.occurred_on && DAY.test(r.occurred_on)) for (const k of [`d:${r.occurred_on}`, `ym:${r.occurred_on.slice(0, 7)}`, `md:${r.occurred_on.slice(5)}`]) cover.add(k);
+      if (r.amount_yuan !== null && Number.isFinite(r.amount_yuan) && r.amount_yuan > 0) cover.add(`a:${Math.round(r.amount_yuan)}`);
+      const explain = new Set([...cover, ...keysOf(specificsOf(r.quote ?? ""))]);
+      return [r.fact_id, { grams: textGrams(r.statement), cover, explain }] as const;
+    }),
+  );
+  const g = (r: Row) => info.get(r.fact_id)!;
+  const hits = dateHits(text, rows, g);
+
+  const confirmed = rows.filter((r) => r.status === "confirmed");
+  const out: FactMark[] = [];
+  let hi = 0;
+  let paras = 0;
+  for (let ps = 0; ps < text.length && out.length < 500; ) {
+    let pe = text.indexOf("\n", ps);
+    if (pe < 0) pe = text.length;
+    const pHits: Hit[] = [];
+    while (hi < hits.length && hits[hi]!.at < pe) pHits.push(hits[hi++]!);
+    const para = text.slice(ps, pe);
+    ps = pe + 1;
+    if (!/\p{Script=Han}/u.test(para)) continue;
+    const anchored: Row[] = [];
+    for (const h of pHits) for (const f of h.facts ?? []) if (!anchored.includes(f)) anchored.push(f);
+    const sents = sentencesOf(para);
+    const related = [...anchored];
+    // 段落写的就是它（含没有日期的、日期不同的事实）；超长成果只看前 3,000 段
+    if (para.length <= 4_000 && ++paras <= 3_000) {
+      const pGrams = textGrams(para);
+      for (const r of rows) {
+        if (related.includes(r) || g(r).grams.size < 4) continue;
+        if (factOverlap(g(r).grams, pGrams) >= PARA && sents.some((s) => factOverlap(g(r).grams, s.grams) >= STRONG)) related.push(r);
+      }
+    }
+    if (related.length === 0) continue;
+    // 段内每一处具体内容都要有已确认事实对上
+    const unmatched: string[] = [];
+    for (const sp of specificsOf(para)) {
+      const wide = sp.kind !== "qty" && !(sp.kind === "amount" && sp.value < 1_000);
+      if ((wide ? confirmed : related.filter((r) => r.status === "confirmed")).some((r) => g(r).cover.has(sp.key))) continue;
+      const sg = (sents.find((s) => sp.at >= s.from && sp.at < s.to) ?? sents[0])?.grams ?? new Set<string>();
+      const explainers = rows
+        .filter((r) => g(r).explain.has(sp.key) && (related.includes(r) || factOverlap(g(r).grams, sg) >= WEAK))
+        .sort((a, b) => factOverlap(g(b).grams, sg) - factOverlap(g(a).grams, sg));
+      const byConfirmed = explainers.find((r) => r.status === "confirmed" && g(r).cover.has(sp.key));
+      const byProposed = explainers.find((r) => r.status !== "confirmed");
+      const pick = byConfirmed ?? byProposed;
+      if (pick) {
+        if (!related.includes(pick)) related.push(pick);
+        continue;
+      }
+      if (!unmatched.includes(sp.raw.trim())) unmatched.push(sp.raw.trim());
+      // 可能的出处：出处原文里写了它的已确认事实，或该句最像的事实
+      const source =
+        explainers[0] ??
+        rows
+          .map((r) => ({ r, s: factOverlap(g(r).grams, sg) }))
+          .filter((x) => x.s >= WEAK)
+          .sort((a, b) => b.s - a.s)[0]?.r;
+      if (source && !related.includes(source)) related.push(source);
+    }
+    const status: FactMark["status"] = unmatched.length === 0 && related.every((r) => r.status === "confirmed") ? "confirmed" : "proposed";
+    const listed = related.length > MAX_FACTS ? [...related.filter((r) => r.status !== "confirmed"), ...related.filter((r) => r.status === "confirmed")].slice(0, MAX_FACTS) : related;
+    const facts = listed.map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote, decided_by: f.decided_by ?? null }));
+    const mark = (raw: string, nth: number): FactMark => ({ raw, nth, status, facts, ...(unmatched.length > 0 ? { unmatched: unmatched.slice(0, 4) } : {}) });
+    const marked = pHits.filter((h) => h.facts);
+    if (marked.length > 0) for (const h of marked) out.push(mark(h.raw, h.nth));
+    else {
+      const free = pHits.find((h) => h.anchor);
+      if (free) out.push(mark(free.raw, free.nth));
+      else {
+        const w = textAnchor(text, para, sents, g(related[0]!).grams);
+        if (w) out.push(mark(w, 1));
+      }
+    }
+  }
+  return out.slice(0, 500);
+}
+
+/** 文中所有事实日期出现的位置（规则见文件头）：对上的带上事实；对不上的也计数（nth 与界面一致）。 */
+function dateHits(text: string, rows: readonly Row[], g: (r: Row) => { grams: Set<string> }): Hit[] {
   const byDay = new Map<string, Row[]>();
   for (const r of rows) if (r.occurred_on && DAY.test(r.occurred_on)) byDay.set(r.occurred_on, [...(byDay.get(r.occurred_on) ?? []), r]);
-  if (byDay.size === 0 || !text) return [];
-  const grams = new Map(rows.map((r) => [r.fact_id, textGrams(r.statement)]));
+  if (byDay.size === 0) return [];
   // 编号与界面一致（复核 Q3-04）：界面（apps/desktop/src/lib/cite-scan.ts scanMarks）按“最早出现、同位置最长写法优先、从左到右不重叠”
   // 逐处数第几次出现——这里用同一规则扫全文；对不上的那一处照样计数，只是不加角标
   const raws = [...new Set([...byDay.keys()].flatMap((day) => dateForms(day)))].sort((a, b) => b.length - a.length);
   const dayOf = new Map([...byDay.keys()].flatMap((day) => dateForms(day).map((f) => [f, day] as const)));
   const seen = new Map<string, number>();
-  const out: FactMark[] = [];
+  const out: Hit[] = [];
   let from = 0;
   for (;;) {
     let at = -1;
@@ -126,29 +302,83 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
     const candidates = byDay.get(dayOf.get(hit)!)!;
     const scored = candidates
       .map((f) => {
-        const score = factOverlap(grams.get(f.fact_id)!, sGrams);
+        const score = factOverlap(g(f).grams, sGrams);
         const named = (!!f.party && f.party.trim().length > 0 && sentence.includes(f.party.trim())) || amountForms(f.amount_yuan).some((a) => sentence.includes(a));
         const ok = score >= STRONG || (candidates.length === 1 && score > 0) || (named && score >= WEAK);
         return { f, score, ok };
       })
       .filter((x) => x.ok)
       .sort((a, b) => b.score - a.score);
-    if (scored.length === 0) continue;
+    if (scored.length === 0) {
+      out.push({ raw: hit, nth, at, end, facts: null, anchor: true });
+      continue;
+    }
     // 最像的一条；与它分数相同的并列（取较弱状态，宁可说“未确认”）
     const best = scored.filter((x) => Math.abs(x.score - scored[0]!.score) < 1e-9).map((x) => x.f);
-    // 同段同日的其他事实：段里写得很清楚的一并挂上（取最弱状态）
+    // 同段同日的其他事实：段里写得很清楚的一并挂上
     if (candidates.length > best.length) {
       const pGrams = textGrams(paragraphAround(text, at, end));
-      for (const f of candidates) if (!best.includes(f) && factOverlap(grams.get(f.fact_id)!, pGrams) >= PARA) best.push(f);
+      for (const f of candidates) if (!best.includes(f) && factOverlap(g(f).grams, pGrams) >= PARA) best.push(f);
     }
-    out.push({
-      raw: hit,
-      nth,
-      status: best.every((f) => f.status === "confirmed") ? "confirmed" : "proposed",
-      facts: best.slice(0, 4).map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote, decided_by: f.decided_by ?? null })),
-    });
+    out.push({ raw: hit, nth, at, end, facts: best, anchor: true });
   }
-  return out.slice(0, 500);
+  return out;
+}
+
+/** 段内各句（句号、分号、问叹号、制表符为界）及其在段内的位置。 */
+function sentencesOf(para: string): { from: number; to: number; grams: Set<string> }[] {
+  const out: { from: number; to: number; grams: Set<string> }[] = [];
+  let s = 0;
+  for (let i = 0; i <= para.length; i++) {
+    if (i === para.length || SENT_END.test(para[i]!)) {
+      if (i > s) out.push({ from: s, to: i + 1, grams: textGrams(para.slice(s, i)) });
+      s = i + 1;
+    }
+  }
+  return out;
+}
+
+/** 文字锚里不用的字：日期、条款编号用字（免得与日期、法条引用的写法重叠）。 */
+const ANCHOR_SKIP = /[第条款项年月日号]/;
+const ANCHOR_LEN = 8;
+
+/**
+ * 没有日期的段落取一小段文字作锚：只用汉字（不含条款、日期用字），避开代号与法条引用，全文只出现一次。
+ * 先在与这条事实最像的一句里找，再看段内其余各句；找不到返回 null（这一段不加角标）。
+ */
+function textAnchor(text: string, para: string, sents: readonly { from: number; to: number; grams: Set<string> }[], grams: Set<string>): string | null {
+  const masked = [...para];
+  const blank = (a: number, n: number) => {
+    for (let i = a; i < a + n && i < masked.length; i++) masked[i] = "\u0000";
+  };
+  for (const m of para.matchAll(TOKEN)) blank(m.index ?? 0, m[0].length);
+  try {
+    for (const c of extractCitations(para)) blank(c.offset, c.raw.length);
+  } catch {
+    return null;
+  }
+  const order = [...sents].sort((a, b) => factOverlap(grams, b.grams) - factOverlap(grams, a.grams));
+  for (const s of order) {
+    let run = "";
+    const runs: string[] = [];
+    for (let i = s.from; i <= Math.min(s.to, masked.length); i++) {
+      const ch = masked[i];
+      if (ch !== undefined && /\p{Script=Han}/u.test(ch) && !ANCHOR_SKIP.test(ch)) run += ch;
+      else {
+        if (run.length >= 6) runs.push(run);
+        run = "";
+      }
+    }
+    for (const r of runs) {
+      const len = Math.min(ANCHOR_LEN, r.length);
+      for (let i = 0; i + len <= r.length; i++) {
+        const w = r.slice(i, i + len);
+        const first = text.indexOf(w);
+        if (first >= 0 && text.indexOf(w, first + 1) < 0) return w;
+      }
+    }
+  }
+  return null;
 }
 
 /** 日期所在的一句（含日期本身之外的文字，最长前后各 120 字）。 */

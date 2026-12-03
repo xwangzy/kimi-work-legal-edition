@@ -196,6 +196,8 @@ export interface FactMarkView {
   status: "confirmed" | "proposed";
   /** decided_by_name / decided_by_me：第 74 批（D9）——团队事项里事实的确认人（同事在他的电脑上确认、随同步过来的，写“某某确认”）。 */
   facts: { fact_id: string; statement: string; status: "confirmed" | "proposed"; filename: string | null; quote: string | null; decided_by_name?: string | null; decided_by_me?: boolean }[];
+  /** 第 75 批复评 P0：段内写了、已确认的事实里却没有的具体内容（推算的日期、金额等）；有则整段“未确认事实”。 */
+  unmatched?: string[];
 }
 
 /** 一条事实在角标悬停里的确认情况：未确认 →“（未确认）”；同事确认的 →“（某某确认）”；本人确认的或不知道是谁不另写。纯函数。 */
@@ -216,8 +218,20 @@ export function previewFactMarks(marks: readonly FactMarkView[] | null | undefin
     mark: m.status === "confirmed" ? "已确认事实" : "未确认事实",
     tone: m.status === "confirmed" ? ("confirmed" as const) : ("orange" as const),
     fact: m.status,
-    title: plain(m.facts.map((f) => `· ${f.statement}${factConfirmNote(f)}${f.filename ? `\n  出处《${f.filename}》${f.quote ? `：“${f.quote.slice(0, 60)}${f.quote.length > 60 ? "…" : ""}”` : ""}` : ""}`).join("\n")),
+    title: plain(
+      [
+        ...m.facts.map((f) => `· ${f.statement}${factConfirmNote(f)}${f.filename ? `\n  出处《${f.filename}》${f.quote ? `：“${f.quote.slice(0, 60)}${f.quote.length > 60 ? "…" : ""}”` : ""}` : ""}`),
+        ...unmatchedLines(m.unmatched),
+      ].join("\n"),
+    ),
   }));
+}
+
+/**
+ * 段内写了、已确认的事实里却没有的具体内容（第 75 批复评 P0）：每处一行，说明为什么整段是“未确认事实”、律师该怎么处理。纯函数。
+ */
+export function unmatchedLines(unmatched: readonly string[] | null | undefined): string[] {
+  return (unmatched ?? []).map((u) => `· 段内“${u}”不在已确认的事实里（可能是推算或尚未核对的内容）：属实的话，到事项“事实”里补上或改正后确认`);
 }
 
 /** 事实角标的一行汇总：“文中 4 处写到事项事实：已确认 3 · 未确认 1”；没有时为空。 */
