@@ -6,12 +6,14 @@
  * 改前头部四行：状态、归属、一句长说明、三个同样重的按钮，再加一排版本页签；说明收进状态的悬停提示，“打开复核页”“看这次任务”“打开事项”进“更多”。
  * 预览与复核页同一条路：Office 成果由内核渲染白名单 HTML、文本取令牌形态原文，代号只在本机界面还原（SafePreview 隔离框架）。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api.ts";
 import { nav } from "../App.tsx";
+import { factMarksText, previewMarksOf, type ArtifactMarks } from "../lib/preview-marks.ts";
+import { onDataChanged } from "../lib/events.ts";
 import { ARTIFACT_STATUS_LABELS, AUDIENCE_LABELS, fmtTime, fmtWhen } from "../lib/labels.ts";
 import { isEarlierRun, pendingFillCount, PROCESS_KINDS, whenText } from "../lib/deliverables.ts";
-import { restoreTokens } from "../lib/tokens.ts";
+import { restoredPlain, restoreTokens } from "../lib/tokens.ts";
 import { DownloadButton, FileGlyph, MenuButton, StatusText, type ListRow, type MenuItem } from "./ArtifactRow.tsx";
 import { Icon } from "./Icons.tsx";
 import { BusyLabel, KimiPulse } from "./Loading.tsx";
@@ -66,6 +68,36 @@ export function DeliverablePreview({ row, versions, taskLabel, onDownload, onSub
       live = false;
     };
   }, [cur.artifact_version_id, cur.filename, cur.matter_id, nonce]);
+  // 第 75 批（V49 评审 §4 第 3 条）：成果页预览也带引用角标与事实段落角标——与任务页、复核页同一来源（artifacts.citations）、同一口径（previewMarksOf）；
+  // 事实确认 / 驳回、同事的确认同步过来后（界面数据变更通知）重新取，状态只来自确认记录
+  const [marks, setMarks] = useState<ArtifactMarks | null>(null);
+  const [factTokens, setFactTokens] = useState<{ id: string; m: Map<string, string | null> } | null>(null);
+  const [marksNonce, setMarksNonce] = useState(0);
+  useEffect(() => onDataChanged(() => setMarksNonce((n) => n + 1)), []);
+  useEffect(() => {
+    let live = true;
+    const id = cur.artifact_version_id;
+    api
+      .artifactCitations(id)
+      .then(async (r) => {
+        if (!live) return;
+        setMarks({ id, c: r.citations, ...(r.facts ? { facts: r.facts } : {}) });
+        // 事实原句与出处引文里的代号也在本机还原（悬停文字）
+        const t = factMarksText(r.facts);
+        if (t.includes("〔")) {
+          const more = await restoreTokens(cur.matter_id, t).catch(() => new Map<string, string | null>());
+          if (live) setFactTokens({ id, m: more });
+        }
+      })
+      .catch(() => live && setMarks({ id, c: null }));
+    return () => {
+      live = false;
+    };
+  }, [cur.artifact_version_id, cur.matter_id, marksNonce]);
+  const curMarks = marks && marks.id === cur.artifact_version_id ? marks : null;
+  // 只并入这一份成果自己的事实代号（同一事项）；不把别的事项的代号表混进来
+  const shownTokens = useMemo(() => (factTokens && factTokens.id === cur.artifact_version_id && factTokens.m.size > 0 ? new Map([...tokenMap, ...factTokens.m]) : tokenMap), [tokenMap, factTokens, cur.artifact_version_id]);
+  const cites = useMemo(() => previewMarksOf(curMarks?.c, curMarks?.facts, (t) => restoredPlain(t, shownTokens)), [curMarks, shownTokens]);
 
   const latest = versions[0] ?? cur;
   const isLatest = versions.length === 0 || latest.artifact_version_id === cur.artifact_version_id;
@@ -178,7 +210,7 @@ export function DeliverablePreview({ row, versions, taskLabel, onDownload, onSub
         ) : preview.error ? (
           <PreviewError message={preview.error} onRetry={() => setNonce((n) => n + 1)} />
         ) : preview.text ? (
-          <SafePreview filename={cur.filename} text={preview.text} tokenMap={tokenMap} office={preview.office} compactNote />
+          <SafePreview filename={cur.filename} text={preview.text} tokenMap={shownTokens} office={preview.office} compactNote {...(cites ? { cites } : {})} />
         ) : (
           <div className="dlp-empty">这类文件不能在这里预览，可以下载后打开。</div>
         )}
