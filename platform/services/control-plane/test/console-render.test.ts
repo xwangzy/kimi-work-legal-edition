@@ -346,9 +346,12 @@ test("客户：一张表含三种版本（个人版 / 团队版 / 律所版）�
   assert.match(text, /乙律师事务所律所版/);
   assert.match(text, /丙某个人版139\*\*\*\*0003/, "个人版写人名（不写“某某的工作室”）+ 脱敏手机号");
   assert.match(text, /正常1 位成员占不到席位/, "评审 R1：主状态只讲订阅阶段（正常），要处理的事写在次行");
-  assert.match(text, /待开通\s*1.*未激活\s*1/, "状态筛选与行状态同名同计数");
+  // 控制台评审第一轮 P0-1：个人版还没在电脑上登录过改叫“待首次登录”（“未激活”只留给使用标签）；次行不再重复“还没在电脑上登录过”
+  assert.match(text, /待开通\s*1.*待首次登录\s*1/, "状态筛选与行状态同名同计数");
   assert.match(text, /待开通还没发创始开通码/);
-  assert.match(text, /未激活还没在电脑上登录过/);
+  assert.match(text, /丙某个人版139\*\*\*\*0003待首次登录/);
+  assert.doesNotMatch(text, /待首次登录还没在电脑上登录过/, "状态已说清，次行不重复");
+  assert.doesNotMatch(text, /未激活/, "旧云端没有使用统计：这一页不出现“未激活”");
   assert.doesNotMatch(text, /ten_a|ten_b|ten_c/, "客户编号只在悬停里");
 });
 

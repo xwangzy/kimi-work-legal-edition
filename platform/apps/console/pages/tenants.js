@@ -11,8 +11,11 @@
  *          旧页签名 ?tab=people|plan|quota|bill|onboarding 照认（bill → 订阅与账单）。
  * 第 75 批（V49，A3 §4.3、§4.5）：客户活跃与留存——
  *   列表   新列“使用”（客户使用标签 + 一句话 + 12 周小趋势；悬浮最近使用、首个有效使用日）与“最近使用”（可排序，从未使用写“从未”）；
- *          “使用”筛选（全部 / 未激活 / 新激活 / 稳定使用 / 下滑 / 沉睡 / 席位闲置 / 续费风险，带计数，?use=）；信号排加续费风险 / 未激活 / 沉睡
- *          （与首页同口径，?filter=renewal_risk|inactive|dormant 直达）；内部 / 测试客户灰标“内部”。数据：客户行的 usage、internal（旧云端没有就不出这些，不显示成 0）。
+ *          “使用”筛选（全部 / 未激活 / 新激活 / 稳定使用 / 下滑 / 沉睡 / 席位闲置 / 续费风险，带计数，?use=）；信号排加续费风险 / 开通 3 天未用 / 沉睡
+ *          （与首页同口径，?need=renewal|unused|dormant 直达；旧地址 ?filter=renewal_risk|inactive|dormant 照认）；内部 / 测试客户灰标“内部”。
+ *          数据：客户行的 usage、internal（旧云端没有就不出这些，不显示成 0）。
+ *   控制台评审第一轮 P0-1：“未激活”只有一个意思——从没有效使用（“使用”标签）。个人版还没在电脑上登录过（订阅状态 pending）改叫“待首次登录”；
+ *          “需要关注”里开通满 3 天没人用过 AI 的一项叫“开通 3 天未用”。
  *   详情   概览“席位”格改“席位 · 在用”；新“成员使用”小表与上手漏斗（GET /v1/ops/tenants/{tid}/activity）；使用类“要处理的事”由 activity.usage 推（同控制面规则）；
  *          成员表“最近登录”改“最近使用”（悬浮最近登录）；订阅与账单的危险操作旁加“标为内部 / 测试客户”（PUT …/internal，复核 + 审计）。
  * 接口：GET /v1/ops/customers、GET /v1/ops/tenants、POST /v1/ops/tenants、GET /v1/ops/tenants/{tid}（hidden、join_requests、activation_codes）、
@@ -60,7 +63,8 @@ export const isExitStudio = (t) => t?.created_via === "team_exit";
 export const isNoAi = (t) => isNoAiTenant(t);
 
 /**
- * 客户状态（评审 R1：一套词）：主状态只讲订阅所处的阶段——正常 / 待开通（团队、律所版还没完成开通）/ 未激活（个人版还没在电脑上登录过）/
+ * 客户状态（评审 R1：一套词）：主状态只讲订阅所处的阶段——正常 / 待开通（团队、律所版还没完成开通）/ 待首次登录（个人版还没在电脑上登录过；
+ * 控制台评审第一轮 P0-1：原叫“未激活”，与“使用”标签的“未激活 = 从没有效使用”撞名，改名）/
  * AI 已暂停 / 已到期 / 已终止；“要处理”不是一种状态，而是“有 warn / danger 级的事”（todoNeeds，与客户详情同一判定），
  * 由次行原因（橙字）与行首橙条表达，状态筛选另给一项“要处理”。
  */
@@ -69,20 +73,21 @@ export function customerState(t) {
   // 第 75 批：使用类的事（未激活、沉睡、续费风险……）照样算“要处理”（行橙条、状态筛选“要处理”），但原因写在“使用”列，不占状态列的次行
   const own = todo.filter((x) => !NEED[x.code]?.usage);
   // 第 74 批 FX10（M2）：“只有一台管理员电脑”只在客户详情标出，不占列表的次行
-  const tips = tipNeeds(t).filter((x) => x.code !== "expiring" && x.code !== "single_admin_device" && !NEED[x.code]?.usage);
+  // 控制台评审 P0-1：个人版“待首次登录”本身就说了还没在电脑上登录过，次行不再重复
+  const tips = tipNeeds(t).filter((x) => x.code !== "expiring" && x.code !== "single_admin_device" && !NEED[x.code]?.usage && !(x.code === "first_login_pending" && kindOf(t) === "personal"));
   const why = (x) => (x ? NEED[x.code].text(x.count ?? 0, t) : null);
   const more = own.length > 1 ? ` 等 ${own.length} 项` : "";
   const warn = todo.length > 0;
   // 第 75 批（A3 §4.3）：危险级的事（续费风险、没有管理员）与暂停一起排最前
   const first = todo.some((x) => x.level === "danger") ? 0 : 1;
-  // 第 74 批（D-329，评审 S1）：没有 AI 额度的（离所工作室没领到试用）优先于暂停 / 到期 / 未激活——统一中性的“无 AI 额度”（终止除外）；
+  // 第 74 批（D-329，评审 S1）：没有 AI 额度的（离所工作室没领到试用）优先于暂停 / 到期 / 待首次登录——统一中性的“无 AI 额度”（终止除外）；
   // 新开的离所工作室在本人首次在电脑上登录前是 pending，这正是默认状态。no_ai 是 info 级，不计入要处理
   if (isNoAi(t) && t.status !== "terminated") return { text: "无 AI 额度", tone: "neutral", sub: [isExitStudio(t) ? "离所工作室" : null, t.status === "pending" ? "还没在电脑上登录过" : null, "要用 AI 须改为付费套餐"].filter(Boolean).join(" · "), warn, rank: warn ? first : 7 };
   const life =
     t.status === "terminated" ? ["已终止", "neutral", 9]
     : t.status === "expired" ? ["已到期", "warn", 2]
     : t.paused ? ["AI 已暂停", "danger", 0]
-    : t.status === "pending" ? (kindOf(t) === "personal" ? ["未激活", "neutral", 6] : ["待开通", "info", 3])
+    : t.status === "pending" ? (kindOf(t) === "personal" ? ["待首次登录", "neutral", 6] : ["待开通", "info", 3])
     : ["正常", "ok", 5];
   const sub = t.status === "terminated" ? null : t.paused && !own.some((x) => x.code !== "paused") ? PAUSED[t.paused] ?? "额度用完或到上限" : t.status === "expired" ? "AI 不可用，续订后恢复" : own.length ? why(own.find((x) => x.code !== "paused" && x.code !== "expired") ?? own[0]) + more : warn ? null : why(tips[0]);
   return { text: life[0], tone: life[1], sub, warn, rank: warn ? Math.min(life[2], first) : life[2] };
@@ -97,16 +102,19 @@ const STATUS = [
   ["todo", "要处理", (t) => todoNeeds(t).length > 0],
   ["ok", "正常", (t) => customerState(t).text === "正常" && !todoNeeds(t).length],
   ["pending", "待开通", (t) => customerState(t).text === "待开通"],
-  ["inactive", "未激活", (t) => customerState(t).text === "未激活"],
+  // 控制台评审第一轮 P0-1：原键 inactive（“未激活”）改为 first_login（“待首次登录”）；旧地址 ?status=inactive 由 STATUS_ALIAS 照认
+  ["first_login", "待首次登录", (t) => customerState(t).text === "待首次登录"],
   // 评审 S1：无 AI 额度（离所工作室没领到试用）单独一片，与行状态同名同计数
   ["noai", "无 AI 额度", (t) => customerState(t).text === "无 AI 额度"],
   ["closed", "已到期 / 终止", (t) => t.status === "expired" || t.status === "terminated"],
 ];
-/** 旧地址 ?filter= → 新筛选；第 75 批加首页使用类待办的直达（与首页同口径：按“要处理的事”的类别筛） */
+/** 旧状态键（只为兼容旧地址） */
+const STATUS_ALIAS = { inactive: "first_login" };
+/** 旧地址 ?filter= → 新筛选；第 75 批加首页使用类待办的直达（与首页同口径：按“要处理的事”的类别筛）。inactive 只为兼容旧地址（首页已改用 ?need=unused） */
 const FILTER_ALIAS = { attention: ["status", "todo"], pending: ["status", "pending"], expiring: ["need", "expiring"], paused: ["need", "paused"], closed: ["status", "closed"], all: ["status", ""], inactive: ["need", "unused"], not_activated: ["need", "unused"], dormant: ["need", "dormant"], renewal_risk: ["need", "renewal"], renewal: ["need", "renewal"] };
 /**
  * 第 75 批（A3 §4.3）：“使用”筛选（按客户使用标签；席位闲置、续费风险是附加标记）。计数按当前版本。
- * 与上面一排信号的区别：信号是“要处理的事”（如未激活只算开通满 3 天、状态正常的），这里是标签本身。
+ * 与上面一排信号的区别：信号是“要处理的事”（如“开通 3 天未用”只算开通满 3 天、状态正常的），这里是标签本身。
  */
 const USE_FILTERS = [
   ["", "全部", () => true],
@@ -145,7 +153,7 @@ export function render(page, r) {
   // 旧地址：?kind=team|personal、?type=team|firm|personal|all → 团队客户页签 = 团队版 + 律所版（org）
   const k = r.params.edition ?? ({ personal: "personal", team: "org", firm: "org", all: "" })[r.params.kind ?? r.params.type];
   if (k !== undefined) st.edition = EDITION[k] || k === "org" ? k : "";
-  if (r.params.status !== undefined) st.status = STATUS.some(([id]) => id === r.params.status) ? r.params.status : "";
+  if (r.params.status !== undefined) ((s) => (st.status = STATUS.some(([id]) => id === s) ? s : ""))(STATUS_ALIAS[r.params.status] ?? r.params.status);
   if (r.params.filter && FILTER_ALIAS[r.params.filter]) {
     const [key, v] = FILTER_ALIAS[r.params.filter];
     st.need = key === "need" ? v : "";
@@ -531,7 +539,7 @@ function drawDetail(head, body, d, reload) {
       "div",
       { class: "stack" },
       pageHead(
-        // 评审 O5：页头标签只表订阅阶段（正常 / 待开通 / 未激活 / AI 已暂停 / 已到期 / 已终止）；待办在“要处理的事”里
+        // 评审 O5：页头标签只表订阅阶段（正常 / 待开通 / 待首次登录 / AI 已暂停 / 已到期 / 已终止）；待办在“要处理的事”里
         h("span", { class: "title-row" }, personal ? customerName({ ...t, contact: person }) : t.name ?? t.tid, editionTag(t), badge(s.text, { ok: "ok", warn: "warn", danger: "danger", info: "info", neutral: "neutral" }[s.tone]), isInternal(t) ? h("span", { class: "ed-tag ed-personal", title: "内部 / 测试客户：使用不计入活跃、激活、留存统计，计费照常（在“订阅与账单 → 危险操作”里改）" }, "内部") : null),
         metaLine(`${t.plan?.label ?? "—"}套餐 · ${seatsText}`, `${VIA[t.created_via] ?? "开通"}于 ${fmt.date(t.created_at)}`, h("span", { class: "tid", title: "客户编号（点复制）" }, mono(t.tid), h("button", { type: "button", class: "icon-btn xs", "aria-label": "复制客户编号", onclick: () => navigator.clipboard?.writeText(t.tid).then(() => toast("已复制"), () => toast(t.tid, "info")) }, icon("copy")))),
         actionsBox,
@@ -626,7 +634,7 @@ async function issueFounder(t, reload) {
 // ─── 概览（A9 §4.3：要处理的事 + 四个关键数 + 摘要） ────────────────
 /**
  * 要处理的事：逐条一句话 + 下一步 + 直达动作；告警就地列出、可确认。按轻重排（暂停 > 要处理 > 提示）。
- * 只有提示（未激活、30 天内到期、待结算）时收成一行安静的提示条，不占首屏重心；什么都没有就一行“没有要处理的事”。
+ * 只有提示（还没在电脑上登录过、30 天内到期、待结算）时收成一行安静的提示条，不占首屏重心；什么都没有就一行“没有要处理的事”。
  */
 const LEVEL_RANK = { danger: 0, warn: 1, info: 2 };
 function needsPanel(t, d, reload, o) {
@@ -681,7 +689,7 @@ function keyStats(t, d, o) {
   return h(
     "div",
     { class: "head-stats" },
-    // 评审 R9：值永远是日期；订阅阶段（待开通 / 未激活 / 已终止）写在副文
+    // 评审 R9：值永远是日期；订阅阶段（待开通 / 待首次登录 / 已终止）写在副文
     cell("订阅到期", fmt.date(t.subscription_until), [t.status === "terminated" ? "已终止" : t.status === "pending" && !isNoAi(t) ? customerState(t).text : null, t.status === "terminated" || left === null ? null : left < 0 ? `已过期 ${-left} 天` : `还有 ${left} 天`, t.status === "terminated" ? null : `${t.plan?.label ?? "—"}套餐`].filter(Boolean).join(" · "), left !== null && left <= 7 && t.status !== "terminated" && !isNoAi(t) ? "warn" : undefined),
     isNoAi(t) ? cell("本期额度", "无额度", "不收费；要用 AI 须改为付费套餐") : cell("本期额度", fmt.pct(t.used_ratio), [t.used !== undefined && t.total !== undefined ? `${fmt.amount(t.used, t.unit)} / ${fmt.amount(t.total, t.unit)}` : null, t.forecast_exhaust_at ? `预计 ${fmt.date(t.forecast_exhaust_at).slice(5)} 用完` : fmt.resetLine(t.period?.resets_at)].filter(Boolean).join(" · "), usedTone),
     o.personal

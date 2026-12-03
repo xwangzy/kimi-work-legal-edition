@@ -10,7 +10,7 @@
  *   “律所”改说“客户”（个人版也是客户），“设备”改说“电脑”；点进去落到客户页对应的“要处理的事”筛选。旧云端没有这个接口时退回原口径。
  * 后端按权限裁剪（hidden: usage / billing）：裁掉的指标与待办整项不出现，不显示成 0。
  * 第 75 批（V49，A3 §4.2）：客户活跃与留存——
- *   ① 需要关注加三条使用类待办：续费风险（danger）、新客户未激活（warn）、沉睡客户（warn），家数取 /v1/ops/customers 的 summary.needs
+ *   ① 需要关注加三条使用类待办：续费风险（danger）、新客户开通 3 天未用（warn；控制台评审 P0-1 前叫“新客户未激活”）、沉睡客户（warn），家数取 /v1/ops/customers 的 summary.needs
  *      （旧一点的取 overview.activity.needs，同口径）；为 0 时收进“其余正常”，点开带筛选进客户列表；
  *   ② 新增“使用与留存”（overview.activity）：近 7 日在用律师（WAU）+ 较上周 + 12 周小趋势；近 30 日在用（悬浮 DAU/MAU）、新用户 7 日激活率、
  *      7 日 / 30 日留存（最近成熟的激活组，写分子分母）；“留存表”抽屉读 GET /v1/ops/activity/cohorts（usage.read，没有就不出入口）；
@@ -169,7 +169,8 @@ function draw(box, ov, tenants, cs = null, people = null) {
     },
     // 第 75 批（A3 §4.2）：使用类待办（点开带筛选进客户列表；“席位闲置”只在客户列表筛选里，不上首页）
     { label: "续费风险", count: useCount("renewal_risk"), sev: "danger", text: `${fmt.int(useCount("renewal_risk"))} 家客户有续费风险`, sub: "30 天内到期（或刚到期）且没在用、用得少或席位闲置：续费前优先跟进", action: ["查看", "ops/tenants?filter=renewal_risk"] },
-    { label: "新客户未激活", count: useCount("not_activated"), sev: "warn", text: `${fmt.int(useCount("not_activated"))} 家新客户开通 3 天以上还没人用过 AI`, sub: "带负责人做第一次问答或示例任务；还没在电脑上登录的先帮装客户端", action: ["查看", "ops/tenants?filter=inactive"] },
+    // 控制台评审 P0-1：名字与客户列表的信号同名（“未激活”只留给使用标签）；直达 ?need=unused（旧的 ?filter=inactive 只为兼容旧地址）
+    { label: "新客户开通 3 天未用", count: useCount("not_activated"), sev: "warn", text: `${fmt.int(useCount("not_activated"))} 家新客户开通满 3 天还没人用过 AI`, sub: "带负责人做第一次问答或示例任务；还没在电脑上登录的先帮装客户端", action: ["查看", "ops/tenants?need=unused"] },
     { label: "沉睡客户", count: useCount("dormant"), sev: "warn", text: `${fmt.int(useCount("dormant"))} 家客户近 14 天没人用 AI`, sub: "曾经用过：唤醒回访，问卡点（额度、效果、换电脑）", action: ["查看", "ops/tenants?filter=dormant"] },
     hide.has("usage")
       ? null

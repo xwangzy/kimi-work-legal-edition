@@ -467,7 +467,7 @@ export const NEED = {
   activation_code_missing: { label: "待开通", text: () => "还没发创始开通码", hint: "由开通专员发码给负责人；负责人在客户端登录页“使用开通码”即完成开通", tab: "subscription", act: "去看开通", group: "activation", tone: "warn" },
   activation_pending: { label: "待开通", text: (n) => (n > 1 ? `开通码已发 ${n} 张，等负责人开通` : "开通码已发，等负责人开通"), hint: "负责人在客户端登录页“使用开通码”即完成开通；码丢了可作废重发", tab: "subscription", act: "查看开通码", group: "activation", tone: "info" },
   // 评审 R1（一套词）：团队 / 律所版没完成开通一律叫“待开通”——自助升级的团队是负责人还没在电脑上登录过，在这之前成员的电脑登录不了，算要处理；
-  // 个人版没在电脑上登录过叫“未激活”，只作提示
+  // 个人版没在电脑上登录过叫“待首次登录”（控制台评审第一轮 P0-1：原叫“未激活”，与使用标签撞名），只作提示
   first_login_pending: { label: "待开通", text: (_n, t) => (kindOf(t) === "team" ? "负责人还没在电脑上登录过" : "还没在电脑上登录过"), hint: (t) => (kindOf(t) === "team" ? "负责人在客户端用自己的账号登录一次即完成开通；在这之前成员的电脑登录不了，请提醒负责人" : "第一次在客户端登录即开通，不用开通码"), tab: null, group: "activation", tone: "neutral" },
   seats_short: { label: "席位不够", text: (n) => `${n} 位成员占不到席位，用不了 AI`, hint: "加席位（改套餐或席位），或把不用的席位释放出来", tab: "members", act: "去看成员与席位", group: "seats", tone: "warn" },
   devices_pending: { label: "电脑待批准", text: (n) => `${n} 台新电脑等团队管理员批准`, hint: "在团队管理员的电脑上批准；平台这里只能查看", tab: "devices", dstatus: "pending", act: "查看", group: "devices", tone: "warn" },
@@ -484,7 +484,8 @@ export const NEED = {
   single_admin_device: { label: "律所根未备份", text: (n) => (n === 1 ? "律所根只在一台电脑上，未导出恢复包" : "律所根只在一台电脑上，备份情况未知"), hint: SINGLE_ADMIN_DEVICE_TIP, showHint: true, tab: "devices", act: "去看电脑", group: null, tone: "info" },
   // 第 75 批（V49，A3 §4.1）：使用类（控制面 /v1/ops/customers 的 needs 新代码；客户详情由 usage 在本页推，见 usageNeedsFrom）。
   // 阈值（未激活 3 天、沉睡 14 天、席位闲置与下滑 50%、续费风险 30 天）为本批缺省、待拍板，由控制面判定；这里只管说法与动作
-  not_activated: { label: "未激活", usage: true, text: (n, t) => `${n > 0 ? `开通 ${n} 天，` : ""}${kindOf(t) === "personal" ? "还没用过 AI" : "还没有成员用过 AI"}`, hint: (t) => (kindOf(t) === "personal" ? "客服回访：帮他在电脑上登录，带做第一次问答或示例任务" : "客户成功带负责人做第一次问答或示例任务；“成员使用”里看谁还没在电脑上登录"), tab: null, group: "unused", tone: "warn" },
+  // 控制台评审第一轮 P0-1：信号名叫“开通 3 天未用”（“未激活”只留给使用标签：从没有效使用）
+  not_activated: { label: "开通 3 天未用", usage: true, text: (n, t) => `${n > 0 ? `开通 ${n} 天，` : ""}${kindOf(t) === "personal" ? "还没用过 AI" : "还没有成员用过 AI"}`, hint: (t) => (kindOf(t) === "personal" ? "客服回访：帮他在电脑上登录，带做第一次问答或示例任务" : "客户成功带负责人做第一次问答或示例任务；“成员使用”里看谁还没在电脑上登录"), tab: null, group: "unused", tone: "warn" },
   dormant: { label: "沉睡", usage: true, text: (n, t) => (n > 0 ? `${n} 天${kindOf(t) === "personal" ? "没用 AI" : "没有成员用 AI"}` : "近 14 天没人用 AI"), hint: "唤醒回访：问卡点（额度、效果、换电脑）", tab: null, group: "dormant", tone: "warn" },
   declining: { label: "使用下滑", usage: true, text: (_n, t) => (kindOf(t) === "personal" ? "近 2 周用得不到之前的一半" : "近 2 周在用的成员不到之前的一半"), hint: "回访负责人：是否遇到问题，或换了别的工具", tab: null, group: null, tone: "info" },
   seats_idle: { label: "席位闲置", usage: true, text: (n, t) => `近 30 日只有 ${fmt.int(n)} 人在用（共 ${fmt.int(t?.seats)} 席）`, hint: "给没在用的成员做培训，或续订时调整席位数", tab: "members", act: "去看成员与席位", group: null, tone: "info" },
@@ -495,10 +496,10 @@ export const NEED_GROUPS = [
   ["paused", "AI 已暂停", "danger", "额度用完或到上限"],
   // 第 74 批 FX10（M9）：卡死律所的恢复入口原先只在详情页，运营发现不了
   ["noadmin", "没有管理员", "danger", "已开通、无管理员账号"],
-  // 第 75 批（A3 §4.3）：续费风险排在最前（续费前优先跟进）；未激活、沉睡与首页同口径
+  // 第 75 批（A3 §4.3）：续费风险排在最前（续费前优先跟进）；开通 3 天未用、沉睡与首页同口径
   ["renewal", "续费风险", "danger", "快到期且没在用或用得少", true],
   ["activation", "待开通", "warn", "团队 / 律所版还没完成开通"],
-  ["unused", "未激活", "warn", "开通 3 天以上没人用过 AI", true],
+  ["unused", "开通 3 天未用", "warn", "开通满 3 天没人用过 AI", true],
   ["dormant", "沉睡", "warn", "曾用过、近 14 天没人用", true],
   ["seats", "席位不够", "warn", "有成员用不了 AI"],
   ["devices", "电脑待批准", "warn", "等团队管理员批准"],
@@ -507,7 +508,7 @@ export const NEED_GROUPS = [
 ];
 /**
  * 评审 R1：“要处理”与“提示”一个判定，列表（状态筛选“要处理”、行橙条）与客户详情（“要处理的事”）都用它——
- * 要处理 = 级别为 warn / danger（运营要动手，或有人因此用不了）；info 级（开通码已发等负责人、未激活、30 天内到期、锁定）只是提示。
+ * 要处理 = 级别为 warn / danger（运营要动手，或有人因此用不了）；info 级（开通码已发等负责人、个人版待首次登录、30 天内到期、锁定）只是提示。
  */
 export const todoNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && n.level !== "info");
 export const tipNeeds = (t) => (t?.needs ?? []).filter((n) => NEED[n.code] && n.level === "info");

@@ -410,10 +410,11 @@ test("第 74 批（A9）：导航四组（工作台 / 客户 / 经营 / 设置�
   assert.equal(editionOf({ edition_kind: "team", kind: "personal" }), "team", "云端给了 edition_kind 就用它");
   const { customerState } = await mod("apps/console/pages/tenants.js");
   const st = (t: Record<string, unknown>) => customerState({ subscription_until: "2099-01-01T00:00:00Z", ...t, needs: t.needs ?? needsFrom(factsOf(t)) }).text;
-  // 评审 R1：主状态只讲订阅阶段，一套词——团队 / 律所版没完成开通都叫“待开通”，个人版没在电脑上登录过叫“未激活”；“要处理”由 warn 标记表达
+  // 评审 R1：主状态只讲订阅阶段，一套词——团队 / 律所版没完成开通都叫“待开通”，个人版没在电脑上登录过叫“待首次登录”
+  // （控制台评审第一轮 P0-1：原叫“未激活”，与使用标签“未激活 = 从没有效使用”撞名，改名）；“要处理”由 warn 标记表达
   assert.equal(st({ kind: "team", status: "pending", created_via: "ops" }), "待开通");
   assert.equal(st({ kind: "team", status: "pending", created_via: "self" }), "待开通", "自助升级的团队也叫待开通（不再叫未激活）");
-  assert.equal(st({ kind: "personal", status: "pending", created_via: "self" }), "未激活");
+  assert.equal(st({ kind: "personal", status: "pending", created_via: "self" }), "待首次登录");
   const cs = (t: Record<string, unknown>) => customerState({ subscription_until: "2099-01-01T00:00:00Z", ...t, needs: needsFrom(factsOf({ subscription_until: "2099-01-01T00:00:00Z", ...t })) });
   assert.equal(cs({ kind: "team", status: "pending", created_via: "self" }).warn, true, "团队负责人没在电脑上登录过：要处理");
   assert.equal(cs({ kind: "team", status: "pending", created_via: "ops", founder_codes_open: 2 }).warn, false, "开通码已发、等负责人：只是提示（列表与详情同一判定）");

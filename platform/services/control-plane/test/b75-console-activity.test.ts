@@ -472,7 +472,9 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   assertNoFake(page, "首页");
   // 待办：家数取客户页汇总（summary.needs），与客户列表同一份
   assert.match(text, /1 家客户有续费风险/);
-  assert.match(text, /1 家新客户开通 3 天以上还没人用过 AI/);
+  // 控制台评审 P0-1：这条叫“新客户开通 3 天未用”，直达 ?need=unused（不再用有歧义的 ?filter=inactive）
+  assert.match(text, /1 家新客户开通满 3 天还没人用过 AI/);
+  assert.doesNotMatch(text, /新客户未激活/);
   assert.match(text, /1 家客户近 14 天没人用 AI/);
   // 点开带筛选进客户列表（首页直达，FILTER_ALIAS）
   const hashes: string[] = [];
@@ -483,6 +485,8 @@ test("首页：三条使用类待办（续费风险 / 新客户未激活 / 沉�
   } finally {
     if (oldHash) Object.defineProperty(g.location, "hash", oldHash);
   }
+  assert.ok(hashes.includes("#/ops/tenants?need=unused"), `首页直达：${hashes.join(" ")}`);
+  assert.ok(!hashes.some((x) => /filter=inactive/.test(x)));
   // 使用与留存
   assert.match(text, /使用与留存/);
   assert.match(text, /近 7 日在用律师9 人较上周 \+2/);
@@ -608,7 +612,13 @@ test("客户列表：“使用”列（标签 + 一句话 + 12 周小趋势）�
   assert.ok(page.querySelectorAll(".ed-tag").some((x: any) => x.textContent === "内部"));
   // 信号排（计数在前）
   assert.match(text, /1续费风险快到期且没在用或用得少/);
-  assert.match(text, /1未激活开通 3 天以上没人用过 AI/);
+  // 控制台评审 P0-1：信号名“开通 3 天未用”；“未激活”只出现在“使用”筛选与“使用”列，计数 = usage.label 为 not_activated 的家数
+  assert.match(text, /1开通 3 天未用开通满 3 天没人用过 AI/);
+  const notAct = CUST_NEW.customers.filter((c: any) => c.usage?.label === "not_activated").length;
+  assert.equal((text.match(/未激活/g) ?? []).length, 1 + notAct, "“使用”筛选 1 处 + 每家未激活客户的“使用”格各 1 处");
+  assert.match(text, new RegExp(`使用全部\\d+未激活${notAct}新激活`));
+  for (const s of page.querySelectorAll(".segmented").filter((x: any) => x.getAttribute("aria-label") !== "使用")) assert.doesNotMatch(s.textContent, /未激活/, "状态、版本筛选里没有“未激活”");
+  assert.doesNotMatch(page.querySelector(".need-strip").textContent, /未激活/, "需要关注一排里没有“未激活”");
   assert.match(text, /1沉睡曾用过、近 14 天没人用/);
   // 使用筛选带计数
   assert.match(text, /使用全部5未激活1新激活0稳定使用1下滑1沉睡1席位闲置0续费风险1/);
@@ -625,8 +635,11 @@ test("客户列表：“使用”列（标签 + 一句话 + 12 周小趋势）�
   let rows = await only({ filter: "renewal_risk" });
   assert.equal(rows.length, 1);
   assert.match(rows[0], /丁律师团队/);
-  rows = await only({ filter: "inactive" });
+  rows = await only({ need: "unused" });
   assert.equal(rows.length, 1);
+  assert.match(rows[0], /乙律师事务所/);
+  rows = await only({ filter: "inactive" });
+  assert.equal(rows.length, 1, "旧地址 ?filter=inactive 照认（= ?need=unused）");
   assert.match(rows[0], /乙律师事务所/);
   rows = await only({ filter: "dormant" });
   assert.equal(rows.length, 1);
