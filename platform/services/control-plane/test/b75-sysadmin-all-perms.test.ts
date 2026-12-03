@@ -247,3 +247,19 @@ test("控制面源码：运营路由不按角色名放行（角色名只出现�
   const lines = serverSrc.split("\n").filter((l) => /roles\.includes\("(?:operator|issuer|finance|support|viewer)"\)/.test(l));
   assert.deepEqual(lines, [], "功能显隐与放行只按权限");
 });
+
+test("控制台评审 P2-10：访问审计里被拒的记录带上路径里的租户编号（以前 tid: null，查不出冲哪家客户来的）；请求体里的拿不到就是 null", async () => {
+  const V = await staffToken(base, staffEmail("op_7502")); // 只读员：没有 tenant.manage
+  const n0 = access.length;
+  const r = await call(base, "PUT", "/v1/ops/tenants/ten_b75deny/internal", { internal: true }, as(V));
+  assert.deepEqual([r.status, r.json.error.code], [403, "perm_denied"]);
+  const rec = access.slice(n0).find((x) => x.action === "tenant.internal_set");
+  assert.ok(rec, "拒绝也记一条");
+  assert.deepEqual([rec!.tid, rec!.target, rec!.result], ["ten_b75deny", null, "rejected:perm_denied"]);
+  // 开通（租户编号在请求体里）：鉴权前不解析请求体——拒绝记录的 tid 是 null
+  const n1 = access.length;
+  const c = await call(base, "POST", "/v1/ops/tenants", { tid: "ten_b75deny2", edition: "team", seats: 1, name: "只读员开通" }, as(V));
+  assert.equal(c.status, 403);
+  const rc = access.slice(n1).find((x) => x.action === "tenant.create");
+  assert.deepEqual([rc?.tid, rc?.result], [null, "rejected:perm_denied"]);
+});

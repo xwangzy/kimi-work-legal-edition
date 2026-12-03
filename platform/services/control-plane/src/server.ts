@@ -4847,9 +4847,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 75 批（A2）：系统管理员持有全部权限，“开通租户 ⟂ 发开通码”的职责分离对他不再由角色表保证——这两类写操作改为一律要复核，访问审计标 sod
     const sod = method !== "GET" && sodOverride(perms, spec.perm);
     const base = { action: spec.action, operator: st.aid, email: st.email, op_key: "session", roster_version: 0, via: "session" as const, session: s.sid.slice(0, 12), ...(sod ? { sod: "admin_override" as const } : {}) };
+    // 控制台评审 P2-10：被拒的记录也写租户——只取路径里能定的（spec.tid 传空请求体：路径参数照取，开通时写在请求体里的拿不到就是 null）；
+    // 请求体此时不解析（先鉴权后解析，复核 RA10B-21）
+    const tidFromPath = (): string | null => {
+      try {
+        return spec.tid({}) ?? null;
+      } catch {
+        return null;
+      }
+    };
     const reject = (code: string, err: CpError): never => {
       try {
-        opsAccess({ at: iso(), ...base, tid: null, target: null, result: `rejected:${code}` });
+        opsAccess({ at: iso(), ...base, tid: tidFromPath(), target: null, result: `rejected:${code}` });
       } catch {
         // 本来就拒绝
       }
