@@ -1,0 +1,163 @@
+# 改动前（40bc07d0 的 cross-deliverable-check.ts、doc-reconcile.ts）跑第 76 批新用例
+✖ 同依据多处不一致：m25-r3 核对清单——（a）拿 2021 版规则证明事实、（b）“与2021版主依据同一事实核对”，同一文件又写 2021 版“仅用于版本沿革核对”——报出、必须改 (0.317625ms)
+✖ 同依据多处不一致：m25-r3（c）证据 1 证明目的“申请人确认阅知2021版员工手册”与核对清单“2021版仅用于版本沿革核对”——跨交付件报出，弱用法作须核 (3.509292ms)
+✖ 同依据多处不一致：m25-r3（d）证据 2 与证据 8 开头都是《员工手册（2023版）》——同一份材料两个编号，须核 (0.053ms)
+✖ 同依据多处不一致：m25-r6 答辩书同一节第 2 段“而非以2021版作为现行规章制度”、第 3 段“以2021版手册第5.3条第（5）项作为……制度依据”——递交文书自相矛盾，必须改 (0.059375ms)
+✖ 同依据多处不一致：不报——同一段 / 同一行自作区分、限定式否定与一般依据用法、弱用法与限定式否定、备位、转述他方、条号不同、说沿革 (0.042875ms)
+✖ 同依据多处不一致：同一份核对清单里明说“主依据”与另一行“不作为……直接依据”——报；改成一个口径后同一 key 不再出现（回看据此判落实） (0.043667ms)
+✖ 同依据多处不一致：内部备忘录（非递交文书、非核对清单）里的口径不一为须核；只有弱用法的也是须核 (0.030792ms)
+✖ 泛称归并与连词：“2021版制度”归到唯一的 2021 年版手册；“2023版及合同第五条”不再认出“2023年版合同” (0.260583ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 0
+ℹ fail 8
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 142.370208
+
+✖ failing tests:
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:63:1
+✖ 同依据多处不一致：m25-r3 核对清单——（a）拿 2021 版规则证明事实、（b）“与2021版主依据同一事实核对”，同一文件又写 2021 版“仅用于版本沿革核对”——报出、必须改 (0.317625ms)
+  TypeError: cdc.checkDocSelfConsistency is not a function
+      at selfCheck (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:17:128)
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:64:18)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17)
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:79:1
+✖ 同依据多处不一致：m25-r3（c）证据 1 证明目的“申请人确认阅知2021版员工手册”与核对清单“2021版仅用于版本沿革核对”——跨交付件报出，弱用法作须核 (3.509292ms)
+  AssertionError [ERR_ASSERTION]: []
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:82:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:90:1
+✖ 同依据多处不一致：m25-r3（d）证据 2 与证据 8 开头都是《员工手册（2023版）》——同一份材料两个编号，须核 (0.053ms)
+  TypeError: cdc.checkDocSelfConsistency is not a function
+      at selfCheck (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:17:128)
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:91:15)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:101:1
+✖ 同依据多处不一致：m25-r6 答辩书同一节第 2 段“而非以2021版作为现行规章制度”、第 3 段“以2021版手册第5.3条第（5）项作为……制度依据”——递交文书自相矛盾，必须改 (0.059375ms)
+  TypeError: cdc.checkDocSelfConsistency is not a function
+      at selfCheck (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:17:128)
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:112:18)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:132:1
+✖ 同依据多处不一致：不报——同一段 / 同一行自作区分、限定式否定与一般依据用法、弱用法与限定式否定、备位、转述他方、条号不同、说沿革 (0.042875ms)
+  TypeError: cdc.checkDocSelfConsistency is not a function
+      at selfCheck (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:17:128)
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:163:20)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:166:1
+✖ 同依据多处不一致：同一份核对清单里明说“主依据”与另一行“不作为……直接依据”——报；改成一个口径后同一 key 不再出现（回看据此判落实） (0.043667ms)
+  TypeError: cdc.checkDocSelfConsistency is not a function
+      at selfCheck (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:17:128)
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:176:20)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:180:1
+✖ 同依据多处不一致：内部备忘录（非递交文书、非核对清单）里的口径不一为须核；只有弱用法的也是须核 (0.030792ms)
+  TypeError: cdc.checkDocSelfConsistency is not a function
+      at selfCheck (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:17:128)
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:190:20)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at packages/kernel/test/b76-doc-consistency.test.ts:203:1
+✖ 泛称归并与连词：“2021版制度”归到唯一的 2021 年版手册；“2023版及合同第五条”不再认出“2023年版合同” (0.260583ms)
+  AssertionError [ERR_ASSERTION]: [
+   {
+    "object": "制度（2021版）",
+    "sign": "依据",
+    "art": null,
+    "filename": "提交前核对清单.xlsx",
+    "where": "表 第 2 行“说明”列",
+    "sentence": "以2021版制度为主依据"
+   },
+   {
+    "object": "《员工手册（2023版）》",
+    "sign": "不作依据",
+    "art": null,
+    "filename": "提交前核对清单.xlsx",
+    "where": "表 第 4 行“说明”列",
+    "sentence": "2023版手册不作为本次解除的依据"
+   }
+  ]
+      at TestContext.<anonymous> (file:///Users/wangzeyu/Documents/Coding/Kimi%20Work%20Legal/.claude/worktrees/b76-legal/platform/packages/kernel/test/b76-doc-consistency.test.ts:215:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+# 改动后跑同一组用例
+✔ 同依据多处不一致：m25-r3 核对清单——（a）拿 2021 版规则证明事实、（b）“与2021版主依据同一事实核对”，同一文件又写 2021 版“仅用于版本沿革核对”——报出、必须改 (5.271583ms)
+✔ 同依据多处不一致：m25-r3（c）证据 1 证明目的“申请人确认阅知2021版员工手册”与核对清单“2021版仅用于版本沿革核对”——跨交付件报出，弱用法作须核 (1.943042ms)
+✔ 同依据多处不一致：m25-r3（d）证据 2 与证据 8 开头都是《员工手册（2023版）》——同一份材料两个编号，须核 (0.613ms)
+✔ 同依据多处不一致：m25-r6 答辩书同一节第 2 段“而非以2021版作为现行规章制度”、第 3 段“以2021版手册第5.3条第（5）项作为……制度依据”——递交文书自相矛盾，必须改 (0.345167ms)
+✔ 同依据多处不一致：不报——同一段 / 同一行自作区分、限定式否定与一般依据用法、弱用法与限定式否定、备位、转述他方、条号不同、说沿革 (0.277542ms)
+✔ 同依据多处不一致：同一份核对清单里明说“主依据”与另一行“不作为……直接依据”——报；改成一个口径后同一 key 不再出现（回看据此判落实） (0.167542ms)
+✔ 同依据多处不一致：内部备忘录（非递交文书、非核对清单）里的口径不一为须核；只有弱用法的也是须核 (0.121292ms)
+✔ 泛称归并与连词：“2021版制度”归到唯一的 2021 年版手册；“2023版及合同第五条”不再认出“2023年版合同” (0.1055ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 126.45775
