@@ -556,3 +556,14 @@ test("A9：隐私——活跃目录、账本目录、状态文件里搜不到事
     assert.equal(/"(title|filename|matter_id|question|text|content)"/.test(s) && f.includes("activity"), false, `${f} 有内容类键`);
   }
 });
+
+test("安全审查 SR75-P3-2：成员身份被停用（电脑还没吊销）后不再收它的使用统计（403 account_disabled）", async () => {
+  const G = await signup("g-b75act@example.cn", "庚律师", "庚工作室");
+  const at = new Date(Date.now()).toISOString();
+  const ok = await report(G, [ev.approved(at)]);
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const d = await ops("op_7501", "POST", `/v1/ops/accounts/${G.aid}/disable`, { reason: "测试" });
+  assert.equal(d.status, 200, JSON.stringify(d.json));
+  const r = await report(G, [ev.approved(at)]);
+  assert.deepEqual([r.status, r.json.error?.code], [403, "account_disabled"]);
+});

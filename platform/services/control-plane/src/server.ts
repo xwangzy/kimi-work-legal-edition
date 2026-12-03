@@ -5738,7 +5738,16 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             me = null;
           }
         }
-        const fresh = !!me && me.a.tid === t.tid && uidOfAccount(me.a) === cert.memberId && me.s.kind === "desktop" && now() - Date.parse(me.s.created_at) <= DEVICE_REVERIFY_WINDOW_MS;
+        // 安全审查 SR75-P2-1：只能换“本人这台电脑”的钥——已登记的这个编号必须就是会话这名成员的（持律所根的管理员不能给同事的编号签一张
+        // 写自己名字的新证书把同事挤掉），会话若绑了电脑也必须就是这个编号
+        const fresh =
+          !!me &&
+          me.a.tid === t.tid &&
+          uidOfAccount(me.a) === cert.memberId &&
+          existing!.cert.memberId === cert.memberId &&
+          (!me.s.device_id || me.s.device_id === cert.deviceId) &&
+          me.s.kind === "desktop" &&
+          now() - Date.parse(me.s.created_at) <= DEVICE_REVERIFY_WINDOW_MS;
         if (!fresh) throw new CpError(409, "device_key_conflict", "云端登记的这台电脑的密钥与本机不同：请在这台电脑上用手机验证码重新验证", { reverify_required: true });
         const ctx = auditCtx.get(res);
         if (ctx) ctx.extra = [...(ctx.extra ?? []), { tid: t.tid, actor: { kind: "account" as const, id: me!.a.aid }, action: "device.rekey", target: cert.deviceId }];
@@ -6016,6 +6025,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 时钟按签名时刻校正、40 天前的丢弃；(租户, 设备, 事件编号) 去重。缺省开启（待拍板 2：律所管理员关闭开关本批不做）。不写审计（例行上报）
     if (method === "POST" && p === "/v1/devices/activity") {
       if (dev.cert.role === "node") throw new CpError(403, "node_device", "节点设备不上报使用统计");
+      // 安全审查 SR75-P3-2：已停用 / 移出团队的成员的电脑（尚未吊销）不再上报
+      requireDeviceMemberActive(t, dev);
       if (Buffer.byteLength(raw, "utf8") > EVENT_LIMITS.bodyMaxBytes) throw new CpError(400, "activity_invalid", "请求体过大（至多 64 KB）");
       let evs;
       try {
