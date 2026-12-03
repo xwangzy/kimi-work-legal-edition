@@ -19,7 +19,7 @@ import { alertList, can, canSupport, CREATED_VIA, customerName, daysAgoText, isN
 import { add, badge, btn, clear, confirmAction, copyBtn, dataTable, errorBlock, facts, fmt, fold, h, icon, loadingBlock, meter, metaLine, mono, note, panel, rowMenu, searchInput, segmented, showSecret, stateCell, toast, weekGrid } from "../ui.js";
 
 // 第 75 批：缺省排序等拿到数据再定——新云端按“最近使用”倒序（与服务端缺省一致），旧云端按“最近登录”
-const st = { q: "", usage: "", table: { sort: null, asc: false } };
+const st = { q: "", usage: "", state: "", table: { sort: null, asc: false } };
 /** 第 75 批（A3 §4.4）：“使用”筛选（服务端 ?usage=；计数取 usage_counts，按搜索之后、筛选之前计） */
 const USAGE_FILTERS = [
   ["", "全部", "all"],
@@ -31,6 +31,17 @@ const USAGE_FILTERS = [
   ["dormant", "沉睡"],
   ["qa_only", "只用问答"],
 ];
+/**
+ * 第 76 批（C-1，A9 L3）：状态筛选（服务端 ?state=；计数取 state_counts，按搜索与“使用”筛选之后、状态筛选之前计）。
+ * 与“状态”列同一口径、同一叫法（看主账号）：正常 / 已锁定 / 已停用 / 已离开。“正常”不叫“在用”——“在用”在本控制台是有效使用（见“使用”筛选）。
+ */
+const STATE_FILTERS = [
+  ["", "全部", "all", "全部用户"],
+  ["active", "正常", null, "能登录、没被锁定"],
+  ["locked", "已锁定", null, "输错密码次数过多，暂时锁定（约 15 分钟后自动解除；急用可在详情里解锁）"],
+  ["disabled", "已停用", null, "平台停用，或个人空间已停用"],
+  ["left", "已离开", null, "本人退出团队、被移出团队，或团队停用了他"],
+];
 const isNum = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
 // 评审 R10：个人版与客户页同一个显示名——“何文静（个人版）”；表格里写人名 + 个人版标签
 const wsLabel = (w) => (kindOf(w) === "personal" ? `${customerName({ kind: "personal", name: w.name ?? w.tid })}（个人版）` : w.name ?? w.tid);
@@ -39,6 +50,7 @@ export function render(page, r) {
   if (r.arg) return renderDetail(page, r.arg, r.params);
   if (r.params.q !== undefined) st.q = r.params.q;
   if (r.params.usage !== undefined) st.usage = USAGE_FILTERS.some(([id]) => id === r.params.usage) ? r.params.usage : "";
+  if (r.params.state !== undefined) st.state = STATE_FILTERS.some(([id]) => id === r.params.state) ? r.params.state : "";
   const jump = r.params.jump === "1";
   const count = h("span", { class: "toolbar-count" });
   const tools = h("div", { class: "toolbar" });
@@ -51,15 +63,18 @@ export function render(page, r) {
   let seq = 0;
   let first = true;
   let counts = null;
+  let stateCounts = null;
   let coverage = null;
   const fetchPage = async (append) => {
     const my = ++seq;
     if (!append) clear(box, loadingBlock("正在读取用户…"));
     try {
-      const res = await api.get("/v1/ops/people", { q: st.q, usage: st.usage, page: append ? pageNo + 1 : 1 });
+      const res = await api.get("/v1/ops/people", { q: st.q, usage: st.usage, state: st.state, page: append ? pageNo + 1 : 1 });
       if (my !== seq) return;
       rows = append ? rows.concat(res.people ?? []) : res.people ?? [];
       counts = res.usage_counts && typeof res.usage_counts === "object" ? res.usage_counts : null;
+      // 旧云端（应答没有 state_counts）：不出状态筛选
+      stateCounts = res.state_counts && typeof res.state_counts === "object" ? res.state_counts : null;
       coverage = res.coverage ?? null;
       pageNo = Number(res.page) || 1;
       pages = Number(res.pages) || 1;
@@ -73,6 +88,7 @@ export function render(page, r) {
     }
   };
   const useBox = h("span", { class: "tool-field" });
+  const stateBox = h("span", { class: "tool-field" });
   const draw = () => {
     count.textContent = `共 ${fmt.int(total)} 人`;
     // 第 75 批：新云端（应答有 usage_counts 或行里有 usage）才出使用列与筛选；旧云端照旧
@@ -88,6 +104,15 @@ export function render(page, r) {
           ]
         : null,
     );
+    clear(
+      stateBox,
+      stateCounts
+        ? [
+            h("span", { class: "seg-label" }, "状态"),
+            segmented(STATE_FILTERS.map(([id, label, k, tip]) => ({ id, label, title: tip, count: Number.isFinite(Number(stateCounts[k ?? id])) ? Number(stateCounts[k ?? id]) : undefined })), st.state, (v) => ((st.state = v), syncUrl(), fetchPage(false)), "状态"),
+          ]
+        : null,
+    );
     const wsName = (p, tid) => ((w) => (w ? (kindOf(w) === "personal" ? "个人空间" : w.name ?? tid) : tid))((p.workspaces ?? []).find((w) => w.tid === tid));
     const byWs = (p) => ((list) => (list.length > 1 ? `按工作空间：${list.map((x) => `${wsName(p, x.tid)} 近 30 日 ${Number.isFinite(Number(x.days_30)) && x.days_30 !== null ? `${fmt.int(x.days_30)} 天` : "—"}`).join("；")}` : undefined))(p.usage?.by_workspace ?? []);
     clear(
@@ -96,7 +121,7 @@ export function render(page, r) {
         state: st.table,
         rows,
         onRow: (p) => go(`people/${encodeURIComponent(p.aid)}`),
-        empty: st.q ? `没有找到“${st.q}”。可以试试手机号后四位、邮箱前缀或团队名称` : "还没有用户：律师自助注册或接受团队邀请后出现在这里",
+        empty: st.q ? `没有找到“${st.q}”。可以试试手机号后四位、邮箱前缀或团队名称` : st.state || st.usage ? "没有符合筛选的用户：可以换个筛选，或选“全部”" : "还没有用户：律师自助注册或接受团队邀请后出现在这里",
         rowClass: (p) => (p.status === "disabled" && (p.workspaces ?? []).every((w) => w.status === "disabled") ? "dim" : ""),
         caption: "用户",
         // 控制台评审 P1-4：≤ 1180 宽首列冻结、行尾“⋯”并进“用户”格；“注册于”收起（详情里有）
@@ -131,9 +156,10 @@ export function render(page, r) {
     const q = new URLSearchParams();
     if (st.q) q.set("q", st.q);
     if (st.usage) q.set("usage", st.usage);
+    if (st.state) q.set("state", st.state);
     history.replaceState(null, "", `#/ops/people${q.size ? `?${q}` : ""}`);
   };
-  tools.append(searchInput({ placeholder: "手机号、邮箱、姓名或团队名", value: st.q, onInput: (v) => ((st.q = v.trim()), fetchPage(false)), delay: 300 }), useBox, h("span", { class: "spacer" }), count);
+  tools.append(searchInput({ placeholder: "手机号、邮箱、姓名或团队名", value: st.q, onInput: (v) => ((st.q = v.trim()), fetchPage(false)), delay: 300 }), useBox, stateBox, h("span", { class: "spacer" }), count);
   fetchPage(false);
 }
 
@@ -146,7 +172,8 @@ export function render(page, r) {
 export function personState(p) {
   const ws = p.workspaces ?? [];
   const live = ws.filter((w) => w.status !== "disabled").length;
-  if (p.status !== "disabled") return stateCell("正常", "ok");
+  // 第 76 批（C-1）：没停用但输错密码过多被锁定的，写“已锁定”（与状态筛选同一口径）
+  if (p.status !== "disabled") return p.locked === true ? stateCell("已锁定", "warn", "输错密码次数过多，暂时锁定：约 15 分钟后自动解除，急用可在详情里解锁") : stateCell("正常", "ok");
   const pw = ws.find((w) => w.aid === p.aid) ?? null;
   const k = pw ? wsStatus(pw) : "disabled";
   const name = pw ? (kindOf(pw) === "personal" ? "个人空间" : `“${pw.name ?? pw.tid}”`) : "";

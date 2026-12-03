@@ -547,6 +547,7 @@ export function segmented(items, active, onChange, aria) {
         role: "radio",
         "aria-checked": it.id === active ? "true" : "false",
         class: ["seg", it.id === active && "active"],
+        title: it.title,
         onclick: () => onChange(it.id),
       }, it.label, it.count !== undefined && it.count !== null ? h("span", { class: "seg-count" }, String(it.count)) : null),
     );

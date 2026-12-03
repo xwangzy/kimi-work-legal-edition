@@ -3140,6 +3140,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     phone_masked: pr.phone?.masked ?? null,
     email_masked: maskEmail(pr.email),
     status: pr.status,
+    // 第 76 批（C-1）：输错密码过多、暂时锁定（列表“状态”列与 ?state=locked 同一口径）
+    locked: pr.status !== "disabled" && locked(pr, now()) > 0,
     created_at: pr.created_at,
     last_login_at: pr.last_login_at,
     workspaces: workspacesOf(pr).map((x) => {
@@ -3853,18 +3855,32 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const pu = (a: AccountRecord) => snap.persons.get(a.aid)?.usage ?? null;
         const USAGE_FILTERS = ["not_activated", "new", "habit", "occasional", "declining", "dormant", "qa_only"] as const;
         const hit = (a: AccountRecord, k: string) => ((u) => !!u && (k === "qa_only" ? u.qa_only : u.label === k))(pu(a));
-        const usageCounts: Record<string, number> = { all: list.length };
-        for (const k of USAGE_FILTERS) usageCounts[k] = list.filter((a) => hit(a, k)).length;
+        // 第 76 批（C-1，A9 L3）：状态筛选 ?state=——与列表“状态”列同一口径（看主账号）：正常 active（能登录、没被锁定）/ 已锁定 locked
+        // （输错密码过多，暂时锁定）/ 已停用 disabled（平台停用或个人空间停用）/ 已离开 left（本人退出、被移出或团队停用）。四类互斥、合起来是全部。
+        // 两组筛选互为分面：使用计数按搜索与状态筛选之后算，状态计数按搜索与使用筛选之后算；未知取值回 400
+        const STATE_FILTERS = ["active", "locked", "disabled", "left"] as const;
+        const t0 = now();
+        const stateOf = (a: AccountRecord): (typeof STATE_FILTERS)[number] =>
+          a.status !== "disabled" ? (locked(a, t0) > 0 ? "locked" : "active") : a.disabled_kind === "left" || a.disabled_kind === "removed" ? "left" : a.disabled_by === "platform" ? "disabled" : a.disabled_by === "team" ? "left" : "disabled";
         const uf = qs.get("usage");
-        if (uf !== null && uf !== "" && uf !== "all") {
-          if (!(USAGE_FILTERS as readonly string[]).includes(uf)) throw new CpError(400, "usage_filter_invalid", "usage 须为 not_activated / new / habit / occasional / declining / dormant / qa_only");
-          list = list.filter((a) => hit(a, uf));
-        }
+        const usageOn = uf !== null && uf !== "" && uf !== "all";
+        if (usageOn && !(USAGE_FILTERS as readonly string[]).includes(uf)) throw new CpError(400, "usage_filter_invalid", "usage 须为 not_activated / new / habit / occasional / declining / dormant / qa_only");
+        const sf = qs.get("state");
+        const stateOn = sf !== null && sf !== "" && sf !== "all";
+        if (stateOn && !(STATE_FILTERS as readonly string[]).includes(sf)) throw new CpError(400, "state_filter_invalid", "state 须为 active / locked / disabled / left");
+        const byState = stateOn ? list.filter((a) => stateOf(a) === sf) : list;
+        const byUsage = usageOn ? list.filter((a) => hit(a, uf)) : list;
+        const usageCounts: Record<string, number> = { all: byState.length };
+        for (const k of USAGE_FILTERS) usageCounts[k] = byState.filter((a) => hit(a, k)).length;
+        const stateCounts: Record<string, number> = { all: byUsage.length };
+        for (const k of STATE_FILTERS) stateCounts[k] = byUsage.filter((a) => stateOf(a) === k).length;
+        if (stateOn) list = byState;
+        if (usageOn) list = list.filter((a) => hit(a, uf));
         const sort = qs.get("sort") ?? "last_effective_at";
         if (sort !== "last_effective_at" && sort !== "created_at") throw new CpError(400, "sort_invalid", "sort 须为 last_effective_at 或 created_at");
         if (sort === "last_effective_at") list = [...list].sort((x, y) => ((lx, ly) => (lx && ly ? ly.localeCompare(lx) : lx ? -1 : ly ? 1 : 0))(pu(x)?.last_effective_at ?? null, pu(y)?.last_effective_at ?? null) || y.created_at.localeCompare(x.created_at) || x.aid.localeCompare(y.aid));
         const rows = list.slice((page - 1) * per, page * per).map((a) => ({ ...personRow(a), usage: personUsageRow(snap, a) }));
-        return { people: rows, total: list.length, page, pages: Math.max(1, Math.ceil(list.length / per)), usage_counts: usageCounts, coverage: coverageOut(), sort };
+        return { people: rows, total: list.length, page, pages: Math.max(1, Math.ceil(list.length / per)), usage_counts: usageCounts, state_counts: stateCounts, coverage: coverageOut(), sort };
       }, "account.read");
     const pm2 = /^\/v1\/ops\/people\/(acc_[A-Za-z0-9_-]{16})$/.exec(p);
     if (method === "GET" && pm2)

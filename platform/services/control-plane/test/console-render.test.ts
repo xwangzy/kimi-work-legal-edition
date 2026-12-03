@@ -20,6 +20,11 @@ class FakeNode {
   get textContent(): string {
     return this.childNodes.map((c) => c.textContent).join("");
   }
+  // 第 76 批：用户列表写 count.textContent（与浏览器一样：整段换成一个文字节点）
+  set textContent(v: string) {
+    for (const c of this.childNodes) c.parentNode = null;
+    this.childNodes = [Object.assign(new FakeText(String(v)), { parentNode: this })];
+  }
 }
 class FakeText extends FakeNode {
   data: string;
@@ -443,4 +448,34 @@ test("第 75 批（A2）：系统管理员（全部平台权限）在客户详�
   const items = [...app.matchAll(/\{ id: "([a-z-]+)", label: "([^"]+)",[^}]*?perms: \[([^\]]*)\]/g)].map((m) => ({ id: m[1]!, perms: [...m[3]!.matchAll(/"([a-z.]+)"/g)].map((x) => x[1]!) }));
   assert.ok(items.length >= 12, `平台运营导航项应能扫出来：${items.length}`);
   for (const it of items) assert.equal(canAny(it.perms), true, `系统管理员应看到“${it.id}”`);
+});
+
+// ─── 第 76 批（C-1）：用户列表状态筛选、平台访问记录“对象”写人名、额度条副行折行不留“·” ───
+test("第 76 批 C-1：用户列表有状态筛选（正常 / 已锁定 / 已停用 / 已离开，带计数），?state= 传给服务端；锁定的人状态列写“已锁定”", async () => {
+  const seen: string[] = [];
+  const people = [
+    { aid: "acc_p76aaaaaaaaaaaaa", name: "甲律师", phone_masked: "138****0001", status: "active", locked: true, created_at: "2026-12-01T00:00:00Z", last_login_at: null, workspaces: [] },
+  ];
+  g.fetch = async (url: string) => {
+    const u = String(url);
+    seen.push(u);
+    const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+    if (u.endsWith("config.json")) return json({ control_plane_base: "https://cp.test", deployment: "test", label: "测试" });
+    if (u.includes("/v1/ops/people")) return json({ people, total: 1, page: 1, pages: 1, usage_counts: { all: 1 }, state_counts: { all: 6, active: 2, locked: 1, disabled: 1, left: 2 }, coverage: null, sort: "last_effective_at" });
+    return new Response(JSON.stringify({ error: { code: "not_found", message: "没有这条路由" } }), { status: 404 });
+  };
+  await asStaff(["account.read"]);
+  g.history = { replaceState: () => {} };
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/people.js")).render(page, { section: "ops", page: "people", arg: null, params: { state: "locked" } });
+  await settle();
+  const text = page.textContent;
+  assert.doesNotMatch(text, /读不出来|is not defined/);
+  assert.match(text, /状态全部6正常2已锁定1已停用1已离开2/, "状态筛选的叫法与状态列一致，带计数");
+  assert.doesNotMatch(text, /在用\d/, "“在用”专指有效使用，不拿来叫账号状态");
+  assert.match(text, /甲律师.*已锁定/, "锁定的人状态列写“已锁定”");
+  assert.ok(seen.some((u) => u.includes("/v1/ops/people") && /[?&]state=locked(&|$)/.test(u)), `请求带 state=locked：${seen.join(" ")}`);
+  const { personState } = await mod("apps/console/pages/people.js");
+  assert.equal(personState({ aid: "acc_x", status: "active", locked: false, workspaces: [] }).textContent, "正常");
+  assert.equal(personState({ aid: "acc_x", status: "disabled", locked: false, workspaces: [] }).textContent, "已停用", "停用的不另写锁定");
 });
