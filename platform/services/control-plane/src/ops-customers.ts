@@ -28,8 +28,13 @@ export const editionOf = (kind: "personal" | "team", edition: string | undefined
  * - no_admin                 第 74 批 FX10（产品评分 M9，QB-7）：已开通但没有管理员账号——团队 / 律所版、要求账号登录、律所根已登记，却没有任何启用的管理员账号
  *                            （负责人在登录页“使用开通码”开通、没注册账号，或管理员账号都被停用）：负责人登不进来管理、新电脑没人确认，整所卡住（danger，计入待办）；
  *                            处理入口在客户详情“订阅与账单 → 开通”（重置开通，或启用停用的管理员）。admins_active 没给（旧调用）不判
- * - single_admin_device      第 74 批 FX10（产品评分 M2，10a F-9）：团队 / 律所版里由律所根确认过的在用管理员电脑只有 1 台——那台电脑丢了就不能续期团队共享规则、
- *                            不能确认新电脑；只作提示（info，不计入待办），只用控制面已有的电脑登记（不新增客户端上报）。admin_devices 没给不判
+ * - single_admin_device      律所根单点（代码名沿用第 74 批 FX10，控制台与汇总键在用）。第 75 批（V49，S-4）起按“律所根持有台数”判，不再按管理员电脑台数：
+ *                            律所根只在一台电脑上（多人持有尚未实现），那台电脑丢了全所就不能确认新电脑、门限 2 时可能续不了期；两位管理员各一台电脑并不改变这一点。
+ *                            - 持根电脑已上报（root_holders ≥ 1，律所根签名证明）：只在 1 台上、且没导出过带律所根的整机恢复包（root_packages = 0）时提示，count = 1；
+ *                              导出过（离线另有一份）或有 2 台以上持有时不提示；
+ *                            - 还没有持根电脑上报（root_holders = 0：客户端较旧不上报，或持根电脑没联网）、但有在用的管理员电脑：备份情况云端不知道，按结构事实提示，count = null
+ *                              （一台管理员电脑都没有的——从没登记或都移除了——不提示：没有管理员账号另由 no_admin 报）；
+ *                            只作提示（info，不计入待办）。admin_devices 没给（旧云端行）不判
  */
 export type NeedCode = "activation_code_missing" | "activation_pending" | "first_login_pending" | "seats_short" | "devices_pending" | "alerts_open" | "paused" | "expiring" | "expired" | "members_locked" | "no_ai" | "no_admin" | "single_admin_device";
 export type NeedLevel = "danger" | "warn" | "info";
@@ -61,6 +66,9 @@ export interface CustomerFacts {
   admins_active?: number;
   /** 第 74 批 FX10（M2）：由律所根确认过（证书签发者 firm_root）、没移除的管理员电脑台数（有账号的按账号现在是不是启用的管理员，没账号的按证书角色）。没给不判 */
   admin_devices?: number;
+  /** 第 75 批（S-4）：上报了“握着律所根”（律所根签名证明）的在用电脑台数；其中导出过的带律所根恢复包份数（最多的那台）。见 rootHolding */
+  root_holders?: number;
+  root_packages?: number;
 }
 /** 第 74 批（D-329）：开通方式的说法（客户行、客户详情）；team_exit = 离开团队时云端开的个人工作室 */
 export const CREATED_VIA_LABEL: Record<string, string> = { ops: "运营开通", self: "自助注册", team_exit: "离所工作室" };
@@ -92,9 +100,26 @@ export function customerNeeds(f: CustomerFacts, now: number): Need[] {
   // 第 74 批 FX10（M9 / M2）：只看已开通（律所根已登记）的团队 / 律所版
   if (f.kind === "team" && f.root_enrolled === true) {
     if (f.accounts_required === true && typeof f.admins_active === "number" && f.admins_active === 0) push("no_admin", "danger");
-    if (typeof f.admin_devices === "number" && f.admin_devices === 1) push("single_admin_device", "info", 1);
+    // 第 75 批（V49，S-4）：律所根口径（原先 admin_devices === 1 才报，两位管理员各一台时漏报）
+    if (typeof f.admin_devices === "number") {
+      const holders = typeof f.root_holders === "number" ? f.root_holders : 0;
+      if (holders === 0 && f.admin_devices >= 1) push("single_admin_device", "info", null);
+      else if (holders === 1 && !((f.root_packages ?? 0) > 0)) push("single_admin_device", "info", 1);
+    }
   }
   return out;
+}
+
+/** 第 75 批（V49，S-4）：律所根持有台数（没移除、带律所根签名证明上报的电脑）与其中导出过的带律所根恢复包份数（最多的那台）。只用计数。 */
+export function rootHolding(devices: Iterable<{ revoked_at: string | null; root_held?: { packaged: number } }>): { root_holders: number; root_packages: number } {
+  let holders = 0;
+  let packages = 0;
+  for (const d of devices) {
+    if (d.revoked_at || !d.root_held) continue;
+    holders += 1;
+    packages = Math.max(packages, d.root_held.packaged);
+  }
+  return { root_holders: holders, root_packages: packages };
 }
 
 /**

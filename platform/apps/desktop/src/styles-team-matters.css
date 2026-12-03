@@ -158,6 +158,9 @@
 .panel.pd-preset { border-color: var(--border-hover); }
 .relay-lines { margin: 0 0 var(--sp-2); padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-body); line-height: 1.7; }
 .relay-carried { margin: 0 0 var(--sp-2); padding: 8px 12px; border-radius: var(--r-sm); background: var(--bg-subtle); font-size: var(--fs-caption); color: var(--text-label); line-height: 1.6; }
+/* 第 75 批（S-3 方案 A）：开通前必做的第一步“先导出整机恢复包”（警示色，与 .banner-orange 同一组令牌） */
+.relay-backup-first { display: flex; flex-direction: column; gap: 4px; margin: 0 0 var(--sp-3); padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--status-warning-border); background: var(--risk-mid-bg); color: var(--text-primary); font-size: var(--fs-body); line-height: 1.6; }
+.relay-backup-first strong { color: var(--status-warning-strong); font-weight: var(--fw-strong); }
 .team-expiring { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .team-expiring .btn-ghost { flex: none; }
 /* 第 73 批：负责人已把我移出的事项——灰色“已移出”小标（侧栏行尾、输入框事项芯片、事项浮层） */

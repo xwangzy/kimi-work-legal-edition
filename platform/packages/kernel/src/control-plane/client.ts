@@ -45,6 +45,11 @@ export interface ControlPlaneClientDeps {
   firmRoot?: () => { publicKeyPem: string; privateKeyPem: string } | null;
   /** 第 66 批（V40，D-292）：创始设备的律所公钥包（恢复托管公钥 + 律所根签名，公开数据）——随登记上传，控制面下发给个人账号的新电脑。 */
   firmBundle?: () => { recovery_public_key_pem: string; sig: string } | null;
+  /**
+   * 第 75 批（V49，S-4）：持有律所根的电脑随登记上报“握着律所根”（律所根签名证明）与导出过几份带律所根的恢复包（只有计数）。
+   * 不持有的电脑返回 null、不报。控制面据此数律所根在几台电脑上、有没有离线备份（运营控制台判律所根单点风险）。
+   */
+  firmRootReport?: () => { packaged: number; sig: string } | null;
   /** 第 13 批：经开通码激活的创始设备，首次登记根公钥时出示的认领凭据（登记成功后 onEnrolled 删除暂存）。 */
   activationClaim?: () => { activation_id: string; claim_secret: string } | null;
   onEnrolled?: () => void;
@@ -329,7 +334,8 @@ export class ControlPlaneClient {
   private async register(): Promise<string> {
     const v = this.d.clientVersion;
     const fb = this.d.firmBundle?.() ?? null;
-    const body = { tid: this.d.tenantId, cert: this.d.device.cert, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}) };
+    const fr = this.firmRootReport();
+    const body = { tid: this.d.tenantId, cert: this.d.device.cert, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
     // 第 71 批：刚开通的创始设备（还握着认领凭据）律所根一定还没登记——直接先登记根，省掉一次注定失败的往返
     const pendingClaim = this.d.activationClaim?.() ?? null;
     let r: CallResult = pendingClaim && this.d.firmRoot?.() ? { ok: false, error: "root_not_enrolled" } : await this.call("POST", "/v1/devices/register", body);
@@ -370,12 +376,23 @@ export class ControlPlaneClient {
   async reverifyDevice(session: string): Promise<{ ok: true } | { ok: false; code: string }> {
     const v = this.d.clientVersion;
     const fb = this.d.firmBundle?.() ?? null;
-    const body = { tid: this.d.tenantId, cert: this.d.device.cert, reverify: true, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}) };
+    const fr = this.firmRootReport();
+    const body = { tid: this.d.tenantId, cert: this.d.device.cert, reverify: true, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
     const r = await this.call("POST", "/v1/devices/register", body, session);
     if (!r.ok) return { ok: false, code: r.error };
     this.deviceAuthMisses = 0;
     this.noteRegisteredSeat(r.json);
     return { ok: true };
+  }
+
+  /** 第 75 批（S-4）：持根上报（取不到、不合格都不报，登记照常）。 */
+  private firmRootReport(): { packaged: number; sig: string } | null {
+    try {
+      const r = this.d.firmRootReport?.() ?? null;
+      return r && Number.isSafeInteger(r.packaged) && r.packaged >= 0 && r.packaged <= 999 && typeof r.sig === "string" && r.sig ? { packaged: r.packaged, sig: r.sig } : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

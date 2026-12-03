@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalJson, generateDeviceKeys, generateFirmRoot, issueDeviceCertificate, signSyncWith } from "@zr-legal/keys";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, exportRootBackup, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { getDeviceKeys } from "../src/devices.ts";
 import { chainView, deleteStatementOf, verifyDeleteStatement, type ChainDeps } from "../src/member-log.ts";
@@ -51,6 +51,7 @@ before(async () => {
   kB = { kernel, inv: (m: string, p?: any) => kernel.invoke(m, p) as Promise<any>, keysDir: join(ws, FIRM, "keys") };
   assert.equal((await kB.inv("control_plane.sync")).report.ok, true);
   assert.equal((await kA.inv("control_plane.sync")).report.ok, true);
+  await exportRootBackup(kA);
   assert.equal((await kA.inv("firm_policy.share_relay_enable")).published, true);
   await cloud.feed.refresh();
   assert.equal((await kB.inv("control_plane.sync")).report.ok, true);

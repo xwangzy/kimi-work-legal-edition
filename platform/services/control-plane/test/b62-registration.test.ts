@@ -220,7 +220,8 @@ test("真实发送（假的赛邮云）：手机号注册 → 登录；验证码
   assert.deepEqual([logs[0].code, logs[0].provider_code, logs[0].phone], ["sms_template_invalid", "420", "136****6000"]);
   behaviour = { kind: "hang" };
   const to = await sendCode("13600136000");
-  assert.deepEqual([to.status, to.json.error.code], [504, "sms_timeout"]);
+  // 第 75 批（O-2）：超时不知道发没发出——验证码保留、如实回“未确认”（不再 504；详见 b75-sms-timeout.test.ts）
+  assert.deepEqual([to.status, to.json.delivery], [200, "unconfirmed"], to.text);
   behaviour = { kind: "ok" };
   // 一次性：用过的码再注册（换邮箱换号也不行——码绑定手机号）
   const r2 = await sendCode("13600136000");

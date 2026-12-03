@@ -44,7 +44,7 @@ import type { DepartedReason } from "@zr-legal/firm-trust";
 import { activationInfo, dropActivationClaim, membersApi, OnboardingService, ONBOARDING_METHODS, readActivationClaim, reconcilePendingRestore, removePendingWorkspace, writeJoinFailure, writePendingActivation } from "./services/onboarding.ts";
 import { FirmGovernance, localDevPolicyBody, firmPolicyInputOf, type FirmPolicyInput } from "./control-plane/governance.ts";
 import { ControlPlaneClient } from "./control-plane/client.ts";
-import { firmBundleBytes, parsePublicKeyMap } from "@zr-legal/firm-trust";
+import { firmBundleBytes, firmRootHeldBytes, parsePublicKeyMap } from "@zr-legal/firm-trust";
 import { appendAuditEvent, createLedgerSigner, rowPayloadHash } from "./ledger-signer.ts";
 import { AsyncMutex, Semaphore } from "./mutex.ts";
 import { materializeSkillsBundle } from "./skills-bundle.ts";
@@ -780,6 +780,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       broadcastRef.current?.({ type: "kernel.departed_due" });
     }
   };
+  // 第 75 批（V49，S-4）：持根上报（这台电脑握着律所根、导出过几份带律所根的恢复包）——函数在下面恢复包一节定义后赋值
+  let firmRootReportRef: (() => { packaged: number; sig: string } | null) | null = null;
   // 控制面客户端（只在配置了控制面时）：请求经闸门代发，内核本身不联网
   const controlPlane =
     governance.mode === "control_plane" && !config.onboarding
@@ -807,6 +809,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
               return null;
             }
           },
+          firmRootReport: () => firmRootReportRef?.() ?? null,
           // 客户端版本（主进程从安装包取，经 ZR_APP_VERSION 给内核）：随登记请求上报，控制面只做版本分布统计
           clientVersion: env.ZR_APP_VERSION ?? null,
           // 第 13 批：经开通码激活的创始设备首次登记根公钥时出示认领凭据，登记成功即删除暂存
@@ -1676,6 +1679,44 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       const anyMark = db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'recovery.firm_root_packaged' AND tenant_id = ? LIMIT 1`, [identity.tenantId]);
       return { held: true, packaged_at: anyMark ? null : (packageStats().recent[0] ?? null) };
     };
+    /** 第 75 批（S-4）：这台电脑导出过几份带当前律所根的恢复包（与 firmRootBackup 同一口径：没有任何标记的旧记录按生成过的恢复包份数算）。 */
+    const firmRootPackagedCount = (pem: string): number => {
+      const mine = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM audit_events WHERE action = 'recovery.firm_root_packaged' AND tenant_id = ? AND detail_hash = ?`, [identity.tenantId, firmRootMark(pem)])!.n;
+      if (mine > 0) return mine;
+      const anyMark = db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'recovery.firm_root_packaged' AND tenant_id = ? LIMIT 1`, [identity.tenantId]);
+      return anyMark ? 0 : packageStats().created;
+    };
+    // 第 75 批（V49，S-4）：持根上报——律所根签名证明“这台电脑握着律所根” + 导出份数（只有计数，不含内容）。不持有律所根的电脑不报
+    firmRootReportRef = () => {
+      let r: { publicKeyPem: string; privateKeyPem: string };
+      try {
+        r = getFirmRootPrivateKey(keysDir);
+      } catch {
+        return null;
+      }
+      const packaged = Math.min(999, firmRootPackagedCount(r.publicKeyPem));
+      return { packaged, sig: new SoftwareSigner(r.privateKeyPem).signSync(firmRootHeldBytes(identity.tenantId, device.deviceId, packaged)) };
+    };
+    /**
+     * 第 75 批（V49，S-3 方案 A）：开通“同事之间同步”前，持有律所根的这台电脑必须先导出过一份带律所根的整机恢复包——
+     * 同步一旦开通，续期要管理员签名、新电脑要律所根确认；律所根只在这台电脑上，丢了只能请中软“重置开通”。
+     * 只拦“开通”（含第二位管理员在持根电脑上确认开通）；续期不拦（拦了会让同步暂停）；不持根的管理员电脑查不到持根电脑的备份，不拦（运营控制台按持根上报提示）。
+     */
+    {
+      const enable = api["firm_policy.share_relay_enable"];
+      const status = api["firm_policy.share_relay_status"];
+      if (enable && status)
+        api["firm_policy.share_relay_enable"] = async (p, id) => {
+          const fr = firmRootBackup();
+          if (fr.held && !fr.packaged_at) {
+            // 不是管理员、中软还没部署共享通道、已开通：交给原流程如实回（别让“先导出”盖过真正的原因）
+            const st = (await status(p, id)) as { state?: string; can_manage?: boolean; relay_configured?: boolean } | null;
+            if (st?.state !== "allowed" && st?.can_manage !== false && st?.relay_configured !== false)
+              throw new DomainError("conflict", "开通同事之间同步前，请先在这台电脑上导出整机恢复包：律所根只在这台电脑上，这台电脑丢失或损坏后，全所将无法续期规则、无法确认新电脑。", 409, { reason: "firm_root_backup_required" });
+          }
+          return enable(p, id);
+        };
+    }
     api["recovery.create_package"] = (p) => {
       notRevoked();
       const target = String(p?.path ?? "");

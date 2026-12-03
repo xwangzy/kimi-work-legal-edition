@@ -162,6 +162,15 @@ export function firmBundleBytes(tid: string, rootPublicKeyPem: string, recoveryP
   return Buffer.from(`kwl-firm-bundle/1\n${canonicalJson({ tid, root_public_key_pem: rootPublicKeyPem, recovery_public_key_pem: recoveryPublicKeyPem })}`, "utf8");
 }
 
+/**
+ * 第 75 批（V49，S-4）：“这台电脑握着律所根”的证明——持根电脑随设备登记上报，由律所根私钥签名（控制面用已登记的根公钥核对）。
+ * 只有计数：packaged = 这台电脑上导出过几份带当前律所根的整机恢复包（本机记录）。不含任何事项、材料与密钥内容。
+ * 绑定租户与设备编号：别的电脑拿去重放，编号对不上。控制面据此数“律所根在几台电脑上、有没有离线备份”，运营控制台按它判律所根单点风险。
+ */
+export function firmRootHeldBytes(tid: string, deviceId: string, packaged: number): Buffer {
+  return Buffer.from(`kwl-firm-root-held/1\n${canonicalJson({ tid, device_id: deviceId, packaged })}`, "utf8");
+}
+
 export interface FirmBundle {
   recovery_public_key_pem: string;
   /** 律所根私钥对 firmBundleBytes 的签名（base64）。 */

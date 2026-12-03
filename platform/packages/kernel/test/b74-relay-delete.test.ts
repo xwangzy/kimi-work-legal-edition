@@ -16,7 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, exportRootBackup, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { relayCopyOf, RELAY_COPY_WHERE } from "../src/services/matter-lifecycle.ts";
 import { AI_SUBPROCESSORS, LEGACY_TEAM_NOTICE_VERSION, SHARE_SYNC_SERVICE, dataFlowsFor } from "../src/services/ai-authorization.ts";
@@ -44,6 +44,7 @@ before(async () => {
   assert.equal((await kB.inv("control_plane.sync")).report.ok, true);
   assert.equal((await kA.inv("control_plane.sync")).report.ok, true);
   // 团队版门限 1：A 一人开通同事之间同步
+  await exportRootBackup(kA);
   const en = await kA.inv("firm_policy.share_relay_enable");
   assert.equal(en.published, true, JSON.stringify(en));
   await cloud.feed.refresh();

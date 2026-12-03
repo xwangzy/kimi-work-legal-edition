@@ -209,6 +209,13 @@
 .sidebar-foot:focus:not(:focus-visible) { outline: none; }
 .team-policy-sec { display: flex; flex-direction: column; gap: var(--sp-3); }
 .team-policy-sec > .team-sec-title { margin: var(--sp-2) 0 0; }
+/*
+ * 第 75 批（V49，U-2；设计评分第四轮 c10-team-policy“策略卡标签列 / 取值列不对齐”）：下面“生效策略 / 许可 / 离线可用 / Kimi Work 服务”这张卡
+ * 与上面“同事之间同步 / 成员新电脑 / 律所根”用同一套两列（标签列 168px、列间距 --sp-5）——原来取值起点差 60px；团队页其余各卡（协作与离开等）同一套；
+ * 取值首行与标签同一基线（标签有 5px 上内边距，取值原来没有，标签比取值低 5px；起草表单首行是下拉框，不加）。
+ */
+.set-page .team-page .device-row { grid-template-columns: 168px minmax(0, 1fr); gap: var(--sp-5); }
+.set-page .team-page .device-row:not(.setting-row) > .device-k + :not(.pd-form) { padding-top: 5px; }
 
 /* 方法库 · 我的范本（评分 C17）：一句说明 + 有视觉锚点的空态（图标 + 标题 + 一行格式说明 + 主按钮） */
 .ft-lead { max-width: 720px; text-wrap: pretty; }

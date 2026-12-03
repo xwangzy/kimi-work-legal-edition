@@ -1797,14 +1797,14 @@ export const account = {
   // 第 63 批：手机号 + 短信验证码登录（同一个内核方法，结果与密码登录相同）
   loginByPhone: (phone: string, smsCode: string) => invoke<any>("account.login", { phone, sms_code: smsCode }),
   /** 第 71 批（V45）：这台已登记的电脑上重新登录——验证码发到这个账号绑定的手机号（不用再输手机号；应答里只有打码号）。 */
-  smsSendRelogin: () => invoke<{ ok: true; phone: string | null; resend_after_s: number; expires_in_s: number; code_length: number; dry_run?: true; debug_code?: string }>("account.sms_send", { purpose: "login", relogin: true }),
+  smsSendRelogin: () => invoke<{ ok: true; phone: string | null; resend_after_s: number; expires_in_s: number; code_length: number; dry_run?: true; debug_code?: string; delivery?: "unconfirmed" }>("account.sms_send", { purpose: "login", relogin: true }),
   /** 第 71 批：用上面发到绑定手机号的验证码重新登录（结果同 login）。 */
   loginRelogin: (smsCode: string) => invoke<any>("account.login", { relogin: true, sms_code: smsCode }),
   resetRequest: (email: string) => invoke<{ ok: boolean; channel: "email" | "admin"; message?: string }>("account.reset_request", { email }),
   resetConfirm: (email: string, code: string, password: string) => invoke<{ ok: true }>("account.reset_confirm", { email, code, password }),
   // 第 62 批：注册策略（旧云端回 legacy）、短信验证码、用手机号找回密码
   registrationMeta: () => invoke<RegistrationMeta>("account.registration_meta"),
-  smsSend: (phone: string, purpose: SmsPurpose) => invoke<{ ok: true; phone: string | null; resend_after_s: number; expires_in_s: number; code_length: number; dry_run?: true; debug_code?: string }>("account.sms_send", { phone, purpose }),
+  smsSend: (phone: string, purpose: SmsPurpose) => invoke<{ ok: true; phone: string | null; resend_after_s: number; expires_in_s: number; code_length: number; dry_run?: true; debug_code?: string; delivery?: "unconfirmed" }>("account.sms_send", { phone, purpose }),
   resetConfirmByPhone: (phone: string, code: string, password: string) => invoke<{ ok: true }>("account.reset_confirm", { phone, code, password }),
   // 第 63 批：绑定手机号（账号还没有手机号）；更换手机号另要当前密码。结果里的手机号已打码
   bindPhone: (o: { phone: string; sms_code: string; password?: string }) => invoke<{ ok: true; phone: string | null }>("account.bind_phone", o),

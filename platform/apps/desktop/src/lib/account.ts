@@ -215,6 +215,20 @@ export function maskPhoneTight(v: string): string {
 }
 
 /**
+ * 第 75 批（V49，O-2）：获取验证码之后验证码框下面那一句（注册、验证码登录、找回密码、绑定 / 更换手机号、重新登录共用）。
+ * - 测试环境（云端 dry-run）：直接给出验证码；
+ * - delivery = "unconfirmed"（短信平台没有及时回应，云端已保留这条验证码）：不说“发送失败”，说可能已发出、收到即可用、没收到稍后再试；
+ * - 其余：已发送到哪个号、几分钟内有效。
+ * phone 为 null 时不写号码（重新登录页上面已写了发到哪个号）。纯函数。
+ */
+export function smsSentHint(r: { phone?: string | null; expires_in_s?: number; dry_run?: true; debug_code?: string; delivery?: string }, phone: string | null): string {
+  if (r.dry_run && r.debug_code) return `测试环境：验证码是 ${r.debug_code}（正式环境会发到手机）`;
+  const mins = Math.max(1, Math.round((r.expires_in_s || 600) / 60));
+  if (r.delivery === "unconfirmed") return `短信平台没有及时回应，验证码可能已发出${phone ? `到 ${phone}` : ""}：收到即可用（${mins} 分钟内有效）；没收到请稍后重试`;
+  return `验证码已发送${phone ? `到 ${phone}` : ""}，${mins} 分钟内有效`;
+}
+
+/**
  * 第 71 批（V45）：称呼本人——“姓名（138****0000）”（登录以手机号为主，邮箱不一定认得）；没有手机号写姓名，再没有写邮箱。纯函数。
  */
 export function accountWho(o: { name?: string | null; phone?: string | null; email?: string | null } | null | undefined): string | null {
@@ -496,6 +510,17 @@ export interface AccountSession {
   idle_expires_at: string;
   client?: { version?: string | null; platform?: string | null } | null;
   current?: boolean;
+}
+
+/**
+ * 第 75 批（V49，U-2）：设置 → 账号的“仍有效的登录”只列上面“登录过的电脑”里没有的那些（网页上的登录等）——
+ * 电脑的登录状态、“让它退出登录”已在电脑列表里；原来同一台电脑上下各列一遍，两个按钮（“让它退出登录”“下线”）做同一件事。
+ * 旧云端（电脑不带登录状态 state，电脑列表里没有“让它退出登录”）照旧全列。纯函数。
+ */
+export function otherSessions(sessions: readonly AccountSession[], devices: readonly AccountDevice[]): AccountSession[] {
+  if (!devices.some((d) => typeof d.state === "string")) return [...sessions];
+  const listed = new Set(devices.map((d) => d.device_id));
+  return sessions.filter((s) => s.kind === "web" || !s.device_id || !listed.has(s.device_id));
 }
 
 /** “登录记录”一行：在哪儿登录、何时登录、最近活动、多久不用会自动退出。 */

@@ -63,10 +63,10 @@ import {
   type AccountPhone,
 } from "./accounts.ts";
 import { canonicalJson, signAlgOfPublicKey, verifyBytes, verifyDeviceCertificate, DEVICE_ID_PATTERN, type DeviceCertificate } from "@zr-legal/keys";
-import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
+import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsDeliveryUnknown, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
-import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated } from "./ops-customers.ts";
+import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, rootHolding, unseatedOf as customerUnseated } from "./ops-customers.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -77,6 +77,7 @@ import {
   claimSecretHash,
   expectedJoinDeviceId,
   firmBundleBytes,
+  firmRootHeldBytes,
   joinProofBytes,
   type FirmBundle,
   MEMBER_SLUG_PATTERN,
@@ -145,6 +146,11 @@ export interface DeviceRecord {
    * 1～20 个字（去首尾空白、连续空白并成一个，不含控制字符与方向控制符）；没起过为缺省。
    */
   name?: string;
+  /**
+   * 第 75 批（V49，S-4）：这台电脑上报“握着律所根”（律所根签名证明核过）与它导出过几份带律所根的恢复包（只有计数）、最近一次上报的日期。
+   * 没有 = 不持有，或客户端较旧（不上报）。运营控制台据此判律所根单点风险（只用计数，不含任何内容）。
+   */
+  root_held?: { packaged: number; seen_on: string };
 }
 
 export interface SeatRecord {
@@ -2721,6 +2727,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           return { revoked: !!d.revoked_at, issuer: certIssuerOf(d.cert), account: a ? { role: a.role, status: a.status } : null, cert_role: d.cert.role };
         }),
       ),
+      // 第 75 批（V49，S-4）：律所根在几台电脑上（没移除、上报了律所根签名证明的）与其中导出过的带律所根恢复包份数（最多的那台）；0 台 = 持根电脑还没上报（客户端较旧或没联网）
+      ...rootHolding([...t.devices.values()]),
     };
   };
   /** 第 71 批（B-8）：客户行与客户详情按权限裁剪——金额只给 billing.read，成员与电脑清单只给 account.read（与总览 overviewFor 同一规则） */
@@ -3991,7 +3999,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             const admins = live.filter((a) => a.role === "admin").sort((x, y) => x.created_at.localeCompare(y.created_at));
             const c = kindOf(t) === "personal" ? (mine[0] ?? null) : (admins[0] ?? null);
             // 第 74 批 FX10（M9 / M2）：另给律所根是否登记、要求账号登录、启用的管理员账号数、律所根确认过的在用管理员电脑台数
-            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length, no_ai: row.no_ai, accounts_required: row.accounts_required, root_enrolled: row.root_enrolled, admins_active: admins.length, admin_devices: row.admin_devices };
+            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length, no_ai: row.no_ai, accounts_required: row.accounts_required, root_enrolled: row.root_enrolled, admins_active: admins.length, admin_devices: row.admin_devices, root_holders: row.root_holders, root_packages: row.root_packages };
             const edition = customerEdition(row.kind, row.edition);
             return {
               ...trimTenantRow(row, who.perms),
@@ -4701,6 +4709,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 先落盘再等短信平台（等待期间别的请求失败回滚，不会把这条验证码与额度占用撤掉）
       persistNow();
       const r = await submailSendCode(creds, { to: phone, project: smsProject(sms, purpose)!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts);
+      // 第 75 批（V49，O-2）：超时 = 不知道发没发出（12-02 线上真实发生：律师收到了码，可码已被删、用不了）。验证码保留、
+      // 同号间隔与每日次数照常占用（不放宽），答复如实带 delivery: "unconfirmed"，律师端写“可能已发出，收到即可用；没收到请稍后重试”。
+      // 旧客户端不认这一项，按“已发送”显示倒计时与验证码框——收到的码同样能用。明确失败（赛邮云回了错误 / 连不上）才作废验证码
+      if (!r.ok && smsDeliveryUnknown(r.code)) {
+        logSms({ ...logBase, result: "unconfirmed", code: r.code, provider_code: r.provider_code });
+        persistNow();
+        return send(res, 200, { ...reply, delivery: "unconfirmed" });
+      }
       if (!r.ok) {
         reg.smsCodes.delete(rec.id);
         logSms({ ...logBase, result: "failed", code: r.code, provider_code: r.provider_code });
@@ -5419,6 +5435,15 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         // 第 56 批：按北京时间取日（原先按 UTC 取，北京时间 0～8 点报到会记成前一天）。全系统的“日”都是北京时间自然日（dayOf），时刻一律存 UTC ISO。
         const today = dayOf(now());
         if (rec.client_version !== v || rec.client_seen_on !== today) Object.assign(rec, { client_version: v, client_seen_on: today });
+        // 第 75 批（V49，S-4）：持根上报——律所根签名证明这台电脑握着律所根（绑定租户与设备编号），packaged = 导出过几份带律所根的恢复包。
+        // 证明不对的当没报；没报的（不持有，或客户端较旧）清掉旧记录。与版本号一样：份数变了或换了一天才改写
+        const fr = b.firm_root as { packaged?: unknown; sig?: unknown } | undefined;
+        const packaged =
+          fr && typeof fr === "object" && Number.isSafeInteger(fr.packaged) && (fr.packaged as number) >= 0 && (fr.packaged as number) <= 999 && typeof fr.sig === "string" && fr.sig.length <= 200 && verifyBytes(t.root_public_key_pem, firmRootHeldBytes(t.tid, cert.deviceId, fr.packaged as number), fr.sig)
+            ? (fr.packaged as number)
+            : null;
+        if (packaged === null) delete rec.root_held;
+        else if (rec.root_held?.packaged !== packaged || rec.root_held.seen_on !== today) rec.root_held = { packaged, seen_on: today };
       }
       // 席位：成员没有席位且许可内仍有余量时自动分配（G0；生产由管理员在控制台分配）
       if (!t.seatsByUser.has(cert.memberId) && cert.role !== "node") {
@@ -6495,7 +6520,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return !!masked && masked.endsWith(want);
   };
   /** 发重置短信给成员本人绑定的手机号（A3 R3：管理员拿不到明文）。dry-run 部署只记录、不回码。 */
-  const sendResetSmsTo = async (x: AccountRecord): Promise<{ phone_masked: string; expires_in_s: number; dry_run?: true }> => {
+  const sendResetSmsTo = async (x: AccountRecord): Promise<{ phone_masked: string; expires_in_s: number; dry_run?: true; delivery?: "unconfirmed" }> => {
     const pr = primaryOf(x);
     const phone = pr.phone ? openText(sealKey, pr.phone.sealed, `kwl-account-phone/1\n${pr.aid}`) : null;
     if (!phone) throw new CpError(409, "phone_unbound", "这名成员还没有绑定手机号：请让本人在登录页用“忘记密码”找回，或联系中软客服");
@@ -6518,6 +6543,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     persistNow();
     const r = await submailSendCode(creds, { to: phone, project: smsProject(sms, "reset")!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts);
+    // 第 75 批（O-2）：超时同律师端发码——保留验证码、如实说“可能已发出”
+    if (!r.ok && smsDeliveryUnknown(r.code)) {
+      logSms({ ...logBase, result: "unconfirmed", code: r.code, provider_code: r.provider_code });
+      persistNow();
+      return { ...reply, delivery: "unconfirmed" };
+    }
     if (!r.ok) {
       reg.smsCodes.delete(rec.id);
       logSms({ ...logBase, result: "failed", code: r.code, provider_code: r.provider_code });
@@ -6874,7 +6905,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         // 第 72 批（A3 R3）：不再把重置码明文给管理员——给成员本人绑定的手机号发找回密码的短信验证码（本人在登录页“忘记密码”里填）
         const r = await sendResetSmsTo(x);
         mark("account.reset_sms", x.aid);
-        return send(res, 200, { ok: true, channel: "sms", sent: true, ...r });
+        // 第 75 批（O-2）：短信平台超时时不说“已发送”（sent 不给），只给 delivery: "unconfirmed"
+        return send(res, 200, { ok: true, channel: "sms", ...(r.delivery === "unconfirmed" ? {} : { sent: true }), ...r });
       }
       // limits
       if ("quota_limit" in b) {

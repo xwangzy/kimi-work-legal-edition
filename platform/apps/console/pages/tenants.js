@@ -16,7 +16,7 @@ import * as api from "../api.js";
 import {
   accountBadge, alertList, can, canSupport, ctx, customerName, departedAt, deviceState, deviceTable, EDITION, editionOf, editionTag, factsOf, go, handoverCell, handoverOf, kindOf,
   LEAVE_ENABLE_TIP, LIMIT_SOURCE, NEED, NEED_GROUPS, needs, needsFrom, isNoAiPlan, isNoAiTenant, isTrialPlan, tipNeeds, todoNeeds, unpricedText, pageHead, PAUSED, pendingRow, periodText, ROLE, roleText, SEAT_NOTE, seatNote, inviteTable, setCrumbs, tenantBadge, unconfirmed,
-  SINGLE_ADMIN_DEVICE_TIP, UNSEATED_TIP, wsStatus, wsStatusCell,
+  rootRiskOf, SINGLE_ADMIN_DEVICE_TIP, UNSEATED_TIP, wsStatus, wsStatusCell,
 } from "../domain.js";
 import {
   add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
@@ -653,16 +653,22 @@ function subscriptionCard(t, o) {
   );
 }
 /**
- * 第 74 批 FX10（M2）：管理员电脑（只读状态，只用控制面的电脑登记）——由律所根确认过的在用管理员电脑台数；只有 1 台时写明后果与该提醒客户做什么。
+ * 第 74 批 FX10（M2）：管理员电脑（只读状态，只用控制面的电脑登记）——由律所根确认过的在用管理员电脑台数。
+ * 第 75 批（V49，S-4）：另写律所根在几台电脑上、导出过几份恢复包（持根电脑上报的计数）；律所根单点时写明后果与该提醒客户做什么（rootRiskOf）。
  * 旧云端没给 admin_devices、或还没开通（律所根未登记）时不显示。
  */
+const rootLine = (t) =>
+  Number(t.root_holders) > 0 ? `在 ${fmt.int(t.root_holders)} 台电脑上 · ${Number(t.root_packages) > 0 ? `已导出 ${fmt.int(t.root_packages)} 份整机恢复包` : "未导出过整机恢复包"}` : "持有律所根的电脑还没上报（客户端较旧或没联网），备份情况未知";
 const adminDevicesLine = (t) =>
   typeof t.admin_devices === "number" && t.root_enrolled
     ? h(
         "div",
         { class: "stack-sm", "data-anchor": "admin-devices" },
-        facts([["管理员电脑", h("span", { title: "由律所根确认过、没移除的管理员电脑（账号签发直接登记、还没被确认的不算）" }, `${fmt.int(t.admin_devices)} 台（律所根确认过）`)]]),
-        t.admin_devices === 1 ? h("div", { class: ["banner", "info"], role: "note" }, icon("info"), h("span", { class: "spacer" }, SINGLE_ADMIN_DEVICE_TIP)) : null,
+        facts([
+          ["管理员电脑", h("span", { title: "由律所根确认过、没移除的管理员电脑（账号签发直接登记、还没被确认的不算）" }, `${fmt.int(t.admin_devices)} 台（律所根确认过）`)],
+          ["律所根", h("span", { title: "持有律所根的电脑随同步上报（律所根签名证明）：在几台电脑上、导出过几份带律所根的整机恢复包；只有计数" }, rootLine(t))],
+        ]),
+        rootRiskOf(t) ? h("div", { class: ["banner", "info"], role: "note" }, icon("info"), h("span", { class: "spacer" }, SINGLE_ADMIN_DEVICE_TIP)) : null,
       )
     : null;
 /** 团队、律所版：负责人（有效管理员，点进用户详情）。个人版的“使用人”在关键数里，点进用户详情 */

@@ -254,7 +254,8 @@ function memberActions(m, reload) {
         }
       },
     });
-    if (r) after(r.dry_run ? `测试环境：只记录、不真发短信（${r.phone_masked ?? ""}）` : `已发到 ${r.phone_masked ?? "他的手机"}，${Math.round((Number(r.expires_in_s) || 600) / 60)} 分钟内有效`);
+    // 第 75 批（O-2）：短信平台超时（delivery = unconfirmed）不说“已发到”：可能已发出，本人收到即可用
+    if (r) after(r.dry_run ? `测试环境：只记录、不真发短信（${r.phone_masked ?? ""}）` : r.delivery === "unconfirmed" ? `短信平台没有及时回应，验证码可能已发到 ${r.phone_masked ?? "他的手机"}：本人收到即可用（${Math.round((Number(r.expires_in_s) || 600) / 60)} 分钟内有效）；没收到请稍后再发` : `已发到 ${r.phone_masked ?? "他的手机"}，${Math.round((Number(r.expires_in_s) || 600) / 60)} 分钟内有效`);
   };
   const limits = async () => {
     const r = await confirmAction({

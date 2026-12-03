@@ -530,7 +530,8 @@ const SMS_CODE = {
   sms_timeout: "发送超时",
   sms_network_error: "连不上赛邮云",
 };
-const SEND_RESULT = { sent: ["已发送", "ok"], dry_run: ["测试模式", "info"], failed: ["失败", "danger"] };
+// 第 75 批（O-2）：unconfirmed = 短信平台超时没答复、可能已发出（验证码保留，不算失败）
+const SEND_RESULT = { sent: ["已发送", "ok"], unconfirmed: ["未确认（可能已发出）", "warn"], dry_run: ["测试模式", "info"], failed: ["失败", "danger"] };
 const AUDIT_ACTION = {
   "registration.policy_update": "改注册策略",
   "sms.settings_update": "改短信设置",
@@ -713,6 +714,7 @@ function smsStats(rows) {
   const today = bjDay();
   const sum = (k) => rows.reduce((a, r) => a + cnt(r?.[k]), 0);
   const anyDry = rows.some((r) => cnt(r.dry_run) > 0);
+  const anyUnconfirmed = rows.some((r) => cnt(r.unconfirmed) > 0);
   const blockedCell = (obj) => {
     const n = blockedTotal(obj);
     return n ? `${fmt.int(n)}：${splitText(obj, SMS_CODE)}` : "0";
@@ -729,6 +731,7 @@ function smsStats(rows) {
         { key: "day", label: "日期", render: (r) => (r.day === today ? `${r.day}（今天）` : r.day) },
         { key: "sent", label: "已发送", num: true, value: (r) => cnt(r.sent), render: (r) => fmt.int(cnt(r.sent)) },
         anyDry ? { key: "dry_run", label: "测试模式", num: true, value: (r) => cnt(r.dry_run), render: (r) => fmt.int(cnt(r.dry_run)) } : null,
+        anyUnconfirmed ? { key: "unconfirmed", label: "未确认", num: true, value: (r) => cnt(r.unconfirmed), render: (r) => fmt.int(cnt(r.unconfirmed)), title: "短信平台超时没答复、可能已发出的次数（验证码保留，不算失败）" } : null,
         { key: "failed", label: "失败", num: true, value: (r) => cnt(r.failed), render: (r) => failedCell(r.failed) },
         { key: "by_purpose", label: "按用途", class: "wrap", sortable: false, render: (r) => splitText(r.by_purpose, PURPOSE, false) },
         { key: "fail_codes", label: "失败原因", class: "wrap", sortable: false, render: (r) => splitText(r.fail_codes, SMS_CODE) },
@@ -741,6 +744,7 @@ function smsStats(rows) {
             day: "7 天合计",
             sent: fmt.int(sum("sent")),
             dry_run: fmt.int(sum("dry_run")),
+            unconfirmed: fmt.int(sum("unconfirmed")),
             failed: failedCell(sum("failed")),
             by_purpose: splitText(sumSplit(rows, "by_purpose"), PURPOSE, false) ?? "—",
             fail_codes: splitText(sumSplit(rows, "fail_codes"), SMS_CODE) ?? "—",

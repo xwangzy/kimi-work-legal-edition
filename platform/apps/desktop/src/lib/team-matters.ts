@@ -490,6 +490,8 @@ const KERNEL_LAWYER_REASONS = new Set([
   "relay_claim_unsupported",
   "feed_stale",
   "sync_alert",
+  // 第 75 批（V49，S-3 方案 A）：持根电脑开通同事之间同步前须先导出整机恢复包（内核原句就是律师层的话）
+  "firm_root_backup_required",
 ]);
 /** 第 74 批：原句里带“换新密钥”（律师层允许的说法）的原因——兜底替换会把含“密钥”的原句换成通用失败句，这里直接给律师层原句。 */
 const DEPARTED_REASON_TEXT: Readonly<Record<string, string>> = {

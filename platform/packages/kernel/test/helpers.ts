@@ -60,6 +60,21 @@ export async function makeKernel(env: Record<string, string> = {}, slug = "test-
   return { kernel, dir, inv: (m, p) => kernel.invoke(m, p) };
 }
 
+/**
+ * 第 75 批（V49，S-3 方案 A）：持有律所根的电脑开通“同事之间同步”（含确认另一位管理员发起的开通）前，须先在这台电脑上导出整机恢复包。
+ * 既有用例核对的是同步本身，在开通前统一导出一份；不持根或已导出过的电脑什么也不做。返回是否导出了。
+ */
+export async function exportRootBackup(target: TestKernel["inv"] | { invoke: (m: string, p?: unknown) => Promise<unknown> } | { inv: TestKernel["inv"] }): Promise<boolean> {
+  const inv: TestKernel["inv"] =
+    typeof target === "function" ? target : "inv" in target ? target.inv : (m, p) => target.invoke(m, p) as Promise<any>;
+  const st = await inv("backup.status");
+  if (!st?.firm_root?.held || st.firm_root.packaged_at) return false;
+  const out = mkdtempSync(join(tmpdir(), "kwl-root-pkg-"));
+  const r = await inv("recovery.create_package", { path: join(out, "整机恢复包.kwr") });
+  if (!r?.includes_firm_root) throw new Error(`恢复包没带律所根：${JSON.stringify(r)}`);
+  return true;
+}
+
 export async function waitRun(inv: TestKernel["inv"], runId: string, timeoutMs = 60_000): Promise<{ run: any; artifacts: any[]; events: any[] }> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {

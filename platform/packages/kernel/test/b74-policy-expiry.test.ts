@@ -16,7 +16,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
-import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
+import { TEAM_BASIS, exportRootBackup, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { pendingSignatureOf, shareRelayManageReason, shareRelayReminderOf } from "../src/services/share-relay-policy.ts";
 
@@ -100,6 +100,7 @@ test("律所版：另一位管理员发起后，第二位管理员的 kernel.sta
   assert.equal((await invB("kernel.status")).share_relay_expiring, null);
 
   // A 发起开通（门限 2：等 B）
+  for (const x of [inv, invB]) await exportRootBackup(x); // 第 75 批 S-3A：持根电脑开通前先导出整机恢复包
   const e1 = await inv("firm_policy.share_relay_enable");
   assert.deepEqual([e1.published, e1.state, e1.signatures, e1.threshold], [false, "pending_second_signature", 1, 2], JSON.stringify(e1));
   const pB = await pendingOf(invB);
