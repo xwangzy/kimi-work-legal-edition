@@ -235,7 +235,7 @@ function draw(head, body, d, accs, reload, params) {
         // 第 75 批（A3 §4.6）：第 4 格“最近登录”改“最近使用”（有效使用），副文写最近登录；旧云端没有 usage 时照旧
         d.usage
           ? h("div", { class: "head-stat stat", title: `${USE_DEF}${d.usage.last_effective_at ? `。最近使用 ${fmt.full(d.usage.last_effective_at)}` : ""}${p.last_login_at ? `；最近登录 ${fmt.full(p.last_login_at)}` : ""}` }, h("span", { class: "stat-label" }, "最近使用"), h("span", { class: "stat-value num" }, d.usage.last_effective_at ? daysAgoText(d.usage.days_idle, d.usage.last_effective_at) : "从未使用"), h("span", { class: "stat-sub" }, `最近登录 ${p.last_login_at ? fmt.ago(p.last_login_at) : "从未"}`))
-          : h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
+          : h("div", { class: "head-stat stat" }, h("span", { class: "stat-label" }, "最近登录"), h("span", { class: "stat-value num" }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未登录"), h("span", { class: "stat-sub" }, `${fmt.int(sessions.length)} 个登录会话（桌面 ${sessions.filter((s) => s.kind === "desktop").length} · 网页 ${sessions.filter((s) => s.kind !== "desktop").length}）`)),
       ),
     ),
   );
