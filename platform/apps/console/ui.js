@@ -860,13 +860,62 @@ export function hbars(rows, { format = (v) => String(v), empty = "暂无数据",
 }
 /** 迷你折线（表格里的走势） */
 export function sparkline(values, { width = 88, height = 24, cls = "" } = {}) {
-  const v = values.map((x) => (Number.isFinite(Number(x)) ? Number(x) : 0));
+  // 第 75 批：开头的 null 是“那时还没有数据”（账本启用之前），不画成 0——从第一个有数的点画起
+  const known = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
+  const start = values.findIndex(known);
+  const v = (start < 0 ? [] : values.slice(start)).map((x) => (known(x) ? Number(x) : 0));
   const root = svg("svg", { class: `spark ${cls}`, width, height, viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
   if (v.length < 2) return root;
   const max = Math.max(...v, 1e-9);
   const pts = v.map((x, i) => `${((width - 2) * i) / (v.length - 1) + 1},${(height - 2 - ((height - 4) * x) / max).toFixed(1)}`);
   root.append(svg("polyline", { class: "spark-line", points: pts.join(" ") }));
   return root;
+}
+/** 北京时间日期串（YYYY-MM-DD）前后挪 n 天；不是日期串时原样返回 null */
+export function dayShift(day, n) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day ?? ""));
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+/** 两个北京时间日之间隔几天（b − a）；a 可以是时刻（按北京时间取日）；缺 = null */
+export function dayDiff(a, b = bjDay()) {
+  const da = typeof a === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a) ? a : validTime(a) === null ? null : bjDay(validTime(a));
+  if (!da || !/^\d{4}-\d{2}-\d{2}$/.test(String(b))) return null;
+  const ms = (s) => Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10)));
+  return Math.round((ms(b) - ms(da)) / 86400000);
+}
+/**
+ * 第 75 批（V49，A3 §4.4）：近 4 周每周是否用过的 4 个小圆点。weeks 是接口的 weeks4（下标 0 = 最早，3 = 含今天的近 7 日），
+ * 实心 = 那 7 天里至少有一天有效使用。缺数据（旧云端）不画，不画成 4 个空心（那会被读成“4 周都没用”）。
+ */
+export function weekDots(weeks) {
+  if (!Array.isArray(weeks) || !weeks.length) return null;
+  const n = weeks.length;
+  const name = (i) => (i === n - 1 ? "近 7 日" : i === n - 2 ? "再往前 7 天" : `${n - 1 - i} 周前`);
+  // null = 那 7 天在账本启用之前（无数据）：画成虚线圈、悬浮写“无数据”，不当成“没用”
+  const title = `近 ${n} 周（每 7 天一格，最右是含今天的近 7 日）：${weeks.map((b, i) => `${name(i)}${b === null || b === undefined ? "无数据（统计起算日之前）" : b ? "用过" : "没用"}`).join(" · ")}`;
+  return h("span", { class: "wdots", title, role: "img", "aria-label": title }, weeks.map((b) => h("span", { class: ["wdot", b === null || b === undefined ? "na" : b && "on"] })));
+}
+/**
+ * 近 12 周每周有效使用天数的点阵（A3 §4.6）：一格 = 一个滚动 7 日块（下标 n−1 = 含今天），颜色深浅 = 那 7 天用了几天。
+ * today（YYYY-MM-DD，接口给的北京时间“今天”）用来在悬浮里写每格的日期；没有就写“n 周前”。
+ */
+export function weekGrid(days, { today } = {}) {
+  if (!Array.isArray(days) || !days.length) return null;
+  const n = days.length;
+  const range = (i) => {
+    const end = today ? dayShift(today, -(n - 1 - i) * 7) : null;
+    return end ? `${dayShift(end, -6).slice(5)}～${end.slice(5)}` : i === n - 1 ? "近 7 日" : `${n - 1 - i} 周前`;
+  };
+  const lv = (d) => (!(d > 0) ? 0 : d === 1 ? 1 : d <= 3 ? 2 : d <= 5 ? 3 : 4);
+  return h(
+    "div",
+    { class: "wgrid", role: "img", "aria-label": `近 ${n} 周每周有效使用天数（从早到近）：${days.map((d) => (d === null || d === undefined ? "无数据" : fmt.int(d))).join("、")}` },
+    // null = 统计起算日（账本启用日）之前，无数据：另一种格子，不当成“没用”
+    h("div", { class: "wgrid-cells" }, days.map((d, i) => (d === null || d === undefined ? h("span", { class: "wcell na", title: `${range(i)}：无数据（统计起算日之前）` }) : h("span", { class: `wcell lv-${lv(Number(d))}`, title: `${range(i)}：${Number(d) > 0 ? `用了 ${fmt.int(d)} 天` : "没用"}` })))),
+    h("div", { class: "wgrid-axis" }, h("span", {}, `${n - 1} 周前`), h("span", {}, "近 7 日")),
+  );
 }
 /** 历史比例柱（每期一根，旧计量另标） */
 export function periodBars(history) {

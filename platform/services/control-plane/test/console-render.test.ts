@@ -266,7 +266,8 @@ test("本所 · 电脑：待确认共享的电脑能渲染出来（状态“待�
   const text = page.textContent;
   assert.doesNotMatch(text, /读不出来|读取失败|is not defined/, "整页不应是错误块");
   assert.match(text, /陈律师的 Mac · 第 1 台/, "派生名带“第 N 台”（编号没有 _D<n> 时第 1 台）");
-  assert.match(text, /陈律师的 Mac · 第 1 台陈律师macOS未上报版本刚刚待确认共享/, "账号签发钥登记的团队电脑：状态与筛选同一个说法“待确认共享”");
+  // 第 75 批（A3 §4.7）：“最近在线”一列只取报到日（last_seen_at = 客户端报到日），“调用或登录 刚刚”另起一行（原先同一列两种口径）
+  assert.match(text, /陈律师的 Mac · 第 1 台陈律师macOS未上报版本(今天|昨天|\d+ 天前|\d{4}-\d{2}-\d{2})调用或登录 刚刚待确认共享/, "账号签发钥登记的团队电脑：状态与筛选同一个说法“待确认共享”；最近在线按报到日，调用或登录另起一行");
   assert.match(text, /设置 → 团队 → 电脑待确认/, "状态次行写清去哪确认（与律师端路径一致）");
   assert.match(text, /待确认共享\s*1/, "筛选计数");
   assert.doesNotMatch(text, /dev_t_chen/, "设备编号不进主列");

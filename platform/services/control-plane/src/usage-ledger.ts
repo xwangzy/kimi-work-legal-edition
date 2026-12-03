@@ -459,4 +459,39 @@ export class UsageBook {
   get size(): number {
     return this.rows.length;
   }
+
+  /**
+   * 第 75 批（V49，A3 §3.7）：逐行遍历账本全部行——有目录读全部月份文件（按月份升序、行序），没有目录用内存里的行。
+   * 只给“客户活跃与留存”的人日索引重建用（activity.ts）；坏行跳过并计数。
+   */
+  forEachRow(cb: (r: UsageRow) => void): { months: string[]; rows: number; bad: number } {
+    let rows = 0;
+    let bad = 0;
+    if (!this.dir) {
+      for (const r of this.rows) (rows += 1, cb(r));
+      return { months: [...new Set(this.rows.map((r) => monthOfDay(r.day)))].sort(), rows, bad };
+    }
+    const files = existsSync(this.dir) ? readdirSync(this.dir).filter((f) => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort() : [];
+    const seen = new Set<string>();
+    for (const f of files) {
+      for (const line of readFileSync(join(this.dir, f), "utf8").split("\n")) {
+        if (!line) continue;
+        try {
+          const r = JSON.parse(line) as UsageRow;
+          if (!r || r.v !== 1 || typeof r.request_id !== "string" || typeof r.day !== "string" || seen.has(r.request_id)) continue;
+          seen.add(r.request_id);
+          rows += 1;
+          cb(r);
+        } catch {
+          bad += 1;
+        }
+      }
+    }
+    return { months: files.map((f) => f.slice(0, 7)), rows, bad };
+  }
+
+  /** 第 75 批：已载入内存的行（当月与上月及之后追加的；启动时补齐活跃索引、刷新“最近有效使用”时刻用）。 */
+  loadedRows(): readonly UsageRow[] {
+    return this.rows;
+  }
 }

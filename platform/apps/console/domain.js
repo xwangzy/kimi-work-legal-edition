@@ -4,7 +4,7 @@
  * 字段名照《运营接口契约》（research/2026-11-14-V19…/03-运营接口契约.md）与第 46 批契约 §3（research/2026-11-19-V20…/00-架构决策与接口契约.md），不自创。
  */
 import * as api from "./api.js";
-import { badge, btn, clear, confirmAction, dataTable, dot, fmt, h, mono, rowMenu, segmented, stateCell, toast } from "./ui.js";
+import { badge, bjDay, btn, clear, confirmAction, dataTable, dayDiff, dot, fmt, h, mono, rowMenu, segmented, sparkline, stateCell, toast, weekDots } from "./ui.js";
 
 /** 全局上下文：app.js 登录后填入 */
 export const ctx = {
@@ -309,6 +309,19 @@ export const wsKindOfTid = (tid, name) => ctx.tenants?.find((t) => t.tid === tid
 export const wsNameOf = (d) => ((d?.kind ?? wsKindOfTid(d?.tid, d?.tenant_name)) === "personal" ? "个人空间" : d?.tenant_name ?? d?.tid);
 /** 待确认共享（D-304）：状态格两行——主状态 + 灰字说明与下一步 */
 export const confirmCell = (d, hint) => h("span", { class: "cell-2" }, stateCell("待确认共享", "warn", CONFIRM_TIP), h("small", {}, hint ?? "确认后才能接收团队共享事项"));
+/**
+ * 第 75 批（V49，A3 §4.7）：电脑的“最近在线”只取一种口径——客户端报到的日子（last_seen_on，只到日；客户端每 30 秒同步一次，
+ * 关窗不退出也算，不表示在用）。原先这一列有 last_active_at（这台电脑最近一次调用 AI 或在上面登录）时取它、否则取报到日，
+ * 同一列两种口径；现在报到日在主行，“调用或登录”另起一行写明。
+ */
+export const DEVICE_SEEN_TIP = "最近在线：客户端最近一次连上云端的日子（后台每 30 秒同步，只到日；挂着客户端也算，不表示在用）。第二行“调用或登录”：这台电脑最近一次调用 AI（含没成功的）或在上面登录的时刻";
+export const deviceSeenCell = (seenOn, activeAt) =>
+  h(
+    "div",
+    { class: "cell-2" },
+    seenOn ? h("span", { title: `客户端报到：${seenOn}` }, fmt.ago(seenOn)) : h("span", { class: "muted" }, "从未在线"),
+    activeAt ? h("small", { title: `这台电脑最近一次调用 AI 或在上面登录：${fmt.full(activeAt)}` }, `调用或登录 ${fmt.ago(activeAt)}`) : null,
+  );
 export function deviceTable(rows, { state, after, showTenant = true, showMember = true, empty, onRow, memberLabel = "成员", team = false, confirmHint } = {}) {
   const isTeam = typeof team === "function" ? team : () => !!team;
   // 第 72 批（D-306）：行与“成员”列进用户详情（一个人）；用户详情按工作空间分组列电脑
@@ -320,7 +333,7 @@ export function deviceTable(rows, { state, after, showTenant = true, showMember 
     showTenant ? { key: "tenant_name", label: "工作空间", value: (d) => wsNameOf(d), render: (d) => h("button", { type: "button", class: "link plain", title: `打开${wsNameOf(d) === "个人空间" ? "个人空间" : "组织"}详情`, onclick: () => go(`ops/tenants/${encodeURIComponent(d.tid)}`) }, wsNameOf(d)) } : null,
     { key: "platform", label: "系统", value: (d) => platformText(d.platform) },
     { key: "client_version", label: "客户端", render: (d) => (d.pending ? h("span", { class: "muted" }, "—") : d.client_version && d.client_version !== "legacy" ? h("span", {}, d.client_version) : h("span", { class: "muted" }, versionText(d.client_version))) },
-    { key: "last_seen_on", label: "最近在线", value: (d) => d.last_seen_on ?? "", render: (d) => (d.pending ? h("span", { class: "muted" }, "—") : d.last_active_at ? h("span", { title: fmt.full(d.last_active_at) }, fmt.ago(d.last_active_at)) : h("span", { title: fmt.full(d.last_seen_on) }, d.last_seen_on ? fmt.ago(d.last_seen_on) : "从未在线")) },
+    { key: "last_seen_on", label: "最近在线", title: DEVICE_SEEN_TIP, value: (d) => d.last_seen_on ?? "", render: (d) => (d.pending ? h("span", { class: "muted" }, "—") : deviceSeenCell(d.last_seen_on, d.last_active_at)) },
     { key: "state", label: "状态", value: (d) => ({ pending: 0, signed_in: 1, signed_out: 2, revoked: 3 })[deviceState(d)], render: (d) => (isTeam(d) && unconfirmed(d) ? confirmCell(d, confirmHint) : deviceStateCell(d)) },
     anyFlag ? { key: "flags", label: "标记", value: (d) => (d.flags ?? []).length, render: (d) => (shownFlags(d).length ? h("span", { class: "badges" }, shownFlags(d).map((f) => flagBadge(f, d))) : "") } : null,
     { key: "_act", label: "", sortable: false, class: "act", render: (d) => rowMenu(deviceActions(d, after), { aria: `操作：${deviceLabel(d)}` }) },
@@ -469,13 +482,24 @@ export const NEED = {
   no_admin: { label: "没有管理员", text: () => "已开通但没有管理员账号", hint: "律所根已登记，却没有任何启用的管理员账号：负责人登不进来管理，新电脑没人确认。在“订阅与账单 → 开通”处理（重置开通，或启用停用的管理员）", tab: "subscription", anchor: "activation", act: "去开通栏处理", group: "noadmin", tone: "danger" },
   // 律所根单点（第 74 批 FX10 起的代码名；第 75 批 S-4 改按律所根持有台数判）：count = 1 已上报未备份，null = 备份情况未知（只作提示）
   single_admin_device: { label: "律所根未备份", text: (n) => (n === 1 ? "律所根只在一台电脑上，未导出恢复包" : "律所根只在一台电脑上，备份情况未知"), hint: SINGLE_ADMIN_DEVICE_TIP, showHint: true, tab: "devices", act: "去看电脑", group: null, tone: "info" },
+  // 第 75 批（V49，A3 §4.1）：使用类（控制面 /v1/ops/customers 的 needs 新代码；客户详情由 usage 在本页推，见 usageNeedsFrom）。
+  // 阈值（未激活 3 天、沉睡 14 天、席位闲置与下滑 50%、续费风险 30 天）为本批缺省、待拍板，由控制面判定；这里只管说法与动作
+  not_activated: { label: "未激活", usage: true, text: (n, t) => `${n > 0 ? `开通 ${n} 天，` : ""}${kindOf(t) === "personal" ? "还没用过 AI" : "还没有成员用过 AI"}`, hint: (t) => (kindOf(t) === "personal" ? "客服回访：帮他在电脑上登录，带做第一次问答或示例任务" : "客户成功带负责人做第一次问答或示例任务；“成员使用”里看谁还没在电脑上登录"), tab: null, group: "unused", tone: "warn" },
+  dormant: { label: "沉睡", usage: true, text: (n, t) => (n > 0 ? `${n} 天${kindOf(t) === "personal" ? "没用 AI" : "没有成员用 AI"}` : "近 14 天没人用 AI"), hint: "唤醒回访：问卡点（额度、效果、换电脑）", tab: null, group: "dormant", tone: "warn" },
+  declining: { label: "使用下滑", usage: true, text: (_n, t) => (kindOf(t) === "personal" ? "近 2 周用得不到之前的一半" : "近 2 周在用的成员不到之前的一半"), hint: "回访负责人：是否遇到问题，或换了别的工具", tab: null, group: null, tone: "info" },
+  seats_idle: { label: "席位闲置", usage: true, text: (n, t) => `近 30 日只有 ${fmt.int(n)} 人在用（共 ${fmt.int(t?.seats)} 席）`, hint: "给没在用的成员做培训，或续订时调整席位数", tab: "members", act: "去看成员与席位", group: null, tone: "info" },
+  renewal_risk: { label: "续费风险", usage: true, text: (n) => (n > 0 ? `${n} 天后到期，且没在用或用得少` : "已到期或今天到期，且没在用或用得少"), hint: "续费前优先跟进：先弄清没在用的原因（看“成员使用”）", tab: "subscription", act: "去看订阅", group: "renewal", tone: "danger" },
 };
-/** 列表页一排信号（顺序即重要程度） */
+/** 列表页一排信号（顺序即重要程度）；第 5 项 true = 使用类（旧云端没有使用数据时不出，免得显示成假 0） */
 export const NEED_GROUPS = [
   ["paused", "AI 已暂停", "danger", "额度用完或到上限"],
   // 第 74 批 FX10（M9）：卡死律所的恢复入口原先只在详情页，运营发现不了
   ["noadmin", "没有管理员", "danger", "已开通、无管理员账号"],
+  // 第 75 批（A3 §4.3）：续费风险排在最前（续费前优先跟进）；未激活、沉睡与首页同口径
+  ["renewal", "续费风险", "danger", "快到期且没在用或用得少", true],
   ["activation", "待开通", "warn", "团队 / 律所版还没完成开通"],
+  ["unused", "未激活", "warn", "开通 3 天以上没人用过 AI", true],
+  ["dormant", "沉睡", "warn", "曾用过、近 14 天没人用", true],
   ["seats", "席位不够", "warn", "有成员用不了 AI"],
   ["devices", "电脑待批准", "warn", "等团队管理员批准"],
   ["alerts", "告警未确认", "warn", "看过后确认"],
@@ -551,10 +575,12 @@ export function needsFrom(f, now = Date.now()) {
     const risk = rootRiskOf(f);
     if (risk) push("single_admin_device", "info", risk === "none" ? 1 : null);
   }
+  // 第 75 批：事实里带了客户的使用摘要（新云端的客户行 usage，或客户详情另读的 /activity）才判使用类；旧云端没有就不判（不当成“没在用”）
+  if (f.usage) out.push(...usageNeedsFrom(f, now));
   return out;
 }
 /** 客户行（/v1/ops/tenants 或 /v1/ops/customers）→ needsFrom 的事实；云端给了的数（待批准、锁定、开通码）照用 */
-export const factsOf = (t, extra = {}) => ({ kind: kindOf(t), status: t.status, created_via: t.created_via ?? "ops", paused: t.paused ?? null, alerts_open: Number(t.alerts_open) || 0, subscription_until: t.subscription_until, seats: Number(t.seats) || 0, seats_used: Number(t.seats_used) || 0, member_count: Number(t.member_count ?? t.accounts) || 0, pending_joins: Number(t.pending_joins) || 0, locked_members: Number(t.locked_members) || 0, founder_codes_open: Number(t.founder_codes_open) || 0, no_ai: t.no_ai === true || t.plan?.id === "no-ai", accounts_required: t.accounts_required === true, root_enrolled: t.root_enrolled === true, ...(typeof t.admins_active === "number" ? { admins_active: t.admins_active } : {}), ...(typeof t.admin_devices === "number" ? { admin_devices: t.admin_devices } : {}), ...(typeof t.root_holders === "number" ? { root_holders: t.root_holders, root_packages: Number(t.root_packages) || 0 } : {}), ...extra });
+export const factsOf = (t, extra = {}) => ({ kind: kindOf(t), status: t.status, created_via: t.created_via ?? "ops", paused: t.paused ?? null, alerts_open: Number(t.alerts_open) || 0, subscription_until: t.subscription_until, seats: Number(t.seats) || 0, seats_used: Number(t.seats_used) || 0, member_count: Number(t.member_count ?? t.accounts) || 0, pending_joins: Number(t.pending_joins) || 0, locked_members: Number(t.locked_members) || 0, founder_codes_open: Number(t.founder_codes_open) || 0, no_ai: t.no_ai === true || t.plan?.id === "no-ai", accounts_required: t.accounts_required === true, root_enrolled: t.root_enrolled === true, ...(typeof t.admins_active === "number" ? { admins_active: t.admins_active } : {}), ...(typeof t.admin_devices === "number" ? { admin_devices: t.admin_devices } : {}), ...(typeof t.root_holders === "number" ? { root_holders: t.root_holders, root_packages: Number(t.root_packages) || 0 } : {}), ...(t.usage && typeof t.usage === "object" ? { usage: t.usage } : {}), ...extra });
 /** 交接状态（D-316 占位）：已离开 / n 个事项未交接 / 已交接 / 不知道（没上报） */
 export function handoverCell(m) {
   const left = departedAt(m);
@@ -565,4 +591,166 @@ export function handoverCell(m) {
   if (!x && gone) return h("span", { class: "cell-2" }, stateCell("已离开团队", "neutral"), h("small", {}, (m?.disabled_kind ?? m?.acc?.disabled_kind) === "left" ? "本人退出 · 交接计数未上报" : "被移出 · 交接计数未上报"));
   if (!x || x.unknown) return h("span", { class: "muted", title: "他的电脑还没上报交接计数（旧客户端或长期离线）：不知道他还有没有未交接的事项" }, "未上报");
   return x.pending ? stateCell(`${x.pending} 个事项未交接`, "warn", `唯一负责人的团队共享事项 ${x.lead} 个，作为同步控制成员的 ${x.ctrl} 个`) : stateCell("没有未交接的事项", "ok");
+}
+
+// ─── 第 75 批（V49，A3）：客户活跃与留存——使用标签、一句话、“自某日起” ─────────────────
+// 口径（本批缺省、待拍板，可改）：有效使用 = 网关用量账本里某人某北京时间日至少一行有效计量行（结果成功、上游真实用量、非中断、非内部租户）；
+// 激活 = 注册后 7 日内首次有效使用；沉睡 14 天、长期不活跃 30 天、席位闲置与下滑按 50%。判定都在控制面，这里只管说法、色调与退化。
+const isNum = (n) => n !== null && n !== undefined && n !== "" && Number.isFinite(Number(n));
+/** 就近可见的口径说明（悬停 title 或小字） */
+export const USE_DEF = "在用 = 当天至少一次由本人发起、真实模型成功作答的问答或任务；登录、挂着客户端不算";
+export const ONLINE_DEF = "在线 = 客户端在跑、连得上云端（后台每 30 秒同步、每 2 分钟核对一次登录）；不表示在用";
+export const SESSION_SEEN_TIP = "客户端每 2 分钟核对一次，表示在线，不表示在用";
+/** 人 / 成员的使用标签：[文字, 缺省色调]；控制面给了 tone 用它 */
+export const PERSON_USE = { not_activated: ["未激活", "warn"], new: ["新激活", "accent"], dormant: ["沉睡", "warn"], declining: ["下滑", "warn"], habit: ["习惯形成", "ok"], occasional: ["偶尔使用", "neutral"] };
+/** 每个标签对应的运营动作（A3 §4.1） */
+export const PERSON_USE_ACT = {
+  not_activated: "客服回访：还没在电脑上登录的，帮装客户端、登录；已登录的，带做第一次问答或示例任务",
+  new: "关注第一个任务是否完成；第 2 周没回来就回访",
+  dormant: "唤醒回访，问卡点（额度、效果、换电脑）",
+  declining: "回访：是否遇到问题，或换了别的工具",
+  habit: "无需动作；可作案例、邀请推荐",
+  occasional: "低优先级，月度触达",
+};
+/** 客户（订阅）的使用标签 */
+export const CUSTOMER_USE = { internal: ["内部", "neutral"], not_activated: ["未激活", "warn"], new: ["新激活", "accent"], dormant: ["沉睡", "warn"], declining: ["下滑", "warn"], stable: ["稳定使用", "ok"] };
+const TONES = new Set(["ok", "warn", "danger", "info", "neutral", "accent"]);
+const toneOf = (u, dflt) => (TONES.has(u?.tone) ? u.tone : dflt);
+/** 人：标签文字与色调；沉睡满 30 天叫“长期不活跃”（danger） */
+export function personUseLabel(u) {
+  if (!u?.label) return null;
+  const [text, tone] = PERSON_USE[u.label] ?? [String(u.label), "neutral"];
+  return u.label === "dormant" && u.long_inactive ? ["长期不活跃", toneOf(u, "danger")] : [text, toneOf(u, tone)];
+}
+export const personUseBadge = (u) => ((l) => (l ? badge(l[0], l[1], PERSON_USE_ACT[u.label] ? `${PERSON_USE_ACT[u.label]}。${USE_DEF}` : USE_DEF) : null))(personUseLabel(u));
+/** 附加小标“只用问答”：近 30 日有效使用 ≥ 3 天且全是问答 */
+export const qaOnlyTag = (u) => (u?.qa_only ? h("span", { class: "kind-tag info", title: "近 30 日用过 3 天以上，全是问答、没用过任务：可引导试一个任务（任务才是价值主体）" }, "只用问答") : null);
+/** 所在客户标了内部 / 测试：不进任何计数 */
+export const internalTag = (u) => (u?.internal ? h("span", { class: "kind-tag neutral", title: "所在客户标了内部 / 测试：不计入活跃、激活、留存统计" }, "内部") : null);
+const md = (iso) => (fmt.date(iso) === "—" ? "—" : fmt.date(iso).slice(5));
+/** 几天前：有 days_idle 按北京时间日说（与标签同一口径）；没有就按时刻说 */
+export const daysAgoText = (days, iso) => (isNum(days) ? (Number(days) <= 0 ? "今天" : Number(days) === 1 ? "昨天" : Number(days) < 45 ? `${Number(days)} 天前` : fmt.date(iso)) : iso ? fmt.ago(iso) : "—");
+/**
+ * 人 / 成员的一句话（列表副文，A3 §4.1）：“23 天没用（上次 11-10）”“已登录客户端，还没用过 AI”“近 4 周每周都在用，近 30 日 14 天”。
+ * o.weekly = 近 12 周每周天数（用户详情才有），用来写“近 2 周每周 1 天，之前每周 4 天”；o.today = 接口给的北京时间今天。
+ */
+export function personUseLine(u, o = {}) {
+  if (!u?.label) return null;
+  const today = o.today ?? bjDay();
+  const d30 = isNum(u.days_30) ? `近 30 日 ${Number(u.days_30)} 天` : null;
+  switch (u.label) {
+    case "not_activated": {
+      const n = dayDiff(u.registered_at, today);
+      const reg = n === null ? "" : n <= 0 ? "今天注册，" : `注册 ${n} 天，`;
+      return u.not_activated_kind === "desktop_no_use" ? "已登录客户端，还没用过 AI" : u.not_activated_kind === "no_desktop" ? `${reg}还没在电脑上登录` : `${reg}还没用过 AI`;
+    }
+    case "new":
+      return `${u.approx_first ? "约 " : ""}${md(u.first_effective_at)} 第一次使用${isNum(u.days_30) ? `，已用 ${Number(u.days_30)} 天` : ""}`;
+    case "dormant":
+      return isNum(u.days_idle) ? `${Number(u.days_idle)} 天没用（上次 ${md(u.last_effective_at)}）` : `很久没用（上次 ${md(u.last_effective_at)}）`;
+    case "declining": {
+      const w = Array.isArray(o.weekly) ? o.weekly.map((x) => Number(x) || 0) : null;
+      if (w && w.length >= 6) {
+        const k = w.length;
+        const recent = (w[k - 1] + w[k - 2]) / 2;
+        const before = (w[k - 3] + w[k - 4] + w[k - 5] + w[k - 6]) / 4;
+        return `近 2 周每周 ${fmt.num(recent, 1)} 天，之前每周 ${fmt.num(before, 1)} 天`;
+      }
+      return [isNum(u.days_7) ? `近 7 日 ${Number(u.days_7)} 天` : null, d30, "比之前少"].filter(Boolean).join("，");
+    }
+    case "habit": {
+      const wk = Array.isArray(u.weeks4) ? u.weeks4 : [];
+      return [wk.length && wk.every(Boolean) ? "近 4 周每周都在用" : wk.length ? `近 4 周 ${wk.filter(Boolean).length} 周在用` : null, d30].filter(Boolean).join("，");
+    }
+    default:
+      return d30 ?? "—";
+  }
+}
+/** 客户：标签文字与色调 */
+export const customerUseLabel = (u) => ((x) => (x ? [x[0], toneOf(u, x[1])] : null))(u?.label ? CUSTOMER_USE[u.label] ?? [String(u.label), "neutral"] : null);
+/**
+ * 客户的一句话（A3 §4.3）：团队“近 30 日 3/5 席在用”，个人版“近 30 日 12 天”；未激活“开通 5 天，还没有成员用过 AI”；沉睡“23 天没人用（上次 11-10）”。
+ */
+export function customerUseLine(u, t, o = {}) {
+  if (!u?.label) return null;
+  const today = o.today ?? bjDay();
+  const personal = editionOf(t) === "personal";
+  const seats = Number(t?.seats) || 0;
+  const seatUse = !personal && isNum(u.active_seated_30d) && seats > 0 ? `近 30 日 ${Number(u.active_seated_30d)}/${seats} 席在用` : !personal && isNum(u.active_members_30d) ? `近 30 日 ${Number(u.active_members_30d)} 人在用` : null;
+  const days = personal && isNum(u.days_30) ? `近 30 日 ${Number(u.days_30)} 天` : null;
+  switch (u.label) {
+    case "internal":
+      return "内部 / 测试客户：不计入使用统计";
+    case "not_activated": {
+      const n = u.opened_at ? dayDiff(u.opened_at, today) : null;
+      if (n === null) return personal ? "还没在电脑上登录，没用过 AI" : "还没在电脑上开通，没人用过 AI";
+      return `${n <= 0 ? "今天开通" : `开通 ${n} 天`}，${personal ? "还没用过 AI" : "还没有成员用过 AI"}`;
+    }
+    case "dormant":
+      return `${isNum(u.days_idle) ? `${Number(u.days_idle)} 天` : "很久"}${personal ? "没用" : "没人用"}（上次 ${md(u.last_effective_at)}）`;
+    case "new":
+      return [`${md(u.first_effective_at)} 第一次使用`, seatUse ?? (personal && isNum(u.days_30) ? `已用 ${Number(u.days_30)} 天` : null)].filter(Boolean).join("，");
+    case "declining":
+      return personal ? [days, "比之前少"].filter(Boolean).join("，") : `在用的人变少：近 7 日 ${fmt.int(u.active_members_7d)} 人 · 近 30 日 ${fmt.int(u.active_members_30d)} 人`;
+    default:
+      return seatUse ?? days ?? "—";
+  }
+}
+/** “自某日起”：有效使用从用量账本启用之日起统计（更早的不可回填，不显示成 0） */
+export const sinceLedger = (cov) => (cov?.ledger_since ? `有效使用自 ${cov.ledger_since} 起统计（用量账本启用之日）` : null);
+/** 任务与交付数只来自新版客户端上报（历史不补报） */
+export const sinceEvents = (since) => (since ? `任务与交付数自 ${since} 起（新版客户端上报）` : "任务与交付数来自客户端上报：还没收到过（旧版客户端不上报，或上报没送到云端）");
+/** 客户的“使用”格：标签 + 续费风险 / 席位闲置小标 + 12 周小趋势；副文一句话；悬浮最近使用、首个有效使用日 */
+export function customerUseCell(t, o = {}) {
+  const u = t?.usage;
+  if (!u?.label) return h("span", { class: "muted", title: "云端版本较旧：还没有使用统计" }, "—");
+  const [text, tone] = customerUseLabel(u);
+  const tip = [u.last_effective_at ? `最近使用 ${fmt.full(u.last_effective_at)}` : "还没有有效使用", u.first_effective_at ? `首个有效使用 ${fmt.date(u.first_effective_at)}` : null, sinceLedger(o.coverage), USE_DEF].filter(Boolean).join("；");
+  const trend = u.label !== "internal" && u.label !== "not_activated" && Array.isArray(u.weekly_active) && u.weekly_active.length > 1 ? h("span", { class: "use-spark", title: `近 12 周${editionOf(t) === "personal" ? "每周使用天数" : "每周在用成员数"}：${u.weekly_active.map((x) => fmt.int(x)).join("、")}` }, sparkline(u.weekly_active, { width: 56, height: 16 })) : null;
+  return h(
+    "div",
+    { class: "cell-2 use-cell", title: tip },
+    h("span", { class: "use-line" }, badge(text, tone), u.renewal_risk ? h("span", { class: "kind-tag danger" }, "续费风险") : null, u.seats_idle ? h("span", { class: "kind-tag neutral" }, "席位闲置") : null, trend),
+    h("small", {}, customerUseLine(u, t, o)),
+  );
+}
+/** 人 / 成员的“最近使用”格：从未使用写“从未使用”（不写 0 天）；悬浮里给最近登录 */
+export function lastUseCell(u, o = {}) {
+  const login = o.lastLogin === undefined ? null : `最近登录 ${o.lastLogin ? fmt.full(o.lastLogin) : "从未"}`;
+  if (!u?.last_effective_at) return h("span", { class: "muted", title: [o.coverage?.ledger_since ? `自 ${o.coverage.ledger_since} 起没有有效使用` : "没有有效使用记录", login, USE_DEF].filter(Boolean).join("；") }, o.never ?? "从未使用");
+  // 成员行（/activity 的 members）不带 days_idle：按北京时间日补算，与标签同一口径（不说“3 小时前”）
+  const idle = isNum(u.days_idle) ? u.days_idle : dayDiff(u.last_effective_at, o.today ?? bjDay());
+  return h("span", { title: [`最近使用 ${fmt.full(u.last_effective_at)}`, login, USE_DEF].filter(Boolean).join("；") }, daysAgoText(idle, u.last_effective_at));
+}
+/** 人 / 成员的“使用”格：标签 + 只用问答 + 4 个小圆点；副文一句话 */
+export function personUseCell(u, o = {}) {
+  if (!u?.label) return h("span", { class: "muted", title: "云端版本较旧：还没有使用统计" }, "—");
+  return h(
+    "div",
+    { class: "cell-2 use-cell", title: o.title },
+    h("span", { class: "use-line" }, personUseBadge(u), qaOnlyTag(u), internalTag(u), u.label === "not_activated" ? null : weekDots(u.weeks4)),
+    h("small", {}, personUseLine(u, o)),
+  );
+}
+/** 排序：要跟进的在前（长期不活跃、沉睡、未激活、下滑），习惯形成在后 */
+export const personUseRank = (u) => (!u?.label ? 9 : u.label === "dormant" ? (u.long_inactive ? 0 : 1) : ({ not_activated: 2, declining: 3, new: 4, occasional: 5, habit: 6 })[u.label] ?? 7);
+/**
+ * 客户的使用类“要处理的事”（与控制面 /v1/ops/customers 的 needs 同一规则，契约二）：客户详情接口不带 needs，由 /activity 的 usage 在本页推。
+ *   未激活（开通 ≥ 3 天、状态正常，count = 开通天数）、沉睡（count = 未活跃天数）、下滑（info）、席位闲置（info，count = 近 30 日在用持席人数）、
+ *   续费风险（danger，count = 距到期天数，已到期为 0）；内部客户、已终止的不判。
+ */
+export function usageNeedsFrom(f, now = Date.now()) {
+  const u = f?.usage;
+  const out = [];
+  if (!u?.label || u.internal || u.label === "internal" || f.status === "terminated") return out;
+  const opened = u.opened_at ? dayDiff(u.opened_at, bjDay(now)) : null;
+  if (u.label === "not_activated" && f.status === "active" && opened !== null && opened >= 3) out.push({ code: "not_activated", level: "warn", count: opened });
+  if (u.label === "dormant") out.push({ code: "dormant", level: "warn", count: isNum(u.days_idle) ? Number(u.days_idle) : null });
+  if (u.label === "declining") out.push({ code: "declining", level: "info", count: null });
+  if (u.seats_idle) out.push({ code: "seats_idle", level: "info", count: isNum(u.active_seated_30d) ? Number(u.active_seated_30d) : null });
+  if (u.renewal_risk) {
+    const left = Date.parse(f.subscription_until) - now;
+    out.push({ code: "renewal_risk", level: "danger", count: Number.isFinite(left) ? Math.max(0, Math.ceil(left / 86_400_000)) : null });
+  }
+  return out;
 }

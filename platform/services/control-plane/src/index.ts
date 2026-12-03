@@ -12,5 +12,6 @@ export * from "./billing.ts";
 export * from "./routing.ts";
 export * from "./accounts.ts";
 export * from "./usage-ledger.ts";
+export * from "./activity.ts";
 export * from "./rbac.ts";
 export * from "./staff.ts";

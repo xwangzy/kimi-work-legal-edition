@@ -1053,3 +1053,41 @@ details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
 /* 用户详情：工作空间名是链接（评审 O13） */
 .tbl .link.ws-link { font-size: inherit; font-weight: 500; }
 .tbl .link.ws-link .icon { width: 13px; height: 13px; }
+
+/* ─── 第 75 批（V49，A3）：使用标签、4 周圆点、12 周点阵、“使用与留存”面板、上手漏斗——只用令牌，不另起色板 ─── */
+.kind-tag.info { color: var(--status-info-text); background: var(--status-info-bg); }
+.kind-tag.danger { color: var(--status-danger-text); background: var(--status-danger-bg); }
+.use-cell .use-line { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.use-cell .use-line .kind-tag { margin-left: 0; }
+.use-spark { display: inline-flex; align-items: center; }
+.wdots { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; }
+.wdot { width: 7px; height: 7px; border-radius: var(--r-full); border: 1px solid var(--border-strong); background: transparent; flex: none; }
+.wdot.on { background: var(--accent); border-color: var(--accent); }
+.wdot.na { border-style: dashed; opacity: 0.5; }
+.wgrid { display: inline-flex; flex-direction: column; gap: 4px; }
+.wgrid-cells { display: grid; grid-auto-flow: column; grid-auto-columns: 14px; gap: 3px; }
+.wcell { width: 14px; height: 14px; border-radius: var(--r-xs); background: var(--bg-muted); }
+.wcell.lv-1, .wcell.lv-2, .wcell.lv-3, .wcell.lv-4 { background: var(--accent); }
+.wcell.na { background: transparent; border: 1px dashed var(--border-strong); opacity: 0.6; }
+.wcell.lv-1 { opacity: 0.3; }
+.wcell.lv-2 { opacity: 0.5; }
+.wcell.lv-3 { opacity: 0.75; }
+.wgrid-axis { display: flex; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-meta); color: var(--text-secondary); }
+.use-hero { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+.use-hero .stat { box-shadow: none; padding: 0; }
+.use-lines { list-style: none; margin: var(--sp-3) 0 0; padding: var(--sp-3) 0 0; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-caption); color: var(--text-secondary); }
+.use-lines li { display: flex; justify-content: space-between; gap: var(--sp-3); }
+.use-lines b { color: var(--text-strong); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.use-def { margin-top: var(--sp-2); font-size: var(--fs-meta); color: var(--text-secondary); }
+.cohort-pending { color: var(--text-secondary); }
+.funnel { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.funnel-step { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); background: var(--bg-surface); min-width: 0; }
+.funnel-step .dot { margin-top: 6px; flex: none; }
+.funnel-step b { font-weight: 500; font-size: var(--fs-caption); }
+.funnel-step small { color: var(--text-secondary); font-size: var(--fs-meta); }
+.funnel-step.stuck { border-color: var(--status-warning-solid); background: var(--status-warning-bg-soft); }
+.funnel-step.stuck small { color: var(--status-warning-text); }
+.funnel-step.later b { color: var(--text-secondary); font-weight: 400; }
+.milestones { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-caption); }
+.milestones li { display: flex; justify-content: space-between; gap: var(--sp-3); }
+.milestones li span:first-child { color: var(--text-secondary); }

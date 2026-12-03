@@ -132,6 +132,7 @@ import { rankTitles, type TitleCandidate } from "../services/title-search.ts";
 import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.ts";
 import { createMatterFolderApi, folderViewOf } from "../services/matter-folder.ts";
 import { materialCaseIndex } from "../services/case-provenance.ts";
+import { noteDeliverableApproved, noteDeliverableExported, noteNodeTaskStarted, noteTaskFinished, noteTaskStarted, type ActivityContext } from "../services/activity-outbox.ts";
 
 export interface ApiDeps {
   db: KernelDb;
@@ -171,6 +172,11 @@ export interface ApiDeps {
   governance?: FirmGovernance;
   /** 控制面客户端（配置了控制面时；请求经闸门代发）。 */
   controlPlane?: ControlPlaneClient | null;
+  /**
+   * 第 75 批（V49）：使用统计（4 种事件，只有时刻、枚举与小整数；services/activity-outbox.ts）的写入上下文——本账号档案的 activity_key。
+   * 为空 = 不写（所内节点、待激活形态、用例）。写入与业务状态变更同一事务。
+   */
+  activity?: ActivityContext | null;
   /** 第 44 批：本机的账号会话（令牌只在内核与闸门之间流转，不给渲染层）。 */
   account?: {
     session(): AccountSessionFile | null;
@@ -2458,24 +2464,28 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
 
       const runId = newId("run");
-      db.run(
-        `INSERT INTO runs (run_id, tenant_id, matter_id, scenario, workflow_version, status, idempotency_key,
-                           input_snapshot, budget_points, points_reserved, estimate_id, created_by, model)
-         VALUES (?,?,?,?,'v5.0.0-g0','queued',?,?,?,?,?,?,?)`,
-        [
-          runId,
-          id.tenantId,
-          matterId,
-          est.scenario,
-          String(p.idempotency_key),
-          JSON.stringify({ ...est.input, estimate_id: est.estimate_id, goal: p?.goal, ...(title ? { title } : {}), topic_hint: p?.topic_hint ?? est.input.topic_hint, ...(runOptions ? { run_options: runOptions } : {}), ...(skill ? { skill, ...skillSnapshot(deps.skills, skill, primaryOutput) } : {}), ...(skillArgs ? { skill_args: skillArgs } : {}), ...(rulesSnap ? { review_rules: rulesSnap } : {}), ...(prefsSnap ? { writing_prefs: prefsSnap } : {}), ...(followup ?? {}), ...(followup && p?.review_apply === true ? { review_apply: true } : {}) }),
-          Math.min(est.points, budgetCap),
-          Math.min(est.points, budgetCap),
-          est.estimate_id,
-          id.userId,
-          runModel,
-        ],
-      );
+      // 第 75 批（V49）：任务行与使用统计 task.started 同一事务（示例事项、幂等键 sample- 开头的不记；节点设备上下文为空不记）
+      db.tx(() => {
+        db.run(
+          `INSERT INTO runs (run_id, tenant_id, matter_id, scenario, workflow_version, status, idempotency_key,
+                             input_snapshot, budget_points, points_reserved, estimate_id, created_by, model)
+           VALUES (?,?,?,?,'v5.0.0-g0','queued',?,?,?,?,?,?,?)`,
+          [
+            runId,
+            id.tenantId,
+            matterId,
+            est.scenario,
+            String(p.idempotency_key),
+            JSON.stringify({ ...est.input, estimate_id: est.estimate_id, goal: p?.goal, ...(title ? { title } : {}), topic_hint: p?.topic_hint ?? est.input.topic_hint, ...(runOptions ? { run_options: runOptions } : {}), ...(skill ? { skill, ...skillSnapshot(deps.skills, skill, primaryOutput) } : {}), ...(skillArgs ? { skill_args: skillArgs } : {}), ...(rulesSnap ? { review_rules: rulesSnap } : {}), ...(prefsSnap ? { writing_prefs: prefsSnap } : {}), ...(followup ?? {}), ...(followup && p?.review_apply === true ? { review_apply: true } : {}) }),
+            Math.min(est.points, budgetCap),
+            Math.min(est.points, budgetCap),
+            est.estimate_id,
+            id.userId,
+            runModel,
+          ],
+        );
+        noteTaskStarted(db, deps.activity, runId);
+      });
       queue.enqueue(runId);
       if (followupModeRaised) audit(db, id, "run.followup_mode_raised", "run", runId, sha256Hex(followupModeRaised), keyctx);
       return { run_id: runId, status: "queued", points_reserved: Math.min(est.points, budgetCap), ...(runModel ? { model: runModel, model_label: modelLabel(runModel) } : {}) };
@@ -2556,14 +2566,18 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const existing = db.get<any>(`SELECT task_id, status FROM node_tasks WHERE task_id = ? AND tenant_id = ?`, [taskId, id.tenantId]);
       if (existing) return { task_id: existing.task_id, status: existing.status, idempotent_replay: true };
       const input = { scenario, ...(p?.input ?? {}) };
-      db.run(`INSERT INTO node_tasks (task_id, tenant_id, matter_id, scenario, input_json, status, created_by) VALUES (?,?,?,?,?,'queued',?)`, [
-        taskId,
-        id.tenantId,
-        matter.matter_id,
-        scenario,
-        JSON.stringify(input),
-        id.userId,
-      ]);
+      // 第 75 批（V49）：节点上代跑的任务由发起成员的电脑在入队时记 task.started（节点设备自己不记），与登记同一事务
+      db.tx(() => {
+        db.run(`INSERT INTO node_tasks (task_id, tenant_id, matter_id, scenario, input_json, status, created_by) VALUES (?,?,?,?,?,'queued',?)`, [
+          taskId,
+          id.tenantId,
+          matter.matter_id,
+          scenario,
+          JSON.stringify(input),
+          id.userId,
+        ]);
+        noteNodeTaskStarted(db, deps.activity, taskId, matter.matter_id, id.userId, idem);
+      });
       audit(db, id, "run.node_enqueue", "matter", matter.matter_id, scenario, keyctx);
       // 同步收敛窗口收窄：配置了共享目录时内联导出一次（幂等；失败不阻断转交）
       let inlineExported = false;
@@ -2685,7 +2699,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             `UPDATE runs SET status = 'failed', status_version = status_version + 1, updated_at = ?, points_reserved = 0, terminal_reason = ? WHERE run_id = ? AND status = 'reconciling'`,
             [new Date().toISOString(), "人工对账完成：已生效的调用重试时按幂等键返回存档结果，不重复执行；可经 runs.retry 重新排队", runId],
           );
-          if (r.changes > 0) runStatus = "failed";
+          if (r.changes > 0) {
+            runStatus = "failed";
+            // 第 75 批（V49）：对账迁出 reconciling 进入终态——使用统计 task.finished 与迁移同一事务
+            noteTaskFinished(db, deps.activity, runId, "failed");
+          }
         }
         return { run_id: runId, tool_operation_id: opId, resolution, remaining_unresolved: remaining, run_status: runStatus };
       });
@@ -2732,11 +2750,16 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const expected = Number(p?.expected_version);
       if (!Number.isInteger(expected)) throw validation("需要 expected_version（乐观并发）");
       // 乐观并发：版本不符即拒绝，不静默覆盖（§4.4）
-      const r = db.run(
-        `UPDATE runs SET status = 'cancelled', cancel_reason = ?, status_version = status_version + 1, updated_at = ?
-          WHERE run_id = ? AND status_version = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
-        [String(p?.reason ?? "用户取消"), new Date().toISOString(), runId, expected],
-      );
+      // 第 75 批（V49）：取消生效时使用统计 task.finished（cancelled）与迁移同一事务
+      const r = db.tx(() => {
+        const u = db.run(
+          `UPDATE runs SET status = 'cancelled', cancel_reason = ?, status_version = status_version + 1, updated_at = ?
+            WHERE run_id = ? AND status_version = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
+          [String(p?.reason ?? "用户取消"), new Date().toISOString(), runId, expected],
+        );
+        if (u.changes > 0) noteTaskFinished(db, deps.activity, runId, "cancelled");
+        return u;
+      });
       if (r.changes === 0) {
         const cur = db.get(`SELECT status, status_version FROM runs WHERE run_id = ?`, [runId]) as any;
         if (cur?.status === "reconciling") {
@@ -3311,6 +3334,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           db.run(`UPDATE artifact_versions SET status = 'approved' WHERE artifact_version_id = ?`, [art.artifact_version_id]);
           keyctx.signer.append({ kind: "approval", refId: approvalId, matterId: art.matter_id, type: "approval.signed", payloadHash: sha256B64(signedPayload) });
           if (team) reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
+          // 第 75 批（V49）：使用统计 deliverable.approved（只在批准时；退回不记），与签发同一事务
+          noteDeliverableApproved(db, deps.activity, art.artifact_version_id);
         });
         audit(db, id, `artifact.${decision}`, "artifact", art.artifact_version_id, art.sha256, keyctx);
         return {
@@ -3474,14 +3499,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             [deliveryId, art.artifact_version_id, id.tenantId, art.matter_id, audience, art.sha256, action, linkedApprovalId, id.userId, String(p?.note ?? ""), at, sig.signer_device_id, sig.signature, sig.signed_payload],
           );
           reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
+          // 第 75 批（V49）：使用统计 deliverable.exported（external_send），与交付记录同一事务
+          noteDeliverableExported(db, deps.activity, deliveryId, art.artifact_version_id, action);
         });
         return { delivery_id: deliveryId, action, package_sha256: art.sha256, status: "issued" };
       }
-      db.run(
-        `INSERT INTO deliveries (delivery_id, artifact_version_id, tenant_id, matter_id, audience, package_sha256, action, approval_id, actor_id, note)
-         VALUES (?,?,?,?,?,?,?,?,?,?)`,
-        [deliveryId, art.artifact_version_id, id.tenantId, art.matter_id, audience, art.sha256, action, linkedApprovalId, id.userId, String(p?.note ?? "")],
-      );
+      // 第 75 批（V49）：使用统计 deliverable.exported（download / external_send；archive 不记），与交付记录同一事务。
+      // 界面上“下载 Word / 导出 PDF / 在 Word 中打开 / 下载这 n 份”都在保存成功后经这里登记 download（应用内预览 restore:false 不经这里）
+      db.tx(() => {
+        db.run(
+          `INSERT INTO deliveries (delivery_id, artifact_version_id, tenant_id, matter_id, audience, package_sha256, action, approval_id, actor_id, note)
+           VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          [deliveryId, art.artifact_version_id, id.tenantId, art.matter_id, audience, art.sha256, action, linkedApprovalId, id.userId, String(p?.note ?? "")],
+        );
+        noteDeliverableExported(db, deps.activity, deliveryId, art.artifact_version_id, action);
+      });
       return { delivery_id: deliveryId, action, package_sha256: art.sha256, status: action === "external_send" ? "issued" : art.status };
     },
 

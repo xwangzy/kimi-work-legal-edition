@@ -102,9 +102,12 @@ export const EVENTS = {
   // 第 73 批（D-309，契约 §2.6）：管理员开通 / 续期同事之间同步——发布了，还是等别的管理员签名；只记已签名人数与门限
   KERNEL_SHARE_RELAY_POLICY: { level: "info", fields: { action: ["enable", "renew"], outcome: ["published", "pending_second_signature"], signatures: "int", threshold: "int" } },
   // 第 72 批（A1 §2.4 T1）：一次控制面同步各段用时（register、五份文档、席位令牌）与结果；first = 启动后首轮（含退避重试）
-  KERNEL_CP_SYNC: { level: "info", fields: { ms: "ms", register_ms: "ms", "docs_ms?": "ms", "seat_ms?": "ms", ok: "bool", register_ok: "bool", seat: ["accepted", "unchanged", "valid", "skipped", "rejected", "error", "none"], first: "bool", "register_code?": "ident" } },
+  // 第 75 批（V49）：activity_sent = 这次同步标为已发送的使用统计条数，activity_pending = 发件箱里还没发出的条数（没有发件箱的形态不带）
+  KERNEL_CP_SYNC: { level: "info", fields: { ms: "ms", register_ms: "ms", "docs_ms?": "ms", "seat_ms?": "ms", ok: "bool", register_ok: "bool", seat: ["accepted", "unchanged", "valid", "skipped", "rejected", "error", "none"], first: "bool", "register_code?": "ident", "activity_sent?": "int", "activity_pending?": "int" } },
   // 第 75 批（V49，A1）：这台电脑的设备签名在云端持续无效（目录里同一编号挂着别的公钥 / 证书链不上），转入“需要重新验证”；以及重新验证的结果
   KERNEL_DEVICE_REVERIFY: { level: "warn", fields: { action: ["required", "succeeded", "failed"], reason: "ident" } },
+  // 第 75 批（V49）：本档案的使用统计钥读不出也写不了（这次运行不记使用统计）
+  KERNEL_ACTIVITY_UNAVAILABLE: { level: "warn", fields: { ...ERR } },
   // 第 72 批：这个内核进程第一次持有有效席位令牌（AI 从此可用）；since_boot_ms = 内核进程启动以来
   KERNEL_AI_READY: { level: "info", fields: { since_boot_ms: "ms" } },
   // 第 74 批（QB-5）：只取席位的重试（还没分到名额时按退避、名单显示有名额或问答时立即）

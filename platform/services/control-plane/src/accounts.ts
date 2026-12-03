@@ -75,6 +75,12 @@ export interface AccountRecord {
    * 读回时按“这个人名下的租户”回填一次（server.ts trialEvidenceOf）。1.8.0 只回滚代码时随账号原样读回、写回、不使用。
    */
   trial_granted_at?: string | null;
+  /**
+   * 第 75 批（V49，A3 §3.5）：里程碑——只存控制面别处推不出来的那一项：这个成员身份第一次在电脑上登录 / 新电脑自动登记的时刻
+   * （logins 只留 20 条，会被挤掉）。首次有效使用、首次任务完成、首次成果交付都由活跃索引与事件流水算（activity.ts），不进快照。
+   * 只写一次；1.9.x 回滚（只回代码）时随账号原样读回、写回、不使用（同第 74 批 handover 的兼容方式）。
+   */
+  milestones?: { desktop_first_at?: string };
 }
 
 /** 第 74 批（D-316）：交接计数（POST /v1/me/offboarding）。 */

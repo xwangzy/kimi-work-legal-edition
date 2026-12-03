@@ -66,6 +66,7 @@
  *   "clients": { "min_version": "0.2.0" },                                // 可选：客户端最低版本（首次启动导入状态，之后在控制台改）；低于它登录、注册、续期席位令牌回 426
  *                                                                         // 可选 "team_min_version": "0.13.0"（缺省即 0.13.0；只读配置、每次启动按它）：团队工作空间里低于它的客户端不签发席位令牌与中继凭据（426 client_outdated，scope team）
  *   "usage_dir": "/srv/kwl-shared/usage",                                 // 可选：用量账本目录（缺省 <data_dir>/control-plane/usage）；一主多备时须放共享存储
+ *   "activity_dir": "/srv/kwl-shared/activity",                           // 可选（第 75 批）：活跃索引与律师端使用统计事件（缺省 <data_dir>/control-plane/activity）；一主多备时须放共享存储
  *   "sms": { "allow_dry_run": true },                                     // 控制面可选（第 62 批）：只给测试 / 联调部署——允许运营在控制台打开短信 dry-run（验证码随应答返回、不发短信）；
  *                                                                         //   缺省 false；ops.deployment 以 prod 开头时配 true 即拒绝启动。短信通道本身（赛邮云 AppID、AppKey、签名、模板）在控制台“注册管理”里配
  *                                                                         //   "dry_run_reveal_all_loopback": true 只许本机回环联调栈（insecure_loopback_for_test）：登录 / 找回 / 绑定的 dry-run 验证码也随应答返回
@@ -529,6 +530,12 @@ if (cfg.role === "cp-signer") {
       // 账本是本机只追加文件（契约 §4.3）：一主多备时须放共享存储，否则切主后新主看不到本期已用（P3：账本入库）
       if (cfg.state_store !== undefined && cfg.usage_dir === undefined) console.error("[cloud-serve] 告警：state_store 为 PostgreSQL（一主多备）但用量账本仍在本机（未配 usage_dir）——切主后本期已用与账单会缺行；请把 usage_dir 指到共享存储，或只跑单实例");
       return new cpMod.UsageBook({ dir: cfg.usage_dir ?? join(dir, "usage") });
+    })(),
+    // 第 75 批（V49，A3 §3.5）：活跃索引（可由账本重建）与使用统计事件流水（只追加，独立于状态快照）
+    activityBook: (() => {
+      if (cfg.activity_dir !== undefined && (typeof cfg.activity_dir !== "string" || !cfg.activity_dir)) fail("activity_dir 须为目录路径");
+      if (cfg.state_store !== undefined && cfg.activity_dir === undefined) console.error("[cloud-serve] 告警：state_store 为 PostgreSQL（一主多备）但使用统计仍在本机（未配 activity_dir）——切主后新主看不到已收的事件；请把 activity_dir 指到共享存储，或只跑单实例");
+      return new cpMod.ActivityBook({ dir: cfg.activity_dir ?? join(dir, "activity") });
     })(),
     routing: (() => {
       const r = cfg.routing ?? {};

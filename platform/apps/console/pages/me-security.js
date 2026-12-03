@@ -4,7 +4,7 @@
  */
 import * as api from "../api.js";
 import { passwordHint } from "../auth.js";
-import { CREATED_VIA, ctx, isPersonalSpace, pageHead, roleLabel, roleText } from "../domain.js";
+import { CREATED_VIA, ctx, isPersonalSpace, pageHead, roleLabel, roleText, SESSION_SEEN_TIP } from "../domain.js";
 import { badge, btn, clear, closeDrawer, confirmAction, dataTable, errText, facts, fmt, h, load, mono, panel, segmented, toast } from "../ui.js";
 
 const KIND = { web: "网页", desktop: "Windows 客户端" };
@@ -114,7 +114,8 @@ function sessionsPanel(me, reload) {
         { key: "kind", label: "位置", render: (s) => h("span", { class: "cell-2" }, h("b", {}, KIND[s.kind] ?? s.kind ?? "—"), s.client?.version || s.client?.platform ? h("small", {}, [s.client?.platform, s.client?.version].filter(Boolean).join(" ")) : null) },
         { key: "device_id", label: "电脑", render: (s) => (s.device_id ? mono(s.device_id) : "—") },
         { key: "created_at", label: "登录于", render: (s) => fmt.full(s.created_at) },
-        { key: "last_seen_at", label: "最近活动", render: (s) => h("span", { title: fmt.full(s.last_seen_at) }, fmt.ago(s.last_seen_at)) },
+        // 第 75 批（A3 §4.7）：“最近活动”改“最近在线”——登录会话的最近时刻是客户端核对登录（或网页打开）时刷新的，表示在线，不表示在用
+        { key: "last_seen_at", label: "最近在线", title: `${SESSION_SEEN_TIP}（网页登录在页面打开时刷新）`, render: (s) => h("span", { title: fmt.full(s.last_seen_at) }, fmt.ago(s.last_seen_at)) },
         { key: "idle_expires_at", label: "闲置到期", render: (s) => fmt.time(s.idle_expires_at) },
         { key: "_act", label: "", sortable: false, class: "act", render: (s) => (s.current ? badge("本页", "accent") : btn("退出登录", () => revoke(s), { size: "sm" })) },
       ],

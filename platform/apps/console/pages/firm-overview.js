@@ -57,9 +57,12 @@ function draw(head, box, d, reload) {
   }, () => {});
   const joinBanner = h("div", { class: "banner warn soft" }, icon("info"), h("span", { class: "spacer" }, `有 ${pending} 台新电脑等你批准：请在管理员电脑的“设置 → 团队 → 电脑待确认”里核对校验码与本人一致后再批准。`), btn("查看成员", () => go("firm/members"), { size: "sm" }));
   const seatSub = h("span", {}, "能用 AI 的名额");
-  // 评审第二轮（K14）：成员数与 7 日活跃只算当前有效成员（已移出 / 停用的不算），拿到成员清单后改写
+  // 评审第二轮（K14）：成员数与在用人数只算当前有效成员（已移出 / 停用的不算），拿到成员清单后改写
+  // 第 75 批（A3 §4.7）：“近 7 日登录 N 人”改“近 30 日在用 N 人”（counts.in_use_30d；在用 = 有效使用，登录、挂着客户端不算）。
+  //   团队管理员只看这个粒度（本批缺省，待拍板）；旧云端没有 in_use_30d 时照旧写“近 7 日登录”（如实的旧口径，不冒充在用）
+  const USE_TIP = "在用 = 当天至少一次由本人发起、真实模型成功作答的问答或任务；登录、挂着客户端不算";
   const memVal = h("span", {}, fmt.int(c.members));
-  const memSub = h("span", {}, `近 7 日登录 ${fmt.int(c.active_7d)} 人`);
+  const memSub = h("span", typeof c.in_use_30d === "number" ? { title: USE_TIP } : {}, typeof c.in_use_30d === "number" ? `近 30 日在用 ${fmt.int(c.in_use_30d)} 人` : `近 7 日登录 ${fmt.int(c.active_7d)} 人`);
   const devVal = h("span", {}, `${fmt.int(c.devices)} 台`);
   const devSub = h("span", {}, "只有登录中的电脑占名额");
   // 姓名与未占席人数在成员接口里：拿到后补上（拿不到就保持上面的通用写法）
@@ -68,7 +71,7 @@ function draw(head, box, d, reload) {
     const act = (m.members ?? []).filter((x) => x.status !== "disabled");
     const since = Date.now() - 7 * 86_400_000;
     clear(memVal, fmt.int(act.length));
-    clear(memSub, `近 7 日登录 ${fmt.int(act.filter((x) => x.last_login_at && Date.parse(x.last_login_at) >= since).length)} 人`);
+    clear(memSub, act.some((x) => typeof x.in_use_30d === "boolean") ? `近 30 日在用 ${fmt.int(act.filter((x) => x.in_use_30d === true).length)} 人` : typeof c.in_use_30d === "number" ? `近 30 日在用 ${fmt.int(c.in_use_30d)} 人` : `近 7 日登录 ${fmt.int(act.filter((x) => x.last_login_at && Date.parse(x.last_login_at) >= since).length)} 人`);
     if (p.length) clear(joinBanner.querySelector(".spacer"), p.map((x, i) => [i ? "、" : null, h("b", {}, `${x.member_name ?? "成员"}的新电脑`), `（申请于 ${fmt.time(x.created_at)}）`]), "等你批准：请在管理员电脑的“设置 → 团队 → 电脑待确认”里核对校验码与本人一致后再批准。");
     const n = (m.members ?? []).filter((x) => x.seat_used === false).length;
     const sn = seatNote(n, seats.total, seats.used);
