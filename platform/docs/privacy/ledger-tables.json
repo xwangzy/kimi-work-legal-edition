@@ -1,6 +1,9 @@
 {
   "_comment": "账本（SQLCipher）每张表 → 驻留面清单 residency.json 的数据类编号（第 13 批，评审 Z4 P0-11）。门禁 packages/kernel/test/privacy-residency.test.ts：迁移后的真实表集合须与本表逐一相符（新增表未登记即失败），编号须存在于清单。",
   "tables": {
+    "activity_outbox": [
+      31
+    ],
     "anon_matter_outbox": [
       25
     ],
