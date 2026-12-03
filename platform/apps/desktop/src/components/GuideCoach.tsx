@@ -46,7 +46,8 @@ type Progress = OnboardProgress & { firm: string | null; user: string | null };
 
 const COACH_PAGES: ReadonlySet<Route["page"]> = new Set(["home", "matters", "matter", "deliverables", "methods", "reminders", "run", "review"]);
 /** 工作区页面：浮标只显示收起的圆点（不挡任务过程与复核），点开才是面板。 */
-const COMPACT_PAGES: ReadonlySet<Route["page"]> = new Set(["run", "review"]);
+// 第二轮评审 N10：成果页右侧是预览，展开的浮标会盖住预览右下角（可能盖到段角标）——与任务页、复核页一样只留圆点
+const COMPACT_PAGES: ReadonlySet<Route["page"]> = new Set(["run", "review", "deliverables"]);
 /** 视口矮（Windows 150% 等）：五步做完时不自动展开“上手完成”面板（免得盖住首页方法列表），浮标写“上手完成”，点开再看。 */
 const roomy = () => typeof window === "undefined" || window.innerHeight >= 740;
 
@@ -137,13 +138,14 @@ export function OnboardingHost({ route, onTourChange }: { route: Route; onTourCh
     // 看过导览按账号记（换电脑不再重弹）；旧云端只记本机
     if (acct?.steps_supported && !acct.tour_seen_at) void account.onboardingMark({ tour_seen: true }).then((r) => r.ok && setAcct((a) => (a ? { ...a, tour_seen_at: new Date().toISOString() } : a)));
     setTour(false);
-    if (then === "compose") focusComposer();
+    // 第三轮复核 R5：导览还挂着时它的焦点陷阱会把焦点拉回去——等导览卸载（并把焦点还给浮标）之后再聚焦输入框
+    if (then === "compose") setTimeout(focusComposer, 80);
     void how;
   };
   const steps = p ? onboardSteps(p, role, acct?.steps ?? []) : [];
   const act = (k: OnboardStepKey) => {
     if (!p) return;
-    const a = onboardAction(k, p);
+    const a = onboardAction(k, p, acct?.steps ?? []);
     if (a.kind === "new_matter") {
       requestNewMatter();
       return;
@@ -308,7 +310,12 @@ export function GuideCoach({
   }, [allDone, compact]);
   useEffect(() => {
     if (!open) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    // 第三轮复核 R8：上面开着弹窗（如导览打开的“新建事项”）时，Esc 只关那个弹窗，不连带收起上手面板
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector(".modal-mask")) return;
+      setOpen(false);
+    };
     const click = (e: MouseEvent) => {
       const t = e.target as Node;
       if (panelRef.current && !panelRef.current.contains(t) && !(t as HTMLElement).closest?.(".coach-pill")) setOpen(false);

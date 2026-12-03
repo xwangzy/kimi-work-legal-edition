@@ -75,7 +75,7 @@ const SHEET_STYLE = "html{background:#efedea;}body{margin:0;background:transpare
 const SHEET_DARK_STYLE = "html{color-scheme:dark;background:#161514;}body{color:#a9a59f;}@media print{html{color-scheme:light;background:none;}body{color:#0e1219;}}";
 
 /** 预览框架的基础样式（框架内取不到本页令牌：颜色值手抄自 tokens.css 的 --p-ink、--p-white、--p-blue-600，style-tokens.test.ts 核对相等）。 */
-const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;} .kwl-fact-at{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;} .kwl-fact-at-proposed{text-decoration-color:#f79009;} .kwl-fact-at-confirmed{text-decoration-color:#d9d6fe;} .kwl-fact-badge{float:right;margin:2px 0 4px 12px;padding:0 6px;border-radius:4px;border:1px solid;font:500 11px/18px -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;letter-spacing:0;text-indent:0;white-space:nowrap;cursor:help;user-select:none;-webkit-user-select:none;} .kwl-fact-badge-confirmed{color:#5925dc;background:#f4f3ff;border-color:#d9d6fe;} .kwl-fact-badge-proposed{color:#b54708;background:#fffaeb;border-color:#fedf89;} @media print{.kwl-fact-badge{display:none;}.kwl-fact-at{text-decoration:none;}}";
+const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;} .kwl-fact-at{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;} .kwl-fact-at-proposed{text-decoration-color:#f79009;} .kwl-fact-at-confirmed{text-decoration-color:#d9d6fe;} .kwl-fact-badge{float:right;margin:2px 0 4px 12px;padding:0 6px;border-radius:4px;border:1px solid;font:500 11px/18px -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;letter-spacing:0;text-indent:0;white-space:nowrap;cursor:help;user-select:none;-webkit-user-select:none;} .kwl-fact-badge-row{float:right;width:100%;display:flex;justify-content:flex-end;margin:0 0 2px;text-indent:0;} .kwl-fact-badge-row>.kwl-fact-badge{float:none;margin:0;} .kwl-fact-badge-confirmed{color:#5925dc;background:#f4f3ff;border-color:#d9d6fe;} .kwl-fact-badge-proposed{color:#b54708;background:#fffaeb;border-color:#fedf89;} @media print{.kwl-fact-badge,.kwl-fact-badge-row{display:none;}.kwl-fact-at{text-decoration:none;}}";
 
 /** 成果预览里的引用角标（v9.4 第 20 批 C-03）：raw 第 n 次出现处加角标，颜色取三层里最弱的一层，悬停（title）看三层状态与原文。 */
 export interface PreviewCite {
@@ -243,7 +243,14 @@ export function buildPreviewDoc(html: string, tokenMap?: Map<string, string | nu
       badge.title = b.title;
       badge.textContent = b.label;
       block.classList.add("kwl-fact-block", `kwl-fact-${b.status}`);
-      block.prepend(badge);
+      // 第二轮评审 N9：两端对齐的段落里，右浮的角标让首行变短、被撑开（“2026 年 6 月 10 日， 被 告 回 函”）——这类段落角标单独占一行、放在段落右上角。
+      // 用整行宽的浮动行（不是块级子元素）：浮动不算段落的首行，正文首行缩进照旧
+      if (/text-align\s*:\s*justify/i.test(block.getAttribute("style") ?? "")) {
+        const row = doc.createElement("span");
+        row.className = "kwl-fact-badge-row";
+        row.append(badge);
+        block.prepend(row);
+      } else block.prepend(badge);
     }
   }
   const inner = doc.body?.innerHTML ?? "";

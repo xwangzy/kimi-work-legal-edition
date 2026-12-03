@@ -1928,6 +1928,9 @@ button.sidebar-empty:hover { color: var(--text-primary); }
 .scene-row:hover { background: var(--bg-hover-soft); }
 .scene-row:active { background: var(--bg-active); }
 .scene-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+/* 第二轮评审 N13：两列方法的标题按顶端对齐（右列“得到”折成两行时不再把标题往下推 4～5 px） */
+.scene-row { align-content: start; align-items: start; }
+.scene-row-icon { align-self: start; }
 .scene-row-icon { grid-row: 1 / span 2; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-sm); background: var(--bg-muted); color: var(--text-label); }
 .scene-row-title { font-size: var(--fs-base); color: var(--text-primary); font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 第 75 批（V49 评审 §4 第 7 条，否决项）：“得到：……”不再单行省略号截断——折行读全（按“ · ”分项处断行，一项不拆开；悬停另有“需要 / 得到”全文） */

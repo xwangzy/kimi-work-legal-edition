@@ -75,7 +75,12 @@ test("框架内手抄色值与设计令牌一致（浅色纸面）", () => {
   assert.match(base, new RegExp(`\\.kwl-fact-badge-proposed\\{color:${tok("--fact-proposed-text")};background:${tok("--fact-proposed-bg")};border-color:${tok("--fact-proposed-border")};\\}`, "i"));
   assert.match(base, new RegExp(`\\.kwl-fact-at-proposed\\{text-decoration-color:${tok("--fact-proposed-underline")};\\}`, "i"));
   assert.match(base, /\.kwl-fact-badge\{float:right;[^}]*user-select:none;/, "浮在右上角、不可选中（复制正文不带走）");
-  assert.match(base, /@media print\{\.kwl-fact-badge\{display:none;\}/, "打印预览也不带角标");
+  assert.match(base, /@media print\{\.kwl-fact-badge,\.kwl-fact-badge-row\{display:none;\}/, "打印预览也不带角标");
+  // 第三轮复核 N9：两端对齐的段落，角标放进整行宽的浮动行——不做段落的块级子元素（那样首行缩进会落到角标上、正文丢了缩进）
+  assert.match(base, /\.kwl-fact-badge-row\{float:right;width:100%;display:flex;justify-content:flex-end;[^}]*\}/);
+  const sp = src("lib/safe-preview.ts");
+  assert.match(sp, /text-align\\s\*:\\s\*justify[\s\S]{0,120}row\.className = "kwl-fact-badge-row";\s*row\.append\(badge\);\s*block\.prepend\(row\);/);
+  assert.doesNotMatch(base, /display:block;width:max-content/, "不再用块级角标");
 });
 
 test("角标不进正式文书：内核导出与 docx 引擎里没有角标文字，也不经过预览 HTML", () => {

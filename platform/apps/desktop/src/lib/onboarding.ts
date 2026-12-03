@@ -90,7 +90,7 @@ export function nextStep(steps: readonly OnboardStep[]): OnboardStep | null {
 /** “去做”去哪、提示指向哪（data-tour 锚点）。 */
 export type OnboardAction = { kind: "new_matter" } | { kind: "home"; hint: string } | { kind: "nav"; path: string; hint?: string };
 
-export function onboardAction(key: OnboardStepKey, p: OnboardProgress): OnboardAction {
+export function onboardAction(key: OnboardStepKey, p: OnboardProgress, doneElsewhere: readonly string[] = []): OnboardAction {
   switch (key) {
     case "matter":
       return { kind: "home", hint: "composer" };
@@ -103,7 +103,9 @@ export function onboardAction(key: OnboardStepKey, p: OnboardProgress): OnboardA
     case "deliver":
       if (p.latest_run) return { kind: "nav", path: `/run/${p.latest_run.run_id}/${p.latest_run.matter_id}` };
       // 第 75 批第二轮评审 N8：这台电脑上还没有任务（换了电脑，前几步在别的电脑上做的）——不跳到空的成果页，就地说明
-      return p.runs > 0 ? { kind: "nav", path: "/deliverables", hint: "nav-deliverables" } : { kind: "home", hint: "composer#deliver-elsewhere" };
+      // 第三轮复核 R7：只有账号在别的电脑上发起过任务时才说“到做过任务的电脑上交付”；从没发起过的，先发起一件
+      if (p.runs > 0) return { kind: "nav", path: "/deliverables", hint: "nav-deliverables" };
+      return doneElsewhere.includes("task") ? { kind: "home", hint: "composer#deliver-elsewhere" } : { kind: "home", hint: "composer#deliver-first" };
   }
 }
 
@@ -115,6 +117,7 @@ export const HINT_TEXT: Readonly<Record<string, string>> = {
   "nav-deliverables": "成果都在这里：打开一份复核后签发，或下载 Word、导出 PDF",
   // 锚点同“composer”，说法另写（“锚点#说法”）
   "composer#deliver-elsewhere": "这台电脑还没有成果：到做过任务的电脑上交付，或在这里发起一件",
+  "composer#deliver-first": "还没有成果：先在这里发起一件任务，出了成果再复核交付",
 };
 
 // ─── 显示规则 ───

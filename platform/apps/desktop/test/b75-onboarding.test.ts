@@ -65,7 +65,9 @@ test("“去做”去到真实位置，并在目标旁弹情境提示；提示�
   assert.deepEqual(onboardAction("deliver", P({ latest_run: { run_id: "run_1", matter_id: "mat_1" } })), { kind: "nav", path: "/run/run_1/mat_1" });
   assert.deepEqual(onboardAction("deliver", P({ runs: 2 })), { kind: "nav", path: "/deliverables", hint: "nav-deliverables" });
   // 第 75 批第二轮评审 N8：这台电脑上还没有任务（换了电脑）——不跳到空的成果页，在输入框旁就地说明
-  assert.deepEqual(onboardAction("deliver", P()), { kind: "home", hint: "composer#deliver-elsewhere" });
+  // 第三轮复核 R7：账号在别的电脑上发起过任务才说“到做过任务的电脑上交付”；从没发起过的先发起一件
+  assert.deepEqual(onboardAction("deliver", P(), ["matter", "material", "method", "task"]), { kind: "home", hint: "composer#deliver-elsewhere" });
+  assert.deepEqual(onboardAction("deliver", P()), { kind: "home", hint: "composer#deliver-first" });
   assert.match(src("components/GuideCoach.tsx"), /data-tour="\$\{anchor\.split\("#"\)\[0\]\}"/, "“锚点#说法”按锚点找目标");
   assert.match(src("components/Composer.tsx"), /data-tour="composer"/);
   assert.match(src("components/Composer.tsx"), /data-tour="composer-add"\s+className=\{`tool tool-plus/);
@@ -161,7 +163,11 @@ test("界面：首页不再嵌上手清单；App 挂上手宿主（OPEN_GUIDE �
   // 只在 Work 的首页、事项、成果、方法库、期限页显示；执行、复核、问答、设置页让位
   assert.match(host, /const COACH_PAGES: ReadonlySet<Route\["page"\]> = new Set\(\["home", "matters", "matter", "deliverables", "methods", "reminders", "run", "review"\]\);/);
   // 复评 P2-11：任务执行与复核页只显示收起的圆点；复评 P1-10：收成圆点用向下箭头（× 只留给“不再显示”）
-  assert.match(host, /const COMPACT_PAGES: ReadonlySet<Route\["page"\]> = new Set\(\["run", "review"\]\);/);
+  // 第二轮评审 N10：成果页也只留圆点（展开的浮标盖住预览右下角）
+  assert.match(host, /const COMPACT_PAGES: ReadonlySet<Route\["page"\]> = new Set\(\["run", "review", "deliverables"\]\);/);
+  // 第三轮复核 R5 / R8：“开始第一件工作”等导览卸载后再聚焦输入框；上面开着弹窗时 Esc 不连带收起上手面板
+  assert.match(host, /if \(then === "compose"\) setTimeout\(focusComposer, 80\)/);
+  assert.match(host, /if \(document\.querySelector\("\.modal-mask"\)\) return;/);
   assert.match(host, /title="收成圆点（上手指南不会关闭）" aria-label="收成圆点" onClick=\{\(\) => onMinimize\(true\)\}>\s*<Icon\.down \/>/);
   const tour = src("components/GuideTour.tsx");
   assert.match(tour, /开始第一件工作/);
