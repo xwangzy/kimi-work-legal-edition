@@ -38,7 +38,7 @@ test("持律所根的管理员不能用自己的新会话给同事的设备编�
   const ts = Date.now();
   const proof = sign(null, enrollProofBytes(tid, fr.publicKeyPem, ts), fr.privateKeyPem).toString("base64url");
   assert.equal((await call(base, "POST", "/v1/enroll", { tid, root_public_key_pem: fr.publicKeyPem, ts, proof, activation_id: reg.json.onboarding.claim.activation_id, claim_secret: reg.json.onboarding.claim.claim_secret })).status, 200);
-  const mk = (deviceId: string, memberSlug: string, role = "lawyer") => {
+  const mk = (deviceId: string, memberSlug: string, role: Parameters<typeof issueDeviceCertificate>[1]["role"] = "lawyer") => {
     const k = generateDeviceKeys();
     const cert = issueDeviceCertificate(fr.privateKeyPem, { certId: `c_${deviceId}_${memberSlug}_${Math.random().toString(36).slice(2, 8)}`, memberId: `usr_srrekey_${memberSlug}`, deviceId, role, signPublicKeyPem: k.signPublicKeyPem, encPublicKeyPem: k.encPublicKeyPem, issuedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 86400_000 * 365).toISOString() });
     return { k, deviceId, cert };

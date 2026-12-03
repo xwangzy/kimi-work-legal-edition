@@ -10,7 +10,7 @@
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createControlPlane, devControlPlaneKeys, type ControlPlane, type StateStore } from "../src/index.ts";
@@ -216,7 +216,8 @@ test("发送记录与每日统计：超时记 unconfirmed（代码 sms_timeout�
   assert.ok(snap.sms_stats.some((d: any) => d.unconfirmed > 0));
 });
 
-test("源码：律师端各处发码的提示走同一个函数，超时写“可能已发出，收到即可用；没收到请稍后重试”；内核透传 delivery", () => {
+// 读律师端 / 内核源码：云端独立仓库（cloud-repo 导出）里没有这些文件，此条只在 monorepo 跑
+test("源码：律师端各处发码的提示走同一个函数，超时写“可能已发出，收到即可用；没收到请稍后重试”；内核透传 delivery", { skip: existsSync(new URL("../../../apps/desktop/src/lib/account.ts", import.meta.url)) ? false : "云端独立仓库没有客户端源码（只在 monorepo 跑）" }, () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
   const lib = read("../../../apps/desktop/src/lib/account.ts");
   assert.match(lib, /export function smsSentHint/);
