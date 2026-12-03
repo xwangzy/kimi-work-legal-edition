@@ -48,7 +48,17 @@ import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TAB
 import { importShareBasisRows, SHARE_BASIS_TABLE, shareBasisExportRows } from "./services/share-basis.ts";
 import { REVIEW_SYNC_TABLES, applyReviewRow, collectReviewRows, reconcileArtifactStatus } from "./services/review-flow.ts";
 import { FACT_TABLE, factExportRows, factsBackfilled, importFactRows, markFactsBackfilled, resetFactBackfill } from "./services/fact-sync.ts";
-import { MATERIAL_REMOVAL_TABLE, dropOrphanBlobs, importMaterialRemovals, materialRemovalExportRows, type QuarantinedStorage } from "./services/material-removal.ts";
+import {
+  MATERIAL_REMOVAL_TABLE,
+  applyPendingRemovals,
+  blobOnlyForGoneMaterial,
+  dropOrphanBlobs,
+  importMaterialRemovals,
+  markRunSourcesQuarantined,
+  materialGone,
+  materialRemovalExportRows,
+  type QuarantinedStorage,
+} from "./services/material-removal.ts";
 import { AUTH_COLUMNS, AUTH_RECORD_TABLE, applyCurrentAuthorization, authorizationExportRows, authorizationGoverned, importAuthorizationRows } from "./services/authorization-sync.ts";
 
 export interface SyncDeps {
@@ -200,8 +210,10 @@ function collectRows(deps: SyncDeps, matterId: string, deviceId: string, lamport
     push("devices", (r as any).device_id, r as Record<string, unknown>);
   }
   for (const r of db.all(`SELECT * FROM document_versions WHERE matter_id = ? AND created_at > ?`, [matterId, w])) push("document_versions", (r as any).document_version_id, r as Record<string, unknown>);
+  // 已隔离的材料（律师移除或国家秘密标志）的解析版本与解析文字不发出（第 76 批 R4-02：共享文件夹介质会原样转发收下的行，
+  // 本机若还留着——例如跟随了来源电脑的隔离标记——不能经本机再传出去）
   for (const r of db.all(
-    `SELECT pv.* FROM parse_versions pv JOIN document_versions dv ON dv.document_version_id = pv.document_version_id WHERE dv.matter_id = ? AND pv.created_at > ?`,
+    `SELECT pv.* FROM parse_versions pv JOIN document_versions dv ON dv.document_version_id = pv.document_version_id WHERE dv.matter_id = ? AND dv.quarantined_at IS NULL AND pv.created_at > ?`,
     [matterId, w],
   )) {
     push("parse_versions", (r as any).parse_version_id, r as Record<string, unknown>);
@@ -209,7 +221,7 @@ function collectRows(deps: SyncDeps, matterId: string, deviceId: string, lamport
   // parse_texts（解析正文，随加密 body；否则对端只有版本行没有文本，任务无法读材料）
   for (const r of db.all(
     `SELECT pt.* FROM parse_texts pt JOIN parse_versions pv ON pv.parse_version_id = pt.parse_version_id JOIN document_versions dv ON dv.document_version_id = pv.document_version_id
-     WHERE dv.matter_id = ? AND pt.created_at > ?`,
+     WHERE dv.matter_id = ? AND dv.quarantined_at IS NULL AND pt.created_at > ?`,
     [matterId, w],
   )) {
     push("parse_texts", (r as any).parse_version_id, r as Record<string, unknown>);
@@ -244,8 +256,9 @@ function collectRows(deps: SyncDeps, matterId: string, deviceId: string, lamport
   for (const r of db.all(`SELECT * FROM im_bindings WHERE tenant_id = ?`, [tenantId])) push("im_bindings", `${(r as any).platform}|${(r as any).im_user_id}`, r as Record<string, unknown>);
   // 第 74 批（D-327、F-5）：复核事件、对外发出登记（元数据）、引用确认、论点确认、材料用途——规则见 services/review-flow.ts
   collectReviewRows(db, matterId, w, push);
-  // 第 76 批（U-8）：律师移除材料的记录——同事电脑收到后按本机移除同一处理（services/material-removal.ts）
-  for (const r of materialRemovalExportRows(db, matterId, w)) push(MATERIAL_REMOVAL_TABLE, String(r.document_version_id), r);
+  // 第 76 批（U-8）：律师移除材料的记录——同事电脑收到后按本机移除同一处理（services/material-removal.ts）；
+  // 只发本机成员做的移除（R4-04：收下的同事的移除不转发，否则收方看到的是“别人替他移除”）
+  for (const r of materialRemovalExportRows(db, matterId, w, deps.keyctx.device.cert.memberId)) push(MATERIAL_REMOVAL_TABLE, String(r.document_version_id), r);
   return rows;
 }
 
@@ -405,6 +418,8 @@ export function syncExport(
       units.push(unit);
       const uri = (r.row as any).storage_uri as string | undefined;
       if (typeof uri !== "string" || !uri.startsWith("blob://")) continue;
+      // 只为已隔离的材料存在的块不发出（第 76 批 R4-02；登记行照常发出，带隔离标记）。只有已隔离的登记行要看（成果行的块不会是）
+      if (r.t === "document_versions" && (r.row as { quarantined_at?: unknown }).quarantined_at != null && blobOnlyForGoneMaterial(db, uri)) continue;
       const rel = uri.slice("blob://".length);
       if (seenRel.has(rel)) continue;
       seenRel.add(rel);
@@ -679,6 +694,17 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
   // 这些表只做插入（不可变/行级删除随轮换语义在 G1）：存在即跳过
   if (["approvals", "parse_versions", "parse_texts", "node_tasks", "scheduled_jobs", "im_intents", "im_bindings"].includes(table)) {
     const pkCol = table === "parse_texts" ? "parse_version_id" : TABLE_PK[table]!;
+    // 第 76 批 R4-02：以材料为父的派生行——材料在本机已隔离（律师移除或国家秘密标志）或已收下移除记录的一律不收：
+    // 同事电脑在收到移除之前发出的段（共享文件夹介质还会原样转发收下的行）不能把解析文字写回来。
+    // 解析文字的父解析版本本机可能没有（正因此被跳过）：按同一段里的解析版本行找材料，免得外键不满足让整段一直延后
+    if (table === "parse_versions" && materialGone(db, row.document_version_id)) return false;
+    if (table === "parse_texts") {
+      const pv = String(row.parse_version_id ?? "");
+      const docId =
+        db.get<{ document_version_id: string }>(`SELECT document_version_id FROM parse_versions WHERE parse_version_id = ?`, [pv])?.document_version_id ??
+        (ctx.bodyRows.find((b) => b.t === "parse_versions" && (b.row as { parse_version_id?: unknown }).parse_version_id === pv)?.row as { document_version_id?: unknown } | undefined)?.document_version_id;
+      if (materialGone(db, docId)) return false;
+    }
     const exists =
       table === "im_bindings"
         ? db.get(`SELECT 1 AS x FROM im_bindings WHERE tenant_id = ? AND platform = ? AND im_user_id = ?`, [row.tenant_id, row.platform, row.im_user_id])
@@ -730,9 +756,12 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
       return true;
     }
     const origin = originOf(db, table, pk, keyctx.device.deviceId);
+    // 材料隔离单向生效：本机已隔离的登记，入段行只在隔离两列上不同（同事电脑收到移除之前转发回来的，第 76 批 R4-02/R4-04）不算冲突
+    const localQuarantine: readonly string[] = table === "document_versions" && (existing as Record<string, unknown>).quarantined_at != null ? ["quarantined_at", "quarantine_reason"] : [];
     if (origin.device !== r.src_device) {
       // 回波免告警（应当-3：合法 A→B→A 回流行与本机逐字段一致时不记冲突，仅跳过）；本机专属列不参与比对
-      if (canonicalJson(withoutCols(withoutDeviceLocal(table, existing as Record<string, unknown>), authLocal)) === canonicalJson(withoutCols(row, authLocal))) return false;
+      const ignore = [...authLocal, ...localQuarantine];
+      if (canonicalJson(withoutCols(withoutDeviceLocal(table, existing as Record<string, unknown>), ignore)) === canonicalJson(withoutCols(row, ignore))) return false;
       ctx.warnings.push(`origin_conflict:${table}/${pk}（本机归属 ${origin.device}，入段来自 ${r.src_device}，已保留本机行）`);
       return false;
     }
@@ -765,6 +794,9 @@ function foreignRunEventReason(db: KernelDb, runId: string, srcDevice: string, s
 /** 同步时保留本机值、不被入段行覆盖的列（复核 C-A02）。 */
 const LOCAL_AUTHORITATIVE: Readonly<Record<string, readonly string[]>> = {
   matters: ["lifecycle", "closed_at", "retention_until", "legal_hold", "legal_hold_reason", "purged_at"],
+  // 第 76 批 R4-08（D-355）：材料的导入者决定谁的移除能跨电脑生效——登记落库后不随同步改（导入者本来就不会变；
+  // 共享文件夹介质上转发者会成为行的来源，改过的客户端不能借此把别人导入的材料改成“自己导入的”再移除）
+  document_versions: ["uploaded_by"],
 };
 
 /**
@@ -805,6 +837,8 @@ function applyArtifact(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportR
     const cols = Object.keys(row);
     db.run(`INSERT INTO artifact_versions (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, cols.map((c) => row[c]));
     stampOrigin(db, "artifact_versions", String(row.artifact_version_id), r.src_device, r.src_lamport);
+    // 第 76 批 R4-07：同事电脑在本机移除（或隔离）之后才发来的成果——所用材料本机已隔离的，补标与移除当时相同的待处置项
+    markRunSourcesQuarantined(db, row.run_id);
     return true;
   }
   // 并发冲突（§7.1：同一成果的并发修改保留两个版本 + 旗标 + conflict.detected 审计）
@@ -812,6 +846,7 @@ function applyArtifact(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportR
   const cols = Object.keys(row);
   db.run(`INSERT INTO artifact_versions (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, cols.map((c) => (c === "version" ? maxV + 1 : row[c])));
   stampOrigin(db, "artifact_versions", String(row.artifact_version_id), r.src_device, r.src_lamport);
+  markRunSourcesQuarantined(db, row.run_id);
   const conflictId = `conf_${randomUUID()}`;
   const detail = JSON.stringify({ artifact_version_id: row.artifact_version_id, concurrent_with: holder.artifact_version_id, kind: row.kind, audience: row.audience, kept_version: maxV + 1 });
   db.run(`INSERT INTO sync_conflicts (conflict_id, matter_id, kind, detail) VALUES (?,?,?,?)`, [conflictId, ctx.matterId, "concurrent_artifact_versions", detail]);
@@ -1315,6 +1350,10 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
         removedStorage.push(...got.storage);
         for (const pk of got.applied) applied.push({ t: MATERIAL_REMOVAL_TABLE, pk, src_device: h.device_id, src_lamport: h.to_lamport, row: {} });
       }
+      // 等登记的移除（R4-10）：材料登记行这一段（或之前的段）已带到本机的，现在核对、生效
+      const late = applyPendingRemovals(deps, h.matter_id, ctx.warnings);
+      result.rowsApplied += late.applied.length;
+      removedStorage.push(...late.storage);
       // 引用的密文块：从介质复制进本机块库（同一份密文）。复制前核对“解开后的明文摘要 = 块名”（密钥已随本事务落库）：
       // 不符的不复制；本机已有同名块但核对不符（被预先放入）的，用核对通过的这一份替换（第 11 批复核 S11A-01，两种介质都适用）
       for (const r of rows) {
@@ -1323,6 +1362,9 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
         const rel = uri.slice("blob://".length);
         // 块只能落在本段事项自己的块目录（或无归属的共享明文块）
         if (rel.split("/")[0] !== h.matter_id) continue;
+        // 只为本机已隔离（律师移除或国家秘密标志）的材料存在的块不复制（第 76 批 R4-02：同事尚未收到移除时发出的段不能把它写回来）。
+        // 只有材料登记行要看（入段行可能还没带隔离标记，按本机判断）；成果行的块不会是
+        if (r.t === "document_versions" && materialGone(db, (r.row as { document_version_id?: unknown }).document_version_id) && blobOnlyForGoneMaterial(db, uri)) continue;
         const src = join(args.shareDir, tenantId, "blobs", ...rel.split("/"));
         if (!existsSync(src)) continue;
         const dst = join(deps.blobs.dir, ...rel.split("/"));

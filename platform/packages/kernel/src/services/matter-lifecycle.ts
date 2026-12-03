@@ -297,6 +297,8 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM document_roles WHERE matter_id = ?`, [matterId]);
     // 第 76 批（U-8）：律师移除材料的同步记录（只有编号与移除的人）
     d.db.run(`DELETE FROM material_removals WHERE matter_id = ?`, [matterId]);
+    // 第 76 批 R4-10：等材料登记到了再生效的移除
+    d.db.run(`DELETE FROM material_removals_pending WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM risk_cards WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM matter_facts WHERE matter_id = ?`, [matterId]);
     // 第 74 批（D9）：事实行的补发记录（只在本机）

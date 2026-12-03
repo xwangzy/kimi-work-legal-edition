@@ -22,6 +22,10 @@ import { createHash } from "node:crypto";
 import type { SyncRow } from "@zr-legal/sync";
 import type { KernelDb } from "../db.ts";
 import { fromFuture, isTeamMatter, markLocalWrite, newer, writerMember, type FlowDeps } from "./review-flow.ts";
+import { scrubOutlineFacts } from "./argument-outlines.ts";
+
+/** 材料在本机已隔离（律师移除或国家秘密标志）或已收下移除记录（第 76 批 R4-02；与 services/material-removal.ts materialGone 同一口径，这里不引那个模块）。 */
+const GONE_DOC = `(EXISTS (SELECT 1 FROM document_versions g WHERE g.document_version_id = ? AND g.quarantined_at IS NOT NULL) OR EXISTS (SELECT 1 FROM material_removals g WHERE g.document_version_id = ?))`;
 
 export const FACT_TABLE = "matter_facts";
 /** 与 review-cards.ts FACT_LIMITS.field 同一上限（这里不引 review-cards，免得同步引擎带进整套审查工具）。 */
@@ -49,9 +53,11 @@ export function resetFactBackfill(db: KernelDb, matterId: string, medium: "relay
  */
 export function factExportRows(db: KernelDb, matterId: string, since: string | null, backfill: boolean): Record<string, unknown>[] {
   const w = backfill || !since ? "0000" : since;
+  // 据已隔离材料提取的事实不发出（第 76 批 R4-02；隔离时本机已删，这里防本机仍留着的经本机再传出去）
   return db.all<Record<string, unknown>>(
     `SELECT f.* FROM matter_facts f LEFT JOIN runs r ON r.run_id = f.run_id
       WHERE f.matter_id = ? AND (f.created_at > ? OR COALESCE(f.decided_at, '') > ? OR COALESCE(r.updated_at, '') > ?)
+        AND NOT EXISTS (SELECT 1 FROM document_versions q WHERE q.document_version_id = f.document_version_id AND q.quarantined_at IS NOT NULL)
       ORDER BY f.rowid`,
     [matterId, w, w, w],
   );
@@ -125,6 +131,8 @@ export function importFactRows(deps: FlowDeps, matterId: string, rows: readonly 
   const tenant = db.get<{ tenant_id: string }>(`SELECT tenant_id FROM matters WHERE matter_id = ?`, [matterId])?.tenant_id ?? null;
   const segWriter = writerMember(db, matterId, ctx.segMember);
   const out: string[] = [];
+  /** 据本机已隔离 / 已移除的材料提取的事实：不收（R4-02），收尾时把同一段里带来的论点提纲中抄着的这些事实抹去。 */
+  const gone: string[] = [];
   const reject = (pk: unknown, why: string) => ctx.warnings.push(`fact_row_rejected:${String(pk).slice(0, 60)}（${why}）`);
   // 冒名、无资格、将来时刻的确认与不能写的成员发来的事实：另记同步告警（只记编号、来源与原因，不记事实原文）
   const invalid = (factId: string, why: string, by: string | null) => {
@@ -162,6 +170,11 @@ export function importFactRows(deps: FlowDeps, matterId: string, rows: readonly 
       if (!doc) throw new Error("fact_document_pending");
       if (doc.matter_id !== matterId) {
         reject(id, "材料不属于本段事项");
+        continue;
+      }
+      // 第 76 批 R4-02：材料在本机已隔离或已移除——同事电脑在收到移除之前发出的事实（含逐字引文）不写回来；不是冲突，不记告警
+      if (db.get(`SELECT 1 AS x WHERE ${GONE_DOC}`, [v.document_version_id, v.document_version_id])) {
+        gone.push(id);
         continue;
       }
     }
@@ -211,5 +224,6 @@ export function importFactRows(deps: FlowDeps, matterId: string, rows: readonly 
     }
     if (changed) out.push(id);
   }
+  if (gone.length > 0) scrubOutlineFacts(db, matterId, gone);
   return out;
 }

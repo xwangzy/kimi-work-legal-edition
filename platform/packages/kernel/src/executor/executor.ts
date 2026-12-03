@@ -49,6 +49,7 @@ import { runIsLocal } from "../services/run-ownership.ts";
 import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
 import { noteTaskFinished, type ActivityContext } from "../services/activity-outbox.ts";
+import { markRunSourcesQuarantined } from "../services/material-removal.ts";
 
 /** 第 66 批之前的任务（runs.model 为空）一律用的模型。 */
 const LEGACY_TASK_MODEL = "legal/k3";
@@ -760,6 +761,8 @@ async function stepSettle(ctx: Ctx, runId: string, attemptId: string, terminal: 
     db.run(`UPDATE runs SET points_charged = points_reserved WHERE run_id = ?`, [runId]);
     setStatus(db, runId, RunStatus.running, terminal);
     db.run(`UPDATE attempts SET status = ?, ended_at = ? WHERE attempt_id = ? AND status = 'running'`, [terminal, new Date().toISOString(), attemptId]);
+    // 第 76 批 R4-07：任务进行中所用材料被移除或隔离（例如同事电脑上的移除随同步到了本机）——这次产出的成果补标待处置
+    markRunSourcesQuarantined(db, runId);
     // 第 75 批（V49）：使用统计 task.finished 与结算、状态 CAS 同一事务（deliverables = 本次运行登记的成果版本数）
     noteTaskFinished(db, ctx.deps.activity, runId, terminal);
     appendEvent(ctx.deps, runId, attemptId, 60, `run.${terminal}`, {
@@ -2936,6 +2939,8 @@ async function markTerminal(deps: ExecutorDeps, runId: string, status: "failed" 
     }
     const attemptStatus = isTerminalRun(finalStatus) ? (finalStatus === "succeeded" ? "succeeded" : finalStatus) : "interrupted";
     db.run(`UPDATE attempts SET status = ?, ended_at = ?, error = ? WHERE run_id = ? AND status = 'running'`, [attemptStatus, new Date().toISOString(), message, runId]);
+    // 第 76 批 R4-07：失败、取消、超时收尾时已登记的成果同样按所用材料补标
+    if (isTerminalRun(finalStatus)) markRunSourcesQuarantined(db, runId);
     if (isTerminalRun(finalStatus) && finalStatus !== "succeeded" && finalStatus !== "partial") {
       appendEvent(deps, runId, null, 90, `run.${finalStatus}`, {
         error: (err as Error)?.message ?? String(err),

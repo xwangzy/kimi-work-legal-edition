@@ -6,8 +6,10 @@
  *   一、甲导入材料 → 乙电脑同步到（登记、解析文字、副本块）→ 甲移除 → 一个同步周期后乙电脑上：登记标已移除（同一原因）、
  *       解析文字与副本块删除、预览按“已移除”拒绝。
  *   二、反方向：甲导入的另一份材料由乙（负责人，不是导入它的电脑）移除 → 甲电脑上同样移除。
- *   三、负向（模拟改过的客户端直接往库里写移除记录）：冒名（移除的人不是发出这一段的人）的不收、记同步告警，同事电脑上的副本原样保留；
+ *   三、负向（模拟改过的客户端）：冒名（移除的人不是发出这一段的人）的不收、记同步告警，同事电脑上的副本原样保留；
  *       移除单向生效、不比先后：时钟快了一小时的律师的移除照收；个人事项的移除不写记录（零字节出本机）。
+ *       第 76 批 R4-04 起正常客户端只发本人做的移除（库里写一条“乙移除”的行，甲电脑的导出不会发出），
+ *       冒名的那条改用甲电脑的真实设备钥与事项密钥直接封段（与四同一做法）交乙电脑摄取——核对的是接收方的拒收，口径不变。
  *   四、旧版本客户端的兼容：段里有本机不认识的表（旧客户端眼里的 material_removals 即此）时整段照常应用、不报错、不延后——
  *       用甲电脑的真实设备钥与事项密钥封一段（不认识的表 + 一条材料用途），经共享文件夹交乙电脑摄取。
  *       旧客户端走的是同一条路径（syncImport 主循环交 applyRow，applyRow 对不认识的表落到末尾 return false），本批未改动。
@@ -72,6 +74,27 @@ async function syncAll(): Promise<string> {
   const out: unknown[] = [];
   for (let i = 0; i < 2; i++) for (const k of [yi, jia] as const) out.push(await k.inv("relay.sync"));
   return JSON.stringify(out);
+}
+
+/** 用甲电脑的真实设备钥、证书与此刻的事项密钥封一段（模拟改过的客户端），写进一个新的共享文件夹，返回该文件夹。 */
+function sealAsJia(rows: { t: string; pk: string; row: Record<string, unknown> }[], tag: string): string {
+  const devId = jia.kernel.db.get<{ device_id: string }>(`SELECT device_id FROM devices WHERE device_id LIKE ? AND status <> 'revoked'`, [`dev_${FIRM}_jia%`])!.device_id;
+  const keys = getDeviceKeys(keysDirOf(join(jia.dir, FIRM)));
+  const cert = jia.kernel.db.get<{ cert_json: string }>(`SELECT cert_json FROM devices WHERE device_id = ?`, [devId])!.cert_json;
+  const k = jia.kernel.db.get<{ epoch: number; wrapped_key: string }>(`SELECT epoch, wrapped_key FROM matter_keys WHERE matter_id = ? AND wrapped_for = ? ORDER BY epoch DESC LIMIT 1`, [M, devId])!;
+  const matterKey = unwrapMatterKey(k.wrapped_key, keys.encPrivateKeyPem);
+  const at = new Date().toISOString();
+  const share = mkdtempSync(join(tmpdir(), "kwl-b76m-share-"));
+  const sid = `seg_${devId}_${Date.now().toString(36)}_${tag}`;
+  const sealed = sealSegment({
+    header: { segment_id: sid, device_id: devId, matter_id: M, from_lamport: 1, to_lamport: 1, key_epoch: k.epoch, event_count: rows.length, created_at: at, device_cert_json: cert },
+    keyRows: [],
+    rows: rows.map((r) => ({ ...r, src_device: devId, src_lamport: 1 })),
+    matterKey,
+    signer: keys.signPrivateKeyPem,
+  });
+  writeSegment(share, TID, devId, sid, sealed);
+  return share;
 }
 
 type Copy = { registered: boolean; quarantined_at: string | null; reason: string | null; parseTexts: number; textHasCanary: boolean; blob: boolean };
@@ -160,11 +183,15 @@ test("三、负向：冒名的移除不收（记同步告警，同事电脑上�
   await syncAll();
   assert.equal(copyOn(yi, forged, CANARY).blob, true);
   assert.equal(copyOn(yi, future, CANARY).blob, true);
-  // 甲电脑（改过的客户端）直接写：冒称乙移除；自称甲移除但时刻在一小时之后
+  // 甲电脑直接写：冒称乙移除；自称甲移除但时刻在一小时之后
   const ins = `INSERT INTO ${MATERIAL_REMOVAL_TABLE} (document_version_id, matter_id, removed_by, removed_at, reason) VALUES (?,?,?,?, 'removed_by_lawyer')`;
   jia.kernel.db.run(ins, [forged, M, YI, new Date().toISOString()]);
   jia.kernel.db.run(ins, [future, M, JIA, new Date(Date.now() + 3600_000).toISOString()]);
   await syncAll();
+  // R4-04：正常客户端只发本人做的移除——冒称乙的那条甲电脑不发出；改过的客户端直接封段发出（同样以甲电脑的设备签发）
+  assert.equal(yi.kernel.db.get(`SELECT 1 AS x FROM sync_conflicts WHERE matter_id = ? AND kind = 'material_removal_invalid' AND detail LIKE ?`, [M, `%${forged}%`]), undefined, "前提：冒称的那条没有经正常导出发出");
+  const forgedShare = sealAsJia([{ t: MATERIAL_REMOVAL_TABLE, pk: forged, row: { document_version_id: forged, matter_id: M, removed_by: YI, removed_at: new Date().toISOString(), reason: "removed_by_lawyer" } }], "b76u8forge");
+  assert.equal((await yi.inv("sync.import", { share_dir: forgedShare })).segmentsApplied, 1);
   const invalid = yi.kernel.db
     .all<{ detail: string }>(`SELECT detail FROM sync_conflicts WHERE matter_id = ? AND kind = 'material_removal_invalid'`, [M])
     .map((r) => JSON.parse(r.detail) as { document_version_id: string; why: string; by: string });
