@@ -47,7 +47,7 @@ test("“已移除（律师移除）”与“已隔离（国家秘密标志）�
   assert.equal(materialStateLabel({ quarantined_at: "x", quarantine_reason: "state_secret_marking" }), "已隔离（国家秘密标志）");
   assert.equal(materialStateLabel({ quarantined_at: "x" }), "已隔离（国家秘密标志）");
   // 第 76 批 R4-08/R4-12：团队共享事项移除确认的最后一句按内核给出的 removal_reaches_team 区分；旧内核没有这个字段按不传播说
-  assert.equal(removalTeamNote({ removal_reaches_team: true }), "同事电脑上的副本会在他们下次同步时一并移除（同事需使用新版本）。");
+  assert.equal(removalTeamNote({ removal_reaches_team: true }), "同事电脑上的副本会在他们下次同步时一并移除（同事的 Kimi Work 须为 0.15 或更新版本）；已离开团队的同事电脑上已有的副本收不回。");
   assert.equal(removalTeamNote({ removal_reaches_team: false }), "只从你这台电脑移除；导入它的同事和负责人的电脑上仍保留。");
   assert.equal(removalTeamNote({}), removalTeamNote({ removal_reaches_team: false }));
 });

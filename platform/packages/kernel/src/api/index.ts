@@ -1718,7 +1718,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         note:
           (doc.storage_mode === "mount" ? "已解除引用，原文件仍在原位置" : "已删除本产品保存的副本与解析文字，原文件不受影响") +
           (r.affected_artifacts > 0 ? `；${r.affected_artifacts} 份用过它的成果已标“依据材料已被移除”，请核对` : "") +
-          (team ? (shared ? "；同事电脑上的副本会在他们下次同步时一并移除（同事需使用新版本）" : "；只从你这台电脑移除，导入它的同事和负责人的电脑上仍保留") : ""),
+          (team ? (shared ? "；同事电脑上的副本会在他们下次同步时一并移除（同事的 Kimi Work 须为 0.15 或更新版本）；已离开团队的同事电脑上已有的副本收不回" : "；只从你这台电脑移除，导入它的同事和负责人的电脑上仍保留") : ""),
       };
     },
 

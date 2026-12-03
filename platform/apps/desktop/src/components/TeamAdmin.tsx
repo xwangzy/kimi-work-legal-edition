@@ -12,6 +12,7 @@ import {
   devicesCell,
   memberUseCell,
   memberUseHeader,
+  memberUseHeaderHint,
   disableLines,
   handoverLines,
   INVITE_STATUS,
@@ -226,7 +227,7 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
                 <th>角色</th>
                 <th>席位</th>
                 <th>电脑</th>
-                <th>{memberUseHeader(list)}</th>
+                <th title={memberUseHeaderHint(list)}>{memberUseHeader(list)}</th>
                 <th>状态</th>
                 <th />
               </tr>

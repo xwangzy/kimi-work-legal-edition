@@ -428,7 +428,7 @@ export function materialStateLabel(d: { quarantined_at?: string | null; quaranti
  * 不能的如实写只从本机移除。没有这个字段（旧内核）按不传播说，宁可少承诺。
  */
 export function removalTeamNote(d: { removal_reaches_team?: boolean | null }): string {
-  return d.removal_reaches_team === true ? "同事电脑上的副本会在他们下次同步时一并移除（同事需使用新版本）。" : "只从你这台电脑移除；导入它的同事和负责人的电脑上仍保留。";
+  return d.removal_reaches_team === true ? "同事电脑上的副本会在他们下次同步时一并移除（同事的 Kimi Work 须为 0.15 或更新版本）；已离开团队的同事电脑上已有的副本收不回。" : "只从你这台电脑移除；导入它的同事和负责人的电脑上仍保留。";
 }
 
 /**

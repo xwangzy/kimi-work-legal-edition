@@ -52,6 +52,8 @@ export function ChatPage({ conversationId }: { conversationId?: string | undefin
   /** 正在回答的问题与到目前为止的回答（流式）；conv 是发问时所在的会话（新问答为 undefined）。 */
   const [pending, setPending] = useState<{ question: string; draft: string; conv: string | undefined; startedAt: number; deep: boolean; control?: ThinkingControl | undefined; phase: ChatPhase; thoughtChars: number } | null>(null);
   const streamRef = useRef<string | null>(null);
+  // 评分第一轮 8-1：点示例问题后焦点进输入框（光标在末尾），回车即可发送或接着改
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // 第 71 批第三轮：新问答在回答生成中就切到它的会话（侧栏选中）；每次发送只切一次
   const adoptedRef = useRef<string | null>(null);
   // 深度思考开关（第 48 批）：关＝快速回答（通常十几秒），开＝先充分思考再答（常要 1～3 分钟）；记在本机偏好，没记过按内核缺省
@@ -302,7 +304,19 @@ export function ChatPage({ conversationId }: { conversationId?: string | undefin
               {/* 空态给出可点击的示例问题（Y4 C-2） */}
               <div className="chat-examples">
                 {["股权转让中，未实缴出资股东的补足责任如何认定？", "买卖合同逾期付款违约金过高时，法院一般如何调整？", "劳动合同到期不续签，用人单位需要支付经济补偿吗？"].map((q) => (
-                  <button key={q} className="chip chat-example" onClick={() => setText(q)}>
+                  <button
+                    key={q}
+                    className="chip chat-example"
+                    onClick={() => {
+                      setText(q);
+                      requestAnimationFrame(() => {
+                        const el = inputRef.current;
+                        if (!el) return;
+                        el.focus();
+                        el.setSelectionRange(el.value.length, el.value.length);
+                      });
+                    }}
+                  >
                     {q}
                   </button>
                 ))}
@@ -411,6 +425,7 @@ export function ChatPage({ conversationId }: { conversationId?: string | undefin
             send={<SendButton busy={busy} onStop={stop} disabled={!text.trim()} onSend={() => void send()} />}
           >
             <textarea
+              ref={inputRef}
               placeholder="输入法律问题，例如：股东未经其他股东同意对外转让股权，合同是否有效？"
               value={text}
               onChange={(e) => setText(e.target.value)}

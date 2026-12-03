@@ -81,7 +81,8 @@ export const EVENTS = {
   KERNEL_PENDING_WORKSPACE_LEFT: { level: "warn", fields: { reason: ["busy", "perm", "other"], "step?": ["rename", "trash"], "entry?": ["ledger", "logs", "keys", "root", "other"] } },
   /** 我方账号（第 44 批）：只记原因代码，不记邮箱、密码与令牌。 */
   KERNEL_ACCOUNT_CALL_FAILED: { level: "warn", fields: { reason: "ident" } },
-  KERNEL_ACCOUNT_LOGIN_REQUIRED: { level: "warn", fields: { reason: "ident" } },
+  // 第 76 批：source（同步 / 模型调用发现的）原来没登记，每一条都被整条拒收（log-surface ④）
+  KERNEL_ACCOUNT_LOGIN_REQUIRED: { level: "warn", fields: { reason: "ident", source: ["sync", "model"] } },
   // 第 64 批：“要重新登录”写进本机记录失败（只影响重启后的表现）
   KERNEL_ACCOUNT_MARK_FAILED: { level: "warn", fields: { ...ERR } },
   // 第 64 批：注册 / 登录策略取到了没有、用了多久（登录页首屏的证据；outcome：ok = 新云端策略，legacy = 旧云端，unavailable = 取不到）

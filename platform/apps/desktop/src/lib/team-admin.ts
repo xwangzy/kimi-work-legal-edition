@@ -145,13 +145,17 @@ export function memberMenu(a: ReturnType<typeof memberActions>): { key: "assign"
 export function memberUseCell(m: Pick<TeamMemberRow, "in_use_30d" | "last_used_on" | "last_login_at">, now = Date.now()): { text: string; sub: string | null; on: boolean } {
   if (typeof m.in_use_30d === "boolean") {
     const last = m.last_used_on ? `最近使用 ${dayOnly(m.last_used_on, now)}` : null;
-    return m.in_use_30d ? { text: "在用", sub: last, on: true } : { text: "近 30 日没用", sub: last, on: false };
+    return m.in_use_30d ? { text: "在用", sub: last, on: true } : { text: last ? "近 30 日未使用" : "从未使用", sub: last, on: false };
   }
   return { text: m.last_login_at ? `最近登录 ${dayOnly(m.last_login_at, now)}` : "—", sub: null, on: false };
 }
 /** 这一列的表头：云端给了使用口径叫“近 30 日在用”，旧云端叫“最近登录”。纯函数。 */
 export function memberUseHeader(rows: readonly Pick<TeamMemberRow, "in_use_30d">[]): string {
   return rows.some((m) => typeof m.in_use_30d === "boolean") ? "近 30 日在用" : "最近登录";
+}
+/** 表头的口径说明（第 76 批评分第一轮 4-2）：云端按网关用量账本算，只登录、同步不算。旧云端（最近登录）不给。纯函数。 */
+export function memberUseHeaderHint(rows: readonly Pick<TeamMemberRow, "in_use_30d">[]): string | undefined {
+  return rows.some((m) => typeof m.in_use_30d === "boolean") ? "近 30 日内用过 AI 就算在用；只登录、同步不算。日期只到天" : undefined;
 }
 
 export function devicesCell(d: TeamMemberRow["devices_summary"]): string {

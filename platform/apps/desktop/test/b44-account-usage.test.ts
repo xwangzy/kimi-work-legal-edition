@@ -169,7 +169,7 @@ test("源码门禁：激活页缺省登录、可切注册与忘记密码，保�
   const flat = panel.replace(/\s+/g, "");
   for (const s of ["account.unbindDevice(", "account.revokeSession(", "account.changePassword(", "account.logout(", "<Modal", "<ConfirmButton"]) assert.ok(flat.includes(s), s);
   assert.doesNotMatch(panel, /window\.confirm\(/);
-  assert.match(panel, /AI 处理暂停.*照常保留、照常可用/);
+  assert.match(panel, /工作区会锁定、AI 处理暂停.*都保留在本机/);
   const app = src("App.tsx");
   assert.match(app, /account\s*\.status\(\)/);
   assert.match(app, /setInterval\(refresh, 30_000\)/);

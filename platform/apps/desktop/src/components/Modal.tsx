@@ -51,7 +51,14 @@ export function Modal({ title, onClose, children, wide, size, subtitle, icon, he
   // 挂到 document.body（第 26 批走查）：弹窗原来渲染在触发它的元素里，表格单元格、名称胶囊等祖先样式会改掉弹窗里的按钮
   // （例如 `.alias-chip button` 把“确定停用”染成蓝色文字）；React 事件仍沿组件树冒泡，行为不变
   return createPortal(
-    <div className="modal-mask" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-mask"
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        // 评分第一轮 3-1：点遮罩关闭时阻止 mousedown 的默认聚焦——否则弹窗卸载、焦点还给打开它的控件之后，浏览器又把焦点挪到 body
+        e.preventDefault();
+        onClose();
+      }}
+    >
       <div className={`modal${wide ? " modal-wide" : ""}${size === "xl" ? " modal-xl" : ""}${size === "card" ? " modal-xl modal-card" : ""}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={box}>
         <div className={`modal-head${subtitle ? " modal-head-2" : ""}`}>
           {subtitle || icon ? (

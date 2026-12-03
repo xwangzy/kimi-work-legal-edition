@@ -65,7 +65,55 @@ export function lintEventCall(args: string): string | null {
   if (/\.\s*(?:message|stack)\b/.test(rest)) return "字段取了异常 message/stack（改用 errFields）";
   if (/["']\s*\+|\+\s*["']/.test(rest)) return "字段含字符串拼接";
   if (/\bString\s*\(|\.toString\s*\(|JSON\s*\.\s*stringify/.test(rest)) return "字段把任意值转成字符串";
+  // ④（第 76 批：KERNEL_ACCOUNT_LOGIN_REQUIRED 多带了未登记的 source，每一条都被日志器整条拒收，“要重新登录”从没进过本机日志）：
+  // 字面量对象里写出的字段名都要在登记表里（含可选的“名?”）；展开（...x）与计算属性名静态看不出，不查
+  const spec = EVENTS[m[2] as keyof typeof EVENTS] as { fields: Record<string, unknown> };
+  for (const k of literalKeys(rest)) if (!Object.hasOwn(spec.fields, k) && !Object.hasOwn(spec.fields, `${k}?`)) return `字段 ${k} 没有登记在 ${m[2]} 下（日志器会整条拒收）`;
   return null;
+}
+
+/** 第二个参数是对象字面量时，取它顶层写出的字段名（含简写 { a, b }）；不是对象字面量回空。 */
+export function literalKeys(rest: string): string[] {
+  const src = rest.trim();
+  if (!src.startsWith("{")) return [];
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let cur = "";
+  for (let i = 1; i < src.length; i++) {
+    const ch = src[i]!;
+    if (quote) {
+      cur += ch;
+      if (ch === "\\") cur += src[++i] ?? "";
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "{" || ch === "(" || ch === "[") depth++;
+    if (ch === "}" || ch === ")" || ch === "]") {
+      if (depth === 0) break;
+      depth--;
+    }
+    if (ch === "," && depth === 0) {
+      parts.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  parts.push(cur);
+  const keys: string[] = [];
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (!part || part.startsWith("...") || part.startsWith("[")) continue;
+    const k = /^(["']?)([A-Za-z_$][\w$]*)\1\s*(?::|$)/.exec(part);
+    if (k) keys.push(k[2]!);
+  }
+  return keys;
 }
 
 test("日志面②③：slog.event 只用登记的字面量事件码；字段无模板字符串、异常 message、字符串拼接与任意值转字符串", () => {
@@ -97,4 +145,8 @@ test("日志面扫描自身：能识别 console、自由文本字段与未登记
   assert.match(lintEventCall(`"KERNEL_CHECKPOINT_FAILED", { err_code: e.message }`)!, /message/);
   assert.match(lintEventCall(`"TOOLS_TOOL_HIDDEN", { tool: "x" + name }`)!, /拼接/);
   assert.match(lintEventCall(`"TOOLS_TOOL_HIDDEN", { tool: String(v) }`)!, /转成字符串/);
+  assert.deepEqual(literalKeys(`{ reason, source }`), ["reason", "source"]);
+  assert.deepEqual(literalKeys(`{ run: runId, ...errFields(err), "ms": f(a, b), [k]: 1 }`), ["run", "ms"]);
+  assert.match(lintEventCall(`"KERNEL_CLOSED", { nope: 1 }`)!, /没有登记/);
+  assert.equal(lintEventCall(`"SAFE_LOG_REJECTED", { cause: "bad_field", source: "kernel" }`), null, "可选字段（名?）照认");
 });

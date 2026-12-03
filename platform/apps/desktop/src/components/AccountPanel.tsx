@@ -34,6 +34,8 @@ export function LoginBox({ email: initialEmail = "", onDone, compact = false, pa
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
+  // 评分第一轮 1-3：密码已核对、自动切到验证码登录时，焦点进手机号框
+  const [autoSwitched, setAutoSwitched] = useState(false);
   const [unreg, setUnreg] = useState(false);
   const [forgot, setForgot] = useState(false);
   // 第 71 批（V45）：整窗重新登录、回到这台电脑原来的账号——验证码发到账号绑定的手机号（只读显示打码号），律师只填验证码；
@@ -97,6 +99,7 @@ export function LoginBox({ email: initialEmail = "", onDone, compact = false, pa
         // 第 76 批（真实复现）：密码已核对，但这台电脑的授权只能用手机验证码完成——直接切到验证码登录，不让律师停在密码框前
         if (!byPhone && lm.methods.phone) {
           switchTo("phone");
+          setAutoSwitched(true);
           setNotice("密码已核对。还要用账号绑定手机号的验证码完成这台电脑的授权。");
         }
         return;
@@ -211,6 +214,7 @@ export function LoginBox({ email: initialEmail = "", onDone, compact = false, pa
           code={smsCode}
           setCode={setSmsCode}
           purpose="login"
+          autoFocus={autoSwitched}
           codeLength={f.codeLength}
           resendSeconds={f.resendSeconds}
           setErr={setErr}
@@ -994,10 +998,10 @@ export function AccountSection({ firm }: { firm: string | null }) {
       <SettingRow label="密码">
         <ChangePassword email={a?.email ?? st.account?.email ?? ""} />
       </SettingRow>
-      <SettingRow label="退出登录" hint="退出后这台电脑的 AI 处理暂停，直到重新登录；本机的事项、文件和成果照常保留、照常可用。">
+      <SettingRow label="退出登录" hint="退出后这台电脑上的工作区会锁定、AI 处理暂停；事项、文件和成果都保留在本机，重新登录即可继续。">
         <ConfirmButton
           label="退出登录"
-          question="退出后这台电脑的 AI 处理会暂停，直到你重新登录；本机的事项、文件和成果照常保留、照常可用。"
+          question="退出后这台电脑上的工作区会锁定、AI 处理暂停，直到你重新登录；事项、文件和成果都保留在本机，不会删除。"
           confirmLabel="退出登录"
           onConfirm={() =>
             act(async () => {
