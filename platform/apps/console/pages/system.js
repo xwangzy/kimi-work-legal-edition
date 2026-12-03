@@ -70,7 +70,7 @@ function draw(box, s, mail, set) {
           // 控制台第三轮 P2-B：1024 宽表格不横向溢出太多——“对象”（多数是“—”）≤ 1180 宽收起，对象编号放在动作的悬停里
           { key: "action", label: "动作", render: (x) => h("span", { title: x.target ? `对象：${x.target_name ? `${x.target_name}（${x.target}）` : x.target}` : undefined }, mono(x.action)) },
           // 第 76 批（C-1）：律所、对象写客户名 / 人名（控制面按类型只读反查，按查看人权限给），编号放悬停；没给名字的照旧写编号
-          { key: "tid", label: "律所", value: (x) => x.tenant_name ?? x.tid ?? "", render: (x) => named(x.tenant_name, x.tid) },
+          { key: "tid", label: "律所", class: "trunc", value: (x) => x.tenant_name ?? x.tid ?? "", render: (x) => named(x.tenant_name, x.tid) },
           { key: "target", label: "对象", class: "opt", value: (x) => x.target_name ?? x.target ?? "", render: (x) => named(x.target_name, x.target) },
         ],
       }),
@@ -127,14 +127,15 @@ function draw(box, s, mail, set) {
     panel("平台访问记录", logBox, {
       flush: true,
       sub: s.access_log === null ? "仅“人员与权限”可看" : `常规读取留最近 ${fmt.int(keep.routine)} 条，被拒与改动留最近 ${fmt.int(keep.notable)} 条（重启后从审计文件末尾补回）；先记审计再执行，完整记录在服务器的访问审计文件`,
-      actions: s.access_log === null ? null : searchInput({ placeholder: "筛选动作、人员、律所、对象", value: st.q, onInput: (v) => ((st.q = v), (st.shown = LOG_PAGE), drawLog()) }),
+      actions: s.access_log === null ? null : searchInput({ class: "search-wide", placeholder: "筛选动作、人员、律所、对象", value: st.q, onInput: (v) => ((st.q = v), (st.shown = LOG_PAGE), drawLog()) }),
     }),
   );
 }
 
 /** 有可读名写名字、编号放悬停；没有名字写编号（等宽）；都没有写“—” */
 function named(name, id) {
-  if (name) return h("span", { title: id ?? undefined }, name);
+  // 控制台评分第二轮 P3-G：律所格限宽省略，悬停给全名与编号
+  if (name) return h("span", { title: id ? `${name}（${id}）` : name }, name);
   return id ? mono(id) : "—";
 }
 /** 访问结果：ok = 成功；rejected:<代码> = 被拒（权限不够、要复核、接口报错等），代码原样留着便于对照审计文件 */

@@ -487,6 +487,8 @@ details.fold > .fold-body { padding: 0 var(--sp-5) var(--sp-5); }
 .toolbar > .note { flex: 1; min-width: 240px; }
 .toolbar-group { display: inline-flex; gap: var(--sp-2); flex-wrap: wrap; }
 .toolbar .search { width: 240px; }
+/* 控制台评分第二轮 P3-F：面板头里的长占位文字（“筛选动作、人员、律所、对象”）要看全 */
+.panel-actions .search-wide { width: 232px; max-width: 100%; }
 .toolbar select { max-width: 260px; }
 .toolbar-count { color: var(--text-secondary); font-size: var(--fs-caption); margin-left: auto; white-space: nowrap; }
 .segmented { display: inline-flex; padding: 2px; border-radius: var(--r-sm); background: var(--bg-muted); gap: 2px; flex-wrap: wrap; }

@@ -127,7 +127,7 @@ test("平台访问记录：律所写客户名、对象写人名，席位写“�
   const assign = log.find((x) => x.action === "seat.assign" && x.result === "ok");
   assert.deepEqual([assign.tid, assign.tenant_name, assign.target, assign.target_name], ["ten_b76c1a", "七六甲律师团队", aids.a, "甲律师"]);
   const revoke = log.find((x) => x.action === "seat.revoke" && x.result === "ok");
-  assert.deepEqual([revoke.target, revoke.target_name], [sid, "甲律师的席位（已释放）"], "已收回的席位标“已释放”");
+  assert.deepEqual([revoke.target, revoke.target_name], [sid, "甲律师的席位（现已释放）"], "已收回的席位标“现已释放”");
   const read = log.find((x) => x.action === "people.read" && x.target === aids.b);
   assert.equal(read.target_name, "乙律师");
   // 没有对象的不给 target_name；没有律所的不给 tenant_name
@@ -156,14 +156,14 @@ test("客户操作记录：席位写“某某的席位”（原先只写“席�
   const a = ok(await ops("op_7601", "GET", "/v1/ops/tenants/ten_b76c1a/audit"), "客户运营看操作记录").json;
   const rec = a.records.find((r: { action: string }) => r.action === "seat.assign");
   assert.equal(rec.target, sid);
-  assert.equal(a.labels[sid], "甲律师的席位（已释放）");
+  assert.equal(a.labels[sid], "甲律师的席位（现已释放）");
   assert.equal(a.kinds[sid], "seat");
   const f = ok(await ops("op_7602", "GET", "/v1/ops/tenants/ten_b76c1a/audit"), "财务看操作记录").json;
-  assert.equal(f.labels[sid], "席位（已释放）", "财务没有 account.read：不给人名");
+  assert.equal(f.labels[sid], "席位（现已释放）", "财务没有 account.read：不给人名");
   assert.doesNotMatch(JSON.stringify(f.labels), /甲律师/);
 });
 
-test("控制台评分第一轮 P2-1：再分配以后，旧席位编号按占用人自己的记录定名并标“已释放”；不写成别人", async () => {
+test("控制台评分第一轮 P2-1：再分配以后，旧席位编号按占用人自己的记录定名并标“现已释放”；不写成别人", async () => {
   const tid = "ten_b76c1a";
   const t = cp.ops.tenant(tid)!;
   const uidA = [...t.seatsByUser.keys()][0]!;
@@ -177,8 +177,12 @@ test("控制台评分第一轮 P2-1：再分配以后，旧席位编号按占用
   // 收回（seat.revoke）这类可能由管理员代办的记录不用来认占用人：只出现在这种记录里的编号照样只写泛称
   auditLog.append({ tid, actor: { kind: "device", id: dev }, action: "seat.revoke", target: "seat_ten_b76c1a_99", result: "ok" }, new Date().toISOString());
   const a = ok(await ops("op_7601", "GET", `/v1/ops/tenants/${tid}/audit`), "客户运营看操作记录").json;
-  assert.equal(a.labels[sid], "甲律师的席位（已释放）", "旧编号：按占用人的记录认出是甲，已不在用");
+  assert.equal(a.labels[sid], "甲律师的席位（现已释放）", "旧编号：按占用人的记录认出是甲，已不在用");
   assert.equal(a.labels[cur.sid], "甲律师的席位", "当前在用的不标");
-  assert.equal(a.labels["seat_ten_b76c1a_99"], "席位（已释放）", "认不出占用人的只写泛称，不猜");
+  assert.equal(a.labels["seat_ten_b76c1a_99"], "席位（现已释放）", "认不出占用人的只写泛称，不猜");
+  // 第二轮 P3-I：平台访问记录与操作记录共用同一个定名——再分配后旧编号不再退回原样编号
+  const log = ok(await ops("op_7605", "GET", "/v1/ops/system"), "系统管理员看系统页").json.access_log as any[];
+  const revoke = log.find((x) => x.action === "seat.revoke" && x.result === "ok" && x.target === sid);
+  assert.equal(revoke.target_name, "甲律师的席位（现已释放）", "访问记录里旧席位按占用人的记录认出是甲");
   t.devices.delete(dev);
 });

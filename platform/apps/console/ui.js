@@ -539,9 +539,9 @@ export function matches(q, ...fields) {
 }
 
 // ─── 工具条与表单件 ─────────────────────────────────────────────────
-export function searchInput({ placeholder, value = "", onInput, delay = 180, aria }) {
+export function searchInput({ placeholder, value = "", onInput, delay = 180, aria, class: cls }) {
   let t = 0;
-  const i = h("input", { type: "search", class: "search", placeholder, value, "aria-label": aria ?? placeholder, autocomplete: "off", spellcheck: "false" });
+  const i = h("input", { type: "search", class: ["search", cls], placeholder, value, "aria-label": aria ?? placeholder, autocomplete: "off", spellcheck: "false" });
   i.addEventListener("input", () => {
     clearTimeout(t);
     t = setTimeout(() => onInput(i.value), delay);

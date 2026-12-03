@@ -513,7 +513,8 @@ test("第 76 批 C-1：平台访问记录的“律所”“对象”写客户名
   assert.doesNotMatch(text, /seat_ten_b76x_1|acc_bbbbbbbbbbbbbbbb/, "有名字时编号不进正文");
   assert.match(text, /ten_gonekimi-main/, "没给名字的照旧写编号");
   const titles = page.querySelectorAll("span").map((x: any) => x.getAttribute("title")).filter(Boolean);
-  assert.ok(titles.includes("seat_ten_b76x_1") && titles.includes("ten_b76x") && titles.includes("acc_bbbbbbbbbbbbbbbb"), `编号在悬停里：${titles.join(" | ")}`);
+  // 第二轮 P3-G：律所格限宽省略，悬停给“全名（编号）”
+  assert.ok(titles.includes("甲律师的席位（seat_ten_b76x_1）") && titles.includes("七六甲律师团队（ten_b76x）") && titles.includes("乙律师（acc_bbbbbbbbbbbbbbbb）"), `全名与编号在悬停里：${titles.join(" | ")}`);
   assert.ok(titles.includes("对象：甲律师的席位（seat_ten_b76x_1）"), "动作格悬停也写名字 + 编号（≤ 1180 宽收起“对象”列时用）");
 });
 

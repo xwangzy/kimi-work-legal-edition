@@ -615,6 +615,29 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const aid = accountByMember.get(memberKey(tid, uid));
     return aid ? accounts.get(aid) : undefined;
   };
+  /**
+   * 旧席位编号的占用人（席位编号 → 成员）：电脑自己取席位令牌、中继凭据，或登记时自动分到席位（操作者就是占用人；运营 / 管理员代办的不算）。
+   * 按这家客户的整条操作记录认（在内存里，按下标切）；编号从不复用，不会认成后来的人。
+   */
+  const seatHoldersOf = (t: TenantRecord): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const r of auditLog.list(t.tid, 0, auditLog.head(t.tid).seq)) {
+      if (!r.target?.startsWith("seat_") || r.actor?.kind !== "device" || !(r.action === "seat_token.issue" || r.action === "relay_token.issue" || r.action === "seat.assign")) continue;
+      const m = t.devices.get(r.actor.id)?.cert.memberId;
+      if (m && !out.has(r.target)) out.set(r.target, m);
+    }
+    return out;
+  };
+  /**
+   * 席位的可读名，客户操作记录与平台访问记录共用（控制台评分第二轮 P3-I：原来访问记录只查每人当前那条席位，再分配后旧编号退回原样）。
+   * 在用写“某某的席位”；不在用标“（现已释放）”——是现在的状态，不是记录当时的（第二轮 P3-H）；认不出占用人或没有 account.read 只写泛称。
+   */
+  const seatLabel = (t: TenantRecord, sid: string, canAcc: boolean, holders: () => Map<string, string>): string => {
+    const s0 = [...t.seatsByUser.values()].find((x) => x.sid === sid);
+    const uid = s0?.uid ?? (canAcc ? holders().get(sid) : undefined);
+    const nm = canAcc && uid ? accountOfMember(t.tid, uid)?.name : undefined;
+    return `${nm ? `${nm}的席位` : "席位"}${!s0 || s0.revoked_at ? "（现已释放）" : ""}`;
+  };
   const planFor = (t: TenantRecord): PlanSpec => planOf(catalog, t.plan);
   /** 额度上下文：当前套餐、席位、账号个人上限与用量账本（改套餐、改席位、改上限即对本期生效）。 */
   const ctxOf = (t: TenantRecord): QuotaCtx => {
@@ -4382,7 +4405,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const canAcc = perms.includes("account.read");
       const canTen = perms.includes("tenant.read");
       const memo = new Map<string, string | null>();
-      const tenantName = (tid: string | null | undefined): string | null => (tid && canTen ? (tenants.get(tid)?.name ?? null) : null);
+      const holders = new Map<string, Map<string, string>>();
+      const tenantName =(tid: string | null | undefined): string | null => (tid && canTen ? (tenants.get(tid)?.name ?? null) : null);
       const resolve = (r: CpOpsAccessRecord): string | null => {
         const id = r.target;
         if (!id) return null;
@@ -4393,7 +4417,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (r.action.startsWith("plan.")) return canTen ? ((pl) => (pl ? `套餐 · ${pl.label}` : null))(catalog.plans.find((x) => x.id === id)) : null;
         const t = r.tid ? tenants.get(r.tid) : undefined;
         if (!t || !canAcc) return null;
-        if (id.startsWith("seat_")) return ((s) => ((a) => (a ? `${a.name}的席位${s!.revoked_at ? "（已释放）" : ""}` : null))(s ? accountOfMember(t.tid, s.uid) : undefined))([...t.seatsByUser.values()].find((x) => x.sid === id));
+        if (id.startsWith("seat_")) {
+          if (!holders.has(t.tid)) holders.set(t.tid, seatHoldersOf(t));
+          return seatLabel(t, id, true, () => holders.get(t.tid)!);
+        }
         if (id.startsWith("tiv_")) return ((inv) => (inv ? `${inv.name}（团队邀请）` : null))(t.team_invites?.get(id));
         if (id.startsWith("act_")) return ((ac) => (ac?.member.name ? `${ac.member.name}（开通码）` : null))(t.activations.get(id));
         const d = id.startsWith("fp:") ? [...t.devices.values()].find((x) => certFingerprint(x.cert) === id.slice(3)) : t.devices.get(id);
@@ -4626,13 +4653,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           // 第三轮 S-05：没有 account.read 的人员只拿到“成员”“电脑”这类泛称，设备编号换成 fp:<证书指纹>（与 deviceRow 同口径）
           const labels: Record<string, string> = {};
           const kinds: Record<string, string> = {};
-          // 旧席位编号的占用人：电脑自己取席位令牌、中继凭据，或登记时自动分到席位（操作者就是占用人；运营 / 管理员代办的不算）
-          const seatHolders = new Map<string, string>();
-          for (const r of raw) {
-            if (!r.target?.startsWith("seat_") || r.actor?.kind !== "device" || !(r.action === "seat_token.issue" || r.action === "relay_token.issue" || r.action === "seat.assign")) continue;
-            const m = t.devices.get(r.actor.id)?.cert.memberId;
-            if (m && !seatHolders.has(r.target)) seatHolders.set(r.target, m);
-          }
+          // 旧席位编号的占用人按整条操作记录认（第二轮 P3-I：原来只看本页，令牌记录不在本页就认不出）；用到再算
+          let seatHolders: Map<string, string> | null = null;
           const joinOf = (id: string) => t.joinRequests.get(id) ?? [...t.joinRequests.values()].find((j) => j.activation_id === id || j.device_id === id);
           const nameOfJoin = (j: { member_slug: string; activation_id: string }) => [...accounts.values()].find((y) => y.tid === t.tid && y.member_slug === j.member_slug)?.name ?? t.activations.get(j.activation_id)?.member.name ?? "成员";
           const shown = (id: string): string => {
@@ -4660,11 +4682,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
               // 第 76 批（C-1，R48/12d §4）：席位、团队邀请、开通码也给可读名（原先控制台只写“席位”或原样编号）；没有 account.read 只给泛称。
               // 控制台评分第一轮 P2-1：每次分配都换新编号，席位表只留每人当前那一个——旧编号按这条链上占用人自己的记录认（seatHolders），
               // 不在用的标“（已释放）”；编号从不复用，不会写成后来的人
-              const s0 = [...t.seatsByUser.values()].find((x) => x.sid === id);
-              const uid = s0?.uid ?? seatHolders.get(id);
-              const nm = canAcc && uid ? accountOfMember(t.tid, uid)?.name : undefined;
-              const gone = !s0 || !!s0.revoked_at;
-              ((labels[key] = `${nm ? `${nm}的席位` : "席位"}${gone ? "（已释放）" : ""}`), (kinds[key] = "seat"));
+              ((labels[key] = seatLabel(t, id, canAcc, () => (seatHolders ??= seatHoldersOf(t)))), (kinds[key] = "seat"));
             } else if (t.team_invites?.has(id)) {
               ((labels[key] = canAcc ? `${t.team_invites.get(id)!.name}（团队邀请）` : "团队邀请"), (kinds[key] = "invite"));
             } else if (t.activations.has(id)) {
