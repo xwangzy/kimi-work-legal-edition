@@ -28,6 +28,7 @@ import type { BlobStore } from "../blobs.ts";
 import { WORKER_ID, type WorkflowContext } from "../queue.ts";
 import { runEventPayloadHash, type LedgerSigner } from "../ledger-signer.ts";
 import { calcResultTexts, invokeTool } from "../tools/registry.ts";
+import { unwrittenRevisions } from "../tools/tools/revise.ts";
 import { buildS1Deliverables, type ToolIdentity } from "./deliverables.ts";
 import { buildS2Deliverables, extractFacts, fileDay, factSubmissions, persistAnchors } from "./casefile.ts";
 import { FACT_LIMITS, submitFacts } from "../services/review-cards.ts";
@@ -1084,8 +1085,18 @@ const REDLINE_STAGE_ONE_LINE =
   "审查交出后，系统会接着本会话另给一段时间专门在原件上写修订稿，届时再写。最终答复里写明“建议修订稿随后生成”，不要写成已经生成。";
 /** 出修订稿那一段的工作时限缺省值（不含等待律师确认或回答的时间）。三次真实任务里这一步实际用 3～12 分钟。 */
 export const REDLINE_LIMIT_MS = 25 * 60_000;
+/**
+ * 出修订稿那一段的收束时间（第 76 批 L-1；QB-3：修订稿各重出到第 14 版、这一段超过 25 分钟时限，任务以“部分完成”收尾）：
+ * 时限前最后 5 分钟（时限很短时取五分之一）docx.revise 不再出新版本，把没写入的条目交给助手列进最终答复，留时间做核对与答复。
+ */
+export const REDLINE_WRAPUP_MS = 5 * 60_000;
+export function redlineWrapUpMs(limitMs: number): number {
+  return Math.min(REDLINE_WRAPUP_MS, Math.floor(limitMs / 5));
+}
+/** 出修订稿那一段的计时（只这一段用；用例可替换 now 模拟时间流逝，不影响别处的计时）。 */
+export const redlineClock = { now: (): number => Date.now() };
 /** 出修订稿那一段的事件序号：与工作流固定序号、成果段、独立复核段（9_100+）、宿主事件镜像都不冲突；这一段的宿主事件镜像到 50000+。 */
-const REDLINE_SEQ = { started: 9_060, outcome: 9_061, skipped: 9_062, artifacts: 9_300, mirror: 50_000 } as const;
+const REDLINE_SEQ = { started: 9_060, outcome: 9_061, skipped: 9_062, wrapUp: 9_063, artifacts: 9_300, mirror: 50_000 } as const;
 
 /**
  * 交给独立复核人的委托原话：去掉只对审查那一轮有效的分段指令，换成一句如实的说明
@@ -1098,17 +1109,19 @@ export function goalForReviewer(goalSent: string): string {
 }
 
 /** 出修订稿那一段交给助手的话（接着原会话，不出计划）。纯函数。 */
-export function redlineStagePrompt(limitMs?: number): string {
+export function redlineStagePrompt(limitMs?: number, wrapUpMs?: number): string {
   const mins = limitMs ? Math.max(1, Math.round(limitMs / 60_000)) : 0;
+  const wrapMins = wrapUpMs ? Math.max(1, Math.round(wrapUpMs / 60_000)) : 0;
   return [
     "【出建议修订稿】审查已经交出。现在按律师开始时的选择，在合同原件上写一份建议修订稿（修订痕迹），按方法模板“修订稿”一项办：",
     "1. 用 docx.revise 把“必须修改”“建议修改”两类意见里给出了替换文字的全部写成修订，每处的 comment 写对应意见的标题与一句理由。意见给了替换文字、只是其中的商业数字还要客户确认的，按意见里的建议值写入，comment 里注明“数字待客户确认”，不要因此整条不写；只有分级本身是“可谈”“需客户决定”、或意见没有给出替换文字的才不写。",
     "   写入的文字只用审查意见里的替换文字：不借机改意见以外的地方，不添加意见和材料里没有的事实陈述（例如“双方已协商”“已完成勘测”）。新增或改写的条款与合同其他条款冲突的（例如新增的解除事由与没改的分包、转让条款），一并改掉或在最终答复里提示。",
     "2. 直接正式提交，读返回的改后整段（changes）；有问题的用补交方式（amend）只交要更正的几条，留意返回里被删掉（dropped）和换了定位（retargeted）的条目，不要把全部修改重发。",
+    "   修订稿只在最新一版上改：每补交一次，修订稿、清洁稿、对外版与修改对照表就各多一版——读完 changes 把要更正的攒齐了一次补交，不要一条一条地补；同一处修改写入后这一段里只能再改一次，再改的不会写入（返回 held），确需再改的写进最终答复交律师。",
     "   proposed_text 只写合同条文本身：“原第 X 条不再适用”“删除某某上限”“修改为……”这类给律师看的说明写进 comment，不写进条文。",
     "3. 写完后核对：意见书、问题清单里“已写入修订稿 / 未写入”的说法要与实际写入的一致；写入时文字与意见书里的替换文字不同的（调整了措辞、数字、条号，或补交时改过），把意见书、问题清单对应项的替换文字改成与修订稿实际写入的一致——律师拿意见书对修订稿，两边条文要对得上。不一致的用 docx.edit_draft、xlsx.edit_cells 在原文书上改，不重新生成。",
     "4. 最后完整重写最终答复（它会替换审查那一轮的答复）：保留审查结论，写明修订稿、清洁稿、修改对照表已生成，列出没有写入修订稿的意见及原因。",
-    ...(mins ? [`这一段的工作时限约 ${mins} 分钟：先交出修订稿，再做核对与答复。`] : []),
+    ...(mins ? [`这一段的工作时限约 ${mins} 分钟：先交出修订稿，再做核对与答复。${wrapMins ? `最后约 ${wrapMins} 分钟修订稿不再出新版本（docx.revise 返回 wrap_up）：那时还没写入的修改不要再重试，逐条写进最终答复“没有写入修订稿的修改”，接着完成核对与答复。` : ""}`] : []),
   ].join("\n");
 }
 
@@ -1692,8 +1705,26 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
       : { remaining: [] as string[], partial: false };
   assertNoUnresolved();
   const finalStatus = outcomeStatus === "partial" || missing || redline.partial || reviewed.partial ? RunStatus.partial : RunStatus.succeeded;
-  const finalRemaining = [...remaining, ...(missing ? [missing.note] : []), ...redline.remaining, ...reviewed.remaining];
+  const finalRemaining = [...remaining, ...(missing ? [missing.note] : []), ...redline.remaining, ...reviewed.remaining, ...unwrittenRevisionLines(db, runId)];
   await ctx.step("settle", () => stepSettle(ctx, runId, attemptId, finalStatus, finalRemaining));
+}
+
+/**
+ * 任务结束时还没写进修订稿的修改（第 76 批 L-1）：出修订稿那一段收束时被拦下的、超过时限时还在写的、被退回或只试写没写入的，
+ * 逐份列给律师（助手也被要求写进最终答复；这里不依赖助手照办）。只提示、不改变任务状态。纯查询。
+ */
+export function unwrittenRevisionLines(db: KernelDb, runId: string): string[] {
+  try {
+    return unwrittenRevisions(db, runId).map((u) => {
+      const list = u.items.slice(0, 5).map((x) => `第 ${x.index} 条“${x.anchor}”${x.proposed ? `→“${x.proposed}”` : "（删除）"}`).join("；");
+      const more = u.items.length > 5 ? `等 ${u.items.length} 条` : "";
+      const removed = u.removed > 0 ? `${u.items.length > 0 ? "；另有 " : ""}${u.removed} 条要撤掉的修改仍在修订稿里` : "";
+      const why = u.outcome === "wrap_up" ? "出修订稿那一段最后几分钟不再出新版本" : "最后一次提交没有写成";
+      return `《${u.filename}》${u.version ? `（第 ${u.version} 版）` : ""}之后还有修改没有写进修订稿（${why}）：${list}${more}${removed}——请对照最终答复在 Word 里补改，或发起修改任务`;
+    });
+  } catch {
+    return [];
+  }
 }
 
 /** 本任务已登记的修订稿、清洁稿文件名（在原件上修订的产物）。纯查询。 */
@@ -1735,7 +1766,8 @@ async function runRedlineStage(
       return { status: "no_session", files: [] };
     }
     const limit = ctx.deps.redlineLimitMs ?? REDLINE_LIMIT_MS;
-    const goal = redlineStagePrompt(limit);
+    const wrapUp = redlineWrapUpMs(limit);
+    const goal = redlineStagePrompt(limit, wrapUp);
     // 内核自己写的话，不含当事人信息：登记为担保文字，闸门不从里面“认新名字”
     ctx.deps.vouchKnownOnly?.(runId, goal);
     let taskId: string;
@@ -1746,21 +1778,28 @@ async function runRedlineStage(
       appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.outcome, "redline.outcome", { status: "start_failed", error });
       return { status: "start_failed", files: [], error };
     }
-    appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.started, "redline.started", { agent_task_id: taskId, limit_ms: limit });
-    const t0 = Date.now();
+    appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.started, "redline.started", { agent_task_id: taskId, limit_ms: limit, wrap_up_ms: wrapUp });
+    const t0 = redlineClock.now();
     let deadline = t0 + limit + 60_000;
     let last = t0;
     let cursor = 0;
+    let wrapped = false;
     let poll: Awaited<ReturnType<AgentClient["poll"]>> | null = null;
     try {
       for (;;) {
         await new Promise((res) => setTimeout(res, 800));
         const current = getRun(db, runId);
         if (current.status === RunStatus.cancelled) throw new RunCancelled();
-        const now = Date.now();
+        const now = redlineClock.now();
         if (current.status === RunStatus.waitingApproval || current.status === RunStatus.waitingInput) deadline += now - last;
         last = now;
         if (now > deadline || now > t0 + p.wallMs) break;
+        // 第 76 批 L-1：进入最后几分钟（时限 = deadline 减去 60 秒宽限；等律师的时间已顺延）——记一条事件，
+        // docx.revise 见到它就不再出新版本（返回 wrap_up，把没写入的条目交给助手列进最终答复）
+        if (!wrapped && now >= deadline - 60_000 - wrapUp) {
+          wrapped = true;
+          appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.wrapUp, "redline.wrap_up", { elapsed_ms: now - t0, wrap_up_ms: wrapUp });
+        }
         const pr = await agentClient.poll(identity, taskId, cursor);
         cursor = pr.next_cursor;
         for (const ev of pr.events) {
@@ -1774,7 +1813,7 @@ async function runRedlineStage(
     } finally {
       if (!poll) await agentClient.cancel(identity, taskId, "redline stage ended").catch(() => undefined);
     }
-    const seconds = Math.round((Date.now() - t0) / 1000);
+    const seconds = Math.round((redlineClock.now() - t0) / 1000);
     if (!poll || (poll.status !== "succeeded" && poll.status !== "partial")) {
       const status = poll ? String(poll.status) : "timed_out";
       const files = redlineFilesOf(db, runId, run.matter_id);
