@@ -101,7 +101,7 @@ import { decideOutline, hasOutlineUnconfirmed, listOutlines, outlineFactsToConfi
 import { addColumn, cellContext, createTable, decideCell, draftFromTable, exportTable, getTable, ledgerReminderCandidates, listTables, pushCellsToFacts, removeColumn, TABLE_TEMPLATES } from "../services/review-tables.ts";
 import { createTodo, deleteTodo, derivedTodos, listTodos, returnedToMe, updateTodo } from "../services/matter-todos.ts";
 import { reviewNoticeEnabled, setReviewNoticeEnabled } from "../services/review-notices.ts";
-import { dropOrphanBlobs, quarantineRows, quarantineText } from "../services/material-removal.ts";
+import { dropOrphanBlobs, markRunSourcesQuarantined, quarantineRows, quarantineText, removalReachesTeam } from "../services/material-removal.ts";
 import { deriveReviewFlow, headsNow, isTeamMatter, markLocalWrite, nextReviewSeq, reconcileArtifactStatus, reviewNoteOf, signDelivery, SIGN_ROLES, writeReviewEvent } from "../services/review-flow.ts";
 import { triageMatter } from "../services/material-triage.ts";
 import { findHits, getTemplate, HIT_KIND_TEXT, listTemplates, matchClauses, prepareTemplate, removeTemplate, replaceHits, saveTemplate, TEMPLATE_CONTRACT_TYPES, TEMPLATE_PLACEHOLDER, textHits } from "../services/firm-templates.ts";
@@ -1222,11 +1222,16 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "matters.get": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       const docs = db.all(
-        `SELECT dv.document_version_id, dv.filename, dv.sha256, dv.size_bytes, dv.mime, dv.storage_mode, dv.created_at, dv.quarantined_at, dv.quarantine_reason, dv.rel_path, dv.supersedes, dr.role
+        `SELECT dv.document_version_id, dv.filename, dv.sha256, dv.size_bytes, dv.mime, dv.storage_mode, dv.created_at, dv.quarantined_at, dv.quarantine_reason, dv.rel_path, dv.supersedes, dv.uploaded_by, dr.role
            FROM document_versions dv LEFT JOIN document_roles dr ON dr.document_version_id = dv.document_version_id
           WHERE dv.matter_id = ? ORDER BY dv.created_at DESC`,
         [matter.matter_id],
-      );
+      ).map((d: any) => ({
+        ...d,
+        // 第 76 批 R4-08（D-355 待拍板的保守默认）：本人此刻移除这份会不会随同步传到同事电脑（团队共享事项里负责人或导入者才会）——
+        // 界面据此写移除确认文案，不靠界面猜
+        removal_reaches_team: removalReachesTeam(db, matter.matter_id, id.userId, d.uploaded_by),
+      }));
       const runs = db.all(
         `SELECT run_id, scenario, status, created_at, input_snapshot FROM runs WHERE matter_id = ? ORDER BY created_at DESC LIMIT 50`,
         [matter.matter_id],
@@ -1669,8 +1674,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
      */
     "materials.remove": async (p, id) => {
       const docId = String(p?.document_version_id ?? "");
-      const doc = db.get<{ document_version_id: string; matter_id: string; sha256: string; storage_mode: string; storage_uri: string; filename: string; created_at: string; quarantined_at: string | null; quarantine_reason: string | null }>(
-        `SELECT document_version_id, matter_id, sha256, storage_mode, storage_uri, filename, created_at, quarantined_at, quarantine_reason FROM document_versions WHERE document_version_id = ? AND tenant_id = ?`,
+      const doc = db.get<{ document_version_id: string; matter_id: string; sha256: string; storage_mode: string; storage_uri: string; filename: string; created_at: string; quarantined_at: string | null; quarantine_reason: string | null; uploaded_by: string }>(
+        `SELECT document_version_id, matter_id, sha256, storage_mode, storage_uri, filename, created_at, quarantined_at, quarantine_reason, uploaded_by FROM document_versions WHERE document_version_id = ? AND tenant_id = ?`,
         [docId, id.tenantId],
       );
       if (!doc) throw notFound("材料");
@@ -1695,18 +1700,23 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           { run_ids: busy.map((r) => r.run_id) },
         );
       }
-      // 第 76 批（U-8）：团队共享事项里移除随同步发给同事，同事电脑上已同步到的副本与解析文字一并移除（同一处理）
+      // 第 76 批（U-8）：团队共享事项里移除随同步发给同事，同事电脑上已同步到的副本与解析文字一并移除（同一处理）。
+      // R4-08（D-355 待拍板的保守默认）：只有事项负责人或这份材料的导入者的移除随同步传播；一起办的同事移除别人导入的，
+      // 只从他自己这台电脑移除（本机隔离、删解析文字与副本），不写移除记录——导入它的同事和负责人电脑上保留（同事电脑上同样按这条核对）
       const team = isTeamMatter(db, doc.matter_id);
-      const r = await quarantineDocument(doc, "removed_by_lawyer", id, { onlyThis: true, keepAgentData: true, keepRules: true, auditAction: "materials.removed", shareWithTeam: team });
+      const shared = team && removalReachesTeam(db, doc.matter_id, id.userId, doc.uploaded_by);
+      const r = await quarantineDocument(doc, "removed_by_lawyer", id, { onlyThis: true, keepAgentData: true, keepRules: true, auditAction: "materials.removed", shareWithTeam: shared });
       return {
         document_version_id: docId,
         removed: true,
         reason: "removed_by_lawyer",
         storage_mode: doc.storage_mode,
         affected_artifacts: r.affected_artifacts,
+        ...(team ? { shared_with_team: shared } : {}),
         note:
           (doc.storage_mode === "mount" ? "已解除引用，原文件仍在原位置" : "已删除本产品保存的副本与解析文字，原文件不受影响") +
-          (r.affected_artifacts > 0 ? `；${r.affected_artifacts} 份用过它的成果已标“依据材料已被移除”，请核对` : ""),
+          (r.affected_artifacts > 0 ? `；${r.affected_artifacts} 份用过它的成果已标“依据材料已被移除”，请核对` : "") +
+          (team ? (shared ? "；同事电脑上的副本会在他们下次同步时一并移除（同事需使用新版本）" : "；只从你这台电脑移除，导入它的同事和负责人的电脑上仍保留") : ""),
       };
     },
 
@@ -2657,6 +2667,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             runStatus = "failed";
             // 第 75 批（V49）：对账迁出 reconciling 进入终态——使用统计 task.finished 与迁移同一事务
             noteTaskFinished(db, deps.activity, runId, "failed");
+            markRunSourcesQuarantined(db, runId);
           }
         }
         return { run_id: runId, tool_operation_id: opId, resolution, remaining_unresolved: remaining, run_status: runStatus };
@@ -2711,7 +2722,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             WHERE run_id = ? AND status_version = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
           [String(p?.reason ?? "用户取消"), new Date().toISOString(), runId, expected],
         );
-        if (u.changes > 0) noteTaskFinished(db, deps.activity, runId, "cancelled");
+        if (u.changes > 0) {
+          noteTaskFinished(db, deps.activity, runId, "cancelled");
+          // 第 76 批 R4-07：取消前已登记的成果，所用材料已被移除或隔离的补标待处置
+          markRunSourcesQuarantined(db, runId);
+        }
         return u;
       });
       if (r.changes === 0) {

@@ -253,13 +253,18 @@ async function runSync(d: MatterFolderDeps, matterId: string, id: Identity): Pro
   if (st.isSymbolicLink() || !st.isDirectory()) throw validation("关联的位置已不是文件夹：请重新关联");
 
   const walk = walkFolder(root, d.workspaceDir);
-  const docs = db.all<{ document_version_id: string; sha256: string; rel_path: string | null; quarantined_at: string | null; local: number }>(
-    `SELECT dv.document_version_id, dv.sha256, dv.rel_path, dv.quarantined_at, CASE WHEN ${LOCAL_ORIGIN} THEN 1 ELSE 0 END AS local
+  const docs = db.all<{ document_version_id: string; sha256: string; rel_path: string | null; quarantined_at: string | null; quarantine_reason: string | null; local: number }>(
+    `SELECT dv.document_version_id, dv.sha256, dv.rel_path, dv.quarantined_at, dv.quarantine_reason, CASE WHEN ${LOCAL_ORIGIN} THEN 1 ELSE 0 END AS local
        FROM document_versions dv WHERE dv.matter_id = ? ORDER BY dv.created_at ASC, dv.rowid ASC`,
     [d.ownDeviceId, matterId],
   );
   const known = new Set(docs.filter((x) => !x.quarantined_at).map((x) => x.sha256));
-  const quarantined = new Set(docs.filter((x) => x.quarantined_at).map((x) => x.sha256));
+  /**
+   * 已隔离的内容 → 是不是只因律师移除（第 76 批 R4-11：原先一律说“因带国家秘密标志已被隔离”）。
+   * 同一内容只要有一条按国家秘密标志（或未知原因）隔离，就按国家秘密标志说（更严的一边）。
+   */
+  const quarantined = new Map<string, boolean>();
+  for (const x of docs) if (x.quarantined_at) quarantined.set(x.sha256, (quarantined.get(x.sha256) ?? true) && x.quarantine_reason === "removed_by_lawyer");
   /** 每个位置在这台电脑上的最新一版（按导入先后，后者覆盖前者）。 */
   const latestByRel = new Map<string, string>();
   for (const x of docs) if (x.rel_path && x.local === 1 && !x.quarantined_at) latestByRel.set(x.rel_path, x.document_version_id);
@@ -297,7 +302,10 @@ async function runSync(d: MatterFolderDeps, matterId: string, id: Identity): Pro
       continue;
     }
     if (quarantined.has(sha) && !known.has(sha)) {
-      skipped.push({ rel_path: c.rel, reason: "这份文件此前因带国家秘密标志已被隔离，不再导入" });
+      skipped.push({
+        rel_path: c.rel,
+        reason: quarantined.get(sha) ? "这份文件此前已从本事项移除，不再自动导入（确需使用请在材料区重新添加）" : "这份文件此前因带国家秘密标志已被隔离，不再导入",
+      });
       continue;
     }
     if (known.has(sha)) {
