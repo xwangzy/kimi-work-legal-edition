@@ -227,8 +227,10 @@ test("第 75 批复评 P0（否决 1）：段落按全部事实算相关——�
   assert.equal(placed.length, 1);
   assert.ok(text.slice(text.lastIndexOf("\n", placed[0]!.start) + 1).startsWith("合同第五条约定，因本合同发生的争议"));
   assert.equal(venue.status, "proposed");
-  // 诉讼请求、法律依据各段没有写到哪条事实 → 不标
-  assert.ok(marks.every((x) => !paraLineOf(text, x).startsWith("依照") && !paraLineOf(text, x).startsWith("2. 判令")));
+  // 诉讼请求、法律依据各段（第二轮评审 N1 起）：写了推算的日期、算出的金额，照样标“未确认事实”并写出是哪一处
+  const claim2 = marks.find((x) => paraLineOf(text, x).startsWith("2. 判令"))!;
+  assert.equal(claim2.status, "proposed");
+  assert.deepEqual(claim2.unmatched, ["2026年4月15日", "2026年12月3日", "34,950.00元"]);
 
   // 全部确认：减价一段变“已确认事实”（15 日由已确认的事实 3 原句写明）；推算出的 4 月 14 日、只在出处原文里的单价仍“未确认”
   for (const f of facts) await inv("facts.decide", { matter_id: m, fact_id: f.fact_id, decision: "confirm" });
@@ -241,6 +243,55 @@ test("第 75 批复评 P0（否决 1）：段落按全部事实算相关——�
   assert.equal(at("2026年3月1日", 1).status, "proposed");
   assert.deepEqual(at("2026年3月1日", 1).unmatched, ["250,000.00元"], "单价只在出处原文里、律师确认的原句没写");
   assert.equal(marks.find((x) => x.raw === venue.raw)!.status, "confirmed");
+});
+
+test("第 75 批第二轮评审 N1：挂不上“写的就是它”的段落也要核对具体内容——推算的日期、算出的金额照样标“未确认事实”；落款、附件、法条施行日期不标；确认只会让角标更接近“已确认”", { timeout: 60_000 }, async () => {
+  const { inv, kernel } = tk;
+  const { matter } = await inv("matters.create", { title: "第二轮评审 N1", stance: "原告", consent_status: "agreed" });
+  const m = matter.matter_id;
+  const live = liveTaskIdentity(tk, m, "review-n1");
+  submitFacts({ db: kernel.db, blobs: kernel.blobs }, { tenantId: live.tid, matterId: m, runId: live.rid }, { facts: REVIEW_FACTS });
+  const facts = (await inv("facts.list", { matter_id: m })).facts as any[];
+  const idOf = (head: string) => facts.find((f) => f.statement.startsWith(head)).fact_id as string;
+  // 评审第二轮真实 K3 起诉状里的原段落（评审律师己的事项）
+  const R2 = [
+    "合同第四条约定的15日书面质量异议期于2026年3月30日届满，被告在验收时已确认设备外观、数量及试机运行情况。对于被告所称此后出现的液压系统漏油，依法应由其就设备质量不符合约定、责任范围及减价50,000.00元提供证据。现有回函未附检测报告，亦未载明减价金额的计算依据，双方未就减价达成合意，故不足以据此扣减被告已确认的剩余货款。（见证据1、证据2、证据6）",
+    "依照《中华人民共和国民法典》第五百零九条第一款、第五百七十七条，以及《中华人民共和国民事诉讼法》第六十七条第一款之规定，被告应当支付剩余货款及合同约定的逾期付款违约金。上述剩余货款及暂计至2026年12月3日的违约金合计335,450.00元。为维护原告合法权益，现依法提起诉讼，请判如所请。",
+    "1. 判令被告向原告支付剩余货款300,000.00元；",
+    "以上第1、2项诉讼请求暂合计334,950.00元。",
+    "附：本诉状副本1份；证据目录及证据1套；计算明细1份。",
+    "具状人：上海评审贸易有限公司（盖章）　2026年12月3日",
+    "依照《中华人民共和国民法典》（2021年1月1日起施行）第五百七十七条，被告应当承担违约责任。",
+  ];
+  const text = R2.join("\n");
+  const markOf = (marks: ReturnType<typeof artifactFactMarks>, head: string) => marks.find((x) => paraLineOf(text, x).startsWith(head));
+  const check = (label: string) => {
+    const marks = artifactFactMarks(kernel.db, m, text);
+    const d330 = markOf(marks, "合同第四条约定的15日")!;
+    assert.ok(d330, `${label}：3 月 30 日那一段要有角标`);
+    assert.equal(d330.status, "proposed", `${label}：3 月 30 日由 3 月 15 日加 15 日推出，不在任何事实里`);
+    assert.deepEqual(d330.unmatched, ["2026年3月30日"]);
+    assert.ok(d330.facts.some((f) => f.fact_id === idOf("合同约定被告对设备质量")), "挂上事实 3（15 日异议期）");
+    const total = markOf(marks, "依照《中华人民共和国民法典》第五百零九条")!;
+    assert.equal(total.status, "proposed");
+    assert.deepEqual(total.unmatched, ["2026年12月3日", "335,450.00元"]);
+    const sum = markOf(marks, "以上第1、2项")!;
+    assert.equal(sum.status, "proposed", "算出来的合计金额：没有事实可挂也标“未确认事实”");
+    assert.deepEqual(sum.unmatched, ["334,950.00元"]);
+    assert.deepEqual(sum.facts, []);
+    for (const head of ["附：本诉状副本", "具状人", "依照《中华人民共和国民法典》（2021年1月1日起施行）"]) assert.equal(markOf(marks, head), undefined, `${label}：${head} 不标`);
+    return markOf(marks, "1. 判令被告")!;
+  };
+  // 没有确认任何事实
+  assert.equal(check("全未确认").status, "proposed");
+  // 评审第二轮的确认状态：事实 3、5、8；剩余货款 300,000 元写在事实 8 里，但这一句最像的是未确认的事实 7（催款函）——仍“未确认”，角标不消失
+  for (const h of ["合同约定被告对设备质量", "原告于2026年3月15日", "被告于2026年6月10日"]) await inv("facts.decide", { matter_id: m, fact_id: idOf(h), decision: "confirm" });
+  const c1 = check("确认 3、5、8");
+  assert.equal(c1.status, "proposed");
+  assert.ok(c1.facts.some((f) => f.fact_id === idOf("原告于2026年6月1日")));
+  // 全部确认：推算 / 算出的仍“未确认”；诉讼请求第 1 项的金额由已确认事实写明 → “已确认事实”
+  for (const f of facts) await inv("facts.decide", { matter_id: m, fact_id: f.fact_id, decision: "confirm" });
+  assert.equal(check("全部确认").status, "confirmed");
 });
 
 function paraLineOf(text: string, mark: { raw: string; nth: number }): string {

@@ -226,13 +226,43 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
         if (factOverlap(g(r).grams, pGrams) >= PARA && sents.some((s) => factOverlap(g(r).grams, s.grams) >= STRONG)) related.push(r);
       }
     }
-    if (related.length === 0) continue;
+    // 第 75 批第二轮评审 N1：段落与哪条事实都不是“写的就是它”（没有日期锚、重合度不到 PARA），但写了具体内容——
+    // 推算出的日期（“异议期于2026年3月30日届满”）、算出的金额（诉讼请求、“合计335,450.00元”）——原来整段跳过、没有角标，
+    // 律师会以为“这段不涉及事实”。现在这类段落（loose）照样逐处核对，规则比“写的就是它”的段落更严：
+    // - 每一处挂上写了它的事实（原句或出处原文里有；1,000 元以上的金额不要求句子相像，日期、期限、数量要求该句与事实重合 ≥ WEAK——
+    //   同日写别的事的句子不挂，规则同日期锚），
+    //   挂上的事实里有未确认的，整段就是“未确认事实”——确认的事实越多只会越接近“已确认”，不会出现确认之后角标反而消失；
+    // - 没有事实写过的，记进 unmatched，挂上该句最像的事实（≥ WEAK）作为可能的出处；
+    // - 一条可挂的事实都没有时，只有“算出来的金额”（不是整万的 1,000 元以上金额，如“合计334,950.00元”）才单独标“未确认事实”；
+    //   落款日期、附件份数、法条里的数额门槛不标。法条施行日期（“…起施行”）两类段落都不当作具体内容。
+    const loose = related.length === 0;
+    const specs = specificsOf(para).filter((sp) => !((sp.kind === "date" || sp.kind === "ym") && NORM_DATE_AFTER.test(para.slice(sp.at + sp.raw.length, sp.at + sp.raw.length + 8))));
+    if (loose && specs.length === 0) continue;
     // 段内每一处具体内容都要有已确认事实对上
     const unmatched: string[] = [];
-    for (const sp of specificsOf(para)) {
+    let computed = false;
+    for (const sp of specs) {
       const wide = sp.kind !== "qty" && !(sp.kind === "amount" && sp.value < 1_000);
-      if ((wide ? confirmed : related.filter((r) => r.status === "confirmed")).some((r) => g(r).cover.has(sp.key))) continue;
       const sg = (sents.find((s) => sp.at >= s.from && sp.at < s.to) ?? sents[0])?.grams ?? new Set<string>();
+      const by = (r: Row) => factOverlap(g(r).grams, sg);
+      if (loose) {
+        const sum = sp.kind === "amount" && sp.value >= 1_000;
+        const speak = rows.filter((r) => g(r).explain.has(sp.key) && (sum || related.includes(r) || by(r) >= WEAK)).sort((a, b) => by(b) - by(a));
+        const top = speak[0];
+        if (top) {
+          if (!related.includes(top)) related.push(top);
+          // 已确认事实的原句（或事实行的日期、金额）写明了它：这一处对上；只在出处原文里、或只有未确认的事实写了它：整段随所挂事实为“未确认”
+          if (speak.some((r) => r.status === "confirmed" && g(r).cover.has(sp.key)) || top.status !== "confirmed") continue;
+        }
+        if (!unmatched.includes(sp.raw.trim())) unmatched.push(sp.raw.trim());
+        if (!top) {
+          const source = rows.map((r) => ({ r, s: by(r) })).filter((x) => x.s >= WEAK).sort((a, b) => b.s - a.s)[0]?.r;
+          if (source && !related.includes(source)) related.push(source);
+          if (sum && sp.value % 10_000 !== 0) computed = true;
+        }
+        continue;
+      }
+      if ((wide ? confirmed : related.filter((r) => r.status === "confirmed")).some((r) => g(r).cover.has(sp.key))) continue;
       const explainers = rows
         .filter((r) => g(r).explain.has(sp.key) && (related.includes(r) || factOverlap(g(r).grams, sg) >= WEAK))
         .sort((a, b) => factOverlap(g(b).grams, sg) - factOverlap(g(a).grams, sg));
@@ -253,6 +283,7 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
           .sort((a, b) => b.s - a.s)[0]?.r;
       if (source && !related.includes(source)) related.push(source);
     }
+    if (related.length === 0 && !computed) continue;
     const status: FactMark["status"] = unmatched.length === 0 && related.every((r) => r.status === "confirmed") ? "confirmed" : "proposed";
     const listed = related.length > MAX_FACTS ? [...related.filter((r) => r.status !== "confirmed"), ...related.filter((r) => r.status === "confirmed")].slice(0, MAX_FACTS) : related;
     const facts = listed.map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote, decided_by: f.decided_by ?? null }));
@@ -263,7 +294,7 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
       const free = pHits.find((h) => h.anchor);
       if (free) out.push(mark(free.raw, free.nth));
       else {
-        const w = textAnchor(text, para, sents, g(related[0]!).grams);
+        const w = textAnchor(text, para, sents, related[0] ? g(related[0]).grams : new Set<string>());
         if (w) out.push(mark(w, 1));
       }
     }
