@@ -1321,11 +1321,6 @@ test("控制台第三轮 P1-A′ / P2-A / P2-B / P2-C：访问记录按“全部
   const m = meter({ ratio: 0, used: 0.004, total: 84, unit: "cny", compact: true });
   assert.match(m.textContent, /^<0\.1%/);
   assert.doesNotMatch(m.textContent, /剩 100%/);
-  // 第四轮 P3-4：剩余 99% 以上保留一位，与“已用 <0.1%”对得上
-  const { fmt: f2 } = await mod("apps/console/ui.js");
-  assert.equal(f2.left(1 - 0.00013), "99.9%");
-  assert.equal(f2.left(0.58), "58%");
-  assert.equal(f2.left(1), "100%");
   // 第四轮 P2-F：被拒的记录不挂“复核放行”（那是“这次要求了复核、通过后放行”）
   const page4 = new FakeEl("div");
   sys = { ...sys, access_log: [{ at: ago(0), action: "tenant.internal_set", operator: "stf_admin", email: "admin@csi.example.cn", tid: "ten_probe", target: null, result: "rejected:reauth_required", sod: "admin_override", write: true }], access_log_keep: { routine: 500, notable: 1000 }, access_log_need: undefined };

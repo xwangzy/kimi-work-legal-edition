@@ -139,8 +139,6 @@ export const fmt = {
     const p = Math.round(Number(r) * 1e5) / 1e3;
     if (p >= 100) return "100%";
     if (p > 0 && p < 0.1) return "<0.1%";
-    // 控制台第四轮 P3-4：99% 以上保留一位（“已用 <0.1% · 剩余 99.9%”，不写“剩余 99%”让两数对不上）
-    if (p >= 99) return `${(Math.floor(p * 10) / 10).toFixed(1).replace(/\.0$/, "")}%`;
     return `${p < 10 ? (Math.floor(p * 10) / 10).toFixed(1).replace(/\.0$/, "") : Math.floor(p)}%`;
   },
   /** 额度单位下的量：tokens = 整数 token；cny = 元 */
