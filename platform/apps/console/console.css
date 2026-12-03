@@ -1091,3 +1091,26 @@ details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
 .milestones { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-caption); }
 .milestones li { display: flex; justify-content: space-between; gap: var(--sp-3); }
 .milestones li span:first-child { color: var(--text-secondary); }
+
+/* ─── 控制台评审第一轮（第 75 批）P0-2、P1-4：宽表——首列冻结，窄屏（≤ 1180）行尾“⋯”并进首列（ui.js dataTable 的 stickyFirst / foldActions） ─── */
+.tbl.sticky-first th:first-child, .tbl.sticky-first td:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg-surface); }
+.tbl.sticky-first thead th:first-child { z-index: 2; background: var(--bg-subtle); }
+.tbl.sticky-first tbody tr:hover td:first-child { background: var(--bg-hover-soft); }
+.tbl.sticky-first tbody tr.selected-row td:first-child { background: var(--bg-active); }
+@media (max-width: 1180px) {
+  /* 冻结列右缘一条细线：滚动时看得出哪一列是固定的（border-collapse 下边框不随 sticky 走，用伪元素） */
+  .tbl.sticky-first th:first-child::after, .tbl.sticky-first td:first-child::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--border-subtle); pointer-events: none; }
+}
+.fold-first { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
+.fold-main { min-width: 0; }
+.fold-act { flex: none; margin-right: calc(-1 * var(--sp-2)); }
+/* 客户列表（P0-2）：1440 宽不出横向滚动、1280 宽不切字——“使用”说明可折行，状态列不再撑到 210，额度列收窄 */
+.tbl td.col-use { white-space: normal; min-width: 150px; max-width: 210px; }
+.tbl td.col-quota { min-width: 150px; }
+@media (min-width: 1181px) { .tbl td.col-state.col-state-list { min-width: 140px; max-width: 220px; } }
+/* 客户名长（律所全称）时在格内折行，不撑宽整表 */
+.tbl td.col-customer { white-space: normal; min-width: 150px; max-width: 230px; }
+.tbl td.col-customer .name-line { flex-wrap: wrap; row-gap: 2px; }
+.tbl td.col-customer .ed-tag, .tbl td.col-customer small { white-space: nowrap; }
+.tbl td.col-seats { min-width: 104px; }
+@media (max-width: 1366px) { .tbl .opt-lg { display: none; } }

@@ -378,15 +378,32 @@ export function meter(o) {
 
 // ─── 表格：13 号字、数字等宽右对齐、可排序 ─────────────────────────────
 /**
+ * 窄屏（≤ 1180，与 .opt 隐藏列同一断点）：宽表在容器内横向滚动时，首列冻结、行尾“⋯”并进首列（控制台评审第一轮 P0-2、P1-4）。
+ * 用 matchMedia 判断（没有 matchMedia 的环境——用例的 DOM 垫片——按宽屏画）；跨过断点时重画。
+ */
+export const NARROW_TABLE_MQ = "(max-width: 1180px)";
+const narrowMq = () => (typeof matchMedia === "function" ? matchMedia(NARROW_TABLE_MQ) : null);
+/**
  * @param {{columns: {key:string,label:string,num?:boolean,value?:(r:any)=>any,render?:(r:any)=>any,sortable?:boolean,title?:string,class?:string}[],
- *          rows:any[], state?:{sort?:string,asc?:boolean}, onRow?:(r:any)=>void, empty?:string, footer?:any, rowClass?:(r:any)=>string, caption?:string}} o
+ *          rows:any[], state?:{sort?:string,asc?:boolean}, onRow?:(r:any)=>void, empty?:string, footer?:any, rowClass?:(r:any)=>string, caption?:string,
+ *          stickyFirst?:boolean, foldActions?:boolean}} o
+ *   stickyFirst：首列冻结（容器横向滚动时首列不动）；foldActions：窄屏时把行尾操作列（key = "_act"）并进首列，并隐含 stickyFirst
  */
 export function dataTable(o) {
   const st = o.state ?? {};
   const wrap = h("div", { class: "table-wrap" });
   const val = (c, r) => (c.value ? c.value(r) : r?.[c.key]);
+  const mq = o.foldActions ? narrowMq() : null;
+  if (mq) {
+    const onChange = () => (wrap.isConnected ? draw() : mq.removeEventListener?.("change", onChange));
+    mq.addEventListener?.("change", onChange);
+  }
   const draw = () => {
-    const col = o.columns.find((c) => c.key === st.sort);
+    // 窄屏：操作列不单列，放进首列右侧（首列冻结，滚动时也看得见）
+    const fold = !!(mq?.matches && o.columns.some((c) => c.key === "_act"));
+    const actCol = fold ? o.columns.find((c) => c.key === "_act") : null;
+    const columns = fold ? o.columns.filter((c) => c !== actCol) : o.columns;
+    const col = columns.find((c) => c.key === st.sort);
     let rows = [...(o.rows ?? [])];
     if (col) {
       const dir = st.asc ? 1 : -1;
@@ -402,7 +419,7 @@ export function dataTable(o) {
     const head = h(
       "tr",
       {},
-      o.columns.map((c) => {
+      columns.map((c) => {
         const sortable = c.sortable !== false && !!(c.value || c.key);
         const active = st.sort === c.key;
         const th = h("th", { class: [c.num && "num", c.class], scope: "col", title: c.title, "aria-sort": active ? (st.asc ? "ascending" : "descending") : undefined });
@@ -423,7 +440,7 @@ export function dataTable(o) {
       }),
     );
     const body = h("tbody");
-    if (!rows.length) body.append(h("tr", { class: "empty-row" }, h("td", { colspan: String(o.columns.length) }, o.empty ?? "没有记录")));
+    if (!rows.length) body.append(h("tr", { class: "empty-row" }, h("td", { colspan: String(columns.length) }, o.empty ?? "没有记录")));
     for (const r of rows) {
       const tr = h("tr", { class: [o.rowClass?.(r), o.onRow && "clickable"], tabindex: o.onRow ? "0" : undefined });
       if (o.onRow) {
@@ -435,15 +452,20 @@ export function dataTable(o) {
           if (ev.key === "Enter" && ev.target === tr) o.onRow(r);
         });
       }
-      for (const c of o.columns) {
-        const v = c.render ? c.render(r) : val(c, r);
+      columns.forEach((c, i) => {
+        let v = c.render ? c.render(r) : val(c, r);
         // 操作列没有可做的事时留空（不写“—”，免得像一列缺数据）
-        tr.append(h("td", { class: [c.num && "num", c.class] }, v === null || v === undefined || v === "" ? (c.key === "_act" || c.key === "_sel" ? "" : "—") : v));
-      }
+        if (v === null || v === undefined || v === "") v = c.key === "_act" || c.key === "_sel" ? "" : "—";
+        if (i === 0 && actCol) {
+          const act = actCol.render ? actCol.render(r) : null;
+          if (act) v = h("div", { class: "fold-first" }, h("div", { class: "fold-main" }, v), h("div", { class: "fold-act" }, act));
+        }
+        tr.append(h("td", { class: [c.num && "num", c.class] }, v));
+      });
       body.append(tr);
     }
-    const foot = o.footer ? h("tfoot", {}, h("tr", {}, o.columns.map((c, i) => h("td", { class: [c.num && "num", c.class] }, o.footer[c.key] ?? (i === 0 ? "合计" : ""))))) : null;
-    wrap.replaceChildren(h("table", { class: "tbl" }, o.caption ? h("caption", { class: "sr-only" }, o.caption) : null, h("thead", {}, head), body, foot));
+    const foot = o.footer ? h("tfoot", {}, h("tr", {}, columns.map((c, i) => h("td", { class: [c.num && "num", c.class] }, o.footer[c.key] ?? (i === 0 ? "合计" : ""))))) : null;
+    wrap.replaceChildren(h("table", { class: ["tbl", (o.stickyFirst || o.foldActions) && "sticky-first", fold && "folded"] }, o.caption ? h("caption", { class: "sr-only" }, o.caption) : null, h("thead", {}, head), body, foot));
   };
   draw();
   return wrap;

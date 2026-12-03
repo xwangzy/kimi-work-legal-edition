@@ -229,7 +229,7 @@ function customerCell(t) {
   const exit = isExitStudio(t) ? h("span", { class: ["ed-tag", "ed-exit"], title: isNoAi(t) ? "离开团队时云端为他开的个人工作室；他领过试用或注册不开放，没有 AI 额度" : "离开团队时云端为他开的个人工作室（带试用）" }, "离所工作室") : null;
   // 第 75 批：内部 / 测试客户灰标（使用不计入活跃、激活、留存统计，计费照常）
   const internal = isInternal(t) ? h("span", { class: "ed-tag ed-personal", title: "内部 / 测试客户：使用不计入活跃、激活、留存统计，计费照常" }, "内部") : null;
-  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: `客户编号 ${t.tid}` }, customerName(t), editionTag(t), exit, internal), h("small", {}, sub));
+  return h("div", { class: "cell-2" }, h("b", { class: "name-line", title: [`客户编号 ${t.tid}`, t.plan ? `套餐 ${t.plan.label ?? t.plan.id}` : null].filter(Boolean).join(" · ") }, customerName(t), editionTag(t), exit, internal), h("small", {}, sub));
 }
 
 function drawList(box, d) {
@@ -288,10 +288,13 @@ function drawList(box, d) {
           : "还没有客户：团队版、律所版由运营开通；个人版在律师自助注册后自动出现。",
         rowClass: (t) => ((s) => (s.tone === "danger" ? "danger-row" : s.warn ? "flagged" : t.status === "terminated" ? "dim" : ""))(customerState(t)),
         caption: "客户",
+        // 控制台评审第一轮 P0-2：1440 宽整表放得下（不横向滚动）；≤ 1180 宽允许容器内滚动，首列冻结、行尾“⋯”并进“客户”格
+        foldActions: true,
         columns: [
-          { key: "name", label: "客户", value: (t) => customerName(t), render: customerCell },
-          { key: "_rank", label: "状态", class: "col-state", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
-          usageAware ? { key: "_use", label: "使用", title: `${USE_DEF}；团队写近 30 日在用的持席成员 / 已购席位，个人版写近 30 日用了几天`, value: (t) => useRank(t.usage), render: (t) => customerUseCell(t, { coverage: d.coverage }) } : null,
+          { key: "name", label: "客户", class: "col-customer", value: (t) => customerName(t), render: customerCell },
+          { key: "_rank", label: "状态", class: "col-state col-state-list", value: (t) => customerState(t).rank * 1000 - (Number(t.used_ratio) || 0), render: stateOf },
+          // P0-2：“使用”的一句话可折行（col-use），不把整表撑宽
+          usageAware ? { key: "_use", label: "使用", class: "col-use", title: `${USE_DEF}；团队写近 30 日在用的持席成员 / 已购席位，个人版写近 30 日用了几天`, value: (t) => useRank(t.usage), render: (t) => customerUseCell(t, { coverage: d.coverage }) } : null,
           usageAware
             ? {
                 key: "_last",
@@ -299,19 +302,26 @@ function drawList(box, d) {
                 class: "nowrap",
                 title: "任一成员最近一次有效使用；从未使用的按开通天数排",
                 value: lastUseValue,
-                render: (t) => (!t.usage ? h("span", { class: "muted" }, "—") : t.usage.last_effective_at ? h("div", { class: "cell-2", title: `最近使用 ${fmt.full(t.usage.last_effective_at)}${t.usage.first_effective_at ? `；首个有效使用 ${fmt.date(t.usage.first_effective_at)}` : ""}` }, daysAgoText(t.usage.days_idle, t.usage.last_effective_at), h("small", {}, fmt.date(t.usage.last_effective_at))) : h("span", { class: "muted", title: [d.coverage?.ledger_since ? `自 ${d.coverage.ledger_since} 起没有有效使用` : "还没有有效使用", t.usage.opened_at ? `开通于 ${fmt.date(t.usage.opened_at)}` : null].filter(Boolean).join("；") }, "从未")),
+                // P0-2：一行“昨天 / 3 天前”，日期放悬停；P2-12：从未使用写“从未使用”（与用户列表同一个说法）
+                render: (t) => (!t.usage ? h("span", { class: "muted" }, "—") : t.usage.last_effective_at ? h("span", { title: `最近使用 ${fmt.full(t.usage.last_effective_at)}${t.usage.first_effective_at ? `；首个有效使用 ${fmt.date(t.usage.first_effective_at)}` : ""}` }, daysAgoText(t.usage.days_idle, t.usage.last_effective_at)) : h("span", { class: "muted", title: [d.coverage?.ledger_since ? `自 ${d.coverage.ledger_since} 起没有有效使用` : "还没有有效使用", t.usage.opened_at ? `开通于 ${fmt.date(t.usage.opened_at)}` : null].filter(Boolean).join("；") }, "从未使用")),
               }
             : null,
-          { key: "plan", label: "套餐", class: "nowrap opt", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
+          // P0-2：套餐列 ≤ 1366 宽收起（opt-lg；客户格悬停写套餐），给“使用”“最近使用”让位
+          { key: "plan", label: "套餐", class: "nowrap opt opt-lg", value: (t) => t.plan?.label ?? "", render: (t) => t.plan?.label ?? t.plan?.id ?? "—" },
           { key: "seats", label: "成员 · 席位", class: "col-seats", title: SEAT_NOTE, value: (t) => (editionOf(t) === "personal" ? -1 : activeMembersOf(t)), render: seatCell },
-          { key: "used_ratio", label: "本期额度", value: (t) => Number(t.used_ratio) || 0, class: "col-meter", render: (t) => (isNoAi(t) ? h("span", { class: "muted", title: "内置“无 AI 额度”套餐：没有额度，不收费" }, "无额度") : meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true })) },
+          { key: "used_ratio", label: "本期额度", value: (t) => Number(t.used_ratio) || 0, class: "col-meter col-quota", render: (t) => (isNoAi(t) ? h("span", { class: "muted", title: "内置“无 AI 额度”套餐：没有额度，不收费" }, "无额度") : meter({ ratio: t.used_ratio, used: t.used, total: t.total, unit: t.unit, resetsAt: t.period?.resets_at, inflight: t.in_flight_ratio, capPct: t.cap_pct, paused: t.paused, compact: true, noRemain: true })) },
           {
             key: "subscription_until",
             label: "到期",
             class: "nowrap",
             value: (t) => (t.subscription_until ? Date.parse(t.subscription_until) : null),
-            // 评审（K1）：橙色只给 7 天内到期的；30 天内写成次级灰字，免得满屏橙色
-            render: (t) => ((left) => h("div", { class: "cell-2" }, fmt.date(t.subscription_until), left !== null && left >= 0 && left <= 30 && t.status !== "terminated" ? h("small", { class: left <= 7 ? "tone-text-warn" : "" }, left === 0 ? "今天到期" : `${left} 天后`) : left !== null && left < 0 && t.status !== "terminated" ? h("small", { class: "tone-text-warn" }, `已过期 ${-left} 天`) : null))(daysLeft(t)),
+            // 评审（K1）：橙色只给 7 天内到期的；控制台评审 P0-2：列里只写日期，“14 天后”放悬停——只有 7 天内到期、已过期才另起一行（橙字）
+            render: (t) =>
+              ((left) => {
+                const live = left !== null && t.status !== "terminated";
+                const rel = !live ? null : left < 0 ? `已过期 ${-left} 天` : left === 0 ? "今天到期" : `${left} 天后到期`;
+                return h("div", { class: "cell-2", title: rel ?? undefined }, fmt.date(t.subscription_until), live && left <= 7 ? h("small", { class: "tone-text-warn" }, left < 0 ? `已过期 ${-left} 天` : left === 0 ? "今天到期" : `${left} 天后`) : null);
+              })(daysLeft(t)),
           },
           {
             key: "_act",

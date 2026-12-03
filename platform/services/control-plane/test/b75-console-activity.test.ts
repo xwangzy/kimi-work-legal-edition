@@ -659,6 +659,41 @@ test("客户列表：“使用”列（标签 + 一句话 + 12 周小趋势）�
   assert.match(rows[0], /丙某/);
 });
 
+test("控制台评审 P0-2 / P2-12：客户表“最近使用”一行（日期在悬停、从未使用写“从未使用”）、“到期”只写日期（7 天内到期才另起一行）；窄屏首列冻结、行尾“⋯”并进客户格", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  routes = [[/\/v1\/ops\/customers/, () => CUST_NEW], [/\/v1\/ops\/alerts/, () => ({ alerts: [] })]];
+  const tenants = await mod("apps/console/pages/tenants.js");
+  let page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: null, params: {} });
+  await settle();
+  let rows = rowsOf(page).map((r: any) => r.textContent);
+  const rowOf = (name: string) => rows.find((x) => x.includes(name)) ?? "";
+  assert.match(rowOf("乙律师事务所"), /从未使用/, "从未使用写全（与用户列表同一个说法）");
+  assert.match(rowOf("甲律师团队"), /昨天/);
+  assert.doesNotMatch(rowOf("甲律师团队"), /昨天\d{4}-\d{2}-\d{2}/, "最近使用的日期放悬停，不另起一行");
+  assert.doesNotMatch(rowOf("丁律师团队"), /10 天后/, "10 天后到期：只写日期，“10 天后到期”在悬停");
+  const tbl = page.querySelector("table");
+  assert.ok(tbl.classList.contains("sticky-first"), "首列冻结");
+  assert.ok(!tbl.classList.contains("folded"), "宽屏：行尾“⋯”单列");
+  // 窄屏（≤ 1180）：操作列并进首列
+  const old = g.matchMedia;
+  g.matchMedia = (q: string) => ({ matches: /max-width: 1180px/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
+  try {
+    page = new FakeEl("div");
+    tenants.render(page, { section: "ops", page: "tenants", arg: null, params: {} });
+    await settle();
+    const t2 = page.querySelector("table");
+    assert.ok(t2.classList.contains("folded") && t2.classList.contains("sticky-first"));
+    const heads = t2.querySelectorAll("th").length;
+    const first = rowsOf(page)[0];
+    assert.equal(first.querySelectorAll("td").length, heads, "没有单独的操作列");
+    assert.ok(first.querySelectorAll("td")[0].querySelector(".fold-act")?.querySelector(".row-menu-btn"), "“⋯”在首列里");
+  } finally {
+    g.matchMedia = old;
+  }
+});
+
 test("客户列表（旧云端，行里没有 usage）：不出使用列、使用筛选与使用类信号；不出现“0 天”与 NaN", async () => {
   await boot();
   await asStaff(ALL_READ);
