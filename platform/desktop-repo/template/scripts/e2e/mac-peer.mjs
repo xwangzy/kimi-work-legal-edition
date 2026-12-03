@@ -117,7 +117,7 @@ async function launch() {
     const read = (k) => spawnSync("plutil", ["-extract", k, "raw", plist], { encoding: "utf8" }).stdout.trim();
     const exe = join(app, "Contents", "MacOS", read("CFBundleExecutable"));
     const ver = read("CFBundleShortVersionString");
-    const want = opt("expect-version", "0.14.1");
+    const want = opt("expect-version", "0.15.0");
     say(`安装包：${app}，版本 ${ver}${ver !== want ? `（::warning:: 不是 ${want}；本批验收要 ${want} 的 DMG）` : ""}`);
     const profile = resolve(opt("profile", join(homedir(), "kwl-e2e-mac-profile")));
     mkdirSync(profile, { recursive: true });
