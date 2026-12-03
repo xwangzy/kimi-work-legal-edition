@@ -121,3 +121,67 @@ describe("网关二次检查（控制面订阅）", () => {
     assert.equal((await chat("qa", "L1", seat(), "/v1/qa/chat/completions")).status, 200);
   });
 });
+
+/**
+ * 第 76 批（身份认证接手）：
+ * - 网关没有控制面订阅时，不能确认律所当前放开了 L3a，自报 L3a 一律拒绝（失败即关闭）；L2 照常；
+ * - 设备凭据经短信恢复轮换后，签发早于轮换下限的旧席位令牌在线即拒绝（seat_credential_rotated）；
+ * - 律所刚放开 L3a、本地订阅还没到下一轮：先即时刷新一次再判，不误拒。
+ */
+describe("网关：L3a 失败即关闭与设备凭据轮换（第 76 批）", () => {
+  const { privateKey, publicKey } = devSeatKeyPair();
+  const keys = new Map([["k1", publicKey]]);
+  const start = async (feed?: GatewayFeedView) => {
+    const server = createLegalGateway({ keys, provider: new MockProvider(), routes: DEFAULT_ROUTES, meter: memoryMeter(), budgets: new Map([["t1", 1_000_000]]), ...(feed ? { feed } : {}) });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    return { server, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  };
+  const chat = async (base: string, level: string, token: string) => {
+    const r = await fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-kwl-anon-matter": "m-1", "x-kwl-data-level": level },
+      body: JSON.stringify({ model: "legal/k3", messages: [{ role: "user", content: "测试" }] }),
+    });
+    const body = (await r.json()) as { error?: { code: string } };
+    return { status: r.status, code: body.error?.code ?? null };
+  };
+
+  test("没有订阅：自报 L3a 拒绝，L2 照常", async () => {
+    const { server, base } = await start();
+    try {
+      const token = issueSeatToken({ tid: "t1", uid: "u1", sid: "s1", dev: "d1", kid: "k1" }, privateKey);
+      assert.deepEqual(await chat(base, "L3a", token), { status: 403, code: "l3a_not_permitted" });
+      assert.equal((await chat(base, "L2", token)).status, 200);
+    } finally {
+      server.close();
+    }
+  });
+
+  test("凭据轮换后旧席位令牌拒绝，新令牌放行；律所刚放开 L3a 时先刷新再判", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    let allowed = false;
+    let refreshes = 0;
+    const feed: GatewayFeedView = {
+      ready: () => true,
+      revokedDevice: () => false,
+      revokedSeat: () => false,
+      staleDeviceCredential: (tid, dev, iat) => tid === "t1" && dev === "d1" && iat < nowSec,
+      matter: (tid, anon) => (tid === "t1" ? { anon, level: "L3a", endpoint: "standard", basis_complete: true, version: 1, updated_at: new Date().toISOString() } : null),
+      l3aStandardAllowed: () => allowed,
+      refresh: async () => {
+        refreshes += 1;
+        allowed = true;
+      },
+    };
+    const { server, base } = await start(feed);
+    try {
+      const old = issueSeatToken({ tid: "t1", uid: "u1", sid: "s1", dev: "d1", kid: "k1" }, privateKey, undefined, (nowSec - 120) * 1000);
+      assert.deepEqual(await chat(base, "L2", old), { status: 401, code: "seat_credential_rotated" });
+      const fresh = issueSeatToken({ tid: "t1", uid: "u1", sid: "s2", dev: "d1", kid: "k1" }, privateKey, undefined, nowSec * 1000);
+      assert.equal((await chat(base, "L3a", fresh)).status, 200, "刷新后律所已放开，不误拒");
+      assert.equal(refreshes, 1);
+    } finally {
+      server.close();
+    }
+  });
+});
