@@ -65,3 +65,28 @@ test("U-1：空白问答页标题、示例与输入框成组居中（不再示�
   assert.doesNotMatch(chat, /没有“停止回答”/, "停止回答第 71 批已做，注释过时");
   assert.match(chat, /send=\{<SendButton busy=\{busy\} onStop=\{stop\}/);
 });
+
+test("N-U11：团队成员表加“近 30 日在用 / 最近使用日期”（云端 /v1/firm/members 的 in_use_30d / last_used_on）；旧云端退回“最近登录”或留空，不报错", async () => {
+  const { memberUseCell, memberUseHeader } = await import("../src/lib/team-admin.ts");
+  const now = Date.parse("2026-12-03T08:00:00Z");
+  assert.deepEqual(memberUseCell({ in_use_30d: true, last_used_on: "2026-12-01" }, now), { text: "在用", sub: "最近使用 12 月 1 日", on: true });
+  assert.deepEqual(memberUseCell({ in_use_30d: false, last_used_on: "2026-10-03" }, now), { text: "近 30 日没用", sub: "最近使用 10 月 3 日", on: false });
+  assert.deepEqual(memberUseCell({ in_use_30d: false, last_used_on: null }, now), { text: "近 30 日没用", sub: null, on: false });
+  assert.equal(memberUseCell({ in_use_30d: true, last_used_on: "2025-12-30" }, now).sub, "最近使用 2025 年 12 月 30 日", "跨年写年份");
+  // 旧云端：没有使用口径
+  assert.deepEqual(memberUseCell({ last_login_at: "2026-11-30T02:00:00Z" }, now), { text: "最近登录 11 月 30 日", sub: null, on: false });
+  assert.deepEqual(memberUseCell({}, now), { text: "—", sub: null, on: false });
+  assert.equal(memberUseHeader([{ in_use_30d: false }, {}]), "近 30 日在用");
+  assert.equal(memberUseHeader([{}, {}]), "最近登录");
+  assert.equal(memberUseHeader([]), "最近登录");
+
+  // 云端确实给这两项（只读核对控制面）
+  const cp = readFileSync(fileURLToPath(new URL("../../../services/control-plane/src/server.ts", import.meta.url)), "utf8");
+  assert.match(cp, /return \{ in_use_30d: daysIn\(days, T - 29, T\) > 0, last_used_on: last === null \? null : dayStr\(last\) \};/);
+  assert.match(cp, /\.\.\.firmMemberUse\(x\),/);
+  // 接线：成员表（TeamAdmin，团队体系的成员表）在“电脑”与“状态”之间加一列
+  const ta = code("components/TeamAdmin.tsx");
+  assert.match(ta, /<th>电脑<\/th>\s*<th>\{memberUseHeader\(list\)\}<\/th>\s*<th>状态<\/th>/);
+  assert.match(ta, /const use = memberUseCell\(m\);/);
+  assert.match(ta, /<td className="tm-num">\{devicesCell\(m\.devices_summary\)\}<\/td>\s*<td className="tm-use">\s*<span className=\{use\.on \? "tm-use-on" : undefined\}>\{use\.text\}<\/span>\s*\{use\.sub && <small>\{use\.sub\}<\/small>\}\s*<\/td>/);
+});

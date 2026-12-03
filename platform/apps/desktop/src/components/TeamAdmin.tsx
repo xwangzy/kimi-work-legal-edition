@@ -10,6 +10,8 @@ import { account, team } from "../api.ts";
 import {
   adminErrorText,
   devicesCell,
+  memberUseCell,
+  memberUseHeader,
   disableLines,
   handoverLines,
   INVITE_STATUS,
@@ -105,6 +107,8 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
     const st = memberStatus(m);
     const who = nameOf(m);
     const me = m.aid === myAid;
+    // 第 76 批（N-U11）：近 30 日在用 / 最近使用日期（旧云端退回最近登录）
+    const use = memberUseCell(m);
     return (
       <tr key={m.aid} className={m.status === "active" ? undefined : "is-off"} data-aid={m.aid}>
         <td>
@@ -136,6 +140,10 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
           <span className={`tm-seat${a.seat === "release" ? " on" : ""}`}>{a.seat === "release" ? "有" : m.status === "active" ? "无" : "—"}</span>
         </td>
         <td className="tm-num">{devicesCell(m.devices_summary)}</td>
+        <td className="tm-use">
+          <span className={use.on ? "tm-use-on" : undefined}>{use.text}</span>
+          {use.sub && <small>{use.sub}</small>}
+        </td>
         <td>
           <span className={`tm-status tm-status-${st.tone}`}>
             <span className="sdot" aria-hidden="true" />
@@ -218,6 +226,7 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
                 <th>角色</th>
                 <th>席位</th>
                 <th>电脑</th>
+                <th>{memberUseHeader(list)}</th>
                 <th>状态</th>
                 <th />
               </tr>
