@@ -510,6 +510,8 @@ if (cfg.role === "cp-signer") {
     // 运营接口（第 46 批：平台人员会话 + 角色；D-218 起不限来源、不要两步验证）：写操作照常进律所可见的运营审计流水（执行者为人员编号）；
     // 每个运营请求与人员登录另记内部访问审计
     opsAccessLog: (r) => opsMod.appendLineSynced(join(dir, "ops", "access.jsonl"), r),
+    // 第 75 批：启动时载入访问审计末尾最近的记录（系统页“平台访问记录”；只读，文件不动）
+    opsAccessTail: (n) => opsMod.readJsonlTail(join(dir, "ops", "access.jsonl"), n),
     dataDir: dir,
     ...(consoleCfg.bootstrap_admin ? { bootstrapAdmin: { email: String(consoleCfg.bootstrap_admin.email), name: String(consoleCfg.bootstrap_admin.name) } } : {}),
     // 第 74 批（SR3-P1-1）：team_min_version 不写即控制面缺省 0.13.0

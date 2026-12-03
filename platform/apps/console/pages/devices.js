@@ -55,7 +55,7 @@ export function render(page, r) {
     for (const d of rows) if (!["revoked", "pending"].includes(deviceState(d))) versions[versionText(d.client_version)] = (versions[versionText(d.client_version)] ?? 0) + 1;
     const vs = Object.entries(versions).sort((a, b) => b[1] - a[1]);
     // 只有一个版本时不单列一张卡，写一行即可
-    clear(versionsBox, vs.length > 1 ? h("div", { class: "panel flush" }, fold("客户端版本分布", "在用电脑，前 6 个版本", hbars(vs.slice(0, 6).map(([v, n]) => ({ label: v, value: n })), { format: (v) => `${v} 台` }))) : vs.length === 1 ? h("p", { class: "muted small" }, `在用电脑都是客户端 ${vs[0][0]}（${vs[0][1]} 台）`) : null);
+    clear(versionsBox, vs.length > 1 ? h("div", { class: "panel flush" }, fold("客户端版本分布", "登记中的电脑，前 6 个版本", hbars(vs.slice(0, 6).map(([v, n]) => ({ label: v, value: n })), { format: (v) => `${v} 台` }))) : vs.length === 1 ? h("p", { class: "muted small" }, `登记中的电脑都是客户端 ${vs[0][0]}（${vs[0][1]} 台）`) : null);
   };
   // 客户筛选：可输入（与账号页一致）
   const dl = h("datalist", { id: "dev-tenant-opts" });

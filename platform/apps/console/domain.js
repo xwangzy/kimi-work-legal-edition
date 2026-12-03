@@ -4,7 +4,7 @@
  * 字段名照《运营接口契约》（research/2026-11-14-V19…/03-运营接口契约.md）与第 46 批契约 §3（research/2026-11-19-V20…/00-架构决策与接口契约.md），不自创。
  */
 import * as api from "./api.js";
-import { badge, bjDay, btn, clear, confirmAction, dataTable, dayDiff, dot, fmt, h, mono, rowMenu, segmented, sparkline, stateCell, toast, weekDots } from "./ui.js";
+import { badge, bjDay, btn, clear, confirmAction, dataTable, dayDiff, dot, fmt, glue, h, mono, rowMenu, segmented, sparkline, stateCell, toast, weekDots } from "./ui.js";
 
 /** 全局上下文：app.js 登录后填入 */
 export const ctx = {
@@ -308,7 +308,8 @@ export const unconfirmed = (d) => d?.issuer === "account_ca" && !d?.pending && d
 export const wsKindOfTid = (tid, name) => ctx.tenants?.find((t) => t.tid === tid)?.kind ?? (/的工作室$/.test(String(name ?? "")) ? "personal" : "team");
 export const wsNameOf = (d) => ((d?.kind ?? wsKindOfTid(d?.tid, d?.tenant_name)) === "personal" ? "个人空间" : d?.tenant_name ?? d?.tid);
 /** 待确认共享（D-304）：状态格两行——主状态 + 灰字说明与下一步 */
-export const confirmCell = (d, hint) => h("span", { class: "cell-2" }, stateCell("待确认共享", "warn", CONFIRM_TIP), h("small", {}, hint ?? "确认后才能接收团队共享事项"));
+// 控制台第二轮 P2-2：说明可以折行（限宽），不再把状态格撑宽、把行尾“⋯”挤出 1280 宽的可视区；全文另在悬停
+export const confirmCell = (d, hint) => h("span", { class: "cell-2" }, stateCell("待确认共享", "warn", CONFIRM_TIP), h("small", { class: "cell-hint", title: hint ?? "确认后才能接收团队共享事项" }, hint ?? "确认后才能接收团队共享事项"));
 /**
  * 第 75 批（V49，A3 §4.7）：电脑的“最近在线”只取一种口径——客户端报到的日子（last_seen_on，只到日；客户端每 30 秒同步一次，
  * 关窗不退出也算，不表示在用）。原先这一列有 last_active_at（这台电脑最近一次调用 AI 或在上面登录）时取它、否则取报到日，
@@ -741,7 +742,7 @@ export function customerUseCell(t, o = {}) {
     "div",
     { class: "cell-2 use-cell", title: tip },
     h("span", { class: "use-line" }, badge(text, tone), u.renewal_risk ? h("span", { class: "kind-tag danger" }, "续费风险") : null, u.seats_idle ? h("span", { class: "kind-tag neutral" }, "席位闲置") : null, trend),
-    h("small", {}, customerUseLine(u, t, o)),
+    h("small", {}, glue(customerUseLine(u, t, o))),
   );
 }
 /** 人 / 成员的“最近使用”格：从未使用写“从未使用”（不写 0 天）；悬浮里给最近登录 */

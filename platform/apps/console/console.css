@@ -1130,3 +1130,9 @@ details.defs > summary small { font-weight: 400; color: var(--text-secondary); }
 .defs-list b { color: var(--text-strong); font-weight: 500; }
 .defs-extra { margin: var(--sp-2) 0 0; }
 .use-lines b small.use-today { color: var(--text-secondary); font-weight: 400; }
+
+/* 控制台第二轮 P2-7：1280 宽客户列表“使用”“本期额度”两格只在词组之间折行（数字与单位已用不换行空格粘住，见 ui.js glue） */
+.meter-sub .seg { white-space: nowrap; }
+.tbl td.col-use small, .tbl td small.seat-line { word-break: keep-all; overflow-wrap: anywhere; }
+/* 控制台第二轮 P2-2：状态格的说明限宽折行（全文在悬停），不把整张电脑表撑过 1280 宽 */
+.tbl td .cell-hint { white-space: normal; max-width: 10em; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.4; }

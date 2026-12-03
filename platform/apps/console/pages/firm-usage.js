@@ -60,6 +60,7 @@ function summary(box) {
           "按成员",
           dataTable({
             rows: d.by_member ?? [],
+            stickyFirst: true,
             state: { sort: "tokens", asc: false },
             empty: "没有成员用量",
             // 地址已是 ?view=records（先切到明细再切回汇总）时改 hash 不触发 hashchange：直接重绘，免得“点了没反应”

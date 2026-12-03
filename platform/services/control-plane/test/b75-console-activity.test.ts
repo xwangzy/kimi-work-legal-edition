@@ -421,7 +421,7 @@ const PEOPLE_NEW = {
     { aid: "acc_p1", name: "张律师", phone_masked: "139****0011", status: "active", created_at: ago(60), last_login_at: ago(0), workspaces: ws("acc_p1", "张律师"), usage: pu("habit", { days_30: 14, weeks4: [true, true, true, true] }) },
     { aid: "acc_p2", name: "李律师", phone_masked: "139****0012", status: "active", created_at: ago(70), last_login_at: ago(2), workspaces: ws("acc_p2", "李律师"), usage: pu("dormant", { last_effective_at: ago(23), days_idle: 23, days_7: 0, days_30: 2, weeks4: [true, false, false, false] }) },
     { aid: "acc_p3", name: "王律师", phone_masked: "139****0013", status: "active", created_at: ago(5), last_login_at: ago(5), workspaces: ws("acc_p3", "王律师"), usage: pu("not_activated", { registered_at: ago(5), first_effective_at: null, last_effective_at: null, days_idle: null, days_7: 0, days_30: 0, weeks4: [false, false, false, false], not_activated_kind: "desktop_no_use" }) },
-    { aid: "acc_p4", name: "赵律师", phone_masked: "139****0014", status: "active", created_at: ago(40), last_login_at: ago(1), workspaces: ws("acc_p4", "赵律师"), usage: pu("occasional", { qa_only: true, days_30: 4 }) },
+    { aid: "acc_p4", name: "赵律师", phone_masked: "139****0014", status: "active", created_at: ago(40), last_login_at: ago(1), workspaces: ws("acc_p4", "赵律师"), usage: pu("occasional", { qa_only: true, days_30: 4, last_effective_at: ago(3) }) }, // 控制台第二轮 P2-9：与张律师错开（都是 ago(1) 时谁在前取决于求值的毫秒，偶发失败）
   ],
   page: 1,
   pages: 1,
@@ -1216,4 +1216,35 @@ test("口径改名（A3 §4.7）：个人“账号与安全”会话列改“最
   const cell = deviceSeenCell(bjDay(), new Date(Date.now() - 3 * 60_000).toISOString());
   assert.equal(cell.textContent, "今天调用或登录 3 分钟前");
   assert.equal(deviceSeenCell(null, null).textContent, "从未在线");
+});
+
+test("控制台第二轮 P1-A / P2-7 / P2-10：系统页“平台访问记录”显示接口返回的成功与被拒（不再恒为“没有访问记录”）；数字与单位不拆行而文字不变；占比与短金额口径一致", async () => {
+  await boot();
+  await asStaff([...ALL_READ, "system.read"]);
+  routes = [
+    [/\/v1\/ops\/system/, () => ({ deployment: "dev", server_version: "1.10.0", started_at: ago(0), usage_book: { rows_loaded: 3, load_errors: 0 }, client_versions: {}, quota_counters: {}, access_log: [
+      { at: ago(0), action: "tenant.internal_set", operator: "stf_view", email: "view@csi.example.cn", tid: "ten_probe", target: null, result: "rejected:perm_denied" },
+      { at: ago(0), action: "tenant.list", operator: "stf_admin", email: "admin@csi.example.cn", tid: null, target: null, result: "ok", sod: "admin_override" },
+    ] })],
+    [/\/v1\/ops\/settings/, () => ({ registration: "code", clients: { min_version: null }, mail: { configured: false } })],
+  ];
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/system.js")).render(page);
+  await settle();
+  const text = page.textContent;
+  assertNoFake(page, "系统");
+  assert.doesNotMatch(text, /没有访问记录/);
+  assert.match(text, /被拒 · 没有权限/);
+  assert.match(text, /ten_probe/);
+  assert.match(text, /成功复核放行/);
+  const { glue, fmt } = await mod("apps/console/ui.js");
+  const g = (s: string) => { const el = new FakeEl("span"); const out = glue(s); el.append(...(Array.isArray(out) ? out : [out])); return el; };
+  for (const s of ["12-03 第一次使用，已用 1 天", "近 30 日 1/3 席在用", "已用 1 / 共 3 席"]) assert.equal(g(s).textContent, s, "文字本身不变");
+  assert.ok(g("已用 1 / 共 3 席").querySelectorAll("span").some((x: any) => x.textContent === "共 3 席"), "“共 3 席”整段不拆");
+  assert.equal(fmt.share(0, 0.004), "<0.1%");
+  assert.equal(fmt.share(0, 0), "0%");
+  assert.equal(fmt.share(0.25, 21), "25%");
+  assert.equal(fmt.cnyShort(0.2), "¥0.2");
+  assert.equal(fmt.cnyShort(84), "¥84");
+  assert.equal(fmt.cnyShort(252.4), "¥252");
 });

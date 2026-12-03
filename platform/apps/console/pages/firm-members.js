@@ -76,6 +76,7 @@ export function render(page) {
       dataTable({
         rows,
         state: st.table,
+        foldActions: true,
         onRow: (m) => openMember(m, pending.filter((p) => p.aid === m.aid), reload),
         empty: members.length ? "没有符合条件的成员" : "还没有成员：点右上角“邀请成员”",
         rowClass: (m) => (m.status === "disabled" ? "dim" : pendOf(m.aid) || Number(m.locked_s) > 0 ? "flagged" : ""),
@@ -100,7 +101,7 @@ export function render(page) {
             },
           },
           { key: "seat", label: "席位", title: `${SEAT_NOTE}；${UNSEATED_TIP}`, value: (m) => (seatOf(m) ? 1 : 0), render: (m) => (m.status === "disabled" ? h("span", { class: "muted" }, "—") : seatOf(m) ? stateCell("已占席", "ok") : stateCell("未占席", "neutral", UNSEATED_TIP)) },
-          { key: "usage", label: "占本期额度", title: "本期用量 ÷ 本团队本期总额度", num: true, value: (m) => Number(m.usage?.used_ratio_of_firm) || 0, render: (m) => fmt.pct(m.usage?.used_ratio_of_firm) },
+          { key: "usage", label: "占本期额度", title: "本期用量 ÷ 本团队本期总额度", num: true, value: (m) => Number(m.usage?.used_ratio_of_firm) || 0, render: (m) => fmt.share(m.usage?.used_ratio_of_firm, m.usage?.used) },
           // 第 74 批（D-313 / D-316 占位）：云端给了交接状态或“已离开”才出这一列；读不到不显示
           // 评审第三轮 U3：离所交接是团队管理员的主任务——“交接”列常驻（在职成员没上报写“—”，控制台评审 P2-8）
           { key: "handover", label: "交接", sortable: false, title: "唯一负责人的团队共享事项、作为同步控制成员的事项还剩几个没交接（成员电脑上报的计数）", render: (m) => handoverCell(m) },
@@ -369,7 +370,7 @@ function openMember(m, pending, reload) {
           ["席位", m.status === "disabled" ? "—" : seatOf(m) ? `已占席（可以用 AI）${m.seat?.assigned_at ? `，${fmt.date(m.seat.assigned_at)} 起` : ""}` : "未占席（有空席时第一次用 AI 自动占用，也可直接分配）"],
           ["电脑数上限", limitOf(m) ? `同时登录 ${limitOf(m)} 台（${m.device_limit_custom === null || m.device_limit_custom === undefined ? LIMIT_SOURCE.plan : LIMIT_SOURCE.account}）` : "按套餐缺省"],
           ["个人额度上限", m.quota_limit === null || m.quota_limit === undefined ? "不设" : fmt.num(m.quota_limit)],
-          ["本期用量", m.usage ? `${fmt.int(m.usage.requests)} 次请求 · 占本团队本期额度 ${fmt.pct(m.usage.used_ratio_of_firm)}` : "—"],
+          ["本期用量", m.usage ? `${fmt.int(m.usage.requests)} 次请求 · 占本团队本期额度 ${fmt.share(m.usage.used_ratio_of_firm, m.usage.used)}` : "—"],
         ]),
       ),
     ),

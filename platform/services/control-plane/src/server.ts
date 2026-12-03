@@ -386,6 +386,8 @@ export interface ControlPlaneOptions {
   clients?: { min_version?: string | null; team_min_version?: string | null };
   /** 运营访问审计（每个通过鉴权的运营请求：先记“已请求”、记不进去即不执行，执行后补记结果）；缺省不记（开发与测试）。 */
   opsAccessLog?: (r: CpOpsAccessRecord) => void;
+  /** 第 75 批（控制台第二轮 P1-A）：启动时读访问审计文件末尾最近若干条，系统页“平台访问记录”接着显示重启前的记录；未给出 = 只显示本次启动以来的。 */
+  opsAccessTail?: (n: number) => CpOpsAccessRecord[];
   /** 配置文件里的 billing 段（首次启动导入套餐目录与注册设置；之后以状态里的为准，运营在控制台改）。 */
   billing?: unknown;
   /** 用量账本（usage-ledger.ts）：未给出 = 只在内存（开发与测试）。 */
@@ -2672,7 +2674,21 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   };
 
   // ─── 运营接口（v9.3 A-10；第 46 批改为平台人员会话 + 角色权限）：写操作经运维包装（审计执行者 = 人员编号），另记内部访问审计 ───
-  const opsAccess = o.opsAccessLog ?? (() => {});
+  // 第 75 批（控制台第二轮 P1-A）：最近的访问审计留一份在内存，GET /v1/ops/system 回给系统页（此前控制台读 access_log、接口从没返回，面板恒空）。
+  // 先写文件、写成功才进内存：文件仍是唯一的审计依据，内存只是它的尾巴。只含人员编号、邮箱、动作、律所编号、对象编号、结果——没有正文。
+  const ACCESS_RECENT = 500;
+  const accessRecent: CpOpsAccessRecord[] = (() => {
+    try {
+      return (o.opsAccessTail?.(ACCESS_RECENT) ?? []).slice(-ACCESS_RECENT);
+    } catch {
+      return [];
+    }
+  })();
+  const opsAccess = (r: CpOpsAccessRecord): void => {
+    o.opsAccessLog?.(r);
+    accessRecent.push(r);
+    if (accessRecent.length > ACCESS_RECENT) accessRecent.splice(0, accessRecent.length - ACCESS_RECENT);
+  };
   const asOperator = <T>(id: string, fn: () => T): T => {
     opsActor = { kind: "ops", id };
     try {
@@ -4220,11 +4236,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }, "billing.read");
     }
     // ─── 系统 ───
+    // 平台访问记录：每个请求先记“已请求”再记结果，这里只列结果（成功 / 被拒），最近的在前；被拒的在鉴权前就记、没有“已请求”那一条
+    const accessLogView = () =>
+      accessRecent
+        .filter((r) => r.result !== "requested")
+        .slice(-200)
+        .reverse()
+        .map((r) => ({ at: r.at, action: r.action, operator: r.operator, email: r.email ?? null, tid: r.tid, target: r.target, result: r.result, ...(r.sod ? { sod: r.sod } : {}) }));
     if (method === "GET" && p === "/v1/ops/system")
       return read("system.read", () => {
         const all = [...staff.values()];
         // 第 46 批：控制面不再读运营名册（名册只给 support / relay / notify）；“系统”页显示人员概况
-        return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version, team_min_version: teamMinVersion }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts } };
+        return { deployment: o.opsInfo?.deployment ?? null, server_version: o.serverVersion ?? null, started_at: startedAt, usage_book: { rows_loaded: book.size, load_errors: book.loadErrors }, roster: null, staff: { total: all.length, active: all.filter((x) => x.status === "active").length, sysadmins: all.filter((x) => x.status === "active" && x.roles.includes("sysadmin")).length }, clients: { min_version: clients.min_version, team_min_version: teamMinVersion }, client_versions: cpMetrics().client_versions, quota_counters: { ...quotaCounts }, access_log: accessLogView() };
       }, "system.read");
     // ─── 客户（律所） ───
     if (method === "POST" && p === "/v1/ops/tenants")

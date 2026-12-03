@@ -110,6 +110,19 @@ export const fmt = {
   /** 单价（元 / 百万 token） */
   // 第 62 批：至少两位小数（与金额同一精度，列里小数点对齐），必要时到四位
   price: (v) => (v === null ? "未定价" : isNum(v) ? `¥${Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}` : "—"),
+  /**
+   * 用量占比（控制台第二轮 P2-10）：服务端比例取到万分之一，用量很小时会成 0 → 写“0%”，而别处按金额现算写“<0.1%”。
+   * 有用量（used > 0）比例却是 0 时一律写“<0.1%”，同一个人各处一致。
+   */
+  share(r, used) {
+    return Number(used) > 0 && isNum(r) && !(Number(r) > 0) ? "<0.1%" : fmt.pct(r);
+  },
+  /** 额度条里的短金额（控制台第二轮 P2-10）：10 元以下保留到分（原来一律取整，¥0.2 写成“¥0”而比例写“0.2%”），10 元以上取整 */
+  cnyShort(v) {
+    if (!isNum(v)) return fmt.cny(v);
+    const n = Number(v);
+    return `¥${n.toLocaleString("zh-CN", { maximumFractionDigits: Math.abs(n) >= 10 ? 0 : 2 })}`;
+  },
   /** 比例 → 百分比：<0.1% 不写 0；10% 以下一位小数 */
   pct(r) {
     if (!isNum(r)) return "—";
@@ -210,6 +223,25 @@ export function monthShift(key, n) {
 
 // ─── 小件：徽标、按钮、提示块 ───────────────────────────────────────
 /** tone: ok | warn | danger | info | neutral | accent */
+/**
+ * 数字与紧挨的字、单位不拆行（控制台第二轮 P2-7）：表格窄时“已用 1 天”“共 3 席”“01-01 重置”不再把数字和单位拆到两行。
+ * 只把“前一个字 + 空格 + 数字 + 空格 + 后一个字”包进不换行的小段，其余照常折行；文字本身（textContent）不变，不用不换行空格。
+ */
+export function glue(s) {
+  if (s === null || s === undefined) return s;
+  const str = String(s);
+  const out = [];
+  let last = 0;
+  for (const m of str.matchAll(/\S?[ ]?\d[\d,./:%-]*(?:[ ][^\s\d·/]|[^\s\d·/])?/g)) {
+    if (!/[ -]/.test(m[0])) continue;
+    if (m.index > last) out.push(str.slice(last, m.index));
+    out.push(h("span", { class: "nowrap" }, m[0]));
+    last = m.index + m[0].length;
+  }
+  if (!out.length) return str;
+  if (last < str.length) out.push(str.slice(last));
+  return out;
+}
 export const badge = (text, tone = "neutral", title) => h("span", { class: `badge tone-${tone}`, title }, text);
 export const dot = (tone) => h("span", { class: `dot tone-${tone}`, "aria-hidden": "true" });
 export function btn(label, onclick, o = {}) {
@@ -358,13 +390,14 @@ export function meter(o) {
   const remain = r === null ? null : Math.max(0, 1 - r);
   const pausedText = o.paused ? { cap: "已到上限", allowance: "额度用完", burst: "任意 5 小时窗口已满", seat: "个人额度用完" }[o.paused] ?? "已暂停" : null;
   if (o.compact) {
-    const short = isNum(o.used) && isNum(o.total) ? `${o.unit === "cny" ? fmt.cny(o.used, 0) : fmt.tokens(o.used)} / ${o.unit === "cny" ? fmt.cny(o.total, 0) : `${fmt.tokens(o.total)} token`}` : amounts;
+    const short = isNum(o.used) && isNum(o.total) ? `${o.unit === "cny" ? fmt.cnyShort(o.used) : fmt.tokens(o.used)} / ${o.unit === "cny" ? fmt.cnyShort(o.total) : `${fmt.tokens(o.total)} token`}` : amounts;
     const rs = validTime(o.resetsAt) === null ? null : `${fmt.date(o.resetsAt).slice(5)} 重置`;
     return h(
       "div",
       { class: "meter compact", title: [amounts, resets ? fmt.resetLine(o.resetsAt) : null].filter(Boolean).join(" · ") },
       h("div", { class: "meter-line" }, h("b", { class: `meter-pct tone-${tone}` }, r === null ? "—" : fmt.pct(r)), bar),
-      h("div", { class: "meter-sub" }, [pausedText ?? (remain === null || o.noRemain ? null : `剩 ${fmt.left(remain)}`), short, rs].filter(Boolean).join(" · ")),
+      // 控制台第二轮 P2-7：窄宽折行只在“ · ”处折，每段（“¥8 / ¥84”“01-01 重置”）不从中间断开
+      h("div", { class: "meter-sub" }, [pausedText ?? (remain === null || o.noRemain ? null : `剩 ${fmt.left(remain)}`), short, rs].filter(Boolean).map((t, i) => [i ? " · " : null, h("span", { class: "seg" }, t)])),
     );
   }
   return h(

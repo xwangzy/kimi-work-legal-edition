@@ -416,6 +416,7 @@ function sessionsPanel(sessions, devs) {
   return panel(
     "登录会话",
     dataTable({
+      stickyFirst: true,
       state: { sort: "last_seen_at", asc: false },
       rows: sessions,
       empty: "没有登录会话",
@@ -506,12 +507,13 @@ function loginsPanel(list, devs) {
   return panel(
     "最近登录",
     dataTable({
+      stickyFirst: true,
       state: { sort: "at", asc: false },
       rows: list,
       columns: [
         { key: "at", label: "时间", value: (x) => x.at ?? "", render: (x) => h("span", { title: fmt.full(x.at) }, fmt.time(x.at)) },
         { key: "kind", label: "方式", value: (x) => LOGIN_KIND[x.kind] ?? x.kind ?? "" },
-        { key: "device_id", label: "电脑", value: (x) => x.device_id ?? "", render: (x) => (x.device_id ? ((d) => (d ? deviceLabel(d) : h("span", { class: "muted", title: x.device_id }, "已移除的电脑")))(devs.find((y) => y.device_id === x.device_id)) : h("span", { class: "muted" }, "网页")) },
+        { key: "device_id", label: "电脑", value: (x) => x.device_id ?? "", render: (x) => (x.device_id ? ((d) => (d ? deviceLabel(d) : h("span", { class: "muted", title: x.device_id }, "已移除的电脑")))(devs.find((y) => y.device_id === x.device_id)) : h("span", { class: "muted", title: "这次登录没有带电脑编号" }, x.platform && x.platform !== "web" ? "客户端（电脑未登记）" : "网页")) },
         { key: "platform", label: "系统与版本", value: (x) => `${x.platform ?? ""} ${x.version ?? ""}`, render: (x) => [x.platform && x.platform !== "web" ? platformText(x.platform) : x.platform === "web" ? "浏览器" : null, x.version && x.version !== "dev" ? x.version : null].filter(Boolean).join(" · ") || "—" },
         { key: "net", label: "网段", value: (x) => x.net ?? "", render: (x) => (x.net ? mono(x.net) : "—") },
       ],

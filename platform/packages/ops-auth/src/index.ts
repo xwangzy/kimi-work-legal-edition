@@ -15,7 +15,7 @@
  * 用例与开发用的辅助在 `@zr-legal/ops-auth/testing`。
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { canonicalJson, signAlgOfPublicKey, signSyncWith, SoftwareSigner, verifyBytes, type SessionSigner } from "@zr-legal/keys";
 import { isOpsSessionToken, type OpsPasswordSessions, type OpsSessionInfo } from "./password.ts";
@@ -694,3 +694,36 @@ export function generateOpsKeyPair(passphrase?: string): { privateKeyPem: string
 
 /** 文件追加并 fsync（控制面运营访问审计“先记已请求”用：记不下来即不执行）。 */
 export const appendLineSynced = (path: string, rec: unknown) => appendSynced(path, `${JSON.stringify(rec)}\n`);
+
+/**
+ * 读 JSONL 文件末尾最多 n 条（第 75 批：控制面启动时把运营访问审计的尾巴载入内存，系统页“平台访问记录”用）。
+ * 只读最后 maxBytes 字节，不把整份审计读进内存；文件不存在返回空；读不出的行跳过（审计文件本身不动）。
+ */
+export function readJsonlTail<T = unknown>(path: string, n: number, maxBytes = 1 << 20): T[] {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return [];
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, maxBytes);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    const lines = buf.toString("utf8").split("\n");
+    if (len < size) lines.shift(); // 第一行可能被截在中间
+    const out: T[] = [];
+    for (const line of lines.slice(-(n + 1))) {
+      if (!line.trim()) continue;
+      try {
+        out.push(JSON.parse(line) as T);
+      } catch {
+        // 跳过
+      }
+    }
+    return out.slice(-n);
+  } finally {
+    closeSync(fd);
+  }
+}

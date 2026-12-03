@@ -28,7 +28,7 @@ import {
   rootRiskOf, SINGLE_ADMIN_DEVICE_TIP, UNSEATED_TIP, wsStatus, wsStatusCell,
 } from "../domain.js";
 import {
-  add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
+  add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, glue, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
   periodBars, rowMenu, saveCsv, searchInput, segmented, settingRow, showSecret, signals, stateCell, tabBar, toast, trendChart, dayDiff, weekDots,
 } from "../ui.js";
 
@@ -217,7 +217,7 @@ function seatCell(t) {
     "div",
     { class: "cell-2", title: sn ? `${SEAT_NOTE}。${sn.text}` : SEAT_NOTE },
     h("b", {}, `${fmt.int(activeMembersOf(t))} 人`),
-    h("small", { class: sn?.full ? "tone-text-warn" : "" }, `已用 ${fmt.int(t.seats_used)} / 共 ${fmt.int(t.seats)} 席${sn?.full ? ` · ${n} 人用不了 AI` : ""}${removed}`),
+    h("small", { class: ["seat-line", sn?.full && "tone-text-warn"] }, glue(`已用 ${fmt.int(t.seats_used)} / 共 ${fmt.int(t.seats)} 席${sn?.full ? ` · ${n} 人用不了 AI` : ""}${removed}`)),
   );
 }
 /** 客户格：名称 + 版本；第二行个人版写脱敏手机号，团队 / 律所版写负责人 */
@@ -967,7 +967,7 @@ function drawMembers(box, d, accs, reload, people = new Map()) {
               },
             },
             { key: "seat", label: "席位", title: `${SEAT_NOTE}；${UNSEATED_TIP}`, value: (m) => (m.seated ? 1 : 0), render: (m) => (m.acc?.status === "disabled" && !m.seated ? h("span", { class: "muted" }, "—") : m.seated ? stateCell("已占席", "ok") : m.seat?.revoked_at ? stateCell(`已释放 ${fmt.date(m.seat.revoked_at)}`, "neutral", UNSEATED_TIP) : stateCell("未占席", "neutral", UNSEATED_TIP)) },
-            { key: "use", label: "占本期额度", num: true, title: "本期用量 ÷ 本期总额度", value: (m) => Number(m.use?.used_ratio_of_firm) || 0, render: (m) => (m.use ? fmt.pct(m.use.used_ratio_of_firm) : "0%") },
+            { key: "use", label: "占本期额度", num: true, title: "本期用量 ÷ 本期总额度", value: (m) => Number(m.use?.used_ratio_of_firm) || 0, render: (m) => (m.use ? fmt.share(m.use.used_ratio_of_firm, m.use.used) : "0%") },
             // 第 74 批（D-313 / D-316 占位）：云端给了交接状态或“已离开”才出这一列；读不到不显示
             rows.some((m) => handoverOf(m) || departedAt(m)) ? { key: "handover", label: "交接", sortable: false, render: handoverCell } : null,
             { key: "_act", label: "", sortable: false, class: "act", render: (m) => rowMenu(memberOpsActions(t, m, reload), { aria: `操作：${m.name ?? m.email ?? "成员"}` }) },
@@ -1215,17 +1215,18 @@ function paneUsage(pane, d) {
       "div",
       { class: personal ? "grid-2" : "grid-1-2" },
       panel("按模型", hbars((u.by_model ?? []).map((m) => ({ label: m.alias, value: Number(m.used) || 0, note: `${fmt.int(m.requests)} 次` })), { format: (v) => fmt.amount(v, u.unit), empty: "本期还没有模型用量" })),
-      panel(
-        personal ? "本人" : "按成员",
+      personal ? selfUsePanel(u, days30) : panel(
+        "按成员",
         dataTable({
           state: st.acctTable,
+          stickyFirst: true,
           rows: u.by_account ?? [],
           onRow: (x) => x.aid && go(`people/${encodeURIComponent(x.aid)}`),
           empty: "本期还没有成员用量",
           columns: [
             { key: "name", label: "成员", value: (x) => x.name ?? x.email ?? "", render: (x) => (x.aid ? h("div", { class: "cell-2" }, h("b", {}, x.name ?? "—"), h("small", {}, x.email ?? "")) : h("span", { class: "muted" }, x.uid ? "未关联账号" : "—")) },
             { key: "used", label: "用量", num: true, value: (x) => Number(x.used) || 0, render: (x) => fmt.amount(x.used, u.unit) },
-            { key: "used_ratio_of_firm", label: "占本期额度", title: "本期用量 ÷ 本期总额度", num: true, value: (x) => Number(x.used_ratio_of_firm) || 0, render: (x) => fmt.pct(x.used_ratio_of_firm) },
+            { key: "used_ratio_of_firm", label: "占本期额度", title: "本期用量 ÷ 本期总额度", num: true, value: (x) => Number(x.used_ratio_of_firm) || 0, render: (x) => fmt.share(x.used_ratio_of_firm, x.used) },
             personal ? null : { key: "own_ratio", label: "占个人上限", title: "管理员给这名成员单设的本期上限；没单设的不算", num: true, value: (x) => x.own_ratio ?? null, render: (x) => (x.own_ratio === null || x.own_ratio === undefined ? h("span", { class: "muted" }, "不单设") : fmt.pct(x.own_ratio)) },
             { key: "requests", label: "请求", num: true, value: (x) => Number(x.requests) || 0, render: (x) => fmt.int(x.requests) },
             actBy ? { key: "_days30", label: "近 30 日天数", title: `近 30 日有效使用的天数（北京时间自然日）；${USE_DEF}`, num: true, value: (x) => days30(x) ?? -1, render: (x) => (days30(x) === null ? h("span", { class: "muted", title: x.aid ? "这位成员没有使用统计" : "没关联账号：对不上成员使用" }, "—") : `${fmt.int(days30(x))} 天`) } : null,
@@ -1234,6 +1235,28 @@ function paneUsage(pane, d) {
         { flush: true },
       ),
     ),
+  );
+}
+
+/**
+ * 个人版“本人”（控制台第二轮 P2-1）：只有一行，用表格在半宽卡片里放不下五列（加了“近 30 日天数”后 1280 宽横滚）——改成键值列表，窄屏也不横滚。
+ * 数据与团队版“按成员”表同一来源（u.by_account），口径不变。
+ */
+function selfUsePanel(u, days30) {
+  const rows = u.by_account ?? [];
+  if (!rows.length) return panel("本人", emptyBlock("本期还没有用量"));
+  const x = rows[0];
+  const d30 = days30(x);
+  return panel(
+    "本人",
+    facts([
+      ["成员", x.aid ? h("span", { class: "cell-2" }, h("b", {}, x.name ?? "—"), h("small", {}, x.email ?? "")) : h("span", { class: "muted" }, x.uid ? "未关联账号" : "—")],
+      ["用量", fmt.amount(x.used, u.unit)],
+      ["占本期额度", h("span", { title: "本期用量 ÷ 本期总额度" }, fmt.share(x.used_ratio_of_firm, x.used))],
+      ["请求", fmt.int(x.requests)],
+      d30 === null ? null : ["近 30 日天数", h("span", { title: `近 30 日有效使用的天数（北京时间自然日）；${USE_DEF}` }, `${fmt.int(d30)} 天`)],
+    ]),
+    x.aid ? { actions: btn("看这个人", () => go(`people/${encodeURIComponent(x.aid)}`), { size: "sm" }) } : {},
   );
 }
 

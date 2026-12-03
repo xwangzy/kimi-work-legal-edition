@@ -178,7 +178,7 @@ function draw(box, ov, tenants, cs = null, people = null) {
     // 第 74 批 FX10（M9）：已开通但没有管理员账号（律所根已登记、没有启用的管理员）——整所卡住，恢复入口在客户详情“开通”栏
     cs && cs.needs?.no_admin !== undefined ? { label: "管理员", count: cs.needs.no_admin, sev: "danger", text: `${fmt.int(cs.needs.no_admin)} 家客户已开通但没有管理员账号`, sub: "律所根已登记、没有任何启用的管理员账号：负责人登不进来管理、新电脑没人确认；在客户详情“订阅与账单 → 开通”处理", action: ["查看", "ops/tenants?need=noadmin"] } : null,
     // 控制台评审 P2-11：律所根未备份（提示级）原先只在客户详情可见——汇总里有数就上首页，直达 ?need=root
-    cs && cs.needs?.single_admin_device !== undefined ? { label: "律所根", count: cs.needs.single_admin_device, sev: "neutral", text: `${fmt.int(cs.needs.single_admin_device)} 家客户律所根未备份`, sub: "律所根只在一台电脑上、没导出整机恢复包（或备份情况未知）：提醒客户在持有律所根的电脑上导出、离线另存", action: ["查看", "ops/tenants?need=root"] } : null,
+    cs && cs.needs?.single_admin_device !== undefined ? { label: "律所根", count: cs.needs.single_admin_device, sev: "neutral", text: `${fmt.int(cs.needs.single_admin_device)} 家客户律所根未备份`, sub: "只在一台电脑上，没离线备份或情况未知", action: ["查看", "ops/tenants?need=root"] } : null,
     cs ? { label: "席位", count: cs.needs?.seats ?? null, sev: "warn", text: `${fmt.int(cs.needs?.seats)} 家客户席位不够`, sub: "有成员占不到席位、用不了 AI：加席位或释放不用的席位", action: ["查看", "ops/tenants?need=seats"] } : null,
     cs ? { label: "新电脑", count: cs.needs?.devices ?? null, sev: "neutral", text: `${fmt.int(cs.needs?.devices)} 家客户有新电脑待批准`, sub: "由团队管理员在管理员电脑上批准；平台这里只能查看", action: ["查看", "ops/tenants?need=devices"] } : null,
     { label: "到期", count: cs ? (cs.needs?.expiring ?? null) : tn.expiring_30d ?? null, sev: "warn", text: `${fmt.int(cs ? cs.needs?.expiring : tn.expiring_30d)} 家客户 30 天内到期或已到期`, sub: "到期后不再签发用 AI 的凭证：请续订", action: ["查看", "ops/tenants?need=expiring"] },

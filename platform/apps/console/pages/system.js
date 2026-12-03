@@ -34,7 +34,7 @@ function draw(box, s, mail, set) {
       logBox,
       dataTable({
         state: st.log,
-        rows: (s.access_log ?? []).filter((x) => matches(st.q, x.action, x.operator, x.tid, x.target, x.result)),
+        rows: (s.access_log ?? []).filter((x) => matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result)),
         empty: "没有访问记录",
         columns: [
           { key: "at", label: "时间", render: (x) => fmt.full(x.at) },
@@ -42,7 +42,7 @@ function draw(box, s, mail, set) {
           { key: "action", label: "动作", render: (x) => mono(x.action) },
           { key: "tid", label: "律所", render: (x) => mono(x.tid ?? "—") },
           { key: "target", label: "对象", render: (x) => mono(x.target ?? "—") },
-          { key: "result", label: "结果", render: (x) => badge(String(x.result ?? "—"), x.result === "ok" ? "ok" : x.result === "denied" ? "danger" : "warn") },
+          { key: "result", label: "结果", render: (x) => h("span", { class: "sub-row" }, resultBadge(x.result), x.sod ? badge("复核放行", "warn", "系统管理员同时持有“开通”与“发码”两项权限：这次要求了复核身份") : null) },
         ],
       }),
     );
@@ -91,8 +91,19 @@ function draw(box, s, mail, set) {
       panel("客户端版本分布", hbars(versions.map(([v, n]) => ({ label: v, value: n })), { format: (v) => `${fmt.int(v)} 台`, empty: "还没有设备报到" })),
       s.quota_counters ? panel("额度计数", hbars(Object.entries(s.quota_counters).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => ({ label: k, value: n })), { format: (v) => fmt.int(v), empty: "还没有计数" }), { sub: "进程启动以来的租约与回报次数" }) : null,
     ),
-    panel("平台访问记录", logBox, { flush: true, sub: "最近 100 条；先记审计再执行", actions: searchInput({ placeholder: "筛选动作、人员、律所", value: st.q, onInput: (v) => ((st.q = v), drawLog()) }) }),
+    panel("平台访问记录", logBox, { flush: true, sub: "最近 200 条（成功与被拒；含重启前的）；先记审计再执行，完整记录在服务器的访问审计文件", actions: searchInput({ placeholder: "筛选动作、人员、律所", value: st.q, onInput: (v) => ((st.q = v), drawLog()) }) }),
   );
+}
+
+/** 访问结果：ok = 成功；rejected:<代码> = 被拒（权限不够、要复核、接口报错等），代码原样留着便于对照审计文件 */
+function resultBadge(r) {
+  if (r === "ok") return badge("成功", "ok");
+  if (typeof r === "string" && r.startsWith("rejected:")) {
+    const code = r.slice("rejected:".length);
+    const label = { perm_denied: "被拒 · 没有权限", reauth_required: "被拒 · 要先复核" }[code] ?? "被拒";
+    return badge(label, "danger", code);
+  }
+  return badge(String(r ?? "—"), "warn");
 }
 
 /** 第 75 批：重建使用统计索引（只重算“有效使用”的按人按日索引，不改账本、不改计费）；复核由 api.js 遇 reauth_required 自动弹出 */

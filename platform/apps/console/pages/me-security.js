@@ -111,7 +111,7 @@ function sessionsPanel(me, reload) {
     dataTable({
       rows,
       state: { sort: "last_seen_at", asc: false },
-      empty: "没有在用的登录",
+      empty: "没有未过期的登录",
       columns: [
         { key: "kind", label: "位置", render: (s) => h("span", { class: "cell-2" }, h("b", {}, kindText(s)), s.kind === "desktop" && s.client ? h("small", {}, versionText(s.client.version)) : null) },
         { key: "device_id", label: "电脑", render: (s) => (s.device_id ? mono(s.device_id) : "—") },
