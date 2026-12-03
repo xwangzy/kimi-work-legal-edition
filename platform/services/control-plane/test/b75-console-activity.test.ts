@@ -878,6 +878,42 @@ test("上手漏斗：这家客户的电脑还没上报过使用统计（task_kno
   assert.match(page.textContent, /上手顺利：五步都走完了/);
 });
 
+test("控制台评审 P2-2 / P2-11：律所根未备份——“要处理的事”只写短句加“去看电脑”，后果长说明只在“负责人”卡下一次；客户列表“需要关注”有这一项、?need=root 可筛", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const { SINGLE_ADMIN_DEVICE_TIP } = await mod("apps/console/domain.js");
+  routes = [
+    [/\/v1\/ops\/tenants\/ten_a\/activity/, () => ACT_A],
+    [/\/v1\/ops\/tenants\/ten_a(\?|$)/, () => ((d) => ({ ...d, tenant: { ...d.tenant, admin_devices: 1, root_holders: 1, root_packages: 0 } }))(detailA(false))],
+    [/\/v1\/ops\/accounts\?/, () => ({ accounts: [] })],
+    [/\/v1\/ops\/people/, () => ({ people: [], page: 1, pages: 1, total: 0 })],
+    [/\/v1\/ops\/alerts/, () => ({ alerts: [] })],
+  ];
+  const tenants = await mod("apps/console/pages/tenants.js");
+  let page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "overview" } });
+  await settle();
+  let text = page.textContent;
+  const strip = page.querySelector(".tip-strip");
+  assert.ok(strip, "只有提示级的事：收成一行提示条");
+  assert.match(strip.textContent, /律所根只在一台电脑上，未导出恢复包去看电脑/);
+  assert.doesNotMatch(strip.textContent, /全所将无法确认新电脑/, "提示条里不再写后果长说明");
+  assert.equal(text.split(SINGLE_ADMIN_DEVICE_TIP).length - 1, 1, "后果长说明全页只出现一次（“负责人”卡下）");
+  // 客户列表：“需要关注”一排里有“律所根未备份”，点 ?need=root 只剩这一家
+  const rowsAll = CUST_NEW.customers.map((c: any, i: number) => (i === 0 ? { ...c, needs: [...(c.needs ?? []), { code: "single_admin_device", level: "info", count: 1 }] } : c));
+  routes = [[/\/v1\/ops\/customers/, () => ({ ...CUST_NEW, customers: rowsAll })], [/\/v1\/ops\/alerts/, () => ({ alerts: [] })]];
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: null, params: {} });
+  await settle();
+  assert.match(page.querySelector(".need-strip").textContent, /1律所根未备份律所根只在一台电脑上、没离线备份/);
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: null, params: { need: "root" } });
+  await settle();
+  const names = rowsOf(page).map((r: any) => r.textContent);
+  assert.equal(names.length, 1, names.join(" | "));
+  assert.match(page.textContent, /只看：律所根未备份/);
+});
+
 test("客户详情（旧云端：没有 /activity、tenant 不带 internal）：照旧——席位格、用量最多的成员、成员表最近登录；不出漏斗与内部开关", async () => {
   await boot();
   await asStaff(ALL_READ);

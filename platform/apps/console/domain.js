@@ -446,7 +446,7 @@ export const editionTag = (t) => ((e) => h("span", { class: ["ed-tag", `ed-${e}`
 export const customerName = (t) => (editionOf(t) === "personal" ? t?.contact?.name ?? String(t?.name ?? t?.tid ?? "").replace(/的工作室$/, "") : t?.name ?? t?.tid);
 
 /**
- * 律所根单点的说法（客户详情提示与“负责人”卡同一句）。第 75 批（V49，S-4）起按“律所根持有台数”判（代码名 single_admin_device 沿用）：
+ * 律所根单点的后果与要客户做什么（只在客户详情“负责人”卡下写一次；“要处理的事”里只写短句，控制台评审 P2-2）。第 75 批（V49，S-4）起按“律所根持有台数”判（代码名 single_admin_device 沿用）：
  * 律所根只在一台电脑上——两位管理员各有一台电脑也一样。
  */
 export const SINGLE_ADMIN_DEVICE_TIP = "律所根只在一台电脑上：那台电脑丢失或损坏，全所将无法确认新电脑、可能续不了期。请提醒客户在持有律所根的电脑上导出整机恢复包、离线另存一份";
@@ -482,7 +482,9 @@ export const NEED = {
   // 第 74 批 FX10（产品评分 M9，QB-7）：律所根已登记、却没有任何启用的管理员账号——整所卡住；处理入口在“订阅与账单 → 开通”（FX7 的“重置开通”）
   no_admin: { label: "没有管理员", text: () => "已开通但没有管理员账号", hint: "律所根已登记，却没有任何启用的管理员账号：负责人登不进来管理，新电脑没人确认。在“订阅与账单 → 开通”处理（重置开通，或启用停用的管理员）", tab: "subscription", anchor: "activation", act: "去开通栏处理", group: "noadmin", tone: "danger" },
   // 律所根单点（第 74 批 FX10 起的代码名；第 75 批 S-4 改按律所根持有台数判）：count = 1 已上报未备份，null = 备份情况未知（只作提示）
-  single_admin_device: { label: "律所根未备份", text: (n) => (n === 1 ? "律所根只在一台电脑上，未导出恢复包" : "律所根只在一台电脑上，备份情况未知"), hint: SINGLE_ADMIN_DEVICE_TIP, showHint: true, tab: "devices", act: "去看电脑", group: null, tone: "info" },
+  // 控制台评审 P2-2：“要处理的事”里只写短句加“去看电脑”，后果的长说明（SINGLE_ADMIN_DEVICE_TIP）只留在“负责人”卡下；
+  // P2-11：归到“律所根未备份”信号（客户列表“需要关注”一项、?need=root 可筛），原先只在客户详情可见
+  single_admin_device: { label: "律所根未备份", text: (n) => (n === 1 ? "律所根只在一台电脑上，未导出恢复包" : "律所根只在一台电脑上，备份情况未知"), hint: "提醒客户在持有律所根的电脑上导出整机恢复包、离线另存一份（后果见“负责人”卡）", tab: "devices", act: "去看电脑", group: "root", tone: "info" },
   // 第 75 批（V49，A3 §4.1）：使用类（控制面 /v1/ops/customers 的 needs 新代码；客户详情由 usage 在本页推，见 usageNeedsFrom）。
   // 阈值（未激活 3 天、沉睡 14 天、席位闲置与下滑 50%、续费风险 30 天）为本批缺省、待拍板，由控制面判定；这里只管说法与动作
   // 控制台评审第一轮 P0-1：信号名叫“开通 3 天未用”（“未激活”只留给使用标签：从没有效使用）
@@ -505,6 +507,8 @@ export const NEED_GROUPS = [
   ["seats", "席位不够", "warn", "有成员用不了 AI"],
   ["devices", "电脑待批准", "warn", "等团队管理员批准"],
   ["alerts", "告警未确认", "warn", "看过后确认"],
+  // 控制台评审 P2-11：团队 / 律所版的律所根只在一台电脑上、没离线备份（或备份情况未知）——提示级，可筛
+  ["root", "律所根未备份", "info", "律所根只在一台电脑上、没离线备份"],
   ["expiring", "到期", "info", "30 天内到期或已到期"],
 ];
 /**

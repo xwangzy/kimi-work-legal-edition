@@ -665,8 +665,8 @@ function needsPanel(t, d, reload, o) {
       "div",
       { class: "tip-strip", role: "status" },
       stateCell("没有要处理的事", "ok"),
-      // 第 74 批 FX10（M2）：showHint 的提示（只有一台管理员电脑）把后果与该提醒客户做什么直接写出来，不只放在悬停提示里
-      light.map((n) => h("span", { class: "tip-item", title: hintOf(n) }, dot("neutral"), NEED[n.code].showHint ? `${textOf(n)}——${hintOf(n)}` : textOf(n), tabOf(n) ? h("button", { type: "button", class: "link small", onclick: () => o.setTab(tabOf(n), NEED[n.code].dstatus, NEED[n.code].anchor) }, actLabel(n)) : null)),
+      // 控制台评审 P2-2：一项一句短话加直达动作；律所根单点的后果长说明只在“负责人”卡下写一次（原先这里再写一遍，1280 / 1024 宽下被截断）
+      light.map((n) => h("span", { class: "tip-item", title: hintOf(n) }, dot("neutral"), textOf(n), tabOf(n) ? h("button", { type: "button", class: "link small", onclick: () => o.setTab(tabOf(n), NEED[n.code].dstatus, NEED[n.code].anchor) }, actLabel(n)) : null)),
       lease ? h("span", { class: "tip-item" }, dot("neutral"), lease) : null,
     );
   }
