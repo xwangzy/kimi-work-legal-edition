@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { columnApplies, isOpen, tableCounts, whenText, type CellView } from "../src/lib/table-review.ts";
 import { factMarksSummary, previewFactMarks } from "../src/lib/citation-review.ts";
+import { factBadgeOf } from "../src/lib/safe-preview.ts";
 import { deliveryPackage, PACKAGE_REASON_TEXT } from "../src/lib/deliverables.ts";
 import { RELATION_LABEL } from "../src/lib/risk-ladder.ts";
 
@@ -43,11 +44,13 @@ test("事实角标：已确认 / 未确认的说法与颜色；悬停写事实�
     { raw: "2026 年 3 月 1 日", nth: 1, status: "confirmed", facts: [{ fact_id: "f1", statement: "买方签收全部货物", status: "confirmed", filename: "签收单.pdf", quote: "买方于 2026 年 3 月 1 日签收全部货物。" }] },
     { raw: "2026 年 4 月 2 日", nth: 1, status: "proposed", facts: [{ fact_id: "f2", statement: "卖方催款", status: "proposed", filename: null, quote: null }] },
   ]);
-  assert.deepEqual(marks.map((m) => [m.mark, m.tone]), [["已确认", "confirmed"], ["未确认", "orange"]]);
+  assert.deepEqual(marks.map((m) => [m.mark, m.tone, m.fact]), [["已确认事实", "confirmed", "confirmed"], ["未确认事实", "orange", "proposed"]]);
   assert.match(marks[0]!.title, /买方签收全部货物\n  出处《签收单\.pdf》：“买方于/);
-  assert.match(marks[1]!.title, /签发前请到事项“事实”里确认[\s\S]*卖方催款（未确认）/);
+  // 第 75 批（D-332）：含义说明由段落角标统一加在最前面（factBadgeOf），每处只写这一处的事实
+  assert.match(marks[1]!.title, /卖方催款（未确认）/);
+  assert.match(factBadgeOf(marks.map((m) => ({ fact: m.fact!, title: m.title })))!.title, /^未确认事实：助手从材料里读到、律师还没核对。签发前请到事项“事实”里确认或改正。[\s\S]*卖方催款（未确认）/);
   assert.equal(factMarksSummary([]), "");
-  assert.equal(factMarksSummary([{ raw: "x", nth: 1, status: "confirmed", facts: [] }, { raw: "y", nth: 1, status: "proposed", facts: [] }]), "文中 2 处日期对上事实：已确认 1 · 未确认 1");
+  assert.equal(factMarksSummary([{ raw: "x", nth: 1, status: "confirmed", facts: [] }, { raw: "y", nth: 1, status: "proposed", facts: [] }]), "文中 2 处写到事项事实：已确认 1 · 未确认 1");
   assert.deepEqual(previewFactMarks(undefined), []);
 });
 

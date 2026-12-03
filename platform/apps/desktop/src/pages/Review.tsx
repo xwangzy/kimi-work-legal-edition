@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { onDataChanged } from "../lib/events.ts";
 import { api, type Matter } from "../api.ts";
 import { nav } from "../App.tsx";
 import { AuthorizationTrail } from "../components/AuthorizationTrail.tsx";
@@ -219,6 +220,9 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
   const cneeds = citationNeeds(artCites, runCases);
   // 事实角标（v9.4 第 21 批，C1 §4.3）：文中日期对上事项事实行的，标“已确认 / 未确认”
   const [factMarks, setFactMarks] = useState<{ id: string; m: FactMarkView[] } | null>(null);
+  // 第 75 批（D-332）：事实确认 / 驳回、同事的确认同步过来后（界面数据变更通知），重新取角标——状态只来自确认记录，不缓存结论
+  const [factsNonce, setFactsNonce] = useState(0);
+  useEffect(() => onDataChanged(() => setFactsNonce((n) => n + 1)), []);
   useEffect(() => {
     const id = data?.artifact_version_id;
     if (!id) return;
@@ -238,7 +242,7 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
     return () => {
       live = false;
     };
-  }, [data?.artifact_version_id]);
+  }, [data?.artifact_version_id, factsNonce]);
   const facts = factMarks && factMarks.id === data?.artifact_version_id ? factMarks.m : [];
   const cites = useMemo(() => {
     const marks = [...(artCites?.checked ? previewCites(artCites.items ?? [], (t) => restoredPlain(t, tokenMap)) : []), ...previewFactMarks(facts, (t) => restoredPlain(t, tokenMap))];

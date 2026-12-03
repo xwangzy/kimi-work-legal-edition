@@ -75,7 +75,7 @@ const SHEET_STYLE = "html{background:#efedea;}body{margin:0;background:transpare
 const SHEET_DARK_STYLE = "html{color-scheme:dark;background:#161514;}body{color:#a9a59f;}@media print{html{color-scheme:light;background:none;}body{color:#0e1219;}}";
 
 /** 预览框架的基础样式（框架内取不到本页令牌：颜色值手抄自 tokens.css 的 --p-ink、--p-white、--p-blue-600，style-tokens.test.ts 核对相等）。 */
-const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;}";
+const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;} .kwl-fact-at{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;} .kwl-fact-at-proposed{text-decoration-color:#f79009;} .kwl-fact-at-confirmed{text-decoration-color:#d9d6fe;} .kwl-fact-badge{float:right;margin:2px 0 4px 12px;padding:0 6px;border-radius:4px;border:1px solid;font:500 11px/18px -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;letter-spacing:0;text-indent:0;white-space:nowrap;cursor:help;user-select:none;-webkit-user-select:none;} .kwl-fact-badge-confirmed{color:#5925dc;background:#f4f3ff;border-color:#d9d6fe;} .kwl-fact-badge-proposed{color:#b54708;background:#fffaeb;border-color:#fedf89;} @media print{.kwl-fact-badge{display:none;}.kwl-fact-at{text-decoration:none;}}";
 
 /** 成果预览里的引用角标（v9.4 第 20 批 C-03）：raw 第 n 次出现处加角标，颜色取三层里最弱的一层，悬停（title）看三层状态与原文。 */
 export interface PreviewCite {
@@ -85,7 +85,29 @@ export interface PreviewCite {
   mark: string;
   tone: "red" | "gray" | "orange" | "confirmed" | "ack";
   title: string;
+  /**
+   * 第 75 批（D-332）：事实（不是法条引用）。不在日期后加上标，而是给日期所在段落（内容区域）右上角加一枚
+   * “已确认事实 / 未确认事实”角标（段内有一处未确认即为未确认），日期本身只加一条细虚下划线表示对上的位置。
+   */
+  fact?: "confirmed" | "proposed";
 }
+
+/** 事实角标的文字与悬停开头（第 75 批 D-332）：说明确认状态的含义，与证据是否充分、法律判断分开。 */
+export const FACT_BADGE: Readonly<Record<"confirmed" | "proposed", { label: string; meaning: string }>> = {
+  confirmed: { label: "已确认事实", meaning: "已确认事实：律师在事项“事实”里核对过、确认属实。不代表证据已经充分，也不是法律判断。" },
+  proposed: { label: "未确认事实", meaning: "未确认事实：助手从材料里读到、律师还没核对。签发前请到事项“事实”里确认或改正。" },
+};
+
+/** 段落里出现的事实标记合成一枚角标：任一未确认即“未确认”；悬停先写含义，再逐条列事实。纯函数。 */
+export function factBadgeOf(items: readonly { fact: "confirmed" | "proposed"; title: string }[]): { status: "confirmed" | "proposed"; label: string; title: string } | null {
+  if (items.length === 0) return null;
+  const status = items.some((i) => i.fact === "proposed") ? "proposed" : "confirmed";
+  const lines = [...new Set(items.map((i) => i.title))];
+  return { status, label: FACT_BADGE[status].label, title: [FACT_BADGE[status].meaning, ...lines].join("\n") };
+}
+
+/** 事实所在的“内容区域”：最近的段落级元素（段落、列表项、表格单元格、引用、标题）。 */
+const FACT_BLOCK = "p,li,td,th,blockquote,dd,dt,h1,h2,h3,h4,h5,h6";
 
 /**
  * 把内核的 Excel 预览拆成一张张工作表（V41 第 67 批：隔离框架不执行脚本，表签只能放在框架外，一次只给框架一张表）。
@@ -171,14 +193,27 @@ export function buildPreviewDoc(html: string, tokenMap?: Map<string, string | nu
     const nodes: Text[] = [];
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+    // 第 75 批（D-332）：事实按段落汇总，最后给每段加一枚右上角角标
+    const factBlocks = new Map<Element, { fact: "confirmed" | "proposed"; title: string }[]>();
     for (const node of nodes) {
       const text = node.nodeValue ?? "";
       if (!raws.some((r) => text.includes(r))) continue;
+      const block = node.parentElement?.closest(FACT_BLOCK) ?? null;
       const frag = doc.createDocumentFragment();
       let last = 0;
       for (const h of scanMarks(text, raws, seen)) {
-        frag.append(doc.createTextNode(text.slice(last, h.end)));
         const c = byRaw.get(h.raw)!.find((x) => x.nth === h.nth);
+        if (c?.fact) {
+          frag.append(doc.createTextNode(text.slice(last, h.start)));
+          const at = doc.createElement("span");
+          at.className = `kwl-fact-at kwl-fact-at-${c.fact}`;
+          at.textContent = text.slice(h.start, h.end);
+          frag.append(at);
+          if (block) factBlocks.set(block, [...(factBlocks.get(block) ?? []), { fact: c.fact, title: c.title }]);
+          last = h.end;
+          continue;
+        }
+        frag.append(doc.createTextNode(text.slice(last, h.end)));
         if (c) {
           const sup = doc.createElement("sup");
           sup.className = `kwl-cite kwl-cite-${c.tone}`;
@@ -190,6 +225,16 @@ export function buildPreviewDoc(html: string, tokenMap?: Map<string, string | nu
       }
       frag.append(doc.createTextNode(text.slice(last)));
       node.replaceWith(frag);
+    }
+    for (const [block, items] of factBlocks) {
+      const b = factBadgeOf(items);
+      if (!b) continue;
+      const badge = doc.createElement("span");
+      badge.className = `kwl-fact-badge kwl-fact-badge-${b.status}`;
+      badge.title = b.title;
+      badge.textContent = b.label;
+      block.classList.add("kwl-fact-block", `kwl-fact-${b.status}`);
+      block.prepend(badge);
     }
   }
   const inner = doc.body?.innerHTML ?? "";

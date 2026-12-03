@@ -204,26 +204,26 @@ export function factConfirmNote(f: Pick<FactMarkView["facts"][number], "status" 
   return f.decided_by_name && !f.decided_by_me ? `（${f.decided_by_name}确认）` : "";
 }
 
-/** 事实角标：对上律师已确认的事实显示“已确认”（律师已确认色），只对上 AI 提交、还没确认的显示“未确认”（待判色）；悬停看事实原句与出处。 */
+/**
+ * 事实角标：对上律师已确认的事实为“已确认事实”（律师已确认色），只对上 AI 提交、还没确认的为“未确认事实”（待判色）。
+ * 第 75 批（D-332）：角标改标在事实所在段落的右上角（lib/safe-preview.ts、components/Markdown.tsx 按段汇总）；
+ * 这里的 title 只是“这一处写的事实”一行（原句、谁确认、出处），含义说明由段落角标统一加在最前面。
+ */
 export function previewFactMarks(marks: readonly FactMarkView[] | null | undefined, plain: (t: string) => string = (t) => t): import("./safe-preview.ts").PreviewCite[] {
   return (marks ?? []).map((m) => ({
     raw: m.raw,
     nth: m.nth,
-    mark: m.status === "confirmed" ? "已确认" : "未确认",
+    mark: m.status === "confirmed" ? "已确认事实" : "未确认事实",
     tone: m.status === "confirmed" ? ("confirmed" as const) : ("orange" as const),
-    title: plain(
-      [
-        m.status === "confirmed" ? "已确认的事实（事项“事实”里律师确认过）" : "未经确认的事实：助手从材料里读到、律师还没确认，签发前请到事项“事实”里确认",
-        ...m.facts.map((f) => `· ${f.statement}${factConfirmNote(f)}${f.filename ? `\n  出处《${f.filename}》${f.quote ? `：“${f.quote.slice(0, 60)}${f.quote.length > 60 ? "…" : ""}”` : ""}` : ""}`),
-      ].join("\n"),
-    ),
+    fact: m.status,
+    title: plain(m.facts.map((f) => `· ${f.statement}${factConfirmNote(f)}${f.filename ? `\n  出处《${f.filename}》${f.quote ? `：“${f.quote.slice(0, 60)}${f.quote.length > 60 ? "…" : ""}”` : ""}` : ""}`).join("\n")),
   }));
 }
 
-/** 事实角标的一行汇总：“文中 4 处日期对上事实：已确认 3 · 未确认 1”；没有时为空。 */
+/** 事实角标的一行汇总：“文中 4 处写到事项事实：已确认 3 · 未确认 1”；没有时为空。 */
 export function factMarksSummary(marks: readonly FactMarkView[] | null | undefined): string {
   const list = marks ?? [];
   if (list.length === 0) return "";
   const ok = list.filter((m) => m.status === "confirmed").length;
-  return `文中 ${list.length} 处日期对上事实：${[ok ? `已确认 ${ok}` : "", list.length - ok ? `未确认 ${list.length - ok}` : ""].filter(Boolean).join(" · ")}`;
+  return `文中 ${list.length} 处写到事项事实：${[ok ? `已确认 ${ok}` : "", list.length - ok ? `未确认 ${list.length - ok}` : ""].filter(Boolean).join(" · ")}`;
 }

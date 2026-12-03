@@ -11,6 +11,8 @@
 import { useEffect, useState } from "react";
 import { api, type FactRow } from "../api.ts";
 import { factCounts, factRef, factSourceText, sortFactsByDate } from "../lib/facts.ts";
+import { FACT_BADGE } from "../lib/safe-preview.ts";
+import { notifyDataChanged } from "../lib/events.ts";
 import { restoreTokens } from "../lib/tokens.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { Icon } from "./Icons.tsx";
@@ -18,6 +20,12 @@ import { BusyLabel, ListSkeleton } from "./Loading.tsx";
 import { tokens } from "./Markdown.tsx";
 
 type Show = "proposed" | "confirmed" | "rejected";
+/** 事实状态角标（第 75 批 D-332）：已确认 / 未确认的含义与成果预览一致（lib/safe-preview.ts FACT_BADGE）；驳回的写“已驳回”。 */
+const FACT_STATE: Readonly<Record<Show, { label: string; title: string }>> = {
+  confirmed: { label: FACT_BADGE.confirmed.label, title: FACT_BADGE.confirmed.meaning },
+  proposed: { label: FACT_BADGE.proposed.label, title: FACT_BADGE.proposed.meaning },
+  rejected: { label: "已驳回", title: "已驳回：律师判断这条记载不对或不采用，文书不会写进去；可以撤销。" },
+};
 const TABS: readonly [Show, string][] = [
   ["proposed", "待确认"],
   ["confirmed", "已确认"],
@@ -52,6 +60,8 @@ export function FactsPanel({ matterId, docs, readOnly }: { matterId: string; doc
     try {
       await api.decideFact(matterId, f.fact_id, decision);
       await load();
+      // 第 75 批（D-332）：打开着的成果预览与复核页随之刷新事实角标
+      notifyDataChanged();
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
@@ -72,6 +82,7 @@ export function FactsPanel({ matterId, docs, readOnly }: { matterId: string; doc
     } finally {
       setBulk(null);
       await load();
+      notifyDataChanged();
     }
   };
   if (!facts) return msg ? <p className="muted">{msg}</p> : <ListSkeleton rows={4} label="正在读取事实" />;
@@ -114,6 +125,10 @@ export function FactsPanel({ matterId, docs, readOnly }: { matterId: string; doc
               <time className="fact-date" dateTime={f.occurred_on ?? undefined}>{f.occurred_on ?? "日期不明"}</time>
               <span className="fact-dot" aria-hidden="true" />
               <div className="fact-body">
+                {/* 第 75 批（D-332）：每条事实右上角一枚状态角标，与成果预览同一说法同一颜色 */}
+                <span className={`fact-badge fact-badge-${f.status}`} title={FACT_STATE[f.status].title}>
+                  {FACT_STATE[f.status].label}
+                </span>
                 <div className="fact-text">{tokens(f.statement, map)}</div>
                 <div className="fact-meta">
                   {f.amount_yuan !== null && <span className="fact-amount">{f.amount_yuan.toLocaleString()} 元</span>}
