@@ -4,10 +4,12 @@
  */
 import * as api from "../api.js";
 import { passwordHint } from "../auth.js";
-import { CREATED_VIA, ctx, isPersonalSpace, pageHead, roleLabel, roleText, SESSION_SEEN_TIP } from "../domain.js";
+import { CREATED_VIA, ctx, isPersonalSpace, pageHead, platformText, roleLabel, roleText, SESSION_SEEN_TIP, versionText } from "../domain.js";
 import { badge, btn, clear, closeDrawer, confirmAction, dataTable, errText, facts, fmt, h, load, mono, panel, segmented, toast } from "../ui.js";
 
-const KIND = { web: "网页", desktop: "Windows 客户端" };
+const KIND = { web: "网页", desktop: "客户端" };
+/** 控制台评审 P2-7：客户端按上报的系统写“客户端（macOS）/（Windows）”（原先一律写“Windows 客户端”，Mac 上显示成“Windows 客户端 darwin 0.13.1”）；没上报系统的只写“客户端” */
+const kindText = (s) => (s.kind === "desktop" && s.client?.platform ? `客户端（${platformText(s.client.platform)}）` : KIND[s.kind] ?? s.kind ?? "—");
 
 export function render(page) {
   page.append(pageHead("账号与安全", "资料、密码与登录记录"));
@@ -88,14 +90,14 @@ function sessionsPanel(me, reload) {
   const rows = me.sessions ?? [];
   const others = rows.filter((s) => !s.current);
   const revoke = async (s) => {
-    const r = await confirmAction({ title: "让这处登录退出", consequences: [`${KIND[s.kind] ?? s.kind} · ${fmt.full(s.created_at)} 登录的会话立即失效；`, "对方要再用须重新输入密码。"], confirmLabel: "下线", run: () => api.auth.revokeSession(s.sid) });
+    const r = await confirmAction({ title: "让这处登录退出", consequences: [`${kindText(s)} · ${fmt.full(s.created_at)} 登录的会话立即失效；`, "对方要再用须重新输入密码。"], confirmLabel: "下线", run: () => api.auth.revokeSession(s.sid) });
     if (r) (toast("已退出"), reload());
   };
   const revokeOthers = async () => {
     const r = await confirmAction({
       title: "其他登录全部退出",
       danger: true,
-      consequences: [`除本页外的 ${others.length} 处登录立即失效（含 Windows 客户端）；`, "客户端要再用须重新登录；正在进行的任务会在下一次调用 AI 时失败。"],
+      consequences: [`除本页外的 ${others.length} 处登录立即失效（含客户端）；`, "客户端要再用须重新登录；正在进行的任务会在下一次调用 AI 时失败。"],
       confirmLabel: "全部退出登录",
       run: async () => {
         for (const s of others) await api.auth.revokeSession(s.sid);
@@ -111,7 +113,7 @@ function sessionsPanel(me, reload) {
       state: { sort: "last_seen_at", asc: false },
       empty: "没有在用的登录",
       columns: [
-        { key: "kind", label: "位置", render: (s) => h("span", { class: "cell-2" }, h("b", {}, KIND[s.kind] ?? s.kind ?? "—"), s.client?.version || s.client?.platform ? h("small", {}, [s.client?.platform, s.client?.version].filter(Boolean).join(" ")) : null) },
+        { key: "kind", label: "位置", render: (s) => h("span", { class: "cell-2" }, h("b", {}, kindText(s)), s.kind === "desktop" && s.client ? h("small", {}, versionText(s.client.version)) : null) },
         { key: "device_id", label: "电脑", render: (s) => (s.device_id ? mono(s.device_id) : "—") },
         { key: "created_at", label: "登录于", render: (s) => fmt.full(s.created_at) },
         // 第 75 批（A3 §4.7）：“最近活动”改“最近在线”——登录会话的最近时刻是客户端核对登录（或网页打开）时刷新的，表示在线，不表示在用

@@ -1115,6 +1115,21 @@ test("团队管理员：概览“近 30 日在用 N 人”（不再写近 7 日�
   assert.doesNotMatch(page.textContent, /在用/);
 });
 
+test("控制台评审 P2-7：“账号与安全”登录位置按上报的系统写“客户端（macOS）/（Windows）”，不再一律写“Windows 客户端”", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const sess = (sid: string, kind: string, client: any) => ({ sid, kind, client, created_at: ago(1), last_seen_at: ago(0), current: false });
+  routes = [[/\/v1\/auth\/me/, () => ({ account: { aid: "acc_x", name: "甲", email: "a@x.test", roles: [], created_at: ago(30), last_login_at: ago(0) }, sessions: [sess("s1", "desktop", { platform: "darwin", version: "0.13.1" }), sess("s2", "desktop", { platform: "win32", version: "0.13.1" }), sess("s3", "desktop", null), sess("s4", "web", null)] })]];
+  const page = new FakeEl("div");
+  (await mod("apps/console/pages/me-security.js")).render(page);
+  await settle();
+  const text = page.textContent;
+  assertNoFake(page, "账号与安全");
+  assert.match(text, /客户端（macOS）0\.13\.1/);
+  assert.match(text, /客户端（Windows）0\.13\.1/);
+  assert.doesNotMatch(text, /Windows 客户端|darwin|win32/);
+});
+
 test("口径改名（A3 §4.7）：个人“账号与安全”会话列改“最近在线”；电脑列一列一种口径（报到日 + 另起一行“调用或登录”）", async () => {
   const src = (rel: string) => readFileSync(join(root, rel), "utf8");
   assert.doesNotMatch(src("apps/console/pages/me-security.js"), /label: "最近活动"/);
