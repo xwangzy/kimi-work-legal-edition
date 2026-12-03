@@ -1063,13 +1063,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       open();
     };
   };
-  /** 定时任务排进同一把锁（不打断正在等签名服务的请求）。 */
+  /**
+   * 定时任务排进同一把锁（不打断正在等签名服务的请求）。
+   * 第 76 批（R4-06）：任务改了状态就在放锁前写盘——否则之后任何一个出错请求的回滚（回到上次写成的状态）会把它撤掉
+   * （启动时加的“缺账号设备签发钥”严重告警、会话到期推进的订阅版本都曾这样丢失）。写盘失败照常回滚，下个周期再来。
+   */
   const whenIdle = (fn: () => void): void => {
     void txAcquire().then((rel) => {
       try {
         fn();
+        persistNow();
       } catch {
-        // 各定时任务自己处理失败（下个周期再试）
+        // 各定时任务自己处理失败（下个周期再试）；写盘失败 persistNow 已回滚
       } finally {
         rel();
       }
@@ -1116,11 +1121,33 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const quotaCount = (k: string) => (quotaCounts[k] = (quotaCounts[k] ?? 0) + 1);
   const signer: CpSigner = o.signer ?? (o.keys ? localSigner(o.keys) : (null as never));
   if (!signer) throw new Error("控制面须给出签名者（signer）或进程内密钥（keys）");
-  const seal = <T>(kind: EnvelopeKind, body: T): Promise<CpEnvelope<T>> => signer.sealEnvelope(kind, body, now());
+  /**
+   * 第 76 批（R4-01）：签名服务调用。
+   * ① 本请求没有没写盘的改动时在锁外等（outsideLock）——只读应答的封签（同步、订阅、策略文件）不再让全站排在一次远端往返后面；
+   *    有没写盘的改动时照旧持锁等（D-350：不让别的请求的回滚撤掉它）。
+   * ② 熔断：连续 3 次签名服务不可用（超时 / 连不上）后 15 秒内直接回 503 signer_unavailable，不再一个个等满超时、占着锁排队。
+   */
+  let signerFails = 0;
+  let signerOpenUntil = 0;
+  const signerCall = async <T>(f: () => Promise<T>): Promise<T> => {
+    if (now() < signerOpenUntil) throw new SignerUnavailableError("circuit_open");
+    try {
+      const r = await outsideLock(f());
+      signerFails = 0;
+      return r;
+    } catch (e) {
+      if (e instanceof SignerUnavailableError && ++signerFails >= 3) {
+        signerOpenUntil = now() + 15_000;
+        signerFails = 0;
+      }
+      throw e;
+    }
+  };
+  const seal = <T>(kind: EnvelopeKind, body: T): Promise<CpEnvelope<T>> => signerCall(() => signer.sealEnvelope(kind, body, now()));
   /** 席位令牌与各服务专用凭据：签发时刻与回复里的到期时刻由同一时刻推出（云端持久化与 KMS 设计 v1 F-3）。 */
   const seatToken = async (t: TenantRecord, dev: DeviceRecord, sid: string, ttlSeconds: number, aud?: SeatAudience) => {
     const at = now();
-    const token = await signer.issueSeatToken({ tid: t.tid, uid: dev.cert.memberId, sid, dev: dev.cert.deviceId, ...(aud ? { aud } : {}), ttlSeconds, at });
+    const token = await signerCall(() => signer.issueSeatToken({ tid: t.tid, uid: dev.cert.memberId, sid, dev: dev.cert.deviceId, ...(aud ? { aud } : {}), ttlSeconds, at }));
     // 等签名期间可能已被吊销（复核 RB16A-05：签名是一次网络往返，原先同步段内的“先查后签”不再原子）：交付前按当前状态再核一次
     const cur = tenants.get(t.tid);
     const seatNow = cur?.seatsByUser.get(dev.cert.memberId);
@@ -3572,7 +3599,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         run: async (_b, who) => {
           const creds = smsCreds(sms, sealKey);
           if (!creds) throw smsFail("sms_not_configured");
-          const r = await submailBalance(creds, smsOpts);
+          const r = await outsideLock(submailBalance(creds, smsOpts));
           regNote(who, "sms.test_connection", null, { result: r.ok ? "ok" : r.code, provider_code: r.ok ? null : r.provider_code });
           persistNow();
           if (!r.ok) throw new CpError(SMS_FAIL[r.code].status === 400 ? 502 : SMS_FAIL[r.code].status, r.code, SMS_FAIL[r.code].message, { provider_code: r.provider_code });
@@ -3602,7 +3629,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           smsBudget(pm, null);
           const rec = issueSmsCode("test", pm, null);
           persistNow();
-          const r = await submailSendCode(creds, { to: phone, project: smsProject(sms, "test")!, code: newSmsCode(sms.code_length), signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts);
+          const r = await outsideLock(submailSendCode(creds, { to: phone, project: smsProject(sms, "test")!, code: newSmsCode(sms.code_length), signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts));
           // 发送失败不占同号间隔与每日额度（改好配置可立刻再试），与律师端发码一致
           if (!r.ok) reg.smsCodes.delete(rec.id);
           logSms({ at: iso(), purpose: "test", phone: maskPhone(phone), result: r.ok ? "sent" : "failed", code: r.ok ? null : r.code, provider_code: r.ok ? null : r.provider_code, by: who.operator });
@@ -5475,7 +5502,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const c = issueAccountCode(a, "email_reset", 15 * 60_000, null);
         persistNow();
         try {
-          await o.mailer.send(a.email, "Kimi Work 法律版：找回密码验证码", `你的验证码是 ${c.code}，15 分钟内有效。如果不是你本人操作，请忽略这封邮件。`);
+          await outsideLock(o.mailer.send(a.email, "Kimi Work 法律版：找回密码验证码", `你的验证码是 ${c.code}，15 分钟内有效。如果不是你本人操作，请忽略这封邮件。`));
         } catch {
           // 发送失败不改变应答（不泄露账号是否存在）
         }
@@ -5817,8 +5844,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const p = url.pathname;
     const raw = method === "GET" ? "" : await readBody(req);
     // 第 76 批（D-350）：读完请求体再排队（慢客户端不占锁），此后到应答为止持锁
+    // 第 76 批（R4-01）：GET /v1/meta 只读内存、不改状态、不签名——不排队（客户端启动与探活不被慢请求拖住）；
+    // 排到时客户端已经断开的请求直接放弃（不再执行，积压不随断开的重试越积越多）
     const tx = txStore.getStore();
-    if (tx && !tx.release) tx.release = await txAcquire();
+    if (tx && !tx.release && !(method === "GET" && p === "/v1/meta")) {
+      tx.release = await txAcquire();
+      // 注意：req.destroyed 在读完请求体后即为 true（不能用它判断断开）；看连接本身
+      if (req.socket?.destroyed || res.destroyed) return;
+    }
 
     if (p === "/v1/ops" || p.startsWith("/v1/ops/")) return opsRoute(req, res, method, path, p, raw);
     if (p.startsWith("/v1/auth/")) return authRoute(req, res, method, path, p, raw);
@@ -6466,12 +6499,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const prev = t.anon.get(anon);
       if (s.value.version > (prev?.version ?? 0) + SUMMARY_VERSION_STEP_MAX) throw new CpError(409, "summary_version_jump", "事项摘要的版本跳得太多，没有采用");
       // 版本更高的才替换；同一版本按更严合并（信息落后的设备不能把摘要改回较宽——复核 S6-A07）
-      const next = !prev || s.value.version > prev.version ? s.value : s.value.version === prev.version ? stricterSummary(prev, s.value) : prev;
-      if (!prev || canonicalJson(prev) !== canonicalJson(next)) {
+      // 第 76 批（R4-03）：版本更低的也按更严合并——收紧（升级别、依据不全、换私有端点）不论版本一律生效，放宽才要求版本更高。
+      // 原来更低版本被静默丢弃仍回 200：某台设备把版本推高（每次 ≤ 10,000 仍可连推）后，负责人此后的收紧一律不生效且没有任何报错。
+      // 应答带上云端现行版本与这次是否改变了摘要，客户端与运维可见。
+      const merged = !prev || s.value.version > prev.version ? s.value : stricterSummary(prev, s.value);
+      // 版本更低、合并后级别 / 端点 / 依据都没变：保持原样（不因 updated_at 前进而推进订阅版本）
+      const next = prev && s.value.version < prev.version && merged.level === prev.level && merged.endpoint === prev.endpoint && merged.basis_complete === prev.basis_complete ? prev : merged;
+      const changed = !prev || canonicalJson(prev) !== canonicalJson(next);
+      if (changed) {
         t.anon.set(anon, next);
         feedVersion += 1;
       } else auditCtx.delete(res); // 摘要没有变化：不记
-      return send(res, 200, { ok: true });
+      return send(res, 200, { ok: true, version: next.version, changed, ...(prev && s.value.version < prev.version ? { stale: true } : {}) });
     }
 
     // ─── 起草 → 管理员设备签名 → 发布（律所策略、连接器登记） ───
