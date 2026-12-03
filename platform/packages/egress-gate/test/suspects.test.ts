@@ -20,11 +20,13 @@ test("模型请求：令牌化后仍像姓名的原文按不同的值计数；�
     },
     tz,
   );
-  // 赵敏的表头写法已被规则识别直接替换，不再计入；李华、尚文琳、汪英波为中档
-  assert.deepEqual(r.suspects, { high: 0, medium: 3 });
-  assert.deepEqual(r.suspectValues.map((x) => x.value).sort(), ["李华", "尚文琳", "汪英波"].sort());
+  // 赵敏的表头写法已被规则识别直接替换，不再计入；尚文琳、汪英波为中档
+  // 第 75 批（V49，S-7）：“陈建国与李华共同签署”里的李华由“与 + 姓名 + 共同行为”规则直接替换（原先以真名发出、只计一个疑似）
+  assert.deepEqual(r.suspects, { high: 0, medium: 2 });
+  assert.deepEqual(r.suspectValues.map((x) => x.value).sort(), ["尚文琳", "汪英波"].sort());
   const sent = JSON.stringify(r.body);
   assert.equal(sent.includes("陈建国"), false, "词典里的当事人已替换");
+  assert.equal(sent.includes("李华"), false, "与词典当事人一起签署的李华已替换");
   assert.equal(sent.includes("赵敏"), false, "表头写法已替换");
   const clean = processChatPayload({ model: "kimi", messages: [{ role: "user", content: "请审查第七条保密义务。" }] }, tz);
   assert.deepEqual(clean.suspects, { high: 0, medium: 0 });
