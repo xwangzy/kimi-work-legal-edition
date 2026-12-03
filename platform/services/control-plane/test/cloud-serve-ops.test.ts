@@ -192,8 +192,11 @@ test("运营鉴权端到端：命令行名册与私钥（support / relay / notif
   assert.equal(login.json.mfa_required, undefined, "账号密码对即发会话（D-218 取消两步验证）");
   const tok = login.json.session_token as string;
   const created = await j("POST", "/v1/ops/tenants", { tid: "ten_e2e", edition: "team", seats: 3, name: "端到端律师事务所" }, tok);
-  assert.deepEqual([created.status, created.json.error?.code], [403, "perm_denied"], "系统管理员没有开通权限（职责分离）");
+  // 第 75 批（A2）：系统管理员 = 全部平台权限（含开通）；他同时持有“开通 ⟂ 发码”两端，开通按职责分离兜底一律要复核
+  assert.deepEqual([created.status, created.json.error?.code], [401, "reauth_required"], "系统管理员开通要先复核（职责分离兜底）");
   assert.equal((await j("POST", "/v1/auth/reauth", { password: "Console2026secure" }, tok)).status, 200);
+  const adm = await j("POST", "/v1/ops/tenants", { tid: "ten_e2eadm", edition: "team", seats: 1, name: "系统管理员开通" }, tok);
+  assert.equal(adm.status, 200, JSON.stringify(adm.json));
   const opStaff = await j("POST", "/v1/ops/staff", { email: "op@csi.example.cn", name: "客户运营", roles: ["operator"] }, tok);
   assert.equal(opStaff.status, 200, JSON.stringify(opStaff.json));
   assert.equal((await j("POST", "/v1/auth/password-reset/confirm", { email: "op@csi.example.cn", code: opStaff.json.setup_code, password: "Operator2026secure" })).status, 200);
@@ -202,6 +205,8 @@ test("运营鉴权端到端：命令行名册与私钥（support / relay / notif
   const opAid = opStaff.json.staff.aid as string;
   assert.deepEqual(lines(join(cpDir, "audit.jsonl")).filter((r) => r.tid === "ten_e2e").map((r) => [r.action, r.actor.id]), [["tenant.create", opAid]]);
   const acc = lines(join(cpDir, "ops", "access.jsonl"));
+  assert.ok(acc.some((r) => r.action === "tenant.create" && r.tid === "ten_e2eadm" && r.result === "ok" && r.sod === "admin_override"), "系统管理员开通在访问审计里标 sod");
+  assert.ok(acc.some((r) => r.action === "tenant.create" && r.result === "rejected:reauth_required" && r.sod === "admin_override"), "未复核被拦也留痕");
   assert.ok(acc.some((r) => r.operator === opAid && r.email === "op@csi.example.cn" && r.via === "session" && r.action === "tenant.create" && r.result === "ok"));
   assert.equal(readFileSync(join(cpDir, "ops", "access.jsonl"), "utf8").includes(tok), false, "访问审计不记会话令牌");
   // 控制面不再认私钥签名（命令行 call 只给 support / relay / notify）

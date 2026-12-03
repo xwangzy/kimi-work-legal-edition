@@ -6,6 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
@@ -405,4 +406,34 @@ test("第 74 批第二轮评审 S3：用户列表里离开团队的人按原因�
   const platform = personState({ aid: "acc_p1", status: "disabled", workspaces: [{ ...team, disabled_by: "platform" }] }).textContent;
   assert.match(platform, /^已停用/);
   assert.equal(personState({ aid: "acc_x", status: "active", workspaces: [] }).textContent, "正常");
+});
+
+test("第 75 批（A2）：系统管理员（全部平台权限）在客户详情看到开通、发码、续订、加量等写按钮；修复前的 14 项只给“只读”；平台运营侧栏每一项都对他可见", async () => {
+  g.fetch = opsFetch;
+  const { ALL_PERMISSIONS } = await import("../src/rbac.ts");
+  const tenants = await mod("apps/console/pages/tenants.js");
+  const OLD_SYSADMIN = ["staff.manage", "settings.manage", "registration.manage", "route.manage", "price.manage", "plan.manage", "tenant.purge", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "system.read", "registration.read"];
+  await asStaff(OLD_SYSADMIN);
+  let page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "overview" } });
+  await settle();
+  assert.match(page.textContent, /只读/, "修复前：系统管理员在客户详情只能看");
+  await asStaff([...ALL_PERMISSIONS]);
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_b", params: {} });
+  await settle();
+  assert.match(page.textContent, /发开通码…/);
+  page = new FakeEl("div");
+  tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "subscription" } });
+  await settle();
+  const text = page.textContent;
+  assert.doesNotMatch(text, /只读|读不出来|is not defined/);
+  assert.match(text, /续订…/);
+  assert.match(text, /改套餐或席位…/);
+  // 侧栏：app.js 的平台运营导航按权限（有其一即显示）；全部权限下每一项都可见
+  const { canAny } = await mod("apps/console/domain.js");
+  const app = readFileSync(join(root, "apps/console/app.js"), "utf8");
+  const items = [...app.matchAll(/\{ id: "([a-z-]+)", label: "([^"]+)",[^}]*?perms: \[([^\]]*)\]/g)].map((m) => ({ id: m[1]!, perms: [...m[3]!.matchAll(/"([a-z.]+)"/g)].map((x) => x[1]!) }));
+  assert.ok(items.length >= 12, `平台运营导航项应能扫出来：${items.length}`);
+  for (const it of items) assert.equal(canAny(it.perms), true, `系统管理员应看到“${it.id}”`);
 });

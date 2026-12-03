@@ -22,6 +22,8 @@ export function rolesProblem(roles, { self = false, wasSysadmin = false, activeS
   if (wasSysadmin && !roles.includes("sysadmin") && activeSysadmins <= 1) return "至少保留一名有效的系统管理员";
   return null;
 }
+/** 第 75 批（A2）：系统管理员取全部平台权限（含今后新增的），不逐项列出 */
+export const rolePerms = (r) => (r.all ? [h("span", { class: "perm", title: (r.perms ?? []).join(" ") }, "全部平台权限（含今后新增）")] : (r.perms ?? []).map((p) => h("span", { class: "perm", title: p }, PERM_LABEL[p] ?? p)));
 const roleBadges = (ids) => h("span", { class: "badges" }, (ids ?? []).map((r) => badge(st.roles.find((x) => x.id === r)?.label ?? r, r === "sysadmin" ? "accent" : "neutral")));
 
 export function render(page) {
@@ -57,7 +59,7 @@ export function render(page) {
           { key: "created_at", label: "添加于", render: (x) => fmt.date(x.created_at) },
         ],
       }),
-      fold("角色说明", `${st.roles.length} 个角色 · 一人 1–3 个；客户运营与开通专员互斥`, h("div", { class: "role-grid" }, st.roles.map((r) => h("div", { class: "role-card" }, h("b", {}, r.label ?? r.id), h("p", {}, r.note ?? r.description ?? ""), h("div", { class: "badges wrap" }, (r.perms ?? []).map((p) => h("span", { class: "perm", title: p }, PERM_LABEL[p] ?? p))))))),
+      fold("角色说明", `${st.roles.length} 个角色 · 一人 1–3 个；系统管理员含全部平台权限；客户运营与开通专员互斥`, h("div", { class: "role-grid" }, st.roles.map((r) => h("div", { class: "role-card" }, h("b", {}, r.label ?? r.id), h("p", {}, r.note ?? r.description ?? ""), h("div", { class: "badges wrap" }, rolePerms(r)))))),
     );
   };
   page.append(pageHead("人员与权限", "中软平台人员都用邮箱 + 密码登录", btn("添加人员", () => createStaff(reload), { kind: "primary", icon: icon("plus") })), tools, box);

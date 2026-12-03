@@ -2,10 +2,13 @@
  * 平台人员的角色与权限（第 46 批，契约 §2.2）。
  *
  * - 权限名沿用 ops-auth 的 OPS_PERMISSIONS（support / relay / notify 的名册仍用那一套，这里不改它），另加读权限按域拆分与人员权限。
- * - 角色 → 权限是固定表；一人 1–3 个角色；客户运营与开通专员互斥（沿用“开通租户 ⟂ 发创始开通码”的职责分离，D-106）。
+ * - 角色 → 权限：系统管理员 = 全部平台权限（第 75 批，见 ALL_PERMISSIONS）；其余角色是固定表；一人 1–3 个角色；
+ *   客户运营与开通专员互斥（沿用“开通租户 ⟂ 发创始开通码”的职责分离，D-106）。
  * - 危险操作（人员、系统设置、路由写、终止订阅、整体删除）要求 10 分钟内复核过（server.ts opsRoute）。
+ * - 边界：这里的权限都是“平台运营管理”范围（客户、账号、电脑、套餐、额度、用量、计费、路由、系统设置、人员）。控制面不存律师的事项、
+ *   文书与客户材料；律师端接口（/v1/me/*、/v1/firm/*）对平台人员会话一律拒绝（member_only），持有全部平台权限也进不去。
  */
-import type { OpsPermission } from "@zr-legal/ops-auth";
+import { OPS_PERMISSION_CONFLICTS, OPS_PERMISSIONS, type OpsPermission } from "@zr-legal/ops-auth";
 
 /**
  * 第 56 批（D-222）：`price.manage`——改价目表（售价与成本单价）。原先改价目要 `route.manage`（只有系统管理员有），改套餐要 `plan.manage`
@@ -21,11 +24,24 @@ export type CpPermission = OpsPermission | (typeof CP_EXTRA_PERMISSIONS)[number]
 
 export const READ_PERMISSIONS: readonly CpPermission[] = ["tenant.read", "account.read", "usage.read", "billing.read", "route.read", "system.read", "registration.read"];
 
+/**
+ * 第 75 批（A2）：全部平台权限 = ops-auth 的 OPS_PERMISSIONS ∪ 控制面的 CP_EXTRA_PERMISSIONS（去重、排序）。
+ * 系统管理员直接取这个并集，不再手工列——以后新加的管理权限只要加进这两张名单之一，系统管理员自动就有（用例逐条核对路由所需权限都在其中）。
+ * 其中 support.read / support.delete / relay.reset / tenant.purge 在控制面没有路由：那三个服务只认签名运营名册与个人私钥，不认控制台会话。
+ */
+export const ALL_PERMISSIONS: readonly CpPermission[] = [...new Set<CpPermission>([...OPS_PERMISSIONS, ...CP_EXTRA_PERMISSIONS])].sort();
+
 export const PLATFORM_ROLES = ["sysadmin", "operator", "issuer", "finance", "support", "viewer"] as const;
 export type PlatformRole = (typeof PLATFORM_ROLES)[number];
 
-export const ROLE_TABLE: Readonly<Record<PlatformRole, { label: string; note: string; perms: readonly CpPermission[] }>> = {
-  sysadmin: { label: "系统管理员", note: "人员与权限、系统设置（含短信通道）、注册管理、模型与路由、套餐与价目、整体删除；可看全部", perms: ["staff.manage", "settings.manage", "registration.manage", "route.manage", "price.manage", "plan.manage", "tenant.purge", ...READ_PERMISSIONS] },
+/** all = 这个角色取全部平台权限（只有系统管理员；今后新增的权限自动包含）。 */
+export const ROLE_TABLE: Readonly<Record<PlatformRole, { label: string; note: string; perms: readonly CpPermission[]; all?: true }>> = {
+  sysadmin: {
+    label: "系统管理员",
+    note: "平台运营管理的全部功能（客户、账号、电脑、套餐、额度、用量、计费、模型与路由、注册、系统设置、人员与权限；今后新增的管理功能自动包含）；敏感操作要复核并留审计；看不到律师的事项与文书",
+    perms: ALL_PERMISSIONS,
+    all: true,
+  },
   operator: {
     label: "客户运营",
     note: "律所开通与续订、注册管理与注册邀请码、套餐、价目与额度、账号与设备；不能发创始开通码",
@@ -37,8 +53,19 @@ export const ROLE_TABLE: Readonly<Record<PlatformRole, { label: string; note: st
   viewer: { label: "只读", note: "看全部，不能改", perms: [...READ_PERMISSIONS] },
 };
 
-/** 互斥的角色对。 */
+/** 互斥的角色对（职责分离只约束非系统管理员的角色组合；系统管理员本身持有全部权限，见 sodOverride）。 */
 export const ROLE_CONFLICTS: readonly (readonly [PlatformRole, PlatformRole])[] = [["operator", "issuer"]];
+
+/**
+ * 第 75 批（A2）职责分离的兜底：开通租户 ⟂ 发创始开通码（ops-auth OPS_PERMISSION_CONFLICTS，D-106）。普通角色组合不可能同时持有两端
+ * （客户运营 ⟂ 开通专员）；只有系统管理员会两端都有。此时用其中任一端的写操作一律按危险操作处理（要求 10 分钟内复核），
+ * 运营访问审计另标 sod = "admin_override"，事后可查“同一人既开通又发码”。返回 true = 这一次是职责分离兜底下的操作。
+ */
+export function sodOverride(perms: readonly CpPermission[], perm: CpPermission | null): boolean {
+  if (perm === null) return false;
+  for (const [a, b] of OPS_PERMISSION_CONFLICTS) if ((perm === a && perms.includes(b)) || (perm === b && perms.includes(a))) return true;
+  return false;
+}
 
 /** 危险权限：持有它的写操作要求复核。 */
 export const DANGER_PERMISSIONS: ReadonlySet<CpPermission> = new Set<CpPermission>(["staff.manage", "settings.manage", "route.manage", "price.manage", "tenant.terminate", "tenant.purge"]);
@@ -58,4 +85,4 @@ export function rolesProblem(roles: unknown): string | null {
   return null;
 }
 
-export const rolesView = () => PLATFORM_ROLES.map((id) => ({ id, label: ROLE_TABLE[id].label, note: ROLE_TABLE[id].note, perms: [...ROLE_TABLE[id].perms], danger: ROLE_TABLE[id].perms.filter((p) => DANGER_PERMISSIONS.has(p)) }));
+export const rolesView = () => PLATFORM_ROLES.map((id) => ({ id, label: ROLE_TABLE[id].label, note: ROLE_TABLE[id].note, all: ROLE_TABLE[id].all === true, perms: [...ROLE_TABLE[id].perms], danger: ROLE_TABLE[id].perms.filter((p) => DANGER_PERMISSIONS.has(p)) }));
