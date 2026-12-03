@@ -2075,22 +2075,25 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const models = catalog.list(scope).map((m) => ({ id: m.id, label: m.label, description: m.description, sort: m.sort, thinking: m.thinking, efforts: m.efforts, capabilities: m.capabilities, scopes: m.scopes, max_context: m.max_context, default: m.id === def, available: m.available, reason: m.available ? null : (m.reason ?? (catalog.check(m.id, scope) as { reason?: string }).reason ?? null), reason_text: m.reason_text }));
       const saved = selectedModelOf(db, id.tenantId, id.userId, scope);
       const savedView = saved ? models.find((m) => m.id === saved) : undefined;
-      const selected = savedView?.available ? saved! : def;
+      // 第 75 批（复评 #17）：还没核对过目录时，律师记住的模型照样显示为选中（不说“已改用缺省”——这时哪个都还不能发送）
+      const selected = savedView?.available || (st.unverified && savedView) ? saved! : def;
       // 第 75 批（V49，A1）：目录没有更新成功时如实给出原因与现在显示的是哪天的版本（界面写在选择器里并给“重试”）；
       // 这台电脑要重新验证时原因按账号状态写（重试没用）。不改变列表内容：不写死、不补任何模型
       // 这台电脑要重新验证时，即使这一刻没有再去取（5 秒节流内），目录也一定取不到——同样如实给出
       const reverify = deps.controlPlane && deps.account?.problem?.() === "device_reverify_required";
-      const cpb = catalog.problem() ?? (reverify ? { code: "device_reverify_required", at: new Date().toISOString(), cached_at: st.fetched_at } : null);
+      // 第 75 批（复评 #17）：从没取到过本所的目录（还在取、或还没去取）时同样如实给出——列出的内置两项只是占位，取到之前不能发送
+      const cpb = catalog.problem() ?? (reverify ? { code: "device_reverify_required", at: new Date().toISOString(), cached_at: st.fetched_at } : st.unverified ? { code: "catalog_unverified", at: new Date().toISOString(), cached_at: null } : null);
       const problemCode = cpb ? (reverify ? "device_reverify_required" : cpb.code) : null;
       return {
         scope,
         version: st.version,
         source: st.source,
         fetched_at: st.fetched_at,
-        ...(cpb && problemCode ? { problem: { code: problemCode, at: cpb.at, cached_at: cpb.cached_at, text: catalogProblemText(problemCode, cpb.cached_at) } } : {}),
+        unverified: st.unverified,
+        ...(cpb && problemCode ? { problem: { code: problemCode, at: cpb.at, cached_at: cpb.cached_at, text: catalogProblemText(problemCode, cpb.cached_at, { unverified: st.unverified }) } } : {}),
         default: def,
         selected,
-        ...(saved && !savedView?.available ? { selected_unavailable: { id: saved, label: modelLabel(saved), reason: savedView?.reason ?? "unknown", reason_text: savedView?.reason_text ?? catalogReasonText("unknown", scope) } } : {}),
+        ...(saved && !savedView?.available && !st.unverified ? { selected_unavailable: { id: saved, label: modelLabel(saved), reason: savedView?.reason ?? "unknown", reason_text: savedView?.reason_text ?? catalogReasonText("unknown", scope) } } : {}),
         models,
       };
     },
@@ -2418,6 +2421,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const usesModel = est.scenario === "a1.agent_task" || est.scenario === "s1.contract_review" || askedModel !== null;
       let runModel: string | null = null;
       if (usesModel) {
+        // 第 75 批（复评 #17）：从没取到过本所的模型目录时先取一次（与进行中的那次合并）；仍取不到，下面 check() 一律不通过（unverified），
+        // 如实拒绝——不拿内置的 K3 顶上（“未经验证的默认模型回退”）
+        if (catalog.unverified()) await catalog.ensureVerified("start_unverified");
         const taskDefault = catalog.defaultFor("task");
         let chosen: string;
         if (followup) {
@@ -2430,6 +2436,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         }
         runModel = chosen;
         const c = catalog.check(chosen, "task");
+        if (!c.ok && c.reason === "unverified") {
+          const pb = catalog.problem();
+          throw validation(catalogProblemText(pb?.code ?? "catalog_unverified", null, { unverified: true }), { field: "model", reason: "unverified", model: chosen, model_unavailable: true, catalog_unverified: true });
+        }
         if (!c.ok) {
           void catalog.refresh("start_rejected", { minIntervalMs: 30_000 });
           throw validation(

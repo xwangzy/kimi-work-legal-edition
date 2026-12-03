@@ -161,6 +161,11 @@ export interface QaDeps {
   routes?: () => readonly string[];
   /** 云端模型目录（第 66 批；ModelCatalogService.models()）。不给时按内置两项。 */
   catalog?: () => readonly CatalogModel[];
+  /**
+   * 第 75 批（V49，复评 #17）：发送前核对模型目录——有云端来源却从没取到过本所的目录时先取一次，仍取不到返回给律师的话（不能发送）；
+   * 已核对或没有云端来源返回 null。不给时不核对（开发形态、用例）。
+   */
+  catalogGate?: () => Promise<string | null>;
   /** 律师本人在问答里记住的模型（models.select scope=qa）；没选过为 null。chat.send 不带 route 时先用它（仍须在可选列表里）。 */
   selectedRoute?: (tenantId: string, userId: string) => string | null;
   /** 别名 → 思考控制方式（第 49 批；model-broker thinkingControlOf）。不给时按“不可控”。 */
@@ -609,6 +614,9 @@ export class QaChatService {
     const text = String(input.text ?? "").trim();
     if (!text) throw Object.assign(new Error("问题为空"), { code: "validation" });
     if (text.length > 8000) throw Object.assign(new Error("问题过长（无事项问答不处理案件材料；请在事项内处理）"), { code: "validation" });
+    // 第 75 批（复评 #17）：没取到过本所的模型目录，内置的 K3 / K2.6 只是占位——不发送、如实说原因
+    const unverified = await this.d.catalogGate?.();
+    if (unverified) throw Object.assign(new Error(unverified), { code: "validation" });
     const route = this.pickRoute(input.route, tenantId, userId);
     const blocked = this.check(text, tenantId, userId);
     if (blocked) {

@@ -69,7 +69,7 @@ import { EgressApprovalStore } from "./services/egress-approvals.ts";
 import { screenSearchQuery } from "@zr-legal/egress-gate";
 import { createGateProvider, mockProvider, thinkingParams, thinkingControlOf } from "@zr-legal/model-broker";
 import { abortableChunks, collectStreamText, QaChatService } from "./services/qa-chat.ts";
-import { isModelRejection, ModelCatalogService } from "./services/model-catalog.ts";
+import { catalogProblemText, isModelRejection, ModelCatalogService } from "./services/model-catalog.ts";
 import { selectedModelOf } from "./services/model-prefs.ts";
 import { ReminderService } from "./services/reminders.ts";
 import { ShareRelaySync } from "./services/share-relay.ts";
@@ -1047,6 +1047,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     thinkingOf: (alias) => thinkingControlOf(broker.resolveRoute(alias)),
     // 第 66 批：可选模型、显示名与缺省读云端模型目录（ZR_QA_ROUTE 只作开发覆盖）；律师在问答里记住的模型按本人存在本机
     catalog: () => modelCatalog.models(),
+    // 第 75 批（复评 #17）：从没取到过本所的目录时先取一次；仍取不到不发送，说明原因（取不到的代码见 catalogProblemText）
+    catalogGate: async () => ((await modelCatalog.ensureVerified("qa_unverified")) ? null : catalogProblemText(modelCatalog.problem()?.code ?? "catalog_unverified", null, { unverified: true })),
     selectedRoute: (tid, uid) => selectedModelOf(db, tid, uid, "qa"),
     defaultRoute: () => env.ZR_QA_ROUTE ?? modelCatalog.defaultFor("qa"),
     ask: async (input) => {

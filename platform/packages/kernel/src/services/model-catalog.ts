@@ -151,6 +151,9 @@ export function catalogReasonText(reason: string | null | undefined, scope?: Mod
       return scope === "task" ? "这个模型不能用于任务" : "这个模型不能用于问答";
     case "byok_builtin_only":
       return "本事项用律所自带密钥或私有模型端点，只能用内置的 K3 或 K2.6";
+    case "unverified":
+      // 第 75 批（V49，复评 #17）：有云端来源、却从没取到过本所的目录——内置两项只是占位，不当成“可用”
+      return "尚未与云端核对：这台电脑还没取到本所的模型目录，取到之前不能发送";
     default:
       return "没有这个模型（可能已下线）";
   }
@@ -172,7 +175,9 @@ export interface ModelCatalogDeps {
   log?: (event: string, fields: Record<string, unknown>) => void;
 }
 
-export interface ModelChoiceView extends CatalogModel {
+export interface ModelChoiceView extends Omit<CatalogModel, "reason"> {
+  /** 不可用原因：目录给的原因；第 75 批起还有 unverified（从没取到过本所的目录，内置两项只是占位）。可用时为 null。 */
+  reason: CatalogReason | "unverified" | null;
   /** 不可用原因的中文说明（可用时为 null）。 */
   reason_text: string | null;
 }
@@ -228,13 +233,32 @@ export class ModelCatalogService {
     }
   }
 
+  /**
+   * 第 75 批（V49，复评 #17）：有云端来源（已登录、已激活），却从没取到过一份验签通过的目录（也没有缓存）。
+   * 这时 models() 仍是内置两项，但只是占位：check() 一律不通过（reason = unverified），界面标“尚未与云端核对”，取到之前不能发送。
+   * 没有云端来源（开发形态、试用版、待激活）不算：那时内置两项就是全部。
+   */
+  unverified(): boolean {
+    return !!this.d.pull && !this.doc;
+  }
+
+  /**
+   * 发送前用：还没核对过就先向云端取一次（与进行中的那次合并；3 秒内取过不再取），返回取完之后是否已核对。
+   * 取不到（断网、这台电脑在云端验不过）返回 false，由调用方如实拒绝——不用内置两项顶上。
+   */
+  async ensureVerified(trigger: string): Promise<boolean> {
+    if (!this.unverified()) return true;
+    await this.refresh(trigger, { minIntervalMs: 3_000 });
+    return !this.unverified();
+  }
+
   /** 现在用的目录（没有云端目录时为内置两项）。 */
   models(): readonly CatalogModel[] {
     return this.doc?.models ?? BUILTIN_CATALOG;
   }
 
-  state(): { version: number | null; epoch: string | null; issued_at: string | null; source: "builtin" | "cloud" | "cache"; fetched_at: string | null } {
-    return { version: this.doc?.version ?? null, epoch: this.doc?.epoch ?? null, issued_at: this.doc?.issued_at ?? null, source: this.source, fetched_at: this.fetchedAt === null ? null : new Date(this.fetchedAt).toISOString() };
+  state(): { version: number | null; epoch: string | null; issued_at: string | null; source: "builtin" | "cloud" | "cache"; fetched_at: string | null; unverified: boolean } {
+    return { version: this.doc?.version ?? null, epoch: this.doc?.epoch ?? null, issued_at: this.doc?.issued_at ?? null, source: this.source, fetched_at: this.fetchedAt === null ? null : new Date(this.fetchedAt).toISOString(), unverified: this.unverified() };
   }
 
   /**
@@ -260,6 +284,7 @@ export class ModelCatalogService {
   check(id: string, scope: ModelScope): { ok: true; model: CatalogModel } | { ok: false; reason: string; message: string; model: CatalogModel | null } {
     const m = this.models().find((x) => x.id === id) ?? null;
     const fail = (reason: string) => ({ ok: false as const, reason, message: catalogReasonText(reason, scope)!, model: m });
+    if (this.unverified()) return fail("unverified");
     if (!m) return fail("unknown");
     if (!m.scopes.includes(scope)) return fail(scope === "task" && m.scopes.includes("qa") && !m.capabilities.includes("tool_use") ? "no_tool_use" : "not_in_scope");
     if (scope === "task" && !m.capabilities.includes("tool_use")) return fail("no_tool_use");
@@ -282,7 +307,7 @@ export class ModelCatalogService {
       .filter((m) => m.scopes.includes(scope))
       .map((m) => {
         const c = this.check(m.id, scope);
-        return { ...m, efforts: [...m.efforts], capabilities: [...m.capabilities], scopes: [...m.scopes], default: m.id === def, available: c.ok, reason: c.ok ? null : ((m.reason ?? null) as CatalogReason | null), reason_text: c.ok ? null : c.message };
+        return { ...m, efforts: [...m.efforts], capabilities: [...m.capabilities], scopes: [...m.scopes], default: m.id === def, available: c.ok, reason: c.ok ? null : c.reason === "unverified" ? "unverified" : ((m.reason ?? null) as CatalogReason | null), reason_text: c.ok ? null : c.message };
       });
   }
 
@@ -360,14 +385,23 @@ export function catalogErrorCode(raw: unknown): string {
  * 第 75 批（V49，A1）：模型目录没有更新成功时给律师的一句话（与界面“重试”一起显示）。cachedAt = 现在显示的这份的取得时刻（ISO，null = 内置两项）。
  * 这台电脑在云端的验证失效（签名不符 / 云端登记的密钥与本机不同）单独说：重试没用，要重新验证这台电脑。
  */
-export function catalogProblemText(code: string, cachedAt: string | null): string {
+export function catalogProblemText(code: string, cachedAt: string | null, opts: { unverified?: boolean } = {}): string {
+  // 第 75 批（复评 #17）：从没取到过本所的目录（unverified）时，列出的内置两项只是占位、不能发送——如实说“还没取到”，不说“显示的是旧版本”
+  if (code === "catalog_unverified") return "尚未与云端核对：这台电脑还没取到本所的模型目录，取到之前不能发送。联网后点“重试”";
+  const unv = opts.unverified === true;
   const when = cachedAt ? `${cachedAt.slice(5, 7).replace(/^0/, "")}月${cachedAt.slice(8, 10).replace(/^0/, "")}日取到的版本` : "内置的默认列表";
   if (code === "device_reverify_required" || code === "device_auth_signature_invalid" || code === "device_key_conflict" || code === "cert_invalid") {
-    return `这台电脑在云端的验证已失效，模型列表没能更新（现在显示的是${when}）。请重新验证这台电脑（用手机验证码登录）后再选模型`;
+    return unv
+      ? "这台电脑在云端的验证已失效，还没取到本所的模型目录，取到之前不能发送。请重新验证这台电脑（用手机验证码登录）后再选模型"
+      : `这台电脑在云端的验证已失效，模型列表没能更新（现在显示的是${when}）。请重新验证这台电脑（用手机验证码登录）后再选模型`;
   }
-  if (code.startsWith("cp_") || code === "fetch_failed" || code === "gate_exited") return `暂时连不上云端，模型列表没能更新（现在显示的是${when}，可能不是最新的）`;
-  if (code.startsWith("session_") || code === "account_disabled") return `登录状态失效，模型列表没能更新（现在显示的是${when}）。请重新登录`;
-  return `模型列表没能更新（${code}），现在显示的是${when}，可能不是最新的`;
+  if (code.startsWith("cp_") || code === "fetch_failed" || code === "gate_exited") {
+    return unv ? "暂时连不上云端，还没取到本所的模型目录，取到之前不能发送。联网后点“重试”" : `暂时连不上云端，模型列表没能更新（现在显示的是${when}，可能不是最新的）`;
+  }
+  if (code.startsWith("session_") || code === "account_disabled") {
+    return unv ? "登录状态失效，还没取到本所的模型目录，取到之前不能发送。请重新登录" : `登录状态失效，模型列表没能更新（现在显示的是${when}）。请重新登录`;
+  }
+  return unv ? `还没取到本所的模型目录（${code}），取到之前不能发送` : `模型列表没能更新（${code}），现在显示的是${when}，可能不是最新的`;
 }
 
 /** 网关拒绝的代码里，哪些说明“所选模型本身”有变化（套餐、停用、未登记、未定价、无可用上游）——收到即刷新目录。 */

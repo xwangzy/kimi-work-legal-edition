@@ -769,7 +769,7 @@ export interface ModelOption {
   default: boolean;
   /** 现在能不能选（套餐不含、未定价、无线路、已停用、不支持工具调用时为 false；界面置灰并显示 reason_text）。 */
   available: boolean;
-  /** 不可用原因代码：not_in_plan / unpriced / no_route / disabled / no_tool_use / not_in_scope；可用时为 null。 */
+  /** 不可用原因代码：not_in_plan / unpriced / no_route / disabled / no_tool_use / not_in_scope；第 75 批起还有 unverified（这台电脑还没取到本所的模型目录，取到之前不能发送）；可用时为 null。 */
   reason: string | null;
   /** 不可用原因的中文说明（直接显示）；可用时为 null。 */
   reason_text: string | null;
@@ -783,6 +783,8 @@ export interface ModelCatalogView {
   /** cloud = 本次运行中从云端取到；cache = 上次取到的（离线时）；builtin = 从未取到 / 没有云端（开发形态、试用版）。 */
   source: "cloud" | "cache" | "builtin";
   fetched_at: string | null;
+  /** 第 75 批（复评 #17）：有云端来源却从没取到过本所的目录——列出的内置两项只是占位，一律不可用，取到之前不能发送（problem 写原因）。 */
+  unverified?: boolean;
   /** 这个入口的缺省模型编号。 */
   default: string;
   /** 现在应选中的：律师记住的（仍可用时）否则缺省。 */
