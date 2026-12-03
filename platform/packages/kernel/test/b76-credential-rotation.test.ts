@@ -107,8 +107,8 @@ test("D-362：本机律所根证书被拒、恢复证书被收下——不算设
   const make = (cert: DeviceCertificate, relay: (req: any) => Promise<any>) => new ControlPlaneClient({
     gov: newGov(), relay, tenantId: TID,
     device: { deviceId: base.deviceId, cert, signer },
-    cloudCredential: { keys: new Map(), signPublicKeyPem: k.signPublicKeyPem, encPublicKeyPem: k.encPublicKeyPem, read: () => stored, save: (c) => { stored = c; }, clear: () => { stored = null; cleared += 1; } },
-    onDeviceAuthBroken: (code) => broken.push(code),
+    cloudCredential: { keys: new Map(), signPublicKeyPem: k.signPublicKeyPem, encPublicKeyPem: k.encPublicKeyPem, read: () => stored, save: (c: DeviceCertificate) => { stored = c; }, clear: () => { stored = null; cleared += 1; } },
+    onDeviceAuthBroken: (code: string) => broken.push(code),
   } as any);
 
   // ① 本机律所根证书（有效）先试，被拒；恢复证书被收下 → 登记成功，不报设备凭据失效；下一次先用恢复证书（只发一次）
