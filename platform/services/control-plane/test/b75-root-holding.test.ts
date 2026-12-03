@@ -150,6 +150,33 @@ test("真实接口：两位管理员各一台电脑、律所根只在负责人�
   assert.equal(rootNeed(await rowOf(f.tid)).length, 0);
 });
 
+test("真实接口（第 76 批补证 S-4）：两台电脑各持律所根（两位管理员各一台、都没导出）——持根 2 台、不提示；移除其中一台后回到 1 台、提示；控制台逐行同口径", async () => {
+  const { needsFrom, factsOf, rootRiskOf } = await mod("apps/console/domain.js");
+  const f = await firm("ten_b76root3");
+  const boss = f.dev(1);
+  await f.register(boss, { firm_root: f.report(boss.deviceId, 0) }, f.session);
+  const second = f.dev(1, "li");
+  await f.register(second, { firm_root: f.report(second.deviceId, 0) });
+  let row = await rowOf(f.tid);
+  assert.deepEqual([row.admin_devices, row.root_holders, row.root_packages], [2, 2, 0]);
+  assert.equal(rootNeed(row).length, 0, "律所根在两台电脑上：不是单点");
+  const d = ok(await ops("op_7511", "GET", `/v1/ops/tenants/${f.tid}`), "详情").json;
+  assert.deepEqual([d.tenant.root_holders, d.tenant.root_packages], [2, 0]);
+  assert.equal(rootRiskOf(d.tenant), null, "客户详情律所根一行：两台持有、无单点（\"none\" = 只在一台、没有备份）");
+  // 第二台的证明换成第一台的（重放）→ 第二台当没报，回到 1 台、提示
+  await f.register(second, { firm_root: f.report(boss.deviceId, 0) });
+  row = await rowOf(f.tid);
+  assert.deepEqual([row.root_holders, rootNeed(row)[0]?.count], [1, 1]);
+  await f.register(second, { firm_root: f.report(second.deviceId, 0) });
+  assert.equal((await rowOf(f.tid)).root_holders, 2);
+  // 移除负责人那台 → 只剩一台持根、没导出 → 提示
+  cp.ops.revokeDevice(f.tid, boss.deviceId);
+  row = await rowOf(f.tid);
+  assert.deepEqual([row.admin_devices, row.root_holders, row.root_packages], [1, 1, 0]);
+  assert.deepEqual(rootNeed(row), [{ code: "single_admin_device", level: "info", count: 1 }]);
+  for (const c of (await ops("op_7511", "GET", "/v1/ops/customers")).json.customers) assert.deepEqual(needsFrom(factsOf(c), Date.now()), c.needs, c.tid);
+});
+
 // 读律师端 / 内核源码：云端独立仓库（cloud-repo 导出）里没有这些文件，此条只在 monorepo 跑
 test("源码：内核随登记上报持根（律所根签名、只有份数）；开通同事之间同步前持根电脑须先导出恢复包；控制台客户详情写律所根一行", { skip: existsSync(join(root, "packages", "kernel", "src", "index.ts")) ? false : "云端独立仓库没有客户端源码（只在 monorepo 跑）" }, async () => {
   const { readFileSync } = await import("node:fs");

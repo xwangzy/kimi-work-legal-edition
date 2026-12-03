@@ -5889,7 +5889,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         else if (rec.root_held?.packaged !== packaged || rec.root_held.seen_on !== today) rec.root_held = { packaged, seen_on: today };
       }
       // 席位：成员没有席位且许可内仍有余量时自动分配（G0；生产由管理员在控制台分配）
-      if (!t.seatsByUser.has(cert.memberId) && cert.role !== "node") {
+      // 第 76 批（D-354，对抗式审查 R1-02）：只给在用的成员——被移出 / 停用、从没分到席位的人，他那台没吊销的电脑原来每次同步都会把
+      // 空出来的席位占走（同事随后 409 seats_full）；手动分配 assignSeat 早就拒绝停用成员，自动分配同一口径
+      const seatHolder = accountOfMember(t.tid, cert.memberId);
+      if (!t.seatsByUser.has(cert.memberId) && cert.role !== "node" && (!seatHolder || memberActive(seatHolder))) {
         const active = [...t.seatsByUser.values()].filter((s) => !s.revoked_at).length;
         if (active < t.seats) {
           t.seatCounter += 1;
