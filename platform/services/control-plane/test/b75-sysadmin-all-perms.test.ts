@@ -255,7 +255,8 @@ test("控制台评审 P2-10：访问审计里被拒的记录带上路径里的�
   assert.deepEqual([r.status, r.json.error.code], [403, "perm_denied"]);
   const rec = access.slice(n0).find((x) => x.action === "tenant.internal_set");
   assert.ok(rec, "拒绝也记一条");
-  assert.deepEqual([rec!.tid, rec!.target, rec!.result], ["ten_b75deny", null, "rejected:perm_denied"]);
+  // 控制台评分第二轮 P3-D：路径里能定的对象也写上（与放行时同一个对象）
+  assert.deepEqual([rec!.tid, rec!.target, rec!.result], ["ten_b75deny", "ten_b75deny", "rejected:perm_denied"]);
   // 开通（租户编号在请求体里）：鉴权前不解析请求体——拒绝记录的 tid 是 null
   const n1 = access.length;
   const c = await call(base, "POST", "/v1/ops/tenants", { tid: "ten_b75deny2", edition: "team", seats: 1, name: "只读员开通" }, as(V));

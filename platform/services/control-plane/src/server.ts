@@ -5125,9 +5125,17 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         return null;
       }
     };
+    // 控制台评分第二轮 P3-D：被拒的记录同样写对象——只取路径里能定的（账号、席位等编号在路径里；写在请求体里的拿不到就是 null）
+    const targetFromPath = (): string | null => {
+      try {
+        return spec.target({}) ?? null;
+      } catch {
+        return null;
+      }
+    };
     const reject = (code: string, err: CpError): never => {
       try {
-        opsAccess({ at: iso(), ...base, tid: tidFromPath(), target: null, result: `rejected:${code}` });
+        opsAccess({ at: iso(), ...base, tid: tidFromPath(), target: targetFromPath(), result: `rejected:${code}` });
       } catch {
         // 本来就拒绝
       }

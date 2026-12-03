@@ -186,3 +186,15 @@ test("控制台评分第一轮 P2-1：再分配以后，旧席位编号按占用
   assert.equal(revoke.target_name, "甲律师的席位（现已释放）", "访问记录里旧席位按占用人的记录认出是甲");
   t.devices.delete(dev);
 });
+
+test("控制台评分第二轮 P3-D：被拒的危险操作也写对象（账号编号在路径里）；访问记录据此写出人名", async () => {
+  const n0 = written.length;
+  const r = await ops("op_7604", "POST", `/v1/ops/accounts/${aids.b}/reset-code`);
+  assert.equal(r.status, 403, JSON.stringify(r.json));
+  const rec = written.slice(n0).find((x) => x.action === "account.reset_code");
+  assert.ok(rec, "拒绝也记一条");
+  assert.deepEqual([rec!.target, rec!.result], [aids.b, "rejected:perm_denied"]);
+  const log = ok(await ops("op_7605", "GET", "/v1/ops/system"), "系统管理员看系统页").json.access_log as any[];
+  const seen = log.find((x) => x.action === "account.reset_code" && x.result === "rejected:perm_denied");
+  assert.equal(seen?.target_name, "乙律师", "被拒那一条也看得出对着谁");
+});
