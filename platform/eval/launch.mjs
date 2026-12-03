@@ -28,6 +28,13 @@ for (const tag of tags) {
   try {
     await page.goto(`http://127.0.0.1:${w.web}/`);
     await page.waitForTimeout(2500);
+    // 第 76 批：第 75 批起全新工作区首页自动弹出上手导览（role=dialog），driver 会把它当成新建事项对话框——有就点“跳过”
+    for (let i = 0; i < 3; i++) {
+      const skip = page.getByRole("button", { name: "跳过", exact: true });
+      if (!(await skip.count())) break;
+      await skip.first().click();
+      await page.waitForTimeout(800);
+    }
     await page.addScriptTag({ url: `/kwl-testdocs/driver.js?${Date.now()}` });
     await page.waitForTimeout(300);
     const r = await page.evaluate(async (c) => {

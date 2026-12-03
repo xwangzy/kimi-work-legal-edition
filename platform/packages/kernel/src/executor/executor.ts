@@ -1875,11 +1875,18 @@ const REVIEW_ATTEMPTS = 2;
  */
 const REVIEW_RATE_LIMIT_ATTEMPTS = 6;
 const RATE_LIMITED_RE = /\b429\b|upstream_429|rate.?limit|限流/i;
+/**
+ * 上游暂时性故障（网关 502/503/504、流中断、连接失败）的重试次数（第 76 批 L 真实回归：03:01 上游中断约 20 秒，复核与回看都只等 15 秒试 2 次，
+ * m25-L-1 的独立复核被跳过、L-cr4 的回看没做成）：最多试 4 次，间隔 15、30、60 秒（合计约 1 分 45 秒）。
+ */
+const REVIEW_TRANSIENT_ATTEMPTS = 4;
+const TRANSIENT_RE = /\b50[234]\b|upstream_(?:error|stream)|terminated|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|fetch failed|socket hang up|other side closed/i;
 /** 第 attempt 次失败之后是否再试、等多久（毫秒）；不再试返回 null。纯函数。 */
 export function reviewRetryWait(error: string, attempt: number, baseMs: number = REVIEW_RETRY_WAIT_MS): number | null {
   const limited = RATE_LIMITED_RE.test(error);
-  if (attempt >= (limited ? REVIEW_RATE_LIMIT_ATTEMPTS : REVIEW_ATTEMPTS)) return null;
-  return limited ? Math.min(baseMs * 2 ** (attempt - 1), baseMs * 4) : baseMs;
+  const transient = !limited && TRANSIENT_RE.test(error);
+  if (attempt >= (limited ? REVIEW_RATE_LIMIT_ATTEMPTS : transient ? REVIEW_TRANSIENT_ATTEMPTS : REVIEW_ATTEMPTS)) return null;
+  return limited || transient ? Math.min(baseMs * 2 ** (attempt - 1), baseMs * 4) : baseMs;
 }
 /** 复核没做成的原因，写给律师看的说法（不带通道、端点、错误码这类研发用语）。纯函数。 */
 export function reviewFailureReason(error: string | undefined): string {
@@ -1980,8 +1987,12 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
     if (!texts) unlearned.push(r.filename);
   }
   for (const texts of sourceText.values()) if (texts) sources.push(...texts);
-  if (kind === "revise") {
-    const clean = picked.filter((r) => /（清洁稿）\.docx$/i.test(r.filename)).at(-1);
+  // 第 76 批 L 真实回归（L-cr3 复核误报“原合同编号全部脱落”）：原来只有“修改文书”（revise）剔除修订稿、改看清洁稿。审合同（D-178 拆两段后
+  // 同样交修订稿 / 清洁稿 / 对外版）的修订稿走 reportText 进复核全文，Word 自动编号（第一条、1.1）不在其中——复核人拿它对照带编号的原件，
+  // 判成“编号全部脱落”，修改轮为此空转。现在只要交了清洁稿就一样：修订稿不进全文（只在清单里写痕迹概况），正文看带自动编号的清洁稿
+  const cleanDraft = picked.filter((r) => /（清洁稿）\.docx$/i.test(r.filename)).at(-1);
+  if (kind === "revise" || cleanDraft) {
+    const clean = cleanDraft;
     picked = picked.filter((r) => !/（修订稿(?:·对外版)?）\.docx$/i.test(r.filename));
     if (clean) {
       const srcId = (() => {
@@ -2033,7 +2044,8 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
     const buf = deps.blobs.read(r.storage_uri);
     let text = "";
     try {
-      text = /（清洁稿）\.docx$/i.test(r.filename) ? [...headerFooterText(buf), ...labeledTextWithRows(buf)].join("\n") : reportText(buf);
+      // 合同类文书（清洁稿；没有清洁稿时留下的修订稿）带自动编号写出，其余按标题与段落
+      text = /（(?:清洁稿|修订稿(?:·对外版)?)）\.docx$/i.test(r.filename) ? [...headerFooterText(buf), ...labeledTextWithRows(buf)].join("\n") : reportText(buf);
     } catch {
       text = "";
     }

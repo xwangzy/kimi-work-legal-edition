@@ -89,14 +89,19 @@ window.kwl = (() => {
           setVal(inp, items[i]); await sleep(150);
         }
       }
-      else setVal(field.querySelector('textarea,input'), v);
+      else {
+        // 第 76 批：日期栏（DateField，第 71 批起）是文字框、失焦才写入——只发 input/change 时必填日期留空、开工按钮不可点
+        const el = field.querySelector('textarea,input');
+        setVal(el, v);
+        if (kind === 'date') { el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); el.dispatchEvent(new FocusEvent('blur')); }
+      }
       await sleep(200);
     }
     if (o.brief) { const ta = [...dlg.querySelectorAll('textarea')].find((t) => t.getAttribute('aria-label') && t.getAttribute('aria-label') !== '补充要求' && !Object.values(spec).some((s) => s[0] === t.getAttribute('aria-label'))); if (!ta) throw new Error('no brief'); setVal(ta, o.brief); }
     if (o.extra) setVal(dlg.querySelector('textarea[aria-label="补充要求"]'), o.extra);
     await sleep(1800);
     const verb = (o.spec ?? FIELDS[card]).verb;
-    const go = await until(() => { const b = btn(dlg, verb) || btn(dlg, '下一步：确认'); return b && !b.disabled ? b : null; }, 30000).catch(() => null);
+    const go = await until(() => { const b = btn(dlg, verb) || btn(dlg, verb + '…') || btn(dlg, '下一步：确认'); /* 第 76 批：客户授权未记录时开工按钮带省略号（“开始审查…”） */ return b && !b.disabled ? b : null; }, 30000).catch(() => null);
     if (!go) throw new Error('start disabled: ' + dlg.innerText.slice(-300));
     go.click(); await sleep(1800);
     // 开始前确认：第一次用 AI 时记录客户授权（委托合同中的 AI 条款 + 出处，D-216 / D-225）
