@@ -8,6 +8,9 @@
  *   （代号〔…〕按整体算）≥ 1/3；或该日期只有这一条事实、句中至少有一处与它相同；或句中出现它的主体 / 金额且重合 ≥ 0.15，才算对上；
  * - 法条施行 / 生效 / 公布 / 修正日期（“2024 年 7 月 1 日起施行”）不是案件事实，不参与；
  * - 同一日期多条事实时取最像的一条（并列时取较弱的状态：宁可标“未确认”，不把没确认的说成已确认）；
+ * - 同段同日的其他事实：日期对上之后，同一日期的其他事实若在**日期所在段落**里写得很清楚（事实原句的字二元组 ≥ 1/2 出现在该段），
+ *   也挂到这一处——段落右上角取段内最弱状态，不会因为只挂了最像的一条而把段里另一条没确认的事实说成“已确认”
+ *   （集成走查 12-03：“2026 年 3 月 1 日签订合同……合同第五条约定……”一段，只确认签订就显示了“已确认事实”）；
  * - 对不上的不标（不是“没有依据”的结论）；已驳回的事实行不参与。纯读，不存结论（事实状态变了角标跟着变）。
  * 不对上的那一处照样计数（第几次出现），与界面 lib/cite-scan.ts scanMarks 的编号保持一致。
  */
@@ -18,7 +21,7 @@ export interface FactMark {
   raw: string;
   nth: number;
   status: "confirmed" | "proposed";
-  /** 这一处写的事实（按相似度取最像的一条；并列的一并给出，至多 3 条）。 */
+  /** 这一处写的事实（按相似度取最像的一条，并列的一并给出；再加同段写得很清楚的同日其他事实；至多 4 条）。 */
   facts: { fact_id: string; statement: string; status: "confirmed" | "proposed"; filename: string | null; quote: string | null; decided_by: string | null }[];
 }
 
@@ -80,6 +83,8 @@ function amountForms(yuan: number | null): string[] {
 /** 对上的门槛（第 75 批 D-332）：句子写的就是这条事实。 */
 const STRONG = 0.34;
 const WEAK = 0.15;
+/** 同段同日其他事实的门槛：段落比句子长、字二元组更多，门槛也更高。 */
+const PARA = 0.5;
 
 type Row = { fact_id: string; statement: string; status: string; occurred_on: string | null; quote: string | null; filename: string | null; decided_by: string | null; party: string | null; amount_yuan: number | null };
 
@@ -131,11 +136,16 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
     if (scored.length === 0) continue;
     // 最像的一条；与它分数相同的并列（取较弱状态，宁可说“未确认”）
     const best = scored.filter((x) => Math.abs(x.score - scored[0]!.score) < 1e-9).map((x) => x.f);
+    // 同段同日的其他事实：段里写得很清楚的一并挂上（取最弱状态）
+    if (candidates.length > best.length) {
+      const pGrams = textGrams(paragraphAround(text, at, end));
+      for (const f of candidates) if (!best.includes(f) && factOverlap(grams.get(f.fact_id)!, pGrams) >= PARA) best.push(f);
+    }
     out.push({
       raw: hit,
       nth,
       status: best.every((f) => f.status === "confirmed") ? "confirmed" : "proposed",
-      facts: best.slice(0, 3).map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote, decided_by: f.decided_by ?? null })),
+      facts: best.slice(0, 4).map((f) => ({ fact_id: f.fact_id, statement: f.statement, status: f.status as "confirmed" | "proposed", filename: f.filename, quote: f.quote, decided_by: f.decided_by ?? null })),
     });
   }
   return out.slice(0, 500);
@@ -147,5 +157,14 @@ function sentenceAround(text: string, at: number, end: number): string {
   while (s > 0 && at - s < 120 && !SENT_END.test(text[s - 1]!)) s--;
   let e = end;
   while (e < text.length && e - end < 120 && !SENT_END.test(text[e]!)) e++;
+  return text.slice(s, at) + " " + text.slice(end, e);
+}
+
+/** 日期所在的一段（换行为界，最长前后各 600 字）。 */
+function paragraphAround(text: string, at: number, end: number): string {
+  let s = at;
+  while (s > 0 && at - s < 600 && text[s - 1] !== "\n") s--;
+  let e = end;
+  while (e < text.length && e - end < 600 && text[e] !== "\n") e++;
   return text.slice(s, at) + " " + text.slice(end, e);
 }

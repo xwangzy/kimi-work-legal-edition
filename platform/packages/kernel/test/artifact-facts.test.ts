@@ -118,3 +118,35 @@ test("第 75 批（D-332）：关联收紧——法条施行日期不算事实�
     "施行日期（第 3 次）与写别的事的同日句子（第 4 次）计数但不标；交付与付款各对各的，状态不串",
   );
 });
+
+test("第 75 批（D-332）集成走查补：同段同日的另一条事实没确认——这一处取较弱状态，不把段落说成“已确认事实”", { timeout: 60_000 }, async () => {
+  const { inv, kernel } = tk;
+  const { matter } = await inv("matters.create", { title: "同段同日", stance: "原告", consent_status: "agreed" });
+  const m = matter.matter_id;
+  const live = liveTaskIdentity(tk, m, "para");
+  submitFacts({ db: kernel.db, blobs: kernel.blobs }, { tenantId: live.tid, matterId: m, runId: live.rid }, {
+    facts: [
+      { statement: "2026年3月1日，双方签订《货物买卖合同》，约定远航物流有限公司向华锦商贸有限公司采购冷链周转箱2000只，单价150元，总价款300,000元。", kind: "claimed", occurred_on: "2026-03-01" },
+      { statement: "合同第五条约定，买方应于收货验收合格之日起30日内一次性付清全部货款；逾期付款的，按未付金额每日万分之五支付违约金。", kind: "claimed", occurred_on: "2026-03-01" },
+    ],
+  });
+  const facts = (await inv("facts.list", { matter_id: m })).facts as any[];
+  const sign = facts.find((f) => f.statement.includes("签订")).fact_id;
+  const clause = facts.find((f) => f.statement.startsWith("合同第五条")).fact_id;
+  await inv("facts.decide", { matter_id: m, fact_id: sign, decision: "confirm" });
+  // 真实 K3 起诉状（12-03 走查）里的一段：日期句写签订，同段后一句写第五条
+  const para = "2026年3月1日，原告与被告签订《货物买卖合同》，约定被告向原告采购冷链周转箱2,000只，单价150元，合同总价款300,000元。合同第五条约定，被告应于收货验收合格之日起30日内付清全部货款；逾期付款的，按未付金额每日万分之五支付违约金。（见证据1）";
+  const text = ["事实与理由", para, "2026年3月1日系合同签订日。"].join("\n");
+  let marks = artifactFactMarks(kernel.db, m, text);
+  assert.deepEqual(
+    marks.map((x) => [x.raw, x.nth, x.status, x.facts.map((f) => f.fact_id)]),
+    [["2026年3月1日", 1, "proposed", [sign, clause]]],
+    "签订已确认、同段第五条未确认 → 这一处“未确认”，两条都列出；第二段只写签订日、句子与两条都不够像 → 不标",
+  );
+  await inv("facts.decide", { matter_id: m, fact_id: clause, decision: "confirm" });
+  marks = artifactFactMarks(kernel.db, m, text);
+  assert.equal(marks[0]!.status, "confirmed", "两条都确认后才是“已确认事实”");
+  // 同日事实不在这一段里写：不挂（不扩大关联）
+  const only = artifactFactMarks(kernel.db, m, "2026年3月1日，原告与被告签订《货物买卖合同》，约定采购冷链周转箱2,000只，总价款300,000元。");
+  assert.deepEqual(only.map((x) => x.facts.map((f) => f.fact_id)), [[sign]]);
+});
