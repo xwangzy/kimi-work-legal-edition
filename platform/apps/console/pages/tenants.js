@@ -29,7 +29,7 @@ import {
 } from "../domain.js";
 import {
   add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, glue, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
-  periodBars, rowMenu, saveCsv, searchInput, segmented, settingRow, showSecret, signals, stateCell, tabBar, toast, trendChart, dayDiff, weekDots,
+  periodBars, rowMenu, saveCsv, searchInput, segmented, settingRow, showSecret, signals, stateCell, tabBar, toast, trendChart, dayDiff, usedRatio, weekDots,
 } from "../ui.js";
 
 /** 电脑页签的状态筛选（第三轮 27：从提示进来只看待批准，待批准排最前） */
@@ -701,7 +701,7 @@ function keyStats(t, d, o) {
     { class: "head-stats" },
     // 评审 R9：值永远是日期；订阅阶段（待开通 / 待首次登录 / 已终止）写在副文
     cell("订阅到期", fmt.date(t.subscription_until), [t.status === "terminated" ? "已终止" : t.status === "pending" && !isNoAi(t) ? customerState(t).text : null, t.status === "terminated" || left === null ? null : left < 0 ? `已过期 ${-left} 天` : `还有 ${left} 天`, t.status === "terminated" ? null : `${t.plan?.label ?? "—"}套餐`].filter(Boolean).join(" · "), left !== null && left <= 7 && t.status !== "terminated" && !isNoAi(t) ? "warn" : undefined),
-    isNoAi(t) ? cell("本期额度", "无额度", "不收费；要用 AI 须改为付费套餐") : cell("本期额度", fmt.pct(t.used_ratio), [t.used !== undefined && t.total !== undefined ? `${fmt.amount(t.used, t.unit)} / ${fmt.amount(t.total, t.unit)}` : null, t.forecast_exhaust_at ? `预计 ${fmt.date(t.forecast_exhaust_at).slice(5)} 用完` : fmt.resetLine(t.period?.resets_at)].filter(Boolean).join(" · "), usedTone),
+    isNoAi(t) ? cell("本期额度", "无额度", "不收费；要用 AI 须改为付费套餐") : cell("本期额度", fmt.pct(usedRatio({ ratio: t.used_ratio, used: t.used, total: t.total })), [t.used !== undefined && t.total !== undefined ? `${fmt.amount(t.used, t.unit)} / ${fmt.amount(t.total, t.unit)}` : null, t.forecast_exhaust_at ? `预计 ${fmt.date(t.forecast_exhaust_at).slice(5)} 用完` : fmt.resetLine(t.period?.resets_at)].filter(Boolean).join(" · "), usedTone),
     o.personal
       ? o.person?.aid && !o.hidden.has("accounts")
         ? h("button", { type: "button", class: "head-stat stat clickable", title: `打开这个人的用户详情：登录、电脑上限、他加入的团队${personUse ? `。${USE_DEF}` : ""}`, onclick: () => go(`people/${encodeURIComponent(o.person.aid)}`) }, h("span", { class: "stat-label" }, "使用人"), h("span", { class: "stat-value num" }, o.person.name ?? "—", icon("chevron")), h("span", { class: "stat-sub" }, personUse ?? o.person.email ?? "用户详情"))

@@ -36,7 +36,7 @@ function draw(box, s, mail, set) {
   const keep = s.access_log_keep ?? { routine: 500, notable: 1000 };
   const drawLog = () => {
     // 第三轮复核：按页面上看到的字（“被拒 · 没有权限”“成功”“复核放行”）也能筛，不只认结果代码
-    const rows = all.filter((x) => LOG_KINDS[st.kind](x) && matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result, resultLabel(x.result), x.sod ? "复核放行" : null));
+    const rows = all.filter((x) => LOG_KINDS[st.kind](x) && matches(st.q, x.action, x.operator, x.email, x.tid, x.target, x.result, resultLabel(x.result), x.sod && x.result === "ok" ? "复核放行" : null));
     const filtered = st.kind !== "all" || st.q.trim() !== "";
     const count = (k) => all.filter(LOG_KINDS[k]).length;
     const more = rows.length - st.shown;
@@ -59,16 +59,18 @@ function draw(box, s, mail, set) {
       dataTable({
         state: st.log,
         stickyFirst: true,
-        rows: rows.slice(0, st.shown),
+        rows,
+        limit: st.shown,
         empty: all.length === 0 ? "还没有访问记录" : filtered ? `最近的记录里没有符合的（常规读取只留最近 ${fmt.int(keep.routine)} 条，被拒与改动留最近 ${fmt.int(keep.notable)} 条；更早的在服务器的访问审计文件）` : "没有访问记录",
         columns: [
           { key: "at", label: "时间", render: (x) => fmt.full(x.at) },
+          // 控制台第四轮 P2-B′：“结果”放第二列——1024 宽“被拒 / 改动”视图横向滚动时也一眼看到
+          { key: "result", label: "结果", render: (x) => h("span", { class: "sub-row" }, resultBadge(x.result), x.sod && x.result === "ok" ? badge("复核放行", "warn", "系统管理员同时持有“开通”与“发码”两项权限：这次要求了复核身份") : null) },
           { key: "operator", label: "人员", render: (x) => h("span", { class: "cell-2" }, h("span", {}, x.operator_email ?? x.email ?? mono(x.operator), isMe(x.operator) || isMe(x.operator_email) ? badge("我", "accent") : null), x.operator_email || x.email ? mono(x.operator) : null) },
           // 控制台第三轮 P2-B：1024 宽表格不横向溢出太多——“对象”（多数是“—”）≤ 1180 宽收起，对象编号放在动作的悬停里
           { key: "action", label: "动作", render: (x) => h("span", { title: x.target ? `对象：${x.target}` : undefined }, mono(x.action)) },
           { key: "tid", label: "律所", render: (x) => mono(x.tid ?? "—") },
           { key: "target", label: "对象", class: "opt", render: (x) => mono(x.target ?? "—") },
-          { key: "result", label: "结果", render: (x) => h("span", { class: "sub-row" }, resultBadge(x.result), x.sod ? badge("复核放行", "warn", "系统管理员同时持有“开通”与“发码”两项权限：这次要求了复核身份") : null) },
         ],
       }),
       more > 0 ? h("div", { class: "log-more" }, btn(`再显示 ${fmt.int(Math.min(LOG_PAGE, more))} 条`, () => ((st.shown += LOG_PAGE), drawLog()), { size: "sm" }), h("span", { class: "muted small" }, `已显示 ${fmt.int(st.shown)} / ${fmt.int(rows.length)} 条`)) : null,
@@ -123,7 +125,7 @@ function draw(box, s, mail, set) {
     ),
     panel("平台访问记录", logBox, {
       flush: true,
-      sub: s.access_log === null ? "仅“人员与权限”可看" : `常规读取留最近 ${fmt.int(keep.routine)} 条，被拒与改动留最近 ${fmt.int(keep.notable)} 条（含重启前的）；先记审计再执行，完整记录在服务器的访问审计文件`,
+      sub: s.access_log === null ? "仅“人员与权限”可看" : `常规读取留最近 ${fmt.int(keep.routine)} 条，被拒与改动留最近 ${fmt.int(keep.notable)} 条（重启后从审计文件末尾补回）；先记审计再执行，完整记录在服务器的访问审计文件`,
       actions: s.access_log === null ? null : searchInput({ placeholder: "筛选动作、人员、律所", value: st.q, onInput: (v) => ((st.q = v), (st.shown = LOG_PAGE), drawLog()) }),
     }),
   );

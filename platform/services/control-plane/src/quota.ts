@@ -161,9 +161,14 @@ export function totalsOf(q: QuotaState, ctx: QuotaCtx): { allowance: number; boo
   return { allowance, boost, total, cap: q.cap_pct === null ? null : Math.floor((total * q.cap_pct) / 100), boost_pct };
 }
 
+/**
+ * 已用比例，取到万分之一。第 75 批控制台第四轮 P2-C′：确有用量（n > 0）而四舍五入成 0 时回 0.0001——
+ * 各处（客户详情、团队“我的”页、客户端额度条）都写“<0.1%”，不写“0%”“剩余 100%”。
+ */
 export function ratio(n: number, d: number): number {
   if (d <= 0) return n > 0 ? 1 : 0;
-  return Math.round((n / d) * 10_000) / 10_000;
+  const r = Math.round((n / d) * 10_000) / 10_000;
+  return r === 0 && n > 0 ? 0.0001 : r;
 }
 
 /** 跨期：旧期入历史（比例由账本算），加量与提醒清空。每个入口先调用。 */

@@ -1267,10 +1267,17 @@ test("控制台第三轮 P1-A′ / P2-A / P2-B / P2-C：访问记录按“全部
   (await mod("apps/console/pages/system.js")).render(page);
   await settle();
   assertNoFake(page, "系统");
+  const fmt0 = (await mod("apps/console/ui.js")).fmt.full as (s: string) => string;
   const tbl = () => page.querySelectorAll("table").at(-1);
   assert.equal(rowsOf(tbl()).length, 50, "一页 50 条");
   assert.match(page.textContent, /已显示 50 \/ 60 条/);
-  assert.match(page.textContent, /常规读取留最近 500 条，被拒与改动留最近 1,000 条/);
+  assert.match(page.textContent, /常规读取留最近 500 条，被拒与改动留最近 1,000 条（重启后从审计文件末尾补回）/);
+  // 第四轮 P2-E：点“时间”改成正序，先排全部 60 条再截前 50 条——第一行是最早的那条
+  click(buttonOf(tbl(), /^时间/));
+  assert.match(rowsOf(tbl())[0].textContent, new RegExp(fmt0(log.at(-1)!.at)));
+  click(buttonOf(tbl(), /^时间/));
+  // 第四轮 P2-B′：“结果”在第二列
+  assert.match(tbl().querySelectorAll("th")[1].textContent, /^结果/);
   assert.match(page.textContent, /全部60被拒1改动3/);
   click(buttonOf(page, "再显示 10 条"));
   assert.equal(rowsOf(tbl()).length, 60);
@@ -1314,4 +1321,17 @@ test("控制台第三轮 P1-A′ / P2-A / P2-B / P2-C：访问记录按“全部
   const m = meter({ ratio: 0, used: 0.004, total: 84, unit: "cny", compact: true });
   assert.match(m.textContent, /^<0\.1%/);
   assert.doesNotMatch(m.textContent, /剩 100%/);
+  // 第四轮 P3-4：剩余 99% 以上保留一位，与“已用 <0.1%”对得上
+  const { fmt: f2 } = await mod("apps/console/ui.js");
+  assert.equal(f2.left(1 - 0.00013), "99.9%");
+  assert.equal(f2.left(0.58), "58%");
+  assert.equal(f2.left(1), "100%");
+  // 第四轮 P2-F：被拒的记录不挂“复核放行”（那是“这次要求了复核、通过后放行”）
+  const page4 = new FakeEl("div");
+  sys = { ...sys, access_log: [{ at: ago(0), action: "tenant.internal_set", operator: "stf_admin", email: "admin@csi.example.cn", tid: "ten_probe", target: null, result: "rejected:reauth_required", sod: "admin_override", write: true }], access_log_keep: { routine: 500, notable: 1000 }, access_log_need: undefined };
+  await asStaff([...ALL_READ, "system.read", "staff.manage"]);
+  render(page4);
+  await settle();
+  assert.match(page4.textContent, /被拒 · 要先复核/);
+  assert.doesNotMatch(page4.textContent, /复核放行/);
 });

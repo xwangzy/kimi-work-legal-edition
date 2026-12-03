@@ -139,6 +139,8 @@ export const fmt = {
     const p = Math.round(Number(r) * 1e5) / 1e3;
     if (p >= 100) return "100%";
     if (p > 0 && p < 0.1) return "<0.1%";
+    // 控制台第四轮 P3-4：99% 以上保留一位（“已用 <0.1% · 剩余 99.9%”，不写“剩余 99%”让两数对不上）
+    if (p >= 99) return `${(Math.floor(p * 10) / 10).toFixed(1).replace(/\.0$/, "")}%`;
     return `${p < 10 ? (Math.floor(p * 10) / 10).toFixed(1).replace(/\.0$/, "") : Math.floor(p)}%`;
   },
   /** 额度单位下的量：tokens = 整数 token；cny = 元 */
@@ -428,7 +430,8 @@ const narrowMq = () => (typeof matchMedia === "function" ? matchMedia(NARROW_TAB
 /**
  * @param {{columns: {key:string,label:string,num?:boolean,value?:(r:any)=>any,render?:(r:any)=>any,sortable?:boolean,title?:string,class?:string}[],
  *          rows:any[], state?:{sort?:string,asc?:boolean}, onRow?:(r:any)=>void, empty?:string, footer?:any, rowClass?:(r:any)=>string, caption?:string,
- *          stickyFirst?:boolean, foldActions?:boolean}} o
+ *          stickyFirst?:boolean, foldActions?:boolean, limit?:number}} o
+ *   limit：排序之后只画前 limit 行（分页显示用）
  *   stickyFirst：首列冻结（容器横向滚动时首列不动）；foldActions：窄屏时把行尾操作列（key = "_act"）与行首选择列（key = "_sel"）并进首列，并隐含 stickyFirst
  */
 export function dataTable(o) {
@@ -459,6 +462,8 @@ export function dataTable(o) {
         return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "zh-CN")) * dir;
       });
     }
+    // 控制台第四轮 P2-E：分页的表先按当前列排好再截（不是只在已显示的几十行里排）
+    if (Number.isFinite(o.limit) && o.limit >= 0) rows = rows.slice(0, o.limit);
     const head = h(
       "tr",
       {},
