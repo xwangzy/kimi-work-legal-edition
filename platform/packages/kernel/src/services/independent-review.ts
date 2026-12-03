@@ -797,7 +797,7 @@ export function fixPrompt(kind: ReviewKind, findings: readonly ReviewFinding[], 
       : kind === "table"
         ? "成立的，表格用 xlsx.edit_cells 在原表上逐格改（一次提交多处；行号按复核意见里的“第 N 行”，即不含表头的数据行号），不整份重新生成；随附的 Word 文书用 docx.edit_draft 逐处改，两边的同一数字一起改。"
         : kind === "revise"
-      ? "成立的，在原件上调用 docx.revise 用补交方式（amend）只交这次要更正的几条：要换的按上一次清单的序号写 replace、不要的写 remove、新加的写 add，其余各条内核记着、不要重发全部修改——内核合成完整清单后从原件重新生成新版本，修订稿与清洁稿以最后一次为准；不要用 docx.edit_draft 改修订稿或清洁稿。"
+      ? "成立的，在原件上用补交方式只交这次要更正的几条：调用 docx.amend_revision（document_version_id 加 replace / remove / add，参数平铺）——要换的按上一次清单的序号写 replace、不要的写 remove、新加的写 add，其余各条内核记着、不要重发全部修改（docx.revise 写 amend 也一样，但不要对它交空的 patches）——内核合成完整清单后从原件重新生成新版本，修订稿与清洁稿以最后一次为准；不要用 docx.edit_draft 改修订稿或清洁稿。"
       : "成立的，用 docx.edit_draft 在已生成的文书上逐处修改（一次提交多处；某处定位不到的，按返回的原因改正后只重交那几处）；结构要大改（增删多条、重排）才用 docx.render_report 重出。附件（起草说明、待定事项等）受影响的同样修改；表格附件用 xlsx.edit_cells 在原表上逐格改，不整份重新生成。";
   return [
     "【独立复核】本所另一位律师没有参与起草，只看了委托原话、事项材料和你交出的文书，提出下面的复核意见。请逐条处理：",
@@ -809,7 +809,7 @@ export function fixPrompt(kind: ReviewKind, findings: readonly ReviewFinding[], 
     //（V16 第 41 批分段复验二：复核 10 条里 8 条落在合同上，清单没列修订稿与清洁稿；意见书的替换文字改完与合同对不上）
     ...(kind !== "revise" && redline.length > 0
       ? [
-          `   本任务还在合同原件上写了修订稿（${redline.map((f) => `《${f}》`).join("、")}，连同修改对照表）：落在合同条文上的意见不用 docx.edit_draft，在原件上调用 docx.revise 用补交方式（amend）只交要更正的几条——要换的按上一次清单的序号写 replace、不要的写 remove、新加的写 add，其余各条内核记着，不要重发全部修改；修订稿、清洁稿、对外版与修改对照表由系统一并重出。`,
+          `   本任务还在合同原件上写了修订稿（${redline.map((f) => `《${f}》`).join("、")}，连同修改对照表）：落在合同条文上的意见不用 docx.edit_draft，在原件上用补交方式只交要更正的几条：调用 docx.amend_revision（document_version_id 加 replace / remove / add）——要换的按上一次清单的序号写 replace、不要的写 remove、新加的写 add，其余各条内核记着，不要重发全部修改；修订稿、清洁稿、对外版与修改对照表由系统一并重出。`,
           "   改了合同条文的，意见书、问题清单里对应项的替换文字同步改成与修订稿实际写入的一致（律师拿意见书对修订稿，两边条文要对得上）。修订稿的修订署名由本所设置决定，工具改不了：这类意见不改，在答复里写明请律师在设置里调整或发出前处理。",
         ]
       : []),

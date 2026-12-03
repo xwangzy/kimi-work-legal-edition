@@ -6,12 +6,12 @@ when_to_use: 事项里已有律师要改的 Word 文书（.docx），律师给�
 arguments: [focus, opinion, scope]
 kwl:
   id: doc-revise
-  version: 1.8.0
+  version: 1.8.1
   lines: [诉讼仲裁, 非诉, 企业法务]
   chain: contract
   tier: beta
   tools_required: [materials.list, docx.revise]
-  tools_optional: [materials.read_excerpt, law.search, law.get_article, citations.verify, docx.render_report]
+  tools_optional: [docx.amend_revision, materials.read_excerpt, law.search, law.get_article, citations.verify, docx.render_report]
   outputs: [修订稿.docx, 清洁稿.docx, 修改对照表.docx（附件，系统按实际写入的修改自动生成）]
   source_lineage: [spec:v9.4第28批原件修订, skill:contract-review@1.7.0（逐字锚点与一致性检查）, skill:contract-draft@1.3.0（起草口径）]
 ---
@@ -80,7 +80,7 @@ kwl:
 5. **不擅自扩大修改**：律师没要求改、但你发现重大问题的（如“或裁或诉”、违约金明显过高、缺少必备条款），不改正文；在最终答复中单列“另发现的问题（未改）”，写位置、问题与建议改法，由律师决定是否追加。律师要求的改动本身有法律风险的（如约定的违约金明显过高可能被请求调整），照律师意见改，在答复中提示风险与可选的写法。
 6. **核验依据**：批注或答复里写“无效”“可能被调整”“违反强制性规定”等法律判断的，先用 `law.search`、`law.get_article` 定位、`citations.verify` 批量核验；核验不通过的写“依据待核实”。文书正文按原件风格：原件不引法条的不新增法条；起诉状、答辩状等要改动或新增条号的，同样先核验，核验不通过的不写条号。
 7. **直接提交，读改后整段，补交更正**：把全部修改放进一次 `docx.revise` 调用正式提交（document_version_id 为第 2 节找到的材料编号，patches 1–200 条）。超过 200 处的，把同一段内的多处合并成一条；仍超过的，先请律师确定优先范围。写入后返回 `changes`：逐段读 after（改后的整段）——语句是否通顺、与前后文是否衔接（替换“本合同签订之日起”只抄了“合同签订之日起”时会留下“本”）、编号与互引是否正确。
-   - 有问题的**只补交那几条**：`docx.revise` 只写 document_version_id 与 `amend`——`replace` 按序号换掉要改的条（`{index, patch}`，index 是第几条，从 1 起，与返回结果里的序号一致）、`remove` 去掉不要的条、`add` 在末尾加新条。内核记着本任务对这份原件上一次提交的完整清单，合成后从原件重新生成新版本（旧版本保留）。**不要把全部修改重发一遍**：重发一次几十条修改要生成好几分钟，V16 第 41 批真实走查里三次重发用完了 40 分钟工作时限，律师没拿到修订稿。
+   - 有问题的**只补交那几条**：调用 `docx.amend_revision`，只写 document_version_id 与 `replace` / `remove` / `add`——`replace` 按序号换掉要改的条（`{index, patch}`，index 是第几条，从 1 起，与返回结果里的序号一致）、`remove` 去掉不要的条、`add` 在末尾加新条（`docx.revise` 只写 document_version_id 与 `amend: {replace, remove, add}` 也一样；不要对 `docx.revise` 交空的 patches——第 76 批真实回归里，压缩上下文后连发空 patches 的单子都没写成，换 `docx.amend_revision` 或派子代理补交）。内核记着本任务对这份原件上一次提交的完整清单，合成后从原件重新生成新版本（旧版本保留）。**不要把全部修改重发一遍**：重发一次几十条修改要生成好几分钟，V16 第 41 批真实走查里三次重发用完了 40 分钟工作时限，律师没拿到修订稿。
    - 不先试写：正式写入的返回与试写一样有改后整段，有问题补交即可；先试写再提交等于每个任务多一次全量提交。`dry_run: true` 试写只在清单特别大、或律师要求先看预览时用；试写通过后用 `amend: {}` 正式写入（照试写的清单，不重发）。
    - 返回 `numbering_changes` 的，是删除或插入了自动编号的条款、后面的条号已自动顺延：`references` 列出的互引用 `amend.add` 补交改成新号——这是落实律师意见的连带修改，不算改动意见以外的内容，答复里写明“编号已顺延、互引已同步”，不要写“后续编号保持不动”；返回 `label_notes` 的，是那几段为 Word 自动编号，新文字里不要再写编号（第 34 批 T3b 真实走查：删去第十条后助手称编号不动，“第十一条”的互引指向了别的条款）。
 8. **未写入时补交**：返回 status = not_applied 表示整份都没有写入，但内核记着这次的完整清单。按逐条原因改正后，用 `amend.replace` 只换掉被退回的那几条（conflicts 里的 index 就是要写的序号），其余条目不重发：
@@ -101,6 +101,7 @@ kwl:
 |---|---|---|
 | materials.list | 找要改的文件、材料编号、格式与版本 | 无 |
 | materials.read_excerpt | 通读、核对原文、抄锚点（可选） | parse_version_id，区间 |
+| docx.amend_revision | 写成（或试写、被退回）之后只补交几条：在上一次清单上按序号换、删，末尾加，从原件重新生成新版本 | document_version_id；replace?[{index, patch}]、remove?[index]、add?[patch]，至少一项 |
 | docx.revise | 在原件副本上写修订，出修订稿与清洁稿，返回每处改后的整段 | document_version_id；首次提交写 patches[{anchor, proposed_text, occurrence?, paragraph_hint?, comment?, insert_after?, insert_after_table?, insert_row_after?, delete_row?}]；更正写 amend{replace?[{index, patch}], remove?[index], add?[patch]}（只写要改的几条，不与 patches 同给）；dry_run（可选，试写） |
 | law.search / law.get_article | 法律判断的法源、版本与原文（可选） | query（不含当事人信息）；law + article + as_of |
 | citations.verify | 核验批注、答复与正文中的依据（可选） | citations[{law, article}]（本批要引的条文一次带齐），as_of |

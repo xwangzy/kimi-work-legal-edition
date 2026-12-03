@@ -81,6 +81,7 @@ const LEGAL_TOOL_LABELS: Record<string, string> = {
   "xlsx.edit_cells": "修改表格",
   "docx.render_report": "生成 Word 文书",
   "docx.revise": "在原件上修订",
+  "docx.amend_revision": "补交修订",
   "docx.edit_draft": "修改文书草稿",
   "docx.compare": "比对两版合同",
 };

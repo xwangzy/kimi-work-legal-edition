@@ -43,6 +43,8 @@ export const READBACK_MODEL_FIELDS: Readonly<Record<string, ModelFieldRule>> = O
   // 在原件上修订：只有改前改后的整段（changes）、被退回的原因（conflicts）、编号顺延与互引（numbering_changes）、条款标签提示与说明按模型写的处理——
   // 这些是助手交的修改加上它读过的正文段落；页眉页脚（header_footer、header_footer_text、header_footer_changes）不在材料文字里、助手未必读过，照常识别
   "docx.revise": (k) => REVISE_MODEL_FIELDS.has(k),
+  // 补交修订（第 76 批）：结果与 docx.revise 同一形态，同一规则
+  "docx.amend_revision": (k) => REVISE_MODEL_FIELDS.has(k),
 });
 
 /** 引擎给本机法律工具起的函数名（`mcp__legal__riskcards_list`）→ 有读回规则的内核工具名；其他名字返回 null。 */

@@ -154,7 +154,7 @@ test("分段复验二：修改轮写明合同条文上的意见用 docx.revise �
   const f = [{ no: 1, where: "清洁稿第 9.1 条", problem: "p", basis: "b", fix: "f", must: true }];
   const withRedline = fixPrompt("review", f, "", undefined, [{ filename: "审查意见书（内部稿）.docx", artifact_version_id: "artv_1", kind: "docx" }], [], ["合同（修订稿）.docx", "合同（清洁稿）.docx"]);
   assert.match(withRedline, /《合同（修订稿）\.docx》、《合同（清洁稿）\.docx》/);
-  assert.match(withRedline, /落在合同条文上的意见不用 docx\.edit_draft，在原件上调用 docx\.revise 用补交方式（amend）/);
+  assert.match(withRedline, /落在合同条文上的意见不用 docx\.edit_draft，在原件上用补交方式只交要更正的几条：调用 docx\.amend_revision/);
   assert.match(withRedline, /意见书、问题清单里对应项的替换文字同步改成与修订稿实际写入的一致/);
   assert.match(withRedline, /修订署名由本所设置决定，工具改不了/);
   assert.equal(fixPrompt("review", f, "", undefined, [], [], []).includes("docx.revise"), false, "没有修订稿的任务不提");

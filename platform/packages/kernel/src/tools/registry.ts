@@ -27,7 +27,7 @@ import { evidenceRulesCheck, EVIDENCE_KINDS } from "./tools/evidence-rules.ts";
 import { redactScan } from "./tools/redact.ts";
 import { materialsReadExcerpt } from "./tools/materials.ts";
 import { docxApplyRevisions, docxCompare, docxRenderReport, docxSanitize, redactApply } from "./tools/docx.ts";
-import { docxRevise } from "./tools/revise.ts";
+import { docxAmendRevision, docxRevise } from "./tools/revise.ts";
 import { docxEditDraft, sectionsOfDocx } from "./tools/edit-draft.ts";
 import { assertMaterialInScope, factsList, factsSubmit, materialsList, outlineGet, outlineSubmit, registerToolArtifact, rulesPropose, riskcardsList, riskcardsSubmit, tableFill, tableGet, xlsxEditCells, xlsxRenderTable } from "./tools/review.ts";
 import { assertOutlineSettled } from "../services/argument-outlines.ts";
@@ -720,7 +720,7 @@ export const TOOLS: readonly ToolDef[] = [
       "表格里的格子：anchor 只写这一格的原文，paragraph_hint 写“行名｜列名”（如“定金｜比例”），行名、列名照原件写。" +
       "在原件副本上生成带修订痕迹的修订稿（保留原版式、编号、表格）与接受全部修订后的清洁稿，并由系统按实际写入的修改生成《修改对照表》（逐段修改前、修改后与理由），登记为本任务草稿成果；原件不变。" +
       "直接正式提交：写入后返回 changes（每个改到的段落改前与改后的整段文字），逐段读一遍。任一处找不到或有歧义时整体不写，逐条返回原因（index 是第几条，从 1 起）。" +
-      "补交：内核记着本任务对这份原件上一次提交的完整清单（试写、被退回、已写入都算），更正时不要重发全部修改，只写 amend——replace 按 index 换掉几条、remove 去掉几条、add 在末尾加几条（amend: {} 即照上一次清单原样提交）；给了 amend 就不给 patches。内核合成新的完整清单后从原件重新生成，已写入过的生成新版本、旧版本保留。" +
+      "补交：内核记着本任务对这份原件上一次提交的完整清单（试写、被退回、已写入都算），更正时不要重发全部修改，只写 amend——replace 按 index 换掉几条、remove 去掉几条、add 在末尾加几条（amend: {} 即照上一次清单原样提交）；给了 amend 就不给 patches。只改几条的也可以用 docx.amend_revision（参数平铺，不带 patches）。内核合成新的完整清单后从原件重新生成，已写入过的生成新版本、旧版本保留。" +
       "dry_run=true 只试写、不生成文件（清单特别大或律师要先看预览时用），试写后正式写入用 amend: {}。" +
       "修订稿只在最新一版上改（第 76 批）：写成之后再改一律用 amend；每写一次，修订稿、清洁稿、对外版与修改对照表各多一版，要更正的攒齐了一次补交；清单与最新一版相同的不重出（status=unchanged）；同一处修改在同一段里写入后只能再改写一次，再改的不写入（held）；出修订稿那一段最后几分钟不再出新版本（status=wrap_up），把 not_written 列进最终答复。" +
       "页眉、页脚里的文字（材料正文里看不到，试写结果的 header_footer_text 会列出）也能改：该条 paragraph_hint 写“页眉”或“页脚”，anchor 照抄 header_footer_text 里的原文；页眉页脚不加批注，修改理由写在最终答复里。",
@@ -750,6 +750,36 @@ export const TOOLS: readonly ToolDef[] = [
       },
     },
     invoke: async (p, ctx) => (assertMaterialInScope(ctx, p?.document_version_id), docxRevise(ctx, p)),
+  },
+  {
+    // 第 76 批 L 第二轮真实回归：压缩上下文之后，主代理对 docx.revise 连发空 patches（思考里写着“改用 amend”），41 次没有一次改过来；
+    // 子代理（新上下文）第一次就用 amend 写成。补交单设一个工具名、参数平铺，让陷在同一调用里的模型换一个调用重新写参数。
+    name: "docx.amend_revision",
+    title: "补交修订（只改几条）",
+    description:
+      "本任务已经用 docx.revise 对这份原件提交过修改清单（写成修订稿、试写或被退回都算）之后，要更正、去掉或补加几条时用本工具：只写这次要动的几条，其余各条内核记着，不用重发。" +
+      "replace 按序号换掉几条：[{index, patch}]，index 是上一次清单里的第几条（从 1 起，以最近一次返回的清单为准），patch 与 docx.revise 的 patches 每条同一写法（anchor 逐字照抄原件原文、proposed_text、comment 等）；" +
+      "remove 写要去掉的序号；add 在清单末尾加新的修改（同 patches 每条的写法）。三项至少写一项，同一条不要既换又删。" +
+      "内核在上一次清单上合成新的完整清单，从原件重新生成：已写成过修订稿的出新版本（修订稿、清洁稿、对外版与修改对照表，旧版本保留），返回与 docx.revise 相同（changes 改后整段、amend 统计、dropped / retargeted、held、wrap_up），逐段读一遍。" +
+      "要更正的攒齐了一次补交。试写过、要照试写的清单原样正式写入的，用 docx.revise 写 amend: {}。",
+    sideEffect: "write_draft",
+    resource: "matter_documents",
+    version: "1",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["document_version_id"],
+      properties: {
+        document_version_id: { type: "string" },
+        replace: {
+          type: "array",
+          items: { type: "object", additionalProperties: false, required: ["index", "patch"], properties: { index: { type: "integer", minimum: 1 }, patch: REVISE_PATCH_SCHEMA } },
+        },
+        remove: { type: "array", items: { type: "integer", minimum: 1 } },
+        add: { type: "array", items: REVISE_PATCH_SCHEMA },
+      },
+    },
+    invoke: async (p, ctx) => (assertMaterialInScope(ctx, p?.document_version_id), docxAmendRevision(ctx, p)),
   },
   {
     // 第 35 批真实走查 N1：自查改两个词要整份重出约 1 万字的协议（一次 2～6 分钟），5 次重出用完工作时限

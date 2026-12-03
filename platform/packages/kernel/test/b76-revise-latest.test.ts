@@ -160,12 +160,13 @@ test("修订稿不重复出版本：amend: {} 与原样重交不重出；同一�
     assert.deepEqual(drop.amend_example, { document_version_id: dv, amend: { replace: [{ index: 1, patch: P1 }] } });
     assert.match(drop.amend_example_note, /原样改交 amend_example/);
     assert.equal(a.versions(), 3);
-    // 第 76 批真实回归 L-cr6：写成之后交空清单——退回说明给出 amend 的完整写法与上一次清单的条数
+    // 第 76 批真实回归 L-cr6：写成之后交空清单——退回说明给出补交的完整写法（第二轮起指向 docx.amend_revision）与上一次清单的条数
     const empty = await a.callRaw("docx.revise", { document_version_id: dv, patches: [] });
     assert.equal(empty.result?.isError, true, JSON.stringify(empty).slice(0, 600));
     const emptyText = JSON.stringify(empty.result);
     assert.match(emptyText, /上一次对这份文件提交了 4 条修改，已写成修订稿/);
-    assert.match(emptyText, /\\"amend\\":\{\\"add\\":\[/);
+    assert.match(emptyText, /改调用 docx\.amend_revision/);
+    assert.match(emptyText, /\\"replace\\":\[\{\\"index\\":3/);
     assert.equal(a.versions(), 3);
     // 序号按最新一版的清单：明说撤掉第 3 条（不是第 1 条的改写，不受上限限制）
     const v4 = await a.call("docx.revise", { document_version_id: dv, amend: { remove: [3] } });

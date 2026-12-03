@@ -368,12 +368,54 @@ export function unwrittenRevisions(db: InvokeCtx["db"], runId: string): { filena
  * `{"patches": []}`），或连续 11 次只交新的一两条、被“会撤掉已写入的修改”退回——退回说明只说“用 amend”，没给能照抄的写法。
  * 两处都给出可照抄的调用：空清单给出 amend 的完整写法；被退回的那次，把这次清单里还没写入的几条按 replace / add 拼成 amend_example。纯函数。
  */
-export function emptyPatchesMessage(documentVersionId: string, prev: { count: number; written: boolean } | null): string {
+export function emptyPatchesMessage(documentVersionId: string, prev: { count: number; written: boolean } | null, streak = 1): string {
   const id = JSON.stringify(documentVersionId);
   if (!prev) return `patches 至少一条：每条写 anchor（原文里要改的那段文字）与 proposed_text（改成的文字），例如 {"document_version_id":${id},"patches":[{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}]}`;
-  return `patches 是空的，没有可写的修改。本任务上一次对这份文件提交了 ${prev.count} 条修改${prev.written ? "，已写成修订稿" : ""}：更正或补充时不要再交 patches，改交 amend，只写这次要动的几条——` +
-    `{"document_version_id":${id},"amend":{"add":[{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}]}}。` +
-    `按序号换掉一条写 "replace":[{"index":3,"patch":{"anchor":"…","proposed_text":"…"}}]，删掉一条写 "remove":[5]（序号是上一次清单里的第几条，从 1 起）；add、replace、remove 按需要写，不必都写。`;
+  // 第 76 批 L 第二轮真实回归：只给 amend 的写法不够——L-cr6、L-cr3、L-cr1 三单主代理压缩上下文之后连发空 patches 41 次，
+  // 思考里写着“改用 amend”，发出的仍是同一个空调用；派出的子代理（新上下文）第一次就用 amend 写成。
+  // 改指向另一个工具名（docx.amend_revision，参数平铺、没有 patches），并在连发时写明改派子代理这条路。
+  return `patches 是空的，没有可写的修改。本任务上一次对这份文件提交了 ${prev.count} 条修改${prev.written ? "，已写成修订稿" : ""}：更正或补充不要再调用 docx.revise，` +
+    `改调用 docx.amend_revision，只写这次要动的几条——{"document_version_id":${id},"replace":[{"index":3,"patch":{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}}]}。` +
+    `按序号换掉一条写 replace（序号是上一次清单里的第几条，从 1 起），删掉一条写 "remove":[5]，新加一条写 "add":[{"anchor":"…","proposed_text":"…"}]；三项按需要写，不必都写。` +
+    (streak >= 2
+      ? `\n这已是连续第 ${streak} 次发出同一个空调用（参数一字不差）：不要再发 docx.revise。改调用 docx.amend_revision；` +
+        `仍发不出的，用 Agent 派一个子代理去补交——把序号、原文（anchor）、新文字（proposed_text）与批注逐条写进它的说明，让它调用 docx.amend_revision 并把返回的新版本编号交回给你。`
+      : "");
+}
+
+/** 同一任务、同一份原件连续收到空 patches 的次数（进程内；有一次非空调用即清零）。只用来在连发时把说明写重，不影响写入。 */
+const EMPTY_STREAK = new Map<string, number>();
+function emptyStreak(rid: string, documentVersionId: string, empty: boolean): number {
+  const key = `${rid}\u0000${documentVersionId}`;
+  if (!empty) {
+    EMPTY_STREAK.delete(key);
+    return 0;
+  }
+  const n = (EMPTY_STREAK.get(key) ?? 0) + 1;
+  EMPTY_STREAK.set(key, n);
+  if (EMPTY_STREAK.size > 500) EMPTY_STREAK.delete(EMPTY_STREAK.keys().next().value!);
+  return n;
+}
+
+/**
+ * 补交修订（第 76 批，docx.amend_revision）：参数平铺的补交入口——document_version_id 加 replace / remove / add，三项至少一项；
+ * 合成与写入完全走 docx.revise 的 amend 路径（同一份上一次清单、同样的最新一版纪律、held、wrap_up 与返回）。
+ * 单设一个工具名，是为了让压缩上下文后陷在“空 patches”同一调用里的模型换一个调用重新写参数（见 emptyPatchesMessage）。
+ */
+export function docxAmendRevision(ctx: InvokeCtx, p: { document_version_id?: unknown; replace?: unknown; remove?: unknown; add?: unknown }) {
+  const documentVersionId = String(p.document_version_id ?? "");
+  const has = (v: unknown) => Array.isArray(v) && v.length > 0;
+  if (!has(p.replace) && !has(p.remove) && !has(p.add)) {
+    throw new DomainError(
+      "validation",
+      `replace、remove、add 都是空的，没有要补交的修改：至少写一项——按序号换掉一条写 {"document_version_id":${JSON.stringify(documentVersionId)},"replace":[{"index":3,"patch":{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}}]}，` +
+        `删掉写 "remove":[5]，新加写 "add":[{"anchor":"…","proposed_text":"…"}]。试写过、要照试写的清单原样正式写入的，用 docx.revise 写 {"document_version_id":…,"amend":{}}。`,
+      422,
+    );
+  }
+  const amend: Record<string, unknown> = {};
+  for (const k of ["replace", "remove", "add"] as const) if (p[k] !== undefined && p[k] !== null) amend[k] = p[k];
+  return docxRevise(ctx, { document_version_id: p.document_version_id, amend });
 }
 
 /** 被“会撤掉已写入的修改”退回时，把这次清单里还没写入的几条拼成可照抄的 amend（定位与已写入某条相同的按 replace，其余按 add）；多于 8 条不拼。纯函数。 */
@@ -411,6 +453,7 @@ export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; p
   // 读不到原件就不往下做（不让没识别过的原件文字经“只换已知名单”出去）
   if (!learnSourceDocument({ db: ctx.db, blobs: ctx.blobs, tokens: ctx.tokens }, mid, documentVersionId)) throw new DomainError("not_found", "找不到这份材料：document_version_id 用 materials.list 返回的材料编号", 404);
   const given = Array.isArray(p.patches) ? p.patches : [];
+  const streak = emptyStreak(rid, documentVersionId, (p.amend === undefined || p.amend === null) && given.length === 0);
   let raw: RevisePatchInput[];
   let amended: AmendSummary | null = null;
   if (p.amend !== undefined && p.amend !== null) {
@@ -426,7 +469,7 @@ export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; p
     raw = given.map(pick);
     if (raw.length === 0) {
       const prev = ctx.db.get<{ patches: string; outcome: string | null }>(`SELECT patches, outcome FROM revise_submissions WHERE run_id = ? AND document_version_id = ?`, [rid, documentVersionId]);
-      throw new DomainError("validation", emptyPatchesMessage(documentVersionId, prev ? { count: (JSON.parse(prev.patches) as unknown[]).length, written: prev.outcome === "applied" || prev.outcome === "unchanged" } : null), 422);
+      throw new DomainError("validation", emptyPatchesMessage(documentVersionId, prev ? { count: (JSON.parse(prev.patches) as unknown[]).length, written: prev.outcome === "applied" || prev.outcome === "unchanged" } : null, streak), 422);
     }
   }
   if (raw.length > REVISE_MAX_PATCHES) throw new DomainError("validation", `一次最多 ${REVISE_MAX_PATCHES} 处修改，请分批提交`, 422);
@@ -461,7 +504,7 @@ export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; p
       dropped: plan.dropped,
       ...latestRef,
       ...amendExampleFor(documentVersionId, applied!, raw, plan),
-      note: `本任务已经写成修订稿，之后的修改都在${latestName}上改：用 amend 只写要换、要删、要加的几条，序号按最新一版写入的清单（共 ${applied!.length} 条）。这次重交的完整清单里少了最新一版已写入的 ${plan.dropped.length} 条（见 dropped，index 是最新一版清单里的第几条）——照它写会把这些修改从修订稿里撤掉，所以整体没有写入。要保留的不用重发，改用 amend 补交这次要换、要加的几条；确实要撤掉的，用 amend.remove 写明序号。${stage.wrapUp ? "另外，出修订稿这一段只剩最后几分钟，修订稿不再出新版本：不要再调用 docx.revise，把这次想改的写进最终答复“没有写入修订稿的修改”，然后完成核对与最终答复。" : ""}`,
+      note: `本任务已经写成修订稿，之后的修改都在${latestName}上改：用 amend 只写要换、要删、要加的几条，序号按最新一版写入的清单（共 ${applied!.length} 条）。这次重交的完整清单里少了最新一版已写入的 ${plan.dropped.length} 条（见 dropped，index 是最新一版清单里的第几条）——照它写会把这些修改从修订稿里撤掉，所以整体没有写入。要保留的不用重发，改用 amend 补交这次要换、要加的几条（调用 docx.amend_revision，只写 document_version_id 与 replace / add；或 docx.revise 写 amend）；确实要撤掉的，用 remove 写明序号。${stage.wrapUp ? "另外，出修订稿这一段只剩最后几分钟，修订稿不再出新版本：不要再调用 docx.revise，把这次想改的写进最终答复“没有写入修订稿的修改”，然后完成核对与最终答复。" : ""}`,
     };
   }
   // ② 收束：出修订稿那一段只剩最后几分钟（内核写了 redline.wrap_up），已经写成过修订稿的不再出新版本——没写进去的交给助手列进最终答复
@@ -603,7 +646,7 @@ function reviseOnce(
         ? "这份材料不是 Word（.docx）文件，不能在原件上写修订：告诉律师原因，改为用 docx.render_report 出“修改后全文（新排版）”"
         : r.reason === "document_version_superseded"
           ? "这份材料已有更新的版本：用 materials.list 找到最新版本的材料编号后重做"
-          : "整体没有写入任何修改。内核记着这次的完整清单：只改正被退回的这几条——用 amend.replace 按 index 换成改正后的修改（index 是第几条，从 1 起），确实不要的用 amend.remove 去掉；其余各条不用再交，不要把全部修改重发一遍。";
+          : "整体没有写入任何修改。内核记着这次的完整清单：只改正被退回的这几条——用 amend.replace 按 index 换成改正后的修改（index 是第几条，从 1 起），确实不要的用 amend.remove 去掉（调用 docx.amend_revision，参数平铺写 replace / remove；或 docx.revise 写 amend）；其余各条不用再交，不要把全部修改重发一遍。";
     return {
       status: "not_applied" as const,
       reason: r.reason,
@@ -671,7 +714,7 @@ function reviseOnce(
     ...hfNote,
     ...numberingNotes(r, true),
     ...draftingNote(raw),
-    note: `已写入。先逐段读 changes 里的 after（改后的整段）：语句通顺、与前后文衔接（没有多出或漏掉的字）、编号与互引正确；有问题的只用 amend 补交那几条（会生成新版本的修订稿、清洁稿与对照表，旧版本保留），不要把全部修改重发。修订稿保留原件版式、编号与表格，修改以修订痕迹显示（有批注的附批注）；${
+    note: `已写入。先逐段读 changes 里的 after（改后的整段）：语句通顺、与前后文衔接（没有多出或漏掉的字）、编号与互引正确；有问题的只用 amend 补交那几条——调用 docx.amend_revision（document_version_id 加 replace / remove / add，只写要动的几条）；会生成新版本的修订稿、清洁稿与对照表，旧版本保留——不要把全部修改重发。修订稿保留原件版式、编号与表格，修改以修订痕迹显示（有批注的附批注）；${
       externalReg
         ? `另有《修订稿·对外版》：同样的修订痕迹，去掉的是本产品写的修改理由批注${keptComments > 0 ? `；原件原有的批注 ${keptComments} 条与原有的修订痕迹原样保留（不是遗漏，是否删去由律师在发出前决定，不要替律师删）` : "，原件原有的修订痕迹（如有）原样保留"}，本产品的修订署名为本所设置——所以修改理由照常写进 comment（它进内部修订稿与修改对照表），不要为了“能直接发对方”而去掉 comment 重交；`
         : ""
