@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 第 71 批（v1.6.0）：升级后核对云端公布的关键能力（本机回环访问控制面 /v1/meta）。缺了就非零退出并写明缺什么。
 # 第 72 批（v1.7.0）：另核 workspaces、team_invites、team_member_auto_enroll、onboarding_state、catalog_epoch、device_share_confirm。
+# 第 76 批（v1.11.0）：另核 device_credential_recovery（配置里写了 "device_credential_recovery": false 暂停换发时跳过）。
 # 第 75 批（v1.10.0）：另核 onboarding_steps。第 73 批（v1.8.0）：另核 team_roster，以及共享中继 kwl@relay（第五个标准服务）：已配置、已启用、/readyz 200、证书与控制面同一把公钥。
 #   sudo bash deploy/scripts/verify-capabilities.sh [--no-relay]
 #   --no-relay：本部署有意不开同事之间同步（不跑中继）时跳过中继核对
@@ -17,6 +18,13 @@ bad=0
 for f in device_auto_enroll device_signout account_switch workspaces team_invites team_member_auto_enroll onboarding_state onboarding_steps catalog_epoch device_share_confirm team_roster member_handover team_exit_studio departed_members; do
   if printf '%s' "$meta" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.exit((j.features||[]).includes(process.argv[1])?0:1)})' "$f"; then echo "✓ $f"; else echo "✖ 缺 $f"; bad=1; fi
 done
+if [ "$(jget "$cfg" device_credential_recovery)" = false ]; then
+  echo "– device_credential_recovery：配置里已暂停换发，不核对"
+elif printf '%s' "$meta" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.exit((j.features||[]).includes("device_credential_recovery")?0:1)})'; then
+  echo "✓ device_credential_recovery"
+else
+  echo "✖ 缺 device_credential_recovery（个人工作室的电脑证书被拒后无法用短信恢复；先按运维手册 5.2 补账号设备签发钥）"; bad=1
+fi
 
 # 共享中继（同事之间同步）：v1.8.0 起是标准服务
 rcfg=/etc/kwl/relay.json
