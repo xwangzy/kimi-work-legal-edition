@@ -136,3 +136,23 @@ test("第 74 批（V48，D-316）：交接计数只放行 POST /v1/me/offboardin
     assert.equal(cpRelayAllowed({ method: "POST", path: p, headers: H, body: "" }), "cp_path_not_allowed", p);
   }
 });
+
+test("第 75 批（V49，D-341）：使用统计只放行 POST /v1/devices/activity 这一条；运营侧的活跃接口、子路径、查询串、穿越一律拒绝", () => {
+  const body = JSON.stringify({ tid: "ten_a", events: [{ id: "AAAAAAAAAAAAAAAAAAAAAA", type: "task.finished", at: "2026-12-03T08:00:00.000Z", result: "succeeded", deliverables: 3, attempt: 1 }] });
+  assert.equal(cpRelayAllowed({ method: "POST", path: "/v1/devices/activity", headers: H, body }), null);
+  for (const p of [
+    "/v1/devices/activity/",
+    "/v1/devices/activity?all=1",
+    "/v1/devices/activity/evt_x",
+    "/v1/devices/activitys",
+    "/v1/devices/activity/../register",
+    "/v1/devices/dev_a/activity",
+    "/v1/ops/activity",
+    "/v1/ops/tenants/ten_a/activity",
+    "/v1/ops/people/acc_AAAAAAAAAAAAAAAA/activity",
+  ]) {
+    assert.equal(cpRelayAllowed({ method: "POST", path: p, headers: H, body }), "cp_path_not_allowed", p);
+  }
+  // 请求头照旧只认设备签名那几个：带上运营会话头即拒
+  assert.equal(cpRelayAllowed({ method: "POST", path: "/v1/devices/activity", headers: { ...H, "x-kwl-ops-session": "s" }, body }) !== null, true);
+});

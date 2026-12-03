@@ -1019,7 +1019,7 @@
       "memory": "内核（业务状态变更的同一事务里写发件箱；控制面客户端同步时取待发、按云端答复标已发 / 丢弃）",
       "disk": "账本 activity_outbox（SQLCipher；事件编号 = base64url(HMAC-SHA256(activity_key, 标签 ‖ 本机对象编号 ‖ 变体)) 前 22 字符，云端反推不出本机编号、不同电脑与账号档案之间不可关联；没有事项 / 任务 / 成果编号、标题、文件名、文本、当事人、对话、方法代码；已发出或丢弃的保留 7 天后删，超过 40 天没发出的标 too_old 后 7 天删；从备份恢复后清空）；<工作区>/keys/activity-key.json（kwl-sealed/1：每个账号档案 32 字节随机数，只在这台电脑，不在账本里，不进备份——services/backup.ts 的 SKIP——不进恢复包与设备导出）",
       "local_channels": "内核 ↔ 闸门（Node IPC，控制面通道）",
-      "network": "经出站闸门控制面通道 POST /v1/devices/activity（设备签名，随控制面同步、设备登记成功之后，每批至多 200 条；不新增定时器与连接）：中软控制面按设备与成员记录事件编号、类型、时刻与枚举 / 小整数，供平台运营服务跟进与产品改进；云端不支持（404）或闸门不放行（cp_path_not_allowed）时当天不再发，次日（北京时间）再试；断网时留在发件箱下次同步补发。闸门控制面白名单（packages/egress-gate/src/cp-relay.ts）与 egress-paths.json 的这一条由闸门一侧另行登记，登记前闸门拒发、事件留在本机",
+      "network": "经出站闸门控制面通道 POST /v1/devices/activity（设备签名，随控制面同步、设备登记成功之后，每批至多 200 条；不新增定时器与连接）：中软控制面按设备与成员记录事件编号、类型、时刻与枚举 / 小整数，供平台运营服务跟进与产品改进；云端不支持（404）或闸门不放行（cp_path_not_allowed）时当天不再发，次日（北京时间）再试；断网时留在发件箱下次同步补发。闸门控制面白名单（packages/egress-gate/src/cp-relay.ts）与 egress-paths.json 已登记这一条（D-341，用户 12-03 放行）；旧版闸门拒发（cp_path_not_allowed）时事件留在本机",
       "logs_dumps": "运行记录只记 KERNEL_CP_SYNC 的 activity_sent / activity_pending 两个计数与 KERNEL_ACTIVITY_UNAVAILABLE 的错误代码；诊断包只含发件箱条数（待发、已发、按原因计的丢弃），不含事件本身",
       "form": [
         "sqlcipher",
