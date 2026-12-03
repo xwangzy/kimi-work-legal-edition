@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { account, api } from "../api.ts";
 import { nav, OPEN_GUIDE, requestNewMatter, safeStorage, type Route } from "../App.tsx";
+import { panelClosesOnEscape } from "../lib/escape-keys.ts";
 import { onDataChanged } from "../lib/events.ts";
 import { placeCard } from "../lib/guide-steps.ts";
 import { guideScopeNote } from "../lib/team-matters.ts";
@@ -312,9 +313,8 @@ export function GuideCoach({
     if (!open) return;
     // 第三轮复核 R8：上面开着弹窗（如导览打开的“新建事项”）时，Esc 只关那个弹窗，不连带收起上手面板
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector(".modal-mask")) return;
-      setOpen(false);
+      // 第四轮复核 P2-1：弹窗处理 Esc 时会标记已用掉（它先执行就已卸载、查不到 .modal-mask），见 lib/escape-keys.ts
+      if (panelClosesOnEscape(e, !!document.querySelector(".modal-mask"))) setOpen(false);
     };
     const click = (e: MouseEvent) => {
       const t = e.target as Node;

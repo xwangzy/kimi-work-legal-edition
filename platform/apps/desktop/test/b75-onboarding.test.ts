@@ -167,7 +167,7 @@ test("界面：首页不再嵌上手清单；App 挂上手宿主（OPEN_GUIDE �
   assert.match(host, /const COMPACT_PAGES: ReadonlySet<Route\["page"\]> = new Set\(\["run", "review", "deliverables"\]\);/);
   // 第三轮复核 R5 / R8：“开始第一件工作”等导览卸载后再聚焦输入框；上面开着弹窗时 Esc 不连带收起上手面板
   assert.match(host, /if \(then === "compose"\) setTimeout\(focusComposer, 80\)/);
-  assert.match(host, /if \(document\.querySelector\("\.modal-mask"\)\) return;/);
+  assert.match(host, /if \(panelClosesOnEscape\(e, !!document\.querySelector\("\.modal-mask"\)\)\) setOpen\(false\);/);
   assert.match(host, /title="收成圆点（上手指南不会关闭）" aria-label="收成圆点" onClick=\{\(\) => onMinimize\(true\)\}>\s*<Icon\.down \/>/);
   const tour = src("components/GuideTour.tsx");
   assert.match(tour, /开始第一件工作/);
@@ -255,4 +255,27 @@ test("第 75 批复评 P1-9：导览焦点锁在说明卡里，关闭后焦点�
   assert.match(t, /e\.key === "Tab"[\s\S]*?querySelectorAll<HTMLElement>\("button:not\(\[disabled\]\)"\)[\s\S]*?e\.preventDefault\(\)/);
   assert.match(t, /document\.addEventListener\("focusin", keep\)/);
   assert.match(t, /const back = before\.current;[\s\S]*?back\.focus\(\)/);
+});
+
+test("第四轮复核 P2-1（R8）：弹窗与上手面板都在 window 上听 Esc——不论谁先注册，按一次 Esc 只关弹窗、面板不收（真实事件派发）", async () => {
+  const { modalEscape, panelClosesOnEscape } = await import("../src/lib/escape-keys.ts");
+  for (const order of ["modal-first", "panel-first"] as const) {
+    const win = new EventTarget();
+    let modalMounted = true;
+    let panelOpen = true;
+    // 弹窗关闭时同步卸载（React 在两次监听之间提交）：之后再查“上面有没有弹窗”就查不到了
+    const modal = (e: Event) => modalEscape(e as Event & { key: string }, modalMounted, () => (modalMounted = false));
+    const panel = (e: Event) => {
+      if (panelClosesOnEscape(e as Event & { key: string }, modalMounted)) panelOpen = false;
+    };
+    if (order === "modal-first") (win.addEventListener("keydown", modal), win.addEventListener("keydown", panel));
+    else (win.addEventListener("keydown", panel), win.addEventListener("keydown", modal));
+    const esc = () => Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    win.dispatchEvent(esc());
+    assert.equal(modalMounted, false, `${order}：弹窗关了`);
+    assert.equal(panelOpen, true, `${order}：面板还开着`);
+    // 再按一次：上面没有弹窗了，面板才收起
+    win.dispatchEvent(esc());
+    assert.equal(panelOpen, false, `${order}：第二次 Esc 收起面板`);
+  }
 });

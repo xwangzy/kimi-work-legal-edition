@@ -216,7 +216,7 @@ test("场景卡（评审 S2 §3）：律师函字段键与方法参数 letter_ty
 
 test("弹窗里再弹两步确认时，Esc 只关最上面一个（结案与删除、当事人名单、期限提醒都在弹窗里用长说明确认）", () => {
   const m = read("../src/components/Modal.tsx");
-  assert.match(m, /if \(e\.key === "Escape" && isTopModal\(openStack, me\)\) onClose\(\);/);
+  assert.match(m, /modalEscape\(e, isTopModal\(openStack, me\), onClose\);/);
   assert.match(m, /openStack\.push\(me\);/);
   // 挂到 document.body：祖先样式（如 .alias-chip button）不再改掉弹窗里的按钮（走查：“确定停用”曾是蓝色文字）
   assert.match(m, /return createPortal\(\s*<div className="modal-mask"[\s\S]*document\.body,\s*\);/);

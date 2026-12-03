@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { modalEscape } from "../lib/escape-keys.ts";
 import { Icon } from "./Icons.tsx";
 
 /** 打开着的弹窗（后开的在上）。Esc 只关最上面一个：弹窗里的两步确认对话框按 Esc 不能把外面的弹窗也关掉（第 26 批）。 */
@@ -25,7 +26,9 @@ export function Modal({ title, onClose, children, wide, size, subtitle, icon, he
   }, [me]);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isTopModal(openStack, me)) onClose();
+      // 第 75 批第四轮复核 P2-1（R8）：标记这次 Esc 已被弹窗用掉——上手面板等也在 window 上听 Esc，React 在两次监听之间就会把弹窗卸载，
+      // 它们查不到弹窗了，只能看这个标记（不靠监听的注册先后）。见 lib/escape-keys.ts
+      modalEscape(e, isTopModal(openStack, me), onClose);
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
