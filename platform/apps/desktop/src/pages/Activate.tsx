@@ -1182,7 +1182,18 @@ function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status
             {busy ? "正在查询…" : "现在查一下"}
           </button>
         )}
-        {viaAccount ? (
+        {viaAccount && rejected ? (
+          // 第 76 批（第三轮评分环境准备发现）：申请已失效（被拒、过期、成员身份或角色有变化）——没有可留的申请，清掉本机这份失效申请再登录
+          <button
+            className="btn-primary"
+            onClick={() => {
+              onReset();
+              onRefresh();
+            }}
+          >
+            重新登录
+          </button>
+        ) : viaAccount ? (
           <button className="btn-ghost" onClick={onSwitch}>
             改用别的账号
           </button>
@@ -1198,7 +1209,7 @@ function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status
           </button>
         )}
       </div>
-      {viaAccount && (
+      {viaAccount && !rejected && (
         <p className="muted activate-foot">
           不想再等了？
           <button

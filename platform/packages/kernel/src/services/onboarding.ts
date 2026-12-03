@@ -556,7 +556,7 @@ export class OnboardingService {
 
   async redeem(p: { code?: unknown }): Promise<Record<string, unknown>> {
     if (this.restarting) throw new DomainError("conflict", "正在完成激活，请稍候", 409);
-    if (this.pending()) throw new DomainError("conflict", "这台电脑正在等待管理员批准；如要改用别的邀请码，请先点“重新输入”", 409);
+    if (this.pending()) throw new DomainError("conflict", "这台电脑正在等待管理员批准：要改用别的邀请码，请先回到等待页点“重新输入邀请码”或“撤回这个申请”", 409);
     const input = splitInvitationInput(p.code);
     if (!input) throw new DomainError("validation", "开通码是 20 位、邀请码是 36 位字母与数字（可带连字符），请核对后重新输入", 400);
     rmSync(join(this.root, JOIN_FAILED_FILE), { force: true });
@@ -1004,7 +1004,7 @@ export class OnboardingService {
     const done = this.exclusive();
     try {
       this.pendingOther = null;
-      if (this.pending()) throw new DomainError("conflict", "这台电脑正在等待批准；如要改用别的账号，请先点“重新输入”", 409);
+      if (this.pending()) throw new DomainError("conflict", "这台电脑正在等待批准：要注册新账号，请先回到等待页撤回那个申请（“撤回这个申请”或“重新输入邀请码”）", 409);
       const hasCode = typeof p.code === "string" && p.code.trim() !== "";
       const input = hasCode ? (splitInvitationInput(p.code) ?? registrationInviteInput(p.code)) : null;
       // 第 74 批（10a F-1）：团队管理员发的团队邀请码（16 位，XXXX-XXXX-XXXX-XXXX）——凭它注册即进入这个团队（云端 team_invite_code，契约 V46 §3.3）
@@ -1115,7 +1115,7 @@ export class OnboardingService {
         ...this.status(),
         last_check: "rejected",
         message: p.via_account
-          ? "这次申请已失效（管理员拒绝、超过 7 天，或这个账号在别的新电脑上又登录过）。请点“改用别的账号”重新登录，会生成新的申请和新的核对码"
+          ? "这次申请已失效（管理员拒绝、超过 7 天、成员身份或角色有变化，或这个账号在别的新电脑上又登录过）。请点“重新登录”，用这个账号再登录一次，会生成新的申请和新的核对码"
           : "管理员没有批准这次申请（或申请已超过 7 天）。可以请管理员重新发邀请码后点“重新输入”",
       };
     if (status !== "approved") return { ...this.status(), last_check: "unknown" };
@@ -1211,6 +1211,13 @@ function requireCp(d: MembersDeps): SignedCall {
 }
 
 function cpFail(r: { ok: false; error: string }): never {
+  // 第 76 批（第三轮评分环境准备发现）：申请已失效的几种云端答复原来落到“没有完成，请稍后重试”，管理员会一直重试；如实说明，按冲突报
+  const gone: Record<string, string> = {
+    member_inactive: "这位成员已被移出或停用：这份申请已失效，不能再批准（刷新后不再显示）",
+    role_changed: "这位成员的角色在提交申请后改过：这份申请已失效，不能再批准（刷新后不再显示）；他重新登录后会按现在的角色重新申请",
+    upgrade_stale: "这台电脑或它所属的成员身份已变化：这份申请已失效（刷新后不再显示）",
+  };
+  if (gone[r.error]) throw new DomainError("conflict", gone[r.error]!, 409, { reason: r.error });
   const map: Record<string, string> = {
     admin_required: "只有律所管理员能做这件事",
     join_unknown: "这个申请已处理或已过期，请刷新",

@@ -110,8 +110,10 @@ async function newComputerJoin(email: string) {
   const proof = sign(null, joinProofBytes({ tid, activationId: onb.claim.activation_id, deviceId: onb.device_id, signPublicKeyPem: k.signPublicKeyPem, encPublicKeyPem: k.encPublicKeyPem }), k.signPrivateKeyPem).toString("base64url");
   const jr = await post("/v1/join-requests", { tid, activation_id: onb.claim.activation_id, claim_secret: onb.claim.claim_secret, device_id: onb.device_id, sign_pub: k.signPublicKeyPem, enc_pub: k.encPublicKeyPem, proof });
   assert.equal(jr.status, 200, JSON.stringify(jr.json));
-  return { id: jr.json.join_request_id as string, activation_id: onb.claim.activation_id as string };
+  return { id: jr.json.join_request_id as string, activation_id: onb.claim.activation_id as string, tid, claim_secret: onb.claim.claim_secret as string };
 }
+/** 那台新电脑按认领凭据取回申请结果（等批准页轮询的就是它）。 */
+const fetchStatus = async (j: { id: string; tid: string; claim_secret: string }) => (await post(`/v1/join-requests/${j.id}/fetch`, { tid: j.tid, claim_secret: j.claim_secret })).json.status as string;
 
 test("成员被移出：他新电脑的待批准申请随之作废（管理员列表里没有了、批准 404）；被停用：批准时拒绝（409 member_inactive）", async () => {
   const A = await signup("a-b76rmj@example.cn", "甲律师", "甲工作室");
@@ -148,4 +150,49 @@ test("成员被移出：他新电脑的待批准申请随之作废（管理员�
   // 拒绝照常可用
   const rj = await A.dev.call("POST", `/v1/join-requests/${jn.id}/reject`, {}, A.session);
   assert.equal(rj.status, 200, rj.text);
+});
+
+test("第三轮评分环境准备发现：申请提交后成员角色被改——团队改角色即作废他新电脑的待批准申请；升级前留下、没被作废的旧申请不再列出、批准 409 role_changed、那台电脑取回为“已拒绝”（被降级的成员不能借旧申请拿到原角色的律所根证书）", async () => {
+  const A = await signup("a2-b76rmj@example.cn", "戊律师", "戊工作室");
+  assert.equal((await post("/v1/workspace/upgrade", { name: "戊律师事务所" }, A.session)).status, 200);
+  const P = await joinTeam(A, "p-b76rmj@example.cn", "己律师", "partner");
+  const Q = await joinTeam(A, "q-b76rmj@example.cn", "庚律师", "partner");
+  assert.equal((await A.dev.call("PUT", "/v1/firm/policy/member-device", { policy: "approve" }, A.session)).status, 200);
+  for (const e of [P.email, Q.email]) cp.ops.account(e)!.device_limit = 2;
+  const t = cp.ops.tenant(A.tid)!;
+  const pending = async () => (await A.dev.call("GET", "/v1/join-requests", undefined, A.session)).json.join_requests as any[];
+
+  // 一、经团队改角色（合伙人 → 助理）：待批准申请作废，认领凭据一并作废，那台电脑取回为“已拒绝”
+  const jp = await newComputerJoin(P.email);
+  assert.equal((await pending()).find((x) => x.id === jp.id)?.role, "partner", "申请里是提交时的角色");
+  const ch = await A.dev.call("POST", `/v1/firm/members/${P.aid}/role`, { role: "assistant" }, A.session);
+  assert.equal(ch.status, 200, ch.text);
+  assert.deepEqual([t.joinRequests.get(jp.id)!.status, t.joinRequests.get(jp.id)!.decided_by], ["withdrawn", "role_changed"]);
+  assert.equal(t.activations.get(jp.activation_id)!.status, "revoked");
+  assert.ok(!(await pending()).some((x) => x.id === jp.id), "管理员列表里没有了");
+  assert.equal(await fetchStatus(jp), "rejected", "那台电脑不再等");
+  // 改成同一个角色不算改：不作废
+  const jp2 = await newComputerJoin(P.email);
+  assert.equal((await A.dev.call("POST", `/v1/firm/members/${P.aid}/role`, { role: "assistant" }, A.session)).status, 200);
+  assert.equal(t.joinRequests.get(jp2.id)!.status, "pending", "角色没变，申请照旧");
+  assert.equal((await pending()).find((x) => x.id === jp2.id)?.role, "assistant", "重新登录后按现在的角色申请");
+
+  // 二、升级前留下的旧申请（角色在别处被改、申请没被作废）：不列出、批准 409、取回“已拒绝”
+  // （本版改角色即作废；按旧版的样子把申请与认领凭据放回待批准——旧版改角色不动它们）
+  const jq = await newComputerJoin(Q.email);
+  const oldVersion = () => (Object.assign(t.joinRequests.get(jq.id)!, { status: "pending", decided_at: null, decided_by: null }), (t.activations.get(jq.activation_id)!.status = "claimed"));
+  assert.equal((await A.dev.call("POST", `/v1/firm/members/${Q.aid}/role`, { role: "lawyer" }, A.session)).status, 200);
+  oldVersion();
+  assert.equal(t.joinRequests.get(jq.id)!.status, "pending");
+  assert.ok(!(await pending()).some((x) => x.id === jq.id), "不再列出");
+  const aq = await A.dev.call("POST", `/v1/join-requests/${jq.id}/approve`, { cert: {} }, A.session);
+  assert.equal(aq.status, 409, aq.text);
+  assert.equal(aq.json.error.code, "role_changed");
+  assert.equal(t.joinRequests.get(jq.id)!.status, "pending", "没批出去");
+  assert.equal(await fetchStatus(jq), "rejected");
+  // 角色改回来（与申请一致）又能批（列表里重新出现）
+  assert.equal((await A.dev.call("POST", `/v1/firm/members/${Q.aid}/role`, { role: "partner" }, A.session)).status, 200);
+  oldVersion();
+  assert.ok((await pending()).some((x) => x.id === jq.id));
+  assert.equal(await fetchStatus(jq), "pending");
 });

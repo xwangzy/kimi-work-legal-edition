@@ -62,3 +62,11 @@ test("9-1/9-2：等批准页写明在为谁等批准；批准入口写“设置 
   assert.match(code("lib/account.ts"), /设置 → 团队 → 电脑待确认/);
   assert.doesNotMatch(code("lib/account.ts").replace(/\/\/.*$/gm, ""), /设置 → 管理 → 成员/);
 });
+
+test("第三轮评分环境准备发现：账号申请已失效（被拒、过期、身份或角色有变化）——主按钮“重新登录”（清掉本机这份失效申请再登录），不再叫人点“改用别的账号”，也不再显示“撤回这个申请”", () => {
+  const src = code("pages/Activate.tsx");
+  const wait = src.slice(src.indexOf("function WaitApproval("));
+  assert.match(wait, /\{viaAccount && rejected \? \(/);
+  assert.match(wait, /onReset\(\);\s*onRefresh\(\);\s*\}\}\s*>\s*重新登录\s*<\/button>/);
+  assert.match(wait, /\{viaAccount && !rejected && \(\s*<p className="muted activate-foot">/);
+});

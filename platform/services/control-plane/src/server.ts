@@ -1899,6 +1899,30 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 第 72 批（U-2）：这台电脑有没有一份仍有效、等管理员确认的“接收团队共享事项”申请（电脑行只读显示用）。 */
   const sharePending = (t: TenantRecord, deviceId: string): boolean =>
     [...t.joinRequests.values()].some((x) => x.kind === "upgrade" && x.device_id === deviceId && x.status === "pending" && Date.parse(x.created_at) + 7 * DAY_MS > now());
+  /**
+   * 第 76 批（第三轮评分环境准备发现）：账号新电脑的入组申请还能不能批。申请里的角色是登录那一刻账号的角色（开通记录 member.role），
+   * 之后被移出 / 停用，或角色被改过，这份申请就不再代表他现在的身份：被降级的成员不能借旧申请拿到比现在高的角色的律所根证书。
+   * 不是账号申请（邀请码申请）返回 null。
+   */
+  const accountJoinState = (t: TenantRecord, jr: JoinRequestRecord): "ok" | "member_inactive" | "role_changed" | null => {
+    if (jr.kind === "upgrade") return null;
+    const rec = t.activations.get(jr.activation_id);
+    if (!rec?.via_account) return null;
+    const acc = accounts.get(rec.via_account);
+    if (!acc || acc.tid !== t.tid || !memberActive(acc)) return "member_inactive";
+    return acc.role === jr.role ? "ok" : "role_changed";
+  };
+  /** 作废这个账号“账号新电脑”的开通记录与待批准申请（移出、停用、改角色时；他再登录会按现在的身份重新申请）。返回作废的申请数。 */
+  const voidAccountJoins = (t: TenantRecord, x: AccountRecord, why: "member_removed" | "role_changed"): number => {
+    let n = 0;
+    for (const r of t.activations.values())
+      if (r.via_account === x.aid && (r.status === "claimed" || r.status === "open")) {
+        r.status = "revoked";
+        for (const jr of t.joinRequests.values())
+          if (jr.activation_id === r.id && jr.status === "pending") (Object.assign(jr, { status: "withdrawn", decided_at: iso(), decided_by: why }), (n += 1));
+      }
+    return n;
+  };
   const upgradeLive = (t: TenantRecord, jr: JoinRequestRecord): boolean => {
     const d = t.devices.get(jr.device_id);
     if (!d || d.revoked_at || certIssuerOf(d.cert) !== "account_ca") return false;
@@ -4760,7 +4784,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           const blocked = demoteBlocked(t, x, role);
           if (blocked) throw blocked;
           const invRevoked = x.role === "admin" && role !== "admin" ? revokeInvitesBy(t, x) : 0;
-          audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "account.role", target: x.aid, result: "ok", detail: { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked } });
+          // 第 76 批：角色真的变了 → 他“账号新电脑”的待批准申请作废（申请里是旧角色；本人再登录按新角色申请）
+          const joinsVoided = x.role !== role ? voidAccountJoins(t, x, "role_changed") : 0;
+          audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "account.role", target: x.aid, result: "ok", detail: { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked, joins_voided: joinsVoided } });
           x.role = role;
           feedVersion += 1;
           return { ok: true, account: accountRow(x) };
@@ -6282,7 +6308,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 批准 30 天后不再凭认领凭据取回（复核 A-11）
       if (jr.status === "approved" && Date.parse(jr.decided_at ?? "") + 30 * DAY_MS < now()) throw new CpError(403, "claim_invalid", "开通凭据无效或已过期");
       const expired = jr.status === "pending" && Date.parse(jr.created_at) + 7 * DAY_MS < now();
-      const status = expired || jr.status === "withdrawn" ? "rejected" : jr.status;
+      // 第 76 批：账号申请里的成员已移出 / 停用或角色已改 → 不会再被批准，告诉那台电脑别再等
+      const dead = jr.status === "pending" && (accountJoinState(t, jr) ?? "ok") !== "ok";
+      const status = expired || dead || jr.status === "withdrawn" ? "rejected" : jr.status;
       return sendRaw(res, 200, { ok: true, status, ...(status === "approved" ? { cert: jr.cert, root_public_key_pem: t.root_public_key_pem, firm_bundle: jr.firm_bundle, admin_mac: jr.admin_mac } : {}) });
     }
     // 成员撤回自己的待批准申请（复核 A-09：“重新输入”时让控制面也放下，不必等 7 天）
@@ -6864,6 +6892,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const list = [...t.joinRequests.values()]
         .filter((x) => x.status === "pending" && Date.parse(x.created_at) + 7 * DAY_MS > now())
         .filter((x) => x.kind !== "upgrade" || upgradeLive(t, x))
+        // 第 76 批：账号新电脑的申请，成员已移出 / 停用或角色已改的不再列（含升级前留下、没被作废的旧申请）
+        .filter((x) => (accountJoinState(t, x) ?? "ok") === "ok")
         .map((x) => {
           if (x.kind === "upgrade") {
             const acc = accounts.get(x.aid ?? "");
@@ -6921,8 +6951,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (!rec || rec.status !== "claimed") throw new CpError(409, "activation_not_claimed", "该邀请已作废或已使用");
       // 第 76 批：账号新电脑的申请——这个账号须仍是本所在用的成员（已移出、已停用的不能再批出律所根签的证书）
       if (approve && rec.via_account) {
-        const acc = accounts.get(rec.via_account);
-        if (!acc || acc.status !== "active" || acc.tid !== t.tid) throw new CpError(409, "member_inactive", "这位成员已被移出或停用：这份申请不能再批准，请拒绝");
+        const st = accountJoinState(t, jr);
+        if (st === "member_inactive") throw new CpError(409, "member_inactive", "这位成员已被移出或停用：这份申请已失效，不能再批准（刷新后不再显示）");
+        // 申请提交后角色改过：按旧申请签出的证书会带旧角色（降级的成员会拿回原角色）——不批；本人重新登录即按现在的角色申请
+        if (st === "role_changed") throw new CpError(409, "role_changed", "这位成员的角色在提交申请后改过：这份申请已失效，不能再批准（刷新后不再显示）；本人重新登录后会按现在的角色重新申请");
       }
       if (approve) {
         const b = parseJson(raw);
@@ -7276,11 +7308,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const n = revokeSessions((y) => y.aid === x.aid, reason);
     const inv = revokeInvitesBy(t, x);
     // 第 76 批第二轮评分 7-5/9-3：他“账号新电脑”的认领与待批准申请一并作废（原来留着：管理员仍看得到、可批准，他的新电脑一直显示“还在等批准”）
-    for (const r of t.activations.values())
-      if (r.via_account === x.aid && (r.status === "claimed" || r.status === "open")) {
-        r.status = "revoked";
-        for (const jr of t.joinRequests.values()) if (jr.activation_id === r.id && jr.status === "pending") Object.assign(jr, { status: "withdrawn", decided_at: iso(), decided_by: "member_removed" });
-      }
+    voidAccountJoins(t, x, "member_removed");
     const pr = primaryOf(x);
     if (pr.last_workspace === x.aid) delete pr.last_workspace;
     // 第 74 批（D-317）：没有别的可用工作空间 → 开个人工作室（调用方据 studio 记审计；不回给管理员——那是这个人在别处的信息）
@@ -7637,7 +7665,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (blocked) throw blocked;
         // 安全审查 P2-3：从管理员降级时，撤回他发出、还没被接受的团队邀请
         const invRevoked = x.role === "admin" && role !== "admin" ? revokeInvitesBy(t, x) : 0;
-        mark("account.role", x.aid, { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked });
+        // 第 76 批：角色真的变了 → 他“账号新电脑”的待批准申请作废（申请里是旧角色；本人再登录按新角色申请）
+        const joinsVoided = x.role !== role ? voidAccountJoins(t, x, "role_changed") : 0;
+        mark("account.role", x.aid, { admin: role === "admin" ? 1 : 0, invites_revoked: invRevoked, joins_voided: joinsVoided });
         x.role = role;
         feedVersion += 1;
         return send(res, 200, { ok: true, member: memberRow(x) });

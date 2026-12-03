@@ -107,4 +107,20 @@ test("一、在本机改团队成员的角色（云端已接受）→ 本机已�
   const rc = nextRestart(kc2);
   assert.equal((await call(kc2, "onboarding.check")).last_check, "approved");
   await rc;
+
+  // 三、第三轮评分环境准备发现：管理员列出申请后，这位成员的角色在云端被改（升级前的旧申请不会被作废）——
+  // 批准时云端拒绝 role_changed，内核如实说“申请已失效”（原来落到“没有完成，请稍后重试”，管理员会一直重试）；刷新后不再列出
+  cAcc.device_limit = 3;
+  const dirC3 = mkdtempSync(join(tmpdir(), "kwl-b76rm-tc3-"));
+  const kc3 = await boot(dirC3);
+  const j3 = await call(kc3, "account.login", { email: "c-b76rm@example.cn", password: PW });
+  assert.deepEqual([j3.next, j3.via_account], ["wait", true], JSON.stringify(j3));
+  const jr3 = (await call(kb, "members.list")).join_requests.find((x: any) => x.via === "account");
+  assert.ok(jr3 && jr3.verified === true && !jr3.role_mismatch, JSON.stringify(jr3));
+  cAcc.role = "assistant";
+  await assert.rejects(kb.invoke("members.approve", { join_request_id: jr3.id }), (e: any) => e.code === "conflict" && /角色在提交申请后改过：这份申请已失效/.test(e.message), "如实说明，不叫人重试");
+  assert.ok(!(await call(kb, "members.list")).join_requests.some((x: any) => x.id === jr3.id), "刷新后不再列出");
+  const r3 = await call(kc3, "onboarding.check");
+  assert.equal(r3.last_check, "rejected", "那台电脑不再等");
+  assert.match(r3.message, /请点“重新登录”/);
 });
