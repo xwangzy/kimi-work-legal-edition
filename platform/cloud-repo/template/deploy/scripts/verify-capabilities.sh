@@ -37,4 +37,6 @@ else
     if [ "$(pin "$rc")" = "$(pin "$cc")" ]; then echo "✓ 共享中继与控制面同一把证书公钥（客户端 relay_pins = 控制面钉住集）"; else echo "✖ 共享中继证书公钥与控制面不同：已出的客户端按控制面钉住集连中继会失败（relay.json 的 tls 改回控制面的证书）"; bad=1; fi
   fi
 fi
+# 第 76 批（O-6）：以上都是本机回环核对，看不出云安全组 / 外层防火墙丢端口（2026-12-01 中继 8446 事件）。
+echo "– 外部可达性本脚本核不到：在服务器以外跑 deploy/scripts/probe-external.sh <控制面主机>，或在 GitHub 触发工作流 external-probe（运维手册 5.3）"
 exit $bad

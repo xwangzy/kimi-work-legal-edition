@@ -151,7 +151,7 @@ test("D4：ip-config 纯公网 IP 部署同时写 relay.json（不在时从样�
 });
 
 test("D5：部署脚本语法（bash -n）", () => {
-  for (const s of ["relay-setup.sh", "verify-capabilities.sh", "upgrade.sh", "rollback.sh", "healthcheck.sh", "install.sh", "tls-ip.sh", "backup.sh"]) {
+  for (const s of ["relay-setup.sh", "verify-capabilities.sh", "upgrade.sh", "rollback.sh", "healthcheck.sh", "install.sh", "tls-ip.sh", "backup.sh", "probe-external.sh"]) {
     const r = spawnSync("bash", ["-n", join(deploy, "scripts", s)], { encoding: "utf8" });
     assert.equal(r.status, 0, `${s}: ${r.stderr}`);
   }

@@ -1,0 +1,44 @@
+name: external-probe
+
+# 第 76 批（O-6）：从 GitHub 临时运行器（服务器之外、没有 TUN 代理）核对部署的对外端口与证书。
+# 上线 / 换 IP / 改安全组之后手动触发：Actions → external-probe → Run workflow，填控制面主机。
+# 运行日志里会出现主机名与端口通断；仓库公开时日志也公开——只填本来就对外公开的地址。
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: 控制面主机名或公网 IP（例：cp.kwl.example.com）
+        required: true
+      console_host:
+        description: 控制台主机名（与控制面不同时填；缺省同控制面）
+        required: false
+        default: ""
+      ports:
+        description: 要核的端口（空格分隔）
+        required: false
+        default: "443 8443 8444 8445 8446"
+      demo_ca:
+        description: 演示 CA / 纯公网 IP 部署：填 demo-ca.crt 的 PEM 全文（公共 CA 留空）
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: 外部核对
+        env:
+          HOST: ${{ inputs.host }}
+          CONSOLE_HOST: ${{ inputs.console_host }}
+          PORTS: ${{ inputs.ports }}
+          DEMO_CA: ${{ inputs.demo_ca }}
+        run: |
+          args=("$HOST" --ports "$PORTS")
+          [ -n "$CONSOLE_HOST" ] && args+=(--console-host "$CONSOLE_HOST")
+          if [ -n "$DEMO_CA" ]; then printf '%s\n' "$DEMO_CA" > "$RUNNER_TEMP/demo-ca.crt"; args+=(--cacert "$RUNNER_TEMP/demo-ca.crt"); fi
+          bash deploy/scripts/probe-external.sh "${args[@]}"
