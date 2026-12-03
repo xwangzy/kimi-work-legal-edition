@@ -2004,6 +2004,8 @@ export interface MaterialRemoveResult {
   reason: string;
   storage_mode?: string;
   affected_artifacts: number;
+  /** 团队共享事项：这次移除是否随同步传到同事电脑（第 76 批 R4-08：负责人或导入者才会；个人事项没有这个字段）。 */
+  shared_with_team?: boolean;
   note?: string;
 }
 

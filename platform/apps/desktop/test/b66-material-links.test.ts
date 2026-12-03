@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { importResultText, MATERIAL_ORIGIN_LABELS, materialOrigin, visibleMaterials } from "../src/lib/material-folder.ts";
-import { materialStateLabel } from "../src/lib/labels.ts";
+import { materialStateLabel, removalTeamNote } from "../src/lib/labels.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
 
@@ -46,6 +46,10 @@ test("“已移除（律师移除）”与“已隔离（国家秘密标志）�
   assert.equal(materialStateLabel({ quarantined_at: "x", quarantine_reason: "removed_by_lawyer" }), "已移除（律师移除）");
   assert.equal(materialStateLabel({ quarantined_at: "x", quarantine_reason: "state_secret_marking" }), "已隔离（国家秘密标志）");
   assert.equal(materialStateLabel({ quarantined_at: "x" }), "已隔离（国家秘密标志）");
+  // 第 76 批 R4-08/R4-12：团队共享事项移除确认的最后一句按内核给出的 removal_reaches_team 区分；旧内核没有这个字段按不传播说
+  assert.equal(removalTeamNote({ removal_reaches_team: true }), "同事电脑上的副本会在他们下次同步时一并移除（同事需使用新版本）。");
+  assert.equal(removalTeamNote({ removal_reaches_team: false }), "只从你这台电脑移除；导入它的同事和负责人的电脑上仍保留。");
+  assert.equal(removalTeamNote({}), removalTeamNote({ removal_reaches_team: false }));
 });
 
 test("api：materials.usage / materials.remove 两个调用；importMaterial 的结果类型带 duplicate 与原名", () => {
@@ -74,8 +78,9 @@ test("事项页：材料区用 MaterialPicker 添加；行内预览、用于 n �
   assert.match(m, /nav\(`\/run\/\$\{r\.run_id\}\/\$\{matterId\}`\)/);
   assert.match(m, /MATERIAL_ORIGIN_LABELS\[materialOrigin\(d\)\]/);
   assert.match(m, /<ConfirmButton[\s\S]{0,120}label="移除"[\s\S]{0,600}原文件不动，留审计记录/);
-  // 第 76 批（U-8）：团队共享事项里移除，确认框写清同事电脑上的副本也一并移除
-  assert.match(m, /<ConfirmButton[\s\S]{0,120}label="移除"[\s\S]{0,1200}matter\.collab_scope === "team" \? "同事电脑上的副本也会在下次同步时一并移除。" : ""/);
+  // 第 76 批（U-8）：团队共享事项里移除，确认框写清同事电脑上的副本会不会一并移除；R4-08/R4-12：按内核给出的 removal_reaches_team 区分
+  assert.match(m, /<ConfirmButton[\s\S]{0,120}label="移除"[\s\S]{0,1500}matter\.collab_scope === "team" \? removalTeamNote\(d\) : ""/);
+  assert.doesNotMatch(m, /同事电脑上的副本也会在下次同步时一并移除/, "不再无条件承诺同事电脑上一并移除");
   assert.match(m, /api\.removeMaterial\(d\.document_version_id\)/);
   assert.match(m, /const \[showOld, setShowOld\] = useState\(false\)/, "旧版本默认折叠");
   assert.match(m, /onImport=\{\(f\) => void upload\(f, "import", true\)\}/, "输入框导入后自动勾选");

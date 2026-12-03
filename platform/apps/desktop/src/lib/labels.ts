@@ -423,6 +423,15 @@ export function materialStateLabel(d: { quarantined_at?: string | null; quaranti
 }
 
 /**
+ * 团队共享事项里移除一份材料，确认框最后一句（第 76 批 R4-08/R4-12，D-355 待拍板的保守默认）：只有事项负责人或这份材料的导入者
+ * 的移除随同步传到同事电脑——由内核按材料给出 removal_reaches_team（不在界面猜）。能传播的写明同事要用新版本（旧版本不认识移除记录）；
+ * 不能的如实写只从本机移除。没有这个字段（旧内核）按不传播说，宁可少承诺。
+ */
+export function removalTeamNote(d: { removal_reaches_team?: boolean | null }): string {
+  return d.removal_reaches_team === true ? "同事电脑上的副本会在他们下次同步时一并移除（同事需使用新版本）。" : "只从你这台电脑移除；导入它的同事和负责人的电脑上仍保留。";
+}
+
+/**
  * 新建事项“客户”一栏的占位说明（第 74 批 QB-4）：原先一律写“发给 AI 前会替换为代号”，但一般事项的公司名称按设计照常发送（第 02 篇 §8.3），
  * 客户是公司时这句话不实。按“怎么处理”（一般 / 敏感 / 客户要求不上云）分开写。
  */

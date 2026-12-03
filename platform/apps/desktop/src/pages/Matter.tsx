@@ -19,7 +19,7 @@ import { prepareStart, RunSheet, type PendingStart } from "../components/RunShee
 import { TableReview } from "../components/TableReview.tsx";
 import type { TableView } from "../lib/table-review.ts";
 import { reasonLabel } from "../components/DataFlow.tsx";
-import { DEST_LABELS, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
+import { DEST_LABELS, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
 import { FactsPanel } from "../components/FactsPanel.tsx";
 import { decideMatterTab } from "../lib/matter-tab.ts";
 import { peekMatterFocus } from "../lib/search.ts";
@@ -653,8 +653,10 @@ export function MatterPage({ matterId }: { matterId: string }) {
                                   (d.storage_mode === "mount"
                                     ? `解除对《${d.filename}》的引用：删除本产品保存的解析文字及据此提取的事实和审查意见，原文件不动，留审计记录。用过它的成果会标出待核对。`
                                     : `从本事项移除《${d.filename}》：删除本产品保存的副本与解析文字及据此提取的事实和审查意见，原文件不动，留审计记录。用过它的成果会标出待核对。`) +
-                                  // 第 76 批（U-8）：团队共享事项里移除随同步发给同事，同事电脑上已同步到的副本一并移除
-                                  (matter.collab_scope === "team" ? "同事电脑上的副本也会在下次同步时一并移除。" : "")
+                                  // 第 76 批（U-8）：团队共享事项里移除随同步发给同事，同事电脑上已同步到的副本一并移除。
+                                  // R4-08/R4-12（D-355 待拍板的保守默认）：只有负责人或导入者的移除会传播——能不能传播由内核按这份材料给出（removal_reaches_team），
+                                  // 不能的如实写“只从你这台电脑移除”；能的写明同事要用新版本（旧版本不认识移除记录）
+                                  (matter.collab_scope === "team" ? removalTeamNote(d) : "")
                                 }
                                 onConfirm={() => removeDoc(d)}
                               />
