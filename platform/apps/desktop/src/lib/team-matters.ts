@@ -202,7 +202,12 @@ export function memberName(m: Pick<MatterMemberRow, "name" | "user_id">): string
  * 成员行的小字（D-308）：已离开团队 / 电脑还不能接收（长句）；自己、能接收的不写。纯函数。
  * 所内没开通同步时那一句在列表上方说（syncNotice），这里不重复。
  */
-export function memberRowNote(m: Pick<MatterMemberRow, "departed" | "can_receive" | "is_me" | "seat"> & Partial<Pick<MatterMemberRow, "matter_role" | "departed_confirmed">>): { text: string; tone: "off" | "quiet"; /** 没有名额：看页面的人是团队管理员时给“去分配 →”。 */ assign?: boolean } | null {
+export function memberRowNote(
+  m: Pick<MatterMemberRow, "departed" | "can_receive" | "is_me" | "seat"> & Partial<Pick<MatterMemberRow, "matter_role" | "departed_confirmed">>,
+  /** 第 76 批（真实两端联调）：看页面的人能不能调整成员；不能时已离开的行不再叫他“移出”（他做不了），只说已有的收不回。缺省按能（旧调用不变）。 */
+  manage = true,
+): { text: string; tone: "off" | "quiet"; /** 没有名额：看页面的人是团队管理员时给“去分配 →”。 */ assign?: boolean } | null {
+  if (m.departed && !manage) return { text: "他已离开团队：他电脑上已有的这个事项的内容不会被收回。", tone: "off" };
   // 第 74 批（K-3）：已离开的负责人——中软还没确认他离开时如实说要等确认（确认后行尾才有“从事项移出…”）
   if (m.departed && m.matter_role === "owner" && m.departed_confirmed === false) return { text: "他已离开团队：这台电脑收到中软的确认后，就能把他从事项移出。", tone: "off" };
   // 设计评分第一轮 T10：已离开的行补一句后果（他现在收不到新内容的前提是移出；已有的不收回）
@@ -309,10 +314,17 @@ export function canManageMembers(v: { is_owner: boolean; can_manage?: boolean },
   return v.is_owner && !closed && v.can_manage !== false;
 }
 
-/** 非负责人看到的表尾：要加人或移出找谁。纯函数。 */
-export function ownerHint(rows: readonly Pick<MatterMemberRow, "matter_role" | "name" | "user_id" | "is_me">[]): string {
-  const owners = rows.filter((r) => r.matter_role === "owner" && !r.is_me).map(memberName);
-  return owners.length > 0 ? `要加人或移出，请找负责人${owners.slice(0, 2).join("、")}。` : "要加人或移出，请找这个事项的负责人。";
+/**
+ * 非负责人看到的表尾：要加人或移出找谁。纯函数。
+ * 第 76 批（真实两端联调）：已离开团队的负责人不再列为“去找谁”——管理员“放弃交接”移出唯一负责人后，
+ * 原来仍写“请找负责人某某”（他已离开）；负责人都已离开时如实说：成员不能再调整，已在里面的同事照常办理。
+ */
+export function ownerHint(rows: readonly (Pick<MatterMemberRow, "matter_role" | "name" | "user_id" | "is_me"> & Partial<Pick<MatterMemberRow, "departed">>)[]): string {
+  const owners = rows.filter((r) => r.matter_role === "owner" && !r.is_me);
+  const active = owners.filter((r) => !r.departed).map(memberName);
+  if (active.length > 0) return `要加人或移出，请找负责人${active.slice(0, 2).join("、")}。`;
+  if (owners.length > 0) return `负责人${owners.slice(0, 2).map(memberName).join("、")}已离开团队、没有交接：这个事项不能再加人或移出；已在里面的同事照常办理。要让新同事参与，请新建事项。`;
+  return "要加人或移出，请找这个事项的负责人。";
 }
 
 /** 移出前原位确认的一句（D-308）。纯函数。 */

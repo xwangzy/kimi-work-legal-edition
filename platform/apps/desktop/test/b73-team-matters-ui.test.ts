@@ -198,6 +198,9 @@ test("同事电脑能否接收（A5 §7.3）：与第 72 批 shareReadyText 同�
   assert.equal(memberRowNote(row({ is_me: true, can_receive: false })), null);
   // 设计评分第一轮 T10：已离开的行补一句后果
   assert.deepEqual(memberRowNote(row({ departed: true, can_receive: false })), { text: "他已离开团队：建议从事项移出，此后的新内容就不会再给他；他电脑上已有的内容不会被收回。", tone: "off" });
+  // 第 76 批：看页面的人调整不了成员时，不叫他“移出”
+  assert.deepEqual(memberRowNote(row({ departed: true, can_receive: false, matter_role: "owner", departed_confirmed: true }), false), { text: "他已离开团队：他电脑上已有的这个事项的内容不会被收回。", tone: "off" });
+  assert.doesNotMatch(memberRowNote(row({ departed: true, matter_role: "owner", departed_confirmed: false }), false)!.text, /移出/);
   assert.deepEqual(memberCounts([row({}), row({ departed: true }), row({ is_me: true })]), { active: 2, departed: 1 }, "人数不计已离开的");
 });
 
@@ -214,6 +217,11 @@ test("事项成员（D-308）：角色只露负责人 / 一起办 / 只看；负
   assert.equal(memberName(row({ name: null })), "一位同事");
   assert.equal(ownerHint([row({ matter_role: "owner", name: "王律师" }), row({})]), "要加人或移出，请找负责人王律师。");
   assert.equal(ownerHint([row({ matter_role: "owner", is_me: true })]), "要加人或移出，请找这个事项的负责人。");
+  // 第 76 批：已离开团队的负责人不再列为“去找谁”；还有在用负责人时只列在用的，全都离开时如实说
+  assert.equal(ownerHint([row({ matter_role: "owner", name: "庚律师", departed: true }), row({ matter_role: "owner", name: "王律师" }), row({})]), "要加人或移出，请找负责人王律师。");
+  const orphan = ownerHint([row({ matter_role: "owner", name: "庚律师", departed: true }), row({ is_me: true })]);
+  assert.match(orphan, /^负责人庚律师已离开团队、没有交接：这个事项不能再加人或移出/);
+  assert.doesNotMatch(orphan, /请找/);
   assert.equal(removeQuestion("陈律师"), "移出陈律师？移出后，他的电脑拿不到这个事项此后的新内容；他电脑上已有的内容不会被收回。");
   assert.equal(removeResult("陈律师"), "已移出陈律师：他的电脑拿不到这个事项此后的新内容。");
 });
