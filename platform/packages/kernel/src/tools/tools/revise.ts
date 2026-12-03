@@ -363,6 +363,40 @@ export function unwrittenRevisions(db: InvokeCtx["db"], runId: string): { filena
   });
 }
 
+/**
+ * 第 76 批真实回归（L-cr6、L-cr4）：写成修订稿之后要更正时，模型连续 15 次交空的 patches（思考里写着“要用 amend.add”，发出的调用却是
+ * `{"patches": []}`），或连续 11 次只交新的一两条、被“会撤掉已写入的修改”退回——退回说明只说“用 amend”，没给能照抄的写法。
+ * 两处都给出可照抄的调用：空清单给出 amend 的完整写法；被退回的那次，把这次清单里还没写入的几条按 replace / add 拼成 amend_example。纯函数。
+ */
+export function emptyPatchesMessage(documentVersionId: string, prev: { count: number; written: boolean } | null): string {
+  const id = JSON.stringify(documentVersionId);
+  if (!prev) return `patches 至少一条：每条写 anchor（原文里要改的那段文字）与 proposed_text（改成的文字），例如 {"document_version_id":${id},"patches":[{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}]}`;
+  return `patches 是空的，没有可写的修改。本任务上一次对这份文件提交了 ${prev.count} 条修改${prev.written ? "，已写成修订稿" : ""}：更正或补充时不要再交 patches，改交 amend，只写这次要动的几条——` +
+    `{"document_version_id":${id},"amend":{"add":[{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}]}}。` +
+    `按序号换掉一条写 "replace":[{"index":3,"patch":{"anchor":"…","proposed_text":"…"}}]，删掉一条写 "remove":[5]（序号是上一次清单里的第几条，从 1 起）；add、replace、remove 按需要写，不必都写。`;
+}
+
+/** 被“会撤掉已写入的修改”退回时，把这次清单里还没写入的几条拼成可照抄的 amend（定位与已写入某条相同的按 replace，其余按 add）；多于 8 条不拼。纯函数。 */
+export function amendExampleFor(documentVersionId: string, applied: readonly RevisePatchInput[], next: readonly RevisePatchInput[], plan: Pick<LatestPlan, "pending">): { amend_example?: Record<string, unknown>; amend_example_note?: string } {
+  if (plan.pending.length === 0 || plan.pending.length > 8) return {};
+  const replace: { index: number; patch: RevisePatchInput }[] = [];
+  const add: RevisePatchInput[] = [];
+  for (const p of plan.pending) {
+    const x = next[p.index - 1];
+    if (!x) continue;
+    const at = applied.findIndex((a) => revisePatchKey(a) === revisePatchKey(x));
+    if (at >= 0 && !replace.some((r) => r.index === at + 1)) replace.push({ index: at + 1, patch: x });
+    else add.push(x);
+  }
+  const amend: Record<string, unknown> = {};
+  if (replace.length > 0) amend.replace = replace;
+  if (add.length > 0) amend.add = add;
+  return {
+    amend_example: { document_version_id: documentVersionId, amend },
+    amend_example_note: `这次清单里还没写入的 ${plan.pending.length} 条已拼成 amend_example（定位与已写入某条相同的按序号替换，其余新增）：如果这次只是要改这几条、已写入的都保留，原样改交 amend_example 即可。`,
+  };
+}
+
 export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; patches?: unknown; dry_run?: unknown; amend?: unknown }) {
   const mid = ctx.claims.mid;
   if (!mid) throw new DomainError("forbidden", "令牌未绑定事项", 403);
@@ -390,7 +424,10 @@ export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; p
     if (raw.length === 0) throw new DomainError("validation", "补交后清单里一条修改也没有了：至少留一条，或在最终答复里说明不改原件", 422);
   } else {
     raw = given.map(pick);
-    if (raw.length === 0) throw new DomainError("validation", "patches 至少一条（更正上一次提交的清单用 amend，只写要换、要删、要加的几条）", 422);
+    if (raw.length === 0) {
+      const prev = ctx.db.get<{ patches: string; outcome: string | null }>(`SELECT patches, outcome FROM revise_submissions WHERE run_id = ? AND document_version_id = ?`, [rid, documentVersionId]);
+      throw new DomainError("validation", emptyPatchesMessage(documentVersionId, prev ? { count: (JSON.parse(prev.patches) as unknown[]).length, written: prev.outcome === "applied" || prev.outcome === "unchanged" } : null), 422);
+    }
   }
   if (raw.length > REVISE_MAX_PATCHES) throw new DomainError("validation", `一次最多 ${REVISE_MAX_PATCHES} 处修改，请分批提交`, 422);
   const dryRun = p.dry_run === true;
@@ -423,6 +460,7 @@ export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; p
       written: false,
       dropped: plan.dropped,
       ...latestRef,
+      ...amendExampleFor(documentVersionId, applied!, raw, plan),
       note: `本任务已经写成修订稿，之后的修改都在${latestName}上改：用 amend 只写要换、要删、要加的几条，序号按最新一版写入的清单（共 ${applied!.length} 条）。这次重交的完整清单里少了最新一版已写入的 ${plan.dropped.length} 条（见 dropped，index 是最新一版清单里的第几条）——照它写会把这些修改从修订稿里撤掉，所以整体没有写入。要保留的不用重发，改用 amend 补交这次要换、要加的几条；确实要撤掉的，用 amend.remove 写明序号。${stage.wrapUp ? "另外，出修订稿这一段只剩最后几分钟，修订稿不再出新版本：不要再调用 docx.revise，把这次想改的写进最终答复“没有写入修订稿的修改”，然后完成核对与最终答复。" : ""}`,
     };
   }

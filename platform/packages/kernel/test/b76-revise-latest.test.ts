@@ -77,12 +77,15 @@ async function reviseAgent(matterId: string, label: string) {
     assert.equal(r.result?.isError, false, `${name}: ${JSON.stringify(r).slice(0, 800)}`);
     return r.result.structuredContent;
   };
+  /** 不断言成功，原样返回 JSON-RPC 应答（看退回说明用） */
+  const callRaw = async (name: string, args: unknown): Promise<any> =>
+    (await fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: ++seq, method: "tools/call", params: { name, arguments: args } }), dispatcher: agent })).json();
   /** 修订稿（内部版）写成了几版：同一个任务、同一份原件 */
   const versions = () => tk.kernel.db.all<{ version: number }>(`SELECT version FROM artifact_versions WHERE run_id = ? AND kind = 'revision_draft' AND filename LIKE '%（修订稿）.docx'`, [live.rid]).length;
   /** 内核在这个任务里记一条运行事件（模拟分段与收束；顺序号随意，不与别的冲突） */
   let evSeq = 70_000;
   const event = (type: string) => tk.kernel.db.run(`INSERT INTO run_events (run_id, attempt_id, seq, type, payload) VALUES (?,?,?,?,?)`, [live.rid, live.aid, ++evSeq, type, "{}"]);
-  return { live, call, versions, event, close: () => agent.close() };
+  return { live, call, callRaw, versions, event, close: () => agent.close() };
 }
 
 async function newMatter(title: string, extra = "") {
@@ -153,6 +156,16 @@ test("修订稿不重复出版本：amend: {} 与原样重交不重出；同一�
     assert.equal(drop.reason, "drops_written");
     assert.deepEqual(drop.dropped.map((d: any) => d.index), [2, 3]);
     assert.match(drop.note, /用 amend 只写要换、要删、要加的几条/);
+    // 第 76 批真实回归 L-cr4：退回时把还没写入的那一条拼成可照抄的 amend（定位同已写入的第 1 条 → 按序号替换）
+    assert.deepEqual(drop.amend_example, { document_version_id: dv, amend: { replace: [{ index: 1, patch: P1 }] } });
+    assert.match(drop.amend_example_note, /原样改交 amend_example/);
+    assert.equal(a.versions(), 3);
+    // 第 76 批真实回归 L-cr6：写成之后交空清单——退回说明给出 amend 的完整写法与上一次清单的条数
+    const empty = await a.callRaw("docx.revise", { document_version_id: dv, patches: [] });
+    assert.equal(empty.result?.isError, true, JSON.stringify(empty).slice(0, 600));
+    const emptyText = JSON.stringify(empty.result);
+    assert.match(emptyText, /上一次对这份文件提交了 4 条修改，已写成修订稿/);
+    assert.match(emptyText, /\\"amend\\":\{\\"add\\":\[/);
     assert.equal(a.versions(), 3);
     // 序号按最新一版的清单：明说撤掉第 3 条（不是第 1 条的改写，不受上限限制）
     const v4 = await a.call("docx.revise", { document_version_id: dv, amend: { remove: [3] } });
