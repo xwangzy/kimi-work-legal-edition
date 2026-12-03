@@ -379,14 +379,19 @@ const nounOf = (base: string): string => NOUN_TAIL.exec(base)?.[0] ?? base;
 const keyOf = (base: string, year: string): string => (year ? `${nounOf(base)}@${year}` : `${base}@`);
 /** 不带书名号的版本写法：“员工手册（2021版）”。 */
 const UNQUOTED_TAIL = new RegExp(`([\\u4e00-\\u9fa5]{0,2}(?:${DOC_NOUN}))\\s*[（(]\\s*(\\d{4})\\s*年?\\s*(?:版|修订版?)\\s*[）)]`, "g");
-/** 不带书名号的版本写法：“2021版手册”“2021版员工手册”（“2021版规定，……”里的“规定”是动词，不认）。 */
-const UNQUOTED_HEAD = new RegExp(`(?<![0-9])(\\d{4})\\s*年?\\s*(?:版|修订版)\\s*《?([\\u4e00-\\u9fa5]{0,2}?(?:${DOC_NOUN.replace("规定|", "")}))`, "g");
+/**
+ * 不带书名号的版本写法：“2021版手册”“2021版员工手册”（“2021版规定，……”里的“规定”是动词，不认）。
+ * 版本号后面是连词的不认（第 76 批，V39 m25-r3“通知援引2023版及合同第五条”曾被认成“2023年版合同”，2023 年版因此有两个对象、单独的“2023版”认不出）。
+ */
+const UNQUOTED_HEAD = new RegExp(`(?<![0-9])(\\d{4})\\s*年?\\s*(?:版|修订版)\\s*《?((?![及和与或暨、])[\\u4e00-\\u9fa5]{0,2}?(?:${DOC_NOUN.replace("规定|", "")}))`, "g");
 
 interface Obj {
   key: string;
   base: string;
   year: string;
   label: string;
+  /** 有书名号全称（不是“2021版制度”这类泛称）。 */
+  titled: boolean;
 }
 interface Mention {
   obj: Obj;
@@ -439,21 +444,38 @@ function titlesIn(s: string): { base: string; year: string; start: number; end: 
   return out;
 }
 
-/** 全任务的具名对象：书名号里的文件（去掉法律类），以及不带书名号的版本写法；带版本的按版本分开。 */
+/** 泛称名词：“2021版制度”“2021版规定”不是某一份具体文件的名称。 */
+const GENERIC_NOUN = /^(?:制度|规定|规则|办法|细则|规范|须知|规章)$/;
+
+/**
+ * 全任务的具名对象：书名号里的文件（去掉法律类），以及不带书名号的版本写法；带版本的按版本分开。
+ * 返回“写法 key → 对象”：泛称归并后，几个 key 可以指向同一个对象（去重用 new Set(map.values())）。
+ */
 function objectsOf(units: readonly Unit[]): Map<string, Obj> {
   const objs = new Map<string, Obj>();
   const add = (base: string, year: string, titled: boolean): void => {
     const key = keyOf(base, year);
     const label = titled ? (year ? `《${base}（${year}版）》` : `《${base}》`) : `${base}（${year}版）`;
     const cur = objs.get(key);
-    if (!cur) objs.set(key, { key, base, year, label });
-    else if (titled && !cur.label.startsWith("《")) cur.label = label; // 有书名号全称的用全称
+    if (!cur) objs.set(key, { key, base, year, label, titled });
+    else if (titled && !cur.titled) Object.assign(cur, { label, titled: true }); // 有书名号全称的用全称
   };
   for (const u of units) {
     const s = maskQuotes(u.text);
     for (const t of titlesIn(s)) if (normName(t.base).length >= 2 && !LAW_LIKE.test(t.base)) add(t.base, t.year, true);
     for (const m of s.matchAll(UNQUOTED_TAIL)) add(m[1]!, m[2]!, false);
     for (const m of s.matchAll(UNQUOTED_HEAD)) add(m[2]!, m[1]!, false);
+  }
+  // 泛称归并（第 76 批 L-2，V39 m25-r3）：同一年版只有一份具体文件（书名号全称，或手册、合同、协议、章程、守则）时，
+  // 不带书名号的“2021版制度”“2021版规定”说的就是它。m25-r3 核对清单把《员工手册（2021版）》又写成“2021版制度”，
+  // 2021 年版于是有两个对象，单独的“2021版”认不出归属，核对清单里四处“2021版……”的口径一处也没认出来
+  const byYear = new Map<string, Obj[]>();
+  for (const o of objs.values()) if (o.year) byYear.set(o.year, [...(byYear.get(o.year) ?? []), o]);
+  for (const list of byYear.values()) {
+    const generic = (o: Obj): boolean => !o.titled && GENERIC_NOUN.test(nounOf(o.base));
+    const specific = list.filter((o) => !generic(o));
+    if (specific.length !== 1) continue;
+    for (const o of list) if (generic(o)) objs.set(o.key, specific[0]!);
   }
   return objs;
 }
@@ -510,7 +532,26 @@ const NEG_PATTERNS: { re: RegExp; embed?: boolean; clause?: boolean }[] = [
   { re: /不(?:以|把|将)([^。；，]{0,40}?)(?:为|作为|作)[^。；，]{0,10}依据/g, embed: true },
   { re: /(?:不作为|不作|不能作为|不应作为|不宜作为|不得作为|不再作为|并非|不是|不构成)[^。；，]{0,16}依据/g },
   { re: /不再适用|不予适用|不适用|不再援引|不予援引|不再主张/g, clause: true },
+  // 第 76 批（V39 m25-r6 答辩书第（二）2 节第 2 段）：“……直接依据劳动法第二十五条第（二）项，而非以2021版作为现行规章制度”
+  { re: /(?:而非|并非|而不是|不是)(?:以|把|将)([^。；，]{0,40}?)(?:为|作为|作)[^。；，]{0,10}(?:依据|规章制度)/g, embed: true },
 ];
+/** 限定式否定：只否定“独立 / 单独 / 直接 / 唯一 / 主 / 必要”依据——不排除作辅助证据、与法律并用。 */
+const NEG_QUALIFIER = /独立|单独|直接|唯一|主要?依据|首要|必要/;
+/** 把用途限死的说法（“不作为独立依据，仅用于版本沿革核对”）：连辅助用途也排除了，按完全否定算。 */
+const ONLY_FOR = /仅(?:用于|用作|作为|作|供|限于)[^。；]{0,12}?(?:沿革|历史|背景|参考|对照|对比|说明|核对)/;
+/** 明说是主依据、直接依据（强肯定）：同一文件里与任何“不作为依据”并存都是口径不一。 */
+const STRONG_POS = /主依据|主要依据|直接(?:适用的?)?依据|唯一依据/;
+/**
+ * 弱依据用法（第 76 批 L-2，V39 m25-r3）：本身不是“作为依据”，与完全否定（“不作为依据，仅用于版本沿革核对”）并存时口径对不上——
+ *   知悉类：证明目的写“证明……申请人确认阅知2021版员工手册”（只有要以该版为依据，才需要证明员工知悉它）；
+ *   规则类：“调取2021版年休假审批规则……，证明部门负责人同意并非最终批准”（拿该版里的规则去证明事实）。
+ * 说版本沿革、两版对照的句子不认（那正是“仅用于沿革核对”的用法）。
+ */
+const WEAK_NOTICE = /证明[^。；]{0,60}?(?:阅知|知悉|签收|收悉|告知|公示)[^。；，、]{0,4}$/;
+const WEAK_RULE = /^[^。；，]{0,16}?(?:规则|规定|条款|流程)[^。；]{0,12}?[，,]?\s*(?:用以|用于|以|来)?证明/;
+const HISTORY = /沿革|历史|对照|对比|差异|演变|变更情况|修订情况/;
+/** 被动句里的施事（“由2023版前言明确废止”“已被2023版废止”）：否定说的不是它。 */
+const AGENT_LEAD = /(?:由|被)\s*$/;
 /** 作为依据使用（肯定角色）。 */
 const POS_PATTERNS: { re: RegExp; embed?: boolean; after?: boolean; fallback?: boolean }[] = [
   { re: /以([^。；]{0,40}?)为(?:主要|直接|解除)?依据/g, embed: true },
@@ -554,6 +595,7 @@ const HEDGE = /风险|可能|或许|是否|能否|可否|存疑|待核|核实|�
 /** “根据《X》可知 / 显示 / 载明”：把文件当证据看，不是当依据用。 */
 const AS_EVIDENCE = /^[^。；，]{0,30}(?:可知|显示|载明|记载|可见|所示|签收)/;
 
+type Grade = "strong" | "plain" | "weak" | "full" | "qualified";
 interface Role {
   obj: Obj;
   art: string | null;
@@ -561,10 +603,17 @@ interface Role {
   filename: string;
   where: string;
   sentence: string;
+  /**
+   * 第 76 批：肯定的强弱——strong 明说主依据 / 直接依据；plain 一般的依据用法；weak 只是证明知悉、拿其中规则证明事实。
+   * 否定的范围——full 不作依据（或用途限死为沿革、参考）；qualified 只否定“独立 / 直接 / 主”依据。
+   */
+  grade: Grade;
+  /** 表格行：同一行里的两种说法是该行自己在作区分，同文件一致性不比。 */
+  rowKey?: string;
 }
 
-function rolesOf(units: readonly Unit[], objs: readonly Obj[]): Role[] {
-  const byKey = new Map(objs.map((o) => [o.key, o] as const));
+function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[] {
+  const objs = [...new Set(byKey.values())];
   const versionedNouns = new Set(objs.filter((o) => o.year).map((o) => nounOf(o.base)));
   const yearOwner = new Map<string, Obj | null>();
   for (const o of objs) if (o.year) yearOwner.set(o.year, yearOwner.has(o.year) && yearOwner.get(o.year) !== o ? null : o);
@@ -629,10 +678,15 @@ function rolesOf(units: readonly Unit[], objs: readonly Obj[]): Role[] {
         return [a, b];
       };
       const negSpans: [number, number][] = [];
-      const add = (m: Mention, sign: 1 | -1): void => {
+      const add = (m: Mention, sign: 1 | -1, grade: Grade): void => {
         if (sign === -1 && m.art === UNKNOWN) return; // 否定的是“该条”而找不到哪一条：不知道否定范围，不认
-        roles.push({ obj: m.obj, art: m.art === UNKNOWN ? null : m.art, sign, filename: u.filename, where: u.where, sentence: orig });
+        roles.push({ obj: m.obj, art: m.art === UNKNOWN ? null : m.art, sign, filename: u.filename, where: u.where, sentence: orig, grade, ...(u.rowKey ? { rowKey: u.rowKey } : {}) });
       };
+      // 第 76 批：被动句的施事（“由2023版前言明确废止，不再作为……依据”）不是被否定的对象——否定承前时跳过它，
+      // 本句只剩施事时按“本句没写对象”处理（承上句、按行推定）
+      const agents = inSent.filter((m) => AGENT_LEAD.test(masked.slice(Math.max(sen.start, m.start - 2), m.start)));
+      const free = inSent.filter((m) => !agents.includes(m));
+      const senNoAgent = agents.reduce((t, m) => t.slice(0, m.start - sen.start) + " ".repeat(Math.max(0, Math.min(sEnd, m.end) - m.start)) + t.slice(Math.min(sEnd, m.end) - sen.start), sen.text);
       // 否定角色
       if (!HEDGE.test(sen.text)) {
         for (const p of NEG_PATTERNS) {
@@ -640,21 +694,22 @@ function rolesOf(units: readonly Unit[], objs: readonly Obj[]): Role[] {
             const at = sen.start + mm.index!;
             const end = at + mm[0].length;
             negSpans.push([at, end]);
+            const grade: Grade = !NEG_QUALIFIER.test(mm[0]) || ONLY_FOR.test(sen.text) ? "full" : "qualified";
             let bound: Mention[] = [];
             if (p.embed) bound = inSent.filter((m) => m.start >= at && m.start < end);
             if (bound.length === 0 && p.embed && !/^\s*(?:此|其|之|该[^，。；]{0,3}|上述[^，。；]{0,4}|前述[^，。；]{0,4})?\s*$/.test(mm[1] ?? "")) continue;
             if (bound.length === 0) {
               const [ca] = clauseOf(at);
-              const before = inSent.filter((m) => m.end <= at + 1 && (!p.clause || m.start >= ca));
+              const before = free.filter((m) => m.end <= at + 1 && (!p.clause || m.start >= ca));
               if (before.length > 0) bound = [before[before.length - 1]!];
             }
-            if (bound.length === 0 && !p.clause && !p.embed && inSent.length === 0 && !OTHER_REF.test(sen.text)) {
+            if (bound.length === 0 && !p.clause && !p.embed && free.length === 0 && !OTHER_REF.test(senNoAgent)) {
               // 本句没写对象：承上一句的最后一次提及；表格行里只有一个对象时就是它
               const prev = si > 0 ? all.filter((m) => m.start < sen.start && m.start >= sents[si - 1]!.start) : [];
               if (prev.length > 0) bound = [prev[prev.length - 1]!];
               else if (u.rowKey && rowObjs.get(u.rowKey)?.size === 1) bound = [{ obj: [...rowObjs.get(u.rowKey)!][0]!, art: null, start: at, end: at }];
             }
-            for (const b of bound) add(b, -1);
+            for (const b of bound) add(b, -1, grade);
           }
         }
       }
@@ -664,7 +719,10 @@ function rolesOf(units: readonly Unit[], objs: readonly Obj[]): Role[] {
       // 按文书一方定对方的称谓：申请书、起诉状、上诉状里对方是被申请人、被告、被上诉人；答辩书、答辩状里对方是申请人、原告、上诉人
       if (counterpartNarrates(u.filename, sen.text)) return;
       const inNeg = (a: number, b: number): boolean => negSpans.some(([x, y]) => a < y && x < b);
-      const posFound = new Set<Mention>();
+      const posFound = new Map<Mention, Grade>();
+      const found = (m: Mention, g: Grade): void => {
+        if (posFound.get(m) !== "strong") posFound.set(m, g);
+      };
       // 嵌入式短语（“以劳动合同为依据”）里写的是别的东西时，这一段不再交给泛化的“作为……依据”去承前
       const consumed: [number, number][] = [];
       for (const p of POS_PATTERNS) {
@@ -695,16 +753,25 @@ function rolesOf(units: readonly Unit[], objs: readonly Obj[]): Role[] {
             const before = inSent.filter((m) => m.end <= at && at - m.end <= 40);
             bound = before[before.length - 1];
           }
-          if (bound) posFound.add(bound);
+          if (bound) found(bound, STRONG_POS.test(mm[0]) ? "strong" : "plain");
         }
       }
       for (const m of inSent) {
         const lead = masked.slice(Math.max(sen.start, m.start - 6), m.start);
         if (!POS_PREFIX.test(lead) || NEG_LEAD.test(masked.slice(Math.max(sen.start, m.start - 6), m.start).replace(POS_PREFIX, ""))) continue;
         if (inNeg(m.start, m.end) || AS_EVIDENCE.test(masked.slice(m.end, sEnd))) continue;
-        posFound.add(m);
+        found(m, "plain");
       }
-      for (const m of posFound) add(m, 1);
+      // 弱依据用法（第 76 批）：证明知悉该版、拿该版的规则证明事实
+      if (!HISTORY.test(sen.text)) {
+        for (const m of inSent) {
+          if (posFound.has(m) || inNeg(m.start, m.end)) continue;
+          const [ca] = clauseOf(m.start);
+          if (CLAUSE_NEG.test(masked.slice(ca, m.start))) continue;
+          if (WEAK_NOTICE.test(masked.slice(sen.start, m.start)) || WEAK_RULE.test(masked.slice(m.end, sEnd))) posFound.set(m, "weak");
+        }
+      }
+      for (const [m, g] of posFound) add(m, 1, g);
     });
   });
   return roles;
@@ -717,11 +784,26 @@ function compatible(posArt: string | null, negArt: string | null): boolean {
   return posArt.startsWith(negArt) || negArt.startsWith(posArt);
 }
 
-function roleIssues(docs: readonly AmountDoc[]): CrossIssue[] {
+/** 一处依据用法与一处“不作为依据”是否相反：范围对得上；弱用法（证明知悉、拿其中规则证明事实）只与完全否定相反。 */
+const opposes = (p: Role, n: Role): boolean => compatible(p.art, n.art) && (p.grade !== "weak" || n.grade === "full");
+/**
+ * 同一份文件里的一处依据用法与一处“不作为依据”是自相矛盾（第 76 批）：不在同一段、同一表格行（那是该处自己在作区分），
+ * 范围对得上，且明说“主依据 / 直接依据”的与任何否定相反、其余只与完全否定相反（限定式否定可能是与法律并用）。
+ */
+const selfConflict = (p: Role, n: Role): boolean =>
+  p.where !== n.where && !(p.rowKey !== undefined && p.rowKey === n.rowKey) && compatible(p.art, n.art) && (p.grade === "strong" || n.grade === "full");
+
+/** 全任务的对象（去重）与各处角色。 */
+function rolesOfDocs(docs: readonly AmountDoc[]): { objs: Obj[]; roles: Role[] } {
   const units = docs.flatMap(unitsOf);
-  const objs = [...objectsOf(units).values()];
+  const byKey = objectsOf(units);
+  const objs = [...new Set(byKey.values())];
+  return { objs, roles: objs.length === 0 ? [] : rolesOf(units, byKey) };
+}
+
+function roleIssues(docs: readonly AmountDoc[]): CrossIssue[] {
+  const { objs, roles } = rolesOfDocs(docs);
   if (objs.length === 0) return [];
-  const roles = rolesOf(units, objs);
   const issues: CrossIssue[] = [];
   for (const o of objs) {
     const rs = roles.filter((r) => r.obj === o);
@@ -729,13 +811,17 @@ function roleIssues(docs: readonly AmountDoc[]): CrossIssue[] {
     for (const a of files) {
       const mine = rs.filter((r) => r.filename === a);
       // 同一文件内对同一范围两种角色都有：该文件自己在作区分说明（“已废止但行为时有效”、主张与备位分写），这些依据用法不作为依据一方；
-      // 只否定了另一条的（“第8条不作为依据”）不妨碍本文件对第3条的依据用法
+      // 只否定了另一条的（“第8条不作为依据”）不妨碍本文件对第3条的依据用法。
+      // 第 76 批：本文件另一处的否定与这处依据用法自相矛盾的（selfIssues 报的那种，V39 m25-r6 答辩书第 2、3 段），不是在作区分——
+      // 这处依据用法照常与其他成果比（m25-r6 的证据目录、核对清单都写 2021 版不作为现行制度依据）
       const ownNeg = mine.filter((r) => r.sign === -1);
-      const pos = mine.filter((r) => r.sign === 1 && !ownNeg.some((n) => compatible(r.art, n.art)));
+      const pos = mine.filter((r) => r.sign === 1 && (ownNeg.some((n) => selfConflict(r, n)) || !ownNeg.some((n) => compatible(r.art, n.art))));
       if (pos.length === 0) continue;
-      const negs = rs.filter((r) => r.sign === -1 && r.filename !== a && pos.some((p) => compatible(p.art, r.art)));
-      if (negs.length === 0) continue;
-      const p = pos.find((x) => negs.some((n) => compatible(x.art, n.art)))!;
+      const negs0 = rs.filter((r) => r.sign === -1 && r.filename !== a && pos.some((p) => opposes(p, r)));
+      if (negs0.length === 0) continue;
+      // 优先拿真正当依据用的一处；只有弱用法（证明知悉等）的，报为须核
+      const p = pos.find((x) => x.grade !== "weak" && negs0.some((n) => opposes(x, n))) ?? pos.find((x) => negs0.some((n) => opposes(x, n)))!;
+      const negs = negs0.filter((n) => opposes(p, n));
       // 每个文件取一句，至多三句
       const picked: Role[] = [];
       const pickedKeys = new Set<string>();
@@ -752,13 +838,15 @@ function roleIssues(docs: readonly AmountDoc[]): CrossIssue[] {
       // 裁判者两份都看得到，口径相反不是“须核”而是必须改——m25 四次未通过即此（证据目录与答辩书口径相反）；只有内部核对清单不一致的仍为须核
       // 第 65 批真实验收（v39-m25）：只有内部核对清单写“不作为依据”时原为须核，修改轮便把它当可选、没改核对清单那一行，回看判未落实——
       // 核对清单是律师递交前逐项核对的控制件，与要递交的文书口径相反同样会误导律师，作依据的一方是递交文书时一律必须改
-      const filedTogether = isFiled(a);
+      // 第 76 批：只有弱用法（证明目的写“证明申请人阅知2021版手册”）的，机器只能确定两处说法不搭，作须核
+      const filedTogether = isFiled(a) && p.grade !== "weak";
+      const use = p.grade === "weak" ? "在这里被用来证明知悉或拿其中规则证明事实" : "在这里作为依据使用";
       issues.push({
         key: `role|${o.key}|${a}`,
         filename: a,
         where: p.where,
         text: clip(p.sentence),
-        problem: `${label}在这里作为依据使用（“${clip(p.sentence, 80)}”），另一份成果却写它不作为依据：${picked.map((n) => `《${n.filename}》${n.where}“${clip(n.sentence, 80)}”`).join("；")}`,
+        problem: `${label}${use}（“${clip(p.sentence, 80)}”），另一份成果却写它不作为依据：${picked.map((n) => `《${n.filename}》${n.where}“${clip(n.sentence, 80)}”`).join("；")}`,
         fix: `${o.label}在本案里是依据还是只作辅助证据，各份成果须一个口径：按律师确定的口径同步改正文、证据目录与核对清单（确属“主张 + 备位”的，正文写明备位关系）`,
         must: filedTogether,
       });
@@ -768,10 +856,126 @@ function roleIssues(docs: readonly AmountDoc[]): CrossIssue[] {
 }
 
 /** 诊断用：各对象在各文件里被认成的角色（回放判读误报、漏报时看）。 */
-export function explainRoles(docs: readonly AmountDoc[]): { object: string; sign: "依据" | "不作依据"; art: string | null; filename: string; where: string; sentence: string }[] {
-  const units = docs.flatMap(unitsOf);
-  const objs = [...objectsOf(units).values()];
-  return rolesOf(units, objs).map((r) => ({ object: r.obj.label, sign: r.sign === 1 ? "依据" : "不作依据", art: r.art, filename: r.filename, where: r.where, sentence: clip(r.sentence, 100) }));
+export function explainRoles(docs: readonly AmountDoc[]): { object: string; sign: "依据" | "不作依据"; grade: Grade; art: string | null; filename: string; where: string; sentence: string }[] {
+  return rolesOfDocs(docs).roles.map((r) => ({ object: r.obj.label, sign: r.sign === 1 ? "依据" : "不作依据", grade: r.grade, art: r.art, filename: r.filename, where: r.where, sentence: clip(r.sentence, 100) }));
+}
+
+// ───────────────────────── 第 76 批：同一文书内的口径（L-2 / L-6） ─────────────────────────
+/** 律师递交前逐项核对的控制件：自身口径不一同样会误导律师（第 65 批真实验收 v39-m25 的教训）。 */
+const CONTROL_DOC = /核对清单|核对表|提交前核对/;
+
+/**
+ * 同一依据在同一份文书所有出现位置的口径一致（V39 m25-r3、m25-r6 最后两轮都栽在这里，跨交付件核对按设计跳过同一文件）：
+ * 同一份文件里，一处把某版文件当依据用、另一处（另一段、表格另一行）写它不作为依据。比跨文件更严，免得把文件自己作的区分当矛盾：
+ *   - 同一段、同一表格行里的两种说法不比（那是该处自己在作区分：“已废止但行为时有效”“不作直接依据，仅证明知悉”）；
+ *   - 只否定“独立 / 直接 / 主”依据的（限定式否定），只与明说“主依据 / 直接依据”的相反；一般的依据用法不与它相反（可能是与法律并用）；
+ *   - 弱用法（证明知悉、拿其中规则证明事实）只与完全否定（“不作为依据”“仅用于沿革核对”）相反；
+ *   - 备位、转述他方、风险提示、条号不同、法律名称——与跨交付件核对同一套排除。
+ * 递交文书与核对清单里有真正当依据用的一处时为必须改，其余须核。每份文件每个对象一条，列出两边各处原句。
+ */
+function selfIssues(docs: readonly AmountDoc[]): CrossIssue[] {
+  const { objs, roles } = rolesOfDocs(docs);
+  const issues: CrossIssue[] = [];
+  for (const d of docs) {
+    for (const o of objs) {
+      const rs = roles.filter((r) => r.obj === o && r.filename === d.filename);
+      const pos = rs.filter((r) => r.sign === 1);
+      const negs = rs.filter((r) => r.sign === -1);
+      const pairs = pos.flatMap((p) => negs.filter((n) => selfConflict(p, n)).map((n) => [p, n] as const));
+      if (pairs.length === 0) continue;
+      const spots = (list: readonly Role[]): string => {
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const r of list) {
+          if (seen.has(r.where)) continue;
+          seen.add(r.where);
+          out.push(`${r.where}“${clip(r.sentence, 100)}”`);
+        }
+        return out.slice(0, 3).join("；") + (out.length > 3 ? `等 ${out.length} 处` : "");
+      };
+      const posSide = [...new Set(pairs.map(([p]) => p))].sort((a, b) => Number(a.grade === "weak") - Number(b.grade === "weak"));
+      const negSide = [...new Set(pairs.map(([, n]) => n))];
+      const first = posSide[0]!;
+      const realUse = posSide.some((p) => p.grade !== "weak");
+      issues.push({
+        key: `self|${o.key}|${d.filename}`,
+        filename: d.filename,
+        where: first.where,
+        text: clip(first.sentence),
+        problem: `${o.label}在同一份文件里口径不一：${spots(posSide)}——${realUse ? "作为依据使用" : "用来证明知悉或拿其中规则证明事实"}；${spots(negSide)}——却写它不作为依据`,
+        fix: `按律师确定的口径统一本文件各处：确定不作依据的，改掉作依据使用的几处（确属只作辅助证据或备位的写明）；确定作依据的，删改“不作为依据”的说法。其他成果里的同一说法一并核对`,
+        must: realUse && (isFiled(d.filename) || CONTROL_DOC.test(d.filename)),
+      });
+    }
+  }
+  return issues;
+}
+
+/** 证据名称开头的具名文件（“《员工手册（2023版）》摘录及……”→ 手册@2023）；开头不是具名文件的返回 null。 */
+function evidenceHead(name: string): string | null {
+  const s = name.trim();
+  const t = /^《([^《》\n]{1,60})》/.exec(s);
+  if (t) {
+    const p = parseTitle(t[1]!);
+    if (!p.year) p.year = VER_AFTER.exec(s.slice(t[0].length))?.[1] ?? "";
+    if (normName(p.base).length < 2 || LAW_LIKE.test(p.base)) return null;
+    return keyOf(p.base, p.year);
+  }
+  const tail = new RegExp(UNQUOTED_TAIL.source).exec(s);
+  if (tail && tail.index === 0) return keyOf(tail[1]!, tail[2]!);
+  const head = new RegExp(UNQUOTED_HEAD.source).exec(s);
+  if (head && head.index === 0) return keyOf(head[2]!, head[1]!);
+  return null;
+}
+
+/**
+ * 同一份证据目录里两个编号开头是同一份具名文件（V39 m25-r3：证据2“《员工手册（2023版）》及2021版条款对比材料”与
+ * 证据8“《员工手册（2023版）》摘录及企业微信发布、已读记录”）：同一份材料编了两个号，质证时对方会指出重复。
+ * 两处名称里都另写了年份而年份不同的（“劳动合同（2021年）”“劳动合同（2024年续订）”）是不同的文件，不报。机器不能确定是否真重复，作须核。
+ */
+function duplicateEvidenceIssues(docs: readonly AmountDoc[]): CrossIssue[] {
+  const issues: CrossIssue[] = [];
+  for (const d of docs) {
+    for (const c of catalogsOf(d)) {
+      const byHead = new Map<string, { n: number; name: string; where: string }[]>();
+      for (const [n, e] of c.entries) {
+        const h = evidenceHead(e.name);
+        if (h) byHead.set(h, [...(byHead.get(h) ?? []), { n, ...e }]);
+      }
+      for (const [h, list0] of byHead) {
+        if (list0.length < 2) continue;
+        const years = (x: string): string => [...x.matchAll(/(\d{4})\s*年/g)].map((m) => m[1]).sort().join(",");
+        const list = list0.sort((a, b) => a.n - b.n);
+        if (list.every((x) => years(x.name)) && new Set(list.map((x) => years(x.name))).size === list.length) continue;
+        issues.push({
+          key: `evdup|${d.filename}|${c.table}|${h}`,
+          filename: d.filename,
+          where: list[1]!.where,
+          text: clip(list.map((x) => `证据${x.n}：${x.name}`).join("；")),
+          problem: `证据目录里${list.map((x) => `证据${x.n}（“${clip(x.name, 40)}”，${x.where}）`).join("与")}开头是同一份文件，像是同一份材料编了两个号`,
+          fix: `核对是否同一份材料：是的，合并为一个编号（证明目的一并合并，正文引用的编号同步改）；不是的，在名称里写清两份的区别（版本、日期、摘录范围）`,
+          must: false,
+        });
+      }
+    }
+  }
+  return issues;
+}
+
+/** 同一文书内的口径（第 76 批 L-2 / L-6）：同一依据各处口径一致、证据目录不重复编号。必须改的排前面。纯函数。 */
+export function checkDocSelfConsistency(docs: AmountDoc[]): CrossIssue[] {
+  return [...selfIssues(docs), ...duplicateEvidenceIssues(docs)].sort((a, b) => Number(b.must) - Number(a.must));
+}
+
+/** 对本任务最新版成果做同一文书内的口径核对（与金额勾稽取同一批文件）。出错时返回空。 */
+export function runSelfConsistencyIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
+  try {
+    const docs = latestAmountDocs(deps, runId, matterId);
+    if (docs.length < 1) return [];
+    return checkDocSelfConsistency(docs);
+  } catch {
+    return [];
+  }
 }
 
 // ───────────────────────── 入口 ─────────────────────────

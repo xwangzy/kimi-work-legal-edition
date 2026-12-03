@@ -126,7 +126,8 @@ test("V10 第 36 批：paragraph_hint 写“页眉”的修改写进页眉（原
     assert.ok(cmp.includes("页眉"), `对照表单列页眉一行：${cmp.join(" / ")}`);
 
     // 锚点不在页眉里：整体不写，结果附页眉原文供照抄
-    const bad = await call("docx.revise", { document_version_id: doc.document_version_id, patches: [{ ...head, anchor: "云栈软件技术公司" }] });
+    // （第 76 批 L-1：写成修订稿之后只在最新一版上改——更正用 amend；重交完整清单少了已写入的条目会先按 drops_written 退回）
+    const bad = await call("docx.revise", { document_version_id: doc.document_version_id, amend: { replace: [{ index: 2, patch: { ...head, anchor: "云栈软件技术公司" } }] } });
     assert.equal(bad.status, "not_applied");
     assert.equal(bad.conflicts[0].reason, "anchor_not_in_view");
     assert.ok(bad.header_footer_text?.length > 0);

@@ -28,6 +28,7 @@ import type { BlobStore } from "../blobs.ts";
 import { WORKER_ID, type WorkflowContext } from "../queue.ts";
 import { runEventPayloadHash, type LedgerSigner } from "../ledger-signer.ts";
 import { calcResultTexts, invokeTool } from "../tools/registry.ts";
+import { unwrittenRevisions } from "../tools/tools/revise.ts";
 import { buildS1Deliverables, type ToolIdentity } from "./deliverables.ts";
 import { buildS2Deliverables, extractFacts, fileDay, factSubmissions, persistAnchors } from "./casefile.ts";
 import { FACT_LIMITS, submitFacts } from "../services/review-cards.ts";
@@ -41,12 +42,12 @@ import { errFields, slog } from "@zr-legal/safe-log";
 import { runLineage } from "../services/artifact-lineage.ts";
 import { LIVE_ARTIFACT, reviveSuperseded, supersedeEarlierAttempts } from "../services/attempt-supersede.ts";
 import { isMachineFinding, issueKey, machineFindings, MACHINE_FINDINGS_MAX, newIssuesSince, runAmountIssues } from "./amount-reconcile.ts";
-import { docFindings, runDocIssues } from "./doc-reconcile.ts";
+import { docFindings, introducedConflictLine, introducedConflicts, runDocIssues } from "./doc-reconcile.ts";
 import { scrubLocalPaths } from "../services/reply-local-paths.ts";
 import { materialRepealedPromptLine, materialRepealedReviewLines } from "../services/material-repealed.ts";
 import { onDemandMaterialsOf } from "../services/material-reads.ts";
 import { runIsLocal } from "../services/run-ownership.ts";
-import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
+import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, introducedConflictSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
 import { noteTaskFinished, type ActivityContext } from "../services/activity-outbox.ts";
 import { markRunSourcesQuarantined } from "../services/material-removal.ts";
@@ -1087,8 +1088,18 @@ const REDLINE_STAGE_ONE_LINE =
   "审查交出后，系统会接着本会话另给一段时间专门在原件上写修订稿，届时再写。最终答复里写明“建议修订稿随后生成”，不要写成已经生成。";
 /** 出修订稿那一段的工作时限缺省值（不含等待律师确认或回答的时间）。三次真实任务里这一步实际用 3～12 分钟。 */
 export const REDLINE_LIMIT_MS = 25 * 60_000;
+/**
+ * 出修订稿那一段的收束时间（第 76 批 L-1；QB-3：修订稿各重出到第 14 版、这一段超过 25 分钟时限，任务以“部分完成”收尾）：
+ * 时限前最后 5 分钟（时限很短时取五分之一）docx.revise 不再出新版本，把没写入的条目交给助手列进最终答复，留时间做核对与答复。
+ */
+export const REDLINE_WRAPUP_MS = 5 * 60_000;
+export function redlineWrapUpMs(limitMs: number): number {
+  return Math.min(REDLINE_WRAPUP_MS, Math.floor(limitMs / 5));
+}
+/** 出修订稿那一段的计时（只这一段用；用例可替换 now 模拟时间流逝，不影响别处的计时）。 */
+export const redlineClock = { now: (): number => Date.now() };
 /** 出修订稿那一段的事件序号：与工作流固定序号、成果段、独立复核段（9_100+）、宿主事件镜像都不冲突；这一段的宿主事件镜像到 50000+。 */
-const REDLINE_SEQ = { started: 9_060, outcome: 9_061, skipped: 9_062, artifacts: 9_300, mirror: 50_000 } as const;
+const REDLINE_SEQ = { started: 9_060, outcome: 9_061, skipped: 9_062, wrapUp: 9_063, artifacts: 9_300, mirror: 50_000 } as const;
 
 /**
  * 交给独立复核人的委托原话：去掉只对审查那一轮有效的分段指令，换成一句如实的说明
@@ -1101,17 +1112,19 @@ export function goalForReviewer(goalSent: string): string {
 }
 
 /** 出修订稿那一段交给助手的话（接着原会话，不出计划）。纯函数。 */
-export function redlineStagePrompt(limitMs?: number): string {
+export function redlineStagePrompt(limitMs?: number, wrapUpMs?: number): string {
   const mins = limitMs ? Math.max(1, Math.round(limitMs / 60_000)) : 0;
+  const wrapMins = wrapUpMs ? Math.max(1, Math.round(wrapUpMs / 60_000)) : 0;
   return [
     "【出建议修订稿】审查已经交出。现在按律师开始时的选择，在合同原件上写一份建议修订稿（修订痕迹），按方法模板“修订稿”一项办：",
     "1. 用 docx.revise 把“必须修改”“建议修改”两类意见里给出了替换文字的全部写成修订，每处的 comment 写对应意见的标题与一句理由。意见给了替换文字、只是其中的商业数字还要客户确认的，按意见里的建议值写入，comment 里注明“数字待客户确认”，不要因此整条不写；只有分级本身是“可谈”“需客户决定”、或意见没有给出替换文字的才不写。",
     "   写入的文字只用审查意见里的替换文字：不借机改意见以外的地方，不添加意见和材料里没有的事实陈述（例如“双方已协商”“已完成勘测”）。新增或改写的条款与合同其他条款冲突的（例如新增的解除事由与没改的分包、转让条款），一并改掉或在最终答复里提示。",
     "2. 直接正式提交，读返回的改后整段（changes）；有问题的用补交方式（amend）只交要更正的几条，留意返回里被删掉（dropped）和换了定位（retargeted）的条目，不要把全部修改重发。",
+    "   修订稿只在最新一版上改：每补交一次，修订稿、清洁稿、对外版与修改对照表就各多一版——读完 changes 把要更正的攒齐了一次补交，不要一条一条地补；同一处修改写入后这一段里只能再改一次，再改的不会写入（返回 held），确需再改的写进最终答复交律师。",
     "   proposed_text 只写合同条文本身：“原第 X 条不再适用”“删除某某上限”“修改为……”这类给律师看的说明写进 comment，不写进条文。",
     "3. 写完后核对：意见书、问题清单里“已写入修订稿 / 未写入”的说法要与实际写入的一致；写入时文字与意见书里的替换文字不同的（调整了措辞、数字、条号，或补交时改过），把意见书、问题清单对应项的替换文字改成与修订稿实际写入的一致——律师拿意见书对修订稿，两边条文要对得上。不一致的用 docx.edit_draft、xlsx.edit_cells 在原文书上改，不重新生成。",
     "4. 最后完整重写最终答复（它会替换审查那一轮的答复）：保留审查结论，写明修订稿、清洁稿、修改对照表已生成，列出没有写入修订稿的意见及原因。",
-    ...(mins ? [`这一段的工作时限约 ${mins} 分钟：先交出修订稿，再做核对与答复。`] : []),
+    ...(mins ? [`这一段的工作时限约 ${mins} 分钟：先交出修订稿，再做核对与答复。${wrapMins ? `最后约 ${wrapMins} 分钟修订稿不再出新版本（docx.revise 返回 wrap_up）：那时还没写入的修改不要再重试，逐条写进最终答复“没有写入修订稿的修改”，接着完成核对与答复。` : ""}`] : []),
   ].join("\n");
 }
 
@@ -1695,8 +1708,26 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
       : { remaining: [] as string[], partial: false };
   assertNoUnresolved();
   const finalStatus = outcomeStatus === "partial" || missing || redline.partial || reviewed.partial ? RunStatus.partial : RunStatus.succeeded;
-  const finalRemaining = [...remaining, ...(missing ? [missing.note] : []), ...redline.remaining, ...reviewed.remaining];
+  const finalRemaining = [...remaining, ...(missing ? [missing.note] : []), ...redline.remaining, ...reviewed.remaining, ...unwrittenRevisionLines(db, runId)];
   await ctx.step("settle", () => stepSettle(ctx, runId, attemptId, finalStatus, finalRemaining));
+}
+
+/**
+ * 任务结束时还没写进修订稿的修改（第 76 批 L-1）：出修订稿那一段收束时被拦下的、超过时限时还在写的、被退回或只试写没写入的，
+ * 逐份列给律师（助手也被要求写进最终答复；这里不依赖助手照办）。只提示、不改变任务状态。纯查询。
+ */
+export function unwrittenRevisionLines(db: KernelDb, runId: string): string[] {
+  try {
+    return unwrittenRevisions(db, runId).map((u) => {
+      const list = u.items.slice(0, 5).map((x) => `第 ${x.index} 条“${x.anchor}”${x.proposed ? `→“${x.proposed}”` : "（删除）"}`).join("；");
+      const more = u.items.length > 5 ? `等 ${u.items.length} 条` : "";
+      const removed = u.removed > 0 ? `${u.items.length > 0 ? "；另有 " : ""}${u.removed} 条要撤掉的修改仍在修订稿里` : "";
+      const why = u.outcome === "wrap_up" ? "出修订稿那一段最后几分钟不再出新版本" : "最后一次提交没有写成";
+      return `《${u.filename}》${u.version ? `（第 ${u.version} 版）` : ""}之后还有修改没有写进修订稿（${why}）：${list}${more}${removed}——请对照最终答复在 Word 里补改，或发起修改任务`;
+    });
+  } catch {
+    return [];
+  }
 }
 
 /** 本任务已登记的修订稿、清洁稿文件名（在原件上修订的产物）。纯查询。 */
@@ -1738,7 +1769,8 @@ async function runRedlineStage(
       return { status: "no_session", files: [] };
     }
     const limit = ctx.deps.redlineLimitMs ?? REDLINE_LIMIT_MS;
-    const goal = redlineStagePrompt(limit);
+    const wrapUp = redlineWrapUpMs(limit);
+    const goal = redlineStagePrompt(limit, wrapUp);
     // 内核自己写的话，不含当事人信息：登记为担保文字，闸门不从里面“认新名字”
     ctx.deps.vouchKnownOnly?.(runId, goal);
     let taskId: string;
@@ -1749,21 +1781,28 @@ async function runRedlineStage(
       appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.outcome, "redline.outcome", { status: "start_failed", error });
       return { status: "start_failed", files: [], error };
     }
-    appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.started, "redline.started", { agent_task_id: taskId, limit_ms: limit });
-    const t0 = Date.now();
+    appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.started, "redline.started", { agent_task_id: taskId, limit_ms: limit, wrap_up_ms: wrapUp });
+    const t0 = redlineClock.now();
     let deadline = t0 + limit + 60_000;
     let last = t0;
     let cursor = 0;
+    let wrapped = false;
     let poll: Awaited<ReturnType<AgentClient["poll"]>> | null = null;
     try {
       for (;;) {
         await new Promise((res) => setTimeout(res, 800));
         const current = getRun(db, runId);
         if (current.status === RunStatus.cancelled) throw new RunCancelled();
-        const now = Date.now();
+        const now = redlineClock.now();
         if (current.status === RunStatus.waitingApproval || current.status === RunStatus.waitingInput) deadline += now - last;
         last = now;
         if (now > deadline || now > t0 + p.wallMs) break;
+        // 第 76 批 L-1：进入最后几分钟（时限 = deadline 减去 60 秒宽限；等律师的时间已顺延）——记一条事件，
+        // docx.revise 见到它就不再出新版本（返回 wrap_up，把没写入的条目交给助手列进最终答复）
+        if (!wrapped && now >= deadline - 60_000 - wrapUp) {
+          wrapped = true;
+          appendEvent(ctx.deps, runId, attemptId, REDLINE_SEQ.wrapUp, "redline.wrap_up", { elapsed_ms: now - t0, wrap_up_ms: wrapUp });
+        }
         const pr = await agentClient.poll(identity, taskId, cursor);
         cursor = pr.next_cursor;
         for (const ev of pr.events) {
@@ -1777,7 +1816,7 @@ async function runRedlineStage(
     } finally {
       if (!poll) await agentClient.cancel(identity, taskId, "redline stage ended").catch(() => undefined);
     }
-    const seconds = Math.round((Date.now() - t0) / 1000);
+    const seconds = Math.round((redlineClock.now() - t0) / 1000);
     if (!poll || (poll.status !== "succeeded" && poll.status !== "partial")) {
       const status = poll ? String(poll.status) : "timed_out";
       const files = redlineFilesOf(db, runId, run.matter_id);
@@ -2465,7 +2504,7 @@ async function runReviewStage(
     const untouched = (fix.revised ?? revisedSinceFix(db, runId, run.matter_id).versions) === 0;
     // ④ 回看（V18 第 43 批）：复核人只对照最新版文件，核对“必须改”的意见是否真的落到了文件里。起草方自己读不回已生成的文件，
     // 只凭会话记忆写“已改”“最新版已处理”；真实回归 19 单里 3 单的必须改没落到文件而任务记了成功
-    const fu = await ctx.step("independent_review_followup", async (): Promise<{ ok: boolean; items: FollowUpItem[]; fresh?: string[]; error?: string }> => {
+    const fu = await ctx.step("independent_review_followup", async (): Promise<{ ok: boolean; items: FollowUpItem[]; fresh?: string[]; introduced?: string[]; error?: string }> => {
       assertNotCancelled(db, runId);
       const latest = reviewTargets(ctx.deps, runId, run.matter_id, picked.kind, primary);
       if (!latest || latest.docs.length === 0) return { ok: false, items: [], error: "找不到最新版文件" };
@@ -2485,6 +2524,9 @@ async function runReviewStage(
       // 复核时没有、最新版里出现的，列进系统核对结论（旧检查点没有 amountKeys 的不比）
       const freshIssues = review.amountKeys === undefined ? [] : newIssuesSince(review.amountKeys, current).filter((i) => i.kind === "equation");
       const fresh = [...machineFindings(freshIssues, 1).map((f) => `${f.where}：${f.problem}`), ...freshDoc];
+      // 第 76 批 L-3：修改轮改出的相反前提——修改前后两版各跑诉讼请求并用 / 择一规则（D-286），修改后才出现的列为“修改引入冲突”，交律师判断、不改文字
+      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' ORDER BY event_id DESC LIMIT 1`, [runId])?.created_at;
+      const introduced = fixFrom ? introducedConflicts(ctx.deps, runId, run.matter_id, fixFrom).map(introducedConflictLine) : [];
       const machineItems: FollowUpItem[] = mustList.filter(isMachineFinding).map((f) => {
         const open = stillThere.has(f.machine_key ?? "");
         return { no: f.no, verdict: open ? ("open" as const) : ("done" as const), note: open ? "系统重新核对：这处不一致还在最新版文件里" : "系统重新核对：最新版文件里已经一致" };
@@ -2499,10 +2541,11 @@ async function runReviewStage(
           open: items.filter((i) => i.verdict === "open").map((i) => i.no),
           unknown: items.filter((i) => i.verdict === "unknown").map((i) => i.no),
           ...(machineItems.length > 0 ? { machine: machineItems.length } : {}),
+          ...(introduced.length > 0 ? { introduced_conflicts: introduced.length } : {}),
           ...extra,
         });
         // 回看结论接在《独立复核意见》后面，登记为同名文件的新版本（代号形态，下载时还原）
-        const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, true, chain.length - 1) + followUpSection(items), "utf8");
+        const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, true, chain.length - 1) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
         const stored = ctx.deps.blobs.put(buf, run.matter_id);
         db.tx(() =>
           registerArtifact(ctx, run, runId, attemptId, {
@@ -2515,7 +2558,7 @@ async function runReviewStage(
         );
         return items;
       };
-      if (modelMust.length === 0) return { ok: true, items: finish([], { seconds: 0 }), fresh };
+      if (modelMust.length === 0) return { ok: true, items: finish([], { seconds: 0 }), fresh, introduced };
       const messages = followUpMessages({ findings: modelMust, handling, docs, hints: quoteHints(modelMust, docs), laws: reviewLawLines(ctx.deps.lawdb, lawRefs, p.ctxM.asOf), asOf: p.ctxM.asOf, today: localToday() });
       const limit = followUpLimitMs(reviewEffortOf(ctx.deps), ctx.deps.reviewLimitMs ?? REVIEW_LIMIT_MS);
       const nos = modelMust.map((f) => f.no);
@@ -2557,7 +2600,7 @@ async function runReviewStage(
           if (ac.signal.aborted) throw new Error("回看超过时限没有完成");
           if (!text.trim()) throw new Error("回看没有给出结论（模型输出为空）");
           recordToolOperation(db, runId, attemptId, "model", "review_followup", { route: followRoute }, "succeeded");
-          return { ok: true, items: finish(parseFollowUp(text, nos), { seconds: Math.round((Date.now() - t0) / 1000), request_id: st.requestId }), fresh };
+          return { ok: true, items: finish(parseFollowUp(text, nos), { seconds: Math.round((Date.now() - t0) / 1000), request_id: st.requestId }), fresh, introduced };
         } catch (e) {
           recordToolOperation(db, runId, attemptId, "model", "review_followup", { route: followRoute }, "failed");
           const error = String((e as Error)?.message ?? e).slice(0, 200);
@@ -2587,8 +2630,9 @@ async function runReviewStage(
     const open = fu.items.filter((i) => i.verdict === "open").map((i) => i.no);
     const unknown = fu.items.filter((i) => i.verdict === "unknown").map((i) => i.no);
     const fresh = fu.fresh ?? [];
-    // “必须改”没有落到文件里、或修改轮新带进来算式不等：成果里留着已知问题，不记成功
-    if (open.length > 0 || fresh.length > 0) {
+    const introduced = fu.introduced ?? [];
+    // “必须改”没有落到文件里、或修改轮新带进来算式不等、或改出了相反的请求前提：成果里留着已知问题，不记成功
+    if (open.length > 0 || fresh.length > 0 || introduced.length > 0) {
       // 最终答复与回看结论对齐（第 57 批全量验收，庭审提纲一单）：起草方在答复里写“已改……均能定位”，回看核对最新版文件后判第 1 条未落实，
       // 律师在同一页看到“已改”和“未落实”两种相反说法。在最终答复最前面加一段系统核对结论（登记为同名答复的新版本），以它为准
       await ctx.step("independent_review_reply_note", async () => {
@@ -2600,7 +2644,8 @@ async function runReviewStage(
         const notes = fu.items.filter((i) => i.verdict === "open").map((i) => `第 ${i.no} 条${i.note ? `（${i.note}）` : ""}`);
         const openPart = notes.length > 0 ? `修改之后，系统只对照最新版文件又核对了一遍独立复核标为“必须改”的意见，${notes.join("；")}没有落实到文件里。下文“独立复核处理情况”对这几条的说法与文件不一致的，以这段核对结论为准；详见《独立复核意见》末尾的“回看”一节。` : "";
         const freshPart = fresh.length > 0 ? `修改轮之后系统重新核对，发现修改带进来的不一致（算式、期限或文件之间）：${fresh.join("；")}。请核对改正后再使用。` : "";
-        const head = `> **系统核对**：${openPart}${freshPart}\n\n`;
+        const introducedPart = introduced.length > 0 ? `修改引入冲突（交你判断，系统没有改动文字）：对照修改前的版本，这一轮改动后出现了不能并用的请求——${introduced.join("；")}。` : "";
+        const head = `> **系统核对**：${openPart}${freshPart}${introducedPart}\n\n`;
         const stored = ctx.deps.blobs.put(Buffer.concat([Buffer.from(head, "utf8"), ctx.deps.blobs.read(row.storage_uri)]), run.matter_id);
         db.tx(() => registerArtifact(ctx, run, runId, attemptId, { kind: row.kind, filename: row.filename, sha256: stored.sha256, storage_uri: stored.storage_uri, manifest: { stage: "independent_review_followup", note: "最终答复：前面加了回看的核对结论（与文件不一致的说法以核对结论为准）" } }, REVIEW_SEQ.replyNote));
         return { ok: true };
@@ -2609,6 +2654,7 @@ async function runReviewStage(
         remaining: [
           ...(open.length > 0 ? [`独立复核标为必须改的意见里，第 ${open.join("、")} 条没有落实到最新版文件：详见《独立复核意见》末尾的“回看”一节，处理后再使用`] : []),
           ...(fresh.length > 0 ? [`修改轮之后系统重新核对，发现 ${fresh.length} 处修改带进来的不一致（算式、期限或文件之间）：${fresh.slice(0, 3).join("；")}`] : []),
+          ...(introduced.length > 0 ? [`修改引入冲突 ${introduced.length} 处（交你判断，系统没有改动文字）：${introduced.slice(0, 3).join("；")}`] : []),
         ],
         partial: true,
       };

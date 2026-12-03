@@ -942,6 +942,15 @@ export function followUpSection(items: readonly FollowUpItem[]): string {
   return `\n## 回看：必须改的意见是否落到了文件里\n\n修改之后，复核人只对照最新版文件又核对了一遍，不采信起草方的自述。标“未落实”的，处理后再使用。\n\n| 序号 | 结论 | 说明 |\n|---|---|---|\n${rows.join("\n")}\n`;
 }
 
+/**
+ * 回看一节之后的“修改引入冲突”（第 76 批 L-3）：修改前后两版各跑诉讼请求并用 / 择一规则，修改后才出现的列给律师；没有就不写。
+ * 系统不改文字——哪一项该留、要不要写成先位备位由律师定。
+ */
+export function introducedConflictSection(lines: readonly string[]): string {
+  if (lines.length === 0) return "";
+  return `\n## 修改引入冲突（交律师判断）\n\n对照修改轮开始之前的版本，这一轮改动之后出现了不能并用的请求。系统没有改动文字，请律师决定保留哪一项，或写明先位、备位。\n\n${lines.map((l, i) => `${i + 1}. ${l.replace(/\n/g, " ")}`).join("\n")}\n`;
+}
+
 /** 给律师看的复核意见（Markdown，代号形态；下载时还原真名）。 */
 export function reviewNote(title: string, findings: readonly ReviewFinding[], reviewText: string, handedBack: boolean | "suggestions_only" = findings.length > 0, followUpRound = 0): string {
   // 只有真的交回修改时才写“已交回逐条处理”（V16 第 41 批真实回归：意见没认出来、修改轮被跳过，抬头仍写“已交回”）
