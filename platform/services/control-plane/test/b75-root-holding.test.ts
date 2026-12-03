@@ -151,7 +151,7 @@ test("真实接口：两位管理员各一台电脑、律所根只在负责人�
 });
 
 // 读律师端 / 内核源码：云端独立仓库（cloud-repo 导出）里没有这些文件，此条只在 monorepo 跑
-test("源码：内核随登记上报持根（律所根签名、只有份数）；开通同事之间同步前持根电脑须先导出恢复包；控制台客户详情写律所根一行", { skip: existsSync(join(root, "packages/kernel/src/index.ts")) ? false : "云端独立仓库没有客户端源码（只在 monorepo 跑）" }, async () => {
+test("源码：内核随登记上报持根（律所根签名、只有份数）；开通同事之间同步前持根电脑须先导出恢复包；控制台客户详情写律所根一行", { skip: existsSync(join(root, "packages", "kernel", "src", "index.ts")) ? false : "云端独立仓库没有客户端源码（只在 monorepo 跑）" }, async () => {
   const { readFileSync } = await import("node:fs");
   const read = (p: string) => readFileSync(join(root, p), "utf8");
   const k = read("packages/kernel/src/index.ts");
