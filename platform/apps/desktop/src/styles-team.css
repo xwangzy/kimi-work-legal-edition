@@ -88,6 +88,10 @@
 .tm-seat.on { color: var(--status-success-text); font-weight: var(--fw-medium); }
 .btn-link.tm-inline { font-size: var(--fs-caption); color: var(--text-label); }
 .tm-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 第 76 批（N-U11）：成员表“近 30 日在用”——上行在用 / 没用，下行小字最近使用日期 */
+.tm-use { white-space: nowrap; color: var(--text-secondary); }
+.tm-use .tm-use-on { color: var(--text-primary); }
+.tm-use small { display: block; font-size: var(--fs-caption); color: var(--text-secondary); }
 .tm-status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .tm-status-ok .sdot { background: var(--status-success-solid); }
 .tm-status-off .sdot { background: var(--border-strong); }

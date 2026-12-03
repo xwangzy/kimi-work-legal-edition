@@ -464,8 +464,7 @@ const DEEP_KEY = "kwl.chat.deep";
 /**
  * 等回答时的状态（第 48 批；第 51 批统一等待反馈）：Kimi 蓝点呼吸 + 一句话说明现在在做什么 + 已用时间 + 补充说明。
  * 蓝点本身就是“还在动”的信号，不再叠一条不定长进度条（不画假进度，视觉也更干净）；已用时间用全库统一写法 fmtWait。
- * 回答已经开始逐字出现时只留一行“正在撰写回答… 已用时间”，不挡正文。
- * 没有“停止回答”：内核问答接口（chat.send）目前没有取消或中止的方法，不在界面上做一个点了不起作用的按钮。
+ * 回答已经开始逐字出现时只留一行“正在撰写回答… 已用时间”，不挡正文。停止回答在输入框右侧的发送 / 停止按钮与 Esc（第 71 批，见上面 stop）。
  */
 function ChatWait({ pending, now }: { pending: { draft: string; startedAt: number; deep: boolean; control?: ThinkingControl | undefined; phase: ChatPhase; thoughtChars: number }; now: number }) {
   const elapsedMs = Math.max(0, now - pending.startedAt);

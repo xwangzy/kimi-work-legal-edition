@@ -404,6 +404,8 @@ tr.row-link:hover td { background: var(--bg-hover); }
 /* ── 对话框 ── */
 .modal-mask { position: fixed; inset: 0; background: var(--bg-overlay); display: grid; place-items: center; z-index: 50; }
 .modal { background: var(--bg-elevated); border-radius: var(--r-lg); width: min(560px, 92vw); max-height: 88vh; overflow: auto; box-shadow: var(--shadow-lg); }
+/* 第 76 批（N-U9）：没有填写项的弹窗打开时焦点放在弹窗本身（读屏读出标题），不画焦点框 */
+.modal:focus { outline: none; }
 .modal-wide { width: min(760px, 94vw); }
 .modal-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border-subtle); font-weight: var(--fw-strong); }
 .modal-body { padding: 16px 18px; }
@@ -1944,7 +1946,10 @@ button.sidebar-empty:hover { color: var(--text-primary); }
 /* 问答（Chat 模式）：记录在侧栏，主区居中一栏（Kimi Chat 同款），输入框沿用任务输入框的圆角与阴影 */
 .chat { justify-content: center; }
 .chat .chat-main { width: 100%; max-width: 800px; margin: 0 auto; padding: var(--sp-4) var(--sp-5) var(--sp-5); }
-.chat-blank .chat-messages { justify-content: center; }
+/* 第 76 批（U-1）：空白问答页——标题、示例与输入框作为一组在主区垂直居中（Kimi Chat 同款）。原来示例在记录区居中、输入框钉底，中间空出约 300px；
+   发出第一问后恢复记录在上、输入框在底。下方留 12vh 让整组略高于正中；可用高度不够时在 styles-density.css 的两档里收紧 */
+.chat-blank .chat-main { justify-content: center; padding-bottom: 12vh; }
+.chat-blank .chat-messages { flex: 0 1 auto; justify-content: center; padding-bottom: var(--sp-6); }
 .chat-blank .chat-empty { margin-top: 0; }
 
 /* 问答模型选择（第 47 批） */

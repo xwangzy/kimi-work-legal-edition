@@ -3,6 +3,7 @@
  * 这里是管理员看的内容，允许“席位”这类管理用语（律师层另见 lib/workspace.ts）。
  */
 import { dueLabel, teamErrorText, WS_ROLE_LABEL, type WorkspaceRole } from "./workspace.ts";
+import { dayOnly } from "./team-matters.ts";
 
 /** 角色说明（邀请、改角色时写在选项旁）：只写能做什么，不写内部权限名。 */
 export const ROLE_HINT: Readonly<Record<WorkspaceRole, string>> = {
@@ -75,6 +76,9 @@ export interface TeamMemberRow {
   removed?: boolean;
   disabled_kind?: "disabled" | "removed" | "left";
   last_login_at?: string | null;
+  /** 第 75 批（V49）起云端给团队管理员的使用口径：近 30 日有没有在用、最近使用日期（只到日，YYYY-MM-DD）；旧云端没有。 */
+  in_use_30d?: boolean;
+  last_used_on?: string | null;
   created_via?: string | null;
   /** 第 74 批（D-316）：他的电脑最近一次上报的交接计数（云端 member_handover；没上报过为 null；旧云端没有这一项）。 */
   handover?: { sole_owner_matters: number; controller_matters: number; reported_at: string } | null;
@@ -134,6 +138,22 @@ export function memberMenu(a: ReturnType<typeof memberActions>): { key: "assign"
 }
 
 /** 成员行的“电脑”一格：“1 / 3 台”（同时登录 / 上限）。纯函数。 */
+/**
+ * 第 76 批（N-U11）：成员表“近 30 日在用”一列——云端 /v1/firm/members 每行的 in_use_30d / last_used_on（团队管理员只看这个口径，不看逐日与任务数）。
+ * 旧云端没有这两项：退回“最近登录”（last_login_at）；也没有就留空“—”，不报错。纯函数。
+ */
+export function memberUseCell(m: Pick<TeamMemberRow, "in_use_30d" | "last_used_on" | "last_login_at">, now = Date.now()): { text: string; sub: string | null; on: boolean } {
+  if (typeof m.in_use_30d === "boolean") {
+    const last = m.last_used_on ? `最近使用 ${dayOnly(m.last_used_on, now)}` : null;
+    return m.in_use_30d ? { text: "在用", sub: last, on: true } : { text: "近 30 日没用", sub: last, on: false };
+  }
+  return { text: m.last_login_at ? `最近登录 ${dayOnly(m.last_login_at, now)}` : "—", sub: null, on: false };
+}
+/** 这一列的表头：云端给了使用口径叫“近 30 日在用”，旧云端叫“最近登录”。纯函数。 */
+export function memberUseHeader(rows: readonly Pick<TeamMemberRow, "in_use_30d">[]): string {
+  return rows.some((m) => typeof m.in_use_30d === "boolean") ? "近 30 日在用" : "最近登录";
+}
+
 export function devicesCell(d: TeamMemberRow["devices_summary"]): string {
   if (!d) return "—";
   return d.limit ? `${d.signed_in} / ${d.limit} 台` : `${d.signed_in} 台`;
