@@ -10,7 +10,7 @@
  *
  * 秘密（认领凭据、设备私钥、取回的证书）只进按数据库主密钥封装的 keys/ 文件；activation.json / onboarding.json 只有编号、显示名与状态。
  */
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { rm as rmAsync } from "node:fs/promises";
 import { join } from "node:path";
@@ -90,6 +90,8 @@ interface JoinPending {
 }
 
 const ONBOARDING_FILE = "onboarding.json";
+/** 第 76 批（D-351）：别的账号接手这台电脑后，原账号的“等批准”申请移进它自己的工作区（只有本人再登录才取回）。 */
+const PARKED_FILE = "onboarding-parked.json";
 
 function writeJsonAtomic(path: string, value: unknown): void {
   const tmp = `${path}.tmp-${process.pid}`;
@@ -212,6 +214,117 @@ export class OnboardingService {
     return f && f.v === 1 && f.stage === "member_pending" && MEMBER_SLUG_PATTERN.test(f.member_slug) && firmOk && wsOk ? f : null;
   }
 
+  /**
+   * 第 76 批（D-351，对抗式审查 R2-F1）：等批准的申请属于发起它的账号，不属于这台电脑。
+   * 原来申请记录放在数据根下、不分账号：P 在共用电脑上等批准时 Z 登录回自己的档案，P 的申请原样留着；之后这台电脑再进入待激活
+   * （换账号交接没走完、应用被关），激活页显示 P 的姓名与核对码，15 秒定时器取回批准、写 P 的激活记录并重启——下次启动就是“已登录的 P”。
+   * 现在别的账号接手（登录回自己的档案、交接来的新账号）时，把申请移进 P 自己的工作区：不再显示、不再自动取回；P 本人再登录时取回。
+   */
+  private parkPending(p: OnboardingFile, why: string): void {
+    const dir = join(this.root, p.workspace ?? p.firm_slug);
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      renameSync(join(this.root, ONBOARDING_FILE), join(dir, PARKED_FILE));
+    } catch {
+      // 移不动（只读盘等）：宁可丢掉这份申请（P 再登录会重新申请），也不让它留在数据根下被别人自动取回
+      rmSync(join(this.root, ONBOARDING_FILE), { force: true });
+    }
+    this.stop();
+    slog.event("KERNEL_ONB_PARKED", { why });
+  }
+
+  private static sameAccount(p: Pick<OnboardingFile, "tid" | "member_slug">, j: Record<string, any> | null | undefined): boolean {
+    const acc = j?.account ?? {};
+    const tid = String(acc.tid ?? j?.onboarding?.tid ?? "");
+    const slug = String(acc.member_slug ?? j?.onboarding?.member?.slug ?? "");
+    return tid === p.tid && slug === p.member_slug;
+  }
+
+  /**
+   * 第 76 批（D-351）：升级前留下的旧状态——数据根下的申请创建之后，这台电脑上别的档案又被用过（账本 / 档案记录更新过），
+   * 说明申请人早已离开。待激活内核启动时把它移进申请人自己的工作区，不在别人面前自动取回。
+   */
+  private parkIfStale(): void {
+    const p = this.pending();
+    if (!p) return;
+    const since = Date.parse(p.created_at);
+    if (!Number.isFinite(since)) return;
+    const mine = p.workspace ?? p.firm_slug;
+    let names: string[] = [];
+    try {
+      names = readdirSync(this.root, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== mine && e.name !== PENDING_WORKSPACE_SLUG)
+        .map((e) => e.name);
+    } catch {
+      return;
+    }
+    for (const n of names)
+      for (const f of ["ledger.db", "ledger.db-wal", PROFILE_FILE]) {
+        try {
+          if (statSync(join(this.root, n, f)).mtimeMs > since + 60_000) {
+            this.parkPending(p, "stale_boot");
+            return;
+          }
+        } catch {
+          // 没有这个文件
+        }
+      }
+  }
+
+  /**
+   * 第 76 批（D-351）：申请人本人回来登录——取回先前移走的申请，先看管理员是否已批准（批准了就按本人身份打开，不必再批一次），
+   * 还在等就接着等；失效了才撤回并按这次登录重新申请。返回 null = 没有可取回的申请，照常登记。
+   */
+  private async resumeParked(j: Record<string, any>): Promise<Record<string, unknown> | null> {
+    const acc = j.account ?? {};
+    const tid = String(acc.tid ?? "");
+    const slug = String(acc.member_slug ?? "");
+    if (!/^ten_[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(tid) || !MEMBER_SLUG_PATTERN.test(slug) || typeof j.session_token !== "string") return null;
+    if (existsSync(join(this.root, ONBOARDING_FILE))) return null;
+    // 移走时放在申请记录自己的工作区目录里：逐个工作区找属于这个账号的那一份
+    let parked: string | null = null;
+    try {
+      for (const e of readdirSync(this.root, { withFileTypes: true })) {
+        if (!e.isDirectory() || e.name.startsWith(".")) continue;
+        const cand = join(this.root, e.name, PARKED_FILE);
+        if (!existsSync(cand)) continue;
+        const f = readJson<OnboardingFile>(cand);
+        if (f && f.tid === tid && f.member_slug === slug && (f.workspace ?? f.firm_slug) === e.name) {
+          parked = cand;
+          break;
+        }
+      }
+    } catch {
+      return null;
+    }
+    if (!parked) return null;
+    renameSync(parked, join(this.root, ONBOARDING_FILE));
+    const p = this.pending();
+    if (!p) {
+      rmSync(join(this.root, ONBOARDING_FILE), { force: true });
+      return null;
+    }
+    slog.event("KERNEL_ONB_UNPARKED", {});
+    // 先前暂存的会话可能已失效（本人在别处登录过）：换成这次登录的会话
+    const keysDir = this.keysDirFor(p.workspace ?? p.firm_slug);
+    writeAccountSession(keysDir, { token: j.session_token, aid: String(acc.aid ?? ""), email: String(acc.email ?? ""), name: String(p.member_name ?? acc.name ?? ""), tid, role: p.role, ...(maskedPhoneOrNull(acc.phone) ? { phone: String(acc.phone) } : {}) });
+    const view = { account: { email: String(acc.email ?? ""), name: String(p.member_name ?? acc.name ?? ""), role: p.role }, firm: { name: p.firm_name } };
+    let c: Record<string, unknown> | null = null;
+    try {
+      c = await this.doCheck();
+    } catch {
+      c = null;
+    }
+    if (c?.next === "restart") return { ...view, ...c };
+    if (c && (c.last_check === "pending" || c.last_check === "unreachable")) {
+      this.start();
+      return { ...view, kind: "member", next: "wait", member: { name: p.member_name, role: p.role }, check_code: p.check_code, ...(p.via_account ? { via_account: true } : {}) };
+    }
+    // 被拒、过期、核对不过：撤回并清掉，按这次登录重新申请
+    await this.reset();
+    return null;
+  }
+
   /** 第 68 批：暂存与激活后的工作区按目录名（同一律所的另一位成员不与已有档案共用目录）。 */
   private keysDirFor(workspace: string): string {
     const dir = keysDirOf(join(this.root, workspace));
@@ -253,6 +366,9 @@ export class OnboardingService {
     if (h.kind !== "auth") return;
     // 第 72 批（A1 H1）：上一次留下的失败记录已过时——不删的话激活页第一次轮询就报 E2，后台却还在继续登记
     this.dropStaleFailure();
+    // 第 76 批（D-351）：交接来的是另一个账号——数据根下别人的申请先移进申请人自己的工作区（不在新账号面前显示、不被自动取回）
+    const other = this.pending();
+    if (other && !OnboardingService.sameAccount(other, h.auth as Record<string, any>)) this.parkPending(other, "handoff_other");
     // 进行中：激活页据此显示“正在登记这台电脑…”并等结果（登记成功会直接按新身份重启）
     this.handoffResult = { next: "working" };
     let done: (() => void) | null = null;
@@ -286,8 +402,14 @@ export class OnboardingService {
     return { ...j, onboarding: o.json.onboarding ?? onb, account: o.json.account ?? j.account };
   }
 
+  private staleChecked = false;
+
   /** 待批准时定时取结果（每 15 秒；不阻止进程退出）。 */
   start(): void {
+    if (!this.staleChecked) {
+      this.staleChecked = true;
+      this.parkIfStale();
+    }
     if (this.timer) return;
     this.timer = setInterval(() => {
       if (this.pending() && !this.checking) void this.check().catch(() => {});
@@ -897,9 +1019,18 @@ export class OnboardingService {
       } finally {
         slog.event("KERNEL_ONB_STEP", { step: "login", ms: Date.now() - t0 });
       }
+      // 第 76 批（D-351）：本人回来——取回先前因别的账号接手而移走的申请
+      if (!waiting) {
+        const back = await this.resumeParked(j);
+        if (back) return back;
+      }
       if (waiting) {
         const ex = this.switchToExisting(j);
-        if (ex) return ex;
+        if (ex) {
+          // 别的账号登录回自己的档案：等批准的申请移进申请人自己的工作区（原来原样留在数据根下，之后会在别人面前被自动取回）
+          if (!OnboardingService.sameAccount(waiting, j)) this.parkPending(waiting, "switch_existing");
+          return ex;
+        }
         const acc = j.account ?? {};
         // 第 71 批（V45）：同一个账号在等批准时再登录——云端签发新认领时已把原来那次申请撤回（同一账号同一种类只留一份），
         // 原来这里仍报“正在等待批准”，界面上留着一张已作废的核对码、管理员那边却看不到申请（死路）。改为清掉本机作废的暂存，按这次登录重新走一遍

@@ -70,6 +70,9 @@ export const EVENTS = {
   KERNEL_FIRM_NAME_SYNC_FAILED: { level: "warn", fields: {} },
   // 第 68 批（D-294）：同一台电脑上切换账号档案（只记去向种类与失败原因，不记账号与目录名）
   KERNEL_PROFILE_SWITCH: { level: "info", fields: { to: ["existing", "enroll"] } },
+  // 第 76 批（D-351）：别的账号接手时，等批准的申请移进申请人自己的工作区；本人再登录时取回
+  KERNEL_ONB_PARKED: { level: "info", fields: { why: ["switch_existing", "handoff_other", "stale_boot"] } },
+  KERNEL_ONB_UNPARKED: { level: "info", fields: {} },
   KERNEL_PROFILE_WRITE_FAILED: { level: "warn", fields: ERR },
   KERNEL_PROFILE_SESSION_HANDOFF: { level: "info", fields: {} },
   KERNEL_PROFILE_SESSION_HANDOFF_FAILED: { level: "warn", fields: { "reason?": ["mismatch"], ...ERR } },
