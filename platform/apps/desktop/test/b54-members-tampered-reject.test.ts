@@ -14,6 +14,7 @@ test("成员页：被判改动过的入组申请有“拒绝”、没有“批�
   assert.ok(start > 0 && end > start, "核对不通过的分支在");
   const branch = src.slice(start, end);
   assert.match(branch, /这份申请在传送中被改动过，不要批准/);
-  assert.match(branch, /<ConfirmButton label="拒绝"[^>]*onConfirm=\{\(\) => act\(\(\) => members\.reject\(r\.id\), "已拒绝"\)\}/);
+  // 第 76 批第三轮评分 N1-2：拒绝成功即移除该行（经 settle）
+  assert.match(branch, /<ConfirmButton label="拒绝"[^>]*onConfirm=\{\(\) => act\(settle\(r\.id, \(\) => members\.reject\(r\.id\)\), "已拒绝"\)\}/);
   assert.doesNotMatch(branch, /label="批准"|members\.approve/);
 });

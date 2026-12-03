@@ -153,6 +153,8 @@ test("同一账号第二台电脑：设备上限（试用 1 台）→ 调到 2 �
   b = await reboot(b, dirB);
   const st = (await b.invoke("kernel.status")) as any;
   assert.equal(st.member_role, "firm_admin", "同一成员、同一角色");
+  // 第 76 批第四轮评分 9-10：等批准页查到的批准也经同一道核对页（打开前比对团队识别码）
+  assert.equal(st.join_confirm?.firm_check_code, list.firm_check_code);
   assert.equal(st.account.logged_in, true);
   const sync = (await b.invoke("control_plane.sync")) as any;
   assert.equal(sync.report.steps.register, "ok", JSON.stringify(sync.report.steps));

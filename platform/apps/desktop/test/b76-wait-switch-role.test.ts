@@ -34,7 +34,7 @@ test("D-351 补：等批准页“改用别的账号”只打开登录页、不�
   // 顶层：等批准时可切到登录页；Entry 带 waiting（名字 + 返回）
   assert.match(src, /status\.mode === "member_pending" && !switching/);
   assert.match(src, /waiting=\{status\.mode === "member_pending" \? \{ name: status\.member\?\.name \?\? null, onBack: \(\) => setSwitching\(false\) \} : null\}/);
-  assert.match(src, /用别的账号登录不会撤回这个申请：会先问你是否把申请留给他本人。/);
+  assert.match(src, /用别的账号登录不会撤回这个申请：申请留给他本人，他再登录这台电脑时接着用。/, "第四轮 9-11：不承诺“会先问你”（本机已有档案的账号登录时不提问）");
   assert.match(src, /返回等待页/);
   // 邀请码申请照旧：重新输入邀请码 = 撤回
   assert.match(wait, /onReset\(\);\s*onRefresh\(\);\s*\}\}\s*>\s*重新输入邀请码/);

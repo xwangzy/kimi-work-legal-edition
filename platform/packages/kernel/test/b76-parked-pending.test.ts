@@ -118,6 +118,7 @@ test("别人接手后 P 的申请不显示、不自动取回；P 本人回来登
   const back = nextBroadcast(c, "kernel.restart_for_identity");
   const rp = await inv(c, "account.login", { email: "p-b76@example.cn", password: PW });
   assert.equal(rp.next, "restart", JSON.stringify(rp));
+  assert.equal(rp.via_account, true, "账号新电脑入组（界面据此不写“开通”）");
   await back;
   await close(c);
   assert.equal(parkedFiles(dirC).length, 0);
@@ -125,6 +126,13 @@ test("别人接手后 P 的申请不显示、不自动取回；P 本人回来登
   const stP = await inv(c, "kernel.status");
   assert.equal(stP.account.logged_in, true);
   assert.equal(stP.account.email, "p-b76@example.cn");
+  // 第 76 批第四轮评分 9-10：取回已批准的申请（登录路径）后，打开前照样要比对团队识别码——号码与管理员电脑上的一致；点“一致，打开”后清掉
+  const adminCode = (await inv(p, "members.list")).firm_check_code;
+  assert.equal(stP.join_confirm?.firm_check_code, adminCode, JSON.stringify(stP.join_confirm));
+  assert.deepEqual(await inv(c, "onboarding.confirm_join"), { ok: true, cleared: true });
+  assert.equal((await inv(c, "kernel.status")).join_confirm, null);
+  assert.deepEqual(await inv(c, "onboarding.confirm_join"), { ok: true, cleared: false }, "再点一次不报错");
+  assert.ok(c.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'device.join_firm_code_confirmed'`), "记操作记录");
   await close(c);
   await close(p);
 });
@@ -236,6 +244,12 @@ test("第三轮评分 9-4：P 的申请留给本人后 Z 接着用这台电脑�
   assert.equal(hs?.handoff?.next, "restart", `取回已批准的申请：${JSON.stringify(hs)}`);
   assert.equal([...t.joinRequests.values()].length, before, "没有另起新申请（管理员不必再批一次）");
   assert.equal(parkedFiles(dirC).length, 0, "暂存已取回");
+  await close(c);
+  // 第 76 批第四轮评分 9-10：交接路径上内核 300 ms 后就按新身份重启，界面可能来不及显示核对页——标记在新工作区里，重启后照样先核对
+  c = await boot(cloud, dirC, { keySlot: "profile" });
+  const stP3 = await inv(c, "kernel.status");
+  assert.equal(stP3.account.logged_in, true);
+  assert.equal(stP3.join_confirm?.firm_check_code, (await inv(p, "members.list")).firm_check_code, JSON.stringify(stP3.join_confirm));
   await close(c);
   await close(p);
 });

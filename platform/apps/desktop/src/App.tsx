@@ -22,7 +22,7 @@ import { ConnectionsPage } from "./pages/Connections.tsx";
 import { ChatPage } from "./pages/Chat.tsx";
 import { NotOpenPage } from "./pages/NotOpen.tsx";
 import { RemindersPage } from "./pages/Reminders.tsx";
-import { ActivatePage } from "./pages/Activate.tsx";
+import { ActivatePage, JoinFirmCheck } from "./pages/Activate.tsx";
 import { WelcomePage } from "./pages/Welcome.tsx";
 import { ReloginPage } from "./pages/Relogin.tsx";
 import { AuthCard, AuthPage } from "./components/AuthShell.tsx";
@@ -178,7 +178,7 @@ export function nav(path: string): void {
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
   // 首次启动激活（第 13 批）：这台电脑还没有激活时整个应用只显示激活页
-  const [boot, setBoot] = useState<{ onboarding: any; restoredAt?: string | null; login?: { reason: string | null; email: string } | null; firm?: string | null; user?: string | null; firmName?: string | null; memberName?: string | null } | null>(null);
+  const [boot, setBoot] = useState<{ onboarding: any; joinConfirm?: { firm_check_code: string } | null; restoredAt?: string | null; login?: { reason: string | null; email: string } | null; firm?: string | null; user?: string | null; firmName?: string | null; memberName?: string | null } | null>(null);
   // 取不到状态时不当作“已激活”（复核 B13-K01）：首次启动内核较慢，按退避重试（lib/boot-gate.ts）；约两分钟仍取不到才给出说明与“重试”
   const [bootFailed, setBootFailed] = useState(false);
   // 启动等待从何时算起（第 51 批：冷启动显示真实已用时间）；点“重试”重新计时
@@ -207,6 +207,8 @@ export function App() {
             // 第 64 批：重新登录页上称呼“「某所」· 某律师”
             firmName: st?.activation?.firm?.name ?? null,
             memberName: st?.activation?.member?.name ?? null,
+            // 第 76 批第四轮评分 9-10：账号新电脑入组后还没比对团队识别码
+            joinConfirm: st?.join_confirm && typeof st.join_confirm.firm_check_code === "string" ? { firm_check_code: st.join_confirm.firm_check_code } : null,
           });
         })
         .catch(() => {
@@ -304,7 +306,7 @@ export function App() {
   const [searching, setSearching] = useState(false);
   // 开通向导里不响应（面板只在主界面渲染；否则在向导里按过快捷键，进主界面会自己弹出来）
   const onboardingRef = useRef(true);
-  onboardingRef.current = boot === null || !!boot.onboarding || !!login;
+  onboardingRef.current = boot === null || !!boot.onboarding || !!login || !!boot.joinConfirm;
   const routeRef = useRef(route);
   routeRef.current = route;
   useEffect(() => {
@@ -425,6 +427,8 @@ export function App() {
         <AskHost />
       </>
     );
+  // 第 76 批第四轮评分 9-10：账号新电脑经批准入组——先比对团队识别码再打开工作区（等批准页、本人回来取回已批准申请的登录与交接三条路同一道核对）
+  if (boot.joinConfirm) return <JoinFirmCheck code={boot.joinConfirm.firm_check_code} onDone={() => setBoot((b) => (b ? { ...b, joinConfirm: null } : b))} />;
   return (
     <div className="shell">
       {/* 第 64 批：无边框窗口顶部 40px 拖动条（只在桌面端显示；macOS 红绿灯、Windows 窗口控件在其中） */}

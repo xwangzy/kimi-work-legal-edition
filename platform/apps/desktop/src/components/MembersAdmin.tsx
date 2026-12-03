@@ -187,6 +187,8 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
   };
   const codeBox = (code: unknown) => (code ? <p className="confirm-dialog-code" aria-label="入组核对码">{String(code)}</p> : null);
   const rows = requests.filter((r) => !gone.has(r.id));
+  // 第 76 批第四轮评分 N1-6：最后一行处理完、重新读取之前不留一张空表头
+  if (rows.length === 0) return <p className="muted team-empty">没有待确认的电脑。</p>;
   return (
     <>
       <table className="members-table join-table">

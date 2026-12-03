@@ -186,7 +186,8 @@ function StuckRetry({ onRetry }: { onRetry: () => void }) {
 
 /** 等批准时切到登录页的说明（第 76 批，D-351 补）。纯函数。 */
 export function waitingSwitchNote(name: string | null): string {
-  return `这台电脑正在为${name ? `「${name}」` : "一个账号"}等待批准。用别的账号登录不会撤回这个申请：会先问你是否把申请留给他本人。`;
+  // 第 76 批第四轮评分 9-11：本机已有档案的账号登录时不提问、直接把申请留给申请人——不再承诺“会先问你”
+  return `这台电脑正在为${name ? `「${name}」` : "一个账号"}等待批准。用别的账号登录不会撤回这个申请：申请留给他本人，他再登录这台电脑时接着用。`;
 }
 
 export function ActivatePage({ initial, onRefresh, notice = "" }: { initial: Status; onRefresh: () => void; notice?: string }) {
@@ -250,7 +251,8 @@ function authOutcome(onPending: (s: Status) => void, setDone: (t: string) => voi
   return (r: any) => {
     if (r?.next === "restart") {
       // 第 66 批：个人账号的新电脑已由云端直接登记（auto）——不是“开通”，这台电脑的事项与文件与别的电脑各自独立
-      setDone(r.auto ? "这台电脑已登记为你的电脑，正在打开…" : `已为「${r.firm?.name ?? "本所"}」开通，正在打开…`);
+      // 第 76 批第四轮评分 9-10：账号新电脑经批准入组（含本人回来取回已批准的申请）不是“开通”；打开时先到团队识别码核对页（firm_check_code 由 App 按 join_confirm 显示）
+      setDone(r.auto ? "这台电脑已登记为你的电脑，正在打开…" : r.via_account ? "管理员已批准，正在打开…" : `已为「${r.firm?.name ?? "本所"}」开通，正在打开…`);
       // 开通向导：激活后先到“开通的最后一步”（恢复包、试一下、备份位置），再进首页
       void waitForActivated(stuck, LANDING);
     } else if (r?.next === "wait") {
@@ -1093,12 +1095,57 @@ function RestoreFromBackup({ onBack, onDone, onStuck, notice = "" }: { onBack: (
   );
 }
 
+/**
+ * 第 76 批第四轮评分 9-10：账号新电脑经管理员批准入组后，打开工作区前的团队识别码核对（D-186，设备一侧唯一的核对）。
+ * App 按内核 kernel.status.join_confirm 显示（等批准页查到批准、本人回来取回已批准申请的登录与交接两条路都经这里）；点“一致，打开”清掉标记。
+ */
+export function JoinFirmCheck({ code, onDone }: { code: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  return (
+    <Frame>
+      <h1 className="activate-title">已批准，请再核对一次</h1>
+      <p className="activate-lead">请在你原来那台电脑上打开“设置 → 团队 → 团队识别码”，与下面这串数字逐位比对。一致，说明这台电脑加入的确实是本所。</p>
+      <div className="activate-checkcode" aria-label="团队识别码">
+        {code}
+      </div>
+      {err && (
+        <p className="activate-error" role="alert">
+          {err}
+        </p>
+      )}
+      <div className="activate-actions">
+        <button
+          className="btn-primary"
+          autoFocus
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setErr("");
+            void onboarding
+              .confirmJoin()
+              .then(() => {
+                window.location.hash = LANDING;
+                onDone();
+              })
+              .catch((e) => {
+                setErr((e as Error).message);
+                setBusy(false);
+              });
+          }}
+        >
+          {busy ? "正在打开…" : "一致，打开"}
+        </button>
+      </div>
+      <p className="muted activate-foot">对不上：请不要在这台电脑上继续使用，马上联系律所管理员；你也可以在原来那台电脑的“设置 → 账号 → 登录过的电脑”里移除这台电脑。</p>
+    </Frame>
+  );
+}
+
 function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status; onReset: () => void; onSwitch: () => void; onRefresh: () => void }) {
   const [note, setNote] = useState("");
   const [rejected, setRejected] = useState(false);
   const [busy, setBusy] = useState(false);
-  // 账号新电脑批准后（D-186）：先请律师把本所识别码和旧电脑上的比对，再打开
-  const [firmCode, setFirmCode] = useState<string | null>(null);
   const alive = useRef(true);
   const viaAccount = !!status.via_account;
   const opened = (t: string) => {
@@ -1107,19 +1154,16 @@ function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status
     setNote(t);
   };
   const check = async (manual: boolean) => {
-    if (busy || firmCode) return;
+    if (busy) return;
     setBusy(true);
     try {
       const r = await onboarding.check();
       if (!alive.current) return;
       if (r.last_check === "approved") {
-        if (viaAccount && typeof r.firm_check_code === "string") {
-          setFirmCode(r.firm_check_code);
-          setNote("");
-        } else {
-          setNote("管理员已批准，正在打开…");
-          void waitForActivated(opened, LANDING);
-        }
+        // 账号新电脑（D-186）：团队识别码的比对在打开时由核对页（JoinFirmCheck，App 按内核的 join_confirm 显示）统一做——
+        // 第 76 批第四轮评分 9-10：原来只有这里显示，本人回来取回已批准申请的两条路都跳过了
+        setNote("管理员已批准，正在打开…");
+        void waitForActivated(opened, LANDING);
       } else if (r.last_check === "rejected") {
         setRejected(true);
         setNote(r.message ?? "管理员没有批准这次申请");
@@ -1143,34 +1187,6 @@ function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status
     };
   }, []);
   const who = [status.member?.name, status.member?.role ? roleLabel(status.member.role) : null].filter(Boolean).join(" · ");
-  if (firmCode) {
-    return (
-      <Frame>
-        <h1 className="activate-title">已批准，请再核对一次</h1>
-        <p className="activate-lead">请在你原来那台电脑上打开“设置 → 团队 → 团队识别码”，与下面这串数字逐位比对。一致，说明这台电脑加入的确实是本所。</p>
-        <div className="activate-checkcode" aria-label="团队识别码">
-          {firmCode}
-        </div>
-        {note && (
-          <p className="muted" role="status">
-            {note}
-          </p>
-        )}
-        <div className="activate-actions">
-          <button
-            className="btn-primary"
-            onClick={() => {
-              setNote("正在打开…");
-              void waitForActivated(opened, LANDING);
-            }}
-          >
-            一致，打开
-          </button>
-        </div>
-        <p className="muted activate-foot">对不上：请不要在这台电脑上继续使用，马上联系律所管理员；你也可以在原来那台电脑的“设置 → 账号 → 登录过的电脑”里移除这台电脑。</p>
-      </Frame>
-    );
-  }
   return (
     <Frame>
       <h1 className="activate-title">{viaAccount ? "等待批准这台电脑" : "等待管理员批准"}</h1>
@@ -1184,7 +1200,8 @@ function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status
       </p>
       <div className="activate-actions">
         {!rejected && (
-          <button className="btn-primary" autoFocus disabled={busy} onClick={() => void check(true)}>
+          // 第 76 批第四轮评分 9-9：查询期间不禁用（禁用会让焦点掉到 body），用 aria-busy 表示；重复点击由 check() 自己挡住
+          <button className="btn-primary" autoFocus aria-busy={busy} onClick={() => void check(true)}>
             {busy ? "正在查询…" : "现在查一下"}
           </button>
         )}

@@ -42,7 +42,7 @@ import { DeviceShareConfirm } from "./services/device-share.ts";
 import { dropLock, governedKindOf, lockTextOf, noteLock, noteSealedKind, PURGE_AFTER_MS, PURGE_REASONS, purgeAfterOf, readEffectiveLock, readLock, sealedKindOf, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
 import { signedDepartedOf } from "./services/departed.ts";
 import type { DepartedReason } from "@zr-legal/firm-trust";
-import { activationInfo, dropActivationClaim, membersApi, OnboardingService, ONBOARDING_METHODS, readActivationClaim, reconcilePendingRestore, removePendingWorkspace, writeJoinFailure, writePendingActivation } from "./services/onboarding.ts";
+import { activationInfo, clearJoinConfirm, dropActivationClaim, joinConfirmInfo, membersApi, OnboardingService, ONBOARDING_METHODS, readActivationClaim, reconcilePendingRestore, removePendingWorkspace, writeJoinFailure, writePendingActivation } from "./services/onboarding.ts";
 import { FirmGovernance, localDevPolicyBody, firmPolicyInputOf, type FirmPolicyInput } from "./control-plane/governance.ts";
 import { ControlPlaneClient } from "./control-plane/client.ts";
 import { firmBundleBytes, firmRootHeldBytes, parsePublicKeyMap } from "@zr-legal/firm-trust";
@@ -1685,6 +1685,12 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     };
   } else {
     api["onboarding.status"] = () => ({ mode: "activated", activation: activationInfo(config, firm, identity) });
+    // 第 76 批第四轮评分 9-10：账号新电脑入组后，律师在核对页比对团队识别码一致、点“一致，打开”
+    api["onboarding.confirm_join"] = () => {
+      const cleared = clearJoinConfirm(config);
+      if (cleared) appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action: "device.join_firm_code_confirmed", kind: "device", objectId: device.deviceId, matterId: null });
+      return { ok: true, cleared };
+    };
     // 待批准页的轮询与内核自动取回会赛跑：自动取回先拿到批准、内核已按新身份重启时，界面的这次查询照样得到“已批准”并刷新
     api["onboarding.check"] = () => ({ mode: "activated", last_check: "approved" });
   }
@@ -1946,6 +1952,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       // 正式安装包从 content_keys 剔除的开发公钥把数（复核 A-14 余项）
       ...(config.contentKeysRefused > 0 ? { content_keys_refused: config.contentKeysRefused } : {}),
       activation: config.onboarding ? null : activationInfo(config, firm, identity),
+      // 第 76 批第四轮评分 9-10：账号新电脑入组后还没比对团队识别码（界面先显示核对页）
+      join_confirm: joinConfirmInfo(config, firm, identity),
       // 第 68 批：当前账号档案的标识（摘要，不含身份）：界面按它分开本机偏好、切换账号后据此确认已换到新档案
       profile: config.onboarding || !config.activation ? null : { id: profileScopeId(config.activation) },
       // 第 72 批（契约 §7）：当前工作空间是个人还是团队（取自登录 / me 应答；还没取到为 null，界面按旧推断）；

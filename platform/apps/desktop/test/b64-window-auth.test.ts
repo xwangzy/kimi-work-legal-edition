@@ -137,7 +137,8 @@ test("整窗重新登录：标题按原因、可见“你已退出登录”；�
   assert.doesNotMatch(app, /login-banner/);
   // 第 76 批：要不要整页换成重新登录页按 workspaceLockReason（账号要重新登录，或账号已登录而这台电脑等待授权）
   assert.match(app, /const login = lock \?[\s\S]{0,200};\s*setLogin\(login\);\s*setBoot\(\{[\s\S]{0,300}\blogin,/, "登录状态与启动状态同一次渲染生效");
-  assert.match(app, /onboardingRef\.current = boot === null \|\| !!boot\.onboarding \|\| !!login;/, "登录页期间快捷键、搜索、指南不响应");
+  // 第 76 批第四轮评分 9-10：团队识别码核对页期间同样不响应
+  assert.match(app, /onboardingRef\.current = boot === null \|\| !!boot\.onboarding \|\| !!login \|\| !!boot\.joinConfirm;/, "登录页期间快捷键、搜索、指南不响应");
   const relogin = src("src/pages/Relogin.tsx");
   assert.match(relogin, /<AuthPage kind="relogin">/);
   // 第 69 批：缺省预填上次账号的邮箱；“换个账号”或这台电脑已从账号移除时清空预填（登录框按 key 重新挂载）

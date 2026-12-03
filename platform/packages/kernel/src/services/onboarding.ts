@@ -94,6 +94,12 @@ interface JoinPending {
 const ONBOARDING_FILE = "onboarding.json";
 /** 第 76 批（D-351）：别的账号接手这台电脑后，原账号的“等批准”申请移进它自己的工作区（只有本人再登录才取回）。 */
 const PARKED_FILE = "onboarding-parked.json";
+/**
+ * 第 76 批第四轮评分 9-10：账号新电脑经管理员批准入组后，打开工作区前要请律师把团队识别码与原来那台电脑上的逐位比对（D-186，
+ * 设备一侧唯一的核对）。原来只在等批准页自己查到“已批准”时显示；本人回来取回已批准的申请（D-351，登录与交接两条路）时，内核 300 ms 后
+ * 按新身份重启，界面直接进了工作区。现在批准时在新工作区写这个标记，界面启动时见到就先显示核对页，律师点“一致，打开”才清掉——三条路同一道核对。
+ */
+export const JOIN_CONFIRM_FILE = "join-confirm.json";
 
 function writeJsonAtomic(path: string, value: unknown): void {
   const tmp = `${path}.tmp-${process.pid}`;
@@ -1154,6 +1160,8 @@ export class OnboardingService {
       throw new DomainError("provider_unavailable", "收到的批准结果核对不通过，没有采用。请联系管理员重新批准；如反复出现请联系客服", 502);
     }
     writeStagedSecret(join(keysDir, "join-approved.json"), { cert, root_public_key_pem: rootPub, recovery_public_key_pem: fb!.recovery_public_key_pem, keys: st.keys });
+    // 第 76 批第四轮评分 9-10：账号新电脑（没有邀请码本机段可核）——打开前要律师比对团队识别码，标记写进新工作区（重启后界面据此显示核对页）
+    if (p.via_account) writeJsonAtomic(join(this.root, p.workspace ?? p.firm_slug, JOIN_CONFIRM_FILE), { v: 1, join_request_id: p.join_request_id, approved_at: new Date().toISOString() });
     const role = (ROLES.includes(cert.role as Role) ? cert.role : "lawyer") as Role;
     this.writeActivation({ tid: p.tid, firm_slug: p.firm_slug, firm_name: p.firm_name, member_slug: p.member_slug, member_name: p.member_name, role, kind: "member", ...(p.device_id !== expectedJoinDeviceId(p.firm_slug, p.member_slug) ? { device_id: p.device_id } : {}) }, p.workspace ?? p.firm_slug);
     rmSync(pendingPath, { force: true });
@@ -1183,6 +1191,20 @@ export class OnboardingService {
     this.stop();
     return this.status();
   }
+}
+
+/** 第 76 批第四轮评分 9-10：账号新电脑入组后还没比对团队识别码——返回要比对的号码；已比对或不是这种入组返回 null。 */
+export function joinConfirmInfo(config: KernelConfig, firm: FirmIdentityRow, identity: Identity): { firm_check_code: string; firm_name: string | null } | null {
+  if (config.onboarding || !config.activation || !existsSync(join(config.workspaceDir, JOIN_CONFIRM_FILE))) return null;
+  return { firm_check_code: firmCheckCode(identity.tenantId, firm.rootPublicKeyPem), firm_name: config.activation.firm_name ?? null };
+}
+
+/** 律师在核对页点了“一致，打开”：清掉标记（之后不再显示核对页）。返回是否清掉了一份。 */
+export function clearJoinConfirm(config: KernelConfig): boolean {
+  const f = join(config.workspaceDir, JOIN_CONFIRM_FILE);
+  if (!existsSync(f)) return false;
+  rmSync(f, { force: true });
+  return true;
 }
 
 /** 正常模式：律所核对码与激活信息（设置页显示，成员可与管理员核对）。 */

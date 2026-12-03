@@ -1777,6 +1777,8 @@ export const onboarding = {
   status: () => invoke<any>("onboarding.status"),
   redeem: (code: string) => invoke<any>("onboarding.redeem", { code }),
   check: () => invoke<any>("onboarding.check"),
+  /** 第 76 批第四轮评分 9-10：账号新电脑入组后，律师比对团队识别码一致（清掉内核的 join_confirm 标记）。 */
+  confirmJoin: () => invoke<{ ok: true; cleared: boolean }>("onboarding.confirm_join"),
   reset: () => invoke<any>("onboarding.reset"),
   /** 第 66 批（V40）：个人账号新电脑自动登记被风控暂停后，用账号绑定手机号的短信验证码（account.smsSend(phone, "login")）确认再登记。 */
   deviceConfirm: (phone: string, smsCode: string) => invoke<any>("onboarding.device_confirm", { phone, sms_code: smsCode }),

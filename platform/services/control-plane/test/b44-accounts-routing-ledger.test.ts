@@ -176,7 +176,7 @@ test("同一账号第二台电脑：设备上限按套餐（试用 1 台）→ �
   const list = await f.dev.call("GET", "/v1/join-requests", undefined, f.session);
   const pending = list.json.join_requests.find((x: any) => x.id === jr.json.join_request_id);
   assert.equal(pending.via, "account");
-  assert.equal(pending.account.email, "founder2@example.cn");
+  assert.equal(pending.account.email, "f***@example.cn", "第 76 批：管理员列出新电脑申请时邮箱打码（与成员表同一口径）");
   // 批准：律所根签证书 + 公钥包；没有 admin_mac
   const cert2 = issueDeviceCertificate(f.root.privateKeyPem, { certId: "cert_d2", memberId: f.memberId, deviceId: onb.device_id, role: "admin", signPublicKeyPem: k2.signPublicKeyPem, encPublicKeyPem: k2.encPublicKeyPem, issuedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 365 * 86400_000).toISOString() });
   const rec = generateKeyPairSync("x25519").publicKey.export({ type: "spki", format: "pem" }).toString();

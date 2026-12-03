@@ -41,7 +41,7 @@ test("9-6 / 9-7：等批准页“现在查一下”取得焦点；结果行始�
   const src = code("pages/Activate.tsx");
   const wait = src.slice(src.indexOf("function WaitApproval("));
   assert.match(wait, /<p className=\{`activate-note-slot \$\{rejected \? "activate-error" : "muted"\}`\} role="status">\s*\{note\}\s*<\/p>/);
-  assert.match(wait, /<button className="btn-primary" autoFocus disabled=\{busy\} onClick=\{\(\) => void check\(true\)\}>\s*\{busy \? "正在查询…" : "现在查一下"\}/);
+  assert.match(wait, /<button className="btn-primary" autoFocus aria-busy=\{busy\} onClick=\{\(\) => void check\(true\)\}>\s*\{busy \? "正在查询…" : "现在查一下"\}/);
   assert.match(code("styles-auth.css"), /\.activate-note-slot \{ min-height: 1\.6em; margin: 0; \}/);
 });
 
@@ -66,4 +66,28 @@ test("N1-1～N1-5：确认框显示核对码；处理成功即移除该行；角
   // N1-5：结果句可取得焦点，出现即聚焦
   assert.match(src, /<p ref=\{doneRef\} tabIndex=\{-1\} className=\{`join-done is-\$\{done\.tone\}`\} role="status">/);
   assert.match(src, /if \(done\) doneRef\.current\?\.focus\(\);/);
+});
+
+test("第四轮 9-10：团队识别码核对页由 App 按 join_confirm 统一显示（等批准、登录取回、交接取回三条路）；等批准页不再自带；结果句不写“开通”", () => {
+  const app = code("App.tsx");
+  assert.match(app, /joinConfirm: st\?\.join_confirm && typeof st\.join_confirm\.firm_check_code === "string"/);
+  assert.match(app, /if \(boot\.joinConfirm\) return <JoinFirmCheck code=\{boot\.joinConfirm\.firm_check_code\}/);
+  assert.ok(app.indexOf("<ReloginPage") < app.indexOf("<JoinFirmCheck") && app.indexOf("<JoinFirmCheck") < app.indexOf('<div className="shell">'), "先重新登录、再核对、再工作区");
+  const act = code("pages/Activate.tsx");
+  const gate = act.slice(act.indexOf("export function JoinFirmCheck("), act.indexOf("function WaitApproval("));
+  assert.match(gate, /已批准，请再核对一次/);
+  assert.match(gate, /onboarding\s*\.confirmJoin\(\)/, "点“一致，打开”清掉内核标记");
+  assert.match(gate, /对不上：请不要在这台电脑上继续使用/);
+  const wait = act.slice(act.indexOf("function WaitApproval("));
+  assert.doesNotMatch(wait, /已批准，请再核对一次|setFirmCode/, "等批准页不再自带核对页（只留一处）");
+  assert.match(act, /r\.via_account \? "管理员已批准，正在打开…"/);
+  assert.match(code("api.ts"), /confirmJoin: \(\) => invoke<\{ ok: true; cleared: boolean \}>\("onboarding\.confirm_join"\)/);
+});
+
+test("第四轮 9-9 / 9-11 / N1-6：查询中不禁用“现在查一下”；登录页不承诺“会先问你”；最后一行处理完不留空表头", () => {
+  const act = code("pages/Activate.tsx");
+  assert.match(act, /autoFocus aria-busy=\{busy\} onClick=\{\(\) => void check\(true\)\}/);
+  assert.doesNotMatch(act, /会先问你是否把申请留给他本人/);
+  const table = code("components/MembersAdmin.tsx");
+  assert.match(table, /if \(rows\.length === 0\) return <p className="muted team-empty">没有待确认的电脑。<\/p>;/);
 });
