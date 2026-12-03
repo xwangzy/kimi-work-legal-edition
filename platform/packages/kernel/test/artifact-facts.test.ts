@@ -143,8 +143,11 @@ test("第 75 批（D-332）集成走查补：同段同日的另一条事实没�
   let marks = artifactFactMarks(kernel.db, m, text);
   assert.deepEqual(
     marks.map((x) => [x.raw, x.nth, x.status, x.facts.map((f) => f.fact_id)]),
-    [["2026年3月1日", 1, "proposed", [sign, clause]]],
-    "签订已确认、同段第五条未确认 → 这一处“未确认”，两条都列出；第二段只写签订日、句子与两条都不够像 → 不标",
+    [
+      ["2026年3月1日", 1, "proposed", [sign, clause]],
+      ["2026年3月1日", 2, "confirmed", [sign]],
+    ],
+    "签订已确认、同段第五条未确认 → 这一处“未确认”，两条都列出；第二段只写签订日——这一天只有签订那条的原句写过、短句的字落在它原句里（第四轮 P2-2）→ 挂签订那条，已确认",
   );
   await inv("facts.decide", { matter_id: m, fact_id: clause, decision: "confirm" });
   marks = artifactFactMarks(kernel.db, m, text);
@@ -417,14 +420,25 @@ test("第 75 批第三轮复核 R1：答复摘要草稿短行——剩余货款�
   assert.deepEqual([lim.raw, lim.status, lim.unmatched], ["2029 年 4 月 16 日", "proposed", ["2029 年 4 月 16 日"]]);
   // R9：锚（下划线）落在对不上的日期上，不再落在一截文字上
   assert.equal(one("逾期付款违约金：").raw, "2026 年 12 月 3 日");
-  // 只出现在未确认事实里的日期：未确认
-  assert.equal(one("7. 2026 年 6 月 1 日催款").status, "proposed");
+  // 只出现在未确认事实里的日期：未确认，悬停列出写了它的那条事实（第四轮 P2-2：不只说“补上或改正”，免得律师去新增一条）
+  const item7 = one("7. 2026 年 6 月 1 日催款");
+  assert.equal(item7.status, "proposed");
+  assert.ok(item7.facts.some((f) => f.fact_id === "f7"), JSON.stringify(item7.facts.map((f) => f.fact_id)));
+  // 确认事实 7 后：这一行变“已确认事实”，不是角标消失（确认得越多只会越接近“已确认”）
+  const db7 = { all: () => rows.map((r) => (r.fact_id === "f7" ? { ...r, status: "confirmed" } : r)) } as unknown as Parameters<typeof artifactFactMarks>[0];
+  const after7 = artifactFactMarks(db7, "m", text).filter((m) => lines[m.para]!.includes("7. 2026 年 6 月 1 日催款"));
+  assert.deepEqual(after7.map((m) => m.status), ["confirmed"]);
+  assert.ok(artifactFactMarks(db7, "m", text).length >= marks.length, "确认之后角标不减少");
   // R2：文件名里的日期不算具体内容，这一行不标
   assert.deepEqual(byLine("计算明细-产品买卖合同货款-截至2026-12-03.xlsx"), []);
-  // 已确认的条目照旧“已确认”；已确认事实写过同一天、句子又不像哪条事实的（第 1 条）按 D-332 不挂
+  // 已确认的条目照旧“已确认”
   assert.equal(one("8. 2026 年 6 月 10 日回函").status, "confirmed");
   assert.equal(one("6. 2026 年 4 月 20 日付款").status, "confirmed");
-  assert.deepEqual(byLine("1. 2026 年 3 月 1 日合同订立"), []);
+  // 第四轮 P2-3：第 1 条写的是未确认的签约事实（这一天只有事实 1 的原句写过）——标“未确认事实”并列出事实 1，
+  // 不因为已确认的付款期限、异议期条款也发生在 3 月 1 日就不标
+  const item1 = one("1. 2026 年 3 月 1 日合同订立");
+  assert.equal(item1.status, "proposed");
+  assert.deepEqual(item1.facts.map((f) => f.fact_id), ["f1"]);
   // 不能把未确认的写成已确认：凡挂了推算 / 未对上内容的都是“未确认”
   for (const m of marks) if ((m.unmatched ?? []).length > 0) assert.equal(m.status, "proposed");
   // 第几次出现与界面扫描一致：按（写法，第几次）在全文里找得到、且落在所标的那一行

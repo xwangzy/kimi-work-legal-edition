@@ -102,6 +102,11 @@ const STRONG = 0.34;
 const WEAK = 0.15;
 /** 段落写的就是这条事实（第 75 批复评 P0）：事实原句的字二元组 ≥ 1/2 出现在段内，且至少一句 ≥ STRONG。 */
 const PARA = 0.5;
+/**
+ * 第 75 批第四轮复核 P2-2：清单类短行（“7. 2026 年 6 月 1 日催款及 6 月 3 日妥投”）与事实原句整体不够像（< WEAK），
+ * 但这一天只有一条事实的原句写过、且短行去掉日期金额后的字二元组至少这么多落在那条事实原句里——就挂上它。
+ */
+const LIST_BACK = 0.2;
 /** 一处角标悬停里至多列几条事实（状态按全部相关事实算，不受这个上限影响）。 */
 const MAX_FACTS = 6;
 
@@ -201,10 +206,11 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
   const info = new Map(
     rows.map((r) => {
       const cover = keysOf(specificsOf(r.statement));
+      const stated = new Set(cover);
       if (r.occurred_on && DAY.test(r.occurred_on)) for (const k of [`d:${r.occurred_on}`, `ym:${r.occurred_on.slice(0, 7)}`, `md:${r.occurred_on.slice(5)}`]) cover.add(k);
       if (r.amount_yuan !== null && Number.isFinite(r.amount_yuan) && r.amount_yuan > 0) cover.add(`a:${Math.round(r.amount_yuan)}`);
       const explain = new Set([...cover, ...keysOf(specificsOf(r.quote ?? ""))]);
-      return [r.fact_id, { grams: textGrams(r.statement), cover, explain }] as const;
+      return [r.fact_id, { grams: textGrams(r.statement), cover, explain, stated }] as const;
     }),
   );
   const g = (r: Row) => info.get(r.fact_id)!;
@@ -260,6 +266,24 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
       const by = (r: Row) => factOverlap(g(r).grams, sg);
       if (loose) {
         const sum = sp.kind === "amount" && sp.value >= 1_000;
+        // 第 75 批第四轮复核 P2-2 / P2-3：清单短行点名的是某条事实（这一天只有它的原句写过、短行的字落在它原句里）——挂上它：
+        // 悬停列出它，状态随它的确认而变（未确认时是“未确认事实”，确认后是“已确认事实”，不会确认之后角标消失）。
+        // 先于“同日的已确认事实覆盖”判断：清单第 1 条“2026 年 3 月 1 日合同订立及设备数量、价款”写的是未确认的签约事实，
+        // 不能因为已确认的付款期限、异议期条款也发生在这一天就不标
+        if (sp.kind === "date") {
+          const stated = rows.filter((r) => g(r).stated.has(sp.key));
+          const sent = sents.find((s) => sp.at >= s.from && sp.at < s.to);
+          if (stated.length === 1 && sent) {
+            const chars = [...para.slice(sent.from, sent.to)];
+            for (const x of specs) if (x.at < sent.to && x.at + x.raw.length > sent.from) for (let i = Math.max(x.at, sent.from); i < Math.min(x.at + x.raw.length, sent.to); i++) chars[i - sent.from] = " ";
+            const words = [...textGrams(chars.join(""))].filter((t) => /^\p{Script=Han}{2}$/u.test(t));
+            const back = words.length ? words.filter((t) => g(stated[0]!).grams.has(t)).length / words.length : 0;
+            if (back >= LIST_BACK) {
+              if (!related.includes(stated[0]!)) related.push(stated[0]!);
+              continue;
+            }
+          }
+        }
         const speak = rows.filter((r) => g(r).explain.has(sp.key) && (sum || related.includes(r) || by(r) >= WEAK)).sort((a, b) => by(b) - by(a));
         const top = speak[0];
         if (top) {
