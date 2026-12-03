@@ -66,7 +66,8 @@ import { canonicalJson, signAlgOfPublicKey, verifyBytes, verifyDeviceCertificate
 import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
-import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated } from "./ops-customers.ts";
+import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated, usageNeeds } from "./ops-customers.ts";
+import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, customerUsage, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -305,6 +306,11 @@ export interface TenantRecord {
    * 照旧列进签名目录与网关订阅的吊销席位，已签出的旧席位令牌不会因记录移走而重新有效。普通数组（按 ...t 原样落盘）。
    */
   retired_seats?: string[];
+  /**
+   * 第 75 批（V49，A3 §3.6；待拍板 6 的缺省：做标记能力、不预置名单）：内部 / 测试 / 演示 / 评测客户——运营在控制台标记（复核 + 审计）。
+   * 这家的用量照常进账本与计费，但不进任何活跃、激活、留存统计。普通字段（按 ...t 原样落盘），1.9.x 只回滚代码时原样读回、写回、不使用。
+   */
+  internal?: boolean;
 }
 
 /** 第 72 批（契约 §1）：团队邀请。码 16 位（人读格式 XXXX-XXXX-XXXX-XXXX），只在发出时返回一次明文，存 HMAC。 */
@@ -376,6 +382,8 @@ export interface ControlPlaneOptions {
   billing?: unknown;
   /** 用量账本（usage-ledger.ts）：未给出 = 只在内存（开发与测试）。 */
   usageBook?: UsageBook;
+  /** 第 75 批（V49）：活跃索引与使用统计事件（activity.ts，activity_dir）：未给出 = 只在内存（开发与测试）。 */
+  activityBook?: ActivityBook;
   /** API 路由（第 44 批）：首次启动导入的初始上游；网关路由公钥编号（控制台加密上游密钥用的那把，提交的密文须与之相符）。 */
   routing?: { bootstrap?: Parameters<typeof bootstrapRouting>[1]; key_id?: string | null; /** 网关路由公钥（P-256 SPKI，base64）：随 GET /v1/ops/routing 下发给控制台（第 46 批，不再读静态 config.json）。 */ public_key_spki?: string | null };
   /** 邮件通道（找回密码验证码）；没有 = 只能由运营发重置码。 */
@@ -468,6 +476,8 @@ export interface ControlPlane {
   publicKeys: { envelope: Record<string, string>; seat: Record<string, string>; seatFor(aud?: SeatAudience): Record<string, string> };
   /** 用量账本（第 44 批；用例与运维脚本读）。 */
   usageBook: UsageBook;
+  /** 第 75 批（V49）：活跃索引与使用统计事件（用例与运维脚本读）。 */
+  activityBook: ActivityBook;
   /** 立即检查一次首个管理员引导与找回请求（定时器也会做；用例直接调）。 */
   adminTick(): void;
 }
@@ -562,6 +572,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   let routing: RoutingState = bootstrapRouting(now(), routingBootstrap);
   let alerts: AlertRecord[] = [];
   const book = o.usageBook ?? new UsageBook({ now });
+  // 第 75 批（V49，A3 §3.2）：活跃索引——启动时按账本补齐（索引缺失或账本有更早的日子即全量重建）
+  const activity = o.activityBook ?? new ActivityBook({ now });
+  activity.ensureIndex(book);
   const startedAt = iso();
   const routingKeyId = o.routing?.key_id ?? null;
   /** 网关路由公钥（第 46 批：随 GET /v1/ops/routing 下发；指纹 = SPKI 的 SHA-256，4 位一组，供人工核对）。 */
@@ -2103,6 +2116,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const c = clientInfo(client);
     const rec: LoginRecord = { at: iso(), kind, device_id: deviceId, platform: c.platform, version: c.version, net: coarseNet(sourceOf(req)) };
     a.logins = [rec, ...(a.logins ?? [])].slice(0, 20);
+    // 第 75 批（V49，A3 §3.6）：第一次在电脑上登录 / 新电脑自动登记——只写一次（登录记录只留 20 条，上手漏斗要这一步）
+    if (deviceId && !a.milestones?.desktop_first_at) a.milestones = { ...(a.milestones ?? {}), desktop_first_at: rec.at };
     return rec;
   };
   /** 新电脑自动登记的风控：24 小时内已自动登记 3 台（再来就是第 4 台）、或 1 小时内从 3 个以上网段登录——暂停，要短信验证码确认。 */
@@ -2141,6 +2156,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
    */
   const bindSession = (x: SessionRecord, deviceId: string): void => {
     x.device_id = deviceId;
+    // 第 75 批（V49，A3 §3.6）：桌面会话第一次绑到电脑 = 第一次在电脑上登录（创始电脑登记、登录后登记、新电脑自动登记都经这里）；只写一次
+    if (x.kind === "desktop") {
+      const a = accounts.get(x.aid);
+      if (a && !a.milestones?.desktop_first_at) a.milestones = { ...(a.milestones ?? {}), desktop_first_at: iso() };
+    }
     if (x.kind === "desktop") for (const y of sessions.values()) if (y !== x && y.aid === x.aid && y.device_id === deviceId && y.kind === "desktop" && !y.revoked_at) Object.assign(y, { revoked_at: iso(), revoked_reason: "replaced" });
     feedVersion += 1;
   };
@@ -2683,6 +2703,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       created_via: t.created_via ?? "ops",
       // 第 74 批（D-329）：内置“无 AI 额度”套餐（离所工作室没领到试用时）；运营客户列表据此不报“AI 已暂停 / 到期”
       no_ai: isBuiltinPlan(plan.id),
+      // 第 75 批（V49）：内部 / 测试客户（不进活跃、激活、留存统计；计费照常）
+      internal: t.internal === true,
       accounts_required: t.accounts_required === true,
       unit,
       period: { kind: plan.period, key: b.key, start: b.start, resets_at: b.resets_at },
@@ -2746,6 +2768,214 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     out.by_model = strip(out.by_model);
     out.history = strip(out.history);
     return out;
+  };
+  // ─── 第 75 批（V49，A3）：客户活跃与留存——有效使用只认用量账本、价值交付只认律师端事件；登录（L1）与在线（L2）不进活跃 ───
+  const isInternalTid = (tid: string): boolean => tenants.get(tid)?.internal === true;
+  const minIso = (xs: readonly (string | null | undefined)[]): string | null => xs.reduce<string | null>((m, x) => (x && (!m || x < m) ? x : m), null);
+  const maxIso = (xs: readonly (string | null | undefined)[]): string | null => xs.reduce<string | null>((m, x) => (x && (!m || x > m) ? x : m), null);
+  const minNum = (xs: readonly (number | null | undefined)[]): number | null => xs.reduce<number | null>((m, x) => (typeof x === "number" && (m === null || x < m) ? x : m), null);
+  /** 一个成员身份在索引里的键：账号编号，加上成员编号键（账号建立之前、第 44 批之前入组的行按成员编号记） */
+  const memberKeysOfAccount = (a: AccountRecord): string[] => [a.aid, `u:${uidOfAccount(a)}`];
+  const memberDaysOfAccount = (a: AccountRecord): Map<number, DayMark> => mergeDays(memberKeysOfAccount(a).map((k) => activity.daysOf(a.tid, k)));
+  const memberLastOfAccount = (a: AccountRecord): string | null => maxIso(memberKeysOfAccount(a).map((k) => activity.lastOf(a.tid, k)));
+  const sumCounts = (cs: readonly (EventCounts | null)[]): EventCounts | null => {
+    const got = cs.filter((c): c is EventCounts => c !== null);
+    if (!got.length) return null;
+    return got.reduce((s0, c) => ({ started: s0.started + c.started, done_ok: s0.done_ok + c.done_ok, done_other: s0.done_other + c.done_other, approved: s0.approved + c.approved, exported: s0.exported + c.exported, matters_first: s0.matters_first + c.matters_first }));
+  };
+  /** 事件计数（null = 这个成员身份的电脑从没上报过事件：客户端未升级，界面写“—”） */
+  const countsOfKeys = (tid: string, keys: readonly string[], from: number, to: number): EventCounts | null => sumCounts(keys.map((k) => activity.countsOf(tid, k, from, to)));
+  const eventsSinceOfAccount = (a: AccountRecord): number | null => minNum(memberKeysOfAccount(a).map((k) => activity.eventsSinceOf(a.tid, k)));
+  const taskDoneFirstOfAccount = (a: AccountRecord): string | null => minIso(memberKeysOfAccount(a).map((k) => activity.firstTaskDoneOf(a.tid, k)));
+  const deliveryFirstOfAccount = (a: AccountRecord): string | null => minIso(memberKeysOfAccount(a).map((k) => activity.firstDeliveryOf(a.tid, k)));
+  /** 首次在电脑上登录：里程碑（第 75 批起写）→ 登录记录里最早一条带电脑的 → 这个账号最早一台电脑的登记时刻（后两者标“约”） */
+  const desktopFirstOf = (a: AccountRecord): { at: string | null; approx: boolean } => {
+    if (a.milestones?.desktop_first_at) return { at: a.milestones.desktop_first_at, approx: false };
+    const at = minIso([...(a.logins ?? []).filter((x) => x.device_id).map((x) => x.at), ...accountDevices(a).map((d) => d.registered_at)]);
+    return { at, approx: at !== null };
+  };
+  /** 开通时刻（状态里没有专门字段，A3 §1.1）：律所根已登记时取最早一台电脑的登记时刻（近似），没有电脑取建档时刻；未开通为 null */
+  const openedAtOf = (t: TenantRecord): string | null => (t.root_public_key_pem ? (minIso([...t.devices.values()].filter((d) => d.cert.role !== "node").map((d) => d.registered_at)) ?? t.created_at) : null);
+  type MemberAct = { a: AccountRecord; days: Map<number, DayMark>; last: string | null; usage: PersonUsage };
+  type PersonAct = { pr: AccountRecord; ws: AccountRecord[]; days: Map<number, DayMark>; last: string | null; usage: PersonUsage };
+  type CustomerAct = ReturnType<typeof customerUsage> & { keys: string[]; no_account_keys: string[] };
+  type ActSnap = { t0: number; today: number; ledgerSince: number | null; members: Map<string, MemberAct>; persons: Map<string, PersonAct>; customers: Map<string, CustomerAct> };
+  let actMemo: { key: string; at: number; v: ActSnap } | null = null;
+  /**
+   * 读时计算 + 5 分钟缓存（A3 §3.6）：缓存键带索引版本、今天、订阅版本、账号与客户数、内部客户名单——新的有效行 / 新事件 / 标内部 / 换天即失效。
+   * 人 = 主账号（关联账号折叠，A3 §2.1）：平台级按人去重，只并非内部租户的工作空间；成员身份 = 某工作空间里的账号。
+   */
+  const actSnap = (): ActSnap => {
+    const t0 = now();
+    const today = todayNum(t0);
+    const key = `${activity.version}|${today}|${feedVersion}|${accounts.size}|${tenants.size}|${[...tenants.values()].filter((t) => t.internal === true).map((t) => t.tid).join(",")}`;
+    if (actMemo && actMemo.key === key && t0 - actMemo.at < 300_000) return actMemo.v;
+    const ledgerSince = activity.ledgerSince;
+    const members = new Map<string, MemberAct>();
+    for (const a of accounts.values()) {
+      const days = memberDaysOfAccount(a);
+      const last = memberLastOfAccount(a);
+      members.set(a.aid, { a, days, last, usage: personUsage({ days, lastAt: last, registeredAt: a.created_at, desktopFirstAt: desktopFirstOf(a).at, today, ledgerSince, internal: isInternalTid(a.tid) }) });
+    }
+    const linked = new Map<string, AccountRecord[]>();
+    for (const a of accounts.values()) if (a.person && accounts.has(a.person)) linked.set(a.person, [...(linked.get(a.person) ?? []), a]);
+    const persons = new Map<string, PersonAct>();
+    for (const pr of accounts.values()) {
+      if (pr.person && accounts.has(pr.person)) continue;
+      const ws = [pr, ...(linked.get(pr.aid) ?? [])];
+      const live = ws.filter((x) => !isInternalTid(x.tid));
+      const days = mergeDays(live.map((x) => members.get(x.aid)?.days));
+      const last = maxIso(live.map((x) => members.get(x.aid)?.last));
+      persons.set(pr.aid, { pr, ws, days, last, usage: personUsage({ days, lastAt: last, registeredAt: pr.created_at, desktopFirstAt: minIso(ws.map((x) => desktopFirstOf(x).at)), today, ledgerSince, internal: isInternalTid(pr.tid) }) });
+    }
+    const byTenant = new Map<string, AccountRecord[]>();
+    for (const a of accounts.values()) byTenant.set(a.tid, [...(byTenant.get(a.tid) ?? []), a]);
+    const customers = new Map<string, CustomerAct>();
+    for (const t of tenants.values()) {
+      const tAcc = byTenant.get(t.tid) ?? [];
+      const accKeys = new Set(tAcc.flatMap(memberKeysOfAccount));
+      const seated = (uid: string) => ((s0) => !!s0 && !s0.revoked_at)(t.seatsByUser.get(uid));
+      const ms = tAcc.map((a) => ({ days: members.get(a.aid)!.days, seated: seated(uidOfAccount(a)), lastAt: members.get(a.aid)!.last }));
+      // 没有账号的成员（第 44 批之前入组）：按成员编号记，进客户的在用成员数，不进平台人数（A3 §3.2 4）
+      const noAcc = activity.memberKeysOf(t.tid).filter((k) => k.startsWith("u:") && !accKeys.has(k));
+      for (const k of noAcc) ms.push({ days: (activity.daysOf(t.tid, k) as Map<number, DayMark> | undefined) ?? new Map(), seated: seated(k.slice(2)), lastAt: activity.lastOf(t.tid, k) });
+      const keys = [...accKeys, ...noAcc];
+      const since = activity.eventsSinceTenant(t.tid);
+      const c30 = countsOfKeys(t.tid, keys, today - 29, today);
+      const kind = kindOf(t);
+      const own = kind === "personal" ? (tAcc.find((a) => a.status === "active") ?? tAcc[0]) : undefined;
+      customers.set(t.tid, {
+        ...customerUsage({ kind, status: tenantStatus(t), internal: t.internal === true, seats: t.seats, members: ms, personalLabel: own ? (members.get(own.aid)?.usage.label ?? null) : null, openedAt: openedAtOf(t), subscriptionUntil: t.subscription_until, now: t0, tasksDone30: since === null ? null : (c30?.done_ok ?? 0), deliveries30: since === null ? null : (c30 ? c30.approved + c30.exported : 0), eventsSince: since }),
+        keys,
+        no_account_keys: noAcc,
+      });
+    }
+    const v: ActSnap = { t0, today, ledgerSince, members, persons, customers };
+    actMemo = { key, at: t0, v };
+    return v;
+  };
+  const coverageOut = () => ({ ...activity.coverage(), events_since: ((d) => (d === null ? null : dayStr(d)))(activity.eventsSinceAll()) });
+  /** 客户行的 usage（契约 §二：去掉内部用的 opened_days 与键） */
+  const customerUsageOut = (c: CustomerAct): CustomerUsage => {
+    const { keys: _k, no_account_keys: _n, opened_days: _o, ...u } = c;
+    return u;
+  };
+  /** 分组用的人（不含内部租户的人）：激活日、注册日、事件覆盖 */
+  const cohortPersons = (s: ActSnap): CohortPerson[] =>
+    [...s.persons.values()]
+      .filter((p) => !p.usage.internal)
+      .map((p) => {
+        const reg = dayNumOfIso(p.pr.created_at);
+        const live = p.ws.filter((x) => !isInternalTid(x.tid));
+        const td = minIso(live.map(taskDoneFirstOfAccount));
+        return { first: firstLast(p.days).first, reg, approx: s.ledgerSince !== null && reg < s.ledgerSince, days: p.days, taskDoneFirst: td ? dayNumOfIso(td) : null, eventsSince: minNum(live.map(eventsSinceOfAccount)), placeholder: p.pr.pw === null && !p.pr.last_login_at };
+      });
+  /** 运营首页“使用与留存”（A3 §4.2，契约 overview.activity） */
+  const activityOverview = () => {
+    const s = actSnap();
+    const T = s.today;
+    const ps = [...s.persons.values()].filter((p) => !p.usage.internal);
+    const act = (from: number, to: number) => ps.filter((p) => daysIn(p.days, from, to) > 0).length;
+    const weekly = Array.from({ length: 12 }, (_, j) => act(T - 6 - 7 * (11 - j), T - 7 * (11 - j)));
+    const mau = act(T - 29, T);
+    let dauSum = 0;
+    for (let d = T - 29; d <= T; d++) dauSum += ps.filter((p) => p.days.has(d)).length;
+    const cps = cohortPersons(s);
+    const reg = registrationCohorts(cps, T, 12).filter((c) => c.activation_7d && c.activation_7d.den > 0).slice(-4);
+    const actC = activationCohorts(cps, T, 12);
+    const latest = (k: "d1" | "d7" | "d30") => ((c) => (c ? { week: c.week, num: c[k]!.num, den: c[k]!.den } : null))([...actC].reverse().find((c) => c[k] && c[k]!.den > 0));
+    const cus = [...tenants.values()].map((t) => ({ needs: usageNeeds({ usage: s.customers.get(t.tid)!, status: tenantStatus(t), subscription_until: t.subscription_until }, s.t0) }));
+    const n = needsSummary(cus);
+    return {
+      today: dayStr(T),
+      as_of: iso(s.t0),
+      coverage: coverageOut(),
+      wau: { value: weekly[11]!, prev: weekly[10]!, weekly },
+      mau,
+      dau_today: ps.filter((p) => p.days.has(T)).length,
+      dau_mau: mau > 0 ? Math.round((dauSum / 30 / mau) * 10_000) / 10_000 : null,
+      people: { total: ps.length, used_ever: ps.filter((p) => p.days.size > 0).length, never_used: ps.filter((p) => p.days.size === 0).length, not_activated: ps.filter((p) => p.usage.label === "not_activated").length, internal_excluded: s.persons.size - ps.length },
+      activation_7d: reg.length ? { num: reg.reduce((x, c) => x + c.activation_7d!.num, 0), den: reg.reduce((x, c) => x + c.activation_7d!.den, 0), weeks: reg.length, from_week: reg[0]!.week } : null,
+      retention: { d1: latest("d1"), d7: latest("d7"), d30: latest("d30") },
+      needs: { not_activated: n.not_activated, dormant: n.dormant, declining: n.declining, seats_idle: n.seats_idle, renewal_risk: n.renewal_risk },
+    };
+  };
+  /** 人的 usage（列表行）；多工作空间时附各工作空间近 30 日天数 */
+  const personUsageRow = (s: ActSnap, pr: AccountRecord) => {
+    const p = s.persons.get(primaryOf(pr).aid);
+    if (!p) return null;
+    return { ...p.usage, by_workspace: p.ws.length > 1 ? p.ws.map((x) => ({ tid: x.tid, days_30: s.members.get(x.aid)?.usage.days_30 ?? 0, last_effective_at: s.members.get(x.aid)?.last ?? null })) : [] };
+  };
+  /** 人的 usage（详情）：12 周点阵、里程碑、近 30 日事件计数、各工作空间 */
+  const personUsageDetail = (s: ActSnap, pr0: AccountRecord) => {
+    const p = s.persons.get(primaryOf(pr0).aid);
+    if (!p) return null;
+    const T = s.today;
+    const live = p.ws.filter((x) => !isInternalTid(x.tid) || p.usage.internal);
+    const df = p.ws.map(desktopFirstOf).filter((x) => x.at).sort((x, y) => x.at!.localeCompare(y.at!))[0] ?? { at: null, approx: false };
+    const since = minNum(live.map(eventsSinceOfAccount));
+    return {
+      ...p.usage,
+      weekly_days: Array.from({ length: 12 }, (_, j) => blockDays(p.days, T, 11 - j)),
+      milestones: { registered_at: p.pr.created_at, desktop_first_at: df.at, effective_first_at: p.usage.first_effective_at, task_done_first_at: minIso(live.map(taskDoneFirstOfAccount)), delivery_first_at: minIso(live.map(deliveryFirstOfAccount)), approx: [...(df.approx ? ["desktop_first_at"] : []), ...(p.usage.approx_first ? ["effective_first_at"] : [])] },
+      counts_30d: sumCounts(live.map((x) => countsOfKeys(x.tid, memberKeysOfAccount(x), T - 29, T))),
+      events_since: since === null ? null : dayStr(since),
+      by_workspace: p.ws.map((x) => ({ tid: x.tid, name: tenants.get(x.tid)?.name ?? x.tid.replace(/^ten_/, ""), days_30: s.members.get(x.aid)?.usage.days_30 ?? 0, last_effective_at: s.members.get(x.aid)?.last ?? null, label: s.members.get(x.aid)?.usage.label ?? null, internal: isInternalTid(x.tid) })),
+    };
+  };
+  /** 客户详情“成员使用”与上手漏斗（契约 GET /v1/ops/tenants/:tid/activity） */
+  const tenantActivity = (t: TenantRecord, canAcc: boolean) => {
+    const s = actSnap();
+    const T = s.today;
+    const c = s.customers.get(t.tid)!;
+    const tAcc = [...accounts.values()].filter((a) => a.tid === t.tid);
+    const seatedUid = (uid: string) => ((s0) => !!s0 && !s0.revoked_at)(t.seatsByUser.get(uid));
+    const memberOut = (o: { aid: string | null; name: string | null; role: string; status: string; seat: boolean; no_account: boolean; usage: PersonUsage; keys: string[] }) => {
+      const c30 = countsOfKeys(t.tid, o.keys, T - 29, T);
+      const since = minNum(o.keys.map((k) => activity.eventsSinceOf(t.tid, k)));
+      const u = o.usage;
+      return { aid: canAcc ? o.aid : null, name: canAcc ? o.name : null, role: o.role, status: o.status, seat: o.seat, no_account: o.no_account, label: u.label, tone: u.tone, long_inactive: u.long_inactive, qa_only: u.qa_only, not_activated_kind: u.not_activated_kind, days_7: u.days_7, days_30: u.days_30, weeks4: u.weeks4, last_effective_at: u.last_effective_at, tasks_started_30d: c30 ? c30.started : null, tasks_done_30d: c30 ? c30.done_ok : null, deliveries_30d: c30 ? c30.approved + c30.exported : null, events_since: since === null ? null : dayStr(since) };
+    };
+    const members = [
+      ...tAcc.map((a) => memberOut({ aid: a.aid, name: a.name, role: a.role, status: a.status, seat: seatedUid(uidOfAccount(a)), no_account: false, usage: s.members.get(a.aid)!.usage, keys: memberKeysOfAccount(a) })),
+      ...c.no_account_keys.map((k) => {
+        const days = activity.daysOf(t.tid, k) ?? new Map<number, DayMark>();
+        return memberOut({ aid: null, name: null, role: "lawyer", status: "active", seat: seatedUid(k.slice(2)), no_account: true, usage: personUsage({ days, lastAt: activity.lastOf(t.tid, k), registeredAt: t.created_at, desktopFirstAt: null, today: T, ledgerSince: s.ledgerSince, internal: t.internal === true }), keys: [k] });
+      }),
+    ];
+    const kind = kindOf(t);
+    const seatedActive = (from: number) => tAcc.filter((a) => seatedUid(uidOfAccount(a)) && daysIn(s.members.get(a.aid)!.days, from, T) > 0).length + c.no_account_keys.filter((k) => seatedUid(k.slice(2)) && daysIn(activity.daysOf(t.tid, k), from, T) > 0).length;
+    const opened = c.opened_at;
+    let funnel = null;
+    if (opened && T - dayNumOfIso(opened) <= 30) {
+      const admins = kind === "personal" ? tAcc : tAcc.filter((a) => a.role === "admin");
+      const all = mergeDays(tAcc.map((a) => s.members.get(a.aid)!.days));
+      const f0 = firstLast(all).first;
+      const back = f0 === null ? null : [...all.keys()].filter((d) => d >= f0 + 7).sort((x, y) => x - y)[0];
+      const step = { opened_at: opened, admin_desktop_first_at: minIso(admins.map((a) => desktopFirstOf(a).at)), effective_first_at: c.first_effective_at, task_done_first_at: minIso(tAcc.map(taskDoneFirstOfAccount)), second_week_return_at: back === undefined || back === null ? null : (all.get(back)?.at ?? null) };
+      const stuck = !step.admin_desktop_first_at ? "desktop" : !step.effective_first_at ? "effective" : !step.task_done_first_at ? "task" : !step.second_week_return_at && f0 !== null && T - f0 >= 14 ? "second_week" : null;
+      funnel = { ...step, stuck };
+    }
+    return {
+      today: dayStr(T),
+      as_of: iso(s.t0),
+      coverage: { ledger_since: activity.coverage().ledger_since, events_since: c.events_since },
+      internal: t.internal === true,
+      kind,
+      usage: customerUsageOut(c),
+      seat_use: kind === "team" ? { seats: t.seats, assigned: [...t.seatsByUser.values()].filter((x) => !x.revoked_at).length, active_7d: seatedActive(T - 6), active_30d: c.active_seated_30d, ratio: c.seat_use_ratio } : null,
+      weekly_active: c.weekly_active,
+      funnel,
+      members,
+      hidden: canAcc ? [] : ["accounts"],
+    };
+  };
+  /** 团队管理员看到的成员使用（待拍板 3 的缺省：只看“近 30 日在用 / 最近使用日期（只到日）”，不看逐日与任务数） */
+  const firmMemberUse = (x: AccountRecord) => {
+    const days = memberDaysOfAccount(x);
+    const T = todayNum(now());
+    const last = firstLast(days).last;
+    return { in_use_30d: daysIn(days, T - 29, T) > 0, last_used_on: last === null ? null : dayStr(last) };
   };
   const billRow = (t: TenantRecord, month: string) => {
     const plan = planFor(t);
@@ -3109,17 +3339,24 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const byModel = new Map<string, Agg>();
     for (const t of tenants.values()) for (const [alias, a] of book.group("model", t.tid, b.fromDay, b.toDay)) addAgg(byModel.get(alias) ?? (byModel.set(alias, emptyAgg()), byModel.get(alias)!), a);
     const allTok = [...byModel.values()].reduce((s2, a) => s2 + a.tokens_in + a.tokens_out, 0);
+    // 第 75 批（V49，A3 §1.2、§4.2）：“7 日活跃身份”原来是 7 天内登录过、“电脑 7 日活跃”是客户端进程在跑——都不是使用。
+    // accounts.active_7d 改为近 7 日有效使用的人数（= WAU，按人；键名不变，见契约变更）；devices.active_7d 语义不变（在线），另标口径
+    const activity0 = activityOverview();
+    const snap0 = actSnap();
+    const peopleLive = [...snap0.persons.values()].filter((p) => !p.usage.internal);
     return {
       generated_at: iso(),
+      activity: activity0,
       period: { kind: "month", key: b.key, start: b.start, resets_at: b.resets_at },
       // 有用量却全部未定价：显示“未定价”（null），不显示 0
       totals: { requests: sum.requests, tokens_in: sum.tokens_in, tokens_cached: sum.tokens_cached, tokens_out: sum.tokens_out, value_cny: sum.unpriced && !sum.value_micro ? null : cny(sum.value_micro), cost_cny: sum.uncosted && !sum.cost_micro ? null : cny(sum.cost_micro), revenue_cny: revenue, margin_cny: revenue === null || (sum.uncosted && !sum.cost_micro) ? null : Math.round((revenue - cny(sum.cost_micro)) * 100) / 100, errors: sum.errors, estimated_rows: sum.estimated, unpriced_rows: sum.unpriced, tokens_cache_write: sum.tokens_cache_write ?? 0, pending_reconcile: sum.pending ?? 0, est_value_cny: cny(sum.est_value_micro ?? 0), est_cost_cny: cny(sum.est_cost_micro ?? 0) },
-      accounts: { total: allAcc.length, active_7d: allAcc.filter((a) => a.last_login_at && a.last_login_at >= since7).length, new_7d: allAcc.filter((a) => a.created_at >= since7).length, disabled: allAcc.filter((a) => a.status === "disabled").length },
+      accounts: { total: allAcc.length, active_7d: activity0.wau.value, active_7d_basis: "effective_use", never_used: activity0.people.never_used, logged_in_7d: allAcc.filter((a) => a.last_login_at && a.last_login_at >= since7).length, new_7d: allAcc.filter((a) => a.created_at >= since7).length, disabled: allAcc.filter((a) => a.status === "disabled").length },
       tenants: { total: tenants.size, active: [...tenants.values()].filter((t) => tenantStatus(t) === "active").length, pending: [...tenants.values()].filter((t) => tenantStatus(t) === "pending").length, expiring_30d: [...tenants.values()].filter((t) => Date.parse(t.subscription_until) > now() && Date.parse(t.subscription_until) < now() + 30 * DAY_MS).length },
-      devices: { total: allDev.length, active_7d: allDev.filter((d) => d.last_seen_on && d.last_seen_on >= dayOf(now() - 7 * DAY_MS)).length, flagged: allDev.filter((d) => d.flags.length > 0).length },
+      devices: { total: allDev.length, active_7d: allDev.filter((d) => d.last_seen_on && d.last_seen_on >= dayOf(now() - 7 * DAY_MS)).length, active_7d_basis: "online", flagged: allDev.filter((d) => d.flags.length > 0).length },
       daily: lastDays(days).map((day) => {
         const a = daily.get(day) ?? emptyAgg();
-        return { day, requests: a.requests, tokens: a.tokens_in + a.tokens_out, value_cny: cny(a.value_micro), cost_cny: cny(a.cost_micro), errors: a.errors };
+        // 第 75 批：active_people = 那天有效使用的人数（DAU，按人、不含内部客户），与用量同一时间轴
+        return { day, requests: a.requests, tokens: a.tokens_in + a.tokens_out, value_cny: cny(a.value_micro), cost_cny: cny(a.cost_micro), errors: a.errors, active_people: peopleLive.filter((p) => p.days.has(dayNum(day))).length };
       }),
       by_model: [...byModel].map(([alias, a]) => ({ alias, label: modelLabel(alias), requests: a.requests, tokens: a.tokens_in + a.tokens_out, value_cny: cny(a.value_micro), share: ratio(a.tokens_in + a.tokens_out, allTok) })).sort((x, y) => y.tokens - x.tokens),
       attention: alerts.filter((x) => !x.acked_at).slice(0, 20).map(alertView),
@@ -3506,8 +3743,24 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         let list = [...accounts.values()].filter((a) => !a.person).sort((x, y) => y.created_at.localeCompare(x.created_at) || x.aid.localeCompare(y.aid));
         if (q)
           list = list.filter((a) => a.name.toLowerCase().includes(q) || (a.email ?? "").includes(q) || (qPhoneMac !== null && a.phone?.mac === qPhoneMac) || (!!a.phone && a.phone.masked.startsWith(q)) || workspacesOf(a).some((x) => (tenants.get(x.tid)?.name ?? x.tid).toLowerCase().includes(q)));
-        const rows = list.slice((page - 1) * per, page * per).map(personRow);
-        return { people: rows, total: list.length, page, pages: Math.max(1, Math.ceil(list.length / per)) };
+        // 第 75 批（V49，A3 §4.4）：“最近使用”（有效使用）取代“最近登录”——缺省按最近使用倒序、从未使用的排最后（其间按注册新→旧）；
+        // usage 筛选：未激活 / 新激活 / 习惯形成 / 偶尔使用 / 下滑 / 沉睡 / 只用问答；计数按搜索之后、使用筛选之前
+        const snap = actSnap();
+        const pu = (a: AccountRecord) => snap.persons.get(a.aid)?.usage ?? null;
+        const USAGE_FILTERS = ["not_activated", "new", "habit", "occasional", "declining", "dormant", "qa_only"] as const;
+        const hit = (a: AccountRecord, k: string) => ((u) => !!u && (k === "qa_only" ? u.qa_only : u.label === k))(pu(a));
+        const usageCounts: Record<string, number> = { all: list.length };
+        for (const k of USAGE_FILTERS) usageCounts[k] = list.filter((a) => hit(a, k)).length;
+        const uf = qs.get("usage");
+        if (uf !== null && uf !== "" && uf !== "all") {
+          if (!(USAGE_FILTERS as readonly string[]).includes(uf)) throw new CpError(400, "usage_filter_invalid", "usage 须为 not_activated / new / habit / occasional / declining / dormant / qa_only");
+          list = list.filter((a) => hit(a, uf));
+        }
+        const sort = qs.get("sort") ?? "last_effective_at";
+        if (sort !== "last_effective_at" && sort !== "created_at") throw new CpError(400, "sort_invalid", "sort 须为 last_effective_at 或 created_at");
+        if (sort === "last_effective_at") list = [...list].sort((x, y) => ((lx, ly) => (lx && ly ? ly.localeCompare(lx) : lx ? -1 : ly ? 1 : 0))(pu(x)?.last_effective_at ?? null, pu(y)?.last_effective_at ?? null) || y.created_at.localeCompare(x.created_at) || x.aid.localeCompare(y.aid));
+        const rows = list.slice((page - 1) * per, page * per).map((a) => ({ ...personRow(a), usage: personUsageRow(snap, a) }));
+        return { people: rows, total: list.length, page, pages: Math.max(1, Math.ceil(list.length / per)), usage_counts: usageCounts, coverage: coverageOut(), sort };
       }, "account.read");
     const pm2 = /^\/v1\/ops\/people\/(acc_[A-Za-z0-9_-]{16})$/.exec(p);
     if (method === "GET" && pm2)
@@ -3521,6 +3774,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           return {
             primary_aid: pr.aid,
             person: personRow(pr),
+            // 第 75 批（V49，A3 §4.6）：使用——标签、12 周点阵、里程碑（“约”）、近 30 日任务发起 / 完成 / 交付、各工作空间
+            usage: personUsageDetail(actSnap(), pr),
+            coverage: coverageOut(),
             // 主账号身份与登录诊断（与账号详情同一行口径）
             account: accountRow(pr),
             recent_logins: (pr.logins ?? []).slice(0, 10),
@@ -3904,6 +4160,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             rows.push({ ...r, backfill: true });
           }
           const fresh = book.append(rows.filter((r) => !book.has(r.request_id)));
+          activity.noteLedger(fresh);
           let cleared = false;
           if (b.clear_legacy === true && q.legacy) {
             q.legacy = null;
@@ -3975,6 +4232,28 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       };
     if (method === "GET" && p === "/v1/ops/tenants")
       return { ...read("tenant.list", () => null), run: (_b, who) => ({ tenants: [...tenants.values()].filter((t) => { const k = qs.get("kind"); return k !== "personal" && k !== "team" ? true : kindOf(t) === k; }).sort((a, b) => b.created_at.localeCompare(a.created_at)).map((t) => trimTenantRow(tenantRow(t), who.perms)), hidden: who.perms.includes("billing.read") ? [] : ["billing"] }) };
+    // ─── 第 75 批（V49，A3 §5.4）：留存分组与活跃索引重建 ───
+    if (method === "GET" && p === "/v1/ops/activity/cohorts")
+      return read("activity.cohorts", () => {
+        const by = qs.get("by") ?? "activation";
+        if (by !== "activation" && by !== "registration") throw new CpError(400, "by_invalid", "by 须为 activation 或 registration");
+        const weeks = Math.min(26, Math.max(1, Math.floor(Number(qs.get("weeks") ?? "12")) || 12));
+        const s0 = actSnap();
+        const cps = cohortPersons(s0);
+        return { by, today: dayStr(s0.today), weeks, coverage: coverageOut(), cohorts: by === "activation" ? activationCohorts(cps, s0.today, weeks) : registrationCohorts(cps, s0.today, weeks), notes: { d1: "激活日后第 1 天有有效使用", d7: "激活日后第 1～7 天内任一天", d30: "激活日后第 24～30 天内任一天", task_done_14d: "激活后 14 日内首次有效任务完成；分母只含电脑已上报使用统计的人（客户端需新版）", activation_7d: "注册后 7 日内（第 0～6 天）首次有效使用；注册早于账本启用日、运营代建未设密码的空号不进分母", mature: "只给窗口已全部结束的组；没结束为 null（统计中）" } };
+      }, "usage.read");
+    if (method === "POST" && p === "/v1/ops/activity/rebuild")
+      return {
+        perm: "settings.manage",
+        action: "activity.rebuild",
+        tid: none,
+        target: none,
+        run: () => {
+          const r = activity.rebuild(book);
+          actMemo = null;
+          return { ok: true, ...r };
+        },
+      };
     // 第 74 批（A9 §5）：客户页的只读聚合——客户行 + 版本 + 负责人 + 要处理的事（ops-customers.ts）；联系人按 account.read、金额按 billing.read 裁剪
     if (method === "GET" && p === "/v1/ops/customers")
       return {
@@ -3982,6 +4261,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         run: (_b, who) => {
           const t0 = now();
           const canAcc = who.perms.includes("account.read");
+          // 第 75 批（V49）：每行带使用事实（activity.ts）与使用类的“要处理的事”
+          const snap = actSnap();
           const rows = [...tenants.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((t) => {
             const row = tenantRow(t);
             const mine = [...accounts.values()].filter((a) => a.tid === t.tid);
@@ -3989,7 +4270,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             const admins = live.filter((a) => a.role === "admin").sort((x, y) => x.created_at.localeCompare(y.created_at));
             const c = kindOf(t) === "personal" ? (mine[0] ?? null) : (admins[0] ?? null);
             // 第 74 批 FX10（M9 / M2）：另给律所根是否登记、要求账号登录、启用的管理员账号数、律所根确认过的在用管理员电脑台数
-            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length, no_ai: row.no_ai, accounts_required: row.accounts_required, root_enrolled: row.root_enrolled, admins_active: admins.length, admin_devices: row.admin_devices };
+            const cu = snap.customers.get(t.tid)!;
+            const f = { kind: row.kind, status: row.status, created_via: row.created_via, paused: row.paused, alerts_open: row.alerts_open, subscription_until: row.subscription_until, seats: row.seats, seats_used: row.seats_used, member_count: row.member_count, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length, locked_members: live.filter((a) => locked(primaryOf(a), t0) > 0).length, founder_codes_open: [...t.activations.values()].filter((r) => r.kind === "founder" && !r.via_account && redeemable(t, r)).length, no_ai: row.no_ai, accounts_required: row.accounts_required, root_enrolled: row.root_enrolled, admins_active: admins.length, admin_devices: row.admin_devices, usage: cu };
             const edition = customerEdition(row.kind, row.edition);
             return {
               ...trimTenantRow(row, who.perms),
@@ -4001,12 +4283,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
               unseated: customerUnseated(f),
               locked_members: f.locked_members,
               founder_codes_open: f.founder_codes_open,
+              usage: customerUsageOut(cu),
               needs: customerNeeds(f, t0),
             };
           });
           const by = (k: string) => rows.filter((r) => r.edition_kind === k).length;
           // 第 74 批（D-329）：离开团队时云端开的个人工作室（created_via = team_exit）单列计数
-          return { customers: rows, summary: { total: rows.length, by_edition: { personal: by("personal"), team: by("team"), firm: by("firm") }, team_exit: rows.filter((r) => r.created_via === "team_exit").length, needs: needsSummary(rows) }, hidden: [...(who.perms.includes("billing.read") ? [] : ["billing"]), ...(canAcc ? [] : ["accounts"])] };
+          const lab = (k: string) => rows.filter((r) => r.usage.label === k).length;
+          return { customers: rows, summary: { total: rows.length, by_edition: { personal: by("personal"), team: by("team"), firm: by("firm") }, team_exit: rows.filter((r) => r.created_via === "team_exit").length, needs: needsSummary(rows), usage: { coverage: coverageOut(), labels: { not_activated: lab("not_activated"), new: lab("new"), dormant: lab("dormant"), declining: lab("declining"), stable: lab("stable"), internal: lab("internal") }, seats_idle: rows.filter((r) => r.usage.seats_idle).length, renewal_risk: rows.filter((r) => r.usage.renewal_risk).length } }, hidden: [...(who.perms.includes("billing.read") ? [] : ["billing"]), ...(canAcc ? [] : ["accounts"])] };
         },
       };
     const m = /^\/v1\/ops\/tenants\/([A-Za-z0-9_-]{1,64})(?:\/(.+))?$/.exec(p);
@@ -4069,6 +4353,27 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         },
       };
     if (method === "GET" && rest === "usage") return { perm: "usage.read", action: "tenant.usage", tid: at, target: none, run: () => ({ tid, issued_at: iso(), ...tenantUsage(tenantOf(tid)) }) };
+    // 第 75 批（V49，A3 §4.5）：客户详情“成员使用”与上手漏斗；成员姓名要 account.read
+    if (method === "GET" && rest === "activity") return { perm: "tenant.read", action: "tenant.activity", tid: at, target: none, run: (_b, who) => ({ tid, ...tenantActivity(tenantOf(tid), who.perms.includes("account.read")) }) };
+    // 第 75 批（V49，A3 §3.6；待拍板 6 缺省）：标为内部 / 测试客户——不进活跃、激活、留存统计（计费照常）；复核 + 进这家客户的审计链
+    if (method === "PUT" && rest === "internal")
+      return {
+        perm: "tenant.manage",
+        danger: true,
+        action: "tenant.internal_set",
+        tid: at,
+        target: at,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          if (Object.keys(b).join(",") !== "internal" || typeof b.internal !== "boolean") throw new CpError(400, "internal_invalid", "只收一个布尔键 internal");
+          const before = t.internal === true;
+          if (b.internal) t.internal = true;
+          else delete t.internal;
+          if (before !== b.internal) audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "tenant.internal_set", target: t.tid, result: "ok", detail: { internal: b.internal ? 1 : 0 } });
+          actMemo = null;
+          return { ok: true, tid: t.tid, internal: t.internal === true };
+        },
+      };
     // 第 72 批（控制台 W-3）：运营看这家团队的团队邀请（不含码；码只在发出时给一次）
     if (method === "GET" && rest === "invites") return { perm: "account.read", action: "team.invite_list", tid: at, target: none, run: () => ({ invites: [...(tenantOf(tid).team_invites?.values() ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at)).map(teamInviteView) }) };
     // 第 71 批（V45，I-5 / B-1）：这家客户的审计记录（运营与律所的操作都在这条链上）；控制台“操作记录”页签用。after = 序号游标，缺省取最近 limit 条
@@ -5616,6 +5921,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (!Array.isArray(b.records) || b.records.length > 2000) throw new CpError(400, "records_invalid", "用量记录不合法（每次至多 2000 条）");
       const rows = (b.records as Record<string, any>[]).map((r) => rowOf(t, r, ctx.plan));
       const fresh = book.append(rows.filter((r) => !book.has(r.request_id)));
+      // 第 75 批（V49）：只对去重后的新行置位有效使用（网关重发不会重复记）；写索引失败不影响入账
+      activity.noteLedger(fresh);
       for (const r of fresh) chargeLease(q, r.lease_id ?? (l ? leaseId : null), r.charge);
       let closed = false;
       if (b.final === true && l) closed = closeLease(q, leaseId, b.holder, now());
@@ -5639,6 +5946,59 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const mark = (action: string, target: string | null = null) =>
       auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "device", id: dev.cert.deviceId, fp: certFingerprint(dev.cert) }, action, target }, written: false });
 
+    // ─── 第 75 批（V49，A3 §3.4）：律师端使用统计事件（4 种、只含枚举与小整数）——设备签名、不要求账号会话（退出登录后也能补报）。
+    // 键名白名单整批校验；每批 ≤ 200、请求体 ≤ 64 KB；每台设备每个北京时间日 ≤ 500 条（超出丢弃 + 每天至多一条告警）；
+    // 时钟按签名时刻校正、40 天前的丢弃；(租户, 设备, 事件编号) 去重。缺省开启（待拍板 2：律所管理员关闭开关本批不做）。不写审计（例行上报）
+    if (method === "POST" && p === "/v1/devices/activity") {
+      if (dev.cert.role === "node") throw new CpError(403, "node_device", "节点设备不上报使用统计");
+      if (Buffer.byteLength(raw, "utf8") > EVENT_LIMITS.bodyMaxBytes) throw new CpError(400, "activity_invalid", "请求体过大（至多 64 KB）");
+      let evs;
+      try {
+        evs = parseActivityBody(parseJson(raw), t.tid);
+      } catch (e) {
+        if (e instanceof ActivityInvalid) throw new CpError(400, "activity_invalid", e.message);
+        throw e;
+      }
+      const recv = now();
+      const signed = Number(req.headers["x-kwl-ts"]);
+      const recvDay = dayOf(recv);
+      const uid = dev.cert.memberId;
+      const aid = accountOfMember(t.tid, uid)?.aid ?? null;
+      const accepted: string[] = [];
+      const duplicate: string[] = [];
+      const dropped: { id: string; reason: "too_old" | "rate_limited" }[] = [];
+      const rows: ActivityEventRow[] = [];
+      const batch = new Set<string>();
+      let used = activity.deviceDayCount(t.tid, dev.cert.deviceId, recvDay);
+      let flood = false;
+      for (const e of evs) {
+        if (batch.has(e.id) || activity.has(t.tid, dev.cert.deviceId, e.id)) {
+          duplicate.push(e.id);
+          continue;
+        }
+        batch.add(e.id);
+        const adj = adjustAt(e.at, signed, recv);
+        if (adj.at < recv - EVENT_LIMITS.maxAgeDays * DAY_MS) {
+          dropped.push({ id: e.id, reason: "too_old" });
+          continue;
+        }
+        if (used >= EVENT_LIMITS.perDeviceDay) {
+          dropped.push({ id: e.id, reason: "rate_limited" });
+          flood = true;
+          continue;
+        }
+        used += 1;
+        rows.push({ v: 1, id: e.id, tid: t.tid, dev: dev.cert.deviceId, uid, aid, type: e.type, at_adj: iso(adj.at), at_client: iso(e.at), recv_at: iso(recv), day: dayOf(adj.at), a: e.a, ...(adj.skew ? { f: ["skew"] as ["skew"] } : {}) });
+        accepted.push(e.id);
+      }
+      try {
+        activity.appendEvents(rows);
+      } catch {
+        throw new CpError(500, "activity_unavailable", "使用统计暂时写不进去：稍后会自动重发");
+      }
+      if (flood && activity.noteFlood(t.tid, dev.cert.deviceId, recvDay)) addAlert({ kind: "device_flag", level: "warn", tid: t.tid, aid, provider: null, pct: null, message: `一台电脑今天上报的使用统计超过 ${EVENT_LIMITS.perDeviceDay} 条，超出部分已丢弃（可能是自动化脚本或客户端缺陷）` });
+      return send(res, 200, { accepted, duplicate, dropped, server_time: iso(recv) });
+    }
     if (method === "GET" && p === "/v1/directory") return send(res, 200, await seal("kwl-device-directory", directoryBody(t)));
     if (method === "GET" && p === "/v1/license") {
       requireDeviceMemberActive(t, dev);
@@ -6714,6 +7074,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         handover: handoverOf(x),
         // 第 74 批（D-329，客户端设计评分 P6）：现在移出他、云端为他开的离所工作室带不带试用额度（只给一个布尔，不说他还有哪些工作空间；他另有可用工作空间、不会开工作室时为 null）
         exit_studio_trial: hasOtherWorkspace(x) ? null : exitStudioTrial(x),
+        // 第 75 批（V49，待拍板 3 的缺省）：团队管理员只看“近 30 日在用 / 最近使用日期（只到日）”——有效使用口径，不给逐日与任务数
+        ...firmMemberUse(x),
       };
     };
     if (method === "GET" && p === "/v1/firm/overview") {
@@ -6725,7 +7087,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         plan: { id: plan.id, label: plan.label, unit: plan.quota_unit, seat_quota: plan.seat_quota, period: plan.period, device_limit: plan.device_limit },
         seats: { total: t.seats, used: [...t.seatsByUser.values()].filter((x) => !x.revoked_at).length },
         quota: { unit: view.unit, period: view.period, ...view.firm, burst: view.burst, history: view.history, boosts: view.boosts ?? [] },
-        counts: { members: tAcc.filter((x) => x.status === "active").length, members_removed: tAcc.filter((x) => x.status === "disabled" && x.disabled_by === "team").length, active_7d: tAcc.filter((x) => x.last_login_at && x.last_login_at >= since7).length, devices: [...t.devices.values()].filter((d) => !d.revoked_at).length, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length },
+        // 第 75 批（V49）：in_use_30d = 近 30 日有效使用过的在用成员数；active_7d 仍是旧口径（近 7 日登录），保留给旧客户端，控制台不再显示
+        counts: { members: tAcc.filter((x) => x.status === "active").length, members_removed: tAcc.filter((x) => x.status === "disabled" && x.disabled_by === "team").length, active_7d: tAcc.filter((x) => x.last_login_at && x.last_login_at >= since7).length, in_use_30d: tAcc.filter((x) => x.status === "active" && firmMemberUse(x).in_use_30d).length, devices: [...t.devices.values()].filter((d) => !d.revoked_at).length, pending_joins: [...t.joinRequests.values()].filter((j) => j.status === "pending" && j.kind !== "upgrade").length },
         alerts: alerts.filter((x) => x.tid === t.tid && !x.acked_at).slice(0, 50).map((x) => ({ id: x.id, at: x.at, kind: x.kind, level: x.level, pct: x.pct, message: x.message })),
       });
     }
@@ -7084,6 +7447,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     metrics: () => cpMetrics(),
     publicKeys: { envelope: pk.envelope, seat: pk.seat, seatFor: (aud?: SeatAudience) => ({ [aud ? (pk.seat_audiences[aud] ?? pk.seat_general) : pk.seat_general]: pk.seat[aud ? (pk.seat_audiences[aud] ?? pk.seat_general) : pk.seat_general]! }) },
     usageBook: book,
+    activityBook: activity,
     adminTick,
   };
   function cpMetrics() {

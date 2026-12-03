@@ -28,7 +28,7 @@ const EMPTY = args.includes("--empty");
 const NO_USAGE = args.includes("--no-usage");
 const SERVICE_SECRET = "dev-console-service-secret-000";
 
-const { createControlPlane, devControlPlaneKeys, UsageBook } = await import("../services/control-plane/src/index.ts");
+const { createControlPlane, devControlPlaneKeys, UsageBook, ActivityBook } = await import("../services/control-plane/src/index.ts");
 const { sealUpstreamKey, keyHint } = await import("../apps/console/seal-key.js");
 
 // ─── 打包 ───
@@ -57,6 +57,7 @@ const cp = createControlPlane({
   opsAccessLog: () => {},
   opsInfo: { deployment: "dev" },
   usageBook: new UsageBook({ dir: join(dir, "usage") }),
+  activityBook: new ActivityBook({ dir: join(dir, "activity") }),
   routing: {
     key_id: ROUTING_KID,
     public_key_spki: ROUTING_PUB,

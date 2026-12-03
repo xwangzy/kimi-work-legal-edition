@@ -30,8 +30,15 @@ export const editionOf = (kind: "personal" | "team", edition: string | undefined
  *                            处理入口在客户详情“订阅与账单 → 开通”（重置开通，或启用停用的管理员）。admins_active 没给（旧调用）不判
  * - single_admin_device      第 74 批 FX10（产品评分 M2，10a F-9）：团队 / 律所版里由律所根确认过的在用管理员电脑只有 1 台——那台电脑丢了就不能续期团队共享规则、
  *                            不能确认新电脑；只作提示（info，不计入待办），只用控制面已有的电脑登记（不新增客户端上报）。admin_devices 没给不判
+ * 第 75 批（V49，A3 §4.1“客户”，activity.ts customerUsage 判定；facts.usage 没给 = 旧调用，不判）：
+ * - not_activated            已开通（状态正常）≥ 3 天，没有任何成员有效使用（warn，计入待办；count = 开通天数）
+ * - dormant                  曾激活，全部成员近 14 天没有有效使用（warn，计入待办；count = 未活跃天数）
+ * - declining                团队近 14 天在用成员 < 前 28 天的一半（前 28 天 ≥ 2 人）；个人版本人为“下滑”（info）
+ * - seats_idle               团队、已购 ≥ 2 席、开通 ≥ 30 天，近 30 日席位使用率 < 50%（info；count = 近 30 日在用的持席人数）
+ * - renewal_risk             30 天内到期（或已到期 15 天内），且同时是 未激活 / 沉睡 / 下滑 / 席位闲置 之一（danger，计入待办；count = 距到期天数，已到期为 0）
+ * 阈值是本批缺省（待拍板 4，可改：activity.ts ACTIVITY_DEFAULTS）；内部 / 测试客户不判。
  */
-export type NeedCode = "activation_code_missing" | "activation_pending" | "first_login_pending" | "seats_short" | "devices_pending" | "alerts_open" | "paused" | "expiring" | "expired" | "members_locked" | "no_ai" | "no_admin" | "single_admin_device";
+export type NeedCode = "activation_code_missing" | "activation_pending" | "first_login_pending" | "seats_short" | "devices_pending" | "alerts_open" | "paused" | "expiring" | "expired" | "members_locked" | "no_ai" | "no_admin" | "single_admin_device" | "not_activated" | "dormant" | "declining" | "seats_idle" | "renewal_risk";
 export type NeedLevel = "danger" | "warn" | "info";
 export interface Need {
   code: NeedCode;
@@ -61,6 +68,8 @@ export interface CustomerFacts {
   admins_active?: number;
   /** 第 74 批 FX10（M2）：由律所根确认过（证书签发者 firm_root）、没移除的管理员电脑台数（有账号的按账号现在是不是启用的管理员，没账号的按证书角色）。没给不判 */
   admin_devices?: number;
+  /** 第 75 批（V49）：使用事实（activity.ts customerUsage 的结果）；没给不判使用类的事 */
+  usage?: { label: string; internal: boolean; seats_idle: boolean; renewal_risk: boolean; opened_days: number | null; days_idle: number | null; active_seated_30d: number } | null;
 }
 /** 第 74 批（D-329）：开通方式的说法（客户行、客户详情）；team_exit = 离开团队时云端开的个人工作室 */
 export const CREATED_VIA_LABEL: Record<string, string> = { ops: "运营开通", self: "自助注册", team_exit: "离所工作室" };
@@ -94,6 +103,20 @@ export function customerNeeds(f: CustomerFacts, now: number): Need[] {
     if (f.accounts_required === true && typeof f.admins_active === "number" && f.admins_active === 0) push("no_admin", "danger");
     if (typeof f.admin_devices === "number" && f.admin_devices === 1) push("single_admin_device", "info", 1);
   }
+  out.push(...usageNeeds(f, now));
+  return out;
+}
+
+/** 第 75 批（V49）：使用类的事——顺序与控制台 needsFrom 一致：未激活、沉睡、下滑、席位闲置、续费风险。usage 没给、内部客户、已终止的不判。 */
+export function usageNeeds(f: Pick<CustomerFacts, "usage" | "status" | "subscription_until">, now: number): Need[] {
+  const out: Need[] = [];
+  const u = f.usage;
+  if (!u || u.internal || f.status === "terminated") return out;
+  if (u.label === "not_activated" && f.status === "active" && u.opened_days !== null && u.opened_days >= 3) out.push({ code: "not_activated", level: "warn", count: u.opened_days });
+  if (u.label === "dormant") out.push({ code: "dormant", level: "warn", count: u.days_idle });
+  if (u.label === "declining") out.push({ code: "declining", level: "info", count: null });
+  if (u.seats_idle) out.push({ code: "seats_idle", level: "info", count: u.active_seated_30d });
+  if (u.renewal_risk) out.push({ code: "renewal_risk", level: "danger", count: Math.max(0, Math.ceil((Date.parse(f.subscription_until) - now) / DAY_MS)) });
   return out;
 }
 
@@ -111,7 +134,7 @@ export function adminDeviceCount(devices: Iterable<{ revoked: boolean; issuer: s
 }
 
 /** 汇总给“要处理的事”一排信号：只数客户家数（一家多条同类只算一家）；first_login_pending 只作提示，单列 */
-export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "seats" | "devices" | "paused" | "expiring" | "expired" | "alerts" | "locked" | "first_login" | "no_admin" | "single_admin_device", number> {
+export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "seats" | "devices" | "paused" | "expiring" | "expired" | "alerts" | "locked" | "first_login" | "no_admin" | "single_admin_device" | "not_activated" | "dormant" | "declining" | "seats_idle" | "renewal_risk", number> {
   const has = (r: { needs: Need[] }, ...codes: NeedCode[]) => r.needs.some((n) => codes.includes(n.code));
   const count = (...codes: NeedCode[]) => rows.filter((r) => has(r, ...codes)).length;
   return {
@@ -127,5 +150,11 @@ export function needsSummary(rows: { needs: Need[] }[]): Record<"activation" | "
     // 第 74 批 FX10：已开通但没有管理员账号（M9，计入待办）；只有一台管理员电脑（M2，只作提示）
     no_admin: count("no_admin"),
     single_admin_device: count("single_admin_device"),
+    // 第 75 批（V49）：使用类（家数）
+    not_activated: count("not_activated"),
+    dormant: count("dormant"),
+    declining: count("declining"),
+    seats_idle: count("seats_idle"),
+    renewal_risk: count("renewal_risk"),
   };
 }
