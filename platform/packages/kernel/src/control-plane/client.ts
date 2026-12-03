@@ -33,6 +33,7 @@ import {
 } from "@zr-legal/firm-trust";
 import type { CpRelayRequest, CpRelayResult } from "@zr-legal/egress-gate";
 import type { FirmGovernance } from "./governance.ts";
+import { ACTIVITY_BATCH_MAX, type ActivityOutboxPort } from "../services/activity-outbox.ts";
 
 export interface ControlPlaneClientDeps {
   gov: FirmGovernance;
@@ -65,6 +66,23 @@ export interface ControlPlaneClientDeps {
   firstSyncRetryMs?: readonly number[];
   /** 第 74 批（QB-5）：还没分到名额时再看的间隔（毫秒；用例调短）。缺省 SEAT_WAIT_RETRY_MS。 */
   seatWaitRetryMs?: readonly number[];
+  /**
+   * 第 75 批（V49）：使用统计发件箱（4 种事件，只有时刻、枚举与小整数；services/activity-outbox.ts）。设备登记成功后，同步的 activity 一步
+   * 取至多 200 条待发的，POST /v1/devices/activity（与登记同一设备签名通道），按答复逐条标已发送或丢弃。没有 = 不发（所内节点、开发形态）。
+   */
+  activity?: ActivityOutboxPort | null;
+}
+
+/** 同步是否成功：各步都成功；使用统计（activity）这一步不计入——云端还不支持、断网时事件留在发件箱，下次再发（第 75 批）。 */
+function syncStepsOk(steps: Record<string, string>): boolean {
+  return Object.entries(steps).every(([k, v]) => k === "activity" || v === "ok" || v === "accepted" || v === "unchanged" || v === "valid" || v.startsWith("pushed:") || v.startsWith("sent:"));
+}
+
+/** 北京时间下一个自然日的 0 点（毫秒）：云端不支持使用统计（404）时到这之前不再试。 */
+export function nextBeijingDayStart(now: number): number {
+  const DAY = 86_400_000;
+  const BJ = 8 * 3_600_000;
+  return Math.floor((now + BJ) / DAY) * DAY + DAY - BJ;
 }
 
 /** 第 72 批（A1 H2）：首次同步（register 或席位令牌）没成时按此退避重试，用尽后回到常规间隔。 */
@@ -389,6 +407,7 @@ export class ControlPlaneClient {
     const steps: Record<string, string> = {};
     const ms: Record<string, number> = {};
     const t0 = Date.now();
+    this.activitySentNow = 0;
     const outcome = (o: { accepted: boolean; changed: boolean; code?: string }) => (o.accepted ? (o.changed ? "accepted" : "unchanged") : `rejected:${o.code ?? "?"}`);
     // 一步出错不影响其余步骤（复核 S6-B11：apply 抛出的异常也只记在该步）
     const step = async (name: string, fn: () => Promise<string>) => {
@@ -439,11 +458,14 @@ export class ControlPlaneClient {
       });
       ms.seat = Date.now() - tSeat;
       await step("summaries", async () => `pushed:${await this.pushSummaries()}`);
+      // 第 75 批（V49）：使用统计（登记成功之后；放在最后，不拖慢席位令牌与文档）。没有发件箱的形态（所内节点、开发形态）不加这一步
+      if (this.d.activity) await step("activity", () => this.sendActivity());
     }
     ms.total = Date.now() - t0;
-    const ok = Object.values(steps).every((v) => v === "ok" || v === "accepted" || v === "unchanged" || v === "valid" || v.startsWith("pushed:") || v.startsWith("sent:"));
+    const ok = syncStepsOk(steps);
     this.last = { at: new Date(this.d.now?.() ?? Date.now()).toISOString(), ok, steps, ms };
-    slog.event("KERNEL_CP_SYNC", { ms: ms.total, register_ms: ms.register ?? 0, ...(ms.docs !== undefined ? { docs_ms: ms.docs } : {}), ...(ms.seat !== undefined ? { seat_ms: ms.seat } : {}), ok, register_ok: steps.register === "ok", seat: seatOutcomeOf(steps.seat), first: this.inFirstRound });
+    const act = this.activityLog();
+    slog.event("KERNEL_CP_SYNC", { ms: ms.total, register_ms: ms.register ?? 0, ...(ms.docs !== undefined ? { docs_ms: ms.docs } : {}), ...(ms.seat !== undefined ? { seat_ms: ms.seat } : {}), ok, register_ok: steps.register === "ok", seat: seatOutcomeOf(steps.seat), first: this.inFirstRound, ...act });
     if (!this.aiReadyLogged && gov.seatToken()) {
       this.aiReadyLogged = true;
       slog.event("KERNEL_AI_READY", { since_boot_ms: Math.round(process.uptime() * 1000) });
@@ -548,7 +570,7 @@ export class ControlPlaneClient {
     if (out === null) return this.last?.steps.seat ?? "none";
     if (this.last) {
       const steps = { ...this.last.steps, seat: out };
-      const ok = Object.values(steps).every((v) => v === "ok" || v === "accepted" || v === "unchanged" || v === "valid" || v.startsWith("pushed:") || v.startsWith("sent:"));
+      const ok = syncStepsOk(steps);
       this.last = { ...this.last, at: new Date(this.d.now?.() ?? Date.now()).toISOString(), ok, steps };
       slog.event("KERNEL_CP_SEAT_RETRY", { seat: seatOutcomeOf(out), ok });
       if (!this.aiReadyLogged && gov.seatToken()) {
@@ -727,6 +749,61 @@ export class ControlPlaneClient {
   private inFirstRound = false;
   private stopped = false;
   private aiReadyLogged = false;
+  /** 第 75 批（V49）：云端不支持使用统计（404 / 闸门白名单没有这条路径）时，到这个时刻（北京时间下一个自然日 0 点）之前不再试。 */
+  private activityRetryAt = 0;
+  /** 这一次同步标为已发送的条数（日志 activity_sent）。 */
+  private activitySentNow = 0;
+
+  /**
+   * 使用统计一步（第 75 批，V49）：先清理（已发送 / 丢弃满 7 天的删，40 天没发出的标 too_old），再取至多 200 条待发的发出。
+   * 答复 accepted 与 duplicate 都标已发送；dropped 按原因标丢弃、不再重发；404 = 云端还不支持，北京时间当天不再试（事件留在发件箱）；
+   * 400 activity_invalid = 整批不合格，被拒满 3 次的丢弃；断网、闸门不可用等下次同步再试。
+   */
+  private async sendActivity(): Promise<string> {
+    const box = this.d.activity;
+    if (!box) return "none";
+    box.prune();
+    const now = this.d.now?.() ?? Date.now();
+    if (now < this.activityRetryAt) return "unsupported";
+    const events = box.pending(ACTIVITY_BATCH_MAX);
+    if (events.length === 0) return "sent:0";
+    const ids = events.map((e) => e.id);
+    const inBatch = new Set(ids);
+    const r = await this.call("POST", "/v1/devices/activity", { tid: this.d.tenantId, events });
+    if (!r.ok) {
+      // 闸门的控制面白名单没有这条路径（闸门与内核版本不一致）同 404：到北京时间下一个自然日再试
+      if (r.status === 404 || r.error === "cp_path_not_allowed") {
+        this.activityRetryAt = nextBeijingDayStart(now);
+        return "unsupported";
+      }
+      if (r.status !== undefined) box.attempted(ids);
+      if (r.error === "activity_invalid") return `rejected:${box.rejected(ids)}`;
+      return r.error;
+    }
+    box.attempted(ids);
+    const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && inBatch.has(x)) : []);
+    const sent = [...strs(r.json.accepted), ...strs(r.json.duplicate)];
+    const dropped = Array.isArray(r.json.dropped)
+      ? (r.json.dropped as unknown[]).flatMap((x) => {
+          const o = x as { id?: unknown; reason?: unknown } | null;
+          return o && typeof o.id === "string" && inBatch.has(o.id) ? [{ id: o.id, reason: typeof o.reason === "string" ? o.reason : "rejected" }] : [];
+        })
+      : [];
+    this.activitySentNow = box.sent(sent);
+    box.dropped(dropped);
+    return `sent:${this.activitySentNow}`;
+  }
+
+  /** 同步日志里的两个数（没有发件箱的形态不带）。 */
+  private activityLog(): { activity_sent?: number; activity_pending?: number } {
+    const box = this.d.activity;
+    if (!box) return {};
+    try {
+      return { activity_sent: this.activitySentNow, activity_pending: box.pendingCount() };
+    } catch {
+      return {};
+    }
+  }
 
   // ─── 管理员：起草 → 签名 → 发布 ───
 

@@ -16,6 +16,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:f
 import { signSyncWith, SoftwareSigner, verifyBytes, verifyDeviceCertificate } from "@zr-legal/keys";
 import { collectRecoveryContent, openRecoveryPackage, peekRecoveryPackage, sealRecoveryPackage } from "./services/recovery-package.ts";
 import { cleanupRestoreStaging, configureBackup, markPrunePending, readBackupState, RESTORED_MARKER, restoreFromBackup, runBackup, type BackupDeps } from "./services/backup.ts";
+import { ActivityOutbox, loadOrCreateActivityKey, noteTaskFinished, pruneActivity, type ActivityContext } from "./services/activity-outbox.ts";
 import { writeExportFile } from "./services/export-file.ts";
 
 import { EgressGate, type DestinationKind } from "@zr-legal/egress";
@@ -290,11 +291,24 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const device = ensureDevice(db, keysDir, identity, { firmSlug: config.firmSlug, userSlug: config.userSlug, ...(config.activation?.device_id ? { deviceId: config.activation.device_id } : {}) }, { promoteSole: !config.activation });
   const signer = createLedgerSigner({ db, deviceId: device.deviceId, signer: device.signer, tenantId: identity.tenantId });
   bootPhase("identity_device");
+  // 第 75 批（V49）：使用统计（4 种事件，services/activity-outbox.ts）。每个账号档案一把本机随机钥（keys/activity-key.json，封装、不进备份）；
+  // 所内节点（证书角色 node：代跑的任务由发起成员的电脑记）与待激活形态不记。本批缺省开启（待拍板是否给律所管理员关闭开关）
+  let activity: ActivityContext | null = null;
+  if (device.cert.role !== "node" && !config.onboarding) {
+    try {
+      activity = { key: loadOrCreateActivityKey(keysDir), selfDeviceId: device.deviceId };
+      pruneActivity(db);
+    } catch (e) {
+      slog.event("KERNEL_ACTIVITY_UNAVAILABLE", errFields(e));
+    }
+  }
   // 从备份恢复后的第一次正常启动（复核 R2A-14）：在恢复出的账本里记一条审计（本设备何时从备份恢复），界面据此提醒“原电脑丢失请联系管理员”
   {
     const marker = join(config.workspaceDir, RESTORED_MARKER);
     if (existsSync(marker)) {
       appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action: "device.restored_from_backup", kind: "device", objectId: device.deviceId, matterId: null });
+      // 第 75 批（V49）：恢复出的账本里的使用统计发件箱是原电脑记的（原电脑的随机钥），不由这台电脑代发，清空
+      db.run(`DELETE FROM activity_outbox`);
       rmSync(marker, { force: true });
     }
   }
@@ -809,6 +823,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
           },
           // 客户端版本（主进程从安装包取，经 ZR_APP_VERSION 给内核）：随登记请求上报，控制面只做版本分布统计
           clientVersion: env.ZR_APP_VERSION ?? null,
+          // 第 75 批（V49）：使用统计发件箱——设备登记成功后随同步发出（POST /v1/devices/activity，同一设备签名通道），不另开定时器与连接
+          activity: activity ? new ActivityOutbox(db) : null,
           // 第 13 批：经开通码激活的创始设备首次登记根公钥时出示认领凭据，登记成功即删除暂存
           activationClaim: () => readActivationClaim(keysDir),
           onEnrolled: () => dropActivationClaim(keysDir),
@@ -994,7 +1010,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 第 58 批（D-235）：独立复核与回看缺省高强度推理（第 57 批两卡对照：high 都抓到评分认定的头号问题，low 都漏了；每单多约 1.5～5.5 分钟、0.1～0.15 元）。
   // ZR_REVIEW_EFFORT=low 可调回低强度（例如额度紧张时）
   const reviewEffort = env.ZR_REVIEW_EFFORT === "low" ? ("low" as const) : ("high" as const);
-  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentWallMs, skillPrimaryOf, independentReview, reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
+  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentWallMs, skillPrimaryOf, independentReview, reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
   queue.register("legalRun", createLegalWorkflow(workflowDeps));
 
   const ocrModelPaths = {
@@ -1252,6 +1268,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     matterPolicy: (mid) => kapMatterPolicy(db, mid, firmPolicy()),
     governance,
     controlPlane,
+    activity,
     ...(controlPlane ? { account: accountDeps } : {}),
     reminders,
     shareRelay,
@@ -1320,11 +1337,16 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
           [matter_id, device.deviceId],
         )) {
           const why = all ? "本设备已被吊销" : "你已被移出该事项";
-          const changed = db.run(
-            `UPDATE runs SET status = 'cancelled', cancel_reason = ?, status_version = status_version + 1, updated_at = ?
-              WHERE run_id = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
-            [why, new Date().toISOString(), r.run_id],
-          ).changes;
+          // 第 75 批（V49）：内核自身的终止也是进入终态——使用统计 task.finished（cancelled）与迁移同一事务
+          const changed = db.tx(() => {
+            const n = db.run(
+              `UPDATE runs SET status = 'cancelled', cancel_reason = ?, status_version = status_version + 1, updated_at = ?
+                WHERE run_id = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
+              [why, new Date().toISOString(), r.run_id],
+            ).changes;
+            if (n > 0) noteTaskFinished(db, activity, r.run_id, "cancelled");
+            return n;
+          });
           revokeRun(r.run_id);
           // 内核自身的终止上签名链（复核 C-A20：不经状态机接口，也要留痕）
           if (changed > 0) {

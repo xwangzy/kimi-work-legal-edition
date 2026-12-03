@@ -63,6 +63,9 @@ test("备份 → 恢复包 → 新电脑从备份恢复：身份与数据与原�
     mkdirSync(join(dirA, "bk-firm", rel, ".."), { recursive: true });
     writeFileSync(join(dirA, "bk-firm", rel), randomBytes(32));
   }
+  // 第 75 批（V49）：使用统计的本机随机钥（内核启动时生成）不进备份；原电脑发件箱里还没发出的一条随账本快照进备份，恢复后清空（不由新电脑代发）
+  assert.ok(existsSync(join(dirA, "bk-firm", "keys", "activity-key.json")), "原电脑生成了 activity_key");
+  (a as any).db.run(`INSERT INTO activity_outbox (event_id, type, at, attrs, created_at) VALUES (?,?,?,?,?)`, ["b75BackupPendingEvt0001", "deliverable.approved", "2026-12-03T01:02:00.000Z", "{}", "2026-12-03T01:02:03.000Z"]);
 
   // 备份位置不能在数据目录里（含经链接指进去的）
   await assert.rejects(a.invoke("backup.configure", { dir: dirA }), (e: any) => e.code === "validation");
@@ -190,6 +193,7 @@ test("备份 → 恢复包 → 新电脑从备份恢复：身份与数据与原�
   await restore({}, join(backupDir, "KimiWorkLegal-backup"));
   await new Promise((res) => setTimeout(res, 600));
   for (const rel of skipped) assert.ok(!existsSync(join(dirN, "bk-firm", rel)), `不进备份的路径没有被恢复出来：${rel}`);
+  assert.ok(!existsSync(join(dirN, "bk-firm", "keys", "activity-key.json")), "activity_key 没有被恢复出来（第 75 批）");
   assert.ok(existsSync(join(dirN, "bk-firm", "kap", "m-test", "work", "NAMECANARY-起诉状.docx")), "对照：普通工作区文件恢复出来了");
   await closeK(n);
   const n2 = await kernelAt(dirN, { dbKey: keyA, onboarding: true });
@@ -210,5 +214,9 @@ test("备份 → 恢复包 → 新电脑从备份恢复：身份与数据与原�
   const audit = (n2 as any).db.get(`SELECT COUNT(*) AS n FROM audit_events WHERE action = 'device.restored_from_backup'`) as { n: number };
   assert.equal(audit.n, 1);
   assert.ok(!existsSync(join(dirN, "bk-firm", ".restored-from-backup.json")), "恢复标记已消费");
+  // 第 75 批（V49）：恢复出的发件箱已清空；新电脑生成了自己的 activity_key（与原电脑不同）
+  assert.equal(((n2 as any).db.get(`SELECT COUNT(*) AS n FROM activity_outbox`) as { n: number }).n, 0, "原电脑记的使用统计不由新电脑代发");
+  assert.ok(existsSync(join(dirN, "bk-firm", "keys", "activity-key.json")));
+  assert.notDeepEqual(readFileSync(join(dirN, "bk-firm", "keys", "activity-key.json")), readFileSync(join(dirA, "bk-firm", "keys", "activity-key.json")));
   rmSync(oldSnapshot, { recursive: true, force: true });
 });

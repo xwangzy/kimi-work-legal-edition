@@ -17,6 +17,7 @@ import { DomainError, RunStatus } from "@zr-legal/domain";
 import type { KernelDb } from "../db.ts";
 import type { MatterTokenStore } from "../egress/matter-tokens.ts";
 import { readLogs } from "@zr-legal/safe-log";
+import { activityCounts } from "./activity-outbox.ts";
 
 export interface DiagnosticsDeps {
   db: KernelDb;
@@ -119,7 +120,17 @@ function collect(d: DiagnosticsDeps): Record<string, unknown> {
     audit_30d: audits.map((a) => ({ action: code(a.action), n: a.n })),
     table_rows: counts,
     logs_7d: d.logsDir ? logsSection(d.logsDir, (d.now?.() ?? new Date()).getTime()) : null,
+    activity_outbox: activitySection(d.db),
   };
+}
+
+/** 第 75 批（V49）：使用统计发件箱只报条数（还没发出、已发出未清理、按原因计的放弃条数），不报事件本身。 */
+function activitySection(db: KernelDb): Record<string, unknown> | null {
+  try {
+    return activityCounts(db) as unknown as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 /** 近 7 天日志：按事件码 × 进程 × 级别计数 + 最近 200 条（日志器只写登记的事件码与封闭字段，读回时再核验一次）。 */

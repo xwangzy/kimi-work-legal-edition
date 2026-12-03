@@ -48,6 +48,7 @@ import { onDemandMaterialsOf } from "../services/material-reads.ts";
 import { runIsLocal } from "../services/run-ownership.ts";
 import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
+import { noteTaskFinished, type ActivityContext } from "../services/activity-outbox.ts";
 
 /** 第 66 批之前的任务（runs.model 为空）一律用的模型。 */
 const LEGACY_TASK_MODEL = "legal/k3";
@@ -158,6 +159,11 @@ export interface ExecutorDeps {
    * （“[kwl:account_disabled]”“[kwl:seat_session_inactive]”）时内核立即切到“要重新登录”，不等下一次控制面同步。只读通知。
    */
   onAgentFailure?: ((error: string | null) => void) | undefined;
+  /**
+   * 第 75 批（V49）：使用统计（services/activity-outbox.ts）的写入上下文。任务进入终态的同一事务里记 task.finished
+   * （结算 succeeded / partial、终态迁移 failed / cancelled / timed_out / expired）；为空不记（所内节点、用例）。
+   */
+  activity?: ActivityContext | null | undefined;
 }
 
 interface RunRow {
@@ -754,6 +760,8 @@ async function stepSettle(ctx: Ctx, runId: string, attemptId: string, terminal: 
     db.run(`UPDATE runs SET points_charged = points_reserved WHERE run_id = ?`, [runId]);
     setStatus(db, runId, RunStatus.running, terminal);
     db.run(`UPDATE attempts SET status = ?, ended_at = ? WHERE attempt_id = ? AND status = 'running'`, [terminal, new Date().toISOString(), attemptId]);
+    // 第 75 批（V49）：使用统计 task.finished 与结算、状态 CAS 同一事务（deliverables = 本次运行登记的成果版本数）
+    noteTaskFinished(db, ctx.deps.activity, runId, terminal);
     appendEvent(ctx.deps, runId, attemptId, 60, `run.${terminal}`, {
       points_charged: run.points_reserved,
       ...(terminal === "partial"
@@ -2915,10 +2923,15 @@ async function markTerminal(deps: ExecutorDeps, runId: string, status: "failed" 
       const run = getRun(db, runId);
       finalStatus = run.status;
       if (!allowedFrom.includes(run.status as RunStatus)) break;
-      const r = db.run(
-        `UPDATE runs SET status = ?, status_version = status_version + 1, updated_at = ?, points_reserved = 0, terminal_reason = ? WHERE run_id = ? AND status = ? AND status_version = ?`,
-        [status, new Date().toISOString(), message, runId, run.status, run.status_version],
-      );
+      // 第 75 批（V49）：这一次迁移生效时使用统计 task.finished 同一事务（API 先置了 cancelled 等已在终态的不改写、不重记）
+      const r = db.tx(() => {
+        const u = db.run(
+          `UPDATE runs SET status = ?, status_version = status_version + 1, updated_at = ?, points_reserved = 0, terminal_reason = ? WHERE run_id = ? AND status = ? AND status_version = ?`,
+          [status, new Date().toISOString(), message, runId, run.status, run.status_version],
+        );
+        if (u.changes > 0) noteTaskFinished(db, deps.activity, runId, status);
+        return u;
+      });
       if (r.changes > 0) finalStatus = status;
     }
     const attemptStatus = isTerminalRun(finalStatus) ? (finalStatus === "succeeded" ? "succeeded" : finalStatus) : "interrupted";
