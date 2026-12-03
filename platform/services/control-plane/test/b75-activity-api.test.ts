@@ -430,6 +430,14 @@ test("A6：客户详情成员使用（姓名要 account.read）；团队管理�
   assert.equal(sys.json.seat_use.active_30d, 2);
   assert.ok(sys.json.funnel && sys.json.funnel.effective_first_at, "开通 30 天内给上手漏斗");
   assert.equal(sys.json.coverage.events_since, strOf(T));
+  assert.equal(sys.json.funnel.task_known, true);
+  // 丙的个人空间：有有效使用、但这家没有电脑上报过使用统计——“首次任务完成”不知道，不判卡在这一步
+  const cpers = await ops("op_7501", "GET", `/v1/ops/tenants/${C.personal.tid}/activity`);
+  assert.equal(cpers.status, 200, cpers.text);
+  assert.equal(cpers.json.coverage.events_since, null);
+  assert.deepEqual([!!cpers.json.funnel?.admin_desktop_first_at, !!cpers.json.funnel?.effective_first_at, cpers.json.funnel?.task_done_first_at], [true, true, null], JSON.stringify(cpers.json.funnel));
+  assert.equal(cpers.json.funnel.task_known, false);
+  assert.equal(cpers.json.funnel.stuck, null, "不知道不等于卡住");
   const fin = await ops("op_7502", "GET", `/v1/ops/tenants/${B.tid}/activity`);
   assert.equal(fin.status, 200);
   assert.ok(fin.json.members.every((x: any) => x.aid === null && x.name === null), "财务没有 account.read：不给姓名与账号");

@@ -730,6 +730,44 @@ test("客户详情：“席位 · 在用”、成员使用表（要跟进的在�
   assert.ok(page.querySelectorAll(".ed-tag").some((x: any) => x.textContent === "内部"), "页头出“内部”灰标");
 });
 
+test("上手漏斗：这家客户的电脑还没上报过使用统计（task_known = false）——“首次任务完成”写“无数据”、不判卡住；没走完五步不写“上手顺利”", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const act = (funnel: any, events_since: string | null) => ({ ...ACT_A, coverage: { ...ACT_A.coverage, events_since }, funnel });
+  let cur: any = act({ opened_at: ago(3), admin_desktop_first_at: ago(3), effective_first_at: ago(2), task_done_first_at: null, second_week_return_at: null, task_known: false, stuck: null }, null);
+  routes = [
+    [/\/v1\/ops\/tenants\/ten_a\/activity/, () => cur],
+    [/\/v1\/ops\/tenants\/ten_a(\?|$)/, () => detailA(false)],
+    [/\/v1\/ops\/accounts\?/, () => ({ accounts: [] })],
+    [/\/v1\/ops\/people/, () => ({ people: [], page: 1, pages: 1, total: 0 })],
+    [/\/v1\/ops\/alerts/, () => ({ alerts: [] })],
+  ];
+  const tenants = await mod("apps/console/pages/tenants.js");
+  const show = async () => {
+    const page = new FakeEl("div");
+    tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "overview" } });
+    await settle();
+    return page;
+  };
+  let page = await show();
+  let text = page.textContent;
+  assertNoFake(page, "上手漏斗（未上报）");
+  assert.match(text, /首次任务完成无数据 · 这家客户的电脑还没上报过使用统计/);
+  assert.doesNotMatch(text, /卡在这一步/, "不知道不等于卡住");
+  assert.equal(page.querySelectorAll(".funnel-step.stuck").length, 0);
+  assert.doesNotMatch(text, /上手顺利/, "五步没走完不写“上手顺利”");
+  // 第二周还没到期、其余都走完：既不卡住，也不写“上手顺利”
+  cur = act({ opened_at: ago(5), admin_desktop_first_at: ago(5), effective_first_at: ago(4), task_done_first_at: ago(4), second_week_return_at: null, task_known: true, stuck: null }, "2026-12-01");
+  page = await show();
+  text = page.textContent;
+  assert.match(text, /第二周再次使用还没到/);
+  assert.doesNotMatch(text, /上手顺利|卡在这一步/);
+  // 五步都走完：才写“上手顺利”
+  cur = act({ opened_at: ago(25), admin_desktop_first_at: ago(25), effective_first_at: ago(24), task_done_first_at: ago(24), second_week_return_at: ago(10), task_known: true, stuck: null }, "2026-12-01");
+  page = await show();
+  assert.match(page.textContent, /上手顺利：五步都走完了/);
+});
+
 test("客户详情（旧云端：没有 /activity、tenant 不带 internal）：照旧——席位格、用量最多的成员、成员表最近登录；不出漏斗与内部开关", async () => {
   await boot();
   await asStaff(ALL_READ);

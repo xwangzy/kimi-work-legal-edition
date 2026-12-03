@@ -2952,8 +2952,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const f0 = firstLast(all).first;
       const back = f0 === null ? null : [...all.keys()].filter((d) => d >= f0 + 7).sort((x, y) => x - y)[0];
       const step = { opened_at: opened, admin_desktop_first_at: minIso(admins.map((a) => desktopFirstOf(a).at)), effective_first_at: c.first_effective_at, task_done_first_at: minIso(tAcc.map(taskDoneFirstOfAccount)), second_week_return_at: back === undefined || back === null ? null : (all.get(back)?.at ?? null) };
-      const stuck = !step.admin_desktop_first_at ? "desktop" : !step.effective_first_at ? "effective" : !step.task_done_first_at ? "task" : !step.second_week_return_at && f0 !== null && T - f0 >= 14 ? "second_week" : null;
-      funnel = { ...step, stuck };
+      // “首次任务完成”只能靠客户端使用统计知道：本客户还没有电脑上报过（旧版客户端、上报被拦）就是“不知道”，不判“卡在这一步”（不出假信号）
+      const taskKnown = c.events_since !== null;
+      const stuck = !step.admin_desktop_first_at ? "desktop" : !step.effective_first_at ? "effective" : !step.task_done_first_at && taskKnown ? "task" : !step.second_week_return_at && f0 !== null && T - f0 >= 14 ? "second_week" : null;
+      funnel = { ...step, task_known: taskKnown, stuck };
     }
     return {
       today: dayStr(T),

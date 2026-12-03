@@ -820,6 +820,9 @@ function funnelPanel(d, o) {
   if (!f || typeof f !== "object") return null;
   const stuckAt = FUNNEL.findIndex((x) => x[2] && x[2] === f.stuck);
   const evNote = !d.activity?.coverage?.events_since ? "首次任务完成要新版客户端上报：还没有电脑上报过" : null;
+  // 控制面说“不知道”（task_known = false：本客户还没有电脑上报过使用统计）：这一步写“无数据”，不算卡住
+  const taskUnknown = f.task_known === false;
+  const allDone = FUNNEL.every(([k]) => !!f[k]);
   return panel(
     "上手进度",
     h(
@@ -832,15 +835,16 @@ function funnelPanel(d, o) {
           const at = f[k];
           const stuck = i === stuckAt;
           const label2 = o.personal && k === "admin_desktop_first_at" ? "首次在电脑上登录" : label;
+          const unknown = k === "task_done_first_at" && !at && taskUnknown;
           return h(
             "li",
             { class: ["funnel-step", at ? "done" : stuck ? "stuck" : "later"], title: k === "task_done_first_at" && !at && evNote ? evNote : undefined },
             h("span", { class: `dot tone-${at ? "ok" : stuck ? "warn" : "neutral"}`, "aria-hidden": "true" }),
-            h("div", { class: "cell-2" }, h("b", {}, label2), h("small", {}, at ? fmt.date(at) : stuck ? `卡在这一步 · ${act}` : "还没到")),
+            h("div", { class: "cell-2" }, h("b", {}, label2), h("small", {}, at ? fmt.date(at) : stuck ? `卡在这一步 · ${act}` : unknown ? "无数据 · 这家客户的电脑还没上报过使用统计" : "还没到")),
           );
         }),
       ),
-      f.stuck ? null : h("p", { class: "muted small" }, "上手顺利：五步都走完了"),
+      allDone ? h("p", { class: "muted small" }, "上手顺利：五步都走完了") : null,
     ),
     { sub: "开通 30 天内显示", tone: f.stuck ? "warn" : undefined },
   );
