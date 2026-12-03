@@ -223,8 +223,12 @@
 .account-list li { min-height: 56px; box-sizing: border-box; }
 .account-device-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 22px; }
 .account-device-title .tag { margin-left: 0; }
-/* “这台电脑”与电脑数已满选择卡同一个反白标签 */
-.account-device-title .tag-this { background: var(--text-primary); color: var(--bg-surface); }
+/*
+ * 第 75 批（V49，U-2；设计评分第四轮 C8“标签收敛为两种”）：设置 → 账号这一页的小标签只两种——
+ * 身份类（工作空间的“个人 / 团队”、角色、这台电脑）一律中性灰底描边（与 .pill-gray 同一组令牌）；状态类用“状态点 + 文字”（.dev-state）。
+ * 原来“团队”反白、角色只描边、“这台电脑”灰底，同一页三种样子。只改这一页（侧栏、团队页页首的工作空间牌照不动）。
+ */
+.ws-section .ws-kind, .ws-section .ws-role { height: auto; padding: 1px 8px; line-height: 20px; border: 1px solid var(--border-subtle); border-radius: var(--r-xs); background: var(--bg-surface); color: var(--status-neutral-text); font-size: var(--fs-xs); font-weight: var(--fw-regular); }
 .account-name-hint { margin-top: 2px; font-size: var(--fs-xs); }
 .account-list li.is-editing { align-items: flex-start; background: var(--bg-subtle); }
 .account-rename { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }

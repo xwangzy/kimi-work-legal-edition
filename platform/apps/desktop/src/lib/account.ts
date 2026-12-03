@@ -512,6 +512,17 @@ export interface AccountSession {
   current?: boolean;
 }
 
+/**
+ * 第 75 批（V49，U-2）：设置 → 账号的“仍有效的登录”只列上面“登录过的电脑”里没有的那些（网页上的登录等）——
+ * 电脑的登录状态、“让它退出登录”已在电脑列表里；原来同一台电脑上下各列一遍，两个按钮（“让它退出登录”“下线”）做同一件事。
+ * 旧云端（电脑不带登录状态 state，电脑列表里没有“让它退出登录”）照旧全列。纯函数。
+ */
+export function otherSessions(sessions: readonly AccountSession[], devices: readonly AccountDevice[]): AccountSession[] {
+  if (!devices.some((d) => typeof d.state === "string")) return [...sessions];
+  const listed = new Set(devices.map((d) => d.device_id));
+  return sessions.filter((s) => s.kind === "web" || !s.device_id || !listed.has(s.device_id));
+}
+
 /** “登录记录”一行：在哪儿登录、何时登录、最近活动、多久不用会自动退出。 */
 export function sessionLine(s: AccountSession, now = Date.now(), devices: readonly AccountDevice[] = []): { title: string; meta: string } {
   // 第 70 批（V44）：那台电脑起过名字的写名字

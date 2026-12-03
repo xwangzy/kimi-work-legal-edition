@@ -16,7 +16,7 @@ import { LoginMethodTabs, SmsCodeFields, useLoginMethod, useRegistrationMeta, us
 import { DeviceLimitList } from "./DeviceLimitList.tsx";
 import { useWorkspace } from "./WorkspaceSwitch.tsx";
 import { currentProfileMark, isSwitchResult, waitForProfileSwitch } from "../lib/account-switch.ts";
-import { accountWho, recentLoginRows, canRenameDevices, checkDeviceName, DEVICE_NAME_MAX, deviceName, deviceState, maskPhoneTight, passwordIdOk, reloginSmsFailure, resetIdKind, smsSentHint, switchingText, type AccountDevice } from "../lib/account.ts";
+import { accountWho, otherSessions, recentLoginRows, canRenameDevices, checkDeviceName, DEVICE_NAME_MAX, deviceName, deviceState, maskPhoneTight, passwordIdOk, reloginSmsFailure, resetIdKind, smsSentHint, switchingText, type AccountDevice } from "../lib/account.ts";
 
 /** 账号状态变了（登录、退出）：App 顶部横幅据此立即刷新。 */
 export const ACCOUNT_CHANGED = "kwl:account-changed";
@@ -789,6 +789,8 @@ export function AccountSection({ firm }: { firm: string | null }) {
   const deviceLimit = typeof (me?.account as { device_limit?: unknown } | undefined)?.device_limit === "number" ? (me!.account as { device_limit: number }).device_limit : null;
   const renamable = canRenameDevices(devices);
   const canSignout = devices.some((d) => typeof d.state === "string");
+  // 第 75 批（U-2）：电脑的登录已在“登录过的电脑”里，“仍有效的登录”只列其余的（网页上的登录等）
+  const otherLogins = otherSessions(sessions, devices);
   return (
     <>
       {msg && <div className="banner">{msg}</div>}
@@ -801,7 +803,8 @@ export function AccountSection({ firm }: { firm: string | null }) {
             <div>
               <b>{a?.name ?? st.account?.name}</b>
               {/* 第 72 批：个人工作室里你就是唯一的成员，不写“管理员”。设计评分 C8：只在确知是团队空间时写角色（账号详情还没取到、或旧云端没给 personal 时不先写一个“管理员”再收回） */}
-              {(ws.kind === "team" || (ws.kind === null && me?.personal === false)) && <span className="pill pill-gray">{roleLabel(a?.role ?? st.account?.role)}</span>}
+              {/* 第 75 批（U-2）：上面“工作空间”一节已写角色（云端支持工作空间时），这里不再重复 */}
+              {!ws.list?.supported && (ws.kind === "team" || (ws.kind === null && me?.personal === false)) && <span className="pill pill-gray">{roleLabel(a?.role ?? st.account?.role)}</span>}
               {/* 设计评分第四轮 C8：能打开设置就说明已登录，不再写“登录中”；标签只留中性灰底与状态点两种 */}
             </div>
             <div className="muted">{a?.email ?? st.account?.email}</div>
@@ -815,10 +818,13 @@ export function AccountSection({ firm }: { firm: string | null }) {
                 }}
               />
             )}
-            <div className="muted">
-              {a?.org?.name ?? firm ?? "本所"}
-              {me?.session ? ` · 本次登录 ${dayLabel(me.session.created_at)}起，不使用到 ${dayLabel(me.session.idle_expires_at)}会自动退出` : ""}
-            </div>
+            {/* 第 75 批（U-2，设计评分第四轮 C8 第 5 条）：上面“工作空间”一节已写当前工作空间名，这里不再重复，只写本次登录 */}
+            {(() => {
+              const org = ws.list?.supported ? null : (a?.org?.name ?? firm ?? "本所");
+              const login = me?.session ? `本次登录 ${dayLabel(me.session.created_at)}起，不使用到 ${dayLabel(me.session.idle_expires_at)}会自动退出` : null;
+              const line = [org, login].filter(Boolean).join(" · ");
+              return line ? <div className="muted">{line}</div> : null;
+            })()}
           </div>
         </div>
         {meErr && <div className="muted">暂时取不到账号详情（{meErr}）。</div>}
@@ -949,10 +955,10 @@ export function AccountSection({ firm }: { firm: string | null }) {
           </ul>
         </SettingRow>
       )}
-      {me && (
-        <SettingRow label="仍有效的登录" hint="这些电脑和网页现在仍处于登录状态。不认识的请马上下线，并修改密码。">
+      {me && otherLogins.length > 0 && (
+        <SettingRow label="仍有效的登录" hint={canSignout ? "网页等其他地方的登录（电脑的登录见上面“登录过的电脑”）。不认识的请马上下线，并修改密码。" : "这些电脑和网页现在仍处于登录状态。不认识的请马上下线，并修改密码。"}>
           <ul className="account-list">
-            {sessions.map((s) => {
+            {otherLogins.map((s) => {
               const l = sessionLine(s, Date.now(), devices);
               return (
                 <li key={s.sid}>
