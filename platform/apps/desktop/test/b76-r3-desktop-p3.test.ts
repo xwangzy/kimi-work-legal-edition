@@ -34,7 +34,7 @@ test("9-5：“别人的申请待批准”时说明用提醒样式、继续按�
   assert.match(src, /<button type="button" className="btn-primary activate-submit" autoFocus disabled=\{busy\} onClick=\{\(\) => void abandon\(\)\}>\s*\{busy \? "正在继续…" : "把那个申请留给他本人，用这个账号继续"\}/);
   assert.match(src, /\{!pendingOther && \(/, "有待处理的别人申请时不再显示“登录”主按钮");
   assert.match(src, /pendingOther \? \(\s*<p className="activate-notice" role="status">/, "说明不按错误（role=alert）呈现");
-  assert.ok((src.match(/setPendingOther\(false\)/g) ?? []).length >= 3, "改邮箱 / 密码 / 手机号即回到普通登录");
+  assert.ok((src.match(/leaveOtherAsk\(\)/g) ?? []).length >= 3, "改邮箱 / 密码 / 手机号即回到普通登录（第五轮 9-13 起经 leaveOtherAsk，一并清掉说明）");
 });
 
 test("9-6 / 9-7：等批准页“现在查一下”取得焦点；结果行始终占位", () => {
@@ -71,7 +71,7 @@ test("N1-1～N1-5：确认框显示核对码；处理成功即移除该行；角
 test("第四轮 9-10：团队识别码核对页由 App 按 join_confirm 统一显示（等批准、登录取回、交接取回三条路）；等批准页不再自带；结果句不写“开通”", () => {
   const app = code("App.tsx");
   assert.match(app, /joinConfirm: st\?\.join_confirm && typeof st\.join_confirm\.firm_check_code === "string"/);
-  assert.match(app, /if \(boot\.joinConfirm\) return <JoinFirmCheck code=\{boot\.joinConfirm\.firm_check_code\}/);
+  assert.match(app, /if \(boot\.joinConfirm\)\s*return <JoinFirmCheck code=\{boot\.joinConfirm\.firm_check_code\}/);
   assert.ok(app.indexOf("<ReloginPage") < app.indexOf("<JoinFirmCheck") && app.indexOf("<JoinFirmCheck") < app.indexOf('<div className="shell">'), "先重新登录、再核对、再工作区");
   const act = code("pages/Activate.tsx");
   const gate = act.slice(act.indexOf("export function JoinFirmCheck("), act.indexOf("function WaitApproval("));
@@ -90,4 +90,27 @@ test("第四轮 9-9 / 9-11 / N1-6：查询中不禁用“现在查一下”；�
   assert.doesNotMatch(act, /会先问你是否把申请留给他本人/);
   const table = code("components/MembersAdmin.tsx");
   assert.match(table, /if \(rows\.length === 0\) return <p className="muted team-empty">没有待确认的电脑。<\/p>;/);
+});
+
+test("第五轮 9-12～9-15：提问出现时上方同义说明收起；改输入一并清掉说明；核对页写明团队与账号、对不上可先退出登录；“还在等批准”带时刻", () => {
+  const act = code("pages/Activate.tsx");
+  // 9-12
+  assert.match(act, /\{view === "login" && waiting && !otherAsk && \(\s*<p className="activate-notice" role="status">\s*\{waitingSwitchNote\(waiting\.name\)\}/);
+  assert.match(act, /\{view === "login" && waiting && otherAsk && \(\s*<p className="activate-back">/);
+  assert.match(act, /onOtherAsk=\{setOtherAsk\}/);
+  assert.match(act, /useEffect\(\(\) => onOtherAsk\?\.\(pendingOther\), \[pendingOther\]\);/);
+  // 9-13：三处输入都经 leaveOtherAsk（清掉说明），不再只收起按钮
+  assert.equal((act.match(/leaveOtherAsk\(\)/g) ?? []).length, 3);
+  assert.match(act, /const leaveOtherAsk = \(\) => \{\s*if \(!pendingOther\) return;\s*setPendingOther\(false\);\s*p\.setErr\(""\);/);
+  assert.doesNotMatch(act, /lm\.lock\(\), setPendingOther\(false\)/);
+  // 9-14
+  const gate = act.slice(act.indexOf("export function JoinFirmCheck("), act.indexOf("function WaitApproval("));
+  assert.match(gate, /\{who && <p className="activate-who">\{who\}<\/p>\}/);
+  assert.match(gate, /加入的确实是\{firmName \? `「\$\{firmName\}」` : "这个团队"\}/);
+  assert.match(gate, /void account\s*\.logout\(\)\s*\.then\(\(\) => notifyAccountChanged\(\)\)/);
+  assert.match(gate, /对不上，先退出登录/);
+  const app = code("App.tsx");
+  assert.match(app, /firmName=\{boot\.joinConfirm\.firm_name\} memberName=\{boot\.joinConfirm\.member_name\} memberRole=\{boot\.joinConfirm\.member_role\}/);
+  // 9-15
+  assert.match(act, /setNote\(`还在等批准（\$\{new Date\(\)\.toTimeString\(\)\.slice\(0, 5\)\} 查过）`\)/);
 });

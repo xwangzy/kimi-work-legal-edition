@@ -16,7 +16,7 @@ import { setAsideAutoOpen, setAsideNotice } from "../lib/activate-text.ts";
 import { accountWho, maskPhoneTight, passwordIdOk, checkPassword, codeLengthOk, dayLabel, deviceLine, emailLooksValid, nameLooksValid, needsAccountFor, notRegisteredActions, phoneLooksValid, phoneNotRegistered, registerCodeHint, registerCodeLengthOk, registrationFields, resetNextText, roleLabel, saveLoginMethod, smsCodeLooksValid, waitApprovalLead, type AccountDevice, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
 import { fmtTime } from "../lib/labels.ts";
 import { DeviceLimitList } from "../components/DeviceLimitList.tsx";
-import { ResetPasswordForm } from "../components/AccountPanel.tsx";
+import { notifyAccountChanged, ResetPasswordForm } from "../components/AccountPanel.tsx";
 import { waitForProfileSwitch } from "../lib/account-switch.ts";
 import { switchingText } from "../lib/account.ts";
 
@@ -286,6 +286,8 @@ function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfi
   const [err, setErr] = useState(failed);
   const [note, setNote] = useState("");
   const [done, setDone] = useState<string | null>(null);
+  // 第 76 批第五轮评分 9-12：登录框里出现“别人的申请待批准”的提问时，上方那段同义说明收起，只留“返回等待页”
+  const [otherAsk, setOtherAsk] = useState(false);
   const [blocked, setBlocked] = useState<Blocked | null>(null);
   const [hold, setHold] = useState<SmsHold | null>(null);
   // 第 74 批（QB-7）：“使用开通码”遇到要求账号登录的律所——带着这个码到注册页（码在注册的同一步里用）
@@ -457,9 +459,16 @@ function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfi
           {note}
         </p>
       )}
-      {view === "login" && waiting && (
+      {view === "login" && waiting && !otherAsk && (
         <p className="activate-notice" role="status">
           {waitingSwitchNote(waiting.name)}{" "}
+          <button type="button" className="btn-link" onClick={waiting.onBack}>
+            返回等待页
+          </button>
+        </p>
+      )}
+      {view === "login" && waiting && otherAsk && (
+        <p className="activate-back">
           <button type="button" className="btn-link" onClick={waiting.onBack}>
             返回等待页
           </button>
@@ -480,6 +489,7 @@ function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfi
               onForgot={() => go("forgot")}
               onRegister={() => go("register")}
               onRegisterWithPhone={() => go("register")}
+              onOtherAsk={setOtherAsk}
             />
           )}
         </MetaGate>
@@ -533,6 +543,8 @@ function LoginForm(p: {
   onForgot: () => void;
   onRegister: () => void;
   onRegisterWithPhone: () => void;
+  /** 第 76 批第五轮评分 9-12：“别人的申请待批准”的提问出现 / 收起（上方同义说明随之收起 / 恢复）。 */
+  onOtherAsk?: (shown: boolean) => void;
 }) {
   const [pw, setPw] = useState("");
   const [smsCode, setSmsCode] = useState("");
@@ -567,6 +579,14 @@ function LoginForm(p: {
     }
   };
   const [pendingOther, setPendingOther] = useState(false);
+  const onOtherAsk = p.onOtherAsk;
+  useEffect(() => onOtherAsk?.(pendingOther), [pendingOther]);
+  // 第 76 批第五轮评分 9-13：改了账号、密码或手机号就回到普通登录——那段说明一并清掉（原来留下来变成红框错误，还指向已经收起的按钮）
+  const leaveOtherAsk = () => {
+    if (!pendingOther) return;
+    setPendingOther(false);
+    p.setErr("");
+  };
   const abandon = async () => {
     setBusy(true);
     try {
@@ -596,7 +616,7 @@ function LoginForm(p: {
           phone={p.phone}
           setPhone={(v) => {
             p.setPhone(v);
-            setPendingOther(false);
+            leaveOtherAsk();
             if (unreg) {
               setUnreg(false);
               p.setErr("");
@@ -615,9 +635,9 @@ function LoginForm(p: {
         <>
           <label className="field">
             <span>{p.meta?.password_by_phone ? "手机号或邮箱" : "邮箱"}</span>
-            <input className="auth-input" type={p.meta?.password_by_phone ? "text" : "email"} value={p.email} onChange={(e) => (lm.lock(), setPendingOther(false), p.setEmail(e.target.value))} autoComplete="username" autoFocus spellCheck={false} placeholder={p.meta?.password_by_phone ? "手机号或邮箱" : "请输入邮箱"} />
+            <input className="auth-input" type={p.meta?.password_by_phone ? "text" : "email"} value={p.email} onChange={(e) => (lm.lock(), leaveOtherAsk(), p.setEmail(e.target.value))} autoComplete="username" autoFocus spellCheck={false} placeholder={p.meta?.password_by_phone ? "手机号或邮箱" : "请输入邮箱"} />
           </label>
-          <PasswordField label="密码" value={pw} onChange={(v) => (lm.lock(), setPendingOther(false), setPw(v))} placeholder="请输入密码" />
+          <PasswordField label="密码" value={pw} onChange={(v) => (lm.lock(), leaveOtherAsk(), setPw(v))} placeholder="请输入密码" />
         </>
       )}
       {/* 第 76 批第三轮评分 9-5：“别人的申请待批准”不是错误——中性提示；下一步“留给他本人，用这个账号继续”做主按钮并获得焦点，原“登录”收起（改了账号或密码再恢复） */}
@@ -1099,13 +1119,16 @@ function RestoreFromBackup({ onBack, onDone, onStuck, notice = "" }: { onBack: (
  * 第 76 批第四轮评分 9-10：账号新电脑经管理员批准入组后，打开工作区前的团队识别码核对（D-186，设备一侧唯一的核对）。
  * App 按内核 kernel.status.join_confirm 显示（等批准页查到批准、本人回来取回已批准申请的登录与交接两条路都经这里）；点“一致，打开”清掉标记。
  */
-export function JoinFirmCheck({ code, onDone }: { code: string; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
+export function JoinFirmCheck({ code, firmName = null, memberName = null, memberRole = null, onDone }: { code: string; firmName?: string | null; memberName?: string | null; memberRole?: string | null; onDone: () => void }) {
+  const [busy, setBusy] = useState<"open" | "out" | null>(null);
   const [err, setErr] = useState("");
+  // 第 76 批第五轮评分 9-14：写明是哪个团队、哪个账号；“本所”改为团队名；对不上给一个按钮（先退出登录，下次登录照样先核对）
+  const who = [firmName ? `「${firmName}」` : null, memberName, memberRole ? roleLabel(memberRole) : null].filter(Boolean).join(" · ");
   return (
     <Frame>
       <h1 className="activate-title">已批准，请再核对一次</h1>
-      <p className="activate-lead">请在你原来那台电脑上打开“设置 → 团队 → 团队识别码”，与下面这串数字逐位比对。一致，说明这台电脑加入的确实是本所。</p>
+      {who && <p className="activate-who">{who}</p>}
+      <p className="activate-lead">请在你原来那台电脑上打开“设置 → 团队 → 团队识别码”，与下面这串数字逐位比对。一致，说明这台电脑加入的确实是{firmName ? `「${firmName}」` : "这个团队"}。</p>
       <div className="activate-checkcode" aria-label="团队识别码">
         {code}
       </div>
@@ -1118,9 +1141,9 @@ export function JoinFirmCheck({ code, onDone }: { code: string; onDone: () => vo
         <button
           className="btn-primary"
           autoFocus
-          disabled={busy}
+          disabled={busy !== null}
           onClick={() => {
-            setBusy(true);
+            setBusy("open");
             setErr("");
             void onboarding
               .confirmJoin()
@@ -1130,14 +1153,32 @@ export function JoinFirmCheck({ code, onDone }: { code: string; onDone: () => vo
               })
               .catch((e) => {
                 setErr((e as Error).message);
-                setBusy(false);
+                setBusy(null);
               });
           }}
         >
-          {busy ? "正在打开…" : "一致，打开"}
+          {busy === "open" ? "正在打开…" : "一致，打开"}
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          disabled={busy !== null}
+          onClick={() => {
+            setBusy("out");
+            setErr("");
+            void account
+              .logout()
+              .then(() => notifyAccountChanged())
+              .catch((e) => {
+                setErr(`没有退出成功：${(e as Error).message}`);
+                setBusy(null);
+              });
+          }}
+        >
+          {busy === "out" ? "正在退出…" : "对不上，先退出登录"}
         </button>
       </div>
-      <p className="muted activate-foot">对不上：请不要在这台电脑上继续使用，马上联系律所管理员；你也可以在原来那台电脑的“设置 → 账号 → 登录过的电脑”里移除这台电脑。</p>
+      <p className="muted activate-foot">对不上：请不要在这台电脑上继续使用，马上联系律所管理员；你也可以在原来那台电脑的“设置 → 账号 → 登录过的电脑”里移除这台电脑。退出登录后再登录，仍会先显示这一页。</p>
     </Frame>
   );
 }
@@ -1170,7 +1211,8 @@ function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status
       } else if (r.last_check === "unreachable") {
         setNote(r.message ?? "暂时连不上 Kimi Work 服务，稍后自动再试");
       } else if (manual) {
-        setNote("还在等批准");
+        // 第 76 批第五轮评分 9-15：本机查询只要几毫秒，连按两次看不出查过——写上这次查的时刻
+        setNote(`还在等批准（${new Date().toTimeString().slice(0, 5)} 查过）`);
       }
     } catch (e) {
       if (alive.current) setNote((e as Error).message);

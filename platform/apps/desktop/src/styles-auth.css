@@ -266,3 +266,8 @@ button.auth-device-row.off { cursor: default; }
 
 /* 第 76 批第三轮评分 9-7：等批准页的结果行预留一行高度（“还在等批准”出现时按钮不跳） */
 .activate-note-slot { min-height: 1.6em; margin: 0; }
+/* 第 76 批第五轮评分 9-14：核对页写明团队与账号（标题下一行，与说明分开） */
+.auth-card .activate-who { margin: -12px 0 12px; font-size: var(--fs-body); font-weight: var(--fw-strong); color: var(--text-primary); }
+.auth-card .activate-who + .activate-lead { margin-top: 0; }
+/* 9-12：出现“别人的申请待批准”的提问时，上方只留“返回等待页” */
+.auth-card .activate-back { margin: 0 0 10px; font-size: var(--fs-caption); }
