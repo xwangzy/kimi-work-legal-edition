@@ -56,8 +56,16 @@ export function releaseSeatLine(who: string): string {
 }
 
 /** 改角色的确认句。纯函数。 */
-export function roleChangeLine(who: string, role: WorkspaceRole): string {
-  return `把${who}改为${WS_ROLE_LABEL[role]}？${WS_ROLE_LABEL[role]}${ROLE_HINT[role]}。`;
+/** 角色高低（与云端、内核设备证书的口径一致：助理 < 律师 < 合伙人 < 管理员）。 */
+const ROLE_RANK: Readonly<Record<string, number>> = { assistant: 0, lawyer: 1, partner: 2, admin: 3 };
+
+/**
+ * 改角色确认框的说明。第 76 批（D-366）：往高改时，云端按“账号角色与电脑证书角色取低者”判、本机按证书判，
+ * 他已经确认过的电脑仍按原来的角色工作（证书角色只在确认电脑时签定，云端与管理员都不能事后提高）——如实写明。纯函数。
+ */
+export function roleChangeLine(who: string, role: WorkspaceRole, from?: string | null): string {
+  const raised = !!from && (ROLE_RANK[role] ?? -1) > (ROLE_RANK[from] ?? 99);
+  return `把${who}改为${WS_ROLE_LABEL[role]}？${WS_ROLE_LABEL[role]}${ROLE_HINT[role]}。${raised ? `${who}已经确认过的电脑仍按原来的角色工作，新角色在之后新确认的电脑上生效。` : ""}`;
 }
 
 /** 团队成员行（云端 /v1/firm/members 每行，C-2）。 */
@@ -264,6 +272,20 @@ const ADMIN_ERROR_TEXT: Readonly<Record<string, string>> = {
 };
 export function adminErrorText(e: unknown): string {
   return teamErrorText(e, ADMIN_ERROR_TEXT);
+}
+
+/**
+ * 第 76 批第二轮评分 N1：账号新电脑的申请里的角色与这台电脑记录的不一致——在团队页改过角色、或以新角色重新邀请后换电脑都会这样，
+ * 不是“传送中被改动”。如实写两边各是什么，请管理员先与本人核对；确认问句写明按申请的角色确认、证书也按它签。纯函数。
+ */
+export function roleMismatchText(requested: string, local: string): { line: string; question: (who: string) => string; button: string } {
+  const req = WS_ROLE_LABEL[requested as WorkspaceRole] ?? requested;
+  const loc = WS_ROLE_LABEL[local as WorkspaceRole] ?? local;
+  return {
+    line: `申请里的角色是${req}，这台电脑记录的是${loc}。改过角色或以新角色重新邀请后会这样，不是申请被改动；请先与本人核对角色。`,
+    question: (who) => `这是${who}的账号在一台新电脑上申请加入，申请里的角色是${req}（这台电脑原来记录的是${loc}）。请先电话或当面联系本人，核对他现在的角色，并请他读出新电脑屏幕上的 12 位入组核对码，与这里逐位对照。都对得上吗？确认后这台新电脑按${req}工作，这里的记录也改为${req}。`,
+    button: `按${req}批准`,
+  };
 }
 
 /** 设计评分第三轮 C19：电脑待确认表下只留一句核对说明（列头已写“对方读出的 12 位核对码”）。 */

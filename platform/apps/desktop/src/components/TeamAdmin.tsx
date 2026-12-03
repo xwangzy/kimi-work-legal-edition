@@ -299,7 +299,7 @@ export function TeamAdmin({ canEdit, myAid }: { canEdit: boolean; myAid: string 
       {inviting && <InviteDialog onClose={() => setInviting(false)} onCreated={load} />}
       {ask?.kind === "role" && (
         <Modal title="修改角色" onClose={() => setAsk(null)}>
-          <p className="confirm-dialog-q">{roleChangeLine(nameOf(ask.m), ask.role)}</p>
+          <p className="confirm-dialog-q">{roleChangeLine(nameOf(ask.m), ask.role, ask.m.role)}</p>
           <div className="modal-actions">
             <button className="btn-ghost btn-sm" autoFocus onClick={() => setAsk(null)}>
               取消

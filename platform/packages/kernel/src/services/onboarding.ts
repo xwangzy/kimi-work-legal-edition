@@ -55,6 +55,8 @@ const ROLES: readonly Role[] = ["admin", "partner", "lawyer", "assistant"];
 /** 证书角色 → 本机成员角色（memberships.role）。 */
 const MEMBERSHIP_ROLE: Record<Role, string> = { admin: "firm_admin", partner: "partner", lawyer: "lawyer", assistant: "paralegal" };
 const ROLE_OF_MEMBERSHIP: Record<string, Role> = { firm_admin: "admin", partner: "partner", lawyer: "lawyer", paralegal: "assistant" };
+/** 角色的中文名（错误说明用）。 */
+const ROLE_TEXT: Record<string, string> = { admin: "管理员", partner: "合伙人", lawyer: "律师", assistant: "助理" };
 
 /** 成员机等待批准期间的状态（<数据根>/onboarding.json；无秘密）。 */
 interface OnboardingFile {
@@ -1253,11 +1255,13 @@ interface LocalInvite {
 /** 正常模式的成员管理（管理员设备）。 */
 export const membersApi = (d: MembersDeps) => {
   const snapshots = new Map<string, JoinSnapshot>();
+  /** 第 76 批（N1）：角色与本机记录不一致的账号新电脑申请 → 本机记录的角色（批准须 accept_role 与申请一致）。 */
+  const roleAck = new Map<string, Role>();
   // 侧栏提醒的上次结果（B-3 余项）：60 秒内复用（失败也缓存，复核 RB16B-18）；批准、拒绝、刷新成员页后作废
   let attentionCache: { at: number; n: number } | null = null;
   const ATTENTION_TTL_MS = 60_000;
   /** 一份入组申请能不能在这台电脑上批准（成员页与侧栏提醒同一判定，复核 RB16B-19）：本机发出的有效邀请、成员与角色一致、设备编号合规、HMAC 核对通过。 */
-  const checkJoin = (x: any): { local: LocalInvite | undefined; snap: JoinSnapshot; verified: boolean } => {
+  const checkJoin = (x: any): { local: LocalInvite | undefined; snap: JoinSnapshot; verified: boolean; roleMismatch?: { local: Role } } => {
     const local = inviteOf(String(x.activation_id));
     const snap: JoinSnapshot = {
       id: String(x.id),
@@ -1289,8 +1293,12 @@ export const membersApi = (d: MembersDeps) => {
       // 账号新设备（D-186）：成员须是本所已有成员、角色与本机记录一致（控制面不能借此提权）、设备编号属于这位成员（_D2～_D9）
       const m = d.db.get<{ role: string }>(`SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ?`, [d.identity.tenantId, `usr_${d.config.firmSlug}_${snap.member_slug}`]);
       const base = expectedJoinDeviceId(d.config.firmSlug, snap.member_slug);
-      const ok = !!m && ROLE_OF_MEMBERSHIP[m.role] === snap.role && MEMBER_SLUG_PATTERN.test(snap.member_slug) && /^_D(?:[2-9]|[1-9]\d{1,2})$/.test(snap.device_id.slice(base.length)) && snap.device_id.startsWith(base);
-      return { local: undefined, snap, verified: ok };
+      const structural = !!m && ROLES.includes(snap.role) && MEMBER_SLUG_PATTERN.test(snap.member_slug) && /^_D(?:[2-9]|[1-9]\d{1,2})$/.test(snap.device_id.slice(base.length)) && snap.device_id.startsWith(base);
+      const localRole = m ? ROLE_OF_MEMBERSHIP[m.role] : undefined;
+      // 第 76 批第二轮评分 N1：角色与本机记录不一致不是“传送中被改动”——在团队页改过角色、或以新角色重新邀请后换电脑都会这样
+      // （团队的角色只在云端改，本机成员表不跟）。照旧不当作核对通过（控制面不能悄悄提权），但如实报“角色不一致”，由管理员核对后明确按申请的角色确认
+      if (structural && localRole && localRole !== snap.role) return { local: undefined, snap, verified: false, roleMismatch: { local: localRole } };
+      return { local: undefined, snap, verified: structural && localRole === snap.role };
     }
     const verified =
       !!local &&
@@ -1402,9 +1410,15 @@ export const membersApi = (d: MembersDeps) => {
         return { activation_id: x.activation_id, name: local?.display_name ?? null, role: local?.role ?? x.member?.role, status: x.status, created_at: x.created_at, expires_at: x.expires_at, local: !!local };
       });
       snapshots.clear();
+      roleAck.clear();
       const requests = (jr.json.join_requests as any[]).map((x) => {
-        const { local, snap, verified } = checkJoin(x);
+        const { local, snap, verified, roleMismatch } = checkJoin(x);
         if (verified) snapshots.set(snap.id, snap);
+        // 角色不一致的账号新电脑：快照留着，但只有带上“按申请的角色确认”（accept_role）才批准
+        if (roleMismatch) {
+          snapshots.set(snap.id, snap);
+          roleAck.set(snap.id, roleMismatch.local);
+        }
         // 账号新电脑：本机成员表的姓名；本机记的只是成员标识（创始管理员的旧记录）时，用控制面账号上的姓名（第 47 批真实走查：显示成了“admin”）
         const localName = snap.via === "account" || snap.via === "upgrade" ? (d.db.get<{ display_name: string }>(`SELECT display_name FROM users WHERE tenant_id = ? AND user_id = ?`, [d.identity.tenantId, `usr_${d.config.firmSlug}_${snap.member_slug}`])?.display_name ?? null) : null;
         const accountName = typeof x.account?.name === "string" && x.account.name.trim() ? String(x.account.name).trim().slice(0, 40) : null;
@@ -1425,9 +1439,11 @@ export const membersApi = (d: MembersDeps) => {
           local_invite: !!local || snap.via === "account" || snap.via === "upgrade",
           // 申请在传送中被改动过（HMAC、设备编号或角色核对不通过）：不要批准
           verified,
+          // 第 76 批（N1）：只是角色与本机记录不一致（其余核对通过）——界面如实写，管理员核对后可按申请的角色确认
+          ...(roleMismatch ? { role_mismatch: { requested: snap.role, local: roleMismatch.local } } : {}),
         };
       });
-      attentionCache = { at: Date.now(), n: requests.filter((x) => x.verified).length };
+      attentionCache = { at: Date.now(), n: requests.filter((x) => x.verified || !!x.role_mismatch).length };
       return { invitations, join_requests: requests, firm_check_code: firmCheckCode(d.identity.tenantId, d.firm.rootPublicKeyPem) };
     },
 
@@ -1453,18 +1469,25 @@ export const membersApi = (d: MembersDeps) => {
         attentionCache = { at: Date.now(), n: attentionCache?.n ?? 0 };
         return { pending_joins: attentionCache.n };
       }
-      const n = (r.json.join_requests as any[]).filter((x) => checkJoin(x).verified).length;
+      const n = (r.json.join_requests as any[]).filter((x) => {
+        const c = checkJoin(x);
+        return c.verified || !!c.roleMismatch;
+      }).length;
       attentionCache = { at: Date.now(), n };
       return { pending_joins: n };
     },
 
     /** 批准：只用列表时核对过的快照（复核 A-01）；成员编号与角色取本机邀请记录；证书 + 律所公钥包 + 用秘密段对批准结果做的 HMAC。 */
-    async approve(p: { join_request_id?: unknown; check_code?: unknown }): Promise<Record<string, unknown>> {
+    async approve(p: { join_request_id?: unknown; check_code?: unknown; accept_role?: unknown }): Promise<Record<string, unknown>> {
       const call = requireCp(d);
       const id = String(p.join_request_id ?? "");
       const snap = snapshots.get(id);
       if (!snap) throw new DomainError("conflict", "请先刷新成员页、核对数字后再批准（只能批准核对通过的申请）", 409);
       if (snap.via === "upgrade") return approveUpgrade(call, snap, p.check_code);
+      // 第 76 批（N1）：角色与本机记录不一致的申请，须明确按申请里的角色确认（accept_role 与申请一致），否则不批
+      const ackFrom = roleAck.get(id);
+      if (ackFrom !== undefined && p.accept_role !== snap.role)
+        throw new DomainError("conflict", `这份申请里的角色（${ROLE_TEXT[snap.role] ?? snap.role}）与这台电脑记录的（${ROLE_TEXT[ackFrom] ?? ackFrom}）不一致：请先与本人核对，再按申请的角色确认`, 409);
       const viaAccount = snap.via === "account";
       const local = viaAccount ? undefined : inviteOf(snap.activation_id);
       if (!viaAccount && (!local || local.status !== "open" || local.member_slug !== snap.member_slug || local.role !== snap.role)) throw new DomainError("conflict", "这个邀请已处理过，或不是在这台电脑上发出的", 409);
@@ -1502,10 +1525,14 @@ export const membersApi = (d: MembersDeps) => {
       d.db.tx(() => {
         if (!viaAccount) d.db.run(`UPDATE member_invitations SET status = 'approved', device_id = ?, decided_at = ? WHERE activation_id = ?`, [snap.device_id, new Date(now).toISOString(), snap.activation_id]);
         d.db.run(`INSERT OR IGNORE INTO memberships (membership_id, tenant_id, user_id, role) VALUES (?, ?, ?, ?)`, [`membership_${snap.member_slug}`, d.identity.tenantId, userId, MEMBERSHIP_ROLE[role]]);
+        // 管理员核对后按申请的角色确认：本机成员表随之更正（这位成员下一台电脑不再报不一致）。本机自己的成员行不动——它跟本机证书走（启动时按证书同步）
+        if (ackFrom !== undefined && userId !== d.identity.userId) d.db.run(`UPDATE memberships SET role = ? WHERE tenant_id = ? AND user_id = ?`, [MEMBERSHIP_ROLE[role], d.identity.tenantId, userId]);
       });
       snapshots.delete(id);
+      roleAck.delete(id);
       attentionCache = null;
       d.audit(viaAccount ? "member.device_approve" : "member.join_approve", "device", snap.device_id);
+      if (ackFrom !== undefined) d.audit("member.device_approve_role_accepted", "user", userId);
       return { ok: true, status: "approved" };
     },
 

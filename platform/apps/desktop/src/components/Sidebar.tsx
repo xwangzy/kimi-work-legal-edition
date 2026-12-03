@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { modKeyLabel } from "../lib/platform.ts";
+import { LOGOUT_CONFIRM } from "../lib/account.ts";
 import { newTaskHref } from "../lib/nav-target.ts";
 import { account, api, members, onKernelEvent, recovery, workspaces, type Matter, type QuotaStatus } from "../api.ts";
 import { firmRootOf, firmRootPromptDue, RECOVERY_CHANGED } from "../lib/firm-root.ts";
@@ -693,7 +694,7 @@ function UserCard(props: {
           <div className="menu-sep" role="separator" />
           {confirmLogout ? (
             <div className="user-menu-confirm" role="alertdialog" aria-label="退出登录">
-              <p>退出后这台电脑的 AI 处理会暂停，直到你重新登录；本机的事项、文件和成果照常保留。</p>
+              <p>{LOGOUT_CONFIRM}</p>
               <div className="user-menu-confirm-acts">
                 <button
                   className="btn-danger btn-sm"

@@ -1855,7 +1855,7 @@ export const members = {
   attention: () => invoke<{ pending_joins: number }>("members.attention"),
   invite: (name: string, role: string) => invoke<any>("members.invite", { name, role }),
   /** 第 72 批（U-2）：“接收团队共享事项”的确认要带对方念出的 12 位核对码（内核逐位核对，不一致不签发）。 */
-  approve: (joinRequestId: string, checkCode?: string) => invoke<any>("members.approve", { join_request_id: joinRequestId, ...(checkCode ? { check_code: checkCode } : {}) }),
+  approve: (joinRequestId: string, checkCode?: string, acceptRole?: string) => invoke<any>("members.approve", { join_request_id: joinRequestId, ...(checkCode ? { check_code: checkCode } : {}), ...(acceptRole ? { accept_role: acceptRole } : {}) }),
   reject: (joinRequestId: string) => invoke<any>("members.reject", { join_request_id: joinRequestId }),
   revokeInvitation: (activationId: string) => invoke<any>("members.revoke_invitation", { activation_id: activationId }),
   // 成员离所（B-10）：成员列表、移出前提醒、移出律所（停用全部电脑 + 释放席位）、停用一台电脑

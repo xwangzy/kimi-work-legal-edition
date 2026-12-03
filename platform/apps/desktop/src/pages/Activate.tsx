@@ -184,8 +184,16 @@ function StuckRetry({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+/** 等批准时切到登录页的说明（第 76 批，D-351 补）。纯函数。 */
+export function waitingSwitchNote(name: string | null): string {
+  return `这台电脑正在为${name ? `「${name}」` : "一个账号"}等待批准。用别的账号登录不会撤回这个申请：会先问你是否把申请留给他本人。`;
+}
+
 export function ActivatePage({ initial, onRefresh, notice = "" }: { initial: Status; onRefresh: () => void; notice?: string }) {
   const [status, setStatus] = useState<Status>(initial);
+  // 第 76 批（D-351 补）：等批准页点“改用别的账号”——只打开登录页，不撤回申请。别的账号登录时内核报 pending_other，由登录框给
+  // “把那个申请留给他本人”；申请人本人再登录时内核按原流程重新申请。原来这个按钮直接撤回申请，单窗口里永远走不到 D-351 那一步（共用电脑上替别人撤了申请）
+  const [switching, setSwitching] = useState(false);
   // 主进程报“后台服务已停止”（拉起失败、多次异常退出）：激活页直接说明，不再让律师空等（复核 R2B-25）
   if (notice) {
     return (
@@ -199,12 +207,17 @@ export function ActivatePage({ initial, onRefresh, notice = "" }: { initial: Sta
       </Frame>
     );
   }
-  if (status.mode === "member_pending") return <WaitApproval status={status} onReset={async () => setStatus((await onboarding.reset()) as Status)} onRefresh={onRefresh} />;
+  if (status.mode === "member_pending" && !switching)
+    return <WaitApproval status={status} onReset={async () => setStatus((await onboarding.reset()) as Status)} onSwitch={() => setSwitching(true)} onRefresh={onRefresh} />;
   return (
     <Entry
       handoff={status.handoff ?? null}
       otherProfiles={typeof status.other_profiles === "number" ? status.other_profiles : 0}
-      onPending={(s) => setStatus(s)}
+      waiting={status.mode === "member_pending" ? { name: status.member?.name ?? null, onBack: () => setSwitching(false) } : null}
+      onPending={(s) => {
+        setSwitching(false);
+        setStatus(s);
+      }}
       legacy={status.legacy_workspaces ?? []}
       failed={status.last_failure ? failureText(status.last_failure.code) : ""}
       setAside={status.set_aside?.[0] ?? null}
@@ -259,7 +272,7 @@ function authOutcome(onPending: (s: Status) => void, setDone: (t: string) => voi
   };
 }
 
-function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfiles = 0 }: { onPending: (s: Status) => void; legacy: string[]; failed: string; setAside: string | null; handoff?: any; otherProfiles?: number }) {
+function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfiles = 0, waiting = null }: { waiting?: { name: string | null; onBack: () => void } | null; onPending: (s: Status) => void; legacy: string[]; failed: string; setAside: string | null; handoff?: any; otherProfiles?: number }) {
   // 刚把打不开的数据移到一边（主进程对话框里选了“用恢复包恢复”）：直接打开从备份恢复
   const [view, setView] = useState<View>(setAside !== null && !failed && setAsideAutoOpen(setAside, Date.now(), readDismissed()) ? "restore" : "login");
   const [email, setEmail] = useState("");
@@ -440,6 +453,14 @@ function Entry({ onPending, legacy, failed, setAside, handoff = null, otherProfi
       {note && (
         <p className="activate-notice" role="status">
           {note}
+        </p>
+      )}
+      {view === "login" && waiting && (
+        <p className="activate-notice" role="status">
+          {waitingSwitchNote(waiting.name)}{" "}
+          <button type="button" className="btn-link" onClick={waiting.onBack}>
+            返回等待页
+          </button>
         </p>
       )}
       {view === "login" && (
@@ -1065,7 +1086,7 @@ function RestoreFromBackup({ onBack, onDone, onStuck, notice = "" }: { onBack: (
   );
 }
 
-function WaitApproval({ status, onReset, onRefresh }: { status: Status; onReset: () => void; onRefresh: () => void }) {
+function WaitApproval({ status, onReset, onSwitch, onRefresh }: { status: Status; onReset: () => void; onSwitch: () => void; onRefresh: () => void }) {
   const [note, setNote] = useState("");
   const [rejected, setRejected] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1146,7 +1167,7 @@ function WaitApproval({ status, onReset, onRefresh }: { status: Status; onReset:
   return (
     <Frame>
       <h1 className="activate-title">{viaAccount ? "等待批准这台电脑" : "等待管理员批准"}</h1>
-      <p className="activate-lead">{waitApprovalLead({ firm: status.firm?.name ?? "律所", who, viaAccount, admin: status.member?.role === "admin" })}</p>
+      <p className="activate-lead">{waitApprovalLead({ firm: status.firm?.name ?? "律所", who, viaAccount, admin: status.member?.role === "admin", name: status.member?.name ?? null })}</p>
       <div className="activate-checkcode" aria-label="入组核对码">
         {status.check_code}
       </div>
@@ -1161,16 +1182,38 @@ function WaitApproval({ status, onReset, onRefresh }: { status: Status; onReset:
             {busy ? "正在查询…" : "现在查一下"}
           </button>
         )}
-        <button
-          className="btn-ghost"
-          onClick={() => {
-            onReset();
-            onRefresh();
-          }}
-        >
-          {viaAccount ? "改用别的账号" : "重新输入邀请码"}
-        </button>
+        {viaAccount ? (
+          <button className="btn-ghost" onClick={onSwitch}>
+            改用别的账号
+          </button>
+        ) : (
+          <button
+            className="btn-ghost"
+            onClick={() => {
+              onReset();
+              onRefresh();
+            }}
+          >
+            重新输入邀请码
+          </button>
+        )}
       </div>
+      {viaAccount && (
+        <p className="muted activate-foot">
+          不想再等了？
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => {
+              onReset();
+              onRefresh();
+            }}
+          >
+            撤回这个申请
+          </button>
+          （入组核对码随之作废，管理员那边也不再显示）
+        </p>
+      )}
       <details className="muted activate-foot">
         <summary>为什么要核对</summary>
         确认申请加入的确实是你本人的这台电脑。入组核对码请通过电话或当面告知，不要截图转发。

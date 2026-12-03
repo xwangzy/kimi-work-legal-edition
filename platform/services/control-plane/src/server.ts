@@ -6901,6 +6901,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }
       const rec = t.activations.get(jr.activation_id);
       if (!rec || rec.status !== "claimed") throw new CpError(409, "activation_not_claimed", "该邀请已作废或已使用");
+      // 第 76 批：账号新电脑的申请——这个账号须仍是本所在用的成员（已移出、已停用的不能再批出律所根签的证书）
+      if (approve && rec.via_account) {
+        const acc = accounts.get(rec.via_account);
+        if (!acc || acc.status !== "active" || acc.tid !== t.tid) throw new CpError(409, "member_inactive", "这位成员已被移出或停用：这份申请不能再批准，请拒绝");
+      }
       if (approve) {
         const b = parseJson(raw);
         const cert = b.cert as DeviceCertificate | undefined;
@@ -7252,6 +7257,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const seat = releaseSeat(t, uidOfAccount(x)) ? 1 : 0;
     const n = revokeSessions((y) => y.aid === x.aid, reason);
     const inv = revokeInvitesBy(t, x);
+    // 第 76 批第二轮评分 7-5/9-3：他“账号新电脑”的认领与待批准申请一并作废（原来留着：管理员仍看得到、可批准，他的新电脑一直显示“还在等批准”）
+    for (const r of t.activations.values())
+      if (r.via_account === x.aid && (r.status === "claimed" || r.status === "open")) {
+        r.status = "revoked";
+        for (const jr of t.joinRequests.values()) if (jr.activation_id === r.id && jr.status === "pending") Object.assign(jr, { status: "withdrawn", decided_at: iso(), decided_by: "member_removed" });
+      }
     const pr = primaryOf(x);
     if (pr.last_workspace === x.aid) delete pr.last_workspace;
     // 第 74 批（D-317）：没有别的可用工作空间 → 开个人工作室（调用方据 studio 记审计；不回给管理员——那是这个人在别处的信息）

@@ -9,7 +9,7 @@ import { ConfirmButton } from "./ConfirmButton.tsx";
 import { dayTime, fmtTime } from "../lib/labels.ts";
 import { memberLabel, memberStatusText, removalLines } from "../lib/offboarding.ts";
 import { Select } from "./Select.tsx";
-import { JOIN_FOOT, twelveDigits, upgradeErrorText } from "../lib/team-admin.ts";
+import { JOIN_FOOT, roleMismatchText, twelveDigits, upgradeErrorText } from "../lib/team-admin.ts";
 import { shareReadyText } from "../lib/workspace.ts";
 import { relayAfterConfirm, relayReady } from "../lib/team-matters.ts";
 import { SHARE_RELAY_CHANGED, SHARE_RELAY_RELOAD } from "./ShareRelayRow.tsx";
@@ -218,7 +218,18 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
                 ) : (
                   <span className="settings-choice join-legacy">
                     <span className="members-check">{r.check_code}</span>
-                    {r.local_invite && r.verified === false ? (
+                    {r.role_mismatch ? (
+                      ((t) => (
+                        <>
+                          {/* 第 76 批第二轮评分 N1：只是角色与本机记录不一致——如实写，核对后可按申请的角色批准（不再报“被改动过”） */}
+                          <span className="activate-error">{t.line}</span>
+                          <span className="join-actions">
+                            <ConfirmButton label={t.button} danger={false} className="btn-primary btn-sm" question={t.question(r.name ?? r.account_email ?? "本所成员")} confirmLabel="都已核对，批准" onConfirm={() => act(() => members.approve(r.id, undefined, r.role_mismatch.requested), `已批准${r.name ?? ""}`)} />
+                            <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这台新电脑的申请？对方可以重新登录后再申请。" confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), "已拒绝")} />
+                          </span>
+                        </>
+                      ))(roleMismatchText(r.role_mismatch.requested, r.role_mismatch.local))
+                    ) : r.local_invite && r.verified === false ? (
                       <>
                         <span className="activate-error">这份申请在传送中被改动过，不要批准；请拒绝并重新发邀请，同时告知 Kimi Work 客服</span>
                         {/* 第 54 批真实联调：原来只有这句提示、没有“拒绝”按钮，管理员照提示做不了 */}

@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { account, type AccountMe, type AccountStatus } from "../api.ts";
-import { checkPassword, dayLabel, deviceLine, emailLooksValid, loginRequiredText, notRegisteredActions, phoneBindForm, phoneLabel, phoneLooksValid, phoneNotRegistered, registrationFields, resetNextText, roleLabel, saveLoginMethod, sessionLine, smsCodeLooksValid, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
+import { LOGOUT_CONFIRM, LOGOUT_HINT, checkPassword, dayLabel, deviceLine, emailLooksValid, loginRequiredText, notRegisteredActions, phoneBindForm, phoneLabel, phoneLooksValid, phoneNotRegistered, registrationFields, resetNextText, roleLabel, saveLoginMethod, sessionLine, smsCodeLooksValid, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { Modal } from "./Modal.tsx";
 import { PasswordField } from "./PasswordField.tsx";
@@ -998,10 +998,10 @@ export function AccountSection({ firm }: { firm: string | null }) {
       <SettingRow label="密码">
         <ChangePassword email={a?.email ?? st.account?.email ?? ""} />
       </SettingRow>
-      <SettingRow label="退出登录" hint="退出后这台电脑上的工作区会锁定、AI 处理暂停；事项、文件和成果都保留在本机，重新登录即可继续。">
+      <SettingRow label="退出登录" hint={LOGOUT_HINT}>
         <ConfirmButton
           label="退出登录"
-          question="退出后这台电脑上的工作区会锁定、AI 处理暂停，直到你重新登录；事项、文件和成果都保留在本机，不会删除。"
+          question={LOGOUT_CONFIRM}
           confirmLabel="退出登录"
           onConfirm={() =>
             act(async () => {

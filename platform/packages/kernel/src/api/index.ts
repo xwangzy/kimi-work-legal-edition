@@ -6778,7 +6778,16 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       "team.members.enable": async (p, id) => memberAction(p, id, "enable", {}),
       "team.members.role": async (p, id) => {
         if (!WORKSPACE_ROLES.includes(p?.role)) throw validation("角色须为管理员、合伙人、律师或助理");
-        return memberAction(p, id, "role", { role: p.role });
+        const r = await memberAction(p, id, "role", { role: p.role });
+        // 第 76 批第二轮评分 N1：团队的角色只在云端改，本机成员表原来不跟——这位成员之后换电脑，确认时就成了“申请被改动过”。
+        // 在本机改的角色（云端已接受）同步到本机已有的成员行；不新建成员行，也不动本机自己的那一行（它跟本机证书走）
+        const slug = (r as any)?.member?.member_slug;
+        if (r.ok && typeof slug === "string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(slug)) {
+          const uid = `usr_${config.firmSlug}_${slug}`;
+          const mapped = ({ admin: "firm_admin", partner: "partner", lawyer: "lawyer", assistant: "paralegal" } as Record<string, string>)[p.role];
+          if (mapped && uid !== id.userId) db.run(`UPDATE memberships SET role = ? WHERE tenant_id = ? AND user_id = ?`, [mapped, id.tenantId, uid]);
+        }
+        return r;
       },
       "team.members.limits": async (p, id) => {
         const v = p?.device_limit;
