@@ -99,6 +99,8 @@ export function render(page, r) {
         empty: st.q ? `没有找到“${st.q}”。可以试试手机号后四位、邮箱前缀或团队名称` : "还没有用户：律师自助注册或接受团队邀请后出现在这里",
         rowClass: (p) => (p.status === "disabled" && (p.workspaces ?? []).every((w) => w.status === "disabled") ? "dim" : ""),
         caption: "用户",
+        // 控制台评审 P1-4：≤ 1180 宽首列冻结、行尾“⋯”并进“用户”格；“注册于”收起（详情里有）
+        foldActions: true,
         columns: [
           { key: "name", label: "用户", value: (p) => p.name ?? "", render: (p) => h("div", { class: "cell-2" }, h("b", {}, p.name || "—"), h("small", {}, [p.phone_masked, p.email_masked].filter(Boolean).join(" · ") || "未绑定手机号")) },
           { key: "workspaces", label: "工作空间", sortable: false, render: (p) => h("span", { class: "ws-chips" }, (p.workspaces ?? []).map((w) => wsChip(w))) },
@@ -107,7 +109,7 @@ export function render(page, r) {
           usageAware
             ? { key: "_last_use", label: "最近使用", class: "nowrap", title: `${USE_DEF}；悬浮看最近登录`, value: (p) => p.usage?.last_effective_at ?? "", render: (p) => (p.usage ? lastUseCell(p.usage, { lastLogin: p.last_login_at ?? null, coverage }) : h("span", { class: "muted", title: "云端版本较旧：还没有使用统计" }, "—")) }
             : { key: "last_login_at", label: "最近登录", value: (p) => p.last_login_at ?? "", render: (p) => h("span", { title: fmt.full(p.last_login_at) }, p.last_login_at ? fmt.ago(p.last_login_at) : "从未登录") },
-          { key: "created_at", label: "注册于", class: "nowrap", value: (p) => p.created_at ?? "", render: (p) => fmt.date(p.created_at) },
+          { key: "created_at", label: "注册于", class: "nowrap opt", value: (p) => p.created_at ?? "", render: (p) => fmt.date(p.created_at) },
           {
             key: "_act",
             label: "",

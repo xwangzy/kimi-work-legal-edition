@@ -1102,7 +1102,9 @@ details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
   .tbl.sticky-first th:first-child::after, .tbl.sticky-first td:first-child::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--border-subtle); pointer-events: none; }
 }
 .fold-first { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
-.fold-main { min-width: 0; }
+.fold-main { min-width: 0; flex: 1; }
+.fold-sel { flex: none; display: inline-flex; align-items: center; padding-top: 2px; }
+th .fold-sel { margin-right: var(--sp-2); vertical-align: middle; }
 .fold-act { flex: none; margin-right: calc(-1 * var(--sp-2)); }
 /* 客户列表（P0-2）：1440 宽不出横向滚动、1280 宽不切字——“使用”说明可折行，状态列不再撑到 210，额度列收窄 */
 .tbl td.col-use { white-space: normal; min-width: 150px; max-width: 210px; }
@@ -1114,3 +1116,5 @@ details.diag-ok[open] > summary .icon { transform: rotate(90deg); }
 .tbl td.col-customer .ed-tag, .tbl td.col-customer small { white-space: nowrap; }
 .tbl td.col-seats { min-width: 104px; }
 @media (max-width: 1366px) { .tbl .opt-lg { display: none; } }
+/* 操作记录（P1-4）：动作明细可折行，不把整表撑宽 */
+.tbl td.col-action { white-space: normal; min-width: 160px; max-width: 340px; }

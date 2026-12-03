@@ -338,7 +338,8 @@ export function deviceTable(rows, { state, after, showTenant = true, showMember 
     anyFlag ? { key: "flags", label: "标记", value: (d) => (d.flags ?? []).length, render: (d) => (shownFlags(d).length ? h("span", { class: "badges" }, shownFlags(d).map((f) => flagBadge(f, d))) : "") } : null,
     { key: "_act", label: "", sortable: false, class: "act", render: (d) => rowMenu(deviceActions(d, after), { aria: `操作：${deviceLabel(d)}` }) },
   ].filter(Boolean);
-  return dataTable({ columns: cols, rows, state: state ?? { sort: "state", asc: true }, onRow: openRow, empty: empty ?? "没有电脑", rowClass: (d) => (deviceState(d) === "revoked" ? "dim" : d.pending ? "pending-row" : isTeam(d) && unconfirmed(d) ? "flagged" : "") });
+  // 控制台评审 P1-4：≤ 1180 宽首列冻结、行尾“⋯”并进“电脑”格
+  return dataTable({ columns: cols, rows, foldActions: true, state: state ?? { sort: "state", asc: true }, onRow: openRow, empty: empty ?? "没有电脑", rowClass: (d) => (deviceState(d) === "revoked" ? "dim" : d.pending ? "pending-row" : isTeam(d) && unconfirmed(d) ? "flagged" : "") });
 }
 
 /**

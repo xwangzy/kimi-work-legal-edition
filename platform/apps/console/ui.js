@@ -378,7 +378,7 @@ export function meter(o) {
 
 // ─── 表格：13 号字、数字等宽右对齐、可排序 ─────────────────────────────
 /**
- * 窄屏（≤ 1180，与 .opt 隐藏列同一断点）：宽表在容器内横向滚动时，首列冻结、行尾“⋯”并进首列（控制台评审第一轮 P0-2、P1-4）。
+ * 窄屏（≤ 1180，与 .opt 隐藏列同一断点）：宽表在容器内横向滚动时，首列冻结、行尾“⋯”（与行首选择框）并进首列（控制台评审第一轮 P0-2、P1-4）。
  * 用 matchMedia 判断（没有 matchMedia 的环境——用例的 DOM 垫片——按宽屏画）；跨过断点时重画。
  */
 export const NARROW_TABLE_MQ = "(max-width: 1180px)";
@@ -387,7 +387,7 @@ const narrowMq = () => (typeof matchMedia === "function" ? matchMedia(NARROW_TAB
  * @param {{columns: {key:string,label:string,num?:boolean,value?:(r:any)=>any,render?:(r:any)=>any,sortable?:boolean,title?:string,class?:string}[],
  *          rows:any[], state?:{sort?:string,asc?:boolean}, onRow?:(r:any)=>void, empty?:string, footer?:any, rowClass?:(r:any)=>string, caption?:string,
  *          stickyFirst?:boolean, foldActions?:boolean}} o
- *   stickyFirst：首列冻结（容器横向滚动时首列不动）；foldActions：窄屏时把行尾操作列（key = "_act"）并进首列，并隐含 stickyFirst
+ *   stickyFirst：首列冻结（容器横向滚动时首列不动）；foldActions：窄屏时把行尾操作列（key = "_act"）与行首选择列（key = "_sel"）并进首列，并隐含 stickyFirst
  */
 export function dataTable(o) {
   const st = o.state ?? {};
@@ -399,10 +399,11 @@ export function dataTable(o) {
     mq.addEventListener?.("change", onChange);
   }
   const draw = () => {
-    // 窄屏：操作列不单列，放进首列右侧（首列冻结，滚动时也看得见）
-    const fold = !!(mq?.matches && o.columns.some((c) => c.key === "_act"));
-    const actCol = fold ? o.columns.find((c) => c.key === "_act") : null;
-    const columns = fold ? o.columns.filter((c) => c !== actCol) : o.columns;
+    // 窄屏：操作列不单列，放进首列右侧；选择框放进首列左侧（首列冻结，滚动时也看得见）
+    const fold = !!(mq?.matches && o.columns.some((c) => c.key === "_act" || c.key === "_sel"));
+    const actCol = fold ? o.columns.find((c) => c.key === "_act") ?? null : null;
+    const selCol = fold ? o.columns.find((c) => c.key === "_sel") ?? null : null;
+    const columns = fold ? o.columns.filter((c) => c !== actCol && c !== selCol) : o.columns;
     const col = columns.find((c) => c.key === st.sort);
     let rows = [...(o.rows ?? [])];
     if (col) {
@@ -436,6 +437,8 @@ export function dataTable(o) {
               },
             }, c.label, h("span", { class: "sort-mark", "aria-hidden": "true" }, active ? (st.asc ? "↑" : "↓") : "")),
           );
+        // 窄屏并列：表头的“全选”放进首列表头
+        if (selCol && c === columns[0] && selCol.label instanceof Node) th.prepend(h("span", { class: "fold-sel" }, selCol.label));
         return th;
       }),
     );
@@ -456,9 +459,10 @@ export function dataTable(o) {
         let v = c.render ? c.render(r) : val(c, r);
         // 操作列没有可做的事时留空（不写“—”，免得像一列缺数据）
         if (v === null || v === undefined || v === "") v = c.key === "_act" || c.key === "_sel" ? "" : "—";
-        if (i === 0 && actCol) {
-          const act = actCol.render ? actCol.render(r) : null;
-          if (act) v = h("div", { class: "fold-first" }, h("div", { class: "fold-main" }, v), h("div", { class: "fold-act" }, act));
+        if (i === 0 && fold) {
+          const act = actCol?.render ? actCol.render(r) : null;
+          const sel = selCol?.render ? selCol.render(r) : null;
+          if (act || sel) v = h("div", { class: "fold-first" }, sel ? h("div", { class: "fold-sel" }, sel) : null, h("div", { class: "fold-main" }, v), act ? h("div", { class: "fold-act" }, act) : null);
         }
         tr.append(h("td", { class: [c.num && "num", c.class] }, v));
       });

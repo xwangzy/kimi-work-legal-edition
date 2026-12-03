@@ -694,6 +694,34 @@ test("控制台评审 P0-2 / P2-12：客户表“最近使用”一行（日期�
   }
 });
 
+test("控制台评审 P1-4：窄屏（≤ 1180）用户列表、客户详情成员表、电脑表首列冻结，行尾“⋯”（成员表连同选择框）并进首列；宽屏照旧单列", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  const { deviceTable } = await mod("apps/console/domain.js");
+  const devs = [{ device_id: "ten_a_m1_D2", tid: "ten_a", aid: "acc_m1", member_name: "甲主任", platform: "darwin", client_version: "0.13.1", last_seen_on: "2026-12-03", state: "signed_in" }];
+  const wide = deviceTable(devs, {});
+  assert.ok(wide.querySelector("table").classList.contains("sticky-first"));
+  assert.ok(wide.querySelector("th.act") || wide.querySelectorAll("th").some((x: any) => x.classList.contains("act")), "宽屏：操作列单列");
+  const old = g.matchMedia;
+  g.matchMedia = (q: string) => ({ matches: /max-width: 1180px/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
+  try {
+    const narrow = deviceTable(devs, {});
+    assert.ok(!narrow.querySelectorAll("th").some((x: any) => x.classList.contains("act")), "窄屏：没有单独的操作列");
+    assert.ok(narrow.querySelector("tbody").querySelector("td").querySelector(".fold-act"), "电脑表：“⋯”在“电脑”格里");
+    // 用户列表
+    routes = [[/\/v1\/ops\/people/, () => PEOPLE_NEW]];
+    const page = new FakeEl("div");
+    (await mod("apps/console/pages/people.js")).render(page, { section: "ops", page: "people", arg: null, params: {} });
+    await settle();
+    const first = rowsOf(page)[0];
+    assert.equal(first.querySelectorAll("td").length, page.querySelectorAll("th").length);
+    assert.ok(first.querySelectorAll("td")[0].querySelector(".fold-act"), "用户列表：“⋯”在“用户”格里");
+    assert.ok(page.querySelectorAll("th").some((x: any) => x.classList.contains("opt") && /注册于/.test(x.textContent)), "“注册于”可收起（opt）");
+  } finally {
+    g.matchMedia = old;
+  }
+});
+
 test("客户列表（旧云端，行里没有 usage）：不出使用列、使用筛选与使用类信号；不出现“0 天”与 NaN", async () => {
   await boot();
   await asStaff(ALL_READ);

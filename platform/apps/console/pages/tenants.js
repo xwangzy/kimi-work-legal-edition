@@ -938,6 +938,8 @@ function drawMembers(box, d, accs, reload, people = new Map()) {
           empty: rows.length ? "没有符合条件的成员" : "还没有成员。点右上角“邀请成员”发团队邀请码，对方用自己的手机号登录后输入即可加入。",
           rowClass: (m) => (m.acc?.status === "disabled" ? "dim" : m.acc?.locked || m.pend ? "flagged" : ""),
           caption: "成员",
+          // 控制台评审 P1-4：≤ 1180 宽首列冻结，选择框与行尾“⋯”并进“成员”格
+          foldActions: true,
           columns: [
             { key: "_sel", label: headBox, sortable: false, class: "sel", render: (m) => (m.aid ? h("input", { type: "checkbox", "aria-label": `选择 ${m.name ?? m.email}`, checked: st.sel.has(m.aid), onchange: (ev) => (ev.currentTarget.checked ? st.sel.add(m.aid) : st.sel.delete(m.aid), drawTable()) }) : null) },
             { key: "name", label: "成员", value: (m) => m.name ?? "", render: (m) => (m.aid ? ((pr) => h("div", { class: "cell-2" }, h("b", {}, m.name ?? "—"), h("small", {}, [pr && pr.name && pr.name !== m.name ? `本人：${pr.name}` : null, m.acc?.phone, m.email].filter(Boolean).join(" · "))))(m.acc?.person ? people.get(m.acc.person) : null) : h("div", { class: "cell-2" }, h("b", { class: "muted" }, "未建账号的成员"), h("small", {}, m.seat ? `席位 ${m.seat.sid}` : "旧租户入组"))) },
@@ -1660,13 +1662,15 @@ function paneLog(pane, d, _reload, o) {
         rows: filtered(),
         empty: rows.length ? "没有符合条件的记录" : "还没有操作记录",
         rowClass: (x) => (failed(x) ? "danger-row" : ""),
+        // 控制台评审 P1-4：1024 宽容器内滚动时“时间”列冻结；动作的明细可折行；序号 ≤ 1180 收起
+        stickyFirst: true,
         columns: [
           { key: "at", label: "时间", value: (x) => x.at ?? "", render: (x) => h("span", { class: "nowrap" }, fmt.full(x.at)) },
-          { key: "action", label: "动作", value: (x) => actionText(x.action), render: (x) => h("div", { class: "cell-2" }, ACTION_LABEL[x.action] ? h("span", { title: x.action }, ACTION_LABEL[x.action]) : mono(x.action ?? "—"), x.detail && Object.keys(x.detail).length ? h("small", {}, Object.entries(x.detail).map(([k, v]) => `${DETAIL_LABEL[k] ?? k} ${v}`).join(" · ")) : null) },
+          { key: "action", label: "动作", class: "col-action", value: (x) => actionText(x.action), render: (x) => h("div", { class: "cell-2" }, ACTION_LABEL[x.action] ? h("span", { title: x.action }, ACTION_LABEL[x.action]) : mono(x.action ?? "—"), x.detail && Object.keys(x.detail).length ? h("small", {}, Object.entries(x.detail).map(([k, v]) => `${DETAIL_LABEL[k] ?? k} ${v}`).join(" · ")) : null) },
           { key: "actor", label: "操作人", value: (x) => who(x), render: (x) => cell(x.actor?.id, who(x)) },
           { key: "target", label: "对象", value: (x) => targetText(x), render: (x) => (!x.target ? h("span", { class: "muted" }, "—") : x.target === x.actor?.id ? h("span", { class: "muted", title: nameOnly(targetText(x)).title ?? undefined }, "本人") : cell(x.target, targetText(x))) },
           { key: "result", label: "结果", value: (x) => (failed(x) ? 0 : 1), render: (x) => (failed(x) ? badge(/^rejected/.test(String(x.result)) ? "被拒绝" : "未完成", "danger", String(x.result ?? "")) : h("span", { class: "muted" }, "成功")) },
-          { key: "seq", label: "序号", num: true, class: "muted-col", value: (x) => Number(x.seq) || 0 },
+          { key: "seq", label: "序号", num: true, class: "muted-col opt", value: (x) => Number(x.seq) || 0 },
         ],
       }),
     ));
