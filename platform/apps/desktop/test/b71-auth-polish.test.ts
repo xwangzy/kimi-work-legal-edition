@@ -111,7 +111,8 @@ test("设置·账号：登录记录“Mac 电脑 · 第 1 台”、账号卡状�
   assert.doesNotMatch(panel, /setMsg\(`已移除/);
   // 第 75 批（D-331）：上手清单改悬浮浮标——收成圆点是图标按钮，关闭要再确认一次并说明去哪里重新打开
   const g = src("components/GuideCoach.tsx");
-  assert.match(g, /className="coach-pill-min-btn" title="收成圆点"/);
+  // 第 75 批复评：收起按钮的提示说明“不会关闭”（图标改向下箭头，免得被当成关闭）
+  assert.match(g, /className="coach-pill-min-btn" title="收成圆点（上手指南不会关闭）" aria-label="收成圆点"/);
   assert.match(g, /关闭后可在头像菜单 → 上手指南 重新打开/);
 });
 

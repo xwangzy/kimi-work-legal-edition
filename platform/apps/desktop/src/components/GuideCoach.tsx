@@ -5,7 +5,11 @@
  * - 新账号第一次进首页：自动打开导览一次；导览结束（或跳过）后浮标出现，直到五步做完或律师关闭；
  * - 浮标可收成圆点、可关闭（记账号级 dismissed，换电脑也不再出现）；头像菜单“上手指南”重新打开导览与浮标；
  * - 五步做完：面板说一次“上手完成”，律师点“好的”后记账号级 completed；
- * - 只在 Work 的首页、事项、成果、方法库、期限提醒页显示；任务执行、复核、问答、设置页让位，不挡工作区。
+ * - 在 Work 的首页、事项、成果、方法库、期限提醒页显示；任务执行与复核页（第 4、5 步要去的地方）只显示收起的圆点，点开即是面板
+ *   （第 75 批复评 P2-11）；问答、设置页让位，不挡工作区。
+ * - 第 75 批复评 P1-4：五步与“看过导览”按账号算（云端 steps / tour_seen_at）：这台电脑做完的步骤上报一次（只有步骤名）；
+ *   账号在别处做过、这台电脑还是空的，面板里另起一行“这台电脑是新的”；关闭过 / 完成过上手的账号换到空电脑，出设备级提示。
+ * - 团队管理员：面板顶部一行“邀请同事”（可跳过，不计入五步；D-331 §6）。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { account, api } from "../api.ts";
@@ -26,6 +30,8 @@ import {
   onboardSteps,
   onboardVerdict,
   readLocal,
+  stepsToReport,
+  deviceLineVisible,
   writeLocal,
   type AccountOnboarding,
   type LocalOnboarding,
@@ -38,7 +44,11 @@ import { Icon } from "./Icons.tsx";
 
 type Progress = OnboardProgress & { firm: string | null; user: string | null };
 
-const COACH_PAGES: ReadonlySet<Route["page"]> = new Set(["home", "matters", "matter", "deliverables", "methods", "reminders"]);
+const COACH_PAGES: ReadonlySet<Route["page"]> = new Set(["home", "matters", "matter", "deliverables", "methods", "reminders", "run", "review"]);
+/** 工作区页面：浮标只显示收起的圆点（不挡任务过程与复核），点开才是面板。 */
+const COMPACT_PAGES: ReadonlySet<Route["page"]> = new Set(["run", "review"]);
+/** 视口矮（Windows 150% 等）：五步做完时不自动展开“上手完成”面板（免得盖住首页方法列表），浮标写“上手完成”，点开再看。 */
+const roomy = () => typeof window === "undefined" || window.innerHeight >= 740;
 
 /** 只挂在已登录的主界面里（启动、开通、登录页不挂），所以不再判断“需要登录”。 */
 export function OnboardingHost({ route, onTourChange }: { route: Route; onTourChange?: (open: boolean) => void }) {
@@ -49,6 +59,7 @@ export function OnboardingHost({ route, onTourChange }: { route: Route; onTourCh
   const [local, setLocal] = useState<LocalOnboarding>({ tourSeen: true, minimized: false, reopened: false, deviceAck: true });
   const [hint, setHint] = useState<string | null>(null);
   const autoTried = useRef(false);
+  const reported = useRef<string>("");
   const key = p ? onboardKey(p.firm, p.user) : null;
 
   const load = useCallback(() => {
@@ -91,6 +102,14 @@ export function OnboardingHost({ route, onTourChange }: { route: Route; onTourCh
   }, [key]);
 
   const verdict = onboardVerdict({ progress: p, account: acct, local, onHome: route.page === "home", loginRequired: false, role });
+  // 第 75 批复评 P1-4：这台电脑做完、云端还没记的步骤上报一次（只有步骤名；同一组只报一次）
+  useEffect(() => {
+    const todo = stepsToReport(p, acct);
+    const sig = todo.join(",");
+    if (todo.length === 0 || reported.current === sig) return;
+    reported.current = sig;
+    void account.onboardingMark({ steps: todo }).then((r) => r.ok && setAcct((a) => (a ? { ...a, steps: [...new Set([...(a.steps ?? []), ...todo])] } : a)));
+  }, [p, acct]);
   // 老用户 / 五步全部完成：悄悄记账号级完成（取到云端状态后才记）
   useEffect(() => {
     if (verdict.retire && acct?.supported && !acct.completed_at) void account.onboardingMark({ completed: true }).then((r) => r.ok && setAcct((a) => (a ? { ...a, completed_at: new Date().toISOString() } : a)));
@@ -106,11 +125,13 @@ export function OnboardingHost({ route, onTourChange }: { route: Route; onTourCh
   const finishTour = (how: "done" | "skipped", then?: "compose") => {
     if (key) writeLocal(safeStorage(), key, "tour", true);
     setLocal((l) => ({ ...l, tourSeen: true }));
+    // 看过导览按账号记（换电脑不再重弹）；旧云端只记本机
+    if (acct?.steps_supported && !acct.tour_seen_at) void account.onboardingMark({ tour_seen: true }).then((r) => r.ok && setAcct((a) => (a ? { ...a, tour_seen_at: new Date().toISOString() } : a)));
     setTour(false);
     if (then === "compose") focusComposer();
     void how;
   };
-  const steps = p ? onboardSteps(p, role) : [];
+  const steps = p ? onboardSteps(p, role, acct?.steps ?? []) : [];
   const act = (k: OnboardStepKey) => {
     if (!p) return;
     const a = onboardAction(k, p);
@@ -149,9 +170,26 @@ export function OnboardingHost({ route, onTourChange }: { route: Route; onTourCh
         <GuideTour steps={guideTourSteps(role)} hasMatters={(p?.own_matters ?? 0) > 0} onFinish={finishTour} onNewMatter={requestNewMatter} />
       )}
       {!tour && (verdict.coach || (local.reopened && p)) && COACH_PAGES.has(route.page) && steps.length > 0 && (
-        <GuideCoach steps={steps} note={role === "personal" ? null : guideScopeNote()} minimized={local.minimized} onMinimize={setMin} onAction={act} onClose={close} onComplete={complete} onTour={() => (route.page === "home" ? setTour(true) : (nav("/"), setTour(true)))} />
+        <GuideCoach
+          steps={steps}
+          note={role === "personal" ? null : guideScopeNote()}
+          minimized={local.minimized}
+          compact={COMPACT_PAGES.has(route.page)}
+          deviceLine={deviceLineVisible({ progress: p, account: acct })}
+          invite={role === "team_admin" && !local.inviteSkipped}
+          onInvite={(go) => {
+            if (key) writeLocal(safeStorage(), key, "invite", true);
+            setLocal((l) => ({ ...l, inviteSkipped: true }));
+            if (go) nav("/connections/team");
+          }}
+          onMinimize={setMin}
+          onAction={act}
+          onClose={close}
+          onComplete={complete}
+          onTour={() => (route.page === "home" ? setTour(true) : (nav("/"), setTour(true)))}
+        />
       )}
-      {!tour && !verdict.coach && deviceNoticeVisible({ progress: p, account: acct, local }) && COACH_PAGES.has(route.page) && (
+      {!tour && !verdict.coach && deviceNoticeVisible({ progress: p, account: acct, local }) && COACH_PAGES.has(route.page) && !COMPACT_PAGES.has(route.page) && (
         <DeviceNotice
           role={role}
           onAck={() => {
@@ -169,9 +207,21 @@ function focusComposer() {
   document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')?.focus();
 }
 
-/** 设备级提示（新电脑）：与上手浮标同一位置，一张小卡，点“知道了”后这台电脑不再显示。 */
+/**
+ * 设备级提示（新电脑）：与上手浮标同一位置，一张小卡，点“知道了”后这台电脑不再显示。
+ * 视口矮（< 740，Windows 150% 等）先收成一枚小浮标，点开才是卡片（第 75 批复评 P2-15：卡片盖住首页方法列表）。
+ */
 function DeviceNotice({ role, onAck }: { role: OnboardRole; onAck: () => void }) {
   const t = deviceNoticeText(role);
+  const [open, setOpen] = useState(roomy);
+  if (!open)
+    return (
+      <div className="coach">
+        <button className="coach-pill coach-pill-main" onClick={() => setOpen(true)} aria-label={`${t.title}：点开查看说明`}>
+          <span className="coach-pill-label">{t.title}</span>
+        </button>
+      </div>
+    );
   return (
     <div className="coach">
       <div className="coach-panel coach-device" role="status">
@@ -207,6 +257,10 @@ export function GuideCoach({
   steps,
   note,
   minimized,
+  compact = false,
+  deviceLine = false,
+  invite = false,
+  onInvite,
   onMinimize,
   onAction,
   onClose,
@@ -217,6 +271,13 @@ export function GuideCoach({
   /** 团队空间：一句事项范围说明（第 73 批 A5 §6.3 同一说法）。 */
   note?: string | null;
   minimized: boolean;
+  /** 任务执行与复核页：只显示收起的圆点（不改本机“收成圆点”的记录）。 */
+  compact?: boolean;
+  /** 账号在别处做过步骤、这台电脑还是空的：面板里一行“这台电脑是新的”。 */
+  deviceLine?: boolean;
+  /** 团队管理员：面板顶部一行“邀请同事”（可跳过）。 */
+  invite?: boolean;
+  onInvite?: (go: boolean) => void;
   onMinimize: (v: boolean) => void;
   onAction: (k: OnboardStepKey) => void;
   onClose: () => void;
@@ -233,9 +294,9 @@ export function GuideCoach({
   // 五步刚做完（或挂上时就已做完、律师还没点“好的”，例如在复核页导出后回到首页）：自动展开面板说“上手完成”
   const wasDone = useRef(false);
   useEffect(() => {
-    if (allDone && !wasDone.current) setOpen(true);
+    if (allDone && !wasDone.current && !compact && roomy()) setOpen(true);
     wasDone.current = allDone;
-  }, [allDone]);
+  }, [allDone, compact]);
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -264,6 +325,29 @@ export function GuideCoach({
               <Icon.down />
             </button>
           </div>
+          {!allDone && invite && (
+            <div className="coach-invite">
+              <div className="coach-step-text">
+                <div className="coach-step-title">邀请同事（可选）</div>
+                <div className="coach-step-body">设置 · 团队里发邀请、分配 AI 使用名额；不计入上手五步</div>
+              </div>
+              <button className="btn-link coach-go-link" onClick={() => onInvite?.(false)}>
+                跳过
+              </button>
+              <button className="btn-ghost btn-sm coach-go" onClick={() => (setOpen(false), onInvite?.(true))}>
+                去邀请
+              </button>
+            </div>
+          )}
+          {!allDone && deviceLine && (
+            <p className="coach-device-line">
+              这台电脑是新的：上面打勾的是你在别的电脑上做过的；那台电脑上的事项与材料不会自动同步过来，有恢复包时可在
+              <button className="btn-link coach-inline-link" onClick={() => (setOpen(false), nav("/connections/backup"))}>
+                备份与安全
+              </button>
+              里恢复。
+            </p>
+          )}
           {!allDone && (
             <ol className="coach-steps">
               {steps.map((s, i) => {
@@ -321,7 +405,7 @@ export function GuideCoach({
           )}
         </div>
       )}
-      {minimized && !open ? (
+      {(minimized || compact) && !open ? (
         <button className="coach-pill coach-pill-min" onClick={() => (onMinimize(false), setOpen(true))} title={`上手指南 · 已完成 ${n}/${total}`} aria-label={`上手指南，已完成 ${n}/${total}`}>
           <Ring done={n} total={total} size={20} />
         </button>
@@ -329,15 +413,15 @@ export function GuideCoach({
         <div className={`coach-pill${open ? " is-open" : ""}`}>
           <button className="coach-pill-main" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`上手指南，已完成 ${n}/${total}${next ? `，下一步：${next.title}` : ""}`}>
             <Ring done={n} total={total} />
-            <span className="coach-pill-label">上手</span>
+            <span className="coach-pill-label">{allDone ? "上手完成" : "上手"}</span>
             <span className="coach-pill-count">
               {n}/{total}
             </span>
             {next && !open && <span className="coach-pill-next">{next.title}</span>}
           </button>
           {!open && (
-            <button className="coach-pill-min-btn" title="收成圆点" aria-label="收成圆点" onClick={() => onMinimize(true)}>
-              <Icon.x />
+            <button className="coach-pill-min-btn" title="收成圆点（上手指南不会关闭）" aria-label="收成圆点" onClick={() => onMinimize(true)}>
+              <Icon.down />
             </button>
           )}
         </div>

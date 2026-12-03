@@ -1813,8 +1813,9 @@ export const account = {
    * 第 72 批（D-302，契约 02 §7）：账号级上手状态（只有两个时间戳，不含任何案卷信息）。
    * 内核或云端还不支持时返回 supported:false（旧内核没有这个方法会抛错——这里接住，按不支持处理，界面只用本机状态）。
    */
-  onboarding: () => invoke<{ supported: boolean; completed_at?: string | null; dismissed_at?: string | null }>("account.onboarding").catch(() => ({ supported: false as const })),
-  onboardingMark: (o: { completed?: true; dismissed?: true }) => invoke<{ ok: boolean }>("account.onboardingMark", o).catch(() => ({ ok: false })),
+  /** 第 75 批复评 P1-4：另带 steps（账号在任一电脑上做完的步骤）、tour_seen_at（看过导览）；旧云端 steps_supported 为 false。 */
+  onboarding: () => invoke<{ supported: boolean; completed_at?: string | null; dismissed_at?: string | null; steps_supported?: boolean; steps?: string[]; tour_seen_at?: string | null }>("account.onboarding").catch(() => ({ supported: false as const })),
+  onboardingMark: (o: { completed?: true; dismissed?: true; tour_seen?: true; steps?: string[] }) => invoke<{ ok: boolean }>("account.onboardingMark", o).catch(() => ({ ok: false })),
   logout: () => invoke<{ ok: true }>("account.logout"),
   me: () => invoke<AccountMe>("account.me"),
   changePassword: (current: string, next: string) => invoke<{ ok: true; other_sessions_revoked: number }>("account.change_password", { current, next }),

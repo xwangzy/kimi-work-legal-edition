@@ -2,6 +2,7 @@
  * 首次上手指南（2026-11）：五步聚光引导，逐步框出侧栏、输入框与场景区等真实位置，说明卡放在旁边。
  * 步骤内容在 lib/guide-steps.ts；键盘：Esc 跳过、← → 上一步 / 下一步、Enter 下一步。
  * 指南期间整页加一层半透明遮罩（只框出当前位置），不能误点到下面的界面；结束时由调用方记“看过了”。
+ * 第 75 批复评 P1-9：焦点锁在说明卡里（Tab / Shift+Tab 只在卡上的按钮之间循环，焦点跑到卡外立即拉回），关闭后焦点还回原处。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GUIDE_STEPS, placeCard, stepCounter, unionRect, type GuideStep } from "../lib/guide-steps.ts";
@@ -42,7 +43,22 @@ export function GuideTour({
   const [rect, setRect] = useState<Rect | null>(null);
   const [cardH, setCardH] = useState(190);
   const cardRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  // 打开前的焦点：关闭后还回去（调用方已把焦点移到别处——例如“开始第一件工作”聚焦输入框——时不抢）
+  const before = useRef<HTMLElement | null>(typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null);
+  useEffect(() => {
+    const keep = (e: FocusEvent) => {
+      const t = e.target as Node | null;
+      if (t && layerRef.current && !layerRef.current.contains(t)) primaryRef.current?.focus();
+    };
+    document.addEventListener("focusin", keep);
+    return () => {
+      document.removeEventListener("focusin", keep);
+      const a = document.activeElement;
+      if ((!a || a === document.body || !a.isConnected) && before.current?.isConnected) before.current.focus();
+    };
+  }, []);
   const step = steps[i]!;
   const last = i === steps.length - 1;
 
@@ -77,6 +93,14 @@ export function GuideTour({
       if (e.key === "Escape") {
         e.preventDefault();
         onFinish("skipped");
+      } else if (e.key === "Tab") {
+        // 焦点陷阱：只在说明卡的按钮之间循环
+        const els = [...(cardRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
+        if (els.length === 0) return;
+        e.preventDefault();
+        const at = els.indexOf(document.activeElement as HTMLElement);
+        const to = e.shiftKey ? (at <= 0 ? els.length - 1 : at - 1) : at < 0 || at === els.length - 1 ? 0 : at + 1;
+        els[to]!.focus();
       } else if (e.key === "ArrowRight") next();
       else if (e.key === "ArrowLeft") prev();
     };
@@ -87,7 +111,7 @@ export function GuideTour({
   const view = { width: window.innerWidth, height: window.innerHeight };
   const pos = placeCard(rect, view, { width: CARD_W, height: cardH });
   return (
-    <div className="guide-layer" role="dialog" aria-modal="true" aria-labelledby="guide-title" aria-describedby="guide-body">
+    <div ref={layerRef} className="guide-layer" role="dialog" aria-modal="true" aria-labelledby="guide-title" aria-describedby="guide-body">
       {rect ? (
         <div className="guide-spot" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} aria-hidden="true" />
       ) : (

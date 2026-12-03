@@ -29,4 +29,6 @@
   .top-notice { margin-top: var(--sp-2); }
   .main { padding-top: 20px; padding-bottom: 28px; }
   .review-preview .sp-frame { min-height: 480px; }
+  /* 第 75 批复评 P2-15：右下角上手浮标 / 新电脑提示浮在方法列表上——列表底部留出浮标的高度，滚到底时最后一行不被盖住 */
+  .home-scenes { padding-bottom: 44px; }
 }

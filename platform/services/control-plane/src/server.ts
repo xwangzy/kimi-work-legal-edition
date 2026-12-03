@@ -61,6 +61,8 @@ import {
   type OneTimeCode,
   type SessionRecord,
   type AccountPhone,
+  GUIDE_STEP_KEYS,
+  type GuideStepKey,
 } from "./accounts.ts";
 import { canonicalJson, signAlgOfPublicKey, verifyBytes, verifyDeviceCertificate, DEVICE_ID_PATTERN, type DeviceCertificate } from "@zr-legal/keys";
 import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, sealText, SMS_FAIL, SMS_PURPOSES, smsCreds, smsDeliveryUnknown, smsLoginAvailable, smsMissing, smsMode, smsProject, smsView, submailBalance, submailSendCode, validateSmsPatch, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions } from "./sms.ts";
@@ -2054,7 +2056,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const workspaceItem = (x: AccountRecord, cur: AccountRecord) => ({ ...workspaceOf(x), status: x.status, ...(x.disabled_by ? { disabled_by: x.disabled_by } : {}), ...(x.disabled_kind ? { disabled_kind: x.disabled_kind } : {}), current: x.aid === cur.aid });
   const guideOf = (a: AccountRecord) => {
     const p = primaryOf(a);
-    return { completed_at: p.onboarding?.completed_at ?? null, dismissed_at: p.onboarding?.dismissed_at ?? null };
+    // 第 75 批（复评 P1-4）：五步按账号记（steps：已完成的步骤键，按固定顺序）与看过导览的时刻；旧字段口径不变
+    const steps = GUIDE_STEP_KEYS.filter((k) => !!p.onboarding?.steps?.[k]);
+    return { completed_at: p.onboarding?.completed_at ?? null, dismissed_at: p.onboarding?.dismissed_at ?? null, steps, tour_seen_at: p.onboarding?.tour_seen_at ?? null };
   };
   /** 登录 / 注册 / me / 切换应答新增的三项（契约 §2.1）；上手状态的正式位置是 person.onboarding（与设备 onboarding 不撞名，见契约变更记录）。 */
   const workspaceFields = (a: AccountRecord) => {
@@ -5644,7 +5648,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 74 批（v1.9.0，D-313）：features 追加 departed_members（签名设备目录与网关订阅带离开团队的成员）
     if (method === "GET" && p === "/v1/meta") {
       const pol = registrationPolicy();
-      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
+      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
     }
     if (p.startsWith("/v1/me/") || p.startsWith("/v1/firm/") || p === "/v1/workspace/upgrade" || p.startsWith("/v1/team/") || p.startsWith("/v1/teams/")) return memberRoute(req, res, method, path, p, url, raw);
 
@@ -6947,11 +6951,16 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // ─── 第 72 批（契约 §4）：账号级上手状态（挂在主账号上；只置不清） ───
     if (method === "POST" && p === "/v1/me/onboarding") {
       const b = parseJson(raw);
-      if ((b.completed !== undefined && b.completed !== true) || (b.dismissed !== undefined && b.dismissed !== true)) throw new CpError(400, "onboarding_invalid", "只能标记 completed: true 或 dismissed: true");
+      if ((b.completed !== undefined && b.completed !== true) || (b.dismissed !== undefined && b.dismissed !== true) || (b.tour_seen !== undefined && b.tour_seen !== true)) throw new CpError(400, "onboarding_invalid", "只能标记 completed / dismissed / tour_seen: true，或给 steps");
+      // 第 75 批（复评 P1-4）：steps 只收五步的键（只置不清）；别的内容一概不收
+      if (b.steps !== undefined && (!Array.isArray(b.steps) || b.steps.length > GUIDE_STEP_KEYS.length || !b.steps.every((k: unknown) => typeof k === "string" && (GUIDE_STEP_KEYS as readonly string[]).includes(k)))) throw new CpError(400, "onboarding_invalid", "steps 只能是 matter / material / method / task / deliver");
       const pr = primaryOf(a);
-      const g = { ...(pr.onboarding ?? {}) };
+      const g = { ...(pr.onboarding ?? {}), steps: { ...(pr.onboarding?.steps ?? {}) } };
       if (b.completed === true && !g.completed_at) g.completed_at = iso();
       if (b.dismissed === true && !g.dismissed_at) g.dismissed_at = iso();
+      if (b.tour_seen === true && !g.tour_seen_at) g.tour_seen_at = iso();
+      for (const k of (b.steps ?? []) as GuideStepKey[]) if (!g.steps[k]) g.steps[k] = iso();
+      if (Object.keys(g.steps).length === 0) delete (g as { steps?: unknown }).steps;
       pr.onboarding = g;
       return send(res, 200, { ok: true, onboarding: guideOf(a) });
     }

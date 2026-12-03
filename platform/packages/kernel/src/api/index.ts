@@ -4,7 +4,7 @@
  * 所内节点都走这同一份方法表。签发已接入设备签名（§6.3）；审计事件入签名 hash 链（§6.4）；
  * 策略事件的签发人角色签名在同步阶段接入（当前经审计事件上链留痕）。
  */
-import { accountMetaOf, inviteCodeOf, kindOf, personOf, teamNameOf, validAid, workspaceItems, WORKSPACE_ROLES, type AccountMeta } from "../services/workspaces.ts";
+import { accountMetaOf, GUIDE_STEP_KEYS, inviteCodeOf, kindOf, personOf, teamNameOf, validAid, workspaceItems, WORKSPACE_ROLES, type AccountMeta } from "../services/workspaces.ts";
 import { accountErrorText, accountFailure, controlPlaneErrorText, CP_RULE_REJECTIONS, maskedPhoneOrNull, onboardingStateText, seatBlockReason } from "../account-session.ts";
 import { fetchRegistrationMeta, loginBody, smsPhoneInput, smsSendResult } from "../services/onboarding.ts";
 import { diagnoseView } from "../services/cloud-connection.ts";
@@ -6794,15 +6794,27 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           deps.account?.noteMeta?.(j);
         }
         const ob = deps.account?.meta?.()?.onboarding ?? null;
-        return { supported: true, completed_at: ob?.completed_at ?? null, dismissed_at: ob?.dismissed_at ?? null };
+        // 第 75 批（复评 P1-4）：五步按账号记（steps）、看过导览按账号记（tour_seen_at）；旧云端不给这两项（steps_supported: false）
+        return { supported: true, completed_at: ob?.completed_at ?? null, dismissed_at: ob?.dismissed_at ?? null, steps_supported: Array.isArray(ob?.steps), steps: ob?.steps ?? [], tour_seen_at: ob?.tour_seen_at ?? null };
       },
       "account.onboardingMark": async (p) => {
         const cp = requireCpAccount();
-        const body = { ...(p?.completed === true ? { completed: true } : {}), ...(p?.dismissed === true ? { dismissed: true } : {}) };
-        if (Object.keys(body).length === 0) throw validation("请给 completed: true 或 dismissed: true");
+        // 第 75 批（复评 P1-4）：steps（五步中本机已完成的键）与 tour_seen（看过导览）——只有步骤名，没有事项、文件或内容
+        const steps = Array.isArray(p?.steps) ? GUIDE_STEP_KEYS.filter((k) => (p.steps as unknown[]).includes(k)) : [];
+        const body = {
+          ...(p?.completed === true ? { completed: true } : {}),
+          ...(p?.dismissed === true ? { dismissed: true } : {}),
+          ...(p?.tour_seen === true ? { tour_seen: true } : {}),
+          ...(steps.length > 0 ? { steps } : {}),
+        };
+        if (Object.keys(body).length === 0) throw validation("请给 completed / dismissed / tour_seen: true，或 steps");
         if (!(await has("onboarding_state"))) return unsupported({ ok: false });
-        const r = await accountCp(() => cp.account("POST", "/v1/me/onboarding", body));
-        // 应答带回两个时间戳时记下；不带时按本次动作在本机补记（只置不清）
+        // 旧云端（没有 onboarding_steps）只认完成 / 关闭：另两项不发，免得被拒
+        const extra = await has("onboarding_steps");
+        const sent = extra ? body : { ...(body.completed ? { completed: true } : {}), ...(body.dismissed ? { dismissed: true } : {}) };
+        if (Object.keys(sent).length === 0) return { ok: false, supported: false };
+        const r = await accountCp(() => cp.account("POST", "/v1/me/onboarding", sent));
+        // 应答带回时间戳时记下；不带时按本次动作在本机补记（只置不清）
         const prev = deps.account?.meta?.()?.onboarding ?? { completed_at: null, dismissed_at: null };
         const now = new Date().toISOString();
         deps.account?.noteMeta?.(accountMetaOf(r) ? r : { account_onboarding: { completed_at: prev.completed_at ?? (body.completed ? now : null), dismissed_at: prev.dismissed_at ?? (body.dismissed ? now : null) } });

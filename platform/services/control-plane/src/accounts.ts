@@ -19,6 +19,10 @@ export interface PasswordHash {
   hash: string;
 }
 
+/** 第 75 批：账号级上手五步的键（与律师端 lib/onboarding.ts 同序）。 */
+export const GUIDE_STEP_KEYS = ["matter", "material", "method", "task", "deliver"] as const;
+export type GuideStepKey = (typeof GUIDE_STEP_KEYS)[number];
+
 export interface AccountRecord {
   aid: string;
   /** 第 72 批（D-305）：关联账号（person 有值）为 null——邮箱、手机号、密码只在主账号上。 */
@@ -60,8 +64,12 @@ export interface AccountRecord {
   disabled_by?: "platform" | "team" | null;
   /** 第 72 批（设计评分 C12）：停用的方式——disabled 停用（可启用）/ removed 被团队移出 / left 本人退出团队；启用时清掉 */
   disabled_kind?: "disabled" | "removed" | "left" | null;
-  /** 第 72 批（契约 §4）：账号级上手状态（只存时间；挂在主账号上，代表这个人）。 */
-  onboarding?: { completed_at?: string; dismissed_at?: string };
+  /**
+   * 第 72 批（契约 §4）：账号级上手状态（只存时间；挂在主账号上，代表这个人）。
+   * 第 75 批（复评 P1-4）：五步各自第一次完成的时刻（steps，键为 matter / material / method / task / deliver）与看过界面导览的时刻——
+   * 换电脑、重装后按账号算进度、不再重弹导览；只有步骤名与时间，没有事项、文件或内容。
+   */
+  onboarding?: { completed_at?: string; dismissed_at?: string; steps?: Partial<Record<GuideStepKey, string>>; tour_seen_at?: string };
   /** 第 72 批（契约 §2.1）：主账号上记最近使用的工作空间（账号 aid）；登录缺省进这个。 */
   last_workspace?: string;
   /**

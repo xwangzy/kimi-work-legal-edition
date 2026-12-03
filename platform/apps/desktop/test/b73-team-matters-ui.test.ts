@@ -668,8 +668,8 @@ test("端到端验收 P3-2～P3-4：已申请等确认不再给“去申请 →�
   // 上手第 2 步（第 75 批悬浮浮标）：按空间如实说
   const base = { own_matters: 1, materials: 0, runs: 0, deliverables: 0, latest_matter_id: null, latest_run: null };
   assert.match(onboardSteps(base, "team_member")[1]!.body, /团队共享事项的材料会同步给同事/);
-  assert.match(onboardSteps(base, "personal")[1]!.body, /只存在这台电脑/, "个人空间照旧");
-  assert.match(code("components/GuideCoach.tsx"), /onboardSteps\(p, role\)/);
+  assert.match(onboardSteps(base, "personal")[1]!.body, /只存在本机/, "个人空间照旧（第 75 批复评 P2-16：缩短，免得窄面板里“电 / 脑”断行）");
+  assert.match(code("components/GuideCoach.tsx"), /onboardSteps\(p, role, acct\?\.steps \?\? \[\]\)/);
 });
 
 test("验收修四项（内核 919fcafa）：授权卡按事项范围的数据去向与清单版本；被移出如实、收起写入口；没有名额如实；只看的原句", () => {

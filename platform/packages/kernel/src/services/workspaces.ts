@@ -27,10 +27,28 @@ export interface WorkspaceItem {
   local_profile: boolean;
 }
 
+/** 第 75 批（复评 P1-4）：账号级上手五步的键（与律师端 lib/onboarding.ts、云端 GUIDE_STEP_KEYS 同序）。 */
+export const GUIDE_STEP_KEYS = ["matter", "material", "method", "task", "deliver"] as const;
+export type GuideStepKey = (typeof GUIDE_STEP_KEYS)[number];
+
+/** 账号级上手状态：完成 / 关闭的时刻；第 75 批加五步中已完成的（steps）与看过界面导览的时刻（旧云端不给时为空）。 */
+export interface AccountGuide {
+  completed_at: string | null;
+  dismissed_at: string | null;
+  steps?: GuideStepKey[];
+  tour_seen_at?: string | null;
+}
+
+/** 云端应答里的上手状态（只认五个步骤键与时间戳）。纯函数。 */
+export function guideOfJson(src: Record<string, unknown>): AccountGuide {
+  const steps = Array.isArray(src.steps) ? GUIDE_STEP_KEYS.filter((k) => (src.steps as unknown[]).includes(k)) : undefined;
+  return { completed_at: isoOrNull(src.completed_at), dismissed_at: isoOrNull(src.dismissed_at), ...(steps ? { steps } : {}), ...("tour_seen_at" in src ? { tour_seen_at: isoOrNull(src.tour_seen_at) } : {}) };
+}
+
 export interface AccountMeta {
   v: 1;
   workspace_kind: WorkspaceKind | null;
-  onboarding: { completed_at: string | null; dismissed_at: string | null } | null;
+  onboarding: AccountGuide | null;
   fetched_at: string;
   /**
    * 第 74 批（D-317，U-5）：最近一次登录 / me / 切换应答里，这个人除当前以外还有几个可用的工作空间（没取到过为 null / 缺省）。
@@ -110,9 +128,9 @@ export function personOf(raw: unknown): { aid: string; name: string; phone_maske
  * - 账号级上手状态：契约 §4 `onboarding: { completed_at, dismissed_at }`。登录应答里 `onboarding` 同时是“这台电脑的登记状态”（state…），
  *   两者可能放在同一个对象里，也可能分开（`account_onboarding`）——两处都认，只取两个时间戳。
  */
-export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number; exit_studio_trial?: boolean } | null {
+export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onboarding?: AccountGuide; other_workspaces?: number; exit_studio_trial?: boolean } | null {
   if (!isObj(j)) return null;
-  const out: { workspace_kind?: WorkspaceKind; onboarding?: { completed_at: string | null; dismissed_at: string | null }; other_workspaces?: number; exit_studio_trial?: boolean } = {};
+  const out: { workspace_kind?: WorkspaceKind; onboarding?: AccountGuide; other_workspaces?: number; exit_studio_trial?: boolean } = {};
   // 第 74 批 FX2（D-329）：person.exit_studio_trial（他自己的信息：若离开团队，工作室带不带试用）
   if (isObj(j.person) && typeof j.person.exit_studio_trial === "boolean") out.exit_studio_trial = j.person.exit_studio_trial;
   // 第 74 批（U-5）：应答带工作空间列表时，记下除当前以外可用的个数（只记个数，不记名称）
@@ -121,7 +139,7 @@ export function accountMetaOf(j: unknown): { workspace_kind?: WorkspaceKind; onb
   if (k) out.workspace_kind = k;
   for (const src of [j.account_onboarding, j.onboarding, isObj(j.person) ? j.person.onboarding : undefined]) {
     if (isObj(src) && ("completed_at" in src || "dismissed_at" in src)) {
-      out.onboarding = { completed_at: isoOrNull(src.completed_at), dismissed_at: isoOrNull(src.dismissed_at) };
+      out.onboarding = guideOfJson(src);
       break;
     }
   }
@@ -134,7 +152,7 @@ export function readAccountMeta(workspaceDir: string): AccountMeta | null {
   try {
     const m = JSON.parse(readFileSync(join(workspaceDir, META_FILE), "utf8")) as Partial<AccountMeta>;
     if (m.v !== 1) return null;
-    const ob = isObj(m.onboarding) ? { completed_at: isoOrNull(m.onboarding.completed_at), dismissed_at: isoOrNull(m.onboarding.dismissed_at) } : null;
+    const ob = isObj(m.onboarding) ? guideOfJson(m.onboarding as unknown as Record<string, unknown>) : null;
     const ow = typeof m.other_workspaces === "number" && Number.isSafeInteger(m.other_workspaces) && m.other_workspaces >= 0 ? m.other_workspaces : null;
     return { v: 1, workspace_kind: kindOf(m.workspace_kind), onboarding: ob, fetched_at: isoOrNull(m.fetched_at) ?? new Date(0).toISOString(), other_workspaces: ow, exit_studio_trial: typeof m.exit_studio_trial === "boolean" ? m.exit_studio_trial : null };
   } catch {

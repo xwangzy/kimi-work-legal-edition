@@ -114,7 +114,7 @@ test("契约 §2.1：注册应答带 person / workspace / workspaces；个人空
   const r = A.reg;
   assert.deepEqual([r.person.aid, r.person.name, r.workspace.aid, r.workspace.kind, r.workspace.tid], [A.aid, "甲律师", A.aid, "personal", A.tid]);
   assert.deepEqual(r.workspaces.map((w: any) => [w.aid, w.kind, w.current, w.status]), [[A.aid, "personal", true, "active"]]);
-  assert.deepEqual(r.person.onboarding, { completed_at: null, dismissed_at: null });
+  assert.deepEqual(r.person.onboarding, { completed_at: null, dismissed_at: null, steps: [], tour_seen_at: null });
   assert.equal(cp.ops.tenant(A.tid)!.kind, "personal");
   assert.equal(cp.ops.tenant(A.tid)!.personal, true, "personal 布尔保留为兼容字段");
 });
@@ -352,6 +352,17 @@ test("契约 §4：账号级上手状态挂在主账号上（任何工作空间�
   assert.equal(me.json.person.onboarding.completed_at, r.json.onboarding.completed_at, "个人空间会话看到同一时间");
   const r2 = await post("/v1/me/onboarding", { completed: true, dismissed: true }, B.session);
   assert.deepEqual([r2.json.onboarding.completed_at, !!r2.json.onboarding.dismissed_at], [r.json.onboarding.completed_at, true], "只置不清，不覆盖");
+
+  // 第 75 批（复评 P1-4）：五步按账号记、看过导览按账号记；只收五个步骤键，只置不清；任何工作空间的会话都看得到
+  for (const bad of [{ steps: ["matter", "secret"] }, { steps: "matter" }, { tour_seen: false }]) assert.equal((await post("/v1/me/onboarding", bad, bTeam.session)).json.error.code, "onboarding_invalid", JSON.stringify(bad));
+  const s1 = await post("/v1/me/onboarding", { steps: ["material", "matter"] }, bTeam.session);
+  assert.deepEqual(s1.json.onboarding.steps, ["matter", "material"], "按固定顺序给出");
+  const s2 = await post("/v1/me/onboarding", { steps: ["matter", "deliver"], tour_seen: true }, B.session);
+  assert.deepEqual(s2.json.onboarding.steps, ["matter", "material", "deliver"]);
+  assert.ok(s2.json.onboarding.tour_seen_at);
+  const me2 = await get("/v1/auth/me", bTeam.session);
+  assert.deepEqual([me2.json.person.onboarding.steps, me2.json.person.onboarding.tour_seen_at], [s2.json.onboarding.steps, s2.json.onboarding.tour_seen_at]);
+  assert.ok((await get("/v1/meta")).json.features.includes("onboarding_steps"));
 });
 
 test("契约 §6.10：两个工作空间各发一次 AI 调用——各自只计入各自租户、各自账号", async () => {

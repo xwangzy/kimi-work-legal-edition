@@ -7,7 +7,7 @@
  */
 
 export interface GuideStep {
-  key: "welcome" | "matter" | "task" | "method" | "review" | "keep";
+  key: "welcome" | "matter" | "material" | "task" | "method" | "review" | "keep";
   /** 步骤标题（一句话）。 */
   title: string;
   /** 说明（一两句，律师语言，不出现研发用语）。 */
