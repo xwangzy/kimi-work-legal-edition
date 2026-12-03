@@ -5616,17 +5616,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // 只给链上在册的负责人、事项没有同步告警、他确已离开（签名的离开名单，本机目录未过期且 10 分钟内签发——D-330；只有名单说离开或不新鲜时先同步一次控制面）。
     // 成功后在成员链上写 control {to: 我}（显示用，中继为准），本机成为处置者：补包裹与轮换在这次收发里恢复。
     "matters.relay_takeover": async (p, id) => {
-      assertNotExitMode("接手同步管理");
+      assertNotExitMode("改由你负责同步");
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       refreshChain(chainDeps(id), matter.matter_id);
-      requireMatterOwner(db, matter.matter_id, id, "只有事项负责人能接手同步管理");
-      if (matter.collab_scope !== CollabScope.team) throw validation("这个事项只在你的电脑上：不用接手同步管理", { reason: "not_team" });
+      requireMatterOwner(db, matter.matter_id, id, "只有事项负责人能改由自己负责同步");
+      if (matter.collab_scope !== CollabScope.team) throw validation("这个事项只在你的电脑上，没有同事之间同步：不用改由你负责", { reason: "not_team" });
       if (!deps.shareRelay) throw new DomainError("provider_unavailable", "这台电脑还没开通同事之间同步", 503, { reason: "relay_not_configured" });
       if (!hasChain(db, matter.matter_id)) throw validation("这个事项还没在同事之间同步过：先点“立即同步”，再接手", { reason: "no_chain" });
       if (chainView(chainDeps(id), matter.matter_id).members.get(id.userId)?.role !== "owner") throw forbidden("这台电脑按最新的成员记录已不是负责人，不能接手（请先同步）");
       // 无同步告警（待定的成员事件可能正改变谁是负责人；与移交同一口径）
       if (db.get(`SELECT 1 AS x FROM sync_alerts WHERE matter_id = ? AND kind <> 'revoked_change'`, [matter.matter_id])) {
-        throw new DomainError("forbidden", "这个事项的同事之间同步有异常，处理之前不能接手同步管理：负责人的电脑同步一次后会自动恢复", 403, { reason: "sync_alert" });
+        throw new DomainError("forbidden", "这个事项的同事之间同步有异常，处理之前不能改由你负责同步：负责人的电脑同步一次后会自动恢复", 403, { reason: "sync_alert" });
       }
       const writeControl = (): boolean => {
         if (chainView(chainDeps(id), matter.matter_id).controlTo === id.userId) return true;
@@ -5659,7 +5659,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (devs.length > 0 && devs.every((d) => d.status !== "active")) {
           throw validation(`${who}的电脑都已停用：他换了电脑的，请他在新电脑上同步一次；他已离所的，请联系中软客服处理这个事项`, { reason: "relay_controller_devices_stopped", controller_user_id: ctl, controller_name: prevName });
         }
-        throw validation(`${who}还在团队里：同步管理只能由他在自己的电脑上交给你`, { reason: "controller_active", controller_user_id: ctl, controller_name: prevName });
+        throw validation(`${who}还在团队里：只能由他在自己的电脑上把同步交给你负责`, { reason: "controller_active", controller_user_id: ctl, controller_name: prevName });
       }
       if (!gone.confirmed) throw validation(`名单显示${who}已离开团队，但这台电脑还没收到中软的确认：联网同步一次后再接手`, { reason: "departed_unsigned" });
       if (!gone.recent) throw validation(`这台电脑上中软确认${who}已离开团队的记录超过 10 分钟没有更新（刚才同步也没取到最新的）：联网后再接手`, { reason: "departed_stale" });
@@ -5677,7 +5677,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           deps.shareRelay.refetchHistory(matter.matter_id);
           throw new DomainError("provider_unavailable", "这个事项的同步状态正在重新确认：先点“立即同步”，再接手", 503, { reason: code });
         }
-        throw new DomainError("provider_unavailable", `暂时不能接手同步管理（${code}）：请稍后再试`, 503, { reason: "relay_claim_failed", code });
+        throw new DomainError("provider_unavailable", `暂时不能改由你负责同步（${code}）：请稍后再试`, 503, { reason: "relay_claim_failed", code });
       }
       const chained = writeControl();
       audit(db, id, "matter.relay_takeover", "matter", matter.matter_id, ctl, keyctx);
@@ -5689,7 +5689,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         previous: ctl,
         already: false,
         chain_recorded: chained,
-        lawyer_note: `已由你接手这个事项的同事之间同步管理：之后加人、移出、换新密钥都在你的电脑上做${prevName ? `；${prevName}已离开团队，可以把他从事项移出` : ""}`,
+        lawyer_note: `已改由你负责这个事项的同事之间同步：之后加人、移出、换新密钥都在你的电脑上做${prevName ? `；${prevName}已离开团队，可以把他从事项移出` : ""}`,
       };
     },
     // 本机重新引导该事项（起点冲突、成员事件长期待定时的人工出路）：清本机成员链与已摄取标记，下次收到时按首同步规则重新采用起点
@@ -7777,7 +7777,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     const stopped = ctlDevices.length > 0 && ctlDevices.every((d) => d.status !== "active");
     const gone = departedMembers(db, keyctx.keysDir, tenantId, { self: keyctx.device.cert.memberId }).get(ctl) ?? null;
     if (gone) {
-      throw deny(`这个事项的同事之间同步由${name}管理，他已离开团队：先由你接手同步管理，再${what}`, "relay_controller_departed", { ...who, takeover: true, takeover_confirmed: !!gone.confirmed });
+      throw deny(`这个事项的同事之间同步由${name}负责，他已离开团队：先改由你负责同步，再${what}`, "relay_controller_departed", { ...who, takeover: true, takeover_confirmed: !!gone.confirmed });
     }
     // 第 74 批（D-330 第 1 条）：只是电脑都已停用、不在离开名单里（可能正在换电脑，旧律所体系也没有离开名单）——不能接手（中软那边同样不认），
     // 请他在新电脑上同步一次后由他来做；他确已离所的，接手须中软按事项处理

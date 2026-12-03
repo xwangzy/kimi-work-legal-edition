@@ -281,7 +281,8 @@ test("D-315：甲负责同步的事项二——报错给“由你接手”的出
   for (const [m, what] of [["matters.members.add", "加人"], ["matters.members.remove", "移出同事"]] as const) {
     await assert.rejects(call(kB, m, { matter_id: mid2, user_id: m === "matters.members.add" ? userC : userA, confirm_departed: true }), (e: any) => {
       fault("forbidden", "relay_controller_departed")(e);
-      assert.equal(e.message, `这个事项的同事之间同步由甲律师管理，他已离开团队：先由你接手同步管理，再${what}`);
+      assert.equal(e.message, `这个事项的同事之间同步由甲律师负责，他已离开团队：先改由你负责同步，再${what}`);
+      assert.doesNotMatch(e.message, /同步管理/, "第 76 批 T-10：律师看到的原句不说“同步管理”");
       assert.doesNotMatch(e.message, /请他来|联系中软客服|办理交接/);
       assert.doesNotMatch(e.message, JARGON);
       assert.deepEqual([e.detail.takeover, e.detail.takeover_confirmed], [true, true]);
@@ -309,7 +310,7 @@ test("D-315：甲负责同步的事项二——报错给“由你接手”的出
   assert.equal((await call(kB, "matters.members.list", { matter_id: mid2 })).relay_controller, userA, "没接手成：仍是甲");
   const t = await call(kB, "matters.relay_takeover", { matter_id: mid2 });
   assert.deepEqual([t.controller, t.previous, t.already, t.chain_recorded], [userB, userA, false, true], JSON.stringify(t));
-  assert.match(t.lawyer_note, /^已由你接手这个事项的同事之间同步管理/);
+  assert.match(t.lawyer_note, /^已改由你负责这个事项的同事之间同步/);
   assert.match(t.lawyer_note, /甲律师已离开团队，可以把他从事项移出/);
   assert.doesNotMatch(t.lawyer_note, JARGON);
   const tid = (await call(kB, "kernel.status")).tenant_id;

@@ -185,7 +185,7 @@ export function relayCopyOf(r: { outcome: "deleted"; already?: boolean } | { out
         status: "pending",
         note:
           r.error === "delete_cooldown"
-            ? "本机的事项密钥与收发件目录已删除；这个事项的同步管理是你接手的，接手满 7 天后中软上的加密副本才能删除，到时这台电脑会自动删除"
+            ? "本机的事项密钥与收发件目录已删除；这个事项的同步是你接手负责的，接手满 7 天后中软上的加密副本才能删除，到时这台电脑会自动删除"
             : `本机的事项密钥与收发件目录已删除；中软上的加密副本这次没删成，会自动重试${r.error && /not_allowed/.test(r.error) ? "（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）" : ""}`,
       };
     case "planned":
