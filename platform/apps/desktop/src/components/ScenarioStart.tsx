@@ -26,6 +26,7 @@ import { PartiesDialog, usePartiesInfo } from "./PartiesInfo.tsx";
 import { Icon } from "./Icons.tsx";
 import { FileTypeIcon } from "./ArtifactRow.tsx";
 import { Modal } from "./Modal.tsx";
+import { useDismiss } from "./useDismiss.ts";
 import { scenarioChoice } from "./ModeSelector.tsx";
 import { launchRun, prepareStart, RunSheet, type PendingStart } from "./RunSheet.tsx";
 import { StartHintBanner } from "./StartHint.tsx";
@@ -70,6 +71,8 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
     return allDocs.filter((d) => !(old.has(d.document_version_id) && d.filename.startsWith(PARTIES_PREFIX)));
   }, [docsReady, allDocs]);
   const [matterMenu, setMatterMenu] = useState(false);
+  // 第 75 批（评审 §4 第 5 条顺带）：事项菜单原来没有 Esc / 点外面收起——按 Esc 直接关掉整个开始面板
+  const matterMenuRef = useDismiss<HTMLSpanElement>(matterMenu, () => setMatterMenu(false));
   // 律师在输入框写的是问题时预填进“问题”栏（第 35 批）
   const [values, setValues] = useState<Record<string, string | string[]>>(() => startPanelInitial(card, initialExtra).values);
   const [extra, setExtra] = useState(() => startPanelInitial(card, initialExtra).extra);
@@ -706,7 +709,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
       <div className="ss ss2 ss3" ref={panelRef} data-form={form}>
         <div className="ss-matter ss-ctx">
           <span className="ss-ctx-label">事项</span>
-          <span className="ss-matter-pick">
+          <span className="ss-matter-pick" ref={matterMenuRef}>
             <button type="button" className="ss-matter-chip" aria-haspopup="listbox" aria-expanded={matterMenu} onClick={() => setMatterMenu((v) => !v)} title={matter?.title ?? "新建事项"}>
               <Icon.folder /> <span className="ss-matter-name">{matter ? matter.title : "新建事项"}</span> <Icon.down />
             </button>
@@ -949,27 +952,6 @@ function SendLine({ estimate, matterId, docIds, goal, onReviewed, provisional }:
       )}
     </div>
   );
-}
-
-/** 点外面或按 Esc 收起弹层；Esc 在捕获阶段截住，不把外面的开始面板一起关掉。 */
-function useDismiss<T extends HTMLElement>(open: boolean, close: () => void) {
-  const ref = useRef<T>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && close();
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      close();
-    };
-    document.addEventListener("mousedown", down);
-    document.addEventListener("keydown", esc, true);
-    return () => {
-      document.removeEventListener("mousedown", down);
-      document.removeEventListener("keydown", esc, true);
-    };
-  }, [open, close]);
-  return ref;
 }
 
 /** 补全提示（v9.4 第 22 批，C1 #24）：一行说缺什么、为什么；点“填写”就地补上（写进事项，与概览阶段条同一份）。 */

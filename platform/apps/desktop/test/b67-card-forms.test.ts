@@ -103,8 +103,9 @@ test("页脚去向一行：只说发给谁 + 哪些先换成代号（到“等�
   assert.match(s, /结果都是草稿，需要你复核后使用。/, "草稿须复核的告知仍在（怎么做弹层）");
   assert.match(s, /<span className="ss-foot-draft">结果是草稿，须你复核后使用<\/span>/, "第二轮：开工按钮旁常驻");
   assert.match(s, /provisionalSendLine\(matter, consentFirst\(matter\)\)/, "第二轮：估算到之前去向一行也在（第 69 批：首次用 AI 时后接“先记录客户授权”，估算前后同一句）");
-  // 弹层的 Esc 不把开始面板一起关掉
-  assert.match(s, /document\.addEventListener\("keydown", esc, true\)/);
+  // 弹层的 Esc 不把开始面板一起关掉（第 75 批：收进共用的 useDismiss / lib/dismiss.ts，事项菜单与模型菜单也用它；行为用例见 b75-fixui）
+  assert.match(s, /import \{ useDismiss \} from "\.\/useDismiss\.ts";/);
+  assert.match(src("lib/dismiss.ts"), /doc\.addEventListener\("keydown", esc, true\)/);
   assert.match(src("components/Modal.tsx"), /headExtra\?: ReactNode/);
 });
 
