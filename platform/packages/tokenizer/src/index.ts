@@ -269,13 +269,16 @@ export class MatterTokenizer {
     }
     for (const p of this.parties) if (p.category === "person") addSurname(surnames, nickAllowed, p.value);
     for (const e of this.byValue.values()) if (e.category === "person" && !retired(e)) addSurname(surnames, nickAllowed, e.value);
-    hits.push(...matchDictionary(text, dict, taken, "dictionary"));
+    const dictHits = matchDictionary(text, dict, taken, "dictionary");
+    hits.push(...dictHits);
     // 3) 规则识别的自然人姓名（本段识别出的姓名全文再匹配；昵称形态的交给第 4 步）。只替换已知名单时不做（D-157）
     const knownOnly = o.knownOnly === true;
     if (this.recognize && !knownOnly) {
       const masked = maskRanges(foldWidth(text), taken);
+      // 词典与令牌表里的自然人在本段的位置作并列锚点（第 75 批 S-7：“〔张伟〕、李娜在场”——张伟已遮盖，李娜靠它认出）
+      const anchors = dictHits.filter((h) => h.category === "person");
       // 证件持有人（“李慧敏：340202…”）要看遮盖前的证件号，单独在原文上找（第 57 批，D-232）
-      const found = [...new Set([...recognizeNames(masked), ...idHolderNames(foldWidth(text))])].filter((n) => !dict.some((d) => d.value === n));
+      const found = [...new Set([...recognizeNames(masked, { anchors }), ...idHolderNames(foldWidth(text))])].filter((n) => !dict.some((d) => d.value === n));
       for (const n of found) addSurname(surnames, nickAllowed, n);
       const names = found.filter((n) => nicknameSurname(n) === null);
       hits.push(...matchDictionary(text, names.map((value) => ({ value, category: "person" as const })), taken, "recognizer"));
