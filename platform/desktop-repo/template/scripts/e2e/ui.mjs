@@ -1641,11 +1641,35 @@ async function teamRelayEnable() {
       return { already: true, state: s.slice(0, 80) };
     }
     if (/需要中软|升级后才能使用|经团队确认后/.test(s)) throw new Error(`不能开通：${s}`);
-    const btn = row.locator("button").filter({ hasText: /^\s*(发起)?(重新)?开通…\s*$/ }).first();
-    if (!(await btn.count())) throw new Error(`没有“开通…”按钮：${s}`);
-    await btn.click();
-    const dlg = page.getByRole("dialog").last();
-    await dlg.waitFor({ state: "visible", timeout: 10000 });
+    const openEnable = async () => {
+      const btn = row.locator("button").filter({ hasText: /^\s*(发起)?(重新)?开通…\s*$/ }).first();
+      if (!(await btn.count())) throw new Error(`没有“开通…”按钮：${s}`);
+      await btn.click();
+      const d = page.getByRole("dialog").last();
+      await d.waitFor({ state: "visible", timeout: 10000 });
+      await sleep(1500); // 律所根备份状态（backup.status）与开通状态分开读：等它到了再看确认框要不要先导出
+      return d;
+    };
+    let dlg = await openEnable();
+    // 第 75 批（S-3 方案 A）：这台电脑持有律所根、还没导出过整机恢复包时，确认框先要求导出（主按钮“导出整机恢复包…”，没有“开通”）。
+    // 导出走设置 → 备份与安全的同一流程：系统保存对话框（Windows 由 win-save-dialog.ps1 按“保存”，macOS 无辅助功能权限时由人点“存储”），
+    // 存好后页面显示只出现一次的恢复码——不截图、不进日志（证据是公开仓库的运行产物）。
+    if (await dlg.locator(".relay-backup-first").count()) {
+      await shot("M03a-开通前先导出整机恢复包");
+      const dir = join(OUT, "recovery");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(OUT, "next-save-path.txt"), join(dir, "整机恢复包"));
+      await dlg.locator("button").filter({ hasText: /导出整机恢复包/ }).first().click();
+      log("已点“导出整机恢复包…”，等系统保存对话框存好（macOS 无辅助功能权限时请人点“存储”）");
+      const waitMin = Number(process.env.KWL_SAVE_WAIT_MIN || 5);
+      await page.locator('ol[aria-label="恢复码"]').first().waitFor({ state: "visible", timeout: waitMin * 60000 });
+      log("整机恢复包已导出（恢复码不记录）");
+      await goTeam();
+      await row.waitFor({ state: "visible", timeout: 30000 });
+      await until(async () => (/正在读取/.test(await stateText()) ? null : true), 30000, 500, "同事之间同步状态");
+      dlg = await openEnable();
+      if (await dlg.locator(".relay-backup-first").count()) throw new Error("已导出整机恢复包，开通确认框仍要求先导出");
+    }
     await shot("M03a-开通同事之间同步-确认");
     await dlg.locator("button").filter({ hasText: /^\s*(开通|确认开通|确认并发起)\s*$/ }).first().click();
     s = await until(async () => {
