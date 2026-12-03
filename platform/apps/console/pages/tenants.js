@@ -28,7 +28,7 @@ import {
   rootRiskOf, SINGLE_ADMIN_DEVICE_TIP, UNSEATED_TIP, wsStatus, wsStatusCell,
 } from "../domain.js";
 import {
-  add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, glue, h, hbars, icon, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
+  add, badge, btn, clear, confirmAction, copyBtn, dangerZone, dataTable, dot, emptyBlock, errorBlock, facts, fmt, glue, h, hbars, icon, lineSegs, load, loadingBlock, matches, metaLine, meter, mono, note, panel,
   periodBars, rowMenu, saveCsv, searchInput, segmented, settingRow, showSecret, signals, stateCell, tabBar, toast, trendChart, dayDiff, usedRatio, weekDots,
 } from "../ui.js";
 
@@ -218,7 +218,7 @@ function seatCell(t) {
     "div",
     { class: "cell-2", title: sn ? `${SEAT_NOTE}。${sn.text}` : SEAT_NOTE },
     h("b", {}, `${fmt.int(activeMembersOf(t))} 人`),
-    h("small", { class: ["seat-line", sn?.full && "tone-text-warn"] }, segs.map((x, i) => [i ? " " : null, h("span", { class: "seg" }, glue(i ? `· ${x}` : x))])),
+    h("small", { class: ["seat-line", sn?.full && "tone-text-warn"] }, lineSegs(segs)),
   );
 }
 /** 客户格：名称 + 版本；第二行个人版写脱敏手机号，团队 / 律所版写负责人 */

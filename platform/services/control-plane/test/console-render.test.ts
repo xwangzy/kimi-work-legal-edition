@@ -517,19 +517,27 @@ test("第 76 批 C-1：平台访问记录的“律所”“对象”写客户名
   assert.ok(titles.includes("对象：甲律师的席位（seat_ten_b76x_1）"), "动作格悬停也写名字 + 编号（≤ 1180 宽收起“对象”列时用）");
 });
 
-test("第 76 批（第四轮 P3-3）：额度条副行折行后行尾不留“·”——分隔符并进后一段，可折点只在“·”前的空格", async () => {
+test("第 76 批（第四轮 P3-3；第二轮 P2-A / P3-7）：额度条副行的分段用专用类名 line-seg，分隔点由样式画——折行时行尾、行首都不挂“·”", async () => {
   const { meter } = await mod("apps/console/ui.js");
   const m = meter({ compact: true, ratio: 0.0018, used: 0.1904, total: 105, unit: "cny", resetsAt: "2027-01-01T00:00:00+08:00" });
   const sub = m.querySelector(".meter-sub");
-  const segs = sub.querySelectorAll(".seg").map((x: any) => x.textContent);
+  // 第二轮 P2-A：原来类名是 seg，套上了分段按钮的样式（inline-flex + gap 6px + padding）——“已用”显示成“已 用”、表格变宽
+  assert.equal(sub.querySelectorAll(".seg").length, 0, "不再用分段按钮的类名");
+  const segs = sub.querySelectorAll(".line-seg").map((x: any) => x.textContent);
   assert.equal(segs.length, 3, segs.join(" | "));
-  assert.doesNotMatch(segs[0], /·/);
-  for (const s of segs.slice(1)) assert.match(s, /^· \S/, `后一段以“· ”开头：${s}`);
-  for (const s of segs) assert.doesNotMatch(s, /·\s*$/, `没有一段以“·”结尾：${s}`);
-  // 段与段之间只有一个普通空格（唯一的可折点），整行读起来与原先一样
-  for (const c of sub.childNodes) if (!c.classList) assert.equal(c.textContent, " ");
-  assert.match(sub.textContent, /^剩 \S+ · ¥0\.19 \/ ¥105 · 01-01 重置$/);
-  // 只有一段（没有金额、没有重置时间）时不加分隔符
+  for (const s of segs) assert.doesNotMatch(s, /·/, `分隔点不在文字里（由样式画）：${s}`);
+  assert.match(segs[0], /^剩 \S+$/);
+  assert.equal(segs[1], "¥0.19 / ¥105");
+  assert.equal(segs[2], "01-01 重置");
+  // 只有一段时只有一段
   const one = meter({ compact: true, ratio: 0.5 }).querySelector(".meter-sub");
-  assert.doesNotMatch(one.textContent, /·/);
+  assert.equal(one.querySelectorAll(".line-seg").length, 1);
+  // 样式：分隔点画在后一段前面；可折行的格子里折到行首的那一段，点落在左边界外被裁掉；分段按钮的 .seg 规则不套到这里
+  const css = readFileSync(new URL("../../../apps/console/console.css", import.meta.url), "utf8");
+  assert.match(css, /\.line-seg \+ \.line-seg::before \{ content: "·"/);
+  assert.match(css, /small\.seat-line \.line-segs \{ display: flex; flex-wrap: wrap; column-gap: 1em; overflow: hidden; \}/);
+  assert.doesNotMatch(css, /\.meter-sub \.seg|seat-line \.seg/, "不再借用 .seg");
+  // 席位行同一写法
+  const tenants = readFileSync(new URL("../../../apps/console/pages/tenants.js", import.meta.url), "utf8");
+  assert.match(tenants, /h\("small", \{ class: \["seat-line", sn\?\.full && "tone-text-warn"\] \}, lineSegs\(segs\)\)/);
 });

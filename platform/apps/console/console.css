@@ -1135,7 +1135,13 @@ details.defs > summary small { font-weight: 400; color: var(--text-secondary); }
    第三轮 P2-D：1440 宽客户列表比容器宽 1 像素——根因是表格里的额度条副行在宽屏仍整行不折（.meter.compact .meter-sub nowrap），
    短金额改到分（“¥0.19”）后这一格的最小宽度变大。表格里的副行在所有宽度都允许在“ · ”处折行（每段仍不断开）：放得下照旧一行，放不下折一次。
    第四轮 P3-3（第 76 批）：“·”已并进后一段（ui.js meter），折行时“·”在下一行行首，行尾不再悬着 */
-.meter-sub .seg, small.seat-line .seg { white-space: nowrap; }
+/* 第 76 批控制台第二轮 P2-A / P3-7：额度副行、席位行的分段（lineSegs）。原用类名 seg，撞上分段按钮样式（inline-flex + gap 6px + padding）。
+   分隔点画在后一段前面：不折行时是“ · ”；在可折行的格子里分段按行排，折到行首那一段前面的点落在左边界外被裁掉，第二行不再以“·”开头 */
+.line-seg { white-space: nowrap; }
+.line-seg + .line-seg::before { content: "·"; margin: 0 0.4em; }
+.tbl td.col-meter .meter.compact .meter-sub .line-segs, small.seat-line .line-segs { display: flex; flex-wrap: wrap; column-gap: 1em; overflow: hidden; }
+.tbl td.col-meter .meter.compact .meter-sub .line-seg, small.seat-line .line-seg { position: relative; }
+.tbl td.col-meter .meter.compact .meter-sub .line-seg + .line-seg::before, small.seat-line .line-seg + .line-seg::before { position: absolute; left: -0.75em; margin: 0; }
 .tbl td.col-meter .meter.compact .meter-sub { white-space: normal; }
 .tbl td.col-use small, .tbl td small.seat-line { word-break: keep-all; overflow-wrap: anywhere; }
 /* 控制台第二轮 P2-2：状态格的说明限宽折行（全文在悬停），不把整张电脑表撑过 1280 宽 */

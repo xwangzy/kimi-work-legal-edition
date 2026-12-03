@@ -227,6 +227,14 @@ export function monthShift(key, n) {
  * 数字与紧挨的字、单位不拆行（控制台第二轮 P2-7）：表格窄时“已用 1 天”“共 3 席”“01-01 重置”不再把数字和单位拆到两行。
  * 只把“前一个字 + 空格 + 数字 + 空格 + 后一个字”包进不换行的小段，其余照常折行；文字本身（textContent）不变，不用不换行空格。
  */
+/**
+ * 一行里用“·”隔开的几段（额度条副行、客户表席位行）：每段不从中间断开，分隔点由样式画在后一段前面（console.css .line-seg）——
+ * 不折行时是“ · ”；在可折行的格子里折到行首的那一段，前面的点被裁掉。第 76 批控制台第二轮 P2-A / P3-7。
+ */
+export function lineSegs(parts) {
+  return h("span", { class: "line-segs" }, parts.filter((x) => x !== null && x !== undefined && x !== false && x !== "").map((x) => h("span", { class: "line-seg" }, typeof x === "string" ? glue(x) : x)));
+}
+
 export function glue(s) {
   if (s === null || s === undefined) return s;
   const str = String(s);
@@ -407,7 +415,9 @@ export function meter(o) {
       h("div", { class: "meter-line" }, h("b", { class: `meter-pct tone-${tone}` }, r === null ? "—" : fmt.pct(r)), bar),
       // 控制台第二轮 P2-7：窄宽折行只在“ · ”处折，每段（“¥8 / ¥84”“01-01 重置”）不从中间断开。
       // 第四轮 P3-3（第 76 批）：分隔符“·”并进后一段（“· 01-01 重置”），可折点只在它前面的空格——折行时行尾不再挂一个“·”；只有一段时不加
-      h("div", { class: "meter-sub" }, [pausedText ?? (remain === null || o.noRemain ? null : `剩 ${fmt.left(remain)}`), short, rs].filter(Boolean).map((t, i) => [i ? " " : null, h("span", { class: "seg" }, i ? `· ${t}` : t)])),
+      // 第 76 批控制台第二轮 P2-A / P3-7：分段原用类名 seg，套上了分段按钮的样式（字间 6px 空隙、缩进、表格变宽）——改用 line-seg；
+      // 分隔点改由样式画在后一段前面（lineSegs），折到行首的那一段前面不再有“·”
+      h("div", { class: "meter-sub" }, lineSegs([pausedText ?? (remain === null || o.noRemain ? null : `剩 ${fmt.left(remain)}`), short, rs])),
     );
   }
   return h(
