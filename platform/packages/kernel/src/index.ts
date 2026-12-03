@@ -1586,6 +1586,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const onboarding = config.onboarding
     ? new OnboardingService({ config, relay: (req) => gate.cp(req), requestRestart: () => broadcast({ type: "kernel.restart_for_identity" }), requestSwitch: (h) => broadcast({ type: "kernel.switch_profile", handoff: h }) })
     : null;
+  // 第 76 批第三轮评分 9-4：开机时的陈旧检查先于交接（只看开机那一刻数据根下已有的申请；交接里取回的本人申请不受它影响）
+  onboarding?.checkStaleAtBoot();
   // 第 68 批：上一个档案里登录了一个这台电脑上还没有档案的账号——按那次登录的答复继续登记（结果经 onboarding.status 给激活页）
   if (onboarding && handoff?.kind === "auth") void onboarding.resumeHandoff(handoff);
   // 第 64 批：开通页首屏要用注册 / 登录策略——内核一启动就预取（顺带拉起出站闸门），界面第一次调用接上这个请求

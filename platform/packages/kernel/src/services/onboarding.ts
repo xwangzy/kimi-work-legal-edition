@@ -300,6 +300,9 @@ export class OnboardingService {
       return null;
     }
     if (!parked) return null;
+    // 第 76 批第三轮评分 9-4：取回的申请属于这次登录的本人，不再走“开机时的陈旧检查”（原来交接路径上取回后，
+    // start() 第一次运行的 parkIfStale 见“申请之后别的档案被用过”——D-351 的场景里总是成立——又把它移走，已批准的申请作废、另起新申请）
+    this.staleChecked = true;
     renameSync(parked, join(this.root, ONBOARDING_FILE));
     const p = this.pending();
     if (!p) {
@@ -415,12 +418,19 @@ export class OnboardingService {
 
   private staleChecked = false;
 
+  /**
+   * 开机时的陈旧检查（D-351）：只看开机那一刻数据根下已有的申请，只做一次。第 76 批第三轮评分 9-4：
+   * 内核启动时先做它，再接交接来的登录（原来交接先跑、取回了本人的申请，之后的 start() 才做检查，把刚取回的申请当成旧的移走）。
+   */
+  checkStaleAtBoot(): void {
+    if (this.staleChecked) return;
+    this.staleChecked = true;
+    this.parkIfStale();
+  }
+
   /** 待批准时定时取结果（每 15 秒；不阻止进程退出）。 */
   start(): void {
-    if (!this.staleChecked) {
-      this.staleChecked = true;
-      this.parkIfStale();
-    }
+    this.checkStaleAtBoot();
     if (this.timer) return;
     this.timer = setInterval(() => {
       if (this.pending() && !this.checking) void this.check().catch(() => {});
