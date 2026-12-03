@@ -303,3 +303,146 @@ function paraLineOf(text: string, mark: { raw: string; nth: number }): string {
   }
   return text.slice(text.lastIndexOf("\n", at) + 1);
 }
+
+// 第 75 批第三轮复核 R1 / R2 / R9：同一次任务的《答复摘要》草稿（评审律师己的真实 K3 输出与真实事实，事实 2、3、5、6、8 已确认）。
+// 短行凑不出 6 个连续汉字的文字锚时，锚落在对不上的具体内容本身（原来整条丢掉、没有角标）；
+// 推算的时效届满日没有任何事实写过也要标；文件名里的日期不算；落在具体内容上的锚，第几次出现按界面的扫描规则数。
+test("第 75 批第三轮复核 R1：答复摘要草稿短行——剩余货款、付款期限、时效届满日都有“未确认事实”角标，锚落在日期 / 金额上；文件名里的日期不算", () => {
+  const rows = [
+    {
+      "fact_id": "f2",
+      "statement": "合同约定被告应在设备验收合格之日起30日内一次性付清全部价款，逾期付款按未付款项每日万分之五支付违约金。",
+      "status": "confirmed",
+      "occurred_on": "2026-03-01",
+      "quote": "乙方应在设备验收合格之日起30日内一次性付清全部价款。乙方逾期付款的，每逾期一日按未付款项的万分之五向甲方支付违约金。",
+      "filename": null,
+      "decided_by": "律师",
+      "party": "上海评审贸易有限公司、杭州示例机械有限公司",
+      "amount_yuan": null
+    },
+    {
+      "fact_id": "f3",
+      "statement": "合同约定质量异议应在验收之日起15日内书面提出，逾期未提出视为设备质量符合约定。",
+      "status": "confirmed",
+      "occurred_on": "2026-03-01",
+      "quote": "乙方对设备质量有异议的，应在验收之日起15日内书面提出；逾期未提出的，视为设备质量符合约定。",
+      "filename": null,
+      "decided_by": "律师",
+      "party": "上海评审贸易有限公司、杭州示例机械有限公司",
+      "amount_yuan": null
+    },
+    {
+      "fact_id": "f5",
+      "statement": "原告于2026年3月15日将2台设备送至被告厂房，被告验收意见为设备外观完好、数量相符、试机运行正常、验收合格，并加盖设备部章。",
+      "status": "confirmed",
+      "occurred_on": "2026-03-15",
+      "quote": "收货单位验收意见：设备外观完好，数量相符，经试机运行正常，验收合格。",
+      "filename": null,
+      "decided_by": "律师",
+      "party": "杭州示例机械有限公司",
+      "amount_yuan": null
+    },
+    {
+      "fact_id": "f6",
+      "statement": "被告于2026年4月20日支付货款200,000元，材料记载此后再无付款。",
+      "status": "confirmed",
+      "occurred_on": "2026-04-20",
+      "quote": "2026年4月20日，杭州示例机械有限公司通过银行转账向上海评审贸易有限公司支付货款 200,000 元，附言“PS-2026-0301 部分货款”。此后再无付款。",
+      "filename": null,
+      "decided_by": "律师",
+      "party": "杭州示例机械有限公司",
+      "amount_yuan": null
+    },
+    {
+      "fact_id": "f8",
+      "statement": "被告于2026年6月10日回函确认尚欠货款300,000元，但称一台设备自2026年5月起液压系统偶发漏油，要求减价50,000元后再付款，回函未附检测报告。",
+      "status": "confirmed",
+      "occurred_on": "2026-06-10",
+      "quote": "2026年6月10日，杭州示例机械有限公司回函称：确认尚欠货款 300,000 元，但其中一台设备自 2026年5月起液压系统偶发漏油，要求减价 50,000 元后再付款。回函未附任何检测报告。",
+      "filename": null,
+      "decided_by": "律师",
+      "party": "杭州示例机械有限公司",
+      "amount_yuan": null
+    },
+    {
+      "fact_id": "f1",
+      "statement": "双方于2026年3月1日签订产品买卖合同，约定原告向被告出售WF-200型数控折弯机2台，单价250,000元，合同总价款500,000元（含税）。",
+      "status": "proposed",
+      "occurred_on": "2026-03-01",
+      "quote": "甲方向乙方出售 WF-200 型数控折弯机 2 台，单价 250,000 元，合同总价款 500,000 元（含税）。",
+      "filename": null,
+      "decided_by": null,
+      "party": "上海评审贸易有限公司、杭州示例机械有限公司",
+      "amount_yuan": null
+    },
+    {
+      "fact_id": "f4",
+      "statement": "合同约定因合同发生的争议由甲方所在地人民法院管辖。",
+      "status": "proposed",
+      "occurred_on": "2026-03-01",
+      "quote": "因本合同发生的争议，由甲方所在地人民法院管辖。",
+      "filename": null,
+      "decided_by": null,
+      "party": "上海评审贸易有限公司、杭州示例机械有限公司",
+      "amount_yuan": null
+    },
+    {
+      "fact_id": "f7",
+      "statement": "原告于2026年6月1日以EMS向被告发出催款函，要求支付剩余货款300,000元及逾期付款违约金，邮件于2026年6月3日妥投。",
+      "status": "proposed",
+      "occurred_on": "2026-06-03",
+      "quote": "2026年6月1日，上海评审贸易有限公司以 EMS 向杭州示例机械有限公司发出催款函，要求其在 2026年6月15日前支付剩余货款 300,000 元及逾期付款违约金。EMS 单号 118****000000，2026年6月3日妥投。",
+      "filename": null,
+      "decided_by": null,
+      "party": "上海评审贸易有限公司",
+      "amount_yuan": null
+    }
+  ];
+  const db = { all: () => rows } as unknown as Parameters<typeof artifactFactMarks>[0];
+  const text = "已完整读取本事项 3 份材料，无未读或识别不全的内容；已生成起诉状及全部附件。合同、交付验收、付款催告及被告回函等 8 项事实均有材料原文依据，但你尚未逐项确认，已列入核对清单。\n\n**交付文件**\n- `民事起诉状.docx`：含诉讼请求、事实与理由及递交用计算明细。\n- `证据目录-产品买卖合同纠纷.xlsx`：含证据目录、随附材料两张工作表。\n- `提交前核对清单-产品买卖合同纠纷.xlsx`：含管辖、时效、证据形式、签章等 24 项核对事项。\n- `计算明细-产品买卖合同货款-截至2026-12-03.xlsx`：内部测算底稿，不直接作为法院附件。\n\n**金额与期限**\n- 剩余货款：**300,000.00 元**。\n- 逾期付款违约金：暂计至 2026 年 12 月 3 日为 **35,450.00 元**；此后以 300,000.00 元为基数，按日万分之五计至实际清偿之日。\n- 两项暂计合计：**335,450.00 元**；案件受理费预估 **6,331.75 元**，以法院交费通知为准。\n- 付款期限：**2026 年 4 月 14 日届满**；合同约定的 15 日质量异议期：**2026 年 3 月 30 日届满**。\n- 诉讼时效按最早届满口径为 **2029 年 4 月 16 日**；各中断口径均已列入核对清单，截至分析截止日均未届满。\n\n起诉状已回应被告的漏油减价主张：既写明验收情况和质量异议期，也区分内在质量问题与外观瑕疵，并指出被告应就质量不符、责任范围及 50,000.00 元减价依据举证，未仅以异议期届满驳回其主张。\n\n**你的决定及落实位置**\n- 按原告住所地确定管辖：结尾法院名称暂写“【待填】人民法院”，核对清单第 5 项列明住所及级别管辖核查。\n- 暂不申请财产保全：本次未出保全申请书，落实于核对清单第 23 项。\n- 仅列原、被告：文书首部仅列双方，起诉状副本按 1 份准备。\n- 已确认论点：货款、违约金、质量抗辩、管辖及诉讼费请求均按确认版起草。\n\n**全部待填项**\n- 原告：住所地、统一社会信用代码、法定代表人、职务、联系方式、委托诉讼代理人姓名及执业机构。\n- 被告：住所地、统一社会信用代码、法定代表人、职务及联系方式。\n- 受诉法院名称。\n\n**待你确认的 8 项事实**\n1. 2026 年 3 月 1 日合同订立及设备数量、价款。\n2. 付款期限与逾期违约金约定。\n3. 15 日书面质量异议期约定。\n4. 原告住所地协议管辖条款。\n5. 2026 年 3 月 15 日交付、验收合格及设备部章签章情况。\n6. 2026 年 4 月 20 日付款 200,000.00 元后未再付款。\n7. 2026 年 6 月 1 日催款及 6 月 3 日妥投。\n8. 2026 年 6 月 10 日回函确认欠款，并提出漏油与减价主张。\n\n全部交付件已通过交付前检查，所引法条的来源与适用版本均已核验。\n\n通用辅助 · 未经本所质量验收";
+  const marks = artifactFactMarks(db, "m", text);
+  const lines = text.split("\n");
+  const byLine = (s: string) => marks.filter((m) => lines[m.para]!.includes(s));
+  const one = (s: string) => {
+    const ms = byLine(s);
+    assert.equal(ms.length, 1, `${s}：${JSON.stringify(ms.map((m) => [m.raw, m.status]))}`);
+    return ms[0]!;
+  };
+  // R1：短行有角标，状态如实
+  const rest = one("剩余货款：");
+  assert.deepEqual([rest.raw, rest.status], ["300,000.00 元", "proposed"]);
+  const due = one("付款期限：");
+  assert.deepEqual([due.raw, due.status, due.unmatched], ["2026 年 4 月 14 日", "proposed", ["2026 年 4 月 14 日", "2026 年 3 月 30 日"]]);
+  const lim = one("诉讼时效按最早届满口径");
+  assert.deepEqual([lim.raw, lim.status, lim.unmatched], ["2029 年 4 月 16 日", "proposed", ["2029 年 4 月 16 日"]]);
+  // R9：锚（下划线）落在对不上的日期上，不再落在一截文字上
+  assert.equal(one("逾期付款违约金：").raw, "2026 年 12 月 3 日");
+  // 只出现在未确认事实里的日期：未确认
+  assert.equal(one("7. 2026 年 6 月 1 日催款").status, "proposed");
+  // R2：文件名里的日期不算具体内容，这一行不标
+  assert.deepEqual(byLine("计算明细-产品买卖合同货款-截至2026-12-03.xlsx"), []);
+  // 已确认的条目照旧“已确认”；已确认事实写过同一天、句子又不像哪条事实的（第 1 条）按 D-332 不挂
+  assert.equal(one("8. 2026 年 6 月 10 日回函").status, "confirmed");
+  assert.equal(one("6. 2026 年 4 月 20 日付款").status, "confirmed");
+  assert.deepEqual(byLine("1. 2026 年 3 月 1 日合同订立"), []);
+  // 不能把未确认的写成已确认：凡挂了推算 / 未对上内容的都是“未确认”
+  for (const m of marks) if ((m.unmatched ?? []).length > 0) assert.equal(m.status, "proposed");
+  // 第几次出现与界面扫描一致：按（写法，第几次）在全文里找得到、且落在所标的那一行
+  const raws = [...new Set(marks.map((m) => m.raw))].sort((a, b) => b.length - a.length);
+  const seen = new Map<string, number>();
+  const found = new Map<string, number>();
+  for (let from = 0; ; ) {
+    let at = -1;
+    let hit = "";
+    for (const r of raws) {
+      const i = text.indexOf(r, from);
+      if (i >= 0 && (at < 0 || i < at)) [at, hit] = [i, r];
+    }
+    if (at < 0) break;
+    const n = (seen.get(hit) ?? 0) + 1;
+    seen.set(hit, n);
+    found.set(`${hit}#${n}`, text.slice(0, at).split("\n").length - 1);
+    from = at + hit.length;
+  }
+  for (const m of marks) assert.equal(found.get(`${m.raw}#${m.nth}`), m.para, `${m.raw} 第 ${m.nth} 次应在第 ${m.para} 段`);
+});

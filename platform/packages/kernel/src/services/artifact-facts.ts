@@ -55,6 +55,12 @@ const NORM_DATE_AFTER = /^\s*[)）]?\s*(?:起)?\s*(?:施行|实施|生效|公布
 /** 与日期无关的字：空白、标点、数字（日期、金额的数字另算）。 */
 const NOISE = /[\s\p{P}\p{S}0-9０-９年月日号]/gu;
 const TOKEN = /〔[^〕]{1,40}〕/g;
+/**
+ * 第 75 批第三轮复核 R2：行内代码（反引号里）与文件名（“计算明细-截至2026-12-03.xlsx”）不是正文写的事实——
+ * 不当具体内容（预览里行内代码也不画角标，原来汇总多算一段）。按原长度换成空格，位置不变。
+ */
+const NOT_PROSE = /`[^`\n]*`|[^\s`，。；、（）()]*\.(?:docx?|xlsx?|pdf|csv|md|txt|pptx?|zip)(?![A-Za-z])/gi;
+const prose = (para: string) => para.replace(NOT_PROSE, (m) => " ".repeat(m.length));
 
 /** 一段文字的特征：代号整体 + 去掉代号后的字二元组（单字句时用单字）。 */
 export function textGrams(text: string): Set<string> {
@@ -206,6 +212,7 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
 
   const confirmed = rows.filter((r) => r.status === "confirmed");
   const out: FactMark[] = [];
+  const byPos = new Map<FactMark, number>();
   let hi = 0;
   let paras = 0;
   let pi = -1;
@@ -216,6 +223,7 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
     const pHits: Hit[] = [];
     while (hi < hits.length && hits[hi]!.at < pe) pHits.push(hits[hi++]!);
     const para = text.slice(ps, pe);
+    const p0 = ps;
     ps = pe + 1;
     if (!/\p{Script=Han}/u.test(para)) continue;
     const anchored: Row[] = [];
@@ -240,10 +248,11 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
     // - 一条可挂的事实都没有时，只有“算出来的金额”（不是整万的 1,000 元以上金额，如“合计334,950.00元”）才单独标“未确认事实”；
     //   落款日期、附件份数、法条里的数额门槛不标。法条施行日期（“…起施行”）两类段落都不当作具体内容。
     const loose = related.length === 0;
-    const specs = specificsOf(para).filter((sp) => !((sp.kind === "date" || sp.kind === "ym") && NORM_DATE_AFTER.test(para.slice(sp.at + sp.raw.length, sp.at + sp.raw.length + 8))));
+    const specs = specificsOf(prose(para)).filter((sp) => !((sp.kind === "date" || sp.kind === "ym") && NORM_DATE_AFTER.test(para.slice(sp.at + sp.raw.length, sp.at + sp.raw.length + 8))));
     if (loose && specs.length === 0) continue;
     // 段内每一处具体内容都要有已确认事实对上
     const unmatched: string[] = [];
+    const unmatchedAt: Specific[] = [];
     let computed = false;
     for (const sp of specs) {
       const wide = sp.kind !== "qty" && !(sp.kind === "amount" && sp.value < 1_000);
@@ -259,10 +268,15 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
           if (speak.some((r) => r.status === "confirmed" && g(r).cover.has(sp.key)) || top.status !== "confirmed") continue;
         }
         if (!unmatched.includes(sp.raw.trim())) unmatched.push(sp.raw.trim());
+        unmatchedAt.push(sp);
         if (!top) {
           const source = rows.map((r) => ({ r, s: by(r) })).filter((x) => x.s >= WEAK).sort((a, b) => b.s - a.s)[0]?.r;
           if (source && !related.includes(source)) related.push(source);
           if (sum && sp.value % 10_000 !== 0) computed = true;
+          // 第 75 批第三轮复核 R1：完整日期在有实际内容的一行里，没有挂上任何事实、也没有哪条已确认事实写过这一天
+          // （推算的时效届满日“2029年4月16日”、只出现在未确认事实里的“2026年6月1日”），同样单独标“未确认事实”。
+          // 已确认事实写过这一天的不标（D-332：同日写别的事的句子不挂）；落款、只有日期的行、具状人 / 申请人等署名行不标
+          if (sp.kind === "date" && !confirmed.some((r) => g(r).cover.has(sp.key)) && substantive(para, specs)) computed = true;
         }
         continue;
       }
@@ -278,6 +292,7 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
         continue;
       }
       if (!unmatched.includes(sp.raw.trim())) unmatched.push(sp.raw.trim());
+      unmatchedAt.push(sp);
       // 可能的出处：出处原文里写了它的已确认事实，或该句最像的事实
       const source =
         explainers[0] ??
@@ -298,12 +313,48 @@ export function artifactFactMarks(db: KernelDb, matterId: string, text: string):
       const free = pHits.find((h) => h.anchor);
       if (free) out.push(mark(free.raw, free.nth));
       else {
-        const w = textAnchor(text, para, sents, related[0] ? g(related[0]).grams : new Set<string>());
+        // 第 75 批第三轮复核 R1 / R9：段里有对不上的具体内容时，锚就落在它本身（下划线标在“2026年3月30日”“300,000.00元”上，
+        // 不再落在一截截断的文字上）；短行（凑不出 6 个连续汉字的文字锚）也因此有角标。第几次出现在最后统一按界面的扫描规则数。
+        const sp = unmatchedAt.find((x) => x.raw.trim().length >= 4);
+        const w = sp ? null : textAnchor(text, para, sents, related[0] ? g(related[0]).grams : new Set<string>());
         if (w) out.push(mark(w, 1));
+        else {
+          const at = sp ?? specs.find((x) => x.raw.trim().length >= 4);
+          if (at) {
+            const raw = at.raw.trim();
+            const abs = p0 + at.at + at.raw.indexOf(raw);
+            if (text.startsWith(raw, abs)) {
+              const m = mark(raw, 0);
+              byPos.set(m, abs);
+              out.push(m);
+            }
+          }
+        }
       }
     }
   }
-  return out.slice(0, 500);
+  // 落在具体内容上的锚：按界面的扫描规则（lib/cite-scan.ts scanMarks：最早出现、同位置最长写法优先、从左到右不重叠，全部角标写法一起数）
+  // 算第几次出现；被更长的写法吞掉的（极少见）不出这一枚
+  if (byPos.size > 0) {
+    const raws = [...new Set(out.map((m) => m.raw))].sort((a, b) => b.length - a.length);
+    const nthAt = new Map<string, number>();
+    const seen = new Map<string, number>();
+    for (let from = 0; ; ) {
+      let at = -1;
+      let hit = "";
+      for (const r of raws) {
+        const i = text.indexOf(r, from);
+        if (i >= 0 && (at < 0 || i < at)) [at, hit] = [i, r];
+      }
+      if (at < 0) break;
+      const n = (seen.get(hit) ?? 0) + 1;
+      seen.set(hit, n);
+      nthAt.set(`${at}:${hit}`, n);
+      from = at + hit.length;
+    }
+    for (const [m, abs] of byPos) m.nth = nthAt.get(`${abs}:${m.raw}`) ?? 0;
+  }
+  return out.filter((m) => m.nth > 0).slice(0, 500);
 }
 
 /** 文中所有事实日期出现的位置（规则见文件头）：对上的带上事实；对不上的也计数（nth 与界面一致）。 */
@@ -358,6 +409,15 @@ function dateHits(text: string, rows: readonly Row[], g: (r: Row) => { grams: Se
     out.push({ raw: hit, nth, at, end, facts: best, anchor: true });
   }
   return out;
+}
+
+/** 这一行除了具体内容之外还写了事（至少 4 个汉字），且不是落款、署名行（第 75 批第三轮复核 R1）。 */
+const SIGN_LINE = /^[\s\-*>#\d.、)）]*(?:具状人|起诉人|申请人|被申请人|答辩人|上诉人|被上诉人|代理人|委托诉讼代理人|落款|日期|此致|签发)/;
+function substantive(para: string, specs: readonly Specific[]): boolean {
+  if (SIGN_LINE.test(para)) return false;
+  let rest = para;
+  for (const sp of specs) rest = rest.replace(sp.raw, " ");
+  return (rest.match(/\p{Script=Han}/gu) ?? []).filter((c) => !/[年月日元至起止及和与的为于]/.test(c)).length >= 4;
 }
 
 /** 段内各句（句号、分号、问叹号、制表符为界）及其在段内的位置。 */
