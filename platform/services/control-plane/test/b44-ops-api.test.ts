@@ -249,5 +249,11 @@ test("历史用量补录：升级前网关预写日志的 settle 行（真实 to
   assert.deepEqual([b1.backfill, b1.uid, b1.usage.cached, b1.outcome], [true, f.memberId, 20_000, "ok"]);
   assert.equal(recs.json.records.find((x: any) => x.request_id === "kwlgw_old2").outcome, "timeout");
   assert.equal((await ops("op_1002", "POST", "/v1/ops/usage/backfill", { tid: f.tid, rows: [] })).json.error.code, "perm_denied", "补录须 plan.manage");
+  // 第 76 批控制台评分第二轮 P3-E：客户操作记录里有补录（行数、金额、是否清掉旧口径）；重复跑、没清旧口径的不记
+  const audit = (await ops("op_1002", "GET", `/v1/ops/tenants/${f.tid}/audit`)).json.records.filter((x: any) => x.action === "usage.backfill");
+  assert.equal(audit.length, 2, JSON.stringify(audit));
+  assert.deepEqual([audit[0].detail.rows, audit[0].detail.legacy_cleared, audit[0].target], [2, 0, f.tid]);
+  assert.ok(Number.isSafeInteger(audit[0].detail.cost_micro) && audit[0].detail.cost_micro >= 0);
+  assert.deepEqual([audit[1].detail.rows, audit[1].detail.legacy_cleared], [0, 1]);
   void month;
 });

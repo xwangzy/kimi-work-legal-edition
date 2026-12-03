@@ -4360,7 +4360,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         action: "usage.backfill",
         tid: (b) => (typeof b.tid === "string" ? b.tid : null),
         target: none,
-        run: (b) => {
+        run: (b, who) => {
           const t = tenantOf(String(b.tid ?? ""));
           const { q, ctx } = qOf(t);
           if (!Array.isArray(b.rows) || b.rows.length > 2000) throw new CpError(400, "rows_invalid", "每次至多 2000 行");
@@ -4385,6 +4385,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             q.legacy = null;
             cleared = true;
           }
+          // 控制台评分第二轮 P3-E：补录会改客户的已用与账单——客户操作记录记一条（补录行数、金额（微元）、是否清掉旧口径），访问记录只有“成功”不够
+          if (fresh.length || cleared)
+            audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "usage.backfill", target: t.tid, result: "ok", detail: { rows: fresh.length, cost_micro: fresh.reduce((n, r) => n + (r.cost_micro ?? 0), 0), legacy_cleared: cleared ? 1 : 0 } });
           return { ok: true, accepted: fresh.length, duplicates: rows.length - fresh.length, skipped, legacy_cleared: cleared, tenant: tenantRow(t) };
         },
       };

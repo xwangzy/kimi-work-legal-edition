@@ -1616,6 +1616,19 @@ const ACTION_LABEL = {
   "account.workspace_switch": "切换工作空间",
   "seat.revoke": "释放席位",
   "seat_token.issue": "领取用 AI 的凭证",
+  // 控制台评分第二轮 P3-5：原来这几类写英文编号
+  "relay_token.issue": "领取同事同步的凭证",
+  "notify_token.issue": "领取消息提醒的凭证",
+  "support_token.issue": "领取诊断包上传凭证",
+  "team.handover_waived": "放弃交接（移出时）",
+  "device.upgrade_request": "申请接收团队共享事项",
+  "device.upgrade_withdraw": "撤回接收团队共享事项的申请",
+  "device.upgrade_approve": "批准接收团队共享事项",
+  "device.upgrade_reject": "拒绝接收团队共享事项",
+  "device.credential_recover": "恢复电脑凭据",
+  "device.rekey": "电脑换钥",
+  "workspace.exit_studio": "离开团队后开个人工作室",
+  "usage.backfill": "历史用量补录（平台）",
   "plan.change": "改套餐或席位",
   "quota.boost": "加量",
   "quota.cap_set": "设上限",
@@ -1644,8 +1657,8 @@ const ACTION_LABEL = {
 const LOG_KINDS = [
   ["", "全部", () => true],
   ["account", "账号与成员", (a) => /^(account|team|workspace)\./.test(a)],
-  ["device", "电脑与席位", (a) => /^(device|join|seat|seat_token)\./.test(a)],
-  ["quota", "套餐与额度", (a) => /^(quota|plan)\./.test(a)],
+  ["device", "电脑与席位", (a) => /^(device|join|seat|seat_token|relay_token|notify_token|support_token)\./.test(a)],
+  ["quota", "套餐与额度", (a) => /^(quota|plan|usage)\./.test(a)],
   ["subscription", "订阅与开通", (a) => /^(license|activation|invitation|tenant)\./.test(a) || a === "accounts.policy"],
 ];
 const RANGES = [
@@ -1654,7 +1667,10 @@ const RANGES = [
   ["7", "近 7 天", 7],
   ["30", "近 30 天", 30],
 ];
-const DETAIL_LABEL = { seats: "席位", seats_from: "原席位", seats_to: "新席位", pct: "加量 %", cap_pct: "上限 %", days: "续订天数", seat_released: "释放席位", seat_reassigned: "还回席位", renamed: "改名", trial: "试用期", approve: "须确认", admin: "管理员", invites_revoked: "撤销邀请" };
+const DETAIL_LABEL = { seats: "席位", seats_from: "原席位", seats_to: "新席位", pct: "加量 %", cap_pct: "上限 %", days: "续订天数", seat_released: "释放席位", seat_reassigned: "还回席位", renamed: "改名", trial: "试用期", approve: "须确认", admin: "管理员", invites_revoked: "撤销邀请", rows: "补录行数", legacy_cleared: "清掉旧口径", joins_voided: "作废新电脑申请" };
+/** 明细里按金额写的项（微元 → 元）；其余照原数写 */
+const DETAIL_MONEY = { cost_micro: "金额" };
+const detailText = ([k, v]) => (DETAIL_MONEY[k] ? `${DETAIL_MONEY[k]} ${fmt.cny(v / 1e6, v > 0 && v < 1e4 ? 4 : 2)}` : `${DETAIL_LABEL[k] ?? k} ${v}`);
 const ACTOR = { ops: "平台人员", device: "律所电脑", account: "成员", claimant: "申请人", firm_admin: "律所管理员", system: "系统" };
 function paneLog(pane, d, _reload, o) {
   const t = d.tenant ?? {};
@@ -1727,7 +1743,7 @@ function paneLog(pane, d, _reload, o) {
         stickyFirst: true,
         columns: [
           { key: "at", label: "时间", value: (x) => x.at ?? "", render: (x) => h("span", { class: "nowrap" }, fmt.full(x.at)) },
-          { key: "action", label: "动作", class: "col-action", value: (x) => actionText(x.action), render: (x) => h("div", { class: "cell-2" }, ACTION_LABEL[x.action] ? h("span", { title: x.action }, ACTION_LABEL[x.action]) : mono(x.action ?? "—"), x.detail && Object.keys(x.detail).length ? h("small", {}, Object.entries(x.detail).map(([k, v]) => `${DETAIL_LABEL[k] ?? k} ${v}`).join(" · ")) : null) },
+          { key: "action", label: "动作", class: "col-action", value: (x) => actionText(x.action), render: (x) => h("div", { class: "cell-2" }, ACTION_LABEL[x.action] ? h("span", { title: x.action }, ACTION_LABEL[x.action]) : mono(x.action ?? "—"), x.detail && Object.keys(x.detail).length ? h("small", {}, Object.entries(x.detail).map(detailText).join(" · ")) : null) },
           { key: "actor", label: "操作人", value: (x) => who(x), render: (x) => cell(x.actor?.id, who(x)) },
           { key: "target", label: "对象", value: (x) => targetText(x), render: (x) => (!x.target ? h("span", { class: "muted" }, "—") : x.target === x.actor?.id ? h("span", { class: "muted", title: nameOnly(targetText(x)).title ?? undefined }, "本人") : cell(x.target, targetText(x))) },
           { key: "result", label: "结果", value: (x) => (failed(x) ? 0 : 1), render: (x) => (failed(x) ? badge(/^rejected/.test(String(x.result)) ? "被拒绝" : "未完成", "danger", String(x.result ?? "")) : h("span", { class: "muted" }, "成功")) },
