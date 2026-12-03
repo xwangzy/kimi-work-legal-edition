@@ -33,14 +33,15 @@ const USAGE_FILTERS = [
 ];
 /**
  * 第 76 批（C-1，A9 L3）：状态筛选（服务端 ?state=；计数取 state_counts，按搜索与“使用”筛选之后、状态筛选之前计）。
- * 与“状态”列同一口径、同一叫法（看主账号）：正常 / 已锁定 / 已停用 / 已离开。“正常”不叫“在用”——“在用”在本控制台是有效使用（见“使用”筛选）。
+ * 与“状态”列同一口径、同一叫法，按人算（控制台评分第一轮 P1-1：原来只看主账号，主账号在个人空间、被移出团队的人算成“正常”）：
+ * 依次判已停用（平台停用）→ 已锁定 → 已离开（任一团队身份退出 / 被移出 / 团队停用）→ 正常。“正常”不叫“在用”——“在用”在本控制台是有效使用（见“使用”筛选）。
  */
 const STATE_FILTERS = [
   ["", "全部", "all", "全部用户"],
-  ["active", "正常", null, "能登录、没被锁定"],
+  ["active", "正常", null, "能登录、没被锁定，也没有离开过团队"],
   ["locked", "已锁定", null, "输错密码次数过多，暂时锁定（约 15 分钟后自动解除；急用可在详情里解锁）"],
   ["disabled", "已停用", null, "平台停用，或个人空间已停用"],
-  ["left", "已离开", null, "本人退出团队、被移出团队，或团队停用了他"],
+  ["left", "已离开", null, "离开过团队：本人退出、被移出，或团队停用了他。还有别的工作空间的照常能登录，见状态列第二行"],
 ];
 const isNum = (x) => x !== null && x !== undefined && Number.isFinite(Number(x));
 // 评审 R10：个人版与客户页同一个显示名——“何文静（个人版）”；表格里写人名 + 个人版标签
@@ -172,13 +173,24 @@ export function render(page, r) {
 export function personState(p) {
   const ws = p.workspaces ?? [];
   const live = ws.filter((w) => w.status !== "disabled").length;
-  // 第 76 批（C-1）：没停用但输错密码过多被锁定的，写“已锁定”（与状态筛选同一口径）
-  if (p.status !== "disabled") return p.locked === true ? stateCell("已锁定", "warn", "输错密码次数过多，暂时锁定：约 15 分钟后自动解除，急用可在详情里解锁") : stateCell("正常", "ok");
   const pw = ws.find((w) => w.aid === p.aid) ?? null;
-  const k = pw ? wsStatus(pw) : "disabled";
+  const k = p.status !== "disabled" ? "active" : pw ? wsStatus(pw) : "disabled";
   const name = pw ? (kindOf(pw) === "personal" ? "个人空间" : `“${pw.name ?? pw.tid}”`) : "";
   const tail = live ? `还有 ${live} 个工作空间可用，照常能登录` : "没有可用的工作空间，登不上";
-  if (k === "left" || k === "team") return h("span", { class: "cell-2" }, stateCell(`已离开${name}`, "neutral", tail), h("small", {}, `${k === "left" ? "本人退出" : "被移出"}${live ? ` · ${tail}` : ""}`));
+  // 第 76 批（C-1）：没停用但输错密码过多被锁定的，写“已锁定”（与状态筛选同一口径）
+  if (k === "active" && p.locked === true) return stateCell("已锁定", "warn", "输错密码次数过多，暂时锁定：约 15 分钟后自动解除，急用可在详情里解锁");
+  // 已离开按人算（评分第一轮 P1-1）：主账号以外的团队身份退出 / 被移出 / 团队停用的，也写“已离开”，与状态筛选一致
+  if (k !== "platform") {
+    const gone = ws.filter((w) => ((s) => s === "left" || s === "team")(wsStatus(w)));
+    if (gone.length) {
+      const g = gone.find((w) => w.aid === p.aid) ?? gone[0];
+      const gk = wsStatus(g);
+      const what = gone.length > 1 ? ` ${gone.length} 个团队` : kindOf(g) === "personal" ? "个人空间" : `“${g.name ?? g.tid}”`;
+      const how = gone.length > 1 ? "本人退出或被移出" : gk === "left" ? "本人退出" : "被移出";
+      return h("span", { class: "cell-2" }, stateCell(`已离开${what}`, "neutral", tail), h("small", {}, `${how} · ${tail}`));
+    }
+  }
+  if (k === "active") return stateCell("正常", "ok");
   if (k === "platform") return h("span", { class: "cell-2" }, stateCell("已停用", "warn", "由中软平台停用"), live ? h("small", {}, `平台停用了${name} · ${tail}`) : null);
   return h("span", { class: "cell-2" }, stateCell(live ? `${name}已停用` : "已停用", "neutral", tail), live ? h("small", {}, tail) : null);
 }
@@ -226,7 +238,7 @@ function draw(head, body, d, accs, reload, params) {
 
   const resetCode = async () => {
     const setup = a.has_password === false;
-    const r = await confirmAction({ title: setup ? "生成设置码" : "生成重置码", lead: h("p", {}, [p.name, p.phone_masked ?? a.email].filter(Boolean).join(" · ")), consequences: setup ? ["生成一次性设置密码码（24 小时），只在这个屏幕上显示一次，不发短信；", "请当面或经电话交给本人，本人凭码设密码。"] : ["生成一次性重置码（30 分钟），只在这个屏幕上显示一次，不发短信；", "密码是这个人的（各工作空间共用）：设新密码后全部工作空间的登录都失效、须重新登录；同时解除登录锁定。"], confirmLabel: setup ? "生成设置码" : "生成重置码", run: () => api.post(`${api.A(a.aid)}/reset-code`) });
+    const r = await confirmAction({ title: setup ? "生成设置码" : "生成重置码", lead: h("p", {}, [p.name, p.phone_masked ?? a.email].filter(Boolean).join(" · ")), consequences: setup ? ["生成一次性设置密码码（24 小时），只在这个屏幕上显示一次，不发短信；", "请当面或经电话交给本人，本人凭码设密码。"] : ["生成一次性重置码（30 分钟），只在这个屏幕上显示一次，不发短信；", "密码是这个人的（各工作空间共用）：设新密码后全部工作空间的登录都失效、须重新登录；同时解除登录锁定；", "这是危险操作：要你 10 分钟内复核过自己的密码（没复核过会先请你复核），并记入平台访问记录。"], confirmLabel: setup ? "生成设置码" : "生成重置码", run: () => api.post(`${api.A(a.aid)}/reset-code`) });
     if (r?.reset_code) await showSecret({ title: `${r.purpose === "setup" ? "设置密码码" : "重置码"} · ${p.name ?? a.email}`, secret: r.reset_code, expiresAt: r.expires_at, note: "请当面或经电话交给本人，在“忘记密码 → 重置码”里使用。" });
   };
   const enable = async (acc, unlock) => {

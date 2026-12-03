@@ -127,7 +127,7 @@ function draw(box, s, mail, set) {
     panel("平台访问记录", logBox, {
       flush: true,
       sub: s.access_log === null ? "仅“人员与权限”可看" : `常规读取留最近 ${fmt.int(keep.routine)} 条，被拒与改动留最近 ${fmt.int(keep.notable)} 条（重启后从审计文件末尾补回）；先记审计再执行，完整记录在服务器的访问审计文件`,
-      actions: s.access_log === null ? null : searchInput({ placeholder: "筛选动作、人员、律所", value: st.q, onInput: (v) => ((st.q = v), (st.shown = LOG_PAGE), drawLog()) }),
+      actions: s.access_log === null ? null : searchInput({ placeholder: "筛选动作、人员、律所、对象", value: st.q, onInput: (v) => ((st.q = v), (st.shown = LOG_PAGE), drawLog()) }),
     }),
   );
 }

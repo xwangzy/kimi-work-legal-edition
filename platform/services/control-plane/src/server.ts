@@ -3897,13 +3897,19 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const pu = (a: AccountRecord) => snap.persons.get(a.aid)?.usage ?? null;
         const USAGE_FILTERS = ["not_activated", "new", "habit", "occasional", "declining", "dormant", "qa_only"] as const;
         const hit = (a: AccountRecord, k: string) => ((u) => !!u && (k === "qa_only" ? u.qa_only : u.label === k))(pu(a));
-        // 第 76 批（C-1，A9 L3）：状态筛选 ?state=——与列表“状态”列同一口径（看主账号）：正常 active（能登录、没被锁定）/ 已锁定 locked
-        // （输错密码过多，暂时锁定）/ 已停用 disabled（平台停用或个人空间停用）/ 已离开 left（本人退出、被移出或团队停用）。四类互斥、合起来是全部。
+        // 第 76 批（C-1，A9 L3）：状态筛选 ?state=——与列表“状态”列同一口径，按人算（不只看主账号）。依次判：
+        // 已停用 disabled（主账号被平台停用）→ 已锁定 locked（输错密码过多，暂时锁定）→ 已离开 left（任一团队身份是本人退出、被移出
+        // 或团队停用；个人空间照常能用的也算，原来只看主账号，主账号在个人空间、被移出团队的人算成“正常”——控制台评分第一轮 P1-1）
+        // → 正常 active（能登录、没被锁定、没离开过团队）→ 其余主账号停用的（如个人空间停用）算已停用。四类互斥、合起来是全部。
         // 两组筛选互为分面：使用计数按搜索与状态筛选之后算，状态计数按搜索与使用筛选之后算；未知取值回 400
         const STATE_FILTERS = ["active", "locked", "disabled", "left"] as const;
         const t0 = now();
+        // 与控制台 wsStatus 同一口径：停用原因是本人退出 / 被移出，或由团队停用（不含平台停用）
+        const leftTeam = (x: AccountRecord) => x.status === "disabled" && (x.disabled_kind === "left" || x.disabled_kind === "removed" || x.disabled_by === "team");
+        const leftPersons = new Set<string>();
+        for (const x of accounts.values()) if (leftTeam(x)) leftPersons.add(primaryOf(x).aid);
         const stateOf = (a: AccountRecord): (typeof STATE_FILTERS)[number] =>
-          a.status !== "disabled" ? (locked(a, t0) > 0 ? "locked" : "active") : a.disabled_kind === "left" || a.disabled_kind === "removed" ? "left" : a.disabled_by === "platform" ? "disabled" : a.disabled_by === "team" ? "left" : "disabled";
+          a.status === "disabled" && !leftTeam(a) && a.disabled_by === "platform" ? "disabled" : a.status !== "disabled" && locked(a, t0) > 0 ? "locked" : leftPersons.has(a.aid) ? "left" : a.status !== "disabled" ? "active" : "disabled";
         const uf = qs.get("usage");
         const usageOn = uf !== null && uf !== "" && uf !== "all";
         if (usageOn && !(USAGE_FILTERS as readonly string[]).includes(uf)) throw new CpError(400, "usage_filter_invalid", "usage 须为 not_activated / new / habit / occasional / declining / dormant / qa_only");
@@ -4387,7 +4393,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (r.action.startsWith("plan.")) return canTen ? ((pl) => (pl ? `套餐 · ${pl.label}` : null))(catalog.plans.find((x) => x.id === id)) : null;
         const t = r.tid ? tenants.get(r.tid) : undefined;
         if (!t || !canAcc) return null;
-        if (id.startsWith("seat_")) return ((s) => ((a) => (a ? `${a.name}的席位` : null))(s ? accountOfMember(t.tid, s.uid) : undefined))([...t.seatsByUser.values()].find((x) => x.sid === id));
+        if (id.startsWith("seat_")) return ((s) => ((a) => (a ? `${a.name}的席位${s!.revoked_at ? "（已释放）" : ""}` : null))(s ? accountOfMember(t.tid, s.uid) : undefined))([...t.seatsByUser.values()].find((x) => x.sid === id));
         if (id.startsWith("tiv_")) return ((inv) => (inv ? `${inv.name}（团队邀请）` : null))(t.team_invites?.get(id));
         if (id.startsWith("act_")) return ((ac) => (ac?.member.name ? `${ac.member.name}（开通码）` : null))(t.activations.get(id));
         const d = id.startsWith("fp:") ? [...t.devices.values()].find((x) => certFingerprint(x.cert) === id.slice(3)) : t.devices.get(id);
@@ -4620,6 +4626,13 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           // 第三轮 S-05：没有 account.read 的人员只拿到“成员”“电脑”这类泛称，设备编号换成 fp:<证书指纹>（与 deviceRow 同口径）
           const labels: Record<string, string> = {};
           const kinds: Record<string, string> = {};
+          // 旧席位编号的占用人：电脑自己取席位令牌、中继凭据，或登记时自动分到席位（操作者就是占用人；运营 / 管理员代办的不算）
+          const seatHolders = new Map<string, string>();
+          for (const r of raw) {
+            if (!r.target?.startsWith("seat_") || r.actor?.kind !== "device" || !(r.action === "seat_token.issue" || r.action === "relay_token.issue" || r.action === "seat.assign")) continue;
+            const m = t.devices.get(r.actor.id)?.cert.memberId;
+            if (m && !seatHolders.has(r.target)) seatHolders.set(r.target, m);
+          }
           const joinOf = (id: string) => t.joinRequests.get(id) ?? [...t.joinRequests.values()].find((j) => j.activation_id === id || j.device_id === id);
           const nameOfJoin = (j: { member_slug: string; activation_id: string }) => [...accounts.values()].find((y) => y.tid === t.tid && y.member_slug === j.member_slug)?.name ?? t.activations.get(j.activation_id)?.member.name ?? "成员";
           const shown = (id: string): string => {
@@ -4644,10 +4657,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
               labels[key] = asActor ? (nm ? `${nm}（申请人）` : "申请人") : nm ? `${nm}的新电脑 · 入组申请` : "新电脑 · 入组申请";
               kinds[key] = "join";
             } else if (id.startsWith("seat_")) {
-              // 第 76 批（C-1，R48/12d §4）：席位、团队邀请、开通码也给可读名（原先控制台只写“席位”或原样编号）；没有 account.read 只给泛称
+              // 第 76 批（C-1，R48/12d §4）：席位、团队邀请、开通码也给可读名（原先控制台只写“席位”或原样编号）；没有 account.read 只给泛称。
+              // 控制台评分第一轮 P2-1：每次分配都换新编号，席位表只留每人当前那一个——旧编号按这条链上占用人自己的记录认（seatHolders），
+              // 不在用的标“（已释放）”；编号从不复用，不会写成后来的人
               const s0 = [...t.seatsByUser.values()].find((x) => x.sid === id);
-              const nm = canAcc && s0 ? accountOfMember(t.tid, s0.uid)?.name : undefined;
-              ((labels[key] = nm ? `${nm}的席位` : "席位"), (kinds[key] = "seat"));
+              const uid = s0?.uid ?? seatHolders.get(id);
+              const nm = canAcc && uid ? accountOfMember(t.tid, uid)?.name : undefined;
+              const gone = !s0 || !!s0.revoked_at;
+              ((labels[key] = `${nm ? `${nm}的席位` : "席位"}${gone ? "（已释放）" : ""}`), (kinds[key] = "seat"));
             } else if (t.team_invites?.has(id)) {
               ((labels[key] = canAcc ? `${t.team_invites.get(id)!.name}（团队邀请）` : "团队邀请"), (kinds[key] = "invite"));
             } else if (t.activations.has(id)) {
@@ -7129,6 +7146,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (used >= t.seats) throw new CpError(409, "seats_full", `席位已用满（共 ${t.seats} 个）：请先收回一个席位，或联系中软增加席位`);
     t.seatCounter += 1;
     const rec: SeatRecord = { sid: `seat_${t.tid}_${t.seatCounter}`, uid, assigned_at: iso(), revoked_at: null };
+    // 第 76 批（控制台评分第一轮 P2-1 追查时发现）：新分配会覆盖这名成员被收回的旧席位记录，旧编号随之从吊销席位里掉出去——
+    // 收回前签的旧席位令牌（最长 seatTtl）在网关、检索又能用；再收回新席位时他仍能用 AI。旧编号的令牌还可能有效时记入 retired_seats，照旧按吊销下发
+    if (cur?.revoked_at && now() - Date.parse(cur.revoked_at) < (seatTtl + 3600) * 1000 && !(t.retired_seats ?? []).includes(cur.sid)) t.retired_seats = [...(t.retired_seats ?? []), cur.sid];
     t.seatsByUser.set(uid, rec);
     t.directoryVersion += 1;
     feedVersion += 1;

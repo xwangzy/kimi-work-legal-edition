@@ -212,12 +212,13 @@ function seatCell(t) {
   if (editionOf(t) === "personal") return h("span", { class: "muted", title: "个人版不讲席位" }, "—");
   const n = unseatedOf(t);
   const sn = seatNote(n, t.seats, t.seats_used);
-  const removed = removedOf(t) ? ` · 另有 ${fmt.int(removedOf(t))} 人已离开` : "";
+  // 控制台评分第一轮 P3-8（第 76 批）：与额度条副行同一写法——“·”并进后一段，段间只留一个空格作折点，折行时行尾不再挂“·”
+  const segs = [`已用 ${fmt.int(t.seats_used)} / 共 ${fmt.int(t.seats)} 席`, sn?.full ? `${n} 人用不了 AI` : null, removedOf(t) ? `另有 ${fmt.int(removedOf(t))} 人已离开` : null].filter(Boolean);
   return h(
     "div",
     { class: "cell-2", title: sn ? `${SEAT_NOTE}。${sn.text}` : SEAT_NOTE },
     h("b", {}, `${fmt.int(activeMembersOf(t))} 人`),
-    h("small", { class: ["seat-line", sn?.full && "tone-text-warn"] }, glue(`已用 ${fmt.int(t.seats_used)} / 共 ${fmt.int(t.seats)} 席${sn?.full ? ` · ${n} 人用不了 AI` : ""}${removed}`)),
+    h("small", { class: ["seat-line", sn?.full && "tone-text-warn"] }, segs.map((x, i) => [i ? " " : null, h("span", { class: "seg" }, glue(i ? `· ${x}` : x))])),
   );
 }
 /** 客户格：名称 + 版本；第二行个人版写脱敏手机号，团队 / 律所版写负责人 */

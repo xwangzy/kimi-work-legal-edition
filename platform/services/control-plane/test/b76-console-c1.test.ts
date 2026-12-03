@@ -6,16 +6,17 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import { createControlPlane, devControlPlaneKeys, type ControlPlane } from "../src/index.ts";
+import { createAuditLog, createControlPlane, devControlPlaneKeys, type ControlPlane } from "../src/index.ts";
 import { devStaffOf, staffClient } from "./staff-fixture.ts";
 
 let cp: ControlPlane;
+const auditLog = createAuditLog();
 let base = "";
 const ops = staffClient(() => base);
 /** 写进访问审计文件的记录（opsAccessLog 收到的同一批对象） */
 const written: Record<string, unknown>[] = [];
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b76-console-c1-secret-00000000000", devStaff: devStaffOf({ op_7601: ["operator"], op_7602: ["finance"], op_7603: ["support"], op_7604: ["viewer"], op_7605: ["sysadmin"] }), opsAccessLog: (r) => void written.push(r as unknown as Record<string, unknown>) });
+  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b76-console-c1-secret-00000000000", auditLog, devStaff: devStaffOf({ op_7601: ["operator"], op_7602: ["finance"], op_7603: ["support"], op_7604: ["viewer"], op_7605: ["sysadmin"] }), opsAccessLog: (r) => void written.push(r as unknown as Record<string, unknown>) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -90,6 +91,30 @@ test("未知取值回 400；权限口径不变（要 account.read）", async () 
   assert.equal((await ops("op_7602", "GET", "/v1/ops/people?state=locked")).status, 403, "财务没有 account.read");
 });
 
+test("控制台评分第一轮 P1-1：主账号照常、另一个团队身份被移出的人算“已离开”（按人算，不只看主账号）；平台停用仍算已停用", async () => {
+  // 庚：主账号在自己的团队里照常；另有一个在辛团队的身份（关联到庚这个人），被辛团队移出——与团队邀请加入再被移出的记录同形
+  ok(await ops("op_7601", "POST", "/v1/ops/tenants", { tid: "ten_b76c1g", name: "七六庚律师团队", seats: 2, subscription_days: 365, edition: "team" }), "开通庚律师团队");
+  aids.g = ok(await ops("op_7601", "POST", "/v1/ops/accounts", { tid: "ten_b76c1g", email: emailOf("g"), name: "庚律师", role: "admin" }), "建庚").json.account.aid;
+  ok(await ops("op_7601", "POST", "/v1/ops/tenants", { tid: "ten_b76c1h", name: "七六辛律师团队", seats: 2, subscription_days: 365, edition: "team" }), "开通辛律师团队");
+  const member = ok(await ops("op_7601", "POST", "/v1/ops/accounts", { tid: "ten_b76c1h", email: emailOf("g-in-h"), name: "庚律师", role: "admin" }), "建庚在辛团队的身份").json.account.aid as string;
+  const rec = cp.ops.account(emailOf("g-in-h"))!;
+  assert.equal(rec.aid, member);
+  Object.assign(rec, { email: null, person: aids.g, status: "disabled", disabled_by: "team", disabled_kind: "removed" });
+  const all = ok(await ops("op_7603", "GET", "/v1/ops/people?q=b76c1"), "客服看全部").json;
+  assert.equal(all.total, 7, "关联身份不另算一个人");
+  assert.deepEqual(all.state_counts, { all: 7, active: 2, locked: 1, disabled: 1, left: 3 });
+  const left = ok(await ops("op_7603", "GET", "/v1/ops/people?q=b76c1&state=left"), "已离开").json;
+  assert.deepEqual(left.people.map((p: { aid: string }) => p.aid).sort(), [aids.e, aids.f, aids.g].sort());
+  const g = left.people.find((p: { aid: string }) => p.aid === aids.g);
+  assert.equal(g.status, "active", "主账号照常");
+  assert.deepEqual(g.workspaces.map((w: { status: string; disabled_kind?: string }) => [w.status, w.disabled_kind ?? null]).sort(), [["active", null], ["disabled", "removed"]], "列表行带着被移出的那个身份，控制台据此写“已离开”");
+  assert.ok(!ok(await ops("op_7603", "GET", "/v1/ops/people?q=b76c1&state=active"), "正常").json.people.some((p: { aid: string }) => p.aid === aids.g), "不再算“正常”");
+  // 平台停用了庚的主账号：已停用优先于已离开
+  ok(await ops("op_7601", "POST", `/v1/ops/accounts/${aids.g}/disable`, { reason: "用例：平台停用" }), "平台停用庚");
+  const after = ok(await ops("op_7603", "GET", "/v1/ops/people?q=b76c1"), "再看全部").json;
+  assert.deepEqual(after.state_counts, { all: 7, active: 2, locked: 1, disabled: 2, left: 2 });
+});
+
 // ─── 访问记录与操作记录的“对象”写人名 / 客户名（R48/12d §4：要控制面给团队邀请与席位的可读名） ───
 let sid = "";
 test("平台访问记录：律所写客户名、对象写人名，席位写“某某的席位”；编号照留，记录本身不改", async () => {
@@ -102,7 +127,7 @@ test("平台访问记录：律所写客户名、对象写人名，席位写“�
   const assign = log.find((x) => x.action === "seat.assign" && x.result === "ok");
   assert.deepEqual([assign.tid, assign.tenant_name, assign.target, assign.target_name], ["ten_b76c1a", "七六甲律师团队", aids.a, "甲律师"]);
   const revoke = log.find((x) => x.action === "seat.revoke" && x.result === "ok");
-  assert.deepEqual([revoke.target, revoke.target_name], [sid, "甲律师的席位"]);
+  assert.deepEqual([revoke.target, revoke.target_name], [sid, "甲律师的席位（已释放）"], "已收回的席位标“已释放”");
   const read = log.find((x) => x.action === "people.read" && x.target === aids.b);
   assert.equal(read.target_name, "乙律师");
   // 没有对象的不给 target_name；没有律所的不给 tenant_name
@@ -131,9 +156,29 @@ test("客户操作记录：席位写“某某的席位”（原先只写“席�
   const a = ok(await ops("op_7601", "GET", "/v1/ops/tenants/ten_b76c1a/audit"), "客户运营看操作记录").json;
   const rec = a.records.find((r: { action: string }) => r.action === "seat.assign");
   assert.equal(rec.target, sid);
-  assert.equal(a.labels[sid], "甲律师的席位");
+  assert.equal(a.labels[sid], "甲律师的席位（已释放）");
   assert.equal(a.kinds[sid], "seat");
   const f = ok(await ops("op_7602", "GET", "/v1/ops/tenants/ten_b76c1a/audit"), "财务看操作记录").json;
-  assert.equal(f.labels[sid], "席位", "财务没有 account.read：不给人名");
+  assert.equal(f.labels[sid], "席位（已释放）", "财务没有 account.read：不给人名");
   assert.doesNotMatch(JSON.stringify(f.labels), /甲律师/);
+});
+
+test("控制台评分第一轮 P2-1：再分配以后，旧席位编号按占用人自己的记录定名并标“已释放”；不写成别人", async () => {
+  const tid = "ten_b76c1a";
+  const t = cp.ops.tenant(tid)!;
+  const uidA = [...t.seatsByUser.keys()][0]!;
+  ok(await ops("op_7605", "POST", `/v1/ops/tenants/${tid}/seats/${aids.a}/assign`), "再给甲分配席位");
+  const cur = t.seatsByUser.get(uidA)!;
+  assert.notEqual(cur.sid, sid, "新编号");
+  // 甲的电脑用旧席位取过令牌（这条记录的操作者就是占用人）；电脑记录只放用到的字段
+  const dev = "dev_b76c1a_jia";
+  t.devices.set(dev, { cert: { deviceId: dev, memberId: uidA }, name: "甲的电脑" } as never);
+  auditLog.append({ tid, actor: { kind: "device", id: dev }, action: "seat_token.issue", target: sid, result: "ok" }, new Date().toISOString());
+  // 收回（seat.revoke）这类可能由管理员代办的记录不用来认占用人：只出现在这种记录里的编号照样只写泛称
+  auditLog.append({ tid, actor: { kind: "device", id: dev }, action: "seat.revoke", target: "seat_ten_b76c1a_99", result: "ok" }, new Date().toISOString());
+  const a = ok(await ops("op_7601", "GET", `/v1/ops/tenants/${tid}/audit`), "客户运营看操作记录").json;
+  assert.equal(a.labels[sid], "甲律师的席位（已释放）", "旧编号：按占用人的记录认出是甲，已不在用");
+  assert.equal(a.labels[cur.sid], "甲律师的席位", "当前在用的不标");
+  assert.equal(a.labels["seat_ten_b76c1a_99"], "席位（已释放）", "认不出占用人的只写泛称，不猜");
+  t.devices.delete(dev);
 });
