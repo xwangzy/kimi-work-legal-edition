@@ -62,6 +62,14 @@
 - 额度视图 `kwl-quota-view`：`firm{used_ratio,remaining_ratio,in_flight_ratio,paused,cap_pct,boost_pct,legacy_used_ratio}`、`burst{hours,pct,used_ratio,resets_at}`、`own{used_ratio,denominator,estimated_rows}`、`history[]`、`models[]`、`by_member[]`（管理员/合伙人）、`unreconciled_leases`、`own_recent[]`（v1.0.6 起，**新增字段、向后兼容**：本人本期最近 20 条使用明细 `{at, kind: "qa"|"task", alias, label, tokens_in, tokens_cached, tokens_out, charge, unit, value_cny, outcome, partial, estimated}`，不含请求内容与事项；旧客户端忽略）。
 - `PUT /v1/quota/cap` 体：`{monthly_cap_pct: 1–100 | null}`。
 
+### 个人工作室的云端设备凭据恢复
+
+- `/v1/meta.features` 含 `device_credential_recovery` 时，支持 `POST /v1/auth/devices/recover`。`POST /v1/auth/login` 可带 `recovery_workspace: {tid, member_slug}`，云端仅在当前凭据认证的人拥有该有效成员身份时选择它。
+- 恢复需要直接通过绑定手机验证码建立的桌面会话，创建时间不超过十分钟。请求传 `{device_id, sign_pub, enc_pub, proof}`，其中 `proof` 由候选签名密钥签 `deviceRecoveryProofBytes`，绑定租户、账号、会话、设备编号和双公钥。恢复仅适用于本人的个人工作室中已登记、未吊销的设备。
+- 成功返回 `kwl-device-enroll` 签名信封，保持设备编号，签发 `account_ca` 云端设备证书，保留登记日期与名称，并把当前会话绑定到设备。团队根权限继续依赖律所根。当前会话可用相同公钥重取本次证书，已有设备会话被替换。
+- 设备满额返回 `409 device_limit`，带 `devices`、`this_device`、`device_limit`、`limit_kind: "signed_in"`。允许用同一个会话让另一台电脑退出后重试。`device_recovery_sms_required` 表示要重新通过短信登录，`device_recovery_unavailable` 表示当前工作空间需要按管理流程恢复设备授权。
+- 每次换证把设备的席位及各服务专用令牌签发时间下限纳入 `kwl-gateway-feed.device_credential_cutoffs`。接收端用 `(tid, device_id)` 匹配，拒绝 `iat` 早于下限的凭据，签名订阅中暂时缺少该字段时保留已收到的下限。部署时先更新全部接收服务，再开放控制面换发。控制面配置 `device_credential_recovery: false` 可暂停新换发，已签发设备证书与订阅中的凭据撤销继续生效。
+
 ## 6. 模型网关
 
 - `POST {gateway}/v1/chat/completions`（OpenAI 兼容，流式 SSE）：`Authorization: Bearer <席位令牌>`，`x-kwl-data-level`、`x-kwl-anon-matter`（无事项问答）、`x-kwl-request-id`（闸门编号，用于对账）。

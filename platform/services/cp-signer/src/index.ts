@@ -142,6 +142,7 @@ export function checkEnvelopeBody(kind: EnvelopeKind, body: unknown, reqNow: num
     case "kwl-gateway-feed": {
       if (!isObj(body) || !isInt(body.version) || !near(body.issued_at)) return "feed_malformed";
       for (const k of ["revoked_devices", "revoked_seats", "matters", "policies"]) if (!Array.isArray(body[k])) return "feed_malformed";
+      if (body.device_credential_cutoffs !== undefined && (!Array.isArray(body.device_credential_cutoffs) || !body.device_credential_cutoffs.every((d) => isObj(d) && tidOk(d) && typeof d.device_id === "string" && DEVICE_ID_PATTERN.test(d.device_id) && isInt(d.min_iat) && Number(d.min_iat) > 0))) return "feed_malformed";
       if (body.departed_members !== undefined && (!Array.isArray(body.departed_members) || !body.departed_members.every((d) => isObj(d) && typeof d.tid === "string" && typeof d.uid === "string"))) return "feed_malformed";
       return null;
     }

@@ -157,6 +157,20 @@ export function dueLabel(iso: string | null | undefined, now = Date.now()): stri
  * 记在本机（重新登录页记下离开的团队名；落到新空间后显示一次即清）。纯函数部分：文案。
  */
 export const LEFT_NOTICE_KEY = "kwl.ws.left-notice";
+export function leftNoticeKey(profileId: unknown): string | null {
+  return typeof profileId === "string" && /^[0-9a-f]{16}$/.test(profileId) ? `${LEFT_NOTICE_KEY}@${profileId}` : null;
+}
+
+export function rememberLeftNotice(profileId: unknown, team: string, how: "left" | "removed"): void {
+  const key = leftNoticeKey(profileId);
+  if (!key || !team.trim()) return;
+  try {
+    localStorage.setItem(key, JSON.stringify({ team: team.slice(0, 80), how, at: Date.now() }));
+  } catch {
+    // 本机浏览器存储不可用时，跳过一次性提示。
+  }
+}
+
 export function leftNoticeText(n: { team: string; how: "removed" | "left" }, now: string | null): string {
   const to = now ? `，已切到「${now}」` : "";
   // 第 74 批（D-325）：团队空间的资料已锁定、到期清除（不再说“仍在这台电脑上”）

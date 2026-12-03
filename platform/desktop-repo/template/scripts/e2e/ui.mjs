@@ -39,12 +39,14 @@
  * 保存对话框：Windows 上由 scripts/e2e/win-save-dialog.ps1 按 $KWL_E2E_OUT/next-save-path.txt 填路径并点“保存”；
  * macOS 上没有辅助功能权限时由人点“存储”（脚本等文件出现，最多 5 分钟）。
  */
+import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { inflateRawSync, inflateSync } from "node:zlib";
 import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 /**
  * 第 71 批：读一个“可能不存在”的元素的文字——先数一下，没有就立即回 null。原来直接 .textContent() 在元素不存在时会等满 30 秒默认超时，
@@ -131,39 +133,34 @@ async function until(fn, ms, step = 1000, what = "条件") {
 // 第 74 批（D6）：团队邀请码输入框、核对码输入框一并遮成圆点；页面上显示的团队邀请码与“接收团队共享”核对码换成圆点占位
 // （码经预发布附件 / 本机文件传递，截图里只需看出“这里有一串码”；模糊处理仍能认出几位，不用）
 const SHOT_MASK_CSS =
-  'input[type="tel"],input[autocomplete="one-time-code"],input[type="password"],input[type="email"],input.ws-join-input,input.members-code-input{-webkit-text-security:disc !important;}' +
-  '.invite-code,.share-code{font-size:0 !important;}.share-code::after{content:"••• ••• ••• •••";font-size:16px;}.invite-code::after{content:"••••-••••-••••-••••";font-size:22px;}';
+  'input[type="tel"],input[autocomplete="username"],input[autocomplete="one-time-code"],input[type="password"],input[type="email"],input.ws-join-input,input.members-code-input{-webkit-text-security:disc !important;}' +
+  '.invite-code,.share-code,.activate-checkcode{visibility:hidden !important;}';
 const shot = async (name) => {
   const p = join(OUT, `${name}.png`);
-  const masked = await page
-    .evaluate((css) => {
-      const st = document.createElement("style");
-      st.id = "kwl-e2e-shot-mask";
-      st.textContent = css;
-      document.head.appendChild(st);
-      // 正文里的完整大陆手机号（例如“验证码已发送到 …”若带全号）换成打码
+  try {
+    await page.evaluate(() => {
       const changed = [];
+      window.__kwlShotRestore = changed;
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const v = n.nodeValue;
-        if (v && /1[3-9]\d{9}/.test(v)) {
-          changed.push([n, v]);
-          n.nodeValue = v.replace(/(1[3-9]\d)\d{4}(\d{4})/g, "$1****$2");
-        }
+        const original = n.nodeValue;
+        const masked = original
+          .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[邮箱已隐藏]")
+          .replace(/(1[3-9]\d)\d{4}(\d{4})/g, "$1****$2");
+        if (original === masked) continue;
+        changed.push([n, original]);
+        n.nodeValue = masked;
       }
-      window.__kwlShotRestore = changed;
-      return true;
-    }, SHOT_MASK_CSS)
-    .catch(() => false);
-  await page.screenshot({ path: p });
-  if (masked)
+    });
+    await page.screenshot({ path: p, style: SHOT_MASK_CSS });
+  } finally {
     await page
       .evaluate(() => {
-        document.getElementById("kwl-e2e-shot-mask")?.remove();
         for (const [n, v] of window.__kwlShotRestore ?? []) n.nodeValue = v;
         window.__kwlShotRestore = [];
       })
       .catch(() => {});
+  }
   log("截图", basename(p));
 };
 const go = async (hash) => {
@@ -241,6 +238,21 @@ async function ready() {
   log("地址：", page.url());
 }
 
+const execFileAsync = promisify(execFile);
+
+/** 草稿附件的标签在 REST tags 入口可能不可见，交给 gh 查找。每次读取均确认草稿状态。 */
+async function draftTransferAsset(repo, tag, filename, sinceMs) {
+  const env = { ...process.env, GH_TOKEN: process.env.GITHUB_TOKEN || process.env.GH_TOKEN };
+  const { stdout } = await execFileAsync("gh", ["release", "view", tag, "-R", repo, "--json", "isDraft,assets"], { env });
+  const release = JSON.parse(stdout);
+  if (release.isDraft !== true) throw new Error("转交验证码或核对码只能使用未发布的 QA 草稿");
+  const eligible = (asset) => filename.test(asset.name) && Date.parse(asset.createdAt) >= sinceMs - 60000;
+  const asset = release.assets.filter(eligible).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  if (!asset) return null;
+  const downloaded = await execFileAsync("gh", ["release", "download", tag, "-R", repo, "-p", asset.name, "-O", "-"], { env });
+  return downloaded.stdout;
+}
+
 /** 等人把收到的短信验证码转交过来（最多 15 分钟）：只认发码之后写入/上传的那一份。 */
 async function waitSmsCode(sinceMs, relay = process.env.KWL_SMS_RELAY ?? "") {
   log("等待转交短信验证码：", relay.replace(/:[^:]*$/, ":…"));
@@ -253,12 +265,8 @@ async function waitSmsCode(sinceMs, relay = process.env.KWL_SMS_RELAY ?? "") {
       }
       if (relay.startsWith("gh-release:")) {
         const [, repo, tag, name] = relay.split(":");
-        const h = { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "kwl-e2e" };
-        const rel = await (await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers: h })).json();
-        const a = (rel.assets ?? []).find((x) => x.name === name && Date.parse(x.created_at) >= sinceMs - 60000);
-        if (!a) return null;
-        const body = await (await fetch(a.url, { headers: { ...h, accept: "application/octet-stream" } })).text();
-        return (body.match(/\b(\d{4,8})\b/) ?? [])[1] ?? null;
+        const body = await draftTransferAsset(repo, tag, new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), sinceMs);
+        return body?.match(/\b(\d{4,8})\b/)?.[1] ?? null;
       }
       throw new Error("KWL_SMS_RELAY 须为 file:<路径> 或 gh-release:<owner/repo>:<tag>:<文件名>");
     },
@@ -357,10 +365,8 @@ async function register() {
   }
   if (outcome === "pending") {
     const check = (await page.locator('[aria-label="入组核对码"]').textContent()).trim();
-    state.check_code = check;
-    saveState();
-    writeFileSync(join(OUT, "check-code.txt"), check + "\n");
-    log("已提交入组申请，入组核对码：", check);
+    writeFileSync(join(OUT, "check-code.txt"), check + "\n", { mode: 0o600 });
+    log("已提交入组申请；核对码已写入本机转交文件");
     await shot("02-等待管理员批准");
   } else {
     log("注册完成，已进入");
@@ -508,10 +514,8 @@ async function loginSms() {
   log("验证码登录结果：", mask(r), `${Date.now() - clickAt} ms`);
   if (r === "pending") {
     const check = (await page.locator('[aria-label="入组核对码"]').textContent()).trim();
-    state.check_code = check;
-    saveState();
-    writeFileSync(join(OUT, "check-code.txt"), check + "\n");
-    log("新电脑已提交入组申请，入组核对码：", check);
+    writeFileSync(join(OUT, "check-code.txt"), check + "\n", { mode: 0o600 });
+    log("新电脑已提交入组申请；核对码已写入本机转交文件");
   }
   await shot(r === "pending" ? "登录-等待批准这台电脑" : "登录-验证码登录后");
   if (r.startsWith("error:") || r.startsWith("blocked:")) throw new Error(mask(r));
@@ -651,11 +655,10 @@ async function diagnose(expect = "expect-ok") {
   if (expect === "expect-fail" && allOk) throw new Error("断网后检测连接仍显示全部正常");
 }
 
-async function qa(question) {
+async function qa(question, expectation = "reply") {
   await go("#/chat");
   const ta = page.locator("main textarea").first();
   await ta.fill(question);
-  const before = await page.locator("main").innerText();
   await page.locator('button[aria-label="发送"]').click();
   // 第 51 批：第一次用 AI 先弹“开始用 AI 之前”的告知（给律师本人，一次）；点“我知道了，继续”后这次提问照常发出
   // （第 59 批 macOS 新管理员第一次问答停在这个框上）
@@ -666,32 +669,29 @@ async function qa(question) {
     log("已确认“开始用 AI 之前”的告知");
   }
   const started = Date.now();
-  // 等回答写完：发送键恢复可用且主区域出现新内容、且不再有等待块
-  // 回答写完：问题之后出现了回答（或“未能取得回答”），且不再显示等待。不用“页面变长”判断——新问答会换成新会话，页面可能比之前短
-  // （第 54 批 Windows 断网演练：问题已如实回“连不上云端 AI 服务”，旧判据一直等到超时）
-  void before;
-  await until(
-    async () => {
-      const t = await page.locator("main").innerText();
-      const i = t.lastIndexOf(question);
-      const after = i < 0 ? "" : t.slice(i + question.length).replace(/\s+/g, "");
-      const busy = await page.locator('button[aria-label="发送"]').isDisabled().catch(() => true);
-      // 回答还在生成：回答框带 aria-busy（流式正文很长时“正在撰写… 已用时”在正文上方，只看结尾会误判写完）
-      const streaming = (await page.locator('main [aria-busy="true"]').count()) > 0;
-      const waiting = streaming || /正在思考|正在回答|正在写|已用时/.test(t);
-      return after.length > 20 && !waiting && (!busy || !(await ta.inputValue()));
-    },
+  const outcome = await until(
+    () => page.evaluate((asked) => {
+      const query = [...document.querySelectorAll("main .msg-user")].findLast((el) => el.querySelector(".msg-text")?.textContent?.trim() === asked);
+      if (query?.parentElement?.querySelector('.msg-assistant[aria-busy="true"]')) return null;
+      const next = query?.nextElementSibling;
+      if (next instanceof HTMLElement && next.matches(".msg-assistant") && !next.querySelector(".msg-stopped") && next.innerText.trim().length > 20) {
+        return { kind: "reply", text: next.innerText.trim() };
+      }
+      const banner = document.querySelector("main .banner-red, main .banner-orange");
+      return banner instanceof HTMLElement && banner.innerText.trim() ? { kind: "error", text: banner.innerText.trim() } : null;
+    }, question),
     Number(process.env.KWL_QA_TIMEOUT_MIN || 15) * 60000,
     2000,
     "问答回答",
   );
-  await sleep(2000);
-  const t = await page.locator("main").innerText();
-  const ans = t.slice(t.lastIndexOf(question) + question.length).trim();
-  log(`问答用时 ${Math.round((Date.now() - started) / 1000)} 秒；回答前 800 字：\n${ans.slice(0, 800)}`);
-  writeFileSync(join(OUT, `qa-${Date.now()}.txt`), `问：${question}\n\n${ans}\n`);
-  await shot("qa");
-  return ans;
+  log(`问答用时 ${Math.round((Date.now() - started) / 1000)} 秒；界面结果 ${outcome.kind}`);
+  writeFileSync(join(OUT, `qa-${Date.now()}.txt`), `问：${question}\n\n${outcome.text}\n`);
+  await shot(expectation === "offline" ? "20-断网时问答" : "qa");
+  if (expectation === "reply" && outcome.kind !== "reply") throw new Error("问答未生成已完成的模型回复");
+  if (expectation === "offline" && (outcome.kind !== "error" || !/连不上|无法连接|连接.*失败|网络|未能取得回答/.test(outcome.text))) {
+    throw new Error("断网时问答未显示连接错误");
+  }
+  return outcome.text;
 }
 
 // 开始面板字段（取自 eval/driver.js 的同一份界面约定）
@@ -1125,13 +1125,9 @@ async function relayRead(relay, { since = 0, re, what, minutes = 30 }) {
       }
       if (relay.startsWith("gh-release:")) {
         const [, repo, tag, name] = relay.split(":");
-        const h = { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "kwl-e2e" };
-        const rel = await (await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers: h })).json();
         const pat = new RegExp(`^${name.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
-        const a = (rel.assets ?? []).filter((x) => pat.test(x.name) && Date.parse(x.created_at) >= since - 60000).sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at))[0];
-        if (!a) return null;
-        const body = await (await fetch(a.url, { headers: { ...h, accept: "application/octet-stream" } })).text();
-        return (body.match(re) ?? [])[0] ?? null;
+        const body = await draftTransferAsset(repo, tag, pat, since);
+        return body?.match(re)?.[0] ?? null;
       }
       throw new Error("转交通道须为 file:<路径> 或 gh-release:<owner/repo>:<tag>:<附件名>");
     },
@@ -1988,6 +1984,10 @@ async function teamReport() {
   if (bad.length) throw new Error(`团队共享未全部通过：${bad.join("、")}`);
 }
 
+function taskCompletion() {
+  if (state.run_status !== "succeeded") throw new Error("真实任务未全部完成；请核对 run-view.txt 与任务终态");
+}
+
 const [phase, ...args] = process.argv.slice(2);
 /**
  * 第 69 批：不登录也能核对的登录类页面（windows-e2e entry=install-only）——不发短信、不建账号：
@@ -2255,7 +2255,7 @@ async function winfacts(label = "now") {
 }
 
 const phases = {
-  ready, gallery, winfacts, "open-overlay": openOverlay, "close-overlays": closeOverlays, "auth-pages": authPages, register, login, "login-sms": loginSms, logout, "approve-join": approveJoin, "await-approval": awaitApproval, diagnose, qa, task, export: exportAll, preview, usage, shot: (n) => shot(n ?? "shot"),
+  ready, gallery, winfacts, "open-overlay": openOverlay, "close-overlays": closeOverlays, "auth-pages": authPages, register, login, "login-sms": loginSms, logout, "approve-join": approveJoin, "await-approval": awaitApproval, diagnose, qa, task, "task-completion": taskCompletion, export: exportAll, preview, usage, shot: (n) => shot(n ?? "shot"),
   // 第 74 批（D6）：团队共享两机验收
   "team-join": teamJoin, "team-share-request": teamShareRequest, "team-share-await": teamShareAwait, "team-await-matter": teamAwaitMatter, "team-verify": teamVerify, "team-sign": teamSign, "team-add-material": teamAddMaterial, "team-shots": teamShots,
   "team-upgrade": teamUpgrade, "team-relay-enable": teamRelayEnable, "team-invite": teamInvite, "team-confirm-share": teamConfirmShare, "team-matter-create": teamMatterCreate, "team-submit-review": teamSubmitReview, "team-await-signed": teamAwaitSigned, "team-await-material": teamAwaitMaterial, "team-cleanup": teamCleanup, "team-report": teamReport,

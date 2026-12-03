@@ -60,12 +60,11 @@ test("账号停用：问答被网关拒绝即切到“要重新登录”（不�
   assert.ok(acc);
   acc.status = "disabled";
 
-  // 问答：网关当场拒绝（账号停用）→ 回答处写清；内核立即切到要重新登录
-  const q = (await a.invoke("chat.send", { text: "合同解除的法定事由有哪些？", route: "legal/k2.6" })) as any;
-  const notice = q.messages.at(-1);
-  assert.equal(notice.role, "notice", JSON.stringify(q.messages));
-  assert.match(notice.text, /^未能取得回答：(你的账号已被停用|登录已失效)/, notice.text);
-  assert.equal(notice.route, "legal/k2.6");
+  // 网关拒绝后工作区立即锁定，在途问答也不能再把历史对话返回给界面。
+  await assert.rejects(a.invoke("chat.send", { text: "合同解除的法定事由有哪些？", route: "legal/k2.6" }), (e: any) => {
+    return e.code === "forbidden" && ["account_disabled", "session_invalid"].includes(e.detail?.reason);
+  });
+  await assert.rejects(a.invoke("chat.list"), { code: "forbidden" });
   st = (await a.invoke("kernel.status")) as any;
   assert.equal(st.account.login_required, true, JSON.stringify(st.account));
   assert.equal(st.account.logged_in, false);
@@ -92,7 +91,14 @@ test("账号停用：问答被网关拒绝即切到“要重新登录”（不�
   assert.equal(s2.report.steps.seat, "accepted", JSON.stringify(s2.report.steps));
   // 网关领额度失败后 1 秒内不再打账本（legal-gateway quota.ts reserve 的冷却）：真实使用中律师重新登录不会这么快，这里等过冷却
   await sleep(1_200);
-  const q2 = (await a.invoke("chat.send", { conversation_id: q.conversation_id, text: "那么约定解除呢？", route: "legal/k3" })) as any;
+  const { conversations } = await a.invoke("chat.list") as { conversations: { conversation_id: string }[] };
+  const cid = conversations[0]!.conversation_id;
+  const q = await a.invoke("chat.get", { conversation_id: cid }) as { messages: { role: string; text: string; route: string }[] };
+  const notice = q.messages.at(-1)!;
+  assert.equal(notice.role, "notice");
+  assert.match(notice.text, /^未能取得回答：(你的账号已被停用|登录已失效)/);
+  assert.equal(notice.route, "legal/k2.6");
+  const q2 = (await a.invoke("chat.send", { conversation_id: cid, text: "那么约定解除呢？", route: "legal/k3" })) as any;
   const ans = q2.messages.at(-1);
   assert.equal(ans.role, "assistant", JSON.stringify(q2.messages.slice(-2)));
   assert.equal(ans.route_label, "K3");

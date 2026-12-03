@@ -9,13 +9,16 @@
  * 签名时控制面返回的草稿与之不符即拒签并告警（复核 S6-B02）。
  */
 import { slog } from "@zr-legal/safe-log";
-import { sign } from "node:crypto";
-import { DEVICE_ID_PATTERN, type DeviceCertificate, type DeviceSyncSigner } from "@zr-legal/keys";
+import { sign, type KeyObject } from "node:crypto";
+import { DEVICE_ID_PATTERN, signSyncWith, type DeviceCertificate, type DeviceSyncSigner } from "@zr-legal/keys";
 import {
   adminSign,
   bytesDigest,
   connectorSigningBytes,
   enrollProofBytes,
+  deviceRecoveryProofBytes,
+  openEnvelope,
+  verifyDeviceCertificateAny,
   policyRelaxations,
   policySigningBytes,
   signDeviceRequest,
@@ -33,6 +36,7 @@ import {
 } from "@zr-legal/firm-trust";
 import type { CpRelayRequest, CpRelayResult } from "@zr-legal/egress-gate";
 import type { FirmGovernance } from "./governance.ts";
+import { accountSessionId } from "../account-session.ts";
 import { ACTIVITY_BATCH_MAX, type ActivityOutboxPort } from "../services/activity-outbox.ts";
 
 export interface ControlPlaneClientDeps {
@@ -42,6 +46,14 @@ export interface ControlPlaneClientDeps {
   tenantId: string;
   /** 控制面请求与管理员签名对外可验证：只收设备签名者（复核 S7A-06）。 */
   device: { deviceId: string; cert: DeviceCertificate; signer: DeviceSyncSigner };
+  /** 恢复凭据由本机档案的加密密钥保存，仅用于控制面的设备身份。 */
+  cloudCredential?: {
+    keys: ReadonlyMap<string, KeyObject>;
+    signPublicKeyPem: string;
+    encPublicKeyPem: string;
+    read(): DeviceCertificate | null;
+    save(cert: DeviceCertificate): void;
+  };
   /** G0 开发形态：创始设备的律所根密钥（开通时登记根公钥用；生产为开通流程，不在联机设备上）。 */
   firmRoot?: () => { publicKeyPem: string; privateKeyPem: string } | null;
   /** 第 66 批（V40，D-292）：创始设备的律所公钥包（恢复托管公钥 + 律所根签名，公开数据）——随登记上传，控制面下发给个人账号的新电脑。 */
@@ -217,7 +229,7 @@ export interface UsagePageRow {
   this_device?: boolean;
 }
 
-type CallResult = { ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; status?: number; message?: string; retry_after_s?: number };
+type CallResult = { ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; status?: number; message?: string; retry_after_s?: number; detail?: Record<string, unknown> };
 /**
  * 账号接口路径（本地先粗查，闸门白名单再精确核对）。第 63 批：原来只认小写，第 2～9 台电脑的设备编号（…_D2）与登录编号（ses_ 后面是
  * base64url，大小写都有）在本机就被拒——“我的电脑 → 解绑”“登录记录 → 让这处下线”自第 44 批起在桌面端从没成功过（报“没有完成，请稍后重试”）。
@@ -343,7 +355,8 @@ export class ControlPlaneClient {
       }
       // 第 63 批：验证码重发、锁定还要等几秒（已激活电脑上的验证码登录与绑定手机号按它倒计时）
       const ra = (json.error as { retry_after_s?: unknown } | undefined)?.retry_after_s;
-      return { ok: false, error: code, status: r.status, ...(typeof (json.error as { message?: unknown } | undefined)?.message === "string" ? { message: String((json.error as { message: string }).message).slice(0, 200) } : {}), ...(Number.isSafeInteger(ra) && (ra as number) > 0 && (ra as number) <= 86_400 ? { retry_after_s: ra as number } : {}) };
+      const detail = r.status === 409 && code === "device_limit" && path === "/v1/devices/register" ? (json.error as Record<string, unknown>) : null;
+      return { ok: false, error: code, status: r.status, ...(typeof (json.error as { message?: unknown } | undefined)?.message === "string" ? { message: String((json.error as { message: string }).message).slice(0, 200) } : {}), ...(Number.isSafeInteger(ra) && (ra as number) > 0 && (ra as number) <= 86_400 ? { retry_after_s: ra as number } : {}), ...(detail ? { detail } : {}) };
     }
     return { ok: true, status: r.status, json };
   }
@@ -353,7 +366,7 @@ export class ControlPlaneClient {
     const v = this.d.clientVersion;
     const fb = this.d.firmBundle?.() ?? null;
     const fr = this.firmRootReport();
-    const body = { tid: this.d.tenantId, cert: this.d.device.cert, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
+    const body = { tid: this.d.tenantId, cert: this.registrationCertificate(), ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
     // 第 71 批：刚开通的创始设备（还握着认领凭据）律所根一定还没登记——直接先登记根，省掉一次注定失败的往返
     const pendingClaim = this.d.activationClaim?.() ?? null;
     let r: CallResult = pendingClaim && this.d.firmRoot?.() ? { ok: false, error: "root_not_enrolled" } : await this.call("POST", "/v1/devices/register", body);
@@ -386,21 +399,63 @@ export class ControlPlaneClient {
     return r.ok ? "ok" : r.error;
   }
 
-  /**
-   * 第 75 批（V49，A1）：这台电脑重新验证——本人刚用验证码 / 密码登录拿到的新会话 + 本机设备签名，带 reverify 重新登记本机证书。
-   * 云端核对“会话是 10 分钟内新建的、就是证书上这名成员”后把目录里这个编号的公钥换回本机的（审计、告警），并把会话绑到这台电脑。
-   * 不改本机任何密钥：本机设备编号、私钥、证书都不变，变的是云端目录。失败返回云端的代码（证书链不上 = cert_invalid，须客服处理）。
-   */
-  async reverifyDevice(session: string): Promise<{ ok: true } | { ok: false; code: string }> {
+  /** 重新验证须使用一次新登录的会话，由云端校验设备、账号和设备名额。 */
+  reverifyDevice(session: string) {
+    return this.registerWithSession(session, true);
+  }
+
+  /** 恢复已有本机档案时，使用目标账号会话登记当前设备并保留服务端信任边界。 */
+  async registerWithSession(session: string, reverify = false): Promise<{ ok: true } | { ok: false; code: string; detail?: Record<string, unknown> }> {
     const v = this.d.clientVersion;
     const fb = this.d.firmBundle?.() ?? null;
     const fr = this.firmRootReport();
-    const body = { tid: this.d.tenantId, cert: this.d.device.cert, reverify: true, ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
+    const body = { tid: this.d.tenantId, cert: this.registrationCertificate(), ...(reverify ? { reverify: true } : {}), ...(v && CLIENT_VERSION_RE.test(v) ? { client: { version: v } } : {}), ...(fb ? { firm_bundle: fb } : {}), ...(fr ? { firm_root: fr } : {}) };
     const r = await this.call("POST", "/v1/devices/register", body, session);
-    if (!r.ok) return { ok: false, code: r.error };
+    if (!r.ok) return { ok: false, code: r.error, ...(r.detail ? { detail: r.detail } : {}) };
     this.deviceAuthMisses = 0;
     this.noteRegisteredSeat(r.json);
     return { ok: true };
+  }
+
+  async confirmSessionBinding(token: string): Promise<Record<string, unknown>> {
+    const me = await this.accountAs(token, "GET", "/v1/auth/me");
+    const session = me.session as { device_id?: unknown } | undefined;
+    if (session?.device_id === this.d.device.deviceId) return { ...me, onboarding: { state: "ready" } };
+    if (session?.device_id) throw Object.assign(new Error("session_not_enrollable"), { code: "session_not_enrollable" });
+    return this.accountAs(token, "POST", "/v1/auth/onboarding", {});
+  }
+
+  private registrationCertificate(): DeviceCertificate {
+    return this.d.cloudCredential?.read() ?? this.d.device.cert;
+  }
+
+  /** 已验证本人、旧凭据不能再登记时，恢复同一台设备的云端凭据。 */
+  async recoverDevice(session: string, aid: string): Promise<void> {
+    const credential = this.d.cloudCredential;
+    const sid = accountSessionId(session);
+    if (!credential || !sid) throw Object.assign(new Error("device_recovery_unavailable"), { code: "device_recovery_unavailable" });
+    const { signPublicKeyPem, encPublicKeyPem } = credential;
+    const { deviceId, signer, cert } = this.d.device;
+    const tid = this.d.tenantId;
+    const proof = signSyncWith(signer, deviceRecoveryProofBytes({ tid, aid, sid, deviceId, signPublicKeyPem, encPublicKeyPem }));
+    const response = await this.accountUnsigned("POST", "/v1/auth/devices/recover", {
+      device_id: deviceId,
+      sign_pub: signPublicKeyPem,
+      enc_pub: encPublicKeyPem,
+      proof,
+    }, session);
+    const opened = openEnvelope<{ tid: string; device_id: string; cert: DeviceCertificate; ca: { public_key_pem: string } }>(response, "kwl-device-enroll", credential.keys);
+    const body = opened.ok ? opened.body : null;
+    const updated = body?.cert;
+    if (body?.tid !== tid || body?.device_id !== deviceId || !updated
+      || updated.deviceId !== deviceId || updated.memberId !== cert.memberId
+      || updated.signPublicKeyPem !== signPublicKeyPem || updated.encPublicKeyPem !== encPublicKeyPem
+      || updated.issuer !== "account_ca"
+      || !verifyDeviceCertificateAny(updated, { root: null, accountCa: body.ca?.public_key_pem }).ok) {
+      throw Object.assign(new Error("device_recovery_reply_invalid"), { code: "device_recovery_reply_invalid" });
+    }
+    credential.save(updated);
+    this.deviceAuthMisses = 0;
   }
 
   /** 第 75 批（S-4）：持根上报（取不到、不合格都不报，登记照常）。 */
@@ -1073,7 +1128,8 @@ export class ControlPlaneClient {
       const code = e.code ?? `http_${r.status}`;
       if (code === "client_outdated") this.outdated = { min_version: typeof e.min_version === "string" && e.min_version.length <= 40 ? e.min_version : null, at: this.d.now?.() ?? Date.now() };
       const ra = e.retry_after_s;
-      throw Object.assign(new Error(code), { code, cpMessage: typeof e.message === "string" ? e.message.slice(0, 200) : null, status: r.status, retryAfter: Number.isSafeInteger(ra) && (ra as number) > 0 && (ra as number) <= 86_400 ? ra : null, ...(code === "client_outdated" ? { minVersion: this.outdated?.min_version ?? null } : {}) });
+      const recoveryLimit = path === "/v1/auth/devices/recover" && code === "device_limit" ? { cpDetail: e } : {};
+      throw Object.assign(new Error(code), { code, cpMessage: typeof e.message === "string" ? e.message.slice(0, 200) : null, status: r.status, retryAfter: Number.isSafeInteger(ra) && (ra as number) > 0 && (ra as number) <= 86_400 ? ra : null, ...(code === "client_outdated" ? { minVersion: this.outdated?.min_version ?? null } : {}), ...recoveryLimit });
     }
     return json;
   }

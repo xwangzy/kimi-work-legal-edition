@@ -97,7 +97,7 @@ export interface NotifyApiOptions {
   dir: string;
   keys: ReadonlyMap<string, KeyObject>;
   /** 吊销集；生产形态必须提供（复核 S10A-13：否则被吊销的设备在凭据有效期内仍能取提醒）。 */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat">;
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential">;
   /** 运营按人鉴权（v9.3 A-10，`@zr-legal/ops-auth`；启用“按租户整体删除”）：没有 = 运营接口不开放（404）。共享运营口令已停用。 */
   opsGuard?: OpsGuard;
   /** 运营访问审计（缺省写 <dir>/access.jsonl）。 */
@@ -278,6 +278,7 @@ export function createNotifyApi(o: NotifyApiOptions): Server & { sweep(): number
       throw new HttpError(401, `credential_${e instanceof SeatTokenError ? e.reason : "invalid"}`);
     }
     if (revoked(c.tid, c.dev) || o.feed?.revokedSeat(c.sid)) throw new HttpError(401, "credential_revoked");
+    if (o.feed?.staleDeviceCredential?.(c.tid, c.dev, c.iat)) throw new HttpError(401, "credential_rotated");
     return c;
   };
   /** 运营请求按人核验（签名、名册、随机数、权限；v9.3 A-10）；没有配置运营守卫即按不存在处理。 */

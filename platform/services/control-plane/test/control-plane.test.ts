@@ -155,10 +155,10 @@ test("起草—签名—发布：放宽类策略须管理员设备签名（律�
   const b = makeDevice(tid, "admin", "usr_b", "dev_pb");
   const l = makeDevice(tid, "lawyer", "usr_l", "dev_pl");
   for (const d of [a, b, l]) assert.equal((await d.register()).status, 200);
-  const relaxed = { max_mode: "auto", auto_preauthorizations: ["search_generalized"], fetch_allowlist_extra: [], l3a_standard_model: "deny" };
+  const relaxed = { max_mode: "auto", auto_preauthorizations: ["search_generalized"], fetch_allowlist_extra: [], l3a_standard_model: "allow" };
   assert.equal((await l.call("POST", "/v1/drafts", { kind: "policy", body: relaxed })).status, 403);
   const d1 = (await a.call("POST", "/v1/drafts", { kind: "policy", body: relaxed })).json;
-  assert.deepEqual(d1.relaxations, ["max_mode:auto", "auto_preauthorization:search_generalized"]);
+  assert.deepEqual(d1.relaxations, ["max_mode:auto", "auto_preauthorization:search_generalized", "l3a_standard_model:allow"]);
   const id = d1.draft.draft_id as string;
   assert.equal((await a.call("POST", `/v1/drafts/${id}/publish`, {})).json.error.code, "admin_threshold_not_met");
   const { policySigningBytes, adminSign } = await import("@zr-legal/firm-trust");
@@ -172,6 +172,17 @@ test("起草—签名—发布：放宽类策略须管理员设备签名（律�
   assert.equal((await b.call("POST", `/v1/drafts/${id}/publish`, {})).status, 200);
   const pol = openEnvelope<SignedFirmPolicy>((await l.call("GET", "/v1/policy")).json, "kwl-firm-policy-current", cpKeys());
   assert.ok(pol.ok && pol.body.doc.version === 2 && pol.body.admin_signatures.length === 2);
+
+  const maxStaleMs = 300;
+  const sub = new GatewayFeedSubscriber({ url: `${base}/v1/feed/gateway`, serviceSecret: SECRET, keys: cpKeys(), minRefreshMs: 0, maxStaleMs });
+  assert.equal(sub.l3aStandardAllowed(tid), false, "未收到订阅时按严格策略处理");
+  await sub.refresh();
+  assert.equal(sub.l3aStandardAllowed(tid), true);
+  assert.equal(sub.l3aStandardAllowed("ten_other"), false);
+  await new Promise((resolve) => setTimeout(resolve, maxStaleMs + 10));
+  assert.equal(sub.l3aStandardAllowed(tid), false, "缓存过期后旧策略不能继续放行");
+  await sub.refresh();
+  assert.equal(sub.l3aStandardAllowed(tid), true, "刷新后恢复服务端仍有效的授权");
 });
 
 test("草稿不占版本号（复核 S6-B29）：版本 = 当前已发布版本 + 1；再多未发布的草稿，发布出去的也只比上一版大一；已过时的草稿拒绝发布", async () => {

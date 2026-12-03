@@ -22,7 +22,7 @@ import { BrandLockup, KimiMark } from "./Brand.tsx";
 import { notifyAccountChanged } from "./AccountPanel.tsx";
 import { onDataChanged } from "../lib/events.ts";
 import { sidebarFoot, userCardText } from "../lib/user-card.ts";
-import { KIND_LABEL, leftNoticeShort, leftNoticeText, parseLeftNotice, workspaceLabel, workspaceMenuMeta, workspaceRoleTag } from "../lib/workspace.ts";
+import { KIND_LABEL, leftNoticeKey, leftNoticeShort, leftNoticeText, parseLeftNotice, workspaceLabel, workspaceMenuMeta, workspaceRoleTag } from "../lib/workspace.ts";
 import { useSwitchFlow, useWorkspace, type WorkspaceState } from "./WorkspaceSwitch.tsx";
 import { openJoinTeam } from "./TeamSpace.tsx";
 import { planBadge, quotaMenuLine } from "../lib/quota-notice.ts";
@@ -30,8 +30,7 @@ import { runName } from "../lib/labels.ts";
 import { NARROW_QUERY, sidebarState } from "../lib/sidebar-state.ts";
 import { matterMark } from "../lib/team-matters.ts";
 import { MatterMarkBadge } from "./TeamMatter.tsx";
-/** 第 72 批（C16）：被移出 / 退出团队后在另一个工作空间提示一次（登记在 docs/privacy/residency.json；键须是本文件里的字面量）。 */
-const LEFT_NOTICE_KEY = "kwl.ws.left-notice";
+import { currentProfileScope } from "../lib/profile-scope.ts";
 
 interface Item {
   key: Route["page"];
@@ -504,9 +503,10 @@ function UserCard(props: {
   const flow = useSwitchFlow();
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   // 第 72 批评分 C16 第 5 条：被移出 / 退出团队、重新登录落到另一个工作空间后，在账号区上方说一次（显示即从本机清掉）
+  const noticeKey = leftNoticeKey(currentProfileScope());
   const [leftNote, setLeftNote] = useState(() => {
     try {
-      return parseLeftNotice(localStorage.getItem(LEFT_NOTICE_KEY));
+      return noticeKey ? parseLeftNotice(localStorage.getItem(noticeKey)) : null;
     } catch {
       return null;
     }
@@ -517,13 +517,13 @@ function UserCard(props: {
     if (showLeft) setNoticeSlot(document.getElementById(SHELL_NOTICE_SLOT));
   }, [showLeft]);
   useEffect(() => {
-    if (!showLeft) return;
+    if (!showLeft || !noticeKey) return;
     try {
-      localStorage.removeItem(LEFT_NOTICE_KEY);
+      localStorage.removeItem(noticeKey);
     } catch {
       // 清不掉下次再说一次，无害
     }
-  }, [showLeft]);
+  }, [showLeft, noticeKey]);
   const footTone = foot.tone;
   const [open, setOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);

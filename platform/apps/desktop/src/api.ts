@@ -1004,6 +1004,7 @@ export interface AccountStatus {
   /** 上次登录的账号（退出登录后仍记得，只有邮箱、姓名、角色；没有令牌）。 */
   last_account?: { email: string; name: string; role: string } | null;
   login_required: boolean;
+  device_authorization?: { state: "pending"; reason: string };
   reason: string | null;
   message: string | null;
 }

@@ -8,7 +8,7 @@ import { Sidebar } from "./components/Sidebar.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { account, api, members, onKernelEvent, recovery, updates, type UpdateStatus } from "./api.ts";
 import { ACCOUNT_CHANGED } from "./components/AccountPanel.tsx";
-import { needsLogin } from "./lib/account.ts";
+import { workspaceLockReason } from "./lib/account.ts";
 import { Home } from "./pages/Home.tsx";
 import { MattersPage } from "./pages/Matters.tsx";
 import { MatterPage } from "./pages/Matter.tsx";
@@ -195,11 +195,13 @@ export function App() {
           // 第 68 批（V42，D-294）：与账号有关的本机偏好按当前档案分键（换账号不带上一个账号的记忆）
           setProfileScope(st?.profile?.id ?? null);
           setSnoozedUntil(readSnooze());
-          setLogin(needsLogin(st) ? { reason: st.account?.reason ?? null, email: st.account?.email ?? st.account?.last_email ?? "" } : null);
+          const lock = workspaceLockReason(st?.account);
+          const login = lock ? { reason: lock, email: st.account?.email ?? st.account?.last_email ?? "" } : null;
+          setLogin(login);
           setBoot({
             onboarding: st?.onboarding ?? null,
             restoredAt: st?.restored_from_backup_at ?? null,
-            login: needsLogin(st) ? { reason: st.account?.reason ?? null, email: st.account?.email ?? st.account?.last_email ?? "" } : null,
+            login,
             firm: st?.firm ?? null,
             user: st?.user ?? null,
             // 第 64 批：重新登录页上称呼“「某所」· 某律师”
@@ -265,7 +267,8 @@ export function App() {
         .then((s) => {
           if (!alive) return;
           if (s.account?.email) lastEmail.current = s.account.email;
-          setLogin(s.login_required ? { reason: s.reason, email: s.account?.email ?? s.last_account?.email ?? lastEmail.current } : null);
+          const lock = workspaceLockReason(s);
+          setLogin(lock ? { reason: lock, email: s.account?.email ?? s.last_account?.email ?? lastEmail.current } : null);
         })
         .catch(() => {});
     refresh();

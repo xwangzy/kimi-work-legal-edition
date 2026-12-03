@@ -6,7 +6,7 @@
  * - 额度、百分比、账单、控制台的用量页都从这里出，只有这一份数字。
  * - 规模：试点形态（每月百万行以内）全在内存；更大规模换成按行的数据库表（同一接口），见主文 §6。
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface UsageTokens {
@@ -275,9 +275,13 @@ export class UsageBook {
       const byMonth = new Map<string, string[]>();
       for (const r of fresh) byMonth.set(monthOfDay(r.day), [...(byMonth.get(monthOfDay(r.day)) ?? []), JSON.stringify(r)]);
       for (const [m, lines] of byMonth) {
-        const fd = openSync(join(this.dir, `${m}.jsonl`), "a", 0o600);
+        const fd = openSync(join(this.dir, `${m}.jsonl`), "a+", 0o600);
         try {
-          writeSync(fd, lines.join("\n") + "\n");
+          // 隔开中断写入留下的残行，保留它供对账，并让后续已确认入账的记录可独立读取。
+          const size = fstatSync(fd).size;
+          const tail = Buffer.alloc(1);
+          const needsSeparator = size > 0 && readSync(fd, tail, 0, 1, size - 1) === 1 && tail[0] !== 0x0a;
+          writeFileSync(fd, `${needsSeparator ? "\n" : ""}${lines.join("\n")}\n`);
           fsyncSync(fd);
         } finally {
           closeSync(fd);

@@ -187,7 +187,7 @@ export interface ApiDeps {
     drop(): void;
     /** 控制面最近一次答复“要重新登录”的原因（null = 没有）。 */
     problem(): string | null;
-    clearProblem(): void;
+    clearProblem(unlock?: boolean): void;
     setProblem(code: string): void;
     /** 第 68 批（D-294）：当前打开的档案是哪个账号（律所编号 + 成员标识）。 */
     current?(): { tid: string; member_slug: string };
@@ -3826,7 +3826,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           // 原来按会话失效报“登录已过期”，律师照常重登却被拒，看到的是“被律所停用”
           const problem = raw && deps.governance?.exitMode()?.code === "device_revoked" ? "device_revoked" : raw;
           // 第 64 批：退出登录后会话已删，last_email 给重新登录页预填（不含令牌）
-          return deps.account ? { logged_in: !!s && !problem, email: s?.email ?? null, name: s?.name ?? null, login_required: !!problem, reason: problem, last_email: deps.account.last?.()?.email ?? null } : null;
+          return deps.account ? { logged_in: !!s && !problem, email: s?.email ?? null, name: s?.name ?? null, login_required: !!problem, reason: problem, last_email: deps.account.last?.()?.email ?? null, ...(!problem && s?.device_pending ? { device_authorization: { state: "pending", reason: s.device_pending } } : {}) } : null;
         })(),
         egress_gate: gate
           ? {
@@ -4586,6 +4586,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         login_required: !!problem,
         reason: problem,
         message: problem ? accountErrorText(problem) : null,
+        ...(!problem && s?.device_pending ? { device_authorization: { state: "pending", reason: s.device_pending } } : {}),
         ...(others > 0 ? { other_profiles: others } : {}),
         ...(left ? { other_workspaces: typeof ow === "number" ? ow : null, exit_studio: fs ? fs.includes("team_exit_studio") : null, exit_studio_trial: typeof est === "boolean" ? est : null } : {}),
         // 第 74 批（D-325）：团队空间已锁定（重新登录页据此写“已锁定、30 天后清除”）
@@ -4602,25 +4603,30 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 第 71 批（V45）：relogin = 这台电脑所属账号用验证码重新登录（手机号由云端按本机设备签名得出，律师只填验证码）
       const relogin = p?.relogin === true;
       const body = relogin ? { relogin: true, sms_code: typeof p?.sms_code === "string" ? p.sms_code.replace(/\s+/g, "") : "", client: clientInfo(), account_switch: true } : { ...loginBody((p ?? {}) as Record<string, unknown>), client: clientInfo(), account_switch: true };
+      const activeProfile = deps.account?.current?.();
+      const requiresRecovery = deps.account?.problem() === "device_reverify_required" || !!deps.account?.session()?.device_pending;
+      const request = requiresRecovery && activeProfile ? { ...body, recovery_workspace: activeProfile } : body;
       let signed = deps.account?.signedLogin ? await deps.account.signedLogin() : true;
       let signFailure: string | null = null;
       // 本档案的设备签名不成立（这台电脑在云端已被移除、还没登记上、本机时钟偏差）不该挡住登录——尤其是换别的账号：
       // 云端在核对验证码 / 密码之前就答复这几种，改为不带签名再登录一次（验证码没有被用掉）
       const j = await accountCp(async () => {
-        if (!signed) return cp.accountUnsigned("POST", "/v1/auth/login", body);
+        if (!signed) return cp.accountUnsigned("POST", "/v1/auth/login", request);
         try {
-          return await cp.account("POST", "/v1/auth/login", body);
+          return await cp.account("POST", "/v1/auth/login", request);
         } catch (e) {
           const code = String((e as { code?: unknown })?.code ?? "");
           if (code !== "device_unknown_or_revoked" && code !== "device_revoked" && code !== "device_auth_stale" && code !== "device_auth_signature_invalid" && code !== "device_auth_missing") throw e;
+          // 仅填验证码时，服务器依靠设备签名找手机号；没有设备签名无法重试这份请求。
+          if (relogin) throw Object.assign(new Error("device_recovery_phone_required"), { code: "device_recovery_phone_required" });
           signed = false;
           signFailure = code;
-          return cp.accountUnsigned("POST", "/v1/auth/login", body);
+          return cp.accountUnsigned("POST", "/v1/auth/login", request);
         }
       });
       const onb = (j.onboarding ?? {}) as Record<string, any>;
       const acc = (j.account ?? {}) as Record<string, any>;
-      const cur = deps.account?.current?.() ?? { tid: id.tenantId, member_slug: String(acc.member_slug ?? "") };
+      const cur = activeProfile ?? { tid: id.tenantId, member_slug: String(acc.member_slug ?? "") };
       const same = acc.tid === cur.tid && acc.member_slug === cur.member_slug;
       // 安全复核 U-1：不签名重试只为“换成别的账号”。同一账号而这台电脑在云端已被移除、或本机时钟偏差——不算登录成功：
       // 撤掉刚拿到的会话，如实说原因（移除的通知已在第一次请求时生效，内核进入停用状态）
@@ -4634,34 +4640,59 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         audit(db, id, "account.switch", "user", id.userId, undefined, keyctx);
         return r;
       }
-      // 第 75 批（V49，A1）：同一账号、而这台电脑的设备签名在云端验不过（云端目录里这个编号挂着的不是本机的公钥）——
-      // 这次不签名的登录（验证码 / 密码）证明了是本人：带这次的新会话、本机设备签名重新登记本机证书（reverify），云端核对后把目录换回本机公钥。
-      // 不成功不算登录成功（撤掉刚拿到的会话），如实说原因；本机设备编号、私钥、证书一概不变
-      let reverified = false;
-      if (same && (signFailure === "device_auth_signature_invalid" || signFailure === "device_key_conflict" || deps.account?.problem() === "device_reverify_required")) {
-        const rv = await cp.reverifyDevice(String(j.session_token));
-        if (!rv.ok) {
-          const reason = rv.code === "cert_invalid" ? "device_reverify_failed" : rv.code;
-          slog.event("KERNEL_DEVICE_REVERIFY", { action: "failed", reason: /^[a-z][a-z0-9_]{0,47}$/.test(reason) ? reason : "other" });
-          await cp.accountUnsigned("POST", "/v1/auth/logout", {}, String(j.session_token)).catch(() => undefined);
-          throw new DomainError("conflict", accountErrorText(reason), 409, { reason: /^[a-z_]{1,40}$/.test(reason) ? reason : "device_reverify_failed" });
+      const token = String(j.session_token ?? "");
+      const phone = maskedPhoneOrNull(acc.phone);
+      const session = { token, aid: String(acc.aid), email: String(acc.email), name: String(acc.name ?? ""), tid: id.tenantId, role: String(acc.role ?? ""), ...(phone ? { phone } : {}) };
+      const account = { email: acc.email, name: acc.name, role: acc.role };
+      if (typeof acc.aid !== "string" || !acc.aid || typeof acc.email !== "string") throw new DomainError("provider_unavailable", "中软服务的账号答复格式不对，请稍后重试", 502);
+      if (signed && onb.state === "device_limit") throw sameAccountLimit(token, onb, acc);
+      const reverify = signFailure === "device_auth_signature_invalid" || signFailure === "device_key_conflict" || requiresRecovery;
+      if (!reverify && signed && onb.state !== "ready") throw new DomainError("conflict", onboardingStateText(String(onb.state ?? ""), { admin: acc.role === "admin" }), 409, { reason: /^[a-z_]{1,40}$/.test(String(onb.state ?? "")) ? String(onb.state) : "unknown" });
+
+      if (reverify || !signed) {
+        // 先持久化已认证账号的受限会话，设备登记和可信会话绑定都完成后才打开工作区。
+        deps.account!.save({ ...session, device_pending: "device_credential_pending" });
+        deps.account!.clearProblem(false);
+        let reason: string | null = null;
+        try {
+          const registered = await cp.reverifyDevice(token);
+          if (!registered.ok) {
+            if (registered.code === "device_limit" && registered.detail) throw sameAccountLimit(token, registered.detail, acc);
+            if (registered.code === "cert_invalid") {
+              const supported = (await deps.account?.features?.())?.includes("device_credential_recovery");
+              if (!supported) reason = "device_recovery_unavailable";
+              else await cp.recoverDevice(token, session.aid);
+            } else {
+              reason = registered.code;
+            }
+          }
+          if (!reason) {
+            const verified = await cp.confirmSessionBinding(token);
+            const next = (verified.onboarding ?? {}) as Record<string, unknown>;
+            if (next.state === "device_limit") throw sameAccountLimit(token, next, acc);
+            if (next.state !== "ready") reason = "device_credential_pending";
+          }
+        } catch (e) {
+          if (e instanceof DomainError) throw e;
+          const detail = e as { code?: string; cpDetail?: Record<string, unknown> };
+          if (detail.code === "device_limit" && detail.cpDetail) throw sameAccountLimit(token, detail.cpDetail, acc);
+          reason = detail.code ?? "device_credential_pending";
+        }
+        if (reason) {
+          const safeReason = /^[a-z][a-z0-9_]{0,47}$/.test(reason) ? reason : "device_credential_pending";
+          deps.account!.save({ ...session, device_pending: safeReason });
+          slog.event("KERNEL_DEVICE_REVERIFY", { action: "failed", reason: safeReason });
+          audit(db, id, "account.login", "user", id.userId, undefined, keyctx);
+          return { ok: true, account, device_authorization: { state: "pending", reason: safeReason } };
         }
         slog.event("KERNEL_DEVICE_REVERIFY", { action: "succeeded", reason: signFailure ?? "device_reverify_required" });
-        reverified = true;
       }
-      // 同一账号：带签名时云端应答 ready（这台电脑就是这个账号的）；不是 ready 说明这台电脑在云端已被移除等——如实说原因。
-      // 不签名（旧云端）时云端不知道是哪台电脑，状态按“新电脑”给出——本机档案就是这个账号的，照常继续（下一次同步会核对设备是否仍有效）
-      // 第 71 批（V45，D-298）：这台已登记的电脑重新登录，而这个账号别的电脑同时登录已满——会话先不绑，记在内存里，界面列出电脑由本人选一台退出登录（或移除），
-      // 再经 account.signout_for_login / account.unbind_for_login 用这次会话带签名取 onboarding，云端即绑到这台电脑
-      if (signed && onb.state === "device_limit") throw sameAccountLimit(String(j.session_token), onb, acc);
-      if (signed && onb.state !== "ready") throw new DomainError("conflict", onboardingStateText(String(onb.state ?? ""), { admin: acc.role === "admin" }), 409, { reason: /^[a-z_]{1,40}$/.test(String(onb.state ?? "")) ? String(onb.state) : "unknown" });
-      deps.account!.save({ token: String(j.session_token), aid: String(acc.aid), email: String(acc.email), name: String(acc.name ?? ""), tid: id.tenantId, role: String(acc.role ?? ""), ...(maskedPhoneOrNull(acc.phone) ? { phone: String(acc.phone) } : {}) });
+      deps.account!.save(session);
       deps.account!.clearProblem();
       deps.account!.noteMeta?.(j);
       audit(db, id, "account.login", "user", id.userId, undefined, keyctx);
-      // 登录后立即同步：席位令牌此时才签得出
       void cp.sync().catch(() => undefined);
-      return { ok: true, account: { email: acc.email, name: acc.name, role: acc.role }, ...(reverified ? { reverified: true } : {}) };
+      return { ok: true, account, ...(reverify ? { reverified: true } : {}) };
     },
     // 第 68 批（V42，D-295）：换账号时那个账号的电脑数已满——就地移除它的一台旧电脑（云端核对这次登录 10 分钟内、会话未绑电脑），再继续切换
     // 第 71 批（D-298）：同一账号在这台已登记的电脑上重新登录满额时，移除一台后在本档案里继续（不切换）
@@ -4704,14 +4735,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     },
     "account.logout": async (_p, id) => {
       const cp = requireCpAccount();
-      try {
-        await cp.account("POST", "/v1/auth/logout", {});
-      } catch {
-        // 控制面不可达也在本机退出（会话令牌删掉；控制面上的会话到期自然失效）
-      }
-      deps.account!.drop();
+      const s = deps.account!.session();
       deps.account!.setProblem("session_required");
+      deps.account!.drop();
+      deps.account!.clearLimitSession?.();
       deps.governance?.seatDroppedForSession("logout");
+      try {
+        if (s?.device_pending) await cp.accountUnsigned("POST", "/v1/auth/logout", {}, s.token);
+        else if (s) await cp.accountAs(s.token, "POST", "/v1/auth/logout", {});
+      } catch {
+        // 控制面不可达时，本机会话和工作区已经锁定。
+      }
       audit(db, id, "account.logout", "user", id.userId, undefined, keyctx);
       return { ok: true };
     },
@@ -6516,10 +6550,22 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   /** 第 71 批：让出 / 移除一台之后，用那次会话带本机签名取 onboarding——有名额即 ready（云端把会话绑到这台电脑），在本档案里完成登录。 */
   async function continueSameAccount(cp: ControlPlaneClient, token: string, id: Identity, done: string): Promise<Record<string, unknown>> {
     let o: Record<string, any>;
+    const pending = deps.account?.session();
     try {
-      o = await cp.accountAs(token, "POST", "/v1/auth/onboarding", {});
+      if (pending?.token === token && pending.device_pending) {
+        const registered = await cp.reverifyDevice(token);
+        if (!registered.ok) {
+          if (registered.code === "device_limit" && registered.detail) throw sameAccountLimit(token, registered.detail, pending);
+          if (registered.code !== "cert_invalid") throw Object.assign(new Error(registered.code), { code: registered.code });
+          await cp.recoverDevice(token, pending.aid);
+        }
+      }
+      o = await cp.confirmSessionBinding(token);
     } catch (e) {
-      const code = String((e as { code?: unknown })?.code ?? "error");
+      if (e instanceof DomainError) throw e;
+      const detail = e as { code?: string; cpDetail?: Record<string, unknown> };
+      if (detail.code === "device_limit" && detail.cpDetail) throw sameAccountLimit(token, detail.cpDetail, pending ?? {});
+      const code = String(detail.code ?? "error");
       throw new DomainError("provider_unavailable", `${done}；${accountErrorText(code)}`, 502, { reason: code, freed: true });
     }
     const onb = (o.onboarding ?? {}) as Record<string, any>;

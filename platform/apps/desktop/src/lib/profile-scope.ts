@@ -11,6 +11,10 @@ export function setProfileScope(id: string | null | undefined): void {
   scope = typeof id === "string" && /^[0-9a-f]{16}$/.test(id) ? id : "";
 }
 
+export function currentProfileScope(): string | null {
+  return scope || null;
+}
+
 /** 与账号有关的本机偏好键：有档案时带上档案标识。纯函数（依赖当前档案）。 */
 export function scopedKey(key: string): string {
   return scope ? `${key}@${scope}` : key;

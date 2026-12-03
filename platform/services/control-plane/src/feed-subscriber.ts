@@ -34,6 +34,7 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   private shareRelay = new Set<string>();
   /** 暂停的设备（第 44 批）：每份订阅整体替换（不粘滞：重新登录即移出）。 */
   private suspended = new Set<string>();
+  private credentialCutoffs = new Map<string, number>();
   /** 第 74 批（D-315）：离开团队的成员（租户 + 成员编号）；每份订阅整体替换（重新启用即撤出）。 */
   private departed = new Set<string>();
   private lastOkAt = 0;
@@ -67,6 +68,11 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
     return this.suspended.has(`${tid}\u0000${deviceId}`);
   }
 
+  staleDeviceCredential(tid: string, deviceId: string, issuedAt: number): boolean {
+    const cutoff = this.credentialCutoffs.get(`${tid}\u0000${deviceId}`);
+    return cutoff !== undefined && (!Number.isSafeInteger(issuedAt) || issuedAt < cutoff);
+  }
+
   /** 订阅此刻是否新鲜（最近一次成功取得在 maxStaleMs 之内，缺省 10 分钟）。 */
   fresh(): boolean {
     return this.lastOkAt !== 0 && Date.now() - this.lastOkAt <= (this.o.maxStaleMs ?? 10 * 60_000);
@@ -84,8 +90,9 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
     return this.matters.get(`${tid}\u0000${anon}`) ?? null;
   }
 
+  /** 只有新鲜的律所策略可以放开敏感资料经标准模型端点处理。 */
   l3aStandardAllowed(tid: string): boolean {
-    return this.policies.get(tid) === "allow";
+    return this.fresh() && this.policies.get(tid) === "allow";
   }
 
   /**
@@ -93,14 +100,12 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
    * 律所关闭开关后，支持服务与控制面之间网络中断也不会无限期按旧订阅放行。
    */
   supportUploadAllowed(tid: string): boolean {
-    if (this.lastOkAt === 0 || Date.now() - this.lastOkAt > (this.o.maxStaleMs ?? 10 * 60_000)) return false;
-    return this.supportUpload.has(tid);
+    return this.fresh() && this.supportUpload.has(tid);
   }
 
   /** 律所是否允许经共享中继同步（第 11 批 S11）：与诊断包上传同一新鲜度要求（放宽类判定，订阅过旧即按不允许）。 */
   shareRelayAllowed(tid: string): boolean {
-    if (this.lastOkAt === 0 || Date.now() - this.lastOkAt > (this.o.maxStaleMs ?? 10 * 60_000)) return false;
-    return this.shareRelay.has(tid);
+    return this.fresh() && this.shareRelay.has(tid);
   }
 
   /** 最近一次成功取得并接受订阅的时刻（毫秒；0 = 从未）。 */
@@ -137,6 +142,11 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
       // 吊销只增不减（与客户端同一粘滞语义；按租户区分——复核 S6-A08）；摘要与策略按最新一份替换
       for (const d of b.revoked_devices) if (d && typeof d.tid === "string" && typeof d.device_id === "string") this.revDevices.add(`${d.tid}\u0000${d.device_id}`);
       for (const s of b.revoked_seats) this.revSeats.add(String(s));
+      for (const d of Array.isArray(b.device_credential_cutoffs) ? b.device_credential_cutoffs : []) {
+        if (!d || typeof d.tid !== "string" || typeof d.device_id !== "string" || !Number.isSafeInteger(d.min_iat) || d.min_iat < 1) continue;
+        const key = `${d.tid}\u0000${d.device_id}`;
+        this.credentialCutoffs.set(key, Math.max(this.credentialCutoffs.get(key) ?? 0, d.min_iat));
+      }
       const matters = new Map<string, AnonMatterSummary>();
       // 摘要逐条按格式校验（复核 S6-B19）：不合法的丢弃（网关对未知事项按请求头检查，不会因此放宽）
       for (const m of b.matters) {

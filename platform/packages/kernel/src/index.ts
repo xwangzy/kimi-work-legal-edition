@@ -13,7 +13,7 @@ import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { signSyncWith, SoftwareSigner, verifyBytes, verifyDeviceCertificate } from "@zr-legal/keys";
+import { signSyncWith, SoftwareSigner, verifyBytes, verifyDeviceCertificate, type DeviceCertificate } from "@zr-legal/keys";
 import { collectRecoveryContent, openRecoveryPackage, peekRecoveryPackage, sealRecoveryPackage } from "./services/recovery-package.ts";
 import { cleanupRestoreStaging, configureBackup, markPrunePending, readBackupState, RESTORED_MARKER, restoreFromBackup, runBackup, type BackupDeps } from "./services/backup.ts";
 import { ActivityOutbox, loadOrCreateActivityKey, noteTaskFinished, pruneActivity, type ActivityContext } from "./services/activity-outbox.ts";
@@ -33,13 +33,13 @@ import { runChildSelftest, type ChildSelftestResult } from "./services/child-sel
 import { resolveIdentity, taskTokenKey, type Identity } from "./identity.ts";
 import { startEarlyDigest } from "./egress/runtime-digest.ts";
 import { accountMetaOf, readAccountMeta, writeAccountMeta, type AccountMeta } from "./services/workspaces.ts";
-import { applyStagedJoin, applyStagedRecovery, configureSecretSealing, ensureFirmIdentity, ensureDevice, getFirmRootPrivateKey, keysDirOf } from "./devices.ts";
+import { applyStagedJoin, applyStagedRecovery, configureSecretSealing, ensureFirmIdentity, ensureDevice, getFirmRootPrivateKey, keysDirOf, readSecretFile, writeStagedSecret } from "./devices.ts";
 import { onboardingStateText, seatQaReason } from "./account-session.ts";
 import { accountErrorText, dropAccountSession, dropLoginRequired, maskedPhoneOrNull, modelRejectionProblem, readAccountSession, readLoginRequired, writeAccountSession, writeLoginRequired, type AccountSessionFile } from "./account-session.ts";
 import { allocateWorkspace, findProfile, listProfiles, profileScopeId, validHandoff, writeProfile, type ProfileHandoff } from "./profiles.ts";
 import { writeActivationFile } from "./services/onboarding.ts";
 import { DeviceShareConfirm } from "./services/device-share.ts";
-import { dropLock, governedKindOf, hasSealedLock, lockTextOf, noteLock, noteSealedKind, PURGE_AFTER_MS, PURGE_REASONS, purgeAfterOf, readEffectiveLock, readLock, sealedKindOf, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
+import { dropLock, governedKindOf, lockTextOf, noteLock, noteSealedKind, PURGE_AFTER_MS, PURGE_REASONS, purgeAfterOf, readEffectiveLock, readLock, sealedKindOf, type DepartedLock, type LockSource } from "./services/departed-lock.ts";
 import { signedDepartedOf } from "./services/departed.ts";
 import type { DepartedReason } from "@zr-legal/firm-trust";
 import { activationInfo, dropActivationClaim, membersApi, OnboardingService, ONBOARDING_METHODS, readActivationClaim, reconcilePendingRestore, removePendingWorkspace, writeJoinFailure, writePendingActivation } from "./services/onboarding.ts";
@@ -153,6 +153,16 @@ function canOpenLedger(file: string, key: string | undefined): boolean {
 /** 第 74 批（D-325）：团队空间锁定期间仍可调用的方法（重新登录页、状态、诊断、取签名目录）。 */
 export const LOCKED_METHODS = (m: string): boolean => m.startsWith("account.") || m.startsWith("diagnostics.") || m === "kernel.status" || m === "kernel.capabilities" || m === "control_plane.sync" || m === "control_plane.status";
 
+const PROFILE_MUTATION_METHODS = new Set(["workspaces.switch", "teams.join", "teams.leave"]);
+const SESSION_MUTATION_METHODS = new Set(["account.login", "account.logout", "account.signout_for_login", "account.unbind_for_login", ...PROFILE_MUTATION_METHODS]);
+
+const SESSION_ENTRY_METHODS = new Set([
+  "account.status", "account.login", "account.logout", "account.registration_meta",
+  "account.sms_send", "account.reset_request", "account.reset_confirm",
+  "account.signout_for_login", "account.unbind_for_login", "kernel.status", "kernel.capabilities",
+  "connection.diagnose", "control_plane.status", "control_plane.sync", "models.list",
+]);
+
 export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 第 72 批（A1 §2.4 T1）：启动各阶段耗时（毫秒）。进程启动到这里（装载 bundle + 等 kernel.init）记为 init_wait
   const bootSinceProc = Math.round(process.uptime() * 1000);
@@ -246,13 +256,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   if (handoff?.kind === "session" && config.activation && !config.onboarding) {
     if (handoff.tid === config.activation.tid && handoff.member_slug === config.activation.member_slug && handoff.session.tid === config.activation.tid) {
       try {
-        writeAccountSession(keysDir, handoff.session);
+        writeAccountSession(keysDir, { ...handoff.session, device_pending: "device_binding_pending" });
         dropLoginRequired(keysDir);
-        // 第 74 批（D-325）：云端为这个账号发了会话（团队重新启用了他）——解除本机的锁定（FX3：连同封装副本）
-        if (readLock(config.workspaceDir) || hasSealedLock(keysDir)) {
-          dropLock(config.workspaceDir, keysDir);
-          slog.event("KERNEL_DEPARTED_LOCK", { action: "unlocked", source: "login" });
-        }
         slog.event("KERNEL_PROFILE_SESSION_HANDOFF", {});
       } catch (e) {
         slog.event("KERNEL_PROFILE_SESSION_HANDOFF_FAILED", errFields(e));
@@ -451,6 +456,9 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     return p;
   })();
   let accountProblem: string | null = persistedProblem?.reason ?? null;
+  let profileSwitching = false;
+  let authenticationInFlight = false;
+  let workspaceAccessEpoch = 0;
   /**
    * 第 74 批（D-325）：这个团队空间是否已锁定（成员离开团队后）。锁定期间内核只回登录、状态与诊断类方法（invoke 门禁），
    * 不再备份、不再与同事之间同步；重新登录成功（团队重新启用了他）即解锁。到期清除由主进程拉起的核对进程做（services/departed-check.ts）。
@@ -480,7 +488,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       // 写不进去：这次运行期间仍在内存里锁定
       departedLock = { v: 1, tid: lockOwner.tid, member_slug: lockOwner.member_slug, reason: o.signed?.reason ?? o.reason ?? null, locked_at: was?.locked_at ?? new Date().toISOString(), signed_at: o.signed?.at ?? was?.signed_at ?? null, checked_at: was?.checked_at ?? null, source: o.source };
     }
-    if (!was) slog.event("KERNEL_DEPARTED_LOCK", { action: "locked", source: o.source });
+    if (!was) {
+      workspaceAccessEpoch++;
+      slog.event("KERNEL_DEPARTED_LOCK", { action: "locked", source: o.source });
+    }
   };
   // 升级前就已被移出（本机只记着“要重新登录：已被移出团队”）：启动即补上锁定
   if (!departedLock && (accountProblem === "session_team_removed" || accountProblem === "session_team_left")) noteDeparted({ source: "session", reason: accountProblem === "session_team_left" ? "left" : "removed" });
@@ -548,6 +559,17 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       broadcastRef.current?.({ type: "kernel.departed_hint", tid: w.tid, member_slug: w.member_slug });
     }
   };
+  const recoveryCertPath = join(keysDir, "device-cloud-certificate.json");
+  let recoveryCert: DeviceCertificate | null = null;
+  try {
+    if (existsSync(recoveryCertPath)) {
+      const cert = readSecretFile<DeviceCertificate>(recoveryCertPath);
+      if (cert.issuer === "account_ca" && cert.deviceId === device.deviceId && cert.memberId === device.memberId
+        && cert.signPublicKeyPem === device.keys.signPublicKeyPem && cert.encPublicKeyPem === device.keys.encPublicKeyPem) recoveryCert = cert;
+    }
+  } catch {
+    slog.event("KERNEL_DEVICE_REVERIFY", { action: "failed", reason: "credential_unreadable" });
+  }
   const accountDeps = {
     session: () => accountSession,
     last: () => lastAccount,
@@ -556,14 +578,14 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       accountSession = readAccountSession(keysDir);
       lastAccount = { email: x.email, name: x.name, role: x.role, ...(maskedPhoneOrNull(x.phone) ? { phone: x.phone! } : {}) };
       // 第 66 批：登录成功后取一次模型目录（会话换了，套餐可能也不同）；不阻塞登录
-      setTimeout(() => void modelCatalogRef.current?.refresh("login"), 0).unref?.();
+      if (!x.device_pending) setTimeout(() => void modelCatalogRef.current?.refresh("login"), 0).unref?.();
     },
     drop: () => {
       dropAccountSession(keysDir);
       accountSession = null;
     },
     problem: () => accountProblem,
-    clearProblem: () => {
+    clearProblem: (unlock = true) => {
       accountProblem = null;
       accountClearedAt = Date.now();
       // 删不掉（Windows 上文件被占用）不让登录报失败：下次启动时会话比记录新，记录作废
@@ -573,7 +595,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         slog.event("KERNEL_ACCOUNT_MARK_FAILED", errFields(e));
       }
       // 第 74 批（D-325）：这个账号重新登录成功 = 团队重新启用了他：解锁、不删（FX3：连同封装副本）
-      if (departedLock) {
+      if (unlock && departedLock) {
         try {
           dropLock(config.workspaceDir, keysDir);
         } catch {
@@ -584,6 +606,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       }
     },
     setProblem: (code: string) => {
+      workspaceAccessEpoch++;
       accountProblem = code;
       persistProblem(code);
       // 退出登录也通知界面（此前只有同步与模型调用发现问题时才广播，界面要等 30 秒轮询）
@@ -639,6 +662,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       const memberSlug = String(acc.member_slug ?? "");
       if (!/^ten_[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(tid) || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(memberSlug) || typeof j.session_token !== "string") throw new DomainError("provider_unavailable", "中软服务的答复格式不对，请稍后重试", 502);
       const view = { email: String(acc.email ?? ""), name: String(acc.name ?? ""), role: String(acc.role ?? "") };
+      const targetProfile = profileScopeId({ tid, member_slug: memberSlug });
       const here = config.activation;
       const keepHere = () => {
         // 当前档案留一份记录（升级前的工作区可能还没有），切回来时据此找到它
@@ -652,26 +676,30 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
           }
           accountSession = null;
         }
-        persistProblem("session_required");
+        workspaceAccessEpoch++;
+        accountProblem = "session_required";
+        persistProblem(accountProblem);
       };
       const prof = findProfile(config.dataRoot, tid, memberSlug);
       if (prof) {
         keepHere();
         writeActivationFile(config.dataRoot, prof);
+        profileSwitching = true;
         slog.event("KERNEL_PROFILE_SWITCH", { to: "existing" });
         const h: ProfileHandoff = { v: 1, kind: "session", tid, member_slug: memberSlug, session: { token: j.session_token, aid: String(acc.aid ?? ""), email: view.email, name: view.name || (prof.member_name ?? ""), tid, role: view.role || prof.role } };
         setTimeout(() => broadcastRef.current?.({ type: "kernel.switch_profile", handoff: h }), 300).unref?.();
-        return { ok: true, switched: true, account: view, firm: { name: prof.firm_name } };
+        return { ok: true, switched: true, profile_id: targetProfile, account: view, firm: { name: prof.firm_name } };
       }
       const state = String(onb.state ?? "");
       if (state === "needs_device_auto" || state === "needs_device_join" || state === "needs_founder_setup") {
         keepHere();
         // 当前档案原样留在它的工作区里（含退出登录的状态）；这台电脑换到待激活，按这次登录的答复为新账号登记
         rmSync(activationFilePath(config.dataRoot), { force: true });
+        profileSwitching = true;
         slog.event("KERNEL_PROFILE_SWITCH", { to: "enroll" });
         const h: ProfileHandoff = { v: 1, kind: "auth", tid, member_slug: memberSlug, auth: j };
         setTimeout(() => broadcastRef.current?.({ type: "kernel.switch_profile", handoff: h }), 300).unref?.();
-        return { ok: true, switched: true, enrolling: true, account: view, firm: { name: String(onb.firm?.name ?? acc.org?.name ?? "") } };
+        return { ok: true, switched: true, enrolling: true, profile_id: targetProfile, account: view, firm: { name: String(onb.firm?.name ?? acc.org?.name ?? "") } };
       }
       // 不能在这台电脑上继续（设备数已满、律所未开通等）：不切换，就地说明原因（设备数已满时带上已登记的电脑，可就地移除一台再继续）
       const reason = /^[a-z_]{1,40}$/.test(state) ? state : "unknown";
@@ -735,6 +763,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     // 先得到 account_disabled 时问一次会话，拿到具体原因
     if (code === "account_disabled" && (prev === "session_team_removed" || prev === "session_team_left")) return;
     if (code === "account_disabled") setTimeout(() => void checkSessionNow(), 0).unref?.();
+    if (prev === null) workspaceAccessEpoch++;
     accountProblem = code;
     persistProblem(code);
     // 第 74 批（D-325）：被移出 / 退出团队 → 这个团队空间立即锁定（会话答复不是签名信号：只用来锁定，到期清除另凭签名目录）
@@ -753,7 +782,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   let sessionCheckTimer: ReturnType<typeof setInterval> | null = null;
   let sessionChecking: Promise<unknown> | null = null;
   const checkSessionNow = (): Promise<unknown> => {
-    if (!controlPlaneRef.current || !accountSession) return Promise.resolve();
+    if (!controlPlaneRef.current || !accountSession || accountSession.device_pending) return Promise.resolve();
     sessionChecking ??= controlPlaneRef.current
       .account("GET", "/v1/auth/me")
       // 第 72 批：顺带记下当前工作空间的类型与账号级上手状态
@@ -804,6 +833,16 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
           relay: (req) => gate.cp(req),
           tenantId: identity.tenantId,
           device: { deviceId: device.deviceId, cert: device.cert, signer: device.signer },
+          cloudCredential: {
+            keys: parsePublicKeyMap(env.ZR_CONTROL_PLANE_KEYS),
+            signPublicKeyPem: device.keys.signPublicKeyPem,
+            encPublicKeyPem: device.keys.encPublicKeyPem,
+            read: () => recoveryCert,
+            save: (cert) => {
+              writeStagedSecret(recoveryCertPath, cert);
+              recoveryCert = cert;
+            },
+          },
           // G0 开发形态：创始工作区持律所根私钥（devices.ts 文件头声明）；开通时登记根公钥用
           firmRoot: () => {
             try {
@@ -832,7 +871,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
           activationClaim: () => readActivationClaim(keysDir),
           onEnrolled: () => dropActivationClaim(keysDir),
           // 第 44 批：控制面请求附账号会话；控制面说要重新登录 → 记原因、清掉本机席位令牌（AI 停用）、通知界面出登录框
-          sessionToken: () => accountSession?.token ?? null,
+          sessionToken: () => accountSession && !accountSession.device_pending ? accountSession.token : null,
           // 第 72 批（A1 H2）：首次同步没成的退避重试间隔（缺省 2/4/8/16/30 秒；ZR_CP_FIRST_RETRY_MS="50,100" 供用例调短，"off" 关）
           ...(env.ZR_CP_FIRST_RETRY_MS ? { firstSyncRetryMs: env.ZR_CP_FIRST_RETRY_MS === "off" ? [] : env.ZR_CP_FIRST_RETRY_MS.split(",").map((x) => Number(x)).filter((x) => Number.isSafeInteger(x) && x >= 10 && x <= 600_000) } : {}),
           // 第 64 批：只认“这次请求带的会话就是现在的会话”——退出登录时发出的同步，答复在重新登录之后才回来，不能把刚登录的人再踢回登录页
@@ -843,7 +882,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
           // 第 75 批（V49，A1）：这台电脑的设备签名在云端持续无效（云端目录里同一编号挂着别的公钥、或本机证书链不上云端）——
           // 不再静默重试、静默用旧目录：转入“这台电脑需要重新验证”（持久化，界面出重新登录页；用验证码登录后内核带新会话重新登记本机证书）
           onDeviceAuthBroken: (code) => {
-            if (accountProblem === "device_reverify_required") return;
+            if (accountProblem || accountSession?.device_pending || profileSwitching) return;
             slog.event("KERNEL_DEVICE_REVERIFY", { action: "required", reason: /^[a-z][a-z0-9_]{0,47}$/.test(code) ? code : "other" });
             markAccountProblem("device_reverify_required", "sync");
           },
@@ -868,6 +907,24 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         })
       : null;
   controlPlaneRef.current = controlPlane;
+  // 只有目标档案的内核持有目标设备密钥。跨档案登录必须在此完成云端设备登记校验和会话绑定。
+  if (controlPlane && accountSession?.device_pending === "device_binding_pending") {
+    const pending = accountSession;
+    try {
+      const registered = await controlPlane.registerWithSession(pending.token);
+      if (registered.ok) {
+        const confirmed = await controlPlane.confirmSessionBinding(pending.token);
+        if ((confirmed.onboarding as { state?: unknown } | undefined)?.state === "ready") {
+          const { device_pending: _pending, ...session } = pending;
+          accountDeps.save(session);
+          accountDeps.clearProblem();
+          accountDeps.noteMeta(confirmed);
+        }
+      }
+    } catch (e) {
+      slog.event("KERNEL_PROFILE_SESSION_HANDOFF_FAILED", errFields(e));
+    }
+  }
   /** 确定性工作流经闸门的任务令牌：绑定当前执行中的尝试与纪元（尝试已结束 → 令牌不绑定纪元 → 闸门拒绝）。 */
   // 内核自己发起的独立复核（knownOnly）另带 model:known_only：闸门整段只替换已知名单（V16 第 41 批）。这个函数只在内核进程里由 broker 调用，
   // 交给助手宿主的运行令牌另由 kap-agent-client 按固定 scope 签发，宿主拿不到带这一项的令牌
@@ -1942,9 +1999,32 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       if (config.onboarding && !ONBOARDING_METHODS.has(method)) throw new DomainError("not_activated", "这台电脑还没有激活：请先输入中软给的开通码或律所发的邀请码", 409);
       // 第 74 批（D-325）：已锁定的团队空间只回登录、状态、诊断与控制面同步（取签名目录）——事项、材料、成果、问答、导出一律打不开
       if (departedLock && !LOCKED_METHODS(method)) throw new DomainError("forbidden", `${lockTextOf(departedLock)}。`, 403, { reason: "departed_locked" });
+      if (profileSwitching && method !== "kernel.status") throw new DomainError("conflict", "正在切换账号，请稍候", 409);
+      const protectWorkspace = controlPlane !== null && !SESSION_ENTRY_METHODS.has(method) && !method.startsWith("diagnostics.");
+      const checkWorkspaceAccess = () => {
+        if (!protectWorkspace) return;
+        const reason = accountProblem ?? (accountSession?.device_pending ? "device_credential_pending" : null);
+        if (reason) throw new DomainError("forbidden", accountErrorText(reason), 403, { reason });
+      };
+      checkWorkspaceAccess();
       const handler = api[method];
       if (!handler) throw new DomainError("not_found", `未知内核方法 ${method}`, 404);
-      return handler(params, identity);
+      const authMutation = SESSION_MUTATION_METHODS.has(method);
+      if (authMutation && authenticationInFlight) throw new DomainError("conflict", "正在处理登录，请稍候", 409);
+      if (authMutation) authenticationInFlight = true;
+      const epoch = workspaceAccessEpoch;
+      try {
+        const result = await handler(params, identity);
+        const outcome = result as { switched?: unknown; left?: unknown } | null;
+        const transitionCompleted = (PROFILE_MUTATION_METHODS.has(method) && outcome?.switched === true) || (method === "teams.leave" && outcome?.left === true);
+        if (protectWorkspace && epoch !== workspaceAccessEpoch && !transitionCompleted) {
+          const reason = accountProblem ?? (departedLock ? "departed_locked" : "session_required");
+          throw new DomainError("forbidden", accountProblem ? accountErrorText(accountProblem) : "工作区已锁定，请重新登录", 403, { reason });
+        }
+        return result;
+      } finally {
+        if (authMutation) authenticationInFlight = false;
+      }
     },
     onBroadcast(cb) {
       listeners.add(cb);

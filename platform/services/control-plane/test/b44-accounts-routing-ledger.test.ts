@@ -6,7 +6,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -311,6 +311,14 @@ test("用量账本：按席位领租约；逐请求回报按请求编号去重�
   const reloaded = new UsageBook({ dir: join(dir, "usage") });
   assert.equal(reloaded.has("kwlgw_a1"), true);
   assert.equal(reloaded.tenant(f.tid, "2000-01-01", "2999-12-31").tokens_in, 20_000);
+  // 写入中断留下一条只有前半段的记录。下一次结算已确认，因此它重启后仍须存在。
+  appendFileSync(join(dir, "usage", `${month}.jsonl`), '{"v":1,"request_id":');
+  const s3 = await service("/v1/quota/settle", { tid: f.tid, lease_id: l.json.lease_id, holder: "gw-test", records: [rec("kwlgw_after_interruption", 9000, 1500)] });
+  assert.deepEqual([s3.status, s3.json.accepted], [200, 1]);
+  const reopened = new UsageBook({ dir: join(dir, "usage") });
+  assert.equal(reopened.loadErrors, 1, "残行保留并计入异常");
+  assert.equal(reopened.has("kwlgw_after_interruption"), true);
+  assert.equal(reopened.tenant(f.tid, "2000-01-01", "2999-12-31").tokens_in, 29_000);
 });
 
 test("额度 v2：上限与频率窗口、个人上限都在领租约时生效（余量不够这次请求即 402，分别报原因）；金额套餐未定价 503，定价后按价目版本计费", async () => {

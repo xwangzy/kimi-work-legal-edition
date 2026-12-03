@@ -56,7 +56,7 @@ export interface SupportApiOptions {
   blobs?: BlobStore;
   keys: ReadonlyMap<string, KeyObject>;
   /** 吊销集与律所策略（support_upload）；没有订阅即一律不允许上传（失败关闭）。 */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "supportUploadAllowed"> & { refresh?: () => Promise<void> };
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "supportUploadAllowed"> & { refresh?: () => Promise<void> };
   /** 运营按人鉴权（v9.3 A-10，`@zr-legal/ops-auth`）：没有 = 运营接口不开放（404）。共享运营口令已停用。 */
   opsGuard?: OpsGuard;
   /** 访问审计（缺省写 <dir>/access.jsonl）。 */
@@ -233,6 +233,7 @@ export function createSupportApi(o: SupportApiOptions): Server & { sweep(): Prom
       throw Object.assign(new Error(`seat_${e instanceof SeatTokenError ? e.reason : "invalid"}`), { status: 401 });
     }
     if (o.feed?.revokedDevice(c.tid, c.dev) || o.feed?.revokedSeat(c.sid)) throw Object.assign(new Error("seat_revoked"), { status: 401 });
+    if (o.feed?.staleDeviceCredential?.(c.tid, c.dev, c.iat)) throw Object.assign(new Error("credential_rotated"), { status: 401 });
     return c;
   };
   /** 运营请求按人核验（签名、名册、随机数、权限）；没有配置运营守卫即按不存在处理。被拒的另记访问审计（守卫内按分钟限量）。 */

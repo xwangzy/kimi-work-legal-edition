@@ -10,16 +10,21 @@
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { sign } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createControlPlane, devControlPlaneKeys, type ControlPlane, type StateStore } from "../src/index.ts";
+import { deviceRecoveryProofBytes, enrollProofBytes, firmBundleBytes, openEnvelope, publicKeyMap, signDeviceRequest, verifyDeviceCertificateAny } from "@zr-legal/firm-trust";
+import { generateDeviceKeys, generateFirmRoot, issueDeviceCertificate, type DeviceCertificate } from "@zr-legal/keys";
+import { verifySeatToken } from "@zr-legal/seat-token";
+import { createAuditLog, createControlPlane, devControlPlaneKeys, GatewayFeedSubscriber, type ControlPlane, type StateStore } from "../src/index.ts";
 import { submailSignature } from "../src/sms.ts";
 import { call, devStaffOf, staffEmail, staffToken } from "./staff-fixture.ts";
 
 const SECRET = "b63-test-service-secret-0123456789abcdef";
 const PW = "Lawyer2026secure";
 const APP_KEY = "b63testappkey0123456789abcdefABCD";
-const keys = devControlPlaneKeys();
+const keys = devControlPlaneKeys({ accountCa: true });
+const auditLog = createAuditLog();
 
 // ─── 假的赛邮云：核对签名，记下发出的短信 ───
 let failNext: string | null = null;
@@ -62,7 +67,7 @@ before(async () => {
   });
   await new Promise<void>((r) => submail.listen(0, "127.0.0.1", () => r()));
   submailBase = `http://127.0.0.1:${(submail.address() as AddressInfo).port}`;
-  cp = createControlPlane({ keys, serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_6301: ["sysadmin"], op_6302: ["operator"], op_6303: ["support"] }), sms: { allowDryRun: false, base: submailBase, timeoutMs: 800 } });
+  cp = createControlPlane({ keys, auditLog, serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_6301: ["sysadmin"], op_6302: ["operator"], op_6303: ["support"] }), sms: { allowDryRun: false, base: submailBase, timeoutMs: 800 } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -407,4 +412,102 @@ test("第 69 批：手机号 + 密码登录；找不到与密码错同一回答�
   tick();
   const junk = await loginPw("not-a-phone", PW);
   assert.equal(junk.status, 401, "既不是邮箱也不是手机号：同样回答，不报格式");
+});
+
+test("个人设备的历史证书无法验签时，经短信登录恢复云端凭据，保留设备登记并执行本人名额校验", async () => {
+  const email = "credential-recovery@example.cn";
+  const phone = "13900139961";
+  await registerWithPhone(email, phone);
+  const fresh = await loginPw(email);
+  assert.equal(fresh.status, 200);
+  const { tid, member_slug } = fresh.json.account;
+  const memberId = `usr_${tid.slice(4)}_${member_slug}`;
+  const firstId = `dev_${tid.slice(4)}_${member_slug}`;
+  const secondId = `${firstId}_D2`;
+  const root = generateFirmRoot();
+  const staleRoot = generateFirmRoot();
+  const recovery = generateFirmRoot();
+  const firm_bundle = { recovery_public_key_pem: recovery.publicKeyPem, sig: sign(null, firmBundleBytes(tid, root.publicKeyPem, recovery.publicKeyPem), root.privateKeyPem).toString("base64url") };
+  const enroll = await pub("POST", "/v1/enroll", { tid, root_public_key_pem: root.publicKeyPem, ts: T, proof: sign(null, enrollProofBytes(tid, root.publicKeyPem, T), root.privateKeyPem).toString("base64url"), activation_id: fresh.json.onboarding.claim.activation_id, claim_secret: fresh.json.onboarding.claim.claim_secret, firm_bundle });
+  assert.equal(enroll.status, 200, enroll.text);
+  const certFor = (id: string, issuer: ReturnType<typeof generateFirmRoot>, key: ReturnType<typeof generateDeviceKeys>) => issueDeviceCertificate(issuer.privateKeyPem, { certId: `cert_${id}`, memberId, deviceId: id, role: "admin", signPublicKeyPem: key.signPublicKeyPem, encPublicKeyPem: key.encPublicKeyPem, issuedAt: new Date(T).toISOString(), expiresAt: new Date(T + 86_400_000).toISOString() });
+  const signed = (deviceId: string, k: ReturnType<typeof generateDeviceKeys>, method: string, path: string, body?: unknown, token?: string) => pub(method, path, body, {
+    ...signDeviceRequest({ method, path, tid, deviceId, body: body === undefined ? "" : JSON.stringify(body), signPrivateKeyPem: k.signPrivateKeyPem, now: T }),
+    ...(token ? { "x-kwl-session": token } : {}),
+  });
+  const firstCloudKey = generateDeviceKeys();
+  const secondKey = generateDeviceKeys();
+  const localKey = generateDeviceKeys();
+  const registerPath = "/v1/devices/register";
+  const registered = certFor(firstId, root, firstCloudKey);
+  assert.equal((await signed(firstId, firstCloudKey, "POST", registerPath, { tid, cert: registered }, fresh.json.session_token)).status, 200);
+  assert.equal((await pub("PUT", `/v1/auth/devices/${firstId}/name`, { name: "历史电脑" }, bearer(fresh.json.session_token))).status, 200);
+  const oldRegistration = cp.ops.tenant(tid)!.devices.get(firstId)!.registered_at;
+  assert.equal((await signed(secondId, secondKey, "POST", registerPath, { tid, cert: certFor(secondId, root, secondKey) })).status, 200);
+  const second = await signed(secondId, secondKey, "POST", "/v1/auth/login", { email, password: PW, client: desktop });
+  assert.equal(second.status, 200, second.text);
+  assert.equal(second.json.onboarding.device_id, secondId);
+  cp.ops.account(email)!.device_limit = 1;
+
+  const recover = (login: any, key = localKey, deviceId = firstId) => pub("POST", "/v1/auth/devices/recover", {
+    device_id: deviceId,
+    sign_pub: key.signPublicKeyPem,
+    enc_pub: key.encPublicKeyPem,
+    proof: sign(null, deviceRecoveryProofBytes({ tid, aid: login.account.aid, sid: login.session.sid, deviceId, signPublicKeyPem: key.signPublicKeyPem, encPublicKeyPem: key.encPublicKeyPem }), key.signPrivateKeyPem).toString("base64url"),
+  }, bearer(login.session_token));
+  const getSmsSession = async () => {
+    assert.equal((await send(phone, "login")).status, 200);
+    const login = await loginPhone(phone, lastCode());
+    assert.equal(login.status, 200, login.text);
+    return login.json;
+  };
+  const password = await loginPw(email);
+  assert.equal((await recover(password.json)).json.error.code, "device_recovery_sms_required");
+  assert.equal((await pub("GET", "/v1/auth/me", undefined, bearer(password.json.session_token))).status, 200, "身份认证结果可独立使用");
+  const otp = await getSmsSession();
+  const badCert = await signed(firstId, localKey, "POST", registerPath, { tid, cert: certFor(firstId, staleRoot, localKey), reverify: true }, otp.session_token);
+  assert.deepEqual([badCert.status, badCert.json.error.code, badCert.json.error.certificate_reason], [400, "cert_invalid", "signature_mismatch"]);
+  const full = await recover(otp);
+  assert.deepEqual([full.status, full.json.error.code, full.json.error.limit_kind, full.json.error.this_device], [409, "device_limit", "signed_in", firstId]);
+  assert.equal(cp.ops.tenant(tid)!.devices.get(firstId)!.cert.signature, registered.signature);
+  assert.equal((await pub("POST", `/v1/auth/devices/${secondId}/signout`, {}, bearer(otp.session_token))).status, 200);
+  const priorSeat = await signed(firstId, firstCloudKey, "POST", "/v1/seat-token", {}, fresh.json.session_token);
+  assert.equal(priorSeat.status, 200, priorSeat.text);
+  const result = await recover(otp);
+  assert.equal(result.status, 200, result.text);
+  const envKeys = publicKeyMap(cp.publicKeys.envelope);
+  const open = openEnvelope<{ cert: DeviceCertificate; ca: { public_key_pem: string } }>(result.json, "kwl-device-enroll", envKeys);
+  assert.ok(open.ok);
+  assert.equal(open.body.cert.issuer, "account_ca");
+  assert.equal(open.body.cert.deviceId, firstId);
+  assert.equal(open.body.cert.signPublicKeyPem, localKey.signPublicKeyPem);
+  assert.ok(verifyDeviceCertificateAny(open.body.cert, { root: root.publicKeyPem, accountCa: open.body.ca.public_key_pem }, new Date(T)).ok);
+  assert.equal(verifyDeviceCertificateAny(open.body.cert, { root: root.publicKeyPem }, new Date(T)).ok, false);
+  const record = cp.ops.tenant(tid)!.devices.get(firstId)!;
+  assert.deepEqual([record.name, record.registered_at], ["历史电脑", oldRegistration]);
+  const again = openEnvelope<{ cert: DeviceCertificate }>((await recover(otp)).json, "kwl-device-enroll", envKeys);
+  assert.ok(again.ok);
+  assert.equal(again.body.cert.certId, open.body.cert.certId);
+  assert.equal(auditLog.list(tid, 0, 50).filter((x) => x.action === "device.credential_recover" && x.result === "ok").length, 1);
+  assert.equal((await signed(firstId, localKey, "POST", registerPath, { tid, cert: open.body.cert }, otp.session_token)).status, 200);
+  assert.equal((await signed(firstId, localKey, "GET", "/v1/quota", undefined, otp.session_token)).status, 200);
+  const nextSeat = await signed(firstId, localKey, "POST", "/v1/seat-token", {}, otp.session_token);
+  assert.equal(nextSeat.status, 200, nextSeat.text);
+  const seatKeys = publicKeyMap(cp.publicKeys.seat);
+  const previousClaims = verifySeatToken(priorSeat.json.token, seatKeys, { now: T });
+  const currentClaims = verifySeatToken(nextSeat.json.token, seatKeys, { now: T });
+  assert.deepEqual([previousClaims.iat, currentClaims.iat], [Math.floor(T / 1000), Math.floor(T / 1000) + 1], "同秒签发的新旧凭据被分到不同的时间边界");
+  const feed = new GatewayFeedSubscriber({ url: `${base}/v1/feed/gateway`, serviceSecret: SECRET, keys: envKeys, minRefreshMs: 0 });
+  await feed.refresh();
+  assert.equal(feed.staleDeviceCredential(tid, firstId, previousClaims.iat), true);
+  assert.equal(feed.staleDeviceCredential(tid, firstId, currentClaims.iat), false);
+  assert.equal(feed.staleDeviceCredential("ten_other_workspace", firstId, previousClaims.iat), false);
+  assert.equal((await pub("GET", "/v1/auth/me", undefined, bearer(fresh.json.session_token))).status, 401, "旧设备会话已被替换");
+  assert.equal((await recover(otp, localKey, secondId)).json.error.code, "session_not_enrollable");
+  assert.equal((await recover(otp, firstCloudKey)).json.error.code, "session_not_enrollable");
+
+  assert.equal((await pub("POST", `/v1/auth/devices/${firstId}/unbind`, { password: PW }, bearer(password.json.session_token))).status, 200);
+  assert.equal((await recover(await getSmsSession())).json.error.code, "device_revoked");
+  assert.equal((await pub("POST", "/v1/workspace/upgrade", { name: "凭据测试团队" }, bearer(password.json.session_token))).status, 200);
+  assert.equal((await recover(await getSmsSession(), secondKey, secondId)).json.error.code, "device_recovery_unavailable");
 });

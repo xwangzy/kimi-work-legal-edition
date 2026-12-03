@@ -264,6 +264,7 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
     // 控制面订阅的吊销集（离职、丢机：在线即拒绝，第 02 篇 §9.13）
     if (o.feed?.revokedDevice(claims.tid, claims.dev)) throw new GwError(401, "seat_device_revoked", "席位令牌无效或已吊销");
     if (o.feed?.revokedSeat(claims.sid)) throw new GwError(401, "seat_seat_revoked", "席位令牌无效或已吊销");
+    if (o.feed?.staleDeviceCredential?.(claims.tid, claims.dev, claims.iat)) throw new GwError(401, "seat_credential_rotated", "设备凭据已更新，请刷新授权");
     // 账号闸（第 44 批）：本设备没有有效会话（退出登录、会话过期、账号停用）
     if (o.feed?.suspendedDevice?.(claims.tid, claims.dev)) throw new GwError(401, "seat_session_inactive", "登录已失效，请重新登录");
     return claims;
@@ -313,7 +314,7 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
       // 摘要可能是旧的：律师刚确认四项依据或改了端点就立即发起（客户端发起前已把新摘要推给控制面），本地订阅最多晚 15 秒——
       // 凡按摘要要拒绝的情形，先即时刷新一次再判（订阅刷新自带单飞与 1 秒最小间隔，不会被请求放大；第 46 批真实验收发现）
       const wouldReject = (x: typeof sum) => !x || LEVEL_RANK[level]! < LEVEL_RANK[x.level]! || x.endpoint !== "standard" || (!x.basis_complete && level !== "L0" && level !== "L1");
-      if (wouldReject(sum)) {
+      if (wouldReject(sum) || (level === "L3a" && !o.feed.l3aStandardAllowed(seat.tid))) {
         await o.feed.refresh();
         sum = o.feed.matter(seat.tid, anon!);
       }
@@ -325,12 +326,13 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
         if (effective === "L3b" || effective === "L4") reject(403, "data_level_not_allowed", "该数据级别不允许经标准端点推理");
         if (sum.endpoint !== "standard") reject(403, "endpoint_not_permitted", "该事项未选用标准端点（不经中软网关）");
         if (!sum.basis_complete && effective !== "L0" && effective !== "L1") reject(403, "basis_incomplete", "事项四项依据未齐备：不经网关推理");
-        if (effective === "L3a" && !o.feed.l3aStandardAllowed(seat.tid)) reject(403, "l3a_not_permitted", "律所未放开敏感事项（L3a）经标准端点推理");
       } else {
-        // 摘要尚未到达（D-34）：按请求头检查；律所策略里的 L3a 放开不依赖摘要，照常判（复核 S6-A07）
+        // 摘要尚未到达（D-34）：按请求头检查，并记入计量日志。
         summaryMissing = true;
-        if (level === "L3a" && !o.feed.l3aStandardAllowed(seat.tid)) reject(403, "l3a_not_permitted", "律所未放开敏感事项（L3a）经标准端点推理");
       }
+    }
+    if (level === "L3a" && !o.feed?.l3aStandardAllowed(seat.tid)) {
+      reject(403, "l3a_not_permitted", "未确认律所当前允许敏感事项（L3a）经标准端点推理");
     }
     const reqChunks: Buffer[] = [];
     let size = 0;

@@ -19,6 +19,8 @@ export interface AccountSessionFile {
   role: string;
   /** 第 71 批（V45）：账号绑定手机号的打码形式（138****0000；云端给的就是打码号，本机不存完整号）。重新登录页称呼本人用。 */
   phone?: string;
+  /** 账号已认证，设备尚未被云端授权；工作区操作须继续锁定。 */
+  device_pending?: string;
   saved_at: string;
 }
 
@@ -29,6 +31,10 @@ export function maskedPhoneOrNull(v: unknown): string | null {
 
 const FILE = "account-session.json";
 const TOKEN_RE = /^kws1\.ses_[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{43}$/;
+
+export function accountSessionId(token: string): string | null {
+  return TOKEN_RE.test(token) ? token.split(".")[1]! : null;
+}
 
 export function accountSessionPath(keysDir: string): string {
   return join(keysDir, FILE);
@@ -157,6 +163,14 @@ export function accountErrorText(code: string, fallback?: string): string {
     case "device_auth_signature_invalid":
     case "device_key_conflict":
       return "这台电脑在云端的验证已失效（云端登记的密钥与本机不一致），暂时取不到模型列表和 AI 额度：请用账号绑定的手机号接收验证码重新验证这台电脑。本机的事项与成果都还在";
+    case "device_recovery_sms_required":
+      return "账号已登录。请使用绑定手机号的验证码完成设备授权。";
+    case "device_recovery_unavailable":
+      return "账号已登录。此工作空间的设备凭据需要重新签发，请联系工作空间管理员或中软客服。";
+    case "device_recovery_phone_required":
+      return "请填写账号绑定的手机号，重新获取验证码。";
+    case "device_credential_pending":
+      return "账号已登录。请完成这台电脑的授权，以打开工作空间和使用云端服务。";
     case "device_reverify_failed":
     case "cert_invalid":
       return "这台电脑的开通凭据与云端记录对不上，无法自动重新验证：请联系中软客服处理（本机的事项与成果都还在，不要删除本机数据）";

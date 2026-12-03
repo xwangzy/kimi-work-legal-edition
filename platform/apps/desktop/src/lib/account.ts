@@ -641,6 +641,8 @@ export function reloginView(reason: string | null | undefined, team?: string | n
     };
   }
   // 第 75 批（V49，A1）：云端登记的这台电脑的密钥与本机不一致（设备签名持续无效）——用手机号 + 验证码重新验证即可恢复，资料都在
+  if (reason === "device_recovery_unavailable") return { title: "账号已登录，设备等待授权", lead: "这台电脑的凭据需要重新签发，请联系工作空间管理员或中软客服。事项和成果仍加密保存在本机。" };
+  if (reason === "device_recovery_sms_required" || reason === "device_credential_pending") return { title: "账号已登录，请授权这台电脑", lead: "请使用账号绑定手机号的验证码完成授权，之后即可打开本机工作空间和使用云端服务。" };
   if (reason === "device_reverify_required") return { title: "这台电脑需要重新验证", lead: "云端登记的这台电脑的验证信息与本机不一致，暂时取不到模型列表和 AI 额度。请用账号绑定的手机号接收验证码重新验证；本机的事项与成果都还在。" };
   if (reason === "device_revoked") return { title: "这台电脑已从账号移除", lead: "这个账号不能再在这台电脑上使用，本机资料仍加密保存在这里。如果不是你本人移除的，请尽快在另一台电脑上修改密码。" };
   // 真的过期才说“过期”；原因还没取到或不认识时说中性的“需要重新登录”（第 72 批评分 C16：不把别的原因说成过期或安全事件）
@@ -670,6 +672,14 @@ export function leaveWhere(ctx: LeaveContext): string {
 export function switchingText(r: { enrolling?: boolean; account?: { name?: string | null; email?: string | null } | null } | null | undefined): string {
   const who = (r?.account?.name || r?.account?.email || "").trim();
   return r?.enrolling ? `正在为${who ? `「${who}」` : "这个账号"}登记这台电脑…` : `正在打开${who ? `「${who}」` : "这个账号"}的工作空间…`;
+}
+
+/** Account identity may be valid while device authorization still gates the workspace. */
+export function workspaceLockReason(status: { login_required?: boolean; reason?: string | null; device_authorization?: { state: string; reason: string } } | null | undefined): string | null {
+  if (status?.login_required) return status.reason ?? "session_required";
+  if (status?.device_authorization?.state !== "pending") return null;
+  const reason = status.device_authorization.reason;
+  return reason === "device_recovery_unavailable" || reason === "device_recovery_sms_required" ? reason : "device_credential_pending";
 }
 
 /** kernel.status / account.status 里是否要求重新登录。 */

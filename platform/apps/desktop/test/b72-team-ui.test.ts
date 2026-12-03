@@ -245,7 +245,8 @@ test("接线：侧栏工作空间菜单走同一条切换流程；旧云端只�
   // 加入团队、退出团队都走同一个流程
   const t = code("components/TeamSpace.tsx");
   assert.match(t, /flow\.run\(\(\) => workspaces\.join\(code\), "团队空间"\)/);
-  assert.match(t, /flow\.run\(\(\) => workspaces\.leave\(\), back\?\.name \?\? null\)/);
+  assert.match(t, /flow\.run\(async \(\) => \{\s*const result = await workspaces\.leave\(\)/);
+  assert.match(t, /rememberLeftNotice\(result\.profile_id, cur\.name, "left"\)/);
   assert.match(t, /window\.dispatchEvent\(new Event\(OPEN_OFFBOARDING\)\)/, "退出前引导到离所交接");
   assert.match(src("components/Offboarding.tsx"), /addEventListener\("kwl:open-offboarding"/);
 });
@@ -305,7 +306,11 @@ test("评分第一轮：日期通用写法、被移出后的一次性提示、�
   assert.match(r, /\[teamGone \? "" : p\.firm \? p\.firm : ""/, "账号卡不把刚离开的团队当身份");
   const sb = code("components/Sidebar.tsx");
   assert.match(sb, /leftNoticeText\(leftNote!, wsCur!\.name\)/);
-  assert.match(sb, /localStorage\.removeItem\(LEFT_NOTICE_KEY\)/, "显示一次即清");
+  assert.match(sb, /localStorage\.removeItem\(noticeKey\)/, "显示一次即清");
+  const { LEFT_NOTICE_KEY, leftNoticeKey } = await import("../src/lib/workspace.ts");
+  assert.equal(leftNoticeKey("a".repeat(16)), `${LEFT_NOTICE_KEY}@${"a".repeat(16)}`);
+  assert.notEqual(leftNoticeKey("a".repeat(16)), leftNoticeKey("b".repeat(16)));
+  assert.equal(leftNoticeKey(null), null);
 });
 
 test("第二轮评分 C10 / C16：设置页签不折行；操作记录写清动作与人；工作空间菜单按 disabled_kind 写状态；化名效果检测", async () => {

@@ -13,10 +13,9 @@
 import { useEffect, useState } from "react";
 import { account } from "../api.ts";
 import { AuthCard, AuthPage, AuthPrivacy } from "../components/AuthShell.tsx";
-import { LoginBox } from "../components/AccountPanel.tsx";
+import { LoginBox, notifyAccountChanged } from "../components/AccountPanel.tsx";
 import { maskPhoneTight, reloginView, type LeaveContext } from "../lib/account.ts";
-/** 第 72 批（C16）：被移出 / 退出团队后在另一个工作空间提示一次（登记在 docs/privacy/residency.json；键须是本文件里的字面量）。 */
-const LEFT_NOTICE_KEY = "kwl.ws.left-notice";
+import { rememberLeftNotice } from "../lib/workspace.ts";
 
 export function ReloginPage(p: { reason: string | null; email: string; firm?: string | null; member?: string | null; notice?: string; onDone: () => void }) {
   // 第 72 批（评分 C16）：被移出 / 自己退出团队——标题写团队名；账号卡不再把刚离开的团队当身份；只填验证码（云端按这台电脑找到这个人的手机号）
@@ -24,19 +23,11 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
   // 第 74 批（D-317，U-5）：去处按事实写（还有别的工作空间 / 已开好个人工作室 / 旧云端进不去），取自 account.status
   const [leave, setLeave] = useState<LeaveContext>({});
   const v = reloginView(p.reason, teamGone ? p.firm : null, leave);
-  useEffect(() => {
-    if (!teamGone || !p.firm) return;
-    // 重新登录落到另一个工作空间后，侧栏账号区上方说一次“你已不在「X」，已切到「Y」”
-    try {
-      localStorage.setItem(LEFT_NOTICE_KEY, JSON.stringify({ team: p.firm, how: p.reason === "session_team_left" ? "left" : "removed", at: Date.now() }));
-    } catch {
-      // 记不住只是少一句提示
-    }
-  }, [teamGone, p.firm, p.reason]);
   const who = (p.member ?? "").trim();
   const known = !!(who || p.email);
   // 这台电脑已从账号移除：原账号不能再在这里登录——直接给“登录其他账号”，标题与说明仍讲清原因
   const revoked = p.reason === "device_revoked";
+  const pendingDevice = p.reason === "device_credential_pending" || p.reason === "device_recovery_sms_required" || p.reason === "device_recovery_unavailable";
   // 这台电脑已从账号移除：原账号不能再在这里登录——直接给“登录其他账号”，标题与说明仍讲清原因
   const [other, setOther] = useState(false);
   // 第 71 批第二轮（V45）：内核 account.status 给的打码手机号（last_account.phone，只有云端给过时才有）与这台电脑上别的账号个数（other_profiles，不含姓名）——
@@ -105,9 +96,20 @@ export function ReloginPage(p: { reason: string | null; email: string; firm?: st
           subtle
           email={other || revoked ? "" : p.email}
           // 团队成员身份本身没有手机号（只在这个人的主账号上）：本机没记到打码号时仍先按“只填验证码”显示，发码时云端按这台电脑找到这个人的手机号
-          knownPhone={p.reason === "device_reverify_required" ? null : acct === undefined || (teamGone && acct.phone === null) ? undefined : acct.phone}
+          knownPhone={pendingDevice || p.reason === "device_reverify_required" ? null : acct === undefined || (teamGone && acct.phone === null) ? undefined : acct.phone}
           onDone={p.onDone}
+          onSwitch={(profileId, email) => {
+            // 只通知离队本人，且目标档案必须来自本次认证成功后的切换结果。
+            if (teamGone && p.firm && p.email && email?.toLowerCase() === p.email.toLowerCase()) {
+              rememberLeftNotice(profileId, p.firm, p.reason === "session_team_left" ? "left" : "removed");
+            }
+          }}
         />
+        {pendingDevice && !other && (
+          <button type="button" className="btn-link" onClick={() => void account.logout().then(notifyAccountChanged).catch(() => undefined)}>
+            退出当前账号
+          </button>
+        )}
         {/* 第三轮（独立评审 R2-3）：“不是本人移除的？”在标题下的说明里（reloginView），不放在登录按钮下面——那里像登录报错 */}
       </AuthCard>
     </AuthPage>

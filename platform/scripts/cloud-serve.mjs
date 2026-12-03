@@ -499,9 +499,11 @@ if (cfg.role === "cp-signer") {
     };
   }
   const storeMetrics = serviceMetrics;
+  if (cfg.device_credential_recovery !== undefined && typeof cfg.device_credential_recovery !== "boolean") fail("device_credential_recovery 须为布尔值");
   cpInstance = cpMod.createControlPlane({
     signer,
     serviceSecret: serviceSecret(),
+    deviceCredentialRecovery: cfg.device_credential_recovery,
     stateStore,
     ...(nonceMirror ? { nonceMirror } : {}),
     // 开通码 HMAC 的胡椒（复核 A-06/A-15）：与签名密钥分开，由 KMS 挂载；生产入口必填（按信封私钥派生会让信封密钥轮换时在途码全部失效）

@@ -282,7 +282,7 @@ export async function connectRemoteSigner(o: RemoteSignerOptions): Promise<CpSig
         throw new SignerUnavailableError("reply_invalid");
       }
       const audOk = r.aud ? c.aud?.length === 1 && c.aud[0] === r.aud && c.kid === (pub.seat_audiences[r.aud] ?? pub.seat_general) : c.aud === undefined && c.kid === pub.seat_general;
-      if (c.tid !== r.tid || c.uid !== r.uid || c.sid !== r.sid || c.dev !== r.dev || c.exp - c.iat !== r.ttlSeconds || !audOk) throw new SignerUnavailableError("reply_invalid");
+      if (c.tid !== r.tid || c.uid !== r.uid || c.sid !== r.sid || c.dev !== r.dev || c.iat !== Math.floor(r.at / 1000) || c.exp - c.iat !== r.ttlSeconds || !audOk) throw new SignerUnavailableError("reply_invalid");
       return j.token;
     },
     publicKeys: () => pub,

@@ -32,7 +32,7 @@ export interface DistApiOptions {
   /** 存储根：<dir>/<kind>/<channel>/latest.json 与 <dir>/<kind>/<channel>/files/<文件名>。 */
   dir: string;
   keys: ReadonlyMap<string, KeyObject>;
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat">;
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential">;
   meter?: { append(r: DistMeterRecord): void };
   /** 计量的设备编号 HMAC 密钥（≥ 32 字节；缺省为进程内随机，重启即换）。 */
   meterKey?: Buffer;
@@ -82,6 +82,7 @@ export function createDistApi(o: DistApiOptions): Server {
       claims = verifySeatToken(tok, o.keys, { now: (o.now ?? Date.now)(), audience: "dist" });
       if (o.feed?.revokedDevice(claims.tid, claims.dev)) throw new SeatTokenError("device_revoked");
       if (o.feed?.revokedSeat(claims.sid)) throw new SeatTokenError("seat_revoked");
+      if (o.feed?.staleDeviceCredential?.(claims.tid, claims.dev, claims.iat)) throw new SeatTokenError("credential_rotated");
     } catch (e) {
       return json(res, 401, { error: "seat_invalid", reason: e instanceof SeatTokenError ? e.reason : "invalid" });
     }

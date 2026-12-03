@@ -788,6 +788,7 @@ async function startKernel() {
     }
     // 登录已失效（第 44 批）：只转发原因代码（会话过期、账号停用等），界面据此出“请重新登录”
     if (msg && msg.type === "account.login_required" && typeof msg.reason === "string" && /^[a-z_]{1,40}$/.test(msg.reason)) {
+      fileHandles.clear();
       for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "account.login_required", reason: msg.reason });
     }
     // 第 74 批 FX9（M6）：同事交给你复核 / 退回你提交的成果——只转发核过格式的种类、份数、人名与成果编号，系统通知只写“某某请你复核 1 份成果”

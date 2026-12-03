@@ -66,7 +66,7 @@ export interface SearchServiceOptions {
   /** 吊销的席位（与网关同一吊销检查；审查 S4-15）。 */
   revokedSeats?: ReadonlySet<string>;
   /** 控制面订阅（阶段 6）：只用吊销集（检索调用不携带事项编号）。 */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat">;
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential">;
   provider: SearchProvider;
   meter: { append(r: SearchMeterRecord): void };
   /** 法律站点组扇出（缺省开）。 */
@@ -105,6 +105,7 @@ export function createSearchService(o: SearchServiceOptions): Server {
         // 控制面订阅的吊销集（阶段 6）
         if (o.feed?.revokedDevice(seat.tid, seat.dev)) throw new SeatTokenError("device_revoked");
         if (o.feed?.revokedSeat(seat.sid)) throw new SeatTokenError("seat_revoked");
+        if (o.feed?.staleDeviceCredential?.(seat.tid, seat.dev, seat.iat)) throw new SeatTokenError("credential_rotated");
       } catch (e) {
         return send(401, { error: { code: `seat_${e instanceof SeatTokenError ? e.reason : "invalid"}`, message: "席位令牌无效" } });
       }

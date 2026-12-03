@@ -12,7 +12,7 @@ import { mintTaskToken } from "../src/identity.ts";
 import { locateQuote, stripLeadingClauseNo } from "../src/services/review-cards.ts";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const SAMPLE = fileURLToPath(new URL("../../../apps/desktop/kwl-testdocs/V14/L1/01-设备买卖合同（RC-XS-2025-118）.docx", import.meta.url));
+const SAMPLE = fileURLToPath(new URL("../../../eval/materials/V14/L1/01-设备买卖合同（RC-XS-2025-118）.docx", import.meta.url));
 
 let tk: TestKernel;
 before(async () => {

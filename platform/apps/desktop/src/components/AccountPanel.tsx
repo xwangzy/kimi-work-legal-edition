@@ -26,7 +26,7 @@ export const notifyAccountChanged = () => window.dispatchEvent(new Event(ACCOUNT
  * 就地登录（会话失效、退出登录之后）：只登这台电脑已登记的那位成员的账号。第 63 批：云端开了验证码登录时可选两种方式，
  * 先显示上次用过的（没有记录先显示验证码登录）；手机号没有对应账号时只给“改用密码登录”（这里不能注册新账号）。
  */
-export function LoginBox({ email: initialEmail = "", onDone, compact = false, page = false, subtle = false, knownPhone }: { email?: string; onDone: () => void; compact?: boolean; page?: boolean; subtle?: boolean; knownPhone?: string | null }) {
+export function LoginBox({ email: initialEmail = "", onDone, compact = false, page = false, subtle = false, knownPhone, onSwitch }: { email?: string; onDone: () => void; compact?: boolean; page?: boolean; subtle?: boolean; knownPhone?: string | null; onSwitch?: (profileId: unknown, email?: string) => void }) {
   const [email, setEmail] = useState(initialEmail);
   const [pw, setPw] = useState("");
   const [phone, setPhone] = useState("");
@@ -47,6 +47,7 @@ export function LoginBox({ email: initialEmail = "", onDone, compact = false, pa
   const [limit, setLimit] = useState<{ devices: AccountDevice[]; canUnbind: boolean; canSignout: boolean; limit: number | null; limitKind: "signed_in" | "registered" | null; thisDevice: string | null; who: string | null } | null>(null);
   const afterLogin = async (r: unknown, before: string): Promise<boolean> => {
     if (!isSwitchResult(r)) return false;
+    onSwitch?.(r.profile_id, r.account?.email);
     setLimit(null);
     setSwitching(switchingText(r));
     await waitForProfileSwitch(before, (t) => {
@@ -92,8 +93,13 @@ export function LoginBox({ email: initialEmail = "", onDone, compact = false, pa
       setSmsCode("");
       if (await afterLogin(r, before)) return;
       notifyAccountChanged();
+      if (r?.device_authorization?.state === "pending") return;
       onDone();
     } catch (e) {
+      if ((e as { detail?: { reason?: string } })?.detail?.reason === "device_recovery_phone_required") {
+        setCodeOnlyOff(true);
+        setSmsCode("");
+      }
       setUnreg(byPhone && !codeOnly && phoneNotRegistered(e));
       setLimit(limitOf(e));
       setErr((e as Error).message || "登录没有完成，请稍后重试");

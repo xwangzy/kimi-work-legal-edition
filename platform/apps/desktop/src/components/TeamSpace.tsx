@@ -11,14 +11,11 @@ import { nav } from "../App.tsx";
 import { fmtPct } from "../lib/firm-usage.ts";
 import { offboardingSummary } from "../lib/offboarding.ts";
 import { personalView } from "../lib/personal-usage.ts";
-import { formatInviteCode, inviteCodeComplete, KIND_LABEL, leaveLines, teamErrorText, teamNameOk, teamPrivacyLine, upgradeLines, workspaceRoleTag, WS_ROLE_LABEL } from "../lib/workspace.ts";
+import { formatInviteCode, inviteCodeComplete, KIND_LABEL, leaveLines, rememberLeftNotice, teamErrorText, teamNameOk, teamPrivacyLine, upgradeLines, workspaceRoleTag, WS_ROLE_LABEL } from "../lib/workspace.ts";
 import { Icon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { SettingRow } from "./SettingRow.tsx";
 import { notifyWorkspaceChanged, useSwitchFlow, type WorkspaceState } from "./WorkspaceSwitch.tsx";
-/** 第 72 批（C16）：被移出 / 退出团队后在另一个工作空间提示一次（登记在 docs/privacy/residency.json；键须是本文件里的字面量）。 */
-const LEFT_NOTICE_KEY = "kwl.ws.left-notice";
-
 /** 侧栏菜单“加入团队…”：到设置 · 账号并把光标放进邀请码框。 */
 const JOIN_EVENT = "kwl:join-team";
 let joinPending = false;
@@ -311,13 +308,11 @@ export function LeaveTeam({ ws }: { ws: WorkspaceState }) {
   };
   const leave = async () => {
     setBusy(true);
-    // 落到另一个工作空间后在侧栏说一次“你已退出「X」，已切到「Y」”（C16 第 5 条，同一条提示）
-    try {
-      localStorage.setItem(LEFT_NOTICE_KEY, JSON.stringify({ team: cur.name, how: "left", at: Date.now() }));
-    } catch {
-      // 记不住只是少一句提示
-    }
-    const o = await flow.run(() => workspaces.leave(), back?.name ?? null);
+    const o = await flow.run(async () => {
+      const result = await workspaces.leave();
+      if (result?.left === true && result.switched === true) rememberLeftNotice(result.profile_id, cur.name, "left");
+      return result;
+    }, back?.name ?? null);
     setBusy(false);
     if (o === "none" || o === "same") setOpen(false);
   };

@@ -174,6 +174,8 @@ export interface GatewayFeedBody {
    * 不是吊销：重新登录即移出；网关对其席位令牌回 401 seat_session_inactive。旧网关忽略。
    */
   suspended_devices?: { tid: string; device_id: string }[];
+  /** 同一设备编号换证后的凭据签发时间下限，Unix 秒，按租户和设备区分。 */
+  device_credential_cutoffs?: { tid: string; device_id: string; min_iat: number }[];
   /**
    * 第 74 批（v1.9.0，D-313/D-315）：离开团队的成员（与签名设备目录同一份，只给租户与成员编号，不给原因与时刻）。
    * 中继据此在“控制成员已离开”时开放接手（放宽类判定：订阅须新鲜）。每份订阅整体替换（重新启用即撤出）。旧服务忽略。
@@ -195,6 +197,8 @@ export interface GatewayFeedView {
   shareRelayAllowed?(tid: string): boolean;
   /** 设备是否因账号会话无效而暂停（第 44 批；没有实现 = 不暂停）。 */
   suspendedDevice?(tid: string, deviceId: string): boolean;
+  /** 凭据是否早于已知的设备换证时间；该拒绝信息在订阅过旧时继续生效。 */
+  staleDeviceCredential?(tid: string, deviceId: string, issuedAt: number): boolean;
   /**
    * 第 74 批（D-315）：这位成员已离开团队（订阅里的离开名单；没有实现 = 不算离开）。用于放宽（中继开放接手控制）：
    * 订阅不新鲜（超过 maxStaleMs 没成功取到）时一律返回 false。

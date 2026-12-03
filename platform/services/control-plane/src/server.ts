@@ -105,6 +105,7 @@ import {
   verifyDeviceCertificateAny,
   certIssuerOf,
   deviceEnrollProofBytes,
+  deviceRecoveryProofBytes,
   type AdminSignature,
   type AnonMatterSummary,
   type CpEnvelope,
@@ -142,6 +143,8 @@ export interface DeviceRecord {
   cert: DeviceCertificate;
   registered_at: string;
   revoked_at: string | null;
+  /** 同一设备号换证后，云端各服务接受该设备席位凭据的最早 iat（Unix 秒）。 */
+  min_credential_iat?: number;
   /** 客户端版本（v9.3 P3 版本分布统计；随签名的登记请求上报）与最近一次报到的日期（只到日，避免每次同步都改写状态）。 */
   client_version?: string;
   client_seen_on?: string;
@@ -385,6 +388,8 @@ export interface ControlPlaneOptions {
    * （426 client_outdated，scope = "team"）；缺省 "0.13.0"（任务只在发起电脑执行自 0.13.0 起）。只读配置、不进状态（1.8.0 回滚不受影响），每次启动按配置。
    */
   clients?: { min_version?: string | null; team_min_version?: string | null };
+  /** 可暂停新凭据换发，存量凭据验签与凭据撤销照常。 */
+  deviceCredentialRecovery?: boolean;
   /** 运营访问审计（每个通过鉴权的运营请求：先记“已请求”、记不进去即不执行，执行后补记结果）；缺省不记（开发与测试）。 */
   opsAccessLog?: (r: CpOpsAccessRecord) => void;
   /** 第 75 批（控制台第二轮 P1-A）：启动时读访问审计文件末尾最近若干条，系统页“平台访问记录”接着显示重启前的记录；未给出 = 只显示本次启动以来的。 */
@@ -1146,13 +1151,16 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const seal = <T>(kind: EnvelopeKind, body: T): Promise<CpEnvelope<T>> => signerCall(() => signer.sealEnvelope(kind, body, now()));
   /** 席位令牌与各服务专用凭据：签发时刻与回复里的到期时刻由同一时刻推出（云端持久化与 KMS 设计 v1 F-3）。 */
   const seatToken = async (t: TenantRecord, dev: DeviceRecord, sid: string, ttlSeconds: number, aud?: SeatAudience) => {
-    const at = now();
+    const at = Math.max(now(), (dev.min_credential_iat ?? 0) * 1000);
     const token = await signerCall(() => signer.issueSeatToken({ tid: t.tid, uid: dev.cert.memberId, sid, dev: dev.cert.deviceId, ...(aud ? { aud } : {}), ttlSeconds, at }));
     // 等签名期间可能已被吊销（复核 RB16A-05：签名是一次网络往返，原先同步段内的“先查后签”不再原子）：交付前按当前状态再核一次
     const cur = tenants.get(t.tid);
     const seatNow = cur?.seatsByUser.get(dev.cert.memberId);
     const devNow = cur?.devices.get(dev.cert.deviceId);
     if (!cur || !devNow || devNow.revoked_at) throw new CpError(403, "device_revoked", "设备已吊销");
+    if (devNow.min_credential_iat !== dev.min_credential_iat || devNow.cert.signPublicKeyPem !== dev.cert.signPublicKeyPem || devNow.cert.encPublicKeyPem !== dev.cert.encPublicKeyPem) {
+      throw new CpError(409, "device_recovery_changed", "设备凭据已更新，请重新验证");
+    }
     if (!seatNow || seatNow.sid !== sid || seatNow.revoked_at) throw new CpError(403, "seat_revoked", "席位已吊销");
     if (!licenseValid(cur)) throw new CpError(402, "license_expired", "许可已到期：不签发");
     return { token, expires_at: iso(at + ttlSeconds * 1000) };
@@ -1589,6 +1597,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
 
   /** 第 75 批（V49，A1）：同一设备编号换钥时，本人重新验证（新建会话）的有效窗口。 */
   const DEVICE_REVERIFY_WINDOW_MS = 10 * 60_000;
+  /** 持久化单调阈值，区分同一秒内的旧、新凭据。签名服务使用同一个下限作为签发时刻。 */
+  const credentialCutoff = (d: DeviceRecord): number => Math.max(Math.floor(now() / 1000), d.min_credential_iat ?? 0) + 1;
   /** 已登记、未吊销的设备公钥（设备签名请求核验用）。 */
   const devicePub = (tid: string, deviceId: string): string | null => {
     const d = tenants.get(tid)?.devices.get(deviceId);
@@ -1923,11 +1933,15 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     syncDepartedAll();
     const departedMembers: NonNullable<GatewayFeedBody["departed_members"]> = [];
     const revokedDevices: GatewayFeedBody["revoked_devices"] = [];
+    const credentialCutoffs: NonNullable<GatewayFeedBody["device_credential_cutoffs"]> = [];
     const revokedSeats: string[] = [];
     const matters: GatewayFeedBody["matters"] = [];
     const policies: GatewayFeedBody["policies"] = [];
     for (const t of tenants.values()) {
-      for (const d of t.devices.values()) if (d.revoked_at) revokedDevices.push({ tid: t.tid, device_id: d.cert.deviceId });
+      for (const d of t.devices.values()) {
+        if (d.revoked_at) revokedDevices.push({ tid: t.tid, device_id: d.cert.deviceId });
+        else if (d.min_credential_iat) credentialCutoffs.push({ tid: t.tid, device_id: d.cert.deviceId, min_iat: d.min_credential_iat });
+      }
       for (const id of t.preRevoked.keys()) revokedDevices.push({ tid: t.tid, device_id: id });
       for (const s of t.seatsByUser.values()) if (s.revoked_at) revokedSeats.push(s.sid);
       for (const sid of t.retired_seats ?? []) revokedSeats.push(sid);
@@ -1945,7 +1959,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         share_relay: pol.share_relay === "allow" ? "allow" : "deny",
       });
     }
-    return { version: feedVersion, issued_at: iso(), revoked_devices: revokedDevices, revoked_seats: revokedSeats, matters, policies, suspended_devices: suspendedDevices(), departed_members: departedMembers };
+    return { version: feedVersion, issued_at: iso(), revoked_devices: revokedDevices, revoked_seats: revokedSeats, matters, policies, suspended_devices: suspendedDevices(), device_credential_cutoffs: credentialCutoffs, departed_members: departedMembers };
   };
 
   // ═══ 第 44 批：账号、会话、设备、路由、用量入账、告警 ═══
@@ -2172,6 +2186,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const ACCOUNT_DEVICE_CERT_DAYS = 365;
   /** 签名者有没有账号设备签发钥（没有 = 个人账号新电脑仍走批准）。 */
   const accountCa = () => (signer.issueAccountDeviceCert ? (signer.publicKeys().account_device_ca ?? null) : null);
+  const deviceRecoveryCa = () => o.deviceCredentialRecovery === false ? null : accountCa();
   /** 个人租户：标记为 true 且眼下仍是个人形状；形状不再成立（多了成员、发了成员邀请）即永久转回 false（恢复批准流程）。 */
   // 第 72 批（D-305）：personalOf 不再按形状翻转——只读显式的 kind（personalShape 只在存量定型时用一次）
   const personalOf = (t: TenantRecord): boolean => kindOf(t) === "personal";
@@ -5444,6 +5459,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 第 72 批（契约 §2.1）：上面认证的是人（主账号）；进入哪个工作空间按 pickWorkspace（只有一个工作空间时与原来完全相同）
       const person = a;
       a = pickWorkspace(person, dev);
+      // 恢复时设备可能验不过，以登录者本人有效的工作空间成员关系选择目标。
+      if (!dev && b.recovery_workspace && typeof b.recovery_workspace === "object") {
+        const { tid, member_slug } = b.recovery_workspace as Record<string, unknown>;
+        const target = typeof tid === "string" && typeof member_slug === "string" ? accountOfMember(tid, `usr_${tid.slice(4)}_${member_slug}`) : undefined;
+        if (target && target.tid === tid && target.member_slug === member_slug && target.status === "active" && samePerson(person, target) && tenants.has(target.tid)) a = target;
+      }
       // 第 56 批（真实流程验收查出的死路）：凭邀请码注册的账号绑在那份邀请的成员编号上；管理员拒绝了那次申请、重新发邀请后，
       // 新邀请是另一个成员编号——获批的电脑属于“新成员”，账号还绑着“从未入组的旧成员”，登录报“这台电脑已登记为本所另一位成员”，
       // 而同一个邮箱又不能再注册：这个人永远进不来。改绑条件（全部满足）：同一家律所；账号原来的成员从未入组（没有登记过任何设备、
@@ -5456,7 +5477,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const oldUid = uidOfAccount(a);
         const prefix = `usr_${t.tid.slice(4)}_`;
         const neverJoined = ![...t.devices.values()].some((d) => d.cert.memberId === oldUid) && !t.seatsByUser.has(oldUid);
-        if (t.devices.has(dev.cert.deviceId) && dev.cert.memberId.startsWith(prefix) && neverJoined && !accountOfMember(t.tid, dev.cert.memberId) && dev.cert.role === a.role) {
+        if (t.devices.get(dev.cert.deviceId) === dev && dev.cert.memberId.startsWith(prefix) && neverJoined && !accountOfMember(t.tid, dev.cert.memberId) && dev.cert.role === a.role) {
           const slug = dev.cert.memberId.slice(prefix.length);
           accountByMember.delete(memberKey(t.tid, oldUid));
           a.member_slug = slug;
@@ -5469,7 +5490,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 第 68 批（V42，D-294）：取消“一台电脑只许一位成员”——签名的设备不是这个账号的（同一台电脑上另一个账号的档案在签名）时，
       // 不再拒绝登录（原 409 device_mismatch），当作没有设备：会话不绑它、onboarding 按这个账号自己的设备策略给出；
       // 这台电脑上若已有这个账号的档案，由客户端打开那个档案（会话在那个档案第一次同步时绑定它自己的设备）
-      const own = dev && tenants.get(a.tid)!.devices.has(dev.cert.deviceId) && dev.cert.memberId === uidOfAccount(a) ? dev : null;
+      const own = dev && tenants.get(a.tid)!.devices.get(dev.cert.deviceId) === dev && dev.cert.memberId === uidOfAccount(a) ? dev : null;
       a.failed = { count: 0, first_at: null, locked_until: null };
       a.last_login_at = iso();
       if (person !== a) {
@@ -5484,6 +5505,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 第 71 批（D-298）：已登记的电脑只在有名额时（ready）才把会话绑上它；同时登录已满时会话先不绑，由本人选一台退出登录后经 /v1/auth/onboarding 再绑。
       // 判定与绑定在同一段同步代码里（控制面单进程），两台电脑同时登录不会都占上最后一个名额
       const { token, rec } = newSession(a, kind, own && onb.state === "ready" ? own.cert.deviceId : null, b.client);
+      if (kind === "desktop" && byPhone) rec.device_recovery = null;
       // 第 68 批（安全复核 C-2）：电脑数已满时给这次会话一张一次性票据（只这一种情况）：凭它免密让一台退出登录或移除一台。第 71 批：已登记的电脑重新登录满额时同样给
       if (onb.state === "device_limit" && kind === "desktop") rec.limit_unbind = 1;
       // 第 66 批（V40）：最近登录（“登录过的电脑”、短时多地判断）
@@ -5701,12 +5723,92 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (now() - Date.parse(s.created_at) > AUTO_ENROLL_FRESH_MS) throw new CpError(401, "session_not_fresh", "登录已超过 10 分钟：请重新登录后再登记这台电脑");
       // 第 71 批（D-298）：已登记的电脑在“同时登录已满”时选一台退出登录后，带本机设备签名再取一次——有名额即 ready 并在这里把会话绑上它
       const dev = await optionalDevice(req, path, raw);
-      const own = dev && tenantOf(a.tid).devices.has(dev.cert.deviceId) && dev.cert.memberId === uidOfAccount(a) ? dev : null;
+      const own = dev && tenantOf(a.tid).devices.get(dev.cert.deviceId) === dev && dev.cert.memberId === uidOfAccount(a) ? dev : null;
       const onb = onboardingOf(a, own, true);
       if (own && onb.state === "ready") bindSession(s, own.cert.deviceId);
       // 仍满（让出 / 移除之后又被别的电脑占上）：再给一张一次性票据
       s.limit_unbind = onb.state === "device_limit" ? 1 : 0;
       return send(res, 200, { ok: true, kind: "member", session: { sid: s.sid, kind: s.kind, idle_expires_at: s.idle_expires_at }, account: viewOf(a), onboarding: { ...onb, ...guideOf(a) }, ...workspaceFields(a) });
+    }
+    if (method === "POST" && p === "/v1/auth/devices/recover") {
+      if (!authAllowed(sourceOf(req), "device_recovery", 20)) throw new CpError(429, "rate_limited", "尝试过于频繁，请稍后再试");
+      const b = parseJson(raw);
+      const deviceId = typeof b.device_id === "string" ? b.device_id : "";
+      const signPub = typeof b.sign_pub === "string" ? b.sign_pub : "";
+      const encPub = typeof b.enc_pub === "string" ? b.enc_pub : "";
+      const proof = typeof b.proof === "string" ? b.proof : "";
+      const t = tenantOf(a.tid);
+      const ca = deviceRecoveryCa();
+      const root = t.root_public_key_pem;
+      const bundle = t.firm_bundle;
+      if (!personalOf(t) || !personalShape(t) || !ca || !root || !bundle || (t.account_device_ca && t.account_device_ca.public_key_pem !== ca.public_key_pem)) {
+        throw new CpError(409, "device_recovery_unavailable", "这个工作空间需要管理员协助恢复电脑授权");
+      }
+      const checkSession = () => {
+        const current = sessionOf(req, true)!;
+        const age = now() - Date.parse(s.created_at);
+        if (current.s !== s || current.a !== a || s.kind !== "desktop" || s.device_recovery === undefined || !(age >= 0 && age <= DEVICE_REVERIFY_WINDOW_MS)) {
+          throw new CpError(403, "device_recovery_sms_required", "请用绑定手机号接收验证码后重新登录，再恢复这台电脑");
+        }
+        if (s.device_reverified || (s.device_id && s.device_id !== deviceId) || (s.device_recovery && s.device_recovery.device_id !== deviceId)) {
+          throw new CpError(409, "session_not_enrollable", "本次登录已关联电脑或使用过换证授权，请重新登录");
+        }
+      };
+      checkSession();
+      const existing = DEVICE_ID_PATTERN.test(deviceId) ? t.devices.get(deviceId) : undefined;
+      if (!existing || existing.cert.memberId !== uidOfAccount(a)) throw new CpError(404, "device_unknown", "这个账号没有登记这台电脑");
+      if (existing.revoked_at || t.preRevoked.has(deviceId)) throw new CpError(403, "device_revoked", "这台电脑已被移除，不能恢复原设备授权");
+      const alg = signAlgOfPublicKey(signPub);
+      let encOk = false;
+      try { encOk = createPublicKey(encPub).asymmetricKeyType === "x25519"; } catch { /* 无法解析的公钥 */ }
+      if (!alg || !encOk) throw new CpError(400, "device_keys_invalid", "设备公钥不合格");
+      if (!verifyBytes(signPub, deviceRecoveryProofBytes({ tid: t.tid, aid: a.aid, sid: s.sid, deviceId, signPublicKeyPem: signPub, encPublicKeyPem: encPub }), proof)) {
+        throw new CpError(400, "proof_invalid", "设备签名密钥的持有证明无效");
+      }
+      const response = (cert: DeviceCertificate) => seal("kwl-device-enroll", { tid: t.tid, issued_at: cert.issuedAt, device_id: deviceId, cert, root_public_key_pem: root, firm_bundle: bundle, ca: { kid: ca.kid, public_key_pem: ca.public_key_pem }, rotated: [] });
+      if (s.device_recovery) {
+        if (existing.cert.certId !== s.device_recovery.cert_id || existing.cert.signPublicKeyPem !== signPub || existing.cert.encPublicKeyPem !== encPub) {
+          throw new CpError(409, "session_not_enrollable", "这次登录的恢复授权已使用，请重新登录");
+        }
+        const envelope = await response(existing.cert);
+        checkSession();
+        if (t.devices.get(deviceId) !== existing || existing.revoked_at || t.preRevoked.has(deviceId)) throw new CpError(409, "device_recovery_changed", "电脑授权状态已变化，请重新登录");
+        return sendRaw(res, 200, envelope);
+      }
+      const checkRoom = () => {
+        const deviceLimit = onboardingOf(a, existing);
+        if (deviceLimit.state !== "device_limit") return;
+        s.limit_unbind = 1;
+        persistNow();
+        throw new CpError(409, "device_limit", "这个账号同时登录的电脑已达上限，请选一台退出登录", deviceLimit);
+      };
+      checkRoom();
+      if (enrollingAccounts.has(a.aid)) throw new CpError(409, "enroll_in_progress", "这个账号正在登记或恢复电脑，请稍后重试");
+      const at = now();
+      const previousCert = existing.cert;
+      enrollingAccounts.add(a.aid);
+      try {
+        const cert = await signer.issueAccountDeviceCert!({ certId: newId("cert"), memberId: uidOfAccount(a), deviceId, role: a.role, signPublicKeyPem: signPub, encPublicKeyPem: encPub, issuedAt: iso(at), expiresAt: iso(at + ACCOUNT_DEVICE_CERT_DAYS * DAY_MS), issuer: "account_ca", ...(alg !== "ed25519" ? { signAlg: alg } : {}) }, at);
+        const envelope = await response(cert);
+        // 等待签发期间可能移除设备、停用账号、切换团队模式或占走名额。重新校验和状态提交之间没有异步调用。
+        checkSession();
+        const currentCa = deviceRecoveryCa();
+        if (!personalOf(t) || !personalShape(t) || t.root_public_key_pem !== root || t.firm_bundle !== bundle || currentCa?.public_key_pem !== ca.public_key_pem || (t.account_device_ca && t.account_device_ca.public_key_pem !== ca.public_key_pem) || t.devices.get(deviceId) !== existing || existing.cert !== previousCert || existing.revoked_at || t.preRevoked.has(deviceId)) {
+          throw new CpError(409, "device_recovery_changed", "电脑授权状态已变化，请重新登录");
+        }
+        checkRoom();
+        if (!t.account_device_ca) t.account_device_ca = { ...ca, since: iso(at) };
+        t.devices.set(deviceId, { ...existing, cert, min_credential_iat: credentialCutoff(existing) });
+        t.directoryVersion += 1;
+        bindSession(s, deviceId);
+        s.device_recovery = { device_id: deviceId, cert_id: cert.certId };
+        s.limit_unbind = 0;
+        auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "account", id: a.aid }, action: "device.credential_recover", target: deviceId, detail: { sign_key_changed: previousCert.signPublicKeyPem === signPub ? 0 : 1, enc_key_changed: previousCert.encPublicKeyPem === encPub ? 0 : 1 } }, written: false });
+        addAlert({ kind: "device_flag", level: "warn", tid: t.tid, aid: a.aid, provider: null, pct: null, message: `电脑 ${deviceId} 的云端设备凭据已在短信重新验证后换发。若非本人操作，请移除该设备并联系支持。` });
+        return send(res, 200, envelope);
+      } finally {
+        enrollingAccounts.delete(a.aid);
+      }
     }
     if (method === "POST" && p === "/v1/auth/devices/enroll") {
       const b = parseJson(raw);
@@ -5863,7 +5965,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 74 批（v1.9.0，D-313）：features 追加 departed_members（签名设备目录与网关订阅带离开团队的成员）
     if (method === "GET" && p === "/v1/meta") {
       const pol = registrationPolicy();
-      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
+      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), ...(deviceRecoveryCa() ? ["device_credential_recovery"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
     }
     if (p.startsWith("/v1/me/") || p.startsWith("/v1/firm/") || p === "/v1/workspace/upgrade" || p.startsWith("/v1/team/") || p.startsWith("/v1/teams/")) return memberRoute(req, res, method, path, p, url, raw);
 
@@ -5909,7 +6011,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (!cert || typeof cert !== "object") throw new CpError(400, "cert_missing", "缺少设备证书");
       // 第 66 批（V40，D-292）：律所根签发，或（登记过账号设备签发钥的租户）控制面签的账号设备证书
       const cv = verifyDeviceCertificateAny(cert, certAnchorsOf(t), new Date(now()));
-      if (!cv.ok) throw new CpError(400, "cert_invalid", "设备证书未由本所律所根签发或已过期");
+      if (!cv.ok) throw new CpError(400, "cert_invalid", "设备证书未通过云端验证", { certificate_reason: cv.code });
       const v = verifyDeviceRequest(req.headers, { method, path, body: raw }, { publicKeyFor: (rt, rd) => (rt === tid && rd === cert.deviceId ? cert.signPublicKeyPem : null), now: now(), seenNonce });
       // 时钟偏差同样附控制面当前时间（复核 S6-C02：每次同步第一步就是登记）
       if (!v.ok) throw new CpError(401, v.reason, "登记请求的设备签名无效", v.reason === "device_auth_stale" ? { server_time: iso() } : undefined);
@@ -5924,6 +6026,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const body: DeviceRevocationNotice = { tid: t.tid, device_id: cert.deviceId, revoked_at: revokedAt };
         throw new CpError(403, "device_revoked", "设备已吊销", { notice: await seal("kwl-device-revoked", body) });
       }
+      if (existing && existing.cert.memberId !== cert.memberId) throw new CpError(409, "device_key_conflict", "本设备编号已属于另一位成员");
       // 第 72 批（U-2）：已确认可接收团队共享事项（设备记录是律所根签的证书）的电脑，不再接受它旧的账号签发钥证书——不降级、不覆盖
       if (existing && certIssuerOf(existing.cert) === "firm_root" && cv.issuer === "account_ca") throw new CpError(409, "device_cert_superseded", "这台电脑的证书已由律所根换发：请重新启动客户端取回新证书");
       // 第 75 批（V49，A1）：同一编号换钥须经本人重新验证。原来证书链得上锚、签名用证书自带公钥核过就覆盖目录——另一个持有律所根、
@@ -5946,19 +6049,27 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           !!me &&
           me.a.tid === t.tid &&
           uidOfAccount(me.a) === cert.memberId &&
-          existing!.cert.memberId === cert.memberId &&
           (!me.s.device_id || me.s.device_id === cert.deviceId) &&
+          !me.s.device_recovery && !me.s.device_reverified &&
           me.s.kind === "desktop" &&
-          now() - Date.parse(me.s.created_at) <= DEVICE_REVERIFY_WINDOW_MS;
+          now() - Date.parse(me.s.created_at) >= 0 && now() - Date.parse(me.s.created_at) <= DEVICE_REVERIFY_WINDOW_MS;
         if (!fresh) throw new CpError(409, "device_key_conflict", "云端登记的这台电脑的密钥与本机不同：请在这台电脑上用手机验证码重新验证", { reverify_required: true });
+        const room = onboardingOf(me!.a, existing!);
+        if (room.state === "device_limit") {
+          me!.s.limit_unbind = 1;
+          persistNow();
+          throw new CpError(409, "device_limit", "这个账号同时登录的电脑已达上限，请选一台退出登录", room);
+        }
+        me!.s.device_reverified = true;
         const ctx = auditCtx.get(res);
         if (ctx) ctx.extra = [...(ctx.extra ?? []), { tid: t.tid, actor: { kind: "account" as const, id: me!.a.aid }, action: "device.rekey", target: cert.deviceId }];
         addAlert({ kind: "device_flag", level: "warn", tid: t.tid, aid: me!.a.aid, provider: null, pct: null, message: `${emailOf(me!.a) ?? me!.a.name} 在电脑 ${cert.deviceId} 上重新验证后，云端登记的这台电脑的密钥已换成这台电脑的；不是本人操作请立即修改密码并联系客服` });
       }
       const changed = !existing || existing.cert.signature !== cert.signature;
       if (changed) {
-        t.devices.set(cert.deviceId, { cert, registered_at: iso(), revoked_at: null });
+        t.devices.set(cert.deviceId, existing ? { ...existing, cert, ...(keyChanged ? { min_credential_iat: credentialCutoff(existing) } : {}) } : { cert, registered_at: iso(), revoked_at: null });
         t.directoryVersion += 1;
+        if (keyChanged) feedVersion += 1;
       }
       // 客户端版本（v9.3 P3）：只记版本号与日期；版本变了或换了一天才改写（每台设备每天至多一次写入）。
       // 没报版本（第 16 批之前的客户端）也记报到日期，版本记为 legacy——统计只数 30 天内报到的（复核 RB16B-22）

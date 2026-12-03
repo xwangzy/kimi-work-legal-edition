@@ -74,21 +74,22 @@ export function issueDeviceCertificate(rootPrivateKeyPem: string, input: DeviceC
   return { ...body, signature };
 }
 
-export type VerifyResult = { ok: true } | { ok: false; reason: string };
+export type DeviceCertificateFailure = "invalid_fields" | "signature_missing" | "signature_mismatch" | "expired";
+export type VerifyResult = { ok: true } | { ok: false; reason: string; code: DeviceCertificateFailure };
 
 /** 验签 + 字段完整性 + expiresAt 未过（now 可注入便于测试）。不做吊销检查。 */
 export function verifyDeviceCertificate(cert: DeviceCertificate, rootPublicKeyPem: string, now: Date = new Date()): VerifyResult {
   const fieldProblem = checkCertificateFields(cert);
-  if (fieldProblem) return { ok: false, reason: fieldProblem };
-  if (typeof cert.signature !== "string" || cert.signature.length === 0) return { ok: false, reason: "缺少 signature 字段" };
+  if (fieldProblem) return { ok: false, reason: fieldProblem, code: "invalid_fields" };
+  if (typeof cert.signature !== "string" || cert.signature.length === 0) return { ok: false, reason: "缺少 signature 字段", code: "signature_missing" };
 
   const { signature, ...unsigned } = cert;
   // 根签名（Ed25519）经同一分派核验；格式异常一律按无效
   const valid = verifyBytes(rootPublicKeyPem, Buffer.from(canonicalJson(unsigned), "utf8"), signature);
-  if (!valid) return { ok: false, reason: "签名无效：证书字段与律所根密钥签名不符" };
+  if (!valid) return { ok: false, reason: "签名无效：证书字段与律所根密钥签名不符", code: "signature_mismatch" };
 
   const expiresAt = Date.parse(cert.expiresAt);
-  if (expiresAt <= now.getTime()) return { ok: false, reason: `证书已过有效期（expiresAt=${cert.expiresAt}）` };
+  if (expiresAt <= now.getTime()) return { ok: false, reason: `证书已过有效期（expiresAt=${cert.expiresAt}）`, code: "expired" };
   return { ok: true };
 }
 

@@ -241,7 +241,7 @@ export interface RelayApiOptions {
    * 吊销集与律所策略（share_relay）；生产形态必须提供。
    * 第 74 批（D-315）：另读离开团队的成员（departedMember，订阅不新鲜时为 false）与订阅新鲜度（fresh）——只用于开放“接手控制”；没有实现即不开放。
    */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "shareRelayAllowed" | "departedMember" | "fresh"> & { refresh?: () => Promise<void> };
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "shareRelayAllowed" | "departedMember" | "fresh"> & { refresh?: () => Promise<void> };
   /** 测试与开发形态：不经订阅、直接认定律所允许（生产禁用）。 */
   allowAllTenants?: boolean;
   tenantMaxBytes?: number;
@@ -870,6 +870,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     if (typeof x.tid !== "string" || typeof x.dev !== "string" || typeof x.uid !== "string" || typeof x.sid !== "string") throw new HttpError(401, "credential_invalid");
     if (!TENANT_RE.test(c.tid) || !DEVICE_ID_RE.test(c.dev) || !MEMBER_ID_RE.test(c.uid)) throw new HttpError(401, "credential_invalid");
     if (revoked(c.tid, c.dev) || o.feed?.revokedSeat(c.sid)) throw new HttpError(401, "credential_revoked");
+    if (o.feed?.staleDeviceCredential?.(c.tid, c.dev, c.iat)) throw new HttpError(401, "credential_rotated");
     return c;
   };
   /** 律所策略二次核对（订阅里没有或过旧 → 刷新一次再判）。 */

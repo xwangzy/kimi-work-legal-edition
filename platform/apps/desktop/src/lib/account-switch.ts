@@ -12,7 +12,7 @@ export function profileMark(st: { profile?: { id?: string | null } | null; onboa
 }
 
 /** 登录（或就地移除电脑后继续）的答复是不是“已切换到别的账号”。纯函数。 */
-export function isSwitchResult(r: unknown): r is { switched: true; enrolling?: boolean; account?: { name?: string; email?: string } } {
+export function isSwitchResult(r: unknown): r is { switched: true; enrolling?: boolean; profile_id?: string; account?: { name?: string; email?: string } } {
   return !!r && typeof r === "object" && ((r as { switched?: unknown }).switched === true || (r as { next?: unknown }).next === "switch");
 }
 

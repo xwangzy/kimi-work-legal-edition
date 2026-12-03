@@ -5,7 +5,7 @@
 #   → 等管理员在自己电脑上核对入组核对码并批准 → 与管理员电脑上的本所识别码逐位比对 → 检测连接 → 问答（真实模型）
 #   → 合同审查 + 建议修订稿（真实模型、Agent 编排、本机法规库与检索）→ 经系统“另存为”对话框导出 Word/Excel 并核对修订痕迹
 #   → 套餐与用量页 → 防火墙封住云端地址演练断网（检测连接与问答都应如实报错）→ 解封恢复 → 关闭 → 静默卸载并核对清理
-#   → 证据（截图、日志、导出的成果）作为构件上传，安装包回传到同一预发布。
+#   → 登录后的证据保存在单独的 QA 草稿。通过完整联调的候选安装包可回传到发行草稿。
 # 不做的事：不注入模拟数据、不用 --trial、不在安装包里放任何密钥；律师账号密码在运行器上随机生成、只进屏蔽过的环境变量。
 # 第 60 批（域名云端、正式包）：release.json 未标 test_build 时按正式发布构建——内容包用 Mac 上以生产内容签名密钥签好的
 #   kwl-signed-content.tar.gz（同一预发布，按 content_bundle_sha256 核对；私钥不进 CI），--prebuilt-content --unsigned-release
@@ -17,25 +17,28 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "预发布标签（其中有 release.json；构建出的 EXE 也回传到这里）"
+        description: "发行标签（其中有 release.json；回传 EXE 时该发行须为未发布的草稿）"
         required: true
+      qa_relay_tag:
+        description: "带登录联调专用的未发布 QA 草稿标签（qa-*）。用于转交验证码、核对码和保存内部证据，始终保持未发布。"
+        default: ""
       release_json_sha256:
         description: "release.json 的 sha256（核对后才构建）"
         required: true
       entry:
-        description: "第 63 批：怎么进入——register＝注册新账号（下面的邀请码 / 手机号按云端策略）；login-sms＝已有账号在这台新电脑上用手机号验证码登录（账号新电脑入组：要给 firm_code，管理员在自己电脑上核对入组核对码后批准）；第 69 批 install-only＝不登录：构建、安装、启动、核对登录 / 注册页按线上策略出现并截图、断网、卸载、回传 EXE（不需要手机号）"
+        description: "register＝注册新账号；login-sms＝已有账号用验证码登录；install-only＝构建、安装、核对未登录首屏与卸载，仅生成候选构件"
         type: choice
         options: [register, login-sms, install-only]
         default: register
       relogin_sms:
-        description: "第 63 批：检测连接与问答之后退出登录，再用手机号验证码就地登录（要给 phone；第二条验证码作为预发布附件 sms-<运行编号>-relogin.txt 上传）"
+        description: "退出后用手机号验证码就地登录（要给 phone；验证码作为 QA 草稿附件 sms-<运行编号>-relogin.txt 转交）"
         type: boolean
         default: false
       invite_code:
         description: "律所管理员在“设置 → 管理 → 成员”生成的邀请码（36 位，只能用一次）；第 62 批起可留空＝开放注册（自助开通试用律所，不等管理员批准）"
         default: ""
       phone:
-        description: "第 62 批：云端要求手机号验证时填收码手机号（作业里屏蔽）；收到验证码后由人把它作为预发布附件 sms-<运行编号>.txt 上传，驱动按发码时间读取"
+        description: "专用验收账号的收码手机号（作业里屏蔽）；验证码作为 QA 草稿附件 sms-<运行编号>.txt 转交"
         default: ""
       member_name:
         description: "注册时填的姓名：须与管理员发邀请时写的姓名完全一致（116 云端当前版本按注册名回成员姓名，两边不同会被判“在传送中被改动过”；云端修复见第 54 批）"
@@ -57,11 +60,11 @@ on:
         description: "任务卡（scripts/e2e/cards 下的文件名）：contract-review-D2.json（合同审查+修订稿，约 30～60 分钟）或 pleading-L1.json（起草起诉状，约 20 分钟）"
         default: "contract-review-D2.json"
       publish_exe:
-        description: "把构建出的 EXE 与摘要回传到预发布"
+        description: "完整验收通过后，把候选 EXE 和摘要回传到发行草稿"
         type: boolean
-        default: true
+        default: false
       team_invite_code:
-        description: "第 74 批：团队共享两机验收——Mac 上团队负责人“设置 → 团队 → 邀请成员”生成的 16 位团队邀请码（作业里屏蔽）；给了才跑团队步骤（加入团队、申请接收团队共享事项并把核对码作为预发布附件 team-check-<运行编号>.txt 上传、等确认、等事项、核真名、签发、加材料）。方案见 V48 研究记录 16"
+        description: "两位测试账号的团队共享联调所需的团队邀请码（会在作业里屏蔽）；核对码通过专用 QA 草稿转交"
         default: ""
       team_mode:
         description: "第 74 批：团队共享两机验收的形态——colleague＝两个账号（Mac 负责人邀请 Windows 同事，要 team_invite_code）；same_account＝同一账号两台电脑（Mac 是这个账号的团队负责人且持律所根，Windows 是同一账号的另一台电脑：不要邀请码，复核交给本人、在这台以同一人签发）"
@@ -94,6 +97,7 @@ env:
   KWL_CDP_PORT: "9222"
   # 第 74 批：团队共享形态（ui.mjs 的 team-* 阶段按它分支；输入只经 env 进入脚本）
   KWL_TEAM_MODE: ${{ inputs.team_mode }}
+  QA_TAG: ${{ inputs.qa_relay_tag }}
   PW_CORE: C:\kwl-e2e\pw
 
 jobs:
@@ -112,6 +116,25 @@ jobs:
           node-version: 26.8.1
           cache: npm
           cache-dependency-path: package-lock.json
+      - name: 核对证据访问范围与回传条件
+        id: qa_scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          ENTRY: ${{ inputs.entry }}
+          RETURN_EXE: ${{ inputs.publish_exe }}
+          RUN_TASK: ${{ inputs.run_task }}
+          RELOGIN: ${{ inputs.relogin_sms && inputs.phone != '' }}
+          TEAM_COLLEAGUE: ${{ inputs.team_mode == 'colleague' && inputs.team_invite_code != '' }}
+        run: |
+          if [ "$ENTRY" != install-only ]; then
+            [[ "$QA_TAG" =~ ^qa-[a-zA-Z0-9._-]+$ && "$QA_TAG" != "$TAG" ]] || { echo "为登录联调提供单独的 qa-* 草稿标签"; exit 1; }
+            [ "$(gh release view "$QA_TAG" --json isDraft --jq .isDraft)" = true ] || { echo "QA 草稿必须处于未发布状态"; exit 1; }
+          fi
+          if [ "$RETURN_EXE" = true ]; then
+            [[ "$ENTRY" != install-only && "$RUN_TASK" = true && "$RELOGIN" = true && "$TEAM_COLLEAGUE" = true ]] || { echo "回传需要真实登录、验证码重登、真实任务和两个账号的团队共享验证"; exit 1; }
+            [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "候选 EXE 只能回传至未发布的发行草稿"; exit 1; }
+          fi
       - name: 下载缓存（OCR 模型与 Windows 随包运行时；取出后仍按脚本里的摘要逐个核验）
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -268,24 +291,25 @@ jobs:
           KWL_CODE: ${{ inputs.invite_code }}
           KWL_NAME: ${{ inputs.member_name }}
           KWL_PHONE: ${{ inputs.phone }}
-          KWL_SMS_RELAY: gh-release:${{ github.repository }}:${{ inputs.release_tag }}:sms-${{ github.run_id }}.txt
+          KWL_SMS_RELAY: gh-release:${{ github.repository }}:${{ inputs.qa_relay_tag }}:sms-${{ github.run_id }}.txt
           GITHUB_TOKEN: ${{ github.token }}
           ENTRY: ${{ inputs.entry }}
         run: node scripts/e2e/ui.mjs "$ENTRY"
-      # 作业日志要等作业结束才能下载：入组核对码与“等待批准”截图立即作为构件传出，管理员在自己电脑上与之逐位比对后再批准
-      - name: 传出入组核对码（供管理员比对）
-        # 只有成员邀请码（36 位，要管理员批准）才走这两步；12 位注册邀请码与开放注册直接进入
-        if: inputs.firm_code != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: enroll-check-code
-          path: |
-            C:\kwl-e2e\out\check-code.txt
-            C:\kwl-e2e\out\02-等待管理员批准.png
-          retention-days: 3
+      - name: 经 QA 草稿传出入组核对码（供管理员比对）
+        if: inputs.entry != 'install-only' && inputs.firm_code != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          if ((gh release view $env:QA_TAG --json isDraft --jq .isDraft) -ne 'true') { throw "QA 草稿必须处于未发布状态" }
+          $f = Join-Path $env:RUNNER_TEMP "enroll-check-$env:GITHUB_RUN_ID.txt"
+          Move-Item (Join-Path $env:KWL_E2E_OUT "check-code.txt") $f -Force
+          gh release upload $env:QA_TAG $f --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item $f -Force
       - name: 等管理员批准并逐位比对本所识别码
         # 只有成员邀请码（36 位，要管理员批准）才走这两步；12 位注册邀请码与开放注册直接进入
-        if: inputs.firm_code != ''
+        if: inputs.entry != 'install-only' && inputs.firm_code != ''
         env:
           KWL_FIRM_CODE: ${{ inputs.firm_code }}
           WAIT_MIN: ${{ inputs.approval_wait_min }}
@@ -304,7 +328,7 @@ jobs:
           Get-ChildItem $logs | Format-Table Name, Length | Out-String | Write-Output
           exit 0
       - name: 上传批准后现场
-        if: always()
+        if: always() && inputs.entry == 'install-only'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-e2e-evidence-early
@@ -314,7 +338,7 @@ jobs:
         if: inputs.entry != 'install-only'
         run: node scripts/e2e/ui.mjs diagnose expect-ok
       # 第 74 批（V48 D6）：团队共享两机验收（Windows 是成员，Mac 是团队负责人；方案 V48 研究记录 16）。放在双端截图之前，截图里就有团队页与事项成员。
-      # 每步 continue-on-error：没过的写出可读原因（state.json 的 team.steps、失败截图），不依赖它的步骤照常跑；最后“团队共享验收结论”汇总，没全过则作业标红（EXE 照常回传）。
+      # 团队步骤让独立诊断继续跑；团队报告统一判定是否可以回传候选包。
       - name: 团队共享：凭团队邀请码加入团队（same_account：账号本身就在团队空间，只核对）
         id: team_join
         if: (inputs.team_invite_code != '' || inputs.team_mode == 'same_account') && inputs.entry != 'install-only'
@@ -323,7 +347,7 @@ jobs:
         env:
           KWL_TEAM_INVITE: ${{ inputs.team_invite_code }}
         run: node scripts/e2e/ui.mjs team-join
-      - name: 团队共享：申请接收团队共享事项（12 位核对码作为预发布附件上传，供 Mac 逐位核对）
+      - name: 团队共享：申请接收团队共享事项（核对码通过 QA 草稿转交）
         id: team_req
         if: steps.team_join.outcome == 'success'
         continue-on-error: true
@@ -331,14 +355,15 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
         run: |
           node scripts/e2e/ui.mjs team-share-request
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          # 只是比对码（不是凭据），但不进日志正文；上传后从证据目录移走
+          $source = Join-Path $env:KWL_E2E_OUT "team-check-code.txt"
+          if (-not (Test-Path $source)) { exit 0 }  # 这台电脑已核对，无新的号码
+          if ((gh release view $env:QA_TAG --json isDraft --jq .isDraft) -ne 'true') { throw "QA 草稿必须处于未发布状态" }
           $f = Join-Path $env:RUNNER_TEMP "team-check-$env:GITHUB_RUN_ID.txt"
-          Move-Item (Join-Path $env:KWL_E2E_OUT "team-check-code.txt") $f -Force
-          gh release upload $env:TAG $f --clobber
+          Move-Item $source $f -Force
+          gh release upload $env:QA_TAG $f --clobber
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Remove-Item $f -Force
           Write-Output "已上传 team-check-$env:GITHUB_RUN_ID.txt：请在 Mac 上运行 mac-peer.mjs（team-confirm-share）核对确认"
@@ -475,7 +500,7 @@ jobs:
         if: (inputs.relogin_sms && inputs.phone != '') && inputs.entry != 'install-only'
         env:
           KWL_PHONE: ${{ inputs.phone }}
-          KWL_SMS_RELAY_LOGIN: gh-release:${{ github.repository }}:${{ inputs.release_tag }}:sms-${{ github.run_id }}-relogin.txt
+          KWL_SMS_RELAY_LOGIN: gh-release:${{ github.repository }}:${{ inputs.qa_relay_tag }}:sms-${{ github.run_id }}-relogin.txt
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           node scripts/e2e/ui.mjs logout
@@ -498,7 +523,7 @@ jobs:
       - name: 套餐与用量
         if: (always() && env.KWL_APP != '') && inputs.entry != 'install-only'
         timeout-minutes: 5
-        run: node scripts/e2e/ui.mjs usage || true
+        run: node scripts/e2e/ui.mjs usage
       - name: 断网演练（防火墙封住云端地址）
         if: (always() && env.KWL_APP != '') && inputs.entry != 'install-only'
         timeout-minutes: 15
@@ -508,27 +533,29 @@ jobs:
           $before | Format-Table | Out-String | Write-Output
           Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled True
           New-NetFirewallRule -DisplayName "kwl-e2e-block-cloud" -Direction Outbound -RemoteAddress ($env:KWL_CLOUD_IPS -split ',') -Action Block | Out-Null
-          $t = Test-NetConnection $env:KWL_CLOUD_HOST -Port 8443 -WarningAction SilentlyContinue
-          Write-Output "封锁后 TCP 8443 可达：$($t.TcpTestSucceeded)"
-          node scripts/e2e/ui.mjs diagnose expect-fail
-          $diag = $LASTEXITCODE
-          # 断网时问答最多等 5 分钟（闸门模型通道首字节看门狗 180 秒），不论结果都截图（第 54 批：上一轮在这里一直等到步骤超时）
-          $env:KWL_QA_TIMEOUT_MIN = "5"
-          node scripts/e2e/ui.mjs qa "断网时提问：请简述合同解除的法定事由。"
-          node scripts/e2e/ui.mjs shot 20-断网时问答
-          Remove-Item Env:KWL_QA_TIMEOUT_MIN
-          Remove-NetFirewallRule -DisplayName "kwl-e2e-block-cloud"
-          foreach ($p in $before) { Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled }
+          try {
+            $t = Test-NetConnection $env:KWL_CLOUD_HOST -Port 8443 -WarningAction SilentlyContinue
+            Write-Output "封锁后 TCP 8443 可达：$($t.TcpTestSucceeded)"
+            node scripts/e2e/ui.mjs diagnose expect-fail
+            $diag = $LASTEXITCODE
+            $env:KWL_QA_TIMEOUT_MIN = "5"
+            node scripts/e2e/ui.mjs qa "断网时提问：请简述合同解除的法定事由。" offline
+            $qa = $LASTEXITCODE
+          } finally {
+            Remove-Item Env:KWL_QA_TIMEOUT_MIN -ErrorAction SilentlyContinue
+            Remove-NetFirewallRule -DisplayName "kwl-e2e-block-cloud"
+            foreach ($p in $before) { Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled }
+          }
           $t2 = Test-NetConnection $env:KWL_CLOUD_HOST -Port 8443 -WarningAction SilentlyContinue
           Write-Output "解封后 TCP 8443 可达：$($t2.TcpTestSucceeded)"
           Start-Sleep -Seconds 5
           node scripts/e2e/ui.mjs diagnose expect-ok
-          if ($diag -ne 0) { throw "断网时检测连接没有如实报错" }
+          if ($diag -ne 0 -or $qa -ne 0 -or $LASTEXITCODE -ne 0) { throw "连接诊断、断网问答或联网恢复未通过" }
       # 0.13.1：登录过的运行结束前在应用里退出登录——运行器用完即毁，不退出的话这台电脑在账号的“登录过的电脑”里一直算已登录（第 74 批两次线上实测都要在 Mac 上手动让它退出）
       - name: 退出登录（验收后清理）
         if: (always() && env.KWL_APP != '') && inputs.entry != 'install-only'
         timeout-minutes: 5
-        run: node scripts/e2e/ui.mjs logout || true
+        run: node scripts/e2e/ui.mjs logout
       - name: 收集本机日志
         if: always() && env.KWL_APP != ''
         timeout-minutes: 3
@@ -549,7 +576,7 @@ jobs:
           Get-Process KimiWorkLegal -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
           Start-Sleep -Seconds 15
           $left = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like "$installDir*" }
-          if ($left) { $left | Format-Table Id, ProcessName, Path | Out-String | Write-Output; $left | Stop-Process -Force; Write-Output "::warning::关闭后仍有残留进程（已强制结束）" }
+          if ($left) { $left | Format-Table Id, ProcessName, Path | Out-String | Write-Output; $left | Stop-Process -Force; throw "关闭后仍有残留进程（已强制结束）" }
           Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*win-save-dialog*" } | Stop-Process -Force -ErrorAction SilentlyContinue
       - name: 静默卸载并核对清理
         if: always() && env.KWL_APP != ''
@@ -572,22 +599,37 @@ jobs:
           $still.GetEnumerator() | ForEach-Object { Write-Output "卸载后仍在 $($_.Key)：$($_.Value)" }
           Write-Output "本机案件数据目录（按设计保留，删除须在应用内按保留期规则操作）：$(Test-Path (Join-Path $env:LOCALAPPDATA 'KimiWorkLegal'))"
           if ($still.Values -contains $true) { throw "卸载没有清理干净" }
-      - name: 回传安装包到预发布
-        if: success() && inputs.publish_exe
+      - name: 团队共享验收结论（汇总 state.json 的 team.steps，写 team-report.json）
+        if: always() && (inputs.team_invite_code != '' || inputs.team_mode == 'same_account') && inputs.entry != 'install-only'
+        run: node scripts/e2e/ui.mjs team-report
+      - name: 核验真实任务完成状态
+        if: always() && inputs.run_task && inputs.entry != 'install-only'
+        run: node scripts/e2e/ui.mjs task-completion
+      - name: 保存登录联调证据并清理一次性转交附件
+        if: always() && steps.qa_scope.outcome == 'success' && inputs.entry != 'install-only'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
+        shell: pwsh
         run: |
-          f=$(ls apps/desktop/release/KimiWorkLegal-Setup-*.exe | head -1)
-          sha256sum "$f" | sed 's#apps/desktop/release/##' > apps/desktop/release/SHA256-windows.txt
-          gh release upload "$TAG" "$f" apps/desktop/release/SHA256-windows.txt --clobber
-      - name: 团队共享验收结论（汇总 state.json 的 team.steps，写 team-report.json）
-        id: team_report
-        if: always() && (inputs.team_invite_code != '' || inputs.team_mode == 'same_account') && inputs.entry != 'install-only'
-        continue-on-error: true
-        run: node scripts/e2e/ui.mjs team-report
+          if ((gh release view $env:QA_TAG --json isDraft --jq .isDraft) -ne 'true') { throw "QA 草稿必须处于未发布状态" }
+          $run = $env:GITHUB_RUN_ID
+          $transfers = @("sms-$run.txt", "sms-$run-relogin.txt", "enroll-check-$run.txt", "team-check-$run.txt")
+          $assets = gh release view $env:QA_TAG --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($asset in $transfers) {
+            if ($assets -contains $asset) {
+              gh release delete-asset $env:QA_TAG $asset --yes
+              if ($LASTEXITCODE -ne 0) { exit 1 }
+            }
+          }
+          $out = @(Get-ChildItem -LiteralPath $env:KWL_E2E_OUT -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('check-code.txt', 'team-check-code.txt', 'team-invite.txt', 'next-save-path.txt') })
+          if (-not $out.Count) { exit 0 }
+          $zip = Join-Path $env:RUNNER_TEMP "windows-e2e-$run-$env:GITHUB_RUN_ATTEMPT.zip"
+          Compress-Archive -LiteralPath $out.FullName -DestinationPath $zip
+          gh release upload $env:QA_TAG $zip
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && inputs.entry == 'install-only'
         with:
           name: windows-e2e-evidence
           path: |
@@ -596,12 +638,20 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: windows-installer
+          name: windows-installer-candidate
           path: apps/desktop/release/KimiWorkLegal-Setup-*.exe
           if-no-files-found: ignore
           retention-days: 14
-      - name: 团队共享没有全部通过则作业标红（证据与 EXE 已在上面传出）
-        if: always() && steps.team_report.outcome == 'failure'
+      - name: 回传已通过验收的安装包到发行草稿
+        if: success() && inputs.publish_exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
         run: |
-          echo "::error::团队共享两机验收没有全部通过：见证据构件 windows-e2e-evidence 里的 team-report.json 与“失败-团队-*.png”"
-          exit 1
+          [ "$KWL_RELEASE_MODE" = release ] || { echo "回传要求生产内容签名的候选包"; exit 1; }
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "发行草稿必须处于未发布状态"; exit 1; }
+          f=$(ls apps/desktop/release/KimiWorkLegal-Setup-*.exe | head -1)
+          got=$(sha256sum "$f" | cut -d' ' -f1)
+          [ "$got" = "$KWL_SETUP_SHA256" ] || { echo "候选安装包与实测安装包摘要不一致"; exit 1; }
+          printf '%s  %s\n' "$got" "$(basename "$f")" > apps/desktop/release/SHA256-windows.txt
+          gh release upload "$TAG" "$f" apps/desktop/release/SHA256-windows.txt --clobber

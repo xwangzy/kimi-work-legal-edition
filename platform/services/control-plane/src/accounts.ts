@@ -143,6 +143,10 @@ export interface SessionRecord {
    * 第 68 批（V42，D-295；安全复核 C-2）：新电脑登录时电脑数已满，这次会话可免密移除本账号电脑的次数（一次性票据，只在答复 device_limit 时发 1 张）。
    */
   limit_unbind?: number;
+  /** 仅本人直接通过短信登录可恢复云端设备凭据。已完成的恢复式请求可重取同一张证书。 */
+  device_recovery?: { device_id: string; cert_id: string } | null;
+  /** 同一新建会话仅能完成一次换钥。 */
+  device_reverified?: true;
 }
 
 /** 一次性码（设置密码 / 重置密码 / 邮件验证码）：只存 HMAC。 */
