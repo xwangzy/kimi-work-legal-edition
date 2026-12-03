@@ -477,20 +477,28 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       live = false;
     };
   }, [terminal, replyId]);
-  // 第 75 批（评审 §4 第 22 条）：答复摘要全文里写到的事项事实（与预览角标同一来源：确认记录）；摘要下写一句已确认 / 未确认几处
-  const [replyFacts, setReplyFacts] = useState<{ id: string; m: FactMarkView[] } | null>(null);
+  // 第 75 批（评审 §4 第 22 条）：摘要不带角标——取答复摘要全文与本次主文书里写到的事项事实（与预览角标同一来源：确认记录），
+  // 摘要下写一句已确认 / 未确认几处、逐段状态见右侧预览。主文书：按方法的主交付物名认，认不出取第一份交付文件
+  const primaryDoc = doneFiles.current.find((a) => isPrimaryFile(String(a.filename ?? ""), primaryName)) ?? doneFiles.current[0] ?? null;
+  const primaryId = primaryDoc ? String(primaryDoc.artifact_version_id) : null;
+  const summaryKey = `${replyId ?? ""}|${primaryId ?? ""}`;
+  const [summaryFacts, setSummaryFacts] = useState<{ key: string; reply: FactMarkView[]; primary: FactMarkView[] } | null>(null);
   useEffect(() => {
-    if (!terminal || !replyId) return;
+    if (!terminal || (!replyId && !primaryId)) return;
     let live = true;
-    api
-      .artifactCitations(replyId)
-      .then((r) => live && setReplyFacts({ id: replyId, m: r.facts ?? [] }))
-      .catch(() => live && setReplyFacts(null));
+    const marksOf = (id: string | null) => (id ? api.artifactCitations(id).then((r) => r.facts ?? [], () => [] as FactMarkView[]) : Promise.resolve([] as FactMarkView[]));
+    void Promise.all([marksOf(replyId), marksOf(primaryId)]).then(([reply, primary]) => live && setSummaryFacts({ key: `${replyId ?? ""}|${primaryId ?? ""}`, reply, primary }));
     return () => {
       live = false;
     };
-  }, [terminal, replyId, factsNonce]);
-  const replyFactsLine = replyFacts && replyFacts.id === replyId ? summaryFactsLine(replyFacts.m) : null;
+  }, [terminal, replyId, primaryId, factsNonce]);
+  const replyFactsLine =
+    summaryFacts && summaryFacts.key === summaryKey
+      ? summaryFactsLine([
+          { name: "答复摘要全文", marks: summaryFacts.reply },
+          ...(primaryDoc ? [{ name: `《${nameOf(primaryDoc)}》`, marks: summaryFacts.primary }] : []),
+        ])
+      : null;
   /** 结束后的排法（V18 A1）：结果在上、过程收起；对账中仍要律师逐项核实，沿用运行中的排法。 */
   const doneLayout = terminal && status !== "reconciling";
   const [processOpen, setProcessOpen] = useState(false);

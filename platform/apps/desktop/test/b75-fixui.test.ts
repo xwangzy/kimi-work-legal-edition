@@ -300,20 +300,24 @@ test("暗色：代号还原高亮换深色提醒浅底（令牌）；纸面容�
 
 test("复核页：两栏时预览栏停在视口里，框高随视口；单栏不停", () => {
   const css = src("styles-review.css");
-  assert.match(css, /@media \(min-width: 1281px\) \{\s*\.review-preview \{ position: sticky; top: var\(--sp-3\); \}\s*\.review-preview \.sp-frame \{ height: calc\(100vh - 96px\); min-height: 360px; \}\s*\}/);
+  assert.match(css, /@media \(min-width: 1281px\) \{\s*\.review-preview \{ position: sticky; top: var\(--sp-3\); \}\s*\.review-preview \.sp-frame \{ height: calc\(100vh - 220px\); min-height: 360px; \}\s*\}/);
   assert.match(src("styles.css"), /@media \(max-width: 1280px\) \{\s*\.review-cols \{ grid-template-columns: minmax\(0, 1fr\); \}/, "与两栏 / 单栏的分界一致");
 });
 
 /* ── 第 22 条：任务页左侧摘要的事实确认情况 ── */
 
-test("答复摘要：写一句全文里事项事实已确认 / 未确认几处、逐段见右侧全文角标；有未确认用提醒色；没有写到事实不写", () => {
+test("答复摘要：写一句答复摘要全文与主文书里事项事实已确认 / 未确认几处、逐段见右侧预览角标；有未确认用提醒色；都没写到事实不写", () => {
   assert.equal(summaryFactsLine([]), null);
-  assert.equal(summaryFactsLine(null), null);
-  assert.deepEqual(summaryFactsLine(FACTS), { text: "答复摘要全文 2 处写到事项事实：已确认 1 · 未确认 1。逐段状态见右侧全文的角标；签发前请到事项“事实”里确认或改正。", warn: true });
-  assert.deepEqual(summaryFactsLine([FACTS[0]!]), { text: "答复摘要全文 1 处写到事项事实：已确认 1。逐段状态见右侧全文的角标。", warn: false });
+  assert.equal(summaryFactsLine([{ name: "答复摘要全文", marks: [] }, { name: "《民事起诉状》", marks: null }]), null, "都没有写到事项事实：不写");
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: FACTS }]), { text: "摘要不带事实角标：答复摘要全文 2 处写到事项事实（已确认 1 · 未确认 1）。逐段状态见右侧成果预览的角标；签发前请到事项“事实”里确认或改正。", warn: true });
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [FACTS[0]!] }]), { text: "摘要不带事实角标：答复摘要全文 1 处写到事项事实（已确认 1）。逐段状态见右侧成果预览的角标。", warn: false });
+  // 真实走查的情形：答复摘要全文没有一处挂上事实，角标都在主文书里——照样写，不因答复摘要为空就不写
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [] }, { name: "《民事起诉状》", marks: [FACTS[1]!, FACTS[1]!] }]), { text: "摘要不带事实角标：《民事起诉状》2 处写到事项事实（未确认 2）。逐段状态见右侧成果预览的角标；签发前请到事项“事实”里确认或改正。", warn: true });
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [FACTS[0]!] }, { name: "《民事起诉状》", marks: [FACTS[1]!] }])?.text, "摘要不带事实角标：答复摘要全文 1 处写到事项事实（已确认 1）；《民事起诉状》1 处写到事项事实（未确认 1）。逐段状态见右侧成果预览的角标；签发前请到事项“事实”里确认或改正。");
   const c = code("pages/RunView.tsx");
-  assert.match(c, /\.artifactCitations\(replyId\)/);
-  assert.match(c, /\[terminal, replyId, factsNonce\]/, "确认 / 驳回事实后重新取");
+  assert.match(c, /marksOf\(replyId\), marksOf\(primaryId\)/, "答复摘要与主文书都取");
+  assert.match(c, /\[terminal, replyId, primaryId, factsNonce\]/, "确认 / 驳回事实后重新取");
+  assert.match(c, /isPrimaryFile\(String\(a\.filename \?\? ""\), primaryName\)\) \?\? doneFiles\.current\[0\]/, "主文书按方法的主交付物名认，认不出取第一份交付文件");
   assert.match(c, /<p className=\{`done-summary-facts\$\{replyFactsLine\.warn \? " is-warn" : ""\}`\} role="note">/);
   assert.match(src("styles.css"), /\.done-summary \.done-summary-facts\.is-warn \{ color: var\(--status-warning-text\); \}/);
 });

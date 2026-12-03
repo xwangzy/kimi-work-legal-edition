@@ -34,15 +34,31 @@ export function factMarksText(marks: readonly FactMarkView[] | null | undefined)
   return (marks ?? []).flatMap((m) => m.facts.flatMap((f) => [f.statement, f.quote ?? ""])).join("\n");
 }
 
+/** 摘要下那一句的一个来源：答复摘要全文，或本次的主文书（名称已还原代号）。 */
+export interface SummaryFactsSource {
+  name: string;
+  marks: readonly FactMarkView[] | null | undefined;
+}
+
 /**
- * 第 75 批（V49 评审 §4 第 22 条）：任务页左侧“结论 · 答复摘要”只摘了前几行、没有段落角标——在摘要下写一句全文里写到的事项事实
- * 已确认几处、未确认几处，逐段状态看右侧全文的角标；有未确认的用提醒色。全文没有写到事项事实时不写。纯函数。
+ * 第 75 批（V49 评审 §4 第 22 条）：任务页左侧“结论 · 答复摘要”只摘了前几行、不带角标——在摘要下写一句：答复摘要全文与本次主文书里
+ * 写到事项事实的有几处、已确认 / 未确认各几处，逐段状态看右侧成果预览的角标；有未确认的用提醒色。
+ * 真实走查（起草起诉状）：答复摘要全文按内核的关联规则没有一处挂上事实，角标都在主文书里——所以主文书也算一个来源，不只看答复摘要。
+ * 都没有写到事项事实时不写。纯函数。
  */
-export function summaryFactsLine(marks: readonly FactMarkView[] | null | undefined): { text: string; warn: boolean } | null {
-  const list = marks ?? [];
-  if (list.length === 0) return null;
-  const ok = list.filter((m) => m.status === "confirmed").length;
-  const pending = list.length - ok;
-  const counts = [ok ? `已确认 ${ok}` : "", pending ? `未确认 ${pending}` : ""].filter(Boolean).join(" · ");
-  return { text: `答复摘要全文 ${list.length} 处写到事项事实：${counts}。逐段状态见右侧全文的角标${pending ? "；签发前请到事项“事实”里确认或改正" : ""}。`, warn: pending > 0 };
+export function summaryFactsLine(sources: readonly SummaryFactsSource[]): { text: string; warn: boolean } | null {
+  const parts: string[] = [];
+  let pending = 0;
+  for (const s of sources) {
+    const list = s.marks ?? [];
+    if (list.length === 0) continue;
+    const ok = list.filter((m) => m.status === "confirmed").length;
+    const p = list.length - ok;
+    pending += p;
+    const counts = [ok ? `已确认 ${ok}` : "", p ? `未确认 ${p}` : ""].filter(Boolean).join(" · ");
+    // 书名号后不再空格（“《民事起诉状》4 处”）
+    parts.push(`${s.name}${/》$/.test(s.name) ? "" : " "}${list.length} 处写到事项事实（${counts}）`);
+  }
+  if (parts.length === 0) return null;
+  return { text: `摘要不带事实角标：${parts.join("；")}。逐段状态见右侧成果预览的角标${pending ? "；签发前请到事项“事实”里确认或改正" : ""}。`, warn: pending > 0 };
 }
