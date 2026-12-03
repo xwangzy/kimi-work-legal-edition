@@ -97,21 +97,22 @@ import { addOrUpdateMember, chainSummary, chainView, deleteStatementOf, hasChain
 import { docxHeaderFooterTexts, parseDocument } from "../services/parser.ts";
 import { detectClassifiedMarking, type ClassifiedFinding } from "../services/classified-marking.ts";
 import { restoreArtifactBytes } from "../services/export-restore.ts";
-import { decideOutline, hasOutlineUnconfirmed, listOutlines, outlineFactsToConfirm, outlineUnconfirmedReason, refreshOutlineFacts, scrubOutlineFacts } from "../services/argument-outlines.ts";
+import { decideOutline, hasOutlineUnconfirmed, listOutlines, outlineFactsToConfirm, outlineUnconfirmedReason, refreshOutlineFacts } from "../services/argument-outlines.ts";
 import { addColumn, cellContext, createTable, decideCell, draftFromTable, exportTable, getTable, ledgerReminderCandidates, listTables, pushCellsToFacts, removeColumn, TABLE_TEMPLATES } from "../services/review-tables.ts";
 import { createTodo, deleteTodo, derivedTodos, listTodos, returnedToMe, updateTodo } from "../services/matter-todos.ts";
 import { reviewNoticeEnabled, setReviewNoticeEnabled } from "../services/review-notices.ts";
+import { dropOrphanBlobs, quarantineRows, quarantineText } from "../services/material-removal.ts";
 import { deriveReviewFlow, headsNow, isTeamMatter, markLocalWrite, nextReviewSeq, reconcileArtifactStatus, reviewNoteOf, signDelivery, SIGN_ROLES, writeReviewEvent } from "../services/review-flow.ts";
 import { triageMatter } from "../services/material-triage.ts";
 import { findHits, getTemplate, HIT_KIND_TEXT, listTemplates, matchClauses, prepareTemplate, removeTemplate, replaceHits, saveTemplate, TEMPLATE_CONTRACT_TYPES, TEMPLATE_PLACEHOLDER, textHits } from "../services/firm-templates.ts";
 import { holidaySource } from "../tools/tools/cn-holidays.ts";
 import { planTemplate, applyTemplateTodos, templatesView } from "../services/matter-templates.ts";
-import { activeRules, discardDraft, listRuleSets, retireRules, RULES_SKILLS, saveRules, snapshotOf, scrubRulesFromRuns, type RulesSnapshot } from "../services/review-rules.ts";
+import { activeRules, discardDraft, listRuleSets, retireRules, RULES_SKILLS, saveRules, snapshotOf, type RulesSnapshot } from "../services/review-rules.ts";
 import { clearWritingPrefs, getWritingPrefs, hasPrefs, setWritingPrefs } from "../services/writing-prefs.ts";
 import { pendingChecks, unsignedLatestArtifacts } from "../services/pending-checks.ts";
 import { buildMatterArchive } from "../services/matter-archive.ts";
 import { closeMatter, deletionReceiptOf, lifecycleOf, purgeMatter, reissueReceiptRelayCopy, relayCopyOf, reopenMatter, requireActiveMatter, RETENTION_YEARS, setLegalHold, verifyDeletionReceipt, type LifecycleDeps, type RelayDeletePlan } from "../services/matter-lifecycle.ts";
-import { buildRedlineFromCards, counterChanges, decideBatch, rejectMissingCard, cardCells, cardPages, quotePages, exportReviewTable, previewRedlineFromCards, decideFact, decideRiskCard, setRiskCardNature, listFacts, listRiskCards, riskCardProgress, scrubRelatedQuotes, submitRiskCards } from "../services/review-cards.ts";
+import { buildRedlineFromCards, counterChanges, decideBatch, rejectMissingCard, cardCells, cardPages, quotePages, exportReviewTable, previewRedlineFromCards, decideFact, decideRiskCard, setRiskCardNature, listFacts, listRiskCards, riskCardProgress, submitRiskCards } from "../services/review-cards.ts";
 import { LIT_SAMPLE_ISSUES, LIT_SAMPLE_TITLE, SAMPLE_CARDS, SAMPLE_FILENAME, SAMPLE_TITLE, assertNotSample, litigationSampleMaterials, sampleContract } from "../services/sample-matter.ts";
 import { probeEnvironment, type EnvProbeResult } from "../services/env-probe.ts";
 import { firstLineTitle, isTitledFilename } from "../services/artifact-title.ts";
@@ -832,6 +833,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   /**
    * 隔离一份材料（复核 B3-A05）：删除解析文本、页面与证据锚点、据此产生的风险卡与事实行；导入副本块在没有其他登记引用时删除；
    * 本事项的 Agent 会话与工作区一并清理（里面可能有该材料的摘录）；有进行中的任务时这一步跳过，隔离本身照常生效（材料已不能再被读取）。
+   * 库内那一段与副本块的删除在 services/material-removal.ts（第 76 批 U-8：同事电脑收到团队共享事项里的移除时同一处理）。
    */
   async function quarantineDocument(
     doc: { document_version_id: string; matter_id: string; sha256: string; storage_mode: string; storage_uri: string },
@@ -841,58 +843,16 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
      * 第 66 批 K3（律师移除误放材料，reason = removed_by_lawyer）：只移除这一条登记（不连带同内容的其他登记）、
      * 不清本事项的 Agent 会话（那会让此前任务都不能再追问）、不动据此起草的审查要点（律师审定过的）；审计记 materials.removed。
      * 国家秘密标志的隔离照旧：同内容一并隔离、清会话与审查要点。
+     * 第 76 批 U-8：shareWithTeam——团队共享事项里律师移除，同一事务记一行移除记录，随同步让同事电脑上的副本一并移除。
      */
-    opts?: { onlyThis?: boolean; keepAgentData?: boolean; keepRules?: boolean; auditAction?: string },
+    opts?: { onlyThis?: boolean; keepAgentData?: boolean; keepRules?: boolean; auditAction?: string; shareWithTeam?: boolean },
   ): Promise<{ affected_runs: number; affected_artifacts: number }> {
-    const PVS = `SELECT parse_version_id FROM parse_versions WHERE document_version_id = ?`;
-    const qt = quarantineText(reason);
-    // 同一事项里内容相同的其他登记一并隔离（复核 C-A05 部分：同一份文件导入或挂载过多次）
-    const same = db.all<{ document_version_id: string; storage_mode: string; storage_uri: string }>(
-      opts?.onlyThis
-        ? `SELECT document_version_id, storage_mode, storage_uri FROM document_versions WHERE matter_id = ? AND document_version_id = ? AND quarantined_at IS NULL`
-        : `SELECT document_version_id, storage_mode, storage_uri FROM document_versions WHERE matter_id = ? AND (document_version_id = ? OR sha256 = ?) AND quarantined_at IS NULL`,
-      opts?.onlyThis ? [doc.matter_id, doc.document_version_id] : [doc.matter_id, doc.document_version_id, doc.sha256],
-    );
-    let affectedArtifacts = 0;
-    let affectedRuns = 0;
-    const ids = same.map((x) => x.document_version_id);
-    db.tx(() => {
-      for (const id of ids) {
-        db.run(`DELETE FROM parse_texts WHERE parse_version_id IN (${PVS})`, [id]);
-        db.run(`DELETE FROM parse_pages WHERE parse_version_id IN (${PVS})`, [id]);
-        db.run(`DELETE FROM evidence_anchors WHERE parse_version_id IN (${PVS})`, [id]);
-        db.run(`DELETE FROM risk_cards WHERE document_version_id = ?`, [id]);
-        // 别的合同的卡上跨文件引用了这份材料的原文（v9.4 第 21 批，复核 Q3-01）：抹去原文，只留“来源已隔离”
-        scrubRelatedQuotes(db, doc.matter_id, id);
-        // 审阅表里这份材料的格子（逐字引文与提取的值，复核 Q2-02）；论点提纲里抄过来的、据此材料的事实文字一并抹去
-        db.run(`DELETE FROM review_cells WHERE document_version_id = ?`, [id]);
-        scrubOutlineFacts(db, doc.matter_id, db.all<{ fact_id: string }>(`SELECT fact_id FROM matter_facts WHERE document_version_id = ?`, [id]).map((f) => f.fact_id));
-        db.run(`DELETE FROM matter_facts WHERE document_version_id = ?`, [id]);
-        db.run(`UPDATE document_versions SET quarantined_at = ?, quarantine_reason = ? WHERE document_version_id = ?`, [nowIso(), reason, id]);
-      }
-      // 隔离前已生成的成果：用过这些材料的任务的成果标出“待处置”（不自动删除——律师须决定成果是否含有涉密内容）；
-      // 律师移除的（第 66 批）同一机制：标“依据材料已被移除”，已签发的不自动撤回
-      const usedRuns: string[] = [];
-      for (const run of db.all<{ run_id: string; input_snapshot: string | null }>(`SELECT run_id, input_snapshot FROM runs WHERE matter_id = ?`, [doc.matter_id])) {
-        const used = parseJson<any>(run.input_snapshot, {})?.document_version_ids;
-        if (!Array.isArray(used) || !used.some((x: unknown) => ids.includes(String(x)))) continue;
-        usedRuns.push(run.run_id);
-        for (const a of db.all<{ artifact_version_id: string; open_items: string }>(`SELECT artifact_version_id, open_items FROM artifact_versions WHERE run_id = ?`, [run.run_id])) {
-          const items = parseJson<unknown[]>(a.open_items, []);
-          items.push({ kind: "quarantined_source", ...(reason === "state_secret_marking" ? {} : { reason }), note: qt.openItem });
-          db.run(`UPDATE artifact_versions SET open_items = ? WHERE artifact_version_id = ?`, [JSON.stringify(items), a.artifact_version_id]);
-          affectedArtifacts++;
-        }
-      }
-      // 从这些任务起草的审查要点（复核 Q4-02）：草稿删除，审定启用的版本清除内容、在用的停用——否则据涉密范本概括的条款会随之后每次审合同发出
-      if (!opts?.keepRules) scrubRulesFromRuns(db, doc.matter_id, usedRuns);
-      affectedRuns = usedRuns.length;
+    const q = quarantineRows(db, doc, reason, {
+      ...(opts?.onlyThis ? { onlyThis: true } : {}),
+      ...(opts?.keepRules ? { keepRules: true } : {}),
+      ...(opts?.shareWithTeam ? { record: { removedBy: identity.userId, removedAt: nowIso() } } : {}),
     });
-    for (const s of same) {
-      if (s.storage_mode !== "import") continue;
-      const others = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM document_versions WHERE storage_uri = ? AND quarantined_at IS NULL`, [s.storage_uri])!.n;
-      if (others === 0) blobs.remove(s.storage_uri);
-    }
+    dropOrphanBlobs(db, blobs, q.storage);
     if (!opts?.keepAgentData) {
       try {
         await deps.purgeAgentData?.(doc.matter_id);
@@ -901,25 +861,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
     }
     audit(db, identity, opts?.auditAction ?? "materials.quarantined", "document", doc.document_version_id, sha256Hex(reason), keyctx);
-    return { affected_runs: affectedRuns, affected_artifacts: affectedArtifacts };
-  }
-
-  /**
-   * 隔离原因 → 律师看到的说明（第 66 批 K3：原先一律写“国家秘密标志”；律师移除的材料走同一套隔离，但说明不同）。
-   * 未知原因按国家秘密标志口径（更严的一边）。
-   */
-  function quarantineText(reason: string | null | undefined): { openItem: string; estimate: string; preview: string } {
-    if (reason === "removed_by_lawyer")
-      return {
-        openItem: "本成果依据的材料已被律师移除：请核对本成果是否仍可使用，确认前不得交付",
-        estimate: "所选材料中有已移除的材料，不能用于任务：请刷新后重新勾选",
-        preview: "该材料已被移除，不能预览",
-      };
-    return {
-      openItem: "本成果引用的材料带国家秘密标志、已隔离：请按涉密载体规定核查本成果，确认前不得交付",
-      estimate: "所选材料中有已隔离的材料（带国家秘密标志），不能用于任务",
-      preview: "该材料已隔离（带国家秘密标志），不能预览",
-    };
+    return { affected_runs: q.affected_runs, affected_artifacts: q.affected_artifacts };
   }
 
   function insertParsePages(psvId: string, pages?: { pageNo: number; kind: string; quality: string; note?: string | undefined; charCount: number; meanScore?: number | undefined }[]): void {
@@ -1753,7 +1695,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           { run_ids: busy.map((r) => r.run_id) },
         );
       }
-      const r = await quarantineDocument(doc, "removed_by_lawyer", id, { onlyThis: true, keepAgentData: true, keepRules: true, auditAction: "materials.removed" });
+      // 第 76 批（U-8）：团队共享事项里移除随同步发给同事，同事电脑上已同步到的副本与解析文字一并移除（同一处理）
+      const team = isTeamMatter(db, doc.matter_id);
+      const r = await quarantineDocument(doc, "removed_by_lawyer", id, { onlyThis: true, keepAgentData: true, keepRules: true, auditAction: "materials.removed", shareWithTeam: team });
       return {
         document_version_id: docId,
         removed: true,

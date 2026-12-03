@@ -48,6 +48,7 @@ import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TAB
 import { importShareBasisRows, SHARE_BASIS_TABLE, shareBasisExportRows } from "./services/share-basis.ts";
 import { REVIEW_SYNC_TABLES, applyReviewRow, collectReviewRows, reconcileArtifactStatus } from "./services/review-flow.ts";
 import { FACT_TABLE, factExportRows, factsBackfilled, importFactRows, markFactsBackfilled, resetFactBackfill } from "./services/fact-sync.ts";
+import { MATERIAL_REMOVAL_TABLE, dropOrphanBlobs, importMaterialRemovals, materialRemovalExportRows, type QuarantinedStorage } from "./services/material-removal.ts";
 import { AUTH_COLUMNS, AUTH_RECORD_TABLE, applyCurrentAuthorization, authorizationExportRows, authorizationGoverned, importAuthorizationRows } from "./services/authorization-sync.ts";
 
 export interface SyncDeps {
@@ -243,6 +244,8 @@ function collectRows(deps: SyncDeps, matterId: string, deviceId: string, lamport
   for (const r of db.all(`SELECT * FROM im_bindings WHERE tenant_id = ?`, [tenantId])) push("im_bindings", `${(r as any).platform}|${(r as any).im_user_id}`, r as Record<string, unknown>);
   // 第 74 批（D-327、F-5）：复核事件、对外发出登记（元数据）、引用确认、论点确认、材料用途——规则见 services/review-flow.ts
   collectReviewRows(db, matterId, w, push);
+  // 第 76 批（U-8）：律师移除材料的记录——同事电脑收到后按本机移除同一处理（services/material-removal.ts）
+  for (const r of materialRemovalExportRows(db, matterId, w)) push(MATERIAL_REMOVAL_TABLE, String(r.document_version_id), r);
   return rows;
 }
 
@@ -1172,12 +1175,14 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
     const mark = { rows: result.rowsApplied, conflicts: result.conflicts.length, warnings: result.originConflicts.length };
     // 段里的成员事件（第 12 批）：自带签名、可独立核验——这一段的内容即使延后，链也先存下（并发轮换的输家发来的段里，正有胜者需要的链）
     const chainRows = deps.legacyMemberRows ? [] : rows.filter((r) => r.t === MEMBER_EVENTS_TABLE).map((r) => r.row);
+    // 第 76 批（U-8）：同事移除的材料——副本块在本段事务提交之后删（事务回滚时块还在，与库一致）
+    const removedStorage: QuarantinedStorage[] = [];
     try {
     db.tx(() => {
       const applied: SyncRow[] = [];
       for (const r of rows) {
         // 中继介质的块清单行只供取块，不落库；成员行在下面按因果顺序整批处理
-        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE || r.t === AUTH_RECORD_TABLE || r.t === FACT_TABLE) continue;
+        if (r.t === "devices" || r.t === RELAY_BLOB_TABLE || r.t === "matter_members" || r.t === MEMBER_EVENTS_TABLE || TOKEN_TABLES.has(r.t) || r.t === SHARE_BASIS_TABLE || r.t === AUTH_RECORD_TABLE || r.t === FACT_TABLE || r.t === MATERIAL_REMOVAL_TABLE) continue;
         if (applyRow(deps, r, ctx)) {
           result.rowsApplied += 1;
           applied.push(r);
@@ -1301,6 +1306,15 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
         result.rowsApplied += got.length;
         for (const pk of got) applied.push({ t: FACT_TABLE, pk, src_device: h.device_id, src_lamport: h.to_lamport, row: {} });
       }
+      // ── 律师移除材料（第 76 批，U-8）：成员链处理之后（移除的人是不是能写的成员此时已确定），本段的材料登记已落地；
+      //    按本机移除同一处理（登记标已移除、删解析文字与据此产生的内容、成果标待处置），规则见 services/material-removal.ts ──
+      const removalRows = rows.filter((r) => r.t === MATERIAL_REMOVAL_TABLE);
+      if (removalRows.length > 0) {
+        const got = importMaterialRemovals(deps, h.matter_id, removalRows, { segMember: cert.memberId, segDevice: h.device_id, warnings: ctx.warnings });
+        result.rowsApplied += got.applied.length;
+        removedStorage.push(...got.storage);
+        for (const pk of got.applied) applied.push({ t: MATERIAL_REMOVAL_TABLE, pk, src_device: h.device_id, src_lamport: h.to_lamport, row: {} });
+      }
       // 引用的密文块：从介质复制进本机块库（同一份密文）。复制前核对“解开后的明文摘要 = 块名”（密钥已随本事务落库）：
       // 不符的不复制；本机已有同名块但核对不符（被预先放入）的，用核对通过的这一份替换（第 11 批复核 S11A-01，两种介质都适用）
       for (const r of rows) {
@@ -1361,6 +1375,7 @@ export function syncImport(deps: SyncDeps, args: { shareDir: string; bootstrapCo
       }
       throw e;
     }
+    if (removedStorage.length > 0) dropOrphanBlobs(db, deps.blobs, removedStorage);
     result.segmentsApplied += 1;
     touchedReview.add(h.matter_id);
     out("applied");
