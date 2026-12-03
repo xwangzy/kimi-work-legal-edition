@@ -19,8 +19,9 @@ before(async () => {
 });
 
 after(async () => {
-  await tk.kernel.close();
-  await cloud.close();
+  // 准备阶段失败时 tk 可能没建好：照样关掉云端，免得整个文件挂到时限（第 76 批全量回归里挂了 10 分钟）
+  await tk?.kernel.close().catch(() => {});
+  await cloud?.close();
 });
 
 type Msg = { role?: string; tool_call_id?: string; content?: unknown };
