@@ -536,7 +536,7 @@ function LoginForm(p: {
       p.onResult(r);
     } catch (e) {
       setUnreg(byPhone && phoneNotRegistered(e));
-      // 第 71 批（V45）：这台电脑正在为另一个账号等批准——给一步“放弃那个申请，用这个账号继续”（刚才的登录在内核里留着，不必再收验证码）
+      // 第 71 批（V45）：这台电脑正在为另一个账号等批准——给一步“把那个申请留给他本人，用这个账号继续”（第 76 批 R4-13：不再替他撤回，移进他自己的工作区）（刚才的登录在内核里留着，不必再收验证码）
       setPendingOther(((e as { detail?: { reason?: string } }).detail ?? {}).reason === "pending_other");
       p.setErr((e as Error).message || "登录没有完成，请稍后重试");
     } finally {
@@ -604,7 +604,7 @@ function LoginForm(p: {
       {pendingOther && (
         <div className="auth-unreg">
           <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void abandon()}>
-            放弃那个申请，用这个账号继续
+            把那个申请留给他本人，用这个账号继续
           </button>
         </div>
       )}

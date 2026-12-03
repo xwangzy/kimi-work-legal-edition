@@ -375,6 +375,15 @@ export class OnboardingService {
     try {
       // 安全复核 P-4：与登录、注册、就地移除互斥（各自写激活记录）
       done = this.exclusive();
+      // 第 76 批（独立审查 R4-05）：交接来的就是申请人本人（在别人的档案里“登录别的账号”回来）——先取回他暂存的申请
+      // （已批准就按本人身份打开，还在等就接着等），不另起一次登记（原来另起新编号 D3，已批准的 D2 用不上、暂存成了孤儿）
+      if (!this.pending()) {
+        const back = await this.resumeParked(h.auth as Record<string, any>);
+        if (back) {
+          this.handoffResult = back;
+          return;
+        }
+      }
       this.handoffResult = await this.afterAuth(h.auth as Record<string, any>, null);
     } catch (e) {
       this.handoffResult = { next: "error", message: (e as Error).message || "没有完成，请重新登录" };
@@ -798,13 +807,21 @@ export class OnboardingService {
   /** 第 71 批：等批准期间登录了另一个账号（这台电脑上还没有它的档案）——那次登录的答复只在内存里，律师确认“放弃那个申请”后接着登记，不必再收一次验证码。 */
   private pendingOther: { j: Record<string, any>; at: number; aid: string } | null = null;
 
-  /** 第 71 批：放弃这台电脑上正在等批准的申请（撤回云端申请、清本机暂存），接着按刚才那次登录登记另一个账号。 */
+  /**
+   * 第 71 批：这台电脑正在为另一个账号等批准时，接着按刚才那次登录登记另一个账号。
+   * 第 76 批（独立审查 R4-13 第 3 条，与 D-351 同一原则）：申请属于发起它的账号——不再替他撤回云端申请、清本机暂存，
+   * 而是移进他自己的工作区（不在新账号面前显示、不被自动取回）；他本人再登录这台电脑时取回（已批准的不必再批一次）。
+   */
   async abandonPendingAndContinue(): Promise<Record<string, unknown>> {
     const po = this.pendingOther;
     // 安全审查 S-07：只在报出 pending_other 之后 2 分钟内、且其间没有别的登录 / 注册 / 重新输入时有效（共用电脑时下一个人用不上前一个人的会话）
     this.pendingOther = null;
     if (!po || Date.now() - po.at > 2 * 60_000) throw new DomainError("conflict", "这次登录已过期：请重新登录", 409);
-    await this.reset();
+    const other = this.pending();
+    if (other) {
+      if (OnboardingService.sameAccount(other, po.j)) await this.reset();
+      else this.parkPending(other, "pending_other_continue");
+    }
     const done = this.exclusive();
     try {
       return await this.afterAuth(po.j, null);
@@ -1041,7 +1058,7 @@ export class OnboardingService {
         }
         // 别的账号：这台电脑正在为另一个账号等批准（共用电脑时不替别人撤申请）——记下这次登录，由律师确认“放弃那个申请”后一步继续
         this.pendingOther = { j, at: Date.now(), aid: String(acc.aid ?? "") };
-        throw new DomainError("conflict", `这台电脑正在为${waiting.member_name ? `「${waiting.member_name}」` : "另一个账号"}等待批准。放弃那个申请后，即可用这个账号继续`, 409, { reason: "pending_other" });
+        throw new DomainError("conflict", `这台电脑正在为${waiting.member_name ? `「${waiting.member_name}」` : "另一个账号"}等待批准。把那个申请留给他本人（他再登录这台电脑时取回）后，即可用这个账号继续`, 409, { reason: "pending_other" });
       }
       return await this.afterAuth(j, null);
     } finally {
@@ -1083,6 +1100,10 @@ export class OnboardingService {
     if (!existsSync(pendingPath)) throw new DomainError("conflict", "本机的申请记录丢失，请点“重新输入”后用邀请码重新申请", 409);
     const st = readSecretFile<JoinPending>(pendingPath);
     const r = await cpPost(this.d.relay, `/v1/join-requests/${p.join_request_id}/fetch`, { tid: p.tid, claim_secret: st.claim_secret });
+    // 第 76 批（独立审查 R4-09）：等云端期间申请可能已被移走（别的账号登录回自己的档案、档案交接）或换了一份——
+    // 返回后不再按开头读到的那份写激活记录（否则 Z 面前仍会变成“已登录的 P”，P 的暂存也会因 join-pending 被删而取不回）
+    const still = this.pending();
+    if (!still || still.join_request_id !== p.join_request_id || this.restarting) return this.status();
     if (!r.ok) return { ...this.status(), last_check: "unreachable", message: cpErrorText(r.code) };
     const status = String(r.json.status ?? "");
     if (status === "pending") return { ...this.status(), last_check: "pending" };

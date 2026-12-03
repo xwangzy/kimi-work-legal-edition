@@ -134,7 +134,7 @@ test("根因 R1：换账号交接的结果是“等批准”时，onboarding.sta
   const st2 = (await c.invoke("onboarding.status")) as any;
   assert.equal(st2.mode, "member_pending");
   assert.notEqual(st2.check_code, firstCode, "新的申请、新的核对码");
-  // 别的账号：给出 pending_other，可一步放弃那个申请继续
+  // 别的账号：给出 pending_other，可一步把那个申请留给他本人（D-351 暂存）后继续
   let other: any = null;
   try {
     await c.invoke("account.login", { email: "z-b71@example.cn", password: PW });
