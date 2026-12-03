@@ -592,10 +592,11 @@ export function handoverCell(m) {
   const left = departedAt(m);
   const x = handoverOf(m);
   if (left) return h("div", { class: "cell-2" }, stateCell("已离开团队", "neutral"), h("small", {}, fmt.date(left)));
-  // 评审第三轮 U3：已离开（被移出 / 本人退出）的没上报计数时写“已离开团队”；其余没上报（旧客户端、长期离线）写“未上报”，不写“—”
+  // 评审第三轮 U3：已离开（被移出 / 本人退出）的没上报计数时写“已离开团队”
   const gone = ((k) => k === "left" || k === "removed")(m?.disabled_kind ?? m?.acc?.disabled_kind);
   if (!x && gone) return h("span", { class: "cell-2" }, stateCell("已离开团队", "neutral"), h("small", {}, (m?.disabled_kind ?? m?.acc?.disabled_kind) === "left" ? "本人退出 · 交接计数未上报" : "被移出 · 交接计数未上报"));
-  if (!x || x.unknown) return h("span", { class: "muted", title: "他的电脑还没上报交接计数（旧客户端或长期离线）：不知道他还有没有未交接的事项" }, "未上报");
+  // 控制台评审 P2-8：在职成员没有交接这回事——没上报写“—”（原写“未上报”，读起来像缺了一项待办）；悬停仍说明计数来自成员电脑上报
+  if (!x || x.unknown) return h("span", { class: "muted", title: "在职成员不用交接；交接计数由成员电脑上报（这位成员的电脑还没上报过，旧客户端或长期离线）" }, "—");
   return x.pending ? stateCell(`${x.pending} 个事项未交接`, "warn", `唯一负责人的团队共享事项 ${x.lead} 个，作为同步控制成员的 ${x.ctrl} 个`) : stateCell("没有未交接的事项", "ok");
 }
 

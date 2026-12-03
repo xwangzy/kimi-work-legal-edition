@@ -1130,6 +1130,14 @@ test("控制台评审 P2-7：“账号与安全”登录位置按上报的系统
   assert.doesNotMatch(text, /Windows 客户端|darwin|win32/);
 });
 
+test("控制台评审 P2-8：交接列——在职成员没上报写“—”（不写“未上报”）；离开团队的照写“已离开团队”；有计数照写", async () => {
+  const { handoverCell } = await mod("apps/console/domain.js");
+  assert.equal(handoverCell({ name: "甲", status: "active" }).textContent, "—");
+  assert.equal(handoverCell({ name: "甲", status: "active", handover: { reported_at: null } }).textContent, "—");
+  assert.match(handoverCell({ name: "丁", status: "disabled", disabled_kind: "left" }).textContent, /已离开团队本人退出/);
+  assert.match(handoverCell({ name: "乙", handover: { sole_owner_matters: 2, controller_matters: 1, reported_at: "2026-11-28T00:00:00Z" } }).textContent, /3 个事项未交接/);
+});
+
 test("口径改名（A3 §4.7）：个人“账号与安全”会话列改“最近在线”；电脑列一列一种口径（报到日 + 另起一行“调用或登录”）", async () => {
   const src = (rel: string) => readFileSync(join(root, rel), "utf8");
   assert.doesNotMatch(src("apps/console/pages/me-security.js"), /label: "最近活动"/);
