@@ -12,7 +12,8 @@ import { makeKernel, importText } from "./helpers.ts";
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "send-preview-test-secret-0123456789";
 
 const FULL = { engagement: "confirmed", personal_info: "confirmed", sensitive: "confirmed", subprocessor: "confirmed" };
-const TEXT = "甲方代表陈建国，电话 13911112222。陈建国与李华共同签署了补充协议。据告郑秀英称当晚并未离开。乙方：滨江置业有限公司。";
+// 第 75 批（S-7）：“陈建国与李华共同签署”里的李华改由规则直接替换（不再只作疑似）；另加“据告王丽芳称”保留两个疑似姓名，判定“是 / 不是”两条路都覆盖
+const TEXT = "甲方代表陈建国，电话 13911112222。陈建国与李华共同签署了补充协议。据告郑秀英称当晚并未离开。据告王丽芳称款项已付清。乙方：滨江置业有限公司。";
 
 test("L2：估价附发送摘要（计数、公司名称保留、疑似姓名）；发送视图不含真值；预跑不写回令牌表；不拦发起", { timeout: 120_000 }, async () => {
   const tk = await makeKernel({}, "send-preview-l2");
@@ -39,7 +40,8 @@ test("L2：估价附发送摘要（计数、公司名称保留、疑似姓名）
     assert.ok(pv.sent_text.includes("滨江置业有限公司"), "L2 当事人名单中的公司名称也保留原文");
     for (const t of pv.tokens) assert.match(pv.sent_text.slice(t.start, t.end), /^〔[^〔〕]+·[0-9A-Z]{6,10}〕$/);
     const suspectTexts = pv.suspects.map((x: any) => pv.sent_text.slice(x.start, x.end));
-    assert.ok(suspectTexts.includes("李华") && suspectTexts.includes("郑秀英"), JSON.stringify(suspectTexts));
+    assert.ok(suspectTexts.includes("王丽芳") && suspectTexts.includes("郑秀英"), JSON.stringify(suspectTexts));
+    assert.ok(!pv.sent_text.includes("李华") && !suspectTexts.includes("李华"), "S-7：“与某某共同签署”里的姓名由规则直接换成代号");
     await assert.rejects(() => tk.inv("materials.send_preview", { matter_id: matter.matter_id, document_version_id: "nope" }), (e: any) => e.code === "not_found");
     // 悬停还原：发送视图里的代号可经受审计的还原接口逐个还原（发送视图写回了令牌表）
     const first = pv.tokens.find((t: any) => t.category === "自然人");
@@ -67,18 +69,18 @@ test("L3a：有未核对的疑似姓名时估价与发起都被拦下；判定�
     );
     const list = await tk.inv("matters.suspects.list", { matter_id: matter.matter_id, document_version_ids: [doc.document_version_id] });
     const values = list.suspects.map((x: any) => x.value).sort();
-    assert.ok(values.includes("李华") && values.includes("郑秀英"), JSON.stringify(values));
-    await assert.rejects(() => tk.inv("matters.suspects.review", { matter_id: matter.matter_id, items: [{ value: "李华", decision: "maybe" }] }), (e: any) => e.code === "validation");
+    assert.ok(values.includes("王丽芳") && values.includes("郑秀英") && !values.includes("李华"), JSON.stringify(values));
+    await assert.rejects(() => tk.inv("matters.suspects.review", { matter_id: matter.matter_id, items: [{ value: "王丽芳", decision: "maybe" }] }), (e: any) => e.code === "validation");
     const items = list.suspects.map((x: any) => ({ value: x.value, decision: x.value === "郑秀英" ? "not_name" : "name" }));
     const rv = await tk.inv("matters.suspects.review", { matter_id: matter.matter_id, items });
     assert.equal(rv.rejected.length, 0, JSON.stringify(rv.rejected));
     assert.ok(tk.kernel.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'matter.suspects_reviewed'`), "记审计");
     const parties = (await tk.inv("matters.parties.list", { matter_id: matter.matter_id })).parties.map((p: any) => p.name);
-    assert.ok(parties.includes("李华") && !parties.includes("郑秀英"));
+    assert.ok(parties.includes("王丽芳") && !parties.includes("郑秀英"));
     const est2 = await tk.inv("runs.estimate", { matter_id: matter.matter_id, scenario: "s1.contract_review", document_version_ids: [doc.document_version_id] });
     assert.equal(est2.data_where.start_blocked, false, JSON.stringify(est2.data_where));
     const pv = await tk.inv("materials.send_preview", { matter_id: matter.matter_id, document_version_id: doc.document_version_id });
-    assert.ok(!pv.sent_text.includes("李华"), "判为姓名的已换成代号");
+    assert.ok(!pv.sent_text.includes("王丽芳") && !pv.sent_text.includes("李华"), "判为姓名的已换成代号（李华由规则直接替换）");
     assert.ok(pv.sent_text.includes("郑秀英") && !pv.suspects.some((x: any) => pv.sent_text.slice(x.start, x.end) === "郑秀英"), "判为不是姓名的不再标出");
     assert.ok(!pv.sent_text.includes("滨江置业有限公司"), "L3a 当事人名单中的公司名称也换成代号");
     // 删除事项：判定记录一并清除
