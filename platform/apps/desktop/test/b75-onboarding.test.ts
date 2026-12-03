@@ -182,3 +182,11 @@ test("内核 guide.progress：补“带法律方法的任务数”与“签发�
   assert.match(body, /status IN \('approved','issued'\)/);
   assert.match(body, /artifact\.exported/);
 });
+
+test("真实走查补（12-03）：导入材料后即时广播数据变更（上手进度不等定时刷新）；导览说明卡随窗口尺寸重排", () => {
+  const mp = src("components/MaterialPicker.tsx");
+  assert.match(mp, /p\.onImported\?\.\(out\);\s*\/\/[^\n]*\n\s*if \(out\.some\(\(o\) => o\.ok !== false\)\) notifyDataChanged\(\);/);
+  assert.match(src("components/GuideCoach.tsx"), /const off = onDataChanged\(load\);/);
+  const tour = src("components/GuideTour.tsx");
+  assert.match(tour, /const on = \(\) => \{\s*measure\(\);\s*setViewTick\(\(t\) => t \+ 1\);\s*\};\s*window\.addEventListener\("resize", on\);/);
+});

@@ -20,6 +20,7 @@ import { FileTypeIcon } from "./ArtifactRow.tsx";
 import { importFailText } from "../lib/errors.ts";
 import { importResultText, materialOrigin, MATERIAL_ORIGIN_LABELS, supersededIds, type MaterialLike } from "../lib/material-folder.ts";
 import { countProgress } from "../lib/waiting.ts";
+import { notifyDataChanged } from "../lib/events.ts";
 import "../styles-materials-picker.css";
 
 const ROLE_TEXT: Record<string, string> = { ours: "我方", theirs: "对方", reference: "参考" };
@@ -111,6 +112,8 @@ export function MaterialPicker(p: MaterialPickerProps) {
     } finally {
       setBusy(null);
       p.onImported?.(out);
+      // 第 75 批：导入完成广播一次数据变更（上手进度、侧栏等即时刷新，不等定时）
+      if (out.some((o) => o.ok !== false)) notifyDataChanged();
     }
   };
 

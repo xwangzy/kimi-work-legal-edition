@@ -51,8 +51,13 @@ export function GuideTour({
     measure();
     if (cardRef.current) setCardH(cardRef.current.offsetHeight);
   }, [measure, i]);
+  // 第 75 批：窗口尺寸变了，说明卡的位置按新视口重算（居中的第一步没有锚点，rect 不变也要重排）
+  const [, setViewTick] = useState(0);
   useEffect(() => {
-    const on = () => measure();
+    const on = () => {
+      measure();
+      setViewTick((t) => t + 1);
+    };
     window.addEventListener("resize", on);
     // 首页内容（事项、期限）异步载入会让输入框位置变动：短时间内再量一次
     const t = setTimeout(on, 250);
