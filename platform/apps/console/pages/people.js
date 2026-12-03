@@ -133,7 +133,7 @@ export function render(page, r) {
         columns: [
           { key: "name", label: "用户", value: (p) => p.name ?? "", render: (p) => h("div", { class: "cell-2" }, h("b", {}, p.name || "—"), h("small", {}, [p.phone_masked, p.email_masked].filter(Boolean).join(" · ") || "未绑定手机号")) },
           { key: "workspaces", label: "工作空间", sortable: false, render: (p) => h("span", { class: "ws-chips" }, (p.workspaces ?? []).map((w) => wsChip(w))) },
-          { key: "status", label: "状态", value: (p) => (p.status === "disabled" ? 1 : 0), render: (p) => personState(p) },
+          { key: "status", label: "状态", class: "person-state", value: (p) => (p.status === "disabled" ? 1 : 0), render: (p) => personState(p) },
           usageAware ? { key: "_use", label: "使用", title: `${USE_DEF}；圆点是近 4 周每周用没用过（最右是近 7 日）`, value: (p) => personUseRank(p.usage), render: (p) => personUseCell(p.usage, { title: byWs(p) }) } : null,
           usageAware
             ? { key: "_last_use", label: "最近使用", class: "nowrap", title: `${USE_DEF}；悬浮看最近登录`, value: (p) => p.usage?.last_effective_at ?? "", render: (p) => (p.usage ? lastUseCell(p.usage, { lastLogin: p.last_login_at ?? null, coverage }) : h("span", { class: "muted", title: "云端版本较旧：还没有使用统计" }, "—")) }

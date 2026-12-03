@@ -549,6 +549,8 @@ details.fold > .fold-body { padding: 0 var(--sp-5) var(--sp-5); }
 .tbl .nowrap { white-space: nowrap; }
 .tbl td.trunc { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .tbl td.wrap-sm { white-space: normal; min-width: 96px; }
+/* 控制台评分第二轮 P3-2：窄屏（≤1279）用户表状态格第二行（“被移出 · 还有 1 个工作空间可用，照常能登录”）折行，不把“使用”列挤出可视区 */
+@media (max-width: 1279px) { .tbl td.person-state small { white-space: normal; max-width: 12em; } }
 @media (max-width: 1180px) { .tbl .opt { display: none; } }
 @media (max-width: 768px) { .drawer-head, .drawer-body { padding-left: var(--sp-4); padding-right: var(--sp-4); } .modal-form { padding: var(--sp-4); } }
 .th-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
