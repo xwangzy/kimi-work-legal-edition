@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { api, recovery, teamMatters, type ShareRelayStatus } from "../api.ts";
 import { carriedLine, dayOnly, relayExpiringText, renewPromptDue, renewPromptLines, renewPromptOf, shareRelayDoneText, shareRelayCloseLines, shareRelayEnableLines, shareRelayRenewLines, shareRelayRow, teamFaultText } from "../lib/team-matters.ts";
-import { FIRM_ROOT_ACTION, RECOVERY_CHANGED, ROOT_BACKUP_FIRST_TEXT, ROOT_BACKUP_FIRST_TITLE, enableNeedsRootBackup, firmRootOf, type FirmRootStatus } from "../lib/firm-root.ts";
+import { FIRM_ROOT_ACTION, RECOVERY_CHANGED, ROOT_BACKUP_FIRST_TEXT, ROOT_BACKUP_FIRST_TITLE, clearRelayResume, enableNeedsRootBackup, firmRootOf, markRelayExport, takeRelayBack, type FirmRootStatus } from "../lib/firm-root.ts";
 import { startRecoveryExport } from "./FirmRootBackup.tsx";
 import { Icon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
@@ -96,6 +96,15 @@ export function ShareRelayRow() {
     const t = setTimeout(() => setMsg(null), msg.text.length > 12 ? 9000 : 4000);
     return () => clearTimeout(t);
   }, [msg]);
+  // 第 75 批（评审 §4 第 18 条）：从开通确认框去导出整机恢复包、在备份页点了“回去开通同事之间同步”——读到状态后重新打开开通确认框
+  // （第一步已解锁，主按钮回到“开通”）；状态已变（别人开通了等）没有“开通”按钮时不弹，只清掉这一笔
+  useEffect(() => {
+    if (s === undefined || !takeRelayBack()) return;
+    if (shareRelayRow(s, Date.now(), roster).actions.some((a) => a.kind === "enable")) {
+      setAsking("enable");
+      document.getElementById("row-share-relay")?.scrollIntoView({ block: "center" });
+    }
+  }, [s, roster]);
   if (s === null && roster?.reason !== "not_supported") return null;
   const row = shareRelayRow(s ?? null, Date.now(), roster);
   const run = async (kind: "enable" | "renew") => {
@@ -107,6 +116,7 @@ export function ShareRelayRow() {
       const r = kind === "renew" ? await teamMatters.shareRelayRenew(undefined, draftId) : await teamMatters.shareRelayEnable(undefined, draftId);
       setS(r);
       setAsking(null);
+      clearRelayResume();
       setMsg({ text: shareRelayDoneText(r, kind === "renew"), ok: true });
       window.dispatchEvent(new Event(SHARE_RELAY_CHANGED));
       // 11c T8（20b）：续期 / 开通后侧栏底部“同事之间同步 n 天后到期”跟着重读（原来要换页才消失）
@@ -197,6 +207,8 @@ export function ShareRelayRow() {
                 type="button"
                 className="btn-primary"
                 onClick={() => {
+                  // 记一笔：导出并收起恢复码后，备份页给“回去开通同事之间同步”（第 75 批，评审 §4 第 18 条）
+                  markRelayExport();
                   setAsking(null);
                   startRecoveryExport();
                 }}
@@ -348,6 +360,8 @@ export function ShareRelayRenewPrompt() {
                 type="button"
                 className="btn-primary"
                 onClick={() => {
+                  // 第 75 批（评审 §4 第 18 条）：导出并收起恢复码后，备份页给“回去开通同事之间同步”（回到团队页那一行确认）
+                  markRelayExport();
                   setOpen(false);
                   startRecoveryExport();
                 }}

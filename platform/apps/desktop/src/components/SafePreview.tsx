@@ -8,8 +8,9 @@
  * V41 第 67 批（工作线 E）：Word 排成浅灰画布上的白色 A4 纸；Excel 按表格排（不套文书纸面），多张工作表在框架外做表签、
  * 框架里一次只放一张表（框架不执行脚本，表签只能在外面；切换表签即换一个新框架，同样不在原框架上改 srcdoc）。
  */
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { buildPreviewDoc, previewFrameKey, splitSheets, type PreviewCite } from "../lib/safe-preview.ts";
+import { noteCompact, previewNoteText } from "../lib/fit-note.ts";
 import { TOKEN_RE } from "../lib/tokens.ts";
 import { Markdown } from "./Markdown.tsx";
 import "../styles-preview.css";
@@ -37,6 +38,39 @@ function sheetLabel(name: string, map?: Map<string, string | null>): string {
   return name.replace(TOKEN_RE, (m) => map.get(m) ?? m) || UNNAMED_SHEET;
 }
 
+/**
+ * 预览说明一行（第 75 批，V49 评审 §4 第 8 条）：放得下写全文，放不下换短说明（全文在悬停提示里），不再省略号截断。
+ * 全文显示时量它要多宽（scrollWidth），宽度变化时（ResizeObserver）比一次；fixed：成果页右侧预览始终用短说明（第 66 批）。
+ */
+function FitNote({ full, short, fixed }: { full: string; short: string; fixed?: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const need = useRef(0);
+  const [compact, setCompact] = useState(false);
+  // 换了说明（Word ↔ Excel）重新量
+  useLayoutEffect(() => {
+    need.current = 0;
+    setCompact(false);
+  }, [full]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (fixed || !el) return;
+    const check = () => {
+      if (!compact) need.current = el.scrollWidth;
+      setCompact(noteCompact(need.current, el.clientWidth));
+    };
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fixed, compact, full]);
+  return (
+    <span ref={ref} className="sp-note-text" title={full}>
+      {fixed || compact ? short : full}
+    </span>
+  );
+}
+
 /** cites：引用角标（v9.4 第 20 批 C-03），见 lib/citation-review.ts previewCites。 */
 /** compactNote（第 66 批）：说明收成“近似预览”，完整说法放悬停提示（成果页右侧预览空间小）。 */
 export function SafePreview({ filename, text, tokenMap, office, cites, compactNote }: { filename: string; text: string; tokenMap?: Map<string, string | null>; office?: boolean; cites?: PreviewCite[]; compactNote?: boolean }) {
@@ -60,22 +94,11 @@ export function SafePreview({ filename, text, tokenMap, office, cites, compactNo
   const frameKey = useMemo(() => previewFrameKey(srcDoc), [srcDoc]);
   const [reloads, setReloads] = useState(0);
   if (isHtml) {
-    const app = isSheet ? "Excel" : "Word";
-    const full = isSheet ? "排版为近似效果：列宽、合并单元格、对齐与数字格式按原文件显示，公式显示保存时的结果；以 Excel 打开为准" : "排版为近似效果，修订以绿色插入、红色删除显示；以 Word 打开为准";
+    const note = previewNoteText(isSheet ? "sheet" : office ? "doc" : "html");
     return (
       <div className={`safe-preview${isSheet ? " sp-is-sheet" : office ? " sp-is-doc" : ""}`}>
         <div className="sp-note">
-          {office ? (
-            compactNote ? (
-              <span title={full}>近似预览 · 以 {app} 打开为准</span>
-            ) : (
-              <span>预览（{full}）</span>
-            )
-          ) : compactNote ? (
-            <span title="不执行脚本、不加载任何外部资源、链接不可点击">隔离预览</span>
-          ) : (
-            <span>隔离预览：不执行脚本、不加载任何外部资源、链接不可点击。</span>
-          )}
+          <FitNote full={note.full} short={note.short} fixed={!!compactNote} />
           <button type="button" className="btn-link sp-reload" onClick={() => setReloads((n) => n + 1)} title="预览区没有显示内容时，点这里重新载入">
             重新载入预览
           </button>

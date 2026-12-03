@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { account } from "../api.ts";
-import { initialLoginMethod, loginMethods, phoneLooksValid, rememberedLoginMethod, smsSentHint, type LoginMethod, type RegistrationMeta, type SmsPurpose } from "../lib/account.ts";
+import { initialLoginMethod, loginMethods, phoneLooksValid, rememberedLoginMethod, smsHintClass, smsHintWarn, smsSentHint, type LoginMethod, type RegistrationMeta, type SmsPurpose } from "../lib/account.ts";
 
 /**
  * 注册 / 登录策略的三态（第 64 批）：loading（取策略中）/ ready（取到：新云端的策略，或云端如实答复的旧流程 legacy）/
@@ -137,6 +137,7 @@ export function SmsCodeFields(p: {
   const [wait, setWait] = useState(0);
   const [sending, setSending] = useState(false);
   const [hint, setHint] = useState("");
+  const [hintWarn, setHintWarn] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (wait <= 0) return;
@@ -155,6 +156,7 @@ export function SmsCodeFields(p: {
       // 测试环境（云端开了 dry-run）不发短信，把验证码直接给出；正式环境不会有这一项。
       // 第 75 批（O-2）：短信平台超时（delivery = unconfirmed）不算失败——验证码可能已发出，收到即可用
       setHint(smsSentHint(r, r.phone ?? "你的手机"));
+      setHintWarn(smsHintWarn(r));
       // 发出后直接把光标放到验证码框
       codeRef.current?.focus();
     } catch (e) {
@@ -222,7 +224,7 @@ export function SmsCodeFields(p: {
               {sending ? "正在发送…" : wait > 0 ? `${wait} 秒后重新获取` : "获取验证码"}
             </button>
           </span>
-          {hint && <span className="muted sms-hint">{hint}</span>}
+          {hint && <span className={smsHintClass(hintWarn)} role="status">{hint}</span>}
         </label>
       )}
     </>

@@ -171,6 +171,14 @@ export function cardGives(c: Pick<ScenarioCard, "gives">): string {
   return c.gives.replace(/（[^）]*）/g, "").trim();
 }
 
+/**
+ * 首页方法行的悬停全文（第 75 批，V49 评审 §4 第 7 条）：“需要”与“得到”都写全。行内“得到：……”已改为可折成两行、不再省略号截断，
+ * 悬停只是补充；原来悬停只有“需要”，被截断的“得到”看不全。纯函数。
+ */
+export function sceneRowTitle(c: Pick<ScenarioCard, "gives" | "gets">): string {
+  return `需要：${cardGives(c)}\n得到：${cardGets(c)}`;
+}
+
 // 与 contract-review/references/contract-types.md 的十类一致（v9.4 合同审查补六类）；其他类型只按通用必查点审
 const CONTRACT_TYPES = ["股权转让", "买卖", "服务 / 技术服务", "借款与担保", "租赁", "建设工程施工", "保密与竞业限制", "技术开发", "劳动合同（用人单位）", "投资协议（增资 / 股权收购）", "其他（通用辅助）"];
 

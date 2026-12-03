@@ -46,6 +46,38 @@ export function enableNeedsRootBackup(f: FirmRootStatus | null | undefined): boo
 export const ROOT_BACKUP_FIRST_TITLE = "第一步：先导出整机恢复包";
 export const ROOT_BACKUP_FIRST_TEXT = `${FIRM_ROOT_LEAD}请先导出整机恢复包（恢复码与恢复包分开保管），导出后回到这里再开通。`;
 
+/**
+ * 第 75 批（V49 评审 §4 第 18 条）：导出完要自己点回“设置 · 团队”才能继续开通。现在从开通确认框去导出时记一笔（只记在内存里，
+ * 不落本机存储；重开应用即清）：导出成功、律师勾“我已抄下或打印好”收起恢复码之后，备份页给一条明显的“回去开通同事之间同步”；
+ * 点了才回到设置 → 团队并重新打开开通确认框（这时第一步已解锁）。恢复码只显示一次——没收起之前不跳走、也不出这条入口。
+ * exporting：从开通确认框去导出了；back：律师点了“回去开通”，等团队页那一行打开确认框。
+ */
+let relayResume: "none" | "exporting" | "back" = "none";
+/** 开通确认框里点“导出整机恢复包…”时。 */
+export function markRelayExport(): void {
+  relayResume = "exporting";
+}
+/** 这次导出是不是从开通确认框来的（备份页据此在收起恢复码后给“回去开通”）。 */
+export function relayExportPending(): boolean {
+  return relayResume === "exporting";
+}
+/** 律师点了“回去开通同事之间同步”。 */
+export function requestRelayBack(): void {
+  relayResume = "back";
+}
+/** 团队页那一行：要不要重新打开开通确认框（取一次即清，不会反复弹）。 */
+export function takeRelayBack(): boolean {
+  if (relayResume !== "back") return false;
+  relayResume = "none";
+  return true;
+}
+/** 律师点了“以后再说”，或已经开通。 */
+export function clearRelayResume(): void {
+  relayResume = "none";
+}
+export const RELAY_RESUME_TEXT = "整机恢复包已导出，律所根已备份：可以回去开通同事之间同步了。";
+export const RELAY_RESUME_ACTION = "回去开通同事之间同步 →";
+
 /** 首页顶部提示胶囊的一句（第 74 批 FX9 第二轮：不再弹窗）。 */
 export const FIRM_ROOT_NOTICE = "律所根只在这台电脑上，还没备份：这台电脑丢失或损坏，全所将无法续期规则、无法确认新电脑";
 

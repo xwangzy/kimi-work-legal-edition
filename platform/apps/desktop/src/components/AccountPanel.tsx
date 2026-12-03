@@ -16,7 +16,7 @@ import { LoginMethodTabs, SmsCodeFields, useLoginMethod, useRegistrationMeta, us
 import { DeviceLimitList } from "./DeviceLimitList.tsx";
 import { useWorkspace } from "./WorkspaceSwitch.tsx";
 import { currentProfileMark, isSwitchResult, waitForProfileSwitch } from "../lib/account-switch.ts";
-import { accountWho, otherSessions, recentLoginRows, canRenameDevices, checkDeviceName, DEVICE_NAME_MAX, deviceName, deviceState, maskPhoneTight, passwordIdOk, reloginSmsFailure, resetIdKind, smsSentHint, switchingText, type AccountDevice } from "../lib/account.ts";
+import { accountWho, otherSessions, recentLoginRows, canRenameDevices, checkDeviceName, DEVICE_NAME_MAX, deviceName, deviceState, maskPhoneTight, passwordIdOk, reloginSmsFailure, resetIdKind, smsHintClass, smsHintWarn, smsSentHint, switchingText, type AccountDevice } from "../lib/account.ts";
 
 /** 账号状态变了（登录、退出）：App 顶部横幅据此立即刷新。 */
 export const ACCOUNT_CHANGED = "kwl:account-changed";
@@ -276,6 +276,7 @@ function ReloginCodeFields(p: { knownPhone: string | null; code: string; setCode
   // 发码前就显示内核给的打码号；发出后以云端这次回的为准
   const masked = sent ?? (p.knownPhone ? maskPhoneTight(p.knownPhone) : null);
   const [hint, setHint] = useState("");
+  const [hintWarn, setHintWarn] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (wait <= 0) return;
@@ -294,6 +295,7 @@ function ReloginCodeFields(p: { knownPhone: string | null; code: string; setCode
       setWait(r.resend_after_s || p.resendSeconds);
       // 第 75 批（O-2）：上面一栏已写发到哪个号，这里不重复号码；短信平台超时写“可能已发出”
       setHint(smsSentHint(r, null));
+      setHintWarn(smsHintWarn(r));
       codeRef.current?.focus();
     } catch (e) {
       if (reloginSmsFailure(e) === "fallback") return p.onUnavailable();
@@ -337,7 +339,7 @@ function ReloginCodeFields(p: { knownPhone: string | null; code: string; setCode
             {sending ? "正在发送…" : wait > 0 ? `${wait} 秒后重新获取` : sent ? "重新获取" : "获取验证码"}
           </button>
         </span>
-        {hint && <span className="muted sms-hint">{hint}</span>}
+        {hint && <span className={smsHintClass(hintWarn)} role="status">{hint}</span>}
       </label>
     </>
   );
@@ -358,6 +360,7 @@ export function ResetPasswordForm({ meta, prefill = "", page = true, onBack, onD
   const [sending, setSending] = useState(false);
   const [wait, setWait] = useState(0);
   const [hint, setHint] = useState("");
+  const [hintWarn, setHintWarn] = useState(false);
   const [err, setErr] = useState("");
   const codeRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -379,9 +382,11 @@ export function ResetPasswordForm({ meta, prefill = "", page = true, onBack, onD
         const r = await account.smsSend(id.trim(), "reset");
         setWait(r.resend_after_s || f.resendSeconds);
         setHint(smsSentHint(r, r.phone ? maskPhoneTight(r.phone) : "你的手机"));
+        setHintWarn(smsHintWarn(r));
       } else {
         const r = await account.resetRequest(id.trim());
         setWait(60);
+        setHintWarn(false);
         setHint(r.channel === "admin" && f.phoneReset && !r.message ? "这个邮箱没有开通邮件验证码：可改填注册时验证过的手机号，或向律所管理员、客服要一个重置码填在下面。" : resetNextText(r));
       }
       codeRef.current?.focus();
@@ -458,7 +463,7 @@ export function ResetPasswordForm({ meta, prefill = "", page = true, onBack, onD
             {sending ? "正在发送…" : wait > 0 ? `${wait} 秒后重新获取` : "获取验证码"}
           </button>
         </span>
-        {hint && <span className="muted sms-hint">{hint}</span>}
+        {hint && <span className={smsHintClass(hintWarn)} role="status">{hint}</span>}
       </label>
       <PasswordField label="新密码" value={pw} onChange={setPw} rules email={kind === "email" ? id.trim() : ""} placeholder="设置新密码" />
       {err && (

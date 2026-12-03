@@ -31,7 +31,8 @@ import { Select } from "../components/Select.tsx";
 import { artifactOptionOrder, currentFiles, queuedText, rightCollapsed, rightTabs, type RightTab } from "../lib/run-pane.ts";
 import { PROCESS_KINDS, isEarlierRun, isPrimaryFile } from "../lib/deliverables.ts";
 import { FileTypeTag } from "../components/ArtifactRow.tsx";
-import { previewCites, previewFactMarks, type ArtifactCitations, type FactMarkView } from "../lib/citation-review.ts";
+import { type FactMarkView } from "../lib/citation-review.ts";
+import { factMarksText, previewMarksOf, summaryFactsLine, withDecidedCitations, type ArtifactMarks } from "../lib/preview-marks.ts";
 import { CitationClaims } from "../components/CitationClaims.tsx";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { KimiPulse, useElapsed, WaitBlock } from "../components/Loading.tsx";
@@ -376,7 +377,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
     // preview 只用来判断是否同一成果的刷新（定已用时起点），不作依赖、不触发重取
   }, [selected, artifacts, previewNonce]);
   // 论断—依据（v9.4 第 20 批 C-03）：选中成果的逐处引用；预览加角标、右栏“引用”列对照
-  const [claims, setClaims] = useState<{ id: string; c: ArtifactCitations | null; facts?: FactMarkView[] } | null>(null);
+  const [claims, setClaims] = useState<ArtifactMarks | null>(null);
   // 第 75 批（D-332）：事实确认 / 驳回后重新取事实角标（状态只来自确认记录）
   const [factsNonce, setFactsNonce] = useState(0);
   useEffect(() => onDataChanged(() => setFactsNonce((n) => n + 1)), []);
@@ -394,11 +395,8 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   const selClaims = claims && claims.id === selected ? claims.c : null;
   // 事实角标（v9.4 第 21 批，C1 §4.3）与引用角标一起加在预览里
   const selFacts = claims && claims.id === selected ? claims.facts : undefined;
-  useEffect(() => setFactText((selFacts ?? []).flatMap((m) => m.facts.flatMap((f) => [f.statement, f.quote ?? ""])).join("\n")), [selFacts]);
-  const previewMarks = useMemo(() => {
-    const marks = [...(selClaims?.checked ? previewCites(selClaims.items ?? [], (t) => restoredPlain(t, tokenMap)) : []), ...previewFactMarks(selFacts, (t) => restoredPlain(t, tokenMap))];
-    return marks.length > 0 ? marks : undefined;
-  }, [selClaims, selFacts, tokenMap]);
+  useEffect(() => setFactText(factMarksText(selFacts)), [selFacts]);
+  const previewMarks = useMemo(() => previewMarksOf(selClaims, selFacts, (t) => restoredPlain(t, tokenMap)), [selClaims, selFacts, tokenMap]);
 
   // 退出模式下排队与恢复中的任务暂停（复核 S6-C12、S6-C22）：随任务状态变化重新读取，徽标如实显示
   useEffect(() => {
@@ -479,6 +477,28 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       live = false;
     };
   }, [terminal, replyId]);
+  // 第 75 批（评审 §4 第 22 条）：摘要不带角标——取答复摘要全文与本次主文书里写到的事项事实（与预览角标同一来源：确认记录），
+  // 摘要下写一句已确认 / 未确认几处、逐段状态见右侧预览。主文书：按方法的主交付物名认，认不出取第一份交付文件
+  const primaryDoc = doneFiles.current.find((a) => isPrimaryFile(String(a.filename ?? ""), primaryName)) ?? doneFiles.current[0] ?? null;
+  const primaryId = primaryDoc ? String(primaryDoc.artifact_version_id) : null;
+  const summaryKey = `${replyId ?? ""}|${primaryId ?? ""}`;
+  const [summaryFacts, setSummaryFacts] = useState<{ key: string; reply: FactMarkView[]; primary: FactMarkView[] } | null>(null);
+  useEffect(() => {
+    if (!terminal || (!replyId && !primaryId)) return;
+    let live = true;
+    const marksOf = (id: string | null) => (id ? api.artifactCitations(id).then((r) => r.facts ?? [], () => [] as FactMarkView[]) : Promise.resolve([] as FactMarkView[]));
+    void Promise.all([marksOf(replyId), marksOf(primaryId)]).then(([reply, primary]) => live && setSummaryFacts({ key: `${replyId ?? ""}|${primaryId ?? ""}`, reply, primary }));
+    return () => {
+      live = false;
+    };
+  }, [terminal, replyId, primaryId, factsNonce]);
+  const replyFactsLine =
+    summaryFacts && summaryFacts.key === summaryKey
+      ? summaryFactsLine([
+          { name: "答复摘要全文", marks: summaryFacts.reply },
+          ...(primaryDoc ? [{ name: `《${nameOf(primaryDoc)}》`, marks: summaryFacts.primary }] : []),
+        ])
+      : null;
   /** 结束后的排法（V18 A1）：结果在上、过程收起；对账中仍要律师逐项核实，沿用运行中的排法。 */
   const doneLayout = terminal && status !== "reconciling";
   const [processOpen, setProcessOpen] = useState(false);
@@ -911,6 +931,11 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       {summaryLines(replyText).map((l, i) => (
         <p key={i}>{renderTokens(l, tokenMap)}</p>
       ))}
+      {replyFactsLine && (
+        <p className={`done-summary-facts${replyFactsLine.warn ? " is-warn" : ""}`} role="note">
+          {replyFactsLine.text}
+        </p>
+      )}
       <button
         className="btn-link"
         onClick={() => {
@@ -1433,7 +1458,8 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                   citations={selClaims}
                   tokenMap={tokenMap}
                   readOnly={!["draft", "pending_review", "pending_verification"].includes(String(artifacts.find((a) => a.artifact_version_id === selected)?.status ?? ""))}
-                  onChanged={(c) => setClaims({ id: selected, c })}
+                  // 第 75 批（评审 §4 第 2 条）：判定引用只换引用核验，事实角标照旧保留
+                  onChanged={(c) => setClaims((p) => withDecidedCitations(p, selected, c))}
                 />
               )}
               {citationEvent && (

@@ -119,6 +119,7 @@
 .auth-card .sms-row .sms-send:hover:not(:disabled) { background: var(--bg-hover-soft); }
 .auth-card .sms-row .sms-send:disabled { color: var(--text-secondary); cursor: default; }
 .auth-card .sms-hint { padding: 0 4px; font-size: var(--fs-meta); color: var(--text-secondary); }
+.auth-card .sms-hint.sms-hint-warn { color: var(--status-warning-text); }
 
 /* ── 按钮 ── */
 .auth-card .activate-submit, .auth-card .auth-btn { width: 100%; height: 46px; margin-top: 4px; padding: 0 16px; border-radius: var(--r-md); font-size: var(--fs-md); font-weight: var(--fw-medium); }
