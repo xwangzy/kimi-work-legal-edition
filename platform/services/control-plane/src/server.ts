@@ -1479,6 +1479,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     ]),
   ) as unknown as ControlPlaneOps;
 
+  /** 第 75 批（V49，A1）：同一设备编号换钥时，本人重新验证（新建会话）的有效窗口。 */
+  const DEVICE_REVERIFY_WINDOW_MS = 10 * 60_000;
   /** 已登记、未吊销的设备公钥（设备签名请求核验用）。 */
   const devicePub = (tid: string, deviceId: string): string | null => {
     const d = tenants.get(tid)?.devices.get(deviceId);
@@ -5379,6 +5381,26 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }
       // 第 72 批（U-2）：已确认可接收团队共享事项（设备记录是律所根签的证书）的电脑，不再接受它旧的账号签发钥证书——不降级、不覆盖
       if (existing && certIssuerOf(existing.cert) === "firm_root" && cv.issuer === "account_ca") throw new CpError(409, "device_cert_superseded", "这台电脑的证书已由律所根换发：请重新启动客户端取回新证书");
+      // 第 75 批（V49，A1）：同一编号换钥须经本人重新验证。原来证书链得上锚、签名用证书自带公钥核过就覆盖目录——另一个持有律所根、
+      // 按同一确定性编号起内核的实例（从备份恢复的临时密钥阶段、device.json 丢失后重开等）一登记，原电脑此后每个签名请求都是
+      // device_auth_signature_invalid，且无从自救（Mac“选不了模型”）。现在：公钥与已登记的不同 → 必须带 reverify 与本账号 10 分钟内新建的
+      // 桌面会话（就是证书上这名成员、同一租户），否则 409 device_key_conflict，目录不动；通过则换钥、记审计 device.rekey、出告警
+      const keyChanged = !!existing && (existing.cert.signPublicKeyPem !== cert.signPublicKeyPem || existing.cert.encPublicKeyPem !== cert.encPublicKeyPem);
+      if (keyChanged) {
+        let me: { s: SessionRecord; a: AccountRecord } | null = null;
+        if (b.reverify === true) {
+          try {
+            me = sessionOf(req, false);
+          } catch {
+            me = null;
+          }
+        }
+        const fresh = !!me && me.a.tid === t.tid && uidOfAccount(me.a) === cert.memberId && me.s.kind === "desktop" && now() - Date.parse(me.s.created_at) <= DEVICE_REVERIFY_WINDOW_MS;
+        if (!fresh) throw new CpError(409, "device_key_conflict", "云端登记的这台电脑的密钥与本机不同：请在这台电脑上用手机验证码重新验证", { reverify_required: true });
+        const ctx = auditCtx.get(res);
+        if (ctx) ctx.extra = [...(ctx.extra ?? []), { tid: t.tid, actor: { kind: "account" as const, id: me!.a.aid }, action: "device.rekey", target: cert.deviceId }];
+        addAlert({ kind: "device_flag", level: "warn", tid: t.tid, aid: me!.a.aid, provider: null, pct: null, message: `${emailOf(me!.a) ?? me!.a.name} 在电脑 ${cert.deviceId} 上重新验证后，云端登记的这台电脑的密钥已换成这台电脑的；不是本人操作请立即修改密码并联系客服` });
+      }
       const changed = !existing || existing.cert.signature !== cert.signature;
       if (changed) {
         t.devices.set(cert.deviceId, { cert, registered_at: iso(), revoked_at: null });

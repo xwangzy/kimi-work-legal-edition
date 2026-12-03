@@ -16,13 +16,20 @@ export interface ModelChoice {
   isDefault?: boolean;
 }
 
-export function ModelPicker({ choices, value, onChange, title = "选择模型", foot, disabled }: {
+/** 第 75 批（V49，A1）：模型目录没有更新成功时的如实说明与重试（来自 models.list 的 problem）。 */
+export interface ModelCatalogProblem {
+  text: string;
+  onRetry?: () => void;
+}
+
+export function ModelPicker({ choices, value, onChange, title = "选择模型", foot, disabled, problem }: {
   choices: ModelChoice[];
   value: string | null;
   onChange: (id: string) => void;
   title?: string;
   foot?: string;
   disabled?: boolean;
+  problem?: ModelCatalogProblem | null;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -37,28 +44,40 @@ export function ModelPicker({ choices, value, onChange, title = "选择模型", 
       document.removeEventListener("keydown", esc);
     };
   }, [open]);
-  if (choices.length === 0) return null;
-  const cur = choices.find((c) => c.id === value && c.available) ?? choices.find((c) => c.isDefault && c.available) ?? choices.find((c) => c.available) ?? choices[0]!;
-  // 只有一个可选项时只显示名称，不做假的下拉
-  if (choices.length === 1) return <span className="model-label" title={cur.description ?? undefined}>{cur.label}</span>;
+  if (choices.length === 0 && !problem) return null;
+  const cur = choices.find((c) => c.id === value && c.available) ?? choices.find((c) => c.isDefault && c.available) ?? choices.find((c) => c.available) ?? choices[0] ?? null;
+  // 只有一个可选项、且目录是最新的时只显示名称，不做假的下拉；目录没有更新成功时（第 75 批）即使只有一项也要能点开看原因、重试——
+  // 原来这时只剩一个不可点的“K3”，律师以为“选不了模型”，看不到任何原因
+  if (choices.length === 1 && !problem && cur) return <span className="model-label" title={cur.description ?? undefined}>{cur.label}</span>;
   return (
     <div className="model-picker" ref={ref}>
-      <button type="button" className="model-label model-label-btn" disabled={disabled} onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open} title={title}>
-        {cur.label}
+      <button type="button" className={`model-label model-label-btn${problem ? " mdl-stale" : ""}`} disabled={disabled} onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open} title={problem ? problem.text : title}>
+        {cur?.label ?? "模型"}
+        {problem && <span className="mdl-stale-dot" aria-label="模型列表没有更新成功" />}
         <Icon.down />
       </button>
       {open && (
         <div className="popover model-popover mdl-pop" role="listbox" aria-label={title}>
           <div className="mdl-title">{title}</div>
+          {problem && (
+            <div className="mdl-problem" role="status">
+              <span>{problem.text}</span>
+              {problem.onRetry && (
+                <button type="button" className="mdl-retry" onClick={() => problem.onRetry?.()}>
+                  重试
+                </button>
+              )}
+            </div>
+          )}
           {choices.map((c) => (
             <button
               key={c.id}
               type="button"
               role="option"
-              aria-selected={c.id === cur.id}
+              aria-selected={c.id === cur?.id}
               aria-disabled={!c.available}
               disabled={!c.available}
-              className={`mdl-option${c.id === cur.id ? " selected" : ""}${c.available ? "" : " off"}`}
+              className={`mdl-option${c.id === cur?.id ? " selected" : ""}${c.available ? "" : " off"}`}
               onClick={() => {
                 onChange(c.id);
                 setOpen(false);
@@ -72,7 +91,7 @@ export function ModelPicker({ choices, value, onChange, title = "选择模型", 
                 {c.description && <span className="mdl-desc">{c.description}</span>}
                 {!c.available && c.reasonText && <span className="mdl-off">{c.reasonText}</span>}
               </span>
-              {c.id === cur.id && <span className="mdl-check" aria-hidden="true"><Icon.check /></span>}
+              {c.id === cur?.id && <span className="mdl-check" aria-hidden="true"><Icon.check /></span>}
             </button>
           ))}
           {foot && <div className="mdl-foot">{foot}</div>}
@@ -86,8 +105,10 @@ export function ModelPicker({ choices, value, onChange, title = "选择模型", 
  * 读模型目录（第 66 批）：先读内核手里的（可能是登录前的内置兜底），不是云端版本时马上要求刷新一次；
  * 窗口重新获得焦点时要求刷新（云端增改启停模型后，客户端不重新封装、不重启即可看到）。
  */
-export function useModelCatalog(scope: ModelScope, enabled = true): [ModelCatalogView | null, (f: (v: ModelCatalogView | null) => ModelCatalogView | null) => void] {
+export function useModelCatalog(scope: ModelScope, enabled = true): [ModelCatalogView | null, (f: (v: ModelCatalogView | null) => ModelCatalogView | null) => void, () => void] {
   const [view, setView] = useState<ModelCatalogView | null>(null);
+  // 第 75 批（V49，A1）：选择器里的“重试”——向云端真取一次（内核按 5 秒节流），结果（成功或仍失败的原因）回到 view
+  const [retryTick, setRetryTick] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
@@ -100,7 +121,7 @@ export function useModelCatalog(scope: ModelScope, enabled = true): [ModelCatalo
           if (!refresh && v.source !== "cloud") void load(true);
         })
         .catch(() => live && !refresh && setView(null));
-    void load(false);
+    void load(retryTick > 0);
     // 第 72 批（D-299 第 6 条）：窗口重新获得焦点时真刷新（向云端取，内核按 5 秒节流），云端改了模型目录客户端不重启也能看到
     const onFocus = () => void load(true);
     window.addEventListener("focus", onFocus);
@@ -111,6 +132,6 @@ export function useModelCatalog(scope: ModelScope, enabled = true): [ModelCatalo
       window.removeEventListener("focus", onFocus);
       offSync();
     };
-  }, [scope, enabled]);
-  return [view, setView];
+  }, [scope, enabled, retryTick]);
+  return [view, setView, () => setRetryTick((n) => n + 1)];
 }

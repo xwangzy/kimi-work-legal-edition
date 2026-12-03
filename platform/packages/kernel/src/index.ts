@@ -821,6 +821,13 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
             if ((accountSession?.token ?? null) !== sent) return;
             markAccountProblem(code, "sync");
           },
+          // 第 75 批（V49，A1）：这台电脑的设备签名在云端持续无效（云端目录里同一编号挂着别的公钥、或本机证书链不上云端）——
+          // 不再静默重试、静默用旧目录：转入“这台电脑需要重新验证”（持久化，界面出重新登录页；用验证码登录后内核带新会话重新登记本机证书）
+          onDeviceAuthBroken: (code) => {
+            if (accountProblem === "device_reverify_required") return;
+            slog.event("KERNEL_DEVICE_REVERIFY", { action: "required", reason: /^[a-z][a-z0-9_]{0,47}$/.test(code) ? code : "other" });
+            markAccountProblem("device_reverify_required", "sync");
+          },
           // 退出模式下启动时暂停的任务：退出模式解除后（同步取得许可）入队（复核 S6-B34）
           onSynced: (report) => {
             // 第 72 批（F5 故障注入）：同步由失败转为成功（含首次同步重试后才成功）时，重取模型目录并通知界面重取账号与额度——
@@ -870,7 +877,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     onChange: (doc) => broker.setCatalog(doc?.models ?? []),
     log: (event, fields) => {
       const outcome = event.endsWith("FETCH_FAILED") ? "fetch_failed" : event.endsWith("INVALID") ? "invalid" : event.endsWith("STALE") ? "stale" : "cache_failed";
-      slog.event("KERNEL_MODEL_CATALOG", { outcome, trigger: typeof fields.reason === "string" && /^[a-z_]{1,40}$/.test(fields.reason) ? fields.reason : "other" });
+      // 第 75 批（V49，A1）：带上失败代码（原来只记“失败了”，Mac 上 3 天的失败看不出是签名无效）
+      slog.event("KERNEL_MODEL_CATALOG", { outcome, trigger: typeof fields.reason === "string" && /^[a-z_]{1,40}$/.test(fields.reason) ? fields.reason : "other", ...(typeof fields.code === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(fields.code) ? { code: fields.code } : {}) });
     },
   });
   broker.setCatalog(modelCatalog.models());

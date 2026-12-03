@@ -93,7 +93,7 @@ export function ChatPage({ conversationId }: { conversationId?: string | undefin
   // 问答模型（第 47 批，Kimi 输入框右下的模型选择）。第 72 批（D-299）：选项改读云端模型目录 models.list("qa")（与首页任务同一来源、
   // 不可用的置灰写原因），所选走 models.select("qa")——与内核 model_prefs 统一；本机旧的 kwl.chat.model 只作一次性迁移。
   // 旧内核没有目录时退回 chat.models（只为取“深度思考”缺省与兜底选项）。
-  const [qaCatalog, setQaCatalog] = useModelCatalog("qa");
+  const [qaCatalog, setQaCatalog, retryQaCatalog] = useModelCatalog("qa");
   // 第 72 批第三轮：连不上云端时与首页同口径的一行提示（输入框上沿）
   const cloudDown = useCloudDown();
   const [legacyModels, setLegacyModels] = useState<ChatModelChoice[]>([]);
@@ -405,6 +405,7 @@ export function ChatPage({ conversationId }: { conversationId?: string | undefin
                 value={route}
                 onChange={chooseModel}
                 foot="按实际用量计入你的额度。"
+                problem={qaCatalog?.problem ? { text: qaCatalog.problem.text, onRetry: retryQaCatalog } : null}
               />
             }
             send={<SendButton busy={busy} onStop={stop} disabled={!text.trim()} onSend={() => void send()} />}

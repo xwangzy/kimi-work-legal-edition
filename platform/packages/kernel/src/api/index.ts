@@ -10,7 +10,7 @@ import { fetchRegistrationMeta, loginBody, smsPhoneInput, smsSendResult } from "
 import { diagnoseView } from "../services/cloud-connection.ts";
 import { materialIdsRead, materialsCheckOf } from "../services/material-reads.ts";
 import { followUpChain } from "../executor/executor.ts";
-import { BUILTIN_MODEL_IDS, catalogReasonText, ModelCatalogService, type ModelScope } from "../services/model-catalog.ts";
+import { BUILTIN_MODEL_IDS, catalogProblemText, catalogReasonText, ModelCatalogService, type ModelScope } from "../services/model-catalog.ts";
 import { saveModelPref, selectedModelOf } from "../services/model-prefs.ts";
 import { launchCheck, QUOTA_VIEW_MAX_AGE_MS, type LaunchHint } from "../services/launch-check.ts";
 import { withUsageWhere, type UsageWhereRow } from "../services/usage-where.ts";
@@ -2070,11 +2070,18 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const saved = selectedModelOf(db, id.tenantId, id.userId, scope);
       const savedView = saved ? models.find((m) => m.id === saved) : undefined;
       const selected = savedView?.available ? saved! : def;
+      // 第 75 批（V49，A1）：目录没有更新成功时如实给出原因与现在显示的是哪天的版本（界面写在选择器里并给“重试”）；
+      // 这台电脑要重新验证时原因按账号状态写（重试没用）。不改变列表内容：不写死、不补任何模型
+      // 这台电脑要重新验证时，即使这一刻没有再去取（5 秒节流内），目录也一定取不到——同样如实给出
+      const reverify = deps.controlPlane && deps.account?.problem?.() === "device_reverify_required";
+      const cpb = catalog.problem() ?? (reverify ? { code: "device_reverify_required", at: new Date().toISOString(), cached_at: st.fetched_at } : null);
+      const problemCode = cpb ? (reverify ? "device_reverify_required" : cpb.code) : null;
       return {
         scope,
         version: st.version,
         source: st.source,
         fetched_at: st.fetched_at,
+        ...(cpb && problemCode ? { problem: { code: problemCode, at: cpb.at, cached_at: cpb.cached_at, text: catalogProblemText(problemCode, cpb.cached_at) } } : {}),
         default: def,
         selected,
         ...(saved && !savedView?.available ? { selected_unavailable: { id: saved, label: modelLabel(saved), reason: savedView?.reason ?? "unknown", reason_text: savedView?.reason_text ?? catalogReasonText("unknown", scope) } } : {}),
@@ -4622,6 +4629,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         audit(db, id, "account.switch", "user", id.userId, undefined, keyctx);
         return r;
       }
+      // 第 75 批（V49，A1）：同一账号、而这台电脑的设备签名在云端验不过（云端目录里这个编号挂着的不是本机的公钥）——
+      // 这次不签名的登录（验证码 / 密码）证明了是本人：带这次的新会话、本机设备签名重新登记本机证书（reverify），云端核对后把目录换回本机公钥。
+      // 不成功不算登录成功（撤掉刚拿到的会话），如实说原因；本机设备编号、私钥、证书一概不变
+      let reverified = false;
+      if (same && (signFailure === "device_auth_signature_invalid" || signFailure === "device_key_conflict" || deps.account?.problem() === "device_reverify_required")) {
+        const rv = await cp.reverifyDevice(String(j.session_token));
+        if (!rv.ok) {
+          const reason = rv.code === "cert_invalid" ? "device_reverify_failed" : rv.code;
+          slog.event("KERNEL_DEVICE_REVERIFY", { action: "failed", reason: /^[a-z][a-z0-9_]{0,47}$/.test(reason) ? reason : "other" });
+          await cp.accountUnsigned("POST", "/v1/auth/logout", {}, String(j.session_token)).catch(() => undefined);
+          throw new DomainError("conflict", accountErrorText(reason), 409, { reason: /^[a-z_]{1,40}$/.test(reason) ? reason : "device_reverify_failed" });
+        }
+        slog.event("KERNEL_DEVICE_REVERIFY", { action: "succeeded", reason: signFailure ?? "device_reverify_required" });
+        reverified = true;
+      }
       // 同一账号：带签名时云端应答 ready（这台电脑就是这个账号的）；不是 ready 说明这台电脑在云端已被移除等——如实说原因。
       // 不签名（旧云端）时云端不知道是哪台电脑，状态按“新电脑”给出——本机档案就是这个账号的，照常继续（下一次同步会核对设备是否仍有效）
       // 第 71 批（V45，D-298）：这台已登记的电脑重新登录，而这个账号别的电脑同时登录已满——会话先不绑，记在内存里，界面列出电脑由本人选一台退出登录（或移除），
@@ -4634,7 +4656,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       audit(db, id, "account.login", "user", id.userId, undefined, keyctx);
       // 登录后立即同步：席位令牌此时才签得出
       void cp.sync().catch(() => undefined);
-      return { ok: true, account: { email: acc.email, name: acc.name, role: acc.role } };
+      return { ok: true, account: { email: acc.email, name: acc.name, role: acc.role }, ...(reverified ? { reverified: true } : {}) };
     },
     // 第 68 批（V42，D-295）：换账号时那个账号的电脑数已满——就地移除它的一台旧电脑（云端核对这次登录 10 分钟内、会话未绑电脑），再继续切换
     // 第 71 批（D-298）：同一账号在这台已登记的电脑上重新登录满额时，移除一台后在本档案里继续（不切换）

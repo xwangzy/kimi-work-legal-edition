@@ -185,6 +185,11 @@ export class ModelCatalogService {
   private inflight: Promise<RefreshResult> | null = null;
   private lastAttemptAt = Number.NEGATIVE_INFINITY;
   private timer: NodeJS.Timeout | null = null;
+  /**
+   * 第 75 批（V49，A1）：最近一次向云端取目录没成功的原因代码与时刻（取到或确认未变即清除）。
+   * 原来失败只记日志、照用缓存且缓存永不过期——这台电脑在云端验不过时，律师看到的是一份几天前的目录，界面不说原因（Mac“选不了模型”）。
+   */
+  private lastError: { code: string; at: number } | null = null;
 
   constructor(d: ModelCatalogDeps) {
     this.d = d;
@@ -230,6 +235,15 @@ export class ModelCatalogService {
 
   state(): { version: number | null; epoch: string | null; issued_at: string | null; source: "builtin" | "cloud" | "cache"; fetched_at: string | null } {
     return { version: this.doc?.version ?? null, epoch: this.doc?.epoch ?? null, issued_at: this.doc?.issued_at ?? null, source: this.source, fetched_at: this.fetchedAt === null ? null : new Date(this.fetchedAt).toISOString() };
+  }
+
+  /**
+   * 第 75 批：目录没有更新成功的如实说明（null = 最近一次取到了，或没有云端来源）。cached_at = 现在显示的这份是什么时候取到的
+   * （从未取到过为 null，此时显示的是内置两项）。不改变 models() 的内容：不新增回退、不隐藏任何模型。
+   */
+  problem(): { code: string; at: string; cached_at: string | null } | null {
+    if (!this.d.pull || !this.lastError) return null;
+    return { code: this.lastError.code, at: new Date(this.lastError.at).toISOString(), cached_at: this.fetchedAt === null ? null : new Date(this.fetchedAt).toISOString() };
   }
 
   find(id: string | null | undefined): CatalogModel | null {
@@ -286,15 +300,20 @@ export class ModelCatalogService {
       try {
         envelope = await pull();
       } catch (e) {
-        this.d.log?.("KERNEL_MODEL_CATALOG_FETCH_FAILED", { reason, code: String((e as { code?: unknown })?.code ?? (e as Error)?.message ?? "").slice(0, 60) });
+        const code = catalogErrorCode((e as { code?: unknown })?.code ?? (e as Error)?.message);
+        this.lastError = { code, at: this.now() };
+        this.d.log?.("KERNEL_MODEL_CATALOG_FETCH_FAILED", { reason, code });
         return "failed";
       }
       const body = this.d.open(envelope);
       const doc = body ? sanitizeCatalog(body, this.d.tenantId) : null;
       if (!doc) {
-        this.d.log?.("KERNEL_MODEL_CATALOG_INVALID", { reason });
+        this.lastError = { code: "catalog_invalid", at: this.now() };
+        this.d.log?.("KERNEL_MODEL_CATALOG_INVALID", { reason, code: "catalog_invalid" });
         return "invalid";
       }
+      // 云端答复了一份验签通过的目录：取目录这件事本身是成功的（下面的“只进不退”只决定采用与否）
+      this.lastError = null;
       if (this.doc && !catalogNewer(doc, this.doc)) {
         // 同一份（同纪元、同版本、同签发时刻）只记取到的时刻；更旧的不采用（只进不退）
         if (doc.epoch === this.doc.epoch && doc.version === this.doc.version && doc.issued_at === this.doc.issued_at) {
@@ -328,6 +347,27 @@ export class ModelCatalogService {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+/** 取目录失败的原因 → 只含小写字母、数字、下划线的代码（进日志与界面；不带原文）。 */
+export function catalogErrorCode(raw: unknown): string {
+  const s = String(raw ?? "").toLowerCase();
+  const tail = s.includes(":") ? s.slice(s.lastIndexOf(":") + 1) : s;
+  return /^[a-z][a-z0-9_]{0,47}$/.test(tail) ? tail : "fetch_failed";
+}
+
+/**
+ * 第 75 批（V49，A1）：模型目录没有更新成功时给律师的一句话（与界面“重试”一起显示）。cachedAt = 现在显示的这份的取得时刻（ISO，null = 内置两项）。
+ * 这台电脑在云端的验证失效（签名不符 / 云端登记的密钥与本机不同）单独说：重试没用，要重新验证这台电脑。
+ */
+export function catalogProblemText(code: string, cachedAt: string | null): string {
+  const when = cachedAt ? `${cachedAt.slice(5, 7).replace(/^0/, "")}月${cachedAt.slice(8, 10).replace(/^0/, "")}日取到的版本` : "内置的默认列表";
+  if (code === "device_reverify_required" || code === "device_auth_signature_invalid" || code === "device_key_conflict" || code === "cert_invalid") {
+    return `这台电脑在云端的验证已失效，模型列表没能更新（现在显示的是${when}）。请重新验证这台电脑（用手机验证码登录）后再选模型`;
+  }
+  if (code.startsWith("cp_") || code === "fetch_failed" || code === "gate_exited") return `暂时连不上云端，模型列表没能更新（现在显示的是${when}，可能不是最新的）`;
+  if (code.startsWith("session_") || code === "account_disabled") return `登录状态失效，模型列表没能更新（现在显示的是${when}）。请重新登录`;
+  return `模型列表没能更新（${code}），现在显示的是${when}，可能不是最新的`;
 }
 
 /** 网关拒绝的代码里，哪些说明“所选模型本身”有变化（套餐、停用、未登记、未定价、无可用上游）——收到即刷新目录。 */

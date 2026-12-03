@@ -192,7 +192,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   // 勾选材料的文件名按勾选顺序（回稿重审的上一稿 / 回稿、文稿体检的那一份，第 31 批）；用字符串作依赖，材料未载入时的空数组每次都是新对象
   const pickedNames = docIds.map((id) => documents.find((d) => d.document_version_id === id)?.filename ?? "").filter(Boolean).join("\n");
   // 第 66 批（V40 P0-4）：任务模型（云端模型目录；与首页同一份选择，记在本机）
-  const [models, setModels] = useModelCatalog("task", card.scenario === "a1.agent_task");
+  const [models, setModels, retryModels] = useModelCatalog("task", card.scenario === "a1.agent_task");
   const model = card.scenario === "a1.agent_task" ? (models?.selected ?? null) : null;
   const opts = useMemo(() => ({ ...(model ? { model } : {}), ...(card.skill ? { skill: card.skill } : {}), label: card.title, ...(card.skill ? { skillArgs: { ...skillArgsOf(card, values), ...docArgsFor(card, pickedNames ? pickedNames.split("\n") : []) } } : {}), ...(rules && !useRules ? { reviewRules: false } : {}), ...primaryOpt(primaryOutputOf(card, values)) }), [card, values, rules, useRules, pickedNames, model]);
 
@@ -841,7 +841,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
               {footWhy}
             </button>
           )}
-          {isAgent && models && models.models.length > 1 && (
+          {isAgent && models && (models.models.length > 1 || models.problem) && (
             <span className="ss-foot-model">
               <ModelPicker
                 title="任务模型"
@@ -849,6 +849,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
                 value={models.selected}
                 onChange={(id) => void api.modelsSelect("task", id).then(() => setModels((v) => (v ? { ...v, selected: id } : v))).catch(() => {})}
                 foot="主要步骤用所选模型，辅助步骤用 K2.6。"
+                problem={models.problem ? { text: models.problem.text, onRetry: retryModels } : null}
               />
             </span>
           )}
