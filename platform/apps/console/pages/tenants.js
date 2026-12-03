@@ -1163,11 +1163,35 @@ async function batchSignout(ids, reload) {
 const byName = (accs, aid) => accs.find((a) => a.aid === aid)?.name ?? aid;
 
 // ─── 用量（只讲消耗；账单在“订阅与账单”） ────────────────────────
+/**
+ * 控制台评审 P2-4（A3 §4.5 用量页签）：近 12 周每周在用——团队按在用成员数，个人按在用天数；7 天一段、截至今天（与客户列表的 12 周小趋势同一组数）。
+ * 账本启用之前的段控制面给 null：不画柱、悬停写“无数据”（不当成 0）。
+ */
+const dayPlus = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+function weeklyUsePanel(a, personal) {
+  const w = Array.isArray(a?.weekly_active) ? a.weekly_active : null;
+  if (!w?.length || !a.today) return null;
+  const labels = w.map((_, j) => ((k) => `${dayPlus(a.today, -7 * k - 6).slice(5)}～${dayPlus(a.today, -7 * k).slice(5)}`)(w.length - 1 - j));
+  const name = personal ? "在用天数" : "在用成员数";
+  return panel(
+    `每周${name}`,
+    h(
+      "div",
+      { class: "stack-sm" },
+      trendChart({ labels, series: [{ name, values: w.map((x) => (x === null || x === undefined ? null : Number(x) || 0)), kind: "bar" }], format: (v) => fmt.int(v), tick: (l) => l.slice(0, 5), height: 150, empty: `近 12 周没有${personal ? "用过 AI" : "成员用过 AI"}` }),
+      h("p", { class: "muted small" }, [`7 天一段，截至 ${a.today}`, w.some((x) => x === null) ? "账本启用之前的段不画（无数据，不是 0）" : null, sinceLedger(a.coverage)].filter(Boolean).join("；")),
+    ),
+    { sub: "近 12 周" },
+  );
+}
 function paneUsage(pane, d) {
   const t = d.tenant ?? {};
   const u = d.usage;
   if (!u) return pane.append(new Set(d.hidden ?? []).has("usage") ? note("用量只对有“查看用量”权限的人员显示。") : emptyBlock("暂时没有这家客户的用量明细", "控制面没有返回用量数据；稍后点右上角刷新再看"));
   const personal = editionOf(t) === "personal";
+  // 控制台评审 P2-4：按成员表加“近 30 日天数”（/activity 的成员使用，按账号对上；没有 /activity 的旧云端不出这一列）
+  const actBy = d.activity ? new Map((d.activity.members ?? []).filter((x) => x.aid).map((x) => [x.aid, x])) : null;
+  const days30 = (x) => (x.aid && actBy?.has(x.aid) && Number.isFinite(actBy.get(x.aid).days_30) ? actBy.get(x.aid).days_30 : null);
   add(
     pane,
     Number(u.unreconciled_leases) > 0 ? note(`有 ${u.unreconciled_leases} 份预留额度待结算：这部分用量还没回报，稍后会自动结算。`) : null,
@@ -1183,6 +1207,7 @@ function paneUsage(pane, d) {
         ? trendChart({ labels: u.daily.map((x) => x.day), series: [{ name: `用量（${fmt.unit(u.unit)}）`, values: u.daily.map((x) => Number(x.used) || 0), kind: "bar" }, { name: "请求", values: u.daily.map((x) => Number(x.requests) || 0), kind: "line", cls: "s-warn" }], format: (v) => (u.unit === "cny" ? fmt.num(v, 0) : fmt.tokens(v)), tick: (l) => l.slice(5), height: 170 })
         : emptyBlock("近 30 天还没有用量"),
     ),
+    weeklyUsePanel(d.activity, personal),
     h(
       "div",
       { class: personal ? "grid-2" : "grid-1-2" },
@@ -1200,6 +1225,7 @@ function paneUsage(pane, d) {
             { key: "used_ratio_of_firm", label: "占本期额度", title: "本期用量 ÷ 本期总额度", num: true, value: (x) => Number(x.used_ratio_of_firm) || 0, render: (x) => fmt.pct(x.used_ratio_of_firm) },
             personal ? null : { key: "own_ratio", label: "占个人上限", title: "管理员给这名成员单设的本期上限；没单设的不算", num: true, value: (x) => x.own_ratio ?? null, render: (x) => (x.own_ratio === null || x.own_ratio === undefined ? h("span", { class: "muted" }, "不单设") : fmt.pct(x.own_ratio)) },
             { key: "requests", label: "请求", num: true, value: (x) => Number(x.requests) || 0, render: (x) => fmt.int(x.requests) },
+            actBy ? { key: "_days30", label: "近 30 日天数", title: `近 30 日有效使用的天数（北京时间自然日）；${USE_DEF}`, num: true, value: (x) => days30(x) ?? -1, render: (x) => (days30(x) === null ? h("span", { class: "muted", title: x.aid ? "这位成员没有使用统计" : "没关联账号：对不上成员使用" }, "—") : `${fmt.int(days30(x))} 天`) } : null,
           ].filter(Boolean),
         }),
         { flush: true },

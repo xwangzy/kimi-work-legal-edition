@@ -914,6 +914,41 @@ test("控制台评审 P2-2 / P2-11：律所根未备份——“要处理的事�
   assert.match(page.textContent, /只看：律所根未备份/);
 });
 
+test("控制台评审 P2-4（A3 §4.5）：用量页签“每周在用成员数”（12 周，账本前的段不画）、按成员表“近 30 日天数”；旧云端没有 /activity 不出", async () => {
+  await boot();
+  await asStaff(ALL_READ);
+  let act: any = { ...ACT_A, weekly_active: [null, null, 1, 2, 3, 3, 4, 3, 3, 3, 3, 2] };
+  routes = [
+    [/\/v1\/ops\/tenants\/ten_a\/activity/, () => act],
+    [/\/v1\/ops\/tenants\/ten_a(\?|$)/, () => detailA(false)],
+    [/\/v1\/ops\/accounts\?/, () => ({ accounts: [] })],
+    [/\/v1\/ops\/people/, () => ({ people: [], page: 1, pages: 1, total: 0 })],
+    [/\/v1\/ops\/alerts/, () => ({ alerts: [] })],
+  ];
+  const tenants = await mod("apps/console/pages/tenants.js");
+  const show = async () => {
+    const page = new FakeEl("div");
+    tenants.render(page, { section: "ops", page: "tenants", arg: "ten_a", params: { tab: "usage" } });
+    await settle();
+    return page;
+  };
+  let page = await show();
+  assertNoFake(page, "用量页签（每周在用）");
+  const wk = page.querySelectorAll("section.panel").find((x: any) => x.getAttribute("aria-label") === "每周在用成员数");
+  assert.ok(wk, "有“每周在用成员数”");
+  assert.match(wk.textContent, new RegExp(`7 天一段，截至 ${TODAY}；账本启用之前的段不画（无数据，不是 0）`));
+  assert.ok(wk.querySelector(".legend")?.textContent.includes("在用成员数"), "柱图（画在浏览器里量过；这里的 DOM 垫片不排版）");
+  const acct = page.querySelectorAll("section.panel").find((x: any) => x.getAttribute("aria-label") === "按成员");
+  assert.ok(acct.querySelectorAll("th").some((x: any) => /近 30 日天数/.test(x.textContent)));
+  assert.match(rowsOf(acct)[0].textContent, /甲主任.*14 天$/);
+  // 旧云端：没有 /activity——不出这两样
+  act = null;
+  routes[0] = [/\/v1\/ops\/tenants\/ten_a\/activity/, () => { throw Object.assign(new Error("404"), { status: 404 }); }];
+  page = await show();
+  assert.ok(!page.querySelectorAll("section.panel").some((x: any) => /每周在用/.test(x.getAttribute("aria-label") ?? "")));
+  assert.doesNotMatch(page.textContent, /近 30 日天数/);
+});
+
 test("客户详情（旧云端：没有 /activity、tenant 不带 internal）：照旧——席位格、用量最多的成员、成员表最近登录；不出漏斗与内部开关", async () => {
   await boot();
   await asStaff(ALL_READ);
