@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, customerUsage, dayNum, dayStr, effectiveRow, mergeDays, parseActivityBody, personUsage, registrationCohorts, weekStart, type ActivityEventRow, type CohortPerson, type DayMark } from "../src/activity.ts";
+import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, customerUsage, dauMau, dayNum, dayStr, effectiveRow, mergeDays, parseActivityBody, personUsage, registrationCohorts, weekStart, type ActivityEventRow, type CohortPerson, type DayMark } from "../src/activity.ts";
 import { UsageBook, type UsageRow } from "../src/usage-ledger.ts";
 
 const TODAY = "2026-12-03"; // 周四
@@ -106,6 +106,15 @@ test("C2 人 / 成员标签的边界（按优先级取第一个命中的）", ()
   // 注册早于账本启用日：首次有效使用为“约”
   assert.equal(pu(daysOf(T - 3), { reg: T - 10, since: T - 5 }).approx_first, true);
   assert.equal(pu(daysOf(T - 3), { reg: T - 10, since: T - 20 }).approx_first, false);
+});
+
+test("C2b DAU/MAU：近 30 日全部有数才出；不足 30 天（账本刚启用）为 null，不摊薄成假低值", () => {
+  const ps = [daysOf(T, T - 1, T - 29), daysOf(T - 5), daysOf(T - 40)];
+  // 30 日内：甲 3 天、乙 1 天、丙 0 → MAU 2；日均 4 / 30
+  assert.equal(dauMau(ps, T, T - 29), Math.round((4 / 30 / 2) * 10_000) / 10_000, "启用日恰为 T−29：出数");
+  assert.equal(dauMau(ps, T, T - 28), null, "启用日 T−28：近 30 日有 1 天无数据");
+  assert.equal(dauMau(ps, T, null), null, "账本为空");
+  assert.equal(dauMau([daysOf(T - 40)], T, T - 100), null, "MAU = 0");
 });
 
 test("C3 客户标签：席位闲置 49%/50%、开通 29/30 天、团队下滑、续费风险、内部", () => {

@@ -67,7 +67,7 @@ import { maskPhone, migrateSms, newSmsCode, normalizePhone, openText, RegError, 
 import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCodeText, inviteStatus, inviteView, normalizeInviteCode, RegistrationBook, SmsStatsBook, type InviteCode, type InviteStatus, type SmsCodeRecord } from "./registration.ts";
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
 import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, unseatedOf as customerUnseated, usageNeeds } from "./ops-customers.ts";
-import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
+import { ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dauMau, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -2879,8 +2879,6 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 账本启用之前的块是“无数据”（null），不是 0：上周没有账本时不出“较上周”（A3 §1.3，不显示假 0）
     const weekly = Array.from({ length: 12 }, (_, j) => (blockKnown(T, 11 - j, s.ledgerSince) ? act(T - 6 - 7 * (11 - j), T - 7 * (11 - j)) : null));
     const mau = act(T - 29, T);
-    let dauSum = 0;
-    for (let d = T - 29; d <= T; d++) dauSum += ps.filter((p) => p.days.has(d)).length;
     const cps = cohortPersons(s);
     const reg = registrationCohorts(cps, T, 12).filter((c) => c.activation_7d && c.activation_7d.den > 0).slice(-4);
     const actC = activationCohorts(cps, T, 12);
@@ -2894,7 +2892,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       wau: { value: act(T - 6, T), prev: weekly[10] ?? null, weekly },
       mau,
       dau_today: ps.filter((p) => p.days.has(T)).length,
-      dau_mau: mau > 0 ? Math.round((dauSum / 30 / mau) * 10_000) / 10_000 : null,
+      dau_mau: dauMau(ps.map((p) => p.days), T, s.ledgerSince),
       people: { total: ps.length, used_ever: ps.filter((p) => p.days.size > 0).length, never_used: ps.filter((p) => p.days.size === 0).length, not_activated: ps.filter((p) => p.usage.label === "not_activated").length, internal_excluded: s.persons.size - ps.length },
       activation_7d: reg.length ? { num: reg.reduce((x, c) => x + c.activation_7d!.num, 0), den: reg.reduce((x, c) => x + c.activation_7d!.den, 0), weeks: reg.length, from_week: reg[0]!.week } : null,
       retention: { d1: latest("d1"), d7: latest("d7"), d30: latest("d30") },

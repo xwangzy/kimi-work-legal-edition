@@ -111,6 +111,18 @@ export const blockDays = (d: DaySet | undefined, today: number, k: number): numb
 export const blockKnown = (today: number, k: number, ledgerSince: number | null): boolean => ledgerSince !== null && today - 7 * k >= ledgerSince;
 /** 某一天是否有数（同上口径） */
 export const dayKnown = (day: number, ledgerSince: number | null): boolean => ledgerSince !== null && day >= ledgerSince;
+/**
+ * DAU / MAU：近 30 日每天在用人数之和 ÷ 30 ÷ 近 30 日在用人数（MAU）。近 30 日没有全部落在账本启用日之后时为 null——
+ * 没数据的日子会把日均摊薄成假低值（A3 §1.3：历史不可回填，不显示假数）；MAU = 0 时也为 null。
+ */
+export function dauMau(people: readonly DaySet[], today: number, ledgerSince: number | null): number | null {
+  if (ledgerSince === null || ledgerSince > today - 29) return null;
+  const mau = people.filter((d) => daysIn(d, today - 29, today) > 0).length;
+  if (mau === 0) return null;
+  let sum = 0;
+  for (const d of people) sum += daysIn(d, today - 29, today);
+  return Math.round((sum / 30 / mau) * 10_000) / 10_000;
+}
 export const firstLast = (d: DaySet | undefined): { first: number | null; last: number | null } => {
   let first: number | null = null;
   let last: number | null = null;
