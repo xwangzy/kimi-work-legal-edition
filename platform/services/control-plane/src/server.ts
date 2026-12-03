@@ -18,6 +18,7 @@
  */
 import { createHash, createHmac, createPublicKey, generateKeyPairSync, hkdfSync, randomBytes, timingSafeEqual, verify as cryptoVerify, type KeyObject } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { StateStore } from "./state-store.ts";
 import { createAuditLog, type AuditEntry, type AuditLog } from "./audit-log.ts";
 import { availability, boostPct as quotaBoost, chargeLease, closeLease, emptyQuota, ensurePeriod, forecastExhaust, leaseQuota, memberLimitOf, migrateQuota, outstanding, pausedOf, QuotaError, quotaView, ratio, setCap as quotaSetCap, sweepLeases, totalsOf, usedOf, type QuotaCtx, type QuotaState, revokeLeases } from "./quota.ts";
@@ -1037,22 +1038,75 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (!o.stateStore) return;
     if (stateOnly() !== lastSavedState) applySnapshot(lastSaved, false);
   };
+  /**
+   * 第 76 批（D-350，对抗式审查 R1-01）：请求串行执行。
+   * 原来“出错即回滚”回到的是**全局**上次写成的状态：请求 A 改了内存（登记设备、绑会话）再去等签名服务，等待期间任何一个出错的请求 B
+   * （哪怕是没带签名的 401）都会把 A 的改动清掉，A 仍回 200 并发出证书——云端却没有这台电脑，设备编号空出来被下一次登记复用、
+   * 换成另一把公钥（第 75 批 D-335 的“同编号被另一把公钥覆盖”），律师端随后报“开通凭据与云端记录对不上”。反过来，B 成功写盘会把
+   * A 做了一半的改动一并写下，A 再失败也撤不掉。
+   * 现在：读完请求体后取得这把锁，到应答（含出错回滚）为止都持有——同一时刻只有一个请求改内存状态，回滚只撤本请求的改动。
+   * 等外部服务时只有“已写盘、内存与盘上一致”的才让出（outsideLock：短信、邮件），定时任务也排进同一把锁。签名服务调用有 5 秒超时。
+   */
+  type Tx = { release: (() => void) | null };
+  const txStore = new AsyncLocalStorage<Tx>();
+  let txTail: Promise<void> = Promise.resolve();
+  const txAcquire = async (): Promise<() => void> => {
+    let open!: () => void;
+    const mine = new Promise<void>((r) => (open = r));
+    const prev = txTail;
+    txTail = mine;
+    await prev;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      open();
+    };
+  };
+  /** 定时任务排进同一把锁（不打断正在等签名服务的请求）。 */
+  const whenIdle = (fn: () => void): void => {
+    void txAcquire().then((rel) => {
+      try {
+        fn();
+      } catch {
+        // 各定时任务自己处理失败（下个周期再试）
+      } finally {
+        rel();
+      }
+    });
+  };
+  /** 等外部服务（短信平台、邮件）：本请求的改动已写盘时让出锁，等完再排队取回；还有没写盘的改动就持锁等（宁可慢，不让别人的回滚撤掉它）。 */
+  const outsideLock = async <T>(p: Promise<T>): Promise<T> => {
+    const tx = txStore.getStore();
+    if (!tx?.release || (o.stateStore && stateOnly() !== lastSavedState)) return p;
+    tx.release();
+    tx.release = null;
+    try {
+      return await p;
+    } finally {
+      tx.release = await txAcquire();
+    }
+  };
   const nonceFlush = o.stateStore
     ? setInterval(() => {
-        try {
-          persistNow(true);
-        } catch {
-          // 下个周期再试
-        }
+        whenIdle(() => {
+          try {
+            persistNow(true);
+          } catch {
+            // 下个周期再试
+          }
+        });
       }, 30_000)
     : null;
   nonceFlush?.unref();
   const onboardingSweep = setInterval(() => {
-    try {
-      ops.sweepOnboarding();
-    } catch {
-      // 下个周期再试（写盘失败已回滚）
-    }
+    whenIdle(() => {
+      try {
+        ops.sweepOnboarding();
+      } catch {
+        // 下个周期再试（写盘失败已回滚）
+      }
+    });
   }, 3600_000);
   onboardingSweep.unref();
   // 席位令牌签发 96 小时（复核 S6-A01）：客户端剩余不足 73 小时即续期，任何时刻控制面停机后都还有 ≥ 72 小时可用（第 02 篇 §10、§13 第 10 条）
@@ -2268,24 +2322,26 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   /** 会话到期是按时间发生的：每 10 分钟看一次有没有新到期的，有就让订阅版本前进（网关据此暂停对应设备）。 */
   let lastSuspendedSig = "";
   const suspendSweep = setInterval(() => {
-    const sig = suspendedDevices().map((d) => `${d.tid}/${d.device_id}`).sort().join(",");
-    if (sig !== lastSuspendedSig) {
-      lastSuspendedSig = sig;
-      feedVersion += 1;
-    }
+    whenIdle(() => {
+      const sig = suspendedDevices().map((d) => `${d.tid}/${d.device_id}`).sort().join(",");
+      if (sig !== lastSuspendedSig) {
+        lastSuspendedSig = sig;
+        feedVersion += 1;
+      }
+    });
   }, 600_000);
   suspendSweep.unref();
   /**
    * 第 71 批（V45，根因 R3）：签名服务没有账号设备签发钥时，个人账号的新电脑无法直接登记（线上 1.5.0 就是这样，律师在“等批准”里走不出来）。
    * 启动时检查一次：缺钥就在“告警”里留一条严重告警（同一条没确认之前不重复加），运维登录控制台第一眼看得到。
    */
-  setTimeout(() => {
+  setTimeout(() => whenIdle(() => {
     if (accountCa()) return;
     const msg = "签名服务没有账号设备签发钥：个人账号的新电脑无法直接登录（会退化成等另一台电脑批准）。请按运维手册“补账号设备签发钥”处理后重启 kwl@cp-signer 与 kwl@control-plane";
     // 安全审查 O-7：没确认的不重复加；确认过的 7 天内也不再加（每次重启都来一条会淹没别的告警）
     if (alerts.some((x) => x.kind === "anomaly" && x.message === msg && (!x.acked_at || now() - Date.parse(x.at) < 7 * DAY_MS))) return;
     addAlert({ kind: "anomaly", level: "critical", tid: null, aid: null, provider: null, pct: null, message: msg });
-  }, 0).unref?.();
+  }), 0).unref?.();
   const addAlert = (a: Omit<AlertRecord, "id" | "at" | "acked_at" | "acked_by">): void => {
     alerts.unshift({ id: newId("alr"), at: iso(), acked_at: null, acked_by: null, ...a });
     if (alerts.length > 500) alerts.length = 500;
@@ -5079,7 +5135,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }
       // 先落盘再等短信平台（等待期间别的请求失败回滚，不会把这条验证码与额度占用撤掉）
       persistNow();
-      const r = await submailSendCode(creds, { to: phone, project: smsProject(sms, purpose)!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts);
+      const r = await outsideLock(submailSendCode(creds, { to: phone, project: smsProject(sms, purpose)!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts));
       // 第 75 批（V49，O-2）：超时 = 不知道发没发出（12-02 线上真实发生：律师收到了码，可码已被删、用不了）。验证码保留、
       // 同号间隔与每日次数照常占用（不放宽），答复如实带 delivery: "unconfirmed"，律师端写“可能已发出，收到即可用；没收到请稍后重试”。
       // 旧客户端不认这一项，按“已发送”显示倒计时与验证码框——收到的码同样能用。明确失败（赛邮云回了错误 / 连不上）才作废验证码
@@ -5698,6 +5754,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const url = new URL(path, "http://control-plane");
     const p = url.pathname;
     const raw = method === "GET" ? "" : await readBody(req);
+    // 第 76 批（D-350）：读完请求体再排队（慢客户端不占锁），此后到应答为止持锁
+    const tx = txStore.getStore();
+    if (tx && !tx.release) tx.release = await txAcquire();
 
     if (p === "/v1/ops" || p.startsWith("/v1/ops/")) return opsRoute(req, res, method, path, p, raw);
     if (p.startsWith("/v1/auth/")) return authRoute(req, res, method, path, p, raw);
@@ -6979,7 +7038,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       throw smsFail("sms_not_configured");
     }
     persistNow();
-    const r = await submailSendCode(creds, { to: phone, project: smsProject(sms, "reset")!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts);
+    const r = await outsideLock(submailSendCode(creds, { to: phone, project: smsProject(sms, "reset")!, code, signName: sms.sign_name!, ttlMinutes: sms.ttl_minutes }, smsOpts));
     // 第 75 批（O-2）：超时同律师端发码——保留验证码、如实说“可能已发出”
     if (!r.ok && smsDeliveryUnknown(r.code)) {
       logSms({ ...logBase, result: "unconfirmed", code: r.code, provider_code: r.provider_code });
@@ -7521,24 +7580,35 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   };
   const recoveryTimer = recoveryFile
     ? setInterval(() => {
-        try {
-          adminTick();
-        } catch (e) {
-          console.error(`[control-plane] 处理找回请求失败（${e instanceof CpError ? e.code : "error"}）：下个周期再试`);
-        }
+        whenIdle(() => {
+          try {
+            adminTick();
+          } catch (e) {
+            console.error(`[control-plane] 处理找回请求失败（${e instanceof CpError ? e.code : "error"}）：下个周期再试`);
+          }
+        });
       }, o.adminRecoveryIntervalMs ?? 10_000)
     : null;
   recoveryTimer?.unref();
   adminTick();
 
   const server = createServer((req, res) => {
-    route(req, res).catch((e: unknown) => {
-      // 出错的请求不留下任何状态改动（已改的内存回滚到上次写成的样子）；错误应答不再触发写盘
-      try {
-        rollback();
-      } catch {
-        // 回滚失败不影响应答
+    const tx: Tx = { release: null };
+    const done = (): void => {
+      tx.release?.();
+      tx.release = null;
+    };
+    txStore.run(tx, () => route(req, res)).then(done, (e: unknown) => {
+      // 出错的请求不留下任何状态改动（已改的内存回滚到上次写成的样子）；错误应答不再触发写盘。
+      // 第 76 批（D-350）：回滚在本请求仍持锁时做——此刻没写盘的改动只可能是本请求的；读请求体就失败的还没碰状态，不回滚
+      if (tx.release) {
+        try {
+          rollback();
+        } catch {
+          // 回滚失败不影响应答
+        }
       }
+      done();
       const ce =
         e instanceof CpError
           ? e
