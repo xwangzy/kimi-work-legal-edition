@@ -10,9 +10,12 @@
  */
 import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
+import { LIVE_ARTIFACT } from "../services/attempt-supersede.ts";
 import { runCrossIssues, runSelfConsistencyIssues } from "../services/cross-deliverable-check.ts";
 import { runDeadlineIssues } from "../services/deadline-check.ts";
+import { claimsIssuesOfSections } from "../services/deliverable-check.ts";
 import type { ReviewFinding } from "../services/independent-review.ts";
+import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
 import { MACHINE_BASIS } from "./amount-reconcile.ts";
 
 export interface DocIssue {
@@ -55,4 +58,68 @@ export function docFindings(issues: readonly DocIssue[], startNo: number): (Revi
     level: i.must ? ("must" as const) : ("recheck" as const),
     machine_key: i.key,
   }));
+}
+
+// ───────────────────────── 第 76 批 L-3：修改引入的前提冲突 ─────────────────────────
+
+/** 修改轮引入的请求冲突（并用 / 择一）：交律师判断，系统不改文字。 */
+export interface IntroducedConflict {
+  key: string;
+  filename: string;
+  /** 请求所在段（两项不在同一段时写两处）。 */
+  where: string;
+  /** 原文片段。 */
+  text: string;
+  /** 为什么不能并用、怎么改（带法条）。 */
+  fix: string;
+}
+
+/**
+ * 回看时核“修改有没有改出相反的前提”（第 76 批 L-3，V39 研究 R39/00:80）：回看原来只核必须改的意见“改没改”，
+ * 修改轮为了落实一条意见改写请求项，顺手删掉了“如第1项不予支持，则……”这类择一、备位的写法，定金与违约金、解除与继续履行
+ * 就成了并列请求——修改轮制造的新错误比不改更危险，回看却看不到。
+ *
+ * 做法：本任务修改轮（review.fix_started）之后有新版本的 Word 文书，取修改轮开始之前的最高版本与现在的最高版本，
+ * 各跑一遍交付前检查里的诉讼请求并用 / 择一规则（D-286，services/claims-consistency.ts）；修改前没有、修改后出现的规则
+ * 就是这一轮改动引入的。修改轮新出的文书（之前没有这个文件）整份算本轮改动。只看起诉状、仲裁申请书、上诉状、律师函这类请求文书
+ * （规则本身按标题认文书种类）；合同修订稿不在其内（规则不适用于合同条款）。
+ * 只列出、不改文字：哪一项该留、要不要写成先位备位，是律师拿主意的事。出错返回空（不因核对本身的缺陷拦住交付）。
+ */
+export function introducedConflicts(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string, since: string): IntroducedConflict[] {
+  try {
+    const rows = deps.db.all<{ artifact_version_id: string; filename: string; storage_uri: string; manifest: string | null; created_at: string }>(
+      `SELECT artifact_version_id, filename, storage_uri, manifest, created_at FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND kind = 'agent_report' AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
+      [runId, matterId],
+    );
+    const docx = rows.filter((r) => /\.docx$/i.test(r.filename) && /"tool"\s*:\s*"docx\.(?:render_report|edit_draft)"/.test(r.manifest ?? ""));
+    const before = new Map<string, (typeof docx)[number]>();
+    const after = new Map<string, (typeof docx)[number]>();
+    for (const r of docx) {
+      if (r.created_at < since) before.set(r.filename, r);
+      after.set(r.filename, r);
+    }
+    const claimsOf = (r: (typeof docx)[number]) => {
+      const d = sectionsOfDocx(deps.blobs.read(r.storage_uri));
+      return claimsIssuesOfSections(d.title || r.filename.replace(/\.docx$/i, ""), d.sections);
+    };
+    const out: IntroducedConflict[] = [];
+    for (const [filename, a] of after) {
+      const b = before.get(filename);
+      if (b && b.artifact_version_id === a.artifact_version_id) continue; // 修改轮没动这份
+      // 每条规则一份文书只报一次，修复建议是规则自带的固定写法：以它区分是哪条规则
+      const had = new Set((b ? claimsOf(b) : []).map((c) => c.fix));
+      for (const c of claimsOf(a)) {
+        if (had.has(c.fix)) continue;
+        out.push({ key: `introduced|${filename}|${c.fix.slice(0, 40)}`, filename, where: c.where, text: c.text, fix: c.fix });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** 写进系统核对结论与“还差什么”的一句（不带编号）。 */
+export function introducedConflictLine(c: IntroducedConflict): string {
+  return `《${c.filename}》${c.where}“${c.text}”——${c.fix}`;
 }

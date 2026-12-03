@@ -41,12 +41,12 @@ import { errFields, slog } from "@zr-legal/safe-log";
 import { runLineage } from "../services/artifact-lineage.ts";
 import { LIVE_ARTIFACT, reviveSuperseded, supersedeEarlierAttempts } from "../services/attempt-supersede.ts";
 import { isMachineFinding, issueKey, machineFindings, MACHINE_FINDINGS_MAX, newIssuesSince, runAmountIssues } from "./amount-reconcile.ts";
-import { docFindings, runDocIssues } from "./doc-reconcile.ts";
+import { docFindings, introducedConflictLine, introducedConflicts, runDocIssues } from "./doc-reconcile.ts";
 import { scrubLocalPaths } from "../services/reply-local-paths.ts";
 import { materialRepealedPromptLine, materialRepealedReviewLines } from "../services/material-repealed.ts";
 import { onDemandMaterialsOf } from "../services/material-reads.ts";
 import { runIsLocal } from "../services/run-ownership.ts";
-import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
+import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, introducedConflictSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
 import { noteTaskFinished, type ActivityContext } from "../services/activity-outbox.ts";
 
@@ -2462,7 +2462,7 @@ async function runReviewStage(
     const untouched = (fix.revised ?? revisedSinceFix(db, runId, run.matter_id).versions) === 0;
     // ④ 回看（V18 第 43 批）：复核人只对照最新版文件，核对“必须改”的意见是否真的落到了文件里。起草方自己读不回已生成的文件，
     // 只凭会话记忆写“已改”“最新版已处理”；真实回归 19 单里 3 单的必须改没落到文件而任务记了成功
-    const fu = await ctx.step("independent_review_followup", async (): Promise<{ ok: boolean; items: FollowUpItem[]; fresh?: string[]; error?: string }> => {
+    const fu = await ctx.step("independent_review_followup", async (): Promise<{ ok: boolean; items: FollowUpItem[]; fresh?: string[]; introduced?: string[]; error?: string }> => {
       assertNotCancelled(db, runId);
       const latest = reviewTargets(ctx.deps, runId, run.matter_id, picked.kind, primary);
       if (!latest || latest.docs.length === 0) return { ok: false, items: [], error: "找不到最新版文件" };
@@ -2482,6 +2482,9 @@ async function runReviewStage(
       // 复核时没有、最新版里出现的，列进系统核对结论（旧检查点没有 amountKeys 的不比）
       const freshIssues = review.amountKeys === undefined ? [] : newIssuesSince(review.amountKeys, current).filter((i) => i.kind === "equation");
       const fresh = [...machineFindings(freshIssues, 1).map((f) => `${f.where}：${f.problem}`), ...freshDoc];
+      // 第 76 批 L-3：修改轮改出的相反前提——修改前后两版各跑诉讼请求并用 / 择一规则（D-286），修改后才出现的列为“修改引入冲突”，交律师判断、不改文字
+      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' ORDER BY event_id DESC LIMIT 1`, [runId])?.created_at;
+      const introduced = fixFrom ? introducedConflicts(ctx.deps, runId, run.matter_id, fixFrom).map(introducedConflictLine) : [];
       const machineItems: FollowUpItem[] = mustList.filter(isMachineFinding).map((f) => {
         const open = stillThere.has(f.machine_key ?? "");
         return { no: f.no, verdict: open ? ("open" as const) : ("done" as const), note: open ? "系统重新核对：这处不一致还在最新版文件里" : "系统重新核对：最新版文件里已经一致" };
@@ -2496,10 +2499,11 @@ async function runReviewStage(
           open: items.filter((i) => i.verdict === "open").map((i) => i.no),
           unknown: items.filter((i) => i.verdict === "unknown").map((i) => i.no),
           ...(machineItems.length > 0 ? { machine: machineItems.length } : {}),
+          ...(introduced.length > 0 ? { introduced_conflicts: introduced.length } : {}),
           ...extra,
         });
         // 回看结论接在《独立复核意见》后面，登记为同名文件的新版本（代号形态，下载时还原）
-        const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, true, chain.length - 1) + followUpSection(items), "utf8");
+        const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, true, chain.length - 1) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
         const stored = ctx.deps.blobs.put(buf, run.matter_id);
         db.tx(() =>
           registerArtifact(ctx, run, runId, attemptId, {
@@ -2512,7 +2516,7 @@ async function runReviewStage(
         );
         return items;
       };
-      if (modelMust.length === 0) return { ok: true, items: finish([], { seconds: 0 }), fresh };
+      if (modelMust.length === 0) return { ok: true, items: finish([], { seconds: 0 }), fresh, introduced };
       const messages = followUpMessages({ findings: modelMust, handling, docs, hints: quoteHints(modelMust, docs), laws: reviewLawLines(ctx.deps.lawdb, lawRefs, p.ctxM.asOf), asOf: p.ctxM.asOf, today: localToday() });
       const limit = followUpLimitMs(reviewEffortOf(ctx.deps), ctx.deps.reviewLimitMs ?? REVIEW_LIMIT_MS);
       const nos = modelMust.map((f) => f.no);
@@ -2554,7 +2558,7 @@ async function runReviewStage(
           if (ac.signal.aborted) throw new Error("回看超过时限没有完成");
           if (!text.trim()) throw new Error("回看没有给出结论（模型输出为空）");
           recordToolOperation(db, runId, attemptId, "model", "review_followup", { route: followRoute }, "succeeded");
-          return { ok: true, items: finish(parseFollowUp(text, nos), { seconds: Math.round((Date.now() - t0) / 1000), request_id: st.requestId }), fresh };
+          return { ok: true, items: finish(parseFollowUp(text, nos), { seconds: Math.round((Date.now() - t0) / 1000), request_id: st.requestId }), fresh, introduced };
         } catch (e) {
           recordToolOperation(db, runId, attemptId, "model", "review_followup", { route: followRoute }, "failed");
           const error = String((e as Error)?.message ?? e).slice(0, 200);
@@ -2584,8 +2588,9 @@ async function runReviewStage(
     const open = fu.items.filter((i) => i.verdict === "open").map((i) => i.no);
     const unknown = fu.items.filter((i) => i.verdict === "unknown").map((i) => i.no);
     const fresh = fu.fresh ?? [];
-    // “必须改”没有落到文件里、或修改轮新带进来算式不等：成果里留着已知问题，不记成功
-    if (open.length > 0 || fresh.length > 0) {
+    const introduced = fu.introduced ?? [];
+    // “必须改”没有落到文件里、或修改轮新带进来算式不等、或改出了相反的请求前提：成果里留着已知问题，不记成功
+    if (open.length > 0 || fresh.length > 0 || introduced.length > 0) {
       // 最终答复与回看结论对齐（第 57 批全量验收，庭审提纲一单）：起草方在答复里写“已改……均能定位”，回看核对最新版文件后判第 1 条未落实，
       // 律师在同一页看到“已改”和“未落实”两种相反说法。在最终答复最前面加一段系统核对结论（登记为同名答复的新版本），以它为准
       await ctx.step("independent_review_reply_note", async () => {
@@ -2597,7 +2602,8 @@ async function runReviewStage(
         const notes = fu.items.filter((i) => i.verdict === "open").map((i) => `第 ${i.no} 条${i.note ? `（${i.note}）` : ""}`);
         const openPart = notes.length > 0 ? `修改之后，系统只对照最新版文件又核对了一遍独立复核标为“必须改”的意见，${notes.join("；")}没有落实到文件里。下文“独立复核处理情况”对这几条的说法与文件不一致的，以这段核对结论为准；详见《独立复核意见》末尾的“回看”一节。` : "";
         const freshPart = fresh.length > 0 ? `修改轮之后系统重新核对，发现修改带进来的不一致（算式、期限或文件之间）：${fresh.join("；")}。请核对改正后再使用。` : "";
-        const head = `> **系统核对**：${openPart}${freshPart}\n\n`;
+        const introducedPart = introduced.length > 0 ? `修改引入冲突（交你判断，系统没有改动文字）：对照修改前的版本，这一轮改动后出现了不能并用的请求——${introduced.join("；")}。` : "";
+        const head = `> **系统核对**：${openPart}${freshPart}${introducedPart}\n\n`;
         const stored = ctx.deps.blobs.put(Buffer.concat([Buffer.from(head, "utf8"), ctx.deps.blobs.read(row.storage_uri)]), run.matter_id);
         db.tx(() => registerArtifact(ctx, run, runId, attemptId, { kind: row.kind, filename: row.filename, sha256: stored.sha256, storage_uri: stored.storage_uri, manifest: { stage: "independent_review_followup", note: "最终答复：前面加了回看的核对结论（与文件不一致的说法以核对结论为准）" } }, REVIEW_SEQ.replyNote));
         return { ok: true };
@@ -2606,6 +2612,7 @@ async function runReviewStage(
         remaining: [
           ...(open.length > 0 ? [`独立复核标为必须改的意见里，第 ${open.join("、")} 条没有落实到最新版文件：详见《独立复核意见》末尾的“回看”一节，处理后再使用`] : []),
           ...(fresh.length > 0 ? [`修改轮之后系统重新核对，发现 ${fresh.length} 处修改带进来的不一致（算式、期限或文件之间）：${fresh.slice(0, 3).join("；")}`] : []),
+          ...(introduced.length > 0 ? [`修改引入冲突 ${introduced.length} 处（交你判断，系统没有改动文字）：${introduced.slice(0, 3).join("；")}`] : []),
         ],
         partial: true,
       };

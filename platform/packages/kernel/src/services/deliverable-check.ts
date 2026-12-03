@@ -18,7 +18,7 @@ import { termIssues } from "./term-check.ts";
 import { REPEAT_FIX, repeatIssues } from "./repeat-check.ts";
 import { CASE_NOT_IN_MATERIALS_FIX, CASE_PLACEHOLDER_FIX, CASE_QUOTE_FIX, COURT_QUOTE_FIX, QUOTE_COLUMN_FIX, caseProvenance, caseQuoteIssues, courtQuoteIssues, placeholderCaseRefs, quoteColumnIssues, type CaseIndex } from "./case-provenance.ts";
 import { topicArticleIssues } from "./topic-article.ts";
-import { claimsConsistencyIssues } from "./claims-consistency.ts";
+import { claimsConsistencyIssues, type ClaimsIssue } from "./claims-consistency.ts";
 import { preservationAmountIssues } from "./preservation-check.ts";
 
 export interface DeliverableSection {
@@ -577,6 +577,14 @@ function partyDocumentIssues(paras: readonly Para[]): DeliverableIssue[] {
     }
   }
   return out;
+}
+
+/**
+ * 只跑诉讼请求并用 / 择一一项（D-286），段落位置与交付前检查同一写法（第 76 批 L-3：回看时比修改轮前后两版，
+ * 修改前没有、修改后出现的就是修改引入的前提冲突）。纯函数；出错由调用方兜住。
+ */
+export function claimsIssuesOfSections(title: string, sections: readonly DeliverableSection[]): ClaimsIssue[] {
+  return claimsConsistencyIssues(title, flatten(title, sections));
 }
 
 function flatten(title: string, sections: readonly DeliverableSection[]): Para[] {
