@@ -80,7 +80,10 @@ test("回稿带修订痕迹：快照只取可见文字，从快照摘录的引�
     [doc.document_version_id],
   )!.content;
   assert.match(snapshot, /千分之三/);
-  assert.equal(snapshot.includes("万分之一"), false, "快照不含已删除的文字");
+  // 第 76 批：正文之后附“原件中的修订痕迹”逐处列出留痕的删除与插入——删除的文字只在附录里，正文不含
+  const [body, appendix] = snapshot.split("【原件中的修订痕迹】");
+  assert.equal(body!.includes("万分之一"), false, "快照正文不含已删除的文字");
+  assert.match(appendix ?? "", /删除“万分之一”/);
   assert.ok(text);
   const live = liveTaskIdentity(tk, matter.matter_id, "redraft");
   const quote = snapshot.split("\n").find((l) => l.includes("千分之三"))!.replace(/^7\.1\s*/, "");
@@ -89,6 +92,12 @@ test("回稿带修订痕迹：快照只取可见文字，从快照摘录的引�
     cards: [{ anchor_text: quote, severity: "mid", issue: "对方把违约金提高到千分之三" }],
   });
   assert.equal(r.cards[0]?.anchor_status, "located", quote);
+  // 从附录里摘删除的文字作锚点：原件可见文字里没有，定位不到（不会把卡挂到不存在的文字上）
+  const gone = submitRiskCards(deps(), { tenantId: live.tid, matterId: matter.matter_id, runId: live.rid }, {
+    document_version_id: doc.document_version_id,
+    cards: [{ anchor_text: "每日按应付金额的万分之一支付违约金", severity: "mid", issue: "对方删掉了原约定" }],
+  });
+  assert.equal(gone.cards[0]?.anchor_status, "not_found");
 });
 
 test("没写文档编号：唯一材料自动绑定；多份材料拒绝；没有材料照常提交", { timeout: 60_000 }, async () => {
