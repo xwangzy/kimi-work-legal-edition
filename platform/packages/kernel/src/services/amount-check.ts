@@ -560,7 +560,12 @@ export function blocksOfSections(sections: readonly { heading?: string; paragrap
   return { paragraphs, rows };
 }
 
-/** 由 readCreatedXlsx 的工作表转成表格行（首行作表头）。 */
+/**
+ * 由 readCreatedXlsx 的工作表转成表格行（首行作表头）。
+ * 行号是数据行号（从 1 起、不含表头），与 xlsx.edit_cells 的 row、交付前检查的“第 N 行”、复核时给模型看的“［第 N 行］”一致。
+ * 第 76 批（L 回归 m25-L-2）：原先写的是工作表行号（表头算第 1 行），跨交付件、同一文书口径、金额与期限核对报“核对清单 第 11 行”，
+ * 修改轮照提示把它当数据行号交给 xlsx.edit_cells，写进了下一行（第 12 行、2023 版那一行），并自称“已改”。
+ */
 const colLetters = (i: number): string => {
   let s = "";
   for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
@@ -576,7 +581,7 @@ export function blocksOfSheets(sheets: readonly { name: string; rows: unknown[][
     const dates = new Set(sh.dates ?? []);
     sh.rows.forEach((r, ri) => {
       if (ri === 0) return;
-      rows.push({ where: `${sh.name} 第 ${ri + 1} 行`, columns, cells: (r ?? []).map((c, ci) => (c === null || c === undefined ? null : typeof c === "number" ? (dates.has(`${colLetters(ci)}${ri + 1}`) ? serialToIso(c) : c) : String(c))) });
+      rows.push({ where: `${sh.name} 第 ${ri} 行`, columns, cells: (r ?? []).map((c, ci) => (c === null || c === undefined ? null : typeof c === "number" ? (dates.has(`${colLetters(ci)}${ri + 1}`) ? serialToIso(c) : c) : String(c))) });
     });
   }
   return { rows };

@@ -178,7 +178,7 @@ test("A：日期是日期格，日数 = 止日 − 起日 + 1；末段截止日�
   assert.deepEqual(back.find((s) => s.name === "汇总")!.formulas, sum.formulas);
   // 金额勾稽读表时日期还原成日期文字，不当作金额出处
   const rows = blocksOfSheets(back).rows!;
-  assert.equal(rows.find((r) => r.where === "分段计算 第 2 行")!.cells[3], "2025-12-04");
+  assert.equal(rows.find((r) => r.where === "分段计算 第 1 行")!.cells[3], "2025-12-04");
 });
 
 test("B：只出用到的列与行；计算口径各口径相同的只写一次；表里没有“利息（违约金）”和内部用语", () => {
