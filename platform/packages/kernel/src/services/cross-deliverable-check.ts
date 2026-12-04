@@ -594,6 +594,17 @@ function counterpartNarrates(filename: string, text: string): boolean {
 const HEDGE = /风险|可能|或许|是否|能否|可否|存疑|待核|核实|待定|如果|若/;
 /** “根据《X》可知 / 显示 / 载明”：把文件当证据看，不是当依据用。 */
 const AS_EVIDENCE = /^[^。；，]{0,30}(?:可知|显示|载明|记载|可见|所示|签收)/;
+/**
+ * 第 76 批（L 回归 m25-L-2 误报）：否定写在某一具体事项之下（版本比对表“源代码外发不以该版为制度依据”，
+ * 或“就源代码外发而言，不以2021版为依据”）——说的是该版不作这件事的依据，不是它在本案里不作依据。
+ * 否定词所在分句里否定词之前、去掉对象与泛指的主语和虚词后剩下的词，或本句“对于 / 就 / 关于 X，”里的 X，即这一事项。
+ */
+const SCOPE_NOISE = /本案|本次|本项|本处|此处|本文书?|本表|本清单|答辩书|答辩状|起诉状|申请书|上诉状|证据目录|核对清单|意见书|正文|全文|文书|我方|答辩人|被申请人|申请人|被上诉人|上诉人|被告|原告|用人单位|本公司|公司|单位|本所|律师|我们|员工手册|手册|规章制度|制度|规定的?|版本|文件|条款|所载|所列|载明|因此|据此|对此|所以|此外|另外|同时|但是|一律|明确|应当|上述|前述|[但而且并另故即也亦均都仍已现则再其此该之应拟在于中内里上下时的版条款项第号]/g;
+const SCOPE_TOPIC = /(?:对于|就|关于|至于)([^，,。；：:]{2,24}?)(?:而言|来说|方面|问题)?[，,]\s*$/;
+function scopeOf(lead: string): string | undefined {
+  const s = lead.replace(SCOPE_NOISE, "").replace(/[^\p{Script=Han}A-Za-z]/gu, "");
+  return s.length >= 2 ? s : undefined;
+}
 
 type Grade = "strong" | "plain" | "weak" | "full" | "qualified";
 interface Role {
@@ -610,6 +621,17 @@ interface Role {
   grade: Grade;
   /** 表格行：同一行里的两种说法是该行自己在作区分，同文件一致性不比。 */
   rowKey?: string;
+  /** 第 76 批：否定只管的那件事（“源代码外发不以该版为制度依据”的“源代码外发”）；没有即否定它在本案里作依据。 */
+  scope?: string;
+  /** 这处说法所在的段落；表格是整行。 */
+  context: string;
+}
+
+/** 否定只管某一事项时，依据用法所在的段落（表格是整行）提到这一事项才算说的是同一件事：按两字片段比，宁可多比。 */
+function inScope(p: Role, n: Role): boolean {
+  if (!n.scope) return true;
+  for (let i = 0; i + 2 <= n.scope.length; i++) if (p.context.includes(n.scope.slice(i, i + 2))) return true;
+  return false;
 }
 
 function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[] {
@@ -633,6 +655,8 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
 
   const roles: Role[] = [];
   const rowLast = new Map<string, Mention>();
+  const rowText = new Map<string, string>();
+  for (const u of units) if (u.rowKey) rowText.set(u.rowKey, `${rowText.get(u.rowKey) ?? ""} ${u.text}`);
   units.forEach((u, ui) => {
     const { masked, ms } = unitMentions[ui]!;
     // 先把指代落成提及
@@ -678,9 +702,23 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
         return [a, b];
       };
       const negSpans: [number, number][] = [];
-      const add = (m: Mention, sign: 1 | -1, grade: Grade): void => {
+      const add = (m: Mention, sign: 1 | -1, grade: Grade, scope?: string): void => {
         if (sign === -1 && m.art === UNKNOWN) return; // 否定的是“该条”而找不到哪一条：不知道否定范围，不认
-        roles.push({ obj: m.obj, art: m.art === UNKNOWN ? null : m.art, sign, filename: u.filename, where: u.where, sentence: orig, grade, ...(u.rowKey ? { rowKey: u.rowKey } : {}) });
+        const context = u.rowKey ? rowText.get(u.rowKey) ?? u.text : u.text;
+        roles.push({ obj: m.obj, art: m.art === UNKNOWN ? null : m.art, sign, filename: u.filename, where: u.where, sentence: orig, grade, context, ...(u.rowKey ? { rowKey: u.rowKey } : {}), ...(scope ? { scope } : {}) });
+      };
+      /** 否定所管的事项（第 76 批）：分句里否定词之前去掉对象的部分，或本句“就 / 对于 X，”。 */
+      const scopeAt = (at: number): string | undefined => {
+        const [ca] = clauseOf(at);
+        let lead = masked.slice(ca, at);
+        for (const m of all) {
+          if (m.end <= ca || m.start >= at) continue;
+          const a = Math.max(ca, m.start) - ca;
+          const b = Math.min(at, m.end) - ca;
+          lead = lead.slice(0, a) + " ".repeat(b - a) + lead.slice(b);
+        }
+        const topic = SCOPE_TOPIC.exec(masked.slice(sen.start, ca));
+        return scopeOf(lead) ?? (topic ? scopeOf(topic[1]!) : undefined);
       };
       // 第 76 批：被动句的施事（“由2023版前言明确废止，不再作为……依据”）不是被否定的对象——否定承前时跳过它，
       // 本句只剩施事时按“本句没写对象”处理（承上句、按行推定）
@@ -709,7 +747,8 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
               if (prev.length > 0) bound = [prev[prev.length - 1]!];
               else if (u.rowKey && rowObjs.get(u.rowKey)?.size === 1) bound = [{ obj: [...rowObjs.get(u.rowKey)!][0]!, art: null, start: at, end: at }];
             }
-            for (const b of bound) add(b, -1, grade);
+            const scope = bound.length > 0 ? scopeAt(at) : undefined;
+            for (const b of bound) add(b, -1, grade, scope);
           }
         }
       }
@@ -785,13 +824,13 @@ function compatible(posArt: string | null, negArt: string | null): boolean {
 }
 
 /** 一处依据用法与一处“不作为依据”是否相反：范围对得上；弱用法（证明知悉、拿其中规则证明事实）只与完全否定相反。 */
-const opposes = (p: Role, n: Role): boolean => compatible(p.art, n.art) && (p.grade !== "weak" || n.grade === "full");
+const opposes = (p: Role, n: Role): boolean => compatible(p.art, n.art) && inScope(p, n) && (p.grade !== "weak" || n.grade === "full");
 /**
  * 同一份文件里的一处依据用法与一处“不作为依据”是自相矛盾（第 76 批）：不在同一段、同一表格行（那是该处自己在作区分），
  * 范围对得上，且明说“主依据 / 直接依据”的与任何否定相反、其余只与完全否定相反（限定式否定可能是与法律并用）。
  */
 const selfConflict = (p: Role, n: Role): boolean =>
-  p.where !== n.where && !(p.rowKey !== undefined && p.rowKey === n.rowKey) && compatible(p.art, n.art) && (p.grade === "strong" || n.grade === "full");
+  p.where !== n.where && !(p.rowKey !== undefined && p.rowKey === n.rowKey) && compatible(p.art, n.art) && inScope(p, n) && (p.grade === "strong" || n.grade === "full");
 
 /** 全任务的对象（去重）与各处角色。 */
 function rolesOfDocs(docs: readonly AmountDoc[]): { objs: Obj[]; roles: Role[] } {
@@ -815,7 +854,8 @@ function roleIssues(docs: readonly AmountDoc[]): CrossIssue[] {
       // 第 76 批：本文件另一处的否定与这处依据用法自相矛盾的（selfIssues 报的那种，V39 m25-r6 答辩书第 2、3 段），不是在作区分——
       // 这处依据用法照常与其他成果比（m25-r6 的证据目录、核对清单都写 2021 版不作为现行制度依据）
       const ownNeg = mine.filter((r) => r.sign === -1);
-      const pos = mine.filter((r) => r.sign === 1 && (ownNeg.some((n) => selfConflict(r, n)) || !ownNeg.some((n) => compatible(r.art, n.art))));
+      // 只管别的事项的否定（第 76 批，“源代码外发不以该版为制度依据”）同样不妨碍本文件在别处的依据用法
+      const pos = mine.filter((r) => r.sign === 1 && (ownNeg.some((n) => selfConflict(r, n)) || !ownNeg.some((n) => compatible(r.art, n.art) && inScope(r, n))));
       if (pos.length === 0) continue;
       const negs0 = rs.filter((r) => r.sign === -1 && r.filename !== a && pos.some((p) => opposes(p, r)));
       if (negs0.length === 0) continue;
@@ -856,8 +896,8 @@ function roleIssues(docs: readonly AmountDoc[]): CrossIssue[] {
 }
 
 /** 诊断用：各对象在各文件里被认成的角色（回放判读误报、漏报时看）。 */
-export function explainRoles(docs: readonly AmountDoc[]): { object: string; sign: "依据" | "不作依据"; grade: Grade; art: string | null; filename: string; where: string; sentence: string }[] {
-  return rolesOfDocs(docs).roles.map((r) => ({ object: r.obj.label, sign: r.sign === 1 ? "依据" : "不作依据", grade: r.grade, art: r.art, filename: r.filename, where: r.where, sentence: clip(r.sentence, 100) }));
+export function explainRoles(docs: readonly AmountDoc[]): { object: string; sign: "依据" | "不作依据"; grade: Grade; art: string | null; filename: string; where: string; sentence: string; scope?: string }[] {
+  return rolesOfDocs(docs).roles.map((r) => ({ object: r.obj.label, sign: r.sign === 1 ? "依据" : "不作依据", grade: r.grade, art: r.art, filename: r.filename, where: r.where, sentence: clip(r.sentence, 100), ...(r.scope ? { scope: r.scope } : {}) }));
 }
 
 // ───────────────────────── 第 76 批：同一文书内的口径（L-2 / L-6） ─────────────────────────
