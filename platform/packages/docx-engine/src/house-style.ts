@@ -23,7 +23,7 @@ export interface Run {
 export type DocBlock =
   | { kind: "title"; text: string }
   | { kind: "h1" | "h2" | "h3"; text: string; pageBreakBefore?: boolean }
-  | { kind: "p"; runs: Run[]; keepNext?: boolean; sign?: boolean; pageBreakBefore?: boolean }
+  | { kind: "p"; runs: Run[]; keepNext?: boolean; sign?: boolean; pageBreakBefore?: boolean; flush?: boolean }
   | { kind: "li"; runs: Run[]; marker: string; level?: number }
   | { kind: "table"; rows: Run[][][]; borderless?: boolean; pageBreakBefore?: boolean }
   | { kind: "right"; text: string; keepNext?: boolean }
@@ -187,7 +187,7 @@ export function blocksToBodyXml(blocks: DocBlock[]): string {
     else if (b.kind === "p") {
       const p = para(IDS.body, b.runs);
       // 合同签署页（第 35 批）：签署行左对齐、不缩进，第一行另起一页；与下一行同页
-      const extra = `${b.keepNext || b.sign ? "<w:keepNext/>" : ""}${b.pageBreakBefore ? "<w:pageBreakBefore/>" : ""}${b.sign ? '<w:ind w:firstLineChars="0" w:firstLine="0"/><w:jc w:val="left"/>' : ""}`;
+      const extra = `${b.keepNext || b.sign ? "<w:keepNext/>" : ""}${b.pageBreakBefore ? "<w:pageBreakBefore/>" : ""}${b.sign ? '<w:ind w:firstLineChars="0" w:firstLine="0"/><w:jc w:val="left"/>' : b.flush ? '<w:ind w:firstLineChars="0" w:firstLine="0"/>' : ""}`;
       out.push(extra ? p.replace(`<w:pStyle w:val="${IDS.body}"/>`, `<w:pStyle w:val="${IDS.body}"/>${extra}`) : p);
     }
     else if (b.kind === "li") {
@@ -700,6 +700,21 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
       end = h - 1;
     }
   }
+  // 第 76 批 L 回归（m25-L-1 答辩书）：“附：1. 本答辩书副本1份；”后面还有续行“2. 证据目录1份。”——续行不以“附”开头，
+  // 原先的跳过只认“附：”开头的行，落款三行没被认出、按正文首行缩进排。“附：”之后只有编号续行的，整段一起跳过
+  {
+    const ENUM_LINE = /^[\s\u3000]*(?:\d{1,2}|[一二三四五六七八九十]{1,2})\s*[.．、)）]/;
+    for (let k = end, n = 0; k >= 0 && n < 8; k -= 1, n += 1) {
+      const b = out[k]!;
+      if (b.kind !== "p") break;
+      const t = b.runs.map((r) => r.text).join("").trim();
+      if (/^附(?:件)?\s*[:：]/.test(t)) {
+        if (k < end) end = k - 1;
+        break;
+      }
+      if (!ENUM_LINE.test(t) || t.length > 60) break;
+    }
+  }
   // 落款后面的“附：……”清单（副本份数、证据套数）不是落款，也不该挡住落款：跳过它再找
   // （V18 第 43 批真实回归：强制执行申请书“年 月 日”后接一行“附：执行依据副本【待填】份；……”，落款三行都排成了正文）
   for (let skipped = 0; end >= 0 && skipped < 2; skipped += 1) {
@@ -725,7 +740,15 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
   // “此致”与下一行（受文机关）放在同一页（第 33 批，Word 实开：“此致”独自落在页末）
   for (let k = 0; k < out.length - 1; k += 1) {
     const b = out[k]!;
-    if (b.kind === "p" && /^此\s*致[，,：:]?$/.test(b.runs.map((r) => r.text).join("").trim())) out[k] = { ...b, keepNext: true };
+    if (b.kind === "p" && /^此\s*致[，,：:]?$/.test(b.runs.map((r) => r.text).join("").trim())) {
+      out[k] = { ...b, keepNext: true };
+      // 受文机关顶格（第 76 批 L 回归 m25-L-1：“上海市浦东新区劳动人事争议仲裁委员会”按正文首行缩进排）
+      const next = out[k + 1]!;
+      if (next.kind === "p" && !next.sign) {
+        const t = next.runs.map((r) => r.text).join("").trim();
+        if (t.length > 0 && t.length <= 40 && !/[。；]/.test(t) && !SIGNATURE_LINE.test(t)) out[k + 1] = { ...next, flush: true };
+      }
+    }
   }
   return out;
 }
