@@ -7,6 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkDeliverable } from "../src/services/deliverable-check.ts";
+import { calcLedgerScenarios, type LedgerParams } from "../src/tools/tools/ledger.ts";
+import { ledgerWorkbook } from "../src/tools/tools/ledger-table.ts";
 
 const SKILL = new URL("../../../content/skills/contract-review/SKILL.md", import.meta.url);
 
@@ -31,4 +33,36 @@ test("审合同方法的输出规格不再要求写“是否适用本所覆盖�
   assert.equal(/覆盖层/.test(spec), false, "输出规格（意见书、清单要写的内容）里没有“覆盖层”");
   assert.match(s, /成果里称“本所审查规则”，不写文件名或“覆盖层”这类内部叫法/);
   assert.match(s, /没有本所规则的不写这一项/);
+});
+
+test("递交文书里的自我声明（m25-L-1、m25-L-2 答辩书原句）报出；内部核对清单与正常说法不报", () => {
+  const leak = [
+    "答辩人对OA审批链原件尚在调取中，并将在实际完成后提交真实形成的OA审批记录。",
+    "如仲裁委要求，答辩人将依法补正并另行提交实际形成的书面材料。",
+  ];
+  const filed = checkDeliverable("劳动仲裁答辩书", [{ heading: "三、答辩意见", paragraphs: leak }]);
+  const hits = filed.issues.filter((i) => /自我声明/.test(i.fix));
+  assert.equal(hits.length, 2, JSON.stringify(filed.issues, null, 1));
+  const internal = checkDeliverable("提交前核对清单-澜栖劳动争议", [{ heading: "补证", paragraphs: leak }]);
+  assert.equal(internal.issues.some((i) => /自我声明/.test(i.fix)), false, "内部核对清单可以写补交安排");
+  const normal = checkDeliverable("劳动仲裁答辩书", [{ heading: "三、答辩意见", paragraphs: ["申请人2026年8月实际形成的加班时长为12小时，已按考勤台账支付加班费。（证据3）"] }]);
+  assert.equal(normal.issues.some((i) => /自我声明/.test(i.fix)), false);
+});
+
+test("劳动仲裁方法写明工作边界不写进文书", () => {
+  const s = readFileSync(new URL("../../../content/skills/labor-arbitration-draft/SKILL.md", import.meta.url), "utf8");
+  assert.match(s, /这是你的工作边界，不写进文书/);
+});
+
+test("《计算明细》里不出现工具参数的说法（m05、m08 评分：“按最后履行日给的……”“这之后按最后一次报价计”“需要：……”原样进了表）", () => {
+  const list: LedgerParams[] = [
+    { name: "口径一", as_of: "2026-11-30", accrual: "penalty", allocation: "principal_only", debts: [{ label: "验收款", amount_yuan: 810_000, accrue_from: "2025-12-04" }], payments: [{ date: "2025-12-26", amount_yuan: 300_000 }], rate: { kind: "daily", per_10k: 5 } },
+    { name: "口径二", as_of: "2026-11-30", debts: [{ label: "借款", amount_yuan: 100_000, accrue_from: "2026-05-01", rate: { kind: "lpr_times", multiple: 1.5 } }] },
+  ];
+  const { params, results } = calcLedgerScenarios(list);
+  const text = ledgerWorkbook(params, results).flatMap((sh) => sh.rows.flat()).filter((c) => typeof c === "string").join("\n");
+  assert.match(text, /起算：以履行期限届满日计的，自届满次日起算/);
+  assert.match(text, /LPR 报价核至 \d{4}-\d{2}-\d{2}，此后期间暂按该日前最后一次公布的报价计算/);
+  assert.match(text, /测算调减参照值尚需：违约造成损失的证据/);
+  assert.equal(/给的|这之后|没有收录|。需要：/.test(text), false, text.split("\n").filter((l) => /给的|这之后|没有收录|。需要：/.test(l)).join(" / "));
 });

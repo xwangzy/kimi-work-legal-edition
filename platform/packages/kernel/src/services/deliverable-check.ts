@@ -400,6 +400,14 @@ export function checkDeliverable(title: string, sections: readonly DeliverableSe
   else if (isOutward(title)) for (const i of outwardIssues(paras)) push(i);
   // 要递交法院、仲裁机构或发给对方的文书：正文不留给律师的标记（V16 第 41 批，工作准则第 5 条）
   if (isFiledOrSent(title)) for (const i of noteToLawyerIssues(paras)) push(i);
+  // 第 76 批 L 回归（m25-L-1、m25-L-2 答辩书）：方法写给助手的工作边界（“补证只针对真实既存的材料”“不倒签”）被写成了文书里的自我声明
+  // （“并将在实际完成后提交真实形成的……记录”“依法补正并另行提交实际形成的书面材料”）
+  if (isFiledOrSent(title)) {
+    for (const p of paras) {
+      const m = SELF_DECLARE_RE.exec(p.text);
+      if (m) push({ kind: "note_to_lawyer", where: p.where, text: snippet(p.text, m.index, m[0].length), fix: "删去这句自我声明：证据是否真实由证据本身说明，递交的文书里不写“真实形成”“不倒签”之类的话；还要补的材料列进《提交前核对清单》，不在文书里承诺" });
+    }
+  }
   // 对外文书正文里的“事实 N”（V16 第 41 批）：读者手里没有事实页，改成证据名称；表格与内部文书由工具自动附事实对照，不在这里报
   if (!opts.table && !isInternalDocument(title)) {
     for (const p of paras) {
@@ -521,6 +529,9 @@ const NOTE_TO_LAWYER_RES: RegExp[] = [
   /律师提示|提示律师|提请律师|(?:^|[。；！？\n]\s*)请律师/g,
   /(?<![【])待补(?:充)?(?=[）)】，,。；;、：:\s|｜]|$)/g,
 ];
+/** 方法里的工作边界写成了文书里的自我声明（第 76 批）。 */
+const SELF_DECLARE_RE = /(?:真实|实际)形成的[^。；，]{0,12}(?:材料|记录|文件|证据|凭证)|(?:不会?|并非|不予|绝不|没有)倒签|真实既存的/;
+
 function noteToLawyerIssues(paras: readonly Para[]): DeliverableIssue[] {
   const out: DeliverableIssue[] = [];
   for (const p of paras) {

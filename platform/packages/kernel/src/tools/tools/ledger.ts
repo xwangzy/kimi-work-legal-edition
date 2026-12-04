@@ -685,7 +685,7 @@ export function calcLedger(p: LedgerParams): LedgerResult {
   const notDueLines = lines.filter((l) => l.kind === "principal" && l.start !== null && l.start >= end && l.out > 0n);
   const principalNotDue = notDueLines.reduce((n, l) => n + l.out, 0n);
 
-  if (usesLpr && p.as_of > LPR_CHECKED_THROUGH) warnings.push(`${LPR_CHECKED_THROUGH} 之后的 LPR 报价没有收录，这之后按最后一次报价计：请到全国银行间同业拆借中心核对后再定稿`);
+  if (usesLpr && p.as_of > LPR_CHECKED_THROUGH) warnings.push(`LPR 报价核至 ${LPR_CHECKED_THROUGH}，此后期间暂按该日前最后一次公布的报价计算；定稿前须核对全国银行间同业拆借中心公布的最新报价`);
 
   // 违约金调减参照（第六十五条）
   const penaltyTotal = fixed.penalty + claim.penalty;
@@ -779,7 +779,8 @@ export function calcLedger(p: LedgerParams): LedgerResult {
   const lineCaps = lines.filter((l) => l.cap !== null);
   const assumptions = [
     `暂计截止日 ${p.as_of}，含当日`,
-    "起算：按最后履行日给的，自次日起算；按起算日给的，含当日",
+    // 第 76 批 L 回归（m05、m08 评分：这一行原是工具参数的说法“按最后履行日给的……”，原样进了《计算明细》）
+    "起算：以履行期限届满日计的，自届满次日起算；以约定或确定的起算日计的，自该日起算（含当日）",
     ...(lines.some((l) => l.stop) ? ["计至日：写明计至日的计到该日（含当日）为止"] : []),
     ...(usable.length > 0 ? [counted ? "付款当日：仍按付款前的余额计，次日起按付款后的余额计" : "付款当日：不计（当日起按付款后的余额计）", `抵充顺序：${ALLOCATION_TEXT[allocation]}`] : []),
     ...(anyPenaltyLike ? [penaltyOrder === "as_interest" ? PENALTY_AS_INTEREST : PENALTY_AFTER] : []),

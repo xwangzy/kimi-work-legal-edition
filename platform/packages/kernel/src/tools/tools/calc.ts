@@ -127,7 +127,7 @@ export function calcInterest(params: CalcInterestParams): CalcInterestResult {
   }
   const totalRounded = round2(total);
   const warnings: string[] = [];
-  if (rate.kind !== "fixed" && end > LPR_CHECKED_THROUGH) warnings.push(`${LPR_CHECKED_THROUGH} 之后的 LPR 报价没有收录，这段按最后一次报价计：请到全国银行间同业拆借中心核对后再定稿`);
+  if (rate.kind !== "fixed" && end > LPR_CHECKED_THROUGH) warnings.push(`LPR 报价核至 ${LPR_CHECKED_THROUGH}，此后期间暂按该日前最后一次公布的报价计算；定稿前须核对全国银行间同业拆借中心公布的最新报价`);
   return {
     warnings,
     principal_yuan: principal,

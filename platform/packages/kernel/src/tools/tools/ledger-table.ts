@@ -201,7 +201,7 @@ function summarySheet(results: LedgerResult[], layout: Layout, refs: { seg: stri
     if (pc) {
       put("loss", pc.loss_yuan ?? "未提供");
       put("ref", pc.reference_yuan ?? "未测算", pc.loss_yuan !== null && toCents(Math.round(pc.loss_yuan * 130) / 100) === toCents(pc.reference_yuan!) ? `ROUND(${cell("loss")}*1.3,2)` : undefined);
-      put("check", pc.loss_yuan === null ? `${pc.conclusion}。需要：${pc.needs.join("；")}` : `${pc.conclusion}${pc.loss_basis ? `（损失：${pc.loss_basis}）` : ""}`);
+      put("check", pc.loss_yuan === null ? `${pc.conclusion}。测算调减参照值尚需：${pc.needs.join("；")}` : `${pc.conclusion}${pc.loss_basis ? `（损失：${pc.loss_basis}）` : ""}`);
     }
     if (at.order !== undefined) {
       const order = r.assumptions.find((a) => a.startsWith("抵充顺序："))?.slice(5);
