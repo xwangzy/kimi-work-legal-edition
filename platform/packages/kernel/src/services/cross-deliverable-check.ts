@@ -951,20 +951,28 @@ function selfIssues(docs: readonly AmountDoc[]): CrossIssue[] {
   return issues;
 }
 
-/** 证据名称开头的具名文件（“《员工手册（2023版）》摘录及……”→ 手册@2023）；开头不是具名文件的返回 null。 */
+/**
+ * 具名文件之后紧跟的是这些（或什么都没有），证据就是这份文件本身（全文、摘录、某几条，或“及……”另附别的）；
+ * 紧跟别的名词（“2021版员工手册民主程序及申请人签收材料”“《员工手册（2021版）》签收记录”）的，文件名只是修饰语，证据是另一份材料。
+ */
+const DOC_ITSELF = /^(?:$|\s|[（(【\[，,、；;：:]|及|和|与|暨|并|摘录|节选|摘要|全文|文本|原件|复印件|扫描件|电子版|第|条款|部分|附件|附表)/;
+/** 证据名称开头的具名文件（“《员工手册（2023版）》摘录及……”→ 手册@2023）；开头不是具名文件、或文件名只是修饰语的返回 null。 */
 function evidenceHead(name: string): string | null {
   const s = name.trim();
   const t = /^《([^《》\n]{1,60})》/.exec(s);
   if (t) {
     const p = parseTitle(t[1]!);
-    if (!p.year) p.year = VER_AFTER.exec(s.slice(t[0].length))?.[1] ?? "";
+    const ver = VER_AFTER.exec(s.slice(t[0].length));
+    if (!p.year) p.year = ver?.[1] ?? "";
     if (normName(p.base).length < 2 || LAW_LIKE.test(p.base)) return null;
+    // 第 76 批 L 回归（m25-L-1）：《X》后面接别的名词的，证据是关于 X 的另一份材料
+    if (!DOC_ITSELF.test(s.slice(t[0].length + (ver ? ver[0].length : 0)))) return null;
     return keyOf(p.base, p.year);
   }
   const tail = new RegExp(UNQUOTED_TAIL.source).exec(s);
-  if (tail && tail.index === 0) return keyOf(tail[1]!, tail[2]!);
+  if (tail && tail.index === 0) return DOC_ITSELF.test(s.slice(tail[0].length)) ? keyOf(tail[1]!, tail[2]!) : null;
   const head = new RegExp(UNQUOTED_HEAD.source).exec(s);
-  if (head && head.index === 0) return keyOf(head[2]!, head[1]!);
+  if (head && head.index === 0) return DOC_ITSELF.test(s.slice(head[0].length)) ? keyOf(head[2]!, head[1]!) : null;
   return null;
 }
 

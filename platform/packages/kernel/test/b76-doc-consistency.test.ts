@@ -216,3 +216,18 @@ test("泛称归并与连词：“2021版制度”归到唯一的 2021 年版手�
   assert.ok(roles.some((r) => r.object === "《员工手册（2023版）》" && r.sign === "不作依据"), JSON.stringify(roles, null, 1));
   assert.ok(!roles.some((r) => /合同/.test(r.object)), JSON.stringify(roles, null, 1));
 });
+
+test("重复编号：文件名只是修饰语的不算同一份（m25-L-1 证据目录原句“《员工手册（2021版）》”与“2021版员工手册民主程序及申请人签收材料”）；摘录、“及……”照旧算", () => {
+  const catalog = (names: string[]): AmountDoc => ({
+    filename: "证据目录-澜栖劳动仲裁.xlsx",
+    kind: "xlsx",
+    paragraphs: [],
+    rows: names.map((n, i) => evRow(i + 1, [`证据${i + 1}`, n, "人力资源部", "以实际装订页数为准", "复印件", "证明制度内容", "第一项"])),
+  });
+  const dup = (names: string[]) => selfCheck([catalog(names)]).filter((i) => i.key.startsWith("evdup|"));
+  assert.deepEqual(dup(["劳动合同（2024年续订）", "《员工手册（2021版）》", "2021版员工手册民主程序及申请人签收材料"]), []);
+  assert.deepEqual(dup(["《员工手册（2021版）》", "《员工手册（2021版）》签收记录"]), [], "签收记录是另一份材料");
+  assert.equal(dup(["《员工手册（2021版）》", "《员工手册（2021版）》摘录"]).length, 1, "全文与摘录是同一份文件");
+  assert.equal(dup(["《员工手册（2023版）》及2021版条款对比材料", "《员工手册（2023版）》摘录及企业微信发布、已读记录"]).length, 1, "m25-r3（d）照旧报");
+  assert.equal(dup(["2021版员工手册", "2021版员工手册第5.3条"]).length, 1, "不带书名号的全文与某一条照旧报");
+});
