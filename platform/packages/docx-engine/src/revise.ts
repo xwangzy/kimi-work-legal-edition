@@ -222,6 +222,7 @@ function applyOne(
   xml = splitParagraphRuns(xml, target, nextId);
   target = mapParagraph(xml.slice(target.xmlStart, target.xmlEnd + xml.length - lenBefore), target.xmlStart, target.index);
   const span = findInParagraph(target, op.anchor.originalText, op.anchor.occurrence ?? 0)!;
+  const newText = withoutBoundaryRepeat(target.text.slice(0, span.start), op.anchor.originalText, op.newText, target.text.slice(span.end));
   const coverSegs = target.segments.filter((s) => !s.deleted && !s.fresh && s.end > span.start && s.start < span.end);
   if (coverSegs.length === 0) {
     throw new DomainError("anchor_mismatch", `修订 ${op.opId} 锚点落在非文本区`, 422, { opId: op.opId });
@@ -231,7 +232,7 @@ function applyOne(
   // 逐处改动（V16 第 41 批）：锚点与新文本之间有几处互不相连的不同时，分成几处各自删、各自插，每处的新字沿用它那一处的格式。
   // 真实走查 D1：5.1 款只改三个数字，整段作锚点提交后，从第一个不同到最后一个不同之间的字全部显示成删除又新增，
   // 新字一律套用第一处（加粗的金额）的格式——加粗范围扩到了大半段，对方也看不出其实只改了三个数。
-  const hunks = changeHunks(op.anchor.originalText, op.newText).map((h) => ({ d0: span.start + h.a0, d1: span.start + h.a1, added: h.added }));
+  const hunks = changeHunks(op.anchor.originalText, newText).map((h) => ({ d0: span.start + h.a0, d1: span.start + h.a1, added: h.added }));
   const r0 = hunks[0]!.d0;
   const r1 = hunks.at(-1)!.d1;
   // 只重写改动所在的 run，锚点里没变的开头、结尾所在的 run 字节不动：锚点可以跨过对方修订的边界，只要改动本身不跨
@@ -247,7 +248,7 @@ function applyOne(
   const region = paraXml.slice(relStart, relEnd);
   const { preserved, foreignIns } = checkRegion(op.opId, paraXml, relStart, region);
   // 整段落在对方的一处插入之内时按一处改动处理（插入要先收起对方的插入再重开，分成几处会把对方的插入切碎）
-  const plan = foreignIns && hunks.length > 1 ? [{ d0: r0, d1: r1, added: op.newText.slice(hunks[0]!.d0 - span.start, op.newText.length - (span.end - r1)) }] : hunks;
+  const plan = foreignIns && hunks.length > 1 ? [{ d0: r0, d1: r1, added: newText.slice(hunks[0]!.d0 - span.start, newText.length - (span.end - r1)) }] : hunks;
 
   type Atom = { kind: "keep" | "del"; seg: TextSegment; text: string; at: number; hunk: number };
   const atoms: Atom[] = [];
@@ -327,9 +328,36 @@ function applyOne(
   // 整段删除（第 31 批）：段落的可见文字全部删掉时，段落标记也标为删除——接受修订后整段消失（清洁稿同一处理，见 sanitize），
   // 不留空行；自动编号的条款不再剩一个空的“5.3”、后面的编号也随之顺延。分节符所在的段落不动段落标记（会并掉分节）。
   const remaining = target.text.slice(0, span.start) + target.text.slice(span.end);
-  if (!op.newText && remaining.trim() === "") newParaXml = markParagraphDeleted(newParaXml, nextId(), escapeXml(author), date);
+  if (!newText && remaining.trim() === "") newParaXml = markParagraphDeleted(newParaXml, nextId(), escapeXml(author), date);
   applied.push({ opId: op.opId, status: "applied", paragraphIndex });
   return xml.slice(0, target.xmlStart) + newParaXml + xml.slice(target.xmlEnd);
+}
+
+/**
+ * 锚点两侧的重复（第 76 批 L 回归 L-cr1）：原段落是“注：上述参数为……”，锚点从“上述参数为”写起，新文字却以“注：”开头，
+ * 写进去成了“注：注：附件一……”；助手想再删掉多出的“注：”，同一处已改写过一次、被“不再反复出版本”挡下，三份合同稿都留着它。
+ * 写入时就不造出重复：锚点前紧挨着的文字以新文字开头的 k 个字结尾（2 ≤ k ≤ 12，中间没有句号分号问叹号），而锚点本身不以这几个字开头，
+ * 这几个字不再写一遍；锚点之后同理（新文字结尾与锚点后紧接的文字相同）。取最长的 k。纯函数。
+ */
+export function withoutBoundaryRepeat(lead: string, anchor: string, proposed: string, tail: string): string {
+  const MAX = 12;
+  const okPiece = (x: string) => x.trim().length >= 2 && !/[。；！？!?;]/.test(x);
+  let out = proposed;
+  for (let k = Math.min(MAX, lead.length, out.length - 1); k >= 2; k--) {
+    const piece = out.slice(0, k);
+    if (lead.endsWith(piece) && !anchor.startsWith(piece) && okPiece(piece)) {
+      out = out.slice(k);
+      break;
+    }
+  }
+  for (let k = Math.min(MAX, tail.length, out.length - 1); k >= 2; k--) {
+    const piece = out.slice(out.length - k);
+    if (tail.startsWith(piece) && !anchor.endsWith(piece) && okPiece(piece)) {
+      out = out.slice(0, out.length - k);
+      break;
+    }
+  }
+  return out;
 }
 
 function commentEnd(id: number): string {
