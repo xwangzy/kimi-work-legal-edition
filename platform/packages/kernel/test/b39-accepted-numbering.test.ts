@@ -25,5 +25,8 @@ test("整段留痕删除的子项不占编号：文字视图是（一）（二�
   const text = parseDocument("回稿.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buf).text;
   assert.match(text, /（三） 核心人员已签约。/, text);
   assert.equal(text.includes("（四）"), false, text);
-  assert.equal(text.includes("担保已解除"), false, "删除的文字不进可见文字");
+  // 第 76 批：正文之后附“原件中的修订痕迹”逐处列出留痕的删除——删除的文字只在附录里出现，不进正文
+  const [visible, appendix] = text.split("【原件中的修订痕迹】");
+  assert.equal(visible!.includes("担保已解除"), false, "删除的文字不进可见文字");
+  assert.match(appendix ?? "", /删除“担保已解除；”/);
 });

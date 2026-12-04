@@ -4,7 +4,7 @@
  * 中文合同保真度以 G0 同台评测为准。v0 解析结果一律打 quality_flags，如实降级。
  */
 import { DomainError } from "@zr-legal/domain";
-import { acceptedNumberingXml, documentXmlWithListLabels, mapParagraphs, paragraphListLabels, xlsxToText } from "@zr-legal/docx-engine";
+import { acceptedNumberingXml, documentXmlWithListLabels, mapParagraphs, paragraphListLabels, trackedChanges, xlsxToText } from "@zr-legal/docx-engine";
 import { listEntries, readEntry, readEntryText } from "./zip.ts";
 
 export interface ParseOutcome {
@@ -19,7 +19,8 @@ export interface ParseOutcome {
 // v0.1.2（v9.3 第 15 批 B-11）：DOCX 表格按行输出“| 单元格 | 单元格 |”，不再每个单元格各占一行
 // v0.1.3（v9.4 第 29 批）：DOCX 自动编号（“第一条”“1.1”“（一）”）写进段首——原先只取可见文字，自动编号的合同整份没有条款号
 // v0.1.4（V14 第 39 批）：文字视图的自动编号按接受修订后的口径（18b3088），早先的解析可按此版本号找出、经 materials.reparse 重新解析
-const PARSER_VERSION = "v0.1.4-crude";
+// v0.1.5（第 76 批）：DOCX 带修订痕迹的，正文之后附“原件中的修订痕迹”逐处列出留痕的删除与插入（正文仍是接受修订后的文字）
+const PARSER_VERSION = "v0.1.5-crude";
 
 /**
  * 旧版 Office 与 WPS 格式（B-11；评审 Z1“.doc/.wps 不支持”）：本机不带格式转换程序，按扩展名或文件头（OLE 复合文档 D0CF11E0、RTF）认出来，
@@ -111,7 +112,9 @@ export function parseDocument(filename: string, mime: string, buf: Buffer): Pars
     const xml = readEntryText(buf, "word/document.xml");
     if (xml === null) throw new DomainError("unsupported_file", "DOCX 缺少 word/document.xml", 422);
     const labels = docxParagraphLabels(xml, buf);
-    const text = docxXmlToText(labels.some(Boolean) ? documentXmlWithListLabels(xml, labels) : xml);
+    const body = docxXmlToText(labels.some(Boolean) ? documentXmlWithListLabels(xml, labels) : xml);
+    const changes = trackedChangesAppendix(xml, labels);
+    const text = changes ? `${body}\n\n${changes.text}` : body;
     return {
       text,
       pageCount: null,
@@ -120,7 +123,8 @@ export function parseDocument(filename: string, mime: string, buf: Buffer): Pars
         "no_page_anchors",
         ...(/<w:tbl\b/.test(xml) ? ["tables_as_rows"] : []),
         ...(labels.some(Boolean) ? ["list_numbers_rendered"] : []),
-        "comments_revisions_ignored",
+        ...(changes ? ["tracked_changes_listed"] : []),
+        "comments_ignored",
       ],
       parser: "docx-crude",
       parserVersion: PARSER_VERSION,
@@ -149,6 +153,55 @@ export function parseDocument(filename: string, mime: string, buf: Buffer): Pars
     });
   }
   throw new DomainError("unsupported_file", `不支持的文件类型 ${mime}（支持 DOCX、XLSX、PDF、图片、TXT、MD、CSV）`, 422);
+}
+
+/** 修订痕迹附录的条数与每处文字的上限（超长的截断并注明）。 */
+const TRACKED_MAX = 200;
+const TRACKED_CLIP = 300;
+
+/**
+ * 原件中的修订痕迹（第 76 批 L 回归 L-cr4：对方回稿的修订在文字视图里一处也看不见，意见书写“未显示可识别的修订痕迹”，
+ * 对方删掉的 8% 回报、乙方连带回购被默默接受）。正文仍是接受修订后的文字（修订稿的锚点照旧对得上），正文之后逐处列出
+ * 留痕的删除与插入：位置写段首的条款编号与开头文字，整段删除的写在哪一段之后。没有修订痕迹或读不出时返回 null。
+ */
+function trackedChangesAppendix(xml: string, labels: readonly (string | null)[]): { text: string; count: number } | null {
+  let changes: ReturnType<typeof trackedChanges>;
+  let paras: ReturnType<typeof mapParagraphs>;
+  try {
+    changes = trackedChanges(xml);
+    if (changes.length === 0) return null;
+    paras = mapParagraphs(xml);
+  } catch {
+    return null;
+  }
+  const clip = (t: string) => {
+    const s = t.replace(/\s+/g, " ").trim();
+    return s.length > TRACKED_CLIP ? `${s.slice(0, TRACKED_CLIP)}……（后略）` : s;
+  };
+  const head = (i: number): string => {
+    const label = labels[i] ? `${labels[i]} ` : "";
+    return `${label}${clip(paras[i]?.text ?? "").slice(0, 24)}`;
+  };
+  const where = (i: number): string => {
+    if ((paras[i]?.text ?? "").trim()) return `“${head(i)}……”这一段`;
+    for (let k = i - 1; k >= 0; k--) if ((paras[k]?.text ?? "").trim()) return `“${head(k)}……”之后原有的一段（现整段删除）`;
+    return "文首原有的一段（现整段删除）";
+  };
+  const squash = (t: string) => t.replace(/\s+/g, "");
+  const lines = changes.slice(0, TRACKED_MAX).map((c, n) => {
+    // 整段是新增的（段内可见文字全是插入）：写“新增一段”，不重复列段首
+    if (!c.deleted.trim() && squash(c.inserted) && squash(c.inserted) === squash(paras[c.paragraph]?.text ?? "")) {
+      const label = labels[c.paragraph] ? `（${labels[c.paragraph]}）` : "";
+      return `${n + 1}. 新增一段${label}：“${clip(c.inserted)}”`;
+    }
+    const parts = [c.deleted.trim() ? `删除“${clip(c.deleted)}”` : "", c.inserted.trim() ? `插入“${clip(c.inserted)}”` : ""].filter(Boolean);
+    return `${n + 1}. ${where(c.paragraph)}：${parts.join("；")}`;
+  });
+  const more = changes.length > TRACKED_MAX ? `\n（另有 ${changes.length - TRACKED_MAX} 处未列出）` : "";
+  const intro =
+    `【原件中的修订痕迹】本文件带有修订痕迹 ${changes.length} 处。上面的正文是接受全部修订后的文字（留痕删除的文字不在正文里）；` +
+    "以下逐处列出留痕的删除与插入，供核对对方改了什么。修改合同时锚点写正文现有的文字，不写这里列出的删除文字。";
+  return { text: `${intro}\n${lines.join("\n")}${more}`, count: changes.length };
 }
 
 /**

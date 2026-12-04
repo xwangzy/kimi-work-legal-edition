@@ -280,6 +280,44 @@ export function mapParagraph(pXml: string, pStart: number, index: number): Parag
   return { index, xmlStart: pStart, xmlEnd: pStart + pXml.length, text: visible, segments };
 }
 
+/** 原件里留痕的一处修订（第 76 批）：同一段里相邻的删除与插入合成一处。 */
+export interface TrackedChange {
+  /** 段落序号（与 mapParagraphs 同序，从 0 起） */
+  paragraph: number;
+  /** 留痕删除的文字（接受修订后不在正文里） */
+  deleted: string;
+  /** 留痕插入的文字（接受修订后在正文里） */
+  inserted: string;
+}
+
+/**
+ * 原件里他人留痕的修订（第 76 批 L 回归 L-cr4：材料文字视图只给接受修订后的可见文字，对方回稿的 9 处修订审查时一处也看不见，
+ * “重点看对方改动”的委托做不了）。按段列出删除与插入的文字，只读、不改原件；格式修订、段落标记的修订不列。
+ */
+export function trackedChanges(documentXml: string): TrackedChange[] {
+  const out: TrackedChange[] = [];
+  for (const p of mapParagraphs(documentXml)) {
+    let cur: { del: string; ins: string } | null = null;
+    const flush = () => {
+      if (cur && (cur.del.trim() || cur.ins.trim())) out.push({ paragraph: p.index, deleted: cur.del, inserted: cur.ins });
+      cur = null;
+    };
+    for (const sg of p.segments) {
+      const kind = sg.deleted ? "del" : sg.inserted && !sg.fresh ? "ins" : null;
+      if (!kind) {
+        // 两处修订之间只隔空白的仍算一处
+        if (cur && sg.kind === "text" && !sg.text.trim()) continue;
+        flush();
+        continue;
+      }
+      cur ??= { del: "", ins: "" };
+      cur[kind] += sg.kind === "text" ? sg.text : " ";
+    }
+    flush();
+  }
+  return out;
+}
+
 /** 把段落里含多个内容（文字、制表符、换行……）的 run 拆成一个内容一个 run（格式照抄）；段落之外不动。 */
 export function splitParagraphRuns(xml: string, target: { xmlStart: number; xmlEnd: number }, nextId?: () => number): string {
   const paraXml = xml.slice(target.xmlStart, target.xmlEnd);
