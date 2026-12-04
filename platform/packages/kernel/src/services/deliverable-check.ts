@@ -279,6 +279,22 @@ export function headingNumberIssues(sections: readonly DeliverableSection[]): De
   // 助手把“问题（一）”当前缀写在每个小节上）。遇到“一、”级标题重新计数；报出前 5 处
   let sub = 0;
   let subIssues = 0;
+  let lastAt = -1;
+  /**
+   * 跳过的序号写成了正文段落（第 76 批 L 回归 m25-L-2：答辩书只有“一、”“六、”是节标题，“二、”至“五、”写在第一节的正文段落里——
+   * 原先只报“序号不连续”，助手逐段核对文字序号都在，判为误报，标题层级不一保留到最终版）：在上一个大节与这一节之间的正文段落里找。
+   */
+  const strayHeadings = (from: number, to: number, lo: number, hi: number): string[] => {
+    const found: string[] = [];
+    for (let k = Math.max(0, from); k < to; k++) {
+      for (const para of sections[k]?.paragraphs ?? []) {
+        const m = /^\s*([一二三四五六七八九十]{1,3})、/.exec(String(para ?? ""));
+        const v = m ? cnOrdinal(`${m[1]}、`) : null;
+        if (v !== null && v > lo && v < hi) found.push(String(para).trim().slice(0, 16));
+      }
+    }
+    return found;
+  };
   sections.forEach((sec, i) => {
     const s = { heading: sec.heading ?? "" };
     // V18 首轮 B11：标了层级的小节。三级（“1.”一层）不参与“一、”“（一）”的计数；二级只按“（一）”计数，
@@ -303,9 +319,21 @@ export function headingNumberIssues(sections: readonly DeliverableSection[]): De
     }
     sub = 0;
     if (seen.has(n)) out.push({ kind: "numbering", where: s.heading.slice(0, 20), text: s.heading.slice(0, 30), fix: `节标题序号重复（第 ${seen.get(n)! + 1} 节已用过“${s.heading.slice(0, 3)}”）：同一部分的内容合并到一节，或把后面的标题改成下一级（“（一）”）` });
-    else if (n !== last + 1 && last > 0) out.push({ kind: "numbering", where: s.heading.slice(0, 20), text: s.heading.slice(0, 30), fix: `节标题序号不连续（上一个是第 ${last} 部分）：按顺序改正` });
+    else if (n !== last + 1 && last > 0) {
+      const stray = n > last ? strayHeadings(lastAt, i, last, n) : [];
+      out.push({
+        kind: "numbering",
+        where: s.heading.slice(0, 20),
+        text: s.heading.slice(0, 30),
+        fix:
+          stray.length > 0
+            ? `中间几部分写成了正文段落、没有用节标题（${stray.map((t) => `“${t}……”`).join("、")}）：文字序号是连续的，但这几段在文书里是正文样式，与“${s.heading.slice(0, 2)}”等节标题层级不一——把它们各自改成单独的一节（写成节标题），正文接在标题下`
+            : `节标题序号不连续（上一个是第 ${last} 部分）：按顺序改正`,
+      });
+    }
     seen.set(n, seen.get(n) ?? i);
     if (n > last) last = n;
+    lastAt = i;
   });
   return out;
 }

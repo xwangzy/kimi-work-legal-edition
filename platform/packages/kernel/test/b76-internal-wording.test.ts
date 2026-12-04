@@ -66,3 +66,18 @@ test("《计算明细》里不出现工具参数的说法（m05、m08 评分：�
   assert.match(text, /测算调减参照值尚需：违约造成损失的证据/);
   assert.equal(/给的|这之后|没有收录|。需要：/.test(text), false, text.split("\n").filter((l) => /给的|这之后|没有收录|。需要：/.test(l)).join(" / "));
 });
+
+test("节标题跳号而中间几部分写成了正文段落（m25-L-2 答辩书：只有“一、”“六、”是节标题）：报出是哪几段、要改成节标题；真跳号照旧报“不连续”", async () => {
+  const { headingNumberIssues } = await import("../src/services/deliverable-check.ts");
+  const stray = headingNumberIssues([
+    { heading: "一、程序意见", paragraphs: ["申请人的仲裁请求已超过时效。", "二、第一项请求：申请人连续旷工三日并擅自外发源代码", "答辩人依据……", "三、第二项请求：加班费已足额支付", "四、第三项请求：扣款有依据", "五、第四项请求：年休假工资已结清"] },
+    { heading: "六、第五项请求：竞业限制补偿已按月支付", paragraphs: ["……"] },
+  ]);
+  assert.equal(stray.length, 1);
+  assert.match(stray[0]!.fix, /写成了正文段落、没有用节标题/);
+  assert.match(stray[0]!.fix, /“二、第一项请求：申请人连续旷工三……”/);
+  assert.match(stray[0]!.fix, /“五、第四项请求：年休假工资已结清……”/);
+  const gap = headingNumberIssues([{ heading: "一、事实", paragraphs: ["……"] }, { heading: "三、理由", paragraphs: ["……"] }]);
+  assert.equal(gap.length, 1);
+  assert.match(gap[0]!.fix, /节标题序号不连续（上一个是第 1 部分）/);
+});
