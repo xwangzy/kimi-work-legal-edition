@@ -81,3 +81,14 @@ test("节标题跳号而中间几部分写成了正文段落（m25-L-2 答辩书
   assert.equal(gap.length, 1);
   assert.match(gap[0]!.fix, /节标题序号不连续（上一个是第 1 部分）/);
 });
+
+test("第三轮评分：“覆盖规则”与“代号按原文保留”也报为内部用语（原句取自 L-cr3、L-cr6、L-cr1 第三轮意见书）", () => {
+  const c = checkDeliverable("审查意见书（内部稿）-商铺租赁合同", [
+    { heading: "一、审查范围", paragraphs: ["本次审查无适用的特别覆盖规则。", "本次未适用本所覆盖规则。", "法定代表人代号按原文保留，导出时还原。"] },
+  ]);
+  const terms = c.issues.filter((i) => i.kind === "internal_term").map((i) => i.text);
+  assert.ok(terms.filter((t) => /覆盖规则/.test(t ?? "")).length === 2, JSON.stringify(terms));
+  assert.ok(terms.some((t) => /代号按原文保留/.test(t ?? "")), JSON.stringify(terms));
+  const ok = checkDeliverable("审查意见书（内部稿）-商铺租赁合同", [{ heading: "一、审查范围", paragraphs: ["适用本所审查规则第 2 条。承租人的保险须覆盖第三者责任。", "本条应覆盖规则变更后的情形。"] }]);
+  assert.equal(ok.issues.filter((i) => i.kind === "internal_term").length, 0, JSON.stringify(ok.issues));
+});
