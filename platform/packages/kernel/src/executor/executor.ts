@@ -2075,8 +2075,11 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
       const theirs = commentAuthors.filter((a) => a !== AI_REVISION_AUTHOR);
       const theirsAuthors = [...new Set(theirs.map((a) => a || "未署名"))];
       const commentPart = `本产品写的批注 ${ours} 条；原件原有的批注 ${theirs.length} 条${theirs.length > 0 ? `（作者：${theirsAuthors.join("、")}）` : ""}`;
+      // 第 76 批第四轮重跑 L-cr4：复核人把对外版修订作者“律师审定（Kimi Work 辅助起草）”判为必须改，修改轮的工具改不了它
+      // （作者取自本所“修订署名”设置，V9.4 拍板），回看判未落实，任务只能部分完成；评分人同样指出两条规则冲突。
+      // 作者怎么写由律师在设置里定：告诉复核人这一点，有意见写成给律师的建议，不列必须改
       const external = /（修订稿·对外版）\.docx$/i.test(filename)
-        ? "；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏"
+        ? "；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏；修订作者取自本所“修订署名”设置（律师在设置里改，修改轮的工具改不了），认为不妥的列“建议改”并写明请律师在设置里改，不列“必须改”"
         : "";
       return `（修订标记 ${marks} 处；修订作者：${authors.join("、") || "无"}；${commentPart}${external}）`;
     } catch {

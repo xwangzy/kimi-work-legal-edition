@@ -94,7 +94,8 @@ test("docx.revise 另交《修订稿·对外版》（无批注、署名为本所
   assert.equal(t.docs.some((d) => /修订稿/.test(d.filename)), false, "修订稿（含对外版）不作复核正文，正文看清洁稿");
   const inv = t.inventory.join("\n");
   assert.match(inv, /（修订稿）\.docx（修订标记 \d+ 处；修订作者：Kimi Work 法律助手（AI 建议，待律师确认）；本产品写的批注 1 条；原件原有的批注 0 条）/);
-  assert.match(inv, /（修订稿·对外版）\.docx（修订标记 \d+ 处；修订作者：苏州衡正律师事务所；本产品写的批注 0 条；原件原有的批注 0 条；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏）/);
+  // 第 76 批第四轮重跑 L-cr4：对外版修订作者取自设置，复核人不列必须改
+  assert.match(inv, /（修订稿·对外版）\.docx（修订标记 \d+ 处；修订作者：苏州衡正律师事务所；本产品写的批注 0 条；原件原有的批注 0 条；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏；修订作者取自本所“修订署名”设置（律师在设置里改，修改轮的工具改不了），认为不妥的列“建议改”并写明请律师在设置里改，不列“必须改”）/);
   assert.equal(r.note.includes("原件原有的批注"), false, "原件没有批注时不提条数");
 });
 
@@ -134,7 +135,7 @@ test("V16 第 41 批：原件带对方批注走 docx.revise——对外版保留
   // 复核清单：批注按作者分开数；对外版写明保留原件批注不算遗漏
   const inv = reviewTargets({ db: tk.kernel.db, blobs: tk.kernel.blobs }, live.rid, matter.matter_id, "revise")!.inventory.join("\n");
   assert.match(inv, /（修订稿）\.docx（[^\n]*本产品写的批注 1 条；原件原有的批注 1 条（作者：对方法务））/);
-  assert.match(inv, /（修订稿·对外版）\.docx（[^\n]*本产品写的批注 0 条；原件原有的批注 1 条（作者：对方法务）；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏）/);
+  assert.match(inv, /（修订稿·对外版）\.docx（[^\n]*本产品写的批注 0 条；原件原有的批注 1 条（作者：对方法务）；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏；修订作者取自本所“修订署名”设置（律师在设置里改，修改轮的工具改不了），认为不妥的列“建议改”并写明请律师在设置里改，不列“必须改”）/);
   // 给复核人的核对清单同样写明
   const { reviewMessages } = await import("../src/services/independent-review.ts");
   const m = reviewMessages({ kind: "revise", stance: "委托方", jurisdiction: "中国大陆", asOf: "2026-11-10", goal: "改", materials: [], docs: [{ filename: "服务合同（清洁稿）.docx", text: "1.1 服务费为人民币120万元。" }], inventory: [inv] });
