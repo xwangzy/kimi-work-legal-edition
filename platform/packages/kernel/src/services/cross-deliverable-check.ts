@@ -663,6 +663,8 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
     let lastAny: Mention | null = u.rowKey ? rowLast.get(u.rowKey) ?? null : null;
     let lastArt: Mention | null = lastAny && lastAny.art && lastAny.art !== UNKNOWN ? lastAny : null;
     const all: Mention[] = [];
+    /** 说不准指哪一版、因而没落成提及的指代位置：否定短语里是它时，不再退回去找“上一次提及”。 */
+    const ambiguousAt: number[] = [];
     const events = [...ms.map((m) => ({ at: m.start, m })), ...[...masked.matchAll(ANAPHORA)].map((a) => ({ at: a.index!, a }))].sort((x, y) => x.at - y.at);
     for (const ev of events) {
       if ("m" in ev && ev.m) {
@@ -675,6 +677,25 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
       if (ms.some((m) => a.index! >= m.start && a.index! < m.end)) continue;
       const word = a[0];
       const wantsArt = /条|款|项/.test(word) && !/^(?:上述规定|前述规定)$/.test(word);
+      // 第 76 批第四轮重跑 m25-L-2：“《员工手册（2023版）》前言虽载明原2021版同时废止，但该版仅经总经理办公会审议……，
+      // 答辩人不以该版作为本案解除的直接制度依据”——“该版”承的是句首的 2023 版，按“上一次提及”落成了 2021 版，
+      // 修改后系统核对据此报“2021版作依据与不作依据冲突”，任务落为部分完成。同一句里指代之前已提到同一文件的两个不同版本时，
+      // 指的是哪一版说不准：不落成提及（否定找不到对象就不报，宁可漏报，不拿猜出来的指代把对的文书判成矛盾）。
+      // 只看同一文件的不同版本：句中先提到的法律（“依照《劳动合同法》第四条……，该版手册可以作为……依据”）不让指代变模糊。
+      if (!wantsArt) {
+        let sentStart = a.index!;
+        while (sentStart > 0 && !/[。；;！？!?\n]/.test(masked[sentStart - 1]!)) sentStart--;
+        const versions = new Map<string, Set<string>>();
+        for (const m of all) {
+          if (m.start < sentStart || m.start >= a.index! || !m.obj.year) continue;
+          const n = nounOf(m.obj.base);
+          versions.set(n, (versions.get(n) ?? new Set()).add(m.obj.year));
+        }
+        if ([...versions.values()].some((ys) => ys.size >= 2)) {
+          ambiguousAt.push(a.index!);
+          continue;
+        }
+      }
       const src = wantsArt ? lastArt ?? lastAny : lastAny;
       if (!src) continue;
       const art = wantsArt ? (src.art && src.art !== UNKNOWN ? src.art : UNKNOWN) : word === "该版" || /手册|制度|协议|合同|文件/.test(word) ? null : src.art;
@@ -736,6 +757,8 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
             let bound: Mention[] = [];
             if (p.embed) bound = inSent.filter((m) => m.start >= at && m.start < end);
             if (bound.length === 0 && p.embed && !/^\s*(?:此|其|之|该[^，。；]{0,3}|上述[^，。；]{0,4}|前述[^，。；]{0,4})?\s*$/.test(mm[1] ?? "")) continue;
+            // 否定所在分句里的“该版”说不准指哪一版：不退回去找上一次提及
+            if (bound.length === 0 && ambiguousAt.some((x) => x >= clauseOf(at)[0] && x < end)) continue;
             if (bound.length === 0) {
               const [ca] = clauseOf(at);
               const before = free.filter((m) => m.end <= at + 1 && (!p.clause || m.start >= ca));
