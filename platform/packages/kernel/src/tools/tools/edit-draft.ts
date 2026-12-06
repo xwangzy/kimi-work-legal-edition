@@ -11,7 +11,7 @@
  * - 任一处找不到或有歧义：整体不写，逐条返回原因；改后对新版本重做交付前检查。
  */
 import { DomainError, sha256Hex } from "@zr-legal/domain";
-import { applyRevisionsToDocx, extractParagraphs, keepHouseMark, locateAnchorInDocx, readZipText, sanitizeDocx, type AnchorLocation, type AnchorMatch, type RevisionOp } from "@zr-legal/docx-engine";
+import { applyRevisionsToDocx, extractParagraphs, keepHouseMark, locateAnchorInDocx, mapParagraphs, readZipText, sanitizeDocx, type AnchorLocation, type AnchorMatch, type RevisionOp } from "@zr-legal/docx-engine";
 import { findTokens } from "@zr-legal/tokenizer";
 import type { InvokeCtx } from "../registry.ts";
 import { registerToolArtifact } from "./review.ts";
@@ -56,8 +56,14 @@ const INSERT_STYLE: Readonly<Record<string, { first: string; rest: string }>> = 
   heading3: { first: "KwlHeading3", rest: "KwlBody" },
 };
 const KWL_HEADINGS = ["KwlTitle", "KwlHeading1", "KwlHeading2", "KwlHeading3"] as const;
+/**
+ * 标题改完的长度上限（第 76 批第四轮重跑 L-cr4）：修改轮锚点只写了标题里的“问题2”，新文字是约 1,300 字的“复核后首选修改（替换本问题原首选修改……）：……”，
+ * 整段写进了二级标题，原来的“首选修改”段也没删，问题 2 前后两套方案；交付前检查与回看都没拦住。替换落在标题段时，改完仍须是一行标题。
+ */
+const HEADING_MAX = 60;
+const HEADING_STYLE_RE = /<w:pStyle w:val="(?:Kwl(?:Title|Heading[1-3])|Heading[1-9]|Title)"/;
 
-type Reason = "anchor_empty" | "anchor_not_found" | "anchor_ambiguous" | "hint_mismatch" | "occurrence_out_of_range" | "unknown_token" | "overlap" | "apply_failed" | "quality_line";
+type Reason = "anchor_empty" | "anchor_not_found" | "anchor_ambiguous" | "hint_mismatch" | "occurrence_out_of_range" | "unknown_token" | "overlap" | "apply_failed" | "quality_line" | "heading_overflow";
 
 const FIX: Record<Reason, string> = {
   anchor_empty: "anchor 不能为空；新增段落用 insert_after，锚点写插入位置前一段里的原文",
@@ -68,6 +74,7 @@ const FIX: Record<Reason, string> = {
   unknown_token: "含有本事项不存在的代号：代号只能照抄材料或草稿里出现过的",
   overlap: "与另一条修改的原文重叠：合并成一条",
   apply_failed: "写入失败：通常是两条修改落在同一处，拆开或合并后重试",
+  heading_overflow: "锚点在标题里，改完的标题不是一行标题（超过 60 字或带换行），没有写入：标题只改标题文字；要改这一项的正文，锚点写正文段落里的原文；要在标题后加段落，用 insert_after（锚点写标题原文）",
   quality_line: "这一条要写进文书的只有质量说明（“通用辅助 · 未经本所质量验收”“草稿 · 待律师复核”）：它只写在最终答复末尾，交付文件里不写，去掉这一条",
 };
 
@@ -213,6 +220,15 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
     }
     return FIX.anchor_not_found;
   };
+  // 各段是不是标题（与 locateAnchorInDocx 的段落序号一致）
+  const docXml = readZipText(buf, "word/document.xml") ?? "";
+  const paraMaps = mapParagraphs(docXml);
+  const isHeading = (i: number): boolean => {
+    const m = paraMaps[i];
+    if (!m) return false;
+    const head = docXml.slice(m.xmlStart, Math.min(m.xmlEnd, m.xmlStart + 400));
+    return HEADING_STYLE_RE.test(/<w:pPr>[\s\S]*?<\/w:pPr>/.exec(head)?.[0] ?? "");
+  };
   const ops: RevisionOp[] = [];
   /** 每条写入的修改：第几处（从 0 起）与定位到的原件段落（合并写入前查同段冲突用）。 */
   const placed: { index: number; op: RevisionOp; match: AnchorMatch }[] = [];
@@ -248,6 +264,14 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
     if (!loc.ok) {
       const reason: Reason = loc.reason === "not_found" ? "anchor_not_found" : loc.reason === "ambiguous" ? "anchor_ambiguous" : loc.reason;
       return push(index, anchor, reason, { fix: locateFix(loc, occurrence, hint), matches: loc.matches });
+    }
+    if (x?.insert_after !== true && isHeading(loc.match.paragraphIndex)) {
+      const old = paraMaps[loc.match.paragraphIndex]!.text;
+      const at = old.indexOf(text);
+      const after = at >= 0 ? old.slice(0, at) + proposed + old.slice(at + text.length) : proposed;
+      if (/\n/.test(proposed) || [...after.trim()].length > HEADING_MAX) {
+        return push(index, anchor, "heading_overflow", { detail: `标题原文“${clip(old)}”，改完 ${[...after.trim()].length} 字` });
+      }
     }
     const op: RevisionOp = {
       opId: `e${index}`,
