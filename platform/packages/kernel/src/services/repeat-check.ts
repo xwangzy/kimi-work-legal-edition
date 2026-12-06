@@ -16,7 +16,8 @@
  * 备选写法与修改对象（第 76 批回放四轮真实 Word：剩下的 41 处报回里约 30 处是审查意见书的“首选修改：……”与下一段“可退让：……”）：
  * 审合同方法要求每条写“首选修改 / 可退让 / 建议底线”，这几种写法改的是同一条款，本来就大段相同（常常只差一个数字）。
  * 标签不同的两种写法之间不比；同一种写法里照旧比。“第3.5条修改为：”“第6.2款：”“第7项“备注”修改为：”这类修改对象、
- * “6.1 ”这类合同条号，与编号一样算并列各项。
+ * “6.1 ”这类合同条号，与编号一样算并列各项。不同两项只比各自的首句：各项后面共用的但书（第6.2款与第6.4款都缀
+ * “仅向甲方提供资料……不构成对本条陈述与保证的豁免。”）不算重复。
  */
 export interface RepeatIssue {
   where: string;
@@ -78,6 +79,8 @@ interface Sent {
   item?: string | undefined;
   /** 这句属于哪一种备选写法（首选 / 可退让 / 底线 / 备选 / 替代），沿用同一段里前面最近的标签；没有为 undefined。 */
   alt?: string | undefined;
+  /** 这句本身带着编号或修改对象（是这一项的首句）。 */
+  lead?: boolean;
 }
 
 function sentsOf(text: string): Sent[] {
@@ -87,21 +90,26 @@ function sentsOf(text: string): Sent[] {
   for (const raw of sentencesOf(text)) {
     // 标签与编号可以叠着写：“首选修改：第3.5条修改为：”“（一）首选修改：”“可退让：（一）……”
     let rest = raw;
+    let lead = false;
     for (let k = 0; k < 2; k++) {
       const a = ALT_MARK.exec(rest);
       if (a) {
         alt = altKind(a[1]!);
         const t = TARGET_IN.exec(a[0]);
-        if (t) item = t[0];
+        if (t) {
+          item = t[0];
+          lead = true;
+        }
         rest = rest.slice(a[0].length).trimStart();
         continue;
       }
       const m = ITEM_MARK.exec(rest) ?? TARGET_MARK.exec(rest);
       if (!m) break;
       item = m[0].trim();
+      lead = true;
       rest = rest.slice(m[0].length).trimStart();
     }
-    out.push({ raw, norm: repeatNorm(raw), item, alt });
+    out.push({ raw, norm: repeatNorm(raw), item, alt, lead });
   }
   return out.filter((s) => s.norm.length >= REPEAT_MIN);
 }
@@ -112,6 +120,9 @@ function repeated(a: Sent, b: Sent): boolean {
   const common = longestCommon(a.norm, b.norm);
   if (common < REPEAT_MIN) return false;
   if (a.item !== undefined && b.item !== undefined && a.item !== b.item) {
+    // 两项各自的后续句相同（如第6.2款与第6.4款都缀“仅向甲方提供资料……不构成对本条陈述与保证的豁免。”）是并列条款共用的但书；
+    // 照抄上一项看首句
+    if (!a.lead || !b.lead) return false;
     return common >= REPEAT_PARALLEL_SHARE * Math.min(a.norm.length, b.norm.length);
   }
   return true;
