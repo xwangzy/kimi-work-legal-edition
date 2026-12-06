@@ -57,3 +57,16 @@ test("同一项里两句重复、同一编号的新旧两版并存、没有编�
     1,
   );
 });
+
+test("首句与请求都写了一审法院全称与案号，不算重复（第四轮重跑 m08 原句）", () => {
+  const intro = "上诉人因与被上诉人买卖合同纠纷一案，不服江苏省苏州市虎丘区人民法院（2026）苏0505民初4417号民事判决，现提起上诉。";
+  const req1 = "一、变更江苏省苏州市虎丘区人民法院（2026）苏0505民初4417号民事判决第一项为：被上诉人于判决生效之日起十日内向上诉人支付货款228,000元（在原判支持的152,000元基础上增加76,000元）；";
+  const req1b = "一、江苏省苏州市虎丘区人民法院（2026）苏0505民初4417号民事判决第一项确定的货款金额，由152,000元变更为228,000元；";
+  assert.deepEqual(repeatIssues([{ where: "第 1 节第 6 段", text: intro }, { where: "第 1 节第 7 段", text: req1 }]), []);
+  assert.deepEqual(repeatIssues([{ where: "第 1 节第 6 段", text: intro }, { where: "第 1 节第 7 段", text: req1b }]), []);
+  const c = checkDeliverable("民事上诉状", [{ heading: "", paragraphs: [intro] }, { heading: "上诉请求", paragraphs: [req1, ...REQ.slice(1)] }]);
+  assert.equal(c.issues.filter((i) => i.kind === "repeat").length, 0, JSON.stringify(c.issues.filter((i) => i.kind === "repeat")));
+  // 法院名去掉后仍有 20 字以上相同的叙述，照旧报
+  const dupe = "被上诉人于判决生效之日起十日内向上诉人支付货款并承担逾期付款违约金。";
+  assert.equal(repeatIssues([{ where: "第 1 段", text: `江苏省苏州市虎丘区人民法院判决${dupe}` }, { where: "第 2 段", text: `如前所述，${dupe}` }]).length, 1);
+});
