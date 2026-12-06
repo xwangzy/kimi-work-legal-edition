@@ -522,13 +522,37 @@ function mergedConflict(e: Error): PatchConflict {
  * 修改对照（第 35 批）：按原件段落逐段给出“修改前 / 修改后”整段文字、条款编号与修改理由（原文形态，与修订稿同为真名）——
  * 律师要的“修改对照及修改说明”由内核按实际写入的修改生成，不靠助手再抄一遍全文。同一段多处修改合并成一行；段后插入单列一行。
  */
+/** 项目号（“（一）”“(1)”“①”“a)”）：单独写看不出是哪一条。 */
+const SUB_ITEM_LABEL = /^(?:[（(][一二三四五六七八九十百\d]{1,4}[)）]|[①-⑳]|[a-zA-Z][.)）]|\d{1,2}[)）])$/;
+/** 条款号（“第三条”“3.1”“4.”）。 */
+const CLAUSE_LABEL = /^(?:第[一二三四五六七八九十百零〇\d]+条|\d{1,3}(?:\.\d{1,3})*[.．、]?)$/;
+export const isSubItemLabel = (label: string | null | undefined): boolean => !!label && SUB_ITEM_LABEL.test(label.trim());
+const leadClauseNo = (t: string | undefined) => /^\s*(第[一二三四五六七八九十百零〇\d]+条|\d{1,3}(?:\.\d{1,3})+)/.exec(t ?? "")?.[1] ?? null;
+
+/**
+ * 每段的条款号，项目号前面加最近的上级条款号（“3.1（一）”“第五条(1)”；第 76 批第四轮重跑 L-cr4 评分：对照表“条款”栏对第三级项目
+ * 只写“（一）”“（二）”，不带 3.1、9.1，律师对着表找不到改的是哪一条）。往前最多看 80 段，找不到上级的照旧。纯函数。
+ */
+export function qualifiedLabels(paragraphs: readonly string[], labels: readonly (string | null)[]): (string | null)[] {
+  const own = (i: number) => labels[i] ?? leadClauseNo(paragraphs[i]);
+  return paragraphs.map((_, i) => {
+    const l = own(i);
+    if (!l || !isSubItemLabel(l)) return l;
+    for (let j = i - 1; j >= 0 && j >= i - 80; j--) {
+      const up = own(j)?.trim();
+      if (up && !isSubItemLabel(up) && CLAUSE_LABEL.test(up)) return `${up.replace(/[.．、]$/, "")}${l.trim()}`;
+    }
+    return l;
+  });
+}
+
 /**
  * 每段在原件里的位置，用律师的说法（第 35 批 R5 律师评分：对照表“条款”栏写成“第 21 段”这类内部段落号）：
  * 自动编号或段首手打的条款号；表格里的格子写“第 2.1 款下表格‘合计’行·金额（元）”；都没有的写段首几个字。
  */
 function paragraphPlaces(docx: Buffer, paragraphs: readonly string[], labels: readonly (string | null)[]): (string | null)[] {
-  const leadNo = (t: string | undefined) => /^\s*(第[一二三四五六七八九十百零〇\d]+条|\d{1,3}(?:\.\d{1,3})+)/.exec(t ?? "")?.[1] ?? null;
-  const own = (i: number) => labels[i] ?? leadNo(paragraphs[i]);
+  const own = (i: number) => labels[i] ?? leadClauseNo(paragraphs[i]);
+  const qualified = qualifiedLabels(paragraphs, labels);
   let cells: ReturnType<typeof paragraphCells> = [];
   try {
     cells = paragraphCells(readZipText(docx, "word/document.xml") ?? "");
@@ -538,7 +562,7 @@ function paragraphPlaces(docx: Buffer, paragraphs: readonly string[], labels: re
   const snip = (t: string) => `“${[...t.trim()].slice(0, 12).join("")}${[...t.trim()].length > 12 ? "……" : ""}”一段`;
   return paragraphs.map((t, i) => {
     const c = cells[i];
-    if (!c) return own(i) ?? (t.trim() ? snip(t) : null);
+    if (!c) return qualified[i] ?? (t.trim() ? snip(t) : null);
     const rowHead = cells.findIndex((x) => x !== null && x.table === c.table && x.row === c.row && x.col === 1);
     const rowName = rowHead >= 0 ? (paragraphs[rowHead] ?? "").trim().slice(0, 12) : "";
     const lead = c.lead !== null ? own(c.lead) : null;
