@@ -82,10 +82,7 @@ test("N-U11：团队成员表加“近 30 日在用 / 最近使用日期”（�
   assert.equal(memberUseHeaderHint([{}, {}]), undefined, "旧云端（最近登录）不给口径说明");
   assert.equal(memberUseHeader([]), "最近登录");
 
-  // 云端确实给这两项（只读核对控制面）
-  const cp = readFileSync(fileURLToPath(new URL("../../../services/control-plane/src/server.ts", import.meta.url)), "utf8");
-  assert.match(cp, /return \{ in_use_30d: daysIn\(days, T - 29, T\) > 0, last_used_on: last === null \? null : dayStr\(last\) \};/);
-  assert.match(cp, /\.\.\.firmMemberUse\(x\),/);
+  // 云端确实给这两项：跨两端核对在 b76-member-use-cloud（只在 monorepo 跑——控制面不在桌面仓库）
   // 接线：成员表（TeamAdmin，团队体系的成员表）在“电脑”与“状态”之间加一列
   const ta = code("components/TeamAdmin.tsx");
   assert.match(ta, /<th>电脑<\/th>\s*<th title=\{memberUseHeaderHint\(list\)\}>\{memberUseHeader\(list\)\}<\/th>\s*<th>状态<\/th>/);

@@ -109,6 +109,9 @@
     "packages/kernel/test/privacy-residency.test.ts": "驻留面清单跨两端（强制点含云端服务，证据含要起本机云端栈的联调用例）",
     "apps/desktop/test/b74-departed-lock.test.ts": "按路径读取运营控制台源码（apps/console/pages/people.js、firm-members.js）核对停用 / 移出确认框的说法——控制台不在桌面仓库，第 74 批",
     "apps/desktop/test/b74-founder-code-register.test.ts": "按路径读取运营控制台源码（apps/console/pages/tenants.js）核对“重置开通”入口——控制台不在桌面仓库，第 74 批",
-    "apps/desktop/test/b74-fx9-ui.test.ts": "按路径读取控制面源码（services/control-plane/src/billing.ts）核对试用口径与客户端缺省一致——控制面不在桌面仓库，第 74 批"
+    "apps/desktop/test/b74-fx9-ui.test.ts": "按路径读取控制面源码（services/control-plane/src/billing.ts）核对试用口径与客户端缺省一致——控制面不在桌面仓库，第 74 批",
+    "apps/desktop/test/b76-member-use-cloud.test.ts": "按路径读取控制面源码（services/control-plane/src/server.ts）核对成员列表给出 in_use_30d / last_used_on——控制面不在桌面仓库，第 76 批",
+    "packages/kernel/test/b55-test-prereqs.test.ts": "按路径读取 monorepo 的 scripts/check-test-prereqs.mjs（全量前置检查只在 monorepo）——第 76 批导出后在桌面仓库跑全量发现",
+    "packages/kernel/test/b76-tracked-changes.test.ts": "读评测材料 eval/materials/V14/T1（评测材料不在桌面仓库），第 76 批"
   }
 }
