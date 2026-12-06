@@ -767,7 +767,11 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
             if (bound.length === 0 && !p.clause && !p.embed && free.length === 0 && !OTHER_REF.test(senNoAgent)) {
               // 本句没写对象：承上一句的最后一次提及；表格行里只有一个对象时就是它
               const prev = si > 0 ? all.filter((m) => m.start < sen.start && m.start >= sents[si - 1]!.start) : [];
-              if (prev.length > 0) bound = [prev[prev.length - 1]!];
+              const cand = prev.at(-1);
+              // 第 76 批第五轮 m25-L-1：“2023版：旷工”一行“本答辩仅澄清为2021版依据；不作直接依据”——分号后的否定说的是这一行的 2023 版。
+              // 行标签写的是同一文件的另一版时，承上一句落成哪一版说不准：不落成提及（宁可漏报，不拿猜出来的对象把对的成果判成矛盾）
+              if (cand && u.rowKey && cand.obj.year && [...(rowObjs.get(u.rowKey) ?? [])].some((o) => o !== cand.obj && !!o.year && o.year !== cand.obj.year && nounOf(o.base) === nounOf(cand.obj.base))) continue;
+              if (cand) bound = [cand];
               else if (u.rowKey && rowObjs.get(u.rowKey)?.size === 1) bound = [{ obj: [...rowObjs.get(u.rowKey)!][0]!, art: null, start: at, end: at }];
             }
             const scope = bound.length > 0 ? scopeAt(at) : undefined;

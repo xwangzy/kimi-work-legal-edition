@@ -799,7 +799,8 @@ function registerComparison(ctx: InvokeCtx, r: { changes?: ChangeRow[]; numberin
     const ownRow = (c: ChangeRow, i: number) => row(c, i, "（助手未注明理由，请律师核对）");
     const notes = [
       `本表逐段列出对《${name}》所作的修改，共 ${rows.length} 处（按修改意见的修改 ${own.length} 处${linked.length > 0 ? `、因增删条款引起的援引条号联动 ${linked.length} 处` : ""}），与修订稿一致（以修订稿为准）；“条款”一栏写原件条款号，编号顺延了的括注现在的编号。`,
-      ...(shifts.length > 0 ? [`删除或插入条款后，${shifts.length} 处条款的自动编号顺延，见第三部分。`] : []),
+      // 编号顺延在第几部分随有没有“援引条号联动”而变（第 76 批第五轮 L-cr4：只有两部分时仍写“见第三部分”）
+      ...(shifts.length > 0 ? [`删除或插入条款后，${shifts.length} 处条款的自动编号顺延，见第${linked.length > 0 ? "三" : "二"}部分。`] : []),
       "本表供律师复核与向客户说明修改内容；发给对方前请删去“修改理由”一栏。",
     ];
     const cols = ["序号", "条款", "修改前", "修改后", "修改理由"];

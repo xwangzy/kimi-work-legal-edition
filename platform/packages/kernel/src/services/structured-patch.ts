@@ -11,7 +11,7 @@
  * - 任何一条不成立：整体返回预览（逐条列出原因与还原后的文本），不做模糊替换、不写半个文件。
  */
 import { DomainError, newId, sha256Hex } from "@zr-legal/domain";
-import { applyRevisionsToDocx, docxListLabels, extractParagraphs, headerFooterParagraphs, paragraphCells, readZipText, sameSpaces, sanitizeDocx, stripListLabel, type RevisionOp } from "@zr-legal/docx-engine";
+import { acceptedNumberingXml, applyRevisionsToDocx, docxListLabels, extractParagraphs, paragraphListLabels, headerFooterParagraphs, paragraphCells, readZipText, sameSpaces, sanitizeDocx, stripListLabel, type RevisionOp } from "@zr-legal/docx-engine";
 import { findTokens } from "@zr-legal/tokenizer";
 import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
@@ -172,8 +172,13 @@ const REF_RE = /第[一二三四五六七八九十百千零〇两0-9０-９]+条
 /**
  * 修改前后的自动编号对照：按文字相同、先后次序对齐两稿的段落，列出编号变了的条款；再找正文里仍写着旧编号的互引。
  * 自动编号由 Word 生成，删除、插入条款后会自动顺延，正文里写死的“第十一条”“11.2”不会跟着变。
+ * 两稿都先接受原有修订再比（第 76 批第五轮 L-cr4：回稿里对方留痕删除了第 4.1 款第（三）项，原件按未接受的样子数编号、
+ * 修订稿按接受后的样子数，对方删除造成的（四）→（三）等 3 处顺延被写成本次修订造成的，复核判必须改、回看判未落实）。
+ * 调用方传进来的 after 本来就是接受后的；再接受一次不变。
  */
-export function numberingShifts(before: Buffer, after: Buffer): NumberingShifts {
+export function numberingShifts(before0: Buffer, after0: Buffer): NumberingShifts {
+  const before = sanitizeDocx(before0).docx;
+  const after = sanitizeDocx(after0).docx;
   const b = extractParagraphs(before).map((p) => p.text);
   const bl = docxListLabels(before);
   const a = extractParagraphs(after).map((p) => p.text);
@@ -233,6 +238,17 @@ export function numberingShifts(before: Buffer, after: Buffer): NumberingShifts 
     });
   }
   return { renumbered: renumbered.slice(0, 40), references: references.slice(0, 40) };
+}
+
+/**
+ * 修改对照表“条款”栏与编号顺延用的原件编号：接受原有修订后的口径（整段留痕删除的段落不占号），与材料文字视图、清洁稿、意见书一致。
+ * 第 76 批第五轮 L-cr4：回稿里对方留痕删除了第 4.1 款第（三）项，对照表按未接受的口径数（四）（五）（六），
+ * 与助手看到的（三）（四）（五）对不上，又把对方删除造成的顺延写成本次修订造成的。
+ */
+function placeLabels(docx: Buffer): (string | null)[] {
+  const xml = readZipText(docx, "word/document.xml");
+  if (xml === null || xml === undefined) return docxListLabels(docx);
+  return paragraphListLabels(acceptedNumberingXml(xml), readZipText(docx, "word/numbering.xml") ?? null, readZipText(docx, "word/styles.xml") ?? null);
 }
 
 /** 合并写入时先做段后插入（不改原有段落文字），再做替换：替换不会把插入的锚点改掉（复核 Q2-06）；各自保持原先后次序。 */
@@ -490,7 +506,7 @@ export function applyStructuredPatches(
      VALUES (?,?,?,?,?,?,NULL,'internal','draft',?,?,?,?,?,?,?)`,
     [artifactId, doc.tenant_id, doc.matter_id, input.run_id ?? null, kind, v.next, filename, stored.sha256, stored.storage_uri, "[]", JSON.stringify(manifest), input.created_by, docLineage(doc.document_version_id)],
   );
-  return { status: "applied", artifact_version_id: artifactId, filename, sha256: stored.sha256, applied: ops.length, tokens_restored: tokensRestored, preview, numbering: numberingShifts(buf, sanitizeDocx(out).docx), label_notes: labelNotes, changes: [...hfRows, ...changeRows(paragraphs, labels, spans, ops, paragraphPlaces(buf, paragraphs, labels), rowTexts(buf, paragraphs))], paragraphs, spans, ...(hfRows.length > 0 ? { header_footer_changes: hfRows } : {}) };
+  return { status: "applied", artifact_version_id: artifactId, filename, sha256: stored.sha256, applied: ops.length, tokens_restored: tokensRestored, preview, numbering: numberingShifts(buf, sanitizeDocx(out).docx), label_notes: labelNotes, changes: [...hfRows, ...changeRows(paragraphs, placeLabels(buf), spans, ops, paragraphPlaces(buf, paragraphs, placeLabels(buf)), rowTexts(buf, paragraphs))], paragraphs, spans, ...(hfRows.length > 0 ? { header_footer_changes: hfRows } : {}) };
 }
 
 /** 文书引擎的拒写原因归类（逐条试定位与合并写入同一口径）。 */
