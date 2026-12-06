@@ -72,7 +72,7 @@ export function applyRevisionsToDocx(docx: Buffer, plan: RevisionPlan): ApplyRes
   // 修订稿打开“修订”开关（第 35 批 R5 律师评分：律师在修订稿上接着改时容易不留痕）；原件没有设置部件的不新建
   const settings = files.get("word/settings.xml")?.toString("utf8");
   if (settings !== undefined && !/<w:trackRevisions\b/.test(settings)) {
-    const next = settings.replace(/(<w:settings\b[^>]*>)/, "$1<w:trackRevisions/>");
+    const next = withSettingsChild(settings, "<w:trackRevisions/>", BEFORE_TRACK_REVISIONS);
     if (next !== settings) {
       assertWellFormed(next, "word/settings.xml");
       files.set("word/settings.xml", Buffer.from(next, "utf8"));
@@ -81,6 +81,45 @@ export function applyRevisionsToDocx(docx: Buffer, plan: RevisionPlan): ApplyRes
   dropHouseMark(files);
   const out = writeZip([...files.entries()].map(([name, data]) => ({ name, data })));
   return { docx: out, applied };
+}
+
+/**
+ * settings.xml 里排在 w:trackRevisions 之前的元素（ECMA-376 CT_Settings 的顺序）。第 76 批 L 回归评分：原先把 w:trackRevisions
+ * 插成 w:settings 的第一个子元素，排到了 w:zoom、w:proofState 之前，不合元素顺序；LibreOffice 照开，严格按架构读的程序会报错。
+ */
+const BEFORE_TRACK_REVISIONS = new Set([
+  "writeProtection", "view", "zoom", "removePersonalInformation", "removeDateAndTime", "doNotDisplayPageBoundaries", "displayBackgroundShape",
+  "printPostScriptOverText", "printFractionalCharacterWidth", "printFormsData", "embedTrueTypeFonts", "embedSystemFonts", "saveSubsetFonts",
+  "saveFormsData", "mirrorMargins", "alignBordersAndEdges", "bordersDoNotSurroundHeader", "bordersDoNotSurroundFooter", "gutterAtTop",
+  "hideSpellingErrors", "hideGrammaticalErrors", "activeWritingStyle", "proofState", "formsDesign", "attachedTemplate", "linkStyles",
+  "stylePaneFormatFilter", "stylePaneSortMethod", "documentType", "mailMerge", "revisionView",
+]);
+
+/** 把一个子元素插进 w:settings：放在最后一个“须排在它之前”的顶层子元素之后；一个都没有就放在最前面。纯函数。 */
+export function withSettingsChild(settings: string, child: string, before: ReadonlySet<string>): string {
+  const open = /<w:settings\b[^>]*>/.exec(settings);
+  if (!open) return settings;
+  let at = open.index + open[0].length;
+  let insertAt = at;
+  let depth = 0;
+  const tag = /<(\/?)w:([A-Za-z]+)\b[^>]*?(\/?)>/g;
+  tag.lastIndex = at;
+  let m: RegExpExecArray | null;
+  while ((m = tag.exec(settings))) {
+    const [, close, name, selfClose] = m;
+    if (close) {
+      if (name === "settings" && depth === 0) break;
+      depth--;
+      if (depth === 0 && before.has(name!)) insertAt = m.index + m[0].length;
+      continue;
+    }
+    if (selfClose) {
+      if (depth === 0 && before.has(name!)) insertAt = m.index + m[0].length;
+      continue;
+    }
+    depth++;
+  }
+  return settings.slice(0, insertAt) + child + settings.slice(insertAt);
 }
 
 /**
