@@ -90,6 +90,13 @@ test("外部检索记录给律师看：查询时间写北京时间、查询日�
   assert.equal(apiLabel("tianyancha_company_search"), "企业搜索（核准全称）");
   assert.equal(apiLabel("工商信息-企业基本信息"), "工商信息-企业基本信息");
   assert.equal(paramsText({ search_keyword: "宁德时代", file_path: "/mnt/out/company_search.csv" }), '{"search_keyword":"宁德时代"}');
+  // 明细表日期列：数据库的 8 位写法与占位 0（第 77 批法规研究实测：华宇元典“施行日期”）
+  const { cellText } = await import("../src/tools/tools/research.ts");
+  assert.equal(cellText("施行日期", "20210101"), "2021-01-01");
+  assert.equal(cellText("施行日期", "0"), "");
+  assert.equal(cellText("施行日期", 0), "");
+  assert.equal(cellText("条号", "20210101"), "20210101", "非日期列原样");
+  assert.equal(cellText("返回条数", 0), 0);
 });
 
 test("说明按用途写：起诉状核被告身份不说成尽调", () => {

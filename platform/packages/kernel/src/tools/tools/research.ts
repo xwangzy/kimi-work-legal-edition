@@ -207,6 +207,21 @@ const KIND_SHEET: Record<string, string> = {
   other: "其他",
 };
 
+/**
+ * 明细表单元格：日期类列把数据库的 8 位写法（20210101）写成 2021-01-01、把占位的 0 写成空——原样保留在原始文件里（SHA-256 可查），表格只是给律师看的视图。
+ * 第 77 批法规研究实测：华宇元典“施行日期”列出现 20210101 与 0。
+ */
+export function cellText(col: string, v: unknown): string | number {
+  if (v === undefined || v === null) return "";
+  if (/日期|时间|date/i.test(col)) {
+    const t = String(v).trim();
+    if (t === "0" || t === "") return "";
+    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(t);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  }
+  return v as string | number;
+}
+
 export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
   const jobs = jobsOf(ctx);
   const job = jobs.get(ctx.claims.mid!, p.job_id);
@@ -266,7 +281,7 @@ export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
     for (const r of rs) for (const it of r.items) for (const k of Object.keys(it)) if (!cols.includes(k) && cols.length < 36) cols.push(k);
     sheets.push({
       name: KIND_SHEET[kind] ?? kind,
-      rows: [["记录编号", "来源库", ...cols], ...rs.flatMap((r) => r.items.map((it) => [r.id, label(r.source), ...cols.map((c) => (it[c] ?? "") as string | number)]))],
+      rows: [["记录编号", "来源库", ...cols], ...rs.flatMap((r) => r.items.map((it) => [r.id, label(r.source), ...cols.map((c) => cellText(c, it[c]))]))],
     });
   }
   sheets.push({ name: "未检出", rows: [["检索项", "来源库", "接口", "说明"], ...res.not_found.map((n) => [n.item, label(n.source), apiLabel(n.api), n.reason || "该库在该接口下、在查询日无记录（不等于没有风险）"])] });
