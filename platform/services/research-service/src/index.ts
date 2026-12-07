@@ -23,6 +23,7 @@ import {
   buildResearchTask,
   KHA_PRICES,
   RESEARCH_JOB_RE,
+  SOURCE_LABELS,
   sourcesOf,
   validateResearchRequest,
   validateResearchResult,
@@ -201,12 +202,32 @@ export function countPluginCalls(events: readonly KhaEvent[]): Partial<Record<Re
     const tu = (e.data?.tool_use ?? e.data) as { name?: string; input?: { command?: unknown } } | undefined;
     const cmd = typeof tu?.input?.command === "string" ? tu.input.command : "";
     if (!cmd) continue;
-    for (const m of cmd.matchAll(/(tianyancha|yuandian_law)_tool\.py\s+call\b/g)) {
+    // 也认脚本里的子进程写法（"yuandian_law_tool.py", "call"）
+    for (const m of cmd.matchAll(/(tianyancha|yuandian_law)_tool\.py["']?\s*,?\s*["']?call\b/g)) {
       const k = m[1] as ResearchSource;
       out[k] = (out[k] ?? 0) + 1;
     }
   }
   return out;
+}
+
+/**
+ * 计费次数取“命令里数到的次数”与“结果里该来源的记录数”二者较大：每条记录都对应一次真实调用（查到的有原始文件、经 SHA-256 核对）。
+ * 第 77 批法规研究实测：托管 Agent 没有按命令行逐次调用元典，命令里数到 0 次，结果却有 3 条查到的记录——只按命令数会少计费。
+ * 不确定的情形（错误清单、未检出清单）不加计，宁少勿多。
+ */
+export function billableCalls(fromCommands: Partial<Record<ResearchSource, number>>, result: ResearchResultV1 | null): { calls: Partial<Record<ResearchSource, number>>; floored: ResearchSource[] } {
+  const calls: Partial<Record<ResearchSource, number>> = { ...fromCommands };
+  const floored: ResearchSource[] = [];
+  const perSource = new Map<ResearchSource, number>();
+  for (const r of result?.records ?? []) if (r.source === "tianyancha" || r.source === "yuandian_law") perSource.set(r.source, (perSource.get(r.source) ?? 0) + 1);
+  for (const [k, n] of perSource) {
+    if (n > (calls[k] ?? 0)) {
+      calls[k] = n;
+      floored.push(k);
+    }
+  }
+  return { calls, floored };
 }
 
 export function createResearchService(o: ResearchServiceOptions) {
@@ -258,7 +279,9 @@ export function createResearchService(o: ResearchServiceOptions) {
         const events = await o.kha.listEvents(sid);
         const created = Date.parse(s.created_at ?? j.sent_at ?? j.created_at);
         const last = events.reduce((m, e) => Math.max(m, Date.parse(e.processed_at ?? "") || 0), 0);
-        j.fees = { calls: countPluginCalls(events), sandbox_ms: Math.max(0, (last || now()) - (Number.isFinite(created) ? created : now())) };
+        const bc = billableCalls(countPluginCalls(events), j.result);
+        if (bc.floored.length) j.problems.push(`插件调用次数按检索记录数计（${bc.floored.map((k) => SOURCE_LABELS[k]).join("、")}：命令里数到的次数少于记录数）`);
+        j.fees = { calls: bc.calls, sandbox_ms: Math.max(0, (last || now()) - (Number.isFinite(created) ? created : now())) };
       } catch {
         j.problems.push("取托管会话用量失败：本单按已知部分入账，待与供应商账单对账");
       }

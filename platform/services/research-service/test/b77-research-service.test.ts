@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { devSeatKeyPair, issueSeatToken } from "@zr-legal/seat-token";
-import { countPluginCalls, createResearchService, ResearchDenied, type KhaApi, type ResearchLedger } from "../src/index.ts";
+import { billableCalls, countPluginCalls, createResearchService, ResearchDenied, type KhaApi, type ResearchLedger } from "../src/index.ts";
 import type { KhaArtifact, KhaEvent, KhaSession } from "../src/kha-client.ts";
 
 const { privateKey, publicKey } = devSeatKeyPair();
@@ -217,4 +217,17 @@ test("托管服务起不来：502，不留任务；插件计数只认 call", asy
     b.close();
   }
   assert.deepEqual(countPluginCalls([{ type: "agent.tool_use", data: { input: { command: "python3 tianyancha_tool.py ensure-deps && python3 tianyancha_tool.py call x" } } } as never]), { tianyancha: 1 });
+});
+
+test("计费次数：命令里数到的与结果记录数取大（第 77 批法规研究实测：元典 3 条记录、命令里数到 0 次）；脚本里的子进程写法也认", () => {
+  const ev = (command: string) => ({ type: "agent.tool_use", data: { tool_use: { name: "bash", input: { command } } } }) as never;
+  assert.deepEqual(countPluginCalls([ev(`python3 run.py  # subprocess.run(["python3", "/mnt/agents/plugins/yuandian_law/scripts/yuandian_law_tool.py", "call", "--params-file", f])`)]), { yuandian_law: 1 });
+  assert.deepEqual(countPluginCalls([ev("python3 /x/yuandian_law_tool.py describe")]), {}, "describe 不计费");
+  const rec = (id: string, source: string, status = "ok") => ({ id, source, api: "法规检索", params: {}, retrieved_at: "2026-12-07T17:37:46Z", status, raw_file: `${id}.csv`, kind: "law", items: [], total: 0, url: null });
+  const result = { schema: "kwl.research.v1", records: [rec("R1", "yuandian_law"), rec("R2", "yuandian_law"), rec("R3", "yuandian_law", "empty")], not_found: [], errors: [] } as never;
+  assert.deepEqual(billableCalls({}, result), { calls: { yuandian_law: 3 }, floored: ["yuandian_law"] });
+  // 命令数多于记录数（企业搜索、重试等不产生记录）：按命令数
+  assert.deepEqual(billableCalls({ yuandian_law: 5 }, result), { calls: { yuandian_law: 5 }, floored: [] });
+  // 没有结果（失败、取消）：只按命令数
+  assert.deepEqual(billableCalls({ tianyancha: 2 }, null), { calls: { tianyancha: 2 }, floored: [] });
 });
