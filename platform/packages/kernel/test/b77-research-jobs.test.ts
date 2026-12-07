@@ -99,6 +99,13 @@ test("闸门拒绝（未开通 403）→ 任务记失败、错误原样带回；
   gate.startReply = { status: 403, json: { error: { code: "research_disabled", message: "本所还没有开通专业数据库检索" } } };
   await assert.rejects(jobs.start(TASK, REQ), /还没有开通/);
   assert.equal(jobs.list("mat_x")[0]!.status, "failed");
+  // 旧云端（没有检索代理）：检索服务回通用 404“没有这条路由”→ 换成律师看得懂的话，不计费
+  gate.startReply = { status: 404, json: { error: { code: "not_found", message: "没有这条路由" } } };
+  await assert.rejects(jobs.start(TASK, REQ), /云端 1\.12\.0/);
+  const old = jobs.list("mat_x")[0]!;
+  assert.equal(old.status, "failed");
+  assert.equal(old.error?.code, "research_not_available");
+  assert.doesNotMatch(old.error?.message ?? "", /路由/);
   gate.startReply = { status: 202, json: { job_id: RJ, status: "running", sources: ["tianyancha"] } };
   await jobs.start(TASK, REQ);
   gate.startReply = { status: 202, json: { job_id: `rj_${"c".repeat(32)}`, status: "running", sources: ["tianyancha"] } };

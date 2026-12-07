@@ -192,8 +192,10 @@ export class ResearchJobs {
       throw new DomainError("research_unavailable", "出站闸门不可用：检索没有发出", 503);
     }
     if (r.status !== 202 || !RESEARCH_JOB_RE.test(String(r.json?.job_id ?? ""))) {
-      const code = String(r.json?.error?.code ?? `research_http_${r.status}`).slice(0, 60);
-      const msg = String(r.json?.error?.message ?? "专业数据库检索没有开始").slice(0, 300);
+      // 云端没有检索代理（1.11.0 及以前，或没配 research 段）时检索服务回通用 404“没有这条路由”：换成律师看得懂的话
+      const noRoute = r.status === 404 && (r.json?.error?.code === "not_found" || !r.json?.error);
+      const code = noRoute ? "research_not_available" : String(r.json?.error?.code ?? `research_http_${r.status}`).slice(0, 60);
+      const msg = noRoute ? "本所的云端服务还不支持专业数据库检索（需要云端 1.12.0 或以上并配置检索代理），这次没有发出，不计费" : String(r.json?.error?.message ?? "专业数据库检索没有开始").slice(0, 300);
       this.fail(jobId, code, msg);
       throw new DomainError("research_unavailable", msg, r.status >= 400 && r.status < 600 ? r.status : 502, { code });
     }
