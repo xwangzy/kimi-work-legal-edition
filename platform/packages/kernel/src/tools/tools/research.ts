@@ -181,6 +181,7 @@ export async function researchResult(ctx: InvokeCtx, p: { job_id: string; wait_s
 }
 
 const KIND_SHEET: Record<string, string> = {
+  __search: "企业搜索候选（不一定是被查企业）",
   company: "工商登记",
   shareholder: "股东",
   personnel: "主要人员",
@@ -246,7 +247,7 @@ export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
         ["完成时间", job.finished_at ? bjTime(job.finished_at) : ""],
         ["任务编号", job.job_id],
         ["性质", "外部数据库的查询记录（经月之暗面托管智能体调用官方数据插件取得），不是律师确认的事实；引用时注明来源库、接口与查询日"],
-        ["“未检出”的含义", "仅说明该库在该接口、该查询日的收录范围内未检出记录，不等于不存在相关风险；须结合目标公司提供的资料与访谈核实"],
+        ["“未检出”的含义", "仅说明该库在该接口、该查询日的收录范围内未检出记录，不等于不存在相关风险；须结合当事人或目标公司提供的资料、官方记录等其他来源核实"],
         ["原始数据", `${job.files.length} 个原始数据文件已存本机（SHA-256 见“检索记录”）`],
         ...(job.problems.length ? [["核对提示", job.problems.join("；").slice(0, 2000)]] : []),
       ],
@@ -255,7 +256,9 @@ export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
   ];
   // 每类记录一张明细表（同类合并；列 = 字段并集，前置记录编号）
   const byKind = new Map<string, ResearchRecord[]>();
-  for (const r of res.records) if (r.status === "ok" && r.items.length) byKind.set(r.kind, [...(byKind.get(r.kind) ?? []), r]);
+  // 企业搜索（核准全称用）返回的是名称相近的候选企业，单列一张——放进“工商登记”会被当成被查企业的登记信息（第 77 批起诉状实测：虚构被告未核准，候选 5 家进了工商登记表）
+  const isSearch = (api: string) => /company_search|企业搜索/.test(api);
+  for (const r of res.records) if (r.status === "ok" && r.items.length) { const k = isSearch(r.api) ? "__search" : r.kind; byKind.set(k, [...(byKind.get(k) ?? []), r]); }
   for (const [kind, rs] of byKind) {
     // 每类一张（检查项至多 23 类）：不静默丢类别——第 77 批真实走查 1 家企业 16 项检查就有 9 类查到记录
     if (sheets.length >= 30) break;

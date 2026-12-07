@@ -419,7 +419,10 @@ export function validateResearchResult(x: unknown, o: { allowedSources: readonly
 
 /** “查无记录”的固定说法（D-376）：只说明该库该接口没有记录，不推论“无风险”。 */
 export function emptyRecordNote(sourceLabel: string, api: string, at: string): string {
-  return `${sourceLabel}“${api}”接口在 ${at.slice(0, 10)} 查询时无记录（仅说明该库收录范围内未检出，不等于不存在相关风险，须结合目标公司提供的资料与访谈核实）`;
+  // 查询日按北京日期（托管智能体可能写 UTC，直接截前 10 位会差一天）
+  const t = Date.parse(at);
+  const day = Number.isFinite(t) ? new Date(t + 8 * 3600_000).toISOString().slice(0, 10) : at.slice(0, 10);
+  return `${sourceLabel}“${api}”接口在 ${day} 查询时无记录（仅说明该库收录范围内未检出，不等于不存在相关风险，须结合当事人或目标公司提供的资料、官方记录等其他来源核实）`;
 }
 
 // ─── 计价（官方价目，2026-12 核对 platform.kimi.com 托管 Agent 价目页） ───────────────────────
