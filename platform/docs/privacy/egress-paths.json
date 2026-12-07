@@ -109,7 +109,7 @@
       ]
     },
     "packages/egress-gate/src/server.ts": {
-      "what": "模型与无事项问答：令牌化后的请求经法律模型网关（检索服务按配置地址直发，不拼路径）",
+      "what": "模型与无事项问答：令牌化后的请求经法律模型网关（检索服务按配置地址直发，不拼路径）；第 77 批专业数据库检索：任务地址由检索服务地址推出（同主机同端口 /v1/research/jobs），发起时只发结构化请求（企业或机构名称、固定枚举的检查项、一般性法律问题，经 research-guard 筛查），取结果、通知删除暂存、取消按任务编号",
       "classes": [
         9,
         10,
@@ -117,7 +117,9 @@
       ],
       "paths": [
         "/chat/completions",
-        "/qa/chat/completions"
+        "/qa/chat/completions",
+        "/v1/research/jobs",
+        "/v1/research/jobs/{}"
       ]
     }
   }

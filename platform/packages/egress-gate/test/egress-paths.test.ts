@@ -20,7 +20,13 @@ export function outboundPaths(rel: string, src: string): string[] {
     return [...block.matchAll(/^\s*\/(\^[^\n]*?\$)\/,?\s*$/gm)].map((m) => m[1]!);
   }
   if (rel.endsWith("dist-relay.ts")) return [...code.matchAll(/const PATH_RE = \/(\^[^\n]*?\$)\/;/g)].map((m) => m[1]!);
-  if (rel.endsWith("server.ts")) return [...code.matchAll(/`\$\{[^}`]*baseUrl[^}`]*\}(\/[^`$]*)`/g)].map((m) => m[1]!);
+  if (rel.endsWith("server.ts")) {
+    const model = [...code.matchAll(/`\$\{[^}`]*baseUrl[^}`]*\}(\/[^`$]*)`/g)].map((m) => m[1]!);
+    // 第 77 批：专业数据库检索代理的任务地址由检索服务地址推出（`${u.origin}${prefix}/v1/research/jobs`），单个任务再拼 `${target}/${jobId}`
+    const research = [...code.matchAll(/`\$\{u\.origin\}\$\{prefix\}(\/[^`$]*)`/g)].map((m) => m[1]!);
+    const perJob = /`\$\{target\}\/\$\{[A-Za-z_]+\}`/.test(code) ? research.map((x) => `${x}/{}`) : [];
+    return [...model, ...research, ...perJob];
+  }
   // 通知、中继、支持：path = "…" / `…`；模板里的 ${…} 记作 {}
   return [...code.matchAll(/\bpath = (?:"([^"\n]*)"|`([^`\n]*)`);/g)].map((m) => (m[1] ?? m[2]!).replace(/\$\{(?:[^{}]|\{[^}]*\})*\}/g, "{}"));
 }
