@@ -13,7 +13,7 @@ kwl:
   requires_outline: true
   tools_required: [facts.list, materials.list, docx.render_report]
   tools_optional: [materials.read_excerpt, facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.ledger, calc.interest, calc.court_fee, outline.submit, outline.get, xlsx.render_table, evidence.rules_check, research.start, research.result, research.record_table]
-  outputs: [民事起诉状（草稿）.docx, 证据目录.xlsx（附件）, 提交前核对清单.xlsx（附件）, 外部检索记录.xlsx（附件）]
+  outputs: [民事起诉状（草稿）.docx, 证据目录.xlsx（附件）, 提交前核对清单.xlsx（附件）, 外部检索记录.xlsx（可选：做了专业数据库检索时）]
   source_lineage: [demo:pleading@v1.3, demo:scene-civil-pleading@v1.0, spec:历史Demo评估与融合方案#3.2-7]
 ---
 
