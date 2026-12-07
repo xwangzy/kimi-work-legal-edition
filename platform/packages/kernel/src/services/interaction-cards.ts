@@ -5,7 +5,7 @@
  */
 import { basename } from "node:path";
 import { egressDigest, type ApprovalPurpose } from "@zr-legal/egress-gate";
-import { describeRequest, KHA_PRICES, requestFromToolArgs, SOURCE_LABELS, sourcesOf, validateResearchRequest } from "@zr-legal/research-contract";
+import { describeRequest, KHA_PRICES, requestFromToolArgs, SOURCE_LABELS, sourcesOf, validateResearchRequest, type ResearchRequestV1 } from "@zr-legal/research-contract";
 
 /** kap-host 的 run.approval_requested 载荷（内核侧保存的待决项）。 */
 export interface PendingApproval {
@@ -97,6 +97,15 @@ function hostOf(url: string): string | null {
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+/** 确认卡“发给谁、发什么”下面那一行：实际发出的文字。 */
+function sentText(r: ResearchRequestV1): string {
+  const parts: string[] = [];
+  if (r.subjects.length) parts.push(`企业名称：${r.subjects.map((s) => s.name ?? s.credit_code).join("、")}；检查项 ${r.checks.length} 个`);
+  if (r.law_queries.length) parts.push(`法规检索词：${r.law_queries.map((q) => `“${q}”`).join("、")}`);
+  if (r.case_queries.length) parts.push(`类案检索词：${r.case_queries.map((q) => `“${q}”`).join("、")}`);
+  return `发出的只有：${parts.join("；")}`;
 }
 
 export function buildApprovalCard(p: PendingApproval, ctx: CardContext): { card: ApprovalCardView; credential: CredentialSpec | null } {
@@ -235,7 +244,8 @@ export function buildApprovalCard(p: PendingApproval, ctx: CardContext): { card:
           "查询经中软检索服务转给月之暗面托管智能体，由它调用官方数据库插件（不带事项编号、不带案卷文件）。结果只存在这台电脑上的本事项里，作为“待核实的外部记录”，不会自动成为已确认事实；“未检出”只说明该库在该接口下没有记录，不等于没有风险。",
         destination: `中软检索服务 → 月之暗面托管智能体 → ${sources.map((s) => SOURCE_LABELS[s]).join("、") || "专业数据库"}（不带是哪个事项；查询文字会发给数据库）`,
         cost: `按实际用量计入本所用量：AI 用量 + 数据库按次计费${calls.length ? `（${calls.join("，")}）` : ""}`,
-        preview: { detail: show(describeRequest(r)) },
+        // “发什么”只列实际发出的文字（企业名称、检索词原文）与检查项个数——检查项名称已在“会做什么”里，不再重复一遍
+        preview: { detail: show(sentText(r)) },
         scope_options: ["once"],
       },
       credential: null,

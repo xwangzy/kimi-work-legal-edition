@@ -28,6 +28,8 @@ test("工具参数（不带版本号）→ 卡片写查谁、查什么、发到�
   assert.doesNotMatch(c.title, /请求不完整/);
   assert.match(c.destination, /中软检索服务 → 月之暗面托管智能体 → 天眼查（不带是哪个事项/);
   assert.match(c.cost ?? "", /天眼查约 4 次（每次 ¥0\.02）/);
+  // “发什么”只列实际发出的文字与检查项个数，不把“会做什么”里的检查项名称再列一遍
+  assert.equal(c.preview?.detail, "发出的只有：企业名称：宁德时代新能源科技股份有限公司；检查项 3 个");
   assert.deepEqual(c.scope_options, ["once"]);
   assert.match(c.why_detail ?? "", /“未检出”只说明该库在该接口下没有记录，不等于没有风险/);
 });
