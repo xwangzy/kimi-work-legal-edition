@@ -77,3 +77,13 @@ test("任务提示词【专业数据库】：没开通写明不调用、列为�
   assert.doesNotMatch(agentGoalPrompt(base), /【专业数据库】/);
   assert.match(agentGoalPrompt({ ...base, researchSources: [] }), /【任务】尽调\n【专业数据库】本所没有开通/);
 });
+
+test("外部检索记录给律师看：查询时间写北京时间、查询日按北京日期、插件工具名换成接口名、查询参数去掉沙箱输出路径", async () => {
+  const { bjTime, bjDate, apiLabel, paramsText } = await import("../src/tools/tools/research.ts");
+  assert.equal(bjTime("2026-12-07T16:06:06.621Z"), "2026-12-08 00:06:06（北京时间）");
+  assert.equal(bjTime("2026-12-08T00:01:58+08:00"), "2026-12-08 00:01:58（北京时间）");
+  assert.equal(bjDate("2026-12-07T16:30:00Z"), "2026-12-08", "UTC 写法不能截成前一天");
+  assert.equal(apiLabel("tianyancha_company_search"), "企业搜索（核准全称）");
+  assert.equal(apiLabel("工商信息-企业基本信息"), "工商信息-企业基本信息");
+  assert.equal(paramsText({ search_keyword: "宁德时代", file_path: "/mnt/out/company_search.csv" }), '{"search_keyword":"宁德时代"}');
+});

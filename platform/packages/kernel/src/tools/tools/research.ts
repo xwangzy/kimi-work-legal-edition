@@ -98,7 +98,7 @@ export async function researchStart(ctx: InvokeCtx, p: Record<string, unknown>) 
 }
 
 /** 北京时间“2026-12-08 00:06:06（北京时间）”——表格给律师看，不写 ISO 时间戳。 */
-function bjTime(iso: string): string {
+export function bjTime(iso: string): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return iso;
   return `${new Date(t + 8 * 3600_000).toISOString().slice(0, 19).replace("T", " ")}（北京时间）`;
@@ -111,8 +111,27 @@ function clip(v: unknown): unknown {
   return typeof v === "string" && v.length > CELL_LIMIT ? `${v.slice(0, CELL_LIMIT)}…（全文见检索记录表）` : v;
 }
 
+/** 查询日（北京时间日期）：托管智能体可能写 UTC（…Z），直接截前 10 位会差一天。 */
+export function bjDate(iso: string): string {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t + 8 * 3600_000).toISOString().slice(0, 10) : (iso || "").slice(0, 10);
+}
+
+/** 插件的工具名换成律师看得懂的接口名（其余接口本来就是“工商信息-企业基本信息”这类中文名）。 */
+const API_LABEL: Record<string, string> = {
+  tianyancha_company_search: "企业搜索（核准全称）",
+  tianyancha_api_search: "接口目录查询",
+};
+export const apiLabel = (api: string): string => API_LABEL[api] ?? api;
+
+/** 查询参数给律师看：去掉托管沙箱里的输出路径一类与查询无关的字段。 */
+export function paramsText(params: Record<string, unknown> | null | undefined): string {
+  const shown = Object.fromEntries(Object.entries(params ?? {}).filter(([k]) => !/^(file_path|output|output_path|out|save_to)$/i.test(k)));
+  return JSON.stringify(shown).slice(0, 500);
+}
+
 function citeAs(r: ResearchRecord): string {
-  return `外部查询结果（${SOURCE_LABELS[r.source] ?? r.source}·${r.api}·${(r.retrieved_at || "").slice(0, 10)}查询，记录 ${r.id}）`;
+  return `外部查询结果（${SOURCE_LABELS[r.source] ?? r.source}·${apiLabel(r.api)}·${bjDate(r.retrieved_at || "")}查询，记录 ${r.id}）`;
 }
 
 export async function researchResult(ctx: InvokeCtx, p: { job_id: string; wait_seconds?: number }) {
@@ -142,14 +161,14 @@ export async function researchResult(ctx: InvokeCtx, p: { job_id: string; wait_s
     records: recs.map((r) => ({
       id: r.id,
       source: SOURCE_LABELS[r.source] ?? r.source,
-      api: r.api,
+      api: apiLabel(r.api),
       kind: r.kind,
       status: r.status,
       retrieved_at: r.retrieved_at,
       total: r.total,
       url: r.url,
       cite_as: citeAs(r),
-      ...(r.status === "empty" ? { empty_note: emptyRecordNote(SOURCE_LABELS[r.source] ?? r.source, r.api, r.retrieved_at || job.finished_at || "") } : {}),
+      ...(r.status === "empty" ? { empty_note: emptyRecordNote(SOURCE_LABELS[r.source] ?? r.source, apiLabel(r.api), r.retrieved_at || job.finished_at || "") } : {}),
       ...(r.injection_suspected ? { injection_suspected: true } : {}),
       items: r.items.slice(0, ITEM_LIMIT).map((it) => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, clip(v)]))),
       ...(r.items.length > ITEM_LIMIT ? { items_omitted: r.items.length - ITEM_LIMIT } : {}),
@@ -203,9 +222,9 @@ export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
       ...res.records.map((r) => [
         r.id,
         label(r.source),
-        r.api,
-        JSON.stringify(r.params).slice(0, 500),
-        r.retrieved_at,
+        apiLabel(r.api),
+        paramsText(r.params as Record<string, unknown>),
+        r.retrieved_at ? bjTime(r.retrieved_at) : "",
         statusText(r.status),
         r.items.length,
         r.total ?? "",
@@ -247,8 +266,8 @@ export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
       rows: [["记录编号", "来源库", ...cols], ...rs.flatMap((r) => r.items.map((it) => [r.id, label(r.source), ...cols.map((c) => (it[c] ?? "") as string | number)]))],
     });
   }
-  sheets.push({ name: "未检出", rows: [["检索项", "来源库", "接口", "说明"], ...res.not_found.map((n) => [n.item, label(n.source), n.api, n.reason || "该库在该接口下无记录"])] });
-  if (res.errors.length) sheets.push({ name: "调用失败", rows: [["来源库", "接口", "错误原文", "时间"], ...res.errors.map((e) => [label(e.source), e.api, e.message, e.at])] });
+  sheets.push({ name: "未检出", rows: [["检索项", "来源库", "接口", "说明"], ...res.not_found.map((n) => [n.item, label(n.source), apiLabel(n.api), n.reason || "该库在该接口下、在查询日无记录（不等于没有风险）"])] });
+  if (res.errors.length) sheets.push({ name: "调用失败", rows: [["来源库", "接口", "错误原文", "时间"], ...res.errors.map((e) => [label(e.source), apiLabel(e.api), e.message, e.at ? bjTime(e.at) : ""])] });
   const subj = job.request.subjects?.[0]?.name ?? "";
   const title = `外部数据库检索记录${subj ? `（${subj.slice(0, 20)}）` : ""}`;
   const out = finishTable(ctx, title, sheets, "research.record_table", { research_job: job.job_id });
