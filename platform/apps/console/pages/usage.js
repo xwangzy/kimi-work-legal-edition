@@ -281,7 +281,7 @@ function openRecord(r) {
           ["成员 / 会话 / 设备", h("span", {}, mono(r.uid ?? "—"), " / ", mono(r.sid ?? "—"), " / ", mono(r.dev ?? "—"))],
           ["模型", h("span", {}, mono(r.alias), " → ", mono(r.provider ?? "—"), " · ", mono(r.upstream_model ?? "—"))],
           ["流式", r.stream ? "是" : "否"],
-          ["数据级别", r.qa ?? "—"],
+          ["数据级别", r.qa || "—"],
           ["状态", h("span", { class: "badges" }, outcomeBadge(r.outcome), mono(String(r.status ?? "—")))],
           ["耗时", fmt.ms(r.latency_ms)],
         ]),
