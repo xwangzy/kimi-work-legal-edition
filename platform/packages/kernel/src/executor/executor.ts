@@ -1272,7 +1272,7 @@ const RESEARCH_SOURCE_NAME: Record<string, string> = { tianyancha: "天眼查", 
  */
 export function researchLine(sources: readonly string[] | null | undefined): string {
   if (!sources) return "";
-  if (sources.length === 0) return "【专业数据库】本所没有开通专业数据库检索：不要调用 research.start；企业工商、股东、司法与经营风险等外部核查列为律师待办，交付件写明这些事项未经专业数据库核查。\n";
+  if (sources.length === 0) return "【专业数据库】本所没有开通专业数据库检索：不要调用 research.start；本任务需要企业工商、股东、司法与经营风险等外部核查的，列为律师待办，交付件写明这些事项未经专业数据库核查（本任务用不到的不必写）。\n";
   const names = sources.map((s) => RESEARCH_SOURCE_NAME[s] ?? s).join("、");
   return `【专业数据库】本所已开通：${names}。需要时用 research.start 发起（每次都要律师在确认卡上同意）；没开通的数据库不要发起对应检索项。\n`;
 }
