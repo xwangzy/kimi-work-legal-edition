@@ -479,12 +479,24 @@ function liveAgentRunOf(db: KernelDb, matterId: string, selfDevice: string): { r
   return { run_id: r.run_id, goal };
 }
 
+/** 这份成果是不是《外部数据库检索记录》：本身是检索任务生成的，或与之同一份文件（同事项、种类、受众、lineage）的其他版本。 */
+export function isResearchRecord(db: KernelDb, artifactVersionId: string): boolean {
+  return !!db.get(
+    `SELECT 1 AS x FROM artifact_versions a
+       JOIN artifact_versions r ON r.matter_id = a.matter_id AND r.kind = a.kind AND r.audience = a.audience
+        AND (r.artifact_version_id = a.artifact_version_id OR (a.lineage IS NOT NULL AND r.lineage = a.lineage))
+       JOIN research_jobs j ON j.artifact_id = r.artifact_version_id
+      WHERE a.artifact_version_id = ? LIMIT 1`,
+    [artifactVersionId],
+  );
+}
+
 /** 成果里的事实角标（v9.4 第 21 批，C1 §4.3）：按日期对到事项的事实行；读不出文字的成果没有角标。 */
 function artifactFactsFor(db: KernelDb, blobs: BlobStore, art: { matter_id: string; filename: string; storage_uri: string; artifact_version_id?: string }): FactMark[] {
   try {
     // 第 77 批真实走查：《外部检索记录》是外部数据库的原样记录（查询时间、登记日期），不是律师写的文书——不按日期对事项事实，
-    // 否则系统时间戳会被标成“未确认”事实
-    if (art.artifact_version_id && db.get(`SELECT 1 AS x FROM research_jobs WHERE artifact_id = ?`, [art.artifact_version_id])) return [];
+    // 否则系统时间戳会被标成“未确认”事实。助手后来改过的版本（同一份文件的第 2 版起）同样不标——第 77 批法规研究实测第 2 版漏了
+    if (art.artifact_version_id && isResearchRecord(db, art.artifact_version_id)) return [];
     const text = artifactText(String(art.filename), blobs.read(String(art.storage_uri)));
     return text === "format" || text === "error" ? [] : artifactFactMarks(db, art.matter_id, text.slice(0, 2_000_000));
   } catch {
