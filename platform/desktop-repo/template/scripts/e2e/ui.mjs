@@ -763,6 +763,9 @@ async function task(cardFile) {
   if (await more.count()) await more.first().click();
   // 只勾材料（第 67 批：“先看计划”复选框也有 aria-label，不能顺手勾上）
   for (const c of await sp.locator('input[type=checkbox][aria-label]:not([aria-label="开始前先给我看计划"])').all()) if (!(await c.isChecked())) await c.check();
+  // 第 77 批：不常用的字段收在“更多选项”里（第 55 批起；填过的才自动展开）——卡片要填其中的字段时先展开
+  const moreBtn = sp.locator('button.ss-more[aria-expanded="false"]');
+  if (Object.keys(card.fields ?? {}).length && (await moreBtn.count())) await moreBtn.first().click();
   for (const [label, v] of Object.entries(card.fields ?? {})) {
     // 第 55 批：字段外层由 <label> 改为 <div>（逐项请求一栏里有多个输入框与按钮）；两种都认
     const field = sp.locator(".ss-field").filter({ has: page.locator(".ss-label", { hasText: label }) }).first();
