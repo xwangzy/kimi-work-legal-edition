@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { columnApplies, isOpen, tableCounts, whenText, type CellView } from "../src/lib/table-review.ts";
 import { factMarksSummary, previewFactMarks } from "../src/lib/citation-review.ts";
-import { factBadgeOf } from "../src/lib/safe-preview.ts";
+import { factSupOf } from "../src/lib/safe-preview.ts";
 import { deliveryPackage, PACKAGE_REASON_TEXT } from "../src/lib/deliverables.ts";
 import { RELATION_LABEL } from "../src/lib/risk-ladder.ts";
 
@@ -46,13 +46,13 @@ test("事实角标：已确认 / 未确认的说法与颜色；悬停写事实�
   ]);
   assert.deepEqual(marks.map((m) => [m.mark, m.tone, m.fact]), [["已确认事实", "confirmed", "confirmed"], ["未确认事实", "orange", "proposed"]]);
   assert.match(marks[0]!.title, /买方签收全部货物\n  出处《签收单\.pdf》：“买方于/);
-  // 第 75 批（D-332）：含义说明由段落角标统一加在最前面（factBadgeOf，复评 P0 起说的是“本段”），每处只写这一处的事实
+  // 第 77 批：含义说明由每处的上标（factSupOf）加在最前面，再写这一处的事实
   assert.match(marks[1]!.title, /卖方催款（未确认）/);
-  assert.match(factBadgeOf(marks.map((m) => ({ fact: m.fact!, title: m.title })))!.title, /^未确认事实：本段写到的事实有律师还没确认的，或写了已确认事实里没有的内容（如推算出的日期、金额）。签发前请到事项“事实”里确认或改正。[\s\S]*卖方催款（未确认）/);
+  assert.match(factSupOf(marks[1]!.fact!, marks[1]!.title).title, /^未确认：这处写到的事实律师还没确认，或写了已确认事实里没有的内容（如推算出的日期、金额）。签发前请到事项“事实”里确认或改正。[\s\S]*卖方催款（未确认）/);
   assert.equal(factMarksSummary([]), "");
-  assert.equal(factMarksSummary([{ raw: "x", nth: 1, status: "confirmed", facts: [] }, { raw: "y", nth: 1, status: "proposed", facts: [] }]), "文中 2 段写到事项事实：已确认 1 · 未确认 1");
-  // 第 75 批第二轮评审 N3：同段两处日期只算一段（预览里也只画一枚角标）；同段状态相同
-  assert.equal(factMarksSummary([{ raw: "x", nth: 1, status: "proposed", facts: [], para: 3 }, { raw: "y", nth: 1, status: "proposed", facts: [], para: 3 }, { raw: "z", nth: 1, status: "confirmed", facts: [], para: 5 }]), "文中 2 段写到事项事实：已确认 1 · 未确认 1");
+  assert.equal(factMarksSummary([{ raw: "x", nth: 1, status: "confirmed", facts: [] }, { raw: "y", nth: 1, status: "proposed", facts: [] }]), "文中 2 处写到事项事实：已确认 1 · 未确认 1");
+  // 第 77 批：每处事实各一枚上标——同段两处各算一处
+  assert.equal(factMarksSummary([{ raw: "x", nth: 1, status: "proposed", facts: [], para: 3 }, { raw: "y", nth: 1, status: "proposed", facts: [], para: 3 }, { raw: "z", nth: 1, status: "confirmed", facts: [], para: 5 }]), "文中 3 处写到事项事实：已确认 1 · 未确认 2");
   assert.deepEqual(previewFactMarks(undefined), []);
 });
 

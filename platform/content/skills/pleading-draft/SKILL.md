@@ -6,14 +6,14 @@ when_to_use: 准备向人民法院起诉，事项里有案卷材料或事实时�
 arguments: [court, forum_basis, preserve]
 kwl:
   id: pleading-draft
-  version: 1.12.0
+  version: 1.13.0
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
   requires_outline: true
   tools_required: [facts.list, materials.list, docx.render_report]
-  tools_optional: [materials.read_excerpt, facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.ledger, calc.interest, calc.court_fee, outline.submit, outline.get, xlsx.render_table, evidence.rules_check]
-  outputs: [民事起诉状（草稿）.docx, 证据目录.xlsx（附件）, 提交前核对清单.xlsx（附件）]
+  tools_optional: [materials.read_excerpt, facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.ledger, calc.interest, calc.court_fee, outline.submit, outline.get, xlsx.render_table, evidence.rules_check, research.start, research.result, research.record_table]
+  outputs: [民事起诉状（草稿）.docx, 证据目录.xlsx（附件）, 提交前核对清单.xlsx（附件）, 外部检索记录.xlsx（附件）]
   source_lineage: [demo:pleading@v1.3, demo:scene-civil-pleading@v1.0, spec:历史Demo评估与融合方案#3.2-7]
 ---
 
@@ -38,6 +38,7 @@ kwl:
 2. 诉请金额：律师给了《计算明细》或数字的用律师的；没有的，本金取自事实与材料，利息、违约金按合同约定（或律师选定的口径）用 `calc.ledger` 一次算到暂计截止日：每笔款项写最后履行日（`due_date`，系统次日起算）或起算日（`accrue_from`），逐笔付款写进 `payments`，逾期付款违约金写 `accrual: "penalty"`，按货物价款等计违约金、价款本身不是欠款的写 `kind: "penalty"` 并填实际基数，付款日只知道区间的写 `date_range`（同 `amount-calc` 第 2 节第 1、3 项），抵充顺序按约定、对账确认或法定顺序（同 `amount-calc` 第 2 节第 4 项，违约金不当然按利息先冲），截止日写 `as_of`（含当日），不自己分段、抵充或加减一天；给 `title`（`计算明细-<事项简称>-截至<日期>`）直接生成《计算明细》作内部底稿。诉讼请求里的暂计金额逐字照抄返回值，请求后写明基数、起算日、利率与“暂计至某日，此后计至实际清偿之日止”；**诉讼标的额**用返回的未清偿合计（另加律师费等固定项目的写出算式），写进核对清单，并用来预估受理费。所用参数未经律师确认的列进核对清单（工作准则第 4 条：能算的都算）。只有确实缺参数（如截止日、利率口径要律师选而律师没答）时才写“【金额待测算确认】”，核对清单写明缺什么。不心算、不估算。
 3. 调用 `materials.list`，取得证据材料清单与识别质量，用于证据目录。
 4. **开始时已填的不问，其余并进论点确认那一次**（工作准则第 6 条）。任务说明、方法参数与【开工前已知】里律师已写明的照用，不再问：受诉法院（方法参数 `court`）、管辖依据（方法参数 `forum_basis`）、财产保全（方法参数 `preserve`）、诉讼请求、当事人信息。仍需律师定的——律师没填或填了“待核”的法院与管辖、请求里的取舍、保全没填或为“先问我”的、有无第三人——以及读完材料才发现的问题（律师所填法院与下面的专属或专门管辖不符、请求金额与材料算出的不一致），**不在提纲之前单独提问**，作为第 3 节第 6 步论点确认那一次提问的其他题目一并提出，每题写出各选项的后果与你的建议。方法参数 `preserve` 为“同时申请”的，核对清单列“财产保全申请书与担保材料”，最终答复建议接着用财产保全申请方法起草；为“不申请”的不再提。管辖按下列顺序判断，律师已填的也照此核一遍：**先判断专属管辖**：不动产纠纷由不动产所在地法院专属管辖，房屋租赁合同、建设工程施工合同、农村土地承包经营合同、政策性房屋买卖合同纠纷按不动产纠纷确定管辖，合同里的协议管辖条款不能排除（检索线索：民事诉讼法专属管辖条、民诉法解释第二十八条；核验不通过的不写条号，写“依法属不动产纠纷专属管辖”）——落入专属管辖的，在那次提问里把不动产所在地法院作为推荐项并说明约定法院为何不能选，不把约定法院与之并列成同等选项（第 34 批真实走查：建设工程价款纠纷把工程所在地与合同约定的发包人住所地并列让律师选）；**再看专门管辖**：案由属于知识产权纠纷的（含计算机软件开发合同、技术开发与技术服务合同等技术合同纠纷），第一审由有知识产权民事案件管辖权的法院受理（检索线索：最高人民法院关于第一审知识产权民事、行政案件管辖的若干规定），约定或住所地的基层法院未必有管辖权——提问时写明待核，核对清单单列“受诉法院是否有知识产权案件管辖权”（第 34 批律师验收：软件开发合同尾款起诉状直接写了基层法院）。
+4A. **被告是企业的身份核对（本所已开通专业数据库检索时；第 77 批）**：用 `research.start` 查被告企业（purpose 写 litigation；subjects 写材料里的企业全称或代号——代号由系统在本机还原后发出；checks 写 profile、abnormal；律师在确认卡上逐次确认），用 `research.result` 取回后用 `research.record_table` 生成《外部检索记录》。用途只是**核对**：登记名称、统一社会信用代码、住所、法定代表人、登记状态（注销、吊销关系到被告是否适格、要不要列清算义务人）写进《提交前核对清单》“当事人名称与身份信息”“被告住所与送达地址”两行的“依据或来源”列（写“据天眼查‘工商信息’接口（查询日，记录 Rn）”）；起诉状首部仍以律师提供或确认的信息为准，查询结果与之不一致的作为论点确认那一次提问的一题请律师定，不自行替换。被告是自然人的不查（自然人不作为查询主体）。工具不可用、本所未开通或律师拒绝的，按核对清单原样列为待核，不改用联网检索。
 5. 任务说明中没写的当事人信息，按材料与事实中的代号原样填写（如〔组织·XXXX〕〔自然人·XXXXXX〕），缺失的写“【待填】”。**不要求律师提供真名或证件号**，导出时系统自动还原。
 6. 起诉状要素与写法见 `references/civil-complaint-fields.md`。
 

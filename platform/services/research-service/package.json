@@ -1,0 +1,15 @@
+{
+  "name": "@zr-legal/research-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "专业数据库检索代理（第 77 批，D-374）：律师端经出站闸门提交结构化检索请求，本服务以月之暗面托管 Agent（KHA）挂载天眼查、华宇元典等官方插件执行，校验 kwl.research.v1 结果、按真实用量入账控制面用量账本；云端只在任务期间暂存结果，取走即删",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@zr-legal/firm-trust": "*",
+    "@zr-legal/research-contract": "*",
+    "@zr-legal/seat-token": "*"
+  }
+}

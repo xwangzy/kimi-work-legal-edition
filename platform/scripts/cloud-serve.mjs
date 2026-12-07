@@ -729,7 +729,36 @@ if (cfg.role === "cp-signer") {
     const ss = await import(join(root, "services/search-service/src/index.ts"));
     if (!cfg.upstream?.api_key_file) fail("检索服务只接真实上游：缺少 upstream.api_key_file");
     const provider = new ss.MoonshotToolsSearchProvider({ apiKey: read(cfg.upstream.api_key_file, "upstream.api_key_file"), ...(cfg.upstream.base_url ? { baseUrl: String(cfg.upstream.base_url) } : {}) });
-    svc = ss.createSearchService({ keys: seatKeys, provider, meter: { append() {} }, feed });
+    const search = ss.createSearchService({ keys: seatKeys, provider, meter: { append() {} }, feed });
+    svc = search;
+    // 第 77 批（D-374）：专业数据库检索代理与检索服务同一进程、同一端口（律师端按检索地址推出 /v1/research/jobs，不新增发布配置）；
+    // 配了 research 段才开：托管 Agent 密钥文件、Agent 与环境编号；额度与用量走控制面（服务间凭据）
+    if (cfg.research !== undefined) {
+      const r = cfg.research;
+      if (!r || typeof r !== "object") fail("research 段须为对象");
+      if (!/^agent_[a-z0-9]{10,64}$/.test(String(r.agent_id ?? ""))) fail("research.agent_id 不合法（托管 Agent 编号 agent_…）");
+      if (!/^env_[a-z0-9]{10,64}$/.test(String(r.environment_id ?? ""))) fail("research.environment_id 不合法（托管环境编号 env_…）");
+      const rs = await import(join(root, "services/research-service/src/index.ts"));
+      const kha = new rs.KhaClient({ apiKey: read(r.api_key_file, "research.api_key_file").trim(), ...(r.base_url ? { baseUrl: String(r.base_url) } : {}) });
+      const cpFetchR = controlPlaneFetch(cfg.control_plane, fail);
+      const ledger = rs.httpResearchLedger({ baseUrl: String(cfg.control_plane.url), serviceSecret: serviceSecret(), ...(cpFetchR ? { fetchImpl: cpFetchR } : {}) });
+      const research = rs.createResearchService({ keys: seatKeys, feed, kha, agentId: String(r.agent_id), environmentId: String(r.environment_id), dir: dataDir("research"), ledger });
+      const { createServer: mkServer } = await import("node:http");
+      svc = mkServer((req, res) => {
+        const path = new URL(req.url ?? "/", "http://s").pathname;
+        (path.startsWith("/v1/research/") ? research.server : search).emit("request", req, res);
+      });
+      svc.on("close", () => research.server.close());
+      serviceMetrics = () => {
+        const m = research.metrics();
+        return [
+          { name: "kwl_research_jobs_total", help: "专业数据库检索任务（按结果）", type: "counter", values: [[{ status: "started" }, m.started], [{ status: "done" }, m.done], [{ status: "failed" }, m.failed], [{ status: "cancelled" }, m.cancelled]] },
+          { name: "kwl_research_denied_total", help: "专业数据库检索被拒（按原因）", type: "counter", values: Object.entries(m.denied).map(([c, n]) => [{ reason: c }, n]) },
+          { name: "kwl_research_running", help: "运行中的检索任务", type: "gauge", values: [[{}, m.running]] },
+          { name: "kwl_research_settle_failures_total", help: "检索用量回报控制面失败次数（会重试）", type: "counter", values: [[{}, m.settle_failed]] },
+        ];
+      };
+    }
   } else if (cfg.role === "dist") {
     const da = await import(join(root, "services/dist-api/src/index.ts"));
     svc = da.createDistApi({ dir: dataDir("dist"), keys: seatKeys, feed });

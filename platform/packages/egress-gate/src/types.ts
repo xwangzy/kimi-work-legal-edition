@@ -5,7 +5,7 @@ import type { PartyEntry, TokenCategory, TokenEntry } from "@zr-legal/tokenizer"
 import type { SignedApproval } from "./approval.ts";
 import type { DataLevel } from "./search-guard.ts";
 
-export type GatePurpose = "model" | "search" | "fetch" | "qa";
+export type GatePurpose = "model" | "search" | "fetch" | "qa" | "research";
 
 /** 内核按任务令牌与事项记录给出的出站上下文（闸门不自行判定数据级别，也不信任请求方的自报）。 */
 export interface MatterEgressContext {
@@ -70,7 +70,7 @@ export interface GateEgressRecord {
   runId: string;
   purpose: GatePurpose;
   /** 目的地类别：法律模型网关（标准端点）/ 自带密钥端点 / 律所私有端点 / 检索服务 / 公开网站（本机抓取）/ 未外发。 */
-  destination: "legal_gateway" | "byok_model" | "private_model" | "search_service" | "public_web" | "none";
+  destination: "legal_gateway" | "byok_model" | "private_model" | "search_service" | "research_service" | "public_web" | "none";
   destinationHost: string | null;
   outcome: "sent" | "blocked" | "failed";
   reason: string | null;

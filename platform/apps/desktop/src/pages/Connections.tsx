@@ -20,7 +20,7 @@ import { notifyDataChanged } from "../lib/events.ts";
 import { api, recovery as recoveryApi, updates, type AiAuthorization, type Capabilities, type ConnectionDiagnosis, type ContentCheckResult, type ContentStatus, type ControlPlaneStatus, type PolicyDraft } from "../api.ts";
 import { CONTENT_CHECK_FAILED, CONTENT_PANEL_NOTE, contentCheckLine, contentSourceLine, contentStaleLine } from "../lib/content-labels.ts";
 import { nav, OPEN_GUIDE, type SettingsTab } from "../App.tsx";
-import { displayVersion, fmtDate, fmtTime, groupDigits } from "../lib/labels.ts";
+import { displayVersion, fmtDate, fmtTime, groupDigits, RESEARCH_SOURCE_LABEL } from "../lib/labels.ts";
 import { deviceSafetyTile } from "../lib/device-status.ts";
 import { applyUiTheme, applyUiZoom, readUiTheme, readUiZoom, UI_THEME_OPTIONS, UI_ZOOM_OPTIONS } from "../lib/ui-prefs.ts";
 import { RecallEvalPanel } from "./RecallEval.tsx";
@@ -658,8 +658,14 @@ function SourcesTab({ gate, lawdb, im, onLawdbChanged }: { gate: any; lawdb: any
   const [checking, setChecking] = useState(false);
   const [results, setResults] = useState<ContentCheckResult[] | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
+  // 第 77 批（D-377）：本所在云端开通的专业数据库（额度视图里带；取不到 = 不知道，不显示成“未开通”）
+  const [research, setResearch] = useState<string[] | null>(null);
   useEffect(() => {
     api.contentStatus().then(setContent).catch(() => setContent(null));
+    api
+      .quotaStatus()
+      .then((q) => setResearch(q.mode === "control_plane" && q.research ? q.research.sources : null))
+      .catch(() => setResearch(null));
   }, []);
   const check = () => {
     setChecking(true);
@@ -692,6 +698,20 @@ function SourcesTab({ gate, lawdb, im, onLawdbChanged }: { gate: any; lawdb: any
     // 第 26 批（评审 U2-39）：首层一句结论，完整规则放“了解更多”（口径不删）
     { name: "联网检索", state: gate?.search_configured ? "可用" : "未开通", note: "默认去掉当事人名称再查；要带名称查时逐条问你", more: "含当事人名称的查询须经办律师逐条确认，确认后可按原文发出（保留机构当事人名称；已识别的自然人姓名与证件、账号不发出）。" },
     { name: "公开网页", state: gate?.fetch === "local" ? "可用" : "未开通", note: `只打开公开官方站点与律所允许的网站（${gate?.fetch_allowlist_size ?? 0} 个），新网站要你确认` },
+    // 第 77 批（D-374～D-377）：专业数据库（对应 Kimi Work 插件页的连接状态）——开通与数据源以云端控制台为准，云端没给这一段时不显示
+    ...(research !== null
+      ? [
+          {
+            name: "专业数据库（企业信息、法规与案例）",
+            state: (research.length > 0 && gate?.search_configured ? "可用" : "未开通") as "可用" | "未开通",
+            note:
+              research.length > 0
+                ? `本所已开通：${research.map((s) => RESEARCH_SOURCE_LABEL[s] ?? s).join("、")}。每次查询都要你在确认卡上同意，按次计入本所用量；结果只存在这台电脑的事项里`
+                : "本所还没有开通：管理员可在云端控制台开通天眼查、华宇元典",
+            more: "只查企业与机构（自然人不作为查询主体）；法规、案例检索词只写一般性法律问题，不带当事人名称。查询经中软检索服务转给月之暗面托管智能体 调用官方数据库，不带事项编号、不带案卷文件，云端在你取回结果后即删除。结果是“待核实的外部记录”，不会自动成为已确认事实；“未检出”不等于没有风险。",
+          },
+        ]
+      : []),
     // V16 IA-2：“案例与工商查询”“律所自有系统”两行“即将推出”不进设置；聊天工具未开通时整行不显示
     ...(im.length > 0 ? [{ name: "从聊天工具转文件（如企业微信）", state: "可用" as const, note: "所内试用版" }] : []),
   ];

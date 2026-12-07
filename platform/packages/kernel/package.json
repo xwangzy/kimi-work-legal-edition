@@ -15,6 +15,7 @@
     "@zr-legal/egress-gate": "*",
     "@zr-legal/firm-trust": "*",
     "@zr-legal/host-policy": "*",
+    "@zr-legal/research-contract": "*",
     "@zr-legal/safe-log": "*",
     "@zr-legal/seat-token": "*",
     "@zr-legal/tokenizer": "*",

@@ -310,6 +310,7 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM matter_review_rules WHERE matter_id = ?`, [matterId]);
     // 在原件上修订时记下的修改清单（V16 第 41 批，补交用）
     d.db.run(`DELETE FROM revise_submissions WHERE matter_id = ?`, [matterId]);
+    d.db.run(`DELETE FROM research_jobs WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM citation_decisions WHERE artifact_version_id IN (SELECT artifact_version_id FROM artifact_versions WHERE matter_id = ?)`, [matterId]);
     // 复核事件（含退回意见）与本机推算的复核进度（第 74 批 D-327）
     d.db.run(`DELETE FROM artifact_review_events WHERE matter_id = ?`, [matterId]);

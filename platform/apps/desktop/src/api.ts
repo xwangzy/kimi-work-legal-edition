@@ -529,6 +529,23 @@ export interface EgressRecord {
   by_name?: string | null;
 }
 
+/** 第 77 批：专业数据库检索任务（research.jobs）。 */
+export interface ResearchJob {
+  job_id: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  summary: string;
+  sources: string[];
+  created_at: string;
+  finished_at: string | null;
+  error: { code: string; message: string } | null;
+  artifact_id: string | null;
+  run_id: string | null;
+  counts: { ok: number; empty: number; error: number } | null;
+  fees: { calls: Record<string, number>; sandbox_ms: number } | null;
+  usage: { input: number; cached: number; output: number; reasoning: number } | null;
+  problems: number;
+}
+
 /** 跨边界确认卡（第 03 篇 §8.2；内容由内核按待决审批重算，不采信 Agent 宿主的展示）。 */
 export interface ApprovalCard {
   approval_id: string;
@@ -905,6 +922,8 @@ export interface ReminderInput {
  */
 export interface QuotaStatus {
   mode: "control_plane" | "local_dev";
+  /** 第 77 批（D-377）：本所在云端开通的专业数据库（空 = 未开通；旧云端没有这一段）。 */
+  research?: { sources: string[] };
   /** 安装形态（第 46 批）：trial = 试用版安装包。 */
   edition?: "trial" | "release" | "dev";
   note?: string;
@@ -1525,6 +1544,10 @@ export const api = {
   /** 结果不明的出站（预写后中断，待人工对账；阶段 4 复核 S4-21）。 */
   egressUnresolved: (matterId?: string) => invoke<{ records: any[] }>("egress.unresolved", matterId ? { matter_id: matterId } : {}),
   egressReconcile: (recordId: string, resolution: "confirmed_sent" | "not_sent" | "unknown") => invoke("egress.reconcile", { record_id: recordId, resolution }),
+
+  // 第 77 批：专业数据库检索（本事项的检索任务；结果只在本机）
+  researchJobs: (matterId: string) => invoke<{ configured: boolean; jobs: ResearchJob[] }>("research.jobs", { matter_id: matterId }),
+  researchCancel: (matterId: string, jobId: string) => invoke<{ status: string }>("research.cancel", { matter_id: matterId, job_id: jobId }),
 
   // 问答（无事项）
   chatList: () => invoke<{ conversations: { conversation_id: string; title: string; updated_at: string }[] }>("chat.list"),

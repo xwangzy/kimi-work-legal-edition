@@ -92,6 +92,13 @@ export interface UsageRow {
   est_value_micro?: number | null;
   est_cost_micro?: number | null;
   reconcile?: "pending";
+  /**
+   * 第 77 批（D-377）：专业数据库检索（别名 kha-research）的插件调用次数与沙箱时长；fee_cost_micro / fee_value_micro 是其中插件与沙箱的成本与售价
+   * （已含在 cost_micro / value_micro 里，这里单列便于对账）。
+   */
+  fees?: { calls: Partial<Record<string, number>>; sandbox_ms: number };
+  fee_cost_micro?: number;
+  fee_value_micro?: number;
 }
 
 export interface Agg {

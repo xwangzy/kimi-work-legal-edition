@@ -18,7 +18,7 @@ test("N2 / N14：事项概览待办行不截成一行无全文——每行带 ti
   assert.match(css, /\.board-col \.todo-derived \.todo-title \{ white-space: normal;[^}]*-webkit-line-clamp: 2;/);
 });
 
-test("N3：按段计数——同段几处只算一段，同段取较弱状态；旧内核没有 para 时每处当一段", () => {
+test("第 77 批：按处计数——每处事实各一枚上标，同段几处各算一处（与预览里的上标枚数一致）", () => {
   assert.deepEqual(factParaCounts([]), { total: 0, confirmed: 0 });
   assert.deepEqual(
     factParaCounts([
@@ -26,7 +26,7 @@ test("N3：按段计数——同段几处只算一段，同段取较弱状态；
       { raw: "b", nth: 1, status: "proposed", facts: [], para: 1 },
       { raw: "c", nth: 1, status: "confirmed", facts: [], para: 4 },
     ]),
-    { total: 2, confirmed: 1 },
+    { total: 3, confirmed: 2 },
   );
   assert.deepEqual(factParaCounts([{ raw: "a", nth: 1, status: "confirmed", facts: [] }, { raw: "a", nth: 2, status: "confirmed", facts: [] }]), { total: 2, confirmed: 2 });
 });

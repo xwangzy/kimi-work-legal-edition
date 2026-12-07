@@ -58,6 +58,7 @@ import { createLegalWorkflow, expireOrphanedAgentWaits } from "./executor/execut
 import { createKapAgentClient, type KapAgentClient, type KapMatterPolicy } from "./executor/kap-agent-client.ts";
 import type { AgentClient } from "./executor/agent-client.ts";
 import { startLocalServer, localServerPort, type LocalServers } from "./local-server.ts";
+import { ResearchJobs, socketGatePort } from "./services/research-jobs.ts";
 import { legalToolManifests, setLegalToolLock } from "./tools/registry.ts";
 import { MatterTokenStore } from "./egress/matter-tokens.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -1004,6 +1005,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 内核本机端点的命名管道（法律 MCP 与模型代理；Agent 宿主只经它与内核的 IPC 通信，§4.2 网络层）
   const pipePath = defaultPipePath(config);
   const broadcastRef: { current: ((msg: Record<string, unknown>) => void) | null } = { current: null };
+  const researchRef: { current: ResearchJobs | null } = { current: null };
   // v9：开放任务由 kap-host（Kimi Code kap-server 私有嵌入）承载——唯一引擎（K9-1：v5 SDK 宿主已退役，ZR_AGENT_ENGINE 不再有效）
   let kapEntry = "packages/kap-host/src/main.ts";
   try {
@@ -1334,6 +1336,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     shutdownHooks.push(() => deviceShare.stop());
   }
   const api = createApi({
+    research: () => researchRef.current,
     purgeAgentData: purgeAgentDataFor,
     backupConfigured: () => !!readBackupState(join(config.workspaceDir, "backup.json")).dir,
     onShutdown: (fn) => shutdownHooks.push(fn),
@@ -1569,10 +1572,27 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     syncTimer.unref();
   }
 
+  // 第 77 批（D-374）：专业数据库检索任务——经出站闸门 /m/<事项>/research；发起用在途尝试的任务令牌（闸门核对运行活性），
+  // 后台取结果用只绑事项的令牌（不带运行；闸门只放行 poll / ack）
+  const research = new ResearchJobs({
+    db,
+    blobs,
+    gate: socketGatePort({
+      socket: async () => (await gate.ensure()).socketPath,
+      token: (task, background) => {
+        if (background || !task.rid) return mintTaskToken({ tid: task.tid, uid: task.uid, mid: task.mid, jti: `rs_${randomUUID()}`, scope: ["egress:research"] }, 300);
+        const a = task.aid ? db.get<{ fence_token: number }>(`SELECT fence_token FROM attempts WHERE attempt_id = ? AND run_id = ? AND status = 'running'`, [task.aid, task.rid]) : undefined;
+        return mintTaskToken({ tid: task.tid, uid: task.uid, mid: task.mid, rid: task.rid, ...(task.aid ? { aid: task.aid } : {}), ...(a ? { fen: a.fence_token } : {}), scope: ["egress:research"] }, 300);
+      },
+    }),
+    onChange: (matterId, jobId, status) => broadcast({ type: "research.changed", matter_id: matterId, job_id: jobId, status }),
+  });
+  researchRef.current = research;
+  research.startPolling();
   // 本机端点：回环 TCP（开发/桥接；ZR_KERNEL_TCP=off 关闭以验证纯管道模式）+ 命名管道（Agent 宿主通道）
   const tcpOff = env.ZR_KERNEL_TCP === "off";
   const servers: LocalServers = await startLocalServer(
-    { db, blobs, selfDeviceId: device.deviceId, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null },
+    { db, blobs, selfDeviceId: device.deviceId, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null, research },
     { port: tcpOff ? -1 : Number(env.ZR_KERNEL_LOCAL_PORT ?? 0), pipePath },
   );
   const localPort = localServerPort(servers.tcp);

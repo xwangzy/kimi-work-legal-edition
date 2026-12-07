@@ -473,7 +473,7 @@ function computedSheets(v: unknown): SheetSpec[] {
  * 写出表格并登记为本任务的草稿成果（xlsx.render_table 与 xlsx.edit_cells 共用）：存文件、登记成果、版本缩水检查、交付前检查。
  * 同一任务里同名的表格串成同一份文件的各个版本。
  */
-export function finishTable(ctx: InvokeCtx, title: string, specs0: SheetSpec[], tool: "xlsx.render_table" | "xlsx.edit_cells" | "calc.ledger" | "calc.litigation_budget", extraManifest: Record<string, unknown> = {}) {
+export function finishTable(ctx: InvokeCtx, title: string, specs0: SheetSpec[], tool: "xlsx.render_table" | "xlsx.edit_cells" | "calc.ledger" | "calc.litigation_budget" | "research.record_table", extraManifest: Record<string, unknown> = {}) {
   // 事实对照（V16 第 41 批）：单元格里写了“事实 N”的，自动追加一张“事实对照”，只列被引用到的序号
   // 质量说明（第 42 批）：表格里独立成格的“通用辅助 · 未经本所质量验收”“草稿 · 待律师复核”由内核直接删掉（只剩行名的整行去掉）；表头行不删
   let cleaned = 0;

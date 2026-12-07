@@ -446,6 +446,48 @@
         "drafting"
       ],
       "schemaHash": "790c3f5f300e30ecd85f02fe1ac89745f7b65f0d74afd4d220251fc72924565c"
+    },
+    {
+      "name": "research.start",
+      "version": "1",
+      "sideEffect": "network",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "88dbff9e19ffd1b6dce8c2a1f1cd95e82e0e15daf729d4692b0e9673dfa5efff"
+    },
+    {
+      "name": "research.result",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "08a693a0efa574be5d7a8c9799725cc21d6db0be20e0b280024fe99949dd8582"
+    },
+    {
+      "name": "research.record_table",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "e34948cfe4170190490c19c2f85c408a377fbc37984a952a53a09b486668a158"
     }
   ]
 }

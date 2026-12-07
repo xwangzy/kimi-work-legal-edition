@@ -5,7 +5,7 @@
 import { Fragment, type ReactNode } from "react";
 import { splitTokens } from "../lib/tokens.ts";
 import { parseBlocks, type Block } from "../lib/markdown-blocks.ts";
-import { factBadgeOf, type PreviewCite } from "../lib/safe-preview.ts";
+import { factSupOf, type PreviewCite } from "../lib/safe-preview.ts";
 import { scanMarks } from "../lib/cite-scan.ts";
 
 /** cites：成果里的引用角标（v9.4 第 20 批 C-03）——第 n 次出现的引用后加角标，颜色与悬停说明由调用方给。 */
@@ -19,30 +19,9 @@ interface CiteCx {
   cites: PreviewCite[];
   seen: Map<string, number>;
   raws: string[];
-  /** 第 75 批（D-332）：当前段落里对上的事实（渲染段落时收集，渲染完按段加右上角角标）。 */
-  facts?: { fact: "confirmed" | "proposed"; title: string }[];
 }
 
-/** 段落级渲染：先渲染行内（同时收集本段事实），有事实时在段首加一枚右上角角标（浮在右上，不压正文）。 */
-function withFactBadge(cx: CiteCx | undefined, render: () => ReactNode): { body: ReactNode; cls?: string } {
-  if (!cx) return { body: render() };
-  cx.facts = [];
-  const body = render();
-  const b = factBadgeOf(cx.facts);
-  cx.facts = undefined;
-  if (!b) return { body };
-  return {
-    body: (
-      <>
-        <span className={`fact-badge fact-badge-${b.status}`} title={b.title}>
-          {b.label}
-        </span>
-        {body}
-      </>
-    ),
-    cls: `fact-block fact-block-${b.status}`,
-  };
-}
+/* 第 77 批（恢复事实上标）：事实状态改回紧跟事实右上角的彩色上标（见 withCites），不再按段落加角标——段落不拆分、不改排版。 */
 
 function renderBlock(b: Block, key: number, map?: Map<string, string | null>, cx?: CiteCx): ReactNode {
   switch (b.t) {
@@ -51,8 +30,7 @@ function renderBlock(b: Block, key: number, map?: Map<string, string | null>, cx
       return <Tag key={key}>{inline(b.text, map, cx)}</Tag>;
     }
     case "p": {
-      const r = withFactBadge(cx, () => inline(b.text, map, cx));
-      return <p key={key} className={r.cls}>{r.body}</p>;
+      return <p key={key}>{inline(b.text, map, cx)}</p>;
     }
     case "ul":
       return <ul key={key}>{b.items.map((it, i) => item(i, it, map, cx))}</ul>;
@@ -60,8 +38,7 @@ function renderBlock(b: Block, key: number, map?: Map<string, string | null>, cx
       // 保留原文起始编号（第 71 批第二轮）：流式半截与被段落隔开的列表都按原文编号
       return <ol key={key} start={b.start !== 1 ? b.start : undefined}>{b.items.map((it, i) => item(i, it, map, cx))}</ol>;
     case "quote": {
-      const r = withFactBadge(cx, () => inline(b.text, map, cx));
-      return <blockquote key={key} className={r.cls}>{r.body}</blockquote>;
+      return <blockquote key={key}>{inline(b.text, map, cx)}</blockquote>;
     }
     case "code":
       countCites(b.text, cx);
@@ -77,8 +54,7 @@ function renderBlock(b: Block, key: number, map?: Map<string, string | null>, cx
               {b.rows.map((r, i) => (
                 <tr key={i}>
                   {r.map((c, j) => {
-                    const f = withFactBadge(cx, () => inline(c, map, cx));
-                    return <td key={j} className={f.cls}>{f.body}</td>;
+                    return <td key={j}>{inline(c, map, cx)}</td>;
                   })}
                 </tr>
               ))}
@@ -90,8 +66,7 @@ function renderBlock(b: Block, key: number, map?: Map<string, string | null>, cx
 }
 
 function item(i: number, text: string, map: Map<string, string | null> | undefined, cx: CiteCx | undefined): ReactNode {
-  const r = withFactBadge(cx, () => inline(text, map, cx));
-  return <li key={i} className={r.cls}>{r.body}</li>;
+  return <li key={i}>{inline(text, map, cx)}</li>;
 }
 
 /** 行内：`代码`、**粗体**、[文字](链接 → 只显示文字)、代号还原。 */
@@ -133,10 +108,11 @@ function withCites(text: string, map: Map<string, string | null> | undefined, cx
   for (const h of scanMarks(text, cx.raws, cx.seen)) {
     const c = cx.cites.find((x) => x.raw === h.raw && x.nth === h.nth);
     if (c?.fact) {
-      // 第 75 批（D-332）：事实不在日期后加上标——日期加细虚下划线，状态由段落右上角角标说
+      // 第 77 批：事实处日期加细虚下划线，紧跟一枚彩色上标（已确认 / 未确认），悬停写含义与对上的事实
+      const sup = factSupOf(c.fact, c.title);
       out.push(<Fragment key={k++}>{tokens(text.slice(last, h.start), map)}</Fragment>);
       out.push(<span key={k++} className={`fact-at fact-at-${c.fact}`}>{text.slice(h.start, h.end)}</span>);
-      cx.facts?.push({ fact: c.fact, title: c.title });
+      out.push(<sup key={k++} className={`fact-sup fact-sup-${c.fact}`} title={sup.title} aria-label={sup.aria}>{sup.label}</sup>);
       last = h.end;
       continue;
     }

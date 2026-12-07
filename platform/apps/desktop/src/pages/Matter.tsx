@@ -19,13 +19,14 @@ import { prepareStart, RunSheet, type PendingStart } from "../components/RunShee
 import { TableReview } from "../components/TableReview.tsx";
 import type { TableView } from "../lib/table-review.ts";
 import { reasonLabel } from "../components/DataFlow.tsx";
-import { DEST_LABELS, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
+import { destLabelOf, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
 import { FactsPanel } from "../components/FactsPanel.tsx";
 import { decideMatterTab } from "../lib/matter-tab.ts";
 import { peekMatterFocus } from "../lib/search.ts";
 import { sampleBannerText } from "../lib/scenarios.ts";
 import { MatterBoard } from "./Boards.tsx";
 import { MatterDeliverables } from "./Deliverables.tsx";
+import { ResearchJobs } from "../components/ResearchJobs.tsx";
 import { MatterLifecyclePanel } from "../components/MatterLifecycle.tsx";
 import { ReviewWorkbench } from "../components/ReviewWorkbench.tsx";
 import { notifyDataChanged } from "../lib/events.ts";
@@ -796,7 +797,12 @@ export function MatterPage({ matterId }: { matterId: string }) {
             }}
           />
         )}
-        {tab === "deliverables" && <MatterDeliverables matterId={matterId} />}
+        {tab === "deliverables" && (
+          <>
+            <ResearchJobs matterId={matterId} />
+            <MatterDeliverables matterId={matterId} />
+          </>
+        )}
         {tab === "facts" && <FactsPanel matterId={matterId} docs={docs} readOnly={locked} />}
         {tab === "parties" && <PartiesPanel matterId={matterId} onChanged={reload} readOnly={locked} />}
         {tab === "egress" && <MatterEgress matterId={matterId} matter={teamShared && !removedMe ? matter : null} onRecordBasis={matter.my_role === "owner" && !locked ? () => setRecordingBasis(true) : undefined} />}
@@ -1066,13 +1072,13 @@ function MatterEgress({ matterId, matter = null, onRecordBasis }: { matterId: st
               return (
                 <tr key={r.record_id}>
                   <td className="nowrap" title={fmtTime(r.created_at)}>{fmtWhen(r.created_at)}</td>
-                  <td>{DEST_LABELS[r.destination_kind] ?? r.destination_kind}</td>
+                  <td>{destLabelOf(r)}</td>
                   {/* 第 74 批：同事电脑上的记录——结果以他电脑上的为准（这台电脑收到时它可能还没补全，不当作“结果不明”要你核对） */}
                   <td>{r.foreign && (r.outcome === "unknown" || r.completed === 0) ? "以同事电脑为准" : r.outcome === "blocked" ? "已拦截" : r.outcome === "failed" ? "失败" : r.outcome === "unknown" ? "结果不明" : "已发出"}</td>
                   <td>{r.chars.toLocaleString()}</td>
                   <td>{Object.values(r.pseudonym_counts ?? {}).reduce((a: number, b: any) => a + Number(b), 0)}</td>
                   <td>
-                    {note.reason ? reasonLabel(note.reason) : note.purpose === "search" ? "检索" : note.purpose === "fetch" ? "抓取" : note.purpose === "model" ? "推理" : ""}
+                    {note.reason ? reasonLabel(note.reason) : note.purpose === "search" ? "检索" : note.purpose === "research" ? "专业数据库检索" : note.purpose === "fetch" ? "抓取" : note.purpose === "model" ? "推理" : ""}
                     {r.foreign ? `${note.reason || note.purpose ? " · " : ""}${r.by_name ? `${r.by_name}的任务` : "同事的任务"}（同事电脑上发出，只读）` : ""}
                   </td>
                 </tr>

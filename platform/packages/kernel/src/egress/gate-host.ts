@@ -28,7 +28,7 @@ import { noticeCovered } from "../services/ai-authorization.ts";
 export const GATE_KNOWN_ONLY_SCOPE = "model:known_only";
 
 /** 用途 → 任务令牌须带的 scope。 */
-export const GATE_SCOPES: Readonly<Record<GatePurpose, string>> = Object.freeze({ model: "model:chat", search: "egress:search", fetch: "egress:fetch", qa: "qa:chat" });
+export const GATE_SCOPES: Readonly<Record<GatePurpose, string>> = Object.freeze({ model: "model:chat", search: "egress:search", fetch: "egress:fetch", qa: "qa:chat", research: "egress:research" });
 
 export type DataLevel = MatterEgressContext["dataLevel"];
 
@@ -187,6 +187,8 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
     const exit = d.exitMode?.();
     if (exit) return { ok: false, status: 403, reason: exit.code };
     if (req.purpose === "qa") return authorizeQa(d, claims, req);
+    // 第 77 批：专业数据库检索的后台取结果（内核自己签的令牌，不带运行编号）：只核对事项与律所；闸门只放行 poll / ack（start 须有在途运行）
+    if (req.purpose === "research" && !claims.rid) return authorizeResearchPoll(d, claims, req);
     const live = liveRunForClaims(d.db, claims, d.revoked, d.selfDevice);
     if (typeof live === "string") return { ok: false, status: 403, reason: live };
     if (live.matterId !== req.matterId) return { ok: false, status: 403, reason: "matter_mismatch" };
@@ -223,6 +225,32 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
         tokenizer: req.light ? { keyB64: "", parties: [], table: [], fullPseudonym: true, tableVersion: -1 } : d.tokenizerContext(live.matterId, m),
       },
     };
+  };
+}
+
+/** 第 77 批：后台取检索结果（不出站任何事项内容；闸门在 ctx.runId 为空时拒绝 op=start）。 */
+function authorizeResearchPoll(d: GateAuthorizerDeps, claims: CapabilityClaims, req: { matterId: string }): AuthorizeResult {
+  if (!claims.mid || claims.mid !== req.matterId) return { ok: false, status: 403, reason: "matter_mismatch" };
+  if (claims.jti && d.revoked.jtis.has(claims.jti)) return { ok: false, status: 403, reason: "token_revoked" };
+  const m = d.db.get<{ tenant_id: string; confidentiality: string; consent_status: string; policy_version: number }>(`SELECT tenant_id, confidentiality, consent_status, policy_version FROM matters WHERE matter_id = ?`, [req.matterId]);
+  if (!m || m.tenant_id !== claims.tid) return { ok: false, status: 403, reason: "matter_unknown" };
+  return {
+    ok: true,
+    ctx: {
+      tenantId: m.tenant_id,
+      matterId: req.matterId,
+      runId: "",
+      userId: claims.uid,
+      anonMatterId: "",
+      dataLevel: dataLevelOf(m.confidentiality, m.consent_status),
+      basisComplete: false,
+      modelEndpoint: "none",
+      preauth: { searchGeneralized: false, images: false },
+      l3aStandardAllowed: false,
+      fetchAllowlist: [],
+      policyVersion: m.policy_version,
+      tokenizer: { keyB64: "", parties: [], table: [], fullPseudonym: true, tableVersion: -1 },
+    },
   };
 }
 
@@ -266,6 +294,8 @@ const DESTINATION_KIND: Readonly<Record<GateEgressRecord["destination"], string>
   byok_model: "byok_model",
   private_model: "private_model",
   search_service: "search_service",
+  // 第 77 批：专业数据库检索与联网检索同一云端服务（同一主机、同一端口）；egress_records 的去向类别沿用 search_service，备注里 purpose = research 区分
+  research_service: "search_service",
   public_web: "public_web",
   none: "gate_blocked",
 });

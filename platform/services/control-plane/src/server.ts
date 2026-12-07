@@ -23,6 +23,7 @@ import type { StateStore } from "./state-store.ts";
 import { createAuditLog, type AuditEntry, type AuditLog } from "./audit-log.ts";
 import { availability, boostPct as quotaBoost, chargeLease, closeLease, emptyQuota, ensurePeriod, forecastExhaust, leaseQuota, memberLimitOf, migrateQuota, outstanding, pausedOf, QuotaError, quotaView, ratio, setCap as quotaSetCap, sweepLeases, totalsOf, usedOf, type QuotaCtx, type QuotaState, revokeLeases } from "./quota.ts";
 import { B62_CNY_PER_MTOK, catalogFromConfig, isBuiltinPlan, microToCny, migrateCatalog, NO_AI_PLAN_ID, periodBill, periodBounds, planNoteUpdates, planOf, PlanError, seatQuotaUnits, tokensToCny, tokensToMicro, unitOut, validatePlan, validateSettings, withBuiltinPlans, type B62MigrationRecord, type Catalog, type PlanNotesMigrationRecord, type PlanSpec } from "./billing.ts";
+import { feeCostMicro, KHA_PRICES, RESEARCH_SOURCES, type ResearchFees, type ResearchSource } from "@zr-legal/research-contract";
 import { amountOf, billedOf, bootstrapRouting, modelMetaOf, currentPrices, deleteModel, deleteProvider, migratePricingToModels, migrateRouting, modelCatalogBody, moneyOf, priceTableOf, pricingView, recordHealth, requestProbe, reserveRates, resolvePrice, routingFeedBody, RoutingError, routingView, setPrices, setPricing, upsertModel, upsertProvider, type RoutingState, unpricedAliasesIn, validatePrices, type PriceTable } from "./routing.ts";
 import { addAgg, dayOf, emptyAgg, rowAgg, splitRatios, UsageBook, usedIn, type Agg, type UsageRow, type UsageTokens } from "./usage-ledger.ts";
 import {
@@ -318,6 +319,11 @@ export interface TenantRecord {
    * 照旧列进签名目录与网关订阅的吊销席位，已签出的旧席位令牌不会因记录移走而重新有效。普通数组（按 ...t 原样落盘）。
    */
   retired_seats?: string[];
+  /**
+   * 第 77 批（D-377）：专业数据库检索（托管 Agent + 天眼查、华宇元典等插件，按次计费）。缺省不开通：运营在控制台逐家开通并选数据源；
+   * 北大法宝、威科先行须律所自有订阅（由运营在开通时一并登记）。普通对象（按 ...t 原样落盘）。
+   */
+  research?: { enabled: boolean; sources: ResearchSource[]; updated_at: string; by: string | null };
   /**
    * 第 75 批（V49，A3 §3.6；待拍板 6 的缺省：做标记能力、不预置名单）：内部 / 测试 / 演示 / 评测客户——运营在控制台标记（复核 + 审计）。
    * 这家的用量照常进账本与计费，但不进任何活跃、激活、留存统计。普通字段（按 ...t 原样落盘），1.9.x 只回滚代码时原样读回、写回、不使用。
@@ -2712,8 +2718,16 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     else if (partial && !estimated) [value, cost] = [0, m.cost_micro]; // 中断但拿到了真实 usage：成本是真的
     else if (usage0) [value, cost] = [0, null]; // 估算：售价不计、成本待对账
     else [value, cost] = [null, null];
+    // 第 77 批（D-377）：专业数据库检索行另计插件调用与沙箱费（按官方价目的成本，售价按同一型号的加价倍率）
+    const fees = alias === "kha-research" ? researchFeesOf(r.fees) : null;
+    const feeCost = fees ? feeCostMicro(fees) : 0;
+    const feeValue = fees ? Math.round(feeCost * (res?.rates.markup ?? 1)) : 0;
+    if (fees && !estimated) {
+      value = (value ?? 0) + feeValue;
+      cost = (cost ?? 0) + feeCost;
+    }
     const unit = plan.quota_unit;
-    const charge = usage ? (unit === "tokens" ? usage.input + usage.output : (value ?? 0)) : 0;
+    const charge = usage ? (unit === "tokens" ? usage.input + usage.output : (value ?? 0)) : fees && unit === "cny" && !estimated ? feeValue : 0;
     const acc = uid ? accountOfMember(t.tid, uid) : undefined;
     return {
       v: 1,
@@ -2751,7 +2765,20 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       ...(res ? { price_basis: res.basis, price_key: res.key, markup: res.rates.markup } : {}),
       ...(billed && !estimated ? { billed } : {}),
       ...(estimated ? { est_usage: usage0!, est_value_micro: m.value_micro, est_cost_micro: m.cost_micro, reconcile: "pending" as const } : {}),
+      ...(fees ? { fees, fee_cost_micro: feeCost, fee_value_micro: feeValue } : {}),
     };
+  };
+  /** 第 77 批：检索代理回报的插件调用次数与沙箱时长（只认两种按次计费的插件；整数、有上限）。 */
+  const researchFeesOf = (v: unknown): ResearchFees | null => {
+    if (!v || typeof v !== "object") return null;
+    const x = v as { calls?: Record<string, unknown>; sandbox_ms?: unknown };
+    const calls: ResearchFees["calls"] = {};
+    for (const k of ["tianyancha", "yuandian_law"] as const) {
+      const n = x.calls?.[k];
+      if (typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= 10_000) calls[k] = n;
+    }
+    const ms = typeof x.sandbox_ms === "number" && Number.isFinite(x.sandbox_ms) ? Math.min(Math.max(0, Math.floor(x.sandbox_ms)), 4 * 3600_000) : 0;
+    return { calls, sandbox_ms: ms };
   };
   /** 网关回报的 usage → 账本口径（整数、夹到不超过输入；缓存写入为 0 时不写字段，与第 61 批之前的行同形）。 */
   const usageOf = (u: unknown): UsageTokens | null => {
@@ -2807,6 +2834,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
   };
   /** 一次请求预估所需（内部单位）：网关给出别名与估算 token，控制面按当前价目折算。 */
+  /** 第 77 批：专业数据库检索的预占用（tokens 套餐按 token；金额套餐按 K3.1 Pro 未命中价 + 插件与沙箱费估算）。 */
+  const researchNeed = (plan: PlanSpec, est: unknown): number => {
+    const e = (est && typeof est === "object" ? est : {}) as Record<string, unknown>;
+    const input = nnInt(e.input);
+    const output = nnInt(e.output);
+    if (plan.quota_unit === "tokens") return Math.max(1, input + output);
+    const table = currentPrices(routing);
+    const r = resolvePrice(table, routing, "kha-research", KHA_PRICES.model);
+    const v = r ? amountOf(r.rates.sale, billedOf({ input, cached: 0, output })) : null;
+    if (v === null) throw new QuotaError(503, "price_unconfigured", "专业数据库检索使用的模型还没有定价：按金额计的套餐暂不可用，请联系管理员");
+    return Math.max(1, v + Math.round(Math.min(nnInt(e.fee_micro), 50_000_000) * (r!.rates.markup ?? 1)));
+  };
   const needUnits = (plan: PlanSpec, est: unknown): number => {
     const e = (est && typeof est === "object" ? est : {}) as Record<string, unknown>;
     const input = nnInt(e.input);
@@ -2867,6 +2906,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return t.root_public_key_pem ? "active" : "pending";
   };
   /** 客户（律所）一行（运营接口契约 §2 TenantRow）。 */
+  /** 第 77 批：专业数据库检索的开通情况（缺省未开通）。 */
+  const researchView = (t: TenantRecord) => ({ enabled: t.research?.enabled === true, sources: t.research?.sources ?? [], updated_at: t.research?.updated_at ?? null });
   const tenantRow = (t: TenantRecord) => {
     const { q, ctx } = qOf(t);
     const plan = ctx.plan;
@@ -2887,6 +2928,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       subscription_until: t.subscription_until,
       created_at: t.created_at,
       created_via: t.created_via ?? "ops",
+      research: researchView(t),
       // 第 74 批（D-329）：内置“无 AI 额度”套餐（离所工作室没领到试用时）；运营客户列表据此不报“AI 已暂停 / 到期”
       no_ai: isBuiltinPlan(plan.id),
       // 第 75 批（V49）：内部 / 测试客户（不进活跃、激活、留存统计；计费照常）
@@ -4651,6 +4693,29 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           return { ok: true, tid: t.tid, internal: t.internal === true };
         },
       };
+    // 第 77 批（D-377）：专业数据库检索的开通与数据源（缺省不开通；北大法宝、威科先行只在律所有自有订阅时选）
+    if (method === "GET" && rest === "research") return { perm: "tenant.read", action: "tenant.research_read", tid: at, target: none, run: () => ({ tid, research: researchView(tenantOf(tid)) }) };
+    if (method === "PUT" && rest === "research")
+      return {
+        perm: "tenant.manage",
+        danger: true,
+        action: "tenant.research_set",
+        tid: at,
+        target: at,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          const keys = Object.keys(b).sort().join(",");
+          if (keys !== "enabled" && keys !== "enabled,sources") throw new CpError(400, "research_invalid", "只收 enabled（布尔）与 sources（数据源数组）");
+          if (typeof b.enabled !== "boolean") throw new CpError(400, "research_invalid", "enabled 须为布尔");
+          const sources0 = b.sources === undefined ? (t.research?.sources ?? ["tianyancha", "yuandian_law"]) : b.sources;
+          if (!Array.isArray(sources0) || sources0.length > 4 || sources0.some((x) => typeof x !== "string" || !(RESEARCH_SOURCES as readonly string[]).includes(x) || x === "official_web")) throw new CpError(400, "research_invalid", "sources 只能是 tianyancha、yuandian_law、pkulaw、wkinfo");
+          const sources = [...new Set(sources0 as ResearchSource[])];
+          if (b.enabled && sources.length === 0) throw new CpError(400, "research_invalid", "开通时至少选一个数据源");
+          t.research = { enabled: b.enabled, sources, updated_at: iso(), by: who.operator };
+          audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "tenant.research_set", target: t.tid, result: "ok", detail: { enabled: b.enabled ? 1 : 0, tianyancha: sources.includes("tianyancha") ? 1 : 0, yuandian_law: sources.includes("yuandian_law") ? 1 : 0, pkulaw: sources.includes("pkulaw") ? 1 : 0, wkinfo: sources.includes("wkinfo") ? 1 : 0 } });
+          return { ok: true, tid: t.tid, research: researchView(t) };
+        },
+      };
     // 第 72 批（控制台 W-3）：运营看这家团队的团队邀请（不含码；码只在发出时给一次）
     if (method === "GET" && rest === "invites") return { perm: "account.read", action: "team.invite_list", tid: at, target: none, run: () => ({ invites: [...(tenantOf(tid).team_invites?.values() ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at)).map(teamInviteView) }) };
     // 第 71 批（V45，I-5 / B-1）：这家客户的审计记录（运营与律所的操作都在这条链上）；控制台“操作记录”页签用。after = 序号游标，缺省取最近 limit 条
@@ -6374,10 +6439,13 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const { q, ctx } = qOf(t);
       const est = (b.need_estimate && typeof b.need_estimate === "object" ? b.need_estimate : {}) as Record<string, unknown>;
       const allowed = ctx.plan.models;
-      if (allowed && typeof est.alias === "string" && !allowed.includes(est.alias)) throw new CpError(403, "model_not_allowed", "本所套餐不含这个模型");
+      // 第 77 批（D-377）：专业数据库检索——只对开通了的律所放行；预占用 = K3.1 Pro 按估算 token + 插件与沙箱费的估算
+      const research = est.kind === "research";
+      if (research && !t.research?.enabled) throw new CpError(403, "research_disabled", "本所还没有开通专业数据库检索（请联系管理员在云端控制台开通）");
+      if (!research && allowed && typeof est.alias === "string" && !allowed.includes(est.alias)) throw new CpError(403, "model_not_allowed", "本所套餐不含这个模型");
       let l: ReturnType<typeof leaseQuota>;
       try {
-        l = leaseQuota(q, ctx, { sid, uid: seat.uid, holder: b.holder, need: needUnits(ctx.plan, est), want: b.want, ttl_ms: b.ttl_ms });
+        l = leaseQuota(q, ctx, { sid, uid: seat.uid, holder: b.holder, need: research ? researchNeed(ctx.plan, est) : needUnits(ctx.plan, est), want: b.want, ttl_ms: b.ttl_ms });
       } catch (e) {
         quotaCount(`lease_denied:${e instanceof QuotaError && /^[a-z_]{1,40}$/.test(e.code) ? e.code : "other"}`);
         // 第 56 批：因全所约束被拒时留下“最近被拒的那次请求”（quota.ts last_denied，视图据此如实显示暂停）。出错的请求会整体回滚内存状态，
@@ -6386,7 +6454,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         throw e;
       }
       quotaCount(l.limited_by ? `lease_limited:${l.limited_by}` : "lease_ok");
-      return send(res, 200, { lease_id: l.lease_id, unit: l.unit, units: l.units, expires_at: l.expires_at, limited_by: l.limited_by, price_version: currentPrices(routing).version, allowed_aliases: allowed });
+      return send(res, 200, { lease_id: l.lease_id, unit: l.unit, units: l.units, expires_at: l.expires_at, limited_by: l.limited_by, price_version: currentPrices(routing).version, allowed_aliases: allowed, ...(research ? { research: { sources: t.research!.sources } } : {}) });
     }
     if (method === "POST" && p === "/v1/quota/settle") {
       requireService(req);
@@ -6619,7 +6687,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       } catch {
         planModels = (plan.models ?? routing.models.filter((m) => m.enabled).map((m) => m.alias)).map((alias) => modelLabel(alias));
       }
-      return send(res, 200, await seal("kwl-quota-view", { tid: t.tid, issued_at: iso(), plan: { id: plan.id, label: plan.label, note: plan.note, period: plan.period, burst: plan.burst, models: planModels, valid_until: t.subscription_until ?? null }, account: me ? { aid: me.aid, email: me.email, name: me.name } : null, accounts_required: t.accounts_required === true, ...view, models, own_recent: ownRecent, personal, own_models: ownModels, ratio_basis: "personal" }));
+      return send(res, 200, await seal("kwl-quota-view", { tid: t.tid, issued_at: iso(), plan: { id: plan.id, label: plan.label, note: plan.note, period: plan.period, burst: plan.burst, models: planModels, valid_until: t.subscription_until ?? null }, account: me ? { aid: me.aid, email: me.email, name: me.name } : null, accounts_required: t.accounts_required === true, ...view, models, own_recent: ownRecent, personal, own_models: ownModels, ratio_basis: "personal", research: { sources: t.research?.enabled === true ? t.research.sources : [] } }));
     }
     // ─── 第 66 批（V40）：本人用量明细翻页（设备签名，同 /v1/quota；签名信封 kwl-usage-page）：before = 只要这一时刻之前的行，至多 100 条；
     // 只给本人的行（uid = 证书成员），字段同 own_recent（不含请求内容）；往前最多 180 天（账本保留期内）

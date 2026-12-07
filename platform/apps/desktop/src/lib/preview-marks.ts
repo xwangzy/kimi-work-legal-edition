@@ -42,7 +42,7 @@ export interface SummaryFactsSource {
 
 /**
  * 第 75 批（V49 评审 §4 第 22 条）：任务页左侧“结论 · 答复摘要”只摘了前几行、不带角标——在摘要下写一句：答复摘要全文与本次主文书里
- * 写到事项事实的有几处、已确认 / 未确认各几处，逐段状态看右侧成果预览的角标；有未确认的用提醒色。
+ * 写到事项事实的有几处、已确认 / 未确认各几处，逐处状态看右侧成果预览里事实右上角的上标；有未确认的用提醒色。
  * 真实走查（起草起诉状）：答复摘要全文按内核的关联规则没有一处挂上事实，角标都在主文书里——所以主文书也算一个来源，不只看答复摘要。
  * 都没有写到事项事实时不写。纯函数。
  */
@@ -50,15 +50,15 @@ export function summaryFactsLine(sources: readonly SummaryFactsSource[]): { text
   const parts: string[] = [];
   let pending = 0;
   for (const s of sources) {
-    // 按段数（第 75 批第二轮评审 N3）：与预览里的角标枚数一致
+    // 按处数（第 77 批）：与预览里的上标枚数一致
     const { total, confirmed: ok } = factParaCounts(s.marks);
     if (total === 0) continue;
     const p = total - ok;
     pending += p;
     const counts = [ok ? `已确认 ${ok}` : "", p ? `未确认 ${p}` : ""].filter(Boolean).join(" · ");
     // 书名号后不再空格（“《民事起诉状》4 段”）
-    parts.push(`${s.name}${/》$/.test(s.name) ? "" : " "}${total} 段写到事项事实（${counts}）`);
+    parts.push(`${s.name}${/》$/.test(s.name) ? "" : " "}${total} 处写到事项事实（${counts}）`);
   }
   if (parts.length === 0) return null;
-  return { text: `摘要不带事实角标：${parts.join("；")}。逐段状态见右侧成果预览的角标${pending ? "；签发前请到事项“事实”里确认或改正" : ""}。`, warn: pending > 0 };
+  return { text: `摘要不带事实上标：${parts.join("；")}。逐处状态见右侧成果预览里事实右上角的上标${pending ? "；签发前请到事项“事实”里确认或改正" : ""}。`, warn: pending > 0 };
 }

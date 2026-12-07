@@ -1059,6 +1059,9 @@ function approvalInputSummary(tool: string, input: unknown): Record<string, stri
     case "Glob":
     case "Grep":
       return { ...pick("pattern", 200), ...pick("path") };
+    // 专业数据库检索（第 77 批）：确认卡要写明查谁、查什么——参数整体是小对象（主体至多 3 个、检索词至多 5 条），原样摘要
+    case "mcp__legal__research_start":
+      return { research: JSON.stringify(a).slice(0, 4000) };
     default:
       return null;
   }

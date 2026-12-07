@@ -30,6 +30,7 @@ const ALLOWED: Readonly<Record<string, string>> = Object.freeze({
   "packages/kap-host/src/main.ts": "安装上面的宿主出口为进程全局调度器",
   "packages/kernel/src/local-server.ts": "内核本机端点：只监听本机套接字/管道（与开发用回环端口），不发起外连",
   "packages/kernel/src/index.ts": "只有 node:http 的 Server 类型导入",
+  "packages/kernel/src/services/research-jobs.ts": "第 77 批专业数据库检索：node:http 只连出站闸门的本机套接字（socketPath，/m/<事项>/research），不直连检索服务或托管智能体",
   "packages/exec-wasm/src/supervisor.ts": "W 自检：在 --permission 下做一次 DNS 查询，确认失败（证明无网），不发起连接",
   // 渲染进程（阶段 5 W1 纳入扫描）
   "apps/desktop/src/api.ts": "只在 web 开发形态连本机开发桥（127.0.0.1:7720，带令牌与源校验）；桌面客户端经主进程 IPC，生产 CSP connect-src 'none'，主进程网络层拦截一切非本机请求",

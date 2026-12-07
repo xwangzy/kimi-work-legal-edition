@@ -309,11 +309,11 @@ test("复核页：两栏时预览栏停在视口里，框高随视口；单栏�
 test("答复摘要：写一句答复摘要全文与主文书里事项事实已确认 / 未确认几处、逐段见右侧预览角标；有未确认用提醒色；都没写到事实不写", () => {
   assert.equal(summaryFactsLine([]), null);
   assert.equal(summaryFactsLine([{ name: "答复摘要全文", marks: [] }, { name: "《民事起诉状》", marks: null }]), null, "都没有写到事项事实：不写");
-  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: FACTS }]), { text: "摘要不带事实角标：答复摘要全文 2 段写到事项事实（已确认 1 · 未确认 1）。逐段状态见右侧成果预览的角标；签发前请到事项“事实”里确认或改正。", warn: true });
-  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [FACTS[0]!] }]), { text: "摘要不带事实角标：答复摘要全文 1 段写到事项事实（已确认 1）。逐段状态见右侧成果预览的角标。", warn: false });
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: FACTS }]), { text: "摘要不带事实上标：答复摘要全文 2 处写到事项事实（已确认 1 · 未确认 1）。逐处状态见右侧成果预览里事实右上角的上标；签发前请到事项“事实”里确认或改正。", warn: true });
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [FACTS[0]!] }]), { text: "摘要不带事实上标：答复摘要全文 1 处写到事项事实（已确认 1）。逐处状态见右侧成果预览里事实右上角的上标。", warn: false });
   // 真实走查的情形：答复摘要全文没有一处挂上事实，角标都在主文书里——照样写，不因答复摘要为空就不写
-  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [] }, { name: "《民事起诉状》", marks: [FACTS[1]!, FACTS[1]!] }]), { text: "摘要不带事实角标：《民事起诉状》2 段写到事项事实（未确认 2）。逐段状态见右侧成果预览的角标；签发前请到事项“事实”里确认或改正。", warn: true });
-  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [FACTS[0]!] }, { name: "《民事起诉状》", marks: [FACTS[1]!] }])?.text, "摘要不带事实角标：答复摘要全文 1 段写到事项事实（已确认 1）；《民事起诉状》1 段写到事项事实（未确认 1）。逐段状态见右侧成果预览的角标；签发前请到事项“事实”里确认或改正。");
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [] }, { name: "《民事起诉状》", marks: [FACTS[1]!, FACTS[1]!] }]), { text: "摘要不带事实上标：《民事起诉状》2 处写到事项事实（未确认 2）。逐处状态见右侧成果预览里事实右上角的上标；签发前请到事项“事实”里确认或改正。", warn: true });
+  assert.deepEqual(summaryFactsLine([{ name: "答复摘要全文", marks: [FACTS[0]!] }, { name: "《民事起诉状》", marks: [FACTS[1]!] }])?.text, "摘要不带事实上标：答复摘要全文 1 处写到事项事实（已确认 1）；《民事起诉状》1 处写到事项事实（未确认 1）。逐处状态见右侧成果预览里事实右上角的上标；签发前请到事项“事实”里确认或改正。");
   const c = code("pages/RunView.tsx");
   assert.match(c, /marksOf\(replyId\), marksOf\(primaryId\)/, "答复摘要与主文书都取");
   assert.match(c, /\[terminal, replyId, primaryId, factsNonce\]/, "确认 / 驳回事实后重新取");

@@ -15,6 +15,8 @@ import { MatterTokenizer, type TokenEntry } from "@zr-legal/tokenizer";
 import { processChatPayload } from "./chat-payload.ts";
 import { FetchDenied, gateFetch, type AddressPolicy, type FetchLimits, type Resolver } from "./fetcher.ts";
 import { screenSearchQuery } from "./search-guard.ts";
+import { screenResearchRequest } from "./research-guard.ts";
+import { RESEARCH_JOB_RE } from "@zr-legal/research-contract";
 import { egressDigest, verifyApproval, type ApprovalCredential } from "./approval.ts";
 import { extractUsage } from "./usage.ts";
 import { checkUpstream, transportFailureReason, upstreamFetch, type TransportCheck } from "./tls-policy.ts";
@@ -45,7 +47,7 @@ export interface GateServerOptions {
 const MODEL_FIRST_BYTE_MS = 180_000;
 const MODEL_IDLE_MS = 120_000;
 
-const ROUTE = /^\/m\/([A-Za-z0-9_.-]{1,128})\/(v1\/chat\/completions|v1\/models|search|fetch)$/;
+const ROUTE = /^\/m\/([A-Za-z0-9_.-]{1,128})\/(v1\/chat\/completions|v1\/models|search|fetch|research)$/;
 /** 无事项问答（第 04 篇 §5.3：用户输入同样经出站闸门）：/q/<会话>/v1/chat/completions。 */
 const QA_ROUTE = /^\/q\/([A-Za-z0-9_.-]{1,128})\/v1\/chat\/completions$/;
 
@@ -462,6 +464,7 @@ export class EgressGateServer {
     if (req.method !== "POST") throw new GateError(405, "method_not_allowed", "只允许 POST");
     if (route === "v1/chat/completions") return this.handleModel(req, res, matterId);
     if (route === "search") return this.handleSearch(req, res, matterId);
+    if (route === "research") return this.handleResearch(req, res, matterId);
     return this.handleFetch(req, res, matterId);
   }
 
@@ -761,6 +764,99 @@ export class EgressGateServer {
     }
   }
 
+  /**
+   * 专业数据库检索（第 77 批，D-374/D-375）：只有内核自己调（任务令牌 scope egress:research，内核在律师确认了 research.start 之后签发）。
+   * op = start：结构化请求经 screenResearchRequest 逐项筛查，合格才以席位令牌发往检索代理（不带事项编号），先预写去向记录；
+   * op = poll / ack：按任务编号取结果 / 确认已取走（云端随即删除暂存）——不含任何事项内容，只在结束时记一条“取回结果”。
+   */
+  private async handleResearch(req: IncomingMessage, res: ServerResponse, matterId: string): Promise<void> {
+    const started = Date.now();
+    const requestId = `kwlr_${randomUUID()}`;
+    const ctx = await this.authorize(req, matterId, "research");
+    const base = { requestId, tenantId: ctx.tenantId, matterId, runId: ctx.runId, purpose: "research" as const, policyVersion: ctx.policyVersion, media: [] as string[], tokenized: {}, hostDecision: hostDecisionOf(req), toolCallId: toolCallOf(req) };
+    const raw = await readBody(req, 32 * 1024);
+    let body: { op?: unknown; request?: unknown; job_id?: unknown };
+    try {
+      body = JSON.parse(raw.toString("utf8")) as typeof body;
+    } catch {
+      throw new GateError(400, "body_not_json", "请求体不是 JSON");
+    }
+    const upstream = this.o.upstreams.search;
+    const target = upstream ? researchUrlOf(upstream.baseUrl) : null;
+    const op = body?.op;
+    if (op !== "start" && op !== "poll" && op !== "ack") throw new GateError(400, "research_op_invalid", "op 只能是 start / poll / ack");
+    let summary = "";
+    let sendBody: string | null = null;
+    let method = "GET";
+    let url = "";
+    if (op === "start") {
+      if (!ctx.runId) throw new GateError(403, "research_needs_run", "专业数据库检索只能在任务运行中、经律师确认后发起");
+      const v = screenResearchRequest(body.request, { dataLevel: ctx.dataLevel, basisComplete: ctx.basisComplete, tokenizer: this.tokenizerFor(ctx) });
+      if (v.decision === "deny") {
+        this.record({ ...base, destination: "none", destinationHost: null, outcome: "blocked", reason: v.reason, chars: 0, segments: 1, query: { original: "（专业数据库检索请求未通过筛查）", sent: null, decision: "deny" }, upstreamStatus: null, durationMs: Date.now() - started });
+        throw new GateError(403, v.reason, v.message);
+      }
+      summary = v.summary;
+      sendBody = JSON.stringify({ request: v.request });
+      method = "POST";
+      url = target ?? "";
+    } else {
+      const jobId = typeof body.job_id === "string" && RESEARCH_JOB_RE.test(body.job_id) ? body.job_id : null;
+      if (!jobId) throw new GateError(400, "research_job_invalid", "任务编号不对");
+      method = op === "ack" ? "DELETE" : "GET";
+      url = target ? `${target}/${jobId}` : "";
+    }
+    const blocked = (reason: string, status: number, message: string): never => {
+      if (op === "start") this.record({ ...base, destination: "none", destinationHost: null, outcome: "blocked", reason, chars: summary.length, segments: 1, query: { original: summary, sent: null, decision: "deny" }, upstreamStatus: null, durationMs: Date.now() - started });
+      throw new GateError(status, reason, message);
+    };
+    if (!upstream || !target) blocked("research_upstream_unavailable", 503, "专业数据库检索服务未配置");
+    if (!seatUsable(upstream!.seatToken)) blocked("seat_unavailable", 503, "这台电脑暂时没有取得 AI 使用授权（还没登录，或联网续期还没完成）：检索没有发出");
+    const tr = this.transport.search_service;
+    if (tr.check.state === "invalid") blocked(tr.check.reason ?? "upstream_tls_required", 503, withCode("检索服务的地址不是受保护的加密连接（或缺少内置的证书钉住）：检索未发出", tr.check.reason ?? "upstream_tls_required"));
+    const host = hostOf(upstream!.baseUrl);
+    if (op === "start") this.record({ ...base, phase: "start", destination: "research_service", destinationHost: host, outcome: "sent", reason: null, chars: summary.length, segments: 1, query: { original: summary, sent: summary, decision: "pass" }, upstreamStatus: null, durationMs: 0 });
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 60_000);
+    let status: number | null = null;
+    try {
+      const r = await tr.fetch(url, {
+        method,
+        headers: { authorization: `Bearer ${upstream!.seatToken}`, "x-kwl-request-id": requestId, ...(sendBody ? { "content-type": "application/json" } : {}) },
+        ...(sendBody ? { body: sendBody } : {}),
+        signal: ac.signal,
+        redirect: "error",
+      });
+      status = r.status;
+      // 结果含原始数据文件（base64），上限 12 MiB
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.byteLength > 12 * 1024 * 1024) throw new GateError(502, "research_response_too_large", "检索结果过大");
+      if (op === "start") {
+        this.record({ ...base, phase: "end", destination: "research_service", destinationHost: host, outcome: r.ok ? "sent" : "failed", reason: r.ok ? null : `upstream_${r.status}`, chars: summary.length, segments: 1, query: { original: summary, sent: summary, decision: "pass" }, upstreamStatus: status, durationMs: Date.now() - started });
+      } else if (op === "poll" && r.ok) {
+        // 结束时记一条“取回结果”（运行中轮询不记）：结果是公开数据库的数据，进本机事项账本
+        try {
+          const st = (JSON.parse(buf.toString("utf8")) as { status?: unknown }).status;
+          if (st === "done" || st === "failed" || st === "cancelled") {
+            this.record({ ...base, destination: "research_service", destinationHost: host, outcome: st === "done" ? "sent" : "failed", reason: `research_${String(st)}`, chars: 0, segments: 0, upstreamStatus: status, durationMs: Date.now() - started });
+          }
+        } catch {
+          /* 非 JSON：照原样交回，由内核报错 */
+        }
+      }
+      res.writeHead(r.status, { "content-type": "application/json; charset=utf-8" });
+      res.end(buf);
+    } catch (e) {
+      if (e instanceof GateError) throw e;
+      const why = transportFailureReason(e, ac.signal.aborted);
+      if (op === "start") this.record({ ...base, phase: "end", destination: "research_service", destinationHost: host, outcome: "failed", reason: why, chars: summary.length, segments: 1, query: { original: summary, sent: summary, decision: "pass" }, upstreamStatus: status, durationMs: Date.now() - started });
+      if (why === "tls_pin_mismatch" || why === "tls_verify_failed") throw new GateError(502, why, withCode("检索服务的证书校验未通过（可能存在网络拦截），检索已中断", why));
+      throw new GateError(502, "research_upstream_unreachable", "专业数据库检索服务不可达");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async handleFetch(req: IncomingMessage, res: ServerResponse, matterId: string): Promise<void> {
     const started = Date.now();
     const requestId = `kwlf_${randomUUID()}`;
@@ -840,6 +936,17 @@ function hostDecisionOf(req: IncomingMessage): string | null {
 function toolCallOf(req: IncomingMessage): string | null {
   const v = req.headers["x-kwl-tool-call"];
   return typeof v === "string" && /^[A-Za-z0-9_:.-]{1,128}$/.test(v) ? v : null;
+}
+
+/** 检索服务地址 → 检索代理的任务地址（同一主机与端口；`…/search` 或 `…/v1/search` 换成 `…/v1/research/jobs`）。 */
+export function researchUrlOf(searchUrl: string): string | null {
+  try {
+    const u = new URL(searchUrl);
+    const prefix = u.pathname.replace(/\/+$/, "").replace(/\/(v1\/)?search$/, "");
+    return `${u.origin}${prefix}/v1/research/jobs`;
+  } catch {
+    return null;
+  }
 }
 
 function hostOf(u: string): string | null {

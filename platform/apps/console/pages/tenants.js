@@ -1400,8 +1400,42 @@ function controlsPanel(t, reload, d = {}) {
           h("div", { class: "btn-row" }, can("quota.cap") && t.status !== "terminated" ? btn(t.cap_pct ? "调低上限…" : "代设上限…", setCap, { size: "sm" }) : null, platformSet && can("quota.cap") && t.status !== "terminated" ? btn("取消上限…", clearCap, { size: "sm", kind: "danger" }) : null, can("quota.cap") ? null : h("span", { class: "muted small" }, needs("quota.cap"))),
         );
       })(d.usage?.cap_set_by),
+      researchRow(t, reload),
       settingRow("要求账号登录", t.accounts_required ? "已开：电脑须有有效登录才能用 AI；退出登录、停用账号、移除电脑约 15 秒内生效。" : "未开（旧租户）：电脑凭证书即可用 AI，不看登录。", h("div", { class: "btn-row" }, btn(t.accounts_required ? "不再要求…" : "要求账号登录…", toggleLogin, { size: "sm", kind: t.accounts_required ? "danger" : undefined, disabled: !can("tenant.manage"), title: needs("tenant.manage") }))),
     ),
+  );
+}
+/**
+ * 第 77 批（D-377）：专业数据库检索（月之暗面托管 Agent + 天眼查、华宇元典官方插件）按客户开通，缺省关闭。
+ * PUT /v1/ops/tenants/{tid}/research（tenant.manage，危险操作要复核，记入操作记录）；旧云端没有 research 字段时不出这一行。
+ * 北大法宝、威科先行要律所自备账号（尚未接入），这里不给选项——不让运营开出用不了的数据源。
+ */
+const RESEARCH_SOURCE_LABEL = { tianyancha: "天眼查（企业工商、司法风险）", yuandian_law: "华宇元典（法规、案例）" };
+function researchRow(t, reload) {
+  const rs = t.research;
+  if (!rs || typeof rs.enabled !== "boolean") return null;
+  const on = rs.enabled;
+  const names = (rs.sources ?? []).map((x) => RESEARCH_SOURCE_LABEL[x]?.replace(/（.*$/, "") ?? x).join("、");
+  const edit = async () => {
+    const r = await confirmAction({
+      title: on ? `调整 ${customerName(t)} 的专业数据库检索` : `为 ${customerName(t)} 开通专业数据库检索`,
+      danger: true,
+      lead: h("p", {}, "律师在客户端逐次确认后，由月之暗面托管智能体 调用官方数据库插件查询；查询的企业名称与法规、案例检索词会发给数据库。"),
+      fields: [
+        { name: "enabled", type: "checkbox", label: "开通", value: true },
+        ...Object.entries(RESEARCH_SOURCE_LABEL).map(([k, label]) => ({ name: `src_${k}`, type: "checkbox", label, value: on ? (rs.sources ?? []).includes(k) : true })),
+      ],
+      consequences: ["约 15 秒内生效：律师下一次发起检索时按新设置放行或拒绝；", "按次计费：AI 用量 + 数据库调用（天眼查每次 ¥0.02、华宇元典每次 ¥0.08），乘本客户的加价系数计入账单；", "需要复核身份，并记入操作记录。"],
+      validate: (v) => (v.enabled && !Object.keys(RESEARCH_SOURCE_LABEL).some((k) => v[`src_${k}`]) ? "开通时至少选一个数据源" : null),
+      confirmLabel: "保存",
+      run: (v) => api.put(`${api.T(t.tid)}/research`, { enabled: !!v.enabled, sources: Object.keys(RESEARCH_SOURCE_LABEL).filter((k) => v[`src_${k}`]) }),
+    });
+    if (r) (toast("已保存"), reload());
+  };
+  return settingRow(
+    "专业数据库检索",
+    on ? `已开通：${names || "（未选数据源）"}。律师逐次确认后查询，结果只存在律师电脑上；“未检出”不等于没有风险。` : "未开通（缺省）：律师端的“专业数据库检索”不可用。开通后按次计费。",
+    h("div", { class: "btn-row" }, btn(on ? "调整…" : "开通…", edit, { size: "sm", disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") })),
   );
 }
 /**
@@ -1650,6 +1684,8 @@ const ACTION_LABEL = {
   "tenant.enroll_root": "完成律所开通",
   "tenant.internal": "标为 / 取消内部客户",
   "tenant.internal_set": "标为 / 取消内部客户",
+  "tenant.research_set": "设置专业数据库检索",
+  "tenant.research_read": "查看专业数据库检索设置",
   "connector.remove": "移除连接器",
   "draft.create": "新建草稿",
   "anon_summary.update": "更新匿名统计",

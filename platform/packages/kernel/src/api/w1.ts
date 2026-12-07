@@ -62,6 +62,7 @@ export function createW1Api(d: W1Deps): Record<string, Handler> {
       dataLevel: pol.dataLevel,
       ...(endpoint ? { modelEndpoint: endpoint } : {}),
       budget: pol.budget,
+      ...(d.tokens ? { restore: (t: string) => d.tokens!.restore(matterId, t).text } : {}),
       screenSearch: (query: string, variant?: "original" | "generalized") => {
         if (!tz) return { decision: "deny" as const, reason: "tokenizer_unavailable" };
         const v = screenSearchQuery(query, { dataLevel: pol.dataLevel, basisComplete: pol.basisComplete, preauthorizedGeneralize: false, tokenizer: tz, ...(variant ? { confirmed: variant } : {}) });

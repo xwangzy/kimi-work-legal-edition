@@ -1,0 +1,65 @@
+/**
+ * 第 77 批（D-374/D-375）：专业数据库检索的确认卡与任务能力。
+ * - 真实联调发现：工具参数里没有版本号（内核执行时补 v: 1），确认卡却按原样校验，合格请求被显示成“请求不完整”——卡片与执行同一口径；
+ * - 真实联调发现：开放任务的派生能力只有 read / write_draft，research.start（network）在端点被拒——开放任务加 network，问答档仍只读。
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildApprovalCard, type PendingApproval } from "../src/services/interaction-cards.ts";
+import { runCapabilities } from "../src/identity.ts";
+
+const ctx = { dataLevel: "L2", budget: { maxToolCalls: 100, maxSubagents: 3 }, screenSearch: () => ({ decision: "pass" as const }) };
+const base: PendingApproval = {
+  approval_id: "ap",
+  tool: "mcp__legal__research_start",
+  object_hash: "h",
+  nonce: "n",
+  expires_at: "2099-01-01T00:00:00.000Z",
+  reason: "cross_boundary_network",
+  cross_boundary: "③连接器写入或按次计费",
+  scope_options: ["once"],
+};
+const card = (args: unknown, extra: Record<string, unknown> = {}) => buildApprovalCard({ ...base, input: { research: JSON.stringify(args) } } as PendingApproval, { ...ctx, ...extra }).card;
+
+test("工具参数（不带版本号）→ 卡片写查谁、查什么、发到哪、怎么计费；只给“仅这一次”", () => {
+  const c = card({ purpose: "due_diligence", subjects: [{ name: "宁德时代新能源科技股份有限公司" }], checks: ["profile", "litigation", "enforcement"] });
+  assert.equal(c.kind, "connector");
+  assert.match(c.title, /^专业数据库检索：.*宁德时代新能源科技股份有限公司/);
+  assert.doesNotMatch(c.title, /请求不完整/);
+  assert.match(c.destination, /中软检索服务 → 月之暗面托管智能体 → 天眼查（不带是哪个事项/);
+  assert.match(c.cost ?? "", /天眼查约 4 次（每次 ¥0\.02）/);
+  assert.deepEqual(c.scope_options, ["once"]);
+  assert.match(c.why_detail ?? "", /“未检出”只说明该库在该接口下没有记录，不等于没有风险/);
+});
+
+test("法规检索词 → 华宇元典；计费按检索词数估算", () => {
+  const c = card({ purpose: "legal_research", law_queries: ["股东未届出资期限转让股权后的出资责任"] });
+  assert.match(c.destination, /华宇元典/);
+  assert.match(c.cost ?? "", /华宇元典约 2 次（每次 ¥0\.08）/);
+});
+
+test("D-375：自然人作查询主体、多余字段、解析不了的参数 → 卡片写明不合格、不会发出", () => {
+  for (const bad of [{ purpose: "due_diligence", subjects: [{ name: "张三" }], checks: ["profile"] }, { purpose: "due_diligence", subjects: [{ name: "甲科技有限公司" }], checks: ["profile"], extra: 1 }]) {
+    const c = card(bad);
+    assert.equal(c.title, "专业数据库检索（请求不完整）", JSON.stringify(bad));
+    assert.match(c.destination, /不会发出/);
+  }
+  const broken = buildApprovalCard({ ...base, input: { research: "{" } } as PendingApproval, ctx).card;
+  assert.equal(broken.title, "专业数据库检索（请求不完整）");
+});
+
+test("代号还原只在卡片显示（本机）：标题与详情写真名", () => {
+  const c = card({ purpose: "due_diligence", subjects: [{ name: "〔企业·A1〕" }], checks: ["profile"] }, { restore: (t: string) => t.replace("〔企业·A1〕", "甲科技有限公司") });
+  // 与执行同一口径：主体名称先还原再校验（tools/research.ts 同经 requestFromToolArgs）
+  assert.match(c.title, /^专业数据库检索：.*甲科技有限公司/);
+  assert.match(c.preview?.detail ?? "", /甲科技有限公司/);
+  // 没有还原能力时，代号形态不是带组织后缀的名称 → 不合格
+  assert.equal(card({ purpose: "due_diligence", subjects: [{ name: "〔企业·A1〕" }], checks: ["profile"] }).title, "专业数据库检索（请求不完整）");
+});
+
+test("任务能力：开放任务含 network（只有 research.start 属此类）；问答档只读；其他场景不含", () => {
+  assert.deepEqual(runCapabilities("a1.agent_task").fx, ["read", "write_draft", "network"]);
+  assert.deepEqual(runCapabilities("a1.agent_task", "chat").fx, ["read"]);
+  assert.ok(!runCapabilities("a1.drafting").fx.includes("network"));
+  assert.ok(!runCapabilities("unknown").fx.includes("network"));
+});

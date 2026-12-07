@@ -48,6 +48,10 @@ export const LEGAL_MCP_TOOLS = [
   "evidence.rules_check",
   // 2026-11-25 第 65 批（D-279）：诉讼成本与回收测算（情景并列、不给概率；确定性，可直接成表）
   "calc.litigation_budget",
+  // 2026-12-07 第 77 批（D-374）：专业数据库检索（发起须律师逐次确认、取结果只读、检索记录成表）
+  "research.start",
+  "research.result",
+  "research.record_table",
 ] as const;
 
 export type LegalMcpToolName = (typeof LEGAL_MCP_TOOLS)[number];

@@ -1377,17 +1377,16 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .cite-tone-gray { color: var(--text-secondary); }
 .cite-tone-confirmed { color: var(--cite-lawyer-confirmed); }
 .cite-tone-ack { color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--r-xs); }
-/* 第 75 批（D-332）：事实确认状态角标——事实所在段落右上角一枚（Markdown 预览；框架内 Word 预览见 lib/safe-preview.ts）；
-   日期只加细虚下划线表示对上的位置。角标浮在段落右上角首行，不压正文；不可选中，复制正文时不带走 */
-.fact-badge { float: right; margin: 2px 0 4px var(--sp-3); padding: 0 6px; border-radius: var(--r-xs); border: 1px solid; font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 18px; letter-spacing: 0; text-indent: 0; white-space: nowrap; cursor: help; user-select: none; }
-.fact-badge-confirmed { color: var(--fact-confirmed-text); background: var(--fact-confirmed-bg); border-color: var(--fact-confirmed-border); }
-.fact-badge-proposed { color: var(--fact-proposed-text); background: var(--fact-proposed-bg); border-color: var(--fact-proposed-border); }
-.fact-badge-rejected { color: var(--text-secondary); background: var(--bg-muted); border-color: var(--border-subtle); }
-.fact-body > .fact-badge { margin-top: 1px; }
+/* 第 77 批（恢复事实上标）：事实确认状态是紧跟事实右上角的彩色上标“已确认 / 未确认”——无边框、无底色、无容器，不拆段落、
+   不改行高（line-height: 0 防止上标把所在行撑高）；不可选中，复制正文时不带走；打印不出。框架内 Word 预览见 lib/safe-preview.ts */
+.fact-sup { font-size: var(--fs-xs); font-weight: var(--fw-strong); line-height: 0; vertical-align: super; margin-left: 1px; letter-spacing: 0; text-indent: 0; white-space: nowrap; cursor: help; user-select: none; -webkit-user-select: none; }
+.fact-sup-confirmed { color: var(--fact-confirmed-text); }
+.fact-sup-proposed { color: var(--fact-proposed-text); }
+.fact-sup-rejected { color: var(--text-secondary); }
+@media print { .fact-sup { display: none; } }
 .fact-at { text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .fact-at-proposed { text-decoration-color: var(--fact-proposed-underline); }
 .fact-at-confirmed { text-decoration-color: var(--fact-confirmed-border); }
-.md li.fact-block::after, .md td.fact-block::after { content: ""; display: block; clear: both; }
 .claims { display: flex; flex-direction: column; gap: var(--sp-3); }
 .claims-summary { font-size: var(--fs-caption); color: var(--text-secondary); }
 .claim { border: 1px solid var(--border-subtle); border-radius: var(--radius-card); padding: var(--sp-2) var(--sp-3); background: var(--bg-surface); }
@@ -1698,6 +1697,13 @@ table.data.visibility-table th:first-child, table.data.visibility-table td:first
 .dl-task-meta { font-size: var(--fs-caption); color: var(--text-secondary); }
 .dl-task-actions { margin-left: auto; display: inline-flex; gap: var(--sp-3); font-size: var(--fs-caption); }
 .dl-rows { display: flex; flex-direction: column; }
+/* 第 77 批：专业数据库检索任务（成果页顶部） */
+.rs-job { align-items: flex-start; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+.rs-job-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rs-job-summary { font-size: var(--fs-body); overflow-wrap: anywhere; }
+.rs-status { font-weight: var(--fw-medium); }
+.rs-running, .rs-queued { color: var(--accent-text); }
+.rs-failed { color: var(--status-danger-text); }
 .dl-row { display: flex; align-items: center; gap: var(--sp-3); min-height: 56px; padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border-subtle); cursor: pointer; }
 .dl-rows > .dl-row:first-child { border-top: 0; }
 .dl-row:hover { background: var(--bg-hover-soft); }

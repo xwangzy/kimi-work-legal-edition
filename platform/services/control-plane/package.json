@@ -11,6 +11,7 @@
     "@zr-legal/firm-trust": "*",
     "@zr-legal/keys": "*",
     "@zr-legal/ops-auth": "*",
+    "@zr-legal/research-contract": "*",
     "@zr-legal/seat-token": "*"
   }
 }

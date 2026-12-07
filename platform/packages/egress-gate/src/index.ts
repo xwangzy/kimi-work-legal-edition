@@ -18,3 +18,4 @@ export { notifyRelayAllowed, relayNotify, type NotifyRelayRequest, type NotifyRe
 export { shareRelayAllowed, relayShare, deleteStatementShape, RELAY_CHUNK_MAX_BYTES, RELAY_STATEMENT_MAX, type ShareRelayRequest, type ShareRelayResult } from "./share-relay.ts";
 export { canonicalCredential, egressDigest, verifyApproval, type ApprovalCredential, type ApprovalExpectation, type ApprovalPurpose, type SignedApproval } from "./approval.ts";
 export { pinPrefix, probeFailureClass, probeOne, probeUpstreams, PROBE_UPSTREAMS, type ProbeClass, type ProbeItem, type ProbeUpstream } from "./probe.ts";
+export { screenResearchRequest, type ResearchVerdict } from "./research-guard.ts";

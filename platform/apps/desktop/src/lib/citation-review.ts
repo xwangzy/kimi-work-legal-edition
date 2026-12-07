@@ -203,16 +203,12 @@ export interface FactMarkView {
 }
 
 /**
- * 事实角标按段计数（第 75 批第二轮评审 N3）：预览每段只画一枚角标，汇总原来按“处”（日期出现次数）数，
- * 律师看到 7 枚角标、汇总却写“8 处”。同段各处状态相同，按段去重；旧内核没有 para 时每处当一段。纯函数。
+ * 事实上标计数（第 77 批）：预览里每处事实各有一枚上标，汇总按处数，与律师看到的上标枚数一致。纯函数。
+ * （第 75 批曾按段计数、每段一枚角标；用户要求恢复逐处上标后改回按处。）
  */
 export function factParaCounts(marks: readonly FactMarkView[] | null | undefined): { total: number; confirmed: number } {
-  const seen = new Map<string, FactMarkView["status"]>();
-  (marks ?? []).forEach((m, i) => {
-    const k = typeof m.para === "number" ? `p${m.para}` : `i${i}`;
-    if (!seen.has(k) || m.status !== "confirmed") seen.set(k, m.status);
-  });
-  const all = [...seen.values()];
+  // 第 77 批（恢复事实上标）：每处事实各有一枚上标——按处数（与预览里的上标枚数一致），不再按段合并
+  const all = (marks ?? []).map((m) => m.status);
   return { total: all.length, confirmed: all.filter((s) => s === "confirmed").length };
 }
 
@@ -224,8 +220,8 @@ export function factConfirmNote(f: Pick<FactMarkView["facts"][number], "status" 
 
 /**
  * 事实角标：对上律师已确认的事实为“已确认事实”（律师已确认色），只对上 AI 提交、还没确认的为“未确认事实”（待判色）。
- * 第 75 批（D-332）：角标改标在事实所在段落的右上角（lib/safe-preview.ts、components/Markdown.tsx 按段汇总）；
- * 这里的 title 只是“这一处写的事实”一行（原句、谁确认、出处），含义说明由段落角标统一加在最前面。
+ * 第 77 批：每处事实紧跟一枚彩色上标“已确认 / 未确认”（lib/safe-preview.ts、components/Markdown.tsx）；
+ * 这里的 title 只是“这一处写的事实”一行（原句、谁确认、出处），含义说明由上标（factSupOf）加在最前面。
  */
 export function previewFactMarks(marks: readonly FactMarkView[] | null | undefined, plain: (t: string) => string = (t) => t): import("./safe-preview.ts").PreviewCite[] {
   return (marks ?? []).map((m) => ({
@@ -250,9 +246,9 @@ export function unmatchedLines(unmatched: readonly string[] | null | undefined):
   return (unmatched ?? []).map((u) => `· 段内“${u}”不在已确认的事实里（可能是推算或尚未核对的内容）：属实的话，到事项“事实”里补上或改正后确认`);
 }
 
-/** 事实角标的一行汇总：“文中 4 段写到事项事实：已确认 3 · 未确认 1”（按段数，与预览里的角标枚数一致）；没有时为空。 */
+/** 事实上标的一行汇总：“文中 4 处写到事项事实：已确认 3 · 未确认 1”（按处数，与预览里的上标枚数一致）；没有时为空。 */
 export function factMarksSummary(marks: readonly FactMarkView[] | null | undefined): string {
   const { total, confirmed: ok } = factParaCounts(marks);
   if (total === 0) return "";
-  return `文中 ${total} 段写到事项事实：${[ok ? `已确认 ${ok}` : "", total - ok ? `未确认 ${total - ok}` : ""].filter(Boolean).join(" · ")}`;
+  return `文中 ${total} 处写到事项事实：${[ok ? `已确认 ${ok}` : "", total - ok ? `未确认 ${total - ok}` : ""].filter(Boolean).join(" · ")}`;
 }

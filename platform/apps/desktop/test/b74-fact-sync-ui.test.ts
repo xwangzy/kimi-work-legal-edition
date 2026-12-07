@@ -33,7 +33,7 @@ test("事实角标：同事确认的写“某某确认”，本人确认的与�
   assert.match(p[0]!.title, /买方签收全部货物（周时雨确认）\n  出处《对账确认书\.txt》/);
   assert.match(p[1]!.title, /卖方发出催款函（未确认）/);
   assert.doesNotMatch(p[2]!.title, /确认）/, "本人确认的不另写");
-  assert.equal(factMarksSummary(MARKS), "文中 3 段写到事项事实：已确认 2 · 未确认 1");
+  assert.equal(factMarksSummary(MARKS), "文中 3 处写到事项事实：已确认 2 · 未确认 1");
 });
 
 test("复核页的事实角标与汇总都来自内核 artifacts.citations（同事电脑上同一份成果、同一套事实）", () => {

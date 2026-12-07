@@ -68,6 +68,10 @@ export const FaultCode = {
   teamScopeConflict: "team_scope_conflict",
   /** 第 74 批安全修复 FX2（SR-P3-5，D-324“无缺省”）：新设为团队共享（新建或转换）时没有同时给共享依据。 */
   shareBasisRequired: "share_basis_required",
+  /** 第 77 批：专业数据库检索没能发出或被拒（detail.code 为云端或闸门的原因代码）。 */
+  researchUnavailable: "research_unavailable",
+  /** 第 77 批：本事项在途的检索任务已到上限。 */
+  researchBusy: "research_busy",
   // 通用
   validation: "validation",
   notFound: "not_found",

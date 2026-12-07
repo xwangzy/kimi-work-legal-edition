@@ -191,6 +191,8 @@ export interface QuotaView {
   by_member?: { uid: string | null; name: string | null; used: number; used_ratio_of_firm: number; requests: number }[];
   boosts?: { at: string; pct: number }[];
   unreconciled_leases?: number;
+  /** 第 77 批（D-377）：本所开通的专业数据库（空 = 未开通）；旧控制面没有这一段。 */
+  research?: { sources: string[] };
   /**
    * 第 66 批（V40）：个人口径——真正卡住“我”的那一项（额度、律所上限、频率窗口、个人上限四者最小）。limited_by = 正在卡住的那项（null = 都没卡）；
    * 旧控制面没有这一段（界面回退到 own）。

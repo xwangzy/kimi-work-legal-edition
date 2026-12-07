@@ -75,7 +75,7 @@ const SHEET_STYLE = "html{background:#efedea;}body{margin:0;background:transpare
 const SHEET_DARK_STYLE = "html{color-scheme:dark;background:#161514;}body{color:#a9a59f;}@media print{html{color-scheme:light;background:none;}body{color:#0e1219;}}";
 
 /** 预览框架的基础样式（框架内取不到本页令牌：颜色值手抄自 tokens.css 的 --p-ink、--p-white、--p-blue-600，style-tokens.test.ts 核对相等）。 */
-const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;} .kwl-fact-at{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;} .kwl-fact-at-proposed{text-decoration-color:#f79009;} .kwl-fact-at-confirmed{text-decoration-color:#d9d6fe;} .kwl-fact-badge{float:right;margin:2px 0 4px 12px;padding:0 6px;border-radius:4px;border:1px solid;font:500 11px/18px -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;letter-spacing:0;text-indent:0;white-space:nowrap;cursor:help;user-select:none;-webkit-user-select:none;} .kwl-fact-badge-row{float:right;width:100%;display:flex;justify-content:flex-end;margin:0 0 2px;text-indent:0;} .kwl-fact-badge-row>.kwl-fact-badge{float:none;margin:0;} .kwl-fact-badge-confirmed{color:#5925dc;background:#f4f3ff;border-color:#d9d6fe;} .kwl-fact-badge-proposed{color:#b54708;background:#fffaeb;border-color:#fedf89;} @media print{.kwl-fact-badge,.kwl-fact-badge-row{display:none;}.kwl-fact-at{text-decoration:none;}}";
+const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;} .kwl-fact-at{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;} .kwl-fact-at-proposed{text-decoration-color:#f79009;} .kwl-fact-at-confirmed{text-decoration-color:#d9d6fe;} .kwl-fact-sup{font:600 0.75em/0 -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;vertical-align:super;margin-left:1px;letter-spacing:0;text-indent:0;white-space:nowrap;cursor:help;user-select:none;-webkit-user-select:none;} .kwl-fact-sup-confirmed{color:#5925dc;} .kwl-fact-sup-proposed{color:#b54708;} @media print{.kwl-fact-sup{display:none;}.kwl-fact-at{text-decoration:none;}}";
 
 /** 成果预览里的引用角标（v9.4 第 20 批 C-03）：raw 第 n 次出现处加角标，颜色取三层里最弱的一层，悬停（title）看三层状态与原文。 */
 export interface PreviewCite {
@@ -99,24 +99,17 @@ export const FACT_BADGE: Readonly<Record<"confirmed" | "proposed", { label: stri
 };
 
 /**
- * 段落角标的悬停开头（第 75 批复评 P0）：说的是“本段”——段内写到的事实都经律师确认、且没有已确认事实里没有的具体内容，才是“已确认事实”。
- * 单条事实的角标（事项“事实”页）仍用 FACT_BADGE 的含义。
+ * 第 77 批（恢复事实上标）：单处事实的上标——紧跟事实右上角的彩色文字“已确认 / 未确认”（无边框、无底色、不拆段落）。
+ * 悬停先写这一处的含义（已确认不代表证据充分、也不是法律判断；未确认含“写了已确认事实里没有的内容”），再写对上的事实。纯函数。
  */
-export const FACT_BLOCK_MEANING: Readonly<Record<"confirmed" | "proposed", string>> = {
-  confirmed: "已确认事实：本段写到的事实，律师都已在事项“事实”里核对、确认属实。不代表证据已经充分，也不是法律判断。",
-  proposed: "未确认事实：本段写到的事实有律师还没确认的，或写了已确认事实里没有的内容（如推算出的日期、金额）。签发前请到事项“事实”里确认或改正。",
+export const FACT_SUP_LABEL: Readonly<Record<"confirmed" | "proposed", string>> = { confirmed: "已确认", proposed: "未确认" };
+export const FACT_SUP_MEANING: Readonly<Record<"confirmed" | "proposed", string>> = {
+  confirmed: "已确认：这处写到的事实，律师已在事项“事实”里核对、确认属实。不代表证据已经充分，也不是法律判断。",
+  proposed: "未确认：这处写到的事实律师还没确认，或写了已确认事实里没有的内容（如推算出的日期、金额）。签发前请到事项“事实”里确认或改正。",
 };
-
-/** 段落里出现的事实标记合成一枚角标：任一未确认即“未确认”；悬停先写本段的含义，再逐条列事实。纯函数。 */
-export function factBadgeOf(items: readonly { fact: "confirmed" | "proposed"; title: string }[]): { status: "confirmed" | "proposed"; label: string; title: string } | null {
-  if (items.length === 0) return null;
-  const status = items.some((i) => i.fact === "proposed") ? "proposed" : "confirmed";
-  const lines = [...new Set(items.map((i) => i.title))];
-  return { status, label: FACT_BADGE[status].label, title: [FACT_BLOCK_MEANING[status], ...lines].join("\n") };
+export function factSupOf(fact: "confirmed" | "proposed", title: string): { label: string; title: string; aria: string } {
+  return { label: FACT_SUP_LABEL[fact], title: [FACT_SUP_MEANING[fact], title].filter(Boolean).join("\n"), aria: FACT_BADGE[fact].label };
 }
-
-/** 事实所在的“内容区域”：最近的段落级元素（段落、列表项、表格单元格、引用、标题）。 */
-const FACT_BLOCK = "p,li,td,th,blockquote,dd,dt,h1,h2,h3,h4,h5,h6";
 
 /**
  * 把内核的 Excel 预览拆成一张张工作表（V41 第 67 批：隔离框架不执行脚本，表签只能放在框架外，一次只给框架一张表）。
@@ -202,12 +195,10 @@ export function buildPreviewDoc(html: string, tokenMap?: Map<string, string | nu
     const nodes: Text[] = [];
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
-    // 第 75 批（D-332）：事实按段落汇总，最后给每段加一枚右上角角标
-    const factBlocks = new Map<Element, { fact: "confirmed" | "proposed"; title: string }[]>();
+    // 第 77 批：事实处紧跟一枚彩色上标（已确认 / 未确认），不按段落加角标、不改段落结构
     for (const node of nodes) {
       const text = node.nodeValue ?? "";
       if (!raws.some((r) => text.includes(r))) continue;
-      const block = node.parentElement?.closest(FACT_BLOCK) ?? null;
       const frag = doc.createDocumentFragment();
       let last = 0;
       for (const h of scanMarks(text, raws, seen)) {
@@ -218,7 +209,13 @@ export function buildPreviewDoc(html: string, tokenMap?: Map<string, string | nu
           at.className = `kwl-fact-at kwl-fact-at-${c.fact}`;
           at.textContent = text.slice(h.start, h.end);
           frag.append(at);
-          if (block) factBlocks.set(block, [...(factBlocks.get(block) ?? []), { fact: c.fact, title: c.title }]);
+          const fs = factSupOf(c.fact, c.title);
+          const sup = doc.createElement("sup");
+          sup.className = `kwl-fact-sup kwl-fact-sup-${c.fact}`;
+          sup.title = fs.title;
+          sup.setAttribute("aria-label", fs.aria);
+          sup.textContent = fs.label;
+          frag.append(sup);
           last = h.end;
           continue;
         }
@@ -234,23 +231,6 @@ export function buildPreviewDoc(html: string, tokenMap?: Map<string, string | nu
       }
       frag.append(doc.createTextNode(text.slice(last)));
       node.replaceWith(frag);
-    }
-    for (const [block, items] of factBlocks) {
-      const b = factBadgeOf(items);
-      if (!b) continue;
-      const badge = doc.createElement("span");
-      badge.className = `kwl-fact-badge kwl-fact-badge-${b.status}`;
-      badge.title = b.title;
-      badge.textContent = b.label;
-      block.classList.add("kwl-fact-block", `kwl-fact-${b.status}`);
-      // 第二轮评审 N9：两端对齐的段落里，右浮的角标让首行变短、被撑开（“2026 年 6 月 10 日， 被 告 回 函”）——这类段落角标单独占一行、放在段落右上角。
-      // 用整行宽的浮动行（不是块级子元素）：浮动不算段落的首行，正文首行缩进照旧
-      if (/text-align\s*:\s*justify/i.test(block.getAttribute("style") ?? "")) {
-        const row = doc.createElement("span");
-        row.className = "kwl-fact-badge-row";
-        row.append(badge);
-        block.prepend(row);
-      } else block.prepend(badge);
     }
   }
   const inner = doc.body?.innerHTML ?? "";

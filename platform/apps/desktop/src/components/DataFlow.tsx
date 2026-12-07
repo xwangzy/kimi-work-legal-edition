@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { api, type EgressRecord, type EgressSummary } from "../api.ts";
-import { DEST_LABELS, fmtTime, fmtWhen } from "../lib/labels.ts";
+import { destLabelOf, fmtTime, fmtWhen } from "../lib/labels.ts";
 import { tokens as renderTokens } from "./Markdown.tsx";
 
 export function DataFlowCard({ runId, tokenMap, refreshKey }: { runId: string; tokenMap?: Map<string, string | null>; refreshKey?: unknown }) {
@@ -71,7 +71,7 @@ export function DataFlowCard({ runId, tokenMap, refreshKey }: { runId: string; t
             return (
               <div key={r.record_id} className={`df-rec df-${r.outcome ?? "sent"}`}>
                 <div className="df-rec-head">
-                  <b>{DEST_LABELS[r.destination_kind] ?? r.destination_kind}</b>
+                  <b>{destLabelOf(r)}</b>
                   <span className="muted" title={fmtTime(r.created_at)}>{fmtWhen(r.created_at)} · {r.foreign && (r.outcome === "unknown" || r.completed === 0) ? "以同事电脑为准" : outcomeLabel(r.outcome)}</span>
                 </div>
                 {note.purpose === "model" && (

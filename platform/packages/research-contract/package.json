@@ -1,0 +1,10 @@
+{
+  "name": "@zr-legal/research-contract",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "专业数据库检索契约（第 77 批，D-374）：律师端内核、出站闸门与云端检索代理共用的请求/结果结构、校验、检索模板与计价常数；无依赖",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

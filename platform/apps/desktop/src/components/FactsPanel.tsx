@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { api, type FactRow } from "../api.ts";
 import { FACTS_NOTE, factCounts, factRef, factSourceText, sortFactsByDate } from "../lib/facts.ts";
-import { FACT_BADGE } from "../lib/safe-preview.ts";
+import { FACT_BADGE, FACT_SUP_LABEL } from "../lib/safe-preview.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { restoreTokens } from "../lib/tokens.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
@@ -23,8 +23,8 @@ import { tokens } from "./Markdown.tsx";
 type Show = "proposed" | "confirmed" | "rejected";
 /** 事实状态角标（第 75 批 D-332）：已确认 / 未确认的含义与成果预览一致（lib/safe-preview.ts FACT_BADGE）；驳回的写“已驳回”。 */
 const FACT_STATE: Readonly<Record<Show, { label: string; title: string }>> = {
-  confirmed: { label: FACT_BADGE.confirmed.label, title: FACT_BADGE.confirmed.meaning },
-  proposed: { label: FACT_BADGE.proposed.label, title: FACT_BADGE.proposed.meaning },
+  confirmed: { label: FACT_SUP_LABEL.confirmed, title: FACT_BADGE.confirmed.meaning },
+  proposed: { label: FACT_SUP_LABEL.proposed, title: FACT_BADGE.proposed.meaning },
   rejected: { label: "已驳回", title: "已驳回：律师判断这条记载不对或不采用，文书不会写进去；可以撤销。" },
 };
 const TABS: readonly [Show, string][] = [
@@ -126,11 +126,13 @@ export function FactsPanel({ matterId, docs, readOnly }: { matterId: string; doc
               <time className="fact-date" dateTime={f.occurred_on ?? undefined}>{f.occurred_on ?? "日期不明"}</time>
               <span className="fact-dot" aria-hidden="true" />
               <div className="fact-body">
-                {/* 第 75 批（D-332）：每条事实右上角一枚状态角标，与成果预览同一说法同一颜色 */}
-                <span className={`fact-badge fact-badge-${f.status}`} title={FACT_STATE[f.status].title}>
-                  {FACT_STATE[f.status].label}
-                </span>
-                <div className="fact-text">{tokens(f.statement, map)}</div>
+                {/* 第 77 批：状态是紧跟事实右上角的彩色上标（无边框、无底色），与成果预览同一说法同一颜色 */}
+                <div className="fact-text">
+                  {tokens(f.statement, map)}
+                  <sup className={`fact-sup fact-sup-${f.status}`} title={FACT_STATE[f.status].title}>
+                    {FACT_STATE[f.status].label}
+                  </sup>
+                </div>
                 <div className="fact-meta">
                   {f.amount_yuan !== null && <span className="fact-amount">{f.amount_yuan.toLocaleString()} 元</span>}
                   <span>{factSourceText(f, fileOf)}</span>

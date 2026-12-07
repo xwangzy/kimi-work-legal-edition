@@ -5,6 +5,7 @@
  */
 import { basename } from "node:path";
 import { egressDigest, type ApprovalPurpose } from "@zr-legal/egress-gate";
+import { describeRequest, KHA_PRICES, requestFromToolArgs, SOURCE_LABELS, sourcesOf, validateResearchRequest } from "@zr-legal/research-contract";
 
 /** kap-host 的 run.approval_requested 载荷（内核侧保存的待决项）。 */
 export interface PendingApproval {
@@ -12,7 +13,7 @@ export interface PendingApproval {
   tool: string;
   action?: string | null;
   display?: Record<string, unknown> | null;
-  input?: { query?: string; url?: string; path?: string; command?: string; file_path?: string } | null;
+  input?: { query?: string; url?: string; path?: string; command?: string; file_path?: string; research?: string } | null;
   object_hash: string;
   nonce: string;
   expires_at: string;
@@ -67,6 +68,8 @@ export interface CardContext {
   budget?: { maxToolCalls: number; maxSubagents: number };
   /** 检索筛查（与闸门同一份代码）：给定变体时返回将实际发出的查询；不给变体时返回是否须确认。 */
   screenSearch(query: string, variant?: "original" | "generalized"): { decision: "pass" | "generalized" | "deny"; reason?: string; sent?: string };
+  /** 令牌还原（只用于卡片显示：律师要看清查的是哪家企业）；不给时按令牌形态显示。 */
+  restore?(text: string): string;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -186,6 +189,56 @@ export function buildApprovalCard(p: PendingApproval, ctx: CardContext): { card:
         preview: { url, host },
       },
       credential: newDomain && host ? { purpose: "fetch", onceDigest: egressDigest("FetchURL", url), dest: host, variants: [], taskAllowed: p.scope_options.includes("task") } : null,
+    };
+  }
+
+  // 专业数据库检索（第 77 批 D-374/D-375）：卡片按请求重算查谁、查什么、发到哪里、怎么计费——不采信 Agent 的说明
+  if (p.tool === "mcp__legal__research_start") {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(str(input.research) ?? "null");
+    } catch {
+      parsed = null;
+    }
+    // 工具参数没有版本号、缺省数组可省略（内核执行时同样经 requestFromToolArgs 补齐）——确认卡与执行同一口径；代号先还原再校验
+    const v = validateResearchRequest(requestFromToolArgs(parsed, (n) => (ctx.restore && n.includes("〔") ? ctx.restore(n) : n)));
+    const show = (t: string) => (ctx.restore && t.includes("〔") ? ctx.restore(t) : t);
+    if (!v.ok) {
+      return {
+        card: {
+          ...base,
+          kind: "connector",
+          title: "专业数据库检索（请求不完整）",
+          why: `这次检索请求不合格（${v.message}）：建议退回，让 AI 改正后再发起。`,
+          destination: "不会发出（闸门会拒绝不合格的请求）",
+          cost: null,
+          preview: {},
+          scope_options: ["once"],
+        },
+        credential: null,
+      };
+    }
+    const r = v.request;
+    const sources = sourcesOf(r);
+    const tyc = r.subjects.length * (1 + r.checks.length);
+    const law = (r.law_queries.length + r.case_queries.length) * 2;
+    const calls = [tyc && sources.includes("tianyancha") ? `天眼查约 ${tyc} 次（每次 ¥${KHA_PRICES.tianyancha_call_micro / 1e6}）` : "", law && sources.includes("yuandian_law") ? `华宇元典约 ${law} 次（每次 ¥${KHA_PRICES.yuandian_law_call_micro / 1e6}）` : ""].filter(Boolean);
+    return {
+      card: {
+        ...base,
+        kind: "connector",
+        title: `专业数据库检索：${show(describeRequest(r)).slice(0, 300)}`,
+        why: r.subjects.length
+          ? "要查的企业名称会发给专业数据库（这正是尽调要查的对象）：每次发起都须你确认。自然人不会作为查询主体。"
+          : "法规、案例检索词会发给专业数据库：每次发起都须你确认。",
+        why_detail:
+          "查询经中软检索服务转给月之暗面托管智能体，由它调用官方数据库插件（不带事项编号、不带案卷文件）。结果只存在这台电脑上的本事项里，作为“待核实的外部记录”，不会自动成为已确认事实；“未检出”只说明该库在该接口下没有记录，不等于没有风险。",
+        destination: `中软检索服务 → 月之暗面托管智能体 → ${sources.map((s) => SOURCE_LABELS[s]).join("、") || "专业数据库"}（不带是哪个事项；查询文字会发给数据库）`,
+        cost: `按实际用量计入本所用量：AI 用量 + 数据库按次计费${calls.length ? `（${calls.join("，")}）` : ""}`,
+        preview: { detail: show(describeRequest(r)) },
+        scope_options: ["once"],
+      },
+      credential: null,
     };
   }
 

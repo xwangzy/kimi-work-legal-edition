@@ -21,6 +21,8 @@
  *        各服务只接受 HTTPS；client.env 另给 NODE_EXTRA_CA_CERTS 与各服务的 SPKI 钉住值（与 release.json 同一口径）。
  * 输出：<目录>/client.env（交给桌面端开发桥的变量）、<目录>/console-login.txt（0600：控制台地址、系统管理员邮箱与密码；
  *       改过密码后这里的就失效了）、日志 <目录>/logs/*.log（遮盖密钥）。最后一行打印 `[stack] 控制台账号：<文件>` 供 demo-launch 读取。
+ * --research-agent agent_… --research-env env_…（第 77 批）：检索服务同时开“专业数据库检索”（月之暗面托管 Agent）。托管 Agent 密钥取自 macOS 钥匙串
+ *   （KWL_KHA_KEYCHAIN_ACCOUNT / _SERVICE，缺省 kwl-kha / kwl-kha-api-key），只经文件描述符 4 交给检索进程，不写盘、不进命令行与环境变量。
  * --no-account-ca：签名服务不带账号设备签发钥（模拟线上 1.5.0 的配置缺口：个人账号新电脑退化为等批准；第 71 批复现用）。
  * 停：Ctrl-C（或 SIGTERM 本进程；子进程一并停）。
  */
@@ -164,6 +166,7 @@ const cfgs = {
     seat_keys_file: pub("seat-public-keys.json"),
     data_dir: join(dir, "data", "search"),
     upstream: { base_url: upstream, api_key_file: "/dev/fd/3" },
+    ...(arg("research-agent") ? { research: { agent_id: arg("research-agent"), environment_id: arg("research-env", ""), api_key_file: "/dev/fd/4" } } : {}),
   },
   // 共享中继（团队共享事项的密文同步；按订阅里的律所策略 share_relay 核对）：与生产同口径——用控制面那张证书、只信中继受众的席位公钥
   relay: {
@@ -184,7 +187,16 @@ if (arg("key-file")) key = readFileSync(arg("key-file"), "utf8").trim();
 else if (process.env.KWL_MOONSHOT_API_KEY) key = process.env.KWL_MOONSHOT_API_KEY.trim();
 else key = execFileSync("/usr/bin/security", ["find-generic-password", "-a", process.env.KWL_EVAL_KEYCHAIN_ACCOUNT ?? "kwl-demo", "-s", process.env.KWL_EVAL_KEYCHAIN_SERVICE ?? "kwl-demo-maas-key", "-w"], { encoding: "utf8" }).trim();
 if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(key)) throw new Error("上游密钥格式不对（未输出内容）");
-const mask = (s) => String(s).split(key).join("[已遮盖]");
+// 第 77 批：托管 Agent 密钥（只给检索进程的 fd 4）
+const khaKey = arg("research-agent")
+  ? execFileSync("/usr/bin/security", ["find-generic-password", "-a", process.env.KWL_KHA_KEYCHAIN_ACCOUNT ?? "kwl-kha", "-s", process.env.KWL_KHA_KEYCHAIN_SERVICE ?? "kwl-kha-api-key", "-w"], { encoding: "utf8" }).trim()
+  : null;
+if (khaKey !== null && !/^sk-[A-Za-z0-9_-]{20,200}$/.test(khaKey)) throw new Error("托管 Agent 密钥格式不对（未输出内容）");
+const mask = (s) => {
+  let t = String(s).split(key).join("[已遮盖]");
+  if (khaKey) t = t.split(khaKey).join("[已遮盖]");
+  return t;
+};
 
 // ─── 5. 拉起 ───
 const kids = [];
@@ -199,8 +211,13 @@ const startRole = (name, withKey = false) =>
     const log = createWriteStream(join(dir, "logs", `${name}.log`), { flags: "a" });
     const env = { ...process.env, ...(useTls ? { NODE_EXTRA_CA_CERTS: join(tlsDir, "ca.crt") } : {}) };
     delete env.KWL_MOONSHOT_API_KEY;
-    const k = spawn(node, [join(root, "scripts/cloud-serve.mjs"), "--config", join(dir, "cfg", `${name}.json`)], { env, stdio: ["ignore", "pipe", "pipe", withKey ? "pipe" : "ignore"] });
+    const withKha = name === "search" && khaKey !== null;
+    const k = spawn(node, [join(root, "scripts/cloud-serve.mjs"), "--config", join(dir, "cfg", `${name}.json`)], { env, stdio: ["ignore", "pipe", "pipe", withKey ? "pipe" : "ignore", ...(withKha ? ["pipe"] : [])] });
     kids.push(k);
+    if (withKha) {
+      k.stdio[4].on("error", (e) => log.write(`[stack] ${name} 托管 Agent 密钥管道：${e.code ?? "error"}\n`));
+      k.stdio[4].end(`${khaKey}\n`);
+    }
     if (withKey) {
       // 子进程没读完就退出时这一端会 ECONNRESET / EPIPE：只记一行，退出原因由下面的 exit 处理给出（此前没有处理器，本进程直接崩溃、看不到子进程的错误）
       k.stdio[3].on("error", (e) => log.write(`[stack] ${name} 密钥管道：${e.code ?? "error"}\n`));

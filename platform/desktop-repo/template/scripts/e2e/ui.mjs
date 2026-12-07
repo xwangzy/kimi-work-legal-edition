@@ -695,7 +695,7 @@ async function qa(question, expectation = "reply") {
 }
 
 // 开始面板字段（取自 eval/driver.js 的同一份界面约定）
-const VERB = { "contract-review": "开始审查", pleading: "开始起草", "doc-revise": "开始修改", "demand-lit": "开始起草", "research-lit": "开始研究", "legal-opinion": "开始起草", amount: "开始测算", "litigation-budget": "开始测算" };
+const VERB = { "contract-review": "开始审查", pleading: "开始起草", "doc-revise": "开始修改", "demand-lit": "开始起草", "research-lit": "开始研究", "legal-opinion": "开始起草", amount: "开始测算", "litigation-budget": "开始测算", "dd-findings": "开始整理" };
 async function task(cardFile) {
   const card = JSON.parse(readFileSync(cardFile, "utf8"));
   const base = card.base ? resolve(card.base) : resolve(cardFile, "..");
@@ -830,6 +830,17 @@ async function task(cardFile) {
       const main = page.locator("main");
       const plan = main.locator("button").filter({ hasText: /^\s*按这个计划开始\s*$/ });
       const outline = main.locator("button").filter({ hasText: /^\s*确认并开始起草/ });
+      // 第 77 批：连接器确认卡（专业数据库检索等）——存卡片原文与截图后点“允许”（卡片按 KWL_E2E_REJECT_CONNECTOR=1 时点“不允许”，验收拒绝路径）
+      const connector = main.locator(".card-connector");
+      if (await connector.count()) {
+        writeFileSync(join(OUT, `approval-${Date.now()}.txt`), await connector.first().innerText());
+        await shot(`13a-确认卡-${Date.now()}`);
+        const reject = process.env.KWL_E2E_REJECT_CONNECTOR === "1";
+        await connector.first().locator("button").filter({ hasText: reject ? /^\s*不允许\s*$/ : /^\s*允许\s*$/ }).first().click();
+        log(reject ? "已拒绝连接器确认卡" : "已允许连接器确认卡");
+        await sleep(3000);
+        continue;
+      }
       if (await plan.count()) {
         writeFileSync(join(OUT, "plan.txt"), await main.innerText());
         await shot("13-工作计划");

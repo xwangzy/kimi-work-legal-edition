@@ -10,10 +10,12 @@
     "packages/ops-auth",
     "packages/blob-store",
     "packages/design-tokens",
+    "packages/research-contract",
     "services/control-plane",
     "services/cp-signer",
     "services/legal-gateway",
     "services/search-service",
+    "services/research-service",
     "services/support-api",
     "services/notify-api",
     "services/relay-api",
@@ -46,7 +48,8 @@
       "firm-trust",
       "seat-token",
       "keys",
-      "design-tokens"
+      "design-tokens",
+      "research-contract"
     ]
   },
   "cloud_only_packages": [
