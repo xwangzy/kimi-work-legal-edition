@@ -272,9 +272,9 @@
       "id": 9,
       "data": "检索查询与结果",
       "memory": "kap-host（查询）、闸门（原文 + 改写）",
-      "disk": "去向记录 query.original/sent/decision 入账本（sqlcipher）；结果进入会话（kwe1）",
+      "disk": "去向记录 query.original/sent/decision 入账本（sqlcipher）；结果进入会话（kwe1）；第 77 批专业数据库检索：结构化请求、校验后的结果与原始数据文件清单入账本 research_jobs（sqlcipher），原始文件本体与《外部检索记录》表格加密存本事项（kwe1），事项删除时随行删除",
       "local_channels": "命名管道（kap-host → 闸门）、Node IPC（闸门 → 内核）",
-      "network": "是：令牌化 + 当事人泛化；经律师逐条确认可含机构当事人名（D-25）",
+      "network": "是：令牌化 + 当事人泛化；经律师逐条确认可含机构当事人名（D-25）；第 77 批专业数据库检索（D-374/D-375）：律师逐次确认后只发企业或机构名称、固定枚举的检查项与一般性法律问题，自然人永不作为查询主体；经云端检索代理到月之暗面托管智能体与天眼查、华宇元典，托管会话用完即删，代理暂存到律师端取走或 24 小时",
       "logs_dumps": "—",
       "form": [
         "sqlcipher",
@@ -289,13 +289,18 @@
         {
           "file": "packages/egress-gate/src/approval.ts",
           "symbol": "verifyApproval"
+        },
+        {
+          "file": "packages/egress-gate/src/research-guard.ts",
+          "symbol": "screenResearchRequest"
         }
       ],
       "tests": [
         "packages/egress-gate/test/server.test.ts",
-        "packages/egress-gate/test/approval.test.ts"
+        "packages/egress-gate/test/approval.test.ts",
+        "packages/egress-gate/test/b77-research-guard.test.ts"
       ],
-      "residual": "ZDR 是否覆盖检索接口未书面",
+      "residual": "ZDR 是否覆盖检索接口未书面；托管智能体与插件厂商对查询内容的留存口径未书面（第 77 批）",
       "owner": "研发-闸门"
     },
     {
