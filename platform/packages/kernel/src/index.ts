@@ -1100,7 +1100,15 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 第 58 批（D-235）：独立复核与回看缺省高强度推理（第 57 批两卡对照：high 都抓到评分认定的头号问题，low 都漏了；每单多约 1.5～5.5 分钟、0.1～0.15 元）。
   // ZR_REVIEW_EFFORT=low 可调回低强度（例如额度紧张时）
   const reviewEffort = env.ZR_REVIEW_EFFORT === "low" ? ("low" as const) : ("high" as const);
-  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentWallMs, skillPrimaryOf, independentReview, reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
+  // 第 77 批：本所开通了哪些专业数据库（用量视图缓存；过时 10 分钟在后台再取一次，本次照缓存）——写进任务提示词【专业数据库】一行
+  const researchSources = (): readonly string[] | null => {
+    const cp = controlPlaneRef.current;
+    if (!cp) return null;
+    cp.refreshQuotaIfStale(10 * 60_000);
+    const r = (cp.cachedQuota()?.view as { research?: { sources?: unknown } } | undefined)?.research;
+    return Array.isArray(r?.sources) ? r.sources.filter((x): x is string => typeof x === "string") : null;
+  };
+  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
   queue.register("legalRun", createLegalWorkflow(workflowDeps));
 
   const ocrModelPaths = {

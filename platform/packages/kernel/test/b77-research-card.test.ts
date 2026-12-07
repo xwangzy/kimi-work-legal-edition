@@ -63,3 +63,15 @@ test("任务能力：开放任务含 network（只有 research.start 属此类�
   assert.ok(!runCapabilities("a1.drafting").fx.includes("network"));
   assert.ok(!runCapabilities("unknown").fx.includes("network"));
 });
+
+test("任务提示词【专业数据库】：没开通写明不调用、列为律师待办；开通写明哪几家；不知道（旧云端、没有控制面）不写这一行", async () => {
+  const { researchLine, agentGoalPrompt } = await import("../src/executor/executor.ts");
+  assert.equal(researchLine(null), "");
+  assert.equal(researchLine(undefined), "");
+  assert.match(researchLine([]), /没有开通.*不要调用 research\.start.*律师待办.*未经专业数据库核查/);
+  assert.match(researchLine(["tianyancha"]), /已开通：天眼查。/);
+  assert.match(researchLine(["tianyancha", "yuandian_law"]), /天眼查、华宇元典/);
+  const base = { stance: "受让方", jurisdiction: "内地民商事", asOf: "2026-12-07", facts: "", goal: "尽调", methodLine: "", rulesBlock: "", prefsLine: "" };
+  assert.doesNotMatch(agentGoalPrompt(base), /【专业数据库】/);
+  assert.match(agentGoalPrompt({ ...base, researchSources: [] }), /【任务】尽调\n【专业数据库】本所没有开通/);
+});
