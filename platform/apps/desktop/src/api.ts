@@ -566,6 +566,8 @@ export interface ApprovalCard {
   task_variant?: "generalized";
   /** Agent 在这一步的说明（模型自述，仅供参考）。 */
   agent_note?: string | null;
+  /** 第 77 批：请求本身不合格、允许了也不会发出时只给“退回”（不显示“允许”）；退回时交给助手的改正说明。 */
+  reject_only?: { label: string; feedback: string };
   object_hash: string;
   nonce: string;
   expires_at: string;

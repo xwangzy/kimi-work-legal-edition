@@ -169,14 +169,20 @@ export function ApprovalCardView({ card, tokenMap, busy, onDecide }: {
         </details>
       )}
       <div className="cc-actions">
-        {(generalizedOk || originalOk) && (
+        {(generalizedOk || originalOk) && !card.reject_only && (
           <button className="btn-primary" disabled={busy} onClick={approve}>
             {isSearchCred ? (generalizedOk ? "用改写后的查询检索" : "按原文检索") : "允许"}
           </button>
         )}
-        <button className="btn-ghost" disabled={busy} onClick={() => onDecide({ decision: "reject", feedback: "律师拒绝了该动作" })}>
-          {card.kind === "search" ? "不查了" : "不允许"}
-        </button>
+        {card.reject_only ? (
+          <button className="btn-primary" disabled={busy} onClick={() => onDecide({ decision: "reject", feedback: card.reject_only!.feedback })}>
+            {card.reject_only.label}
+          </button>
+        ) : (
+          <button className="btn-ghost" disabled={busy} onClick={() => onDecide({ decision: "reject", feedback: "律师拒绝了该动作" })}>
+            {card.kind === "search" ? "不查了" : "不允许"}
+          </button>
+        )}
       </div>
       {taskOk && (
         <label className="cc-check">

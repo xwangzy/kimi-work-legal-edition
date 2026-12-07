@@ -839,8 +839,15 @@ async function task(cardFile) {
         writeFileSync(join(OUT, `approval-${Date.now()}.txt`), await connector.first().innerText());
         await shot(`13a-确认卡-${Date.now()}`);
         const reject = process.env.KWL_E2E_REJECT_CONNECTOR === "1";
-        await connector.first().locator("button").filter({ hasText: reject ? /^\s*不允许\s*$/ : /^\s*允许\s*$/ }).first().click();
-        log(reject ? "已拒绝连接器确认卡" : "已允许连接器确认卡");
+        // 请求不合格的卡只有“退回让助手改正”（第 77 批）
+        const back = connector.first().locator("button").filter({ hasText: /^\s*退回让助手改正\s*$/ });
+        if (await back.count()) {
+          await back.first().click();
+          log("连接器确认卡请求不合格：已退回让助手改正");
+        } else {
+          await connector.first().locator("button").filter({ hasText: reject ? /^\s*不允许\s*$/ : /^\s*允许\s*$/ }).first().click();
+          log(reject ? "已拒绝连接器确认卡" : "已允许连接器确认卡");
+        }
         await sleep(3000);
         continue;
       }

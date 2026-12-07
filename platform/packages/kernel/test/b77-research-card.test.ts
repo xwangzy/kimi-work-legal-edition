@@ -26,6 +26,7 @@ test("工具参数（不带版本号）→ 卡片写查谁、查什么、发到�
   assert.equal(c.kind, "connector");
   assert.match(c.title, /^专业数据库检索：.*宁德时代新能源科技股份有限公司/);
   assert.doesNotMatch(c.title, /请求不完整/);
+  assert.equal(c.reject_only, undefined, "合格请求照常给“允许 / 不允许”");
   assert.match(c.destination, /中软检索服务 → 月之暗面托管智能体 → 天眼查（不带是哪个事项/);
   assert.match(c.cost ?? "", /天眼查约 4 次（每次 ¥0\.02）/);
   // “发什么”只列实际发出的文字与检查项个数，不把“会做什么”里的检查项名称再列一遍
@@ -45,6 +46,9 @@ test("D-375：自然人作查询主体、多余字段、解析不了的参数 �
     const c = card(bad);
     assert.equal(c.title, "专业数据库检索（请求不完整）", JSON.stringify(bad));
     assert.match(c.destination, /不会发出/);
+    // 允许了也不会发出：只给“退回让助手改正”，退回说明写明哪里不合格（第 77 批起诉状实测：律师点了“允许”）
+    assert.equal(c.reject_only?.label, "退回让助手改正");
+    assert.match(c.reject_only?.feedback ?? "", /没有发出.*重新调用 research\.start/);
   }
   const broken = buildApprovalCard({ ...base, input: { research: "{" } } as PendingApproval, ctx).card;
   assert.equal(broken.title, "专业数据库检索（请求不完整）");

@@ -45,6 +45,8 @@ export interface ApprovalCardView {
   task_variant?: "generalized";
   /** Agent 在这一步的说明（模型自述，仅供参考；第 03 篇 §8.2“为什么”）。 */
   agent_note?: string | null;
+  /** 第 77 批：请求本身不合格、允许了也不会发出时只给“退回”（不显示“允许”）；退回时交给助手的改正说明。 */
+  reject_only?: { label: string; feedback: string };
   object_hash: string;
   nonce: string;
   expires_at: string;
@@ -226,7 +228,8 @@ export function buildApprovalCard(p: PendingApproval, ctx: CardContext): { card:
           ...base,
           kind: "connector",
           title: "专业数据库检索（请求不完整）",
-          why: `这次检索请求不合格（${v.message}）：建议退回，让 AI 改正后再发起。`,
+          why: `这次检索请求不合格（${v.message}），允许了也不会发出：请退回，让助手改正后再发起。`,
+          reject_only: { label: "退回让助手改正", feedback: `检索请求不合格（${v.message}），没有发出：按工具说明改正后重新调用 research.start。` },
           destination: "不会发出（闸门会拒绝不合格的请求）",
           cost: null,
           preview: {},
