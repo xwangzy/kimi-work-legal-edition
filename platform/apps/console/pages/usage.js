@@ -7,6 +7,8 @@
  *   - 价目生效前 = 行发生时价目里还没有它的价格：不改写，金额“未定价”，另给“按现行价估算”（只读）。
  */
 import * as api from "../api.js";
+
+const RESEARCH_SOURCE = { tianyancha: "天眼查", yuandian_law: "华宇元典", pkulaw: "北大法宝", wkinfo: "威科先行" };
 import { billingBadges, ctx, go as goTo, OUTCOME, outcomeBadge, pageHead, sourceBadge, tenantOptions, USAGE_SOURCE } from "../domain.js";
 import {
   badge, bjDay, btn, clear, dataTable, emptyBlock, errorBlock, facts, field, fmt, h, hbars, icon, load, loadingBlock, mono, note, openDrawer, panel,
@@ -293,6 +295,10 @@ function openRecord(r) {
           ["输出", fmt.int(r.usage?.output)],
           ["其中推理", fmt.int(r.usage?.reasoning)],
           ["缓存写入", r.usage?.cache_write ? `${fmt.int(r.usage.cache_write)}${r.usage.cache_write_1h ? `（其中 1 小时 ${fmt.int(r.usage.cache_write_1h)}）` : ""}` : "—"],
+          // 第 77 批（D-377）：专业数据库检索另计插件按次费与沙箱时长（成本按官方价目，售价按同一型号加价倍率；已并入下面的用量价值与成本）
+          r.fees ? ["数据库调用", Object.entries(r.fees.calls ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${RESEARCH_SOURCE[k] ?? k} ${n} 次`).join("、") || "无"] : null,
+          r.fees ? ["沙箱时长", `${Math.round(Number(r.fees.sandbox_ms ?? 0) / 1000)} 秒`] : null,
+          r.fees ? ["其中数据库与沙箱", h("span", {}, "成本 ", yuan(r.fee_cost_micro), " · 售价 ", yuan(r.fee_value_micro))] : null,
           ["扣额度", `${charge}（单位 ${fmt.unit(r.unit)}）`],
           ["用量价值", r.reconcile === "pending" ? `不计费（估算 ${fmt.cny(r.est_value_cny, 4)}）` : yuan(r.value_micro)],
           ["成本", r.reconcile === "pending" && (r.cost_micro === null || r.cost_micro === undefined) ? `待对账（估算 ${fmt.cny(r.est_cost_cny, 4)}）` : yuan(r.cost_micro)],
