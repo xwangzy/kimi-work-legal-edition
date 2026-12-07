@@ -99,6 +99,14 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
+/** 确认卡说明里“为什么要发企业名称”：按用途说（起诉状核被告身份不是尽调）。 */
+const SUBJECT_WHY: Record<string, string> = {
+  due_diligence: "这正是尽调要查的对象",
+  litigation: "用来核对对方企业的登记名称、信用代码、住所与登记状态",
+  contract_review: "用来核查交易对手",
+  legal_research: "这是这次要核对的对象",
+};
+
 /** 确认卡“发给谁、发什么”下面那一行：实际发出的文字。 */
 function sentText(r: ResearchRequestV1): string {
   const parts: string[] = [];
@@ -238,7 +246,7 @@ export function buildApprovalCard(p: PendingApproval, ctx: CardContext): { card:
         kind: "connector",
         title: `专业数据库检索：${show(describeRequest(r)).slice(0, 300)}`,
         why: r.subjects.length
-          ? "要查的企业名称会发给专业数据库（这正是尽调要查的对象）：每次发起都须你确认。自然人不会作为查询主体。"
+          ? `要查的企业名称会发给专业数据库（${SUBJECT_WHY[r.purpose] ?? "这是这次要核对的对象"}）：每次发起都须你确认。自然人不会作为查询主体。`
           : "法规、案例检索词会发给专业数据库：每次发起都须你确认。",
         why_detail:
           "查询经中软检索服务转给月之暗面托管智能体，由它调用官方数据库插件（不带事项编号、不带案卷文件）。结果只存在这台电脑上的本事项里，作为“待核实的外部记录”，不会自动成为已确认事实；“未检出”只说明该库在该接口下没有记录，不等于没有风险。",

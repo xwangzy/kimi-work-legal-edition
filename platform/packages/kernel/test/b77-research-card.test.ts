@@ -87,3 +87,10 @@ test("外部检索记录给律师看：查询时间写北京时间、查询日�
   assert.equal(apiLabel("工商信息-企业基本信息"), "工商信息-企业基本信息");
   assert.equal(paramsText({ search_keyword: "宁德时代", file_path: "/mnt/out/company_search.csv" }), '{"search_keyword":"宁德时代"}');
 });
+
+test("说明按用途写：起诉状核被告身份不说成尽调", () => {
+  const c = card({ purpose: "litigation", subjects: [{ name: "嘉兴禾丰包装科技有限公司" }], checks: ["profile", "abnormal"] });
+  assert.match(c.why, /核对对方企业的登记名称/);
+  assert.doesNotMatch(c.why, /尽调/);
+  assert.match(card({ purpose: "due_diligence", subjects: [{ name: "甲科技有限公司" }], checks: ["profile"] }).why, /尽调要查的对象/);
+});
