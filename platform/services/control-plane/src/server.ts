@@ -4693,7 +4693,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           return { ok: true, tid: t.tid, internal: t.internal === true };
         },
       };
-    // 第 77 批（D-377）：专业数据库检索的开通与数据源（缺省不开通；北大法宝、威科先行只在律所有自有订阅时选）
+    // 第 77 批（D-377）：专业数据库检索的开通与数据源（缺省不开通；北大法宝、威科先行检索代理尚未接入，暂不能选）
     if (method === "GET" && rest === "research") return { perm: "tenant.read", action: "tenant.research_read", tid: at, target: none, run: () => ({ tid, research: researchView(tenantOf(tid)) }) };
     if (method === "PUT" && rest === "research")
       return {
@@ -4710,6 +4710,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           const sources0 = b.sources === undefined ? (t.research?.sources ?? ["tianyancha", "yuandian_law"]) : b.sources;
           if (!Array.isArray(sources0) || sources0.length > 4 || sources0.some((x) => typeof x !== "string" || !(RESEARCH_SOURCES as readonly string[]).includes(x) || x === "official_web")) throw new CpError(400, "research_invalid", "sources 只能是 tianyancha、yuandian_law、pkulaw、wkinfo");
           const sources = [...new Set(sources0 as ResearchSource[])];
+          // 北大法宝、威科先行要律所自备订阅，检索代理尚未挂载：不让运营开出用不了的数据源（否则确认卡会写“发到北大法宝”而实际查不到）
+          if (sources.some((x) => x === "pkulaw" || x === "wkinfo")) throw new CpError(400, "research_source_unavailable", "北大法宝、威科先行须律所自有订阅，检索代理尚未接入，暂不能开通");
           if (b.enabled && sources.length === 0) throw new CpError(400, "research_invalid", "开通时至少选一个数据源");
           t.research = { enabled: b.enabled, sources, updated_at: iso(), by: who.operator };
           audit({ tid: t.tid, actor: { kind: "ops", id: who.operator }, action: "tenant.research_set", target: t.tid, result: "ok", detail: { enabled: b.enabled ? 1 : 0, tianyancha: sources.includes("tianyancha") ? 1 : 0, yuandian_law: sources.includes("yuandian_law") ? 1 : 0, pkulaw: sources.includes("pkulaw") ? 1 : 0, wkinfo: sources.includes("wkinfo") ? 1 : 0 } });

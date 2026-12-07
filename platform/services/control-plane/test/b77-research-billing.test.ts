@@ -92,6 +92,10 @@ test("缺省关闭：没开通的律所领检索租约 403；运营开通后租�
   // 开通：只收 enabled / sources；official_web 与未知来源拒绝；开通时至少一个数据源
   assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: ["official_web"] })).status, 400);
   assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: [] })).status, 400);
+  // 北大法宝、威科先行检索代理尚未挂载：不能开通（否则确认卡写“发到北大法宝”而实际查不到）
+  const pk = await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: ["tianyancha", "pkulaw"] });
+  assert.equal(pk.status, 400);
+  assert.equal(pk.json.error.code, "research_source_unavailable");
   assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, extra: 1 })).status, 400);
   assert.equal((await env.ops("fin_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true })).status, 403, "财务不能开通");
   const on = await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: ["tianyancha", "yuandian_law"] });
