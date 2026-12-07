@@ -1420,7 +1420,7 @@ function researchRow(t, reload) {
     const r = await confirmAction({
       title: on ? `调整 ${customerName(t)} 的专业数据库检索` : `为 ${customerName(t)} 开通专业数据库检索`,
       danger: true,
-      lead: h("p", {}, "律师在客户端逐次确认后，由月之暗面托管智能体 调用官方数据库插件查询；查询的企业名称与法规、案例检索词会发给数据库。"),
+      lead: h("p", {}, "律师在客户端逐次确认后，由月之暗面托管智能体调用官方数据库插件查询；查询的企业名称与法规、案例检索词会发给数据库。"),
       fields: [
         { name: "enabled", type: "checkbox", label: "开通", value: true },
         ...Object.entries(RESEARCH_SOURCE_LABEL).map(([k, label]) => ({ name: `src_${k}`, type: "checkbox", label, value: on ? (rs.sources ?? []).includes(k) : true })),

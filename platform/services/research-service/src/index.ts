@@ -317,7 +317,7 @@ export function createResearchService(o: ResearchServiceOptions) {
     if (stop && stop !== "end_turn") return finish(j, "failed", { code: `kha_stopped_${stop.replace(/[^a-z_]/g, "").slice(0, 30)}`, message: "托管会话没有正常结束" });
     const arts = await o.kha.listArtifacts(sid);
     const main = arts.find((a) => a.name === "research.json");
-    if (!main) return finish(j, "failed", { code: "research_result_missing", message: "托管智能体 没有交付 research.json" });
+    if (!main) return finish(j, "failed", { code: "research_result_missing", message: "托管智能体没有交付 research.json" });
     const files: ResearchFile[] = [];
     const shas = new Map<string, string>();
     let total = 0;
@@ -521,7 +521,7 @@ export function createResearchService(o: ResearchServiceOptions) {
           save(j);
         } catch (e) {
           const code = e instanceof KhaError ? e.code : "kha_error";
-          await finish(j, "failed", { code, message: "托管智能体 没能开始这次检索" });
+          await finish(j, "failed", { code, message: "托管智能体没能开始这次检索" });
           drop(id);
           return send(502, { error: { code, message: "专业数据库检索暂时不可用（托管服务没有响应），没有产生查询" } });
         }

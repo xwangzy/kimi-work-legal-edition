@@ -480,8 +480,11 @@ function liveAgentRunOf(db: KernelDb, matterId: string, selfDevice: string): { r
 }
 
 /** 成果里的事实角标（v9.4 第 21 批，C1 §4.3）：按日期对到事项的事实行；读不出文字的成果没有角标。 */
-function artifactFactsFor(db: KernelDb, blobs: BlobStore, art: { matter_id: string; filename: string; storage_uri: string }): FactMark[] {
+function artifactFactsFor(db: KernelDb, blobs: BlobStore, art: { matter_id: string; filename: string; storage_uri: string; artifact_version_id?: string }): FactMark[] {
   try {
+    // 第 77 批真实走查：《外部检索记录》是外部数据库的原样记录（查询时间、登记日期），不是律师写的文书——不按日期对事项事实，
+    // 否则系统时间戳会被标成“未确认”事实
+    if (art.artifact_version_id && db.get(`SELECT 1 AS x FROM research_jobs WHERE artifact_id = ?`, [art.artifact_version_id])) return [];
     const text = artifactText(String(art.filename), blobs.read(String(art.storage_uri)));
     return text === "format" || text === "error" ? [] : artifactFactMarks(db, art.matter_id, text.slice(0, 2_000_000));
   } catch {

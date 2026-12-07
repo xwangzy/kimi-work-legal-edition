@@ -54,7 +54,7 @@ export class KhaClient {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
   constructor(o: KhaClientOptions) {
-    if (!o.apiKey || !/^sk-[A-Za-z0-9_-]{20,200}$/.test(o.apiKey)) throw new Error("托管智能体 密钥未配置或格式不对");
+    if (!o.apiKey || !/^sk-[A-Za-z0-9_-]{20,200}$/.test(o.apiKey)) throw new Error("托管智能体密钥未配置或格式不对");
     this.key = o.apiKey;
     this.base = (o.baseUrl ?? "https://api.moonshot.cn").replace(/\/+$/, "");
     this.version = o.apiVersion ?? "2026-09-01-beta";
@@ -75,18 +75,18 @@ export class KhaClient {
         signal: ac.signal,
       });
     } catch (e) {
-      throw new KhaError(0, ac.signal.aborted ? "kha_timeout" : "kha_unreachable", ac.signal.aborted ? "托管智能体 接口超时" : "托管智能体 接口不可达");
+      throw new KhaError(0, ac.signal.aborted ? "kha_timeout" : "kha_unreachable", ac.signal.aborted ? "托管智能体接口超时" : "托管智能体接口不可达");
     } finally {
       clearTimeout(timer);
     }
     const max = o.maxBytes ?? 4 * 1024 * 1024;
     const len = Number(r.headers.get("content-length") ?? 0);
-    if (len > max) throw new KhaError(r.status, "kha_response_too_large", "托管智能体 返回内容过大");
+    if (len > max) throw new KhaError(r.status, "kha_response_too_large", "托管智能体返回内容过大");
     const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.byteLength > max) throw new KhaError(r.status, "kha_response_too_large", "托管智能体 返回内容过大");
+    if (buf.byteLength > max) throw new KhaError(r.status, "kha_response_too_large", "托管智能体返回内容过大");
     if (!r.ok) {
       let code = `kha_http_${r.status}`;
-      let msg = `托管智能体 接口返回 ${r.status}`;
+      let msg = `托管智能体接口返回 ${r.status}`;
       try {
         const j = JSON.parse(buf.toString("utf8")) as { error?: { type?: string; message?: string } };
         if (j.error?.type && /^[a-z_]{1,60}$/.test(j.error.type)) code = `kha_${j.error.type}`;

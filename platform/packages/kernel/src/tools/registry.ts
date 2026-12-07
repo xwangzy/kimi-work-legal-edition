@@ -1265,7 +1265,7 @@ export const TOOLS: readonly ToolDef[] = [
     name: "research.start",
     title: "专业数据库检索（发起）",
     description:
-      "向专业数据库发起一次检索（经云端托管智能体 调用官方数据插件，按次计费，每次须律师确认）。" +
+      "向专业数据库发起一次检索（经云端托管智能体调用官方数据插件，按次计费，每次须律师确认）。" +
       "企业核查（天眼查）：subjects 写企业或机构全称（或 18 位统一社会信用代码），checks 选检查项——缺省只选核心五项 profile、shareholders、litigation、enforcement、abnormal，其余按需逐项加；自然人不能作为查询主体。" +
       "法规与案例（华宇元典）：law_queries / case_queries 写一般性法律问题（不得含当事人名称、自然人姓名或代号）。返回任务编号；结果用 research.result 取。",
     sideEffect: "network",

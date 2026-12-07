@@ -97,6 +97,13 @@ export async function researchStart(ctx: InvokeCtx, p: Record<string, unknown>) 
   };
 }
 
+/** 北京时间“2026-12-08 00:06:06（北京时间）”——表格给律师看，不写 ISO 时间戳。 */
+function bjTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return iso;
+  return `${new Date(t + 8 * 3600_000).toISOString().slice(0, 19).replace("T", " ")}（北京时间）`;
+}
+
 const ITEM_LIMIT = 15;
 const CELL_LIMIT = 400;
 
@@ -216,10 +223,10 @@ export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
         ["项目", "内容"],
         ["检索请求", job.summary],
         ["数据来源", job.sources.map(label).join("、")],
-        ["发起时间", job.created_at],
-        ["完成时间", job.finished_at ?? ""],
+        ["发起时间", bjTime(job.created_at)],
+        ["完成时间", job.finished_at ? bjTime(job.finished_at) : ""],
         ["任务编号", job.job_id],
-        ["性质", "外部数据库的查询记录（经 月之暗面托管智能体 调用官方数据插件取得），不是律师确认的事实；引用时注明来源库、接口与查询日"],
+        ["性质", "外部数据库的查询记录（经月之暗面托管智能体调用官方数据插件取得），不是律师确认的事实；引用时注明来源库、接口与查询日"],
         ["“未检出”的含义", "仅说明该库在该接口、该查询日的收录范围内未检出记录，不等于不存在相关风险；须结合目标公司提供的资料与访谈核实"],
         ["原始数据", `${job.files.length} 个原始数据文件已存本机（SHA-256 见“检索记录”）`],
         ...(job.problems.length ? [["核对提示", job.problems.join("；").slice(0, 2000)]] : []),
@@ -231,7 +238,8 @@ export function researchRecordTable(ctx: InvokeCtx, p: { job_id: string }) {
   const byKind = new Map<string, ResearchRecord[]>();
   for (const r of res.records) if (r.status === "ok" && r.items.length) byKind.set(r.kind, [...(byKind.get(r.kind) ?? []), r]);
   for (const [kind, rs] of byKind) {
-    if (sheets.length >= 10) break;
+    // 每类一张（检查项至多 23 类）：不静默丢类别——第 77 批真实走查 1 家企业 16 项检查就有 9 类查到记录
+    if (sheets.length >= 30) break;
     const cols: string[] = [];
     for (const r of rs) for (const it of r.items) for (const k of Object.keys(it)) if (!cols.includes(k) && cols.length < 36) cols.push(k);
     sheets.push({
