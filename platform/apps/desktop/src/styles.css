@@ -1379,11 +1379,13 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .cite-tone-ack { color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--r-xs); }
 /* 第 77 批（恢复事实上标）：事实确认状态是紧跟事实右上角的彩色上标“已确认 / 未确认”——无边框、无底色、无容器，不拆段落、
    不改行高（line-height: 0 防止上标把所在行撑高）；不可选中，复制正文时不带走；打印不出。框架内 Word 预览见 lib/safe-preview.ts */
-.fact-sup { font-size: var(--fs-xs); font-weight: var(--fw-strong); line-height: 0; vertical-align: super; margin-left: 1px; letter-spacing: 0; text-indent: 0; white-space: nowrap; cursor: help; user-select: none; -webkit-user-select: none; }
+/* inline-block：两端对齐的行里浏览器不会把“未确认”三个字拉开（第 77 批特大字号实测） */
+.fact-sup { display: inline-block; font-size: var(--fs-xs); font-weight: var(--fw-strong); line-height: 0; vertical-align: super; margin-left: 1px; letter-spacing: 0; text-indent: 0; white-space: nowrap; cursor: help; user-select: none; -webkit-user-select: none; }
 .fact-sup-confirmed { color: var(--fact-confirmed-text); }
 .fact-sup-proposed { color: var(--fact-proposed-text); }
 .fact-sup-rejected { color: var(--text-secondary); }
 @media print { .fact-sup { display: none; } }
+.fact-pair { white-space: nowrap; }
 .fact-at { text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .fact-at-proposed { text-decoration-color: var(--fact-proposed-underline); }
 .fact-at-confirmed { text-decoration-color: var(--fact-confirmed-border); }

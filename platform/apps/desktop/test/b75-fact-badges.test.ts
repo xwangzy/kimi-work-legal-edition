@@ -60,7 +60,15 @@ test("渲染：事实处细虚下划线 + 紧跟一枚上标；不再按段落�
   assert.match(sp, /if \(c\?\.fact\) \{[\s\S]*?kwl-fact-at kwl-fact-at-\$\{c\.fact\}[\s\S]*?kwl-fact-sup kwl-fact-sup-\$\{c\.fact\}[\s\S]*?continue;/);
   assert.doesNotMatch(sp, /FACT_BLOCK|factBlocks|kwl-fact-badge|kwl-fact-block|block\.prepend/);
   const md = src("components/Markdown.tsx");
-  assert.match(md, /className=\{`fact-at fact-at-\$\{c\.fact\}`\}[\s\S]{0,200}<sup key=\{k\+\+\} className=\{`fact-sup fact-sup-\$\{c\.fact\}`\}/);
+  assert.match(md, /className=\{`fact-at fact-at-\$\{c\.fact\}`\}[\s\S]{0,200}<sup className=\{`fact-sup fact-sup-\$\{c\.fact\}`\}/);
+  // 第 77 批走查：事实处与上标包在一个不折行的小段里（上标不会被单独挤到下一行行首）
+  assert.match(md, /<span key=\{k\+\+\} className="fact-pair">\s*<span className=\{`fact-at/);
+  assert.match(sp, /pair\.className = "kwl-fact-pair";[\s\S]*?pair\.append\(at\);[\s\S]*?pair\.append\(sup\);/);
+  assert.match(src("styles.css"), /\.fact-pair \{ white-space: nowrap; \}/);
+  assert.match(sp, /\.kwl-fact-pair\{white-space:nowrap;\}/);
+  // 两端对齐的行里“未确认”三个字不被拉开：上标是 inline-block
+  assert.match(src("styles.css"), /\.fact-sup \{ display: inline-block;/);
+  assert.match(sp, /\.kwl-fact-sup\{display:inline-block;/);
   assert.doesNotMatch(md, /withFactBadge|fact-badge|fact-block/);
   const css = src("styles.css");
   assert.doesNotMatch(css, /\.fact-badge|fact-block/);

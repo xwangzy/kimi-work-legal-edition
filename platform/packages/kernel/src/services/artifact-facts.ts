@@ -445,7 +445,7 @@ function substantive(para: string, specs: readonly Specific[]): boolean {
 }
 
 /** 段内各句（句号、分号、问叹号、制表符为界）及其在段内的位置。 */
-function sentencesOf(para: string): { from: number; to: number; grams: Set<string> }[] {
+export function sentencesOf(para: string): { from: number; to: number; grams: Set<string> }[] {
   const out: { from: number; to: number; grams: Set<string> }[] = [];
   let s = 0;
   for (let i = 0; i <= para.length; i++) {
@@ -465,7 +465,7 @@ const ANCHOR_LEN = 8;
  * 没有日期的段落取一小段文字作锚：只用汉字（不含条款、日期用字），避开代号与法条引用，全文只出现一次。
  * 先在与这条事实最像的一句里找，再看段内其余各句；找不到返回 null（这一段不加角标）。
  */
-function textAnchor(text: string, para: string, sents: readonly { from: number; to: number; grams: Set<string> }[], grams: Set<string>): string | null {
+export function textAnchor(text: string, para: string, sents: readonly { from: number; to: number; grams: Set<string> }[], grams: Set<string>): string | null {
   const masked = [...para];
   const blank = (a: number, n: number) => {
     for (let i = a; i < a + n && i < masked.length; i++) masked[i] = "\u0000";
@@ -484,14 +484,16 @@ function textAnchor(text: string, para: string, sents: readonly { from: number; 
       const ch = masked[i];
       if (ch !== undefined && /\p{Script=Han}/u.test(ch) && !ANCHOR_SKIP.test(ch)) run += ch;
       else {
-        if (run.length >= 6) runs.push(run);
+        // 被日期条款用字截断的（“支付货|款”）后面还是汉字，不作锚——挂上去就是词中间
+        if (run.length >= 6 && !(ch !== undefined && /\p{Script=Han}/u.test(ch))) runs.push(run);
         run = "";
       }
     }
+    // 锚只取一段汉字的**结尾**（后面紧跟标点、数字或日期条款用字）：角标挂在锚后，取中间会把词拆开——
+    // 第 77 批起诉状实测“支付货^已确认^款”“因合同引起或与合^已确认^同有关的争议”。从 8 字起往前加长，取全文唯一的最短一段。
     for (const r of runs) {
-      const len = Math.min(ANCHOR_LEN, r.length);
-      for (let i = 0; i + len <= r.length; i++) {
-        const w = r.slice(i, i + len);
+      for (let len = Math.min(ANCHOR_LEN, r.length); len <= r.length; len++) {
+        const w = r.slice(r.length - len);
         const first = text.indexOf(w);
         if (first >= 0 && text.indexOf(w, first + 1) < 0) return w;
       }

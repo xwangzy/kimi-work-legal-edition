@@ -75,7 +75,7 @@ const SHEET_STYLE = "html{background:#efedea;}body{margin:0;background:transpare
 const SHEET_DARK_STYLE = "html{color-scheme:dark;background:#161514;}body{color:#a9a59f;}@media print{html{color-scheme:light;background:none;}body{color:#0e1219;}}";
 
 /** 预览框架的基础样式（框架内取不到本页令牌：颜色值手抄自 tokens.css 的 --p-ink、--p-white、--p-blue-600，style-tokens.test.ts 核对相等）。 */
-const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;} .kwl-fact-at{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;} .kwl-fact-at-proposed{text-decoration-color:#f79009;} .kwl-fact-at-confirmed{text-decoration-color:#d9d6fe;} .kwl-fact-sup{font:600 0.75em/0 -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;vertical-align:super;margin-left:1px;letter-spacing:0;text-indent:0;white-space:nowrap;cursor:help;user-select:none;-webkit-user-select:none;} .kwl-fact-sup-confirmed{color:#5925dc;} .kwl-fact-sup-proposed{color:#b54708;} @media print{.kwl-fact-sup{display:none;}.kwl-fact-at{text-decoration:none;}}";
+const BASE_STYLE = "body{font-family:'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',-apple-system,'PingFang SC',sans-serif;font-size:14px;line-height:1.7;color:#0e1219;background:#ffffff;margin:16px;} .kwl-link{color:#0a66d1;text-decoration:underline dotted;cursor:default;} img{max-width:100%;} .kwl-cite{font-size:11px;font-weight:600;padding:0 2px;border-radius:4px;cursor:help;} .kwl-cite-red{color:#b42318;} .kwl-cite-orange{color:#b54708;} .kwl-cite-gray{color:#8f8a84;} .kwl-cite-confirmed{color:#5925dc;} .kwl-cite-ack{color:#0e1219;border:1px solid #8f8a84;} .kwl-fact-pair{white-space:nowrap;} .kwl-fact-at{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;} .kwl-fact-at-proposed{text-decoration-color:#f79009;} .kwl-fact-at-confirmed{text-decoration-color:#d9d6fe;} .kwl-fact-sup{display:inline-block;font:600 0.75em/0 -apple-system,'Segoe UI','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;vertical-align:super;margin-left:1px;letter-spacing:0;text-indent:0;white-space:nowrap;cursor:help;user-select:none;-webkit-user-select:none;} .kwl-fact-sup-confirmed{color:#5925dc;} .kwl-fact-sup-proposed{color:#b54708;} @media print{.kwl-fact-sup{display:none;}.kwl-fact-at{text-decoration:none;}}";
 
 /** 成果预览里的引用角标（v9.4 第 20 批 C-03）：raw 第 n 次出现处加角标，颜色取三层里最弱的一层，悬停（title）看三层状态与原文。 */
 export interface PreviewCite {
@@ -205,17 +205,30 @@ export function buildPreviewDoc(html: string, tokenMap?: Map<string, string | nu
         const c = byRaw.get(h.raw)!.find((x) => x.nth === h.nth);
         if (c?.fact) {
           frag.append(doc.createTextNode(text.slice(last, h.start)));
+          // 事实处与上标同在一个不折行的小段里：上标不会被单独挤到下一行行首（第 77 批走查：“2026年4月15日 | 未确认现场实测”）
+          // 只把最后一个字与上标绑在一起（整段绑住会让两端对齐的上一行字距被拉开）
+          const atText = text.slice(h.start, h.end);
+          const head = [...atText].slice(0, -1).join("");
+          if (head) {
+            const at0 = doc.createElement("span");
+            at0.className = `kwl-fact-at kwl-fact-at-${c.fact}`;
+            at0.textContent = head;
+            frag.append(at0);
+          }
+          const pair = doc.createElement("span");
+          pair.className = "kwl-fact-pair";
           const at = doc.createElement("span");
           at.className = `kwl-fact-at kwl-fact-at-${c.fact}`;
-          at.textContent = text.slice(h.start, h.end);
-          frag.append(at);
+          at.textContent = atText.slice(head.length);
+          pair.append(at);
           const fs = factSupOf(c.fact, c.title);
           const sup = doc.createElement("sup");
           sup.className = `kwl-fact-sup kwl-fact-sup-${c.fact}`;
           sup.title = fs.title;
           sup.setAttribute("aria-label", fs.aria);
           sup.textContent = fs.label;
-          frag.append(sup);
+          pair.append(sup);
+          frag.append(pair);
           last = h.end;
           continue;
         }

@@ -111,8 +111,18 @@ function withCites(text: string, map: Map<string, string | null> | undefined, cx
       // 第 77 批：事实处日期加细虚下划线，紧跟一枚彩色上标（已确认 / 未确认），悬停写含义与对上的事实
       const sup = factSupOf(c.fact, c.title);
       out.push(<Fragment key={k++}>{tokens(text.slice(last, h.start), map)}</Fragment>);
-      out.push(<span key={k++} className={`fact-at fact-at-${c.fact}`}>{text.slice(h.start, h.end)}</span>);
-      out.push(<sup key={k++} className={`fact-sup fact-sup-${c.fact}`} title={sup.title} aria-label={sup.aria}>{sup.label}</sup>);
+      // 事实处与上标不折开（上标不单独落到下一行行首）；只把最后一个字与上标绑在一起，免得两端对齐的上一行字距被拉开
+      const atText = text.slice(h.start, h.end);
+      const head = [...atText].slice(0, -1).join("");
+      if (head) out.push(<span key={k++} className={`fact-at fact-at-${c.fact}`}>{head}</span>);
+      out.push(
+        <span key={k++} className="fact-pair">
+          <span className={`fact-at fact-at-${c.fact}`}>{atText.slice(head.length)}</span>
+          <sup className={`fact-sup fact-sup-${c.fact}`} title={sup.title} aria-label={sup.aria}>
+            {sup.label}
+          </sup>
+        </span>,
+      );
       last = h.end;
       continue;
     }
