@@ -23,6 +23,7 @@
     "packages/model-broker",
     "packages/parse-ocr",
     "packages/pseudonym",
+    "packages/research-contract",
     "packages/safe-log",
     "packages/seat-token",
     "packages/service-auth",
@@ -78,7 +79,8 @@
       "firm-trust",
       "seat-token",
       "keys",
-      "design-tokens"
+      "design-tokens",
+      "research-contract"
     ]
   },
   "forbidden_imports": [
