@@ -45,12 +45,19 @@ export interface GateServerOptions {
    * 模型请求的看门狗（第 35 批真实走查 N3/N4：上游一次调用挂住 12～16 分钟不出一个字，引擎不设超时，任务被拖到工作时限）：
    * 等响应头超过 firstByteMs 回 504、流式输出中途 idleMs 没有新数据即断开——引擎按可重试错误自动重发这一步。缺省 180 / 120 秒。
    */
-  modelWatchdog?: { firstByteMs?: number; idleMs?: number };
+  modelWatchdog?: { firstByteMs?: number; idleMs?: number; stallMs?: number };
 }
 
 /** 模型看门狗缺省值：K3.1-Pro 长上下文预填实测 5～30 秒出首字、流式输出中两段数据间隔在秒级（第 35 批计量），留足余量。 */
 const MODEL_FIRST_BYTE_MS = 180_000;
 const MODEL_IDLE_MS = 120_000;
+/**
+ * 流式没有实际输出的上限（第 79 批 D-407）：idleMs 按“任何一块数据”重置，上游卡住但仍发心跳（SSE 注释行、空 delta）时一次请求可挂 7～18 分钟
+ * （T1 独立复核两次没做成，起草子任务空等 62 分钟）。这一档只在收到正文、推理、工具参数、结束原因、usage 或 [DONE] 时重置。
+ */
+const MODEL_STALL_MS = 300_000;
+/** 流式里算“有进展”的一块：正文、推理、工具参数有非空文字，或有结束原因、usage、[DONE]、错误；心跳注释行与空 delta 不算。 */
+export const STREAM_PROGRESS = /"(?:content|reasoning_content|reasoning|arguments)"\s*:\s*"(?!")|"finish_reason"\s*:\s*"|"usage"\s*:\s*\{|\[DONE\]|"error"\s*:/;
 
 const ROUTE = /^\/m\/([A-Za-z0-9_.-]{1,128})\/(v1\/chat\/completions|v1\/models|search|fetch|research|prodb)$/;
 /** 无事项问答（第 04 篇 §5.3：用户输入同样经出站闸门）：/q/<会话>/v1/chat/completions。 */
@@ -559,8 +566,18 @@ export class EgressGateServer {
     // 看门狗（第 35 批）：等首字、流中断档都有上限；到点只中止这一次请求，由引擎重试（取消与活性复核照旧走 ac）
     const firstByteMs = this.o.modelWatchdog?.firstByteMs ?? MODEL_FIRST_BYTE_MS;
     const idleMs = this.o.modelWatchdog?.idleMs ?? MODEL_IDLE_MS;
-    let stalled: "first_byte_timeout" | "stream_idle_timeout" | null = null;
+    const stallMs = Math.max(idleMs, this.o.modelWatchdog?.stallMs ?? MODEL_STALL_MS);
+    let stalled: "first_byte_timeout" | "stream_idle_timeout" | "stream_stall_timeout" | null = null;
     let dog: NodeJS.Timeout | null = null;
+    let stallDog: NodeJS.Timeout | null = null;
+    const armStall = () => {
+      if (stallDog) clearTimeout(stallDog);
+      stallDog = setTimeout(() => {
+        stalled = "stream_stall_timeout";
+        ac.abort();
+      }, stallMs);
+      stallDog.unref?.();
+    };
     const arm = (ms: number, why: "first_byte_timeout" | "stream_idle_timeout") => {
       if (dog) clearTimeout(dog);
       dog = setTimeout(() => {
@@ -590,6 +607,7 @@ export class EgressGateServer {
       throw new GateError(502, "upstream_unreachable", "模型通道不可达（已排队或稍后重试）");
     }
     arm(idleMs, "stream_idle_timeout");
+    armStall();
     // 成功的响应流原样返回（不还原、不改写）；法律网关的 4xx JSON 错误体只在说明末尾附错误代码（见下，第 46 批）；用量只从内存中的响应尾部读取。不转发 content-length（分块传输），改写后长度不会对不上
     const headers: Record<string, string> = {};
     for (const k of ["content-type", "x-request-id", "x-kwl-usage", "cache-control"]) {
@@ -610,7 +628,9 @@ export class EgressGateServer {
       if (upstreamRes.body) {
         for await (const chunk of upstreamRes.body as unknown as AsyncIterable<Uint8Array>) {
           arm(idleMs, "stream_idle_timeout");
-          tail = (tail + dec.decode(chunk, { stream: true })).slice(-65_536);
+          const piece = dec.decode(chunk, { stream: true });
+          if (STREAM_PROGRESS.test(piece)) armStall();
+          tail = (tail + piece).slice(-65_536);
           if (hold) {
             held.push(chunk);
             heldBytes += chunk.length;
@@ -642,6 +662,7 @@ export class EgressGateServer {
       ok = false;
     } finally {
       if (dog) clearTimeout(dog);
+      if (stallDog) clearTimeout(stallDog);
       // 流中断档（看门狗到点）同样断开：引擎得到中断的流（connection 类错误）后自动重试
       if (stalled) ok = false;
       if (ac.signal.aborted || !ok) {

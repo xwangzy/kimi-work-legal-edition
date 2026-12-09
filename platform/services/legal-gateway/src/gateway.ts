@@ -116,6 +116,12 @@ export interface GatewayOptions {
    */
   upstreamHeaderTimeoutMs?: number;
   upstreamIdleTimeoutMs?: number;
+  /**
+   * 流式没有实际输出的时限（第 79 批 D-407，缺省 300 秒）：块间隔超时按“任何一块数据”重置，上游卡住但仍发心跳（SSE 注释行、空 delta）时
+   * 一次请求可挂 7～18 分钟（第 79 批 T1 独立复核两次没做成，起草子任务空等 62 分钟）。这一时限只在收到正文、推理、工具参数、结束原因、
+   * usage 或 [DONE] 时重置，到时与块间隔超时一样中止上游、断开流（计量原因 upstream_stall_timeout）。
+   */
+  upstreamContentIdleTimeoutMs?: number;
   maxBodyBytes?: number;
   /** 内容安全（v9.2 R11）：未给出 = 不检查。 */
   contentSafety?: ContentSafety;
@@ -211,6 +217,9 @@ function discard(up: UpstreamResponse): void {
     }
   })();
 }
+
+/** 流式里算“有进展”的一块（D-407）：正文、推理、工具参数有非空文字，或有结束原因、usage、[DONE]、错误；心跳注释行与空 delta 不算。 */
+export const STREAM_PROGRESS = /"(?:content|reasoning_content|reasoning|arguments)"\s*:\s*"(?!")|"finish_reason"\s*:\s*"|"usage"\s*:\s*\{|\[DONE\]|"error"\s*:/;
 
 export function createLegalGateway(o: GatewayOptions): Server & { metrics(): GatewayMetrics } {
   const quota: QuotaSource = o.quota ?? new MapQuota(o.budgets ?? new Map());
@@ -416,7 +425,8 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
     let upTimer: ReturnType<typeof setTimeout> | undefined;
     let finalStatus: number | null = null;
     let failure: { status: number; code: string; message: string; headers: Record<string, string>; timeout: boolean } | null = null;
-    let timedOut = null as "header" | "idle" | null;
+    let timedOut = null as "header" | "idle" | "stall" | null;
+    let contentTimer: ReturnType<typeof setTimeout> | undefined;
     let draining = false;
     let drainCut = false;
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
@@ -549,8 +559,18 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
           ac.abort();
         }, idleMs);
       };
-      if (stream) bumpIdle();
-      else clearTimeout(upTimer);
+      const contentIdleMs = Math.max(idleMs, o.upstreamContentIdleTimeoutMs ?? 300_000);
+      const bumpContent = () => {
+        clearTimeout(contentTimer);
+        contentTimer = setTimeout(() => {
+          timedOut = "stall";
+          ac.abort();
+        }, contentIdleMs);
+      };
+      if (stream) {
+        bumpIdle();
+        bumpContent();
+      } else clearTimeout(upTimer);
       const fwd = { ...forwardHeaders(upr.headers), "x-kwl-gateway-request-id": requestId };
       // 内容安全：非流式响应先在内存里检查再发出；流式逐块检查，命中拦截类别即以错误事件结束
       const holdForCheck = !!cs && !stream;
@@ -580,13 +600,14 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
           }
         } catch (e) {
           // 块间隔超时、读够了（客户端已断开）：上游流被中止，按原因记
-          if (timedOut === "idle" || drainCut) return;
+          if (timedOut === "idle" || timedOut === "stall" || drainCut) return;
           throw e;
         }
       };
       try {
         for await (const c of chunks()) {
           const piece = dec.decode(c, { stream: true });
+          if (stream && STREAM_PROGRESS.test(piece)) bumpContent();
           usageTap?.feed(piece);
           tail = (tail + piece).slice(-65_536);
           if (head.length < 4096) head += piece.slice(0, 4096 - head.length);
@@ -658,7 +679,7 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
       } else if (tap && !blockedOut) safetyOut = cs!.check([...outTexts.values()]);
       if (!clientGone) {
         // 块间隔超时：断开客户端流（客户端读到中断而不是挂住）
-        if (timedOut === "idle" && !blockedOut) res.destroy();
+        if ((timedOut === "idle" || timedOut === "stall") && !blockedOut) res.destroy();
         else if (!res.writableEnded) res.end();
       }
       usage = usageTap?.end() ?? extractUsage(tail);
@@ -666,11 +687,12 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
       upstreamReqId = upstreamRequestIdOf(upr.headers, head);
     } finally {
       clearTimeout(upTimer);
+      clearTimeout(contentTimer);
       clearTimeout(drainTimer);
       onGone = null;
       if (ticket) {
         if (streamError) ticket.failure("stream_error");
-        else if (timedOut === "idle") ticket.cancel("idle_timeout");
+        else if (timedOut === "idle" || timedOut === "stall") ticket.cancel("idle_timeout");
         else ticket.success(attemptMs);
       }
       releaseTenant();

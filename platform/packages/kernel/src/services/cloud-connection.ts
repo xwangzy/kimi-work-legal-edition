@@ -29,7 +29,7 @@ export function cloudFailureKind(codeOrMessage: string | null | undefined): Clou
   if (CERT_RE.test(code)) return "cert";
   if (BUILD_RE.test(code)) return "build";
   if (code === "upstream_unreachable" || code === "gate_unavailable" || code === "gate_exited" || /^[a-z]+_unreachable$|^[a-z]+_upstream_unreachable$/.test(code)) return "unreachable";
-  if (code === "first_byte_timeout" || code === "stream_idle_timeout" || /^(?:cp|dist|support|notify|relay)_timeout$/.test(code)) return "timeout";
+  if (code === "first_byte_timeout" || code === "stream_idle_timeout" || code === "stream_stall_timeout" || /^(?:cp|dist|support|notify|relay)_timeout$/.test(code)) return "timeout";
   return null;
 }
 

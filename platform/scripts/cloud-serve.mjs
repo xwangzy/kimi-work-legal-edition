@@ -633,6 +633,8 @@ if (cfg.role === "cp-signer") {
       queueTimeoutMs: intOpt(cfg.queue_timeout_ms, "queue_timeout_ms", 100, 600_000),
       upstreamHeaderTimeoutMs: intOpt(cfg.upstream_header_timeout_ms, "upstream_header_timeout_ms", 1_000, 900_000),
       upstreamIdleTimeoutMs: intOpt(cfg.upstream_idle_timeout_ms, "upstream_idle_timeout_ms", 1_000, 900_000),
+      // 第 79 批 D-407：流式没有实际输出（只有心跳）的上限，缺省 300 秒
+      upstreamContentIdleTimeoutMs: intOpt(cfg.upstream_content_idle_timeout_ms, "upstream_content_idle_timeout_ms", 5_000, 1_800_000),
     };
     for (const k of Object.keys(tuning)) if (tuning[k] === undefined) delete tuning[k];
     // upstream 段：没有路由订阅时是唯一上游；有订阅时是“从未取到订阅”的兜底，也是 use_local_key 的那把密钥
