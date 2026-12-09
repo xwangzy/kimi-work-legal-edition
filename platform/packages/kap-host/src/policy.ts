@@ -268,6 +268,15 @@ export class HostPolicy {
         req.args,
       );
       if (d.decision === "deny") return deny(d.reason, "mcp");
+      // 第 79 批 D-408：交付律师的 Word / Excel / 网页由主助手出稿。T1 主助手把出文书交给子任务（固定用低价模型），
+      // 子任务在引号嵌套、整份重出上反复，文书整份重出 7 次。子任务只交回内容，由主助手用出稿工具生成；小改已出的文书（edit_draft、edit_cells）不限
+      if (isSubagent && d.manifest && SUBAGENT_NO_DELIVERABLE.has(d.manifest.name)) {
+        return deny(
+          "subagent_cannot_render_deliverable",
+          "mcp",
+          `宿主策略拒绝：${d.manifest.name} 生成交付律师的文件，只由主助手调用。请把写好的内容（正文分节、表格各行、要画的数据）作为子任务结果交回，由主助手出稿；要小改主助手已出的文书用 docx.edit_draft / xlsx.edit_cells。`,
+        );
+      }
       if (!this.consumeBudget(state, 0)) return this.overBudget(state, 0, ask, deny, "mcp");
       if (d.decision === "ask") return ask(d.reason, "mcp", d.manifest?.sideEffect === "network" ? CROSS_BOUNDARY.connectorWrite : null);
       return approve(d.reason, "mcp");
@@ -444,6 +453,9 @@ export class HostPolicy {
 }
 
 /** `<home>/sessions/<wd>/<session_id>/agents/<agent>/plans/<file>.md`（engine 区内相对分量），且必须是请求方自己（同会话、同 Agent）的计划目录。 */
+/** 生成交付律师文件的法律工具（第 79 批 D-408）：子任务不得调用，只由主助手出稿。 */
+export const SUBAGENT_NO_DELIVERABLE: ReadonlySet<string> = new Set(["docx.render_report", "xlsx.render_table", "docx.revise", "docx.apply_revisions", "viz.case_board"]);
+
 function isOwnPlanFile(rel: readonly string[], sessionId: string, agentId: string): boolean {
   return (
     rel.length === 6 && rel[1] === sessionId && rel[2] === "agents" && rel[3] === agentId && rel[4] === "plans" && /^[A-Za-z0-9._-]+\.md$/.test(rel[5] ?? "")
