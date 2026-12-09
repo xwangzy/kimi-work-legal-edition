@@ -11,7 +11,7 @@ const src = (f: string) => readFileSync(join(import.meta.dirname, "../src", f), 
 test("页签：专业数据库在套餐与用量之后；prodb / plugins 旧地址落到这里", async () => {
   const c = src("pages/Connections.tsx");
   assert.match(c, /usage: "套餐与用量",\n  databases: "专业数据库",\n  backup:/);
-  assert.match(c, /tab === "databases" && <ProDatabases platformSources=\{platformDbs\} \/>/);
+  assert.match(c, /tab === "databases" && <ProDatabases platform=\{platformDbs\} \/>/);
   assert.match(src("App.tsx"), /if \(a === "prodb" \|\| a === "plugins"\) return "databases";/);
 });
 
@@ -46,4 +46,17 @@ test("逐条记录：本所订阅库的检索按库名写（原先一律“法�
   assert.equal(destLabelOf({ destination_kind: "law_source", destination_host: "mcp.wkinfo.com.cn", note }), "威科先行（本所订阅，本机直连）");
   assert.equal(destLabelOf({ destination_kind: "law_source", destination_host: "other.example", note }), "法源服务");
   assert.equal(destLabelOf({ destination_kind: "legal_gateway", note: null }), "Kimi AI（经中软转发）");
+});
+
+test("第 79 批：四家数据库用官方标识（深色主题换深色版）；平台数据库不再写“未知”，分读取中 / 本机版 / 读不到 / 已开通 / 未开通", async () => {
+  const { readFileSync, existsSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/components/ProDatabases.tsx", import.meta.url), "utf8");
+  for (const id of ["pkulaw-light", "pkulaw-dark", "wkinfo-light", "tianyancha-light", "tianyancha-dark", "yuandian_law-light", "yuandian_law-dark"]) {
+    assert.ok(existsSync(new URL(`../src/assets/prodb/${id}.png`, import.meta.url)), id);
+    assert.match(src, new RegExp(`assets/prodb/${id}\\.png`));
+  }
+  assert.doesNotMatch(src, /"未知"/);
+  for (const label of ["读取中", "本机版未接入", "暂时读不到", "本所已开通", "未开通"]) assert.match(src, new RegExp(`label: "${label}"`));
+  const css = readFileSync(new URL("../src/styles-prodb.css", import.meta.url), "utf8");
+  assert.match(css, /:root\[data-theme="dark"\] \.pdb-logo-dark \{ display: block; \}/);
 });

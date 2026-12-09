@@ -50,7 +50,7 @@ import { Icon } from "../components/Icons.tsx";
 import { ConnectionCheck, ConnectionResult } from "../components/ConnectionCheck.tsx";
 import { BusyLabel, KimiPulse } from "../components/Loading.tsx";
 import { connectionReport } from "../lib/connection-check.ts";
-import { ProDatabases } from "../components/ProDatabases.tsx";
+import { ProDatabases, type PlatformDbState } from "../components/ProDatabases.tsx";
 import { supportChecks, supportSummary } from "../lib/support-status.ts";
 
 /**
@@ -77,9 +77,12 @@ export function ConnectionsPage({ tab }: { tab: SettingsTab }) {
   const [recovery, setRecovery] = useState<any>(null);
   const [unresolved, setUnresolved] = useState<any[]>([]);
   const [err, setErr] = useState("");
-  const [platformDbs, setPlatformDbs] = useState<string[] | null>(null);
+  const [platformDbs, setPlatformDbs] = useState<PlatformDbState>({ state: "loading" });
   const load = () => {
-    api.quotaStatus().then((q) => setPlatformDbs(q.mode === "control_plane" ? (q.research?.sources ?? []) : null)).catch(() => setPlatformDbs(null));
+    api
+      .quotaStatus()
+      .then((q) => setPlatformDbs(q.mode === "control_plane" ? { state: "ready", sources: q.research?.sources ?? [] } : { state: "local" }))
+      .catch(() => setPlatformDbs({ state: "unreachable" }));
     api.kernelStatus().then(setStatus).catch((e) => setErr(e.message));
     api.capabilities().then(setCaps).catch(() => setCaps(null));
     api.lawdbStatus().then(setLawdb).catch((e) => setLawdb({ error: e.message }));
@@ -128,7 +131,7 @@ export function ConnectionsPage({ tab }: { tab: SettingsTab }) {
         {/* 套餐与用量（第 66 批 V40 P0-5；第 68 批）：只给当前登录者本人的用量；团队用量与上限在云端控制台，管理员在页底看到一句提示 */}
         {tab === "usage" && <PersonalUsage admin={isAdmin} />}
         {/* 第 78 批（D-378）：专业数据库——本所订阅（北大法宝、威科先行）由律师本人授权连接；平台数据库（天眼查、华宇元典）看开通情况 */}
-        {tab === "databases" && <ProDatabases platformSources={platformDbs} />}
+        {tab === "databases" && <ProDatabases platform={platformDbs} />}
         {tab === "backup" && (
           <BackupTab caps={caps} gate={gate} support={f.supportInBackup ? <DiagnosticsTab caps={caps} gate={gate} devices={devices} unresolved={unresolved} onReconciled={load} im={im} recovery={recovery} /> : null} supportOpen={unresolved.length > 0} />
         )}
