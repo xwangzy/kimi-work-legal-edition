@@ -33,7 +33,8 @@ window.kwl = (() => {
     const inp = await until(() => document.querySelectorAll('main input[type=file]')[0]);
     inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
     // 第 78 批：真实尽调材料一次 30 多份、多为扫描件要本机识别，按份数放宽等待
-    await until(() => (document.querySelector('main')?.innerText.match(/已添加/g) ?? []).length >= paths.length, Math.min(120000 + 40000 * paths.length, 2_400_000), 1000);
+    /* 第 79 批：导入进度多于 5 份时只列最后几行，另写“已添加 N 份”汇总——两种都认 */
+    await until(() => { const t = document.querySelector('main')?.innerText ?? ''; const sum = Number(t.match(/已添加 (\d+) 份/)?.[1] ?? 0); return sum >= paths.length || (t.match(/已添加/g) ?? []).length >= paths.length; }, Math.min(120000 + 40000 * paths.length, 2_400_000), 1000);
     return paths.length;
   }
   const lastDlg = () => [...document.querySelectorAll('[role=dialog]')].at(-1);
