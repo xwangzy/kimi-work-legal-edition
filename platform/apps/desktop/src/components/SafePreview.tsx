@@ -71,29 +71,6 @@ function FitNote({ full, short, fixed }: { full: string; short: string; fixed?: 
   );
 }
 
-/**
- * 插入后让框架尺寸变一下再复原（第 79 批）：页面刚打开时插入的隔离框架一片空白（载入事件也不到达），
- * 框架尺寸一变（实测宽或高改 1 像素）立刻出图。所以每个预览框架插入后缩 1 像素、两帧后复原（插入后 0.25、1、3、6 秒各一次），律师看不出来。
- */
-function nudgeOnMount(f: HTMLIFrameElement | null): void {
-  if (f) nudgeFrame(f);
-}
-
-function nudgeFrame(f: HTMLIFrameElement): void {
-  // 从插入时起算，不等载入事件：页面刚打开时这类框架的载入事件实测不到达；立即变尺寸也无效
-  const once = () => {
-    if (!f.isConnected) return;
-    f.style.width = "calc(100% - 1px)";
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        f.style.width = "";
-      }),
-    );
-  };
-  // 页面刚打开时合成要更久才就绪（实测 1 秒时变尺寸仍无效），再补 3 秒、6 秒两次；每次只是一次重排
-  for (const ms of [250, 1000, 3000, 6000]) window.setTimeout(once, ms);
-}
-
 /** cites：引用角标（v9.4 第 20 批 C-03），见 lib/citation-review.ts previewCites。 */
 /** compactNote（第 66 批）：说明收成“近似预览”，完整说法放悬停提示（成果页右侧预览空间小）。 */
 export function SafePreview({ filename, text, tokenMap, office, cites, compactNote }: { filename: string; text: string; tokenMap?: Map<string, string | null>; office?: boolean; cites?: PreviewCite[]; compactNote?: boolean }) {
@@ -128,13 +105,25 @@ export function SafePreview({ filename, text, tokenMap, office, cites, compactNo
   }, [isHtml, warm]);
   // 内容稳定后再插框架（第 79 批）：成果页打开时代号表与引用角标先后到达，60 毫秒内换了三个框架，最后一个永不出图。
   // 内容 120 毫秒不变才挂框架，期间只显示画布
-  const mountKey = `${frameKey}:${reloads}`;
+  // 看门（第 79 批）：插入 1.5 秒还没载入（载入事件不到达）的框架自动换新元素重插，最多 3 次，不用律师点“重新载入预览”
+  const [retry, setRetry] = useState(0);
+  const mountKey = `${frameKey}:${reloads}:${retry}`;
   const [stable, setStable] = useState<string | null>(null);
   useEffect(() => {
     if (!isHtml) return;
     const t = window.setTimeout(() => setStable(mountKey), 120);
     return () => clearTimeout(t);
   }, [isHtml, mountKey]);
+  const loaded = useRef<string | null>(null);
+  const mounted = warm && stable === mountKey;
+  useEffect(() => {
+    if (!mounted || retry >= 3) return;
+    const t = window.setTimeout(() => {
+      if (loaded.current !== mountKey) setRetry((r) => r + 1);
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [mounted, mountKey, retry]);
+  useEffect(() => setRetry(0), [frameKey, reloads]);
   if (isHtml) {
     const note = previewNoteText(isSheet ? "sheet" : office ? "doc" : "html");
     return (
@@ -157,8 +146,8 @@ export function SafePreview({ filename, text, tokenMap, office, cites, compactNo
             })}
           </div>
         )}
-        {warm && stable === mountKey ? (
-          <iframe key={mountKey} title={filename} sandbox="" srcDoc={srcDoc} referrerPolicy="no-referrer" className="sp-frame" data-frame-key={frameKey} ref={nudgeOnMount} />
+        {mounted ? (
+          <iframe key={mountKey} title={filename} sandbox="" srcDoc={srcDoc} referrerPolicy="no-referrer" className="sp-frame" data-frame-key={frameKey} onLoad={() => (loaded.current = mountKey)} />
         ) : (
           <div className="sp-frame" aria-hidden="true" />
         )}

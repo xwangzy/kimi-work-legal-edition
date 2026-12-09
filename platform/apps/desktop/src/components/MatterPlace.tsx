@@ -19,7 +19,9 @@ import { stanceLabel } from "../lib/labels.ts";
 import { suggestMatterTitle, suggestStance } from "../lib/matter-place.ts";
 import type { ShareBasisDraft } from "../lib/share-basis.ts";
 
-const STANCES = STANCE_GROUPS.flatMap(([, list]) => list);
+// 用时再取（第 79 批）：NewMatter → MatterSetup → App → Home → Composer → 本文件 → NewMatter 成环，
+// 模块顶层读 STANCE_GROUPS 在先求值 NewMatter 的顺序下会在初始化前被读、整个界面白屏（开发服务器热更新后实测）
+const stances = (): string[] => STANCE_GROUPS.flatMap(([, list]) => list);
 const RECENT_LIMIT = 6;
 
 /**
@@ -90,8 +92,8 @@ export function MatterPlace({ matters, goal, onPlace, onMore, onCancel, anchor, 
   onCancel: () => void;
 }) {
   const [creating, setCreating] = useState(matters.length === 0);
-  const [title, setTitle] = useState(() => suggestMatterTitle(goal, STANCES));
-  const [stance, setStance] = useState(() => suggestStance(goal, STANCES) ?? "");
+  const [title, setTitle] = useState(() => suggestMatterTitle(goal, stances()));
+  const [stance, setStance] = useState(() => suggestStance(goal, stances()) ?? "");
   const [level, setLevel] = useState("normal");
   const sc = useMatterScope(level);
   const kind = useWorkspace().kind;

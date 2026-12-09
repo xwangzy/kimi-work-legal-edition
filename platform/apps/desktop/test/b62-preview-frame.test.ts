@@ -25,11 +25,12 @@ test("隔离框架必须按内容摘要换新元素：iframe 带 key（摘要 + 
   const sp = src("components/SafePreview.tsx");
   const iframes = sp.match(/<iframe\b[^>]*>/g) ?? [];
   assert.equal(iframes.length, 1, "SafePreview 只有一个隔离框架");
-  assert.match(sp, /const mountKey = `\$\{frameKey\}:\$\{reloads\}`;/, "框架必须以内容摘要 + 重载次数为 key");
+  assert.match(sp, /const mountKey = `\$\{frameKey\}:\$\{reloads\}:\$\{retry\}`;/, "框架必须以内容摘要 + 重载次数为 key");
   assert.match(iframes[0]!, /\bkey=\{mountKey\}/, "框架必须以内容摘要为 key");
-  // 第 79 批：页面刚打开时插入的隔离框架不出图——保活框架就绪后再插、内容稳定后再插、插入后变一下尺寸
-  assert.match(sp, /warm && stable === mountKey \?/);
-  assert.match(iframes[0]!, /ref=\{nudgeOnMount\}/);
+  // 第 79 批：保活框架就绪后再插、内容稳定后再插；1.5 秒没载入自动重插（最多 3 次）
+  assert.match(sp, /const mounted = warm && stable === mountKey;/);
+  assert.match(sp, /if \(!mounted \|\| retry >= 3\) return;/);
+  assert.match(sp, /onLoad=\{\(\) => \(loaded\.current = mountKey\)\}/);
   assert.match(src("lib/safe-preview.ts"), /kwl-sandbox-keepalive[\s\S]*setAttribute\("sandbox", ""\)/);
   assert.match(iframes[0]!, /sandbox=""/, "隔离不放松：仍是 sandbox=\"\"");
   assert.match(sp, /previewFrameKey\(srcDoc\)/);
