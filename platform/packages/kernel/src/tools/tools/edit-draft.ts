@@ -61,9 +61,11 @@ const KWL_HEADINGS = ["KwlTitle", "KwlHeading1", "KwlHeading2", "KwlHeading3"] a
  * 整段写进了二级标题，原来的“首选修改”段也没删，问题 2 前后两套方案；交付前检查与回看都没拦住。替换落在标题段时，改完仍须是一行标题。
  */
 const HEADING_MAX = 60;
+/** 另起一节的标题行：“五、……”“（一）……”（D-397）。 */
+const SECTION_LINE_RE = /^(?:[一二三四五六七八九十]{1,3}、|[（(][一二三四五六七八九十]{1,3}[）)])\S/;
 const HEADING_STYLE_RE = /<w:pStyle w:val="(?:Kwl(?:Title|Heading[1-3])|Heading[1-9]|Title)"/;
 
-type Reason = "anchor_empty" | "anchor_not_found" | "anchor_ambiguous" | "hint_mismatch" | "occurrence_out_of_range" | "unknown_token" | "overlap" | "apply_failed" | "quality_line" | "heading_overflow";
+type Reason = "anchor_empty" | "anchor_not_found" | "anchor_ambiguous" | "hint_mismatch" | "occurrence_out_of_range" | "unknown_token" | "overlap" | "apply_failed" | "quality_line" | "heading_overflow" | "heading_in_replace";
 
 const FIX: Record<Reason, string> = {
   anchor_empty: "anchor 不能为空；新增段落用 insert_after，锚点写插入位置前一段里的原文",
@@ -75,6 +77,8 @@ const FIX: Record<Reason, string> = {
   overlap: "与另一条修改的原文重叠：合并成一条",
   apply_failed: "写入失败：通常是两条修改落在同一处，拆开或合并后重试",
   heading_overflow: "锚点在标题里，改完的标题不是一行标题（超过 60 字或带换行），没有写入：标题只改标题文字；要改这一项的正文，锚点写正文段落里的原文；要在标题后加段落，用 insert_after（锚点写标题原文）",
+  heading_in_replace:
+    "新文字从第二行起有另起一节的标题（“五、……”“（一）……”），没有写入：替换只改这一段里的文字，换行写进去只是段内折行，标题会排成正文、和上一段粘在一起。分两步交：段内要改的文字单独一条替换（不带换行和标题）；新的一节用 insert_after: true，锚点写插入位置前一段里的原文，一个标题一条、style 写 heading1（“五、”）或 heading2（“（一）”），本节正文写在该条标题行之后的各行",
   quality_line: "这一条要写进文书的只有质量说明（“通用辅助 · 未经本所质量验收”“草稿 · 待律师复核”）：它只写在最终答复末尾，交付文件里不写，去掉这一条",
 };
 
@@ -272,6 +276,13 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
       if (/\n/.test(proposed) || [...after.trim()].length > HEADING_MAX) {
         return push(index, anchor, "heading_overflow", { detail: `标题原文“${clip(old)}”，改完 ${[...after.trim()].length} 字` });
       }
+    }
+    // 替换里夹着另起一节的标题（第 79 批 T2 真实复跑 D-397）：修改轮把“五、交易文件条款建议\n（一）交割先决条件\n1. ……”整节作为替换文字写进
+    // R12 正文段，换行在 Word 里只是段内折行，标题排成正文、和 R12 粘成一段 3,294 字（独立复核“章节粘连”、回看未落实）。正文段的替换第二行起
+    // 出现“一、”“（一）”式标题的，退回说明改用 insert_after 与标题样式；第一行不查（段内本来就以“（一）”开头的照常改）
+    if (x?.insert_after !== true && !isHeading(loc.match.paragraphIndex) && /\n/.test(proposed)) {
+      const later = proposed.split(/\r?\n/).slice(1).map((l) => l.trim()).find((l) => SECTION_LINE_RE.test(l));
+      if (later) return push(index, anchor, "heading_in_replace", { detail: `第二行起的标题“${clip(later)}”` });
     }
     const op: RevisionOp = {
       opId: `e${index}`,
