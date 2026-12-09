@@ -174,7 +174,7 @@ export function keyFieldIssues(text: string): KeyFieldIssue[] {
     if (y < 1949 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > dim) out.push({ start: m.index!, end: m.index! + m[0].length, text: m[0], issue: "日期不存在，可能有字认错" });
   }
   // 4) 大写金额：写着“大写”的那一段
-  for (const m of text.matchAll(/大写[)）]?\s*[:：]?\s*[_\s]*(人民币)?([^\s（()）;；，,。、\n|]{2,32})/g)) {
+  for (const m of text.matchAll(/大写[)）]?\s*(?:为|是)?\s*[:：]?\s*[_\s]*(人民币)?([^\s（()）;；，,。、\n|]{2,32})/g)) {
     const raw = m[2]!.replace(/_+$/, "");
     const start = m.index! + m[0].lastIndexOf(m[2]!);
     const bad = [...raw].filter((ch) => !/[零〇壹贰叁肆伍陆柒捌玖拾佰仟万亿元圆角分整正]/.test(ch));
@@ -185,19 +185,34 @@ export function keyFieldIssues(text: string): KeyFieldIssue[] {
     }
     const cn = parseCnAmount(raw);
     if (cn === null) continue;
-    // 前面 40 字内最近的小写金额（¥ / 人民币 / 元）；数字连同分隔符整段取下，免得“150.000.00”被截成“00”
-    const before = text.slice(Math.max(0, m.index! - 40), m.index!);
-    const nums = [...before.matchAll(/[¥￥]?\s*(\d[\d.,，]*\d|\d)\s*(万)?元?/g)].filter((x) => /[¥￥元万]/.test(x[0]));
-    const last = nums[nums.length - 1];
+    // 与之对应的小写金额（复核 #4：只认确实配对的那个，别拿前一句别的金额来比）：
+    // ① 紧跟其后的括注“（小写：¥1,000.00）”；② 同一分句里前面最近的；③ 前一分句以金额收尾、本分句只有“大写”或“合计 / 即”
+    // 数字连同分隔符整段取下，免得“150.000.00”被截成“00”
+    const NUM = /[¥￥]?\s*(\d[\d.,，]*\d|\d)\s*(万)?元?/g;
+    const after = text.slice(start + raw.length, start + raw.length + 30);
+    const paren = /^\s*[（(]\s*(?:小写)?\s*[:：]?\s*(?:人民币)?\s*[¥￥]?\s*(\d[\d.,，]*\d|\d)\s*(万)?元?\s*[)）]/.exec(after);
+    let last: RegExpMatchArray | null | undefined = paren;
+    if (!last) {
+      const before = text.slice(Math.max(0, m.index! - 40), m.index!);
+      const segs = before.split(/[，；;。\n]|,(?!\d)/); // 千分位逗号不是分句
+      const cur = segs[segs.length - 1]!.replace(/[（(]\s*$/, "");
+      const prev = segs.length > 1 ? segs[segs.length - 2]! : "";
+      const inCur = [...cur.matchAll(NUM)].filter((x) => /[¥￥元万]/.test(x[0]));
+      if (inCur.length) last = inCur[inCur.length - 1];
+      else if (/^\s*(?:即|计|合计|共计|总计|金额|人民币)?\s*$/.test(cur)) {
+        const tail = [...prev.matchAll(NUM)].filter((x) => /[¥￥元万]/.test(x[0]) && prev.slice(x.index! + x[0].length).trim() === "");
+        last = tail[tail.length - 1];
+      }
+    }
     if (!last) continue;
     const lower = readLowerAmount(last[1]!, !!last[2]);
     if (lower === null) continue;
     const v = lower.value * (last[2] ? 10_000 : 1);
     if (lower.dotThousands) {
       const differs = Math.abs(v - cn) > 0.005 ? `，且与大写金额（${cn.toLocaleString("en-US")} 元）不一致` : "，按逗号读与大写金额一致";
-      out.push({ start, end: start + raw.length, text: raw, issue: `前面的小写金额“${last[1]}”分隔符不对（像是逗号认成了点）${differs}，可能是认错` });
+      out.push({ start, end: start + raw.length, text: raw, issue: `对应的小写金额“${last[1]}”分隔符不对（像是逗号认成了点）${differs}，可能是认错` });
     } else if (Math.abs(v - cn) > 0.005) {
-      out.push({ start, end: start + raw.length, text: raw, issue: `大写金额（${cn.toLocaleString("en-US")} 元）与前面的小写金额（${v.toLocaleString("en-US")} 元）不一致，可能是认错或原件本身写错` });
+      out.push({ start, end: start + raw.length, text: raw, issue: `大写金额（${cn.toLocaleString("en-US")} 元）与对应的小写金额（${v.toLocaleString("en-US")} 元）不一致，可能是认错或原件本身写错` });
     }
   }
   return out;

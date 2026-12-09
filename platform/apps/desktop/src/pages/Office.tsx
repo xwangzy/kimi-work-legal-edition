@@ -76,7 +76,8 @@ export const OFFICE_CLOUD_NOTE = "要求和附件会发到云端的 Kimi 办公�
 const STATUS_LABEL: Record<OfficeJob["status"], string> = { queued: "正在发出", running: "正在做", ready: "已完成", failed: "没有做成", closed: "已结束" };
 
 export function OfficePage({ mode, jobId }: { mode?: OfficeMode; jobId?: string }) {
-  if (jobId) return <OfficeJobView jobId={jobId} />;
+  // 复核 #6：换办公任务时整页重建（查看栏、草稿、自动打开都归新任务），不沿用上一个任务的状态
+  if (jobId) return <OfficeJobView key={jobId} jobId={jobId} />;
   return <OfficeNew mode={mode ?? "ppt"} />;
 }
 

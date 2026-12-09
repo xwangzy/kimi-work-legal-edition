@@ -1200,7 +1200,11 @@ export function submitFacts(deps: ReviewDeps, scope: ToolScope, input: { facts?:
   const withRef = <T extends { fact_id: string }>(x: T) => (nos.has(x.fact_id) ? { ...x, ref: `事实 ${nos.get(x.fact_id)}` } : x);
   const unanchored = out.filter((x) => x.anchor_status !== "located").length;
   // 第 79 批：引文压到扫描件认不准 / 校验不过的字，入库照常，但请律师对照原件
-  const ocrFlags = factOcrFlags(deps.db, out.map((x) => ({ fact_id: x.fact_id, ...submittedDoc.get(x.fact_id)! })));
+  const ocrFlags = factOcrFlags(
+    deps.db,
+    out.map((x) => ({ fact_id: x.fact_id, ...submittedDoc.get(x.fact_id)! })),
+    deps.tokens ? (q) => deps.tokens!.restore(scope.matterId, q).text : undefined,
+  );
   const ocrWarnings = [...ocrFlags].map(([fid, flags]) => ({ fact_id: fid, ...(nos.has(fid) ? { ref: `事实 ${nos.get(fid)}` } : {}), unclear: flags.map((f) => f.issue ? `${f.text}（${f.issue}）` : f.text) }));
   const dupNote = duplicates.length > 0 ? `；另有 ${duplicates.length} 条与事项里已有的事实重复（同日期同陈述，或同材料同引文），没有重复入库（见 duplicates，duplicate_of 是已有那条的编号）` : "";
   return {

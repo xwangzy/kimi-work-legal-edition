@@ -4706,7 +4706,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 事实引文的页码（v9.4 第 22 批）：PDF 等按页解析的材料
       const pages = quotePages({ db, blobs, ...(tokens ? { tokens } : {}) }, matter.matter_id, facts.filter((f) => f.anchor_status === "located").map((f) => ({ key: f.fact_id, document_version_id: f.document_version_id ?? null, start: (f as { anchor_start?: number | null }).anchor_start ?? null, quote: f.quote ?? null })));
       // 第 79 批：引文压到扫描件认不准的字上，界面标“原件识别不清”
-      const ocr = factOcrFlags(db, facts.map((f) => ({ fact_id: f.fact_id, document_version_id: f.document_version_id ?? null, quote: f.quote ?? null })));
+      const ocr = factOcrFlags(
+        db,
+        facts.map((f) => ({ fact_id: f.fact_id, document_version_id: f.document_version_id ?? null, quote: f.quote ?? null })),
+        tokens ? (q) => tokens.restore(matter.matter_id, q).text : undefined,
+      );
       return { facts: facts.map((f) => ({ ...f, ...(pages.has(f.fact_id) ? { page: pages.get(f.fact_id) } : {}), ...(ocr.has(f.fact_id) ? { ocr_unclear: ocr.get(f.fact_id) } : {}) })) };
     },
     "facts.decide": (p, id) => {

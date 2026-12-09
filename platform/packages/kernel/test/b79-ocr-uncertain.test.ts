@@ -61,6 +61,18 @@ test("factOcrFlags：引文压到认不准的字才标；只看最新一版解�
   assert.equal(flags.get("f3")![0]!.issue, "大写金额里“任”疑为“仟”");
 });
 
+test("factOcrFlags：引文按令牌形态存时先还原再比对（复核 #3：校验位不符的证号在引文里是代号）", () => {
+  const { db, pv, span } = setup();
+  pv("psv_c", "dv_c", "2026-01-01T00:00:00.000Z");
+  span("psv_c", 1, "110101199003071234", "身份证号：110101199003071234", 1, "身份证号校验位不符，可能有字认错");
+  const facts = [{ fact_id: "f1", document_version_id: "dv_c", quote: "身份证号：〔身份证号·AB12CD〕" }];
+  assert.equal(factOcrFlags(db, facts).size, 0, "不还原就对不上");
+  const restore = (q: string) => q.replace("〔身份证号·AB12CD〕", "110101199003071234");
+  assert.deepEqual([...factOcrFlags(db, facts, restore).keys()], ["f1"]);
+  // 还原抛错时按原样比对，不让事实列表整个失败
+  assert.equal(factOcrFlags(db, facts, () => { throw new Error("x"); }).size, 0);
+});
+
 test("系统注明与提交说明经事项令牌化器：没有一处被认成自然人姓名", () => {
   const { db, pv, span } = setup();
   pv("psv_a", "dv_a", "2026-01-01T00:00:00.000Z");

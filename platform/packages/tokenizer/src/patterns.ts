@@ -149,8 +149,8 @@ const RULES: readonly Rule[] = [
 /** 详细住址：行政区划 + 道路/小区 + 门牌（以“号/室/栋/幢/单元/楼”收尾，可续接“院、3号楼、1201室”等）。只认带门牌的详细地址，不替换“北京市朝阳区”这类区域名。 */
 const ADDR_HEAD = "(?:[\\u4e00-\\u9fa5]{2,8}(?:省|自治区|特别行政区))?(?:[\\u4e00-\\u9fa5]{2,8}(?:市|自治州|盟|地区))?(?:[\\u4e00-\\u9fa5]{1,8}(?:区|县|旗|市))?(?:[\\u4e00-\\u9fa5]{1,10}(?:镇|乡|街道))?";
 const ADDR_ROAD = "[\\u4e00-\\u9fa5A-Za-z0-9]{1,16}(?:路|街|大道|巷|弄|胡同|道|里|村|组|小区|花园|公寓|大厦|广场|家园|苑)";
-// 第 79 批：“新星城3-2-402”（楼-单元-室，不写“号、室”）也是门牌：三段数字以短横相连
-const ADDR_NUM = "(?:[\\u4e00-\\u9fa5A-Za-z0-9]{0,12}?\\d{1,5}(?:号院|号楼|号|弄|栋|幢|座|单元|楼|层|室|户)(?:之\\d{1,3})?|[\\u4e00-\\u9fa5]{1,12}?\\d{1,4}-\\d{1,4}-\\d{1,5}(?![\\d-]))";
+// 第 79 批：“新星城3-2-402”（楼-单元-室，不写“号、室”）也是门牌：三段数字以短横相连；只认紧跟小区类名称（城、苑、园……）的，且不是日期（复核 #1：“于2023-12-31完成”曾被读成地址）
+const ADDR_NUM = "(?:[\\u4e00-\\u9fa5A-Za-z0-9]{0,12}?\\d{1,5}(?:号院|号楼|号|弄|栋|幢|座|单元|楼|层|室|户)(?:之\\d{1,3})?|[\\u4e00-\\u9fa5]{0,10}?(?:城|苑|园|小区|花园|家园|公寓|大厦|里|村|庭|府|居)(?!(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}(?!\\d))\\d{1,4}-\\d{1,4}-\\d{1,5}(?![\\d-]))";
 // foldWidth 已统一括号和数字。只识别由门牌、楼栋等字段组成的括号，保留“（仅供送达）”等备注。
 const ADDR_SPACE = "[ \\t]*";
 const ADDR_SEGMENT = `(?:\\d{1,5}|[一二三四五六七八九十]{1,3}|[A-Za-z])${ADDR_SPACE}(?:号院|号楼|号|弄|栋|幢|座|单元|楼|层|室|户)`;
@@ -338,16 +338,22 @@ export function findIdentifiers(original: string, skip: readonly { start: number
 }
 
 /** 段落折行换成占位汉字的等长视图（只供地址规则用）。 */
+/** 下一行以标签、电话、日期、条款号开头：是新的一项，不是地址折行（复核 #1）。 */
+const WRAP_STOP = /^(?:[\u4e00-\u9fa5A-Za-z]{1,8}[：:]|电话|手机|传真|邮箱|日期|成立|注册|签订|签署|第[一二三四五六七八九十百千\d]+[条款项章节])/;
 function wrapView(text: string): string {
   if (!text.includes("\n")) return text;
   let lineStart = 0;
   let out = "";
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
-    if (c === "\n") {
-      const wrap = i - lineStart >= 8 && /[\u4e00-\u9fa50-9]/.test(text[i - 1] ?? "") && /[\u4e00-\u9fa50-9]/.test(text[i + 1] ?? "");
-      out += wrap ? "\u4e28" : c;
-      lineStart = i + 1;
+    // CRLF 当一个折行处理（复核 #8），视图仍与原文等长
+    const crlf = c === "\r" && text[i + 1] === "\n";
+    if (c === "\n" || crlf) {
+      const after = crlf ? i + 2 : i + 1;
+      const wrap = i - lineStart >= 8 && /[\u4e00-\u9fa50-9]/.test(text[i - 1] ?? "") && /[\u4e00-\u9fa50-9]/.test(text[after] ?? "") && !WRAP_STOP.test(text.slice(after, after + 16));
+      out += wrap ? (crlf ? "\u4e28\u4e28" : "\u4e28") : crlf ? "\r\n" : c;
+      if (crlf) i += 1;
+      lineStart = after;
     } else out += c;
   }
   return out;

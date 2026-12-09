@@ -68,12 +68,28 @@ function spansOf(db: KernelDb, documentVersionId: string, cache: Map<string, (Oc
 }
 
 /** 每条事实压到的认不准处（没有的不在返回里）。 */
-export function factOcrFlags(db: KernelDb, facts: readonly { fact_id: string; document_version_id?: string | null; quote?: string | null }[]): Map<string, OcrFlag[]> {
+/**
+ * `restore`：事实引文按令牌形态存（“〔身份证号·…〕”），认不准处是原件文字——比对前先还原成原文（复核 #3：
+ * 校验位不符的证号在引文里是代号，直接比对永远对不上，提示到不了事实）。
+ */
+export function factOcrFlags(
+  db: KernelDb,
+  facts: readonly { fact_id: string; document_version_id?: string | null; quote?: string | null }[],
+  restore?: (quote: string) => string,
+): Map<string, OcrFlag[]> {
   const cache = new Map<string, (OcrFlag & { probe: Probe })[]>();
   const out = new Map<string, OcrFlag[]>();
   for (const f of facts) {
     if (!f.document_version_id || !f.quote) continue;
-    const q = squeeze(f.quote);
+    let plain = f.quote;
+    if (restore && plain.includes("〔")) {
+      try {
+        plain = restore(plain);
+      } catch {
+        /* 还原不了按原样比对 */
+      }
+    }
+    const q = squeeze(plain);
     const found = spansOf(db, f.document_version_id, cache).filter((s) => (s.issue && s.probe.t.length >= 4 ? q.includes(s.probe.t) : hits(q, s.probe))) // 校验不过的整段（证号、日期、大写金额）本身够长，不看前后文;
     if (found.length) out.set(f.fact_id, found.map(({ probe: _p, ...rest }) => rest).slice(0, 4));
   }

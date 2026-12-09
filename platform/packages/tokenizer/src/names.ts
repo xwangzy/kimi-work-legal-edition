@@ -1043,14 +1043,20 @@ function cueNameShape(v: string, strong: boolean): boolean {
   if (!(strong ? strongGivenOk(given) || givenOk(given, true) : givenOk(given, true))) return false;
   if (!strong && ![...given].some((c) => GIVEN_CHARS.has(c))) return false;
   if (COMMON_WORDS.has(v) || COMMON_WORDS.has(v.slice(0, 2)) || NOT_NAME_TAIL.has(v.at(-1)!) || !stillLooksLikeName(v)) return false;
+  // 复核 #2：“同意任命为总经理”的“任命”以姓氏“任”开头——任免动词本身不是名字
+  if (GOV_VERB_HEAD.test(v)) return false;
   return true;
 }
+const GOV_VERB_HEAD = /^(?:任命|任免|任职|任期|任何|聘任|选举|委派|提名|免去|罢免|解聘|增补|补选)/;
 
-const GOV_TITLE = "(?:副?董事长|执行董事|独立董事|董事|监事会主席|职工监事|监事|副?总经理|总裁|经理|财务负责人|财务总监|董事会秘书|法定代表人)";
+const GOV_TITLE = "(?:副?董事长|执行董事|独立董事|董事|监事会主席|职工监事|监事|副?总经理|总裁|经理|财务负责人|财务总监|董事会秘书|法定代表人)(?![单位会处部机构成员])";
 const GOV_LEFT_RE = new RegExp(`(?:选举|选聘|聘任|聘请|聘用|任命|委派|推选|推举|免去|免除|解聘|罢免|同意|批准|提名|增补|补选|原${GOV_TITLE}|${GOV_TITLE})`, "g");
 const GOV_RIGHT_RE = new RegExp(
   `^(?:为(?:公司|本公司|新一届|第[一二三四五六七八九十]+届)*${GOV_TITLE}|担任|辞去|辞职|先生|女士|同志|的?${GOV_TITLE}(?:职务|一职))`,
 );
+/** 左边是“同意 / 批准 / 提名”这类泛用词时，右边只认“担任 / 辞去 / 辞职 / 先生 / 女士”（复核 #2：“同意华润为监事单位”“同意罗马为董事”）。 */
+const GOV_WEAK_LEFT = new Set(["同意", "批准", "提名"]);
+const GOV_STRONG_RIGHT_RE = /^(?:担任|辞去|辞职|先生|女士|同志)/;
 /** “由某某负责 / 主持 / 签收”：右边的动词是负责类，名字形状按一般证据查（名字里须有常见名字用字）。 */
 const BY_RIGHT_RE = /^(?:负责|主持|签收|经办|代收|记录|代为)/;
 
@@ -1065,7 +1071,8 @@ function governanceNames(text: string, out: Set<string>): void {
       let hit: string | null = null;
       for (const len of [3, 2, 4]) {
         const v = text.slice(j, j + len);
-        if (GOV_RIGHT_RE.test(text.slice(j + len, j + len + 16)) && cueNameShape(v, true)) {
+        const right = text.slice(j + len, j + len + 16);
+        if (GOV_RIGHT_RE.test(right) && (!GOV_WEAK_LEFT.has(m[0]) || GOV_STRONG_RIGHT_RE.test(right)) && cueNameShape(v, true)) {
           hit = v;
           break;
         }
@@ -1106,12 +1113,14 @@ function signatureListNames(text: string, out: Set<string>): void {
 }
 
 /** 英文签署：“Signed by: Tan Wei”“Authorized by: …”。 */
+const LATIN_TITLE_WORDS = /\b(?:authori[sz]ed|signatory|representative|manager|director|officer|executive|chairman|chairwoman|secretary|partner|president|attorney|agent|witness|company|seal|stamp|name|title|date)\b/i;
 const LATIN_SIGN_RE = /(?:Signed by|Authori[sz]ed by|Approved by|Signature)\s*[:：]\s*/g;
 function latinSignedNames(text: string, out: Set<string>): void {
   LATIN_SIGN_RE.lastIndex = 0;
   for (const m of text.matchAll(LATIN_SIGN_RE)) {
     const v = readLatinAt(text, m.index! + m[0].length);
-    if (v) out.add(v);
+    // 复核 #5：双语签字栏里的职务套话（“Signature: Authorized Signatory”）不是名字
+    if (v && !LATIN_TITLE_WORDS.test(v)) out.add(v);
   }
 }
 
@@ -1290,7 +1299,7 @@ export function matchDictionary(
     // 拉丁字母姓名按词边界匹配（“Li Na”不命中“Carolina”）
     if (byValue.get(m.value) === "person" && (latinJoin(text[m.start - 1], surface[0]) || latinJoin(surface[surface.length - 1], text[m.end]))) continue;
     // 折在两行的写法（“邰\n立仁”，第 79 批）与插入空白同样按词典写法记：同一人一个代号
-    const value = shapeFold(surface.replace(/\n/g, "")) === shapeFold(m.value) ? m.value : surface;
+    const value = shapeFold(surface.replace(/[\r\n\u2028\u2029\u0085]/g, "")) === shapeFold(m.value) ? m.value : surface;
     hits.push({ category: byValue.get(m.value)!, start: m.start, end: m.end, value, source });
     taken.push({ start: m.start, end: m.end });
   }

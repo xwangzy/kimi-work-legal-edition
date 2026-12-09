@@ -118,3 +118,14 @@ test("uncertainNote：校验不过、关键字段、其他分开说，并请对�
   assert.match(note, /其他认不准的字 1 处/);
   assert.match(note, /请对照原件核对$/);
 });
+
+test("大写与小写配对（复核 #4）：括注小写优先；不拿前一分句的其他金额比；千分位逗号不断句", () => {
+  const issues = (t: string) => keyFieldIssues(t).map((i) => i.issue);
+  assert.deepEqual(issues("定金500元，尾款大写：壹仟元整（小写：¥1,000.00）"), []);
+  assert.deepEqual(issues("租金每月5000元，押金二个月，合计大写：壹万伍仟元整"), []);
+  assert.deepEqual(issues("金额大写为壹万元整"), []);
+  assert.deepEqual(issues("金额为1,234.56元（大写人民币壹仟贰佰叁拾肆元伍角陆分）"), []);
+  assert.deepEqual(issues("合计人民币50000元，大写：伍万元整"), []);
+  assert.match(issues("合计人民币50000元，大写：伍万伍仟元整")[0]!, /55,000 元）与对应的小写金额（50,000 元）不一致/);
+  assert.match(issues("尾款大写：壹仟元整（小写：¥1,500.00）")[0]!, /1,000 元）与对应的小写金额（1,500 元）/);
+});

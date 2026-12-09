@@ -343,8 +343,9 @@ export function joinWrappedLines(text: string): string {
   for (let i = 1; i < lines.length; i++) {
     const prev = lines[i - 1]!;
     const cur = lines[i]!;
-    const wrap = prev.length >= 12 && !prev.includes(" | ") && !prev.includes("\t") && /[一-龥]$/.test(prev) && /^[一-龥]/.test(cur);
-    out += (wrap ? "" : "\n") + cur;
+    const p = prev.replace(/\r$/, ""); // CRLF（复核 #8）
+    const wrap = p.length >= 12 && !p.includes(" | ") && !p.includes("\t") && /[一-龥]$/.test(p) && /^[一-龥]/.test(cur);
+    out = wrap ? out.replace(/\r$/, "") + cur : out + "\n" + cur;
   }
   return out;
 }

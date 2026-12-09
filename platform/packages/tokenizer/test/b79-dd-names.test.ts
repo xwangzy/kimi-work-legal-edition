@@ -53,3 +53,25 @@ test("反例：不是姓名、不是住址的不换", () => {
     assert.doesNotMatch(out(s), /〔地址/, s);
   }
 });
+
+test("独立复核回归：日期、电话、条款号不当成地址；任免动词、单位、地名、英文职务不当成姓名", () => {
+  for (const t of ["北京市朝阳区建国路的项目于2023-12-31完成", "本公司位于上海市浦东新区张江路\n成立日期2019-05-20", "住所：北京市朝阳区建国路\n电话010-6588-1234", "地址：中山路\n第1-2-3条"]) {
+    assert.equal(out(t), t, t);
+  }
+  for (const t of ["同意任命为公司总经理", "经股东会同意任命为执行董事", "同意华润为监事单位", "同意罗马为董事", "Signature: Authorized Signatory", "Authorized by: General Manager", "Signed by: Chief Executive"]) {
+    assert.deepEqual(people(t), [], t);
+  }
+  // 原有召回不变
+  assert.deepEqual(people("同意柯明远担任执行董事"), ["柯明远"]);
+  assert.deepEqual(people("Signed by: Tan Wei"), ["Tan Wei"]);
+  assert.match(out("地址：河东市青山区白杨道新\n星城3-2-402"), /〔地址·/);
+});
+
+test("CRLF 折行与 LF 一样：同一人一个代号、折行地址照样认出", () => {
+  const lf = out("本次会议由公司董事长兼总经理邰\n立仁先生主持，邰立仁说明议案");
+  const crlf = out("本次会议由公司董事长兼总经理邰\r\n立仁先生主持，邰立仁说明议案");
+  assert.equal(new Set(crlf.match(/〔自然人·[^〕]+〕/g)).size, 1);
+  assert.equal(lf.replace("\n", ""), crlf.replace("\r\n", ""));
+  assert.match(out("地址：河东市青山区白杨道新\r\n星城3-2-402"), /〔地址·/);
+  assert.equal(joinWrappedLines("这一行足够长足够长的中文内容在此处折\r\n行继续"), "这一行足够长足够长的中文内容在此处折行继续");
+});
