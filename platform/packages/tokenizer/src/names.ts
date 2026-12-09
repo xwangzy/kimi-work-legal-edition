@@ -49,7 +49,7 @@ const ROLE_GIVEN = new Set(["律师", "法官", "股东", "董事", "监事", "�
  * v9.4 第 25 批：方法正文与内核说明随每个任务发出，这些误认会把“任务”“修订”一类词换成自然人代号。
  */
 // 复核 Q7-04：“项”“监”作名字用字（王项明、王监军），不放进来——“合并成一项”“董事和监事”由 GIVEN_NOT、ROLE_GIVEN、常见词挡
-const NOT_GIVEN = new Set([..."且须只取写待按问询告哪些赔偿者"]);
+const NOT_GIVEN = new Set([..."且须只取写待按问询告哪些赔偿者谁"]); // 第 79 批：“由谁完成”（方法正文）
 /**
  * STOP 里的介词、连词（V13 第 38 批）：句法上必须带宾语，不会直接落在标点或文末之前——“法定代表人钱季同。”的“同”只能是名字末字。
  * 原先按 STOP 截成“钱季”，送给模型的是“〔自然人·…〕同。”，起草的协议首部把客户法定代表人写成“钱季”（V10 V15 评分律师：首页第一段必须改）。
@@ -152,6 +152,8 @@ const HONORIFICS = ["先生", "女士", "小姐", "夫人", "律师", "法官", 
 
 /** 以姓氏字开头的常见词：不是姓名（“项目经理”“公司法务”）。 */
 const COMMON_WORDS = new Set([
+  // 第 79 批真实尽调材料：“向原告时任法定代表人邰立仁发送邮件”把“时任法”认成姓名
+  "时任", "现任", "原任", "曾任", "历任",
   // V14 第 39 批（访谈纪要的冲突主体表把“那边”列成自然人）：指代与处所词
   "那边", "这边", "那里", "这里", "那时", "这时",
   // 同批（临时股东会文件）：“董事”学进事项令牌表，董事会文件名成了“临时〔自然人〕会”；“联系人：董事长秘书”认出“董事长”
@@ -488,7 +490,9 @@ const RIGHT_ANCHORS = [...SPEECH_VERBS, ...HONORIFICS, "出庭", "到庭", "作�
 /** 常紧跟在姓名后的时间、副词（头一个字不作名字末字）。 */
 const AFTER_NAME_WORDS = new Set(["当日", "当天", "当场", "当时", "当晚", "当即", "当面", "当月", "当年", "当期", "已经", "曾经", "于当",
   // 第 78 批盲评 T3：“总经理李明始终未予确认”“李明既不提出”“赵强通过 EMS 发送”“项目经理孙伟尽快履行”“赵强至今”读成三字名
-  "始终", "既不", "既未", "既没", "通过", "尽快", "至今", "一直", "亲自", "多次", "仍未", "仍然"]);
+  "始终", "既不", "既未", "既没", "通过", "尽快", "至今", "一直", "亲自", "多次", "仍未", "仍然",
+  // 第 79 批真实尽调材料（董事会决议）：“同意原董事蔺晗辞去董事职务”读成“蔺晗辞”，送出去的是“〔自然人〕去董事职务”
+  "辞去", "辞职", "担任", "主持", "兼任"]);
 
 /** 从 j 起读一个姓名：姓氏 + 1–2 个名字；不是姓名返回 null。 */
 function readName(text: string, j: number, strong = false): string | null {
@@ -644,11 +648,17 @@ const NOT_NAME_TAIL = new Set([..."会部处科司厂院局组室所行队方"])
  * 文字视图里表格一行一行写：Excel 用制表符分格，Word 表格写成“| 格 | 格 |”。表头某格是人名列（签字、签名、经办人、联系人、姓名、负责人……），
  * 其下各行同一列的值形如姓名（2～4 个汉字、姓氏开头、不是机构与常用词）时按强证据认出；列数变了或遇空行即停。
  */
-const PERSON_COLUMN_RE = /(?:签字|签名|签收人|经办人|经手人|联系人|负责人|姓名|员工|证人|收件人|寄件人|审批人|验收人|确认人|记录人|参会人|代理人|法定代表人|承办人|业务员)\s*$/;
+const PERSON_COLUMN_RE = /(?:签字|签名|签收人|经办人|经手人|联系人|负责人|姓名|员工|证人|收件人|寄件人|审批人|验收人|确认人|记录人|参会人|代理人|法定代表人|承办人|业务员|户名|收款人|付款人|持卡人|开户人|出资人|发起人姓名|股东姓名|人员|成员)\s*$/;
+/** 第 79 批：岗位、职务列（“模块 | 岗位 | 名称 | 月人天数”）旁边一列的值形如姓名时按姓名读（人员明细表、项目组成员表）。 */
+const ROLE_COLUMN_RE = /^(?:岗位|岗位名称|职务|职位|角色|职称|项目角色)$/;
 function tableCells(line: string): string[] | null {
   if (line.includes("\t")) return line.split("\t").map((c) => c.trim());
   const t = line.trim();
   if (t.startsWith("|") && t.endsWith("|") && t.length > 2) return t.slice(1, -1).split("|").map((c) => c.trim());
+  // 第 79 批：扫描件识别出的表格一行写成“格 | 格 | 格”（版面还原用“ | ”分列，两头没有竖线），真实尽调材料的股东出资表、银行对账单、
+  // 人员明细表都是这种写法，原先一格都不读。至少三格才算表格（两格的多半是表单里左右两栏）
+  const cells = t.split(" | ");
+  if (cells.length >= 3) return cells.map((c) => c.trim());
   return null;
 }
 function tableColumnNames(text: string, out: Set<string>): void {
@@ -656,10 +666,17 @@ function tableColumnNames(text: string, out: Set<string>): void {
   for (let i = 0; i < lines.length; i++) {
     const head = tableCells(lines[i]!);
     if (!head || head.length < 2) continue;
-    const cols = head.map((c, k) => (c.length <= 12 && PERSON_COLUMN_RE.test(c) ? k : -1)).filter((k) => k >= 0);
+    // 表头格可能很长（“股东（发起人）、外国投资者 名称或姓名”）：人名列只看格尾（第 79 批，原先限 12 字）
+    const cols = head.map((c, k) => (c.length <= 30 && PERSON_COLUMN_RE.test(c) ? k : -1)).filter((k) => k >= 0);
+    for (let k = 0; k < head.length; k++) {
+      if (!ROLE_COLUMN_RE.test(head[k]!)) continue;
+      for (const a of [k - 1, k + 1]) if (a >= 0 && a < head.length && !cols.includes(a) && !ROLE_COLUMN_RE.test(head[a]!)) cols.push(a);
+    }
     if (cols.length === 0) continue;
     for (let r = i + 1; r < lines.length; r++) {
-      const row = tableCells(lines[r]!);
+      let row = tableCells(lines[r]!);
+      // 表中夹一行小计、说明（“现场人天汇总：189”）后同一张表接着写（第 79 批人员明细表）：跳过这一行，下一行列数相同才接着读
+      if (!row && lines[r]!.trim() && tableCells(lines[r + 1] ?? "")?.length === head.length) row = tableCells(lines[++r]!);
       if (!row || row.length !== head.length) break;
       for (const k of cols) {
         for (const v0 of row[k]!.split(/[、，,；;/\s]+/)) {
@@ -1010,6 +1027,94 @@ export function stillLooksLikeName(value: string): boolean {
   return !KNOWN_MISREADS.has(value) && !COMMON_WORDS.has(value);
 }
 
+// ── 第 79 批：公司治理文件、签字栏、“由某某负责”、英文签署 ─────────────────────────────
+
+/**
+ * 两套真实尽调案例 47 页人工标注（双人独立标注，κ 0.989）的召回评测：自然人提及只认出 23%，漏掉的集中在
+ * 股东会 / 董事会决议（“选举柯某为董事长，免去祁某董事长职务”“同意栾某担任董事”“会议由董事长祁某先生主持”）、
+ * 签字栏（“董事签字：柯某 孙某 时某”）、人员明细表与对账单（见 tableCells）、“本案秘书工作由简某负责”、英文证书“Signed by: Tan Wei”。
+ * 这些写法的证据都在两边：左边是任免动词或职务，右边是“为 + 职务”“担任”“辞去”“职务”“先生 / 女士”等。两边都有才认，名字形状另按 cueNameShape 严查。
+ */
+function cueNameShape(v: string, strong: boolean): boolean {
+  if (!/^[一-龥]{2,4}$/.test(v)) return false;
+  const s = surnameAt(v, 0);
+  if (s === 0 || v.length - s < 1 || v.length - s > 2) return false;
+  const given = v.slice(s);
+  if (!(strong ? strongGivenOk(given) || givenOk(given, true) : givenOk(given, true))) return false;
+  if (!strong && ![...given].some((c) => GIVEN_CHARS.has(c))) return false;
+  if (COMMON_WORDS.has(v) || COMMON_WORDS.has(v.slice(0, 2)) || NOT_NAME_TAIL.has(v.at(-1)!) || !stillLooksLikeName(v)) return false;
+  return true;
+}
+
+const GOV_TITLE = "(?:副?董事长|执行董事|独立董事|董事|监事会主席|职工监事|监事|副?总经理|总裁|经理|财务负责人|财务总监|董事会秘书|法定代表人)";
+const GOV_LEFT_RE = new RegExp(`(?:选举|选聘|聘任|聘请|聘用|任命|委派|推选|推举|免去|免除|解聘|罢免|同意|批准|提名|增补|补选|原${GOV_TITLE}|${GOV_TITLE})`, "g");
+const GOV_RIGHT_RE = new RegExp(
+  `^(?:为(?:公司|本公司|新一届|第[一二三四五六七八九十]+届)*${GOV_TITLE}|担任|辞去|辞职|先生|女士|同志|的?${GOV_TITLE}(?:职务|一职))`,
+);
+/** “由某某负责 / 主持 / 签收”：右边的动词是负责类，名字形状按一般证据查（名字里须有常见名字用字）。 */
+const BY_RIGHT_RE = /^(?:负责|主持|签收|经办|代收|记录|代为)/;
+
+function governanceNames(text: string, out: Set<string>): void {
+  GOV_LEFT_RE.lastIndex = 0;
+  for (const m of text.matchAll(GOV_LEFT_RE)) {
+    const j0 = m.index! + m[0].length;
+    for (const j of [j0, j0 + 1]) {
+      // 左边词后多一个功能字（“同意由张三担任”）：从下一个字读；“由”本身也是姓氏，姓氏后又是姓氏时不从“由”读
+      if (j === j0 + 1 && !FUNCTION_BEFORE.has(text[j0] ?? "")) continue;
+      if (j === j0 && FUNCTION_SURNAMES.has(text[j] ?? "") && surnameAt(text, j + 1) > 0) continue;
+      let hit: string | null = null;
+      for (const len of [3, 2, 4]) {
+        const v = text.slice(j, j + len);
+        if (GOV_RIGHT_RE.test(text.slice(j + len, j + len + 16)) && cueNameShape(v, true)) {
+          hit = v;
+          break;
+        }
+      }
+      if (hit) {
+        out.add(hit);
+        break;
+      }
+    }
+  }
+  // 由某某负责
+  for (const m of text.matchAll(/由/g)) {
+    const j = m.index! + 1;
+    for (const len of [3, 2]) {
+      const v = text.slice(j, j + len);
+      if (BY_RIGHT_RE.test(text.slice(j + len, j + len + 4)) && cueNameShape(v, false)) {
+        out.add(v);
+        break;
+      }
+    }
+  }
+}
+
+/** 签字栏：“董事签字：柯某 孙某 时某”（空白、换行分隔的一串姓名）。遇到不像姓名的一段即停。 */
+const SIGN_LIST_RE = /(?:签字|签名|签章|签署人?)\s*[）)]?\s*[：:]\s*/g;
+function signatureListNames(text: string, out: Set<string>): void {
+  SIGN_LIST_RE.lastIndex = 0;
+  for (const m of text.matchAll(SIGN_LIST_RE)) {
+    let k = m.index! + m[0].length;
+    for (let n = 0; n < 12; n++) {
+      const tok = /^[一-龥]{2,4}(?=[ \t\u3000\n]|$)/.exec(text.slice(k, k + 6))?.[0];
+      if (!tok || !cueNameShape(tok, true)) break;
+      out.add(tok);
+      k += tok.length;
+      while (/[ \t\u3000\n]/.test(text[k] ?? "")) k++;
+    }
+  }
+}
+
+/** 英文签署：“Signed by: Tan Wei”“Authorized by: …”。 */
+const LATIN_SIGN_RE = /(?:Signed by|Authori[sz]ed by|Approved by|Signature)\s*[:：]\s*/g;
+function latinSignedNames(text: string, out: Set<string>): void {
+  LATIN_SIGN_RE.lastIndex = 0;
+  for (const m of text.matchAll(LATIN_SIGN_RE)) {
+    const v = readLatinAt(text, m.index! + m[0].length);
+    if (v) out.add(v);
+  }
+}
+
 /**
  * 规则识别出的候选姓名（去重；不含位置）。
  * `anchors`（第 75 批 S-7）：当事人词典、令牌表里的自然人在本段的位置（令牌化时这些位置已遮盖）——只作并列的锚点（“〔张伟〕、李娜在场”的李娜），本身不进结果。
@@ -1086,6 +1191,9 @@ export function recognizeNames(text: string, o: { anchors?: readonly { start: nu
   titleParenNames(text, out);
   jobTitleNames(text, out);
   definedNicknameNames(text, out);
+  governanceNames(text, out);
+  signatureListNames(text, out);
+  latinSignedNames(text, out);
   HONORIFIC_RE.lastIndex = 0;
   for (const m of text.matchAll(HONORIFIC_RE)) {
     const k = m.index!;
@@ -1181,7 +1289,8 @@ export function matchDictionary(
     const surface = text.slice(m.start, m.end);
     // 拉丁字母姓名按词边界匹配（“Li Na”不命中“Carolina”）
     if (byValue.get(m.value) === "person" && (latinJoin(text[m.start - 1], surface[0]) || latinJoin(surface[surface.length - 1], text[m.end]))) continue;
-    const value = shapeFold(surface) === shapeFold(m.value) ? m.value : surface;
+    // 折在两行的写法（“邰\n立仁”，第 79 批）与插入空白同样按词典写法记：同一人一个代号
+    const value = shapeFold(surface.replace(/\n/g, "")) === shapeFold(m.value) ? m.value : surface;
     hits.push({ category: byValue.get(m.value)!, start: m.start, end: m.end, value, source });
     taken.push({ start: m.start, end: m.end });
   }

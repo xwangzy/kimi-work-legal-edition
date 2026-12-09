@@ -124,7 +124,8 @@ const RULES: readonly Rule[] = [
   { category: "phone", re: /(?<![0-9A-Za-z])(?:(?:\+|00)86[-\s]?)?1[3-9]\d(?:[-\s]?\d{4}){2}(?![0-9A-Za-z])/g },
   // 固定电话（区号-号码，可带分机）
   { category: "phone", re: /(?<![0-9A-Za-z])0\d{2,3}-\d{7,8}(?:-\d{1,6})?(?![0-9A-Za-z])/g },
-  { category: "phone", re: /(?:电话|联系电话|座机|传真|Tel|TEL|tel)[：:\s]*((?:\(?0\d{2,3}\)?[-\s]?)?\d{7,8})(?![0-9A-Za-z])/g, group: 1 },
+  // 第 79 批（仲裁委通知书、银行回单）：“Tel：(010) 1234 5678”“联系电话:010--12345678”“传真 Fax：…”——区号后可有两个分隔符、号码中间可有一个空格
+  { category: "phone", re: /(?:电话|联系电话|座机|传真|Tel|TEL|tel|Fax|FAX|fax)[：:\s]*((?:\(?0\d{2,3}\)?[-\s]{0,2})?\d{3,4}\s?\d{4})(?![0-9A-Za-z])/g, group: 1 },
   // 银行卡号（16–19 位，Luhn；允许 4 位一组的空格或短横）
   {
     category: "account",
@@ -137,7 +138,8 @@ const RULES: readonly Rule[] = [
   // 账号（上下文：账号/账户/卡号/开户行账号 之后 8–30 位数字，可含空格或短横）
   {
     category: "account",
-    re: /(?:银行账号|账号|帐号|账户|帐户|卡号|收款账号|付款账号|对公账户)[：:\s]*(\d[\d\s-]{6,34}\d)(?![0-9A-Za-z])/g,
+    // 第 79 批：银行对账单抬头“账 号：8076…”（两字之间有空格）
+    re: /(?:银行账号|账\s?号|帐\s?号|账\s?户|帐\s?户|卡\s?号|收款账号|付款账号|对公账户)[：:\s]*(\d[\d\s-]{6,34}\d)(?![0-9A-Za-z])/g,
     group: 1,
   },
   // 车牌（含新能源 8 位）
@@ -147,7 +149,8 @@ const RULES: readonly Rule[] = [
 /** 详细住址：行政区划 + 道路/小区 + 门牌（以“号/室/栋/幢/单元/楼”收尾，可续接“院、3号楼、1201室”等）。只认带门牌的详细地址，不替换“北京市朝阳区”这类区域名。 */
 const ADDR_HEAD = "(?:[\\u4e00-\\u9fa5]{2,8}(?:省|自治区|特别行政区))?(?:[\\u4e00-\\u9fa5]{2,8}(?:市|自治州|盟|地区))?(?:[\\u4e00-\\u9fa5]{1,8}(?:区|县|旗|市))?(?:[\\u4e00-\\u9fa5]{1,10}(?:镇|乡|街道))?";
 const ADDR_ROAD = "[\\u4e00-\\u9fa5A-Za-z0-9]{1,16}(?:路|街|大道|巷|弄|胡同|道|里|村|组|小区|花园|公寓|大厦|广场|家园|苑)";
-const ADDR_NUM = "[\\u4e00-\\u9fa5A-Za-z0-9]{0,12}?\\d{1,5}(?:号院|号楼|号|弄|栋|幢|座|单元|楼|层|室|户)(?:之\\d{1,3})?";
+// 第 79 批：“新星城3-2-402”（楼-单元-室，不写“号、室”）也是门牌：三段数字以短横相连
+const ADDR_NUM = "(?:[\\u4e00-\\u9fa5A-Za-z0-9]{0,12}?\\d{1,5}(?:号院|号楼|号|弄|栋|幢|座|单元|楼|层|室|户)(?:之\\d{1,3})?|[\\u4e00-\\u9fa5]{1,12}?\\d{1,4}-\\d{1,4}-\\d{1,5}(?![\\d-]))";
 // foldWidth 已统一括号和数字。只识别由门牌、楼栋等字段组成的括号，保留“（仅供送达）”等备注。
 const ADDR_SPACE = "[ \\t]*";
 const ADDR_SEGMENT = `(?:\\d{1,5}|[一二三四五六七八九十]{1,3}|[A-Za-z])${ADDR_SPACE}(?:号院|号楼|号|弄|栋|幢|座|单元|楼|层|室|户)`;
@@ -293,8 +296,11 @@ export function findIdentifiers(original: string, skip: readonly { start: number
       push(rule.category, start, value);
     }
   }
+  // 第 79 批：扫描件与 PDF 按版面折行，住址常被折在两行（“白杨道新\n星城3-2-402”）。地址三条规则在“折行换成占位汉字”的等长视图上找，
+  // 下标不变，push 按下标从原文取值（值里保留原来的换行，还原原样）。只换段落折行：上一行至少 8 字、折行两边是汉字或数字
+  const atext = wrapView(text);
   ADDRESS_RE.lastIndex = 0;
-  for (const m of text.matchAll(ADDRESS_RE)) {
+  for (const m of atext.matchAll(ADDRESS_RE)) {
     const lead = ADDRESS_LEAD.exec(m[0])?.[0] ?? "";
     const cut = lead.length + narrativeHead(m[0].slice(lead.length));
     const v = m[0].slice(cut);
@@ -306,7 +312,7 @@ export function findIdentifiers(original: string, skip: readonly { start: number
   }
   // 无门牌的村、组地址
   VILLAGE_RE.lastIndex = 0;
-  for (const m of text.matchAll(VILLAGE_RE)) {
+  for (const m of atext.matchAll(VILLAGE_RE)) {
     const lead = Math.max((ADDRESS_LEAD.exec(m[0])?.[0] ?? "").length, afterStrongLead(m[1] ?? ""));
     const head = (m[1] ?? "").slice(lead);
     const village = m[2] ?? "";
@@ -319,7 +325,7 @@ export function findIdentifiers(original: string, skip: readonly { start: number
   }
   // 小区名 + 楼栋（无道路词）
   COMPLEX_RE.lastIndex = 0;
-  for (const m of text.matchAll(COMPLEX_RE)) {
+  for (const m of atext.matchAll(COMPLEX_RE)) {
     const lead = { length: Math.max((ADDRESS_LEAD.exec(m[0])?.[0] ?? "").length, afterStrongLead(m[1] ?? "")) };
     const v = m[0].slice(lead.length);
     const name = (m[1] ?? "").slice(lead.length).replace(/(?:小区|花园|公寓|大厦|家园|苑|新村|山庄|华庭|府邸|社区|广场)$/, "");
@@ -329,6 +335,22 @@ export function findIdentifiers(original: string, skip: readonly { start: number
     push("address", m.index! + lead.length + keep, body.slice(0, body.length - addressTailLength(body)));
   }
   return hits.sort((a, b) => a.start - b.start);
+}
+
+/** 段落折行换成占位汉字的等长视图（只供地址规则用）。 */
+function wrapView(text: string): string {
+  if (!text.includes("\n")) return text;
+  let lineStart = 0;
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "\n") {
+      const wrap = i - lineStart >= 8 && /[\u4e00-\u9fa50-9]/.test(text[i - 1] ?? "") && /[\u4e00-\u9fa50-9]/.test(text[i + 1] ?? "");
+      out += wrap ? "\u4e28" : c;
+      lineStart = i + 1;
+    } else out += c;
+  }
+  return out;
 }
 
 /** 规范化：同一标识符的不同书写（空格、短横、+86、全角）得到同一个代号。 */

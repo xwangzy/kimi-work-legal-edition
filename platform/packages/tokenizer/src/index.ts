@@ -278,7 +278,10 @@ export class MatterTokenizer {
       // 词典与令牌表里的自然人在本段的位置作并列锚点（第 75 批 S-7：“〔张伟〕、李娜在场”——张伟已遮盖，李娜靠它认出）
       const anchors = dictHits.filter((h) => h.category === "person");
       // 证件持有人（“李慧敏：340202…”）要看遮盖前的证件号，单独在原文上找（第 57 批，D-232）
-      const found = [...new Set([...recognizeNames(masked, { anchors }), ...idHolderNames(foldWidth(text))])].filter((n) => !dict.some((d) => d.value === n));
+      // 第 79 批：扫描件与 PDF 文字层按版面折行，姓名常被折在两行（“时任法定代表人邰\n立仁”），只在这一处有强上下文时整份漏认。
+      // 再在“折行接回”的视图上认一遍（只接回段落里的折行：上一行至少 12 字、折行两边都是汉字），认出的姓名照常按全文匹配（匹配本身容忍单个折行）
+      const joined = joinWrappedLines(masked);
+      const found = [...new Set([...recognizeNames(masked, { anchors }), ...(joined === masked ? [] : recognizeNames(joined)), ...idHolderNames(foldWidth(text))])].filter((n) => !dict.some((d) => d.value === n));
       for (const n of found) addSurname(surnames, nickAllowed, n);
       const names = found.filter((n) => nicknameSurname(n) === null);
       hits.push(...matchDictionary(text, names.map((value) => ({ value, category: "person" as const })), taken, "recognizer"));
@@ -330,6 +333,20 @@ function addSurname(out: Set<string>, nicknames: Set<string>, value: string): vo
   }
   const s = surnameOf(value);
   if (s) out.add(s);
+}
+
+/** 段落折行接回（第 79 批）：上一行至少 12 字、折行前后都是汉字时去掉这个换行；表格行、短行、空行不动。只用于识别，不改原文。 */
+export function joinWrappedLines(text: string): string {
+  if (!text.includes("\n")) return text;
+  const lines = text.split("\n");
+  let out = lines[0]!;
+  for (let i = 1; i < lines.length; i++) {
+    const prev = lines[i - 1]!;
+    const cur = lines[i]!;
+    const wrap = prev.length >= 12 && !prev.includes(" | ") && !prev.includes("\t") && /[一-龥]$/.test(prev) && /^[一-龥]/.test(cur);
+    out += (wrap ? "" : "\n") + cur;
+  }
+  return out;
 }
 
 /** 把已占用的区间换成等长的全角空格（下标不变），供姓名识别在剩余文本上运行。 */
