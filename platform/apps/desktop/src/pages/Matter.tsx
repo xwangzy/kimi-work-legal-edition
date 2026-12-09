@@ -17,7 +17,7 @@ import { prepareStart, RunSheet, type PendingStart } from "../components/RunShee
 import { TableReview } from "../components/TableReview.tsx";
 import type { TableView } from "../lib/table-review.ts";
 import { reasonLabel } from "../components/DataFlow.tsx";
-import { destLabelOf, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
+import { canReocr, destLabelOf, ocrShortNote, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, reocrResultText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
 import { FactsPanel } from "../components/FactsPanel.tsx";
 import { decideMatterTab } from "../lib/matter-tab.ts";
 import { peekMatterFocus } from "../lib/search.ts";
@@ -113,6 +113,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
   /** 材料和任务的对应（第 66 批 K2/D4）：每份材料被哪些任务勾选过；展开的是哪一份；预览哪一份；旧版本与已移除的是否展开。 */
   const [usage, setUsage] = useState<Map<string, MaterialUsage["documents"][number]>>(new Map());
   const [usageOpen, setUsageOpen] = useState<string | null>(null);
+  const [reocrBusy, setReocrBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ filename: string; text: string | null; error?: string } | null>(null);
   const [showOld, setShowOld] = useState(false);
   // 第 73 批：事项成员（团队共享事项才取）；个人事项“和同事一起办…”弹窗；改为一起办之后的一句结果
@@ -262,6 +263,23 @@ export function MatterPage({ matterId }: { matterId: string }) {
   };
 
   /** 移除误放的材料（第 66 批 K3/D4）：删本产品保存的副本与解析文字，原文件不动，留审计；进行中的任务在用时内核拒绝并说明。 */
+  // 重新识别（第 79 批 D-406）：OCR 升级后，已导入的扫描件要重跑才有“识别不清”提示；原先只能重新导入
+  const reocrDoc = async (d: { document_version_id: string; filename: string }) => {
+    setMsg("");
+    setFailMsg("");
+    setReocrBusy(d.document_version_id);
+    try {
+      const r = await api.reparseMaterial(d.document_version_id);
+      setMsg(`${reocrResultText(d.filename, r)}${r.marking_notice ? ` ${r.marking_notice}` : ""}`);
+      reload();
+      notifyDataChanged();
+    } catch (err) {
+      setFailMsg((err as Error).message);
+      reload();
+    } finally {
+      setReocrBusy(null);
+    }
+  };
   const removeDoc = async (d: { document_version_id: string; filename: string }) => {
     setMsg("");
     setFailMsg("");
@@ -693,7 +711,32 @@ export function MatterPage({ matterId }: { matterId: string }) {
                           `${(Number(d.size_bytes ?? 0) / 1024).toFixed(1)} KB`
                         )}
                       </td>
-                      <td>{d.quarantined_at ? <span className="tag tag-warn">{materialStateLabel(d)}</span> : parseFlagsText(d.quality_flags ?? [])}</td>
+                      <td>
+                        {d.quarantined_at ? (
+                          <span className="tag tag-warn">{materialStateLabel(d)}</span>
+                        ) : (
+                          <>
+                            {(() => {
+                              // 第 79 批 D-406：解析说明换行写在“已读取”下面（原先这一列只放得下“已读取”三个字，长说明压到时间列上）
+                              const t = parseFlagsText(d.quality_flags ?? []);
+                              const i = t.indexOf("：");
+                              const short = ocrShortNote(d.quality_flags ?? []);
+                              return i < 0 ? t : (<span title={t}>{t.slice(0, i)}<span className="mat-read-note">{short || t.slice(i + 1)}</span></span>);
+                            })()}
+                            {!locked && !matter.is_sample && canReocr(d.quality_flags ?? []) && (
+                              <button
+                                aria-label={`重新识别《${d.filename}》`}
+                                className="btn-link mat-reocr"
+                                disabled={reocrBusy !== null}
+                                title="对原件重新做文字识别，生成新的识别结果（原件不改，旧结果保留）"
+                                onClick={() => void reocrDoc(d)}
+                              >
+                                {reocrBusy === d.document_version_id ? "识别中…" : "重新识别"}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </td>
                       <td>
                         {review.get(d.document_version_id) ? (
                           <button className="btn-link" onClick={() => setWorkbench({ doc: d.document_version_id })}>

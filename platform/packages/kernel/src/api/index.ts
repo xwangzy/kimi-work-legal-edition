@@ -1266,12 +1266,15 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "matters.get": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       const docs = db.all(
-        `SELECT dv.document_version_id, dv.filename, dv.sha256, dv.size_bytes, dv.mime, dv.storage_mode, dv.created_at, dv.quarantined_at, dv.quarantine_reason, dv.rel_path, dv.supersedes, dv.uploaded_by, dr.role
+        `SELECT dv.document_version_id, dv.filename, dv.sha256, dv.size_bytes, dv.mime, dv.storage_mode, dv.created_at, dv.quarantined_at, dv.quarantine_reason, dv.rel_path, dv.supersedes, dv.uploaded_by, dr.role,
+                (SELECT pv.quality_flags FROM parse_versions pv WHERE pv.document_version_id = dv.document_version_id ORDER BY pv.created_at DESC, pv.rowid DESC LIMIT 1) AS quality_flags_json
            FROM document_versions dv LEFT JOIN document_roles dr ON dr.document_version_id = dv.document_version_id
           WHERE dv.matter_id = ? ORDER BY dv.created_at DESC`,
         [matter.matter_id],
-      ).map((d: any) => ({
+      ).map(({ quality_flags_json, ...d }: any) => ({
         ...d,
+        // 第 79 批 D-406：最新解析版本的解析标记（扫描页、识别不清页……）。材料表原先读 d.quality_flags 却从未返回，扫描件也只显示“已读取”
+        quality_flags: parseJson<string[]>(quality_flags_json ?? null, []),
         // 第 76 批 R4-08（D-355 待拍板的保守默认）：本人此刻移除这份会不会随同步传到同事电脑（团队共享事项里负责人或导入者才会）——
         // 界面据此写移除确认文案，不靠界面猜
         removal_reaches_team: removalReachesTeam(db, matter.matter_id, id.userId, d.uploaded_by),

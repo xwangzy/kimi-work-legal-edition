@@ -1390,6 +1390,9 @@ export const api = {
    * 进行中的任务在用时报 code = "material_in_use"（detail.run_ids）。用过它的成果标“依据材料已被移除”待核对。
    */
   removeMaterial: (documentVersionId: string) => invoke<MaterialRemoveResult>("materials.remove", { document_version_id: documentVersionId }),
+  /** 重新识别（第 79 批 D-406）：对原件重跑解析与文字识别，生成新解析版本（原件不改、旧版本保留）；之后的任务用新版本。 */
+  reparseMaterial: (documentVersionId: string) =>
+    invoke<{ parse_version_id: string; quality_flags: string[]; chars: number; page_count: number | null; pages_with_issues: number; marking_notice?: string | null }>("materials.reparse", { document_version_id: documentVersionId }),
   /** 有没有选文件夹的系统对话框（桌面客户端有；web 开发形态没有，界面让开发者填路径）。 */
   hasFolderDialog: () => !!window.zrKernel?.pickFolder,
   /**

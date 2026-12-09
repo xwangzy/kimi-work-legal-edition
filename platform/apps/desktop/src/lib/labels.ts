@@ -358,6 +358,32 @@ export const PARSE_FLAG_TEXT: Record<string, string | ((n: string) => string)> =
   ocr_unavailable: "本机文字识别不可用，扫描页没有读出文字",
 };
 
+/** 这份材料的文字有识别出来的部分（扫描页、图片、识别不清或没读出的页）：材料表上给“重新识别”（第 79 批 D-406）。 */
+export function canReocr(flags: readonly string[]): boolean {
+  return flags.some((f) => /^(?:image_ocr|scanned_pages|ocr_low_quality_pages|unreadable_pages|ocr_mock_engine|ocr_unavailable)(?::|$)/.test(f));
+}
+
+/** 材料表“读取”列里的短说明（第 79 批 D-406）：只写文字识别相关的几项，完整说明放悬停提示；没有识别相关的项时为空。 */
+export function ocrShortNote(flags: readonly string[]): string {
+  const out: string[] = [];
+  for (const f of flags) {
+    const [key, arg = ""] = f.split(":", 2) as [string, string?];
+    if (key === "ocr_low_quality_pages") out.push(`${arg} 页识别不清`);
+    else if (key === "unreadable_pages") out.push(`${arg} 页没读出文字`);
+    else if (key === "scanned_pages") out.push(`扫描件 ${arg} 页`);
+    else if (key === "ocr_unavailable") out.push("本机识别不可用");
+    else if (key === "ocr_mock_engine") out.push("演示识别引擎");
+  }
+  if (out.length === 0 && flags.includes("image_ocr")) out.push("图片识别");
+  return out.length > 0 ? `${out.join(" · ")}，请核对原件` : "";
+}
+
+/** 重新识别之后给律师的一句话。 */
+export function reocrResultText(filename: string, r: { quality_flags: readonly string[]; pages_with_issues: number }): string {
+  const flags = parseFlagsText(r.quality_flags);
+  return `《${filename}》已重新识别${r.pages_with_issues > 0 ? `：${flags || `${r.pages_with_issues} 页需核对原件`}` : "，未见识别不清的页"}。之后发起的任务用新识别的文字；已完成的任务不受影响。`;
+}
+
 export function parseFlagsText(flags: readonly string[]): string {
   const notes: string[] = [];
   let unknown = false;

@@ -1505,6 +1505,7 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .ss-hint-edit { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .rc-rule-text { display: block; margin-top: 2px; color: var(--text-secondary); font-size: var(--fs-caption); }
 .mat-suggest { display: block; font-size: var(--fs-caption); }
+.mat-reocr { display: block; font-size: var(--fs-caption); }
 
 /* 本所范本库（v9.4 第 24 批） */
 .ft-table td:first-child { white-space: nowrap; color: var(--text-secondary); }
@@ -1611,6 +1612,10 @@ table.data.visibility-table th:first-child, table.data.visibility-table td:first
 .mat-table td:nth-child(5) .btn-link { padding: 0; text-align: left; }
 .mat-review-open { display: block; font-size: var(--fs-xs); color: var(--text-secondary); }
 .mat-table td.mat-name { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
+/* 读取列（第 79 批 D-406）：解析说明（扫描页、识别不清页）换行小字写在“已读取”下，“重新识别”另起一行 */
+.mat-table col.c-read { width: 148px; }
+.mat-read-note { display: block; white-space: normal; font-size: var(--fs-xs); line-height: 1.45; color: var(--text-secondary); }
+.mat-table td .mat-reocr { padding: 0; margin-top: 2px; }
 .wb-keys-k { display: inline-flex; align-items: center; gap: 4px; }
 /* 确认卡统一外壳（A6）：计划、提问、论点与依据三种卡同一套边框、内距与间距；标题行右侧可放主操作 */
 .card-confirm { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); }
