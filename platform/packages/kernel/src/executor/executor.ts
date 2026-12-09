@@ -2021,6 +2021,27 @@ const ATTACHMENT_NAME = /起草说明|核对清单|对照表|待定事项|待确
  * 修改文书任务取清洁稿与修改对照表，并按清洁稿登记的原件做段落差异。整理审查要点的任务取本任务存下的审查要点草稿。
  * 纯查询 + 读成果块。
  */
+/** 网页成果转纯文字（复核用）：去脚本与样式，块级元素换行、表格单元格用制表符隔开，保留 SVG 里的文字（图表标签与金额）。 */
+export function htmlPlainText(html: string): string {
+  return html
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h[1-6]|section|article|header|footer|table|caption|figure|figcaption|text|title|dt|dd)>/gi, "\n")
+    .replace(/<\/t[dh]>/gi, "\t")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, "&")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: string, matterId: string, kind: ReviewKind, primary: string | null = null): { docs: ReviewDoc[]; diff: string[]; title: string; inventory: string[]; reply: string; sources: string[]; unlearned: string[] } | null {
   if (kind === "rules") return rulesReviewTarget(deps, runId, matterId);
   const rows = deps.db.all<{ filename: string; storage_uri: string; manifest: string | null; created_at: string; kind: string }>(
@@ -2090,6 +2111,15 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
   const latestTable = new Map<string, (typeof tableRows)[number]>();
   for (const r of tableRows) latestTable.set(r.filename, r);
   const tables = [...latestTable.values()].filter((r) => !(r.manifest ?? "").includes('"system_generated":true'));
+  // 网页成果（第 79 批 T3 盲评，D-394）：诉讼全景等 .html 原先不在复核范围——复核与修改轮只看 Word/Excel，修改后网页仍是首轮口径
+  // （“已结”标错、待付款漏计、判决写成“和解”），三份文件互相矛盾。按同一文件名取最新一版，按纯文字（含图表的 SVG 文字）交复核与回看
+  const pageRows = deps.db.all<{ filename: string; storage_uri: string }>(
+    `SELECT filename, storage_uri FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND kind = 'a1_workspace_file' AND lower(filename) LIKE '%.html' AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
+    [runId, matterId],
+  );
+  const latestPage = new Map<string, (typeof pageRows)[number]>();
+  for (const r of pageRows) latestPage.set(r.filename, r);
+  const pages = [...latestPage.values()];
   if (picked.length === 0 && tables.length === 0) return null;
   // 主次：方法定的主交付物 → 正文（以表格为主的方法表格在前）→ 附件；同一档按生成先后
   const stem = (primary ?? "").replace(/\.(docx|xlsx)$/i, "").replace(/[《》]/g, "").trim();
@@ -2126,6 +2156,15 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
     }
     return { filename: r.filename, text };
   });
+  for (const r of pages) {
+    let text = "";
+    try {
+      text = htmlPlainText(deps.blobs.read(r.storage_uri).toString("utf8"));
+    } catch {
+      text = "";
+    }
+    if (text.trim()) docs.push({ filename: r.filename, text });
+  }
   const main = ordered[0]!.r;
   // 本任务交出的全部文件与助手的最终答复（V13 W2：复核人没看到修订稿与答复，误报“没交修订稿”“其他问题没列给律师”）
   // 修订稿只给复核人一行“痕迹概况”（V14 第 39 批，基线走查 B 独立评分：复核人只看清洁稿，看不到修订作者是 AI 标签、带着内部批注，
@@ -2225,14 +2264,14 @@ function reviewLawLines(lawdb: Lawdb, refs: ReturnType<typeof lawRefsIn>, asOf: 
 /** 修改轮要改的文件：本任务已生成的 Word 文书与表格，每个文件名取最新一版（给出成果编号，不靠会话记忆找文件）。 */
 export function fixTargetsOf(db: KernelDb, runId: string, matterId: string): FixTarget[] {
   const rows = db.all<{ artifact_version_id: string; filename: string; kind: string; manifest: string | null }>(
-    `SELECT artifact_version_id, filename, kind, manifest FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND kind IN ('agent_report','agent_table') AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
+    `SELECT artifact_version_id, filename, kind, manifest FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND (kind IN ('agent_report','agent_table') OR (kind = 'a1_workspace_file' AND lower(filename) LIKE '%.html')) AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
     [runId, matterId],
   );
   const latest = new Map<string, FixTarget>();
   for (const r of rows) {
     // 修改对照表是 docx.revise 按实际写入的修改生成的，docx.edit_draft 不改它（V16 第 41 批分段复验二：清单里写“用 docx.edit_draft”，被工具拒绝）
     if (r.kind === "agent_report" && /"tool"\s*:\s*"docx\.revise"/.test(r.manifest ?? "")) continue;
-    const k = r.kind === "agent_table" ? (/\.xlsx$/i.test(r.filename) ? "xlsx" : null) : /\.docx$/i.test(r.filename) ? "docx" : null;
+    const k = r.kind === "a1_workspace_file" ? "html" : r.kind === "agent_table" ? (/\.xlsx$/i.test(r.filename) ? "xlsx" : null) : /\.docx$/i.test(r.filename) ? "docx" : null;
     if (k) latest.set(r.filename, { filename: r.filename, artifact_version_id: r.artifact_version_id, kind: k });
   }
   return [...latest.values()];
@@ -2254,7 +2293,7 @@ function revisedSinceFix(db: KernelDb, runId: string, matterId: string): { versi
   const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' ORDER BY event_id DESC LIMIT 1`, [runId])?.created_at;
   if (!fixFrom) return { versions: 0, filenames: [] };
   const rows = db.all<{ filename: string }>(
-    `SELECT filename FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND created_at >= ? AND kind IN ('agent_report','revision_draft','revision_clean','agent_table') AND ${LIVE_ARTIFACT} ORDER BY created_at`,
+    `SELECT filename FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND created_at >= ? AND (kind IN ('agent_report','revision_draft','revision_clean','agent_table') OR (kind = 'a1_workspace_file' AND lower(filename) LIKE '%.html')) AND ${LIVE_ARTIFACT} ORDER BY created_at`,
     [runId, matterId, fixFrom],
   );
   // 整理审查要点：修改轮重交的是审查要点草稿（存进事项，不是文件）

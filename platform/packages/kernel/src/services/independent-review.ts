@@ -577,6 +577,8 @@ const FOCUS: Record<ReviewKind, string> = {
     "4. 风险判断与金额敞口是否有依据、是否与材料里的不利事实相符；有没有只报喜不报忧。",
     "5. 有没有把写给律师看的内部判断（底线、策略、对客户不利的自我评价）写进给客户或管理层的版本；有没有内部编号、系统用语。",
     "6. 下一步：谁、在什么日期之前、做什么，是否可执行。",
+    // 第 79 批 T3 盲评（D-394）：网页（诉讼全景）把两案标“已结”、漏计待付款、判决写成“和解”，与 Word / Excel 互相矛盾
+    "7. 多份交付件（Word 汇报、Excel 附表、网页图表）之间：同一案件的状态、金额、日期与口径（诉请、判决、和解、实收）是否一致；图表里的标注与数字是否与正文一致。不一致的逐份写明位置。",
   ].join("\n"),
   review: [
     "1. 审查意见是否覆盖了对我方影响最大的条款（按金额敞口排序），定级是否与算出的敞口相称。",
@@ -777,7 +779,7 @@ export function parseFindings(text: string): ReviewFinding[] {
 
 /** 交回原会话的修改指示（追问形态，令牌化后发出）。 */
 /** 修改轮要改的文书与表格（本任务已生成的，每个文件名取最新一版）。 */
-export type FixTarget = { filename: string; artifact_version_id: string; kind: "docx" | "xlsx" };
+export type FixTarget = { filename: string; artifact_version_id: string; kind: "docx" | "xlsx" | "html" };
 
 /**
  * 修改轮要改的文件清单（V16 第 41 批真实回归：提示只说“在已生成的文书上改”，不给文件名与成果编号，全靠会话记忆——
@@ -787,7 +789,7 @@ function fixTargetLines(targets: readonly FixTarget[]): string[] {
   if (targets.length === 0) return [];
   return [
     "本任务已生成、这一轮要在上面改的文件（每份取最新一版）：",
-    ...targets.map((t) => `- 《${t.filename}》——用 ${t.kind === "xlsx" ? "xlsx.edit_cells" : "docx.edit_draft"}，成果编号 ${t.artifact_version_id}`),
+    ...targets.map((t) => (t.kind === "html" ? `- 《${t.filename}》——网页，直接改工作区里的这份文件、同名保存（第 79 批：网页与 Word / Excel 口径须一致）` : `- 《${t.filename}》——用 ${t.kind === "xlsx" ? "xlsx.edit_cells" : "docx.edit_draft"}，成果编号 ${t.artifact_version_id}`)),
     "成果编号只在调用工具时用，不写进给律师的答复。改动登记为同名文件的新版本：不要换标题或文件名另起一份；确需整份重出时，标题与原文件名完全一致。",
   ];
 }
