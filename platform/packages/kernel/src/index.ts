@@ -1562,6 +1562,16 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   if (hasEvents && !hasTodayCheckpoint) checkpointDaily();
   const dailyTimer = setInterval(checkpointDaily, 24 * 3600 * 1000);
   dailyTimer.unref();
+  // 主线程卡顿记录（第 79 批 D-399）：内核主线程忙约 40 秒时闸门授权超时、子进程心跳中断，进行中的任务失败却查不到原因；
+  // 每秒一拍，晚到 5 秒以上记一条 KERNEL_LOOP_STALL（只有毫秒数），供诊断导出定位
+  let loopTickAt = Date.now();
+  const loopStallTimer = setInterval(() => {
+    const now = Date.now();
+    const lag = now - loopTickAt - 1_000;
+    loopTickAt = now;
+    if (lag >= 5_000) slog.event("KERNEL_LOOP_STALL", { ms: lag });
+  }, 1_000);
+  loopStallTimer.unref();
 
   // 共享文件夹同步定时器（ZR_SYNC_SHARE_DIR 配置后启用；audit 只记异常、不记每次成功，避免事件膨胀）
   let syncTimer: ReturnType<typeof setInterval> | null = null;
@@ -2164,6 +2174,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       await kapAgentClient.close().catch(() => {});
       await gate.close().catch(() => {});
       clearInterval(dailyTimer);
+      clearInterval(loopStallTimer);
       if (syncTimer) clearInterval(syncTimer);
       if (sessionCheckTimer) clearInterval(sessionCheckTimer);
       if (handoverTimer) clearInterval(handoverTimer);

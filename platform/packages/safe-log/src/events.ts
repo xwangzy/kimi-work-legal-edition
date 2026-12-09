@@ -165,6 +165,8 @@ export const EVENTS = {
   // 闸门拉不起来（第 50 批）：只记封闭枚举的原因码；调用方照旧报 gate_unavailable
   // 第 64 批：闸门拉起（ms = 本次启动耗时，含等待运行时核对与进程拉起；since_boot_ms = 内核进程启动以来）
   KERNEL_GATE_STARTED: { level: "info", fields: { ms: "ms", since_boot_ms: "ms" } },
+  // 第 79 批 D-399：内核主线程晚到 5 秒以上（ms = 超出 1 秒节拍的毫秒数）；子进程心跳中断、闸门授权超时时据此定位
+  KERNEL_LOOP_STALL: { level: "warn", fields: { ms: "ms" } },
   // 第 72 批（A1 S3、§2.4 T1；安全审查 09 P2-6）：拉起闸门前完整核验它的 Node 摘要用了多久（每次都核）；how = early（等内核启动时就在工作线程里开始算的那份）/
   // early_stale（那份算完太久，现算）/ hashed（现算）
   KERNEL_GATE_HASH: { level: "info", fields: { ms: "ms", how: ["early", "early_stale", "hashed"], ok: "bool" } },

@@ -295,13 +295,13 @@ process.on("message", (raw: unknown) => {
 process.on("disconnect", () => void shutdown(0));
 // 父进程看门狗（Kimi Code 增量核查 WR-3；第 4 批复核 B4-A13）：IPC 断开事件是主信号；看门狗只补“断开事件永远不来”的情形
 // （例如管道句柄被子孙进程继承而保持打开）。父进程按 KWL_PARENT_HEARTBEAT_MS 每隔一段发 {t:"hb"}：
-// - Windows：ppid 不随父进程退出而变、PID 复用很快，kill(pid,0) 判不了存活——改看心跳，30 秒（至少 5 个周期）没收到即退出；
-// - 其他平台：父进程退出后 ppid 变为 1，沿用 ppid 判断（有心跳时同样检查心跳）；
+// - Windows：ppid 不随父进程退出而变、PID 复用很快，kill(pid,0) 判不了存活——改看心跳，120 秒（至少 5 个周期；KWL_PARENT_HEARTBEAT_LIMIT_MS 可改）没收到即退出；
+// - 其他平台：父进程退出后 ppid 变为 1，只看 ppid——父进程还在即不退出，心跳迟到只说明父进程忙（第 79 批 D-399：内核主线程忙了约 40 秒，闸门与 Agent 宿主按 30 秒心跳退出，进行中的任务随之失败）；
 // - 本进程事件循环自身卡顿（本次检查比预期晚 4 秒以上）时跳过一次：先让排队的心跳消息被处理，避免主线程忙时误判父进程已退出。
 {
   const parentPid = process.ppid;
   const hbEvery = Number(process.env.KWL_PARENT_HEARTBEAT_MS ?? 0);
-  const hbLimit = hbEvery > 0 ? Math.max(30_000, hbEvery * 5) : 0;
+  const hbLimit = hbEvery > 0 ? Math.max(Number(process.env.KWL_PARENT_HEARTBEAT_LIMIT_MS ?? 0) || 120_000, hbEvery * 5) : 0;
   let lastHb = Date.now();
   let lastTick = Date.now();
   process.on("message", (m: unknown) => {
@@ -312,8 +312,7 @@ process.on("disconnect", () => void shutdown(0));
     const lagged = now - lastTick > 6_000;
     lastTick = now;
     if (lagged) return;
-    let alive = hbLimit > 0 ? now - lastHb <= hbLimit : true;
-    if (alive && process.platform !== "win32" && process.ppid !== parentPid) alive = false;
+    let alive = process.platform === "win32" ? (hbLimit > 0 ? now - lastHb <= hbLimit : true) : process.ppid === parentPid;
     if (alive && hbLimit === 0) {
       try {
         process.kill(parentPid, 0);
