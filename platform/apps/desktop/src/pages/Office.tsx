@@ -74,7 +74,7 @@ export const OFFICE_SCOPE_NOTE = "不挂事项、不替换姓名：请不要写�
 /** 任务页输入框下的短提醒（窄屏不折三行）；完整说法在悬停提示与新建页提示条里。 */
 export const OFFICE_SCOPE_SHORT = "不挂事项、不替换姓名：别写当事人、证件号、电话；案件工作请在事项里做";
 // 第 79 批评分复核：文件在任务进行中留在托管会话里（多轮修改要用），结束任务或闲置 2 小时后才删——不能写“只存在这台电脑上”
-export const OFFICE_CLOUD_NOTE = "要求和附件会发到云端，由 Kimi 办公智能体（月之暗面托管）处理，按实际用量计入本月额度。做好的文件取回这台电脑保存；云端的会话和文件在你结束任务或闲置 2 小时后删除。";
+export const OFFICE_CLOUD_NOTE = "要求和附件会发到云端，由 Kimi 办公智能体（月之暗面托管）处理，按实际用量计入本月额度。做好的文件取回这台电脑保存，取回后云端副本即删除；云端会话在你结束任务或闲置 2 小时后删除。";
 
 const STATUS_LABEL: Record<OfficeJob["status"], string> = { queued: "正在发出", running: "正在做", ready: "已完成", failed: "没有做成", closed: "已结束" };
 
