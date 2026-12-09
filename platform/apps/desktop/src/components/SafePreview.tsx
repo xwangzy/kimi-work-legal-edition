@@ -8,8 +8,8 @@
  * V41 第 67 批（工作线 E）：Word 排成浅灰画布上的白色 A4 纸；Excel 按表格排（不套文书纸面），多张工作表在框架外做表签、
  * 框架里一次只放一张表（框架不执行脚本，表签只能在外面；切换表签即换一个新框架，同样不在原框架上改 srcdoc）。
  */
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { buildPreviewDoc, previewFrameKey, splitSheets, type PreviewCite } from "../lib/safe-preview.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { buildPreviewDoc, previewFrameKey, sandboxWarm, splitSheets, whenSandboxWarm, type PreviewCite } from "../lib/safe-preview.ts";
 import { noteCompact, previewNoteText } from "../lib/fit-note.ts";
 import { TOKEN_RE } from "../lib/tokens.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -71,6 +71,29 @@ function FitNote({ full, short, fixed }: { full: string; short: string; fixed?: 
   );
 }
 
+/**
+ * 插入后让框架尺寸变一下再复原（第 79 批）：页面刚打开时插入的隔离框架一片空白（载入事件也不到达），
+ * 框架尺寸一变（实测宽或高改 1 像素）立刻出图。所以每个预览框架插入后缩 1 像素、两帧后复原（插入后 0.25、1、3、6 秒各一次），律师看不出来。
+ */
+function nudgeOnMount(f: HTMLIFrameElement | null): void {
+  if (f) nudgeFrame(f);
+}
+
+function nudgeFrame(f: HTMLIFrameElement): void {
+  // 从插入时起算，不等载入事件：页面刚打开时这类框架的载入事件实测不到达；立即变尺寸也无效
+  const once = () => {
+    if (!f.isConnected) return;
+    f.style.width = "calc(100% - 1px)";
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        f.style.width = "";
+      }),
+    );
+  };
+  // 页面刚打开时合成要更久才就绪（实测 1 秒时变尺寸仍无效），再补 3 秒、6 秒两次；每次只是一次重排
+  for (const ms of [250, 1000, 3000, 6000]) window.setTimeout(once, ms);
+}
+
 /** cites：引用角标（v9.4 第 20 批 C-03），见 lib/citation-review.ts previewCites。 */
 /** compactNote（第 66 批）：说明收成“近似预览”，完整说法放悬停提示（成果页右侧预览空间小）。 */
 export function SafePreview({ filename, text, tokenMap, office, cites, compactNote }: { filename: string; text: string; tokenMap?: Map<string, string | null>; office?: boolean; cites?: PreviewCite[]; compactNote?: boolean }) {
@@ -93,6 +116,25 @@ export function SafePreview({ filename, text, tokenMap, office, cites, compactNo
   );
   const frameKey = useMemo(() => previewFrameKey(srcDoc), [srcDoc]);
   const [reloads, setReloads] = useState(0);
+  // 第 79 批：隔离框架进程保活就绪后才插预览框架（根因见 lib/safe-preview.ts ensureSandboxKeepAlive）
+  const [warm, setWarm] = useState(sandboxWarm);
+  useEffect(() => {
+    if (!isHtml || warm) return;
+    let live = true;
+    void whenSandboxWarm(document).then(() => live && setWarm(true));
+    return () => {
+      live = false;
+    };
+  }, [isHtml, warm]);
+  // 内容稳定后再插框架（第 79 批）：成果页打开时代号表与引用角标先后到达，60 毫秒内换了三个框架，最后一个永不出图。
+  // 内容 120 毫秒不变才挂框架，期间只显示画布
+  const mountKey = `${frameKey}:${reloads}`;
+  const [stable, setStable] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isHtml) return;
+    const t = window.setTimeout(() => setStable(mountKey), 120);
+    return () => clearTimeout(t);
+  }, [isHtml, mountKey]);
   if (isHtml) {
     const note = previewNoteText(isSheet ? "sheet" : office ? "doc" : "html");
     return (
@@ -115,7 +157,11 @@ export function SafePreview({ filename, text, tokenMap, office, cites, compactNo
             })}
           </div>
         )}
-        <iframe key={`${frameKey}:${reloads}`} title={filename} sandbox="" srcDoc={srcDoc} referrerPolicy="no-referrer" className="sp-frame" data-frame-key={frameKey} />
+        {warm && stable === mountKey ? (
+          <iframe key={mountKey} title={filename} sandbox="" srcDoc={srcDoc} referrerPolicy="no-referrer" className="sp-frame" data-frame-key={frameKey} ref={nudgeOnMount} />
+        ) : (
+          <div className="sp-frame" aria-hidden="true" />
+        )}
       </div>
     );
   }

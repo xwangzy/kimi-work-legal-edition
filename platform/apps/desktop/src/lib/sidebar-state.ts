@@ -33,3 +33,6 @@ export function sidebarState(i: SidebarStateInput): SidebarState {
 
 /** 窄窗口的界限（与 styles.css 主区窄窗口规则同一数值）。 */
 export const NARROW_QUERY = "(max-width: 900px)";
+
+/** 通用办公任务页（对话 + 右侧查看栏）在这个宽度以下自动收起侧栏（第 79 批评分：1024 宽时标题、文件名、缩略图都被截）。 */
+export const OFFICE_VIEWER_QUERY = "(max-width: 1180px)";

@@ -28,7 +28,7 @@ test("页面不经手口令、不自己开网址：授权页只经 openAuthPage�
   const p = src("components/ProDatabases.tsx");
   assert.match(p, /openAuthPage\(r\.authorize_url\)/);
   assert.doesNotMatch(p, /window\.open|location\.href\s*=|<input[^>]*password|access_token|refresh_token/);
-  assert.match(p, /插件可用不等于已订阅/);
+  assert.match(p, /本所没有订阅的连不上/);
 });
 
 test("开始前确认：清单旧时给可选的“按新清单重新记录”，不拦开始；选了走同一张重新确认卡，可退回照常开始", () => {

@@ -28,7 +28,7 @@ import { useSwitchFlow, useWorkspace, type WorkspaceState } from "./WorkspaceSwi
 import { openJoinTeam } from "./TeamSpace.tsx";
 import { planBadge, quotaMenuLine } from "../lib/quota-notice.ts";
 import { runName } from "../lib/labels.ts";
-import { NARROW_QUERY, sidebarState } from "../lib/sidebar-state.ts";
+import { NARROW_QUERY, OFFICE_VIEWER_QUERY, sidebarState } from "../lib/sidebar-state.ts";
 import { matterMark } from "../lib/team-matters.ts";
 import { MatterMarkBadge } from "./TeamMatter.tsx";
 import { currentProfileScope, scopedKey } from "../lib/profile-scope.ts";
@@ -82,10 +82,10 @@ function savedSections(): { matters: boolean; tasks: boolean } {
   }
 }
 /** 窗口是否窄于 900px（侧栏自动收起）；随窗口缩放更新。 */
-function useNarrow(): boolean {
+function useNarrow(q: string = NARROW_QUERY): boolean {
   const query = (): boolean => {
     try {
-      return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
+      return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(q).matches;
     } catch {
       return false;
     }
@@ -93,12 +93,12 @@ function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(query);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia(NARROW_QUERY);
+    const mq = window.matchMedia(q);
     const on = () => setNarrow(mq.matches);
     on();
     mq.addEventListener?.("change", on);
     return () => mq.removeEventListener?.("change", on);
-  }, []);
+  }, [q]);
   return narrow;
 }
 
@@ -292,9 +292,11 @@ export function Sidebar({ route }: { route: Route }) {
   // 收起状态只在这里算（第 49 批，lib/sidebar-state.ts 写明根因）：手动收起记偏好；执行态三栏页与窄窗口自动收起，
   // 律师可临时展开，换页或窗口宽窄变化即复位
   const narrow = useNarrow();
-  const forced = route.page === "run";
+  // 第 79 批：通用办公任务页窄于 1180px 时同样自动收起（对话 + 查看栏两栏要宽度）
+  const officeNarrow = useNarrow(OFFICE_VIEWER_QUERY);
+  const forced = route.page === "run" || (route.page === "office" && !!route.jobId && officeNarrow);
   const [peek, setPeek] = useState(false);
-  useEffect(() => setPeek(false), [route.page, narrow]);
+  useEffect(() => setPeek(false), [route.page, narrow, forced]);
   const { compact, auto } = sidebarState({ collapsedPref: collapsed, forced, narrow, peek });
   const toggle = () => (auto ? setPeek((p) => !p) : toggleCollapsed());
   const badge = planBadge(quota);

@@ -25,3 +25,7 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </React.StrictMode>,
 );
+
+// 第 79 批：隔离预览框架的进程保活（预览空白根因，见 lib/safe-preview.ts），启动时就挂上，进到预览页时已就绪。
+// 动态引入：静态引入会改变模块求值顺序，触发 MatterPlace 的循环引用（STANCE_GROUPS 初始化前被读）
+void import("./lib/safe-preview.ts").then((m) => m.whenSandboxWarm(document));

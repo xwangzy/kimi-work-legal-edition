@@ -135,6 +135,56 @@ export function splitSheets(html: string): { head: string; sheets: PreviewSheet[
 }
 
 /**
+ * 隔离框架进程保活（第 79 批，通用办公查看栏“Excel 预览空白”根因修复）。
+ *
+ * sandbox="" 的 srcdoc 框架由单独的渲染进程承载。换一份文件时旧框架被移除，这个进程随即进入关停；内核把新文件渲染成 HTML
+ * 要几秒，新框架恰好在关停窗口里插入，会落到正在退出的进程上——文档完整载入，画面永远空白，点“重新载入预览”（立刻换新框架）才出图。
+ * 真实界面实测：文档→表格切换 3 次全部空白；页面上常驻一个隐藏的隔离框架后 3 次全部出图；拿掉它又空白。
+ * 页面刚打开、第一个隔离框架就是预览本身时同样空白。所以应用启动时就在页面上挂一个 1 像素、不可见、不可聚焦的空白隔离框架，
+ * 此后不移除，让进程一直在；预览框架等它载入后再插入（whenSandboxWarm）。
+ */
+let keepAliveReady: Promise<void> | null = null;
+let keepAliveLoaded = false;
+
+/** 保活框架已载入（预览框架可以插入）。 */
+export function sandboxWarm(): boolean {
+  return keepAliveLoaded;
+}
+
+/**
+ * 等保活框架载入完再插预览框架：页面刚打开时第一个隔离框架若是预览本身，同样会空白（成果页实测：保活框架晚于预览插入时预览空白，
+ * 保活载入后再插入即出图）。应用启动时就调用一次（main.tsx），通常进到预览页时早已就绪；超时 3 秒也放行，不让预览一直等。
+ */
+export function whenSandboxWarm(doc: Document): Promise<void> {
+  if (keepAliveReady) return keepAliveReady;
+  const f = ensureSandboxKeepAlive(doc);
+  keepAliveReady = new Promise<void>((resolve) => {
+    const done = () => {
+      keepAliveLoaded = true;
+      resolve();
+    };
+    f.addEventListener("load", done, { once: true });
+    setTimeout(done, 3000);
+  });
+  return keepAliveReady;
+}
+
+export function ensureSandboxKeepAlive(doc: Document): HTMLIFrameElement {
+  const existing = doc.getElementById("kwl-sandbox-keepalive");
+  if (existing instanceof doc.defaultView!.HTMLIFrameElement) return existing;
+  const f = doc.createElement("iframe");
+  f.id = "kwl-sandbox-keepalive";
+  f.setAttribute("sandbox", "");
+  f.setAttribute("srcdoc", "<!doctype html><title></title>");
+  f.setAttribute("aria-hidden", "true");
+  f.setAttribute("title", "");
+  f.tabIndex = -1;
+  f.style.cssText = "position:fixed;left:-10px;top:-10px;width:1px;height:1px;border:0;opacity:0;pointer-events:none";
+  doc.body.appendChild(f);
+  return f;
+}
+
+/**
  * 清洗并包装为预览文档（返回 srcdoc 字符串）；给出代号表时按文本节点还原（只在隔离框架内显示）。
  * paper：Word 纸面（正文包进 .kwl-paper）；sheet：Excel 表格版式；citePrefix：分表显示时排在本表之前的各表（只用来接着数引用出现到第几次，不显示）。
  * dark（V42）：界面是深色时只换纸外的画布（纸面与表格仍是白底深字）；框架内取不到界面主题，由 SafePreview 传入。

@@ -37,7 +37,7 @@ test("侧栏样式根因：不再用媒体查询另改侧栏；竖排 Work/Chat 
   assert.match(css, /\.sidebar\.compact \.nav-label, \.sidebar\.compact \.nav-kbd/);
   const sb = src("components/Sidebar.tsx");
   assert.match(sb, /sidebarState\(\{ collapsedPref: collapsed, forced, narrow, peek \}\)/);
-  assert.match(sb, /matchMedia\(NARROW_QUERY\)/);
+  assert.match(sb, /useNarrow\(q: string = NARROW_QUERY\)[\s\S]*matchMedia\(q\)/);
   // 收起时也能搜索、能回到全部事项
   assert.match(sb, /nav-rail-only nav-rail-search/);
   assert.match(sb, /nav\("\/matters"\)\} title="全部事项"/);

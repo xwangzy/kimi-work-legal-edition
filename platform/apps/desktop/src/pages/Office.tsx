@@ -71,7 +71,10 @@ export const OFFICE_MODE_INFO: Record<OfficeMode, { label: string; title: string
 /** 不挂事项的范围说明（输入框下常驻一行）。 */
 export const OFFICE_SCOPE_NOTE = "不挂事项、不替换姓名：请不要写入具体案件的当事人、证件号、电话等；涉及案件的工作请在事项里做";
 /** 第 79 批：首屏写明要求与附件上云、怎么计费（第 78 批评分扣分项）。 */
-export const OFFICE_CLOUD_NOTE = "要求和附件会发到云端的 Kimi 办公智能体处理，按实际用量计入本月额度；做好的文件只存在这台电脑上。";
+/** 任务页输入框下的短提醒（窄屏不折三行）；完整说法在悬停提示与新建页提示条里。 */
+export const OFFICE_SCOPE_SHORT = "不挂事项、不替换姓名：别写当事人、证件号、电话；案件工作请在事项里做";
+// 第 79 批评分复核：文件在任务进行中留在托管会话里（多轮修改要用），结束任务或闲置 2 小时后才删——不能写“只存在这台电脑上”
+export const OFFICE_CLOUD_NOTE = "要求和附件会发到云端，由 Kimi 办公智能体（月之暗面托管）处理，按实际用量计入本月额度。做好的文件取回这台电脑保存；云端的会话和文件在你结束任务或闲置 2 小时后删除。";
 
 const STATUS_LABEL: Record<OfficeJob["status"], string> = { queued: "正在发出", running: "正在做", ready: "已完成", failed: "没有做成", closed: "已结束" };
 
@@ -149,11 +152,13 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
             onSubmit={() => void submit()}
             onError={setErr}
           />
-          <p className="composer-foot office-scope">
-            {OFFICE_SCOPE_NOTE}
-            <br />
-            {OFFICE_CLOUD_NOTE}
-          </p>
+          <div className="office-notice" role="note">
+            <Icon.shield />
+            <div>
+              <p>{OFFICE_SCOPE_NOTE}。</p>
+              <p>{OFFICE_CLOUD_NOTE}</p>
+            </div>
+          </div>
           <div className="office-examples">
             {info.examples.map((q) => (
               <button
@@ -433,7 +438,7 @@ function OfficeJobView({ jobId }: { jobId: string }) {
               onSubmit={() => void submit()}
               onError={setErr}
             />
-            <p className="composer-foot office-scope">{OFFICE_SCOPE_NOTE}</p>
+            <p className="composer-foot office-scope" title={OFFICE_SCOPE_NOTE}>{OFFICE_SCOPE_SHORT}</p>
           </div>
         )}
       </main>

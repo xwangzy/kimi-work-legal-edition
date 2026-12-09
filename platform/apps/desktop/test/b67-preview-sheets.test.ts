@@ -38,7 +38,8 @@ test("SafePreview：表签在框架外（role=tablist），框架仍只有一个
   const sp = src("components/SafePreview.tsx");
   assert.equal((sp.match(/<iframe\b/g) ?? []).length, 1);
   assert.match(sp, /sandbox=""/);
-  assert.match(sp, /key=\{`\$\{frameKey\}:\$\{reloads\}`\}/);
+  assert.match(sp, /const mountKey = `\$\{frameKey\}:\$\{reloads\}`;/);
+  assert.match(sp, /key=\{mountKey\}/);
   assert.ok(sp.indexOf('role="tablist"') > 0 && sp.indexOf('role="tablist"') < sp.indexOf("<iframe"), "表签在框架外、框架之前");
   // 第 75 批（评审 §4 第 8 条）：说明全文与短说明收进 lib/fit-note.ts，放不下时换短说明（行为用例见 b75-fixui）
   assert.match(sp, /previewNoteText\(isSheet \? "sheet" : office \? "doc" : "html"\)/);

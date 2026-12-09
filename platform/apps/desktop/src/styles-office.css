@@ -113,3 +113,13 @@ span.office-thumb-img { height: 63px; }
 .office-card-sub { font-size: var(--fs-caption); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-card-go { flex: none; padding: 4px var(--sp-3); border-radius: var(--r-full); background: var(--bg-muted); font-size: var(--fs-caption); color: var(--text-strong); }
 .office-card.on .office-card-go { background: var(--accent-bg); color: var(--accent-text); }
+
+/* 第 79 批：新建页的不挂事项与上云说明，从两行浅灰小字改成带图标的提示条（评分扣分项：太弱、两句连成一句） */
+.office-notice { display: flex; gap: var(--sp-2); align-items: flex-start; margin: var(--sp-3) 0 0; padding: 9px 13px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm); background: var(--bg-subtle); color: var(--text-primary); font-size: var(--fs-sm); line-height: 1.6; text-align: left; }
+.office-notice > svg { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 3px; color: var(--text-secondary); }
+.office-notice p { margin: 0; }
+.office-notice p + p { margin-top: 2px; color: var(--text-secondary); }
+/* 第 79 批评分：对话区上下边缘淡出（内容在输入框上方被齐边切断，读起来像被盖住）；缩略图条右边淡出，提示还能横向滚动 */
+.office-job .office-turns { mask-image: linear-gradient(to bottom, transparent 0, var(--bg-surface) 14px, var(--bg-surface) calc(100% - 28px), transparent); padding-bottom: var(--sp-5); }
+.office-thumbs { mask-image: linear-gradient(to right, var(--bg-surface) calc(100% - 40px), transparent); padding-right: var(--sp-6); }
+.office-examples .chip.chat-example { max-width: 100%; -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis; display: block; }

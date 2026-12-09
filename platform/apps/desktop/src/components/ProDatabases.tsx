@@ -153,7 +153,7 @@ export function ProDatabases({ platform: platformDb }: { platform: PlatformDbSta
     <section className="pdb no-print" aria-labelledby="pdb-title">
       <div className="pdb-head">
         <h2 className="h-sub" id="pdb-title">本所订阅</h2>
-        <p className="muted">用本所在北大法宝、威科先行的订阅账号授权后，助手可以查法条现行原文与效力、找类案、核验拟引用的条文。授权在数据库自己的页面完成，这台电脑只保存授权凭证（加密、只属于你这个账号），不经云端。插件可用不等于已订阅：没有本所订阅账号的连不上。</p>
+        <p className="muted">需要你本人用本所的订阅账号连接（在数据库自己的页面登录授权）。连上后助手可以查法条现行原文与效力、找类案、核验拟引用的条文；检索词由这台电脑直接发给北大法宝或威科先行，不经中软。授权凭证加密存在这台电脑、只给你这个账号用。本所没有订阅的连不上。</p>
       </div>
       {!configured && <div className="banner banner-gray">这台电脑的程序版本还不支持连接专业数据库。</div>}
       <div className="pdb-grid">
@@ -225,7 +225,7 @@ export function ProDatabases({ platform: platformDb }: { platform: PlatformDbSta
 
       <div className="pdb-head pdb-head-2">
         <h2 className="h-sub">平台数据库</h2>
-        <p className="muted">由本所在云端开通，经中软检索服务转给月之暗面托管智能体调用官方数据库：不带事项编号、不带案卷文件，取回结果后云端即删除。不单独计费，按实际用量计入本所额度。</p>
+        <p className="muted">由本所开通，每次查询前你在确认卡上同意。查询经中软转给 Kimi 的检索助手（月之暗面托管），再由它查天眼查或华宇元典：只发查询词，不带事项编号和案卷文件；结果取回后删除托管会话，中软只记录用量。不单独计费，按实际用量计入本所额度。</p>
       </div>
       <div className="pdb-grid">
         {platform.map((p) => {
