@@ -328,6 +328,42 @@ function exposureSvg(p: CaseBoardInput, dir: CaseDirection): string {
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="金额敞口（${dir === "receivable" ? "我方收款" : "我方付款"}）" xmlns="http://www.w3.org/2000/svg" font-family="inherit">${parts.join("")}</svg>`;
 }
 
+/** 编号标注的估计宽度（10 号字：数字与“–”约 6 像素，顿号约 10 像素）。 */
+export function labelWidth(text: string): number {
+  return [...text].reduce((w, ch) => w + (ch === "、" ? 10 : 6), 4);
+}
+
+/**
+ * 同一泳道的编号标注（第 79 批 D-402）：相距不到 24 像素的节点并成一组，并后标注框仍会相互压住的再并；
+ * 编号连续（三个以上）写“15–17”，否则用顿号；位置取组内平均。纯函数。
+ */
+export function clusterLabels(pts: readonly { x: number; no: number }[]): { x: number; text: string }[] {
+  const sorted = [...pts].sort((a, b) => a.x - b.x);
+  let groups: { x: number; no: number }[][] = [];
+  for (const p of sorted) {
+    const g = groups[groups.length - 1];
+    if (g && p.x - g[g.length - 1]!.x < 24) g.push(p);
+    else groups.push([p]);
+  }
+  const label = (g: { x: number; no: number }[]) => {
+    const nos = [...new Set(g.map((p) => p.no))].sort((a, b) => a - b);
+    const consecutive = nos.length > 2 && nos.every((v, i) => i === 0 || v === nos[i - 1]! + 1);
+    return { x: g.reduce((sum, p) => sum + p.x, 0) / g.length, text: consecutive ? `${nos[0]}–${nos[nos.length - 1]}` : nos.join("、") };
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (let i = 0; i + 1 < groups.length; i++) {
+      const l = label(groups[i]!), r = label(groups[i + 1]!);
+      if (l.x + labelWidth(l.text) / 2 + 3 > r.x - labelWidth(r.text) / 2) {
+        groups = [...groups.slice(0, i), [...groups[i]!, ...groups[i + 1]!], ...groups.slice(i + 2)];
+        changed = true;
+        break;
+      }
+    }
+  }
+  return groups.map(label);
+}
+
 /** 诉讼时间线：每案一条泳道，节点按类型画不同形状并标大事记编号；红色虚线是截至日。 */
 function timelineSvg(p: CaseBoardInput, numbered: NumberedEvent[]): string {
   const asOf = parseBoardDate(p.as_of)!;
@@ -369,14 +405,16 @@ function timelineSvg(p: CaseBoardInput, numbered: NumberedEvent[]): string {
     const xs = evs.map((n) => x(n.t));
     parts.push(`<text x="${left - 10}" y="${y + 4}" text-anchor="end" font-size="13" fill="#111827">${esc(caseLabel(c))}<title>${esc(c.name)}${c.case_no ? `　${esc(c.case_no)}` : ""}</title></text>`);
     parts.push(`<line x1="${Math.min(...xs)}" y1="${y}" x2="${Math.max(...xs)}" y2="${y}" stroke="${color}" stroke-opacity="0.35" stroke-width="3"/>`);
-    let lastX = -100;
-    let flip = false;
     for (const n of evs) {
       const xx = x(n.t);
-      flip = xx - lastX < 18 ? !flip : false;
-      lastX = xx;
       parts.push(`<g>${marker(n.e.kind ?? "other", xx, y, color)}<title>${esc(`${n.no}. ${n.e.date} ${n.e.event}${isAmount(n.e.amount) ? `（${fmtYuan(n.e.amount)}）` : ""}`)}</title></g>`);
-      parts.push(`<text x="${xx}" y="${flip ? y + 19 : y - 9}" text-anchor="middle" font-size="10" fill="${GRAY}">${n.no}</text>`);
+    }
+    // 编号标注（第 79 批 D-402）：挨得近的节点并成一个标注、一律放在泳道上方，不再上下交替——放到下方的会压住下一条泳道的编号
+    // （T3 r10 盲评：2022 年附近 15/17、34/35 重叠）；靠近右缘的往里收，不出图
+    for (const cl of clusterLabels(evs.map((n) => ({ x: x(n.t), no: n.no })))) {
+      const half = labelWidth(cl.text) / 2;
+      const cx = Math.min(Math.max(cl.x, left + half), W - 2 - half);
+      parts.push(`<text x="${cx}" y="${y - 9}" text-anchor="middle" font-size="10" fill="${GRAY}">${cl.text}</text>`);
     }
   });
   const xa = x(asOf);
