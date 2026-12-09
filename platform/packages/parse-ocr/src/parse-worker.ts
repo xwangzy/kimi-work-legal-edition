@@ -12,6 +12,7 @@ import { decodeImage } from "./image-decode.ts";
 import { MockOcrEngine, PpuOcrEngine, ocrModelsAvailable, type OcrEngine, type OcrModelPaths } from "./ocr-engine.ts";
 import { ocrPageQuality, textPageQuality, unreadablePage, type PageQuality } from "./quality.ts";
 import { recognizeAnyOrientation } from "./rotate.ts";
+import { uncertainNote, type UncertainSpan } from "./ocr-checks.ts";
 
 interface ParseRequest {
   id: string;
@@ -31,6 +32,7 @@ export const DEFAULT_OCR_PAGE_BUDGET = 10;
 interface PageQualityOut extends PageQuality {
   text: string;
   meanScore?: number | undefined;
+  uncertain?: UncertainSpan[] | undefined;
   rss: number;
 }
 
@@ -51,8 +53,13 @@ async function runOcr(engine: OcrEngine | null, bitmap: { width: number; height:
   }
   try {
     const { result: r, degrees } = await recognizeAnyOrientation(engine, bitmap, hint);
-    const q = ocrPageQuality(pageNo, kind, r);
-    return { ...q, ...(degrees ? { note: [degrees === 180 ? "整页倒置，转正后识别" : `整页横放，按旋转 ${degrees}° 识别`, q.note].filter(Boolean).join("；") } : {}), text: r.text, meanScore: r.meanScore, degrees, rss: process.memoryUsage().rss };
+    const q0 = ocrPageQuality(pageNo, kind, r);
+    // 第 79 批：金额、日期、编号里有认不准的字或校验不过，整页记“识别不清”并写明是哪几处（不改原文、不当确定事实）
+    const unc = (r.uncertain ?? []).slice(0, 60);
+    const keyBad = unc.some((u) => u.key);
+    const q = keyBad && q0.quality === "ok" ? { ...q0, quality: "low" as const } : q0;
+    const note = [degrees ? (degrees === 180 ? "整页倒置，转正后识别" : `整页横放，按旋转 ${degrees}° 识别`) : null, q.note, uncertainNote(unc)].filter(Boolean).join("；") || undefined;
+    return { ...q, note, text: r.text, meanScore: r.meanScore, ...(unc.length ? { uncertain: unc } : {}), degrees, rss: process.memoryUsage().rss };
   } catch (e) {
     const q = unreadablePage(pageNo, kind, `OCR 识别失败：${(e as Error)?.message ?? e}`.slice(0, 200));
     return { ...q, text: "", rss: process.memoryUsage().rss };

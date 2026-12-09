@@ -1925,6 +1925,8 @@ export interface FactRow {
   status: "proposed" | "confirmed" | "rejected";
   /** 引文在原件里的页码（按页解析的材料；v9.4 第 22 批）。 */
   page?: number;
+  /** 引文落在扫描件认不准 / 校验不过的字上（第 79 批）：确认前对照原件。 */
+  ocr_unclear?: { text: string; context: string; issue: string | null; page_no: number }[];
 }
 
 export interface ContentCheckResult {

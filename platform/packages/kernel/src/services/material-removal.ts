@@ -94,6 +94,7 @@ export function quarantineRows(
     for (const id of ids) {
       db.run(`DELETE FROM parse_texts WHERE parse_version_id IN (${PVS})`, [id]);
       db.run(`DELETE FROM parse_pages WHERE parse_version_id IN (${PVS})`, [id]);
+      db.run(`DELETE FROM parse_ocr_uncertain WHERE parse_version_id IN (${PVS})`, [id]);
       db.run(`DELETE FROM evidence_anchors WHERE parse_version_id IN (${PVS})`, [id]);
       db.run(`DELETE FROM risk_cards WHERE document_version_id = ?`, [id]);
       // 别的合同的卡上跨文件引用了这份材料的原文（v9.4 第 21 批，复核 Q3-01）：抹去原文，只留“来源已隔离”

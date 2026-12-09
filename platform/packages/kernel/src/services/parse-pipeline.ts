@@ -4,7 +4,7 @@
  * 失败诚实：模型缺失时扫描/图片页标 unreadable 并注明「本机 OCR 未就绪」，不伪造文本；
  * 文本层路径不依赖模型，照常可用。
  */
-import { runParseBatch, ocrModelsAvailable, type OcrModelPaths, type ParsedPage } from "@zr-legal/parse-ocr/client";
+import { runParseBatch, ocrModelsAvailable, type OcrModelPaths, type ParsedPage, type UncertainSpan } from "@zr-legal/parse-ocr/client";
 import { runtimeReady } from "../executor/child-env.ts";
 import { DomainError } from "@zr-legal/domain";
 
@@ -27,9 +27,12 @@ export interface RichParseOutcome {
   parser: string;
   parserVersion: string;
   pages: { pageNo: number; kind: "text" | "scanned" | "image"; quality: "ok" | "low" | "unreadable"; note?: string | undefined; charCount: number; meanScore?: number | undefined }[];
+  /** 认不准的字与关键字段校验不过处（第 79 批；区间按整份解析文本——各页以 \f 相连——计）。 */
+  uncertain?: (UncertainSpan & { pageNo: number })[];
 }
 
-const PIPELINE_VERSION = "v0.2.0-pdf-ocr";
+/** v0.3.0（第 79 批）：逐框识别、本包解码、版面还原成行与“ | ”、认不准的字与关键字段校验。 */
+const PIPELINE_VERSION = "v0.3.0-pdf-ocr";
 
 export function isPdf(filename: string, mime: string): boolean {
   return filename.toLowerCase().endsWith(".pdf") || mime === "application/pdf";
@@ -64,6 +67,15 @@ export async function parseWithPipeline(buf: Buffer, filename: string, mime: str
   let low = 0;
   let unreadable = 0;
   let scanned = 0;
+  const uncertain: (UncertainSpan & { pageNo: number })[] = [];
+  let base = 0;
+  for (const p of r.pages) {
+    for (const u of p.uncertain ?? []) {
+      // 区间换算到整份文本；越界的（旧引擎、文本被截）不收
+      if (u.end <= p.text.length && p.text.slice(u.start, u.end) === u.text) uncertain.push({ ...u, start: base + u.start, end: base + u.end, pageNo: p.pageNo });
+    }
+    base += p.text.length + 1;
+  }
   const pages = r.pages.map((p) => {
     if (p.kind !== "text") scanned += 1;
     if (p.quality === "low") low += 1;
@@ -89,5 +101,6 @@ export async function parseWithPipeline(buf: Buffer, filename: string, mime: str
     parser: kind === "pdf" ? "pdf-text+ocr" : "image-ocr",
     parserVersion: PIPELINE_VERSION,
     pages,
+    ...(uncertain.length ? { uncertain } : {}),
   };
 }

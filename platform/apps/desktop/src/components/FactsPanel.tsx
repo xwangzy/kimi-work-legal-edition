@@ -136,6 +136,12 @@ export function FactsPanel({ matterId, docs, readOnly }: { matterId: string; doc
                 <div className="fact-meta">
                   {f.amount_yuan !== null && <span className="fact-amount">{f.amount_yuan.toLocaleString()} 元</span>}
                   <span>{factSourceText(f, fileOf)}</span>
+                  {/* 第 79 批：引文落在扫描件认不准 / 校验不过的字上，确认前对照原件 */}
+                  {f.ocr_unclear && f.ocr_unclear.length > 0 && (
+                    <span className="fact-ocr" title={`扫描件此处识别不清，确认前请对照原件第 ${f.ocr_unclear[0]!.page_no} 页核对：${f.ocr_unclear.map((u) => u.context).join("；")}`}>
+                      原件识别不清：{f.ocr_unclear.map((u) => `“${u.text}”`).join("、")}
+                    </span>
+                  )}
                   {/* 序号（V16 第 41 批）：交付件里的“事实 12”就是这一条 */}
                   {factRef(f) && <span className="fact-no">{factRef(f)}</span>}
                 </div>

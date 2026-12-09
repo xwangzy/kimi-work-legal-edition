@@ -113,11 +113,12 @@ import { pendingChecks, unsignedLatestArtifacts } from "../services/pending-chec
 import { buildMatterArchive } from "../services/matter-archive.ts";
 import { closeMatter, deletionReceiptOf, lifecycleOf, purgeMatter, reissueReceiptRelayCopy, relayCopyOf, reopenMatter, requireActiveMatter, RETENTION_YEARS, setLegalHold, verifyDeletionReceipt, type LifecycleDeps, type RelayDeletePlan } from "../services/matter-lifecycle.ts";
 import { buildRedlineFromCards, counterChanges, decideBatch, rejectMissingCard, cardCells, cardPages, quotePages, exportReviewTable, previewRedlineFromCards, decideFact, decideRiskCard, setRiskCardNature, listFacts, listRiskCards, riskCardProgress, submitRiskCards } from "../services/review-cards.ts";
+import { factOcrFlags } from "../services/ocr-uncertain.ts";
 import { LIT_SAMPLE_ISSUES, LIT_SAMPLE_TITLE, SAMPLE_CARDS, SAMPLE_FILENAME, SAMPLE_TITLE, assertNotSample, litigationSampleMaterials, sampleContract } from "../services/sample-matter.ts";
 import { probeEnvironment, type EnvProbeResult } from "../services/env-probe.ts";
 import { firstLineTitle, isTitledFilename } from "../services/artifact-title.ts";
 import { adjudicate, compareAnnotations, normalizeDocs, openEvalBytes, openEvalFile, parseDecisions, reportFileText, runRecallEval, workFileText } from "../services/recall-eval.ts";
-import { isImage, isPdf, ocrReady, parseWithPipeline } from "../services/parse-pipeline.ts";
+import { isImage, isPdf, ocrReady, parseWithPipeline, type RichParseOutcome } from "../services/parse-pipeline.ts";
 import { estimatePoints, scenarioCap } from "../services/estimate.ts";
 import { chargedDisplay, estimateDisplay } from "../services/usage-display.ts";
 import { docxRenderReport } from "../tools/tools/docx.ts";
@@ -799,7 +800,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   /** 统一解析入口：PDF/JPG/PNG 走隔离进程管线（持互斥锁，§4.5）；DOCX/TXT 维持 v0 粗解析。 */
-  async function parseAny(buf: Buffer, filename: string, mime: string): Promise<{ text: string; pageCount: number | null; qualityFlags: string[]; parser: string; parserVersion: string; pages?: { pageNo: number; kind: string; quality: string; note?: string | undefined; charCount: number; meanScore?: number | undefined }[] }> {
+  async function parseAny(buf: Buffer, filename: string, mime: string): Promise<{ text: string; pageCount: number | null; qualityFlags: string[]; parser: string; parserVersion: string; pages?: { pageNo: number; kind: string; quality: string; note?: string | undefined; charCount: number; meanScore?: number | undefined }[]; uncertain?: RichParseOutcome["uncertain"] }> {
     if (isPdf(filename, mime) || isImage(filename, mime)) {
       const r = await ioMutex.runExclusive(() => parseWithPipeline(buf, filename, mime, { ocrModelPaths, mockOcr: parseMock, worker: parseWorker }));
       return r;
@@ -840,6 +841,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       );
       db.run(`INSERT INTO parse_texts (parse_version_id, content) VALUES (?,?)`, [psvId, parsed.text]);
       insertParsePages(psvId, parsed.pages);
+      insertOcrUncertain(psvId, parsed.uncertain);
     });
     return { document_version_id: docId, parse_version_id: psvId, quality_flags: parsed.qualityFlags, chars: parsed.text.length, marking_notice: notice };
   }
@@ -908,6 +910,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         pg.note ?? null,
         pg.charCount,
         pg.meanScore ?? null,
+      ]);
+    }
+  }
+
+  function insertOcrUncertain(psvId: string, spans?: RichParseOutcome["uncertain"]): void {
+    for (const u of spans ?? []) {
+      db.run(`INSERT INTO parse_ocr_uncertain (parse_version_id, page_no, char_start, char_end, text, context, min_p, key_field, issue) VALUES (?,?,?,?,?,?,?,?,?)`, [
+        psvId, u.pageNo, u.start, u.end, u.text.slice(0, 200), u.context.slice(0, 200), u.minP, u.key ? 1 : 0, u.issue ?? null,
       ]);
     }
   }
@@ -1954,6 +1964,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         );
         db.run(`INSERT INTO parse_texts (parse_version_id, content) VALUES (?,?)`, [psvId, parsed.text]);
         insertParsePages(psvId, parsed.pages);
+        insertOcrUncertain(psvId, parsed.uncertain);
       });
       audit(db, id, "materials.reparse", "document", docId, sha256Hex(bytes), keyctx);
       const low = (parsed.pages ?? []).filter((x) => x.quality !== "ok");
@@ -4694,7 +4705,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const facts = listFacts(db, matter.matter_id, { run_id: p?.run_id, status: p?.status });
       // 事实引文的页码（v9.4 第 22 批）：PDF 等按页解析的材料
       const pages = quotePages({ db, blobs, ...(tokens ? { tokens } : {}) }, matter.matter_id, facts.filter((f) => f.anchor_status === "located").map((f) => ({ key: f.fact_id, document_version_id: f.document_version_id ?? null, start: (f as { anchor_start?: number | null }).anchor_start ?? null, quote: f.quote ?? null })));
-      return { facts: facts.map((f) => (pages.has(f.fact_id) ? { ...f, page: pages.get(f.fact_id) } : f)) };
+      // 第 79 批：引文压到扫描件认不准的字上，界面标“原件识别不清”
+      const ocr = factOcrFlags(db, facts.map((f) => ({ fact_id: f.fact_id, document_version_id: f.document_version_id ?? null, quote: f.quote ?? null })));
+      return { facts: facts.map((f) => ({ ...f, ...(pages.has(f.fact_id) ? { page: pages.get(f.fact_id) } : {}), ...(ocr.has(f.fact_id) ? { ocr_unclear: ocr.get(f.fact_id) } : {}) })) };
     },
     "facts.decide": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);

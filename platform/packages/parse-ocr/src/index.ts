@@ -9,5 +9,8 @@ export * from "./image-decode.ts";
 export * from "./ocr-engine.ts";
 export * from "./quality.ts";
 export * from "./rotate.ts";
+export * from "./layout.ts";
+export * from "./ctc-rec.ts";
+export * from "./ocr-checks.ts";
 export * from "./worker-client.ts";
 export * as testingPdf from "./testing-pdf.ts";

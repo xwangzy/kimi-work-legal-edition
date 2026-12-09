@@ -1077,6 +1077,22 @@ const AGENT_WORKSPACE_REJECTED_SEQ = 9_000;
 /** 单份材料快照上限（字符）：约 2,000 页正文；超过即截断并在末尾注明（快照以文件形式只读暴露，不进提示词）。 */
 export const AGENT_SNAPSHOT_MAX_CHARS = 2_000_000;
 
+/**
+ * 第 79 批：扫描件里认不准的字与关键字段校验不过处，写在快照末尾（不改正文——引文逐字核对、锚点都按原文）。
+ * 让助手知道这些字不能当确定事实：引用前写明“原件此处识别不清，须对照原件”，或交给律师核对。至多列 20 处，关键字段优先。
+ */
+export function ocrUncertainFooter(db: KernelDb, parseVersionId: string): string {
+  let rows: { page_no: number; text: string; context: string; key_field: number; issue: string | null }[] = [];
+  try {
+    rows = db.all(`SELECT page_no, text, context, key_field, issue FROM parse_ocr_uncertain WHERE parse_version_id = ? ORDER BY issue IS NULL, key_field DESC, char_start LIMIT 20`, [parseVersionId]);
+  } catch {
+    return "";
+  }
+  if (rows.length === 0) return "";
+  const lines = rows.map((r) => (r.issue ? `第 ${r.page_no} 页“${r.text}”：${r.issue}` : `第 ${r.page_no} 页“${r.context}”中的“${r.text}”${r.key_field ? "（金额、日期或编号）" : ""}认不准`));
+  return `\n\n【系统注明：本材料是扫描件，以下几处文字识别不准或校验不过，原文照识别结果保留。写进成果的事实如果依据这几处，须注明“原件此处识别不清，请对照原件核对”，不得当作确定事实】\n${lines.map((l) => `- ${l}`).join("\n")}\n`;
+}
+
 export function snapshotText(text: string, max = AGENT_SNAPSHOT_MAX_CHARS): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n\n【系统注明：本材料原文共 ${text.length} 字，此快照只包含前 ${max} 字，其余部分未提供；如需后文请告知律师分卷导入】\n`;
@@ -1443,7 +1459,7 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   // 快照取解析全文（stepLoadMaterials 为工作流提示词只保留前 5 万字，检查点里也只有这部分；Agent 快照是文件，按全文给出——
   // 2026-10-13 复查发现此前快照实际仍被截在 5 万字，K3 的“上限 200 万字”并未生效）
   const fullText = (m: MaterialSlice): string => db.get<{ content: string }>(`SELECT content FROM parse_texts WHERE parse_version_id = ?`, [m.parse_version_id])?.content ?? m.text;
-  const bodies = materials.map((m) => snapshotText(fullText(m)));
+  const bodies = materials.map((m) => snapshotText(fullText(m)) + ocrUncertainFooter(db, m.parse_version_id));
   tz?.learnAliases(run.matter_id, bodies, run.created_by);
   const snapshot = tz
     ? (() => {

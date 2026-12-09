@@ -74,6 +74,7 @@
 .fact-meta { display: flex; flex-wrap: wrap; gap: 2px var(--sp-3); margin-top: 3px; font-size: var(--fs-xs); line-height: 1.6; color: var(--text-secondary); }
 .fact-amount { color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .fact-no { font-variant-numeric: tabular-nums; }
+.fact-ocr { color: var(--fact-proposed-text); cursor: help; }
 .fact-actions { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 .fact-confirm { display: inline-flex; align-items: center; gap: 4px; }
 .fact-confirm svg { width: 14px; height: 14px; }

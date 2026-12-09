@@ -5,3 +5,4 @@
 export * from "./models.ts";
 export * from "./quality.ts";
 export * from "./worker-client.ts";
+export type { UncertainSpan } from "./ocr-checks.ts";

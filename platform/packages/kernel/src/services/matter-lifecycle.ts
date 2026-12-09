@@ -336,6 +336,7 @@ export async function purgeMatter(
     // 解析侧：页面备注与证据锚点（锚点只存 hash 与区间，随解析文本一并删除）
     const PVS = `SELECT pv.parse_version_id FROM parse_versions pv JOIN document_versions dv ON dv.document_version_id = pv.document_version_id WHERE dv.matter_id = ?`;
     d.db.run(`DELETE FROM parse_pages WHERE parse_version_id IN (${PVS})`, [matterId]);
+    d.db.run(`DELETE FROM parse_ocr_uncertain WHERE parse_version_id IN (${PVS})`, [matterId]);
     d.db.run(`DELETE FROM evidence_anchors WHERE parse_version_id IN (${PVS})`, [matterId]);
     // 交付与审批里律师填写的文字（审批签名载荷只含 hash，保留）；出站批准凭据；同步冲突详情；匿名摘要待推送行；代号冲突
     d.db.run(`UPDATE deliveries SET note = NULL WHERE matter_id = ?`, [matterId]);

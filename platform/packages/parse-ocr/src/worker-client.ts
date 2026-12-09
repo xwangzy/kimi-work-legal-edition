@@ -27,10 +27,13 @@ function spawnNodeChild(entry: string, args: readonly string[], o: SpawnOptions 
 }
 
 import type { PageQuality } from "./quality.ts";
+import type { UncertainSpan } from "./ocr-checks.ts";
 
 export interface ParsedPage extends PageQuality {
   text: string;
   meanScore?: number | undefined;
+  /** 认不准的字与关键字段校验不过处（本页文本内的字符区间；第 79 批）。 */
+  uncertain?: UncertainSpan[] | undefined;
   rss: number;
 }
 

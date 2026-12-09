@@ -23,6 +23,7 @@ import type { MatterTokenStore } from "../egress/matter-tokens.ts";
 import { citationsVerify } from "../tools/tools/citations.ts";
 import { applyStructuredPatches, type PatchConflict, type PatchResult, type StructuredPatch } from "./structured-patch.ts";
 import { docLineage } from "./artifact-lineage.ts";
+import { OCR_WARNINGS_NOTE, factOcrFlags } from "./ocr-uncertain.ts";
 
 export const RISK_CARD_LIMITS = { perCall: 60, perRun: 300, field: 4_000, anchor: 2_000 } as const;
 export const FACT_LIMITS = { perCall: 120, perRun: 600, field: 2_000 } as const;
@@ -1100,6 +1101,7 @@ export function submitFacts(deps: ReviewDeps, scope: ToolScope, input: { facts?:
   if (base.count + facts.length > FACT_LIMITS.perRun) throw new DomainError("validation", `本任务事实行已达上限 ${FACT_LIMITS.perRun}`, 422);
   const views = new Map<string, string>();
   const out: { fact_id: string; seq: number; anchor_status: string }[] = [];
+  const submittedDoc = new Map<string, { document_version_id: string | null; quote: string | null }>();
   // 重复事实（V14 第 39 批；V13 W5 真实走查：事项“事实”页 119 条里 8 条重复——同一材料同一句引文、同一日期被分批提交了两次，
   // 律师要逐条确认两遍，时间线里也出现两行）：同一事项里已有（未被律师驳回的）同日期、同陈述，或同材料、同引文、同日期、同类别的事实，不再入库，返回已有的那条
   const seen = new Map<string, { id: string; statement: string }[]>();
@@ -1190,12 +1192,16 @@ export function submitFacts(deps: ReviewDeps, scope: ToolScope, input: { facts?:
         [id, scope.tenantId, scope.matterId, scope.runId, seq, statement, kind, occurredOn, amount, optStr(f?.party, 200), docId, quote, loc.start, loc.end, loc.status],
       );
       out.push({ fact_id: id, seq, anchor_status: loc.status });
+      submittedDoc.set(id, { document_version_id: docId, quote });
     });
   });
   // 事实序号（V16 第 41 批）：交付件里引用写 ref（“事实 12”），不写 fact_id
   const nos = factNos(deps.db, scope.matterId, [...out.map((x) => x.fact_id), ...duplicates.map((d) => d.duplicate_of)]);
   const withRef = <T extends { fact_id: string }>(x: T) => (nos.has(x.fact_id) ? { ...x, ref: `事实 ${nos.get(x.fact_id)}` } : x);
   const unanchored = out.filter((x) => x.anchor_status !== "located").length;
+  // 第 79 批：引文压到扫描件认不准 / 校验不过的字，入库照常，但请律师对照原件
+  const ocrFlags = factOcrFlags(deps.db, out.map((x) => ({ fact_id: x.fact_id, ...submittedDoc.get(x.fact_id)! })));
+  const ocrWarnings = [...ocrFlags].map(([fid, flags]) => ({ fact_id: fid, ...(nos.has(fid) ? { ref: `事实 ${nos.get(fid)}` } : {}), unclear: flags.map((f) => f.issue ? `${f.text}（${f.issue}）` : f.text) }));
   const dupNote = duplicates.length > 0 ? `；另有 ${duplicates.length} 条与事项里已有的事实重复（同日期同陈述，或同材料同引文），没有重复入库（见 duplicates，duplicate_of 是已有那条的编号）` : "";
   return {
     submitted: out.length,
@@ -1203,6 +1209,7 @@ export function submitFacts(deps: ReviewDeps, scope: ToolScope, input: { facts?:
     ...(duplicates.length > 0 ? { duplicates: duplicates.map((d) => (nos.has(d.duplicate_of) ? { ...d, duplicate_ref: `事实 ${nos.get(d.duplicate_of)}` } : d)) } : {}),
     ...(rejected.length > 0 ? { rejected } : {}),
     ...(dateWarnings.length > 0 ? { date_warnings: dateWarnings, date_warnings_note: "这几条事实的日期写法要核对（见 date_warnings）：一条事实只写一件事、发生日期写进 occurred_on；要改的用 fact_id 更正" } : {}),
+    ...(ocrWarnings.length > 0 ? { ocr_warnings: ocrWarnings, ocr_warnings_note: OCR_WARNINGS_NOTE } : {}),
     ...(corrected.length > 0 ? { corrected, corrected_note: "已更正这几条事实；引用了它们的表格里系统附的“事实对照”要用 xlsx.edit_cells 写 refresh_facts: true 重新生成，Word 文书里的事实对照在下一次 docx.edit_draft 时随引用更新" } : {}),
     note: `${rejected.length > 0 ? `${rejected.length} 条没有入库：含有本事项不存在的代号（见 rejected），照抄材料里的代号后只重交这几条。` : ""}${unanchored > 0 ? `${unanchored} 条事实没有在材料中定位到逐字引文：律师确认前不会被文书与汇报引用` : "已提交，律师确认后才可被文书与汇报引用"}${dupNote}`,
   };
