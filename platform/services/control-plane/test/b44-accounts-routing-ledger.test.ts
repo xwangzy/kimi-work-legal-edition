@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { generateDeviceKeys, generateFirmRoot, issueDeviceCertificate, type DeviceRole } from "@zr-legal/keys";
 import { enrollProofBytes, firmBundleBytes, joinProofBytes, openEnvelope, publicKeyMap, signDeviceRequest } from "@zr-legal/firm-trust";
 import { accountDeviceId, accountDeviceIndex, createControlPlane, devControlPlaneKeys, fileStateStore, passwordProblems, UsageBook, type ControlPlane } from "../src/index.ts";
+import { devStaffOf, staffClient } from "./staff-fixture.ts";
 
 const keys = devControlPlaneKeys();
 const SECRET = "b44-test-service-secret-0123456789abcdef";
@@ -22,7 +23,7 @@ let base = "";
 const dir = mkdtempSync(join(tmpdir(), "kwl-b44-"));
 
 before(async () => {
-  cp = createControlPlane({ keys, serviceSecret: SECRET, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+  cp = createControlPlane({ keys, serviceSecret: SECRET, usageBook: new UsageBook({ dir: join(dir, "usage") }), devStaff: devStaffOf({ sys_1: ["sysadmin", "operator"] }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -52,6 +53,7 @@ const get = async (path: string, headers: Record<string, string> = {}) => {
   return { status: r.status, json: (await r.json()) as any };
 };
 const service = (path: string, body: unknown) => post(path, body, { authorization: `Bearer ${SECRET}` });
+const ops = staffClient(() => base);
 
 /** 一台律所侧设备：设备密钥 + 律所根签的证书；请求一律设备签名，可带会话头。 */
 function device(tid: string, rootPriv: string, memberId: string, deviceId: string, role: DeviceRole = "admin") {
@@ -289,7 +291,7 @@ test("用量账本：按席位领租约；逐请求回报按请求编号去重�
   assert.equal(qv.own.denominator, "seat_quota");
   assert.equal(qv.own.enforced, false);
   assert.equal(qv.models[0].alias, "legal/k3");
-  assert.ok(qv.burst && qv.burst.hours === 5, "试用套餐有 5 小时频率窗口");
+  assert.equal(qv.burst, null, "第 78 批（D-387）起试用套餐不带 5 小时频率窗口");
   assert.match(qv.period.resets_at, /T16:00:00\.000Z$/, "北京时间下月 1 日 0 点重置");
   // 第 47 批：本人使用明细（最近在前；重发的同一请求只一行；只有时间、类型、模型、token、计入额度、结果，不含请求内容与事项）
   assert.equal(qv.own_recent.length, 2, "重发不重复成行");
@@ -326,9 +328,16 @@ test("额度 v2：上限与频率窗口、个人上限都在领租约时生效�
   const t = cp.ops.tenant(f.tid)!;
   const sid = t.seatsByUser.get(f.memberId)!.sid;
   const lease = (input: number, output: number) => service("/v1/quota/lease", { tid: f.tid, sid, holder: "gw-q", need_estimate: { alias: "legal/k3", input, output } });
-  // 频率窗口：试用 20,000,000 × 50% = 10,000,000；一次要 11,000,000 → 402 quota_burst
+  // 频率窗口：第 78 批起试用缺省不带窗口——一次要 11,000,000 也放行（总额度 20,000,000 才是上限）
+  const free = await lease(10_000_000, 1_000_000);
+  assert.equal(free.status, 200, JSON.stringify(free.json));
+  assert.equal((await service("/v1/quota/settle", { tid: f.tid, lease_id: free.json.lease_id, holder: "gw-q", records: [], final: true })).status, 200, "没用就还掉租约");
+  // 运营给试用套餐设了窗口（5 小时 / 50%）才生效：试用 20,000,000 × 50% = 10,000,000；一次要 11,000,000 → 402 quota_burst
+  const put = await ops("sys_1", "PUT", "/v1/ops/plans/trial", { burst: { hours: 5, pct: 50 } });
+  assert.equal(put.status, 200, put.text);
   const big = await lease(10_000_000, 1_000_000);
   assert.deepEqual([big.status, big.json.error.code], [402, "quota_burst"]);
+  assert.equal((await ops("sys_1", "PUT", "/v1/ops/plans/trial", { burst: null })).status, 200);
   // 个人上限 10,000 token
   cp.ops.account("founder6@example.cn")!.quota_limit = 10_000;
   const per = await lease(9_000, 2_000);

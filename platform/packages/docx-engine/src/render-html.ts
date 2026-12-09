@@ -1132,7 +1132,19 @@ function cellDate(v: string, styleIndex: string | undefined, ds: { xfKind: FmtKi
  * 复核处置（B13-O01/O02）：只解压工作簿、关系、共享字符串、样式与各表（图片等不解压，每个条目以声明大小为解压上限）；
  * 表名经 workbook.xml.rels 对应到表文件（调整过顺序的工作簿也不会对错）；日期格式的数值转成日期（转不了的保留数字并记 dates_raw）。
  */
-export function xlsxToText(xlsx: Buffer): { text: string; sheets: number; truncated: boolean; dates_raw?: boolean } {
+/** 数值单元格的文字：超过 15 位有效数字的二进制尾差按 Excel 的显示精度去掉（"202312345678.39999" → "202312345678.4"）；整数、普通小数原样。纯函数。 */
+export function excelNumberText(v: string): string {
+  const n = Number(v);
+  if (!Number.isFinite(n) || !/[.eE]/.test(v)) return v;
+  return String(Number(n.toPrecision(15)));
+}
+
+/**
+ * rowNumbers（第 78 批盲评 T2）：每行前写工作表自己的行号“[行12]”。材料文字原先不带行号、空行又不输出，
+ * 模型数行数写出的“关联交易清单第 3—20 行”整体错一行（原表第 2—19 行），律师按行号回查找错行。只用于材料解析；
+ * 核对成果文件（引文核对、独立复核）不加，免得行号混进比对文字。
+ */
+export function xlsxToText(xlsx: Buffer, o: { rowNumbers?: boolean } = {}): { text: string; sheets: number; truncated: boolean; dates_raw?: boolean } {
   const files = readZipSelected(xlsx, (n) => n === "xl/workbook.xml" || n === "xl/_rels/workbook.xml.rels" || n === "xl/sharedStrings.xml" || n === "xl/styles.xml" || /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
   // 共享字符串：拼音注音（<rPh>）不算正文（V41 第 67 批：日文、中文注音的工作簿原先把注音拼进了文字）
   const shared = sharedStrings(files.get("xl/sharedStrings.xml")?.toString("utf8")).map((x) => x.text);
@@ -1161,6 +1173,7 @@ export function xlsxToText(xlsx: Buffer): { text: string; sheets: number; trunca
     const rowRe = /<row\b[\s\S]*?<\/row>|<row\b[^>]*\/>/g;
     let rows = 0;
     for (let m = rowRe.exec(xml); m; m = rowRe.exec(xml)) {
+      const rowNo = Number(/^<row\b[^>]*?\br="(\d+)"/.exec(m[0])?.[1] ?? 0) || rows + 1;
       if (++rows > MAX_ROWS) {
         truncated = true;
         break;
@@ -1187,12 +1200,16 @@ export function xlsxToText(xlsx: Buffer): { text: string; sheets: number; trunca
             if (d) v = d;
             else datesRaw = true;
           }
+          // 数值按 Excel 的显示精度（15 位有效数字）转文字（第 78 批盲评 T2：长数字（如专利申请号）202312345678.4 存成 202312345678.39999，
+          // 原样读出后尽调报告把它写成另一个申请号）
+          else if (v && (t === undefined || t === "n")) v = excelNumberText(v);
         }
         while (cells.length < ci) cells.push("");
         cells[ci] = v.replace(/[\t\r\n]+/g, " ");
       }
-      const line = cells.join("\t").replace(/\t+$/, "");
-      if (!line) continue;
+      const body = cells.join("\t").replace(/\t+$/, "");
+      if (!body) continue;
+      const line = o.rowNumbers ? `[行${rowNo}]\t${body}` : body;
       out.push(line);
       chars += line.length + 1;
       if (chars >= MAX_CHARS) {

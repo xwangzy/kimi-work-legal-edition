@@ -24,6 +24,10 @@ const OPEN_METHODS = new Map([
   ["doc_style.set_template", "file"],
   // 本所范本库放入范本（v9.4 第 24 批）
   ["firm_templates.add", "file"],
+  // 第 78 批（D-379）：通用办公的附件（本机抽文字核对后暂存）
+  ["office.stage", "path"],
+  // 第 78 批：成批导入（.zip 压缩包）
+  ["materials.bundle_open", "path"],
 ]);
 /** 选文件夹类方法（第 14 批）：文件夹句柄换成内核参数名。 */
 const FOLDER_METHODS = new Map([
@@ -31,6 +35,8 @@ const FOLDER_METHODS = new Map([
   ["onboarding.restore", "dir"],
   // 第 48 批：关联案卷文件夹（同步只带事项编号，内核按本机记下的位置读取）
   ["materials.link_folder", "path"],
+  // 第 78 批：成批导入（选中或拖进来的文件夹）
+  ["materials.bundle_open", "path"],
 ]);
 /** 写出类方法：保存句柄换成内核参数名。 */
 const SAVE_METHODS = new Map([
@@ -45,6 +51,8 @@ const SAVE_METHODS = new Map([
   ["recovery.create_package", "path"],
   // 第 15 批 B-4：文书版式样张
   ["doc_style.sample", "save_path"],
+  // 第 78 批（D-379）：通用办公的产出文件
+  ["office.file", "save_path"],
 ]);
 /** 渲染进程带来的一切路径类参数一律剥掉（复核 S5A-01：否则内核会按页面给的路径读写，含 UNC 网络路径引起的 SMB 外连）。 */
 const PATH_KEYS = ["path", "file", "save_path", "share_dir", "dir", "out", "target"];
@@ -177,9 +185,9 @@ function acceptDroppedPath(p) {
  * 在 Word / WPS 中打开刚保存的成果（v9.4 第 21 批；主文 §3.2“Word / WPS 打开并定位”）：只对律师在对话框里选定位置、内核已写成功的
  * Word / Excel / PDF 成果发一次性“打开”句柄——不在临时目录另写明文副本，打开的就是律师自己保存的那份。纯函数：返回可打开的路径或 null。
  */
-const OPENABLE = /\.(docx|xlsx|pdf)$/i;
+const OPENABLE = /\.(docx|xlsx|pdf|pptx)$/i;
 function openableSaved(method, params, reply) {
-  if (method !== "artifacts.download") return null;
+  if (method !== "artifacts.download" && method !== "office.file") return null;
   const p = params && typeof params.save_path === "string" ? params.save_path : null;
   if (!p || !OPENABLE.test(p)) return null;
   if (!reply || reply.ok !== true || !reply.result || reply.result.saved !== true) return null;

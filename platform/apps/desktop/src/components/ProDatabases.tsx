@@ -1,0 +1,218 @@
+/**
+ * 设置 · 专业数据库（第 78 批，D-378）：对照 Kimi 客户端“插件”页的两栏卡片（图标、名称、一句话、状态、操作）。
+ *
+ * - 本所订阅（北大法宝、威科先行）：律师本人用本所订阅账号授权——点“连接”在系统浏览器打开数据库自己的登录授权页（口令只在那里输入，
+ *   本程序看不到），授权后令牌只存在这台电脑本账号的加密工作区；可“检查连接”“重新授权”“断开”。插件可用 ≠ 已订阅：没有本所订阅账号的连不上。
+ * - 平台数据库（天眼查、华宇元典）：由本所在云端开通，经中软检索服务与月之暗面托管智能体调用，这里只显示开通情况。
+ * 每次查询仍要律师在确认卡上同意。
+ */
+import { useEffect, useRef, useState } from "react";
+import { api, onKernelEvent, openAuthPage, type ProdbSourceId, type ProdbStatus } from "../api.ts";
+import { fmtTime } from "../lib/labels.ts";
+import { prodbExpiryLine } from "../lib/prodb.ts";
+import "../styles-prodb.css";
+
+const STATE_LABEL: Record<ProdbStatus["state"], string> = { not_connected: "未连接", connecting: "等待授权", connected: "已连接", needs_reauth: "须重新授权" };
+const TONE: Record<ProdbStatus["state"], string> = { not_connected: "off", connecting: "warn", connected: "ok", needs_reauth: "bad" };
+
+/** 卡片里的一句话：每家能做什么（与 prodb.query 的操作一致）。 */
+const CAPS: Record<ProdbSourceId, string> = {
+  pkulaw: "法规条文与法条原文、条文历次修改与版本、类案检索、引用核验",
+  wkinfo: "法规与法条检索、类案检索、引用识别与核验",
+};
+
+const MARK: Record<string, string> = { pkulaw: "法宝", wkinfo: "威科", tianyancha: "天眼", yuandian_law: "元典" };
+
+function DbMark({ id }: { id: string }) {
+  return (
+    <span className={`pdb-mark pdb-mark-${id}`} aria-hidden="true">
+      {MARK[id] ?? "库"}
+    </span>
+  );
+}
+
+export function ProDatabases({ platformSources }: { platformSources: string[] | null }) {
+  const [items, setItems] = useState<ProdbStatus[] | null>(null);
+  const [configured, setConfigured] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ source: string; tone: "ok" | "bad" | "info"; text: string; url?: string } | null>(null);
+  const waiting = useRef<ProdbSourceId | null>(null);
+  const load = () =>
+    api
+      .prodbStatus()
+      .then((r) => {
+        setConfigured(r.configured);
+        setItems(r.items);
+        const w = waiting.current;
+        const it = w ? r.items.find((x) => x.source === w) : null;
+        if (w && it && it.state !== "connecting") {
+          waiting.current = null;
+          setMsg(it.state === "connected" ? { source: w, tone: "ok", text: `${it.label}已连接。` } : { source: w, tone: "bad", text: "授权没有完成：可以再点一次“连接”。" });
+        }
+      })
+      .catch(() => setItems([]));
+  useEffect(() => {
+    void load();
+    return onKernelEvent((m) => {
+      if (m?.type === "prodb.changed") void load();
+    });
+  }, []);
+
+  const connect = async (s: ProdbStatus) => {
+    setBusy(s.source);
+    setMsg(null);
+    try {
+      const r = await api.prodbConnect(s.source);
+      waiting.current = s.source;
+      const opened = await openAuthPage(r.authorize_url);
+      setMsg(
+        opened
+          ? { source: s.source, tone: "info", text: `已在浏览器打开${s.label}的登录授权页：用本所订阅账号登录并同意授权，完成后回到这里（10 分钟内有效）。` }
+          : { source: s.source, tone: "info", text: `请在浏览器打开下面的地址，用本所订阅账号登录并同意授权（10 分钟内有效）：`, url: r.authorize_url },
+      );
+      await load();
+    } catch (e) {
+      setMsg({ source: s.source, tone: "bad", text: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const cancel = async (s: ProdbStatus) => {
+    waiting.current = null;
+    await api.prodbCancel(s.source).catch(() => {});
+    setMsg(null);
+    await load();
+  };
+  const check = async (s: ProdbStatus) => {
+    setBusy(s.source);
+    setMsg(null);
+    try {
+      const r = await api.prodbCheck(s.source);
+      setMsg(r.state === "connected" && !r.last_error ? { source: s.source, tone: "ok", text: "连接正常（只确认了授权有效，没有发出检索，不占用数据库的查询次数）。" } : { source: s.source, tone: "bad", text: r.last_error ?? "授权已失效：请重新授权。" });
+      await load();
+    } catch (e) {
+      setMsg({ source: s.source, tone: "bad", text: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const disconnect = async (s: ProdbStatus) => {
+    setBusy(s.source);
+    setMsg(null);
+    try {
+      const r = await api.prodbDisconnect(s.source);
+      setMsg({ source: s.source, tone: "ok", text: r.revoked ? `已断开，并已在${s.label}一侧撤销授权；这台电脑不再保存这份授权。` : `已断开：这台电脑不再保存这份授权（${s.label}一侧的撤销没有成功，可在其账号设置里移除授权）。` });
+      await load();
+    } catch (e) {
+      setMsg({ source: s.source, tone: "bad", text: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const platform: { id: string; name: string; line: string }[] = [
+    { id: "tianyancha", name: "天眼查", line: "企业工商、股东、司法与经营风险核查（只查企业与机构）" },
+    { id: "yuandian_law", name: "华宇元典", line: "法规与案例检索（检索词只写一般性法律问题）" },
+  ];
+
+  return (
+    <section className="pdb no-print" aria-labelledby="pdb-title">
+      <div className="pdb-head">
+        <h2 className="h-sub" id="pdb-title">本所订阅</h2>
+        <p className="muted">用本所在北大法宝、威科先行的订阅账号授权后，助手可以查法条现行原文与效力、找类案、核验拟引用的条文。授权在数据库自己的页面完成，这台电脑只保存授权凭证（加密、只属于你这个账号），不经云端。插件可用不等于已订阅：没有本所订阅账号的连不上。</p>
+      </div>
+      {!configured && <div className="banner banner-gray">这台电脑的程序版本还不支持连接专业数据库。</div>}
+      <div className="pdb-grid">
+        {(items ?? []).map((s) => {
+          const exp = prodbExpiryLine(s);
+          const m = msg?.source === s.source ? msg : null;
+          return (
+            <article key={s.source} className={`pdb-card${s.allowed ? "" : " pdb-off"}`} aria-label={s.label}>
+              <div className="pdb-card-top">
+                <DbMark id={s.source} />
+                <div className="pdb-card-title">
+                  <b>{s.label}</b>
+                  <span className={`pdb-state pdb-${s.allowed ? TONE[s.state] : "off"}`}>{s.allowed ? STATE_LABEL[s.state] : "本所未允许"}</span>
+                </div>
+              </div>
+              <p className="pdb-line">{CAPS[s.source]}</p>
+              <ul className="pdb-facts">
+                {s.state === "connected" && s.connected_at && <li>授权于 {fmtTime(s.connected_at)}</li>}
+                {exp && <li>{exp}</li>}
+                {s.state !== "not_connected" && <li>{s.last_used_at ? `最近一次查询 ${fmtTime(s.last_used_at)}，这台电脑累计 ${s.calls} 次` : "还没有查询过"}</li>}
+                <li className="muted">{s.billing_note}</li>
+                {s.last_error && <li className="pdb-err">{s.last_error}</li>}
+              </ul>
+              {m && (
+                <div className={`pdb-msg pdb-msg-${m.tone}`} role="status">
+                  {m.text}
+                  {m.url && <code className="pdb-url">{m.url}</code>}
+                </div>
+              )}
+              <div className="pdb-actions">
+                {!s.allowed ? (
+                  <span className="muted">由本所管理员在云端控制台设置</span>
+                ) : s.state === "connecting" ? (
+                  <>
+                    <span className="muted">等你在浏览器里完成授权…</span>
+                    <button className="btn-ghost btn-sm" onClick={() => void cancel(s)}>
+                      取消
+                    </button>
+                  </>
+                ) : s.state === "connected" ? (
+                  <>
+                    <button className="btn-ghost btn-sm" disabled={busy === s.source} onClick={() => void check(s)}>
+                      检查连接
+                    </button>
+                    <button className="btn-ghost btn-sm" disabled={busy === s.source} onClick={() => void connect(s)}>
+                      重新授权
+                    </button>
+                    <button className="btn-ghost btn-sm pdb-danger" disabled={busy === s.source} onClick={() => void disconnect(s)}>
+                      断开
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button className="btn-primary btn-sm" disabled={busy === s.source || !configured} onClick={() => void connect(s)}>
+                      {s.state === "needs_reauth" ? "重新授权" : "连接"}
+                    </button>
+                    {s.state === "needs_reauth" && (
+                      <button className="btn-ghost btn-sm pdb-danger" disabled={busy === s.source} onClick={() => void disconnect(s)}>
+                        断开
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      <div className="pdb-head pdb-head-2">
+        <h2 className="h-sub">平台数据库</h2>
+        <p className="muted">由本所在云端开通，经中软检索服务转给月之暗面托管智能体调用官方数据库：不带事项编号、不带案卷文件，取回结果后云端即删除。不单独计费，按实际用量计入本所额度。</p>
+      </div>
+      <div className="pdb-grid">
+        {platform.map((p) => {
+          const on = platformSources?.includes(p.id) ?? null;
+          return (
+            <article key={p.id} className="pdb-card" aria-label={p.name}>
+              <div className="pdb-card-top">
+                <DbMark id={p.id} />
+                <div className="pdb-card-title">
+                  <b>{p.name}</b>
+                  <span className={`pdb-state pdb-${on ? "ok" : "off"}`}>{on === null ? "未知" : on ? "本所已开通" : "未开通"}</span>
+                </div>
+              </div>
+              <p className="pdb-line">{p.line}</p>
+              <div className="pdb-actions">
+                <span className="muted">{on === null ? "连上云端后显示开通情况" : on ? "每次查询在确认卡上同意" : "管理员可在云端控制台开通"}</span>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

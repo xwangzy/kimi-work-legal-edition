@@ -16,7 +16,7 @@ import { launchCheck, QUOTA_VIEW_MAX_AGE_MS, type LaunchHint } from "../services
 import { withUsageWhere, type UsageWhereRow } from "../services/usage-where.ts";
 import { calcDeadline } from "../tools/tools/deadline.ts";
 import { localToday } from "../services/local-date.ts";
-import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
+import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from "node:crypto";
 import { errFields, slog } from "@zr-legal/safe-log";
 import { readFileSync, lstatSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -78,7 +78,7 @@ import { egressRecordForeign, localEgressSql } from "../services/egress-origin.t
 import { recordAuthorization, sameAuth } from "../services/authorization-sync.ts";
 import { assertLocalRun, localRunSql, runIsLocal } from "../services/run-ownership.ts";
 import { currentShareBasis, insertShareBasis, normalizeShareBasis, SHARE_BASIS_AUDIT_ACTION, shareBasisAuditDetail, shareBasisHistory, shareBasisViewOf, type ShareBasisInput, type ShareBasisView } from "../services/share-basis.ts";
-import { AI_NOTICE_VERSION, AI_SUBPROCESSORS, AUTHORIZATION_AUDIT_ACTION, BASIS_SOURCES, NEEDS_REF_REASON, authorizationHistory, dataFlowsFor, noticeCovered, noticeVersionFor, NOTICE_RECONFIRM_REASON, normalizeRef, subprocessorsFor, type BasisSource, type DataFlowEntry } from "../services/ai-authorization.ts";
+import { AI_NOTICE_VERSION, AI_SUBPROCESSORS, AUTHORIZATION_AUDIT_ACTION, BASIS_SOURCES, NEEDS_REF_REASON, authorizationHistory, dataFlowsFor, noticeCovered, noticeVersionFor, NOTICE_RECONFIRM_REASON, normalizeRef, subprocessorsFor, EXTERNAL_NOTICE_HINT, externalNoticeHint, type BasisSource, type DataFlowEntry } from "../services/ai-authorization.ts";
 import type { EgressApprovalStore } from "../services/egress-approvals.ts";
 import type { QaChatService } from "../services/qa-chat.ts";
 import type { KapAgentClient, KapMatterPolicy } from "../executor/kap-agent-client.ts";
@@ -132,12 +132,21 @@ import { artifactCitationBlock, artifactText, checkArtifactCitations, CITATIONS_
 import { rankTitles, type TitleCandidate } from "../services/title-search.ts";
 import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.ts";
 import { createMatterFolderApi, folderViewOf } from "../services/matter-folder.ts";
+import { BundleStore } from "../services/material-bundle.ts";
+import { PREFILL_MAX_DOCS, clipDocs, prefillMessages, prefillableFields, verifyPrefill } from "../services/card-prefill.ts";
+
+/** 第 78 批：成批导入（文件夹 / 压缩包）展开后的清单（本机内存，按人隔离、30 分钟不用即清）。 */
+const materialBundles = new BundleStore();
 import { materialCaseIndex } from "../services/case-provenance.ts";
 import { noteDeliverableApproved, noteDeliverableExported, noteNodeTaskStarted, noteTaskFinished, noteTaskStarted, type ActivityContext } from "../services/activity-outbox.ts";
 
 export interface ApiDeps {
   /** 第 77 批：专业数据库检索任务（内核启动后才建好，按引用取）。 */
   research?: () => import("../services/research-jobs.ts").ResearchJobs | null;
+  /** 第 78 批：律所自有订阅的专业数据库（北大法宝、威科先行）连接管理。 */
+  prodb?: () => import("../services/prodb.ts").ProdbService | null;
+  /** 第 78 批（D-379）：通用办公任务（不挂事项）。不给即“本机没有启用通用办公”。 */
+  office?: () => import("../services/office-jobs.ts").OfficeJobs | null;
   db: KernelDb;
   blobs: BlobStore;
   broker: ModelBroker;
@@ -519,6 +528,12 @@ function artifactCitationsFor(db: KernelDb, blobs: BlobStore, lawdb: Lawdb, art:
     // 出错不放行（复核 B13-U02）：按“系统没有核对”处理，须人工核对勾选
     return uncheckedCitations("error", lawdb.packageVersion, localToday());
   }
+}
+
+/** 第 78 批：用量视图里本所开通的平台数据库数（旧云端没有这一段 = 0）。 */
+function researchSourcesOf(view: unknown): number {
+  const r = (view as { research?: { sources?: unknown } } | null | undefined)?.research;
+  return Array.isArray(r?.sources) ? r.sources.length : 0;
 }
 
 export function createApi(deps: ApiDeps): Record<string, Handler> {
@@ -1767,6 +1782,118 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       return { ...result, sha256, note: "挂载为只读引用：原件不复制、不修改；读取时复算 hash，变化即生成新文档版本" };
     },
 
+    /**
+     * 第 78 批：成批导入——一个文件夹（含子文件夹）或一个 .zip 压缩包一次展开成清单（不关联、不同步，与“案卷文件夹”不同），
+     * 律师端再一份一份调 bundle_import（逐份进度与结果；单份失败不影响其他）；每份照常走 materials.import（同内容不重复保存、密级标志拦截、解析与 OCR）。
+     */
+    "materials.bundle_open": async (p, id) => {
+      const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
+      requireMatterWriter(db, matter.matter_id, id, { action: "add" });
+      const path = String(p?.path ?? "");
+      if (!path) throw validation("需要选择一个文件夹或 .zip 压缩包");
+      const view = materialBundles.open({ path, tid: id.tenantId, uid: id.userId, matterId: matter.matter_id, workspaceDir: config.workspaceDir });
+      audit(db, id, "materials.bundle_open", "matter", matter.matter_id, sha256Hex(JSON.stringify({ kind: view.kind, entries: view.entries.length, skipped: view.skipped_total })), keyctx);
+      return view;
+    },
+    "materials.bundle_import": async (p, id) => {
+      const index = Number(p?.index);
+      if (!Number.isInteger(index) || index < 0) throw validation("index 非法");
+      const t = materialBundles.take(String(p?.bundle_id ?? ""), index, id.tenantId, id.userId);
+      const r = (await api["materials.import"]!(
+        t.path ? { matter_id: t.matterId, path: t.path, filename: t.filename, mime: t.mime } : { matter_id: t.matterId, data_base64: t.bytes!.toString("base64"), filename: t.filename, mime: t.mime },
+        id,
+      )) as Record<string, unknown>;
+      return { ...r, rel_path: t.rel_path };
+    },
+    "materials.bundle_close": (p, id) => ({ ok: materialBundles.close(String(p?.bundle_id ?? ""), id.tenantId, id.userId) }),
+
+    /**
+     * 第 78 批：开始面板“AI 读材料预填”。律师勾好材料（不勾 = 本事项最近导入的至多 12 份），AI 摘出卡片各栏的值并给出处；本机逐字核对摘句、
+     * 还原真名后回给界面（界面只填空栏、标“AI 预填”）。与任务同一套事项授权（四项依据、数据级别、模型端点、席位）、令牌化、出站闸门与用量记账；
+     * 立场类的栏不预填。预填出的值不在本机留存（只回界面），审计只记摘要。
+     */
+    "cards.prefill": async (p, id) => {
+      const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
+      const row = db.get<any>(`SELECT * FROM matters WHERE matter_id = ?`, [matter.matter_id]);
+      const block = modelBlockReason(row);
+      if (block) throw new DomainError("conflict", `没有预填：${block}`, 409, { reason: block.startsWith("四项依据") ? "consent" : "policy" });
+      const card = String(p?.card_title ?? "").slice(0, 60) || "开始一项工作";
+      const rawFields = Array.isArray(p?.fields) ? (p.fields as any[]).slice(0, 30) : [];
+      const fields = prefillableFields(
+        rawFields
+          .filter((f) => f && typeof f.key === "string" && /^[A-Za-z0-9_\u4e00-\u9fff-]{1,40}$/.test(f.key) && typeof f.label === "string")
+          .map((f) => ({
+            key: f.key,
+            label: String(f.label).slice(0, 40),
+            kind: ["select", "text", "long", "date", "multi", "list"].includes(f.kind) ? f.kind : "text",
+            ...(Array.isArray(f.options) ? { options: f.options.map((x: unknown) => String(x).slice(0, 60)).slice(0, 30) } : {}),
+            ...(typeof f.help === "string" ? { help: f.help.slice(0, 120) } : {}),
+          })),
+      );
+      if (fields.length === 0) throw validation("这张卡没有可以从材料里预填的栏");
+      const wanted = Array.isArray(p?.document_version_ids) ? (p.document_version_ids as unknown[]).map(String).slice(0, 50) : [];
+      const docRows = db.all<{ document_version_id: string; filename: string }>(
+        `SELECT dv.document_version_id, dv.filename FROM document_versions dv
+          WHERE dv.matter_id = ? AND dv.quarantined_at IS NULL AND NOT EXISTS (SELECT 1 FROM document_versions n WHERE n.supersedes = dv.document_version_id)
+          ORDER BY dv.created_at DESC`,
+        [matter.matter_id],
+      );
+      const chosen = (wanted.length > 0 ? docRows.filter((d) => wanted.includes(d.document_version_id)) : docRows).slice(0, PREFILL_MAX_DOCS);
+      const docs = chosen
+        .map((d) => ({
+          filename: d.filename,
+          text:
+            db.get<{ content: string }>(
+              `SELECT pt.content FROM parse_versions pv JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id WHERE pv.document_version_id = ? ORDER BY pv.created_at DESC LIMIT 1`,
+              [d.document_version_id],
+            )?.content ?? "",
+        }))
+        .filter((d) => d.text.trim().length > 0);
+      if (docs.length === 0) throw validation("勾选的材料里没有读得出的文字（扫描件请等识别完成）：没有预填");
+      const clip = clipDocs(docs);
+      const prefillId = `pfl_${randomUUID().replace(/-/g, "")}`;
+      const at = new Date().toISOString();
+      db.run(`INSERT INTO card_prefills (prefill_id, tenant_id, user_id, matter_id, card, status, docs, created_at) VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`, [prefillId, id.tenantId, id.userId, matter.matter_id, card, clip.docs.length, at]);
+      const finish = (status: "done" | "failed", n: number, err: string | null) =>
+        db.run(`UPDATE card_prefills SET status = ?, fields = ?, error = ?, finished_at = ? WHERE prefill_id = ?`, [status, n, err, new Date().toISOString(), prefillId]);
+      try {
+        const msg = prefillMessages(card, fields, clip.docs);
+        tokens?.learnAliases(matter.matter_id, clip.docs.map((d) => d.text), id.userId);
+        const sent = tokens ? tokens.tokenizeAll(matter.matter_id, [msg.user]) : [{ text: msg.user, replaced: 0, counts: {} }];
+        const saved = selectedModelOf(db, id.tenantId, id.userId, "task");
+        const route = saved && catalog.check(saved, "task").ok ? saved : catalog.defaultFor("task");
+        const r = await broker.chat({
+          matter: row,
+          task: { tid: id.tenantId, uid: id.userId, mid: matter.matter_id, rid: prefillId },
+          route,
+          messages: [
+            { role: "system", content: msg.system },
+            { role: "user", content: sent[0]!.text },
+          ],
+          clientIdempotencyId: prefillId,
+          // 摘字段不需要长推理：支持思考档位的路由用 low（真实 K3.1 Pro 实测：缺省档 11 份材料 125 秒、6,148 个输出 token）
+          ...(broker.resolveRoute(route).allowedEfforts.includes("low") ? { effort: "low" as const } : {}),
+          note: sent[0]!.replaced > 0 ? `开始面板预填：发送前已替换 ${sent[0]!.replaced} 处（当事人、证件、账户、联系方式），回来后在本机还原` : "开始面板预填",
+        });
+        const content = String((r as { content?: unknown }).content ?? "");
+        const restored = tokens ? tokens.restore(matter.matter_id, content).text : content;
+        const values = verifyPrefill(restored, fields, clip.docs);
+        finish("done", values.length, null);
+        audit(db, id, "cards.prefill", "matter", matter.matter_id, sha256Hex(JSON.stringify({ prefill_id: prefillId, card, docs: clip.docs.length, fields: values.length })), keyctx);
+        return {
+          prefill_id: prefillId,
+          values,
+          docs: clip.docs.map((d, i) => ({ index: i, filename: d.filename })),
+          clipped: clip.clipped,
+          tokenized: sent[0]!.replaced,
+          skipped_fields: rawFields.length - fields.length,
+        };
+      } catch (e) {
+        finish("failed", 0, String((e as Error)?.message ?? e).slice(0, 300));
+        throw e;
+      }
+    },
+
     // 案卷文件夹（第 48 批）：materials.link_folder / sync_folder / unlink_folder / search——每份文件照常走 materials.import
     ...createMatterFolderApi({
       db,
@@ -2227,6 +2354,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         ...(!exitMode && !busy && usesModel && p.scenario === "a1.agent_task" && (blockReason === NOTICE_RECONFIRM_REASON || blockReason === NEEDS_REF_REASON) ? { reconfirm: true, ...(blockReason === NEEDS_REF_REASON ? { needs_ref: true } : {}) } : {}),
         ...(launchHint ? { start_hint: launchHint } : {}),
         ...(busy ? { busy_run_id: busy.run_id } : {}),
+        // 第 78 批：清单旧、可用专业数据库时给一句可选的“按新清单重新记录”（不拦开始；闸门照旧拒绝外部检索）
+        ...(!exitMode && !busy && usesModel && !blockReason && p.scenario === "a1.agent_task" && externalNoticeHint({ basisComplete: basisCompleteOf(matter), level, noticeVersion: matter.basis_notice_version, databases: (deps.prodb?.()?.connectedSources().length ?? 0) + researchSourcesOf(deps.controlPlane?.cachedQuota()?.view) }) ? { external_notice: EXTERNAL_NOTICE_HINT } : {}),
         caps: { per_request_chars: 200_000, per_task_chars: 1_000_000 },
       };
       // 第 46 批（主文 §5-4）：不再出由点数表折算的百分比；按实际用量计入本月额度，能读到（不过时的）用量视图时补“本月已用 x%”
@@ -2345,7 +2474,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const prefsSnap = prefsNow && hasPrefs(prefsNow) ? prefsNow : null;
 
       // 追问（集成核查 P1-1）：在本事项、本人发起、已完成的上一次 Agent 运行的会话上继续
-      let followup: { followup_of: string; continue_session_id: string; followup_added_document_version_ids?: string[] } | undefined;
+      let followup: { followup_of: string; continue_session_id: string; followup_added_document_version_ids?: string[]; resume?: true } | undefined;
       let followupModeRaised: string | null = null;
       if (typeof p?.followup_of === "string" && p.followup_of) {
         if (est.scenario !== "a1.agent_task") throw validation("只有 Agent 任务可以追问");
@@ -2354,7 +2483,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           [p.followup_of],
         );
         if (!prev || prev.matter_id !== matterId) throw notFound("上一次任务");
-        if (prev.scenario !== "a1.agent_task" || !["succeeded", "partial"].includes(prev.status)) throw validation("只能在已完成的 Agent 任务上追问");
+        // 第 78 批“接着做”（断点续跑）：卡住、超时、过期或中途失败的任务，可以在原会话上接着做（会话保留了已读的材料、已做的步骤与工作区里的半成品），
+        // 不从头重跑；只有律师明确点了“接着做”（resume: true）才放行，普通追问仍只能接在已完成的任务后面
+        const resumable = p?.resume === true && ["failed", "timed_out", "expired"].includes(prev.status);
+        if (prev.scenario !== "a1.agent_task" || (p?.resume === true ? !resumable : !["succeeded", "partial"].includes(prev.status))) {
+          throw validation(p?.resume === true ? "只有卡住、超时或中途失败的任务可以接着做" : "只能在已完成的 Agent 任务上追问");
+        }
         if (prev.created_by !== id.userId) throw forbidden("只能追问自己发起的任务");
         // 追问在原会话上继续：会话在发起上一轮的那台电脑上（第 74 批 FX4：在另一台电脑上发起的不在这里接着问）
         ownRun(prev, id);
@@ -2367,7 +2501,16 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         const nowDocs = docIdsOf(est.input.document_version_ids);
         if (prevDocs.length > 0 && nowDocs.length === 0) throw validation("上一轮勾选了材料，追问不能改成不限材料；要换材料范围请重新发起任务");
         const addedDocs = prevDocs.length > 0 ? nowDocs.filter((d) => !prevDocs.includes(d)) : [];
-        followup = { followup_of: prev.run_id, continue_session_id: sid, ...(addedDocs.length > 0 ? { followup_added_document_version_ids: addedDocs } : {}) };
+        followup = { followup_of: prev.run_id, continue_session_id: sid, ...(addedDocs.length > 0 ? { followup_added_document_version_ids: addedDocs } : {}), ...(resumable ? { resume: true as const } : {}) };
+        // 接着做：沿用原任务的方法、主交付物与方法参数（律师没另选时）——续跑完照原任务核对有没有交出主交付物
+        if (resumable && !skill) {
+          const ps = parseJson<any>(prev.input_snapshot, {});
+          if (typeof ps?.skill === "string" && deps.skills?.ok && deps.skills.skills.some((x) => x.id === ps.skill)) {
+            skill = ps.skill;
+            if (typeof ps?.skill_primary_output === "string") primaryOutput = ps.skill_primary_output;
+            if (ps?.skill_args && typeof ps.skill_args === "object") skillArgs = ps.skill_args as Record<string, string>;
+          }
+        }
         // 追问在原会话上继续，模型看到的是原任务那一版要点：沿用原任务的快照（之后改过要点也不换），“要点 n”的核对才对得上
         const prevRules = parseJson<any>(prev.input_snapshot, {})?.review_rules;
         rulesSnap = !prevRules || typeof prevRules !== "object" ? null : (prevRules as RulesSnapshot);
@@ -3763,6 +3906,121 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (!v) throw new DomainError("not_found", "检索任务不存在", 404);
       audit(db, id, "research.cancelled", "research_job", v.job_id, sha256Hex(JSON.stringify({ job_id: v.job_id, status: v.status })), keyctx);
       return { status: v.status };
+    },
+
+    // ─── 律所自有订阅的专业数据库（第 78 批 D-378：本人用本所订阅账号授权；令牌只在本档案工作区） ───
+    "prodb.status": () => {
+      const svc = deps.prodb?.() ?? null;
+      return { configured: !!svc, items: svc ? svc.status() : [] };
+    },
+    "prodb.connect": async (p, id) => {
+      const svc = deps.prodb?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用专业数据库连接", 404);
+      const source = String(p?.source ?? "");
+      if (source !== "pkulaw" && source !== "wkinfo") throw new DomainError("validation", "不认识的数据库", 422);
+      const r = await svc.begin(source);
+      audit(db, id, "prodb.connect_started", "prodb_connection", source, sha256Hex(source), keyctx);
+      return r;
+    },
+    "prodb.cancel": (p) => {
+      const source = String(p?.source ?? "");
+      if (source === "pkulaw" || source === "wkinfo") deps.prodb?.()?.cancel(source);
+      return { ok: true };
+    },
+    "prodb.check": async (p) => {
+      const svc = deps.prodb?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用专业数据库连接", 404);
+      const source = String(p?.source ?? "");
+      if (source !== "pkulaw" && source !== "wkinfo") throw new DomainError("validation", "不认识的数据库", 422);
+      return svc.check(source);
+    },
+    "prodb.disconnect": async (p, id) => {
+      const svc = deps.prodb?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用专业数据库连接", 404);
+      const source = String(p?.source ?? "");
+      if (source !== "pkulaw" && source !== "wkinfo") throw new DomainError("validation", "不认识的数据库", 422);
+      const r = await svc.disconnect(source);
+      audit(db, id, "prodb.disconnected", "prodb_connection", source, sha256Hex(JSON.stringify({ source, revoked: r.revoked })), keyctx);
+      return r;
+    },
+
+    // ─── 通用办公（第 78 批 D-379：PPT、文档、表格、深度研究、设计；不挂事项，产出只在本机） ───
+    "office.list": (_p, id) => {
+      const svc = deps.office?.() ?? null;
+      return { configured: !!svc, jobs: svc ? svc.list(id.tenantId, id.userId) : [] };
+    },
+    "office.get": (p, id) => {
+      const svc = deps.office?.() ?? null;
+      const v = svc?.get(String(p?.job_id ?? ""), id.tenantId, id.userId) ?? null;
+      if (!v) throw new DomainError("not_found", "没有这个办公任务", 404);
+      return v;
+    },
+    // 附件暂存：主进程把律师选的文件句柄换成 path；本机抽文字核对当事人与个人标识，命中即不许附
+    "office.stage": (p, id) => {
+      const svc = deps.office?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用通用办公", 404);
+      if (typeof p?.path !== "string") throw new DomainError("validation", "请先选择文件", 400);
+      return svc.stage({ path: p.path, ...(typeof p?.filename === "string" ? { filename: p.filename } : {}) }, id.tenantId, id.userId);
+    },
+    "office.start": async (p, id) => {
+      assertNotRevokedForExport("通用办公");
+      const svc = deps.office?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用通用办公", 404);
+      const v = await svc.start({ mode: p?.mode, prompt: p?.prompt, stage_ids: p?.stage_ids }, id.tenantId, id.userId);
+      audit(db, id, "office.started", "office_job", v.job_id, sha256Hex(JSON.stringify({ job_id: v.job_id, mode: v.mode, turn: 1 })), keyctx);
+      return v;
+    },
+    "office.message": async (p, id) => {
+      assertNotRevokedForExport("通用办公");
+      const svc = deps.office?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用通用办公", 404);
+      const v = await svc.message(String(p?.job_id ?? ""), { prompt: p?.prompt, stage_ids: p?.stage_ids }, id.tenantId, id.userId);
+      audit(db, id, "office.revised", "office_job", v.job_id, sha256Hex(JSON.stringify({ job_id: v.job_id, turn: v.turn })), keyctx);
+      return v;
+    },
+    "office.close": async (p, id) => {
+      const svc = deps.office?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用通用办公", 404);
+      const v = await svc.close(String(p?.job_id ?? ""), id.tenantId, id.userId);
+      audit(db, id, "office.closed", "office_job", v.job_id, sha256Hex(v.job_id), keyctx);
+      return v;
+    },
+    "office.remove": async (p, id) => {
+      const svc = deps.office?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用通用办公", 404);
+      const jobId = String(p?.job_id ?? "");
+      const r = await svc.remove(jobId, id.tenantId, id.userId);
+      audit(db, id, "office.removed", "office_job", jobId, sha256Hex(jobId), keyctx);
+      return r;
+    },
+    // 一份产出：预览图与图片给 base64；Word / Excel 给白名单 HTML（与成果预览同一渲染）；带 save_path（主进程换来的保存位置）即写到那里
+    "office.file": (p, id) => {
+      const svc = deps.office?.() ?? null;
+      if (!svc) throw new DomainError("not_found", "本机没有启用通用办公", 404);
+      const jobId = String(p?.job_id ?? "");
+      // 产出文件用 output 指定（不叫 path / file：主进程会剥掉渲染进程送来的 path / save_path，只认对话框换来的）
+      const f = svc.file(jobId, Number(p?.turn), String(p?.output ?? ""), id.tenantId, id.userId);
+      if (p?.save_path) {
+        assertNotRevokedForExport("保存通用办公文件");
+        const saved = writeExportFile(String(p.save_path), f.bytes, config.workspaceDir);
+        audit(db, id, "office.saved", "office_job", jobId, sha256Hex(f.bytes), keyctx);
+        return { filename: saved?.name ?? f.name, saved: true, size_bytes: f.bytes.byteLength };
+      }
+      if (p?.as === "html") {
+        const lower = f.name.toLowerCase();
+        try {
+          if (lower.endsWith(".docx")) return { filename: f.name, kind: "docx", html: renderDocxHtml(f.bytes).html };
+          if (lower.endsWith(".xlsx")) {
+            const r = renderXlsxHtml(f.bytes);
+            return { filename: f.name, kind: "xlsx", html: r.html, summary: { sheets: r.sheets, sheet_names: r.sheetNames } };
+          }
+        } catch (e) {
+          throw new DomainError("unsupported_file", `文件无法预览（${(e as Error).message.slice(0, 80)}），请保存后用 Word 或 Excel 打开`, 422);
+        }
+        throw new DomainError("unsupported_file", "该格式不支持应用内预览", 422);
+      }
+      if (f.bytes.byteLength > 25 * 1024 * 1024) throw new DomainError("validation", "文件过大：请保存到本机后打开", 413);
+      return { filename: f.name, size_bytes: f.bytes.byteLength, data_base64: f.bytes.toString("base64") };
     },
 
     // ─── 数据去向（§15.2 egress.records：只读） ───
@@ -5485,7 +5743,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const origin = official
         ? `（${official.laws} 部按官方发布文本采集${others.length > 0 ? `；另有 ${others.map((b) => (b.reliability === "official_metadata_only" ? `${b.laws} 部只登记了目录（条数与施行日，未收正文）` : `${b.articles} 条${short[b.reliability] ?? `来源类别为 ${b.reliability || "未登记"}`}`)).join("、")}` : ""}）`
         : "（演示范围）";
-      const scope = level === "sample" ? `目前只收录 ${st.laws_count} 部法律法规、${st.articles_count} 条正文${origin}，库外的引用无法自动核对` : `收录 ${st.laws_count} 部 / ${st.versions_count} 个版本${official ? origin : ""}`;
+      // 第 78 批：收到 50 部后进“partial”档，库外引用照样核对不了——“只收录 / 库外无法自动核对”的说法到 standard 才去掉
+      const scope = level !== "standard" ? `目前只收录 ${st.laws_count} 部法律法规、${st.articles_count} 条正文${origin}，库外的引用无法自动核对` : `收录 ${st.laws_count} 部 / ${st.versions_count} 个版本${official ? origin : ""}`;
       const collected = official?.collected_until ? ` · 条文采集截至 ${official.collected_until}` : "";
       // 期限计算用的节假日表：随法规库签名分发的，还是应用内置的（v9.4 第 22 批，偏离 D-128 回归计划）
       const hs = holidaySource();

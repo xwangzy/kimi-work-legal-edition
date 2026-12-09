@@ -89,13 +89,15 @@ export function expandLawAliases(q: string): string {
     .join("");
 }
 
-export function lawSearch(lawdb: Lawdb, params: { query: string }) {
+export function lawSearch(lawdb: Lawdb, params: { query: string; as_of?: string }) {
   const q = (params.query ?? "").trim();
   if (!q) throw new DomainError("validation", "law.search 需要 query", 422);
   const hits = lawdb.searchLaws(q);
   // 条文检索（第 35 批）：按关键词在已收录的条文里找，法名之外也能按“竞业限制”“违法解除 赔偿金”定位到条；
   // V32：简称先换成全称（“民诉解释 举证责任”），法名后写了条号的那几条排在最前
-  const articles = lawdb.searchArticles(expandLawAliases(q));
+  // as_of（第 78 批）：查某一时点施行的条文（含此后已废止、已修改的版本）；不给是现行版本
+  const asOf = params.as_of && /^\d{4}-\d{2}-\d{2}$/.test(params.as_of) ? params.as_of : undefined;
+  const articles = lawdb.searchArticles(expandLawAliases(q), 10, asOf);
   // 检索动作逐命中校验（§2.2「运行时每次检索……校验」；不足即停，不让模型补全未获授权内容）
   for (const lsv of new Set([...hits.map((h) => h.lsv_id), ...articles.map((a) => a.lsv_id)])) {
     const src = lawdb.sourceOfVersion(lsv);
@@ -188,6 +190,12 @@ export function referralCues(text: string): string[] {
   return REFERRAL_CUES.filter((c) => c.re.test(text)).map((c) => c.label);
 }
 
+/**
+ * 内置法规库查不到时往哪里去（第 78 批 A/B/C 对照：库外法律、旧版本、类案由本所订阅数据库补，内置库不删）。
+ * 没连接数据库时 prodb.query 不在工具列表里，助手照后半句办。
+ */
+const PRODB_HINT = "本所已连接订阅数据库（北大法宝、威科先行）的，用 prodb.query 取官方原文（旧版在法规名称里写版本，如“公司法(2018修正)”）；没有连接的，须律师查官方文本核对";
+
 export function lawGetArticle(lawdb: Lawdb, params: LawGetArticleParams): LawArticleResult {
   const law = typeof params?.law === "string" ? params.law.trim() : "";
   if (!law) throw new DomainError("validation", "law.get_article 需要 law（法名或简称）", 422);
@@ -204,7 +212,7 @@ export function lawGetArticle(lawdb: Lawdb, params: LawGetArticleParams): LawArt
   const checkedAt = new Date().toISOString();
   const rows = findRows(lawdb, law);
   if (rows.length === 0) {
-    return { found: false, reason: "law_not_in_lawdb", article_no: articleNo, as_of: asOf, note: "法规库未收录该法源：不提供条文文本，须律师查官方文本核对", checked_at: checkedAt };
+    return { found: false, reason: "law_not_in_lawdb", article_no: articleNo, as_of: asOf, note: `法规库未收录该法源：不提供条文文本。${PRODB_HINT}`, checked_at: checkedAt };
   }
   const v = versionAt(rows, asOf);
   if (!v) {
@@ -214,7 +222,7 @@ export function lawGetArticle(lawdb: Lawdb, params: LawGetArticleParams): LawArt
       law_name: rows[0]!.law_name,
       article_no: articleNo,
       as_of: asOf,
-      note: `法规库内该法在 ${asOf} 没有适用版本（库内版本施行日：${rows.map((r) => r.effective).join("、")}）`,
+      note: `法规库内该法在 ${asOf} 没有适用版本（库内版本施行日：${rows.map((r) => r.effective).join("、")}）。要旧版原文的，${PRODB_HINT}`,
       checked_at: checkedAt,
     };
   }

@@ -1406,36 +1406,58 @@ function controlsPanel(t, reload, d = {}) {
   );
 }
 /**
- * 第 77 批（D-377）：专业数据库检索（月之暗面托管 Agent + 天眼查、华宇元典官方插件）按客户开通，缺省关闭。
+ * 第 77 批（D-377）：专业数据库检索（月之暗面托管智能体 + 天眼查、华宇元典官方插件）按客户开通。
+ * 第 78 批：试用客户在运营没设置过时缺省开通平台库与通用办公（by_default）；prodb 设本所允许成员连接的自有订阅库（北大法宝、威科先行：
+ * 成员用本所订阅账号在自己电脑上授权，令牌不经云端，插件可用 ≠ 已订阅）；office 开关通用办公（PPT、文档、表格、深度研究、设计）。
  * PUT /v1/ops/tenants/{tid}/research（tenant.manage，危险操作要复核，记入操作记录）；旧云端没有 research 字段时不出这一行。
- * 北大法宝、威科先行要律所自备账号（尚未接入），这里不给选项——不让运营开出用不了的数据源。
  */
 const RESEARCH_SOURCE_LABEL = { tianyancha: "天眼查（企业工商、司法风险）", yuandian_law: "华宇元典（法规、案例）" };
+const PRODB_LABEL = { pkulaw: "北大法宝（本所自有订阅）", wkinfo: "威科先行（本所自有订阅）" };
 function researchRow(t, reload) {
   const rs = t.research;
   if (!rs || typeof rs.enabled !== "boolean") return null;
   const on = rs.enabled;
+  const prodb = Array.isArray(rs.prodb) ? rs.prodb : null;
+  const office = rs.office && typeof rs.office.enabled === "boolean" ? rs.office : null;
   const names = (rs.sources ?? []).map((x) => RESEARCH_SOURCE_LABEL[x]?.replace(/（.*$/, "") ?? x).join("、");
   const edit = async () => {
     const r = await confirmAction({
-      title: on ? `调整 ${customerName(t)} 的专业数据库检索` : `为 ${customerName(t)} 开通专业数据库检索`,
+      title: `调整 ${customerName(t)} 的专业数据库与通用办公`,
       danger: true,
-      lead: h("p", {}, "律师在客户端逐次确认后，由月之暗面托管智能体调用官方数据库插件查询；查询的企业名称与法规、案例检索词会发给数据库。"),
+      lead: h("p", {}, "平台库：律师在客户端逐次确认后，由月之暗面托管智能体调用官方数据库插件查询（企业名称与一般性法律检索词会发给数据库）。自有订阅库：成员用本所账号在自己电脑上授权、直连数据库，这里只决定允不允许连。通用办公：律师写的要求与所附文件交托管智能体做 PPT、文档、表格等。"),
       fields: [
-        { name: "enabled", type: "checkbox", label: "开通", value: true },
-        ...Object.entries(RESEARCH_SOURCE_LABEL).map(([k, label]) => ({ name: `src_${k}`, type: "checkbox", label, value: on ? (rs.sources ?? []).includes(k) : true })),
+        { name: "enabled", type: "checkbox", label: "开通平台数据库", value: on },
+        ...Object.entries(RESEARCH_SOURCE_LABEL).map(([k, label]) => ({ name: `src_${k}`, type: "checkbox", label: `　${label}`, value: on ? (rs.sources ?? []).includes(k) : true })),
+        ...(prodb ? Object.entries(PRODB_LABEL).map(([k, label]) => ({ name: `pdb_${k}`, type: "checkbox", label: `允许连接 ${label}`, value: prodb.includes(k) })) : []),
+        ...(office ? [{ name: "office", type: "checkbox", label: "开通通用办公", value: office.enabled }] : []),
       ],
-      consequences: ["约 15 秒内生效：律师下一次发起检索时按新设置放行或拒绝；", "按次计费：AI 用量 + 数据库调用（天眼查每次 ¥0.02、华宇元典每次 ¥0.08），乘本客户的加价系数计入账单；", "需要复核身份，并记入操作记录。"],
-      validate: (v) => (v.enabled && !Object.keys(RESEARCH_SOURCE_LABEL).some((k) => v[`src_${k}`]) ? "开通时至少选一个数据源" : null),
+      consequences: [
+        "约 15 秒内生效：律师下一次发起时按新设置放行或拒绝；",
+        "不单独计费：AI 用量 + 数据库调用（天眼查每次 ¥0.02、华宇元典每次 ¥0.08）+ 托管沙箱时长，乘本客户的加价系数计入本所总额度；自有订阅库的积分由数据库按本所订阅扣；",
+        "需要复核身份，并记入操作记录。",
+      ],
+      validate: (v) => (v.enabled && !Object.keys(RESEARCH_SOURCE_LABEL).some((k) => v[`src_${k}`]) ? "开通平台数据库时至少选一个数据源" : null),
       confirmLabel: "保存",
-      run: (v) => api.put(`${api.T(t.tid)}/research`, { enabled: !!v.enabled, sources: Object.keys(RESEARCH_SOURCE_LABEL).filter((k) => v[`src_${k}`]) }),
+      run: (v) =>
+        api.put(`${api.T(t.tid)}/research`, {
+          enabled: !!v.enabled,
+          sources: v.enabled ? Object.keys(RESEARCH_SOURCE_LABEL).filter((k) => v[`src_${k}`]) : (rs.sources ?? []),
+          ...(prodb ? { prodb: Object.keys(PRODB_LABEL).filter((k) => v[`pdb_${k}`]) } : {}),
+          ...(office ? { office: !!v.office } : {}),
+        }),
     });
     if (r) (toast("已保存"), reload());
   };
+  const dflt = (x) => (x ? "（试用缺省）" : "");
+  const parts = [
+    on ? `平台库已开通${dflt(rs.by_default)}：${names || "（未选数据源）"}` : "平台库未开通",
+    prodb ? (prodb.length ? `允许连接自有订阅：${prodb.map((k) => PRODB_LABEL[k].replace(/（.*$/, "")).join("、")}` : "不允许连接自有订阅库") : null,
+    office ? (office.enabled ? `通用办公已开通${dflt(office.by_default)}` : "通用办公未开通") : null,
+  ].filter(Boolean);
   return settingRow(
-    "专业数据库检索",
-    on ? `已开通：${names || "（未选数据源）"}。律师逐次确认后查询，结果只存在律师电脑上；“未检出”不等于没有风险。` : "未开通（缺省）：律师端的“专业数据库检索”不可用。开通后按次计费。",
-    h("div", { class: "btn-row" }, btn(on ? "调整…" : "开通…", edit, { size: "sm", disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") })),
+    "专业数据库与通用办公",
+    `${parts.join("；")}。律师逐次确认后才发出，结果只存在律师电脑上；“未检出”不等于没有风险。`,
+    h("div", { class: "btn-row" }, btn("调整…", edit, { size: "sm", disabled: !can("tenant.manage") || t.status === "terminated", title: needs("tenant.manage") })),
   );
 }
 /**
@@ -1684,8 +1706,8 @@ const ACTION_LABEL = {
   "tenant.enroll_root": "完成律所开通",
   "tenant.internal": "标为 / 取消内部客户",
   "tenant.internal_set": "标为 / 取消内部客户",
-  "tenant.research_set": "设置专业数据库检索",
-  "tenant.research_read": "查看专业数据库检索设置",
+  "tenant.research_set": "设置专业数据库与通用办公",
+  "tenant.research_read": "查看专业数据库与通用办公设置",
   "connector.remove": "移除连接器",
   "draft.create": "新建草稿",
   "anon_summary.update": "更新匿名统计",

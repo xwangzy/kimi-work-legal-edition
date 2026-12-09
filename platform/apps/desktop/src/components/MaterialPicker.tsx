@@ -14,7 +14,7 @@
  * onMount（可选）：多一个“只引用、不复制”入口（事项页用）。showList={false}：只要添加区与结果，不列清单。
  */
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { MATERIAL_ACCEPT, pickMaterials, type MaterialFile, type MaterialImportResult } from "../api.ts";
+import { MATERIAL_ACCEPT, pickMaterialFolder, pickMaterials, planMaterialImports, type MaterialFile, type MaterialImportResult } from "../api.ts";
 import { Icon } from "./Icons.tsx";
 import { FileTypeIcon } from "./ArtifactRow.tsx";
 import { importFailText } from "../lib/errors.ts";
@@ -42,11 +42,15 @@ export interface ImportOutcome {
 export interface MaterialPickerProps {
   /** 目标事项名：写在添加区与空态里，律师知道文件进哪个事项。 */
   matterTitle: string;
+  /** 第 78 批：目标事项编号——有它才能成批导入文件夹与 .zip 压缩包（逐份仍走 onImport 同一口径的 materials.import）。 */
+  matterId?: string | null;
   /** 第 73 批：团队共享事项的存入说明补半句“也会加密同步到加进来的同事电脑上”。 */
   sharedNote?: string | null;
   documents: PickerDoc[];
   selected?: string[];
   onToggle?: (documentVersionId: string, on: boolean) => void;
+  /** 第 78 批：全选 / 清空一次改多份（不传则逐份调 onToggle——调用方的 onToggle 须用函数式更新）。 */
+  onToggleMany?: (documentVersionIds: string[], on: boolean) => void;
   /** 逐份导入（组件按顺序一份一份调）。返回值用于结果一句话与自动勾选。 */
   onImport?: (file: MaterialFile) => Promise<MaterialImportResult>;
   /** 只引用、不复制（materials.mount）。 */
@@ -89,27 +93,36 @@ export function MaterialPicker(p: MaterialPickerProps) {
   const run = async (files: FileList | MaterialFile[] | null, mode: "import" | "mount") => {
     const fn = mode === "import" ? p.onImport : p.onMount;
     if (!fn || !files || files.length === 0 || busy) return;
-    const list = Array.from(files);
     const out: ImportOutcome[] = [];
     const picked = new Set(selected);
     setOutcomes([]);
+    // 第 78 批：文件夹与 .zip 压缩包先在本机展开成逐份清单（只引用不复制的不展开）
+    setBusy({ i: 0, total: 0, name: "" });
+    const plan =
+      mode === "import"
+        ? await planMaterialImports(p.matterId, files, fn, (name) => setBusy({ i: 0, total: 0, name: `正在展开《${name}》…` }))
+        : { jobs: Array.from(files as ArrayLike<MaterialFile>).map((f) => ({ name: f.name, run: () => fn(f) })), skipped: [], notes: [] as string[], done: () => {} };
+    for (const s of plan.skipped) out.push({ name: s.name, ok: false, text: `${s.name}：${s.reason}` });
+    for (const n of plan.notes) out.push({ name: "", ok: false, text: n });
     try {
-      for (const [i, f] of list.entries()) {
-        setBusy({ i: i + 1, total: list.length, name: f.name });
+      for (const [i, job] of plan.jobs.entries()) {
+        setBusy({ i: i + 1, total: plan.jobs.length, name: job.name });
         try {
-          const r = await fn(f);
-          const text = mode === "mount" ? `已关联（只读引用原文件，不复制），${Number(r.chars ?? 0).toLocaleString()} 字` : importResultText(f.name, r);
-          out.push({ name: f.name, ok: true, duplicate: !!r.duplicate, text, result: r });
+          const r = await job.run();
+          const text = mode === "mount" ? `已关联（只读引用原文件，不复制），${Number(r.chars ?? 0).toLocaleString()} 字` : importResultText(job.name, r);
+          out.push({ name: job.name, ok: true, duplicate: !!r.duplicate, text, result: r });
           if (p.onToggle && (p.autoSelect ?? true) && r.document_version_id && !picked.has(r.document_version_id)) {
             picked.add(r.document_version_id);
             p.onToggle(r.document_version_id, true);
           }
         } catch (e) {
-          out.push({ name: f.name, ok: false, text: importFailText(f.name, (e as Error).message) });
+          out.push({ name: job.name, ok: false, text: importFailText(job.name, (e as Error).message) });
         }
-        setOutcomes([...out]);
+        if (plan.jobs.length <= 60 || i % 10 === 9 || i === plan.jobs.length - 1) setOutcomes([...out]);
       }
+      setOutcomes([...out]);
     } finally {
+      plan.done();
       setBusy(null);
       p.onImported?.(out);
       // 第 75 批：导入完成广播一次数据变更（上手进度、侧栏等即时刷新，不等定时）
@@ -149,6 +162,42 @@ export function MaterialPicker(p: MaterialPickerProps) {
       )}
       {showList && docs.length > 8 && (
         <input className="mp-filter" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`在 ${docs.length} 份材料里找`} aria-label="按文件名筛选材料" />
+      )}
+      {showList && p.onToggle && listed.length > 1 && (
+        <div className="mp-bulk">
+          {(() => {
+            const ids = listed.map((d) => d.document_version_id);
+            const allOn = ids.every((x) => selected.includes(x));
+            const toggleAll = (on: boolean) => {
+              const change = on ? ids.filter((x) => !selected.includes(x)) : ids.filter((x) => selected.includes(x));
+              if (change.length === 0) return;
+              if (p.onToggleMany) p.onToggleMany(change, on);
+              else for (const x of change) p.onToggle!(x, on);
+            };
+            return (
+              <>
+                <label className="mp-bulk-all">
+                  <input
+                    type="checkbox"
+                    aria-label={qq ? "全选筛出的材料" : "全选材料"}
+                    checked={allOn}
+                    ref={(el) => {
+                      if (el) el.indeterminate = !allOn && ids.some((x) => selected.includes(x));
+                    }}
+                    disabled={!!p.disabled}
+                    onChange={() => toggleAll(!allOn)}
+                  />
+                  {qq ? `全选筛出的 ${ids.length} 份` : `全选（${ids.length} 份）`}
+                </label>
+                {selected.length > 0 && (
+                  <button type="button" className="btn-link mp-bulk-clear" disabled={!!p.disabled} onClick={() => (p.onToggleMany ? p.onToggleMany([...selected], false) : selected.forEach((x) => p.onToggle!(x, false)))}>
+                    清空已选（{selected.length}）
+                  </button>
+                )}
+              </>
+            );
+          })()}
+        </div>
       )}
       {showList && docs.length > 0 && (
         <div className="mp-list" role="group" aria-label={`「${p.matterTitle}」的材料`}>
@@ -190,8 +239,8 @@ export function MaterialPicker(p: MaterialPickerProps) {
           <span className="mp-drop-icon" aria-hidden="true"><Icon.attach /></span>
           {busy ? (
             <span role="status" className="mp-busy">
-              {busy.total > 1 ? `正在添加第 ${countProgress(busy.i, busy.total)?.text ?? `${busy.i}/${busy.total}`} 份：` : "正在添加："}
-              {busy.name}
+              {busy.total === 0 ? busy.name || "正在准备…" : busy.total > 1 ? `正在添加第 ${countProgress(busy.i, busy.total)?.text ?? `${busy.i}/${busy.total}`} 份：` : "正在添加："}
+              {busy.total === 0 ? null : busy.name}
             </span>
           ) : (
             <span className="mp-drop-text">
@@ -199,13 +248,34 @@ export function MaterialPicker(p: MaterialPickerProps) {
               {p.onImport && (
                 <button type="button" className="btn-link mp-add" disabled={disabled} onClick={() => void pickMaterials(fileRef.current, (f) => run(f, "import"))}>选择文件</button>
               )}
+              {p.onImport && p.matterId && window.zrKernel?.pickFolder && (
+                <>
+                  {"、"}
+                  <button
+                    type="button"
+                    className="btn-link mp-add"
+                    disabled={disabled}
+                    onClick={() =>
+                      void pickMaterialFolder()
+                        .then((f) => f && run([f], "import"))
+                        .catch((e) => window.alert(`没能导入文件夹：${(e as Error).message}`))
+                    }
+                  >
+                    导入文件夹
+                  </button>
+                </>
+              )}
               {p.onMount && (
                 <>
                   {p.onImport ? "；也可以" : ""}
                   <button type="button" className="btn-link mp-add" disabled={disabled} onClick={() => void pickMaterials(mountRef.current, (f) => run(f, "mount"))}>只引用、不复制</button>
                 </>
               )}
-              {!p.compact && <span className="mp-drop-note">存入「{p.matterTitle}」，加密保存一份副本{p.sharedNote ? `，${p.sharedNote}` : ""}，原文件不改动</span>}
+              {!p.compact && (
+                <span className="mp-drop-note">
+                  {p.matterId ? "可一次选多份，也可拖入整个文件夹或 .zip 压缩包；" : ""}存入「{p.matterTitle}」，加密保存一份副本{p.sharedNote ? `，${p.sharedNote}` : ""}，原文件不改动
+                </span>
+              )}
             </span>
           )}
           <input ref={fileRef} type="file" multiple hidden accept={MATERIAL_ACCEPT} onChange={(e) => void run(e.target.files, "import")} />
@@ -214,7 +284,17 @@ export function MaterialPicker(p: MaterialPickerProps) {
       )}
       {outcomes.length > 0 && (
         <ul className="mp-results" aria-live="polite">
-          {outcomes.map((o, i) => (
+          {outcomes.length > 12 && (
+            <li className="mp-sum">
+              {(() => {
+                const ok = outcomes.filter((o) => o.ok && !o.duplicate).length;
+                const dup = outcomes.filter((o) => o.ok && o.duplicate).length;
+                const fail = outcomes.filter((o) => !o.ok && o.name).length;
+                return `已添加 ${ok} 份${dup ? `，${dup} 份已在本事项未重复保存` : ""}${fail ? `，${fail} 份没有添加（原因见下）` : ""}`;
+              })()}
+            </li>
+          )}
+          {(outcomes.length > 12 ? [...outcomes.filter((o) => !o.ok).slice(0, 40), ...outcomes.filter((o) => o.ok).slice(-5)] : outcomes).map((o, i) => (
             <li key={`${o.name}-${i}`} className={o.ok ? (o.duplicate ? "mp-dup" : "mp-ok") : "mp-fail"}>
               {o.ok ? `${o.name}：${o.text}` : o.text}
             </li>

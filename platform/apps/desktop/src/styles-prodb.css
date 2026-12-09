@@ -1,0 +1,43 @@
+/* 设置 · 专业数据库（第 78 批）：对照 Kimi 客户端“插件”页两栏卡片。只用语义令牌（style-tokens 门禁）。 */
+.pdb { display: flex; flex-direction: column; gap: var(--sp-4); }
+.pdb-head { display: flex; flex-direction: column; gap: var(--sp-1); }
+.pdb-head p { margin: 0; font-size: var(--fs-body); line-height: 1.7; max-width: 760px; }
+.pdb-head-2 { margin-top: var(--sp-5); }
+.pdb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+@media (max-width: 980px) { .pdb-grid { grid-template-columns: minmax(0, 1fr); } }
+.pdb-card {
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  padding: var(--sp-5); border: 1px solid var(--border-subtle); border-radius: var(--radius-card);
+  background: var(--bg-surface); box-shadow: var(--shadow-xs);
+  transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+}
+.pdb-card:hover { border-color: var(--border-default); box-shadow: var(--shadow-sm); }
+.pdb-off { background: var(--bg-subtle); box-shadow: none; }
+.pdb-card-top { display: flex; align-items: center; gap: var(--sp-3); }
+.pdb-mark {
+  flex: none; width: 40px; height: 40px; border-radius: var(--r-md);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--fs-caption); font-weight: var(--fw-strong); letter-spacing: 0.02em;
+  background: var(--bg-muted); color: var(--text-strong); border: 1px solid var(--border-subtle);
+}
+.pdb-mark-pkulaw { background: var(--status-danger-bg); color: var(--status-danger-text); border-color: var(--status-danger-border); }
+.pdb-mark-wkinfo { background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent-border); }
+.pdb-mark-tianyancha { background: var(--status-info-bg); color: var(--status-info-text); }
+.pdb-mark-yuandian_law { background: var(--status-purple-bg); color: var(--status-purple-text); }
+.pdb-card-title { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
+.pdb-card-title b { font-size: var(--fs-md); font-weight: var(--fw-strong); }
+.pdb-state { font-size: var(--fs-xs); padding: 1px var(--sp-2); border-radius: var(--r-xs); border: 1px solid transparent; }
+.pdb-ok { background: var(--status-success-bg); color: var(--status-success-text); border-color: var(--status-success-border); }
+.pdb-warn { background: var(--status-warning-bg); color: var(--status-warning-text); border-color: var(--status-warning-border); }
+.pdb-bad { background: var(--status-danger-bg); color: var(--status-danger-text); border-color: var(--status-danger-border); }
+.pdb-off .pdb-state, .pdb-state.pdb-off { background: var(--status-neutral-bg); color: var(--status-neutral-text); border-color: var(--status-neutral-border); }
+.pdb-line { margin: 0; font-size: var(--fs-body); color: var(--text-strong); line-height: 1.6; }
+.pdb-facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-caption); color: var(--text-secondary); }
+.pdb-err { color: var(--status-danger-text); }
+.pdb-msg { font-size: var(--fs-caption); line-height: 1.6; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); }
+.pdb-msg-ok { background: var(--status-success-bg); color: var(--status-success-text); }
+.pdb-msg-bad { background: var(--status-danger-bg); color: var(--status-danger-text); }
+.pdb-msg-info { background: var(--status-info-bg); color: var(--status-info-text); }
+.pdb-url { display: block; margin-top: var(--sp-1); font-family: var(--font-mono); font-size: var(--fs-xs); word-break: break-all; user-select: all; }
+.pdb-actions { display: flex; align-items: center; gap: var(--sp-2); margin-top: auto; flex-wrap: wrap; font-size: var(--fs-caption); }
+.pdb-danger { color: var(--status-danger-text); }

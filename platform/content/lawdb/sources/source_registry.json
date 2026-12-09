@@ -151,5 +151,22 @@
     "acquired_at": "2026-11-22",
     "reliability": "inferred_from_amendment_decision",
     "withdrawn_reason": null
+  },
+  {
+    "source_license_id": "official-text-collected-2026-12-b78",
+    "source_type": "official_gazette",
+    "licensor": "无（立法文件、司法解释不适用著作权法）",
+    "acquired_via": "官方发布文本采集（第 78 批）：证监会规章取中国证监会官网（csrc.gov.cn）规章库发布页、涉密资质办法取国家保密局官网（gjbmj.gov.cn）发布页为主来源，与司法部官网（moj.gov.cn）、国家规章库（gov.cn）、国务院公报逐条比对；主来源与司法部 4 部 269 条逐条一致，与国务院公报比对仅 2 处标点（创业板办法第一条书名号间顿号、涉密资质办法第二十四条冒号全半角），条文取主来源文字",
+    "contract_ref": null,
+    "valid_until": null,
+    "allowed_actions": ["search", "display", "quote", "cache", "vectorize", "model", "export", "train", "retain_after_termination"],
+    "region": "全国",
+    "firm_limit": null,
+    "concurrency_limit": null,
+    "citation_requirement": "官方发布文本人工采集（著作权法第五条）。首发管理办法收 2020 年 7 月修正本（证监会令第173号，2022-04-08 被令第196号修改第九条第一款，此后版本未收）；创业板、科创板注册办法（试行）2023-02-17 被《首次公开发行股票注册管理办法》（证监会令第205号）第七十一条废止，收录供基准日在此之前的事项按时点引用；涉密信息系统集成资质管理办法截至 2026-12-08 未见废止（国家保密局部门规章栏目仍列）",
+    "deletion_obligation": null,
+    "acquired_at": "2026-12-08",
+    "reliability": "official_text_collected",
+    "withdrawn_reason": null
   }
 ]

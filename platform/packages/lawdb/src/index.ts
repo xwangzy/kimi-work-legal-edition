@@ -403,8 +403,10 @@ export class Lawdb {
    * 助手据此认定“法规库未检出”，而劳动合同法第二十三、二十四、三十九、八十七条原文就在库里）。
    * 查询按空白与标点切成关键词；每个关键词在条文里出现记 1 分（四字以上的长词也按两字片段计覆盖率，覆盖六成以上记 1 分）；
    * 关键词里的法名只作过滤。只返回现行（未失效）版本的条文，按得分、法名、条号排序，至多 limit 条。纯查询。
+   * asOf（第 78 批盲评 T2：基准日 2022-03-15 的尽调要查当时有效、2023 年已废止的首发规则）：给了就只在该时点施行的版本里找
+   * （施行 ≤ asOf < 失效，与 versionAt 同一口径），不给仍是现行版本。
    */
-  searchArticles(query: string, limit = 10): { law_name: string; lsv_id: string; article_no: number; effectiveness: string; effective: string; snippet: string; score: number }[] {
+  searchArticles(query: string, limit = 10, asOf?: string): { law_name: string; lsv_id: string; article_no: number; effectiveness: string; effective: string; snippet: string; score: number }[] {
     const laws = this.db.prepare(`SELECT l.law_id, l.law_name, l.aliases_json FROM laws l`).all() as { law_id: string; law_name: string; aliases_json: string | null }[];
     const lawFilter = new Set<string>();
     // V32（第 57 批全量验收代理词一单：库里有民诉法解释第九十、九十一条，成果却写“法规库未收录”）：
@@ -452,8 +454,10 @@ export class Lawdb {
     const rows = this.db
       .prepare(`SELECT a.lsv_id, a.article_no, a.text, v.effectiveness, v.effective, v.superseded, l.law_id, l.law_name FROM articles a JOIN law_versions v ON v.lsv_id = a.lsv_id JOIN laws l ON l.law_id = v.law_id`)
       .all() as { lsv_id: string; article_no: number; text: string; effectiveness: string; effective: string; superseded: string | null; law_id: string; law_name: string }[];
+    const inForce = (r: { effective: string; superseded: string | null; effectiveness: string }) =>
+      asOf ? r.effective <= asOf && (r.superseded === null || asOf < r.superseded) : !r.superseded && r.effectiveness === "valid";
     const pinned = rows
-      .filter((r) => !r.superseded && r.effectiveness === "valid" && direct.some((d) => d.law_id === r.law_id && d.article_no === r.article_no))
+      .filter((r) => inForce(r) && direct.some((d) => d.law_id === r.law_id && d.article_no === r.article_no))
       .sort((a, b) => direct.findIndex((d) => d.law_id === a.law_id && d.article_no === a.article_no) - direct.findIndex((d) => d.law_id === b.law_id && d.article_no === b.article_no))
       .map((r) => ({ law_name: r.law_name, lsv_id: r.lsv_id, article_no: r.article_no, effectiveness: r.effectiveness, effective: r.effective, snippet: `${r.text.slice(0, 100)}${r.text.length > 100 ? "……" : ""}`, score: 99 }));
     if (textTerms.length === 0) return pinned.slice(0, limit);
@@ -478,7 +482,7 @@ export class Lawdb {
     // 排序（V10 第 36 批：9 部法规收全文后约 2,200 条，“保证期间”“经济补偿”这类词命中几十条；原先只按命中词数排、同分按法名与条号，
     // 相关的条文被排到十条之后）：BM25 式打分——越少见的词权重越高（逆文档频率），同一词出现多次递减计分，长条文略降权；
     // 只按两字片段覆盖到的长词记半分；命中词数仍是第一排序键（多个词都命中的条文优先）。
-    const pool = rows.filter((r) => !r.superseded && r.effectiveness === "valid" && (lawFilter.size === 0 || lawFilter.has(r.law_id)));
+    const pool = rows.filter((r) => inForce(r) && (lawFilter.size === 0 || lawFilter.has(r.law_id)));
     const avgLen = pool.reduce((n, r) => n + r.text.length, 0) / Math.max(1, pool.length);
     const df = new Map(textTerms.map((t) => [t, pool.filter((r) => r.text.includes(t)).length]));
     const idf = (t: string) => Math.log(1 + (pool.length - (df.get(t) ?? 0) + 0.5) / ((df.get(t) ?? 0) + 0.5));

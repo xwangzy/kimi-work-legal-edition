@@ -8,15 +8,16 @@
  *
  * 协议（JSON 消息）：
  *   内核 → 闸门：{t:"init", config} | {t:"result", id, ok, result | error} | {t:"revoke", runId} | {t:"seat", token} | {t:"cp", id, req}
- *               | {t:"dist", id, path} | {t:"support", id, req} | {t:"notify", id, req} | {t:"relay", id, req} | {t:"probe", id} | {t:"shutdown"}
+ *               | {t:"dist", id, path} | {t:"support", id, req} | {t:"notify", id, req} | {t:"relay", id, req} | {t:"probe", id} | {t:"prodb", id, req} | {t:"shutdown"}
  *   闸门 → 内核：{t:"ready"} | {t:"call", id, method:"authorize"|"approval", params} | {t:"record", rec} | {t:"tokens", matterId, entries}
  *               | {t:"cp_result", id, result} | {t:"dist_result", id, result} | {t:"support_result", id, result} | {t:"notify_result", id, result}
- *               | {t:"relay_result", id, result} | {t:"probe_result", id, result} | {t:"fatal", message}
+ *               | {t:"relay_result", id, result} | {t:"probe_result", id, result} | {t:"prodb_result", id, result} | {t:"fatal", message}
  * 控制面通道（阶段 6，cp-relay.ts）：只有内核持有 IPC，故 Agent 宿主与执行域都不能借闸门访问控制面；目的地为 init 下发的固定地址。
  * 内容分发通道（第 8 批，dist-relay.ts）：同上，只许 GET 白名单路径，席位令牌由闸门附上。
  * 支持通道（第 9 批，support-relay.ts）：同上，只有“申请工单”与“上传诊断包”两种固定请求，摘要由闸门重算。
  * 通知通道（第 10 批，notify-relay.ts）：同上，只有登记、撤销、取到时提醒、确认收到四种固定请求；云端只收触发时刻、设备编号与密文。
  * 共享中继通道（第 11 批，share-relay.ts）：同上，只有查缺、上传块、登记段、取新段、取事项历史、取块六种固定请求；块摘要由闸门在上下行两头重算。
+ * 专业数据库授权通道（第 78 批，prodb-relay.ts）：同上，只有发现+注册、换令牌、刷新、撤销、握手检查五种请求，目的地只能是北大法宝、威科先行的固定主机。
  */
 import { rmSync } from "node:fs";
 import { slog } from "@zr-legal/safe-log";
@@ -28,6 +29,8 @@ import { relayNotify, type NotifyRelayRequest } from "./notify-relay.ts";
 import { relayShare, type ShareRelayRequest } from "./share-relay.ts";
 import { checkUpstream, upstreamFetch, type TransportCheck } from "./tls-policy.ts";
 import { probeUpstreams } from "./probe.ts";
+import { pingProdb, relayProdbOAuth, type ProdbOAuthRequest } from "./prodb-relay.ts";
+import { PRODB_SOURCE_IDS, type ProdbSource } from "@zr-legal/research-contract/prodb";
 import type { AuthorizeResult, GateAuthority, GateEgressRecord, GatePurpose, GateUpstreams } from "./types.ts";
 import type { SignedApproval } from "./approval.ts";
 import type { TokenEntry } from "@zr-legal/tokenizer";
@@ -56,6 +59,7 @@ type Msg =
   | { t: "notify"; id: number; req: NotifyRelayRequest }
   | { t: "relay"; id: number; req: ShareRelayRequest }
   | { t: "probe"; id: number }
+  | { t: "prodb"; id: number; req: ProdbOAuthRequest | { op: "ping"; source: ProdbSource; access_token: string } }
   | { t: "shutdown" };
 
 const send = (m: unknown): void => {
@@ -269,6 +273,20 @@ process.on("message", (raw: unknown) => {
       (items) => send({ t: "probe_result", id, result: { ok: true, items } }),
       () => send({ t: "probe_result", id, result: { ok: false, reason: "probe_failed" } }),
     );
+    return;
+  }
+  if (m?.t === "prodb") {
+    const id = m.id;
+    const r = m.req as { op?: unknown; source?: unknown; access_token?: unknown };
+    if (r?.op === "ping") {
+      if (!PRODB_SOURCE_IDS.includes(r.source as ProdbSource) || typeof r.access_token !== "string") {
+        send({ t: "prodb_result", id, result: { ok: false, reason: "prodb_request_invalid" } });
+        return;
+      }
+      void pingProdb(r.source as ProdbSource, r.access_token).then((result) => send({ t: "prodb_result", id, result }));
+      return;
+    }
+    void relayProdbOAuth(m.req as ProdbOAuthRequest).then((result) => send({ t: "prodb_result", id, result }));
     return;
   }
   if (m?.t === "shutdown") void shutdown(0);

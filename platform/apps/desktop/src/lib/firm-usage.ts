@@ -158,6 +158,9 @@ export function legacyNote(q: QuotaStatus): string | null {
 export function modelLabel(alias: string): string {
   if (alias === "legal/k3") return "Kimi K3（主任务）";
   if (alias === "legal/k2.6") return "Kimi K2.6（辅助步骤）";
+  // 第 77、78 批：旧云端不给 label 时也不露计费别名
+  if (alias === "kha-research") return "专业数据库检索";
+  if (alias === "kha-office") return "通用办公（PPT、文档等）";
   return alias.replace(/^legal\//, "");
 }
 

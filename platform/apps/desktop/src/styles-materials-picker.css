@@ -35,6 +35,12 @@ label.mp-doc { cursor: pointer; }
 .mp-dup { color: var(--status-info-text); }
 .mp-fail { color: var(--status-danger-text); }
 .mp-results-close .btn-link { font-size: var(--fs-xs); padding: 0; }
+/* 第 78 批：成批导入的结果多时可滚动，先给一句总数；全选 / 清空 */
+.mp-results { max-height: 240px; overflow-y: auto; }
+.mp-sum { color: var(--text-primary); font-weight: var(--fw-medium); }
+.mp-bulk { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: 0 var(--sp-3); font-size: var(--fs-caption); color: var(--text-secondary); }
+.mp-bulk-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.mp-bulk-clear { padding: 0; font-size: var(--fs-caption); }
 
 /* 事项页材料表（第 66 批 D4）：文件名下一行的“预览 · 用于 n 次任务 · 移除”；展开的任务清单；折叠的旧版本与已移除 */
 .mat-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: 2px; font-size: var(--fs-caption); white-space: nowrap; }

@@ -143,7 +143,7 @@ test("目录：进程内缺省仍是 tokens（既有用例）；给了 billing �
   const c = catalogFromConfig({});
   assert.deepEqual(c.plans.map((p) => [p.id, p.quota_unit, p.seat_quota]), [["standard", "cny", 210], ["pro", "cny", 525], ["max", "cny", 1260], ["trial", "cny", 84]]);
   assert.equal(c.migrations?.b62_billing?.status, "native", "新建的目录不走读回迁移");
-  assert.deepEqual(CNY_CATALOG.plans.find((p) => p.id === "trial")!.burst, { hours: 5, pct: 50 });
+  assert.equal(CNY_CATALOG.plans.find((p) => p.id === "trial")!.burst, null, "第 78 批：试用不再带 5 小时频率窗口");
   // 线上 607 行：输入 6,049 万（命中 5,362 万）、输出 148 万，按 v2 价
   const yuan = ((60_490_000 - 53_620_000) * 13 + 53_620_000 * 1.3 + 1_480_000 * 68) / 1e6;
   const perM = yuan / ((60_490_000 + 1_480_000) / 1e6);

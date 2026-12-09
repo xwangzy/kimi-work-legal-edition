@@ -22,7 +22,7 @@ import type { KernelDb } from "../db.ts";
 import { appendAuditEvent, type LedgerSigner } from "../ledger-signer.ts";
 import { canonicalJson, sha256B64 } from "@zr-legal/keys";
 import { errFields, slog } from "@zr-legal/safe-log";
-import { createGateAuthorizer, egressRowFromGate, startEgressGateReady, type GateHandle, type GateProbeResult } from "./gate-host.ts";
+import { createGateAuthorizer, egressRowFromGate, startEgressGateReady, type GateHandle, type GateProbeResult, type GateProdbRequest, type GateProdbResult } from "./gate-host.ts";
 import type { MatterTokenStore } from "./matter-tokens.ts";
 import type { EgressApprovalStore } from "../services/egress-approvals.ts";
 import type { FirmGovernance } from "../control-plane/governance.ts";
@@ -381,6 +381,17 @@ export class KernelGate {
       return { ok: false, reason: "gate_unavailable" };
     }
     return h.probe();
+  }
+
+  /** 专业数据库授权通道（第 78 批 D-378；不依赖任何中软上游：断网或云端未配置时也可用，只要能连到北大法宝、威科先行）。 */
+  async prodb(req: GateProdbRequest): Promise<GateProdbResult> {
+    let h: GateHandle;
+    try {
+      h = await this.ensure();
+    } catch {
+      return { ok: false, reason: "gate_unavailable" };
+    }
+    return h.prodb(req);
   }
 
   /**

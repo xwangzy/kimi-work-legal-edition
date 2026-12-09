@@ -197,7 +197,12 @@ export const DEST_LABELS: Record<string, string> = {
 };
 
 /** 第 77 批：去向按记录说明细分——专业数据库检索与联网检索同走中软检索服务（destination_kind 同为 search_service），以 note.purpose 区分。纯函数。 */
-export function destLabelOf(r: { destination_kind: string; note?: string | null }): string {
+export function destLabelOf(r: { destination_kind: string; destination_host?: string | null; note?: string | null }): string {
+  // 第 78 批：本所订阅库（purpose prodb，记为 law_source）按主机写库名——原先一律叫“法源服务”
+  if (r.destination_kind === "law_source" && r.note && r.note.includes('"prodb"')) {
+    const lib = r.destination_host === "apim-gateway.pkulaw.com" ? "北大法宝" : r.destination_host === "mcp.wkinfo.com.cn" ? "威科先行" : null;
+    if (lib) return `${lib}（本所订阅，本机直连）`;
+  }
   if (r.destination_kind === "search_service" && r.note && r.note.includes('"research"')) {
     try {
       if ((JSON.parse(r.note) as { purpose?: string }).purpose === "research") return "专业数据库（经中软检索服务、月之暗面托管智能体）";
@@ -461,3 +466,9 @@ export function clientPlaceholder(_confidentiality?: string): string {
 
 /** 第 77 批：专业数据库的显示名（与 @zr-legal/research-contract 的 SOURCE_LABELS 同一说法）。 */
 export const RESEARCH_SOURCE_LABEL: Record<string, string> = { tianyancha: "天眼查", yuandian_law: "华宇元典", pkulaw: "北大法宝", wkinfo: "威科先行", official_web: "官方网站" };
+
+/** 接着做这一轮的任务名：原任务名加“（接着做）”（12-09 走查：页头与侧栏原先是一句“接着上一轮没做完的部分……”，看不出是哪件事）；再接着做不叠加。 */
+export function resumeTitle(name: string): string {
+  const base = name.replace(/（接着做）$/, "").trim() || "任务";
+  return `${base.slice(0, 34)}（接着做）`;
+}

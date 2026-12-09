@@ -68,3 +68,11 @@ button.authz-trail-line:hover { color: var(--text-primary); }
 /* 13b：授权卡读不到数据去向时，原因与“重试”在底栏按钮左侧（吸底可见） */
 .authz-wait-note { margin-right: auto; display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-caption); color: var(--text-secondary); }
 .authz-wait-note .btn-link { padding: 0; font-size: var(--fs-caption); }
+
+/* 第 78 批：已有常用条款时授权卡收成一行；覆盖范围默认折叠 */
+.authz-compact { padding: var(--sp-2) var(--sp-3); }
+.authz-compact-line { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: var(--fs-caption); color: var(--text-secondary); line-height: 1.6; }
+.authz-compact-line b { color: var(--text-primary); font-weight: var(--fw-medium); }
+.authz-compact-line .btn-link { flex: none; padding: 0; font-size: var(--fs-caption); }
+.authz-compact-mark { flex: none; color: var(--status-success-text); }
+.authz-scope-fold > summary { cursor: pointer; font-size: var(--fs-caption); color: var(--text-secondary); padding: 4px 0; }

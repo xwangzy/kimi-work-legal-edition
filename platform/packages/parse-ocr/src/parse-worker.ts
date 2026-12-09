@@ -11,6 +11,7 @@ import { openPdf, renderPdfPage } from "./pdf-render.ts";
 import { decodeImage } from "./image-decode.ts";
 import { MockOcrEngine, PpuOcrEngine, ocrModelsAvailable, type OcrEngine, type OcrModelPaths } from "./ocr-engine.ts";
 import { ocrPageQuality, textPageQuality, unreadablePage, type PageQuality } from "./quality.ts";
+import { recognizeAnyOrientation } from "./rotate.ts";
 
 interface ParseRequest {
   id: string;
@@ -43,15 +44,15 @@ function engineFor(req: ParseRequest): OcrEngine | null {
   return null;
 }
 
-async function runOcr(engine: OcrEngine | null, bitmap: { width: number; height: number; data: Uint8Array }, pageNo: number, kind: "scanned" | "image"): Promise<PageQualityOut> {
+async function runOcr(engine: OcrEngine | null, bitmap: { width: number; height: number; data: Uint8Array }, pageNo: number, kind: "scanned" | "image", hint: 0 | 90 | 180 | 270 = 0): Promise<PageQualityOut & { degrees?: 0 | 90 | 180 | 270 }> {
   if (!engine) {
     const q = unreadablePage(pageNo, kind, "本机 OCR 未就绪（模型缺失——请运行 npm run fetch:ocr-models；不伪造文本）");
     return { ...q, text: "", rss: process.memoryUsage().rss };
   }
   try {
-    const r = await engine.recognize(bitmap);
+    const { result: r, degrees } = await recognizeAnyOrientation(engine, bitmap, hint);
     const q = ocrPageQuality(pageNo, kind, r);
-    return { ...q, text: r.text, meanScore: r.meanScore, rss: process.memoryUsage().rss };
+    return { ...q, ...(degrees ? { note: [degrees === 180 ? "整页倒置，转正后识别" : `整页横放，按旋转 ${degrees}° 识别`, q.note].filter(Boolean).join("；") } : {}), text: r.text, meanScore: r.meanScore, degrees, rss: process.memoryUsage().rss };
   } catch (e) {
     const q = unreadablePage(pageNo, kind, `OCR 识别失败：${(e as Error)?.message ?? e}`.slice(0, 200));
     return { ...q, text: "", rss: process.memoryUsage().rss };
@@ -64,6 +65,7 @@ async function parsePdf(req: ParseRequest, buf: Buffer, engine: OcrEngine | null
   const startPage = req.startPage ?? 1;
   const budget = req.ocrPageBudget ?? DEFAULT_OCR_PAGE_BUDGET;
   let ocrDone = 0;
+  let lastDegrees: 0 | 90 | 180 | 270 = 0;
   let doc: Awaited<ReturnType<typeof openPdf>> | null = null;
   try {
     if (scanned.length > 0) doc = await openPdf(buf);
@@ -82,7 +84,9 @@ async function parsePdf(req: ParseRequest, buf: Buffer, engine: OcrEngine | null
           process.exit(0);
         }
         const bitmap = await renderPdfPage(doc!, page.pageNo);
-        const out = await runOcr(engine, bitmap, page.pageNo, "scanned");
+        const { degrees, ...out } = await runOcr(engine, bitmap, page.pageNo, "scanned", lastDegrees);
+        // 认得清楚的页记下角度，下一页先按它认（整份倒置或横放的扫描件）
+        if ((out.meanScore ?? 0) >= 0.85) lastDegrees = degrees ?? 0;
         ocrDone += 1;
         send({ id: req.id, t: "page", ...out });
       }
@@ -95,7 +99,7 @@ async function parsePdf(req: ParseRequest, buf: Buffer, engine: OcrEngine | null
 
 async function parseImage(req: ParseRequest, buf: Buffer, engine: OcrEngine | null): Promise<void> {
   const bitmap = await decodeImage(buf);
-  const out = await runOcr(engine, bitmap, 1, "image");
+  const { degrees: _d, ...out } = await runOcr(engine, bitmap, 1, "image");
   send({ id: req.id, t: "page", ...out });
   send({ id: req.id, t: "done", pageCount: 1, peakRss: process.memoryUsage().rss });
 }

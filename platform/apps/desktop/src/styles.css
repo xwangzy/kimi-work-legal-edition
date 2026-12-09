@@ -749,6 +749,7 @@ dl.cc-body dd { margin: 0; word-break: break-word; }
 .reconcile-card, .retry-card { margin: 12px 0; }
 .reconcile-card { border-left: 3px solid var(--status-warning-solid); }
 .retry-card { border-left: 3px solid var(--risk-high); }
+.done-issue .card-actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .reconcile-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border-subtle); }
 .reconcile-actions { display: flex; gap: 8px; flex-shrink: 0; }
 

@@ -18,7 +18,7 @@ import { Icon } from "../components/Icons.tsx";
 import { Markdown, tokens as renderTokens } from "../components/Markdown.tsx";
 import { PreviewError, SafePreview } from "../components/SafePreview.tsx";
 import { ReviewWorkbench } from "../components/ReviewWorkbench.tsx";
-import { ARTIFACT_STATUS_LABELS, CITE_STATE_LABELS, fileListName, EFFECTIVENESS_LABELS, fmtShortTime, fmtTime, jurisdictionLabel, MODE_LABELS, RUN_STATUS_LABELS, runName, stanceLabel, stepTime, stripMarkdownInline, TERMINAL_STATUSES } from "../lib/labels.ts";
+import { ARTIFACT_STATUS_LABELS, CITE_STATE_LABELS, fileListName, EFFECTIVENESS_LABELS, fmtShortTime, fmtTime, jurisdictionLabel, MODE_LABELS, RUN_STATUS_LABELS, resumeTitle, runName, stanceLabel, stepTime, stripMarkdownInline, TERMINAL_STATUSES, TOKEN_CATEGORY_LABELS } from "../lib/labels.ts";
 import { cutKeepingTokens, forgetRestored, restoredPlain, restoreTokens } from "../lib/tokens.ts";
 import { leadWithAmount, spaceDigitsCjk, summaryClip } from "../lib/summary-clip.ts";
 import { followUpMaterialsText, nextScenarios, scenarioOfRun, type BusinessLine } from "../lib/scenarios.ts";
@@ -92,6 +92,9 @@ function homeLine(): BusinessLine | null {
 function downloadLabel(filename: string): string {
   return downloadPlan(filename).label;
 }
+
+/** “接着做”这一轮任务的说明（第 78 批；内核另在前面加固定的续跑指示）。 */
+const RESUME_GOAL = "接着上一轮没做完的部分继续做，做完照原任务交出文书";
 
 export function RunView({ runId, matterId }: { runId: string; matterId: string }) {
   const [events, setEvents] = useState<RunEvent[]>([]);
@@ -517,6 +520,31 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
     ...toolFacts,
     exitMode,
   });
+  // 第 78 批（脱敏可感知、低打扰）：页头一枚胶囊“发给 AI 前已换代号 N 处”，随进展刷新（每 5 条事件一次），点开即“数据去向”逐条记录
+  const [privacy, setPrivacy] = useState<{ requests: number; tokens: number; blocked: number; cats: string[] } | null>(null);
+  const privacyTick = Math.floor(events.length / 5);
+  useEffect(() => {
+    let alive = true;
+    api
+      .egressSummary(runId)
+      .then((s) => {
+        if (alive)
+          setPrivacy({
+            requests: s.model.requests,
+            tokens: Object.values(s.model.tokens_present).reduce((a, b) => a + b, 0),
+            blocked: s.blocked.length,
+            // 12-09 走查：累计“处”数按每次发送重复计（8 次请求 551 处），像是 551 个人——胶囊写换了哪几类，累计数放悬停里说明
+            cats: Object.entries(s.model.tokens_present)
+              .filter(([, n]) => n > 0)
+              .sort((a, b) => b[1] - a[1])
+              .map(([k]) => TOKEN_CATEGORY_LABELS[k] ?? k),
+          });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [runId, privacyTick, terminal]);
   const citationEvent = useMemo(() => [...events].reverse().find((e) => e.type === "citations.verified"), [events]);
   const paneCollapsed = rightCollapsed({ artifactsLoaded, artifactCount: artifacts.length, hasRisk: !!risk, hasCitations: !!citationEvent, userExpanded: paneOpened });
   const inputDocs = useMemo(() => {
@@ -573,6 +601,33 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       const cur = await api.getRun(runId);
       await api.retryRun(runId, cur.run.status_version);
       await refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+      setRetryBusyRun(busyRunOfError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * 第 78 批“接着做”（断点续跑）：卡住、超时或中途失败的 Agent 任务，在原会话上从停下的地方继续（已读的材料、工作清单、已交出的文件都在），
+   * 不从头重跑。材料范围与方法沿用原任务（内核同样强制），数据去向与原任务相同，所以一键发起，不再弹确认。
+   */
+  const resume = async () => {
+    setBusy(true);
+    setErr("");
+    setRetryBusyRun(null);
+    try {
+      const docs: string[] = Array.isArray(run?.input_snapshot?.document_version_ids) ? run.input_snapshot.document_version_ids : [];
+      const est = await api.estimate(matterId, { scenario: "a1.agent_task", document_version_ids: docs, goal: RESUME_GOAL });
+      const dw = est.data_where ?? { start_blocked: false };
+      if (dw.start_blocked) {
+        setErr(String(dw.warning ?? "现在不能接着做"));
+        if (dw.block_kind === "busy" && typeof dw.busy_run_id === "string") setRetryBusyRun(dw.busy_run_id);
+        return;
+      }
+      const r = await api.startRun(matterId, { estimate_id: est.estimate_id, idempotency_key: `${runId}-resume-${Date.now()}`, goal: RESUME_GOAL, title: resumeTitle(runTitle(run)), plan_first: false, followup_of: runId, resume: true });
+      nav(`/run/${r.run_id}/${matterId}`);
     } catch (e) {
       setErr((e as Error).message);
       setRetryBusyRun(busyRunOfError(e));
@@ -855,6 +910,9 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   // 哪里出了问题 / 还剩什么没做（V18 A1 #3）：部分完成、失败、取消、超时时放在结果区上方；没完成的那一步与说明露在外面，过程照样收起
   const issues = doneLayout && status !== "succeeded" ? problemSteps(allSteps) : [];
   const issueTitle: Record<string, string> = { partial: "部分完成：还有没做完的地方", failed: "任务未完成", cancelled: "任务已取消", timed_out: "任务超过时限，没有做完", expired: "任务已过期，没有做完" };
+  // 12-09 走查：能“接着做”时，内核失败说明里的“点‘重新运行’”改说“接着做”（主按钮是接着做，不再让律师从头来）
+  const canResume = (status === "failed" || status === "timed_out" || status === "expired") && run?.scenario === "a1.agent_task" && unresolved.length === 0 && !foreign;
+  const hint = (t: string) => (canResume ? t.replace(/点“重新运行”/g, "点“接着做”从停下的地方继续（不行再“重新运行”）") : t);
   const issueEl = doneLayout && status !== "succeeded" && issueTitle[status] && !(status === "failed" && unresolved.length > 0) && (
     <div className={`card done-issue${status === "partial" ? " done-issue-partial" : " retry-card"}`} role="status">
       <div className="title">{issueTitle[status]}</div>
@@ -862,20 +920,27 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
         <ul className="done-issue-list">
           {issues.map((s) => (
             <li key={s.key}>
-              <span>{s.title}</span>
-              {s.detail && !(foreign && /重新运行|导出诊断/.test(s.detail)) && <div className="muted">{renderTokens(s.detail, tokenMap)}</div>}
+              <span>{hint(s.title)}</span>
+              {s.detail && !(foreign && /重新运行|导出诊断/.test(s.detail)) && <div className="muted">{renderTokens(hint(s.detail), tokenMap)}</div>}
             </li>
           ))}
         </ul>
       )}
       {/* 第 74 批（客户端设计评分 P20）：同事电脑上发起的任务——失败说明里“点重新运行 / 导出诊断”是发起那台电脑上的操作，这里如实指向那台电脑 */}
       {foreign && status === "failed" && <p className="muted">{`这个任务是在${foreignWhere}上发起的：要重新运行或导出诊断信息，请在${foreignWhere}上操作。`}</p>}
-      {run?.terminal_reason && !foreign && !issues.some((s) => s.title === String(run.terminal_reason) || s.detail === String(run.terminal_reason)) && <p className="muted">{String(run.terminal_reason)}</p>}
-      {status === "failed" && run && !foreign && (
+      {run?.terminal_reason && !foreign && !issues.some((s) => s.title === String(run.terminal_reason) || s.detail === String(run.terminal_reason)) && <p className="muted">{hint(String(run.terminal_reason))}</p>}
+      {(status === "failed" || status === "timed_out" || status === "expired") && run && !foreign && (
         <div className="card-actions">
-          <button className="btn-primary" disabled={busy} onClick={() => void retry()}>
-            重新运行
-          </button>
+          {run.scenario === "a1.agent_task" && unresolved.length === 0 && (
+            <button className="btn-primary" disabled={busy} onClick={() => void resume()} title="在原来的对话上从停下的地方继续：已读的材料、已交出的文件都保留，不从头重做">
+              接着做
+            </button>
+          )}
+          {status === "failed" && (
+            <button className={run.scenario === "a1.agent_task" && unresolved.length === 0 ? "btn-ghost" : "btn-primary"} disabled={busy} onClick={() => void retry()}>
+              重新运行
+            </button>
+          )}
           {retryBusyRun && (
             <button className="btn-ghost" onClick={() => nav(`/run/${retryBusyRun}/${matterId}`)}>
               查看进行中的任务
@@ -1019,7 +1084,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   const nextCards = (status === "succeeded" || status === "partial") && (matter?.lifecycle ?? "active") === "active" ? nextScenarios(scenarioOfRun(run, homeLine())) : [];
   const nextEl = nextCards.length > 0 && (
     <div className="next-steps">
-      <span className="muted">接着做：</span>
+      <span className="muted">下一步可做：</span>
       {nextCards.map((c) => (
         <button key={c.id} className="pill pill-link" onClick={() => nav(`/start/${c.id}/${matterId}`)}>
           {c.title} →
@@ -1101,6 +1166,20 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                 (terminal || status.startsWith("waiting") || badges.length === 0) && <span className={`pill ${terminal ? (status === "succeeded" ? "pill-green" : "pill-gray") : status.startsWith("waiting") ? "pill-orange" : "pill-blue"}`}>{foreign && status.startsWith("waiting") ? `等${run?.on_my_other_device ? "你在另一台电脑上" : (typeof run?.by_name === "string" && run.by_name ? run.by_name : "同事")}确认` : RUN_STATUS_LABELS[status] ?? status}</span>
               )}
               {!status.startsWith("waiting") && badges.map((b) => <span key={b.label} className={`pill pill-${b.tone}`} title={b.title}>{b.label}</span>)}
+              {privacy && privacy.requests > 0 && (
+                <button
+                  type="button"
+                  className="pill pill-gray pill-privacy"
+                  title={`发给 AI 的 ${privacy.requests} 次请求里，${privacy.cats.length > 0 ? privacy.cats.join("、") : "姓名、证件号、账号、联系方式"}在发出前换成了代号（共 ${privacy.tokens.toLocaleString()} 处，同一个名字每次发送都计一次）；真名只在这台电脑上还原。${privacy.blocked > 0 ? `另有 ${privacy.blocked} 次在发出前被拦下。` : ""}点开看逐条记录。`}
+                  onClick={() => {
+                    tabTouched.current = true;
+                    setTab("egress");
+                    setPaneOpened(true);
+                  }}
+                >
+                  <Icon.lock /> {privacy.tokens > 0 ? `发给 AI 前已换代号：${privacy.cats.slice(0, 3).join("、")}${privacy.cats.length > 3 ? "等" : ""}` : "发给 AI 的内容未含当事人信息"}
+                </button>
+              )}
               {/* 原左栏“在哪里处理”每个任务都一样，收成一枚胶囊（Z3 #29） */}
               <span className="pill pill-gray" title="原件不会被修改；结果都是草稿，须律师复核">原件不改 · 结果是草稿</span>
               {/* 材料入口（UIUX 增量评审 N-1；第 20 批起各种宽度都用两栏，不再有左栏） */}
@@ -1290,6 +1369,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                   <MaterialPicker
                     compact
                     matterTitle={matter?.title ?? "本事项"}
+                    matterId={matterId}
                     documents={extraDocs}
                     selected={followAdd}
                     disabled={busy}

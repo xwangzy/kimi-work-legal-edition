@@ -53,7 +53,7 @@ export interface Catalog {
    * 状态迁移记录（第 62 批起）：键为迁移编号。缺 b62_billing = 第 62 批之前写下的状态（读回时迁移一次）；
    * status：native（第 62 批起新建的状态，无需迁移）、applied（已迁移，带原值可还原）、reverted（已还原，不再自动迁移）。
    */
-  migrations?: { b62_billing?: B62MigrationRecord; b74_plan_notes?: PlanNotesMigrationRecord };
+  migrations?: { b62_billing?: B62MigrationRecord; b74_plan_notes?: PlanNotesMigrationRecord; b78_trial_burst?: TrialBurstMigrationRecord };
 }
 
 /**
@@ -64,6 +64,16 @@ export interface PlanNotesMigrationRecord {
   status: "applied";
   at: string;
   plans: { id: string; from: string; to: string }[];
+}
+
+/**
+ * 第 78 批：试用套餐取消“5 小时频率窗口”（律师反馈“连做几份 PPT 就进入冷静期”）的启动迁移记录（server.ts runB78TrialBurst）。只做一次。
+ * plans = 去掉窗口的档（id、原窗口 from）；运营改过窗口（不是代码缺省的 5 小时 / 50%）的不动。要恢复可照 from 在控制台“套餐”填回。
+ */
+export interface TrialBurstMigrationRecord {
+  status: "applied";
+  at: string;
+  plans: { id: string; from: { hours: number; pct: number } }[];
 }
 
 /** 第 62 批“额度改按金额”迁移的记录（原值留存，可还原；见 server.ts runB62Migration / revertB62Migration）。 */
@@ -136,7 +146,7 @@ export const CNY_CATALOG: Catalog = {
     plan({ id: "standard", label: "标准", note: "每席位每月 210 元额度（按价目计），审合同（含修订稿）约 5～9 单，问答可用上千次", quota_unit: "cny", seat_quota: 210, origin: "default" }),
     plan({ id: "pro", label: "专业", note: "每席位每月 525 元额度（按价目计），审合同（含修订稿）约 14～23 单，问答可用数千次", quota_unit: "cny", seat_quota: 525, origin: "default" }),
     plan({ id: "max", label: "旗舰", note: "每席位每月 1,260 元额度（按价目计），审合同（含修订稿）约 34～55 单，问答可用上万次", quota_unit: "cny", seat_quota: 1260, origin: "default" }),
-    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 2～3 单，问答可用数百次", quota_unit: "cny", seat_quota: 84, burst: { hours: 5, pct: 50 }, device_limit: 2, origin: "default" }),
+    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，84 元额度（按价目计），审合同（含修订稿）约 2～3 单，问答可用数百次", quota_unit: "cny", seat_quota: 84, device_limit: 2, origin: "default" }),
   ],
   default_plan: "standard",
   settings: { registration: "open", trial_plan: "trial", trial_days: 14, trial_seats: 1, default_device_limit: 2 },
@@ -147,7 +157,7 @@ export const DEFAULT_CATALOG: Catalog = {
     plan({ id: "standard", label: "标准", note: "每席位每月 5,000 万 token，审合同（含修订稿）约 5～9 单，问答可用上千次", quota_unit: "tokens", seat_quota: 50_000_000, origin: "default" }),
     plan({ id: "pro", label: "专业", note: "每席位每月 1.25 亿 token，审合同（含修订稿）约 14～23 单，问答可用数千次", quota_unit: "tokens", seat_quota: 125_000_000, origin: "default" }),
     plan({ id: "max", label: "旗舰", note: "每席位每月 3 亿 token，审合同（含修订稿）约 34～55 单，问答可用上万次", quota_unit: "tokens", seat_quota: 300_000_000, origin: "default" }),
-    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 2～3 单，问答可用数百次", quota_unit: "tokens", seat_quota: 20_000_000, burst: { hours: 5, pct: 50 }, device_limit: 2, origin: "default" }),
+    plan({ id: "trial", label: "试用", note: "自助注册试用 14 天，2,000 万 token，审合同（含修订稿）约 2～3 单，问答可用数百次", quota_unit: "tokens", seat_quota: 20_000_000, device_limit: 2, origin: "default" }),
   ],
   default_plan: "standard",
   settings: { registration: "open", trial_plan: "trial", trial_days: 14, trial_seats: 1, default_device_limit: 2, phone_required: false },
@@ -320,6 +330,17 @@ export function planNoteUpdates(c: Catalog): { id: string; from: string; to: str
     out.push({ id: p.id, from: p.note, to: cur.note });
   }
   return out;
+}
+
+/**
+ * 第 78 批：试用套餐的代码缺省窗口（5 小时 / 50%）。试用总额度本身就是上限，窗口只会在额度还剩一半时把律师挡在门外——
+ * PPT 一单预占约 15.8 元、窗口 42 元，连发两三单就“暂停到 HH:mm”（律师称“冷静期”）。新目录不再带；已存目录由启动迁移去掉（只动仍是缺省值的）。
+ */
+export const LEGACY_TRIAL_BURST = Object.freeze({ hours: 5, pct: 50 });
+/** 仍带代码缺省窗口的试用档（运营改过窗口的不算）。纯函数。 */
+export function trialBurstUpdates(c: Catalog): { id: string; from: { hours: number; pct: number } }[] {
+  const ids = new Set([c.settings?.trial_plan, "trial"].filter((x): x is string => typeof x === "string"));
+  return c.plans.filter((p) => ids.has(p.id) && p.burst && p.burst.hours === LEGACY_TRIAL_BURST.hours && p.burst.pct === LEGACY_TRIAL_BURST.pct).map((p) => ({ id: p.id, from: { ...p.burst! } }));
 }
 
 export function migrateCatalog(raw: unknown, fallback: Catalog): Catalog {

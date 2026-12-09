@@ -37,7 +37,8 @@ test("事项里的“客户授权”一句话：不上云优先；齐备时写�
 
 test("开始前确认：只有 block_kind=consent 才出补记卡（L3b、不使用模型等 policy 不问同意）；新建事项不再有三选一卡片", () => {
   const sheet = src("components/RunSheet.tsx");
-  assert.match(sheet, /const consentBlocked = blocked && estimate\.data_where\?\.block_kind === "consent";/);
+  // 第 78 批：清单旧时律师可选“按新清单重新记录”（optReconfirm）——同一张补记卡；policy 拦截仍不问同意
+  assert.match(sheet, /const consentBlocked = \(blocked && estimate\.data_where\?\.block_kind === "consent"\) \|\| \(optReconfirm && !!externalNotice\);/);
   assert.doesNotMatch(sheet, /\?\? "consent"\) === "consent"/, "缺省不再按“去记录同意”处理");
   // 第 51 批（D-216）：补记改为逐案记录依据类型与出处（不再是一句“已取得客户同意”）
   // D-225：逐项记录路径同样带依据类型与出处

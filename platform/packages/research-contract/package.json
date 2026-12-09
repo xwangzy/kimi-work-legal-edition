@@ -3,8 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "专业数据库检索契约（第 77 批，D-374）：律师端内核、出站闸门与云端检索代理共用的请求/结果结构、校验、检索模板与计价常数；无依赖",
+  "description": "专业数据库检索契约（第 77 批，D-374）：律师端内核、出站闸门与云端检索代理共用的请求/结果结构、校验、检索模板与计价常数；无依赖；./prodb 为律所自有订阅专业数据库（北大法宝、威科先行官方 MCP，第 78 批 D-378）；./office 为通用办公（第 78 批 D-379）",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./prodb": "./src/prodb.ts",
+    "./office": "./src/office.ts"
   }
 }

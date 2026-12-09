@@ -121,6 +121,8 @@ interface TaskState {
   liveText?: string | undefined;
   /** 过程快照（K7-P：工作清单、子任务、后台任务、上下文整理、方法模板、模型重试；内存）。 */
   progress?: RunProgressView | null;
+  /** 最近一次收到宿主关于本任务的任何消息的时刻（第 78 批停滞兜底）。 */
+  lastActivityAt?: number;
   error: string | null;
   reason: string | null;
   artifacts: AgentArtifact[];
@@ -212,19 +214,26 @@ export function createKapAgentClient(opts: KapAgentOptions): KapAgentClient {
     }
     if (msg?.t === "event") {
       const task = taskByRun.get(String(msg.run_id));
+      if (task) task.lastActivityAt = Date.now();
       if (task) onRunEvent(task, msg.event);
       return;
     }
     if (msg?.t === "text") {
       // 流式文字：只保留最新一份（内存，不落库）；任务结束后由最终答复取代
       const task = taskByRun.get(String(msg.run_id));
-      if (task && (task.status === "running" || task.status === "starting") && typeof msg.text === "string") task.liveText = msg.text.slice(-4_000);
+      if (task && (task.status === "running" || task.status === "starting") && typeof msg.text === "string") {
+        task.liveText = msg.text.slice(-4_000);
+        task.lastActivityAt = Date.now();
+      }
       return;
     }
     if (msg?.t === "progress") {
       // 过程快照：按白名单重建、只保留最新一份（内存，不落库）
       const task = taskByRun.get(String(msg.run_id));
-      if (task && (task.status === "running" || task.status === "starting")) task.progress = sanitizeProgress(msg.progress);
+      if (task && (task.status === "running" || task.status === "starting")) {
+        task.progress = sanitizeProgress(msg.progress);
+        task.lastActivityAt = Date.now();
+      }
       return;
     }
     if (msg?.t === "kcall") {
@@ -422,7 +431,7 @@ export function createKapAgentClient(opts: KapAgentOptions): KapAgentClient {
     task.liveText = undefined;
     task.reason = (e.payload.reason as string | null) ?? null;
     // 宿主按工作时限或总时长收尾时报 failed + 原因：内核按原因记为超时（与内核兜底一致；复核 S5-B08）
-    task.status = terminal === "failed" && (task.reason === "run_deadline_exceeded" || task.reason === "run_wall_deadline_exceeded") ? "timed_out" : terminal;
+    task.status = terminal === "failed" && (task.reason === "run_deadline_exceeded" || task.reason === "run_wall_deadline_exceeded" || task.reason === "run_stalled") ? "timed_out" : terminal;
     // 宿主报的错误可能是对象（{code, message}）：取文字，不写成“[object Object]”（第 28 批模型不可用演练）
     const err = e.payload.error;
     const errText = err && typeof err === "object" ? String((err as { message?: unknown; code?: unknown }).message ?? (err as { code?: unknown }).code ?? "") : err == null ? "" : String(err);
@@ -512,6 +521,7 @@ export function createKapAgentClient(opts: KapAgentOptions): KapAgentClient {
         release();
         throw e;
       }
+      task.lastActivityAt = Date.now();
       tasks.set(taskId, task);
       taskByRun.set(id.rid, task);
       try {
@@ -538,6 +548,8 @@ export function createKapAgentClient(opts: KapAgentOptions): KapAgentClient {
               ...(req.timeout_ms ? { time_limit_ms: req.timeout_ms } : {}),
               // 总时长上限随内核配置（宿主另加宽限，让内核先判“过期”；复核 B 第二次复核遗留）
               ...(req.wall_ms ? { wall_limit_ms: req.wall_ms } : {}),
+              // 停滞判定（第 78 批）：取代固定工作时限——不在等律师、连续这么久没有任何进展才判“卡住”
+              ...(req.stall_ms ? { stall_ms: req.stall_ms } : {}),
               // 追问：在上一次运行的会话上继续（会话编号由内核按任务记录给出）
               ...(req.continue_session_id ? { continue_session_id: req.continue_session_id } : {}),
               // 第 66 批：任务所选模型（内核发起时已按云端目录核过；追问、修改轮沿用任务记录里的同一个）
@@ -585,6 +597,7 @@ export function createKapAgentClient(opts: KapAgentOptions): KapAgentClient {
         error: t.error,
         reason: t.reason,
         artifacts: t.artifacts,
+        ...(t.lastActivityAt ? { last_activity_at: t.lastActivityAt } : {}),
       };
     },
     async cancel(id, taskId, reason) {

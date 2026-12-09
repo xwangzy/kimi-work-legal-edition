@@ -33,8 +33,10 @@ import {
   type ResearchSource,
 } from "@zr-legal/research-contract";
 import { KhaError, type KhaArtifact, type KhaEvent, type KhaSession } from "./kha-client.ts";
+import { createOfficeJobs, type OfficeKhaApi } from "./office.ts";
 
 export { KhaClient, KhaError } from "./kha-client.ts";
+export { createOfficeJobs, lastAgentReply } from "./office.ts";
 
 /** 托管 Agent 的最小接口（KhaClient 实现；用例里可换成录好的回放）。 */
 export interface KhaApi {
@@ -52,7 +54,8 @@ export interface KhaApi {
 /** 控制面额度与用量账本（服务间凭据）。 */
 export interface ResearchLedger {
   /** 领租约并取这家律所的检索开通情况。抛 ResearchDenied 表示不放行。 */
-  lease(i: { tid: string; sid: string; holder: string; estimate: { input: number; output: number; fee_micro: number } }): Promise<{ lease_id: string | null; sources: ResearchSource[]; price_version: number | null }>;
+  /** kind 缺省 research；第 78 批通用办公为 office（控制面按本所是否开通通用办公放行，计费别名 kha-office）。 */
+  lease(i: { tid: string; sid: string; holder: string; kind?: "research" | "office"; estimate: { input: number; cached?: number; output: number; fee_micro: number } }): Promise<{ lease_id: string | null; sources: ResearchSource[]; price_version: number | null }>;
   settle(i: { tid: string; lease_id: string | null; holder: string; record: Record<string, unknown> }): Promise<void>;
 }
 
@@ -95,8 +98,8 @@ export function httpResearchLedger(o: { baseUrl: string; serviceSecret: string; 
   };
   return {
     async lease(i) {
-      const r = await call("/v1/quota/lease", { tid: i.tid, sid: i.sid, holder: i.holder, need_estimate: { kind: "research", input: i.estimate.input, output: i.estimate.output, fee_micro: i.estimate.fee_micro }, ttl_ms: 30 * 60_000 });
-      if (r.status !== 200) throw new ResearchDenied(r.status === 402 ? 402 : r.status === 403 ? 403 : 503, String(r.json?.error?.code ?? `quota_${r.status}`), String(r.json?.error?.message ?? "额度服务拒绝了这次检索"));
+      const r = await call("/v1/quota/lease", { tid: i.tid, sid: i.sid, holder: i.holder, need_estimate: { kind: i.kind ?? "research", input: i.estimate.input, ...(i.estimate.cached ? { cached: i.estimate.cached } : {}), output: i.estimate.output, fee_micro: i.estimate.fee_micro }, ttl_ms: 30 * 60_000 });
+      if (r.status !== 200) throw new ResearchDenied(r.status === 402 ? 402 : r.status === 403 ? 403 : 503, String(r.json?.error?.code ?? `quota_${r.status}`), String(r.json?.error?.message ?? (i.kind === "office" ? "额度服务拒绝了这次办公任务" : "额度服务拒绝了这次检索")));
       const sources = Array.isArray(r.json?.research?.sources) ? (r.json.research.sources as ResearchSource[]) : [];
       return { lease_id: typeof r.json.lease_id === "string" ? r.json.lease_id : null, sources, price_version: typeof r.json.price_version === "number" ? r.json.price_version : null };
     },
@@ -185,6 +188,11 @@ export interface ResearchServiceOptions {
   meter?: (r: ResearchMeterRecord) => void;
   accessLog?: (r: ResearchAccessRecord) => void;
   now?: () => number;
+  /**
+   * 第 78 批（D-379）：通用办公（/v1/office/jobs）。托管智能体 kwl-office 的编号与任务目录（缺省 <dir>/office）；
+   * 不给即不提供办公路由（404）。托管接口须实现附件上传与会话文件系统读取。
+   */
+  office?: { agentId: string; kha?: OfficeKhaApi; dir?: string; turnTimeoutMs?: number; idleCloseMs?: number };
 }
 
 const MAX_FILES = 40;
@@ -416,7 +424,23 @@ export function createResearchService(o: ResearchServiceOptions) {
       ticking = false;
     }
   };
-  const timer = setInterval(() => void tick(), pollMs);
+  const office = o.office
+    ? createOfficeJobs({
+        kha: o.office.kha ?? (o.kha as unknown as OfficeKhaApi),
+        agentId: o.office.agentId,
+        environmentId: o.environmentId,
+        dir: o.office.dir ?? join(o.dir, "office"),
+        ledger: o.ledger ? { lease: (i) => o.ledger!.lease(i), settle: (i) => o.ledger!.settle(i) } : null,
+        holder,
+        now,
+        ...(o.office.turnTimeoutMs ? { turnTimeoutMs: o.office.turnTimeoutMs } : {}),
+        ...(o.office.idleCloseMs ? { idleCloseMs: o.office.idleCloseMs } : {}),
+      })
+    : null;
+  const timer = setInterval(() => {
+    void tick();
+    void office?.tick();
+  }, pollMs);
   timer.unref();
 
   const view = (j: JobRecord, full: boolean) => ({
@@ -433,7 +457,7 @@ export function createResearchService(o: ResearchServiceOptions) {
   const server: Server = createServer((req, res) => {
     if (o.accessLog) {
       const at = iso();
-      const path = new URL(req.url ?? "/", "http://s").pathname.replace(/rj_[0-9a-f]{32}/, "rj_*").slice(0, 200);
+      const path = new URL(req.url ?? "/", "http://s").pathname.replace(/rj_[0-9a-f]{32}/, "rj_*").replace(/oj_[0-9a-f]{32}/, "oj_*").slice(0, 200);
       const rid = req.headers["x-kwl-request-id"];
       const clientRequestId = typeof rid === "string" && /^[A-Za-z0-9_-]{1,96}$/.test(rid) ? rid : null;
       res.once("close", () => o.accessLog!({ at, method: String(req.method ?? ""), path, status: res.statusCode, clientRequestId }));
@@ -569,6 +593,7 @@ export function createResearchService(o: ResearchServiceOptions) {
         }
         return send(405, { error: { code: "method_not_allowed", message: "只允许 GET / DELETE" } });
       }
+      if (office && p.startsWith("/v1/office/") && (await office.handle(req, res, seat, p, send))) return;
       return send(404, { error: { code: "not_found", message: "没有这条路由" } });
     })().catch(() => {
       if (!res.headersSent) send(500, { error: { code: "research_error", message: "检索服务错误" } });
@@ -578,7 +603,10 @@ export function createResearchService(o: ResearchServiceOptions) {
   return {
     server,
     tick,
-    metrics: () => ({ ...metrics, running: [...jobs.values()].filter((j) => j.status === "running").length, stored: jobs.size }),
+    metrics: () => ({ ...metrics, running: [...jobs.values()].filter((j) => j.status === "running").length, stored: jobs.size, ...(office ? { office: office.metrics() } : {}) }),
+    /** 第 78 批：办公任务的一轮轮询（用例）。 */
+    officeTick: () => office?.tick() ?? Promise.resolve(),
+    hasOffice: (id: string) => office?.has(id) ?? false,
     /** 用例与运维：任务目录是否存在这个任务。 */
     has: (id: string) => jobs.has(id) && existsSync(fileOf(id)),
   };

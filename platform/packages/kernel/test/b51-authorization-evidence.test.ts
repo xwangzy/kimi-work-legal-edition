@@ -26,9 +26,10 @@ after(async () => {
 const evidenceOf = (m: { basis_source: unknown; basis_ref: unknown; basis_notice_version: unknown }) => [m.basis_source, m.basis_ref, m.basis_notice_version];
 
 test("常量与设置视图：次处理者清单随 ai_authorization.get 返回；新列团队同步与 basis_source 同口径（不在本机专属列）", async () => {
-  assert.equal(AI_SUBPROCESSORS.version, "sp-2026-11");
-  assert.deepEqual(AI_SUBPROCESSORS.items.map((i) => i.name), ["中软国际", "月之暗面"]);
-  assert.equal(AI_NOTICE_VERSION, "notice-2026-11");
+  // 第 78 批：清单换为 sp-2026-12，列入托管智能体、天眼查、华宇元典与本所自有订阅库
+  assert.equal(AI_SUBPROCESSORS.version, "sp-2026-12");
+  assert.deepEqual(AI_SUBPROCESSORS.items.map((i) => i.name), ["中软国际", "月之暗面", "月之暗面（托管智能体 KHA）", "天眼查", "华宇元典", "北大法宝、威科先行（本所自有订阅）"]);
+  assert.equal(AI_NOTICE_VERSION, "notice-2026-12");
   const view = await tk.inv("ai_authorization.get", {});
   assert.deepEqual(view, { engagement_terms: false, default_ref: null, updated_at: null, subprocessors: AI_SUBPROCESSORS });
   for (const c of ["basis_source", "basis_ref", "basis_notice_version"]) assert.ok(!(DEVICE_LOCAL_COLUMNS.matters ?? []).includes(c), c);

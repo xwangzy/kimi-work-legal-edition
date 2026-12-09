@@ -50,6 +50,7 @@ import { Icon } from "../components/Icons.tsx";
 import { ConnectionCheck, ConnectionResult } from "../components/ConnectionCheck.tsx";
 import { BusyLabel, KimiPulse } from "../components/Loading.tsx";
 import { connectionReport } from "../lib/connection-check.ts";
+import { ProDatabases } from "../components/ProDatabases.tsx";
 import { supportChecks, supportSummary } from "../lib/support-status.ts";
 
 /**
@@ -61,6 +62,7 @@ export const SETTINGS_TAB_LABELS: Record<Exclude<SettingsTab, "admin" | "team">,
   writing: "文书与写作",
   account: "账号",
   usage: "套餐与用量",
+  databases: "专业数据库",
   backup: "备份与安全",
   visibility: "数据去向",
 };
@@ -75,7 +77,9 @@ export function ConnectionsPage({ tab }: { tab: SettingsTab }) {
   const [recovery, setRecovery] = useState<any>(null);
   const [unresolved, setUnresolved] = useState<any[]>([]);
   const [err, setErr] = useState("");
+  const [platformDbs, setPlatformDbs] = useState<string[] | null>(null);
   const load = () => {
+    api.quotaStatus().then((q) => setPlatformDbs(q.mode === "control_plane" ? (q.research?.sources ?? []) : null)).catch(() => setPlatformDbs(null));
     api.kernelStatus().then(setStatus).catch((e) => setErr(e.message));
     api.capabilities().then(setCaps).catch(() => setCaps(null));
     api.lawdbStatus().then(setLawdb).catch((e) => setLawdb({ error: e.message }));
@@ -123,6 +127,8 @@ export function ConnectionsPage({ tab }: { tab: SettingsTab }) {
           ))}
         {/* 套餐与用量（第 66 批 V40 P0-5；第 68 批）：只给当前登录者本人的用量；团队用量与上限在云端控制台，管理员在页底看到一句提示 */}
         {tab === "usage" && <PersonalUsage admin={isAdmin} />}
+        {/* 第 78 批（D-378）：专业数据库——本所订阅（北大法宝、威科先行）由律师本人授权连接；平台数据库（天眼查、华宇元典）看开通情况 */}
+        {tab === "databases" && <ProDatabases platformSources={platformDbs} />}
         {tab === "backup" && (
           <BackupTab caps={caps} gate={gate} support={f.supportInBackup ? <DiagnosticsTab caps={caps} gate={gate} devices={devices} unresolved={unresolved} onReconciled={load} im={im} recovery={recovery} /> : null} supportOpen={unresolved.length > 0} />
         )}
@@ -324,6 +330,11 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
   // 产品评分第二轮（13b）：团队空间里同事名单彼此可见的范围如实写（姓名、角色、是否已分配 AI 使用名额；不含邮箱、手机号）
   const ws = useWorkspace();
   const inTeam = ws.kind === "team";
+  // 第 78 批（12-09 走查）：去向说明补上专业数据库与通用办公——授权条款已把它们列为次处理者，这一页原先只画了“这台电脑 → 中软 → Kimi 模型”
+  const [platformDbs, setPlatformDbs] = useState<string[]>([]);
+  useEffect(() => {
+    api.quotaStatus().then((q) => setPlatformDbs(q.mode === "control_plane" ? (q.research?.sources ?? []) : [])).catch(() => setPlatformDbs([]));
+  }, []);
   useEffect(() => {
     api.exampleRequest().then(setExample).catch(() => setExample(null));
     // 本机经中继收发过：律所关闭开关后，已保存在中软的密文仍在（复核 S11B-10）
@@ -390,6 +401,9 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
   ];
   // 其他会联网的功能（只列已启用的）：不经中软的直连，与经中软保存少量记录的
   const others: { name: string; line: string }[] = [
+    { name: "本所订阅的专业数据库", line: "北大法宝、威科先行由你本人授权连接后，检索词由这台电脑直接发往该数据库，不经中软；只写一般性法律问题，不带当事人名称" },
+    ...(platformDbs.length > 0 ? [{ name: "平台数据库", line: `${platformDbs.map((s) => RESEARCH_SOURCE_LABEL[s] ?? s).join("、")}：每次你在确认卡上同意后，查询经中软检索服务转给月之暗面托管智能体调用，不带事项编号与案卷文件，取回结果后云端即删除` }] : []),
+    { name: "通用办公（PPT、文档、表格等）", line: "不挂事项：要求与附件经中软转给月之暗面托管智能体，姓名不换成代号，请不要写入案件信息；云端会话在你结束或空闲 2 小时后删除，做好的文件加密存在这台电脑" },
     ...(gate?.fetch === "local" ? [{ name: "打开公开网页", line: "网址由这台电脑直接发往该网站，不经中软" }] : []),
     ...(im.length > 0 ? [{ name: "从聊天工具转文件", line: "文字与文件经所用的聊天平台（如企业微信）传递" }] : []),
     ...(syncOn ? [{ name: "团队共享", line: "经律所指定的共享文件夹同步（加密）" }] : []),
@@ -414,7 +428,7 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
   ];
   const notEnabled = [
     ...(gate?.search_configured ? [] : ["联网检索"]),
-    "法源与主体信息查询",
+    ...(platformDbs.length > 0 ? [] : ["法源与主体信息查询"]),
     ...(im.length > 0 ? [] : ["从聊天工具转文件"]),
     ...(syncOn || relayOn ? [] : ["团队共享"]),
     ...(relayOn ? [] : ["同事之间同步（中软看不到内容）"]),
@@ -687,11 +701,11 @@ function SourcesTab({ gate, lawdb, im, onLawdbChanged }: { gate: any; lawdb: any
   const rows: { name: string; state: "可用" | "部分可用" | "未开通" | "不可用"; note: string; detail?: string; more?: string }[] = [
     {
       name: "离线法规库",
-      state: lawdb?.error ? "不可用" : lawdb?.coverage?.level === "sample" ? "部分可用" : "可用",
+      state: lawdb?.error ? "不可用" : lawdb?.coverage?.level && lawdb.coverage.level !== "standard" ? "部分可用" : "可用",
       // 第 27 批（评审 U3-21）：“部分可用”首句直接写收录了多少、缺什么，不让律师去“版本”折叠里找
       note: lawdb?.error
         ? "法规库文件没有通过核对，已停用"
-        : `${lawdb?.coverage?.level === "sample" ? `只收录 ${lawdb.coverage.laws ?? 0} 部法律法规、${lawdb.coverage.articles ?? 0} 条正文，不在库里的引用核对不了；` : ""}${content?.configured ? "法条核验在本机完成；法规库可在线更新（见下方）" : "法条核验在本机完成，不联网"}`,
+        : `${lawdb?.coverage?.level && lawdb.coverage.level !== "standard" ? `只收录 ${lawdb.coverage.laws ?? 0} 部法律法规、${lawdb.coverage.articles ?? 0} 条正文，不在库里的引用核对不了；` : ""}${content?.configured ? "法条核验在本机完成；法规库可在线更新（见下方）" : "法条核验在本机完成，不联网"}`,
       detail: lawdb?.error ? undefined : lawdb?.display,
     },
     { name: "Kimi AI", state: gate?.routes ? "可用" : "未开通", note: "一般事项可用；敏感事项须管理员放开并全部化名；客户要求不上云的事项不用" },

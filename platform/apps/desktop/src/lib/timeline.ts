@@ -68,6 +68,7 @@ const LEGAL_TOOL_LABELS: Record<string, string> = {
   "calc.ledger": "计算欠款、利息与抵充",
   "evidence.rules_check": "核对证据形式规则",
   "calc.litigation_budget": "测算诉讼成本与回收",
+  "viz.case_board": "生成诉讼可视化图表",
   "rules.propose": "起草审查要点",
   "redact.scan": "检查个人信息",
   "materials.list": "阅读材料",
@@ -359,7 +360,9 @@ export function sentByToolCall(records: readonly { note: string | null; outcome?
 }
 
 function sentDetail(s: SentInfo): string {
-  if (!s.text || s.outcome === "blocked") return s.kind === "search" ? "这次检索没有发出" : "这个网址没有打开";
+  // 12-09 界面评分：被拦下的写明是软件拦的、原因看“数据去向”（原先只写“这个网址没有打开”，律师以为是网络问题、点“接着做”又卡在同一步）
+  if (s.outcome === "blocked") return s.kind === "search" ? "这次检索在发出前被软件拦下，原因见右侧“数据去向”" : "这个网址在打开前被软件拦下，原因见右侧“数据去向”";
+  if (!s.text) return s.kind === "search" ? "这次检索没有发出" : "这个网址没有打开";
   if (s.kind === "fetch") return `打开：${s.text}`;
   // 复核 S5B-11：“按原文”只保留机构名称，个人信息与标识符仍会替换
   const note = s.decision === "generalized" ? "（已去掉当事人名称）" : s.decision === "confirmed_original" ? "（经你确认保留机构名称发出，个人信息仍已替换）" : "";
@@ -598,7 +601,7 @@ export function buildSteps(events: RunEvent[], skillTitles: Record<string, strin
       case "agent.deadline_delivered": {
         // 到工作时限时文书已交出（第 35 批）：如实说“文书已交出、收尾没完成”，任务记部分完成，不让律师以为什么都没有
         const files = Array.isArray(p.files) ? p.files.map(String) : [];
-        steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "dot", title: `到工作时限时已交出 ${files.length} 份文件，收尾没有完成`, at, detail: files.join("、") });
+        steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "dot", title: `停下来时已交出 ${files.length} 份文件，收尾没有完成`, at, detail: files.join("、") });
         break;
       }
       case "agent.error":
@@ -692,6 +695,7 @@ const OUTCOME_REASON_LABELS: Record<string, string> = {
   workspace_commit_incomplete: "部分文件没有写入工作区",
   run_deadline_exceeded: "超过工作时限",
   run_wall_deadline_exceeded: "超过总时长上限",
+  run_stalled: "长时间没有进展，已停止（可以接着做）",
   prompt_rejected: "助手没能接这个任务，请换个说法再试",
   host_exited: "处理意外中断，可以重新运行",
   start_failed: "启动失败",

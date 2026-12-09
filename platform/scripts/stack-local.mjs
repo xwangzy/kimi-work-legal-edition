@@ -23,6 +23,7 @@
  *       改过密码后这里的就失效了）、日志 <目录>/logs/*.log（遮盖密钥）。最后一行打印 `[stack] 控制台账号：<文件>` 供 demo-launch 读取。
  * --research-agent agent_… --research-env env_…（第 77 批）：检索服务同时开“专业数据库检索”（月之暗面托管 Agent）。托管 Agent 密钥取自 macOS 钥匙串
  *   （KWL_KHA_KEYCHAIN_ACCOUNT / _SERVICE，缺省 kwl-kha / kwl-kha-api-key），只经文件描述符 4 交给检索进程，不写盘、不进命令行与环境变量。
+ *   再加 --office-agent agent_…（第 78 批 D-379）：同一检索进程开“通用办公”（/v1/office/jobs，托管智能体 kwl-office）。
  * --no-account-ca：签名服务不带账号设备签发钥（模拟线上 1.5.0 的配置缺口：个人账号新电脑退化为等批准；第 71 批复现用）。
  * 停：Ctrl-C（或 SIGTERM 本进程；子进程一并停）。
  */
@@ -166,7 +167,7 @@ const cfgs = {
     seat_keys_file: pub("seat-public-keys.json"),
     data_dir: join(dir, "data", "search"),
     upstream: { base_url: upstream, api_key_file: "/dev/fd/3" },
-    ...(arg("research-agent") ? { research: { agent_id: arg("research-agent"), environment_id: arg("research-env", ""), api_key_file: "/dev/fd/4" } } : {}),
+    ...(arg("research-agent") ? { research: { agent_id: arg("research-agent"), environment_id: arg("research-env", ""), api_key_file: "/dev/fd/4", ...(arg("office-agent") ? { office_agent_id: arg("office-agent") } : {}) } } : {}),
   },
   // 共享中继（团队共享事项的密文同步；按订阅里的律所策略 share_relay 核对）：与生产同口径——用控制面那张证书、只信中继受众的席位公钥
   relay: {

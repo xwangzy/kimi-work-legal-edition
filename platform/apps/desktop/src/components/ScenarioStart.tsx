@@ -9,7 +9,7 @@
  * “这个方法会怎么做”默认折叠。主按钮写动词（开始审查 / 开始整理…），按下即发起；依据未齐等需要处理的情况转到发起确认。
  */
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, MATERIAL_ACCEPT, pickMaterials, type Matter, type MaterialFile, type RuleSet, type RunPolicyView } from "../api.ts";
+import { api, MATERIAL_ACCEPT, pickMaterialFolder, pickMaterials, type CardPrefillValue, type Matter, type MaterialFile, type RuleSet, type RunPolicyView } from "../api.ts";
 import { ModelPicker, useModelCatalog } from "./ModelPicker.tsx";
 import { modelChoices } from "../lib/model-choices.ts";
 import { matterFactHints, RULES_SKILLS, type HintField } from "../lib/matter-hints.ts";
@@ -38,6 +38,8 @@ import { DateField } from "./DateField.tsx";
 import { stanceLabel } from "../lib/labels.ts";
 import { RolePills, Select, type MaterialRole } from "./Select.tsx";
 import { scenarioIcon } from "./ScenarioIcon.tsx";
+import { BasisDialog } from "./BasisDialog.tsx";
+import { ensureAiNotice } from "../lib/ai-notice.ts";
 import "../styles-start.css";
 
 interface Props {
@@ -58,10 +60,12 @@ interface Props {
   initialExtra?: string;
   onImport: (files: FileList | MaterialFile[]) => Promise<void> | void;
   onClose: () => void;
+  /** 第 78 批：在面板里记录了客户授权（预填前）——上层换成新的事项对象。 */
+  onMatterUpdated?: (m: Matter) => void;
 }
 
 
-export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged }: Props) {
+export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged, onMatterUpdated }: Props) {
   // 只用属于当前所选事项的材料（切换事项后旧事项的材料不显示、不勾选）
   const docsReady = !!matter && documentsFor === matter.matter_id;
   // 当事人信息的旧版本不列出（D-224：事项里只有一份当前有效；案卷文件夹里同一位置的旧版本照旧列出，回稿对比要用）
@@ -329,6 +333,80 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
     const v = values[k];
     return Array.isArray(v) && v.length > 0 ? v : [""];
   };
+  // 第 78 批：AI 读材料预填——只填空栏，每栏标出处；律师改过的栏标记自动消失；立场栏不预填（内核同样拦）
+  const [pf, setPf] = useState<{ by: Record<string, CardPrefillValue>; matterId: string } | null>(null);
+  const [pfBusy, setPfBusy] = useState(false);
+  const [pfMsg, setPfMsg] = useState<{ text: string; tone: "ok" | "warn"; authz?: boolean } | null>(null);
+  // 预填要发给 AI：本案还没记录客户授权时，先在这里记录（与开始前确认同一张记录卡），记好接着预填
+  const [pfAuthz, setPfAuthz] = useState(false);
+  const authzMissing = !!matter && !!matter.basis_state && matter.basis_state !== "valid";
+  // 去哪个法院、按什么管辖是律师拿主意（12-09 真实预填把合同里的“乙方住所地人民法院”“协议管辖”填进了专属管辖的案子）：与内核同一口径，不发、不填
+  const prefillable = card.fields.filter((f) => f.key !== "side" && !/我方地位|立场/.test(f.label) && !/拟受理法院|受诉法院|管辖法院|管辖依据|拟申请的仲裁机构|向哪个法院/.test(f.label));
+  const filledNow = (k: string) => (Array.isArray(values[k]) ? (values[k] as string[]).some((x) => x.trim()) : String(values[k] ?? "").trim().length > 0);
+  const runPrefill = async (matterId = matter?.matter_id, skipAuthzCheck = false) => {
+    if (!matterId || pfBusy) return;
+    if (authzMissing && !skipAuthzCheck) {
+      setPfAuthz(true);
+      return;
+    }
+    setPfMsg(null);
+    // 预填会把材料发给 AI：这台电脑第一次用 AI 的数据去向说明先于预填（原先只在“开始”时出现，12-09 走查）；看说明时按钮不显示“正在读材料”
+    if (!(await ensureAiNotice(api.aiNotice, api.ackAiNotice))) {
+      setPfMsg({ text: "没有预填：你选择了先不用 AI。", tone: "warn" });
+      return;
+    }
+    setPfBusy(true);
+    try {
+      const r = await api.prefillCard(
+        matterId,
+        card.title,
+        prefillable.map((f) => ({ key: f.key, label: f.label, kind: f.kind, ...(f.options ? { options: f.options } : {}), ...(f.help ? { help: f.help } : {}) })),
+        docIds,
+      );
+      const by: Record<string, CardPrefillValue> = {};
+      let kept = 0;
+      for (const v of r.values) {
+        if (filledNow(v.key)) kept++;
+        else by[v.key] = v;
+      }
+      const n = Object.keys(by).length;
+      if (n > 0) setValues((cur) => ({ ...cur, ...Object.fromEntries(Object.values(by).filter((v) => !(Array.isArray(cur[v.key]) ? (cur[v.key] as string[]).some((x) => x.trim()) : String(cur[v.key] ?? "").trim())).map((v) => [v.key, v.value])) }));
+      if (Object.values(by).some((v) => moreFields.some((f) => f.key === v.key))) setMoreOpen(true);
+      setPf({ by: { ...(pf?.matterId === matterId ? pf.by : {}), ...by }, matterId });
+      const unsure = Object.values(by).filter((v) => !v.verified || v.confidence === "low").length;
+      const parts = [
+        n > 0 ? `已从 ${r.docs.length} 份材料预填 ${n} 栏` : `${r.docs.length} 份材料里没有找到能填的事实（请求、法院、管辖、期限之类要你拿主意的栏，AI 不替你填）`,
+        unsure > 0 ? `其中 ${unsure} 栏标了“请核对”` : "",
+        kept > 0 ? `你已填的 ${kept} 栏没改` : "",
+        r.clipped ? "材料较长，只读了前面部分" : "",
+      ].filter(Boolean);
+      setPfMsg({
+        text: `${parts.join("，")}。${card.fields.some((f) => f.key === "side") ? "我方地位请你自己选。" : ""}${r.tokenized > 0 ? `发送前已把 ${r.tokenized} 处当事人信息换成代号，回来后在这台电脑上还原。` : ""}`,
+        tone: n > 0 && unsure === 0 ? "ok" : "warn",
+      });
+    } catch (e) {
+      const text = (e as Error).message;
+      setPfMsg({ text, tone: "warn", authz: /四项依据/.test(text) });
+    } finally {
+      setPfBusy(false);
+    }
+  };
+  const pfChip = (f: ScenarioField) => {
+    const v = pf && matter && pf.matterId === matter.matter_id ? pf.by[f.key] : undefined;
+    if (!v || JSON.stringify(values[f.key]) !== JSON.stringify(v.value)) return null;
+    const warn = !v.verified || v.confidence === "low";
+    return (
+      <details className={`ss-pf${warn ? " ss-pf-warn" : ""}`}>
+        <summary>
+          {warn ? "AI 预填 · 请核对" : "AI 预填"}
+          {v.source ? ` · 出自《${v.source.filename}》` : ""}
+        </summary>
+        {v.source?.quote && <blockquote className="ss-pf-quote">{v.source.quote}</blockquote>}
+        {v.note && <span className="ss-pf-note">{v.note}</span>}
+      </details>
+    );
+  };
+
   const renderField = (f: ScenarioField) => (
     <div key={f.key} data-field={f.key} data-kind={f.kind === "select" && f.chips ? "chips" : f.kind} className={`ss-field${f.kind === "long" || f.kind === "list" ? " ss-field-long" : ""}`}>
       <span className="ss-label">
@@ -410,6 +488,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
           )
         )}
         {f.help && !(f.kind === "select" && !f.chips && helpOnlyRestatesDefault(f.help)) && !(f.chips && helpOnlyRestatesDefault(f.help) && values[f.key]) && <span className="ss-field-help muted">{f.help}</span>}
+        {pfChip(f)}
       </span>
     </div>
   );
@@ -505,7 +584,49 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   );
   const decideSection = (
             <section className="ss-sec ss-step" aria-label={decideTitle}>
-              <div className="ss-h">{decideTitle}</div>
+              <div className="ss-h ss-h-row">
+                {decideTitle}
+                {matter && documents.length > 0 && prefillable.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm ss-pf-btn"
+                    disabled={pfBusy}
+                    title={docIds.length > 0 ? `AI 读勾选的 ${docIds.length} 份材料，把能找到的填进空栏（每栏标出处）` : `AI 读本事项最近的 ${Math.min(12, documents.length)} 份材料，把能找到的填进空栏（每栏标出处）`}
+                    onClick={() => void runPrefill()}
+                  >
+                    {pfBusy ? <BusyLabel busy>正在读材料…</BusyLabel> : "AI 读材料预填"}
+                  </button>
+                )}
+              </div>
+              {pfMsg && (
+                <div className={`ss-pf-msg${pfMsg.tone === "warn" ? " warn" : ""}`} role="status">
+                  {pfMsg.authz ? "预填要把材料发给 AI 读：本案还没记录客户授权，记录后接着预填。" : pfMsg.text}
+                  {pfMsg.authz && (
+                    <button type="button" className="btn-link" onClick={() => setPfAuthz(true)}>
+                      记录客户授权…
+                    </button>
+                  )}
+                </div>
+              )}
+              {pfAuthz && matter && (
+                <BasisDialog
+                  matter={matter}
+                  basis={matter.basis ?? { engagement: "pending", personal_info: "pending", sensitive: "pending", subprocessor: "pending" }}
+                  endpoint={matter.model_endpoint}
+                  onClose={() => setPfAuthz(false)}
+                  onSave={(b, rec) => {
+                    setPfAuthz(false);
+                    void api
+                      .updateMatter(matter.matter_id, { basis: b, basis_source: rec.kind, basis_ref: rec.ref.trim() })
+                      .then((r) => {
+                        onMatterUpdated?.(r.matter);
+                        if (r.matter.basis_state && r.matter.basis_state !== "valid") setPfMsg({ text: "还有授权待确认（已记录）：本事项暂时只能用不联网的本机功能，没有预填。", tone: "warn" });
+                        else void runPrefill(r.matter.matter_id, true);
+                      })
+                      .catch((e) => setPfMsg({ text: (e as Error).message, tone: "warn" }));
+                  }}
+                />
+              )}
               {mainFields.map(renderField)}
               {rules && (
                 <label className="ss-rules">
@@ -562,6 +683,22 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
               {matter ? (
                 <div className="ss-docs" role="group" aria-label="选择材料">
                   {!docsReady && <ListSkeleton rows={3} label="正在载入这个事项的材料" />}
+                  {/* 第 78 批：材料多时一键全选 / 清空（比对两稿要按先后勾，不给全选） */}
+                  {documents.length > 1 && form !== "compare" && (
+                    <div className="ss-bulk">
+                      {docIds.length === 0 && <span className="muted">一份都没勾时读全部 {documents.length} 份</span>}
+                      {docIds.length < documents.length && (
+                        <button type="button" className="btn-link" onClick={() => setDocIds((ids) => [...ids, ...documents.map((d) => d.document_version_id).filter((x) => !ids.includes(x))])}>
+                          {docIds.length === 0 ? "全部勾上，再去掉不要的" : `全选 ${documents.length} 份`}
+                        </button>
+                      )}
+                      {docIds.length > 0 && (
+                        <button type="button" className="btn-link" onClick={() => setDocIds([])}>
+                          清空已选（{docIds.length}）
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {documents.length > 0 && (
                     <div className="ss-doclist">
                       {shownDocs.map((d) => {
@@ -624,7 +761,23 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
                         <span>
                           {documents.length === 0 ? "本事项还没有材料。把文件拖到这里，或" : "还有材料？拖到这里，或"}
                           <button type="button" className="btn-link ss-add" onClick={() => void pickMaterials(fileRef.current, addFiles)}>选择文件</button>
-                          <span className="ss-drop-note">存入本事项，原件只读</span>
+                          {window.zrKernel?.pickFolder && (
+                            <>
+                              、
+                              <button
+                                type="button"
+                                className="btn-link ss-add"
+                                onClick={() =>
+                                  void pickMaterialFolder()
+                                    .then((f) => f && addFiles([f]))
+                                    .catch((e) => window.alert(`没能导入文件夹：${(e as Error).message}`))
+                                }
+                              >
+                                导入文件夹
+                              </button>
+                            </>
+                          )}
+                          <span className="ss-drop-note">可拖入整个文件夹或 .zip 压缩包；存入本事项，原件只读</span>
                         </span>
                       )}
                     </div>

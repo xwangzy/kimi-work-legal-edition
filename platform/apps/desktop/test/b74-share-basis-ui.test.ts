@@ -99,7 +99,7 @@ test("接线：授权卡两段（第二段带共享依据一行与停止同步�
   const k = consent.indexOf("{SYNC_STOP_TEXT}");
   assert.ok(i > 0 && j > i && k > j, "共享依据与边界都在“选团队共享时已发生”一段里");
   assert.ok(consent.indexOf("授权要覆盖") < i, "第一段只有 AI 去向");
-  for (const f of ["components/RunSheet.tsx", "pages/Matter.tsx"]) {
+  for (const f of ["components/RunSheet.tsx", "components/BasisDialog.tsx"]) {
     assert.match(code(f), /shareBasis=\{matter\.share_basis !== undefined \? matter\.share_basis : defaults\?\.share_basis\}/, f);
     assert.match(code(f), /isOwner=\{matter\.my_role \? matter\.my_role === "owner" : null\}/, f);
   }

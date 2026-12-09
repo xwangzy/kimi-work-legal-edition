@@ -59,6 +59,9 @@ import { createKapAgentClient, type KapAgentClient, type KapMatterPolicy } from 
 import type { AgentClient } from "./executor/agent-client.ts";
 import { startLocalServer, localServerPort, type LocalServers } from "./local-server.ts";
 import { ResearchJobs, socketGatePort } from "./services/research-jobs.ts";
+import { OfficeJobs, officeSocketPort } from "./services/office-jobs.ts";
+import { ProdbService, socketProdbPort } from "./services/prodb.ts";
+import type { ProdbSource } from "@zr-legal/research-contract/prodb";
 import { legalToolManifests, setLegalToolLock } from "./tools/registry.ts";
 import { MatterTokenStore } from "./egress/matter-tokens.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -1006,6 +1009,25 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const pipePath = defaultPipePath(config);
   const broadcastRef: { current: ((msg: Record<string, unknown>) => void) | null } = { current: null };
   const researchRef: { current: ResearchJobs | null } = { current: null };
+  const officeRef: { current: OfficeJobs | null } = { current: null };
+  // 第 78 批（D-378）：律所自有订阅的专业数据库（北大法宝、威科先行官方 MCP）——授权经闸门 IPC、查询经闸门 /m/<事项>/prodb；
+  // 令牌只在本档案的工作区数据库。本所允许哪些库由控制面用量视图 research.prodb 下发（旧云端没有这一段 = 缺省允许）
+  const prodb = new ProdbService({
+    db,
+    gate: (req) => gate.prodb(req),
+    query: socketProdbPort({
+      socket: async () => (await gate.ensure()).socketPath,
+      token: (task) => {
+        const a = task.aid ? db.get<{ fence_token: number }>(`SELECT fence_token FROM attempts WHERE attempt_id = ? AND run_id = ? AND status = 'running'`, [task.aid, task.rid]) : undefined;
+        return mintTaskToken({ tid: task.tid, uid: task.uid, mid: task.mid, rid: task.rid, ...(task.aid ? { aid: task.aid } : {}), ...(a ? { fen: a.fence_token } : {}), scope: ["egress:prodb"] }, 300);
+      },
+    }),
+    allowedSources: () => {
+      const r = (controlPlaneRef.current?.cachedQuota()?.view as { research?: { prodb?: unknown } } | undefined)?.research;
+      return Array.isArray(r?.prodb) ? r.prodb.filter((x): x is ProdbSource => x === "pkulaw" || x === "wkinfo") : null;
+    },
+    onChange: (source) => broadcastRef.current?.({ type: "prodb.changed", source }),
+  });
   // v9：开放任务由 kap-host（Kimi Code kap-server 私有嵌入）承载——唯一引擎（K9-1：v5 SDK 宿主已退役，ZR_AGENT_ENGINE 不再有效）
   let kapEntry = "packages/kap-host/src/main.ts";
   try {
@@ -1082,9 +1104,12 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     ...(env.KWL_AGENT_HOST_NODE ? { runtime: env.KWL_AGENT_HOST_NODE } : {}),
   });
   const agentClient = kapAgentClient;
-  // A1 工作时限（不含等待律师的时间；W1）：缺省 40 分钟（第 35 批 D-159；第 27 批 D-152 为 25 分钟，原 10 分钟），本机配置可调
+  // A1 工作时限（不含等待律师的时间；W1）：第 78 批起缺省不设（原 40 分钟，第 35 批 D-159），只有本机配置才有
   const workLimit = Number(env.ZR_AGENT_WORK_LIMIT_MS);
   const agentWorkLimitMs = Number.isFinite(workLimit) && workLimit >= 1000 ? workLimit : undefined;
+  // 第 78 批：停滞判定（缺省 20 分钟，不在等律师、连续没有任何进展才判卡住），取代固定 40 分钟工作时限
+  const stall = Number(env.ZR_AGENT_STALL_MS);
+  const agentStallMs = Number.isFinite(stall) && stall >= 1000 ? stall : undefined;
   // 总时长上限（含等待律师）：缺省 8 小时，本机配置可调（测试与律所策略）
   const wall = Number(env.ZR_AGENT_WALL_MS);
   const agentWallMs = Number.isFinite(wall) && wall >= 2000 ? wall : undefined;
@@ -1108,7 +1133,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     const r = (cp.cachedQuota()?.view as { research?: { sources?: unknown } } | undefined)?.research;
     return Array.isArray(r?.sources) ? r.sources.filter((x): x is string => typeof x === "string") : null;
   };
-  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
+  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentStallMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, prodbSources: () => prodb.connectedSources(), reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
   queue.register("legalRun", createLegalWorkflow(workflowDeps));
 
   const ocrModelPaths = {
@@ -1345,6 +1370,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   }
   const api = createApi({
     research: () => researchRef.current,
+    prodb: () => prodb,
+    office: () => officeRef.current,
     purgeAgentData: purgeAgentDataFor,
     backupConfigured: () => !!readBackupState(join(config.workspaceDir, "backup.json")).dir,
     onShutdown: (fn) => shutdownHooks.push(fn),
@@ -1597,10 +1624,31 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   });
   researchRef.current = research;
   research.startPolling();
+  // 第 78 批（D-379）：通用办公——经出站闸门 /o/<本机任务>/office；令牌 mid = office、rid = 本机任务编号（闸门核对任务属于本人）
+  const office = new OfficeJobs({
+    db,
+    gate: officeSocketPort({
+      socket: async () => (await gate.ensure()).socketPath,
+      token: (task) => mintTaskToken({ tid: task.tid, uid: task.uid, mid: "office", rid: task.jobId, jti: `of_${randomUUID()}`, scope: ["egress:office"] }, 300),
+    }),
+    // 与无事项问答同一口径：本人在册事项的当事人词典（容忍写法变体）
+    parties: (text, tid, uid) => {
+      const ms = db.all<{ matter_id: string; title: string }>(
+        `SELECT m.matter_id, m.title FROM matters m JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ?`,
+        [uid, tid],
+      );
+      return ms.filter((m) => tokens.partiesIn(m.matter_id, text).length > 0);
+    },
+    onChange: (jobId, status) => broadcast({ type: "office.changed", job_id: jobId, status }),
+  });
+  officeRef.current = office;
+  office.recoverQueued();
+  office.startPolling();
+  shutdownHooks.push(() => office.stop());
   // 本机端点：回环 TCP（开发/桥接；ZR_KERNEL_TCP=off 关闭以验证纯管道模式）+ 命名管道（Agent 宿主通道）
   const tcpOff = env.ZR_KERNEL_TCP === "off";
   const servers: LocalServers = await startLocalServer(
-    { db, blobs, selfDeviceId: device.deviceId, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null, research },
+    { db, blobs, selfDeviceId: device.deviceId, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null, research, prodb },
     { port: tcpOff ? -1 : Number(env.ZR_KERNEL_LOCAL_PORT ?? 0), pipePath },
   );
   const localPort = localServerPort(servers.tcp);
@@ -2102,6 +2150,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         }
       }
       controlPlane?.stop();
+      prodb.close();
       modelCatalog.stop();
       onboarding?.stop();
       relayClosed = true;
@@ -2174,7 +2223,23 @@ export function kapMatterPolicy(db: KernelDb, matterId: string, firm: FirmPolicy
   const allowedPreauthorizations: KapMatterPolicy["allowedPreauthorizations"] =
     sensitive || maxMode !== "auto" ? [] : firm.autoPreauthorizations.filter((p): p is "search_generalized" => p === "search_generalized");
   // 抓取白名单 = 公开官方站点基线 + 律所策略（与闸门同一份；闸门逐跳独立强制）
-  return { dataLevel, basisComplete, fetchAllowlist: [...firm.fetchAllowlist], allowedPreauthorizations, budget: { maxToolCalls: 200, maxSubagents: 2 }, maxMode, purpose: "legal_analysis" };
+  return { dataLevel, basisComplete, fetchAllowlist: [...firm.fetchAllowlist], allowedPreauthorizations, budget: runBudgetFor(m ? materialCountOf(db, matterId) : 0), maxMode, purpose: "legal_analysis" };
+}
+
+/** 事项里在用的材料份数（不含已隔离的）。 */
+function materialCountOf(db: KernelDb, matterId: string): number {
+  return db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM document_versions WHERE matter_id = ? AND quarantined_at IS NULL`, [matterId])?.n ?? 0;
+}
+
+/**
+ * 单次运行的工具调用与子任务预算（第 78 批）：原为固定 200 次、2 个子任务——尽调一单 89 份材料，光逐份读就要上百次调用，
+ * 诉讼全景会派 4～6 个子任务，每超一次律师要点一次“允许”（第 78 批盲评 T3 实测）。按材料份数放宽：每份材料多给 4 次调用；
+ * 子任务每 5 份多给 1 个（向上取整），上限 1,000 次、10 个子任务。第 6 轮 T3：34 份材料原只给 4 个，方法要求的“一批不超过 6 组”
+ * 照做也要问两次，实际派了 11 个、律师连点 8 次；现给 9 个，方法照做不打扰律师。预算仍是失控兜底（超了照旧出确认卡），不是工作量配额。纯函数。
+ */
+export function runBudgetFor(materials: number): { maxToolCalls: number; maxSubagents: number } {
+  const n = Math.max(0, Math.floor(materials));
+  return { maxToolCalls: Math.min(1_000, 200 + 4 * n), maxSubagents: Math.min(10, 2 + Math.ceil(n / 5)) };
 }
 
 const MODE_RANK = { chat: 0, manual: 1, default: 2, auto: 3 } as const;

@@ -34,6 +34,8 @@ declare global {
       frameless?: boolean;
       /** 界面明暗变了：Windows 窗口控件浮层跟着换色；dim：界面正开着带遮罩的弹层（0.13.1）。 */
       setWindowTheme?: (theme: "light" | "dark", dim?: boolean) => void;
+      /** 第 78 批：专业数据库授权页（系统浏览器；主进程只放行北大法宝、威科先行的授权请求）；旧主进程没有。 */
+      openAuth?: (url: string) => Promise<{ ok: boolean; reason?: string }>;
     };
   }
 }
@@ -55,6 +57,8 @@ export interface PickedFile {
   handle: string;
   name: string;
   size: number;
+  /** 第 78 批：拖进来的是文件夹（句柄是文件夹句柄，只能成批导入）。 */
+  folder?: boolean;
 }
 export type MaterialFile = File | PickedFile;
 const isPicked = (f: MaterialFile): f is PickedFile => typeof (f as PickedFile).handle === "string";
@@ -86,7 +90,7 @@ async function chooseSaveTarget(name: string, content: "case" | "none" = "case")
  * 材料的常见扩展名（选择对话框的过滤器）。旧版 Word / WPS / Excel 与 RTF 也让选（B-11）：选了会逐个告诉律师“请另存为 docx / xlsx 再导入”，
  * 而不是在对话框里看不见、以为文件丢了。
  */
-export const MATERIAL_EXTENSIONS = ["docx", "pdf", "txt", "md", "png", "jpg", "jpeg", "xlsx", "csv", "doc", "wps", "xls", "et", "rtf"];
+export const MATERIAL_EXTENSIONS = ["docx", "pdf", "txt", "md", "png", "jpg", "jpeg", "xlsx", "csv", "zip", "doc", "wps", "xls", "et", "rtf"];
 /** web 开发形态文件输入框的同一组扩展名（复核 S5B-10）。 */
 export const MATERIAL_ACCEPT = MATERIAL_EXTENSIONS.map((e) => `.${e}`).join(",");
 
@@ -105,6 +109,90 @@ export async function pickMaterials(fallback: HTMLInputElement | null, onPicked:
     // 选择或添加失败要让律师看到（复核 S5B-10）
     window.alert(`没能添加文件：${(e as Error).message}`);
   }
+}
+
+/** 第 78 批：选一个文件夹成批导入（桌面客户端；取消返回 null，不是桌面客户端返回 undefined）。 */
+export async function pickMaterialFolder(): Promise<PickedFile | null | undefined> {
+  if (!window.zrKernel?.pickFolder) return undefined;
+  const f = await window.zrKernel.pickFolder();
+  return f ? { handle: f.handle, name: f.name, size: 0, folder: true } : null;
+}
+
+/** 成批导入展开出的清单（materials.bundle_open）。 */
+export interface MaterialBundleView {
+  bundle_id: string;
+  kind: "folder" | "zip";
+  name: string;
+  entries: { index: number; rel_path: string; filename: string; size: number }[];
+  skipped: { rel_path: string; reason: string }[];
+  skipped_total: number;
+  capped: boolean;
+  cap: number;
+}
+/** 一份待导入：name 是给律师看的（压缩包、文件夹里的带相对位置）。 */
+export interface MaterialImportJob {
+  name: string;
+  run: () => Promise<MaterialImportResult>;
+}
+export interface MaterialImportPlan {
+  jobs: MaterialImportJob[];
+  /** 展开时就跳过的（带原因）。 */
+  skipped: { name: string; reason: string }[];
+  /** 一句话说明（例如超过上限只处理了前 N 份）。 */
+  notes: string[];
+  /** 做完调一次：释放内核里展开的清单。 */
+  done: () => void;
+}
+const isZipName = (name: string) => /\.zip$/i.test(name);
+
+/**
+ * 第 78 批：把选中或拖进来的文件、文件夹、.zip 压缩包排成逐份导入的清单。普通文件照旧（importFile）；文件夹与压缩包先在本机展开
+ * （内核 materials.bundle_open：不跟随链接、跳过隐藏与临时文件、压缩包防路径穿越与压缩炸弹、GBK 文件名），再逐份 bundle_import。
+ * onExpanding：展开某个文件夹或压缩包时回调（界面显示“正在展开 X…”）。
+ */
+export async function planMaterialImports(
+  matterId: string | null | undefined,
+  files: FileList | MaterialFile[] | File[],
+  importFile: (f: MaterialFile) => Promise<MaterialImportResult>,
+  onExpanding?: (name: string) => void,
+): Promise<MaterialImportPlan> {
+  const plan: MaterialImportPlan = { jobs: [], skipped: [], notes: [], done: () => {} };
+  const opened: string[] = [];
+  plan.done = () => {
+    for (const id of opened) void invoke("materials.bundle_close", { bundle_id: id }).catch(() => {});
+  };
+  for (const raw of Array.from(files) as MaterialFile[]) {
+    let f: MaterialFile = raw;
+    // 拖进来的：大小为 0、没有类型的可能是文件夹，.zip 是压缩包——先换成句柄才知道（路径只在主进程）
+    if (!isPicked(f) && window.zrKernel?.fileHandleFor && (isZipName(f.name) || (f.size === 0 && !f.type))) {
+      const h = await window.zrKernel.fileHandleFor(f);
+      if (h) f = h;
+    }
+    const bundle = isPicked(f) ? !!f.folder || isZipName(f.name) : isZipName(f.name);
+    if (!bundle) {
+      const file = f;
+      plan.jobs.push({ name: file.name, run: () => importFile(file) });
+      continue;
+    }
+    if (!matterId || !isPicked(f)) {
+      plan.skipped.push({ name: f.name, reason: "成批导入文件夹或压缩包需要桌面客户端：请解压后选择里面的文件" });
+      continue;
+    }
+    onExpanding?.(f.name);
+    try {
+      const v = await invoke<MaterialBundleView>("materials.bundle_open", { matter_id: matterId, ...(f.folder ? { folder_handle: f.handle } : { file_handle: f.handle }) });
+      opened.push(v.bundle_id);
+      const label = (rel: string) => `${v.name}/${rel}`;
+      for (const e of v.entries) plan.jobs.push({ name: label(e.rel_path), run: () => invoke<MaterialImportResult>("materials.bundle_import", { bundle_id: v.bundle_id, index: e.index }) });
+      for (const s of v.skipped) plan.skipped.push({ name: label(s.rel_path), reason: s.reason });
+      if (v.skipped_total > v.skipped.length) plan.notes.push(`《${v.name}》另有 ${v.skipped_total - v.skipped.length} 份跳过，未逐条列出`);
+      if (v.capped) plan.notes.push(`《${v.name}》里可导入的文件超过 ${v.cap} 份，只处理了前 ${v.cap} 份：请分成几个文件夹导入`);
+      if (v.entries.length === 0 && v.skipped_total === 0) plan.notes.push(`《${v.name}》里没有可导入的文件`);
+    } catch (e) {
+      plan.skipped.push({ name: f.name, reason: (e as Error).message });
+    }
+  }
+  return plan;
 }
 
 /** web 开发形态的浏览器下载（桌面客户端不走这里）。 */
@@ -529,6 +617,79 @@ export interface EgressRecord {
   by_name?: string | null;
 }
 
+/** 第 78 批（D-379）：通用办公任务（PPT、文档、表格、深度研究、设计；不挂事项）。 */
+export type OfficeMode = "ppt" | "doc" | "sheet" | "research" | "design";
+export const OFFICE_ATTACH_EXTENSIONS = ["docx", "xlsx", "pptx", "pdf", "md", "txt", "csv", "png", "jpg", "jpeg"];
+export type OfficeJobStatus = "queued" | "running" | "ready" | "failed" | "closed";
+export interface OfficeFile {
+  path: string;
+  kind: "main" | "preview";
+  size: number;
+  sha256: string;
+}
+export interface OfficeTurn {
+  turn: number;
+  status: "running" | "done" | "failed" | "cancelled" | "queued";
+  prompt: string;
+  attachments: { name: string; size: number; sha256: string }[];
+  reply: string | null;
+  problems: string[];
+  files: OfficeFile[];
+  usage: { input: number; cached: number; output: number; reasoning: number } | null;
+  error: { code: string; message: string } | null;
+  created_at: string;
+  finished_at: string | null;
+}
+export interface OfficeJob {
+  job_id: string;
+  mode: OfficeMode;
+  mode_label: string;
+  title: string;
+  status: OfficeJobStatus;
+  turn: number;
+  error: { code: string; message: string } | null;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+  /** 第 78 批：在本机排队时排在前面的还有几个（没在排队为 null）。 */
+  queue_ahead?: number | null;
+  turns?: OfficeTurn[];
+}
+export interface OfficeStaged {
+  stage_id: string;
+  name: string;
+  size: number;
+  sha256: string;
+  checked: "text" | "image";
+}
+
+/** 第 78 批：本所订阅的专业数据库连接状态（prodb.status；不含任何令牌）。 */
+export type ProdbSourceId = "pkulaw" | "wkinfo";
+export interface ProdbStatus {
+  source: ProdbSourceId;
+  label: string;
+  vendor: string;
+  allowed: boolean;
+  state: "not_connected" | "connecting" | "connected" | "needs_reauth";
+  connected_at: string | null;
+  access_expires_at: string | null;
+  refresh_expires_at: string | null;
+  last_used_at: string | null;
+  last_error: string | null;
+  calls: number;
+  scope: string | null;
+  billing_note: string;
+  console_url: string;
+}
+
+/** 在系统浏览器打开授权页（只在桌面客户端里有；web 开发形态返回 false）。 */
+export async function openAuthPage(url: string): Promise<boolean> {
+  const f = window.zrKernel?.openAuth;
+  if (!f) return false;
+  const r = await f(url).catch(() => ({ ok: false }));
+  return r.ok;
+}
+
 /** 第 77 批：专业数据库检索任务（research.jobs）。 */
 export interface ResearchJob {
   job_id: string;
@@ -588,6 +749,8 @@ export interface EgressSummary {
   run_id: string;
   model: { requests: number; documents: number; segments: number; chars: number; tokens_present: Record<string, number>; replaced_at_gate: number };
   search: { sent: number; generalized: number; confirmed: number; confirmed_original: number; blocked: number };
+  /** 第 78 批：专业数据库检索（旧内核没有这一段）。 */
+  databases?: { sent: number; blocked: number; sources: string[] };
   fetch: { pages: number; domains: string[]; blocked: number };
   exec: { runs: number };
   blocked: { purpose: string; reason: string; at: string }[];
@@ -925,7 +1088,7 @@ export interface ReminderInput {
 export interface QuotaStatus {
   mode: "control_plane" | "local_dev";
   /** 第 77 批（D-377）：本所在云端开通的专业数据库（空 = 未开通；旧云端没有这一段）。 */
-  research?: { sources: string[] };
+  research?: { sources: string[]; prodb?: string[] };
   /** 安装形态（第 46 批）：trial = 试用版安装包。 */
   edition?: "trial" | "release" | "dev";
   note?: string;
@@ -1202,6 +1365,9 @@ export const api = {
    * 内核照常算哈希、解析、加密入库）；不经文件路径。
    */
   /** supersedes：作为本事项某份材料的新版本（D-224 当事人信息：事项里只留一份当前有效）。 */
+  /** 第 78 批：AI 读材料预填（只回值与出处，界面只填空栏；立场栏内核不预填）。 */
+  prefillCard: (matterId: string, cardTitle: string, fields: { key: string; label: string; kind: string; options?: string[]; help?: string }[], documentVersionIds: string[]) =>
+    invoke<CardPrefillResult>("cards.prefill", { matter_id: matterId, card_title: cardTitle, fields, document_version_ids: documentVersionIds }),
   importMaterialText: (matterId: string, filename: string, text: string, supersedes?: string | null) =>
     invoke<{ document_version_id: string; chars: number; sha256: string; note: string }>("materials.import", { matter_id: matterId, data_base64: utf8ToBase64(text), filename, mime: "text/plain", ...(supersedes ? { supersedes } : {}) }),
   /** 材料用途（我方 / 对方 / 参考；null 清除）。 */
@@ -1255,7 +1421,7 @@ export const api = {
   listSuspects: (matterId: string, documentVersionIds: string[], goal?: string) => invoke<{ suspects: SuspectView[]; summary: SendSummaryView }>("matters.suspects.list", { matter_id: matterId, document_version_ids: documentVersionIds, ...(goal ? { goal } : {}) }),
   reviewSuspects: (matterId: string, items: { value: string; decision: "name" | "not_name" }[]) =>
     invoke<{ added_to_parties: number; dismissed: number; rejected: string[] }>("matters.suspects.review", { matter_id: matterId, items }),
-  startRun: (matterId: string, body: { estimate_id: string; idempotency_key: string; goal?: string; title?: string; topic_hint?: string; mode?: RunMode; plan_first?: boolean; preauthorizations?: Preauthorization[]; skill?: string; skill_args?: Record<string, string>; primary_output?: string; review_rules?: boolean; followup_of?: string; mode_raise_confirmed?: boolean; review_apply?: boolean; /** 第 66 批：所选模型（ModelOption.id）；不给 = 律师在首页记住的或缺省；追问沿用上一轮（给了不同的被拒）。 */ model?: string }) =>
+  startRun: (matterId: string, body: { estimate_id: string; idempotency_key: string; goal?: string; title?: string; topic_hint?: string; mode?: RunMode; plan_first?: boolean; preauthorizations?: Preauthorization[]; skill?: string; skill_args?: Record<string, string>; primary_output?: string; review_rules?: boolean; followup_of?: string; mode_raise_confirmed?: boolean; review_apply?: boolean; /** 第 78 批“接着做”：在卡住、超时或中途失败的任务的原会话上接着做（须同时给 followup_of）。 */ resume?: boolean; /** 第 66 批：所选模型（ModelOption.id）；不给 = 律师在首页记住的或缺省；追问沿用上一轮（给了不同的被拒）。 */ model?: string }) =>
     invoke<{ run_id: string; status: string; mode?: RunMode; /** 第 66 批：这次任务实际用的模型与显示名。 */ model?: string; model_label?: string }>("runs.start", { matter_id: matterId, ...body }),
   getRun: (runId: string) =>
     invoke<{ run: any; artifacts: any[]; inflight?: { model: number; search: number; fetch: number }; unresolved_operations?: UnresolvedOperation[]; waiting_ahead?: number }>("runs.get", { run_id: runId }),
@@ -1548,6 +1714,43 @@ export const api = {
   egressReconcile: (recordId: string, resolution: "confirmed_sent" | "not_sent" | "unknown") => invoke("egress.reconcile", { record_id: recordId, resolution }),
 
   // 第 77 批：专业数据库检索（本事项的检索任务；结果只在本机）
+  // ─── 第 78 批：本所订阅的专业数据库（北大法宝、威科先行）连接管理 ───
+  prodbStatus: () => invoke<{ configured: boolean; items: ProdbStatus[] }>("prodb.status"),
+  prodbConnect: (source: ProdbSourceId) => invoke<{ authorize_url: string; expires_at: string }>("prodb.connect", { source }),
+  prodbCancel: (source: ProdbSourceId) => invoke<{ ok: boolean }>("prodb.cancel", { source }),
+  prodbCheck: (source: ProdbSourceId) => invoke<ProdbStatus>("prodb.check", { source }),
+  prodbDisconnect: (source: ProdbSourceId) => invoke<{ revoked: boolean }>("prodb.disconnect", { source }),
+  // ─── 第 78 批（D-379）：通用办公 ───
+  officeList: () => invoke<{ configured: boolean; jobs: OfficeJob[] }>("office.list"),
+  officeGet: (jobId: string) => invoke<OfficeJob>("office.get", { job_id: jobId }),
+  /** 选附件（主进程对话框）并逐个在本机核对；取消返回 null；不是桌面客户端返回 undefined。 */
+  officePickAttachments: async (): Promise<OfficeStaged[] | null | undefined> => {
+    if (!window.zrKernel?.pickFiles) return undefined;
+    const picked = (await window.zrKernel.pickFiles({ extensions: OFFICE_ATTACH_EXTENSIONS, multiple: true })) ?? [];
+    if (!picked.length) return null;
+    const out: OfficeStaged[] = [];
+    for (const f of picked) out.push(await invoke<OfficeStaged>("office.stage", { file_handle: f.handle, filename: f.name }));
+    return out;
+  },
+  officeStart: (body: { mode: OfficeMode; prompt: string; stage_ids: string[] }) => invoke<OfficeJob>("office.start", body),
+  officeMessage: (jobId: string, body: { prompt: string; stage_ids: string[] }) => invoke<OfficeJob>("office.message", { job_id: jobId, ...body }),
+  officeClose: (jobId: string) => invoke<OfficeJob>("office.close", { job_id: jobId }),
+  officeRemove: (jobId: string) => invoke<{ ok: boolean }>("office.remove", { job_id: jobId }),
+  officeFileData: (jobId: string, turn: number, path: string) => invoke<{ filename: string; size_bytes: number; data_base64: string }>("office.file", { job_id: jobId, turn, output: path }),
+  officeFileHtml: (jobId: string, turn: number, path: string) => invoke<{ filename: string; kind: "docx" | "xlsx"; html: string }>("office.file", { job_id: jobId, turn, output: path, as: "html" }),
+  /** 保存一份产出到律师选的位置；保存后用系统默认程序打开。返回 null = 取消。 */
+  officeSave: async (jobId: string, turn: number, path: string, name: string): Promise<{ name: string; opened: boolean } | null> => {
+    const target = await chooseSaveTarget(name, "none");
+    if (target === null) return null;
+    if (target === undefined) {
+      const r = await invoke<{ filename: string; data_base64: string }>("office.file", { job_id: jobId, turn, output: path });
+      browserDownload(r.data_base64, r.filename, "application/octet-stream");
+      return { name: r.filename, opened: false };
+    }
+    const r = await invoke<{ filename: string; saved: boolean; open_handle?: string }>("office.file", { job_id: jobId, turn, output: path, save_handle: target.handle });
+    const opened = !!(r.open_handle && window.zrKernel?.openSaved && (await window.zrKernel.openSaved(r.open_handle)).ok);
+    return { name: r.filename, opened };
+  },
   researchJobs: (matterId: string) => invoke<{ configured: boolean; jobs: ResearchJob[] }>("research.jobs", { matter_id: matterId }),
   researchCancel: (matterId: string, jobId: string) => invoke<{ status: string }>("research.cancel", { matter_id: matterId, job_id: jobId }),
 
@@ -2003,6 +2206,25 @@ export interface MaterialImportResult {
   marking_notice?: string | null;
   duplicate?: boolean;
   filename?: string;
+}
+
+/** 第 78 批：开始面板“AI 读材料预填”的一栏（cards.prefill）。verified：摘句在原文里逐字找到了。 */
+export interface CardPrefillValue {
+  key: string;
+  value: string | string[];
+  source: { doc: number; filename: string; quote: string } | null;
+  confidence: "high" | "medium" | "low";
+  verified: boolean;
+  note: string | null;
+}
+export interface CardPrefillResult {
+  prefill_id: string;
+  values: CardPrefillValue[];
+  docs: { index: number; filename: string }[];
+  clipped: boolean;
+  /** 发送前换成代号的当事人、证件、账户、联系方式处数。 */
+  tokenized: number;
+  skipped_fields: number;
 }
 
 /** materials.usage 的一个任务（第 66 批 K2）。scope：selected = 勾了材料（只读这些）；all = 没勾、可读本事项全部材料。 */

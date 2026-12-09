@@ -83,7 +83,15 @@ export function recordReady(r: AuthRecord, needSensitive: boolean): boolean {
  * 当前清单覆盖得了的旧版本（第 74 批 D-323）：团队共享事项曾另记一份 sp-2026-11-team（多写了同事之间同步的加密副本），
  * 范围比现在的 sp-2026-11 宽——按它记的授权视为已覆盖，不要求重新确认（与内核 noticeCovered 同一口径）。
  */
-const NOTICE_COVERS: Readonly<Record<string, readonly string[]>> = { "sp-2026-11": ["sp-2026-11-team"] };
+const NOTICE_COVERS: Readonly<Record<string, readonly string[]>> = { "sp-2026-11": ["sp-2026-11-team"], "sp-2026-12": ["sp-2026-11", "sp-2026-11-team"] };
+
+/**
+ * 第 78 批：清单 sp-2026-12 新增托管智能体与专业数据库服务方。按旧清单记的授权照常覆盖模型推理（不提示重新确认），
+ * 但 L2 以上事项发起专业数据库检索须按新清单重新记录一次——事项页据此给一行提示（与内核 externalNoticeCovered 同一口径）。纯函数。
+ */
+export function externalNoticeOutdated(m: { basis_notice_version?: string | null }, current: string | null | undefined): boolean {
+  return !!m.basis_notice_version && !!current && m.basis_notice_version !== current;
+}
 
 /** 本事项的授权是否因次处理者清单更新而须重新确认（旧记录没有版本的不算；当前清单覆盖得了的旧版本不算）。纯函数。 */
 export function needsReconfirm(m: { basis_notice_version?: string | null }, current: string | null | undefined): boolean {

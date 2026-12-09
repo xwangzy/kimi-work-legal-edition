@@ -361,7 +361,13 @@ export function Composer(props: {
               <div className="mat-pop-body">
                 <MaterialPicker
                   matterTitle={matter?.title ?? "本事项"}
+                  matterId={props.matterId}
                   documents={props.documents}
+                  onToggleMany={(ids, on) =>
+                    props.onToggleDoc
+                      ? ids.forEach((id) => props.onToggleDoc!(id, on))
+                      : onChange({ ...value, goal: value.goal.replace(/@$/, ""), documentIds: on ? [...value.documentIds, ...ids.filter((x) => !value.documentIds.includes(x))] : value.documentIds.filter((x) => !ids.includes(x)) })
+                  }
                   selected={value.documentIds}
                   onToggle={(id, on) =>
                     props.onToggleDoc

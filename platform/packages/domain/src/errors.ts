@@ -72,6 +72,28 @@ export const FaultCode = {
   researchUnavailable: "research_unavailable",
   /** 第 77 批：本事项在途的检索任务已到上限。 */
   researchBusy: "research_busy",
+  /** 第 78 批：本所订阅的专业数据库（北大法宝、威科先行）查询或连接没能完成（detail.code 为闸门或数据库的原因代码）。 */
+  prodbUnavailable: "prodb_unavailable",
+  /** 第 78 批：还没有连接该数据库（律师须在设置里用本所订阅账号授权）。 */
+  prodbNotConnected: "prodb_not_connected",
+  /** 第 78 批：授权已失效（刷新令牌过期或被撤销），须重新授权。 */
+  prodbReauthRequired: "prodb_reauth_required",
+  /** 第 78 批：闸门拒绝了这次查询（数据级别、依据、检索词含实体等）。 */
+  prodbDenied: "prodb_denied",
+  /** 第 78 批：本所在数据库一侧的查询额度（积分或调用次数）已用完——没有查到任何内容，不是“无结果”。 */
+  prodbQuotaExhausted: "prodb_quota_exhausted",
+  /** 第 78 批（D-379）：通用办公没能发出、被拒或云端不支持（detail.code 为闸门或云端的原因代码）。 */
+  officeUnavailable: "office_unavailable",
+  /** 第 78 批：要求或附件涉及本人事项的当事人（detail.matters）或个人、案件标识（detail.kinds）——请在事项里处理。 */
+  officeBlocked: "office_blocked",
+  /** 第 78 批：附件不合格（detail.reason：type / empty / too_large / unreadable / expired / too_many）。 */
+  officeAttachment: "office_attachment",
+  /** 第 78 批：本人在做的办公任务已到上限。 */
+  officeBusy: "office_busy",
+  /** 第 78 批：任务已关闭（云端会话已删除），不能再修改。 */
+  officeJobClosed: "office_job_closed",
+  /** 第 78 批：上一轮还在做。 */
+  officeTurnRunning: "office_turn_running",
   // 通用
   validation: "validation",
   notFound: "not_found",

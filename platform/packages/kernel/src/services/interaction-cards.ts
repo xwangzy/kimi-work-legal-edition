@@ -5,6 +5,7 @@
  */
 import { basename } from "node:path";
 import { egressDigest, type ApprovalPurpose } from "@zr-legal/egress-gate";
+import { describeProdbQuery, PKULAW_POINTS, PRODB_SOURCES, prodbTexts, validateProdbQuery } from "@zr-legal/research-contract/prodb";
 import { describeRequest, KHA_PRICES, requestFromToolArgs, SOURCE_LABELS, sourcesOf, validateResearchRequest, type ResearchRequestV1 } from "@zr-legal/research-contract";
 
 /** kap-host 的 run.approval_requested 载荷（内核侧保存的待决项）。 */
@@ -13,7 +14,7 @@ export interface PendingApproval {
   tool: string;
   action?: string | null;
   display?: Record<string, unknown> | null;
-  input?: { query?: string; url?: string; path?: string; command?: string; file_path?: string; research?: string } | null;
+  input?: { query?: string; url?: string; path?: string; command?: string; file_path?: string; research?: string; prodb?: string } | null;
   object_hash: string;
   nonce: string;
   expires_at: string;
@@ -257,6 +258,50 @@ export function buildApprovalCard(p: PendingApproval, ctx: CardContext): { card:
         cost: `按实际用量计入本所用量：AI 用量 + 数据库按次计费${calls.length ? `（${calls.join("，")}）` : ""}`,
         // “发什么”只列实际发出的文字（企业名称、检索词原文）与检查项个数——检查项名称已在“会做什么”里，不再重复一遍
         preview: { detail: show(sentText(r)) },
+        scope_options: ["once"],
+      },
+      credential: null,
+    };
+  }
+
+  // 本所订阅的专业数据库查询（第 78 批 D-378）：卡片按参数重算查哪个库、发什么、约多少积分——不采信 Agent 的说明
+  if (p.tool === "mcp__legal__prodb_query") {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(str(input.prodb) ?? "null");
+    } catch {
+      parsed = null;
+    }
+    const v = validateProdbQuery(parsed);
+    if (!v.ok) {
+      return {
+        card: {
+          ...base,
+          kind: "connector",
+          title: "专业数据库查询（请求不完整）",
+          why: `这次查询请求不合格（${v.message}），允许了也不会发出：请退回，让助手改正后再发起。`,
+          reject_only: { label: "退回让助手改正", feedback: `查询请求不合格（${v.message}），没有发出：按工具说明改正后重新调用 prodb.query。` },
+          destination: "不会发出（闸门会拒绝不合格的请求）",
+          cost: null,
+          preview: {},
+          scope_options: ["once"],
+        },
+        credential: null,
+      };
+    }
+    const q = v.query;
+    const def = PRODB_SOURCES[q.source];
+    const host = new URL(def.mcpUrl).hostname;
+    return {
+      card: {
+        ...base,
+        kind: "connector",
+        title: describeProdbQuery(q).slice(0, 300),
+        why: `要用本所订阅的${def.label}账号查询：检索词、法规名${q.op === "citation_verify" ? "与拟引用的条文" : ""}会发给${def.label}。每次查询都须你确认。`,
+        why_detail: `这台电脑直接连接${def.label}官方服务（${host}），用你在“设置 → 专业数据库”里授权的账号，不经中软云端、不经托管智能体，不带事项编号、不带案卷文件。含当事人名称、自然人姓名或代号的检索词会被闸门拦下。结果是“待核实的外部记录”，不会自动成为已确认事实。`,
+        destination: `${def.label}官方服务 ${host}（本所自有订阅；不带是哪个事项）`,
+        cost: q.source === "pkulaw" ? `按本所北大法宝积分计：约 ${PKULAW_POINTS[q.op]} 分（以北大法宝控制台为准），不计入本产品额度` : "按本所与威科先行的订阅协议，不计入本产品额度",
+        preview: { detail: prodbTexts(q).join("\n").slice(0, 2000) },
         scope_options: ["once"],
       },
       credential: null,

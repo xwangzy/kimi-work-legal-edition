@@ -109,6 +109,11 @@ test("W1 确认卡：含当事人的检索——改写后允许（闸门核验�
     assert.equal(sum.search.confirmed_original, 1);
     // 一句话如实区分：改写后发出 1 条、经你逐条确认按原文发出 1 条（含机构当事人名称）——原文放行不计为“令牌化查询”（复核 S5-A01）
     assert.match(sum.sentence, /中软检索服务发送 2 条查询（1 条改写后发出，1 条经你逐条确认按原文发出（含机构当事人名称））/);
+    // 第 78 批界面评审：不写系统术语；换了哪几类按实际（与胶囊同一来源），“处”写明按请求累计
+    assert.doesNotMatch(sum.sentence, /Agent|出站闸门|系统指令/);
+    const cats = Object.entries(sum.model.tokens_present).filter(([, n]) => (n as number) > 0);
+    if (cats.length > 0) assert.match(sum.sentence, /在发出前换成了代号（按请求累计 \d+ 处：每次请求都带着前面的对话，同一处会重复计入）/);
+    else assert.match(sum.sentence, /内容里没有要换成代号的当事人信息/);
     // 运行结束：凭据作废
     const live = tk.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM egress_approvals WHERE run_id = ? AND revoked_at IS NULL`, [run.run_id])!.n;
     assert.equal(live, 0);

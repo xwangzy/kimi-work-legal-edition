@@ -18,7 +18,7 @@ import type { KernelDb } from "../db.ts";
 import { liveRunForClaims } from "../identity.ts";
 import { HIDE_WINDOW, parentHeartbeatEnv, runtimeReady, spawnNodeChild, startParentHeartbeat, windowsSystemEnv } from "../executor/child-env.ts";
 import { errFields, relayChildStderr, slog } from "@zr-legal/safe-log";
-import { noticeCovered } from "../services/ai-authorization.ts";
+import { externalNoticeCovered, noticeCovered } from "../services/ai-authorization.ts";
 
 /**
  * 独立复核请求的令牌附加 scope（V16 第 41 批）：闸门见到它，整个模型请求只替换已知名单。只有内核给自己发起的复核请求签发
@@ -28,7 +28,7 @@ import { noticeCovered } from "../services/ai-authorization.ts";
 export const GATE_KNOWN_ONLY_SCOPE = "model:known_only";
 
 /** 用途 → 任务令牌须带的 scope。 */
-export const GATE_SCOPES: Readonly<Record<GatePurpose, string>> = Object.freeze({ model: "model:chat", search: "egress:search", fetch: "egress:fetch", qa: "qa:chat", research: "egress:research" });
+export const GATE_SCOPES: Readonly<Record<GatePurpose, string>> = Object.freeze({ model: "model:chat", search: "egress:search", fetch: "egress:fetch", qa: "qa:chat", research: "egress:research", prodb: "egress:prodb", office: "egress:office" });
 
 export type DataLevel = MatterEgressContext["dataLevel"];
 
@@ -187,9 +187,11 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
     const exit = d.exitMode?.();
     if (exit) return { ok: false, status: 403, reason: exit.code };
     if (req.purpose === "qa") return authorizeQa(d, claims, req);
+    if (req.purpose === "office") return authorizeOffice(d, claims, req);
     // 第 77 批：专业数据库检索的后台取结果（内核自己签的令牌，不带运行编号）：只核对事项与律所；闸门只放行 poll / ack（start 须有在途运行）
     if (req.purpose === "research" && !claims.rid) return authorizeResearchPoll(d, claims, req);
-    const live = liveRunForClaims(d.db, claims, d.revoked, d.selfDevice);
+    // 第 78 批：开始面板“AI 读材料预填”（令牌 rid = pfl_…，不是运行）：只认模型推理；核对预填记录在做、本人本所本事项，之后与运行同一套事项授权与令牌化
+    const live = req.purpose === "model" && typeof claims.rid === "string" && claims.rid.startsWith("pfl_") ? prefillForClaims(d.db, claims, d.revoked) : liveRunForClaims(d.db, claims, d.revoked, d.selfDevice);
     if (typeof live === "string") return { ok: false, status: 403, reason: live };
     if (live.matterId !== req.matterId) return { ok: false, status: 403, reason: "matter_mismatch" };
     const m = d.db.get<{ tenant_id: string; client_name: string | null; counterparty: string | null; confidentiality: string; consent_status: string; basis: string | null; basis_source: string | null; basis_ref: string | null; basis_notice_version: string | null; model_endpoint: string; policy_version: number; full_pseudonym: number; collab_scope: string }>(
@@ -199,6 +201,11 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
     if (!m) return { ok: false, status: 403, reason: "matter_unknown" };
     // D-225：授权有效 = 四项齐备 + 依据类型与出处 + 当前次处理者清单版本（与内核 modelBlockReason、宿主、网关摘要同一函数）
     const basisComplete = aiAuthorizedOf(m);
+    // 第 78 批：专业数据库检索（托管智能体、天眼查、华宇元典、本所订阅库）须按告知了这些次处理者的清单记录授权——旧清单只覆盖模型推理
+    const level = dataLevelOf(m.confidentiality, m.consent_status);
+    if ((req.purpose === "research" || req.purpose === "prodb") && basisComplete && level !== "L0" && level !== "L1" && !externalNoticeCovered(m.basis_notice_version)) {
+      return { ok: false, status: 403, reason: "notice_update_required" };
+    }
     return {
       ok: true,
       ctx: {
@@ -228,6 +235,17 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
   };
 }
 
+/** 第 78 批：预填令牌 → 预填记录（存在、在做、本人、本所、本事项；吊销的令牌不认）。 */
+function prefillForClaims(db: KernelDb, claims: CapabilityClaims, revoked: { rids: ReadonlySet<string>; jtis: ReadonlySet<string> }): { runId: string; matterId: string; tenantId: string } | string {
+  if (claims.jti && revoked.jtis.has(claims.jti)) return "token_revoked";
+  if (revoked.rids.has(claims.rid!)) return "run_cancelled";
+  const row = db.get<{ status: string; tenant_id: string; user_id: string; matter_id: string }>(`SELECT status, tenant_id, user_id, matter_id FROM card_prefills WHERE prefill_id = ?`, [claims.rid!]);
+  if (!row) return "prefill_unknown";
+  if (row.status !== "running") return "prefill_not_running";
+  if (row.user_id !== claims.uid || row.tenant_id !== claims.tid || (claims.mid !== undefined && claims.mid !== row.matter_id)) return "claims_mismatch";
+  return { runId: claims.rid!, matterId: row.matter_id, tenantId: row.tenant_id };
+}
+
 /** 第 77 批：后台取检索结果（不出站任何事项内容；闸门在 ctx.runId 为空时拒绝 op=start）。 */
 function authorizeResearchPoll(d: GateAuthorizerDeps, claims: CapabilityClaims, req: { matterId: string }): AuthorizeResult {
   if (!claims.mid || claims.mid !== req.matterId) return { ok: false, status: 403, reason: "matter_mismatch" };
@@ -249,6 +267,35 @@ function authorizeResearchPoll(d: GateAuthorizerDeps, claims: CapabilityClaims, 
       l3aStandardAllowed: false,
       fetchAllowlist: [],
       policyVersion: m.policy_version,
+      tokenizer: { keyB64: "", parties: [], table: [], fullPseudonym: true, tableVersion: -1 },
+    },
+  };
+}
+
+/**
+ * 通用办公的授权（第 78 批，D-379）：办公令牌（scope egress:office，mid = "office"，rid = 本机办公任务编号）+ 任务须属于令牌里的租户与用户。
+ * 出站上下文固定为 L1、依据齐备、标准端点；不带令牌化上下文（办公不做令牌化：当事人与个人标识在内核发出前拦截，闸门再筛一遍标识）。
+ */
+function authorizeOffice(d: GateAuthorizerDeps, claims: CapabilityClaims, req: { matterId: string }): AuthorizeResult {
+  if (claims.mid !== "office" || !claims.rid || claims.rid !== req.matterId) return { ok: false, status: 403, reason: "matter_mismatch" };
+  if (claims.jti && d.revoked.jtis.has(claims.jti)) return { ok: false, status: 403, reason: "token_revoked" };
+  const job = d.db.get<{ tenant_id: string; user_id: string }>(`SELECT tenant_id, user_id FROM office_jobs WHERE job_id = ?`, [claims.rid]);
+  if (!job || job.tenant_id !== claims.tid || job.user_id !== claims.uid) return { ok: false, status: 403, reason: "office_job_unknown" };
+  return {
+    ok: true,
+    ctx: {
+      tenantId: claims.tid,
+      matterId: claims.rid,
+      runId: claims.rid,
+      userId: claims.uid,
+      anonMatterId: "office",
+      dataLevel: "L1",
+      basisComplete: true,
+      modelEndpoint: "standard",
+      preauth: { searchGeneralized: false, images: false },
+      l3aStandardAllowed: false,
+      fetchAllowlist: [],
+      policyVersion: 0,
       tokenizer: { keyB64: "", parties: [], table: [], fullPseudonym: true, tableVersion: -1 },
     },
   };
@@ -296,6 +343,10 @@ const DESTINATION_KIND: Readonly<Record<GateEgressRecord["destination"], string>
   search_service: "search_service",
   // 第 77 批：专业数据库检索与联网检索同一云端服务（同一主机、同一端口）；egress_records 的去向类别沿用 search_service，备注里 purpose = research 区分
   research_service: "search_service",
+  // 第 78 批：律所自有订阅的北大法宝、威科先行（律师电脑直连官方 MCP）——专业法律数据源
+  prodb_service: "law_source",
+  // 第 78 批（D-379）：通用办公与检索代理同一云端服务（同一主机、同一端口）；备注里 purpose = office 区分
+  office_service: "search_service",
   public_web: "public_web",
   none: "gate_blocked",
 });
@@ -353,6 +404,10 @@ export function egressRowFromGate(rec: GateEgressRecord): Record<string, unknown
 
 export type GateProbeResult = { ok: true; items: ProbeItem[] } | { ok: false; reason: string };
 
+/** 专业数据库授权通道（第 78 批）：请求与结果按闸门 prodb-relay.ts 的形状；结果只按结构接受。 */
+export type GateProdbRequest = { op: string; source: string; [k: string]: unknown };
+export type GateProdbResult = { ok: true; discovery?: Record<string, unknown>; tokens?: Record<string, unknown>; revoked?: boolean; server?: string } | { ok: false; reason: string; status?: number; detail?: string };
+
 export interface GateHandle {
   readonly socketPath: string;
   /** 闸门进程仍在运行（退出后为 false：唯一出口不可用，模型与联网步骤排队；下次使用时由调用方重新拉起）。 */
@@ -372,6 +427,8 @@ export interface GateHandle {
   relay(req: ShareRelayRequest, timeoutMs?: number): Promise<ShareRelayResult>;
   /** 连接检测（IP 部署第 50 批）：闸门对各中软上游 GET /healthz，同一钉住集与演示 CA，不带凭据；闸门退出即失败。 */
   probe(timeoutMs?: number): Promise<GateProbeResult>;
+  /** 专业数据库授权通道（第 78 批；发现+注册、换令牌、刷新、撤销、握手检查；目的地只能是北大法宝、威科先行固定主机）。 */
+  prodb(req: GateProdbRequest, timeoutMs?: number): Promise<GateProdbResult>;
   close(): Promise<void>;
   readonly process: ChildProcess;
 }
@@ -522,8 +579,26 @@ function startEgressGateNow(o: StartGateOptions): Promise<GateHandle> {
     const shaped = r && typeof r === "object" && (r.ok === true ? Array.isArray(r.items) && r.items.every((x) => x && typeof x.upstream === "string" && typeof x.class === "string") : typeof r.reason === "string");
     p.resolve(shaped ? r : { ok: false, reason: "probe_bad_reply" });
   });
+  // 专业数据库授权通道（第 78 批）：同上
+  let prodbSeq = 1;
+  const prodbPending = new Map<number, { resolve: (r: GateProdbResult) => void; timer: NodeJS.Timeout }>();
+  child.on("message", (m: any) => {
+    if (m?.t !== "prodb_result") return;
+    const p = prodbPending.get(Number(m.id));
+    if (!p) return;
+    prodbPending.delete(Number(m.id));
+    clearTimeout(p.timer);
+    const r = m.result as GateProdbResult | undefined;
+    const shaped = r && typeof r === "object" && (r.ok === true || (r.ok === false && typeof r.reason === "string"));
+    p.resolve(shaped ? r : { ok: false, reason: "prodb_bad_reply" });
+  });
   child.on("exit", (code, signal) => {
     alive = false;
+    for (const [, p] of prodbPending) {
+      clearTimeout(p.timer);
+      p.resolve({ ok: false, reason: "gate_exited" });
+    }
+    prodbPending.clear();
     for (const [, p] of probePending) {
       clearTimeout(p.timer);
       p.resolve({ ok: false, reason: "gate_exited" });
@@ -656,6 +731,17 @@ function startEgressGateNow(o: StartGateOptions): Promise<GateHandle> {
             }, timeoutMs);
             probePending.set(id, { resolve: res, timer });
             child.send({ t: "probe", id });
+          }),
+        prodb: (req: GateProdbRequest, timeoutMs = 60_000) =>
+          new Promise<GateProdbResult>((res) => {
+            if (!child.connected) return res({ ok: false, reason: "gate_exited" });
+            const id = prodbSeq++;
+            const timer = setTimeout(() => {
+              prodbPending.delete(id);
+              res({ ok: false, reason: "prodb_timeout" });
+            }, timeoutMs);
+            prodbPending.set(id, { resolve: res, timer });
+            child.send({ t: "prodb", id, req });
           }),
         close: () =>
           new Promise<void>((r) => {

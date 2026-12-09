@@ -48,7 +48,7 @@ export interface PendingStart {
     points: number;
     points_display: string;
     assumptions: string[];
-    data_where?: { preview?: string; preview_rows?: { label: string; text: string }[]; bullets?: string[]; bullet_kinds?: string[]; warning?: string | null; start_blocked?: boolean; block_kind?: "exit_mode" | "busy" | "consent" | "policy" | "suspects" | "account" | "quota" | null; reconfirm?: boolean; needs_ref?: boolean; busy_run_id?: string; send_summary?: SendSummaryView; start_hint?: StartHint };
+    data_where?: { preview?: string; preview_rows?: { label: string; text: string }[]; bullets?: string[]; bullet_kinds?: string[]; warning?: string | null; start_blocked?: boolean; block_kind?: "exit_mode" | "busy" | "consent" | "policy" | "suspects" | "account" | "quota" | null; reconfirm?: boolean; needs_ref?: boolean; external_notice?: string; busy_run_id?: string; send_summary?: SendSummaryView; start_hint?: StartHint };
   };
 }
 
@@ -105,7 +105,10 @@ export function RunSheet({ pending, onClose }: { pending: PendingStart; onClose:
   const blocked = !!estimate.data_where?.start_blocked;
   // 只有“依据待确认”可以原地修复（第 48 批：内核把 L3b、不使用模型、席位失效等分成 policy，不再一律当成“去记录同意”）；
   // 事项里另有进行中的任务、或处于退出模式时只说明原因并禁用开始
-  const consentBlocked = blocked && estimate.data_where?.block_kind === "consent";
+  // 第 78 批：授权按旧清单记录、这台电脑可用专业数据库时，律师可选“按新清单重新记录”（不拦开始）——选了就走同一张重新确认卡
+  const [optReconfirm, setOptReconfirm] = useState(false);
+  const externalNotice = !blocked ? (estimate.data_where?.external_notice ?? null) : null;
+  const consentBlocked = (blocked && estimate.data_where?.block_kind === "consent") || (optReconfirm && !!externalNotice);
   const busyRun = estimate.data_where?.block_kind === "busy" ? estimate.data_where.busy_run_id : undefined;
   // 敏感事项（L3a）：像姓名的文字核对完才能开始（v9.2 §3.3）；核对后重新估价
   const suspectsBlocked = blocked && estimate.data_where?.block_kind === "suspects";
@@ -158,7 +161,7 @@ export function RunSheet({ pending, onClose }: { pending: PendingStart; onClose:
   const needsRef = !!estimate.data_where?.needs_ref || matter.basis_state === "needs_ref";
   // 按事项范围的清单版本判断（团队共享事项拿全局清单比会被误判要重新确认）
   const scopeVersion = matter.subprocessors?.version ?? defaults?.subprocessors?.version;
-  const reconfirm = needsRef || !!estimate.data_where?.reconfirm || needsReconfirm(matter, scopeVersion);
+  const reconfirm = needsRef || !!estimate.data_where?.reconfirm || needsReconfirm(matter, scopeVersion) || (optReconfirm && !!externalNotice);
   const reconfirmWhy = reconfirmReason(matter, scopeVersion);
   const [detail, setDetail] = useState<MatterBasis | null>(null);
   // 逐项记录同样须写出处（D-225）
@@ -326,6 +329,14 @@ export function RunSheet({ pending, onClose }: { pending: PendingStart; onClose:
             endpoint={matter.model_endpoint}
             basis={matter.basis}
           />
+          {optReconfirm && externalNotice ? (
+            <div className="authz-exits">
+              <span>不重新记录也可以：</span>
+              <button type="button" className="btn-link" onClick={() => setOptReconfirm(false)}>
+                这次不用专业数据库，照常开始
+              </button>
+            </div>
+          ) : (
           <div className="authz-exits">
             <span>还没有取得授权？</span>
             <button type="button" className="btn-link" onClick={onClose}>
@@ -347,9 +358,22 @@ export function RunSheet({ pending, onClose }: { pending: PendingStart; onClose:
               )}
             </span>
           </div>
+          )}
         </>
       ) : (
-        estimate.data_where?.warning && <div className="banner banner-orange">{estimate.data_where.warning}</div>
+        <>
+          {estimate.data_where?.warning && <div className="banner banner-orange">{estimate.data_where.warning}</div>}
+          {externalNotice && (
+            <div className="banner banner-gray" role="note">
+              {externalNotice}
+              <div className="banner-actions">
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setOptReconfirm(true)}>
+                  按新清单重新记录
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
       {errHint && <StartHintBanner hint={errHint} onAction={onClose} />}
       {err && (

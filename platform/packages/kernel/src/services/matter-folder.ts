@@ -28,7 +28,7 @@ const SKIPPED_LIST_MAX = 200;
 /** 与 materials.import 同一上限。 */
 const MAX_BYTES = 100 * 1024 * 1024;
 /** 导入时解析器认得的格式（与“选择文件”对话框的过滤器同一组，旧版格式另行说明）。 */
-const MIME_BY_EXT: Readonly<Record<string, string>> = {
+export const MIME_BY_EXT: Readonly<Record<string, string>> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pdf: "application/pdf",
@@ -39,7 +39,7 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
 };
-const UNSUPPORTED_REASON = "这种文件本机读不了（支持 Word、Excel、PDF、图片、TXT、MD、CSV）";
+export const UNSUPPORTED_REASON = "这种文件本机读不了（支持 Word、Excel、PDF、图片、TXT、MD、CSV）";
 
 export interface FolderSkip {
   rel_path: string;
@@ -117,7 +117,7 @@ function extOf(name: string): string {
   return m ? m[1]!.toLowerCase() : "";
 }
 
-function realOrSelf(p: string): string {
+export function realOrSelf(p: string): string {
   try {
     return realpathSync.native(p);
   } catch {
@@ -126,18 +126,18 @@ function realOrSelf(p: string): string {
 }
 
 /** 应用数据根目录（工作区目录的上一级：各律所工作区、待激活工作区都在其中）。 */
-function appDataRoot(workspaceDir: string): string {
+export function appDataRoot(workspaceDir: string): string {
   return realOrSelf(dirname(resolve(workspaceDir)));
 }
 
 /** child 是否就是 parent 或在 parent 里面（macOS 与 Windows 不分大小写）。 */
-function within(child: string, parent: string): boolean {
+export function within(child: string, parent: string): boolean {
   const norm = (x: string) => (process.platform === "win32" || process.platform === "darwin" ? x.toLowerCase() : x);
   const rel = relative(norm(parent), norm(child));
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-interface WalkResult {
+export interface WalkResult {
   candidates: { abs: string; rel: string }[];
   present: Set<string>;
   skipped: FolderSkip[];
@@ -147,7 +147,7 @@ interface WalkResult {
   complete: boolean;
 }
 
-function walkFolder(root: string, workspaceDir: string): WalkResult {
+export function walkFolder(root: string, workspaceDir: string): WalkResult {
   const out: WalkResult = { candidates: [], present: new Set(), skipped: [], blind: [], capped: false, complete: true };
   const appData = appDataRoot(workspaceDir);
   let entries = 0;

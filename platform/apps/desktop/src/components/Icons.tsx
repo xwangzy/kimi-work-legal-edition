@@ -67,5 +67,8 @@ export const Icon = {
   // 第 72 批（impl-U2）：团队（两个人）、工作空间切换（上下箭头）、复制
   users: () => <Svg><circle cx="9" cy="8.5" r="3.2" /><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0" /><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14.6a5.5 5.5 0 0 1 3 4.9" /></Svg>,
   updown: () => <Svg><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4" /></Svg>,
+  slides: () => <Svg><rect x="3" y="4.5" width="18" height="12" rx="2" /><path d="M12 16.5V20M8.5 20h7M7 9h6M7 12h10" /></Svg>,
+  table: () => <Svg><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15" /></Svg>,
+  image: () => <Svg><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="M20.5 16l-5-5-8.5 8.5" /></Svg>,
   copy: () => <Svg><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" /></Svg>,
 };

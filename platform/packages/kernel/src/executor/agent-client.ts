@@ -16,6 +16,8 @@ export interface AgentClient {
       materials: { filename: string; text: string }[];
       timeout_ms?: number;
       wall_ms?: number;
+      /** 停滞判定（第 78 批）：不在等律师、连续这么久没有任何进展即判“卡住”（宿主判；内核另有宽限兜底）。 */
+      stall_ms?: number;
       purpose?: string;
       fx?: readonly string[];
       continue_session_id?: string;
@@ -67,4 +69,6 @@ export interface AgentTaskPoll {
   reason: string | null;
   /** 校验通过的成果（只在 succeeded / partial 时非空）。 */
   artifacts: AgentArtifact[];
+  /** 最近一次收到宿主任何消息（事件、流式文字、过程快照与心跳）的时刻（毫秒；第 78 批内核兜底的停滞判定用）。 */
+  last_activity_at?: number;
 }

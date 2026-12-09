@@ -25,7 +25,10 @@ export function outboundPaths(rel: string, src: string): string[] {
     // 第 77 批：专业数据库检索代理的任务地址由检索服务地址推出（`${u.origin}${prefix}/v1/research/jobs`），单个任务再拼 `${target}/${jobId}`
     const research = [...code.matchAll(/`\$\{u\.origin\}\$\{prefix\}(\/[^`$]*)`/g)].map((m) => m[1]!);
     const perJob = /`\$\{target\}\/\$\{[A-Za-z_]+\}`/.test(code) ? research.map((x) => `${x}/{}`) : [];
-    return [...model, ...research, ...perJob];
+    // 第 78 批：通用办公的任务地址由检索代理地址换路径推出（.replace(/\/v1\/research\/jobs$/, "/v1/office/jobs")），单个任务拼 `${officeTarget}/${id}…`
+    const office = [...code.matchAll(/\.replace\(\/\\\/v1\\\/research\\\/jobs\$\/, "(\/v1\/[a-z/]+)"\)/g)].map((m) => m[1]!);
+    const officePerJob = [...code.matchAll(/`\$\{officeTarget\}((?:\/\$\{[A-Za-z_]+\})?[^`$]*)`/g)].flatMap((m) => office.map((x) => `${x}${m[1]!.replace(/\$\{[A-Za-z_]+\}/g, "{}")}`));
+    return [...model, ...research, ...perJob, ...office, ...officePerJob];
   }
   // 通知、中继、支持：path = "…" / `…`；模板里的 ${…} 记作 {}
   return [...code.matchAll(/\bpath = (?:"([^"\n]*)"|`([^`\n]*)`);/g)].map((m) => (m[1] ?? m[2]!).replace(/\$\{(?:[^{}]|\{[^}]*\})*\}/g, "{}"));

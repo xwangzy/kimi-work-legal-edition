@@ -29,7 +29,7 @@
         "legal_research",
         "drafting"
       ],
-      "schemaHash": "10798ac8d2df2a3150d204e10be2e4fb12cc89650fb68e3a6d3b4b38e1914e26"
+      "schemaHash": "0d56175122f13b4e79c6c0173b8ba1296359e9b879a607023a41478042fbfbef"
     },
     {
       "name": "law.get_article",
@@ -448,6 +448,20 @@
       "schemaHash": "790c3f5f300e30ecd85f02fe1ac89745f7b65f0d74afd4d220251fc72924565c"
     },
     {
+      "name": "viz.case_board",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "613059f65eb39f28a2eee23a7c49f9899fa0bbe0b5e55a3d826e71eafbf0d621"
+    },
+    {
       "name": "research.start",
       "version": "1",
       "sideEffect": "network",
@@ -488,6 +502,20 @@
         "drafting"
       ],
       "schemaHash": "e34948cfe4170190490c19c2f85c408a377fbc37984a952a53a09b486668a158"
+    },
+    {
+      "name": "prodb.query",
+      "version": "1",
+      "sideEffect": "network",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "0159c1bcf6aacc87c612fa027ffa3ba500151d819dee5e332b25d582459ac8b8"
     }
   ]
 }

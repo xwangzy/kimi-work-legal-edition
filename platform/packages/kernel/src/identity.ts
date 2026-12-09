@@ -65,7 +65,7 @@ export function runCapabilities(scenario: string, mode?: string | null): { purpo
   switch (scenario) {
     case "a1.agent_task":
       // 读 + 写本事项草稿（风险卡、事实行、文书与表格成果；2026-10-13 审计 D2）——不含执行、对外。
-      // 第 77 批（D-374）：加 network——只有 research.start 一个工具属于此类；宿主逐次弹确认卡、闸门按租户开通与数据级别再判，问答档仍只读
+      // 第 77 批（D-374）：加 network——research.start 与第 78 批 prodb.query 属于此类；宿主逐次弹确认卡、闸门按租户开通与数据级别再判，问答档仍只读
       return { purpose: "legal_analysis", fx: ["read", "write_draft", "network"] };
     case "a1.drafting":
       // 起草类任务意图（阶段 2 起由 kap-host 承载；runs.create 尚未开放该场景）：读 + 写草稿（不含执行、网络、对外）

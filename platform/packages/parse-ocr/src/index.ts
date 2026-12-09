@@ -8,5 +8,6 @@ export * from "./pdf-render.ts";
 export * from "./image-decode.ts";
 export * from "./ocr-engine.ts";
 export * from "./quality.ts";
+export * from "./rotate.ts";
 export * from "./worker-client.ts";
 export * as testingPdf from "./testing-pdf.ts";

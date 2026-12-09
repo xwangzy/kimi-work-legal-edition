@@ -382,7 +382,7 @@ export function citationsVerify(lawdb: Lawdb, params: CitationVerifyParams): Cit
     raws.push({ raw: `《${c.law}》第${intToCn(c.article)}条`, law: c.law, articleText: String(c.article), article: c.article, offset: -1 });
   }
   const checkedAt = new Date().toISOString();
-  const verdicts: CitationVerdict[] = raws.map((rc) => verifyOne(lawdb, rc, params.as_of, params.topic_hint, checkedAt));
+  const verdicts: CitationVerdict[] = raws.map((rc) => verifyOne(lawdb, rc, params.as_of, params.topic_hint, checkedAt, rc.offset >= 0 && params.text ? assertedContent(params.text, rc) : null));
   // 案号：离线一律「未核实（离线）」（§9：存在性核验需授权数据商在线接口）
   if (params.text) {
     for (const caseNo of extractCaseNumbers(params.text)) {
@@ -419,7 +419,7 @@ export function citationsVerify(lawdb: Lawdb, params: CitationVerifyParams): Cit
   };
 }
 
-function verifyOne(lawdb: Lawdb, rc: RawCitation, asOf: string, topicHint: string | undefined, checkedAt: string): CitationVerdict {
+function verifyOne(lawdb: Lawdb, rc: RawCitation, asOf: string, topicHint: string | undefined, checkedAt: string, asserted: string | null = null): CitationVerdict {
   const base: CitationVerdict = {
     raw: rc.raw,
     kind: "statute",
@@ -526,6 +526,18 @@ function verifyOne(lawdb: Lawdb, rc: RawCitation, asOf: string, topicHint: strin
     }
   }
   if (rc.suffix) notes.push(`suffix_unchecked:法规库按条号计数，“第${intToCn(rc.article)}条${rc.suffix}”只核到第${intToCn(rc.article)}条`);
+  // 第 78 批（V52 内置法规库 A/B/C 对照 Q18）：引用后面紧跟“规定，……”或引号转述条文的，把转述里的倍数、百分比、日数、月数与库内原文对一遍。
+  // 原文里同一单位只有别的数（“三倍”对原文“二倍”）→ 判错（确定性的错，不是“待判”）；原文没有这类数、或数对得上的不判。
+  // 北大法宝的引用核验会做逐字比对，内置库此前只核来源与版本，“三倍”这类错引会以“来源与适用版本已核”放过
+  if (asserted && !rc.suffix) {
+    const body = lawdb.getArticle(v.lsv_id, rc.article);
+    const diff = body ? quantityMismatch(asserted, body) : null;
+    if (diff) {
+      base.reasons.push(`content_mismatch:转述里的“${diff.said}”与《${v.law_name}》第${intToCn(rc.article)}条原文不符（原文是“${diff.actual.join("”“")}”）`);
+      base.suggestion = `用 law.get_article 取《${v.law_name}》第${intToCn(rc.article)}条原文，按原文改正转述（原文写的是“${diff.actual.join("”“")}”）`;
+      return base;
+    }
+  }
   // 来源与版本均已核；内容是否支持命题不由确定性工具判断
   base.state = CitationState.supportPending;
   // 合读提示（V16 第 41 批）：这一条被别的文件限定的，核验结果里写明，免得“已核”被读成“可以直接适用”
@@ -533,6 +545,61 @@ function verifyOne(lawdb: Lawdb, rc: RawCitation, asOf: string, topicHint: strin
   if (lawdb.isWholeText(v.lsv_id)) notes.push("whole_text:该文件不分条，引用时写文件名称与文号，不写条号");
   base.reasons.push("source_and_version_verified:来源与适用版本已核，内容支持待判", ...notes);
   return base;
+}
+
+
+/**
+ * 引用后面紧跟的、明说是条文内容的转述（第 78 批）：“第八十二条规定，……。”“第八十二条：“……””。
+ * 只认“规定”“明确规定”“载明”或冒号、引号直接起头的——“依据第八十二条，公司应支付 11 个月的二倍工资”这类是律师自己的计算，不当转述核。
+ */
+export function assertedContent(text: string, rc: RawCitation): string | null {
+  const tail = text.slice(rc.offset + rc.raw.length, rc.offset + rc.raw.length + 240);
+  const m = /^\s*(?:第[一二三四五六七八九十\d]{1,4}款)?\s*(?:(?:明确|亦|也|同时)?规定|载明)\s*[，,：:]?\s*[“"「]?([^。；;”"」]{4,200})/.exec(tail) ?? /^\s*[：:]\s*[“"「]([^”"」]{4,200})/.exec(tail);
+  return m ? m[1]! : null;
+}
+
+const QNUM = "[零一二两三四五六七八九十百千\\d]{1,6}";
+const QUANTITY_UNITS: { unit: string; re: RegExp }[] = [
+  { unit: "倍", re: new RegExp(`(${QNUM})倍`, "g") },
+  { unit: "百分之", re: new RegExp(`百分之(${QNUM})`, "g") },
+  { unit: "%", re: /(\d{1,3})\s*%/g },
+  // “2024年3月1日”的“1日”不算期间：前面紧挨“月”的跳过
+  { unit: "日", re: new RegExp(`(?<![月\\d零一二两三四五六七八九十])(${QNUM})(?:个)?(?:工作)?日`, "g") },
+  { unit: "个月", re: new RegExp(`(${QNUM})个月`, "g") },
+];
+
+interface Quantity { unit: string; n: number; text: string; index: number }
+
+function quantityList(s: string): Quantity[] {
+  const out: Quantity[] = [];
+  for (const { unit, re } of QUANTITY_UNITS) {
+    for (const m of s.matchAll(re)) {
+      const n = cnToInt(m[1]!.replace(/两/g, "二"));
+      if (n !== null) out.push({ unit: unit === "%" ? "百分之" : unit, n, text: m[0], index: m.index! });
+    }
+  }
+  return out;
+}
+
+/**
+ * 转述与原文同一单位的数对不上：返回转述里的写法与原文里的写法；对得上或原文没有这一单位的返回 null。
+ * 两步：①紧挨数字前面的几个字（“不得少于”）在原文里也有、后面跟的是别的数 → 不符（同一条里别处另有这个数也不算对上，公司法第五十二条“三十日”）；
+ * ②原文里这一单位只有别的数 → 不符。
+ */
+export function quantityMismatch(asserted: string, body: string): { said: string; actual: string[] } | null {
+  const flat = body.replace(/\s+/g, "");
+  const real = quantityList(flat);
+  for (const q of quantityList(asserted)) {
+    const ctx = asserted.slice(Math.max(0, q.index - 4), q.index).replace(/^.*[，。；：、,;:“”"（）()]/, "");
+    if (ctx.length < 2) continue;
+    const near = real.filter((r) => r.unit === q.unit && r.index >= ctx.length && flat.slice(r.index - ctx.length, r.index) === ctx);
+    if (near.length > 0 && !near.some((r) => r.n === q.n)) return { said: q.text, actual: [...new Set(near.map((r) => r.text))] };
+  }
+  for (const q of quantityList(asserted)) {
+    const same = real.filter((r) => r.unit === q.unit);
+    if (same.length > 0 && !same.some((r) => r.n === q.n)) return { said: q.text, actual: [...new Set(same.map((r) => r.text))] };
+  }
+  return null;
 }
 
 /**

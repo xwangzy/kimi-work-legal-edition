@@ -270,3 +270,20 @@
 .date-field-cn { font-size: var(--fs-caption); }
 /* 第 71 批（区域 6）：底栏上方渐隐，滚动区里被底栏挡住的半行不再像渲染错误 */
 .modal-card .modal-actions-sticky::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 24px; background: linear-gradient(to bottom, transparent, var(--bg-elevated)); pointer-events: none; }
+
+/* 第 78 批：材料全选 / 清空 */
+.ss-bulk { display: flex; justify-content: flex-end; align-items: baseline; gap: var(--sp-3); margin: 0 0 var(--sp-1); font-size: var(--fs-caption); }
+.ss-bulk .btn-link { padding: 0; font-size: var(--fs-caption); }
+
+/* 第 78 批：AI 读材料预填——按钮在段头右侧；每栏下一行小字标出处，点开看原文摘句；没核实的标琥珀色 */
+.ss-h-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.ss-pf-btn { font-weight: var(--fw-regular); }
+.ss-pf-msg { margin: 0 0 var(--sp-2); padding: 6px 10px; border-radius: var(--r-sm); background: var(--status-info-bg); color: var(--text-secondary); font-size: var(--fs-caption); line-height: 1.6; }
+.ss-pf-msg.warn { background: var(--status-warning-bg); color: var(--status-warning-text); }
+.ss-pf { margin-top: 4px; font-size: var(--fs-xs); color: var(--accent-text); }
+.ss-pf summary { cursor: pointer; list-style: none; display: inline-flex; gap: 4px; }
+.ss-pf summary::-webkit-details-marker { display: none; }
+.ss-pf-warn { color: var(--status-warning-text); }
+.ss-pf-quote { margin: 4px 0 0; padding: 4px 8px; border-left: 2px solid var(--border-strong); color: var(--text-secondary); font-size: var(--fs-caption); }
+.ss-pf-note { display: block; margin-top: 2px; color: var(--status-warning-text); }
+.ss-pf-msg .btn-link { margin-left: var(--sp-2); padding: 0; font-size: var(--fs-caption); }

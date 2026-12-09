@@ -10,6 +10,7 @@
  *    律师设了常用条款时预选并预填（一键确认）；次处理者清单变了再请律师确认一次；敏感事项另勾敏感个人信息的单独同意。
  * 内核仍分别记录四项依据（第 02 篇 §8.1，闸门、宿主、网关口径不变）。
  */
+import { useState } from "react";
 import type { AiSubprocessors, DataFlowEntry, MatterBasis, ShareBasisView } from "../api.ts";
 import { aiRoleOf, authzFlowRows } from "../lib/team-matters.ts";
 import { shareBasisLine, SYNC_STOP_TEXT } from "../lib/share-basis.ts";
@@ -89,6 +90,25 @@ export function AuthorizationRecord({
   const teamHead = team && relay.ready === false ? "选团队共享后、所内开通同事之间同步时发生" : "选团队共享时已发生（律所已开通同事之间同步）";
   const basisLine = team ? shareBasisLine(shareBasis, isOwner) : null;
   const pick = (k: BasisKind) => onChange({ ...value, kind: k, ref: value.kind === k ? value.ref : k === "engagement_terms" && value.kind === null ? value.ref : "" });
+  // 第 78 批（简化授权确认）：律师设了常用条款、已预选预填好时，整张卡收成一行——“按委托合同第 X 条记录本案授权”，点“改”才展开；
+  // 补记出处、清单变化的重新确认、敏感事项的单独同意、团队共享的数据去向都要律师看清，照旧完整显示
+  const [open, setOpen] = useState(false);
+  const compact = !open && !detail && !needsRef && !reconfirm && !sensitive && !split && !!value.kind && value.ref.trim().length > 0;
+  if (compact) {
+    return (
+      <section className="authz-record authz-compact" aria-label="本案的客户授权">
+        <p className="authz-compact-line">
+          <span className="authz-compact-mark" aria-hidden="true">✓</span>
+          <span>
+            本事项第一次用 AI：按<b>{BASIS_KIND_LABELS[value.kind!].label}</b>（{value.ref.trim()}）记录客户授权；次处理者 {list.map((p) => p.name).join("、")}，发出前姓名、证件号、电话换成代号。
+          </span>
+          <button type="button" className="btn-link" onClick={() => setOpen(true)}>
+            改
+          </button>
+        </p>
+      </section>
+    );
+  }
   return (
     <section className="authz-record" aria-labelledby="authz-record-h">
       <div className="authz-record-head">
@@ -145,6 +165,8 @@ export function AuthorizationRecord({
               />
             </label>
           )}
+          <details className="authz-scope-fold" open={!!reconfirm || !!needsRef}>
+            <summary>授权要覆盖：使用 AI 处理本案材料，次处理者 {list.map((p) => p.name).join("、")}（展开看数据去向）</summary>
           <dl className="authz-scope">
             <div>
               <dt>本案</dt>
@@ -174,6 +196,7 @@ export function AuthorizationRecord({
               </div>
             ))}
           </dl>
+          </details>
           {split && (
             <div className="authz-scope authz-scope-team" role="group" aria-label={teamHead}>
               <p className="authz-scope-cap">{teamHead}</p>

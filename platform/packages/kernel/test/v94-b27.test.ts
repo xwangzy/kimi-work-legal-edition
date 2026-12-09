@@ -67,8 +67,11 @@ test("待签发的待办带成果种类与任务名（界面写“签发：××�
   assert.equal(sign.goal, "整理案卷");
 });
 
-test("Agent 工作时限缺省 40 分钟（D-152 原 10→25 分钟；D-159：真实 K3.1-Pro 起草、审查用满 25 分钟），不超过总时长上限", async () => {
-  const { AGENT_WORK_LIMIT_MS, AGENT_WALL_MS } = await import("../src/executor/executor.ts");
-  assert.equal(AGENT_WORK_LIMIT_MS, 40 * 60_000);
-  assert.ok(AGENT_WORK_LIMIT_MS < AGENT_WALL_MS, "宿主以内核下发的工作时限为准，上限是总时长");
+test("第 78 批：Agent 缺省不设固定工作时限（原 40 分钟，D-159），改为停滞判定 20 分钟（有工具执行时 30 分钟）+ 总时长 8 小时", async () => {
+  const { AGENT_STALL_MS, AGENT_TOOL_STALL_MS, AGENT_WALL_MS } = await import("../src/executor/executor.ts");
+  const host = await import("../../kap-host/src/runtime.ts");
+  assert.equal(AGENT_STALL_MS, 20 * 60_000);
+  assert.equal(AGENT_STALL_MS, host.DEFAULT_STALL_MS, "内核与宿主同值");
+  assert.equal(AGENT_TOOL_STALL_MS, host.TOOL_STALL_MS);
+  assert.ok(AGENT_TOOL_STALL_MS < AGENT_WALL_MS);
 });

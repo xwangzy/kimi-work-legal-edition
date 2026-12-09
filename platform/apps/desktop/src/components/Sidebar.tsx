@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import { modKeyLabel } from "../lib/platform.ts";
 import { LOGOUT_CONFIRM } from "../lib/account.ts";
 import { newTaskHref } from "../lib/nav-target.ts";
-import { account, api, members, onKernelEvent, recovery, workspaces, type Matter, type QuotaStatus } from "../api.ts";
+import { account, api, members, onKernelEvent, recovery, workspaces, type Matter, type OfficeJob, type OfficeMode, type QuotaStatus } from "../api.ts";
 import { firmRootOf, firmRootPromptDue, RECOVERY_CHANGED } from "../lib/firm-root.ts";
 import { nav, OPEN_GUIDE, requestNewMatter, SHELL_NOTICE_SLOT, type Route } from "../App.tsx";
 import { Icon } from "./Icons.tsx";
@@ -32,6 +32,15 @@ import { NARROW_QUERY, sidebarState } from "../lib/sidebar-state.ts";
 import { matterMark } from "../lib/team-matters.ts";
 import { MatterMarkBadge } from "./TeamMatter.tsx";
 import { currentProfileScope, scopedKey } from "../lib/profile-scope.ts";
+
+/** Chat 侧的通用办公入口（第 78 批 D-379；与 Kimi Chat 的 PPT、文档、表格、深度研究、设计对齐）。 */
+const OFFICE_NAV: { mode: OfficeMode; label: string; title: string; icon: () => ReactNode }[] = [
+  { mode: "ppt", label: "PPT", title: "做一份可编辑的 PPT（不挂事项）", icon: Icon.slides },
+  { mode: "doc", label: "文档", title: "写一份 Word 文档（不挂事项）", icon: Icon.file },
+  { mode: "sheet", label: "表格", title: "做一份 Excel 表格（不挂事项）", icon: Icon.table },
+  { mode: "research", label: "深度研究", title: "联网深度研究，出研究报告（不挂事项）", icon: Icon.compass },
+  { mode: "design", label: "设计", title: "做海报、配图等设计稿（不挂事项）", icon: Icon.image },
+];
 /**
  * 第 72 批（C16）：被移出 / 退出团队后在另一个工作空间提示一次（登记在 docs/privacy/residency.json；键须是本文件里的字面量）。
  * 第 76 批：按档案分键（lib/workspace.ts rememberLeftNotice 写给切换到的那个档案）——没有档案标识时不读，免得把别的账号的提示显示出来。
@@ -119,13 +128,15 @@ export function Sidebar({ route }: { route: Route }) {
       }
       return next;
     });
-  const mode: "work" | "chat" = route.page === "chat" ? "chat" : "work";
+  // 通用办公（第 78 批）与问答同属 Chat 侧：不挂事项
+  const mode: "work" | "chat" = route.page === "chat" || route.page === "office" ? "chat" : "work";
   const [matters, setMatters] = useState<Matter[]>([]);
   // 侧栏列表的读取状态（第 51 批）：没读到不能显示成“还没有事项 / 任务”（失败不是空）
   const [listState, setListState] = useState<{ matters: "loading" | "ready" | "error"; runs: "loading" | "ready" | "error" }>({ matters: "loading", runs: "loading" });
   const [runs, setRuns] = useState<RecentRun[]>([]);
   const [waitingRuns, setWaitingRuns] = useState<Set<string>>(new Set());
   const [chats, setChats] = useState<{ conversation_id: string; title: string; updated_at: string }[]>([]);
+  const [officeJobs, setOfficeJobs] = useState<OfficeJob[] | null>(null);
   const [pending, setPending] = useState(0);
   const [unreadReminders, setUnreadReminders] = useState(0);
   const [status, setStatus] = useState<{ gate: boolean | null; unresolved: number }>({ gate: null, unresolved: 0 });
@@ -249,7 +260,15 @@ export function Sidebar({ route }: { route: Route }) {
   useEffect(() => {
     if (mode !== "chat") return;
     api.chatList().then((r) => setChats(r.conversations)).catch(() => setChats([]));
-  }, [mode, tick, route.page === "chat" ? route.conversationId : null]);
+    api.officeList().then((r) => setOfficeJobs(r.configured ? r.jobs : null)).catch(() => setOfficeJobs(null));
+  }, [mode, tick, route.page === "chat" ? route.conversationId : null, route.page === "office" ? route.jobId : null]);
+  // 办公任务状态变了（云端做好、失败）：刷新列表
+  useEffect(() => {
+    if (mode !== "chat") return;
+    return onKernelEvent((m) => {
+      if (m?.type === "office.changed") api.officeList().then((r) => setOfficeJobs(r.configured ? r.jobs : null)).catch(() => {});
+    });
+  }, [mode]);
   // 底部状态：正常时不占位（Kimi 用户卡只有头像、姓名、套餐）；出问题时变色并说明（技术细节在“设置 · 备份与安全”）
   const ws = useWorkspace();
   const firmRootUnbacked = ws.ready && firmRootPromptDue(ws.kind, firmRootRaw);
@@ -269,6 +288,7 @@ export function Sidebar({ route }: { route: Route }) {
   const activeMatter = route.page === "matter" || route.page === "run" ? route.matterId : null;
   const activeRun = route.page === "run" ? route.runId : null;
   const activeChat = route.page === "chat" ? (route.conversationId ?? null) : null;
+  const activeOffice = route.page === "office" ? (route.jobId ?? `new:${route.mode ?? ""}`) : null;
   // 收起状态只在这里算（第 49 批，lib/sidebar-state.ts 写明根因）：手动收起记偏好；执行态三栏页与窄窗口自动收起，
   // 律师可临时展开，换页或窗口宽窄变化即复位
   const narrow = useNarrow();
@@ -438,8 +458,28 @@ export function Sidebar({ route }: { route: Route }) {
               <span className="nav-icon">{Icon.plus()}</span>
               <span className="nav-label">新建问答</span>
             </button>
+            {officeJobs !== null &&
+              OFFICE_NAV.map((o) => (
+                <button key={o.mode} className={`nav-item${activeOffice === `new:${o.mode}` ? " active" : ""}`} onClick={() => nav(`/office/new/${o.mode}`)} title={o.title}>
+                  <span className="nav-icon">{o.icon()}</span>
+                  <span className="nav-label">{o.label}</span>
+                </button>
+              ))}
           </nav>
           <div className="sidebar-scroll">
+            {officeJobs !== null && officeJobs.length > 0 && (
+              <>
+                <SectionHead label="办公任务" open onToggle={null} />
+                <div className="sidebar-list">
+                  {officeJobs.slice(0, 20).map((j) => (
+                    <button key={j.job_id} className={`sidebar-link${activeOffice === j.job_id ? " active" : ""}`} onClick={() => nav(`/office/${j.job_id}`)} title={`${j.mode_label} · ${j.title}`}>
+                      {j.status === "running" || j.status === "queued" ? <span className="act-dot act-run" aria-hidden="true" /> : null}
+                      {j.title}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <SectionHead label="问答记录" open onToggle={null} />
             <div className="sidebar-list">
               {chats.length === 0 && <div className="sidebar-empty-text">还没有问答</div>}

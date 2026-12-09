@@ -186,6 +186,8 @@ const COMMON_WORDS = new Set([
   // V16 第 41 批真实任务：“经办人权限”“签署人权限”“代理人权限不明”认出“权限”，进了事项代号表后全案“代理权限”“签署权限”都成了姓名代号，
   // 独立复核据此误报一串“必须改”，修改轮把“部门章、财务章签署权限”这一实质抗辩点删掉了。以“权”起头、常跟在角色词后的词一并收
   "权限", "权责", "权能", "权力", "权证",
+  // 第 78 批盲评（诉讼全景 T3、尽调 T2）：“被告连蓝图设计都没有完成”“副总经理、党组成员”学进事项令牌表
+  "蓝图", "党组",
 ]);
 
 /**
@@ -199,7 +201,10 @@ const ROLE_FOLLOW_WORDS = new Set(["严重", "严格", "全面", "连续", "任�
   // 材料与助手文书里同样常见
   "利益", "利害", "利用", "查阅", "肖像", "曾任", "任期", "明知", "明显", "居民", "宣布", "展览", "干预", "修理", "高消",
   // 同批劳动仲裁申请书复核误报：“申请人原数相差较大”认出“原数相”
-  "原数"]);
+  "原数",
+  // 第 78 批盲评 T3（裁判文书与上诉状）：“对被告强制执行”“被上诉人强求上诉人……”“原告利用 Email 发送”“上诉人严格……”学进事项令牌表，
+  // 诉讼全景里出现“〔自然人〕执行”。诉讼角色词后没有分隔时同样适用（见 recognizeNames）
+  "强制", "强求", "强行", "强调", "连同"]);
 /**
  * 角色词后直接接、没有明确边界时，以这些短语开头的不是姓名（第 29 批真实模型走查：股权转让协议“甲方应缴纳的个人所得税”
  * “总经理，任期三年”被读成姓名，模型收到“甲方〔自然人〕的个人所得税”“〔自然人〕年”，以为条款文字缺失）。
@@ -210,7 +215,7 @@ const ROLE_FOLLOW_WORDS = new Set(["严重", "严格", "全面", "连续", "任�
  * （应予、应在、应于、应由、应向、应将、应按、应否、应已、应不、应可、应须、应属、应视……）的是“应当”的“应”，不是姓。
  */
 const ROLE_FOLLOW_PHRASES =
-  /^(?:应[予在于由向对就将按以为否已即先与不无有可须属视据自经如会该]|应(?:缴纳|缴付|保证|遵守|遵循|全额|负责|依法|依约|依照|按约|按照|按期|当|及时|立即|支付|承担|赔偿|返还|退还|确保|促使|协助|配合|提供|履行)|任期(?:届满|内|为|自|[一二三四五六七八九十两\d]+年)|任职期间|[向由](?:甲|乙|丙|双|对|一)方|[和与及](?:实际|联系)|付款义务|付清(?:全部|全款|余款|货款|价款|欠款|款项)|时生效)/;
+  /^(?:应[予在于由向对就将按以为否已即先与不无有可须属视据自经如会该]|应(?:缴纳|缴付|保证|遵守|遵循|全额|负责|依法|依约|依照|按约|按照|按期|当|及时|立即|支付|承担|赔偿|返还|退还|确保|促使|协助|配合|提供|履行|根据|依据|参照|严格|结合|继续|全部|一并|共同|连带|另行|分别|尽快|如实|充分|妥善|主动|积极|切实|认真|自行|首先|同时|对其|就其)|任期(?:届满|内|为|自|[一二三四五六七八九十两\d]+年)|任职期间|[向由](?:甲|乙|丙|双|对|一)方|[和与及](?:实际|联系)|付款义务|付清(?:全部|全款|余款|货款|价款|欠款|款项)|时生效)/;
 
 /** 角色词后紧跟这些，说明是机构（“被告北京……有限公司”）。 */
 const ORG_TAIL = /^[一-龥A-Za-z0-9（）()]{0,16}?(?:有限责任公司|股份有限公司|有限公司|公司|集团|事务所|银行|支行|分行|医院|学校|大学|学院|研究院|研究所|委员会|政府|法院|检察院|公安局|派出所|中心|合作社|工作室|商行|商店|超市|酒店|宾馆|饭店|门市部|经营部|厂|店)/;
@@ -227,7 +232,7 @@ const HONORIFIC_RE = new RegExp(`(?:${HONORIFICS.sort((a, b) => b.length - a.len
  * （第 29 批真实模型走查：起诉状里的“被告向原告支付”认出“向原”，学进事项令牌表后，材料里的“向原告”都被换成代号）。只用在没有明确边界的那一支。
  */
 // V13 第 38 批：“申请人向贵院申请”“申请人向仲裁委员会申请仲裁”认出“向贵”“向仲”（历次材料 7 次）——介词后接受理机构
-const ROLE_AFTER_FUNCTION = new RegExp(`^(?:${ROLE_CUES.join("|")}|[对双各一我他本]方|第三方|守约方|违约方|原审|原单位|原地址|贵(?:院|方|司|所|会|行|公司)|仲裁|人民法院|法院)`);
+const ROLE_AFTER_FUNCTION = new RegExp(`^(?:${ROLE_CUES.join("|")}|[对双各一我他本]方|第三方|守约方|违约方|原审|原单位|原地址|贵(?:院|方|司|所|会|行|公司)|仲裁|人民法院|法院|本(?:院|庭|案|会|委)|[两二三四各全诸该](?:名|位|个)?(?:${ROLE_CUES.join("|")}))`);
 /** “对方、双方、甲方……”里的“方”是名词，不是姓氏（第 29 批：“微信中对方亦确认”认出“方亦”）。 */
 // 第 35 批：“转让方违反陈述与保证”“出租方迟延”“守约方依法”“发包方通过”里的“方”同样是名词（真实走查 R1、R2 的事项令牌表里登记了“方违反”“方迟延”“方依法”“方通过”）
 const PARTY_FANG_BEFORE = new Set([..."对双各一我他本甲乙丙丁买卖让租约包托资供需务可作"]);
@@ -481,7 +486,9 @@ export function findNicknames(
 const RIGHT_ANCHORS = [...SPEECH_VERBS, ...HONORIFICS, "出庭", "到庭", "作证"].sort((a, b) => b.length - a.length);
 
 /** 常紧跟在姓名后的时间、副词（头一个字不作名字末字）。 */
-const AFTER_NAME_WORDS = new Set(["当日", "当天", "当场", "当时", "当晚", "当即", "当面", "当月", "当年", "当期", "已经", "曾经", "于当"]);
+const AFTER_NAME_WORDS = new Set(["当日", "当天", "当场", "当时", "当晚", "当即", "当面", "当月", "当年", "当期", "已经", "曾经", "于当",
+  // 第 78 批盲评 T3：“总经理李明始终未予确认”“李明既不提出”“赵强通过 EMS 发送”“项目经理孙伟尽快履行”“赵强至今”读成三字名
+  "始终", "既不", "既未", "既没", "通过", "尽快", "至今", "一直", "亲自", "多次", "仍未", "仍然"]);
 
 /** 从 j 起读一个姓名：姓氏 + 1–2 个名字；不是姓名返回 null。 */
 function readName(text: string, j: number, strong = false): string | null {
@@ -523,6 +530,8 @@ function readName(text: string, j: number, strong = false): string | null {
   const g2 = text[j + s + 1];
   if (!g1 || !CJK.test(g1) || STOP.has(g1) || NOT_GIVEN.has(g1) || (g2 && ROLE_GIVEN.has(g1 + g2))) return null;
   let len = s + 1;
+  // 两字名的名字与下一个字组成常用词（第 78 批盲评 T3：“向被告 付相应的费用”认出“付相”）：不是姓名
+  if ((!g2 || STOP.has(g2) || NOT_GIVEN.has(g2)) && g2 && COMMON_WORDS.has(g1 + g2)) return null;
   // 名字后紧跟“当日、当天、当场、当时……”：第二字是这个词的头一个字，不是名字（V14 第 39 批 L2 劳动答辩：“部门负责人王磊当日 18:22 点击同意”
   // 认成“王磊当”，同一人有两个代号、助手当成身份记载矛盾；表里只有“王磊当”，同一份材料里“系王磊让其……”“应王磊要求”以真名发给了模型）
   if (g2 && CJK.test(g2) && !STOP.has(g2) && !NOT_GIVEN.has(g2) && !AFTER_NAME_WORDS.has(g2 + (text[j + s + 2] ?? ""))) len = s + 2;
@@ -993,6 +1002,8 @@ const KNOWN_MISREADS = new Set([
   "应事先", "由财务", "和期限", "和完成", "和家属", "和财务", "和依赖", "和管辖", "和整改", "和候选", "和关联", "向贵", "向仲", "应法域", "和责任", "由指定", "由独立",
   // 第 76 批真实回归 L-cr1：“……仍归乙方，但乙方应确保”学进事项令牌表的“但乙”（同形的“但甲、但丙、但丁”一并退役）
   "但甲", "但乙", "但丙", "但丁",
+  // 第 78 批盲评（T2 尽调、T3 诉讼全景）：此前学进事项令牌表的误认值
+  "向本", "向两", "应根", "应严格", "但通过", "党组成", "国电南", "连业务", "连蓝图", "蓝图设", "方造成", "付相", "强制", "强求", "利用",
 ]);
 export function stillLooksLikeName(value: string): boolean {
   // 整条值就是常用词的（“劳动”“付款”，第 35 批）同样退役：此前误登记进事项令牌表的条目在规则修正后不再替换
@@ -1015,6 +1026,9 @@ export function recognizeNames(text: string, o: { anchors?: readonly { start: nu
     // “甲方〔自然人〕行验收”，审查意见据此误判“表述不完整”；短语表逐个补不完——表外 852 个常见“××方应＋动词”组合里 456 个被认成姓名）。
     // 只对合同当事人角色词这样处理：诉讼文书里“被告应晓明于 2025 年 3 月借款”没有标点也是姓名（第 29 批用例），有分隔的“甲方：应保国，”照常识别
     if (j === m.index! + m[0].length && text[j] === "应" && CONTRACT_ROLES.has(m[0])) continue;
+    // 第 78 批盲评 T2（公司章程与助手写的尽调意见）：“经理应严格依法行使职权”“负责人应严格……”认出“应严格”，尽调报告里多出一个虚构的控股股东。
+    // 职务、身份角色词（非诉讼文书的当事人称谓）后直接接“应”同样是“应当”；诉讼文书仍按第 29 批口径（“被告应晓明于……”）只排除常用短语
+    if (j === m.index! + m[0].length && text[j] === "应" && !LITIGATION_ROLES.has(m[0])) continue;
     // 合同当事人代称（甲方、乙方、买方……）后没有分隔就直接接的两个字，是合同用语不是姓名（第 35 批真实走查 R3：竞业限制协议
     // “标准为乙方劳动合同解除或终止前……”把“劳动”登记成人名，此后材料与检索词里的“劳动合同法”“劳动争议”都被换成代号；
     // 同法造句，“乙方付款、乙方计算、乙方利息、乙方时限”等 330 组被误认）。代称后的真名在合同里写作“乙方：张三”“乙方（劳动者）：张三”，照常识别
@@ -1029,6 +1043,17 @@ export function recognizeNames(text: string, o: { anchors?: readonly { start: nu
     if (j === m.index! + m[0].length && text[j] === "都" && CJK.test(text[j + 1] ?? "") && CJK.test(text[j + 2] ?? "") && !LITIGATION_ROLES.has(m[0])) continue;
     // 同样只在没有分隔、非诉讼角色词时：角色词后直接接常用词（“被监护人利益。”“股东查阅，”）不读姓名；“股东：利益民”照常
     if (j === m.index! + m[0].length && ROLE_FOLLOW_WORDS.has(text.slice(j, j + 2)) && !LITIGATION_ROLES.has(m[0])) continue;
+    // 诉讼角色词后直接接这些常用词（第 78 批盲评 T3：“对被告强制执行”“被上诉人强求上诉人”“原告利用 Email 发送”“上诉人严格……”）：
+    // 后面不是言语、出庭类动词或称谓（“被告全面辩称”“证人严格律师”仍是姓名）时不读姓名
+    if (j === m.index! + m[0].length && LITIGATION_ROLES.has(m[0]) && ROLE_FOLLOW_WORDS.has(text.slice(j, j + 2)) && !RIGHT_ANCHORS.some((w) => text.startsWith(w, j + 2) || text.startsWith(w, j + 3))) continue;
+    // “被告连业务蓝图设计都没有完成”（第 78 批盲评 T3）：“连……都 / 也”是让步结构，不是姓“连”
+    if (j === m.index! + m[0].length && text[j] === "连" && /^连[^，。；：,;:\s]{1,10}?[都也]/.test(text.slice(j, j + 14))) continue;
+    // “原告方 / 被告方”（第 78 批盲评 T3：“给被告方造成巨大损失”“被告方某某科技（北京）……辩称”认出“方造成”“方某某”）：诉讼角色词后直接接的“方”
+    // 多是称谓的一部分。只在姓名之后紧跟标点或言语、出庭类动词时当姓“方”读（“原告方亦农诉称”）；空白、换行不算（OCR 断行）
+    const fangLabel = j === m.index! + m[0].length && text[j] === "方" && LITIGATION_ROLES.has(m[0]);
+    // 角色词与姓名之间只有逗号、顿号（“……的股东，但通过投资关系”“副总经理、党组成员”“副总经理，国电南自……”，第 78 批盲评 T2 管理层简介与章程）：
+    // 非诉讼角色词（职务、身份）后的逗号不是“角色：姓名”的分隔，姓名之后须有明确边界（标点、空白、称谓、言语动词）
+    const commaOnly = j > m.index! + m[0].length && /^[，,、]+$/.test(text.slice(m.index! + m[0].length, j)) && !LITIGATION_ROLES.has(m[0]);
     // 音译名与拉丁字母姓名优先（否则“阿卜杜拉·买买提”会被截成“阿卜杜”）
     const special = readDottedAt(text, j) ?? readLatinAt(text, j);
     if (special) {
@@ -1047,6 +1072,10 @@ export function recognizeNames(text: string, o: { anchors?: readonly { start: nu
     if (partyFangAt(text, j)) continue;
     const name = readName(text, j, strong);
     if (name) {
+      const after = text[j + name.length] ?? "";
+      const anchoredAfter = RIGHT_ANCHORS.some((w) => text.startsWith(w, j + name.length));
+      if (fangLabel && !(after === "" || (BOUNDARY.test(after) && !/\s/.test(after)) || anchoredAfter)) continue;
+      if (commaOnly && !(after === "" || BOUNDARY.test(after) || anchoredAfter)) continue;
       out.add(name);
       listNames(text, j + name.length, out, strong);
     }
@@ -1060,6 +1089,8 @@ export function recognizeNames(text: string, o: { anchors?: readonly { start: nu
   HONORIFIC_RE.lastIndex = 0;
   for (const m of text.matchAll(HONORIFIC_RE)) {
     const k = m.index!;
+    // “北京东岳律师事务所”“广东智远律师事务所”（第 78 批盲评 T3：裁判文书首部的代理律所字号被认成姓名，如“东岳、智远、公明、宁创新、南凌云”一类）
+    if (m[0] === "律师" && text.startsWith("事务所", k + 2)) continue;
     // 候选：姓氏 + 2 字 / 姓氏 + 1 字（复姓各加 1）
     const tries: string[] = [];
     for (const len of [4, 3, 2]) {
@@ -1113,8 +1144,22 @@ export function recognizeNames(text: string, o: { anchors?: readonly { start: nu
   enumeratedNames(text, out, o.anchors ?? [], orgAliases);
   // 列明退役的误认值任何一支都不出（第 29 批真实走查：“甲方向乙方采购”里“方采”先被令牌表换掉，“向乙”后面看不到“方”，
   // 没有边界的那一支又把“向乙”认了出来，合同第 3.1、4.2、6.1 条的“向乙方”跟着被换成代号）
-  for (const n of out) if (!stillLooksLikeName(n)) out.delete(n);
+  for (const n of out) if (!stillLooksLikeName(n) || orgNameElsewhere(text, n)) out.delete(n);
   return out;
+}
+
+/**
+ * 同一段文字里它直接接着机构组织形式（“国禾汽车集团有限公司”“东岳律师事务所”“国禾公司”）：是机构字号，不是姓名
+ * （第 78 批盲评 T3：判决主文“由被告国禾负担”一类写法在 OCR 断行处把字号认成姓名，诉讼全景写成“自然人汽车集团”）。
+ * 中间只允许不含介词、助词的至多 6 个汉字（“张三的有限公司”“张三在北京设立有限公司”不算）。纯函数。
+ */
+const ORG_NAME_AFTER = /^(?:公司|([一-龥]{0,6}?)(?:(?:律师|会计师)事务所|有限责任公司|股份有限公司|有限公司|集团))/;
+function orgNameElsewhere(text: string, name: string): boolean {
+  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1)) {
+    const m = ORG_NAME_AFTER.exec(text.slice(i + name.length, i + name.length + 16));
+    if (m && ![...(m[1] ?? "")].some((c) => NAME_DELIM.has(c) || FUNCTION_BEFORE.has(c))) return true;
+  }
+  return false;
 }
 
 /** 词典匹配（长者优先，不重叠）。 */

@@ -1,0 +1,78 @@
+/* 通用办公（第 78 批 D-379）：Chat 侧的 PPT / 文档 / 表格 / 深度研究 / 设计。沿用问答页骨架（.chat / .chat-main / .composer），只用语义令牌（style-tokens 门禁）。 */
+.office-empty .office-lead { margin: var(--sp-2) auto 0; max-width: 560px; font-size: var(--fs-body); line-height: 1.7; }
+.office-modes { display: inline-flex; gap: var(--sp-1); margin-top: var(--sp-4); padding: 3px; border-radius: var(--r-full); background: var(--bg-muted); }
+.office-mode { border: 0; background: transparent; border-radius: var(--r-full); padding: 5px var(--sp-4); font-size: var(--fs-body); color: var(--text-label); cursor: pointer; }
+.office-mode:hover { color: var(--text-primary); }
+.office-mode.on { background: var(--bg-surface); color: var(--text-strong); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
+.office-mode:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.office-composer textarea { min-height: 72px; }
+.office-attach { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px; border: 1px solid var(--border-default); border-radius: var(--r-full); background: transparent; color: var(--text-label); font-size: var(--fs-body); cursor: pointer; white-space: nowrap; }
+.office-attach:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.office-attach:disabled { cursor: default; color: var(--text-secondary); border-color: var(--border-subtle); }
+.office-attach svg { width: 16px; height: 16px; }
+.office-staged { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2) 0; }
+.office-att { display: inline-flex; align-items: center; gap: 6px; max-width: 300px; padding: 4px var(--sp-2); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); background: var(--bg-subtle); font-size: var(--fs-caption); color: var(--text-strong); }
+.office-att svg { width: 14px; height: 14px; flex: none; color: var(--text-secondary); }
+.office-att-image { border-color: var(--status-warning-border); background: var(--status-warning-bg-soft); }
+.office-att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.office-att-size { color: var(--text-secondary); flex: none; }
+.office-att-x { border: 0; background: transparent; padding: 0; display: inline-flex; color: var(--text-secondary); border-radius: var(--r-full); cursor: pointer; }
+.office-att-x:hover { background: var(--bg-hover); color: var(--text-primary); }
+.office-att-static { background: var(--bg-surface); }
+.office-turn-atts { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-2); }
+.office-scope { text-align: center; }
+.office-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin-top: var(--sp-3); }
+
+.office-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding-bottom: var(--sp-2); border-bottom: 1px solid var(--border-subtle); }
+.office-head-mode { flex: none; font-size: var(--fs-xs); padding: 1px var(--sp-2); border-radius: var(--r-xs); background: var(--accent-bg); color: var(--accent-text); border: 1px solid var(--accent-border); }
+.office-head-title { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.office-status { flex: none; font-size: var(--fs-xs); padding: 1px var(--sp-2); border-radius: var(--r-xs); background: var(--status-neutral-bg); color: var(--status-neutral-text); }
+.office-status-running, .office-status-queued { background: var(--status-info-bg); color: var(--status-info-text); }
+.office-status-ready { background: var(--status-success-bg); color: var(--status-success-text); }
+.office-status-failed { background: var(--status-danger-bg); color: var(--status-danger-text); }
+.office-head .chat-menu button:disabled { color: var(--text-secondary); cursor: default; }
+
+.office-turns { gap: var(--sp-5); }
+.office-turn { display: flex; flex-direction: column; gap: var(--sp-3); }
+.office-answer { max-width: 100%; width: 100%; display: flex; flex-direction: column; gap: var(--sp-3); }
+.office-problems { margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-6); border-radius: var(--r-sm); background: var(--status-warning-bg-soft); color: var(--status-warning-text); font-size: var(--fs-caption); line-height: 1.7; }
+.office-closed-note { text-align: center; font-size: var(--fs-caption); }
+.office-loading { display: flex; justify-content: center; padding-top: 20vh; }
+
+.office-file { border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--bg-surface); box-shadow: var(--shadow-xs); overflow: hidden; }
+.office-file-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); min-width: 0; }
+.office-file-head .btn-primary svg { width: 15px; height: 15px; margin-right: 4px; vertical-align: -2px; }
+.office-file-kind { flex: none; font-size: var(--fs-xs); font-weight: var(--fw-strong); padding: 2px var(--sp-2); border-radius: var(--r-xs); background: var(--bg-muted); color: var(--text-strong); }
+.office-kind-pptx { background: var(--status-warning-bg-soft); color: var(--status-warning-text); }
+.office-kind-docx { background: var(--accent-bg); color: var(--accent-text); }
+.office-kind-xlsx { background: var(--status-success-bg); color: var(--status-success-text); }
+.office-kind-pdf { background: var(--status-danger-bg); color: var(--status-danger-text); }
+.office-file-name { font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.office-file-size { flex: none; color: var(--text-secondary); font-size: var(--fs-caption); }
+.office-file-note { margin: 0; padding: 0 var(--sp-4) var(--sp-3); font-size: var(--fs-caption); color: var(--status-success-text); }
+.office-file-err { color: var(--status-danger-text); }
+
+.office-pages { border-top: 1px solid var(--border-subtle); background: var(--bg-subtle); padding: var(--sp-3) var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+.office-page-main { position: relative; display: flex; justify-content: center; border-radius: var(--r-sm); outline: none; }
+.office-page-main:focus-visible { box-shadow: var(--focus-ring); }
+.office-page-img { display: block; max-width: 100%; max-height: 62vh; border-radius: var(--r-sm); border: 1px solid var(--border-subtle); background: var(--bg-surface); box-shadow: var(--shadow-xs); }
+span.office-page-img { width: 100%; height: 360px; }
+.office-page-no { position: absolute; right: var(--sp-2); bottom: var(--sp-2); font-size: var(--fs-xs); padding: 1px var(--sp-2); border-radius: var(--r-full); background: var(--bg-elevated); color: var(--text-label); box-shadow: var(--shadow-xs); }
+.office-thumbs { display: flex; gap: var(--sp-2); overflow-x: auto; padding-bottom: 2px; }
+.office-thumb { flex: none; width: 112px; padding: 0; border: 2px solid transparent; border-radius: var(--r-sm); background: transparent; cursor: pointer; }
+.office-thumb.on { border-color: var(--accent); }
+.office-thumb:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.office-thumb-img { display: block; width: 100%; border-radius: var(--r-xs); background: var(--bg-surface); }
+span.office-thumb-img { height: 63px; }
+.office-image-full { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto var(--sp-4); border-radius: var(--r-sm); border: 1px solid var(--border-subtle); }
+.office-img-missing { display: flex; align-items: center; justify-content: center; font-size: var(--fs-caption); color: var(--text-secondary); background: var(--bg-muted); min-height: 63px; }
+.office-preview-body { height: 72vh; display: flex; flex-direction: column; }
+.office-preview-body .safe-preview { flex: 1; min-height: 0; }
+
+.office-confirm-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-3); font-size: var(--fs-body); line-height: 1.7; }
+.office-confirm-list dt { color: var(--text-secondary); }
+.office-confirm-list dd { margin: 0; }
+.office-confirm-prompt { white-space: pre-wrap; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--bg-subtle); border: 1px solid var(--border-subtle); max-height: 180px; overflow: auto; }
+.office-confirm-files { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); font-size: var(--fs-caption); }
+.office-confirm-warn { margin: 0 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--status-warning-bg-soft); color: var(--status-warning-text); font-size: var(--fs-caption); }

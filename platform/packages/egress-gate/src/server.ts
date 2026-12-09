@@ -15,7 +15,10 @@ import { MatterTokenizer, type TokenEntry } from "@zr-legal/tokenizer";
 import { processChatPayload } from "./chat-payload.ts";
 import { FetchDenied, gateFetch, type AddressPolicy, type FetchLimits, type Resolver } from "./fetcher.ts";
 import { screenSearchQuery } from "./search-guard.ts";
-import { screenResearchRequest } from "./research-guard.ts";
+import { screenOfficeRequest, screenProdbQuery, screenResearchRequest } from "./research-guard.ts";
+import { OFFICE_JOB_RE } from "@zr-legal/research-contract/office";
+import { callProdbTool, type ProdbTransport } from "./prodb-relay.ts";
+import { normalizeProdbResult, PRODB_SOURCES, prodbToolCall } from "@zr-legal/research-contract/prodb";
 import { RESEARCH_JOB_RE } from "@zr-legal/research-contract";
 import { egressDigest, verifyApproval, type ApprovalCredential } from "./approval.ts";
 import { extractUsage } from "./usage.ts";
@@ -36,6 +39,8 @@ export interface GateServerOptions {
   tokenizerIdleMs?: number;
   /** 批准凭据验签公钥（设备 ID → Ed25519 公钥 PEM；内核随 init 下发）。未给出 = 不受理确认（失败关闭）。 */
   approvalKeys?: Readonly<Record<string, string>>;
+  /** 测试钩子：专业数据库调用也用 fetchImpl（缺省走公共根证书的独立实现，不受中软钉住集影响）。 */
+  prodbTestFetch?: boolean;
   /**
    * 模型请求的看门狗（第 35 批真实走查 N3/N4：上游一次调用挂住 12～16 分钟不出一个字，引擎不设超时，任务被拖到工作时限）：
    * 等响应头超过 firstByteMs 回 504、流式输出中途 idleMs 没有新数据即断开——引擎按可重试错误自动重发这一步。缺省 180 / 120 秒。
@@ -47,9 +52,11 @@ export interface GateServerOptions {
 const MODEL_FIRST_BYTE_MS = 180_000;
 const MODEL_IDLE_MS = 120_000;
 
-const ROUTE = /^\/m\/([A-Za-z0-9_.-]{1,128})\/(v1\/chat\/completions|v1\/models|search|fetch|research)$/;
+const ROUTE = /^\/m\/([A-Za-z0-9_.-]{1,128})\/(v1\/chat\/completions|v1\/models|search|fetch|research|prodb)$/;
 /** 无事项问答（第 04 篇 §5.3：用户输入同样经出站闸门）：/q/<会话>/v1/chat/completions。 */
 const QA_ROUTE = /^\/q\/([A-Za-z0-9_.-]{1,128})\/v1\/chat\/completions$/;
+/** 第 78 批（D-379）：通用办公（不挂事项；路径里是本机办公任务编号）。 */
+const OFFICE_ROUTE = /^\/o\/(ofc_[0-9a-f]{32})\/office$/;
 
 /**
  * 授权被拒时给律师看的说明（第 60 批：域名云端验收演练“设备被吊销”时，问答只说“任务已结束、已取消或凭据已过期：请重新运行任务”，
@@ -64,6 +71,8 @@ export function gateRefusalText(reason: string): string {
       return "本所的使用许可已到期，AI 请求已拒绝发出：请联系本所管理员续期";
     case "license_missing":
       return "这台电脑还没有取得本所的使用许可，AI 请求已拒绝发出：请联网后重新打开程序，仍不行请联系本所管理员";
+    case "notice_update_required":
+      return "本事项的客户授权是按旧版 AI 次处理者清单记录的，没有告知专业数据库与托管智能体：请在事项的“客户授权”里按新清单重新记录一次后再检索（用 AI 不受影响）";
     case "control_plane_unconfigured":
       return "这个安装包没有配置云端服务，AI 请求已拒绝发出：请联系律所 IT 换用正式安装包";
     default:
@@ -451,6 +460,11 @@ export class EgressGateServer {
       if (req.method !== "POST") throw new GateError(405, "method_not_allowed", "只允许 POST");
       return this.handleModel(req, res, qa[1]!, "qa");
     }
+    const of = OFFICE_ROUTE.exec(url.pathname);
+    if (of) {
+      if (req.method !== "POST") throw new GateError(405, "method_not_allowed", "只允许 POST");
+      return this.handleOffice(req, res, of[1]!);
+    }
     const m = ROUTE.exec(url.pathname);
     if (!m) throw new GateError(404, "route_not_found", "闸门没有这条路由");
     const matterId = m[1]!;
@@ -465,6 +479,7 @@ export class EgressGateServer {
     if (route === "v1/chat/completions") return this.handleModel(req, res, matterId);
     if (route === "search") return this.handleSearch(req, res, matterId);
     if (route === "research") return this.handleResearch(req, res, matterId);
+    if (route === "prodb") return this.handleProdb(req, res, matterId);
     return this.handleFetch(req, res, matterId);
   }
 
@@ -857,6 +872,148 @@ export class EgressGateServer {
     }
   }
 
+  /**
+   * 通用办公（第 78 批，D-379）：只有内核自己调（办公令牌 scope egress:office，内核在律师确认了这次办公任务之后签发；rid = 本机办公任务编号）。
+   * op = start / message：请求经 screenOfficeRequest 筛查（结构、附件类型大小摘要、要求里不得有证件号等具体标识），合格才以席位令牌发往
+   * 云端办公代理（不带事项编号、不带本机任务编号），先预写去向记录（摘要 + 附件名称、大小、摘要）；
+   * op = poll / ack / close：按云端任务编号取结果 / 确认取走某一轮 / 关闭（云端删除会话与上传文件）——不含任何内容，只在一轮结束时记一条“取回结果”。
+   */
+  private async handleOffice(req: IncomingMessage, res: ServerResponse, localId: string): Promise<void> {
+    const started = Date.now();
+    const requestId = `kwlo_${randomUUID()}`;
+    const ctx = await this.authorize(req, localId, "office");
+    const base = { requestId, tenantId: ctx.tenantId, matterId: localId, runId: localId, purpose: "office" as const, policyVersion: ctx.policyVersion, media: [] as string[], tokenized: {} };
+    const raw = await readBody(req, 48 * 1024 * 1024);
+    let body: { op?: unknown; request?: unknown; job_id?: unknown; turn?: unknown };
+    try {
+      body = JSON.parse(raw.toString("utf8")) as typeof body;
+    } catch {
+      throw new GateError(400, "body_not_json", "请求体不是 JSON");
+    }
+    const op = body?.op;
+    if (op !== "start" && op !== "message" && op !== "poll" && op !== "ack" && op !== "close") throw new GateError(400, "office_op_invalid", "op 只能是 start / message / poll / ack / close");
+    const upstream = this.o.upstreams.search;
+    const officeTarget = upstream ? officeUrlOf(upstream.baseUrl) : null;
+    const jobId = typeof body.job_id === "string" && OFFICE_JOB_RE.test(body.job_id) ? body.job_id : null;
+    if (op !== "start" && !jobId) throw new GateError(400, "office_job_invalid", "任务编号不对");
+    let summary = "";
+    let sendBody: string | null = null;
+    let method = "GET";
+    let url = "";
+    const sending = op === "start" || op === "message";
+    if (sending) {
+      const v = screenOfficeRequest(body.request);
+      if (v.decision === "deny") {
+        this.record({ ...base, destination: "none", destinationHost: null, outcome: "blocked", reason: v.reason, chars: 0, segments: 1, query: { original: "（通用办公请求未通过筛查）", sent: null, decision: "deny" }, upstreamStatus: null, durationMs: Date.now() - started });
+        throw new GateError(403, v.reason, v.message);
+      }
+      summary = v.summary;
+      // 去向记录：要求全文与附件清单（名称、大小、摘要）只在本机账本
+      const files = v.request.attachments.map((a) => `${a.name}（${a.size} 字节，SHA-256 ${a.sha256.slice(0, 12)}…）`).join("；");
+      summary = `${summary}\n要求原文：${v.request.prompt}${files ? `\n附件：${files}` : ""}`;
+      sendBody = JSON.stringify({ request: v.request });
+      method = "POST";
+      url = officeTarget ? (op === "start" ? officeTarget : `${officeTarget}/${jobId}/messages`) : "";
+    } else if (op === "ack") {
+      const turn = Number(body.turn);
+      if (!Number.isSafeInteger(turn) || turn < 1 || turn > 200) throw new GateError(400, "office_turn_invalid", "轮次不对");
+      method = "POST";
+      sendBody = JSON.stringify({ turn });
+      url = officeTarget ? `${officeTarget}/${jobId}/ack` : "";
+    } else {
+      method = op === "close" ? "DELETE" : "GET";
+      url = officeTarget ? `${officeTarget}/${jobId}` : "";
+    }
+    const chars = sending ? summary.length : 0;
+    const blocked = (reason: string, status: number, message: string): never => {
+      if (sending) this.record({ ...base, destination: "none", destinationHost: null, outcome: "blocked", reason, chars, segments: 1, query: { original: summary, sent: null, decision: "deny" }, upstreamStatus: null, durationMs: Date.now() - started });
+      throw new GateError(status, reason, message);
+    };
+    if (!upstream || !officeTarget) blocked("office_upstream_unavailable", 503, "通用办公服务未配置");
+    if (!seatUsable(upstream!.seatToken)) blocked("seat_unavailable", 503, "这台电脑暂时没有取得 AI 使用授权（还没登录，或联网续期还没完成）：没有发出");
+    const tr = this.transport.search_service;
+    if (tr.check.state === "invalid") blocked(tr.check.reason ?? "upstream_tls_required", 503, withCode("办公服务的地址不是受保护的加密连接（或缺少内置的证书钉住）：没有发出", tr.check.reason ?? "upstream_tls_required"));
+    const host = hostOf(upstream!.baseUrl);
+    if (sending) this.record({ ...base, phase: "start", destination: "office_service", destinationHost: host, outcome: "sent", reason: null, chars, segments: 1, query: { original: summary, sent: summary, decision: "pass" }, upstreamStatus: null, durationMs: 0 });
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), sending ? 180_000 : 120_000);
+    let status: number | null = null;
+    try {
+      const r = await tr.fetch(url, {
+        method,
+        headers: { authorization: `Bearer ${upstream!.seatToken}`, "x-kwl-request-id": requestId, ...(sendBody ? { "content-type": "application/json" } : {}) },
+        ...(sendBody ? { body: sendBody } : {}),
+        signal: ac.signal,
+        redirect: "error",
+      });
+      status = r.status;
+      // 产出文件（base64）合计上限 48 MiB，编码后约 64 MiB
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.byteLength > 72 * 1024 * 1024) throw new GateError(502, "office_response_too_large", "办公产出过大");
+      if (sending) {
+        this.record({ ...base, phase: "end", destination: "office_service", destinationHost: host, outcome: r.ok ? "sent" : "failed", reason: r.ok ? null : `upstream_${r.status}`, chars, segments: 1, query: { original: summary, sent: summary, decision: "pass" }, upstreamStatus: status, durationMs: Date.now() - started });
+      } else if (op === "poll" && r.ok) {
+        try {
+          const j = JSON.parse(buf.toString("utf8")) as { status?: unknown; files?: unknown[] };
+          if ((j.status === "done" && Array.isArray(j.files)) || j.status === "failed") {
+            this.record({ ...base, destination: "office_service", destinationHost: host, outcome: j.status === "done" ? "sent" : "failed", reason: `office_${String(j.status)}`, chars: 0, segments: 0, upstreamStatus: status, durationMs: Date.now() - started });
+          }
+        } catch {
+          /* 非 JSON：照原样交回，由内核报错 */
+        }
+      }
+      res.writeHead(r.status, { "content-type": "application/json; charset=utf-8" });
+      res.end(buf);
+    } catch (e) {
+      if (e instanceof GateError) throw e;
+      const why = transportFailureReason(e, ac.signal.aborted);
+      if (sending) this.record({ ...base, phase: "end", destination: "office_service", destinationHost: host, outcome: "failed", reason: why, chars, segments: 1, query: { original: summary, sent: summary, decision: "pass" }, upstreamStatus: status, durationMs: Date.now() - started });
+      if (why === "tls_pin_mismatch" || why === "tls_verify_failed") throw new GateError(502, why, withCode("办公服务的证书校验未通过（可能存在网络拦截），已中断", why));
+      throw new GateError(502, "office_upstream_unreachable", "通用办公服务不可达");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * 律所自有订阅的专业数据库（第 78 批，D-378）：北大法宝、威科先行官方 MCP。只有内核自己调（任务令牌 scope egress:prodb，
+   * 内核在律师确认了 prodb.query 之后签发；令牌须带在途运行）。请求体 {query, auth}：query 经 screenProdbQuery 筛查，
+   * 合格才按白名单翻译成 MCP 工具调用、带律师本人的访问令牌（auth，内核按账号档案加密保存）发往官方主机；不带事项编号与任何内部标识。
+   * 结果规整为纯文本（截断、像指令的文字只标记）交回内核；去向记录写检索摘要（不写结果正文）。
+   */
+  private async handleProdb(req: IncomingMessage, res: ServerResponse, matterId: string): Promise<void> {
+    const started = Date.now();
+    const requestId = `kwlp_${randomUUID()}`;
+    const ctx = await this.authorize(req, matterId, "prodb");
+    const base = { requestId, tenantId: ctx.tenantId, matterId, runId: ctx.runId, purpose: "prodb" as const, policyVersion: ctx.policyVersion, media: [] as string[], tokenized: {}, hostDecision: hostDecisionOf(req), toolCallId: toolCallOf(req) };
+    if (!ctx.runId) throw new GateError(403, "prodb_needs_run", "专业数据库检索只能在任务运行中、经律师确认后发起");
+    const raw = await readBody(req, 64 * 1024);
+    let body: { query?: unknown; auth?: unknown };
+    try {
+      body = JSON.parse(raw.toString("utf8")) as typeof body;
+    } catch {
+      throw new GateError(400, "body_not_json", "请求体不是 JSON");
+    }
+    const v = screenProdbQuery(body.query, { dataLevel: ctx.dataLevel, basisComplete: ctx.basisComplete, tokenizer: this.tokenizerFor(ctx) });
+    if (v.decision === "deny") {
+      this.record({ ...base, destination: "none", destinationHost: null, outcome: "blocked", reason: v.reason, chars: 0, segments: 1, query: { original: "（专业数据库查询未通过筛查）", sent: null, decision: "deny" }, upstreamStatus: null, durationMs: Date.now() - started });
+      throw new GateError(403, v.reason, v.message);
+    }
+    if (typeof body.auth !== "string" || !body.auth) throw new GateError(401, "prodb_auth_missing", `还没有连接${PRODB_SOURCES[v.query.source].label}：请先在“设置 → 专业数据库”里用本所订阅账号授权`);
+    const host = new URL(PRODB_SOURCES[v.query.source].mcpUrl).hostname;
+    const { tool, args } = prodbToolCall(v.query);
+    this.record({ ...base, phase: "start", destination: "prodb_service", destinationHost: host, outcome: "sent", reason: null, chars: v.summary.length, segments: 1, query: { original: v.summary, sent: v.summary, decision: "pass" }, upstreamStatus: null, durationMs: 0 });
+    const t: ProdbTransport = this.o.fetchImpl && this.o.prodbTestFetch ? { fetchImpl: this.o.fetchImpl } : {};
+    const r = await callProdbTool(v.query.source, body.auth, tool, args, t);
+    this.record({ ...base, phase: "end", destination: "prodb_service", destinationHost: host, outcome: r.ok ? "sent" : "failed", reason: r.ok ? null : r.reason, chars: v.summary.length, segments: 1, query: { original: v.summary, sent: v.summary, decision: "pass" }, upstreamStatus: r.status ?? null, durationMs: Date.now() - started });
+    if (!r.ok) {
+      const status = r.reason === "prodb_auth_expired" ? 401 : r.reason === "prodb_tool_not_allowed" ? 403 : 502;
+      sendJson(res, status, { error: { type: "kwl_prodb", code: r.reason, message: r.message ?? "" } });
+      return;
+    }
+    sendJson(res, 200, { result: normalizeProdbResult(v.query, tool, r.result) });
+  }
+
   private async handleFetch(req: IncomingMessage, res: ServerResponse, matterId: string): Promise<void> {
     const started = Date.now();
     const requestId = `kwlf_${randomUUID()}`;
@@ -936,6 +1093,12 @@ function hostDecisionOf(req: IncomingMessage): string | null {
 function toolCallOf(req: IncomingMessage): string | null {
   const v = req.headers["x-kwl-tool-call"];
   return typeof v === "string" && /^[A-Za-z0-9_:.-]{1,128}$/.test(v) ? v : null;
+}
+
+/** 第 78 批：检索服务地址 → 办公代理的任务地址（与检索代理同一主机与端口）。 */
+export function officeUrlOf(searchUrl: string): string | null {
+  const r = researchUrlOf(searchUrl);
+  return r ? r.replace(/\/v1\/research\/jobs$/, "/v1/office/jobs") : null;
 }
 
 /** 检索服务地址 → 检索代理的任务地址（同一主机与端口；`…/search` 或 `…/v1/search` 换成 `…/v1/research/jobs`）。 */

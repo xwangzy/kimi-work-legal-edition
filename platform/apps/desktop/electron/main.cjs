@@ -14,6 +14,8 @@ if (process.platform === "win32") app.commandLine.appendSwitch("disable-lcd-text
 const { devToolsAllowed, appMenuTemplate } = require("./release-hardening.cjs");
 const path = require("node:path");
 const { createUrlPolicy } = require("./url-policy.cjs");
+// 第 78 批：专业数据库授权页（系统浏览器）——只放行北大法宝、威科先行的授权请求本身（auth-browser.cjs）
+const authBrowser = require("./auth-browser.cjs");
 const { APP_INDEX_URL, handleAppProtocol, registerAppScheme } = require("./app-protocol.cjs");
 const { resolveBundledRuntime, verifyRuntimeDigests, gateClosure } = require("./runtime-paths.cjs");
 const { adoptDbKey, loadOrCreateDbKey, purgeOldDumps } = require("./secret-store.cjs");
@@ -775,6 +777,18 @@ async function startKernel() {
       for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", msg);
       notifyWaiting(msg);
     }
+    // 第 78 批：专业数据库连接状态变了（只转发数据源，界面据此重读状态；原先不在白名单里，连上后卡片一直停在“等待授权”），
+    // 第 77 批检索任务状态变了（只转发事项、任务编号与状态；原先同样不在白名单里，检索任务列表不会自己刷新）
+    if (msg && msg.type === "prodb.changed" && (msg.source === "pkulaw" || msg.source === "wkinfo")) {
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "prodb.changed", source: msg.source });
+    }
+    if (msg && msg.type === "research.changed" && typeof msg.matter_id === "string" && typeof msg.job_id === "string" && typeof msg.status === "string") {
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "research.changed", matter_id: msg.matter_id, job_id: msg.job_id, status: msg.status });
+    }
+    // 第 78 批（D-379）：通用办公任务状态变了（只转发本机任务编号与状态）
+    if (msg && msg.type === "office.changed" && typeof msg.job_id === "string" && /^ofc_[0-9a-f]{32}$/.test(msg.job_id) && ["queued", "running", "ready", "failed", "closed"].includes(msg.status)) {
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "office.changed", job_id: msg.job_id, status: msg.status });
+    }
     // 问答回答生成中的部分内容：只转发流编号与文字（界面按发起时生成的流编号认领）
     if (msg && msg.type === "chat.delta" && typeof msg.stream_id === "string" && typeof msg.text === "string") {
       // 第 71 批第三轮：另带会话编号（格式受限），新问答在生成中就能在侧栏选中
@@ -1032,6 +1046,11 @@ function wireIpc() {
     if (!fromAppMainFrame(e) || !acceptDroppedPath(p)) return null;
     try {
       const st = require("node:fs").lstatSync(p);
+      // 第 78 批：拖进来的文件夹给文件夹句柄（只能成批导入：materials.bundle_open）；不许拖本应用自己的数据目录
+      if (st.isDirectory()) {
+        if (insideAppData(p, [DATA_DIR, app.getPath("userData")])) return null;
+        return { handle: fileHandles.issue("folder", p), name: path.basename(p), size: 0, folder: true };
+      }
       if (!st.isFile()) return null;
       return { handle: fileHandles.issue("open", p), name: path.basename(p), size: st.size };
     } catch {
@@ -1152,6 +1171,15 @@ ipcMain.on("kwl:window-theme", (e, theme, dim) => {
     if (win && !win.isDestroyed()) win.setTitleBarOverlay({ ...(dim === true ? WINDOW_CHROME_DIM : WINDOW_CHROME)[theme], height: TITLEBAR_HEIGHT });
   } catch {
     // 浮层不可用（旧系统）：忽略
+  }
+});
+// 第 78 批（D-378）：专业数据库 OAuth 授权页在系统浏览器打开（RFC 8252；口令只在数据库自己的页面输入）——只认应用主框架、只认授权请求
+ipcMain.handle("kwl:open-auth", async (e, url) => {
+  if (!fromAppMainFrame(e)) return { ok: false, reason: "not_app_frame" };
+  try {
+    return await authBrowser.openAuthUrl(url, require("electron").shell);
+  } catch {
+    return { ok: false, reason: "open_failed" };
   }
 });
 ipcMain.handle("kwl:renderer-net", (e) => (fromAppMainFrame(e) ? { blocked: rendererNet.blocked, last: rendererNet.lastBlocked } : { blocked: -1, last: [] }));

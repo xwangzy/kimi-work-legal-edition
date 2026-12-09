@@ -354,11 +354,16 @@ test("任务失败给律师看的话（第 28 批模型不可用演练）：通�
   assert.match(agentFailureText("host_reported_failure", "429 rate limit exceeded (drill)"), /^AI 服务繁忙（请求太多被限流/);
   // 第 29 批上游不回应演练：超时写明时限与下一步，不露原因码
   const { agentTimeoutText } = await import("../src/executor/executor.ts");
-  const t2 = agentTimeoutText("run_deadline_exceeded");
-  assert.match(t2, /^任务工作了 40 分钟仍没有完成/);
-  assert.match(agentTimeoutText("run_deadline_exceeded", 10 * 60_000), /^任务工作了 10 分钟仍没有完成/, "写本次实际下发的时限（本机配置可调），不写死缺省值");
-  assert.match(t2, /重新运行/);
+  // 第 78 批：缺省不再有固定工作时限；只有本机配置了时限才会按时限停，文字写本次实际的时限
+  const t2 = agentTimeoutText("run_deadline_exceeded", { limitMs: 10 * 60_000 });
+  assert.match(t2, /^任务工作了 10 分钟（本机设置的工作时限）仍没有完成/, "写本次实际下发的时限（本机配置可调），不写死缺省值");
+  assert.match(t2, /接着做/);
   assert.equal(t2.includes("run_deadline_exceeded"), false);
+  // 停滞：写明连续多久没有进展、不是在等律师，给“接着做”
+  const t3 = agentTimeoutText("run_stalled", { stallMs: 20 * 60_000 });
+  assert.match(t3, /^助手连续 20 分钟以上没有任何进展（不是在等你确认）/);
+  assert.match(t3, /接着做/);
+  assert.equal(t3.includes("run_stalled"), false);
 });
 
 test("试写（dry_run）：返回改到的段落改前与改后的整段文字、不生成文件；漏字一眼可见（第 28 批真实走查：“于本验收合格后”）", { timeout: 60_000 }, async () => {

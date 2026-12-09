@@ -63,7 +63,7 @@ test("MaterialPicker：勾选列表 + 选择文件 + 拖放 + 逐份结果；导
   const mp = src("components/MaterialPicker.tsx");
   assert.match(mp, /onDrop[=:] ?[{(]/); // 第 67 批：拖放处理抽成 dropHandlers，可挂在添加框或整块（dropZone="root"）
   assert.match(mp, /pickMaterials\(fileRef\.current/);
-  assert.match(mp, /importResultText\(f\.name, r\)/, "结果一句话含去重提示");
+  assert.match(mp, /importResultText\(job\.name, r\)/, "结果一句话含去重提示（第 78 批：文件夹与压缩包展开后逐份为 job）");
   assert.match(mp, /p\.onToggle\(r\.document_version_id, true\)/, "导入后自动勾选");
   assert.match(mp, /p\.documents\.filter\(\(d\) => !d\.quarantined_at\)/, "已移除、已隔离的不列");
   assert.match(mp, /import "\.\.\/styles-materials-picker\.css";/);

@@ -130,3 +130,17 @@ test("在 Word / WPS 中打开（v9.4 第 21 批）：只对成果下载、律�
   assert.equal(openableSaved("artifacts.download", { save_path: "/x/a.docx" }, { ok: false, error: {} }), null, "内核写失败");
   assert.equal(openableSaved("artifacts.download", { save_path: "/x/a.docx" }, { ok: true, result: {} }), null, "没有 saved 标记");
 });
+
+test("第 78 批成批导入：materials.bundle_open 收压缩包的文件句柄或文件夹句柄，换成 path；页面自带的 path 剥掉；句柄类型不符即拒", () => {
+  const s = fd.createHandleStore();
+  const z = s.issue("open", "/Users/x/Downloads/案卷.zip");
+  const zr = fd.resolveFileParams("materials.bundle_open", { matter_id: "m", file_handle: z, path: "/etc" }, s);
+  assert.equal(zr.params?.path, "/Users/x/Downloads/案卷.zip");
+  const d = s.issue("folder", "/Users/x/案卷");
+  assert.equal(fd.resolveFileParams("materials.bundle_open", { matter_id: "m", folder_handle: d }, s).params?.path, "/Users/x/案卷");
+  const wrong = s.issue("folder", "/Users/x/案卷");
+  assert.equal(fd.resolveFileParams("materials.bundle_open", { matter_id: "m", file_handle: wrong }, s).error?.code, "validation");
+  assert.equal(fd.resolveFileParams("materials.bundle_open", { matter_id: "m", path: "/etc" }, s).params?.path, undefined);
+  // 逐份导入与关闭不带路径
+  assert.deepEqual(fd.resolveFileParams("materials.bundle_import", { bundle_id: "b", index: 0, path: "/etc/passwd" }, s).params, { bundle_id: "b", index: 0 });
+});

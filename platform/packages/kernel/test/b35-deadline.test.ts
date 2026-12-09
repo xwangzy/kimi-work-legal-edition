@@ -82,3 +82,39 @@ test("到工作时限时什么都没交出：照常记超时", { timeout: 120_00
     cloud.model.script = null;
   }
 });
+
+test("第 78 批“接着做”：超时的任务在原会话上续跑（不从头重来），续跑那一轮交出文书即完成；没带 resume 的追问仍只能接在已完成的任务后面", { timeout: 180_000 }, async () => {
+  const marker = "B78RESUME";
+  const busy = busyScript(marker, false);
+  cloud.model.script = (body) => {
+    const all = msgs(body);
+    const users = all.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content ?? ""));
+    if (!users.some((u) => u.includes(marker))) return null;
+    if (!users.some((u) => u.includes("【接着做】"))) return busy(body);
+    // 续跑那一轮：会话里有上一轮的全部上下文（第一条用户消息仍是原任务）；生成文书后收尾
+    const rendered = all.some((m) => m.role === "tool" && m.tool_call_id === "render_resume");
+    if (!rendered) return { toolCalls: [{ id: "render_resume", name: "mcp__legal__docx_render_report", args: { title: "股权转让协议", sections: [{ heading: "第一条 标的股权", paragraphs: ["1.1 转让方同意转让、受让方同意受让标的股权。"] }] } }] };
+    return { content: "已接着上一轮完成《股权转让协议》。" };
+  };
+  try {
+    const run = await startRun(marker);
+    const first = await waitRun(tk.inv, run.run_id, 90_000);
+    assert.equal(first.run.status, "timed_out");
+    const matterId = first.run.matter_id;
+    const est = await tk.inv("runs.estimate", { matter_id: matterId, scenario: "a1.agent_task", document_version_ids: [] });
+    // 普通追问不能接在超时的任务后面
+    await assert.rejects(tk.inv("runs.start", { matter_id: matterId, estimate_id: est.estimate_id, idempotency_key: `b78-f-${Date.now()}`, goal: "再看看", plan_first: false, followup_of: run.run_id }), /只能在已完成的 Agent 任务上追问/);
+    const est2 = await tk.inv("runs.estimate", { matter_id: matterId, scenario: "a1.agent_task", document_version_ids: [] });
+    const r2 = await tk.inv("runs.start", { matter_id: matterId, estimate_id: est2.estimate_id, idempotency_key: `b78-r-${Date.now()}`, goal: "接着上一轮没做完的部分继续做", plan_first: false, followup_of: run.run_id, resume: true });
+    const second = await waitRun(tk.inv, r2.run_id, 90_000);
+    assert.equal(second.run.input_snapshot.resume, true);
+    assert.equal(second.run.input_snapshot.followup_of, run.run_id);
+    assert.ok(["succeeded", "partial"].includes(second.run.status), `${second.run.status} ${JSON.stringify(second.events.map((e: any) => e.type))}`);
+    assert.ok(second.artifacts.some((a: any) => a.filename === "股权转让协议.docx"), "续跑那一轮交出了文书");
+    // 已完成的任务不能“接着做”
+    const est3 = await tk.inv("runs.estimate", { matter_id: matterId, scenario: "a1.agent_task", document_version_ids: [] });
+    await assert.rejects(tk.inv("runs.start", { matter_id: matterId, estimate_id: est3.estimate_id, idempotency_key: `b78-r2-${Date.now()}`, goal: "接着做", plan_first: false, followup_of: r2.run_id, resume: true }), /只有卡住、超时或中途失败的任务可以接着做/);
+  } finally {
+    cloud.model.script = null;
+  }
+});

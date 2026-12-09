@@ -20,6 +20,8 @@ import { DeliverablesPage } from "./pages/Deliverables.tsx";
 import { MethodsPage } from "./pages/Methods.tsx";
 import { ConnectionsPage } from "./pages/Connections.tsx";
 import { ChatPage } from "./pages/Chat.tsx";
+import { OfficePage, isOfficeMode } from "./pages/Office.tsx";
+import type { OfficeMode } from "./api.ts";
 import { NotOpenPage } from "./pages/NotOpen.tsx";
 import { RemindersPage } from "./pages/Reminders.tsx";
 import { ActivatePage, JoinFirmCheck } from "./pages/Activate.tsx";
@@ -83,17 +85,18 @@ function readSnooze(): string | null {
 }
 
 /** 设置页的标签（V16 IA-1；第 47 批加“套餐与用量”，对应 Kimi 设置里的“订阅 · 我的额度”）：律师版六页 + 管理员“管理”。 */
-export type SettingsTab = "general" | "writing" | "account" | "team" | "usage" | "backup" | "visibility" | "admin";
+export type SettingsTab = "general" | "writing" | "account" | "team" | "usage" | "databases" | "backup" | "visibility" | "admin";
 
 /**
  * 设置子路径 → 标签（纯函数）。旧地址继续可用（V16）：device（原“本机与安全”）→ 备份与安全，
  * sources / data（原“资料来源”，已并入数据去向页底）→ 数据去向，policy → 管理；认不出的回到通用。
  */
 export function settingsTabOf(a: string | undefined): SettingsTab {
-  if (a === "general" || a === "writing" || a === "account" || a === "team" || a === "usage" || a === "backup" || a === "visibility" || a === "admin") return a;
+  if (a === "general" || a === "writing" || a === "account" || a === "team" || a === "usage" || a === "databases" || a === "backup" || a === "visibility" || a === "admin") return a;
   if (a === "device") return "backup";
   if (a === "sources" || a === "data") return "visibility";
   if (a === "policy") return "admin";
+  if (a === "prodb" || a === "plugins") return "databases";
   return "general";
 }
 
@@ -109,6 +112,7 @@ export type Route =
   | { page: "inbox" }
   | { page: "connections"; tab: SettingsTab }
   | { page: "chat"; conversationId?: string }
+  | { page: "office"; mode?: OfficeMode; jobId?: string }
   | { page: "welcome" };
 
 export function parseHash(hash: string): Route {
@@ -146,6 +150,10 @@ export function parseHash(hash: string): Route {
       return { page: "connections", tab: settingsTabOf(a) };
     case "chat":
       return a ? { page: "chat", conversationId: a } : { page: "chat" };
+    // 通用办公（第 78 批 D-379）：#/office/new/<类型>、#/office/<任务>
+    case "office":
+      if (a === "new") return isOfficeMode(b) ? { page: "office", mode: b } : { page: "office" };
+      return a && /^ofc_[0-9a-f]{32}$/.test(a) ? { page: "office", jobId: a } : { page: "office" };
     // 开通向导：激活后的“最后一步”（恢复包、试一下、备份位置），之后进首页看示例事项
     case "welcome":
       return { page: "welcome" };
@@ -319,6 +327,8 @@ export function App() {
         e.preventDefault();
         const r = routeRef.current;
         if (r.page === "chat") return nav("/chat");
+        // 通用办公页：⌘K 回到同类型的新建
+        if (r.page === "office") return nav(`/office/new/${r.mode ?? "ppt"}`);
         nav(newTaskHref("/", r));
         // 首页挂载后把光标放进输入框（已在首页时立即生效）
         setTimeout(() => window.dispatchEvent(new Event(FOCUS_COMPOSER)), 0);
@@ -621,6 +631,8 @@ function Page({ route }: { route: Route }) {
       return <ConnectionsPage tab={route.tab} />;
     case "chat":
       return <ChatPage conversationId={route.conversationId} />;
+    case "office":
+      return <OfficePage key={route.jobId ?? `new:${route.mode ?? ""}`} {...(route.mode ? { mode: route.mode } : {})} {...(route.jobId ? { jobId: route.jobId } : {})} />;
     case "reminders":
       return <RemindersPage {...(route.newForMatter ? { newForMatter: route.newForMatter } : {})} />;
     case "welcome":

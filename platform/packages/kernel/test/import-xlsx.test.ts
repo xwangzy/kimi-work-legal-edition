@@ -28,6 +28,13 @@ test("xlsxToText：表名、共享字符串、数字、空单元格对齐", () =
   assert.ok(r.text.includes("【合同清单】\n编号\t名称\nHT-01\t设备采购合同"));
 });
 
+test("第 78 批盲评 T2：材料解析每行前写工作表行号；空行不输出但不打乱行号；核对成果文件时不加", () => {
+  const x = createXlsx([{ name: "关联交易", rows: [["序号", "对方", "金额"], ["1", "华岳科技", 512345], [null, null, null], ["2", "职员甲", 3000]] }]);
+  const lines = xlsxToText(x, { rowNumbers: true }).text.split("\n");
+  assert.deepEqual(lines, ["【关联交易】", "[行1]\t序号\t对方\t金额", "[行2]\t1\t华岳科技\t512345", "[行4]\t2\t职员甲\t3000"], "第 3 行是空行：后面的行仍是工作表自己的第 4 行");
+  assert.ok(!xlsxToText(x).text.includes("[行"), "缺省不加行号（引文核对、独立复核读成果文件用）");
+});
+
 const W = (s: string) => Buffer.from(s, "utf8");
 const NS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`;
 
@@ -110,6 +117,7 @@ test("导入 xlsx 与 csv 材料：解析成功，事项里能读到文字", { t
   const a = await importBytes(inv, matter.matter_id, "付款记录.xlsx", x, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   const ta = await inv("materials.text", { document_version_id: a.document_version_id });
   assert.match(JSON.stringify(ta), /2026-03-01/);
+  assert.match(JSON.stringify(ta), /\[行2\]\\t2026-03-01/, "材料文字带工作表行号");
   const c = await importBytes(inv, matter.matter_id, "清单.csv", Buffer.from("编号,名称\nHT-01,设备采购合同\n"), "application/vnd.ms-excel");
   const tc = await inv("materials.text", { document_version_id: c.document_version_id });
   assert.match(JSON.stringify(tc), /设备采购合同/);

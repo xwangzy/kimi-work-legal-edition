@@ -11,12 +11,28 @@
 
 /** AI 次处理者清单：随版本号一起告知客户；清单内容或角色变化时须换新版本号。团队共享事项与只有我的事项是同一份（第 74 批 D-323）。 */
 export const AI_SUBPROCESSORS = {
-  version: "sp-2026-11",
+  version: "sp-2026-12",
   items: [
     { name: "中软国际", role: "云端转发，不保存内容" },
     { name: "月之暗面", role: "Kimi 模型推理" },
+    // 第 78 批（用户 12-08 指令：次处理者清单列入 KHA、天眼查、华宇元典）：只在律师逐次确认的专业数据库检索、通用办公任务里用到
+    { name: "月之暗面（托管智能体 KHA）", role: "专业数据库检索与通用办公任务的托管执行环境；任务结束即删除会话与上传的文件" },
+    { name: "天眼查", role: "企业工商、司法与经营风险数据；只收到律师确认的企业名称或统一社会信用代码" },
+    { name: "华宇元典", role: "法规与案例检索；只收到一般性法律问题（不含当事人名称、姓名）" },
+    { name: "北大法宝、威科先行（本所自有订阅）", role: "法规、案例检索与引用核验；律师本人授权，由律师电脑直接连接，只收到一般性法律问题与法规名称" },
   ],
 } as const;
+
+/**
+ * 第 78 批：上一版清单 sp-2026-11（只有中软国际、月之暗面两项）。它覆盖模型推理（这两项的角色没有变），所以按它记的授权**不要求**
+ * 重新确认就能继续用 AI；但它没有告知托管智能体与专业数据库——L2 以上事项发起专业数据库检索须按当前清单重新确认（externalNoticeCovered）。
+ */
+export const PREVIOUS_NOTICE_VERSION = "sp-2026-11";
+
+/** 专业数据库检索、通用办公（托管智能体与数据库服务方）要求的清单版本：只有当前清单告知了这些次处理者。纯函数。 */
+export function externalNoticeCovered(version: string | null | undefined): boolean {
+  return version === AI_SUBPROCESSORS.version;
+}
 
 /**
  * 第 73 批（V47，P2-3）曾给团队共享事项另记一份清单 sp-2026-11-team（把“同事之间同步时保存加密副本”写进了 AI 次处理者）。
@@ -28,7 +44,7 @@ export const AI_SUBPROCESSORS = {
 export const LEGACY_TEAM_NOTICE_VERSION = "sp-2026-11-team";
 
 /** 当前清单覆盖得了的已记录版本（当前版本本身，以及范围比它宽的旧版本）。 */
-const COVERED_NOTICE_VERSIONS: ReadonlySet<string> = new Set([AI_SUBPROCESSORS.version, LEGACY_TEAM_NOTICE_VERSION]);
+const COVERED_NOTICE_VERSIONS: ReadonlySet<string> = new Set([AI_SUBPROCESSORS.version, PREVIOUS_NOTICE_VERSION, LEGACY_TEAM_NOTICE_VERSION]);
 
 /** 记录时的次处理者清单版本是否被当前清单覆盖（不必重新确认）。为空（未记版本）不算覆盖。纯函数。 */
 export function noticeCovered(version: string | null | undefined): boolean {
@@ -108,7 +124,7 @@ function aiForwardOf(ai: { endpoint?: string | null; level?: string | null } | n
 }
 
 /** 律师本人“首次使用 AI 数据去向告知”的版本（user_ai_notice）。 */
-export const AI_NOTICE_VERSION = "notice-2026-11";
+export const AI_NOTICE_VERSION = "notice-2026-12";
 
 /** 四项依据的记录方式（matters.basis_source）。confirmed 为第 48 批的旧值（律师确认 / 逐项记录），继续接受以兼容。 */
 export const BASIS_SOURCES = ["engagement_terms", "separate_consent", "confirmed"] as const;
@@ -118,6 +134,19 @@ export type BasisSource = (typeof BASIS_SOURCES)[number];
 export const BASIS_REF_MAX = 200;
 
 /** 次处理者清单已更新、须按新清单重新记录时的阻断原因（以“四项依据”开头：阻断类别为 consent）。 */
+/**
+ * 第 78 批：授权按旧清单记录（只覆盖模型推理）、而这台电脑可以用专业数据库时，开始前确认里给的一句说明（不拦开始：
+ * 这次照常用 AI，只是不会检索专业数据库；律师可以按新清单重新记录后再开始）。
+ */
+export const EXTERNAL_NOTICE_HINT = "本事项的客户授权按旧版清单记录，没有告知专业数据库与托管智能体：这次照常用 AI，但不会检索专业数据库。要用的话，按新清单重新记录一次授权";
+
+/** 开始前确认是否给上面那句说明（纯函数）：依据已齐、L2 及以上（L3b、L4 本就不联网）、清单不覆盖外部检索、且有可用的数据库。 */
+export function externalNoticeHint(o: { basisComplete: boolean; level: string; noticeVersion: string | null | undefined; databases: number }): boolean {
+  if (!o.basisComplete || o.databases <= 0) return false;
+  if (o.level === "L0" || o.level === "L1" || o.level === "L3b" || o.level === "L4") return false;
+  return !externalNoticeCovered(o.noticeVersion);
+}
+
 export const NOTICE_RECONFIRM_REASON = "四项依据须重新确认：AI 次处理者清单已更新，请按新的清单重新记录客户授权";
 
 /**

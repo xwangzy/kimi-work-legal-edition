@@ -742,11 +742,13 @@ if (cfg.role === "cp-signer") {
       const kha = new rs.KhaClient({ apiKey: read(r.api_key_file, "research.api_key_file").trim(), ...(r.base_url ? { baseUrl: String(r.base_url) } : {}) });
       const cpFetchR = controlPlaneFetch(cfg.control_plane, fail);
       const ledger = rs.httpResearchLedger({ baseUrl: String(cfg.control_plane.url), serviceSecret: serviceSecret(), ...(cpFetchR ? { fetchImpl: cpFetchR } : {}) });
-      const research = rs.createResearchService({ keys: seatKeys, feed, kha, agentId: String(r.agent_id), environmentId: String(r.environment_id), dir: dataDir("research"), ledger });
+      // 第 78 批（D-379）：配了 research.office_agent_id 才开通用办公（/v1/office/jobs，同一进程、同一端口、同一托管密钥）
+      if (r.office_agent_id !== undefined && !/^agent_[a-z0-9]{10,64}$/.test(String(r.office_agent_id))) fail("research.office_agent_id 不合法（托管 Agent 编号 agent_…）");
+      const research = rs.createResearchService({ keys: seatKeys, feed, kha, agentId: String(r.agent_id), environmentId: String(r.environment_id), dir: dataDir("research"), ledger, ...(r.office_agent_id ? { office: { agentId: String(r.office_agent_id) } } : {}) });
       const { createServer: mkServer } = await import("node:http");
       svc = mkServer((req, res) => {
         const path = new URL(req.url ?? "/", "http://s").pathname;
-        (path.startsWith("/v1/research/") ? research.server : search).emit("request", req, res);
+        (path.startsWith("/v1/research/") || path.startsWith("/v1/office/") ? research.server : search).emit("request", req, res);
       });
       svc.on("close", () => research.server.close());
       serviceMetrics = () => {
@@ -756,6 +758,13 @@ if (cfg.role === "cp-signer") {
           { name: "kwl_research_denied_total", help: "专业数据库检索被拒（按原因）", type: "counter", values: Object.entries(m.denied).map(([c, n]) => [{ reason: c }, n]) },
           { name: "kwl_research_running", help: "运行中的检索任务", type: "gauge", values: [[{}, m.running]] },
           { name: "kwl_research_settle_failures_total", help: "检索用量回报控制面失败次数（会重试）", type: "counter", values: [[{}, m.settle_failed]] },
+          ...(m.office
+            ? [
+                { name: "kwl_office_turns_total", help: "通用办公任务轮次（按结果）", type: "counter", values: [[{ status: "started" }, m.office.turns], [{ status: "done" }, m.office.done], [{ status: "failed" }, m.office.failed], [{ status: "cancelled" }, m.office.cancelled]] },
+                { name: "kwl_office_running", help: "进行中的办公任务轮次", type: "gauge", values: [[{}, m.office.running]] },
+                { name: "kwl_office_settle_failures_total", help: "办公用量回报控制面失败次数（会重试）", type: "counter", values: [[{}, m.office.settle_failed]] },
+              ]
+            : []),
         ];
       };
     }

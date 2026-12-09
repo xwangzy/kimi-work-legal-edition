@@ -700,7 +700,7 @@ test("验收修四项（内核 919fcafa）：授权卡按事项范围的数据�
   // ② 重新确认：按事项范围的清单版本；只有我转一起办后如实引导
   const rs = code("components/RunSheet.tsx");
   assert.match(rs, /\.aiAuthorization\(matter\.matter_id\)/);
-  assert.match(rs, /const scopeVersion = matter\.subprocessors\?\.version \?\? defaults\?\.subprocessors\?\.version;\s*const reconfirm = needsRef \|\| !!estimate\.data_where\?\.reconfirm \|\| needsReconfirm\(matter, scopeVersion\);/);
+  assert.match(rs, /const scopeVersion = matter\.subprocessors\?\.version \?\? defaults\?\.subprocessors\?\.version;\s*const reconfirm = needsRef \|\| !!estimate\.data_where\?\.reconfirm \|\| needsReconfirm\(matter, scopeVersion\) \|\| \(optReconfirm && !!externalNotice\);/);
   // 第 74 批（D-323）改：“scope”只在旧内核（当前清单以 -team 结尾）出现
   assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "personal" }] }, "sp-2026-11-team"), "scope");
   assert.equal(reconfirmReason({ collab_scope: "team", authorization_history: [{ scope: "personal" }] }, "sp-2026-11"), "list", "新内核：转团队共享不再要求重新确认");
@@ -825,14 +825,14 @@ test("第二轮复评 T12：团队共享事项的授权卡固定列出“同事�
   // 开始前确认与事项页“记录授权”同一来源、同一判断
   const consent = code("components/Consent.tsx");
   assert.match(consent, /const relay = useRelayState\(team\);\s*const flows = authzFlowRows\(dataFlows, \{ team, relay: team \? relay\.ready : null \}\);/);
-  for (const f of ["components/RunSheet.tsx", "pages/Matter.tsx"]) assert.match(code(f), /dataFlows=\{matter\.data_flows \?\? defaults\?\.data_flows \?\? null\}\s*team=\{matter\.collab_scope === "team"\}/, f);
+  for (const f of ["components/RunSheet.tsx", "components/BasisDialog.tsx"]) assert.match(code(f), /dataFlows=\{matter\.data_flows \?\? defaults\?\.data_flows \?\? null\}\s*team=\{matter\.collab_scope === "team"\}/, f);
   // 41c / 41d：重新确认的说明两行以内，不再贴标准段落
   assert.doesNotMatch(consent, /\}\s*请记下客户授权的依据/, "标准段落只在第一次记录时出现");
   // 41b：胶囊已说“待重新确认”，下一行只给去处
   const trail = code("components/AuthorizationTrail.tsx");
   assert.match(trail, /if \(onReconfirm && \(status\.key === "reconfirm" \|\| status\.key === "needs_ref"\)\)/);
   assert.match(trail, /\{status\.key === "needs_ref" \? "去补记出处 →" : "去重新确认 →"\}/);
-  const mt = code("pages/Matter.tsx");
+  const mt = code("components/BasisDialog.tsx");
   assert.match(mt, /const again = matter\.basis_state === "reconfirm" \|\| matter\.basis_state === "needs_ref";\s*const complete = basisComplete\(basis\) && !again;/, "去重新确认打开与开始前确认同一张记录卡");
   assert.match(mt, /reconfirm=\{matter\.basis_state === "reconfirm"\}\s*reconfirmWhy=\{reconfirmReason\(matter, scopeVersion\)\}/);
 });
@@ -922,7 +922,7 @@ test("产品评分 G5-1 / G5-3 / G5-4 / G3 / G4：失败即收紧、授权卡分
   assert.match(rs, /disabled=\{busy \|\| !canRecord \|\| !scopeReady\.ready\}/, "从首页发起：等 ai_authorization.get 回来才能记录");
   assert.match(rs, /\.catch\(\(\) => \{\s*setDefaults\(null\);\s*setAuthzState\("failed"\);/);
   assert.match(rs, /onClick=\{\(\) => setAuthzTick\(\(t\) => t \+ 1\)\}>\s*重试/);
-  const mt = code("pages/Matter.tsx");
+  const mt = code("components/BasisDialog.tsx");
   assert.match(mt, /disabled=\{!ready \|\| \(!complete && !scopeReady\.ready\)\}/, "事项页“记录授权”同一判断");
   // 回落固定两行（同事电脑、中软加密副本）
   assert.deepEqual(authzFlowRows(null, { team: true }).rows.map((r) => [r.label, r.when]), [["同事电脑", "on_team_share"], ["中软", "on_team_share"]]);
@@ -1050,7 +1050,7 @@ test("产品评分第二轮（13b）：读不到数据去向的原因与重试�
   const rs = code("components/RunSheet.tsx");
   assert.match(rs, /<div className="modal-actions modal-actions-sticky">\s*(\{\}\s*)?\{consentBlocked && !scopeReady\.ready && scopeReady\.note && \(\s*<span className="authz-wait-note" role="status">/, "吸底按钮栏里");
   assert.doesNotMatch(rs, /authz-scope-wait/, "卡片底部不再单放");
-  assert.match(code("pages/Matter.tsx"), /<div className="modal-actions">\s*(\{\}\s*)?\{!complete && !scopeReady\.ready && scopeReady\.note && \(\s*<span className="authz-wait-note"/);
+  assert.match(code("components/BasisDialog.tsx"), /<div className="modal-actions">\s*(\{\}\s*)?\{!complete && !scopeReady\.ready && scopeReady\.note && \(\s*<span className="authz-wait-note"/);
   const mh = code("components/MatterHeader.tsx");
   // 第 74 批（FX5，A·P2-1）：说法收进 lib/authorization.ts authorizationPendingText（团队共享事项写“负责人或同事”）
   assert.match(mh, /viewer && !refused && level !== "L3b" && authzPending\s*\? \{ icon: Icon\.lock, label: pendingText\.pill, tone: "pill-gray" \}/);

@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld("zrKernel", {
   },
   /** 渲染会话被拦截的外部请求计数（设备页“唯一出口”的行为证据）。 */
   rendererNet: () => ipcRenderer.invoke("kwl:renderer-net"),
+  // 第 78 批：专业数据库授权页（主进程只放行北大法宝、威科先行的授权请求）
+  openAuth: (url) => ipcRenderer.invoke("kwl:open-auth", String(url ?? "")),
   /**
    * 第 72 批（A1 H5）：在应用内重拉内核（E1“还没有打开成功”、E5“还没有切换过去”、E6“后台服务没有启动起来”时先自动重试一次，
    * 仍不行再给“重试”按钮，不再让律师关闭并重新打开应用）。两次之间至少隔 15 秒。

@@ -139,6 +139,9 @@ export function reasonText(v: Pick<CitationVerdict, "reasons" | "state" | "sugge
     const m = /（(《[^》]+》)[^（）]*共 (\d+) 条，没有(第[^（）]+条)）/.exec(v.reasons.find((r) => r.startsWith("article_out_of_range:")) ?? "");
     return m ? `条号超出这部法规的总条数：${m[1]}共 ${m[2]} 条，没有${m[3]}` : "条号超出这部法规的总条数";
   }
+  // 第 78 批：转述的倍数、期限、比例与库内原文对不上
+  const cm = v.reasons.find((r) => r.startsWith("content_mismatch:"));
+  if (cm) return `${cm.slice("content_mismatch:".length)}：请按原文改正`;
   if (codes.includes("renumbered")) return v.suggestion ? `适用的版本里这一条已改号：${v.suggestion.replace(/（[^（）]*施行版本）/, "")}` : "适用的版本里这一条已改号";
   const repealed = v.reasons.find((r) => r.startsWith("repealed:"));
   if (repealed) return `${REPEALED_REASON_PREFIX}${repealed.slice("repealed:".length)}：只有行为发生在废止之前、按时间效力规定仍适用旧法时才能引用，请核对；不能适用的改引现行规定`;

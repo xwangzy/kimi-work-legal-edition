@@ -60,5 +60,5 @@ export function summaryFactsLine(sources: readonly SummaryFactsSource[]): { text
     parts.push(`${s.name}${/》$/.test(s.name) ? "" : " "}${total} 处写到事项事实（${counts}）`);
   }
   if (parts.length === 0) return null;
-  return { text: `摘要不带事实上标：${parts.join("；")}。逐处状态见右侧成果预览里事实右上角的上标${pending ? "；签发前请到事项“事实”里确认或改正" : ""}。`, warn: pending > 0 };
+  return { text: `${pending ? "另有事实待你确认" : "写到的事项事实"}：${parts.join("；")}。逐处状态见右侧成果预览里事实右上角的小标${pending ? "；签发前请到事项“事实”里确认或改正" : ""}。`, warn: pending > 0 };
 }

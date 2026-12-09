@@ -30,7 +30,9 @@ test("主进程：渲染会话网络层拦截非本机请求、拒绝权限、�
   assert.match(main, /callback\(\{ cancel: true \}\)/);
   assert.match(main, /setPermissionRequestHandler\(\(_wc, _permission, callback\) => callback\(false\)\)/);
   assert.match(main, /setPermissionCheckHandler\(\(\) => false\)/);
+  // 主进程本身不直接打开外部浏览器；第 78 批唯一例外是 auth-browser.cjs（只放行两家数据库的 OAuth 授权请求，行为见下一条用例）
   assert.doesNotMatch(main, /openExternal/);
+  assert.match(main, /authBrowser\.openAuthUrl\(url, require\("electron"\)\.shell\)/);
   assert.match(main, /setWindowOpenHandler\(\(\) => \(\{ action: "deny" \}\)\)/);
   assert.match(main, /will-frame-navigate/);
   assert.match(main, /will-attach-webview/);
@@ -151,7 +153,8 @@ test("预加载脚本只暴露最小接口；渲染进程源码里只有 api.ts 
   // exportPdf（第 29 批：律师指定要 PDF）：只收成果编号；主进程向内核取打印页、选保存位置、打印并写文件，页面拿不到路径
   // frameless / setWindowTheme（第 64 批无边框窗口）：一个只读布尔；换色只发 light / dark 两个取值（主进程另判主框架），不碰内核
   // restartKernel：第 72 批（A1 H5）应用内重拉内核——主进程只认应用主窗口、两次至少隔 15 秒、走按身份重启（不带换账号交接），不能借它切换身份（09 安全审查重点 7 已核）
-  assert.deepEqual(exposed.sort(), ["exportPdf", "fileHandleFor", "frameless", "installUpdate", "invoke", "onEvent", "openSaved", "pickFiles", "pickFolder", "pickSave", "platform", "rendererNet", "restartKernel", "saveText", "setWindowTheme", "updateStatus"].sort());
+  // openAuth：第 78 批专业数据库授权页——主进程只放行北大法宝、威科先行的授权请求（auth-browser.cjs，下面另有行为用例）
+  assert.deepEqual(exposed.sort(), ["exportPdf", "fileHandleFor", "frameless", "installUpdate", "invoke", "onEvent", "openAuth", "openSaved", "pickFiles", "pickFolder", "pickSave", "platform", "rendererNet", "restartKernel", "saveText", "setWindowTheme", "updateStatus"].sort());
 });
 
 test("对外口径（第 02 篇 §12 禁用词；复核 S5-A03）：界面、确认卡、告知函与估价文字不出现绝对化承诺", () => {
@@ -192,6 +195,9 @@ test("主进程转发内核广播只认白名单（复核 B4-B14）：run.update
   assert.deepEqual([...fwd[1]!.matchAll(/msg\.type === "([^"]+)"/g)].map((m) => m[1]).sort(), ["kernel.event", "run.settled", "run.updated"]);
   assert.doesNotMatch(fwd[1]!, /typeof msg\.type/, "不得“有 type 即转发”");
   assert.equal(onMsg.match(/webContents\.send\("kwl:event", msg\)/g)?.length, 1, "内核消息只有这一处转发");
+  // 第 78 批：专业数据库连接、第 77 批检索任务的状态广播——各自重新拼出固定字段再转发（不原样转发内核消息）
+  assert.match(onMsg, /msg\.type === "prodb\.changed" && \(msg\.source === "pkulaw" \|\| msg\.source === "wkinfo"\)\) \{\s*for \(const win of BrowserWindow\.getAllWindows\(\)\) win\.webContents\.send\("kwl:event", \{ type: "prodb\.changed", source: msg\.source \}\);/);
+  assert.match(onMsg, /win\.webContents\.send\("kwl:event", \{ type: "research\.changed", matter_id: msg\.matter_id, job_id: msg\.job_id, status: msg\.status \}\);/);
   // 通知：title 与 body 只能是字面量常量（三元选择两条固定文字可以），不得拼接或插值
   const notes = [...main.matchAll(/new Notification\(\{([^}]*)\}\)/g)].map((m) => m[1]!);
   assert.ok(notes.length > 0);
@@ -226,4 +232,33 @@ test("界面文字不出现工程用语（复核 B4-B23）：含中文的字符�
     for (const t of texts) if (/[一-鿿]/.test(t) && /(?<![-\w])Agent(?![-\w])|\bG[0-2]\b/.test(t)) hits.push(`${f.slice(root.length)}：${t.slice(0, 60)}`);
   }
   assert.deepEqual(hits, []);
+});
+
+test("第 78 批：系统浏览器只打开北大法宝、威科先行的授权请求（授权码 + PKCE、回调本机回环、数据源与授权服务器一致）", async () => {
+  const { authUrlSource, openAuthUrl } = createRequire(import.meta.url)("../../../apps/desktop/electron/auth-browser.cjs") as { authUrlSource: (u: unknown) => string | null; openAuthUrl: (u: unknown, sh: { openExternal: (u: string) => Promise<void> }) => Promise<{ ok: boolean }> };
+  const ok = (host: string, path: string, src: string, extra = "") =>
+    `https://${host}${path}?response_type=code&client_id=c1&redirect_uri=${encodeURIComponent(`http://127.0.0.1:53111/oauth/callback/${src}`)}&scope=law&state=${"s".repeat(32)}&code_challenge=${"c".repeat(43)}&code_challenge_method=S256${extra}`;
+  assert.equal(authUrlSource(ok("cas.pkulaw.com", "/auth/realms/fabao/protocol/openid-connect/auth", "pkulaw")), "pkulaw");
+  assert.equal(authUrlSource(ok("mcp.wkinfo.com.cn", "/connect/authorize", "wkinfo")), "wkinfo");
+  for (const bad of [
+    ok("mcp.wkinfo.com.cn", "/connect/authorize", "pkulaw"), // 回调的数据源与授权服务器不一致
+    ok("evil.example", "/connect/authorize", "wkinfo"),
+    ok("mcp.wkinfo.com.cn", "/oauth/token", "wkinfo"),
+    ok("mcp.wkinfo.com.cn", "/connect/authorize", "wkinfo").replace("code_challenge_method=S256", "code_challenge_method=plain"),
+    ok("mcp.wkinfo.com.cn", "/connect/authorize", "wkinfo").replace("response_type=code", "response_type=token"),
+    ok("mcp.wkinfo.com.cn", "/connect/authorize", "wkinfo").replace(encodeURIComponent("http://127.0.0.1:53111"), encodeURIComponent("https://evil.example")),
+    ok("mcp.wkinfo.com.cn", "/connect/authorize", "wkinfo").replace("https://", "http://"),
+    ok("mcp.wkinfo.com.cn:8443", "/connect/authorize", "wkinfo"),
+    "https://www.baidu.com/",
+    "file:///etc/passwd",
+    42,
+  ]) {
+    assert.equal(authUrlSource(bad), null, String(bad));
+  }
+  const opened: string[] = [];
+  const shell = { openExternal: async (u: string) => void opened.push(u) };
+  assert.deepEqual(await openAuthUrl("https://www.baidu.com/", shell), { ok: false, reason: "auth_url_not_allowed" });
+  assert.equal(opened.length, 0);
+  assert.equal((await openAuthUrl(ok("mcp.wkinfo.com.cn", "/connect/authorize", "wkinfo"), shell)).ok, true);
+  assert.equal(opened.length, 1);
 });

@@ -130,8 +130,13 @@ export interface RuntimeDeps {
    * 过程快照（Kimi Code 增量核查 K7-P）：至多每 300 ms 一次，交内核内存（与流式文字同一口径，不落账本）；里程碑另作运行事件。
    */
   onRunProgress?: (runId: string, progress: RunProgress) => void;
-  /** 单次运行的工作时限（含主回合结束后等待会话空闲；**不含**等待律师确认或回答的时间——W1）；内核在 startRun 中下发时以下发值为准，否则缺省 30 分钟。 */
+  /**
+   * 单次运行的工作时限（含主回合结束后等待会话空闲；**不含**等待律师确认或回答的时间——W1）；内核在 startRun 中下发时以下发值为准。
+   * 第 78 批起缺省**不设**固定工作时限（只有总时长 maxWallMs 与停滞判定）：长程任务（尽调材料梳理）按真实进展跑，不被固定 40 分钟截断。
+   */
   maxRunMs?: number;
+  /** 停滞判定（第 78 批）：不在等律师、引擎与执行域连续这么久没有任何事件即判“卡住”；缺省 20 分钟（内核在 startRun 中下发时以下发值为准）。 */
+  stallMs?: number;
   /** 单次运行的总时长上限（含等待律师）；缺省 8 小时 5 分钟（内核在 8 小时判“过期”，宿主为兜底）。 */
   maxWallMs?: number;
   /** 审批卡有效期；缺省 30 分钟。 */
@@ -155,6 +160,8 @@ export interface StartRunRequest {
   time_limit_ms?: number;
   /** 本次运行的总时长上限（毫秒，含等待律师；由内核按任务给出——宿主另加 5 分钟宽限，让内核先判“过期”）。 */
   wall_limit_ms?: number;
+  /** 停滞判定（毫秒，第 78 批）：不在等律师、连续这么久没有任何引擎或执行域事件即判“卡住”收尾（有工具调用在执行时至少 30 分钟）。 */
+  stall_ms?: number;
   /**
    * 追问（Kimi Code 集成核查 P1-1）：在本事项引擎里已有的会话上继续（上下文连续），不新建会话。
    * 会话须属于本事项的引擎、当前没有进行中的运行；缺省不进入计划模式。会话编号由内核按上一次运行的记录给出。
@@ -171,6 +178,16 @@ export interface StartRunRequest {
 
 export type RuntimeRunStatus = "running" | "waiting_approval" | "waiting_input" | "succeeded" | "partial" | "failed" | "cancelled";
 const TERMINAL: ReadonlySet<RuntimeRunStatus> = new Set(["succeeded", "partial", "failed", "cancelled"]);
+/**
+ * 停滞判定缺省 20 分钟（第 78 批，取代固定 40 分钟工作时限）：出站闸门对单次模型调用另有看门狗（180 秒无响应头、流式 120 秒无数据即断开重发），
+ * 引擎遇 429 / 上游故障会重试并发出重试事件——正常在跑的任务至少每几分钟就有事件；20 分钟一条都没有，就是卡住了。
+ */
+export const DEFAULT_STALL_MS = 20 * 60_000;
+/** 有工具调用在执行时（执行域长命令、专业数据库检索）停滞判定至少放宽到 30 分钟。 */
+export const TOOL_STALL_MS = 30 * 60_000;
+function stallLimitOf(run: { stallMs: number; toolsInFlight: number }): number {
+  return run.toolsInFlight > 0 ? Math.max(run.stallMs, TOOL_STALL_MS) : run.stallMs;
+}
 
 export interface RuntimeEvent {
   seq: number;
@@ -249,6 +266,12 @@ interface RunRecord {
   deadline: number;
   /** 进入等待律师（确认或回答）的时刻；不在等待时为 null。 */
   waitingSince: number | null;
+  /** 最近一次有任何引擎事件或执行域事件的时刻（第 78 批停滞判定；离开等待时也记一次）。 */
+  lastActivityAt: number;
+  /** 已开始、尚未返回结果的工具调用数（含子任务的；停滞判定在有工具执行时放宽）。 */
+  toolsInFlight: number;
+  /** 停滞判定阈值（毫秒）。 */
+  stallMs: number;
   /** 总时长上限（含等待）。 */
   wallDeadline: number;
   finishReason: string | undefined;
@@ -392,6 +415,7 @@ export class KapRuntime {
     if (e.type !== "exec.queued" && e.type !== "exec.finished") return;
     for (const run of this.runs.values()) {
       if (run.matterId !== matterId || TERMINAL.has(run.status)) continue;
+      run.lastActivityAt = Date.now();
       const { type, ...payload } = e;
       const commit = (payload as { commit?: { rejected?: number; failed?: number } }).commit;
       if (type === "exec.finished" && commit && ((commit.rejected ?? 0) > 0 || (commit.failed ?? 0) > 0)) run.commitFailures += 1;
@@ -415,16 +439,22 @@ export class KapRuntime {
     if (!waiting && run.waitingSince !== null) {
       run.deadline += now - run.waitingSince;
       run.waitingSince = null;
+      run.lastActivityAt = now;
     }
     run.status = status;
     run.stateVersion += 1;
   }
 
-  /** 超时判定：工作时限（等待期间冻结）或总时长上限（含等待）。 */
-  private overdue(run: RunRecord, now: number): "run_deadline_exceeded" | "run_wall_deadline_exceeded" | null {
+  /**
+   * 超时判定：总时长上限（含等待）、工作时限（只在内核明确下发时；等待期间冻结），以及停滞（第 78 批）——
+   * 不在等律师、引擎与执行域连续 stallMs 没有任何事件（有工具调用在执行时至少 30 分钟）。正常在跑的长任务不会因为“跑得久”被截断。
+   */
+  private overdue(run: RunRecord, now: number): "run_deadline_exceeded" | "run_wall_deadline_exceeded" | "run_stalled" | null {
     if (now > run.wallDeadline) return "run_wall_deadline_exceeded";
     const active = run.waitingSince == null ? run.deadline : run.deadline + (now - run.waitingSince);
-    return now > active ? "run_deadline_exceeded" : null;
+    if (now > active) return "run_deadline_exceeded";
+    if (run.waitingSince == null && now - run.lastActivityAt > stallLimitOf(run)) return "run_stalled";
+    return null;
   }
 
   async startRun(
@@ -500,9 +530,12 @@ export class KapRuntime {
       lastTurnEndedAt: 0,
       pendingOutcome: null,
       settling: false,
-      // 工作时限以内核下发为准（复核 S5-B08：内核可调的时限不被宿主缺省值截短）；未下发时用宿主缺省（30 分钟）；上限不超过总时长
-      deadline: Date.now() + (typeof req.time_limit_ms === "number" && req.time_limit_ms > 0 ? Math.min(req.time_limit_ms, this.deps.maxWallMs ?? 8 * 60 * 60_000) : (this.deps.maxRunMs ?? 30 * 60_000)),
+      // 工作时限以内核下发为准（复核 S5-B08：内核可调的时限不被宿主缺省值截短）；未下发时用宿主配置，都没有即不设（第 78 批：只看总时长与停滞）
+      deadline: Date.now() + (typeof req.time_limit_ms === "number" && req.time_limit_ms > 0 ? Math.min(req.time_limit_ms, this.deps.maxWallMs ?? 8 * 60 * 60_000) : (this.deps.maxRunMs ?? Number.MAX_SAFE_INTEGER / 2)),
       waitingSince: null,
+      lastActivityAt: Date.now(),
+      toolsInFlight: 0,
+      stallMs: typeof req.stall_ms === "number" && req.stall_ms >= 1_000 ? req.stall_ms : (this.deps.stallMs ?? DEFAULT_STALL_MS),
       wallDeadline: Date.now() + (typeof req.wall_limit_ms === "number" && req.wall_limit_ms > 0 ? req.wall_limit_ms + 5 * 60_000 : (this.deps.maxWallMs ?? 8 * 60 * 60_000 + 5 * 60_000)),
       finishReason: undefined,
       providerFinishReason: undefined,
@@ -561,6 +594,10 @@ export class KapRuntime {
   private onEngineEvent(run: RunRecord, engine: MatterEngine, e: EventEnvelope): void {
     const p = (e.payload ?? {}) as Record<string, any>;
     const agentId = typeof p.agentId === "string" ? p.agentId : "main";
+    // 停滞判定（第 78 批）：任何引擎事件（含思考、子任务、上下文整理、模型重试）都算有进展
+    run.lastActivityAt = Date.now();
+    if (e.type === "tool.call.started") run.toolsInFlight += 1;
+    else if (e.type === "tool.result") run.toolsInFlight = Math.max(0, run.toolsInFlight - 1);
     // 终态之后：引擎若再起回合（后台子 Agent 通知、目标续跑、定时触发等），立即中止——会话已解绑，不再出站（审查 S2-01）
     if (TERMINAL.has(run.status)) {
       if (e.type === "turn.started") void engine.kap.sessionAction(run.sessionId, "abort").catch(() => {});
@@ -1062,6 +1099,9 @@ function approvalInputSummary(tool: string, input: unknown): Record<string, stri
     // 专业数据库检索（第 77 批）：确认卡要写明查谁、查什么——参数整体是小对象（主体至多 3 个、检索词至多 5 条），原样摘要
     case "mcp__legal__research_start":
       return { research: JSON.stringify(a).slice(0, 4000) };
+    // 第 78 批：本所订阅的专业数据库查询——确认卡写明查哪个库、查什么、约多少积分
+    case "mcp__legal__prodb_query":
+      return { prodb: JSON.stringify(a).slice(0, 4000) };
     default:
       return null;
   }

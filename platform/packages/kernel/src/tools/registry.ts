@@ -8,6 +8,7 @@ import { calcAnnualLeave, calcLabor } from "./tools/labor.ts";
 import { calcOvertime } from "./tools/labor-overtime.ts";
 import { calcCourtFee } from "./tools/court-fee.ts";
 import { calcLitigationBudgetTool } from "./tools/litigation-budget.ts";
+import { vizCaseBoardTool } from "./tools/case-board.ts";
 import type { CapabilityClaims } from "@zr-legal/service-auth";
 import { DomainError } from "@zr-legal/domain";
 import { ManifestRegistry, type SideEffect, type ToolManifest, type ToolResource } from "@zr-legal/host-policy";
@@ -40,6 +41,8 @@ import { errFields, slog } from "@zr-legal/safe-log";
 import { caseSource, materialCaseIndex } from "../services/case-provenance.ts";
 import { RESEARCH_RESULT_SCHEMA, RESEARCH_START_SCHEMA, RESEARCH_TABLE_SCHEMA, researchRecordTable, researchResult, researchStart } from "./tools/research.ts";
 import type { ResearchJobs } from "../services/research-jobs.ts";
+import type { ProdbService } from "../services/prodb.ts";
+import { PRODB_QUERY_DESCRIPTION, PRODB_QUERY_SCHEMA, prodbQuery } from "./tools/prodb.ts";
 
 export interface ToolDef {
   name: string;
@@ -69,6 +72,8 @@ export interface InvokeCtx {
   firmName?: string | null;
   /** 第 77 批：专业数据库检索任务（没有云端检索服务的形态为空：research.* 工具如实报不可用）。 */
   research?: ResearchJobs;
+  /** 第 78 批：律所自有订阅的专业数据库（北大法宝、威科先行；没有启用的形态为空）。 */
+  prodb?: ProdbService;
 }
 
 const dateSchema = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" };
@@ -136,7 +141,7 @@ export const TOOLS: readonly ToolDef[] = [
   {
     name: "law.search",
     title: "法规检索（注册库内）",
-    description: "在本所法规库内检索：按法名或简称找法规版本（results），并按关键词在已收录的条文里找相关的条（articles：法名、条号、片段；如“竞业限制”“违法解除 赔偿金”“劳动合同法 严重违反规章制度”）。要引用的条再用 law.get_article 取原文。",
+    description: "在本所法规库内检索：按法名或简称找法规版本（results），并按关键词在已收录的条文里找相关的条（articles：法名、条号、片段；如“竞业限制”“违法解除 赔偿金”“劳动合同法 严重违反规章制度”）。as_of（YYYY-MM-DD）给了就只找该时点施行的版本（含后来已废止或修改的），不给是现行版本；分析过去某日的事项（尽调基准日、行为发生日）按那一天查。要引用的条再用 law.get_article 取原文。",
     sideEffect: "read",
     resource: "lawdb",
     version: "1",
@@ -144,7 +149,7 @@ export const TOOLS: readonly ToolDef[] = [
       type: "object",
       additionalProperties: false,
       required: ["query"],
-      properties: { query: { type: "string" } },
+      properties: { query: { type: "string" }, as_of: dateSchema },
     },
     invoke: (p, ctx) => lawSearch(ctx.lawdb, p),
   },
@@ -528,6 +533,90 @@ export const TOOLS: readonly ToolDef[] = [
       },
     },
     invoke: (p, ctx) => calcLitigationBudgetTool(ctx, p),
+  },
+  {
+    // 第 78 批 D-381：诉讼可视化（金额敞口、时间线、逐案一览、大事记与来源），内核核对来源与日期、计算合计、画成零脚本的单文件 HTML
+    name: "viz.case_board",
+    title: "生成诉讼可视化图表（时间线与金额敞口）",
+    description:
+      "把多个案件（诉讼、仲裁、执行、调解）的程序节点与金额画成一份可打印的单文件图表：管理层要点、金额敞口图（诉请与裁判 / 和解对照）、诉讼时间线（每案一条、标截至日）、逐案一览、大事记与来源，登记为本任务的草稿成果。" +
+      "律师要求时间线、金额图、案件全景图、可视化，或汇报涉及 3 件以上案件时用。只交数据、不要自己写 HTML：" +
+      "cases 每件写 name（案件简称）、case_no、counterparty、role（我方地位，如原告、被上诉人、申请执行人）、stage（未起诉 / 一审 / 二审 / 再审 / 仲裁 / 执行 / 调解 / 已结）、status（现状一句话）、direction（receivable 我方收款，payable 我方付款；一案有本诉反诉两个方向的拆成两条）、" +
+      "amounts（元：claimed 诉请、adjudicated 裁判、settled 调解或和解、paid 已付或已收；材料没显示的不写该项，不要写 0；诉请被全部驳回的 adjudicated 写 0，驳回是结果、不是未显示）、risk（high / medium / low）、next_step（截至日之后的下一节点：date、item）、note；" +
+      "events 逐个写有材料支撑的节点：date（YYYY-MM-DD，照原件落款、签署或送达日写，不用文件名里的日期；只知道年月写 YYYY-MM，不得晚于 as_of）、event、kind（filing 起诉申请 / hearing 开庭 / judgment 判决裁定裁决 / settlement 调解和解 / enforcement 执行 / payment 付款收款 / preservation 保全 / other）、amount、source（document 照材料清单写文件名，page 页码，quote 原文短句）。" +
+      "summary 写给读者先看的结论（至多 10 条，结论加依据，不写评价性夸大用语），limits 写材料限制（如没有付款凭证、某份扫描件看不清）。" +
+      "来源不是本事项材料、日期格式不对或晚于截至日、金额不是数字时整份不生成并逐条说明，改正后重交。返回的 stats 是系统算出的分方向合计，正文引用合计数逐字照抄。",
+    sideEffect: "write_draft",
+    resource: "matter_work",
+    version: "1",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "as_of", "cases"],
+      properties: {
+        title: { type: "string" },
+        as_of: { type: "string" },
+        subject: { type: "string" },
+        audience: { type: "string", enum: ["management", "client", "internal", "court"] },
+        summary: { type: "array", maxItems: 10, items: { type: "string" } },
+        limits: { type: "array", maxItems: 10, items: { type: "string" } },
+        cases: {
+          type: "array",
+          minItems: 1,
+          maxItems: 40,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "role", "stage", "status", "direction", "events"],
+            properties: {
+              name: { type: "string" },
+              case_no: { type: "string" },
+              counterparty: { type: "string" },
+              role: { type: "string" },
+              stage: { type: "string", enum: ["未起诉", "一审", "二审", "再审", "仲裁", "执行", "调解", "已结"] },
+              status: { type: "string" },
+              direction: { type: "string", enum: ["receivable", "payable"] },
+              amounts: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  claimed: { type: "number", minimum: 0 },
+                  adjudicated: { type: "number", minimum: 0 },
+                  settled: { type: "number", minimum: 0 },
+                  paid: { type: "number", minimum: 0 },
+                },
+              },
+              risk: { type: "string", enum: ["high", "medium", "low"] },
+              next_step: { type: "object", additionalProperties: false, required: ["item"], properties: { date: { type: "string" }, item: { type: "string" } } },
+              note: { type: "string" },
+              events: {
+                type: "array",
+                minItems: 1,
+                maxItems: 60,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["date", "event", "source"],
+                  properties: {
+                    date: { type: "string" },
+                    event: { type: "string" },
+                    kind: { type: "string", enum: ["filing", "hearing", "judgment", "settlement", "enforcement", "payment", "preservation", "other"] },
+                    amount: { type: "number", minimum: 0 },
+                    source: {
+                      type: "object",
+                      additionalProperties: false,
+                      required: ["document"],
+                      properties: { document: { type: "string" }, page: { type: "string" }, quote: { type: "string" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    invoke: (p, ctx) => vizCaseBoardTool(ctx, p),
   },
   {
     name: "redact.scan",
@@ -1295,6 +1384,17 @@ export const TOOLS: readonly ToolDef[] = [
     version: "1",
     inputSchema: RESEARCH_TABLE_SCHEMA,
     invoke: (p, ctx) => researchRecordTable(ctx, p),
+  },
+  // ─── 第 78 批（D-378）：律所自有订阅的专业数据库（北大法宝、威科先行官方 MCP，律师电脑经闸门直连） ───
+  {
+    name: "prodb.query",
+    title: "专业数据库查询（本所订阅）",
+    description: PRODB_QUERY_DESCRIPTION,
+    sideEffect: "network",
+    resource: "matter_work",
+    version: "1",
+    inputSchema: PRODB_QUERY_SCHEMA,
+    invoke: (p, ctx) => prodbQuery(ctx, p),
   },
 ];
 

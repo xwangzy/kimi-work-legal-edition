@@ -123,8 +123,8 @@ test("V16 V-3：旧的 .btn 类已全部换成 .btn-ghost 并删除；提交动�
 
 test("V16 IA-1：设置分区（第 47 批加“套餐与用量”）；旧地址落到新分区；提示里的“设置 → …”用新名称", async () => {
   const app = src("App.tsx");
-  // 第 72 批：团队空间多一个“团队”页签
-  assert.match(app, /export type SettingsTab = "general" \| "writing" \| "account" \| "team" \| "usage" \| "backup" \| "visibility" \| "admin";/);
+  // 第 72 批：团队空间多一个“团队”页签；第 78 批加“专业数据库”（databases）
+  assert.match(app, /export type SettingsTab = "general" \| "writing" \| "account" \| "team" \| "usage" \| "databases" \| "backup" \| "visibility" \| "admin";/);
   assert.match(app, /if \(a === "device"\) return "backup";/);
   assert.match(app, /if \(a === "sources" \|\| a === "data"\) return "visibility";/);
   assert.match(app, /nav\("\/connections\/backup"\)/);

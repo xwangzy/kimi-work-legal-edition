@@ -6,7 +6,7 @@
  * 所有场景尚未通过法律质量门槛：胶囊上不逐张标“试用”，页脚统一写一行（Z3 #16、V-a）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, onKernelEvent, type Matter, type MaterialFile, type QuotaStatus, type ReminderItem, type ReturnedItem, type RunPolicyView } from "../api.ts";
+import { api, onKernelEvent, type Matter, type MaterialFile, type QuotaStatus, type ReminderItem, type ReturnedItem, type RunPolicyView, planMaterialImports } from "../api.ts";
 import { returnedNoticeText } from "../lib/review-flow.ts";
 import { modelChoices } from "../lib/model-choices.ts";
 import { useModelCatalog } from "../components/ModelPicker.tsx";
@@ -286,20 +286,31 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
     const lines: string[] = [];
     const fails: string[] = [];
     setFailMsg("");
-    const list = Array.from(files);
     const since = Date.now();
+    // 第 78 批：文件夹与 .zip 压缩包先在本机展开成逐份清单
+    setImporting({ done: 0, total: 0, name: "正在准备…", since });
+    const plan = await planMaterialImports(matterId, files, (f) => api.importMaterial(matterId, f), (name) => setImporting({ done: 0, total: 0, name: `正在展开《${name}》…`, since }));
+    for (const s of plan.skipped) fails.push(`${s.name}：${s.reason}`);
+    fails.push(...plan.notes);
+    let added = 0;
+    let dups = 0;
     try {
-      for (const [i, f] of list.entries()) {
-        setImporting({ done: i, total: list.length, name: f.name, since });
+      for (const [i, job] of plan.jobs.entries()) {
+        setImporting({ done: i, total: plan.jobs.length, name: job.name, since });
         try {
-          const r = (await api.importMaterial(matterId, f as MaterialFile)) as Awaited<ReturnType<typeof api.importMaterial>> & { duplicate?: boolean; filename?: string };
+          const r = await job.run();
           setValue((v) => ({ ...v, documentIds: v.documentIds.includes(r.document_version_id) ? v.documentIds : [...v.documentIds, r.document_version_id] }));
           // 第 66 批：写明存进了哪个事项；同一份内容已在本事项时不重复保存（内核按内容摘要去重）
-          lines.push(`「${title}」· ${f.name}：${importResultText(f.name, r)}`);
+          if (r.duplicate) dups++;
+          else added++;
+          lines.push(`「${title}」· ${job.name}：${importResultText(job.name, r)}`);
         } catch (e) {
-          fails.push(importFailText(f.name, (e as Error).message));
+          fails.push(importFailText(job.name, (e as Error).message));
         }
       }
+      // 成批导入（多于 8 份）只给一句总数，失败的逐条列出
+      if (lines.length > 8) lines.splice(0, lines.length, `「${title}」：已添加 ${added} 份${dups ? `，${dups} 份已在本事项未重复保存` : ""}`);
+      plan.done();
       setMsg(lines.join("\n"));
       setFailMsg(fails.join("\n"));
       loadMatter(matterId);
@@ -439,7 +450,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
           />
           {importing && (
             <WaitBlock
-              title={importing.total > 1 ? `正在导入第 ${countProgress(importing.done + 1, importing.total)?.text ?? ""} 份…` : "正在导入材料…"}
+              title={importing.total > 1 ? `正在导入第 ${countProgress(importing.done + 1, importing.total)?.text ?? ""} 份…` : importing.total === 0 ? "正在整理要导入的文件…" : "正在导入材料…"}
               hint={importing.name}
               since={importing.since}
               longHint="扫描件、图片要先识别文字，会慢一些；导入完会在这里逐份列出结果。"
@@ -527,6 +538,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
           {...(starting.extra ? { initialExtra: starting.extra } : {})}
           onImport={(f) => importFiles(f)}
           onDocsChanged={() => starting.matterId && loadMatter(starting.matterId)}
+          onMatterUpdated={(m) => setMatters((ms) => ms.map((x) => (x.matter_id === m.matter_id ? { ...x, ...m } : x)))}
           onClose={() => setStarting(null)}
         />
       )}

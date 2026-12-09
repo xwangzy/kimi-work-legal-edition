@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { generateDeviceKeys, generateFirmRoot, issueDeviceCertificate } from "@zr-legal/keys";
 import { enrollProofBytes, signDeviceRequest } from "@zr-legal/firm-trust";
 import { feeCostMicro } from "@zr-legal/research-contract";
+import { officeEstimate } from "@zr-legal/research-contract/office";
 import { accountDeviceId, createControlPlane, devControlPlaneKeys, UsageBook, type StateStore } from "../src/index.ts";
 import { call, devStaffOf, staffClient } from "./staff-fixture.ts";
 
@@ -87,15 +88,15 @@ test("缺省关闭：没开通的律所领检索租约 403；运营开通后租�
   const need = { kind: "research", input: 60_000, output: 8_000, fee_micro: 400_000 };
   const denied = await env.service("/v1/quota/lease", { tid: f.tid, sid: f.sid, holder: "rs-1", need_estimate: need });
   assert.deepEqual([denied.status, denied.json.error.code], [403, "research_disabled"], denied.text);
-  assert.deepEqual((await env.ops("sys_1", "GET", `/v1/ops/tenants/${f.tid}`)).json.tenant.research, { enabled: false, sources: [], updated_at: null });
+  assert.deepEqual((await env.ops("sys_1", "GET", `/v1/ops/tenants/${f.tid}`)).json.tenant.research, { enabled: false, sources: [], by_default: false, updated_at: null, prodb: ["pkulaw", "wkinfo"], office: { enabled: false, by_default: false, updated_at: null } });
 
   // 开通：只收 enabled / sources；official_web 与未知来源拒绝；开通时至少一个数据源
   assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: ["official_web"] })).status, 400);
   assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: [] })).status, 400);
-  // 北大法宝、威科先行检索代理尚未挂载：不能开通（否则确认卡写“发到北大法宝”而实际查不到）
+  // 第 78 批：北大法宝、威科先行是律所自有订阅（律师电脑直连官方 MCP），不作平台数据源——用 prodb 设置允许连接
   const pk = await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: ["tianyancha", "pkulaw"] });
   assert.equal(pk.status, 400);
-  assert.equal(pk.json.error.code, "research_source_unavailable");
+  assert.equal(pk.json.error.code, "research_invalid");
   assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, extra: 1 })).status, 400);
   assert.equal((await env.ops("fin_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true })).status, 403, "财务不能开通");
   const on = await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: true, sources: ["tianyancha", "yuandian_law"] });
@@ -130,5 +131,74 @@ test("缺省关闭：没开通的律所领检索租约 403；运营开通后租�
   // 关闭后再领租约 403
   assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: false })).status, 200);
   assert.equal((await env.service("/v1/quota/lease", { tid: f.tid, sid: f.sid, holder: "rs-1", need_estimate: need })).status, 403);
+  await env.close();
+});
+
+
+test("第 78 批：试用租户缺省开通平台库（运营明确设置后以设置为准）；prodb 允许名单下发到用量视图与运营视图", async () => {
+  const env = await boot({ store: memStore(), usageDir: join(mkdtempSync(join(tmpdir(), "kwl-b78-")), "usage"), billing: {} });
+  const f = await opsFirm(env, "ten_b78trial", "boss@b78trial.cn", "trial");
+  const v0 = (await env.ops("sys_1", "GET", `/v1/ops/tenants/${f.tid}`)).json.tenant.research;
+  assert.deepEqual([v0.enabled, v0.sources, v0.by_default, v0.prodb], [true, ["tianyancha", "yuandian_law"], true, ["pkulaw", "wkinfo"]]);
+  const need = { kind: "research", input: 60_000, output: 8_000, fee_micro: 400_000 };
+  const lease = await env.service("/v1/quota/lease", { tid: f.tid, sid: f.sid, holder: "rs-1", need_estimate: need });
+  assert.equal(lease.status, 200, lease.text);
+  assert.deepEqual(lease.json.research, { sources: ["tianyancha", "yuandian_law"] });
+  // 运营关掉：以运营设置为准
+  assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { enabled: false })).status, 200);
+  const denied = await env.service("/v1/quota/lease", { tid: f.tid, sid: f.sid, holder: "rs-2", need_estimate: need });
+  assert.deepEqual([denied.status, denied.json.error.code], [403, "research_disabled"]);
+  // 只改自有订阅允许名单（不带 enabled）；越界值拒绝
+  assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { prodb: ["lexis"] })).status, 400);
+  assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { sources: ["tianyancha"] })).status, 400, "改数据源须同时给 enabled");
+  const pr = await env.ops("sys_1", "PUT", `/v1/ops/tenants/${f.tid}/research`, { prodb: ["pkulaw"] });
+  assert.equal(pr.status, 200, pr.text);
+  assert.deepEqual([pr.json.research.enabled, pr.json.research.prodb], [false, ["pkulaw"]]);
+});
+
+test("第 78 批（D-379）：通用办公——试用缺省开通、标准套餐缺省关闭；关闭时办公租约 403 office_disabled；结算别名 kha-office 按模型 + 沙箱计费", async () => {
+  const env = await boot({ store: memStore(), usageDir: join(mkdtempSync(join(tmpdir(), "kwl-b78o-")), "usage"), billing: {} });
+  const trial = await opsFirm(env, "ten_b78otr", "boss@b78otr.cn", "trial");
+  const std = await opsFirm(env, "ten_b78ost", "boss@b78ost.cn", "standard");
+  const need = { kind: "office", input: 3_000_000, output: 60_000, fee_micro: 72_000 };
+  const vt = (await env.ops("sys_1", "GET", `/v1/ops/tenants/${trial.tid}`)).json.tenant.research.office;
+  assert.deepEqual([vt.enabled, vt.by_default], [true, true]);
+  // 12-08 实跑发现：PPT 估算全按未命中价约 43 元，超过试用 5 小时频率窗口（84 元的 50%），试用律所永远发不出 PPT。
+  // 估算带 cached 后约 15.8 元：试用律所两单 PPT 同时进行也放得下
+  for (const holder of ["rs-t1", "rs-t2"]) {
+    const ppt = await env.service("/v1/quota/lease", { tid: trial.tid, sid: trial.sid, holder, need_estimate: { kind: "office", ...officeEstimate("ppt"), fee_micro: 72_000 } });
+    assert.equal(ppt.status, 200, `${holder}: ${ppt.text}`);
+  }
+  // 第 78 批（D-387）起试用不带频率窗口：旧口径（不带 cached、按全未命中折算约 43 元）也只受总额度约束，第三单照样放行
+  assert.equal((await env.service("/v1/quota/lease", { tid: trial.tid, sid: trial.sid, holder: "rs-t3", need_estimate: { kind: "office", input: 5_400_000, output: 60_000, fee_micro: 72_000 } })).status, 200, "试用无频率窗口：只看总额度");
+  const vs = (await env.ops("sys_1", "GET", `/v1/ops/tenants/${std.tid}`)).json.tenant.research.office;
+  assert.deepEqual([vs.enabled, vs.by_default], [false, false]);
+  const denied = await env.service("/v1/quota/lease", { tid: std.tid, sid: std.sid, holder: "rs-1", need_estimate: need });
+  assert.deepEqual([denied.status, denied.json.error.code], [403, "office_disabled"], denied.text);
+  // 只开通用办公（不碰平台库）；值须为布尔
+  assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${std.tid}/research`, { office: "yes" })).status, 400);
+  const on = await env.ops("sys_1", "PUT", `/v1/ops/tenants/${std.tid}/research`, { office: true });
+  assert.equal(on.status, 200, on.text);
+  assert.deepEqual([on.json.research.office.enabled, on.json.research.enabled], [true, false], "开通用办公不等于开通平台库");
+  const lease = await env.service("/v1/quota/lease", { tid: std.tid, sid: std.sid, holder: "rs-1", need_estimate: need });
+  assert.equal(lease.status, 200, lease.text);
+  // 平台库没开通：办公租约照样放行（不依赖平台数据源）
+  const usage = { input: 1_000_000, cached: 900_000, output: 20_000, reasoning: 0 };
+  const fees = { calls: {}, sandbox_ms: 20 * 60_000 };
+  const record = { request_id: `oj_${"b".repeat(32)}.t1`, at: new Date().toISOString(), started_at: new Date().toISOString(), sid: std.sid, uid: std.memberId, dev: std.deviceId, alias: "kha-office", provider: "kha", upstream_model: "kimi-k3.1-pro", stream: false, status: 200, outcome: "ok", usage, usage_source: "upstream", latency_ms: 1_200_000, lease_id: lease.json.lease_id, fees, price_version: lease.json.price_version };
+  const s = await env.service("/v1/quota/settle", { tid: std.tid, lease_id: lease.json.lease_id, holder: "rs-1", records: [record], final: true });
+  assert.deepEqual([s.status, s.json.accepted], [200, 1], s.text);
+  const row = env.cp.usageBook.query({ tid: std.tid, limit: 10 }).rows.find((r) => r.request_id === record.request_id)!;
+  // 模型：(1000000−900000)×13 + 900000×1.3 + 20000×68 = 1300000 + 1170000 + 1360000 = 3,830,000 微元；沙箱 20 分钟 = 24,000 微元
+  assert.equal(feeCostMicro(fees), 24_000);
+  assert.equal(row.charge, 3_830_000 + 24_000);
+  assert.equal(row.alias, "kha-office");
+  // 用量里给用途名，不露计费别名
+  const ov = await env.ops("sys_1", "GET", "/v1/ops/overview?days=7");
+  assert.equal(ov.status, 200, ov.text);
+  assert.equal(ov.json.by_model.find((x: any) => x.alias === "kha-office")?.label, "通用办公（PPT、文档等）");
+  // 运营关掉后办公租约 403
+  assert.equal((await env.ops("sys_1", "PUT", `/v1/ops/tenants/${std.tid}/research`, { office: false })).status, 200);
+  assert.equal((await env.service("/v1/quota/lease", { tid: std.tid, sid: std.sid, holder: "rs-2", need_estimate: need })).status, 403);
   await env.close();
 });

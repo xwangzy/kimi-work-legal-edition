@@ -34,7 +34,7 @@ test("对方回稿的修订痕迹逐处列在正文之后：删掉的 8% 回报�
   assert.ok(r.qualityFlags.includes("tracked_changes_listed"));
   assert.equal(r.qualityFlags.includes("comments_revisions_ignored"), false, "不再标“修订痕迹未读”");
   assert.ok(r.qualityFlags.includes("comments_ignored"));
-  assert.equal(r.parserVersion, "v0.1.5-crude");
+  assert.equal(r.parserVersion, "v0.1.6-crude");
 });
 
 test("没有修订痕迹的文件不附这一节；trackedChanges 只读不改原件", () => {

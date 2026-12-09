@@ -78,6 +78,13 @@ export const EVENTS = {
   KERNEL_PROFILE_SESSION_HANDOFF_FAILED: { level: "warn", fields: { "reason?": ["mismatch"], ...ERR } },
   KERNEL_RESEARCH_START_FAILED: { level: "warn", fields: { "reason?": ["mismatch"], ...ERR } },
   KERNEL_RESEARCH_POLL_FAILED: { level: "warn", fields: { "reason?": ["mismatch"], ...ERR } },
+  // 第 78 批（D-379）：通用办公（只记错误；不记要求原文与文件名）
+  KERNEL_OFFICE_SEND_FAILED: { level: "warn", fields: { "reason?": ["mismatch"], ...ERR } },
+  KERNEL_OFFICE_POLL_FAILED: { level: "warn", fields: { "reason?": ["mismatch"], ...ERR } },
+  // 发起被云端或闸门拒绝（没有发出）：本机不留任务，只记原因代码
+  KERNEL_OFFICE_START_REFUSED: { level: "info", fields: { code: "errcode" } },
+  // 第 78 批：本所订阅的专业数据库连接（只记动作、数据源与原因代码；不记令牌、账号、检索词）
+  KERNEL_PRODB: { level: "info", fields: { action: ["connected", "connect_aborted", "token_failed", "disconnected", "query_failed"], source: ["pkulaw", "wkinfo"], "reason?": "ident", "revoked?": "bool", ...ERR } },
   // 第 54 批：激活后删不掉待激活占位工作区（Windows 上有文件仍被占用）——不再让内核启动失败，下次启动再删
   // 第 72 批（Windows 实机）：启动路径上只改名挪开（step rename），删除改在后台（step trash）；entry 记挡住删除的是哪类文件（不记路径）
   KERNEL_PENDING_WORKSPACE_LEFT: { level: "warn", fields: { reason: ["busy", "perm", "other"], "step?": ["rename", "trash"], "entry?": ["ledger", "logs", "keys", "root", "other"] } },

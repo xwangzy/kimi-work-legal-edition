@@ -231,6 +231,9 @@ function fakeRunRecord(overrides: Record<string, unknown> = {}) {
     // 构造时处于等待律师（W1：等待期间工作时限冻结）
     waitingSince: Date.now(),
     wallDeadline: Date.now() + 8 * 60 * 60_000,
+    lastActivityAt: Date.now(),
+    toolsInFlight: 0,
+    stallMs: 20 * 60_000,
     finishReason: undefined,
     providerFinishReason: undefined,
     assistantText: "",
@@ -315,6 +318,35 @@ test("S2-15 看门狗：审批卡过期即按拒绝处理（不依赖有人调�
   assert.equal(run2.status, "failed");
   assert.ok(run2.events.some((e) => e.type === "run.failed" && e.payload.reason === "run_deadline_exceeded"));
   void rt;
+});
+
+test("第 78 批：取消固定工作时限后按停滞收尾——跑得久但一直有进展不停；不在等律师、20 分钟没有任何事件才判 run_stalled；有工具在执行放宽到 30 分钟；等律师不计", async () => {
+  const { DEFAULT_STALL_MS, TOOL_STALL_MS } = await import("../src/runtime.ts");
+  // 已跑 3 小时但 1 分钟前还有事件：不停（没有固定工作时限）
+  const busy = fakeRunRecord({ status: "running", waitingSince: null, questions: new Set(), deadline: Number.MAX_SAFE_INTEGER / 2, lastActivityAt: Date.now() - 60_000 });
+  const w1 = runtimeWith(busy);
+  await w1.internals.watch(busy, w1.engine);
+  assert.equal(busy.status, "running", "正常在跑的长任务不截断");
+  // 21 分钟没有任何事件：判卡住、中止会话
+  const stuck = fakeRunRecord({ status: "running", waitingSince: null, questions: new Set(), deadline: Number.MAX_SAFE_INTEGER / 2, lastActivityAt: Date.now() - DEFAULT_STALL_MS - 60_000 });
+  const w2 = runtimeWith(stuck);
+  await w2.internals.watch(stuck, w2.engine);
+  assert.equal(stuck.status, "failed");
+  assert.ok(stuck.events.some((e) => e.type === "run.failed" && e.payload.reason === "run_stalled"));
+  assert.ok(w2.calls.some((c) => c[0] === "action" && c[2] === "abort"));
+  // 有工具在执行（执行域长命令、数据库检索）：21 分钟不判，31 分钟才判
+  const tool = fakeRunRecord({ status: "running", waitingSince: null, questions: new Set(), deadline: Number.MAX_SAFE_INTEGER / 2, toolsInFlight: 1, lastActivityAt: Date.now() - DEFAULT_STALL_MS - 60_000 });
+  const w3 = runtimeWith(tool);
+  await w3.internals.watch(tool, w3.engine);
+  assert.equal(tool.status, "running");
+  tool.lastActivityAt = Date.now() - TOOL_STALL_MS - 60_000;
+  await w3.internals.watch(tool, w3.engine);
+  assert.equal(tool.status, "failed");
+  // 等律师确认时不判停滞
+  const wait = fakeRunRecord({ lastActivityAt: Date.now() - 2 * TOOL_STALL_MS, deadline: Number.MAX_SAFE_INTEGER / 2 });
+  const w4 = runtimeWith(wait);
+  await w4.internals.watch(wait, w4.engine);
+  assert.equal(wait.status, "waiting_approval");
 });
 
 test("K7-4 子 Agent 预算按成员计：一次 AgentSwarm 计 items + resume_agent_ids 个成员；无法解析即拒绝；分叉上下文与另指模型一律拒绝", () => {

@@ -29,10 +29,11 @@ window.kwl = (() => {
   }
   async function inject(paths) {
     const dt = new DataTransfer();
-    for (const p of paths) { const r = await fetch('/kwl-testdocs/' + p.split('/').map(encodeURIComponent).join('/')); if (!r.ok) throw new Error('fetch ' + p + ' ' + r.status); const b = await r.blob(); dt.items.add(new File([b], p.split('/').pop(), { type: b.type || 'application/octet-stream' })); }
+    for (const p of paths) { const r = await fetch('/kwl-testdocs/' + p.split('/').map(encodeURIComponent).join('/')); if (!r.ok) throw new Error('fetch ' + p + ' ' + r.status); const b = await r.blob(); /* 第 78 批：材料没同步到 kwl-testdocs 时开发服务器回首页（200、text/html），不能当材料导入 */ if (/text\/html/.test(r.headers.get('content-type') || '') && !/\.html?$/i.test(p)) throw new Error('材料不在 kwl-testdocs：' + p); dt.items.add(new File([b], p.split('/').pop(), { type: b.type || 'application/octet-stream' })); }
     const inp = await until(() => document.querySelectorAll('main input[type=file]')[0]);
     inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
-    await until(() => (document.querySelector('main')?.innerText.match(/已添加/g) ?? []).length >= paths.length, 60000);
+    // 第 78 批：真实尽调材料一次 30 多份、多为扫描件要本机识别，按份数放宽等待
+    await until(() => (document.querySelector('main')?.innerText.match(/已添加/g) ?? []).length >= paths.length, Math.min(120000 + 40000 * paths.length, 2_400_000), 1000);
     return paths.length;
   }
   const lastDlg = () => [...document.querySelectorAll('[role=dialog]')].at(-1);
@@ -68,8 +69,11 @@ window.kwl = (() => {
     const docBoxes = () => [...dlg.querySelectorAll('.ss-docs input[type=checkbox][aria-label]')];
     if (o.docs) {
       // 只勾指定的材料，按给出的先后顺序勾（回稿比对要先上一稿、后回稿）
+      // 第 78 批：材料多时只显示前几份，其余收在“展开其余 n 份”里
+      // 全部默认勾选时全部显示，取消勾选后又收起——取消之后、每找一份之前都展开一次
+      const expand = async () => { const more = [...dlg.querySelectorAll('button')].find((b) => /展开其余/.test(b.textContent)); if (more) { more.click(); await sleep(400); } };
       for (const c of docBoxes()) if (c.checked) { c.click(); await sleep(120); }
-      for (const d of o.docs) { const c = docBoxes().find((x) => (x.getAttribute('aria-label') || '').includes(d)); if (!c) throw new Error('no doc ' + d); if (!c.checked) c.click(); await sleep(150); }
+      for (const d of o.docs) { await expand(); const c = docBoxes().find((x) => (x.getAttribute('aria-label') || '').includes(d)); if (!c) throw new Error('no doc ' + d); if (!c.checked) c.click(); await sleep(150); }
     } else if (o.checkAll !== false) for (const c of docBoxes()) if (!c.checked) { c.click(); await sleep(80); }
     await sleep(300);
     const spec = (o.spec ?? FIELDS[card]).f;

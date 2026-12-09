@@ -148,6 +148,46 @@ export class KhaClient {
     return this.req("DELETE", `/v1/sessions/${encodeURIComponent(sessionId)}`);
   }
 
+  /** 第 78 批（通用办公）：上传一个文件（multipart），返回文件编号。 */
+  async uploadFile(name: string, bytes: Uint8Array): Promise<{ id: string }> {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), Math.max(this.timeoutMs, 120_000));
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(bytes)]), name);
+    let r: Response;
+    try {
+      r = await this.fetchImpl(`${this.base}/v1/files`, { method: "POST", headers: { authorization: `Bearer ${this.key}`, "kimi-api-version": this.version }, body: form, redirect: "error", signal: ac.signal });
+    } catch {
+      throw new KhaError(0, ac.signal.aborted ? "kha_timeout" : "kha_unreachable", ac.signal.aborted ? "托管智能体接口超时" : "托管智能体接口不可达");
+    } finally {
+      clearTimeout(timer);
+    }
+    const text = await r.text();
+    if (!r.ok) throw new KhaError(r.status, `kha_http_${r.status}`, `上传文件被拒（${r.status}）`);
+    const j = JSON.parse(text) as { id?: string };
+    if (typeof j.id !== "string") throw new KhaError(r.status, "kha_upload_invalid", "上传文件没有返回编号");
+    return { id: j.id };
+  }
+
+  deleteFile(fileId: string): Promise<unknown> {
+    return this.req("DELETE", `/v1/files/${encodeURIComponent(fileId)}`);
+  }
+
+  /** 把已上传的文件挂进会话（出现在 /mnt/agents/upload/ 下）。 */
+  mountFile(sessionId: string, fileId: string): Promise<unknown> {
+    return this.req("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/resources`, { type: "file", file_id: fileId });
+  }
+
+  /** 会话文件系统一个目录的直接子项（不递归）。 */
+  async listFs(sessionId: string, prefix: string): Promise<{ path: string; name: string; is_dir: boolean; size_bytes?: number }[]> {
+    const d = (await this.req("GET", `/v1/sessions/${encodeURIComponent(sessionId)}/filesystem?prefix=${encodeURIComponent(prefix)}`)) as { items?: { path: string; name: string; is_dir: boolean; size_bytes?: number }[] };
+    return d.items ?? [];
+  }
+
+  rawFs(sessionId: string, path: string, maxBytes: number): Promise<Buffer> {
+    return this.req("GET", `/v1/sessions/${encodeURIComponent(sessionId)}/filesystem/raw?path=${encodeURIComponent(path)}`, undefined, { raw: true, maxBytes });
+  }
+
   getAgent(agentId: string): Promise<{ id: string; version?: number | string; model?: { id?: string }; plugins?: { plugin_id: string }[] }> {
     return this.req("GET", `/v1/agents/${encodeURIComponent(agentId)}`);
   }

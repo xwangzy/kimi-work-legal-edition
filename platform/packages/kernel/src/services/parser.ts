@@ -20,7 +20,8 @@ export interface ParseOutcome {
 // v0.1.3（v9.4 第 29 批）：DOCX 自动编号（“第一条”“1.1”“（一）”）写进段首——原先只取可见文字，自动编号的合同整份没有条款号
 // v0.1.4（V14 第 39 批）：文字视图的自动编号按接受修订后的口径（18b3088），早先的解析可按此版本号找出、经 materials.reparse 重新解析
 // v0.1.5（第 76 批）：DOCX 带修订痕迹的，正文之后附“原件中的修订痕迹”逐处列出留痕的删除与插入（正文仍是接受修订后的文字）
-const PARSER_VERSION = "v0.1.5-crude";
+// v0.1.6（第 78 批）：XLSX 每行前写工作表行号“[行N]”（盲评 T2 引用的行号整体错一行）
+const PARSER_VERSION = "v0.1.6-crude";
 
 /**
  * 旧版 Office 与 WPS 格式（B-11；评审 Z1“.doc/.wps 不支持”）：本机不带格式转换程序，按扩展名或文件头（OLE 复合文档 D0CF11E0、RTF）认出来，
@@ -134,7 +135,7 @@ export function parseDocument(filename: string, mime: string, buf: Buffer): Pars
   if (lower.endsWith(".xlsx") || mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
     let r: { text: string; sheets: number; truncated: boolean; dates_raw?: boolean };
     try {
-      r = xlsxToText(buf);
+      r = xlsxToText(buf, { rowNumbers: true });
     } catch {
       throw new DomainError("unsupported_file", "这份表格打不开（文件可能已损坏或不是 xlsx），请另存为 xlsx 或 csv 后再导入", 422);
     }

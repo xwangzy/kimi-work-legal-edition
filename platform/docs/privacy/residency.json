@@ -848,7 +848,7 @@
       "id": 26,
       "data": "事项与任务执行元数据：事项头（标题、立场、客户与相对方名称、关键日期）、成员与角色、任务与尝试、步骤检查点、工具调用记录与运行事件（含引用核验裁决里的被引法条原文）、定时任务、所内节点与 IM 收件队列、用量计数、示例事项标记；事项的客户授权记录 matters.basis_source / basis_ref / basis_notice_version（迁移 0070、0072：依据类型、至多 200 字的出处——委托合同名称或编号与条款号、或书面同意的日期与方式——与记录时告知的 AI 次处理者清单版本；随团队事项的加密同步段同步，不发给 AI，D-216；第 74 批 FX5 起团队共享事项另记 matter_ai_authorizations——迁移 0089：每次改动客户授权后的五列快照、记录人与时间、记录电脑的设备签名与成员链链头；随团队事项的加密同步段同步给事项成员，同事电脑核验后按最新一条显示与判定；删除事项时一并清除）；团队共享事项的共享依据 matter_share_basis（迁移 0082，D-324：依据类型、“其他”的一句说明、至多 60 字的出处、记录人与时间、记录电脑的设备签名；随团队事项的加密同步段同步给事项成员、只读；不发给 AI，签名审计只留依据类型与摘要；删除事项时一并清除）",
       "memory": "内核",
-      "disk": "账本 tenants / users / memberships / matters / matter_share_basis / matter_ai_authorizations / runs / attempts / step_checkpoints / tool_operations / run_events / scheduled_jobs / node_tasks / im_bindings / im_connector_lease / im_intents / usage_records / sample_matters / schema_migrations（SQLCipher；事项头与运行事件含案件信息，按事项删除时一并密码学擦除或清除并登记 redacted_rows）",
+      "disk": "账本 tenants / users / memberships / matters / matter_share_basis / matter_ai_authorizations / runs / attempts / step_checkpoints / tool_operations / run_events / scheduled_jobs / node_tasks / im_bindings / im_connector_lease / im_intents / usage_records / sample_matters / card_prefills（第 78 批开始面板预填：谁、哪个事项、哪张卡、状态与读了几份，不留预填出的值） / schema_migrations（SQLCipher；事项头与运行事件含案件信息，按事项删除时一并密码学擦除或清除并登记 redacted_rows）",
       "local_channels": "内核 ↔ 界面（preload 7 个方法）",
       "network": "不出网（匿名事项摘要见第 25 类；团队事项同步见第 23 类）",
       "logs_dumps": "运行记录只记事件码与错误代码",
@@ -1050,6 +1050,67 @@
         "packages/kernel/test/b75-activity-outbox.test.ts"
       ],
       "residual": "中软控制面能看到这台电脑（与对应成员）在哪一分钟开始、结束了多少任务（结果、份数、第几次运行、是不是事项里的第一个任务），确认、导出了多少份成果；看不到是哪个事项、哪个任务、哪份成果。本批缺省开启，在律师端“数据去向”卡如实披露；是否给律所管理员关闭开关待拍板。所内节点（证书角色 node）不记，节点代跑的任务只在发起成员的电脑上记“开始”，不记“结束”",
+      "owner": "研发-内核"
+    },
+    {
+      "id": 32,
+      "data": "第 78 批（D-378）：律所自有订阅的专业数据库连接（北大法宝、威科先行）——动态注册的公开客户端编号、授权与换令牌地址、访问与刷新凭据、到期时刻、本机调用次数",
+      "memory": "内核（prodb 服务：换令牌、刷新、撤销时在内存）；出站闸门（每次检索把访问凭据随请求转给官方主机，不落盘）；系统浏览器（律师在数据库自己的页面登录授权，口令只在那里输入）",
+      "disk": "账本 prodb_connections（SQLCipher；按账号档案各一把密钥）；不进诊断包与日志",
+      "local_channels": "系统浏览器 → 本机回环回调（127.0.0.1，一次性 state + PKCE）→ 内核；内核 ↔ 闸门（/m/<事项>/prodb，任务令牌 scope egress:prodb）",
+      "network": "是：闸门 → TLS（公共证书校验，未钉住）→ cas.pkulaw.com / mcp.pkulaw.com、mcp.wkinfo.com.cn 等两家固定主机白名单（授权、换令牌、撤销与 MCP 检索）；不经中软云端、不交给托管智能体",
+      "logs_dumps": "运行记录只记数据源、状态与错误代码；不记令牌、授权码与检索结果正文",
+      "form": [
+        "sqlcipher"
+      ],
+      "enforcement": [
+        {
+          "file": "packages/kernel/src/services/prodb.ts",
+          "symbol": "ProdbService"
+        },
+        {
+          "file": "packages/egress-gate/src/prodb-relay.ts",
+          "symbol": "callProdbTool"
+        }
+      ],
+      "tests": [
+        "packages/kernel/test/b78-prodb.test.ts",
+        "packages/egress-gate/test/b78-prodb.test.ts"
+      ],
+      "residual": "访问凭据在本机账本里（页级加密）：拿到这台电脑并解开账号档案的人可在凭据有效期内以律所订阅身份查询；断开或在数据库一侧撤销授权即失效。查询内容经律师逐次确认后发往数据库厂商（北大法宝、威科先行各自的隐私政策适用）",
+      "owner": "研发-内核"
+    },
+    {
+      "id": 33,
+      "data": "第 78 批（D-379）：通用办公（PPT、文档、表格、深度研究、设计）——律师写的要求原文、律师逐个同意附上的本机文件、托管智能体的回复与产出文件（主交付物与逐页预览图）",
+      "memory": "内核（附件暂存在内存至多 30 分钟，不落盘；发出时随请求一次性经闸门）；出站闸门（筛查后转发，不落盘）；渲染进程（预览图与预览 HTML 只在显示时）",
+      "disk": "账本 office_jobs / office_turns / office_files（SQLCipher，按账号档案各一把密钥：要求原文、附件名称大小摘要（不留附件副本）、回复、产出清单与产出文件本体——不挂事项没有事项密钥，故不进块存储）；去向记录记要求摘要与附件清单",
+      "local_channels": "内核 ↔ 闸门（本机套接字 /o/<本机任务>/office，任务令牌 scope egress:office）；主进程对话框（选附件、选保存位置，渲染进程只拿一次性句柄）",
+      "network": "是：闸门 → TLS + 钉住 → 中软云端办公代理（与检索服务同主机同端口 /v1/office/jobs）→ 月之暗面托管智能体 kwl-office 会话；附件上传为托管文件挂进会话；产出暂存在云端至取走或 24 小时，会话在律师结束任务或空闲 2 小时后删除（会话与上传文件一并删除）",
+      "logs_dumps": "云端访问日志只有任务编号（遮盖）、状态与耗时；不记要求原文与文件名",
+      "form": [
+        "sqlcipher",
+        "tls_pinned"
+      ],
+      "enforcement": [
+        {
+          "file": "packages/kernel/src/services/office-jobs.ts",
+          "symbol": "OfficeJobs"
+        },
+        {
+          "file": "packages/egress-gate/src/research-guard.ts",
+          "symbol": "screenOfficeRequest"
+        },
+        {
+          "file": "services/research-service/src/office.ts",
+          "symbol": "createOfficeJobs"
+        }
+      ],
+      "tests": [
+        "packages/kernel/test/b78-office-jobs.test.ts",
+        "services/research-service/test/b78-office.test.ts"
+      ],
+      "residual": "通用办公不做令牌化：要求与附件文字命中本人事项的当事人或含证件号、电话、银行账号等个人标识即在本机拦下，但识别依靠名单与规则，可能有遗漏；图片附件本机无法核对内容（确认卡如实提示）。要求与附件在任务存续期间位于中软云端与月之暗面托管环境",
       "owner": "研发-内核"
     }
   ],
