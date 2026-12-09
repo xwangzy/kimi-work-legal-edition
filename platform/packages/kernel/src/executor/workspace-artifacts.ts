@@ -16,7 +16,9 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { isChunkedHeader, isSealed, type ZoneCodec } from "@zr-legal/at-rest";
 
-export const WORKSPACE_ARTIFACT_EXT = /\.(md|txt|csv|json|docx|xlsx|pptx|html)$/i;
+// 第 79 批 T1：.json 不再登记——助手给文书、表格工具准备的载荷（word_payload.json、excel_compact.json）原先进了“本次交付的文件”，
+// 律师看到一串中间文件；律师要的数据导出用 .csv / .xlsx
+export const WORKSPACE_ARTIFACT_EXT = /\.(md|txt|csv|docx|xlsx|pptx|html)$/i;
 /** Agent 指令类文件（ZP-18 拒绝加载的持久化注入载体）：不是律师交付件，不登记为成果，只在时间线列出。 */
 export const INSTRUCTION_FILE = /(^|\/)(agents|agent|claude|kimi|gemini)\.md$/i;
 
