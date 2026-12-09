@@ -70,6 +70,8 @@ export const OFFICE_MODE_INFO: Record<OfficeMode, { label: string; title: string
 
 /** 不挂事项的范围说明（输入框下常驻一行）。 */
 export const OFFICE_SCOPE_NOTE = "不挂事项、不替换姓名：请不要写入具体案件的当事人、证件号、电话等；涉及案件的工作请在事项里做";
+/** 第 79 批：首屏写明要求与附件上云、怎么计费（第 78 批评分扣分项）。 */
+export const OFFICE_CLOUD_NOTE = "要求和附件会发到云端的 Kimi 办公智能体处理，按实际用量计入本月额度；做好的文件只存在这台电脑上。";
 
 const STATUS_LABEL: Record<OfficeJob["status"], string> = { queued: "正在发出", running: "正在做", ready: "已完成", failed: "没有做成", closed: "已结束" };
 
@@ -99,7 +101,7 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
   const submit = async () => {
     if (!text.trim() || busy) return;
     setErr(null);
-    if (!(await ensureAiNotice(api.aiNotice, api.ackAiNotice))) return;
+    if (!(await ensureAiNotice(api.aiNotice, api.ackAiNotice, "office"))) return;
     setConfirm(true);
   };
   const go = async () => {
@@ -146,7 +148,11 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
             onSubmit={() => void submit()}
             onError={setErr}
           />
-          <p className="composer-foot office-scope">{OFFICE_SCOPE_NOTE}</p>
+          <p className="composer-foot office-scope">
+            {OFFICE_SCOPE_NOTE}
+            <br />
+            {OFFICE_CLOUD_NOTE}
+          </p>
           <div className="office-examples">
             {info.examples.map((q) => (
               <button
@@ -293,6 +299,9 @@ function OfficeJobView({ jobId }: { jobId: string }) {
   const [confirm, setConfirm] = useState(false);
   const [menu, setMenu] = useState<null | "menu" | "close" | "remove">(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  // 第 79 批（对齐 Kimi 客户端）：做好的文件在右侧查看栏打开；每做好一轮自动打开这一轮的第一份文件，律师关掉后不再自动弹出
+  const [viewer, setViewer] = useState<{ turn: number; path: string } | null>(null);
+  const autoFor = useRef<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -316,6 +325,15 @@ function OfficeJobView({ jobId }: { jobId: string }) {
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [turns.length, job?.status]);
+  const latestDone = [...turns].reverse().find((t) => t.status === "done" && t.files.some((f) => f.kind === "main"));
+  const latestKey = latestDone ? `${jobId}:${latestDone.turn}` : null;
+  useEffect(() => {
+    if (!latestDone || autoFor.current === latestKey) return;
+    autoFor.current = latestKey;
+    const first = latestDone.files.find((f) => f.kind === "main");
+    if (first) setViewer({ turn: latestDone.turn, path: first.path });
+  }, [latestKey]);
+  useEffect(() => setViewer(null), [jobId]);
 
   if (loadErr !== null) return <div className="chat office"><main className="chat-main"><LoadError what="这个办公任务" message={loadErr} onRetry={() => setReload((k) => k + 1)} /></main></div>;
   if (!job) return <div className="chat office"><main className="chat-main"><div className="office-loading"><KimiPulse size="md" label="正在载入" /></div></main></div>;
@@ -323,7 +341,7 @@ function OfficeJobView({ jobId }: { jobId: string }) {
   const submit = async () => {
     if (!text.trim() || busy) return;
     setErr(null);
-    if (!(await ensureAiNotice(api.aiNotice, api.ackAiNotice))) return;
+    if (!(await ensureAiNotice(api.aiNotice, api.ackAiNotice, "office"))) return;
     setConfirm(true);
   };
   const go = async () => {
@@ -362,10 +380,12 @@ function OfficeJobView({ jobId }: { jobId: string }) {
   };
   // 这一轮没有做成时仍可在同一任务里重新提要求（云端会话还在）
   const canRevise = job.status === "ready" || job.status === "failed";
+  const viewTurn = viewer ? turns.find((t) => t.turn === viewer.turn) : undefined;
+  const viewFile = viewTurn?.files.find((f) => f.path === viewer!.path);
   const reviseReason = running ? "这一轮还在做：做好后再提修改" : job.status === "closed" ? "任务已结束：请新建一个任务" : undefined;
 
   return (
-    <div className="chat office">
+    <div className={`chat office office-job${viewFile ? " has-viewer" : ""}`}>
       <main className="chat-main">
         <header className="office-head">
           <span className="office-head-mode">{job.mode_label}</span>
@@ -392,7 +412,7 @@ function OfficeJobView({ jobId }: { jobId: string }) {
         </header>
         <div className="chat-messages office-turns">
           {turns.map((t) => (
-            <TurnBlock key={t.turn} job={job} turn={t} />
+            <TurnBlock key={t.turn} job={job} turn={t} open={viewer} onOpen={(path) => setViewer({ turn: t.turn, path })} />
           ))}
           {err && <ErrBanner err={err} />}
           {job.status === "closed" && <p className="office-closed-note muted">任务已结束：云端会话已删除，不能再修改。做好的文件仍在这台电脑上。</p>}
@@ -416,6 +436,7 @@ function OfficeJobView({ jobId }: { jobId: string }) {
           </div>
         )}
       </main>
+      {viewFile && viewTurn && <OfficeViewer key={`${viewTurn.turn}:${viewFile.path}`} jobId={job.job_id} turn={viewTurn} file={viewFile} onClose={() => setViewer(null)} />}
       {confirm && <OfficeConfirm mode={job.mode} prompt={text.trim()} staged={staged} turn={job.turn + 1} onOk={() => void go()} onCancel={() => setConfirm(false)} />}
       {menu === "close" && (
         <Modal title="结束这个任务？" onClose={() => setMenu(null)}>
@@ -439,7 +460,7 @@ function OfficeJobView({ jobId }: { jobId: string }) {
   );
 }
 
-function TurnBlock({ job, turn }: { job: OfficeJob; turn: OfficeTurn }) {
+function TurnBlock({ job, turn, open, onOpen }: { job: OfficeJob; turn: OfficeTurn; open: { turn: number; path: string } | null; onOpen: (path: string) => void }) {
   const mains = turn.files.filter((f) => f.kind === "main");
   return (
     <div className="office-turn">
@@ -477,7 +498,7 @@ function TurnBlock({ job, turn }: { job: OfficeJob; turn: OfficeTurn }) {
             )}
             {mains.length === 0 && <p className="muted">这一轮没有产出文件。</p>}
             {mains.map((f) => (
-              <OutputCard key={f.path} jobId={job.job_id} turn={turn} file={f} />
+              <FileCard key={f.path} jobId={job.job_id} turn={turn} file={f} on={open?.turn === turn.turn && open.path === f.path} onOpen={() => onOpen(f.path)} />
             ))}
             <div className="msg-meta">
               {turn.finished_at ? `完成于 ${fmtWhen(turn.finished_at)}` : ""}
@@ -516,76 +537,110 @@ const extOf = (name: string) => (name.toLowerCase().split(".").pop() ?? "").repl
 const stemOf = (name: string) => name.replace(/\.[^.]+$/, "");
 const EXT_LABEL: Record<string, string> = { pptx: "PPT", docx: "Word", xlsx: "Excel", pdf: "PDF", png: "图片", jpg: "图片", jpeg: "图片", md: "文本", csv: "表格", html: "网页" };
 
-function OutputCard({ jobId, turn, file }: { jobId: string; turn: OfficeTurn; file: OfficeFile }) {
+const previewPagesOf = (turn: OfficeTurn, file: OfficeFile) =>
+  turn.files.filter((f) => f.kind === "preview" && f.path.startsWith(`preview/${stemOf(file.path)}/`)).sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
+const isImageExt = (ext: string) => ext === "png" || ext === "jpg" || ext === "jpeg";
+const HTML_EXT = new Set(["docx", "xlsx", "md", "csv", "html"]);
+
+/** 对话里的文件卡（Kimi 客户端同款）：缩略图 + 文件名 + 类型与大小 + “打开”；点开在右侧查看栏看、保存。 */
+function FileCard({ jobId, turn, file, on, onOpen }: { jobId: string; turn: OfficeTurn; file: OfficeFile; on: boolean; onOpen: () => void }) {
   const ext = extOf(file.path);
-  const pages = useMemo(
-    () =>
-      turn.files
-        .filter((f) => f.kind === "preview" && f.path.startsWith(`preview/${stemOf(file.path)}/`))
-        .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true })),
-    [turn.files, file.path],
+  const pages = useMemo(() => previewPagesOf(turn, file), [turn.files, file.path]);
+  const thumb = pages[0]?.path ?? (isImageExt(ext) ? file.path : null);
+  return (
+    <button type="button" className={`office-card${on ? " on" : ""}`} onClick={onOpen} aria-pressed={on} title={on ? "正在右侧查看" : "在右侧打开：预览与保存到本机"}>
+      <span className={`office-card-thumb${thumb ? "" : ` office-kind-${ext}`}`}>
+        {thumb ? <OfficeImage jobId={jobId} turn={turn.turn} path={thumb} className="office-card-img" alt="" /> : <span className="office-card-ext">{EXT_LABEL[ext] ?? ext.toUpperCase()}</span>}
+      </span>
+      <span className="office-card-main">
+        <span className="office-card-name">{file.path}</span>
+        <span className="office-card-sub">
+          {EXT_LABEL[ext] ?? ext.toUpperCase()}
+          {pages.length > 0 ? ` · ${pages.length} 页` : ""} · {fmtSize(file.size)} · 预览和保存
+        </span>
+      </span>
+      <span className="office-card-go">{on ? "查看中" : "打开"}</span>
+    </button>
   );
+}
+
+/** 右侧查看栏：PPT 逐页预览、Word / Excel 版式预览、图片原图；保存到本机后可用 Office / WPS 打开。 */
+function OfficeViewer({ jobId, turn, file, onClose }: { jobId: string; turn: OfficeTurn; file: OfficeFile; onClose: () => void }) {
+  const ext = extOf(file.path);
+  const pages = useMemo(() => previewPagesOf(turn, file), [turn.files, file.path]);
   const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ text: string; err?: boolean } | null>(null);
   const [html, setHtml] = useState<{ html: string; office: boolean } | null>(null);
-  const [previewErr, setPreviewErr] = useState<string | null>(null);
+  const [htmlErr, setHtmlErr] = useState<string | null>(null);
+  const wantsHtml = pages.length === 0 && HTML_EXT.has(ext);
+  useEffect(() => {
+    if (!wantsHtml) return;
+    let live = true;
+    (ext === "docx" || ext === "xlsx" ? api.officeFileHtml(jobId, turn.turn, file.path).then((r) => ({ html: r.html, office: true })) : api.officeFileData(jobId, turn.turn, file.path).then((r) => ({ html: utf8Of(r.data_base64), office: false })))
+      .then((h) => live && setHtml(h))
+      .catch((e) => live && setHtmlErr(e instanceof Error ? e.message : String(e)));
+    return () => {
+      live = false;
+    };
+  }, [wantsHtml, jobId, turn.turn, file.path]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".modal") && onClose();
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [onClose]);
   const save = async () => {
     setSaving(true);
     setNote(null);
     try {
       const r = await api.officeSave(jobId, turn.turn, file.path, file.path);
-      if (r) setNote(r.opened ? `已保存为“${r.name}”，并已打开` : `已保存为“${r.name}”`);
+      if (r) setNote({ text: r.opened ? `已保存为“${r.name}”，并已打开` : `已保存为“${r.name}”` });
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote({ text: e instanceof Error ? e.message : String(e), err: true });
     } finally {
       setSaving(false);
     }
   };
-  const canHtml = ext === "docx" || ext === "xlsx" || ext === "md" || ext === "csv" || ext === "html";
-  const preview = async () => {
-    setPreviewErr(null);
-    try {
-      if (ext === "docx" || ext === "xlsx") {
-        const r = await api.officeFileHtml(jobId, turn.turn, file.path);
-        setHtml({ html: r.html, office: true });
-      } else {
-        const r = await api.officeFileData(jobId, turn.turn, file.path);
-        setHtml({ html: utf8Of(r.data_base64), office: false });
-      }
-    } catch (e) {
-      setPreviewErr(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const isImage = ext === "png" || ext === "jpg" || ext === "jpeg";
   return (
-    <div className="office-file">
-      <div className="office-file-head">
+    <aside className="office-viewer" aria-label={`查看 ${file.path}`}>
+      <header className="office-viewer-head">
         <span className={`office-file-kind office-kind-${ext}`}>{EXT_LABEL[ext] ?? ext.toUpperCase()}</span>
-        <span className="office-file-name" title={file.path}>{file.path}</span>
-        <span className="office-file-size">{fmtSize(file.size)}{pages.length > 0 ? ` · ${pages.length} 页预览` : ""}</span>
+        <span className="office-viewer-name" title={file.path}>{file.path}</span>
+        <span className="office-file-size">
+          {turn.turn > 1 ? `第 ${turn.turn} 轮 · ` : ""}
+          {fmtSize(file.size)}
+        </span>
         <span className="spacer" />
-        {canHtml && (
-          <button className="btn-ghost btn-sm" onClick={() => void preview()}>
-            预览
-          </button>
-        )}
         <button className="btn-primary btn-sm" disabled={saving} onClick={() => void save()}>
           <Icon.download />
           {saving ? "正在保存…" : "保存到本机…"}
         </button>
-      </div>
-      {note && <p className="office-file-note" role="status">{note}</p>}
-      {previewErr && <p className="office-file-note office-file-err" role="alert">{previewErr}</p>}
-      {pages.length > 0 && <PageViewer jobId={jobId} turn={turn.turn} pages={pages} />}
-      {isImage && pages.length === 0 && <OfficeImage jobId={jobId} turn={turn.turn} path={file.path} className="office-image-full" alt={file.path} />}
-      {html && (
-        <Modal title={file.path} size="xl" onClose={() => setHtml(null)}>
-          <div className="office-preview-body">
-            <SafePreview filename={ext === "md" || ext === "csv" ? `${file.path}.txt` : file.path} text={html.html} office={html.office} compactNote />
-          </div>
-        </Modal>
+        <button className="icon-btn office-viewer-x" aria-label="关闭查看栏" title="关闭（Esc）" onClick={onClose}>
+          <Icon.x />
+        </button>
+      </header>
+      {note && (
+        <p className={`office-file-note${note.err ? " office-file-err" : ""}`} role={note.err ? "alert" : "status"}>
+          {note.text}
+        </p>
       )}
-    </div>
+      <div className="office-viewer-body">
+        {pages.length > 0 ? (
+          <PageViewer jobId={jobId} turn={turn.turn} pages={pages} />
+        ) : isImageExt(ext) ? (
+          <OfficeImage jobId={jobId} turn={turn.turn} path={file.path} className="office-image-full" alt={file.path} />
+        ) : wantsHtml ? (
+          htmlErr ? (
+            <p className="office-viewer-empty office-file-err" role="alert">预览没有打开：{htmlErr}。可以先保存到本机，用 Office / WPS 打开。</p>
+          ) : html ? (
+            <SafePreview filename={ext === "md" || ext === "csv" ? `${file.path}.txt` : file.path} text={html.html} office={html.office} compactNote />
+          ) : (
+            <div className="office-viewer-empty"><KimiPulse size="md" label="正在打开预览" /></div>
+          )
+        ) : (
+          <p className="office-viewer-empty muted">{ext === "pdf" ? "PDF 版本不在这里预览：保存到本机后用阅读器打开。" : "这种文件不在这里预览：保存到本机后打开。"}</p>
+        )}
+      </div>
+    </aside>
   );
 }
 

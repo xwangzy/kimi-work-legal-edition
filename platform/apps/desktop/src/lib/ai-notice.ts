@@ -8,7 +8,9 @@ export interface AiNoticeState {
   needs_ack: boolean;
 }
 
-type Host = (version: string) => Promise<boolean>;
+/** 第 79 批：从哪里发起（office = 通用办公：不挂事项、不换代号，告知第二条要如实写）。 */
+export type AiNoticeContext = "default" | "office";
+type Host = (version: string, ctx: AiNoticeContext) => Promise<boolean>;
 let host: Host | null = null;
 
 export function setAiNoticeHost(h: Host | null): void {
@@ -19,7 +21,7 @@ export function setAiNoticeHost(h: Host | null): void {
  * 发起 AI 之前调用：需要告知时弹出说明，律师点“我知道了，继续”后记下版本并返回 true；点“先不用”返回 false（调用方不发起）。
  * get / ack 由调用方传入（便于单测）。
  */
-export async function ensureAiNotice(get: () => Promise<AiNoticeState>, ack: (version: string) => Promise<unknown>): Promise<boolean> {
+export async function ensureAiNotice(get: () => Promise<AiNoticeState>, ack: (version: string) => Promise<unknown>, ctx: AiNoticeContext = "default"): Promise<boolean> {
   let st: AiNoticeState;
   try {
     st = await get();
@@ -27,7 +29,7 @@ export async function ensureAiNotice(get: () => Promise<AiNoticeState>, ack: (ve
     return true;
   }
   if (!st.needs_ack || !host) return true;
-  const ok = await host(st.version);
+  const ok = await host(st.version, ctx);
   if (!ok) return false;
   // 记录失败不拦（下次再说明一次）
   await ack(st.version).catch(() => undefined);

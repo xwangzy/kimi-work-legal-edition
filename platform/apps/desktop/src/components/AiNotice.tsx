@@ -4,7 +4,7 @@
  * AI 结果都是草稿须你核对、客户授权按事项另记（这不是客户授权）。
  */
 import { useEffect, useState } from "react";
-import { residencyPoint, residencySpaceOf, setAiNoticeHost } from "../lib/ai-notice.ts";
+import { residencyPoint, residencySpaceOf, setAiNoticeHost, type AiNoticeContext } from "../lib/ai-notice.ts";
 import { nav } from "../App.tsx";
 import { Icon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
@@ -13,12 +13,12 @@ import "../styles-authz.css";
 import "../styles-motion.css";
 
 export function AiNoticeHost() {
-  const [cur, setCur] = useState<{ done: (v: boolean) => void } | null>(null);
+  const [cur, setCur] = useState<{ done: (v: boolean) => void; ctx: AiNoticeContext } | null>(null);
   // 第 74 批（FX5，A·P1-2）：团队空间里团队共享事项会到同事电脑、中软保存加密副本——第一条按空间如实写
   const ws = useWorkspace();
   const keep = residencyPoint(residencySpaceOf(ws.kind, ws.issuer), "notice");
   useEffect(() => {
-    setAiNoticeHost(() => new Promise<boolean>((resolve) => setCur({ done: resolve })));
+    setAiNoticeHost((_v, ctx) => new Promise<boolean>((resolve) => setCur({ done: resolve, ctx })));
     return () => setAiNoticeHost(null);
   }, []);
   if (!cur) return null;
@@ -41,8 +41,18 @@ export function AiNoticeHost() {
           <li>
             <span className="ai-notice-ico" aria-hidden="true">{Icon.eye()}</span>
             <span>
-              <b>发出前换成代号</b>
-              姓名、证件号、电话等先换成代号，再经中软国际转发给月之暗面的 Kimi 模型处理；识别可能遗漏，每次发出的内容都可以在任务的“数据去向”里查看。
+              {cur.ctx === "office" ? (
+                <>
+                  {/* 第 79 批：通用办公不挂事项、不换代号——不能写“发出前换成代号” */}
+                  <b>通用办公不换代号</b>
+                  要求和附件原样经 Kimi Work 安全通道发给 Kimi 办公智能体（月之暗面托管），发出前在本机核对：写到你事项的当事人或证件号、电话等会被拦下。在事项里做的工作，发出前才换成代号。
+                </>
+              ) : (
+                <>
+                  <b>发出前换成代号</b>
+                  姓名、证件号、电话等先换成代号，再经中软国际转发给月之暗面的 Kimi 模型处理；识别可能遗漏，每次发出的内容都可以在任务的“数据去向”里查看。
+                </>
+              )}
             </span>
           </li>
           <li>

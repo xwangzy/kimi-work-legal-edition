@@ -25,7 +25,7 @@
 .pdb-logo-dark { display: none; }
 :root[data-theme="dark"] .pdb-logo-light { display: none; }
 :root[data-theme="dark"] .pdb-logo-dark { display: block; }
-.pdb-off .pdb-logo { filter: grayscale(0.6); opacity: 0.85; }
+.pdb-off .pdb-logo { filter: grayscale(0.6); }
 .pdb-card-title { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
 .pdb-card-title b { font-size: var(--fs-md); font-weight: var(--fw-strong); }
 .pdb-state { font-size: var(--fs-xs); padding: 1px var(--sp-2); border-radius: var(--r-xs); border: 1px solid transparent; }

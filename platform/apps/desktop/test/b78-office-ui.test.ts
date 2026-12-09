@@ -61,7 +61,7 @@ test("页面：发出前有确认卡（发出的内容、发给谁、留在哪�
   assert.match(p, /<dt>留在哪里<\/dt>/);
   assert.match(p, /图片内容本机无法核对/);
   assert.match(p, /到事项「\{m\.title\}」中处理/);
-  assert.match(p, /ensureAiNotice\(api\.aiNotice, api\.ackAiNotice\)/);
+  assert.match(p, /ensureAiNotice\(api\.aiNotice, api\.ackAiNotice, "office"\)/);
   // 没做成的一轮可以在同一任务里重新提要求
   assert.match(p, /const canRevise = job\.status === "ready" \|\| job\.status === "failed";/);
 });
