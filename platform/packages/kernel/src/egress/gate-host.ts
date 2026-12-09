@@ -133,13 +133,32 @@ export function approvalPolicyOf(m: { confidentiality?: string | null; consent_s
 export function partiesFromMatter(m: { client_name?: string | null; counterparty?: string | null }, extra: readonly PartyEntry[] = []): PartyEntry[] {
   const out: PartyEntry[] = [...extra];
   for (const raw of [m.client_name, m.counterparty]) {
-    for (const name of String(raw ?? "").split(/[、,，;；]/).map((s) => s.trim()).filter((s) => s.length >= 2)) {
+    for (const name of String(raw ?? "").split(/[、,，;；]/).map(cleanHeaderName).filter((s) => s.length >= 2 && !HEADER_NOT_A_NAME.test(s))) {
       // 词典中已有同名条目（律师维护的别名、停用的派生字号）时以词典为准（复核 S4-20）
       if (out.some((p) => p.name === name)) continue;
       out.push({ name, kind: headerPartyKind(name) });
     }
   }
   return out;
+}
+
+/**
+ * 事项头里不是名称的写法（第 79 批 D-401）：律师在当事人栏写“（收购方，客户名称暂不披露）”，按逗号切开后“（收购方”被当成自然人姓名
+ * 换成代号，成果里还原成“我方：（收购方（收购方；”。括号、引号先去掉；只剩诉讼或交易角色词、或是“暂不披露 / 待定 / 保密”一类占位的不登记。
+ */
+const HEADER_OPEN = "（(【[「『“‘《〔<＜";
+const HEADER_CLOSE = "）)】]」』”’》〕>＞";
+const HEADER_NOT_A_NAME =
+  /暂不披露|不予披露|不披露|待定|未定|待确认|待补|保密|匿名|未知|不详|某某|(?:客户|当事人|公司|企业|对方)名称|^(?:无|略|另行|同上)$|^(?:我方|对方|本方|己方|收购方|受让方|出让方|转让方|投资方|融资方|委托人|委托方|客户|当事人|原告|被告|上诉人|被上诉人|申请人|被申请人|第三人|甲方|乙方|丙方|买方|卖方|出租人|承租人|目标公司|标的公司|发行人|债权人|债务人)$/;
+/** 去掉两端不成对的括号与引号（“（收购方”→“收购方”）；名称里成对的括号（“某某科技（北京）有限公司”）原样保留，须与材料逐字一致。 */
+function cleanHeaderName(raw: string): string {
+  let s = raw.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim();
+  const depth = (t: string) => [...t].reduce((d, ch) => d + (HEADER_OPEN.includes(ch) ? 1 : HEADER_CLOSE.includes(ch) ? -1 : 0), 0);
+  while (s && HEADER_OPEN.includes(s[0]!) && depth(s) > 0) s = s.slice(1).trim();
+  while (s && HEADER_CLOSE.includes(s[s.length - 1]!) && depth(s) < 0) s = s.slice(0, -1).trim();
+  // 整段包在一对括号里（“（暂不披露）”）：去掉外层
+  if (s.length >= 2 && HEADER_OPEN.includes(s[0]!) && HEADER_CLOSE.includes(s[s.length - 1]!) && depth(s.slice(1, -1)) === 0) s = s.slice(1, -1).trim();
+  return s;
 }
 
 /** 事项头名称的主体类型（G0：按名称判定；G1 由事项当事人表显式维护）。 */
