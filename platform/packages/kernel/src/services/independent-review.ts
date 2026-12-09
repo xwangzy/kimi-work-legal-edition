@@ -799,7 +799,7 @@ export function fixPrompt(kind: ReviewKind, findings: readonly ReviewFinding[], 
     kind === "rules"
       ? "成立的，用 rules.propose 重新提交审查要点：同一任务再次提交会整份替换上一份草稿，所以要交全部要点（改了的和没改的都交），不只交改动的几条；不成立的不改。"
       : kind === "table"
-        ? "成立的，表格用 xlsx.edit_cells 在原表上逐格改（一次提交多处；行号按复核意见里的“第 N 行”，即不含表头的数据行号），不整份重新生成；随附的 Word 文书用 docx.edit_draft 逐处改，两边的同一数字一起改。"
+        ? "成立的，表格用 xlsx.edit_cells 在原表上逐格改（一次提交多处；行号按复核意见里的“第 N 行”，即不含表头的数据行号；每格写 row_key——这一行第一列的名称，行号与它对不上的会退回，改多行时逐格核对是哪一行），不整份重新生成；随附的 Word 文书用 docx.edit_draft 逐处改，两边的同一数字一起改。"
         : kind === "revise"
       ? "成立的，在原件上用补交方式只交这次要更正的几条：调用 docx.amend_revision（document_version_id 加 replace / remove / add，参数平铺）——要换的按上一次清单的序号写 replace、不要的写 remove、新加的写 add，其余各条内核记着、不要重发全部修改（docx.revise 写 amend 也一样，但不要对它交空的 patches）——内核合成完整清单后从原件重新生成新版本，修订稿与清洁稿以最后一次为准；不要用 docx.edit_draft 改修订稿或清洁稿。"
       : "成立的，用 docx.edit_draft 在已生成的文书上逐处修改（一次提交多处；某处定位不到的，按返回的原因改正后只重交那几处）；结构要大改（增删多条、重排）才用 docx.render_report 重出。附件（起草说明、待定事项等）受影响的同样修改；表格附件用 xlsx.edit_cells 在原表上逐格改，不整份重新生成。";

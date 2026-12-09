@@ -639,6 +639,16 @@ export function xlsxEditCells(
     return r;
   };
   const lostReason = "是超长的数字（身份证号、账号一类），按数字传已失真，请改成文字（加引号）后重交";
+  // 第 79 批（D-409，T3 真实复测）：修改轮按“第 9、14 行”改两格，把两宗案件的状态互相写进了对方的行，工具照写、复核回看才发现。
+  // 每格可带 row_key（这一行里能区分的几个字，通常抄第一列的案件名）：行号与它对不上的这一格退回，并指出含它的是哪几行；
+  // 改成的格子在结果里回显“第 N 行（第一列）·列名”，写错行一眼能看出。
+  const rowLabel = (sh: SheetSpec, r: number): string => {
+    const cells = sh.rows[r] ?? [];
+    const first = cells.find((c) => c !== null && c !== undefined && String(c).trim() !== "");
+    return String(first ?? "").replace(/\s+/g, " ").slice(0, 30);
+  };
+  const rowText = (sh: SheetSpec, r: number) => (sh.rows[r] ?? []).map((c) => String(c ?? "")).join("\u0001");
+  const edited: string[] = [];
 
   // 1. 逐格改
   edits.forEach((e, index) => {
@@ -654,6 +664,19 @@ export function xlsxEditCells(
       rejected.push({ op: "edits", index, reason: `“${sh.name}”没有“${col}”这一列（列名逐字照抄表头）；该表的列：${header.map((h) => `“${h}”`).join("、")}` });
       return;
     }
+    const key = typeof e?.row_key === "string" ? e.row_key.trim() : "";
+    if (key && !rowText(sh, r).includes(key)) {
+      const hits: number[] = [];
+      for (let ri = 1; ri < sh.rows.length && hits.length < 6; ri++) if (rowText(sh, ri).includes(key)) hits.push(ri);
+      rejected.push({
+        op: "edits",
+        index,
+        reason:
+          `“${sh.name}”第 ${r} 行是“${rowLabel(sh, r)}”，里面没有 row_key“${key}”，这一格没有写入（防止写错行）：` +
+          (hits.length > 0 ? `含“${key}”的是第 ${hits.join("、")} 行，核对后按正确的行号重交。` : `这张表里没有含“${key}”的行，核对行号与 row_key 后重交。`),
+      });
+      return;
+    }
     const v = normalizeCell(e?.value);
     if (v.lost) {
       rejected.push({ op: "edits", index, reason: `新值${lostReason}` });
@@ -661,6 +684,7 @@ export function xlsxEditCells(
     }
     sh.rows[r]![ci] = v.value;
     applied += 1;
+    if (edited.length < 40) edited.push(`“${sh.name}”第 ${r} 行（${rowLabel(sh, r)}）·${header[ci]}`);
   });
 
   // 2. 替换文字（不含表头）
@@ -766,6 +790,7 @@ export function xlsxEditCells(
   return {
     status: notFound > 0 ? ("partial" as const) : ("applied" as const),
     applied,
+    ...(edited.length > 0 ? { edited } : {}),
     ...(replaced.length > 0 ? { replaced } : {}),
     ...(notFound > 0 ? { rejected } : {}),
     previous_artifact_version_id: id,

@@ -1278,14 +1278,14 @@ export const TOOLS: readonly ToolDef[] = [
     title: "修改本任务的表格",
     description:
       "在本任务里你已用 xlsx.render_table 生成的表格上逐格修改（交付前检查 quality_check 报出的用语、内部编号，自查发现的金额、日期、遗漏的行等），几秒完成，登记为同名表格的新版本（旧版本保留）：" +
-      "artifact_version_id 写 xlsx.render_table（或上一次本工具）返回的编号。edits 逐格改：sheet 工作表名、row 数据行号（从 1 起、不含表头，与 quality_check 里“××表格第 N 行”一致）、column 列名（逐字照抄表头）、value 新值（文字、数字，null 为清空）；" +
+      "artifact_version_id 写 xlsx.render_table（或上一次本工具）返回的编号。edits 逐格改：sheet 工作表名、row 数据行号（从 1 起、不含表头，与 quality_check 里“××表格第 N 行”一致）、column 列名（逐字照抄表头）、value 新值（文字、数字，null 为清空）、row_key 这一行里能区分的几个字（通常抄这一行第一列的名称，如案件名；行号与它对不上的这一格退回，防止写错行，按复核意见或检查报的“第 N 行”改格子时必写）；" +
       "replace 把文字格子里的 find 逐字替换为 with（不含表头，find 至少 2 个字，可用 sheet 限定一张表，返回替换了几处）——同一个说法在许多格子里出现时用它一次改完；" +
       "delete_rows 删除行、append_rows 在表末追加行（每行按表头的列依次给值）；行号一律按这次修改前的表格。" +
       "只改要改的格子，不要为改几处整份重新生成；整体结构要变（增删列、重排工作表）才用 xlsx.render_table 重出。律师上传的 Excel 材料不能用本工具。" +
       "能定位的先写入（status=partial），定位不到的逐条退回原因，改正后用新编号只重交这几处；改好后返回新版本的 quality_check，检查通过后不要为润色再整份重出。",
     sideEffect: "write_draft",
     resource: "matter_work",
-    version: "2",
+    version: "3",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1305,6 +1305,7 @@ export const TOOLS: readonly ToolDef[] = [
               row: { type: "integer" },
               column: { type: "string" },
               value: {},
+              row_key: { type: "string" },
             },
           },
         },

@@ -295,7 +295,7 @@
     },
     {
       "name": "xlsx.edit_cells",
-      "version": "2",
+      "version": "3",
       "sideEffect": "write_draft",
       "resource": "matter_work",
       "purposes": [
@@ -305,7 +305,7 @@
         "legal_research",
         "drafting"
       ],
-      "schemaHash": "cb1783d31392da66625f43048d6c64b5627f63cd6557d6d9b4e025820ddc882b"
+      "schemaHash": "33fb849fe578595810c52bde94c59f0d890e4a2567dd1e4584361ef911934612"
     },
     {
       "name": "outline.submit",
