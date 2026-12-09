@@ -2004,9 +2004,8 @@ export function followUpMaxTokens(effort: "low" | "high"): number {
 export function followUpLimitMs(effort: "low" | "high", reviewLimitMs: number): number {
   return Math.min(reviewLimitMs, effort === "high" ? REVIEW_FOLLOW_UP_LIMIT_HIGH_MS : REVIEW_FOLLOW_UP_LIMIT_MS);
 }
-// V16 第 41 批（偏离 D-163，待律所拍板可调回）：修改轮时限 15 → 25 分钟。V14 全量走查 47 张卡里 5 个任务“部分完成”，全部是这一轮撞 15 分钟
-// （K3.1-Pro 实测约 30 字/秒，改三四处并重写答复就到时限）；本批独立复核又多覆盖了 8 个方法。环境变量 ZR_REVIEW_FIX_LIMIT_MS 仍可覆盖
-const REVIEW_FIX_LIMIT_MS = 25 * 60_000;
+// 修改轮时限：V16 第 41 批 15 → 25 分钟（偏离 D-163）。第 79 批 D-404：缺省不再设固定时限，与主任务（第 78 批）一致按停滞判定——
+// T3 首轮复核后修改撞 25 分钟、部分完成，律师勾选后再改一轮才收齐，而那一轮一直在正常出版本。本机配置 ZR_REVIEW_FIX_LIMIT_MS 时仍按固定时限
 
 /** 本任务实际用到的方法：律师指定的优先，其次助手加载的（按加载顺序第一个属于复核范围的）。 */
 export function reviewKindOf(db: KernelDb, runId: string, skill: string | null): { kind: ReviewKind; skill: string } | null {
@@ -2538,17 +2537,18 @@ async function runReviewStage(
   }
   const fix = await ctx.step("independent_review_fix", async (): Promise<{ status: string; files: number; revised?: number; error?: string }> => {
     assertNotCancelled(db, runId);
-    const limit = ctx.deps.reviewFixLimitMs ?? REVIEW_FIX_LIMIT_MS;
+    const limit = ctx.deps.reviewFixLimitMs ?? null;
+    const stallMs = ctx.deps.agentStallMs ?? AGENT_STALL_MS;
     // 复核意见里涉及的法条（含“改为第二十五条”这种只写条号的）同样查库附原文，助手不必再查就能判断意见是否成立
     const findingTexts = review.findings.length > 0 ? review.findings.map((f) => [f.where, f.problem, f.basis, f.fix].join(" ")) : [review.text];
     const laws = reviewLawLines(ctx.deps.lawdb, lawRefsIn(findingTexts, { followBare: true }), p.ctxM.asOf);
-    const goal = tok([fixPrompt(picked.kind, review.findings, review.text, limit, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id))])[0]!;
+    const goal = tok([fixPrompt(picked.kind, review.findings, review.text, limit ?? undefined, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id))])[0]!;
     // 这段提示经助手宿主的会话出站：登记为内核担保的文字，闸门对逐字出现的这一段只换已知名单（复核意见里引用的“曾根据”不再被认成新姓名）
     ctx.deps.vouchKnownOnly?.(runId, goal);
     let taskId: string;
     try {
       // 材料快照照样交给这一轮：宿主每轮清空并重写材料区，传空列表等于让助手在修改时读不到材料
-      taskId = await agentClient.start(identity, { goal, materials: p.snapshot, timeout_ms: limit, wall_ms: p.wallMs, purpose: p.purpose, fx: p.fx, continue_session_id: String(sid), plan_first: false, task_suffix: "review", ...taskModelArgs(ctx.deps, runId) });
+      taskId = await agentClient.start(identity, { goal, materials: p.snapshot, ...(limit ? { timeout_ms: limit } : {}), stall_ms: stallMs, wall_ms: p.wallMs, purpose: p.purpose, fx: p.fx, continue_session_id: String(sid), plan_first: false, task_suffix: "review", ...taskModelArgs(ctx.deps, runId) });
     } catch (e) {
       const error = String((e as Error)?.message ?? e).slice(0, 200);
       appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixOutcome, "review.fix_outcome", { status: "start_failed", error });
@@ -2556,8 +2556,11 @@ async function runReviewStage(
     }
     appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixStarted, "review.fix_started", { agent_task_id: taskId, findings: review.findings.length });
     const t0 = Date.now();
-    let deadline = t0 + limit + 60_000;
+    let deadline = limit ? t0 + limit + 60_000 : Number.POSITIVE_INFINITY;
     let last = t0;
+    let lastWaitingAt = t0;
+    // 宿主按 stallMs 自判“卡住”；宿主本身不再回消息时内核在其上加 5 分钟兜底（与主任务同）
+    const kernelStallMs = Math.max(stallMs, AGENT_TOOL_STALL_MS) + 5 * 60_000;
     let cursor = 0;
     let poll: Awaited<ReturnType<AgentClient["poll"]>> | null = null;
     try {
@@ -2566,11 +2569,16 @@ async function runReviewStage(
         const current = getRun(db, runId);
         if (current.status === RunStatus.cancelled) throw new RunCancelled();
         const now = Date.now();
-        if (current.status === RunStatus.waitingApproval || current.status === RunStatus.waitingInput) deadline += now - last;
+        const waiting = current.status === RunStatus.waitingApproval || current.status === RunStatus.waitingInput;
+        if (waiting) {
+          deadline += now - last;
+          lastWaitingAt = now;
+        }
         last = now;
         if (now > deadline || now > t0 + p.wallMs) break;
         const pr = await agentClient.poll(identity, taskId, cursor);
         cursor = pr.next_cursor;
+        if (!waiting && (pr.status === "starting" || pr.status === "running") && now - Math.max(pr.last_activity_at ?? t0, lastWaitingAt) > kernelStallMs) break;
         for (const ev of pr.events) {
           if (AGENT_TIMELINE_EVENTS.has(ev.type)) appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixMirror + ev.seq, ev.type, slimAgentPayload(ev.type, ev.payload));
         }
