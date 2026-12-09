@@ -1298,8 +1298,9 @@ export function matchDictionary(
     const surface = text.slice(m.start, m.end);
     // 拉丁字母姓名按词边界匹配（“Li Na”不命中“Carolina”）
     if (byValue.get(m.value) === "person" && (latinJoin(text[m.start - 1], surface[0]) || latinJoin(surface[surface.length - 1], text[m.end]))) continue;
-    // 折在两行的写法（“邰\n立仁”，第 79 批）与插入空白同样按词典写法记：同一人一个代号
-    const value = shapeFold(surface.replace(/[\r\n\u2028\u2029\u0085]/g, "")) === shapeFold(m.value) ? m.value : surface;
+    // 折在两行的写法（“邰\n立仁”）按原文片段单独记代号：还原须逐字保留换行（终核 S4-27），一个代号只能还原成一种写法。
+    // 第 79 批曾把它并入词典写法以求同一人一个代号，独立复核后的全量回归发现还原丢换行，已撤回；这类写法照常替换、不外泄
+    const value = shapeFold(surface) === shapeFold(m.value) ? m.value : surface;
     hits.push({ category: byValue.get(m.value)!, start: m.start, end: m.end, value, source });
     taken.push({ start: m.start, end: m.end });
   }

@@ -8,7 +8,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MatterTokenizer, joinWrappedLines } from "../src/index.ts";
+import { MatterTokenizer, joinWrappedLines, restoreTokens } from "../src/index.ts";
 
 const people = (s: string) => new MatterTokenizer({ matterKey: Buffer.alloc(32, 7) }).tokenize(s).entries.filter((e) => e.category === "person").map((e) => e.value).sort();
 const out = (s: string) => new MatterTokenizer({ matterKey: Buffer.alloc(32, 7) }).tokenize(s).text;
@@ -40,7 +40,8 @@ test("扫描件表格：长表头、对方户名、岗位列旁一列、表中�
 
 test("折在两行的姓名与住址；楼-单元-室门牌", () => {
   const t = "被告于2017年1月18日向原告时任法定代表人邰\n立仁发送邮件，称双方签订的合同终止。同日，邰立仁回复：好。";
-  assert.deepEqual(people(t), ["邰立仁"]);
+  // 折行写法单独记代号（还原须逐字保留换行，终核 S4-27）；两处都替换、不外泄
+  assert.deepEqual(people(t), ["邰\n立仁", "邰立仁"]);
   assert.doesNotMatch(out(t), /立仁/);
   assert.equal(joinWrappedLines("短行\n下一行"), "短行\n下一行");
   const a = out("出生日期 1980年3月12日\n住址 河东市青山区白杨道新\n星城3-2-402\n公民身份号码");
@@ -67,11 +68,13 @@ test("独立复核回归：日期、电话、条款号不当成地址；任免�
   assert.match(out("地址：河东市青山区白杨道新\n星城3-2-402"), /〔地址·/);
 });
 
-test("CRLF 折行与 LF 一样：同一人一个代号、折行地址照样认出", () => {
-  const lf = out("本次会议由公司董事长兼总经理邰\n立仁先生主持，邰立仁说明议案");
-  const crlf = out("本次会议由公司董事长兼总经理邰\r\n立仁先生主持，邰立仁说明议案");
-  assert.equal(new Set(crlf.match(/〔自然人·[^〕]+〕/g)).size, 1);
-  assert.equal(lf.replace("\n", ""), crlf.replace("\r\n", ""));
+test("CRLF 折行与 LF 一样：折行姓名照样替换、还原逐字保留换行；折行地址照样认出", () => {
+  for (const src of ["本次会议由公司董事长兼总经理邰\n立仁先生主持，邰立仁说明议案", "本次会议由公司董事长兼总经理邰\r\n立仁先生主持，邰立仁说明议案"]) {
+    const tk = new MatterTokenizer({ matterKey: Buffer.alloc(32, 7) });
+    const r = tk.tokenize(src);
+    assert.doesNotMatch(r.text, /立仁/, src);
+    assert.equal(restoreTokens(r.text, r.entries).text, src, "还原逐字");
+  }
   assert.match(out("地址：河东市青山区白杨道新\r\n星城3-2-402"), /〔地址·/);
   assert.equal(joinWrappedLines("这一行足够长足够长的中文内容在此处折\r\n行继续"), "这一行足够长足够长的中文内容在此处折行继续");
 });
