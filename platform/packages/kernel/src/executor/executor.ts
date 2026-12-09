@@ -1389,12 +1389,17 @@ export function followUpChain(db: KernelDb, runId: string): string[] {
 export function chainEditTargets(db: KernelDb, chain: readonly string[], matterId: string): FixTarget[] {
   if (chain.length === 0) return [];
   const rows = db.all<{ artifact_version_id: string; filename: string; kind: string; manifest: string | null; lineage: string | null }>(
-    `SELECT artifact_version_id, filename, kind, manifest, lineage FROM artifact_versions WHERE run_id IN (${chain.map(() => "?").join(",")}) AND matter_id = ? AND kind IN ('agent_report','agent_table') AND ${LIVE_ARTIFACT} ORDER BY version`,
+    `SELECT artifact_version_id, filename, kind, manifest, lineage FROM artifact_versions WHERE run_id IN (${chain.map(() => "?").join(",")}) AND matter_id = ? AND (kind IN ('agent_report','agent_table') OR (kind = 'a1_workspace_file' AND lower(filename) LIKE '%.html')) AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
     [...chain, matterId],
   );
   const latest = new Map<string, FixTarget>();
   for (const r of rows) {
     const manifest = r.manifest ?? "";
+    // 网页成果（第 79 批 D-403）：诉讼全景等 .html 原先不在追问清单里，律师追问改了 Word 后网页仍是旧口径（D-394 只覆盖同一任务的修改轮）
+    if (r.kind === "a1_workspace_file") {
+      latest.set(`html|${r.filename}`, { filename: r.filename, artifact_version_id: r.artifact_version_id, kind: "html" });
+      continue;
+    }
     if (r.kind === "agent_report" && !/"tool"\s*:\s*"docx\.(?:render_report|edit_draft)"/.test(manifest)) continue;
     if (r.kind === "agent_table" && manifest.includes('"system_generated":true')) continue;
     const k = r.kind === "agent_table" ? (/\.xlsx$/i.test(r.filename) ? "xlsx" : null) : /\.docx$/i.test(r.filename) ? "docx" : null;
@@ -1408,7 +1413,11 @@ export function followUpEditLine(targets: readonly FixTarget[]): string {
   if (targets.length === 0) return "";
   return [
     "【此前交出的文件】这次只改其中几处的，直接在最新版上改，不要整份重出：",
-    ...targets.map((t) => `- 《${t.filename}》——用 ${t.kind === "xlsx" ? "xlsx.edit_cells" : "docx.edit_draft"}，成果编号 ${t.artifact_version_id}`),
+    ...targets.map((t) =>
+      t.kind === "html"
+        ? `- 《${t.filename}》——网页：本次改动涉及其中的案件、金额、日期或状态时，一并改这份网页（直接改工作区里的文件、同名保存；用图表工具生成的，用同一标题重新生成），与 Word / Excel 口径一致`
+        : `- 《${t.filename}》——用 ${t.kind === "xlsx" ? "xlsx.edit_cells" : "docx.edit_draft"}，成果编号 ${t.artifact_version_id}`,
+    ),
     "成果编号只在调用工具时用，不写进给律师的答复。改动登记为同名文件的新版本；要重排结构或大段重写的，才用原标题重新生成。",
   ].join("\n");
 }
