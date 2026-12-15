@@ -44,6 +44,7 @@ function decideRow(x: InboxDecide, today: string, now: number): InboxRow {
   const base = { matter: x.matter_title, due: x.due, overdue: !!x.overdue, dim: false };
   if (x.kind === "sign") return { ...base, key: `s${x.artifact_version_id}`, text: `${stem(x.filename ?? "")}待签发`, sub: [x.from ? `${x.from}送来` : "", agoText(x.at, now)].filter(Boolean).join(" · "), to: `/signoff/${x.artifact_version_id}` };
   if (x.kind === "returned") return { ...base, key: `r${x.artifact_version_id}`, text: `${stem(x.filename ?? "")}被退回`, sub: `${x.from ? `${x.from}退回` : "退回"} · 去看意见`, to: docHref(x.artifact_version_id ?? "", x.filename) };
+  if (x.kind === "library") return { ...base, key: `l${x.entry_id}`, text: `${x.from ?? "同事"}提交了一条${x.type === "method" ? "方法" : "要点"}，请你批准`, sub: [x.text ?? "", agoText(x.at, now)].filter(Boolean).join(" · "), to: `/library/${x.matter_id}` };
   if (x.kind === "issues") return { ...base, key: `i${x.matter_id}`, text: `${x.from ?? "同事"}请你定对方的主张怎么回应`, sub: [x.open ? `${x.open} 项没定` : "", x.text ?? ""].filter(Boolean).join(" · "), to: `/matter/${x.matter_id}/issues` };
   return x.need === "hearing_date"
     ? { ...base, key: `p${x.issue_id ?? `${x.matter_id}|${x.due}`}`, text: `${x.text}还没定，开庭日也没登记`, sub: "登记开庭日后会按它提醒", to: `/matter/${x.matter_id}/deadlines` }

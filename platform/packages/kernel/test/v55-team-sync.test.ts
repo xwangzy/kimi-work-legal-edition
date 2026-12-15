@@ -131,6 +131,9 @@ test("知识库：提交 → 别人批准 → 成员发起任务时用得上 →
   jia.kernel.db.tx(() => writeRecord(depsOf(jia), { matterId: L, kind: "library.decide", subjectId: s.entry_id, author: JIA, body: { action: "approve", submission: s.submission, must: false, note: null } }));
   await sync();
   assert.deepEqual(await forRun(bing), []);
+  // 首页“待我决定”：只给能批准的人，自己交的不算
+  const waiting = async (k: any): Promise<string[]> => (await k.inv("home.inbox")).decide.filter((x: any) => x.kind === "library").map((x: any) => x.entry_id);
+  assert.deepEqual([await waiting(bing), await waiting(jia)], [[s.entry_id], []]);
   await bing.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "approve", must: true });
   await sync();
   for (const k of [yi, jia, bing]) {
@@ -309,4 +312,33 @@ test("本所知识库：只有律所指定的批准人能建和批；“必须�
   setGov([{ uid: YI, must: false, at: t0, ended_at: null }, { uid: BING, must: true, at: t0, ended_at: new Date().toISOString() }]);
   assert.equal((await entry(jia)).must, true);
   await assert.rejects(bing.inv("library.decide", { matter_id: L, entry_id: s.entry_id, action: "retire" }), /律所指定的批准人/);
+});
+
+test("批量同类文书：甲建的一批随事项同步，乙接着核对、生成；只看的丁能看不能改、不能让 AI 读；外人与别的律所看不到", { timeout: 300_000 }, async () => {
+  const { SHEETS, extract, materialOf } = await import("./v55-batch-fixtures.ts");
+  cloud.model.script = (body: any) => ({ content: JSON.stringify(extract(materialOf(body) ?? "")) });
+  const d = (await jia.inv("materials.import", { matter_id: M, filename: SHEETS[2]!.name, data_base64: Buffer.from(SHEETS[2]!.text).toString("base64"), mime: "text/plain" })).document_version_id;
+  const b = (await jia.inv("batches.create", { matter_id: M, docs: [d] })).batch.batch_id;
+  for (let i = 0; i < 200 && (await jia.inv("batches.view", { matter_id: M, batch_id: b })).rows[0].state === "reading"; i++) await new Promise((r) => setTimeout(r, 50));
+  await jia.inv("batches.field", { matter_id: M, batch_id: b, document_version_id: d, key: "paid", action: "set", value: "0" });
+  await sync();
+  const q = { matter_id: M, batch_id: b, document_version_id: d };
+  const seen = await ding.inv("batches.view", q);
+  assert.equal(seen.rows[0].fields.find((f: any) => f.key === "case_no").value, "（2026）虚0102民初88号");
+  for (const [m, p] of [["batches.create", { docs: [d] }], ["batches.read", { docs: [d] }], ["batches.field", { key: "court", action: "set", value: "云州市青石区人民法院" }], ["batches.check", { rev: seen.rows[0].rev }], ["batches.make", {}], ["batches.update", { active: false }], ["batches.stop", {}]] as const) await assert.rejects(ding.inv(m, { ...q, ...p }), (e: any) => e.code === "forbidden", m);
+  // 丁改客户端硬写一条：别人那里不算数
+  ding.kernel.db.tx(() => writeRecord(depsOf(ding), { matterId: M, kind: "batch.edit", subjectId: `${b}/${d}`, author: DING, body: { key: "case_no", action: "set", value: "（2026）虚0102民初999号", was: null } }));
+  await sync();
+  let v = await yi.inv("batches.field", { ...q, key: "court", action: "set", value: "云州市青石区人民法院" });
+  assert.deepEqual([v.rows[0].fields.find((f: any) => f.key === "case_no").state, v.rows[0].open], ["ok", 0]);
+  v = await yi.inv("batches.check", { ...q, rev: v.rows[0].rev });
+  v = await yi.inv("batches.make", { ...q });
+  assert.equal(v.rows[0].state, "made", JSON.stringify(v.results));
+  await sync();
+  const j = await jia.inv("batches.view", q);
+  assert.deepEqual([j.rows[0].state, j.rows[0].checked.by_name !== null], ["made", true], "甲看到的是同一结果");
+  // 不在名单里的人
+  const own = (await yi.inv("matters.create", { title: "乙自己的事项（虚构）", stance: "原告", basis: FULL, basis_source: "engagement_terms", basis_ref: "委托代理合同 第 9 条" })).matter.matter_id;
+  await assert.rejects(jia.inv("batches.list", { matter_id: own }), (e: any) => e.code === "not_found" || e.code === "forbidden");
+  await assert.rejects(yi.inv("batches.view", { matter_id: own, batch_id: b }), (e: any) => e.code === "not_found", "换个事项拿同一编号也看不到");
 });

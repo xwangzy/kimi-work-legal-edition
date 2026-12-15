@@ -160,7 +160,7 @@ import { caseInfo, type AnalysisDeps, type Reader } from "../services/analysis.t
 import { createLearnedApi, type LearnedSnapshot } from "../services/learned-api.ts";
 import { clearLearned, learnedPromptBlock, selectFor, type LearnedDeps } from "../services/learned.ts";
 import { ledgerAnswers } from "../executor/executor.ts";
-import { isLibrary, IS_LIBRARY_SQL } from "../services/library.ts";
+import { isLibrary, IS_LIBRARY_SQL, pendingFor } from "../services/library.ts";
 import { docTypeOf } from "../services/delivery-checks.ts";
 import { beginShortTask, endShortTask, type ShortTaskKind } from "../services/short-tasks.ts";
 import { lawRefsIn } from "../services/independent-review.ts";
@@ -2047,6 +2047,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "runs.expect": (p, id) => {
       const skill = typeof p?.skill === "string" && p.skill ? p.skill : null;
       const pace = p?.pace === "fast" ? "fast" : null;
+          ...pendingFor(learnedDeps(id), id.userId).map((x) => ({ kind: "library", matter_id: x.matter_id, matter_title: `知识库〈${x.name}〉`, entry_id: x.entry_id, text: x.text, type: x.type, at: x.at, from: nm(x.by), due: null })),
       const q = deps.controlPlane?.cachedQuota() ?? null;
       const view = q && Date.now() - q.at <= QUOTA_VIEW_MAX_AGE_MS ? q.view : null;
       const pct = expectedQuotaPct(db, id.userId, skill, pace, view?.own ?? null);

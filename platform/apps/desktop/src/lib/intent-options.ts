@@ -3,6 +3,7 @@
  * 先用一次小调用从清单里挑，连不上、太慢或这个事项还不能发给模型时才退回本机关键词——
  * 12-16 实测：同一批句子关键词选对约六成、另有一成多选错，小调用选对九成半以上，中位 1.5 秒。
  */
+import type { MethodItem, SharedMethod } from "../api-learned.ts";
 import { getsPlain, SCENARIOS, type BusinessLine, type ScenarioCard } from "./scenarios.ts";
 
 /** 卡片名看不出来的适用范围：只写给模型挑选用，不显示。 */
@@ -43,9 +44,25 @@ export function intentOptions(line: BusinessLine | null = null): { id: string; t
   return SCENARIOS.filter((c) => !drop.has(c.id)).map((c) => ({ id: c.id, title: c.title, gets: [COVERS[c.id] ?? "", getsPlain(c).slice(0, 2).join("、")].filter(Boolean).join("；") }));
 }
 
+/** 自己的、知识库里的方法也进清单（V55 R-29、R-31）；名字后写明是谁的，免得与内置的混。 */
+export function ownOptions(r: { mine: readonly MethodItem[]; shared: readonly SharedMethod[] }): { id: string; title: string; gets: string }[] {
+  const one = (id: string, b: { title: string; purpose: string }, who: string) => ({ id: `my-${id}`, title: `${b.title}（${who}）`, gets: b.purpose.slice(0, 80) });
+  return [
+    ...r.mine.filter((m) => m.status === "active").map((m) => one(m.item_id, m.body, "律师自己的做法")),
+    ...r.shared.map((m) => one(m.item_id, m.body, m.library.scope === "firm" ? "本所的做法" : "团队的做法")),
+  ].slice(0, 60);
+}
+/** 说的就是某个自己的、共用的方法的名字：不用问模型，也先于同名的内置方法。 */
+export function exactOwn(text: string, r: { mine: readonly MethodItem[]; shared: readonly SharedMethod[] }): string | null {
+  const want = bare(text);
+  if (want.length < 2) return null;
+  return r.mine.find((m) => m.status === "active" && bare(m.body.title) === want)?.item_id ?? r.shared.find((m) => bare(m.body.title) === want)?.item_id ?? null;
+}
+
+const bare = (s: string): string => s.replace(/[\s，。！!.]/g, "").replace(/^(?:请|帮我|麻烦)*(?:起草|草拟|出具|按|用|写|做|出|拟)?(?:一份|一个|份|个)?/, "");
+
 /** 只写了卡片名（“答辩状”“起草答辩状”“写一份质证意见”）：不用问模型。 */
 export function exactCard(text: string, line: BusinessLine | null = null): ScenarioCard | null {
-  const bare = (s: string): string => s.replace(/[\s，。！!.]/g, "").replace(/^(?:请|帮我|麻烦)*(?:起草|草拟|出具|写|做|出|拟)?(?:一份|一个|份|个)?/, "");
   const want = bare(text);
   if (want.length < 2) return null;
   const ids = new Set(intentOptions(line).map((o) => o.id));

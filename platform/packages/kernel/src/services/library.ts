@@ -114,6 +114,20 @@ export function libraryView(d: LearnedDeps, matterId: string, userId: string): L
   return { matter_id: matterId, ...meta, my_role: role, can_approve: a !== null, can_must: a?.must === true, entries: entriesOf(d, matterId) };
 }
 
+/** 等这个人批准的提交（首页“待我决定”）：自己交的不算，每条只看最近一次提交。 */
+export function pendingFor(d: LearnedDeps, userId: string): { matter_id: string; name: string; entry_id: string; type: "point" | "method"; text: string; by: string; at: string }[] {
+  return myLibraries(d, userId).flatMap((mid) => {
+    const v = libraryView(d, mid, userId);
+    if (!v.can_approve) return [];
+    return v.entries.flatMap((e) => {
+      const s = e.versions.at(-1);
+      if (!s || s.status !== "pending" || s.by === userId) return [];
+      const c = s.content as { title?: string; text?: string };
+      return [{ matter_id: mid, name: v.name, entry_id: e.entry_id, type: e.type, text: [...(c.title ?? c.text ?? "")].slice(0, 40).join(""), by: s.by, at: s.at }];
+    });
+  });
+}
+
 /** 此刻能不能批准本所的：治理文件过期就不放行（停任可能还没收到）。 */
 export function firmApprover(d: Pick<LearnedDeps, "db" | "tenantId">, userId: string): { must: boolean } | null {
   const g = governanceBody(d.db, d.tenantId);

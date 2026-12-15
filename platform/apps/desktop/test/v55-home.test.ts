@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { agoText, draftText, inboxGroups, starterCards, STARTERS } from "../src/lib/home-inbox.ts";
+import { exactOwn, ownOptions } from "../src/lib/intent-options.ts";
 import { CONFIRM_FIRST, quickAsks, quickLead, servedDefault, sideMustPick } from "../src/lib/quick-start.ts";
 import { pendingOptions } from "../src/lib/pending-options.ts";
 import { SCENARIOS } from "../src/lib/scenarios.ts";
@@ -81,4 +82,20 @@ test("登记过送达的，收到日期直接带出来；文书类型对不上�
   assert.deepEqual(servedDefault("defense-draft", f, sv), { key: "received_on", value: "2026-12-01" });
   assert.equal(servedDefault("labor-dispute", f, sv), null);
   assert.equal(servedDefault("contract-review", f, sv), null);
+});
+
+test("一句话入口也认自己的与知识库里的方法：写明是谁的，停用的不进；说出名字的直接用，先于同名内置", () => {
+  const b = (title: string) => ({ title, purpose: "写一页纸的意见", base_skill: null, steps: [], checks: [] });
+  const own = { mine: [{ item_id: "li_1", status: "active", body: b("短篇意见") }, { item_id: "li_2", status: "paused", body: b("旧做法") }], shared: [{ item_id: "le_3", body: b("付款抗辩"), library: { scope: "firm" } }] } as never;
+  assert.deepEqual(ownOptions(own).map((o) => [o.id, o.title]), [["my-li_1", "短篇意见（律师自己的做法）"], ["my-le_3", "付款抗辩（本所的做法）"]]);
+  assert.equal(exactOwn("按短篇意见", own), "li_1");
+  assert.equal(exactOwn("写一份付款抗辩", own), "le_3");
+  assert.equal(exactOwn("旧做法", own), null);
+});
+
+test("知识库里等我批准的进“待我决定”，点了去那个知识库", () => {
+  const v = { today: "2026-12-16", drafts: [], dates: [], decide: [{ kind: "library", matter_id: "mat_9", matter_title: "知识库〈商事组〉", entry_id: "le_1", type: "method", text: "付款抗辩", from: "甲", at: "2026-12-15T00:00:00Z", due: null }] } as never;
+  const r = inboxGroups(v)[0]!.rows[0]!;
+  assert.equal(r.text, "甲提交了一条方法，请你批准");
+  assert.equal(r.to, "/library/mat_9");
 });

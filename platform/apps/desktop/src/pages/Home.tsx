@@ -14,7 +14,7 @@ import { useModelCatalog } from "../components/ModelPicker.tsx";
 import { consumeNewMatterRequest, nav, NEW_MATTER } from "../App.tsx";
 import { quotaNotice } from "../lib/quota-notice.ts";
 import { importResultText, visibleMaterials, type MaterialLike } from "../lib/material-folder.ts";
-import { exactCard, intentOptions } from "../lib/intent-options.ts";
+import { exactCard, exactOwn, intentOptions, ownOptions } from "../lib/intent-options.ts";
 import { homeInbox, matchIntent, type HomeInbox } from "../api-home.ts";
 import { inboxCount, starterCards } from "../lib/home-inbox.ts";
 import { HomeInboxPanel } from "../components/HomeInbox.tsx";
@@ -253,13 +253,24 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
     const text = value.goal.trim();
     if (value.scenario !== "a1.agent_task" || !text || !mid) return submit(placed);
     const line = matterLine(placed ?? matters.find((m) => m.matter_id === mid));
+    // 自己的、知识库里的方法：读本机的一份清单，读不到就只认内置的
+    const own = await learnedApi.methods().catch(() => ({ mine: [], shared: [] }));
+    const openOwn = (id: string): boolean => {
+      const m = methodFor(own, id);
+      if (m) openCard(m.card, text, mid, true, true, { id, from: m.from });
+      return !!m;
+    };
+    const named = exactOwn(text, own);
+    if (named && openOwn(named)) return;
     const exact = exactCard(text, line);
     if (exact) return openCard(exact, text, mid, true, true);
     if (text.length < 4) return submit(placed);
     let picked: ScenarioCard | null | undefined;
     setMatching(true);
     try {
-      const r = await matchIntent(mid, text, intentOptions(line));
+      const r = await matchIntent(mid, text, [...intentOptions(line), ...ownOptions(own)]);
+      const hit = methodIdOf(r.id ?? undefined);
+      if (hit && openOwn(hit)) return;
       // 明确说“没有合适的”就照描述交给助手；连不上、太慢、还不能发给模型才退回本机关键词
       picked = r.id ? (SCENARIOS.find((c) => c.id === r.id) ?? null) : r.reason === "none" ? null : undefined;
     } catch {
