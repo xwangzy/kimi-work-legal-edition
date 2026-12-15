@@ -6,7 +6,7 @@ when_to_use: 企业制定、修改或体检员工手册与各项规章制度；�
 arguments: [policy_type, place, purpose]
 kwl:
   id: policy-review
-  version: 1.1.0
+  version: 1.1.1
   lines: [企业法务]
   chain: labor
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.list, riskcards.submit, law.search, law.get_article, citations.verify]
   outputs: [规章制度审查意见.docx, 逐条审查表.xlsx, 风险卡（审查工作台，可选）]
   source_lineage: [spec:v9.4第21批即将推出转正, skill:labor-dispute@1.1.0（制度三要件与地方口径）, skill:contract-review@1.3.0（逐条意见与风险卡写法）]
+  profile: draft
+  not_for: [审商事合同, 某个员工能不能解除的评估]
+  next: [labor-dispute, client-advice]
+  origin: original
+  license: 中软自有
 ---
 
 # 规章制度审查 · 试用

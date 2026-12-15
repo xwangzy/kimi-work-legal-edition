@@ -10,7 +10,10 @@ import { digestForAgent, type Reader } from "../../services/analysis.ts";
 import { artOf, setDraftRefs, type PageDeps } from "../../services/doc-page.ts";
 import { applyMarksToSections, forAgent, PLACEHOLDER_RE, submitIssues, type SubmitInput } from "../../services/issues.ts";
 import { docTypeOf } from "../../services/delivery-checks.ts";
+import { localToday } from "../../services/local-date.ts";
 import { listIssues } from "../../services/matter-record.ts";
+import { followUpChain, lawyerAnswers } from "../../services/run-answers.ts";
+import { writeBack, type WriteBackInput } from "../../services/write-back.ts";
 
 export interface WorkDeps extends PageDeps {
   materialText: (matterId: string, documentVersionId: string) => string | null;
@@ -37,6 +40,35 @@ export function issuesSubmit(ctx: InvokeCtx, p: SubmitInput) {
 export function issuesGet(ctx: InvokeCtx) {
   const { deps, matterId } = need(ctx);
   return forAgent(deps, matterId);
+}
+
+/** record.write_back：律师说过的话从委托说明、方法参数、各轮追问与作答里取（还原成真名后比对），不认材料里的话。 */
+export function recordWriteBack(ctx: InvokeCtx, p: WriteBackInput) {
+  const { deps, matterId, userId } = need(ctx);
+  const runId = String(ctx.claims.rid);
+  const restore = (t: string): string => deps.restore?.(matterId, t).text ?? t;
+  const chain = followUpChain(ctx.db, runId);
+  const said = chain.flatMap((rid) => {
+    try {
+      const s = JSON.parse(ctx.db.get<{ s: string | null }>(`SELECT input_snapshot AS s FROM runs WHERE run_id = ? AND matter_id = ?`, [rid, matterId])?.s ?? "{}") as { goal?: unknown; skill_args?: Record<string, unknown> };
+      return [String(s.goal ?? ""), ...Object.values(s.skill_args ?? {}).map(String)].map(restore);
+    } catch {
+      return [];
+    }
+  });
+  let asOf = localToday();
+  try {
+    const kd = JSON.parse(ctx.db.get<{ k: string | null }>(`SELECT key_dates AS k FROM matters WHERE matter_id = ?`, [matterId])?.k ?? "{}") as { analysis_as_of?: unknown };
+    if (typeof kd.analysis_as_of === "string" && /^\d{4}-\d{2}-\d{2}$/.test(kd.analysis_as_of)) asOf = kd.analysis_as_of;
+  } catch {
+    // 关键日期读不出：按今天
+  }
+  const r = deps.db.tx(() => writeBack(deps, { matterId, userId, runId, asOf, lawdb: ctx.lawdb, restore, said: [...said, ...lawyerAnswers(ctx.db, chain).map(restore)] }, p));
+  return {
+    saved: { instructions: r.saved.instructions.length, authorities: r.saved.authorities.length, reasons: r.saved.reasons.length, facts: r.saved.facts },
+    ...(r.notes.length > 0 ? { notes: r.notes } : {}),
+    note: "已记下，律师会在成果旁看到“本次记下了这些”并可以改。没有保存的不用反复重试。",
+  };
 }
 
 /** 一次等多久就先交回已读完的（引擎对单次工具调用的上限是 60 秒）。 */

@@ -214,14 +214,14 @@ export class EscrowService {
 
   /** 介质位置：须是已有的目录、不在本机数据与备份里；正式产品还须与本机数据不在同一个磁盘卷。 */
   private medium(dir: string): string {
-    if (!dir) throw validation("请给出外接介质上的文件夹");
+    if (!dir) throw validation("请选 U 盘上的文件夹");
     const abs = resolve(dir);
-    if (!existsSync(abs) || !statSync(abs).isDirectory()) throw validation("找不到这个文件夹：请确认介质已插好，再写一次", { reason: "medium_missing" });
+    if (!existsSync(abs) || !statSync(abs).isDirectory()) throw validation("找不到这个文件夹：请确认 U 盘已插好，再写一次", { reason: "medium_missing" });
     const real = realpathSync(abs);
     const bk = this.d.backup.dir();
     const inBackup = !!bk && existsSync(bk) && `${real}${sep}`.startsWith(`${realpathSync(bk)}${sep}`);
-    if (this.d.insideDataRoot(real) || this.d.insideDataRoot(abs) || inBackup) throw validation("份额不能写在这台电脑的数据目录或备份位置里：请用持有人自带的外接介质", { reason: "medium_local" });
-    if (this.d.externalOnly && statSync(real).dev === statSync(this.d.keysDir).dev) throw validation("这个文件夹就在这台电脑的磁盘上：份额只能写到持有人自带的外接介质（U 盘等）", { reason: "medium_same_disk" });
+    if (this.d.insideDataRoot(real) || this.d.insideDataRoot(abs) || inBackup) throw validation("份额不能写在这台电脑的数据目录或备份位置里：请用持有人自带的 U 盘", { reason: "medium_local" });
+    if (this.d.externalOnly && statSync(real).dev === statSync(this.d.keysDir).dev) throw validation("这个文件夹就在这台电脑的磁盘上：份额只能写到持有人自带的 U 盘", { reason: "medium_same_disk" });
     return real;
   }
 
@@ -236,15 +236,16 @@ export class EscrowService {
     if (!s) throw notFound("这一份恢复份额");
     if (this.custody().filter((c) => c.holder === holder && Number(c.share_no) !== n).length >= SHARE_THRESHOLD - 1) throw validation(`同一个人不能保管 ${SHARE_THRESHOLD} 份或更多`, { reason: "holder_reaches_threshold" });
     const dir = this.medium(String(p.dir ?? ""));
-    const name = `恢复份额-${n}-${this.iso().slice(0, 10).replace(/-/g, "")}.txt`;
+    const day = new Date(Date.parse(this.iso()) + 8 * 3_600_000).toISOString().slice(0, 10); // 纸面日期按北京时间
+    const name = `恢复份额-${n}-${day.replace(/-/g, "")}.txt`;
     const others = readdirSync(dir).filter((f) => SHARE_FILE_RE.test(f) && f !== name);
-    if (others.some((f) => !f.startsWith(`恢复份额-${n}-`))) throw validation("这张介质上已经有另一份恢复份额：每份要放在各自的介质上，请换一张", { reason: "medium_has_share" });
+    if (others.some((f) => !f.startsWith(`恢复份额-${n}-`))) throw validation("这个 U 盘上已经有另一份恢复份额：每份要放在各自的 U 盘上，请换一个", { reason: "medium_has_share" });
     const enc = this.encode(s);
     const text = [
       `${this.d.firmName} · 恢复份额 第 ${n} 份（共 ${SHARE_TOTAL} 份，任意 ${SHARE_THRESHOLD} 份可以打开本所全部团队事项）`,
       `保管人：${holder}`,
-      `写出日期：${this.iso().slice(0, 10)}`,
-      `托管公钥指纹：${escrowFingerprint(this.d.firm.recoveryPublicKeyPem)}`,
+      `写出日期：${day}`,
+      `恢复份额识别码：${escrowFingerprint(this.d.firm.recoveryPublicKeyPem)}`,
       "请单独保管，不要拍照、不要发给任何人、不要放进电脑或网盘。中软不会向你索要它。",
       "",
       ...shareToText(enc).split("\n"),
@@ -259,7 +260,7 @@ export class EscrowService {
       if (!same) throw new Error("readback");
     } catch {
       rmSync(file, { force: true });
-      throw new DomainError("conflict", "没有写成：这张介质写不进去，或写完读回来不一样。请换一张介质重写这一份；本机的份额还在", 409, { reason: "medium_write_failed" });
+      throw new DomainError("conflict", "没有写成：这个 U 盘写不进去，或写完读回来不一样。请换一个 U 盘重写这一份；本机的份额还在", 409, { reason: "medium_write_failed" });
     } finally {
       enc.fill(0);
     }
@@ -268,14 +269,14 @@ export class EscrowService {
       this.d.db.run(
         `INSERT INTO escrow_share_custody (tenant_id, share_no, holder, medium, share_sha256, exported_at) VALUES (?,?,?,?,?,?)
          ON CONFLICT(tenant_id, share_no) DO UPDATE SET holder = excluded.holder, medium = excluded.medium, share_sha256 = excluded.share_sha256, exported_at = excluded.exported_at, verified_at = NULL, acknowledged_at = NULL`,
-        [this.d.tenantId, String(n), holder, basename(dirname(file)) || "介质", digest, this.iso()],
+        [this.d.tenantId, String(n), holder, basename(dirname(file)) || "U 盘", digest, this.iso()],
       );
       // 有一份重写过：之前的读回核对不算数，要重新读回
       this.d.db.run(`UPDATE escrow_distribution SET verified_at = NULL WHERE tenant_id = ?`, [this.d.tenantId]);
       this.d.audit("recovery.escrow_share_exported", this.d.tenantId, { share_no: n, holder });
     });
     const left = SHARE_TOTAL - this.custody().length;
-    return { ok: true, share_no: n, file: name, left, next: left > 0 ? `第 ${n} 份已写好。请取下这张介质交给${holder}，再放下一张。` : `第 ${n} 份已写好，${SHARE_TOTAL} 份都写完了。下一步：从写好的介质里读回任意 ${SHARE_THRESHOLD} 份做核对。` };
+    return { ok: true, share_no: n, file: name, left, next: left > 0 ? `第 ${n} 份已写好。请取下这个 U 盘交给${holder}，再插下一个。` : `第 ${n} 份已写好，${SHARE_TOTAL} 份都写完了。下一步：从写好的 U 盘里读回任意 ${SHARE_THRESHOLD} 份做核对。` };
   }
   private active(): DistRow {
     const r = this.row();
@@ -287,17 +288,17 @@ export class EscrowService {
   private read(p: { path?: unknown; text?: unknown }): Uint8Array {
     if (typeof p.text === "string" && p.text.trim()) return parseShareText(p.text);
     const path = String(p.path ?? "");
-    if (!path) throw validation("请给出介质上的份额文件，或逐行录入");
+    if (!path) throw validation("请给出 U 盘上的份额文件，或逐行录入");
     let f = resolve(path);
-    if (!existsSync(f)) throw validation("读不到这个文件：请确认介质已插好", { reason: "medium_missing" });
+    if (!existsSync(f)) throw validation("读不到这个文件：请确认 U 盘已插好", { reason: "medium_missing" });
     if (statSync(f).isDirectory()) {
       const names = readdirSync(f).filter((x) => SHARE_FILE_RE.test(x));
       if (names.length !== 1) throw validation(names.length === 0 ? "这个文件夹里没有恢复份额" : "这个文件夹里不止一份恢复份额：请指明是哪个文件", { reason: "share_not_found" });
       f = join(f, names[0]!);
     }
     f = realpathSync(f);
-    if (this.d.insideDataRoot(f)) throw validation("这个文件在这台电脑的数据目录里：请从外接介质读，或逐行录入", { reason: "medium_local" });
-    if (this.d.externalOnly && statSync(f).dev === statSync(this.d.keysDir).dev) throw validation("这个文件在这台电脑的磁盘上：请直接从外接介质读，或逐行录入；拷进来的那份请删掉", { reason: "medium_same_disk" });
+    if (this.d.insideDataRoot(f)) throw validation("这个文件在这台电脑的数据目录里：请从 U 盘读，或逐行录入", { reason: "medium_local" });
+    if (this.d.externalOnly && statSync(f).dev === statSync(this.d.keysDir).dev) throw validation("这个文件在这台电脑的磁盘上：请直接从 U 盘读，或逐行录入；拷进来的那份请删掉", { reason: "medium_same_disk" });
     if (statSync(f).size > 16 * 1024) throw validation("这不是恢复份额文件", { reason: "share_not_found" });
     return parseShareText(readFileSync(f, "utf8"));
   }
@@ -342,7 +343,7 @@ export class EscrowService {
     if (!c) {
       this.held.get(x)?.fill(0);
       this.held.delete(x);
-      throw validation(`第 ${x} 份还没有在这一轮写出过：请读刚写好的介质`, { reason: "share_not_exported" });
+      throw validation(`第 ${x} 份还没有在这一轮写出过：请读刚写好的 U 盘`, { reason: "share_not_exported" });
     }
     if (this.held.size < SHARE_THRESHOLD) return { ok: true, verified: false, share_no: x, read: this.held.size, need: SHARE_THRESHOLD - this.held.size };
     const good = !!privateKeyPem && sha(pubOf(privateKeyPem)) === r.recovery_pub_sha256 && pubOf(privateKeyPem).trim() === this.d.firm.recoveryPublicKeyPem.trim();
@@ -350,7 +351,7 @@ export class EscrowService {
     this.clear();
     if (!good) {
       this.d.audit("recovery.escrow_verify_failed", this.d.tenantId, { shares: nos });
-      throw new DomainError("conflict", `读回的第 ${nos.join("、")} 份重组出来不是本所的托管钥匙：至少有一份写坏或拿错了。本机的份额还在，请换介质重写这几份，再读回一次`, 409, { reason: "verify_failed", shares: nos });
+      throw new DomainError("conflict", `读回的第 ${nos.join("、")} 份重组出来不是本所的托管钥匙：至少有一份写坏或拿错了。本机的份额还在，请换 U 盘重写这几份，再读回一次`, 409, { reason: "verify_failed", shares: nos });
     }
     const at = this.iso();
     this.d.db.tx(() => {
@@ -358,7 +359,7 @@ export class EscrowService {
       this.d.db.run(`UPDATE escrow_distribution SET verified_at = ? WHERE tenant_id = ?`, [at, this.d.tenantId]);
       this.d.audit("recovery.escrow_verified", this.d.tenantId, { shares: nos });
     });
-    return { ok: true, verified: true, share_no: x, shares: nos, text: `读回核对通过（第 ${nos.join("、")} 份）：介质里的份额能打开本所的团队事项。` };
+    return { ok: true, verified: true, share_no: x, shares: nos, text: `读回核对通过（第 ${nos.join("、")} 份）：U 盘里的份额能打开本所的团队事项。` };
   }
 
   /** ④ 持有人签收自己那一份的编号。 */
@@ -379,8 +380,8 @@ export class EscrowService {
     this.d.requireHolder();
     const r = this.active();
     const cs = this.custody();
-    if (cs.length < SHARE_TOTAL) throw new DomainError("conflict", `还有 ${SHARE_TOTAL - cs.length} 份没有写到介质：不能删除本机的份额`, 409, { reason: "not_all_exported" });
-    if (!r.verified_at) throw new DomainError("conflict", `还没有从介质里读回 ${SHARE_THRESHOLD} 份做核对：不能删除本机的份额（介质写坏了就再也找不回来）`, 409, { reason: "not_verified" });
+    if (cs.length < SHARE_TOTAL) throw new DomainError("conflict", `还有 ${SHARE_TOTAL - cs.length} 份没有写到 U 盘：不能删除本机的份额`, 409, { reason: "not_all_exported" });
+    if (!r.verified_at) throw new DomainError("conflict", `还没有从 U 盘里读回 ${SHARE_THRESHOLD} 份做核对：不能删除本机的份额（U 盘写坏了就再也找不回来）`, 409, { reason: "not_verified" });
     const unsigned = cs.filter((c) => !c.acknowledged_at).map((c) => c.share_no);
     if (unsigned.length) throw new DomainError("conflict", `第 ${unsigned.join("、")} 份还没有由保管人签收：不能删除本机的份额`, 409, { reason: "not_acknowledged" });
     const where = String(p.os_backup_where ?? "").trim().slice(0, 200);
@@ -440,7 +441,7 @@ export class EscrowService {
     this.clear();
     const r = this.row();
     const cs = r && !r.deleted_at ? this.custody() : [];
-    return { ok: true, local_shares: localShareFiles(this.d.keysDir).length, exported: cs.length, text: cs.length ? `已停下。本机的份额还在，可以接着做；已写出的 ${cs.length} 份介质请收好——重新来过的话请销毁它们。` : "已停下，什么都没有改。" };
+    return { ok: true, local_shares: localShareFiles(this.d.keysDir).length, exported: cs.length, text: cs.length ? `已停下。本机的份额还在，可以接着做；已写出的 ${cs.length} 份 U 盘请收好——重新来过的话请销毁它们。` : "已停下，什么都没有改。" };
   }
 
   // ─── 接回原托管公钥（恢复开通电脑之后） ───

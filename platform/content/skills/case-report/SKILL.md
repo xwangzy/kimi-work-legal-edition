@@ -6,7 +6,7 @@ when_to_use: 事项已在进行中，需要向非法律背景的管理层说明�
 arguments: [as_of, audience, pending]
 kwl:
   id: case-report
-  version: 1.4.0
+  version: 1.4.1
   lines: [企业法务, 诉讼仲裁]
   chain: casefile
   tier: beta
@@ -14,6 +14,10 @@ kwl:
   tools_optional: [materials.read_excerpt, materials.digest, riskcards.list, viz.case_board]
   outputs: [案件进展汇报.docx, 进展与风险附表.xlsx]
   source_lineage: [demo:scene-counsel-case-report@v1.0, spec:历史Demo评估与融合方案#3.2-14]
+  profile: draft
+  not_for: [对具体法律问题给意见, 内部诉讼策略分析, 对外公告]
+  origin: original
+  license: 中软自有
 ---
 
 # 案件进展汇报

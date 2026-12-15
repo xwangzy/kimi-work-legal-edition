@@ -6,7 +6,7 @@ when_to_use: 起诉或申请仲裁前确定去哪里、还来不来得及；收�
 arguments: [claims, side, received_on, doc_kind, amount]
 kwl:
   id: procedure-check
-  version: 1.4.2
+  version: 1.4.3
   lines: [诉讼仲裁, 企业法务]
   chain: casefile
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.list, facts.submit, law.search, law.get_article, citations.verify, calc.deadline]
   outputs: [管辖与时效核查表.xlsx]
   source_lineage: [upstream:legal-agent-skills@83df6b13:lit-analyze-jurisdiction, upstream:legal-agent-skills@83df6b13:lit-analyze-limitation, spec:v9.4评审S1§6.1-8]
+  profile: draft
+  not_for: [劳动争议的时效, 起草管辖权异议申请书]
+  next: [amount-calc, pleading-draft, case-analysis, defense-draft, litigation-budget]
+  origin: adapted
+  license: MIT（改编自 legal-agent-skills，许可与版权见 THIRD_PARTY_LICENSES）
 ---
 
 # 管辖与时效核查 · 试用

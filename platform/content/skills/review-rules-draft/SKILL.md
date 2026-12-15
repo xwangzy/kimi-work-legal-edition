@@ -6,7 +6,7 @@ when_to_use: 客户或本所有标准合同、采购标准、谈判底线说明�
 arguments: [basis]
 kwl:
   id: review-rules-draft
-  version: 1.1.0
+  version: 1.1.1
   lines: [非诉, 企业法务]
   chain: contract
   tier: beta
@@ -14,6 +14,10 @@ kwl:
   tools_optional: [law.search, law.get_article, citations.verify]
   outputs: [审查要点草稿（待你审定）]
   source_lineage: [spec:v9.4第22批（评审C1§1#22 从范本生成审查规则）, skill:contract-review@1.4.0（偏离规则卡与 rule_ref 写法）]
+  profile: draft
+  not_for: [直接审一份合同, 起草合同]
+  origin: original
+  license: 中软自有
 ---
 
 # 从范本整理审查要点

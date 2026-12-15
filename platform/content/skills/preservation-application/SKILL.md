@@ -6,7 +6,7 @@ when_to_use: 准备起诉或申请仲裁、或已在诉讼中，需要申请查�
 arguments: [stage, amount, guarantee]
 kwl:
   id: preservation-application
-  version: 1.8.0
+  version: 1.8.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -15,6 +15,11 @@ kwl:
   tools_optional: [materials.read_excerpt, facts.submit, law.search, law.get_article, citations.verify, calc.ledger, calc.interest, calc.deadline, calc.court_fee, outline.submit, outline.get, xlsx.render_table]
   outputs: [财产保全申请书（草稿）.docx, 保全财产线索与担保核对表.xlsx（附件）]
   source_lineage: [spec:v9.4第21批即将推出转正, skill:pleading-draft@1.1.0（金额与事实来源规则）]
+  profile: draft
+  not_for: [强制执行, 解除保全的异议]
+  next: [pleading-draft, arbitration-application]
+  origin: original
+  license: 中软自有
 ---
 
 # 财产保全申请书（受限文书）· 试用

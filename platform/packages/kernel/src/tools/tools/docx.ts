@@ -99,7 +99,7 @@ const TABLE_MAX_ROWS = 300;
  * 单元格接受文字、整数（数量、序号，转成文字）与空值（写空格）；格内换行改成空格（Word 表格里一格一段）。
  * 带小数的数字与真假值不收（复核 A-04）：380000.50 经 JSON 成了 380000.5，金额要按文书写法写成文字。
  */
-function normalizeTables(sections: ReportSection[]): ReportSection[] {
+export function normalizeTables(sections: ReportSection[]): ReportSection[] {
   const problems: string[] = [];
   const cell = (v: unknown) => (v === null || v === undefined ? "" : String(v).replace(/\s*[\r\n]+\s*/g, " ").trim());
   const out = sections.map((s, si) => {

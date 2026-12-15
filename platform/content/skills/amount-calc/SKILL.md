@@ -6,7 +6,7 @@ when_to_use: 有本金、付款记录与计息约定（或律师给定口径）�
 arguments: [as_of, mode, items, rate]
 kwl:
   id: amount-calc
-  version: 2.1.0
+  version: 2.1.1
   lines: [诉讼仲裁, 企业法务]
   chain: casefile
   tier: beta
@@ -14,6 +14,12 @@ kwl:
   tools_optional: [facts.list, materials.list, law.get_article, citations.verify, calc.labor, calc.court_fee, calc.interest, xlsx.render_table, xlsx.edit_cells]
   outputs: [计算明细.xlsx]
   source_lineage: [demo:scene-civil-pleading@v1.0, demo:scene-labor-calculation@v1.0, demo:scene-counsel-workforce-cost@v1.0]
+  profile: draft
+  not_for: [判断该不该付、责任有无, 诉讼划不划算的测算]
+  needs: [materials]
+  next: [pleading-draft, demand-letter]
+  origin: original
+  license: 中软自有
 ---
 
 # 金额与期间测算

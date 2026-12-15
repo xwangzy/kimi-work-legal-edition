@@ -6,7 +6,7 @@ when_to_use: 事项中有我方发出的基线稿和对方回稿两份 DOCX，�
 arguments: [baseline, current, focus]
 kwl:
   id: redraft-review
-  version: 1.3.1
+  version: 1.3.2
   lines: [非诉, 企业法务]
   chain: contract
   tier: beta
@@ -14,6 +14,12 @@ kwl:
   tools_optional: [materials.read_excerpt, riskcards.list, citations.verify, law.get_article, docx.render_report]
   outputs: [变更清单.xlsx, 重审风险卡（审查工作台）, 回稿审查意见（内部稿）.docx]
   source_lineage: [v9:§S1b回稿比对, spec:历史Demo评估与融合方案#3.2-3, demo:contract@v2.4#合同全流程]
+  profile: revise
+  not_for: [第一次审对方给的合同, 写修订说明]
+  needs: [materials]
+  next: [contract-redline]
+  origin: original
+  license: 中软自有
 ---
 
 # 回稿比对与重审

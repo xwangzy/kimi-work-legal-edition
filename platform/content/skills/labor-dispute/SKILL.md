@@ -6,7 +6,7 @@ when_to_use: 劳动仲裁应诉、代为申请劳动仲裁、用人单位拟解�
 arguments: [side, mode, situation, claim, received_on, hearing, reason, hired_on, left_on, leave_type, monthly_wage]
 kwl:
   id: labor-dispute
-  version: 1.6.2
+  version: 1.6.3
   lines: [企业法务, 诉讼仲裁]
   chain: labor
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.submit, law.search, law.get_article, citations.verify, calc.labor, calc.ledger, calc.interest, calc.deadline]
   outputs: [劳动争议应对方案.docx, 解除风险评估.docx, 请求项与敞口表.xlsx, 举证责任与证据清单.xlsx, 解除程序核对清单.xlsx]
   source_lineage: [upstream:legal-agent-skills@83df6b13:lit-labor-dispute, upstream:legal-agent-skills@83df6b13:expert-labor, upstream:legal-agent-skills@83df6b13:expert-labor-employer, upstream:legal-agent-skills@83df6b13:expert-labor-employee, spec:v9.4评审S1§6.1-5]
+  profile: draft
+  not_for: [直接要仲裁申请书或答辩书文本, 审查规章制度]
+  next: [labor-arbitration-draft, amount-calc, legal-research-memo, citation-check, policy-review]
+  origin: adapted
+  license: MIT（改编自 legal-agent-skills，许可与版权见 THIRD_PARTY_LICENSES）
 ---
 
 # 劳动争议：仲裁应对、仲裁申请与解除前评估 · 试用

@@ -6,7 +6,7 @@ when_to_use: 客户在起诉前、立案后或一审判决后要决定打不打�
 arguments: [side, stage, fee_arrangement, offer, recovery]
 kwl:
   id: litigation-budget
-  version: 1.4.0
+  version: 1.4.1
   lines: [诉讼仲裁, 企业法务]
   chain: casefile
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [calc.ledger, calc.court_fee, calc.deadline, facts.list, law.get_article, citations.verify, docx.edit_draft]
   outputs: [测算说明.docx, 诉讼成本与回收测算.xlsx]
   source_lineage: [spec:V39第65批, research:R4-billing-and-litigation-budget, research:R3-counterfactual-reasoning, research:R4-strategic-risk-prioritization]
+  profile: draft
+  not_for: [算本金利息, 预测输赢概率]
+  next: [pleading-draft, case-report, demand-letter]
+  origin: adapted
+  license: 清华大学智能法治研究院商业授权（结构改编，正文重写；见 THIRD_PARTY_LICENSES）
 ---
 
 # 诉讼成本与回收测算

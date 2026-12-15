@@ -6,7 +6,7 @@ when_to_use: 本事项已有风险卡且律师已处理（接受、修改后接�
 arguments: [audience]
 kwl:
   id: contract-redline
-  version: 1.4.0
+  version: 1.4.1
   lines: [非诉, 企业法务]
   chain: contract
   tier: beta
@@ -14,6 +14,12 @@ kwl:
   tools_optional: [materials.list, materials.read_excerpt, citations.verify, xlsx.render_table]
   outputs: [修订说明（致客户）.docx, 修订说明（致对方）.docx, 谈判要点（内部）.docx, 谈判要点表.xlsx]
   source_lineage: [demo:contract@v2.4#修订建议, spec:历史Demo评估与融合方案#3.2-2, v9:§6.1风险卡字段]
+  profile: revise
+  not_for: [从头审合同, 对方回稿比对, 直接在合同上改]
+  needs: [risk_cards]
+  next: [redraft-review]
+  origin: original
+  license: 中软自有
 ---
 
 # 修订说明与谈判要点

@@ -1,8 +1,11 @@
 /** 分析台二期的接口（V55 恢复范围第 2 项）：读要是事项成员，写要有写权限；AI 的调用先过事项的 AI 使用依据，费用记该事项。 */
-import { DomainError, validation } from "@zr-legal/domain";
+import { createStyledDocx } from "@zr-legal/docx-engine";
+import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
-import { arrange, assessRisks, caseInfo, createReader, crossGaps, ELEMENT_LABEL, factAttrs, FACT_STANCE_LABEL, listElements, listEvidence, listRisks, nextSteps, RISK_LABEL, seedElements, setCase, setElement, setEvidence, setFactAttr, setRisk, type AnalysisDeps, type Reader } from "./analysis.ts";
+import { addFact, arrange, assessRisks, caseInfo, createReader, crossGaps, ELEMENT_LABEL, factAttrs, FACT_STANCE_LABEL, issueFocus, listElements, listEvidence, listRisks, nextSteps, RISK_LABEL, seedElements, setCase, setElement, setEvidence, setFactAttr, setFocus, setRisk, suggestFocus, type AnalysisDeps, type Reader } from "./analysis.ts";
 import { CASE_TYPES, PACKS } from "./case-packs.ts";
+import { crossRows, crossSheet } from "./cross-sheet.ts";
+import { markFactWrite } from "./fact-sync.ts";
 import { listIssues } from "./matter-record.ts";
 import { writeRecord } from "./work-records.ts";
 
@@ -44,6 +47,8 @@ export function createAnalysisApi(a: AnalysisApiDeps): Record<string, Handler> {
     const evidence = listEvidence(d, matterId);
     const elements = listElements(d, matterId);
     const docs = readableDocs(d, matterId);
+    const issues = listIssues(d, matterId);
+    const focus = issueFocus(d, matterId);
     const unread = evidence.filter((e) => !e.digest && docs.includes(e.document_version_id)).map((e) => e.document_version_id);
     return {
       case: caseInfo(d, matterId, { sensitive: a.sensitive(matterId), firmDefault: a.readAheadDefault() }),
@@ -53,7 +58,10 @@ export function createAnalysisApi(a: AnalysisApiDeps): Record<string, Handler> {
       no_text: evidence.filter((e) => !docs.includes(e.document_version_id)).map((e) => e.document_version_id),
       ...a.reader.status(matterId),
       arranging: inflight.has(`arrange|${matterId}`) || inflight.has(`risk|${matterId}`),
-      issues: listIssues(d, matterId).filter((i) => i.type === "ours" || i.type === "opponent" || i.type === "court").map((i) => ({ issue_id: i.issue_id, type: i.type, order: i.order, text: i.text, choice: i.choice })),
+      issues: issues.filter((i) => i.type === "ours" || i.type === "opponent" || i.type === "court").map((i) => ({ issue_id: i.issue_id, type: i.type, order: i.order, text: i.text, choice: i.choice })),
+      // 归到哪几个法庭焦点；还没归的给一个按文字比出来的建议
+      focus: Object.fromEntries(focus),
+      focus_guess: suggestFocus(issues, focus),
       elements,
       element_labels: ELEMENT_LABEL,
       facts: Object.fromEntries(factAttrs(d, matterId)),
@@ -141,6 +149,44 @@ export function createAnalysisApi(a: AnalysisApiDeps): Record<string, Handler> {
       const d = a.depsOf(id.tenantId);
       d.db.tx(() => setFactAttr(d, { matterId: m.matter_id, userId: id.userId }, p ?? {}));
       return view(m.matter_id, id);
+    },
+    "analysis.fact_add": (p, id) => {
+      const m = write(p, id);
+      const d = a.depsOf(id.tenantId);
+      const r = d.db.tx(() => addFact(d, { matterId: m.matter_id, userId: id.userId }, p ?? {}));
+      if (!r.duplicate) {
+        markFactWrite(d.db, m.matter_id, r.fact_id);
+        a.audit(id, "fact.added", m.matter_id, r.fact_id);
+      }
+      return { ...view(m.matter_id, id), added: r };
+    },
+    /** 这一项争点属于哪几个法庭焦点（可以多个；空 = 移出来）。 */
+    "analysis.focus": (p, id) => {
+      const m = write(p, id);
+      const d = a.depsOf(id.tenantId);
+      d.db.tx(() => setFocus(d, { matterId: m.matter_id, userId: id.userId }, p ?? {}));
+      return view(m.matter_id, id);
+    },
+    /** 质证意见表排成一份内部稿 Word（不经模型）；下载时照内部稿带标识、留痕。 */
+    "analysis.cross_sheet": (p, id) => {
+      const m = write(p, id);
+      const d = a.depsOf(id.tenantId);
+      const rows = crossRows(listEvidence(d, m.matter_id));
+      if (rows.length === 0) throw validation("还没有要质证的证据。先在证据里把对方提交的勾上“要质证”");
+      const t = d.db.get<{ title: string; tenant_id: string }>(`SELECT title, tenant_id FROM matters WHERE matter_id = ?`, [m.matter_id])!;
+      const put = d.blobs.put(createStyledDocx(crossSheet(t.title, rows)), m.matter_id);
+      const aid = newId("artifactVersion");
+      const filename = "质证意见表.docx";
+      d.db.tx(() => {
+        const n = d.db.get<{ n: number }>(`SELECT COALESCE(MAX(version), 0) + 1 AS n FROM artifact_versions WHERE matter_id = ? AND kind = 'agent_report' AND audience = 'internal'`, [m.matter_id])!.n;
+        d.db.run(
+          `INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, version, baseline_id, audience, status, filename, sha256, storage_uri, open_items, manifest, created_by, lineage)
+           VALUES (?,?,?,NULL,'agent_report',?,NULL,'internal','draft',?,?,?,'[]',?,?,?)`,
+          [aid, t.tenant_id, m.matter_id, n, filename, put.sha256, put.storage_uri, JSON.stringify({ tool: "analysis.cross_sheet", note: "按证据页的质证意见生成，未经模型", draft: { form: "original" } }), id.userId, `cross-sheet:${m.matter_id}`],
+        );
+      });
+      a.audit(id, "analysis.cross_sheet", m.matter_id, put.sha256);
+      return { artifact_version_id: aid, filename };
     },
     "analysis.assess": async (p, id) => {
       const m = write(p, id);

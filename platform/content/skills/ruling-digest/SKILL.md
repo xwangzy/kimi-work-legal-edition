@@ -6,7 +6,7 @@ when_to_use: 事项里有一份新收到的裁判文书（判决、裁定、调�
 arguments: [side, purpose, served_on]
 kwl:
   id: ruling-digest
-  version: 1.2.0
+  version: 1.2.1
   lines: [诉讼仲裁, 企业法务]
   chain: litigation
   tier: beta
@@ -14,6 +14,12 @@ kwl:
   tools_optional: [law.get_article, law.search, calc.ledger, calc.litigation_budget, evidence.rules_check, facts.list, facts.submit, xlsx.edit_cells, docx.edit_draft]
   outputs: [裁判文书研读报告.docx, 判项与期限核对表.xlsx]
   source_lineage: [spec:V35第61批, research:R2-legal-document-summarization, research:R2-multi-document-summarization]
+  profile: draft
+  not_for: [起草上诉状、执行申请书, 检索类案]
+  needs: [materials]
+  next: [appeal-draft, litigation-budget, enforcement-application]
+  origin: adapted
+  license: 清华大学智能法治研究院商业授权（结构改编，正文重写；见 THIRD_PARTY_LICENSES）
 ---
 
 # 裁判文书研读与救济评估

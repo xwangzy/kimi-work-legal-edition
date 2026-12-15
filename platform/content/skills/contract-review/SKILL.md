@@ -6,7 +6,7 @@ when_to_use: 事项中已有合同文本（DOCX 优先，PDF 可审但修订稿�
 arguments: [focus, type, redline, background, paper]
 kwl:
   id: contract-review
-  version: 1.14.11
+  version: 1.14.12
   lines: [非诉, 企业法务, 诉讼仲裁]
   chain: contract
   tier: beta
@@ -14,6 +14,12 @@ kwl:
   tools_optional: [riskcards.list, law.search, law.get_article, xlsx.render_table, docx.revise, calc.deadline]
   outputs: [审查意见书（内部稿）.docx, 风险卡（审查工作台）, 问题清单.xlsx]
   source_lineage: [spec:历史Demo评估与融合方案#附录A, demo:contract@v2.4, demo:scene-counsel-contract-policy-review@v1.0, demo:scene-finance-credit@v1.0, demo:scene-investment-terms@v1.0, v9:§6.1风险卡字段]
+  profile: draft
+  not_for: [从零起草合同, 比对对方回稿, 已有明确修改意见、只要改出来]
+  needs: [materials]
+  next: [contract-redline, redraft-review, client-advice]
+  origin: original
+  license: 中软自有
 ---
 
 # 合同审查（风险卡）· 试用（通用辅助）

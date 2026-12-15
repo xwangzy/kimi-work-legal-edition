@@ -6,7 +6,7 @@ when_to_use: 合同或单独协议中约定了仲裁，我方作为申请人准�
 arguments: [institution, claims, preserve]
 kwl:
   id: arbitration-application
-  version: 1.6.0
+  version: 1.6.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -15,6 +15,11 @@ kwl:
   tools_optional: [facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.ledger, calc.interest, outline.submit, outline.get, xlsx.render_table]
   outputs: [仲裁申请书（草稿）.docx, 证据目录.xlsx（附件）, 提交前核对清单.xlsx（附件）]
   source_lineage: [spec:v9.4第21批即将推出转正, skill:pleading-draft@1.1.0（请求结构与证据目录）, skill:procedure-check@1.0.0（仲裁条款检查）]
+  profile: draft
+  not_for: [劳动仲裁, 法院诉讼, 仲裁答辩与反请求]
+  next: [preservation-application, hearing-outline]
+  origin: original
+  license: 中软自有
 ---
 
 # 仲裁申请书（受限文书）· 试用

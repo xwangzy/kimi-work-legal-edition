@@ -11,7 +11,7 @@
  * 事项与任务一律取自端点按任务记录派生的身份（claims.mid / claims.rid；local-server toolClaims），不采信参数里的事项。
  * 结果交回 Agent 前由本机端点按事项令牌化（local-server tokenizeToolResult）。
  */
-import { DomainError, newId, notFound, sha256Hex } from "@zr-legal/domain";
+import { DomainError, sha256Hex } from "@zr-legal/domain";
 import { createXlsx, readCreatedXlsx, type SheetSpec } from "@zr-legal/docx-engine";
 import { slog } from "@zr-legal/safe-log";
 import type { InvokeCtx } from "../registry.ts";
@@ -19,12 +19,12 @@ import { confirmedView, latestOutline, submitOutline } from "../../services/argu
 import { proposeDraft } from "../../services/review-rules.ts";
 import { fillCells, tableForAgent } from "../../services/review-tables.ts";
 import { acceptedText, changesDocument, listFacts, listRiskCards, submitFacts, submitRiskCards, riskCardProgress } from "../../services/review-cards.ts";
-import { latestOfLineage, runLineage, sameFollowUpChain } from "../../services/artifact-lineage.ts";
+import { latestOfLineage, sameFollowUpChain } from "../../services/artifact-lineage.ts";
 import { checkDeliverable, factRefNos, qualityScrubNote, scrubQualityRows } from "../../services/deliverable-check.ts";
 import { calcOvertime, overtimeSheet, type CalcOvertimeParams } from "./labor-overtime.ts";
 import { FACT_COLUMNS, FACT_SHEET_NAME, factTableRows, unknownFactNote } from "../../services/fact-refs.ts";
 import { cellChars, shrinkCheck } from "../../services/version-shrink.ts";
-import { reviveSuperseded } from "../../services/attempt-supersede.ts";
+import { registerRunDraft, type RunDraft } from "../../services/run-draft.ts";
 import { amountWordsConflicts, extractFacts, payDayConflicts, type FactRow } from "../../executor/casefile.ts";
 import { materialCaseIndex } from "../../services/case-provenance.ts";
 
@@ -378,31 +378,11 @@ function safeTitle(t: string): string {
 /** 登记为本任务的草稿成果（版本按 事项+kind+audience 递增；同一任务内同内容去重——别的任务生成同样内容时本任务另有自己的成果行，复核 B3-B03）。 */
 export function registerToolArtifact(
   ctx: InvokeCtx,
-  art: { kind: string; filename: string; sha256: string; storage_uri: string; manifest: Record<string, unknown> },
+  art: RunDraft,
 ): { artifact_version_id: string; filename: string; reused: boolean } {
   const s = scopeOf(ctx);
   if (!s.runId) throw new DomainError("forbidden", "只有任务内的调用可以登记成果", 403);
-  const run = ctx.db.get<{ tenant_id: string; created_by: string; matter_id: string }>(`SELECT tenant_id, created_by, matter_id FROM runs WHERE run_id = ?`, [s.runId]);
-  if (!run || run.matter_id !== s.matterId) throw notFound("任务");
-  const existing = ctx.db.get<{ artifact_version_id: string }>(
-    `SELECT artifact_version_id FROM artifact_versions WHERE matter_id = ? AND run_id = ? AND kind = ? AND audience = 'internal' AND sha256 = ?`,
-    [s.matterId, s.runId, art.kind, art.sha256],
-  );
-  if (existing) {
-    // 重新运行生成了与上一次字节相同的文件（第 44 批）：上一次那一行已被取代，这一份就是这一次的成果，恢复成草稿
-    reviveSuperseded(ctx.db, existing.artifact_version_id);
-    return { artifact_version_id: existing.artifact_version_id, filename: art.filename, reused: true };
-  }
-  const id = newId("artifactVersion");
-  ctx.db.tx(() => {
-    const v = ctx.db.get<{ next: number }>(`SELECT COALESCE(MAX(version), 0) + 1 AS next FROM artifact_versions WHERE matter_id = ? AND kind = ? AND audience = 'internal'`, [s.matterId, art.kind])!;
-    ctx.db.run(
-      `INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, version, baseline_id, audience, status, filename, sha256, storage_uri, open_items, manifest, created_by, lineage)
-       VALUES (?,?,?,?,?,?,NULL,'internal','draft',?,?,?,'[]',?,?,?)`,
-      [id, run.tenant_id, s.matterId, s.runId, art.kind, v.next, art.filename, art.sha256, art.storage_uri, JSON.stringify(art.manifest), run.created_by, runLineage(ctx.db, s.runId!, art.kind, art.filename)],
-    );
-  });
-  return { artifact_version_id: id, filename: art.filename, reused: false };
+  return registerRunDraft(ctx.db, s.matterId, s.runId, art);
 }
 
 /**

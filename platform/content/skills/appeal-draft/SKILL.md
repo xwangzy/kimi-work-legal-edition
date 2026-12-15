@@ -6,7 +6,7 @@ when_to_use: 我方不服地方人民法院民事一审判决或裁定，一审�
 arguments: [served_on, ruling, domicile, scope, disputed, appeal_claim]
 kwl:
   id: appeal-draft
-  version: 1.6.0
+  version: 1.6.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -15,6 +15,13 @@ kwl:
   tools_optional: [facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.court_fee, calc.ledger, calc.interest, outline.submit, outline.get, xlsx.render_table]
   outputs: [民事上诉状（草稿）.docx, 上诉理由与一审认定对照表.xlsx（附件）, 提交前核对清单.xlsx（附件）]
   source_lineage: [spec:v9.4第21批即将推出转正, skill:pleading-draft@1.1.0（结构与禁止事项）, skill:defense-draft@1.1.0（程序规定写法）]
+  profile: draft
+  not_for: [二审答辩、再审申请、撤销仲裁裁决, 一审答辩]
+  needs: [materials]
+  writes: [instructions, authorities, reasons, facts]
+  next: [hearing-outline, case-report]
+  origin: original
+  license: 中软自有
 ---
 
 # 民事上诉状（受限文书）· 试用

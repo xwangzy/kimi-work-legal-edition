@@ -217,7 +217,7 @@ export function officeSocketPort(o: { socket: () => Promise<string>; token: (tas
 export const OFFICE_NOTICE_VERSION = "2026-12";
 
 /** 能不能用（V55 G0②）：团队与律所缺省关，由管理员按人开通（治理文件）；个人首次使用先确认告知。 */
-export type OfficeAccess = { state: "open" } | { state: "needs_notice" } | { state: "closed"; reason: "not_opened" | "unknown" };
+export type OfficeAccess = { state: "open" } | { state: "needs_notice" } | { state: "closed"; reason: "not_opened" | "not_listed" | "unknown" };
 
 export interface OfficeJobsDeps {
   /** 文件去向（发出的附件、取回的成品）记给律所后台；个人空间不传。 */
@@ -322,7 +322,7 @@ export class OfficeJobs {
   }
   private requireOpen(tid: string, uid: string): void {
     const a = this.access(tid, uid);
-    if (a.state === "closed") throw new DomainError("office_closed", a.reason === "unknown" ? "还没有取到本所的设置，不能确定你能不能用通用办公：连上网络后再试" : "本所尚未给你开通通用办公，请联系管理员", 403, { reason: a.reason });
+    if (a.state === "closed") throw new DomainError("office_closed", a.reason === "unknown" ? "还没有取到本所的设置，不能确定你能不能用通用办公：连上网络后再试" : a.reason === "not_listed" ? "本所开通了通用办公，还没有给你开：请管理员把你加进可用名单" : "本所还没有开通通用办公：请管理员在网页控制台里开通", 403, { reason: a.reason });
     if (a.state === "needs_notice") throw new DomainError("office_notice", "第一次使用通用办公，请先看过告知并确认", 409);
   }
 

@@ -190,3 +190,27 @@ details.progress-panel > summary { cursor: pointer; }
 .card-confirm:not(.oc) .cc-head { font-size: var(--fs-md); font-weight: var(--fw-strong); color: var(--text-strong); }
 .card-confirm:not(.oc) .cc-head svg { width: 16px; height: 16px; color: var(--accent-text); }
 .card-confirm:not(.oc) .cc-why { font-size: var(--fs-caption); line-height: 1.65; }
+
+/* 本次记下了这些（V55 04 §4.2） */
+.run-recorded { margin: var(--sp-3) 0; }
+.run-recorded > summary { cursor: pointer; color: var(--text-secondary); font-size: var(--fs-caption); }
+.run-recorded ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
+.run-recorded li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) 0; font-size: var(--fs-sm); }
+.run-recorded li form { display: flex; flex: 1; gap: var(--sp-2); }
+.run-recorded li input { flex: 1; min-width: 0; }
+.run-recorded-kind { color: var(--text-tertiary); font-size: var(--fs-caption); }
+
+/* 起草按节交付（V55 04 §3.2） */
+.draft-parts { margin-top: var(--sp-4); }
+.draft-parts-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.draft-parts-title { flex: 1; min-width: 12em; font-weight: 600; }
+.draft-parts-redirect { margin-top: var(--sp-2); }
+.draft-parts-redirect textarea { width: 100%; box-sizing: border-box; }
+.draft-parts-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-1); }
+.draft-parts-actions .muted { flex: 1; min-width: 14em; font-size: var(--fs-caption); }
+.draft-parts-body { max-height: 46vh; overflow: auto; margin-top: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border-default); border-radius: var(--radius-input); }
+.draft-parts-body h4 { margin: var(--sp-2) 0 var(--sp-1); font-size: var(--fs-body); }
+.draft-parts-body p { margin: 0 0 var(--sp-2); }
+.draft-parts-body table { width: 100%; border-collapse: collapse; margin-bottom: var(--sp-2); font-size: var(--fs-sm); }
+.draft-parts-body :is(th, td) { border: 1px solid var(--border-default); padding: var(--sp-1) var(--sp-2); text-align: left; vertical-align: top; }
+.draft-parts-note { margin: var(--sp-2) 0 0; font-size: var(--fs-caption); }

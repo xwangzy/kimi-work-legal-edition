@@ -6,7 +6,7 @@ when_to_use: 事项中已有一批诉讼、仲裁或纠纷材料（首次整理�
 arguments: [perspective, case_type]
 kwl:
   id: casefile-organize
-  version: 1.2.0
+  version: 1.2.1
   lines: [诉讼仲裁, 企业法务]
   chain: casefile
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.list, docx.render_report, calc.deadline]
   outputs: [案卷总目录.xlsx, 事实时间线.xlsx, 缺口清单.xlsx]
   source_lineage: [demo:evidence@v2.1, demo:scene-civil-evidence@v1.0#步骤1, demo:scene-investment-timeline@v1.0, demo:scene-counsel-labor-response-pack@v1.0, v9:§6.2四类事实]
+  profile: draft
+  not_for: [拆要件与补证, 算金额, 起草任何文书]
+  needs: [materials]
+  origin: original
+  license: 中软自有
 ---
 
 # 案卷整理（目录与时间线）

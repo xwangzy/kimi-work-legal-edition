@@ -82,7 +82,7 @@ async function attempt(fn) {
 /** 读一份：插入介质后给出位置，或逐行录入（录入不回显）。 */
 async function readShare(link, method, label) {
   return attempt(async () => {
-    const where = await ask(`${label}：插好介质后输入它的位置（如 E:\\ 或 /Volumes/USB），或输入“录入”逐行敲：`);
+    const where = await ask(`${label}：插好 U 盘后输入它的位置（如 E:\\ 或 /Volumes/USB），或输入“录入”逐行敲：`);
     if (where !== "录入") return link.call(method, { path: where });
     const rows = ["KWS1"];
     for (const t of ["KWS1 下面的第 1 行", "第 2 行", "第 3 行"]) rows.push(await ask(`${t}（连同行末的校验字符，输入时不显示）：`, { hidden: true }));
@@ -120,7 +120,7 @@ async function distribute(link, st) {
     });
   for (const s of shares) if (!s.done) await write(s);
 
-  say("\n现在从刚写好的介质里读回任意 3 份核对。核对通过之前，这台电脑上的份额不会删。");
+  say("\n现在从刚写好的 U 盘里读回任意 3 份核对。核对通过之前，这台电脑上的份额不会删。");
   for (;;) {
     let r;
     try {
@@ -172,14 +172,14 @@ async function adopt(link, st) {
       while (!rows.at(-1).startsWith("-----END"));
       const fingerprint = await ask("请同事念出他电脑上显示的 16 位指纹，照念的输入：");
       const r = await link.call("escrow.adopt", { public_key_pem: `${rows.join("\n")}\n`, fingerprint });
-      say(`已接回。托管公钥指纹 ${r.fingerprint}；${r.rewrapped.done} 个事项补上了恢复托管。`);
+      say(`已接回。恢复份额识别码 ${r.fingerprint}；${r.rewrapped.done} 个事项可以用保管人手里的份额恢复了。`);
     });
     return;
   }
   let r;
   do r = await readShare(link, "escrow.adopt", r ? `还差 ${r.need} 份` : "读入第一份");
   while (!r.done);
-  say(`已核对：份额仍能打开本所的托管。托管公钥指纹 ${r.fingerprint}。请把介质交还各保管人。`);
+  say(`已核对：这些份额还能用。恢复份额识别码 ${r.fingerprint}。请把 U 盘交还各保管人。`);
 }
 
 async function restore(link) {

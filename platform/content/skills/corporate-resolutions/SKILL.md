@@ -6,7 +6,7 @@ when_to_use: 公司需要就增资减资、股权转让、修改章程、选举�
 arguments: [meeting, company_type, matters, meeting_on, meeting_mode]
 kwl:
   id: corporate-resolutions
-  version: 1.4.0
+  version: 1.4.1
   lines: [非诉, 企业法务]
   chain: corporate
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.list, law.search, law.get_article, citations.verify, calc.deadline, xlsx.render_table]
   outputs: [决议（草稿）.docx, 会议通知（草稿）.docx, 签署页（草稿）.docx, 召集与表决核对表.xlsx（附件）]
   source_lineage: [spec:v9.4第21批即将推出转正]
+  profile: draft
+  not_for: [起草股权转让等交易合同, 公司治理争议诉讼]
+  next: [closing-checklist, contract-draft]
+  origin: original
+  license: 中软自有
 ---
 
 # 股东会与董事会文件 · 试用

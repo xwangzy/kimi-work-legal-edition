@@ -6,7 +6,7 @@ when_to_use: 已开庭或证据交换完成、争议焦点已由法庭归纳（�
 arguments: [focus_points, deadline]
 kwl:
   id: agency-statement
-  version: 1.5.0
+  version: 1.5.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -15,6 +15,13 @@ kwl:
   tools_optional: [issues.submit, issues.get, facts.submit, law.search, law.get_article, citations.verify, outline.submit, outline.get, xlsx.render_table]
   outputs: [代理词（草稿）.docx, 争点与依据对照表.xlsx（附件）]
   source_lineage: [spec:v9.3主文§5.3诉讼线文书, skill:issue-evidence-matrix@1.0.0（要件与证据）]
+  profile: draft
+  not_for: [起诉状、答辩状、质证意见, 开庭前还没有法庭归纳焦点时]
+  needs: [opponent_claims, facts]
+  writes: [instructions, authorities, reasons, facts]
+  next: [case-report]
+  origin: original
+  license: 中软自有
 ---
 
 # 代理词（受限文书）

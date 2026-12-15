@@ -6,7 +6,7 @@ when_to_use: 问题相对明确的答复；律师点名要正式《法律意见�
 arguments: [question, addressee, background, purpose]
 kwl:
   id: client-advice
-  version: 1.9.0
+  version: 1.9.1
   lines: [企业法务, 非诉]
   chain: research
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [materials.list, materials.read_excerpt, facts.list, law.get_article]
   outputs: [顾问答复.docx, 法律意见书（草稿）.docx]
   source_lineage: [demo:scene-counsel-regulatory-response, demo:scene-counsel-business-risk]
+  profile: draft
+  not_for: [需要系统检索的研究, 正式签发的法律意见书, 刑事责任判断]
+  next: [demand-letter]
+  origin: original
+  license: 中软自有
 ---
 
 # 顾问答复

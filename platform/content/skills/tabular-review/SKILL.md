@@ -6,7 +6,7 @@ when_to_use: 律师在事项“材料 → 表格审阅”里建了表并点“�
 arguments: [table_id, mode]
 kwl:
   id: tabular-review
-  version: 1.1.0
+  version: 1.1.1
   lines: [诉讼仲裁, 非诉, 企业法务]
   chain: casefile
   tier: beta
@@ -14,6 +14,10 @@ kwl:
   tools_optional: [facts.list]
   outputs: [审阅表（事项材料页）]
   source_lineage: [spec:v9.4评审C1§3.3, product:harvey-review-table, product:legora-tabular-review]
+  profile: map
+  not_for: [没有先建表的逐份阅读, 写成文书]
+  origin: original
+  license: 中软自有
 ---
 
 # 表格审阅（逐格带出处）· 试用

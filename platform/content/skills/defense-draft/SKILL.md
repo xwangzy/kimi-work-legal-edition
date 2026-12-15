@@ -6,7 +6,7 @@ when_to_use: 我方为被告（或被申请人在法院程序中），已收到�
 arguments: [received_on, domicile, stance, procedural]
 kwl:
   id: defense-draft
-  version: 1.11.0
+  version: 1.11.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -15,6 +15,13 @@ kwl:
   tools_optional: [issues.submit, issues.get, facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.ledger, calc.interest, calc.court_fee, outline.submit, outline.get, xlsx.render_table, evidence.rules_check]
   outputs: [民事答辩状（草稿）.docx, 答辩要点与证据对照表.xlsx（附件）, 提交前核对清单.xlsx（附件）]
   source_lineage: [spec:v9.3主文§5.3诉讼线文书, skill:pleading-draft@1.0.0（结构与禁止事项）]
+  profile: draft
+  not_for: [上诉状, 劳动仲裁答辩书, 只写管辖权异议申请书]
+  needs: [opponent_claims]
+  writes: [instructions, authorities, reasons, facts]
+  next: [cross-exam-opinion, hearing-outline, agency-statement]
+  origin: original
+  license: 中软自有
 ---
 
 # 民事答辩状（受限文书）

@@ -6,7 +6,7 @@ when_to_use: 股权收购、增资、资产收购等交易的法律尽调；阶�
 arguments: [stage, deal_type, target, focus, industry]
 kwl:
   id: due-diligence
-  version: 1.7.4
+  version: 1.7.5
   lines: [非诉]
   chain: dd
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.list, facts.submit, riskcards.submit, law.search, law.get_article, citations.verify, prodb.query, calc.ledger, calc.interest, calc.labor, calc.deadline, research.start, research.result, research.record_table, viz.case_board]
   outputs: [尽调清单.xlsx, 资料清单（致目标公司）.xlsx, 访谈提纲.docx, 尽调发现表.xlsx, 尽调报告（内部稿）.docx, 外部检索记录.xlsx]
   source_lineage: [upstream:legal-agent-skills@83df6b13:nonlit-due-diligence, upstream:legal-agent-skills@83df6b13:nonlit-dd-opinion, upstream:legal-agent-skills@83df6b13:expert-dd-transaction, spec:v9.4评审S1§6.1-6]
+  profile: map
+  not_for: [审查单份合同, 起草交易文件]
+  next: [contract-draft, closing-checklist, legal-research-memo]
+  origin: adapted
+  license: MIT（改编自 legal-agent-skills，许可与版权见 THIRD_PARTY_LICENSES）
 ---
 
 # 法律尽职调查（清单 / 发现）· 试用

@@ -23,6 +23,12 @@ const key = releaseContentSigningKey(root) ?? JSON.parse(readFileSync(join(root,
 const dist = join(here, "dist");
 const trusted = join(dist, "trusted");
 
+/** 执行画像：起草与分析、改稿、批量映射、外部检索（快答不经方法）。 */
+const PROFILES = ["draft", "revise", "map", "research"];
+/** 前置条件与写回对象：内核按这些名字查事项记录（packages/kernel/src/services/skill-needs.ts、write-back.ts）。 */
+const NEEDS = ["materials", "facts", "opponent_claims", "risk_cards"];
+const WRITES = ["instructions", "authorities", "reasons", "facts"];
+
 /** 读 frontmatter 中需要校验的字段（只认本仓库 SKILL.md 的写法：顶层键、`>-` 折叠块、kwl 下一层的行内数组）。 */
 function frontmatter(text, file) {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
@@ -80,8 +86,20 @@ for (const id of ids) {
   // 第 65 批：calc.litigation_budget 给 title 时同样直接成表
   if (/\.xlsx$/i.test(primary) && !req.includes("xlsx.render_table") && !req.includes("calc.ledger") && !req.includes("calc.litigation_budget")) throw new Error(`${file}：主交付物是 Excel（${primary}），tools_required 须含 xlsx.render_table、calc.ledger 或 calc.litigation_budget`);
   // 全部交付物（第 29 批）：同一方法的不同场景卡可以指定其中一项为主交付物（尽调“清单”与“发现与报告”共用一个方法；卡上指定的 Word 主交付物由桌面端用例核对必需工具）
+  // V55 B5（03 方案 §3.2）：前言五类信息必须齐——不适用于什么、执行画像、前置条件 / 写回 / 下一步、来源与许可
+  const list = (k) => (Array.isArray(fm.kwl[k]) ? fm.kwl[k] : []);
+  const oops = (why) => { throw new Error(`${file}：${why}`); };
+  if (!fm.when_to_use) oops("when_to_use 必填");
+  if (list("not_for").length === 0) oops("not_for 必填：写明不适用于什么");
+  if (!PROFILES.includes(fm.kwl.profile)) oops(`profile 须是 ${PROFILES.join("、")} 之一`);
+  for (const n of list("needs")) if (!NEEDS.includes(n)) oops(`needs 里的 ${n} 没有登记`);
+  for (const w of list("writes")) if (!WRITES.includes(w)) oops(`writes 里的 ${w} 没有登记`);
+  for (const n of list("next")) if (n === id || !ids.includes(n)) oops(`next 里的 ${n} 不是别的方法`);
+  if (!["original", "adapted"].includes(fm.kwl.origin) || !fm.kwl.license) oops("origin（original / adapted）与 license 必填");
+  if (/upstream:|research:R/.test(list("source_lineage").join(" ")) !== (fm.kwl.origin === "adapted")) oops("origin 与 source_lineage 对不上：吸收了外部来源的写 adapted");
+  if (fm.kwl.origin === "adapted" && !fm.kwl.license.includes("THIRD_PARTY_LICENSES")) oops("改编自外部来源的，license 须指向 THIRD_PARTY_LICENSES");
   const outputs = Array.isArray(fm.kwl.outputs) ? fm.kwl.outputs.map(String).slice(0, 12) : [];
-  skills.push({ id, version: fm.kwl.version ?? "0.0.0", tier: fm.kwl.tier ?? "beta", lines: fm.kwl.lines ?? [], tools_required: req, ...(fm.kwl.requires_outline === "true" ? { requires_outline: true } : {}), ...(primary ? { primary_output: primary } : {}), ...(outputs.length > 0 ? { outputs } : {}), title: (/^# (.+)$/m.exec(text) ?? [])[1] ?? id, description: fm.description });
+  skills.push({ id, version: fm.kwl.version ?? "0.0.0", tier: fm.kwl.tier ?? "beta", lines: fm.kwl.lines ?? [], tools_required: req, ...(fm.kwl.requires_outline === "true" ? { requires_outline: true } : {}), ...(primary ? { primary_output: primary } : {}), ...(outputs.length > 0 ? { outputs } : {}), profile: fm.kwl.profile, not_for: list("not_for"), ...Object.fromEntries(["needs", "writes", "next"].filter((k) => list(k).length > 0).map((k) => [k, list(k)])), origin: fm.kwl.origin, license: fm.kwl.license, title: (/^# (.+)$/m.exec(text) ?? [])[1] ?? id, description: fm.description });
 }
 
 function list(dir) {

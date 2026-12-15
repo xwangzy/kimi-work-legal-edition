@@ -6,7 +6,7 @@ when_to_use: 有明确的研究问题与事件时点；不用于预测胜诉率�
 arguments: [question, when, mode]
 kwl:
   id: legal-research-memo
-  version: 1.8.0
+  version: 1.8.1
   lines: [诉讼仲裁, 非诉, 企业法务]
   chain: research
   tier: beta
@@ -15,6 +15,11 @@ kwl:
   tools_optional: [xlsx.render_table, materials.list, materials.read_excerpt, facts.list, outline.submit, outline.get, law.get_article, research.start, research.result, research.record_table]
   outputs: [研究备忘录.docx, 来源目录.xlsx, 类案检索报告.docx, 类案对比表.xlsx, 外部检索记录.xlsx]
   source_lineage: [demo:research@v1.6, demo:scene-civil-strategy@v1.0, demo:scene-labor-local-cases@v1.0]
+  profile: research
+  not_for: [预测胜诉率, 核对一份现成文稿里的引用, 简单问答]
+  next: [citation-check, pleading-draft, demand-letter, appeal-draft, agency-statement, contract-review]
+  origin: original
+  license: 中软自有
 ---
 
 # 法律研究备忘录

@@ -6,7 +6,7 @@ when_to_use: 事项里已有律师要改的 Word 文书（.docx），律师给�
 arguments: [focus, opinion, scope]
 kwl:
   id: doc-revise
-  version: 1.8.2
+  version: 1.8.3
   lines: [诉讼仲裁, 非诉, 企业法务]
   chain: contract
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [docx.amend_revision, materials.read_excerpt, law.search, law.get_article, citations.verify, docx.render_report]
   outputs: [修订稿.docx, 修改对照表.docx（附件，系统按实际写入的修改自动生成）]
   source_lineage: [spec:v9.4第28批原件修订, skill:contract-review@1.7.0（逐字锚点与一致性检查）, skill:contract-draft@1.3.0（起草口径）]
+  profile: revise
+  not_for: [没有现成 Word 原件的起草, 只要意见、不要改稿的审查]
+  needs: [materials]
+  origin: original
+  license: 中软自有
 ---
 
 # 按你的意见修改文书

@@ -6,7 +6,7 @@ when_to_use: 代劳动者或用人单位申请劳动仲裁要写申请书（含�
 arguments: [doc_kind, side, received_on, claims, hired_on, left_on, leave_type, monthly_wage]
 kwl:
   id: labor-arbitration-draft
-  version: 1.8.0
+  version: 1.8.1
   lines: [诉讼仲裁, 企业法务]
   chain: labor
   tier: beta
@@ -15,6 +15,12 @@ kwl:
   tools_optional: [issues.submit, issues.get, facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.labor, calc.ledger, calc.interest, outline.submit, outline.get, xlsx.render_table]
   outputs: [劳动仲裁申请书（草稿）.docx, 劳动仲裁答辩书（草稿）.docx, 证据目录.xlsx（附件）, 提交前核对清单.xlsx（附件）]
   source_lineage: [skill:labor-dispute@1.3.0（请求项、时效、举证责任）, skill:arbitration-application@1.0.1（文书结构与论点确认）, upstream:legal-agent-skills@83df6b13:lit-labor-dispute（一次提全，只借结构）, upstream:legal-agent-skills@83df6b13:lit-draft-defense（三层答辩顺序，只借结构）, spec:v9.4评审S2-19]
+  profile: draft
+  not_for: [劳动争议的应对方案或解除风险评估, 劳动案件的法院起诉状]
+  writes: [instructions, authorities, reasons, facts]
+  next: [amount-calc, citation-check]
+  origin: adapted
+  license: MIT（改编自 legal-agent-skills，许可与版权见 THIRD_PARTY_LICENSES）
 ---
 
 # 劳动仲裁申请书与答辩书（受限文书）· 试用

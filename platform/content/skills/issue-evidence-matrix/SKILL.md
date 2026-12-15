@@ -6,7 +6,7 @@ when_to_use: 事项中已有案卷材料（事实时间线里的事实已确认�
 arguments: [claims, side, defenses]
 kwl:
   id: issue-evidence-matrix
-  version: 1.4.1
+  version: 1.4.2
   lines: [诉讼仲裁, 企业法务]
   chain: casefile
   tier: beta
@@ -14,6 +14,13 @@ kwl:
   tools_optional: [xlsx.edit_cells, materials.read_excerpt, law.search, law.get_article, citations.verify, docx.render_report, evidence.rules_check]
   outputs: [争点—证据矩阵.xlsx, 补证清单（同表工作表）]
   source_lineage: [demo:scene-civil-evidence@v1.0#步骤2和4, demo:scene-civil-strategy@v1.0#步骤1, demo:scene-labor-employer-response@v1.0, v9:§6.2四类事实]
+  profile: draft
+  not_for: [案卷编目, 起草文书, 预测胜诉可能]
+  needs: [facts]
+  writes: [instructions, authorities, reasons, facts]
+  next: [pleading-draft, defense-draft, amount-calc]
+  origin: original
+  license: 中软自有
 ---
 
 # 争点—证据矩阵与补证

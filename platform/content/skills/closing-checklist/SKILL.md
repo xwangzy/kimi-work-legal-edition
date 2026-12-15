@@ -6,7 +6,7 @@ when_to_use: 交易文件已签署或基本定稿，进入交割准备；律师�
 arguments: [closing_date]
 kwl:
   id: closing-checklist
-  version: 1.1.1
+  version: 1.1.2
   lines: [非诉]
   chain: contract
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.list, docx.render_report, calc.deadline, law.search, law.get_article, citations.verify]
   outputs: [交割清单.xlsx, 交割清单说明.docx]
   source_lineage: [spec:v9.4第21批即将推出转正, skill:due-diligence@1.0.0（交易文件条款类型）, skill:tabular-review@1.1.0（逐字引文规则）]
+  profile: draft
+  not_for: [起草交易文件, 尽职调查]
+  next: [corporate-resolutions]
+  origin: original
+  license: 中软自有
 ---
 
 # 交割清单 · 试用

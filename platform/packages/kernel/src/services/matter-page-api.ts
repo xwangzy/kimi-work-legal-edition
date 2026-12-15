@@ -6,14 +6,17 @@ import { createHash } from "node:crypto";
 import { createStyledDocx, renderDocxHtml } from "@zr-legal/docx-engine";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
-import { addRequest, commitDraft, settleOwn, artOf, type ArtRow } from "./doc-page.ts";
+import { addRequest, commitDraft, setDraftRefs, settleOwn, artOf, type ArtRow } from "./doc-page.ts";
 import { enqueueEdits, type EditRunDeps } from "./edit-run.ts";
 import { buildExternal, exportView, propertiesOf, recordExport, type ExportDeps } from "./external-export.ts";
-import { askedOf, decideIssue, procDef, seedProcedural, setIssue, WAIVE_REASONS, type Track } from "./issues.ts";
+import { dropParts, listParts, partsDocx, type DraftParts } from "./draft-parts.ts";
+import { registerRunDraft } from "./run-draft.ts";
+import { applyMarksToSections, askedOf, decideIssue, procDef, seedProcedural, setIssue, WAIVE_REASONS, type Track } from "./issues.ts";
 import { issueSheet } from "./issue-sheet.ts";
 import { activeAuthorities, activeInstructions, CHOICE_LABEL, listIssues } from "./matter-record.ts";
 import { opponentView, seedOpponent, setOpponent, type OppDeps } from "./opponent-map.ts";
 import { confirmItem, findingsOf, markCheck, signoffView } from "./signoff.ts";
+import { writtenBack } from "./write-back.ts";
 import { ISSUE_CHOICES, writeRecord } from "./work-records.ts";
 
 type Handler = (p: any, id: Identity) => unknown;
@@ -89,10 +92,59 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     const who = <T extends { author: string }>(x: T): T & { author_name: string | null } => ({ ...x, author_name: d.nameOf(x.author, id.tenantId) });
     return { instructions: activeInstructions(deps, mid).map(who), authorities: activeAuthorities(deps, mid).map(who) };
   };
+  const partsFor = (p: any, mid: string, id: Identity): DraftParts[] => {
+    const { db } = d.depsOf(id);
+    const runId = String(p?.run_id ?? "");
+    return db.get(`SELECT 1 AS x FROM runs WHERE run_id = ? AND matter_id = ?`, [runId, mid]) ? listParts(db, runId) : [];
+  };
   return {
     // ── 争点 ──
     /** 本案指示与采用的依据：以后在这个事项里起草、修改都照做；停用后留着记录。 */
     "matter.record": (p, id) => recordOut(matter(p, id), id),
+    /** 起草按节交付：已经写好、还没合成文书的几节（段落标记已换成正文；没定的项显示占位）。 */
+    "drafts.parts": (p, id) => {
+      const mid = matter(p, id);
+      const issues = listIssues(d.depsOf(id), mid);
+      return { drafts: partsFor(p, mid, id).map((x) => ({ title: x.title, first_at: x.first_at, at: x.at, sections: applyMarksToSections(x.sections, issues).sections })) };
+    },
+    /** 没写完就停了：把已写好的几节存成一份草稿（存下后不再算“没写完的”）。 */
+    "drafts.parts_save": (p, id) => {
+      const mid = matter(p, id, true);
+      const deps = d.depsOf(id);
+      const runId = String(p?.run_id ?? "");
+      const x = partsFor(p, mid, id).find((v) => v.title === p?.title);
+      if (!x) throw new DomainError("not_found", "这几节已经存成文书，或任务重新运行过了：刷新后看最新的", 404);
+      const run = deps.db.get<{ status: string; created_by: string; tenant_id: string }>(`SELECT status, created_by, tenant_id FROM runs WHERE run_id = ?`, [runId])!;
+      if (run.created_by !== id.userId) throw new DomainError("forbidden", "只有发起这个任务的人可以存", 403);
+      if (!["succeeded", "partial", "failed", "cancelled", "timed_out", "expired"].includes(run.status)) throw new DomainError("conflict", "助手还在写：写完会自动成为一份文书，想现在就要先停下任务", 409);
+      const m = applyMarksToSections(x.sections, listIssues(deps, mid));
+      const filename = `${x.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 50) || "文书"}（没写完）.docx`;
+      const stored = deps.blobs.put(partsDocx({ ...x, sections: m.sections }), mid);
+      // tool 记 docx.render_report：内容同样是助手写的代号形态，之后逐处修改、按节读回走同一条路
+      const reg = registerRunDraft(deps.db, mid, runId, { kind: "agent_report", filename, sha256: stored.sha256, storage_uri: stored.storage_uri, manifest: { tool: "docx.render_report", unfinished: true, sections: m.sections.length } });
+      dropParts(deps.db, runId, x.title);
+      const art = reg.artifact_version_id;
+      const row = artOf(deps, art);
+      if (row) deps.db.tx(() => setDraftRefs(deps, row, id.userId, m.marked));
+      d.audit(id, "draft.parts_saved", art);
+      return { artifact_version_id: art, filename };
+    },
+    /** 一个任务结束时写回了什么（04 §4.2“本次记下了这些”）；没写回过是 null。停用了的不再列。 */
+    "matter.recorded": (p, id) => {
+      const mid = matter(p, id);
+      const deps = d.depsOf(id);
+      const w = writtenBack(deps, mid, String(p?.run_id ?? ""));
+      if (!w) return { recorded: null };
+      const pick = <T extends { id: string }>(all: readonly T[], ids: readonly string[]): T[] => all.filter((x) => ids.includes(x.id));
+      return {
+        recorded: {
+          instructions: pick(activeInstructions(deps, mid), w.instructions).map((x) => ({ id: x.id, text: x.text })),
+          authorities: pick(activeAuthorities(deps, mid), w.authorities).map((x) => ({ id: x.id, name: x.name, quote: x.quote, source: x.source })),
+          reasons: listIssues(deps, mid).filter((i) => w.reasons.includes(i.issue_id) && i.decision_reason).map((i) => ({ id: i.issue_id, no: i.order, text: i.text, reason: i.decision_reason })),
+          facts: w.facts,
+        },
+      };
+    },
     "matter.instruction": (p, id) => {
       const mid = matter(p, id);
       d.requireMatterWriter(mid, id);

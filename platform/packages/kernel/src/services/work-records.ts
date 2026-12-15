@@ -73,6 +73,8 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   // 请某位成员来定（06 §4.2）：subject = ask:<事项>
   "issue.ask": { roles: WRITE_ROLES, check: (b) => (!str(b.to, 80) ? "to" : !oneOf(b.status, ["open", "done"]) ? "status" : optStr(b.note, 500) ? null : "note") },
   "issue.remove": { roles: WRITE_ROLES, check: (b) => (optStr(b.reason, 500) ? null : "reason") },
+  // 这一项争点归到哪几个法庭焦点（06 §4.2b）：subject = 我方或对方的那一项；空表 = 移出来
+  "issue.focus": { roles: WRITE_ROLES, check: (b) => (strs(b.focus, 20, 80) ? null : "focus") },
   // 对方文书逐段对照：subject = 文书版本；rows 里每段对到哪几项主张，或标“无需回应”
   "opponent_map.set": {
     roles: WRITE_ROLES,
@@ -99,8 +101,10 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   // ── 正在改（C4）：开始改一条、保存一条；只是提醒，不加锁。subject = 文书的第一版编号
   "edit.presence": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) ? "artifact" : typeof b.on === "boolean" ? null : "on") },
   // ── 本案指示、采用的依据
-  "instruction.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 1000) ? "text" : typeof b.active !== "boolean" ? "active" : null) },
-  "authority.set": { roles: WRITE_ROLES, check: (b) => (!str(b.name, 300) ? "name" : !optStr(b.quote, 4000) || !optStr(b.source, 60) || typeof b.active !== "boolean" ? "fields" : null) },
+  "instruction.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 1000) ? "text" : typeof b.active !== "boolean" ? "active" : !optStr(b.run_id, 80) || !(b.ai === undefined || typeof b.ai === "boolean") ? "fields" : null) },
+  "authority.set": { roles: WRITE_ROLES, check: (b) => (!str(b.name, 300) ? "name" : !optStr(b.quote, 4000) || !optStr(b.source, 60) || typeof b.active !== "boolean" || !optStr(b.run_id, 80) || !(b.ai === undefined || typeof b.ai === "boolean") ? "fields" : null) },
+  // 任务结束时写回了什么（04 §4.2）：subject = 任务编号；四样皆空 = 写明了“本次没有”
+  "run.recorded": { roles: WRITE_ROLES, check: (b) => (["instructions", "authorities", "reasons"].every((k) => strs(b[k], 60, 80)) && Number.isSafeInteger(b.facts) && b.facts >= 0 ? null : "fields") },
   // ── 修改处置：subject = 处置时的基准版本。接受之后文件里看不出这处曾是谁写的，另存一份（04 §3.5“修改的来源分四类并记录”）
   "change.disposed": {
     roles: WRITE_ROLES,

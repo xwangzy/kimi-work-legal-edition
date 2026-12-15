@@ -6,7 +6,7 @@ when_to_use: 律师要求起草合同、协议或交易文件，事项中有交�
 arguments: [type, side, points, dispute]
 kwl:
   id: contract-draft
-  version: 1.10.0
+  version: 1.10.1
   lines: [非诉, 企业法务]
   chain: contract
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [materials.read_excerpt, facts.list, law.search, law.get_article, citations.verify]
   outputs: [合同草稿.docx, 起草说明与待定事项.docx（附件）]
   source_lineage: [upstream:legal-agent-skills@83df6b13:nonlit-transaction-documents, skill:contract-review@1.1.1（一致性检查与类型要点）, spec:v9.4评审S1§6.1-7]
+  profile: draft
+  not_for: [审查对方给的合同, 在已有 Word 上改, 制定规章制度]
+  next: [contract-review]
+  origin: adapted
+  license: MIT（改编自 legal-agent-skills，许可与版权见 THIRD_PARTY_LICENSES）
 ---
 
 # 起草合同 · 试用

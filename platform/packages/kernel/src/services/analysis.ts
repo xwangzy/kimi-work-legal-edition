@@ -11,7 +11,7 @@ import type { MatterTokenStore } from "../egress/matter-tokens.ts";
 import { CASE_TYPES, guessCaseType, isCaseType, packClaimFor, PACKS, type Burden, type CaseType } from "./case-packs.ts";
 import { materialTextOf } from "./material-text.ts";
 import { activeAuthorities, CHOICE_LABEL, listIssues, type IssueView } from "./matter-record.ts";
-import { FACT_LIMITS, locateQuote, submitFacts } from "./review-cards.ts";
+import { decideFact, FACT_LIMITS, locateQuote, submitFacts } from "./review-cards.ts";
 import type { FlowDeps } from "./review-flow.ts";
 import { latestBySubject, listRecords, writeRecord, type WorkRecord } from "./work-records.ts";
 
@@ -283,6 +283,10 @@ export interface CaseInfo {
   read_ahead_by: "matter" | "default";
   has_pack: boolean;
   pack_reviewed_by: string | null;
+  /** 敏感事项：律所的缺省对它不起作用，要律师在本事项自己打开 */
+  sensitive: boolean;
+  /** 律所是否缺省先读 */
+  firm_default: boolean;
 }
 export function caseInfo(d: FlowDeps, matterId: string, opts: { sensitive: boolean; firmDefault: boolean }): CaseInfo {
   const r = latestBySubject(listRecords(d, matterId, ["case.set"])).get(matterId)?.body;
@@ -291,7 +295,7 @@ export function caseInfo(d: FlowDeps, matterId: string, opts: { sensitive: boole
   const m = d.db.get<{ title: string }>(`SELECT title FROM matters WHERE matter_id = ?`, [matterId]);
   const names = t ? [] : d.db.all<{ filename: string }>(`SELECT filename FROM document_versions WHERE matter_id = ? AND quarantined_at IS NULL ORDER BY created_at LIMIT 60`, [matterId]).map((x) => x.filename);
   const own = typeof r?.read_ahead === "boolean" ? (r.read_ahead as boolean) : null;
-  return { case_type: t, case_type_label: t ? CASE_TYPES[t] : null, guess: t ? null : guessCaseType([m?.title ?? "", ...names]), read_ahead: own ?? (!opts.sensitive && opts.firmDefault), read_ahead_by: own === null ? "default" : "matter", has_pack: !!(t && PACKS[t]), pack_reviewed_by: (t && PACKS[t]?.reviewed_by) ?? null };
+  return { case_type: t, case_type_label: t ? CASE_TYPES[t] : null, guess: t ? null : guessCaseType([m?.title ?? "", ...names]), read_ahead: own ?? (!opts.sensitive && opts.firmDefault), read_ahead_by: own === null ? "default" : "matter", has_pack: !!(t && PACKS[t]), pack_reviewed_by: (t && PACKS[t]?.reviewed_by) ?? null, sensitive: opts.sensitive, firm_default: opts.firmDefault };
 }
 export function setCase(d: FlowDeps, who: Actor, p: { case_type?: unknown; read_ahead?: unknown }): void {
   const cur = latestBySubject(listRecords(d, who.matterId, ["case.set"])).get(who.matterId)?.body ?? {};
@@ -464,6 +468,48 @@ export function seedElements(d: FlowDeps, who: Actor, caseType: CaseType | null,
   return { added, unmatched };
 }
 
+// ─── 按法庭归纳的焦点排（06 §4.2b） ───
+
+/** 每一项我方、对方争点归到哪几个法庭焦点；焦点被删掉的不再算。 */
+export function issueFocus(d: FlowDeps, matterId: string): Map<string, string[]> {
+  const issues = listIssues(d, matterId);
+  const court = new Set(issues.filter((i) => i.type === "court").map((i) => i.issue_id));
+  const mine = new Set(issues.filter((i) => i.type === "ours" || i.type === "opponent").map((i) => i.issue_id));
+  const out = new Map<string, string[]>();
+  for (const [k, r] of latestBySubject(listRecords(d, matterId, ["issue.focus"]))) {
+    const at = (r.body.focus as string[]).filter((x) => court.has(x));
+    if (mine.has(k) && at.length > 0) out.set(k, at);
+  }
+  return out;
+}
+export function setFocus(d: FlowDeps, who: Actor, p: { issue_id?: unknown; focus?: unknown }): void {
+  const issues = listIssues(d, who.matterId);
+  const i = issues.find((x) => x.issue_id === p.issue_id);
+  if (!i || (i.type !== "ours" && i.type !== "opponent")) throw new DomainError("not_found", "找不到这一项争点", 404);
+  const court = new Set(issues.filter((x) => x.type === "court").map((x) => x.issue_id));
+  if (!Array.isArray(p.focus)) throw validation("请选它属于哪个焦点");
+  const focus = [...new Set(p.focus.map(String))].filter((x) => court.has(x)).slice(0, 20);
+  writeRecord(d, { matterId: who.matterId, kind: "issue.focus", subjectId: i.issue_id, author: who.userId, body: { focus } });
+}
+const FILLER = /争议焦点|是否|应当|应否|能否|请求|主张|原告|被告|双方|本案|问题|以及|关于|成立|认定|支付/g;
+const pairsOf = (t: string): Set<string> => {
+  const out = new Set<string>();
+  for (const seg of t.replace(FILLER, " ").split(/[^\p{L}\p{N}]+/u)) for (let i = 0; i + 2 <= seg.length; i++) out.add(seg.slice(i, i + 2));
+  return out;
+};
+/** 还没归过的争点可能属于哪个焦点：只比文字（去掉套话后至少两处相同、且只有一个最像的），不调用模型；律师点了才算。 */
+export function suggestFocus(issues: readonly Pick<IssueView, "issue_id" | "type" | "text">[], done: ReadonlyMap<string, readonly string[]>): Record<string, string> {
+  const court = issues.filter((i) => i.type === "court").map((i) => ({ id: i.issue_id, w: pairsOf(i.text) }));
+  const out: Record<string, string> = {};
+  for (const i of issues) {
+    if ((i.type !== "ours" && i.type !== "opponent") || done.has(i.issue_id)) continue;
+    const mine = pairsOf(i.text);
+    const hit = court.map((c) => ({ id: c.id, n: [...c.w].filter((x) => mine.has(x)).length })).sort((a, b) => b.n - a.n);
+    if (hit[0] && hit[0].n >= 2 && hit[0].n > (hit[1]?.n ?? 0)) out[i.issue_id] = hit[0].id;
+  }
+  return out;
+}
+
 // ─── 事实的状态 ───
 
 export const FACT_STANCES = ["admitted", "denied", "silent", "theirs", "pending", "exempt"] as const;
@@ -490,6 +536,25 @@ export function setFactAttr(d: FlowDeps, who: Actor, p: Record<string, any>, ai 
   if (stance === "exempt" && !why) throw validation("不用证明的，写一句为什么", { reason: "why_exempt" });
   const body = { stance, why, ours: has("ours") ? (p.ours === "accept" || p.ours === "dispute" ? p.ours : null) : (cur?.ours ?? null), client: typeof p.client === "boolean" ? p.client : (cur?.client ?? false), issues: (Array.isArray(p.issues) ? p.issues.map(String) : (cur?.issues ?? [])).filter((x: string) => issues.has(x)).slice(0, 20), ai };
   writeRecord(d, { matterId: who.matterId, kind: "fact.attr", subjectId: fid, author: who.userId, body });
+}
+
+/** 律师自己加一条事实：是他写的，直接算已确认；填了原句的在材料里核对。返回编号，与已有的重复时不再加。 */
+export function addFact(d: AnalysisDeps, who: Actor, p: Record<string, any>): { fact_id: string; duplicate: boolean; located: boolean | null } {
+  const statement = cut(p.statement, 1000);
+  if (!statement) throw validation("请写下这条事实");
+  const on = cut(p.occurred_on, 10);
+  if (on && !/^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$/.test(on)) throw validation("日期写成 2024-03-12、2024-03 或 2024");
+  const doc = orNull(p.document_version_id, 80);
+  if (doc && !d.db.get(`SELECT 1 AS x FROM document_versions WHERE document_version_id = ? AND matter_id = ? AND quarantined_at IS NULL`, [doc, who.matterId])) throw new DomainError("not_found", "找不到这份材料", 404);
+  const quote = doc ? orNull(p.quote, 500) : null;
+  const [view] = quote ? toks(d, who.matterId, [quote]) : [null];
+  const r = submitFacts({ db: d.db, blobs: d.blobs, ...(d.tokens ? { tokens: d.tokens } : {}) }, { tenantId: d.tenantId, matterId: who.matterId, runId: null }, { facts: [{ statement, kind: "to_confirm", ...(on ? { occurred_on: on } : {}), ...(doc ? { document_version_id: doc } : {}), ...(view ? { quote: view } : {}) }] }) as { facts: { fact_id: string; anchor_status: string }[]; duplicates?: { duplicate_of: string }[]; rejected?: { reason: string }[] };
+  const dup = r.duplicates?.[0]?.duplicate_of;
+  if (dup) return { fact_id: dup, duplicate: true, located: null };
+  const f = r.facts[0];
+  if (!f) throw validation("这条事实里有认不出的代号，请改成原来的名称");
+  decideFact(d.db, who.matterId, who.userId, { fact_id: f.fact_id, decision: "confirm" });
+  return { fact_id: f.fact_id, duplicate: false, located: quote ? f.anchor_status === "located" : null };
 }
 
 // ─── AI 整理：证据对要件、对方对事实的态度 ───

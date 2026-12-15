@@ -6,7 +6,7 @@ when_to_use: 已排期开庭（或证据交换），事项里有起诉状、答�
 arguments: [hearing_on, side, focus_points, procedure]
 kwl:
   id: hearing-outline
-  version: 1.3.0
+  version: 1.3.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -14,6 +14,12 @@ kwl:
   tools_optional: [xlsx.render_table, law.search, law.get_article, citations.verify]
   outputs: [庭审提纲.docx, 举证质证顺序表.xlsx]
   source_lineage: [spec:v9.4第21批即将推出转正, skill:cross-exam-opinion@1.0.1（三性写法）, skill:agency-statement@1.1.0（焦点与依据）]
+  profile: draft
+  not_for: [庭后代理词, 提交法院的正式质证意见]
+  needs: [materials]
+  next: [agency-statement, cross-exam-opinion]
+  origin: original
+  license: 中软自有
 ---
 
 # 庭审提纲（内部工作稿）· 试用

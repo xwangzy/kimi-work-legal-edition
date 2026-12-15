@@ -5,7 +5,8 @@ import concurrent.futures, json, random, ssl, subprocess, sys, time, urllib.erro
 
 key = subprocess.run(["security", "find-generic-password", "-a", "kwl-demo", "-s", "kwl-demo-maas-key", "-w"], capture_output=True, text=True).stdout.strip()
 assert key, "钥匙串里没有密钥"
-base, MODEL = "https://maas.jointpilot.com/v1", "kimi-k3.1-pro"
+import os
+base, MODEL = "https://maas.jointpilot.com/v1", os.environ.get("PROBE_MODEL", "kimi-k3.1-pro")
 out_path, want = sys.argv[1], set(sys.argv[2:] or "12345")
 out = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "model": MODEL, "calls": []}
 

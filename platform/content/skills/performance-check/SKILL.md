@@ -6,7 +6,7 @@ when_to_use: 合同已签署并在履行中或已出现偏差，事项里有合�
 arguments: [side, as_of, focus, goal, latest]
 kwl:
   id: performance-check
-  version: 1.0.0
+  version: 1.0.1
   lines: [企业法务, 非诉, 诉讼仲裁]
   chain: contract
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [law.search, law.get_article]
   outputs: [合同履约体检意见.docx, 义务与期限台账.xlsx]
   source_lineage: [spec:V35第61批, research:R4-dispute-and-performance-risk]
+  profile: draft
+  not_for: [签约前审合同, 已经决定起诉]
+  next: [demand-letter, procedure-check, amount-calc]
+  origin: adapted
+  license: 清华大学智能法治研究院商业授权（结构改编，正文重写；见 THIRD_PARTY_LICENSES）
 ---
 
 # 合同履约体检 · 试用

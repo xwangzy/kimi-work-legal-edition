@@ -27,10 +27,11 @@ import { calcDeadline, PROCEDURAL_PERIOD_TYPES } from "./tools/deadline.ts";
 import { evidenceRulesCheck, EVIDENCE_KINDS } from "./tools/evidence-rules.ts";
 import { redactScan } from "./tools/redact.ts";
 import { materialsReadExcerpt } from "./tools/materials.ts";
-import { docxApplyRevisions, docxCompare, docxRenderReport, docxSanitize, redactApply } from "./tools/docx.ts";
+import { docxApplyRevisions, docxCompare, docxRenderReport, docxSanitize, normalizeTables, redactApply } from "./tools/docx.ts";
+import { dropParts, joinedSections, savePart, type PartNo, type PartSection } from "../services/draft-parts.ts";
 import { docxAmendRevision, docxRevise } from "./tools/revise.ts";
 import { docxEditDraft, sectionsOfDocx } from "./tools/edit-draft.ts";
-import { issueMarks, issuesGet, materialsDigest, issuesSubmit, noteMarks, type WorkDeps } from "./tools/issues.ts";
+import { issueMarks, issuesGet, materialsDigest, issuesSubmit, noteMarks, recordWriteBack, type WorkDeps } from "./tools/issues.ts";
 import { assertMaterialInScope, factsList, factsSubmit, materialsList, outlineGet, outlineSubmit, registerToolArtifact, rulesPropose, riskcardsList, riskcardsSubmit, tableFill, tableGet, xlsxEditCells, xlsxRenderTable } from "./tools/review.ts";
 import { assertOutlineSettled } from "../services/argument-outlines.ts";
 import { checkDeliverable, factRefNos, isInternalDocument, qualityScrubNote, scrubQualitySections, type DeliverableCheck, type DeliverableSection } from "../services/deliverable-check.ts";
@@ -745,13 +746,14 @@ export const TOOLS: readonly ToolDef[] = [
       "格数不符或超限时整份不生成并逐条说明，改正后重交。分析用的大表（争点矩阵、尽调清单等）仍用 xlsx.render_table 作附件。" +
       "每节可写 level 表示节标题层级（缺省 1）：按中文法律文书惯例，大节用 1（“一、”），大节下的小节用 2（“（一）”），再下一层用 3（“1.”）；小标题写成单独一节并标对层级，不要都写成 1 级。" +
       "返回的 quality_check 是交付前检查（工具用语或内部编号外露、正文夹杂英文、Markdown 符号、条款编号不连续、互引指向不存在的条款、大小写金额不一致、错误条号）：issues 不为空时用 docx.edit_draft 在这份文书上逐处改正（几秒完成），不要整份重新生成；确实不需要改的在最终答复里说明理由。" +
-      "生成前先在心里把全文写完、自查一遍再一次提交；生成后的局部修改一律用 docx.edit_draft。" +
+      "长文书按节交：正文预计超过约 1,500 字的，写好一两节就先交，part 写 first（律师马上能看到，不对会叫停），接着用同一个 title 只交后面的节，part 写 next，最后一次写 last，系统合成一份并做交付前检查；已经交过的节不要重交，要改的等合成后用 docx.edit_draft，整个思路要重来的 part 写 first 从头交。短文书不写 part，一次交完。生成后的局部修改一律用 docx.edit_draft。" +
       "律师要求“一页纸”的汇报用 layout: one_page（宋体五号、单倍行距），同时控制字数；" +
       "本任务有待律师确认的论点提纲（outline.submit）时拒绝生成，先等律师确认。",
     sideEffect: "write_draft",
     resource: "matter_work",
     // V18 首轮 B11：节标题层级 level（v5）
-    version: "6",
+    // V55 B2b：按节交付 part（v7）
+    version: "7",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -760,6 +762,7 @@ export const TOOLS: readonly ToolDef[] = [
         title: { type: "string" },
         // 第 58 批：one_page 为“一页纸”汇报的紧凑版式（宋体五号、单倍行距）
         layout: { type: "string", enum: ["standard", "one_page"] },
+        part: { type: "string", enum: ["first", "next", "last"] },
         sections: {
           type: "array",
           items: {
@@ -792,6 +795,16 @@ export const TOOLS: readonly ToolDef[] = [
       // 事实对照（V16 第 41 批）：内部文书正文引用了“事实 N”的，文末自动加一节对照表；对外文书不加，由交付前检查报出改成证据名称
       // 质量说明（第 42 批）：“通用辅助 · 未经本所质量验收”“草稿 · 待律师复核”不进任何交付文件——独立成段的由内核直接删掉，不靠助手自觉
       // V55 B2a：段首的〖回应 N〗标记记成段落与主张的对应；律师还没定的项由内核换成占位，不管助手写了什么
+      const rid = typeof ctx.claims.rid === "string" ? ctx.claims.rid : null;
+      const part = rid ? (p.part as PartNo | undefined) : undefined;
+      if (rid && part) {
+        const given = { title: String(p.title), sections: normalizeTables(p.sections) as PartSection[], ...(p.layout ? { layout: p.layout } : {}) };
+        if (part !== "last") {
+          const v = savePart(ctx.db, rid, String(ctx.claims.aid ?? ""), given, part);
+          return { saved_sections: v.sections.length, note: `已收到《${v.title}》前 ${v.sections.length} 节，律师现在就能看。接着用同一个 title 只交后面的节；写完的那次 part 写 last。` };
+        }
+        p = { ...p, sections: joinedSections(ctx.db, rid, given.title, part, given.sections) };
+      }
       const marks = issueMarks(ctx, p);
       if (marks) p = { ...p, sections: marks.sections };
       const scrubbed = Array.isArray(p.sections) ? scrubQualitySections(p.sections as DeliverableSection[]) : { sections: p.sections, removed: 0 };
@@ -807,6 +820,7 @@ export const TOOLS: readonly ToolDef[] = [
       const title = String(p.title ?? "文书").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "文书";
       const textChars = sectionChars(p.sections);
       const reg = registerToolArtifact(ctx, { kind: "agent_report", filename: `${title}.docx`, sha256: r.sha256, storage_uri: r.storage_uri, manifest: { tool: "docx.render_report", sections: Array.isArray(p.sections) ? p.sections.length : 0, tables: Array.isArray(p.sections) ? p.sections.filter((s: any) => s?.table).length : 0, text_chars: textChars, ...(facts?.section ? { fact_section: "auto" } : {}) } });
+      dropParts(ctx.db, ctx.claims.rid, String(p.title));
       const issue_marks = marks ? noteMarks(ctx, marks, reg.artifact_version_id, String(p.title ?? "")) : null;
       // 版本缩水检查（第 35 批）：同一任务里重出的同名文书比上一版明显变短，提示助手核对是否漏了内容
       const shrink = reg.reused ? null : shrinkCheck(ctx.db, ctx.claims.rid, "agent_report", reg.filename, reg.artifact_version_id, textChars);
@@ -1239,6 +1253,30 @@ export const TOOLS: readonly ToolDef[] = [
     version: "1",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
     invoke: (_p, ctx) => issuesGet(ctx),
+  },
+  {
+    name: "record.write_back",
+    title: "把本次的指示、依据与理由记回事项",
+    description:
+      "任务结束前调用一次，把这次任务里以后还要用的四样写回事项记录——以后在这个事项里起草、修改的任务只看得到事项记录，看不到这次会话。四样都必填，某一样没有就写空数组 []，不要编。" +
+      "instructions：律师对本案处理方式的要求（例如“维修迟延如实承认再解释”“不主动提时效”），lawyer_words 逐字抄律师在委托说明、填写、追问或作答里的原话，about 用几个字写明针对什么；只对这一次有效的格式、篇幅要求不写，材料里的话一律不能写。" +
+      "authorities：这次文书实际采用的依据，法条写 law 与 article（系统在法规库里核过才保存，并自动取原文），外部检索到的类案写 case_no。" +
+      "reasons：律师对对方第 no 项主张的回应说过理由、而争点页还没写理由的，lawyer_words 逐字抄。facts：这次新提交或新确认的事实编号（fact_id）。",
+    sideEffect: "write_draft",
+    resource: "matter_work",
+    version: "1",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["instructions", "authorities", "reasons", "facts"],
+      properties: {
+        instructions: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["lawyer_words"], properties: { lawyer_words: { type: "string" }, about: { type: "string" } } } },
+        authorities: { type: "array", maxItems: 40, items: { type: "object", additionalProperties: false, properties: { law: { type: "string" }, article: { type: "integer" }, case_no: { type: "string" } } } },
+        reasons: { type: "array", maxItems: 60, items: { type: "object", additionalProperties: false, required: ["no", "lawyer_words"], properties: { no: { type: "integer" }, lawyer_words: { type: "string" } } } },
+        facts: { type: "array", maxItems: 500, items: { type: "string" } },
+      },
+    },
+    invoke: (p, ctx) => recordWriteBack(ctx, p),
   },
   {
     name: "rules.propose",

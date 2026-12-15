@@ -85,3 +85,22 @@ export function matterBrief(deps: FlowDeps, matterId: string): string {
     ...sec("律师已采用的依据", activeAuthorities(deps, matterId).map((x, i) => `${i + 1}. ${x.name}${x.quote ? `：${x.quote.slice(0, 300)}` : ""}`)),
   ].join("\n");
 }
+
+/**
+ * 任务首条消息里的事项记录摘要（V55 §4.2）：诉讼文书链路的方法才带。只有争点与依据——立场、地域在事项口径里，本案指示随学习快照给。
+ * 没定的写“未定”：起草照旧按占位处理。没有内容时返回空串。
+ */
+export function recordBlock(deps: FlowDeps, matterId: string): string {
+  const issues = listIssues(deps, matterId);
+  const of = (t: IssueType): string[] => issues.filter((i) => i.type === t).map(issueLine);
+  const sec = (title: string, lines: readonly string[]): string[] => (lines.length > 0 ? [`${title}：`, ...lines] : []);
+  const proc = issues.filter((i) => i.type === "procedural" && i.choice !== "undecided").map(issueLine);
+  const body = [
+    ...sec("我方主张", of("ours")),
+    ...sec("对方主张与回应方式", of("opponent")),
+    ...sec("程序性事项（已定的）", proc),
+    ...sec("法庭归纳的争议焦点", of("court").map((l) => l.replace(/ —— 律师的决定.*$/, ""))),
+    ...sec("此前已采用的依据（用之前仍要核验现行效力）", activeAuthorities(deps, matterId).slice(0, 40).map((x, i) => `${i + 1}. ${x.name}`)),
+  ];
+  return body.length > 0 ? `【事项记录（此前任务与律师在争点页定下的；与材料不一致时以律师的决定为准）】\n${body.join("\n")}\n` : "";
+}

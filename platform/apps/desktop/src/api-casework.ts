@@ -338,7 +338,26 @@ async function saveVia<R extends { filename: string; saved?: boolean; data_base6
   return r;
 }
 
+/** 任务结束时写回的四样（停用了的不在内）。 */
+export interface RecordedView {
+  instructions: { id: string; text: string }[];
+  authorities: { id: string; name: string; quote: string | null; source: string | null }[];
+  reasons: { id: string; no: number; text: string; reason: string }[];
+  facts: number;
+}
+
+/** 起草按节交付：已经写好、还没合成文书的几节。 */
+export interface DraftPartsView {
+  title: string;
+  first_at: string;
+  at: string;
+  sections: { heading: string; level?: number; paragraphs: string[]; table?: { columns: string[]; rows: string[][] } }[];
+}
+
 export const casework = {
+  draftParts: (matterId: string, runId: string) => invoke<{ drafts: DraftPartsView[] }>("drafts.parts", { matter_id: matterId, run_id: runId }).then((r) => r.drafts),
+  saveDraftParts: (matterId: string, runId: string, title: string) => invoke<{ artifact_version_id: string; filename: string }>("drafts.parts_save", { matter_id: matterId, run_id: runId, title }),
+  recorded: (matterId: string, runId: string) => invoke<{ recorded: RecordedView | null }>("matter.recorded", { matter_id: matterId, run_id: runId }),
   record: (matterId: string) => invoke<MatterRecordView>("matter.record", { matter_id: matterId }),
   setInstruction: (matterId: string, p: { id?: string; text?: string; active?: boolean }) => invoke<MatterRecordView>("matter.instruction", { matter_id: matterId, ...p }),
   setAuthority: (matterId: string, p: { id?: string; name?: string; quote?: string; source?: string; active?: boolean }) => invoke<MatterRecordView>("matter.authority", { matter_id: matterId, ...p }),

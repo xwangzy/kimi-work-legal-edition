@@ -6,7 +6,7 @@ when_to_use: 企业上线或改版 App、小程序、网站、内部系统前审
 arguments: [scope, role, purpose, audience, as_of, cards]
 kwl:
   id: privacy-compliance
-  version: 1.0.1
+  version: 1.0.2
   lines: [企业法务, 非诉]
   chain: compliance
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [facts.list, law.search, riskcards.submit]
   outputs: [个人信息保护合规审查意见.docx, 合规义务对照表.xlsx, 风险卡（审查工作台，可选）]
   source_lineage: [spec:V35第61批, research:R4-internal-compliance]
+  profile: draft
+  not_for: [审查一般商事合同, 数据泄露后的诉讼文书]
+  next: [client-advice, contract-review]
+  origin: adapted
+  license: 清华大学智能法治研究院商业授权（结构改编，正文重写；见 THIRD_PARTY_LICENSES）
 ---
 
 # 个人信息保护合规审查 · 试用

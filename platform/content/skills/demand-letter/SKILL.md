@@ -6,7 +6,7 @@ when_to_use: 需要以律师事务所或当事人名义向对方、保证人或�
 arguments: [letter_type, deadline, issue]
 kwl:
   id: demand-letter
-  version: 1.4.0
+  version: 1.4.1
   lines: [诉讼仲裁, 非诉, 企业法务]
   chain: casefile
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [materials.list, materials.read_excerpt, law.search, law.get_article, xlsx.render_table, calc.deadline, calc.ledger, calc.interest]
   outputs: [律师函或催告函（草稿）.docx, 依据与发送前核对.xlsx（附件）]
   source_lineage: [demo:demand-letter, demo:scene-counsel-performance-notice@v1.0, spec:历史Demo评估与融合方案#3.2-9]
+  profile: draft
+  not_for: [起诉状, 给自己客户的法律意见, 合同修订说明]
+  next: [case-report]
+  origin: original
+  license: 中软自有
 ---
 
 # 律师函 / 催告函

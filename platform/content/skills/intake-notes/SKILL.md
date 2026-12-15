@@ -6,7 +6,7 @@ when_to_use: 有访谈或沟通记录（文字），或新案受理时需要知�
 arguments: [case_type, side, who]
 kwl:
   id: intake-notes
-  version: 1.4.2
+  version: 1.4.3
   lines: [诉讼仲裁, 非诉, 企业法务]
   chain: intake
   tier: beta
@@ -14,6 +14,11 @@ kwl:
   tools_optional: [xlsx.render_table, facts.submit, law.get_article, citations.verify, calc.deadline]
   outputs: [访谈纪要.docx, 材料收集清单.xlsx, 紧急期限与冲突待核清单.xlsx]
   source_lineage: [demo:meeting-notes, demo:scenes#materialsRequired, upstream:legal-agent-skills@83df6b13:lit-case-intake, spec:v9.4评审S1§6.1-11]
+  profile: draft
+  not_for: [材料已齐、要编目和时间线, 时效与管辖的正式核查]
+  next: [procedure-check, legal-research-memo]
+  origin: adapted
+  license: MIT（改编自 legal-agent-skills，许可与版权见 THIRD_PARTY_LICENSES）
 ---
 
 # 访谈纪要、材料收集清单与新案待核事项

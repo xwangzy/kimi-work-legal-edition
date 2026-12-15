@@ -6,7 +6,7 @@ when_to_use: 准备向人民法院起诉，事项里有案卷材料或事实时�
 arguments: [court, forum_basis, preserve]
 kwl:
   id: pleading-draft
-  version: 1.13.0
+  version: 1.13.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -15,6 +15,13 @@ kwl:
   tools_optional: [materials.read_excerpt, facts.submit, law.search, law.get_article, citations.verify, calc.deadline, calc.ledger, calc.interest, calc.court_fee, outline.submit, outline.get, xlsx.render_table, evidence.rules_check, research.start, research.result, research.record_table]
   outputs: [民事起诉状（草稿）.docx, 证据目录.xlsx（附件）, 提交前核对清单.xlsx（附件）, 外部检索记录.xlsx（可选：做了专业数据库检索时）]
   source_lineage: [demo:pleading@v1.3, demo:scene-civil-pleading@v1.0, spec:历史Demo评估与融合方案#3.2-7]
+  profile: draft
+  not_for: [仲裁申请书, 答辩状, 上诉状, 劳动仲裁申请]
+  needs: [facts]
+  writes: [instructions, authorities, reasons, facts]
+  next: [preservation-application, hearing-outline, case-report]
+  origin: original
+  license: 中软自有
 ---
 
 # 民事起诉状（受限文书）

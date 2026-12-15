@@ -6,7 +6,7 @@ when_to_use: 对方已提交证据目录与证据材料（事项中有），庭�
 arguments: [hearing_on, side, proof_deadline, extra, issues, originals]
 kwl:
   id: cross-exam-opinion
-  version: 1.5.0
+  version: 1.5.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -14,6 +14,13 @@ kwl:
   tools_optional: [issues.get, law.search, law.get_article, citations.verify, xlsx.render_table, evidence.rules_check]
   outputs: [质证意见（草稿）.docx, 质证意见表.xlsx（附件）]
   source_lineage: [spec:v9.3主文§5.3诉讼线文书, skill:issue-evidence-matrix@1.0.0（证据与要件对应）]
+  profile: draft
+  not_for: [整理我方证据目录, 庭后代理意见]
+  needs: [materials]
+  writes: [instructions, authorities, reasons, facts]
+  next: [hearing-outline, agency-statement]
+  origin: original
+  license: 中软自有
 ---
 
 # 质证意见（受限文书）

@@ -6,7 +6,7 @@ when_to_use: 生效法律文书确定的给付义务，对方未按期履行，�
 arguments: [effective_on, due_on, paid, preserved]
 kwl:
   id: enforcement-application
-  version: 1.7.0
+  version: 1.7.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -15,6 +15,12 @@ kwl:
   tools_optional: [facts.list, facts.submit, xlsx.render_table, calc.deadline, calc.ledger, calc.interest, calc.court_fee, law.search, law.get_article, citations.verify, outline.submit, outline.get]
   outputs: [强制执行申请书（草稿）.docx, 执行标的计算表.xlsx（附件）, 申请执行核对清单.xlsx（附件）]
   source_lineage: [spec:v9.4第21批即将推出转正, skill:amount-calc（分段计算与复算口径）]
+  profile: draft
+  not_for: [申请财产保全, 查询被执行人财产, 执行异议]
+  needs: [materials]
+  next: [case-report]
+  origin: original
+  license: 中软自有
 ---
 
 # 强制执行申请书（受限文书）· 试用

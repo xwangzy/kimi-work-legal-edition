@@ -6,7 +6,7 @@ when_to_use: 事项中已有案卷材料或“整理案卷”的成果（证据�
 arguments: [goal, side]
 kwl:
   id: case-analysis
-  version: 1.5.0
+  version: 1.5.1
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
@@ -14,6 +14,13 @@ kwl:
   tools_optional: [law.search, law.get_article, citations.verify, xlsx.render_table, calc.deadline, calc.litigation_budget]
   outputs: [案情分析备忘录（内部稿）.docx, 争点与风险表.xlsx（可选）]
   source_lineage: [spec:v9.3评审Z3§2.4与§8 P2#28, demo:scene-civil-strategy@v1.0#步骤1和3, skill:issue-evidence-matrix@1.0.1（要件与证据）]
+  profile: draft
+  not_for: [给客户看的汇报, 起草提交法院的文书, 只整理案卷]
+  needs: [materials]
+  writes: [instructions, authorities, reasons, facts]
+  next: [issue-evidence-matrix, pleading-draft, defense-draft, litigation-budget]
+  origin: original
+  license: 中软自有
 ---
 
 # 案情分析与诉讼策略（内部稿）

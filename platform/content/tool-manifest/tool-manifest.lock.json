@@ -150,16 +150,13 @@
     },
     {
       "name": "docx.render_report",
-      "version": "6",
+      "version": "7",
       "sideEffect": "write_draft",
       "resource": "matter_work",
       "purposes": [
-        "legal_analysis",
-        "drafting",
-        "legal_research",
-        "case_file"
+        "legal_analysis"
       ],
-      "schemaHash": "b9b95b9430445af105a1a5d66e03a7a36f63b8096ffbefebdce326a4ade19617"
+      "schemaHash": "54c932df242b71a3d41298080443c8ac779f43a763b12e7a873c5c7679472ecc"
     },
     {
       "name": "docx.revise",
@@ -536,6 +533,16 @@
         "legal_analysis"
       ],
       "schemaHash": "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa"
+    },
+    {
+      "name": "record.write_back",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis"
+      ],
+      "schemaHash": "b241c97431bf4cd66486c48cc0220a36b09633c06d792ba918868fde8630459f"
     },
     {
       "name": "materials.digest",

@@ -35,7 +35,7 @@ function rig(o: { access?: OfficeAccess; pdf?: { text: string; unreadablePages: 
 }
 
 test("没给开通、没取到本所设置、个人没确认告知：附件不收、任务不发，闸门一次都没被调用；中途被关掉的，修改轮也发不出", async () => {
-  for (const [access, want] of [[{ state: "closed", reason: "not_opened" }, "office_closed"], [{ state: "closed", reason: "unknown" }, "office_closed"], [{ state: "needs_notice" }, "office_notice"]] as const) {
+  for (const [access, want] of [[{ state: "closed", reason: "not_opened" }, "office_closed"], [{ state: "closed", reason: "not_listed" }, "office_closed"], [{ state: "closed", reason: "unknown" }, "office_closed"], [{ state: "needs_notice" }, "office_notice"]] as const) {
     const r = rig({ access });
     assert.equal(await code(r.jobs.stage({ path: r.file("a.txt", "年度总结") }, T.tid, T.uid)), want);
     assert.equal(await code(r.jobs.start({ mode: "ppt", prompt: "做一份年度总结" }, T.tid, T.uid)), want);

@@ -163,6 +163,7 @@ import { isLibrary, IS_LIBRARY_SQL } from "../services/library.ts";
 import { docTypeOf } from "../services/delivery-checks.ts";
 import { beginShortTask, endShortTask, type ShortTaskKind } from "../services/short-tasks.ts";
 import { lawRefsIn } from "../services/independent-review.ts";
+import { needsOf } from "../services/skill-needs.ts";
 import { matterBrief } from "../services/matter-record.ts";
 import { BundleStore } from "../services/material-bundle.ts";
 import { PREFILL_MAX_DOCS, clipDocs, prefillMessages, prefillableFields, verifyPrefill } from "../services/card-prefill.ts";
@@ -2771,10 +2772,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         );
         if (!prev || prev.matter_id !== matterId) throw notFound("上一次任务");
         // 第 78 批“接着做”（断点续跑）：卡住、超时、过期或中途失败的任务，可以在原会话上接着做（会话保留了已读的材料、已做的步骤与工作区里的半成品），
-        // 不从头重跑；只有律师明确点了“接着做”（resume: true）才放行，普通追问仍只能接在已完成的任务后面
-        const resumable = p?.resume === true && ["failed", "timed_out", "expired"].includes(prev.status);
+        // 不从头重跑；只有律师明确点了“接着做”（resume: true）才放行，普通追问仍只能接在已完成的任务后面。
+        // V55 B2b：起草到一半停下改方向（已取消的）同样接着原会话，助手记得前面读过、写过什么
+        const resumable = p?.resume === true && ["failed", "timed_out", "expired", "cancelled"].includes(prev.status);
         if (prev.scenario !== "a1.agent_task" || (p?.resume === true ? !resumable : !["succeeded", "partial"].includes(prev.status))) {
-          throw validation(p?.resume === true ? "只有卡住、超时或中途失败的任务可以接着做" : "只能在已完成的 Agent 任务上追问");
+          throw validation(p?.resume === true ? "只有停下的、卡住、超时或中途失败的任务可以接着做" : "只能在已完成的 Agent 任务上追问");
         }
         if (prev.created_by !== id.userId) throw forbidden("只能追问自己发起的任务");
         // 追问在原会话上继续：会话在发起上一轮的那台电脑上（第 74 批 FX4：在另一台电脑上发起的不在这里接着问）
@@ -4405,6 +4407,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         content_sha256: sk.contentSha256,
         skills: sk.skills.map((x) => ({ id: x.id, title: x.title, description: x.description, version: x.version, tier: x.tier, lines: x.lines })),
       };
+    },
+
+    /** V55 §4.2：这个方法在这个事项上还缺什么（开始面板上的一句）。 */
+    "skills.needs": (p, id) => {
+      const mid = String(p?.matter_id ?? "");
+      requireMatterAccess(db, mid, id);
+      const x = deps.skills?.ok ? deps.skills.skills.find((s) => s.id === String(p?.skill ?? "")) : undefined;
+      return { missing: needsOf(db, mid, x?.needs).filter((n) => !n.met).map((n) => ({ key: n.key, text: n.text })) };
     },
 
     // ─── 连接检测（第 52 批（IP 部署）；设置 → 备份与安全 → 检测连接）：给所内 IT 分清证书问题与断网 ───

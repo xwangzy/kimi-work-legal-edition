@@ -43,6 +43,7 @@ import { slimAgentPayload } from "./run-progress.ts";
 import { runCapabilities, runModeOf } from "../identity.ts";
 import { errFields, slog } from "@zr-legal/safe-log";
 import { runLineage } from "../services/artifact-lineage.ts";
+import { unfinishedDraft } from "../services/draft-parts.ts";
 import { LIVE_ARTIFACT, reviveSuperseded, supersedeEarlierAttempts } from "../services/attempt-supersede.ts";
 import { isMachineFinding, issueKey, machineFindings, MACHINE_FINDINGS_MAX, newIssuesSince, runAmountIssues } from "./amount-reconcile.ts";
 import { docFindings, introducedConflictLine, introducedConflicts, runDocIssues } from "./doc-reconcile.ts";
@@ -50,6 +51,10 @@ import { scrubLocalPaths } from "../services/reply-local-paths.ts";
 import { materialRepealedPromptLine, materialRepealedReviewLines } from "../services/material-repealed.ts";
 import { onDemandMaterialsOf } from "../services/material-reads.ts";
 import { runIsLocal } from "../services/run-ownership.ts";
+import { followUpChain, ledgerAnswers } from "../services/run-answers.ts";
+import { needsOf, needsPromptLine } from "../services/skill-needs.ts";
+import { WRITE_BACK_ASK, WRITE_BACK_LINE } from "../services/write-back.ts";
+export { followUpChain, ledgerAnswers };
 import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, introducedConflictSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
 import { noteTaskFinished, type ActivityContext } from "../services/activity-outbox.ts";
@@ -148,6 +153,8 @@ export interface ExecutorDeps {
    */
   independentReview?: boolean | undefined;
   /** V55 B1a：复核与修改轮收尾后，把意见落到文书段落上（成果页意见栏、签发页第一区）。 */
+  /** V55 §4.2：诉讼文书链路的任务首条消息里带的事项记录摘要（争点与决定、已采用的依据）。 */
+  recordBlock?: ((run: { matter_id: string; tenant_id: string }) => string) | undefined;
   onReviewed?: ((run: { run_id: string; matter_id: string; created_by: string; tenant_id: string }) => void) | undefined;
   /**
    * 第 77 批：本所已开通的专业数据库（控制面用量视图 research.sources 的缓存）：null = 不知道（没有控制面、还没取到、旧云端），
@@ -1340,28 +1347,6 @@ export function followUpAddedLine(names: readonly string[]): string {
   return `【本轮补充的材料】这一轮新增 ${names.length} 份，上一轮没有提供：${names.map((n) => `《${n}》`).join("、")}。回答前先读新增的材料；读后发现上一轮的结论要改的，直接改，并在答复里写明改了哪里、依据是哪份材料。`;
 }
 
-/**
- * 律师在这些任务里的作答与退回计划的意见（代号形态），按账本先后（第 55 批 K2）：取自镜像进 run_events 的
- * agent.question_answered / agent.approval_decided 载荷里的 answer_lines。纯查询。
- */
-export function ledgerAnswers(db: KernelDb, runIds: readonly string[]): string[] {
-  if (runIds.length === 0) return [];
-  const rows = db.all<{ payload: string }>(
-    `SELECT payload FROM run_events WHERE run_id IN (${runIds.map(() => "?").join(",")}) AND type IN ('agent.question_answered','agent.approval_decided') ORDER BY event_id`,
-    [...runIds],
-  );
-  const out: string[] = [];
-  for (const r of rows) {
-    let lines: unknown = null;
-    try {
-      lines = JSON.parse(r.payload)?.answer_lines;
-    } catch {
-      lines = null;
-    }
-    if (Array.isArray(lines)) for (const l of lines) if (typeof l === "string" && l) out.push(l);
-  }
-  return out;
-}
 
 /** 账本里的作答在前，内存里账本还没有的补在后（同一句只留一次）。纯函数。 */
 export function mergeAnswerLines(ledger: readonly string[], memory: readonly string[]): string[] {
@@ -1369,23 +1354,6 @@ export function mergeAnswerLines(ledger: readonly string[], memory: readonly str
   return [...ledger, ...memory.filter((l) => !seen.has(l) && (seen.add(l), true))];
 }
 
-/** 追问链上的各次任务，从最初那次到本次（沿 input_snapshot.followup_of 回溯；防环，至多 100 步）。不是追问时只有本次。 */
-export function followUpChain(db: KernelDb, runId: string): string[] {
-  const chain: string[] = [];
-  let cur: string | null = runId;
-  while (cur && chain.length < 100 && !chain.includes(cur)) {
-    chain.unshift(cur);
-    const raw: string | null | undefined = db.get<{ input_snapshot: string | null }>(`SELECT input_snapshot FROM runs WHERE run_id = ?`, [cur])?.input_snapshot;
-    let prev: unknown = null;
-    try {
-      prev = JSON.parse(raw ?? "{}")?.followup_of;
-    } catch {
-      prev = null;
-    }
-    cur = typeof prev === "string" && prev ? prev : null;
-  }
-  return chain;
-}
 
 /**
  * 追问链上此前各轮交出的、可以直接在上面改的文件（V18 第 43 批续五）：文书工具生成的 Word 草稿与表格工具生成的表格，每份取最新版。
@@ -1457,7 +1425,12 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   const ls = inputSnapshot(run)?.learned as LearnedSnapshot | undefined;
   const learnedBlock = ls && Array.isArray(ls.items) ? learnedPromptBlock(ls.items, ls.instructions ?? [], ls.method ?? null) : "";
   const paceLine = inputSnapshot(run)?.pace === "fast" ? PACE_FAST_LINE : "";
-  const prefsLine = `${learnedBlock}${paceLine}${prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null)}`;
+  // V55 §4.2：方法前言声明要写回的（诉讼文书链路），任务说明里加固定一句；结束时内核再核对一次
+  const writesBack = inputSnapshot(run)?.skill_writes === true;
+  const needs = inputSnapshot(run)?.skill_needs;
+  const needsLine = needsPromptLine(needsOf(db, run.matter_id, Array.isArray(needs) ? needs.map(String) : []));
+  const recordLine = writesBack ? (ctx.deps.recordBlock?.({ matter_id: run.matter_id, tenant_id: run.tenant_id }) ?? "") : "";
+  const prefsLine = `${learnedBlock}${recordLine}${paceLine}${writesBack ? WRITE_BACK_LINE : ""}${needsLine}${prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null)}`;
   // 本次做法（V18 首轮 A3）：与宿主收到的“先出计划”同一来源（runOptionsOf：问答档一律不出计划，未给按不出计划）
   const ro = inputSnapshot(run)?.run_options as { mode?: unknown; plan_first?: unknown } | undefined;
   const planFirst = ro?.mode !== "chat" && ro?.plan_first === true;
@@ -1489,7 +1462,9 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   const continueSession = typeof inputSnapshot(run)?.continue_session_id === "string" ? String(inputSnapshot(run).continue_session_id) : null;
   // 第 78 批“接着做”：上一轮卡住、超时或中途失败，在原会话上把没做完的做完（不是新的追问）
   const resuming = !!continueSession && inputSnapshot(run)?.resume === true;
-  const promptText = continueSession ? `${resuming ? `${AGENT_RESUME_LINE}\n` : ""}${learnedBlock}${agentFollowUpPrompt(goal, methodLine, materials.length > 0)}` : fullGoal;
+  // V55 B2b：律师停下来改方向的（上一轮是取消的），不是“从停下的地方继续”，而是按新的意思重写
+  const redirected = resuming && db.get<{ status: string }>(`SELECT status FROM runs WHERE run_id = ?`, [String(inputSnapshot(run)?.followup_of ?? "")])?.status === "cancelled";
+  const promptText = continueSession ? `${resuming ? `${redirected ? AGENT_REDIRECT_LINE : AGENT_RESUME_LINE}\n` : ""}${learnedBlock}${agentFollowUpPrompt(goal, methodLine, materials.length > 0)}` : fullGoal;
   // 追问补勾的材料（发起时由内核比对上一轮的勾选得出）：点名告诉模型哪几份是新增的，用快照里的文件名（与宿主列出的清单一致）
   const addedIds = new Set<string>(continueSession && Array.isArray(inputSnapshot(run)?.followup_added_document_version_ids) ? (inputSnapshot(run).followup_added_document_version_ids as string[]) : []);
   const addedLine = followUpAddedLine(materials.flatMap((m, i) => (addedIds.has(m.document_version_id) ? [snapshot[i]!.filename] : [])));
@@ -1763,6 +1738,8 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
     outcomeStatus === "succeeded" && !missing && !continueSession && wantsRedlineStage(skill, skillArgs)
       ? await runRedlineStage(ctx, run, runId, attemptId, identity, { snapshot, purpose, fx, wallMs })
       : { remaining: [] as string[], partial: false };
+  // 写回事项记录（V55 §4.2）：助手没主动写回的，接着原会话固定追问一次；放在复核之前，会话还在缓存时限内。不影响任务结果
+  if (outcomeStatus === "succeeded" && !missing && writesBack) await runWriteBackStage(ctx, run, runId, attemptId, identity, { snapshot, purpose, fx, wallMs });
   assertNoUnresolved();
   // 独立复核（V13 第 38 批）：主任务完整交出文书后才做。
   // 追问（V18 第 43 批续四，偏离 D-184）：原先追问一律不复核——但追问会重出主文书（补了材料的追问尤其如此），那一版就成了没人复核过的最新版。
@@ -1810,6 +1787,57 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   const finalStatus = outcomeStatus === "partial" || missing || redline.partial || reviewed.partial ? RunStatus.partial : RunStatus.succeeded;
   const finalRemaining = [...remaining, ...(missing ? [missing.note] : []), ...redline.remaining, ...reviewed.remaining, ...unwrittenRevisionLines(db, runId)];
   await ctx.step("settle", () => stepSettle(ctx, runId, attemptId, finalStatus, finalRemaining));
+}
+
+/** 写回那一步的工作时限：只调一次工具。 */
+export const WRITE_BACK_LIMIT_MS = 3 * 60_000;
+const WRITE_BACK_SEQ = { started: 9_070, outcome: 9_071 } as const;
+const wroteBack = (db: KernelDb, matterId: string, runId: string): boolean => !!db.get(`SELECT 1 AS x FROM work_records WHERE matter_id = ? AND kind = 'run.recorded' AND subject_id = ?`, [matterId, runId]);
+
+async function runWriteBackStage(ctx: Ctx, run: RunRow, runId: string, attemptId: string, identity: { tid: string; uid: string; mid: string; rid: string; aid: string; fence: number }, p: { snapshot: { filename: string; text: string }[]; purpose: string; fx: readonly string[]; wallMs: number }): Promise<void> {
+  const { db, agentClient } = ctx.deps;
+  await ctx.step("write_back", async () => {
+    if (wroteBack(db, run.matter_id, runId)) return true;
+    const done = (status: string, asked: boolean): true => {
+      appendEvent(ctx.deps, runId, attemptId, WRITE_BACK_SEQ.outcome, "record.outcome", { status: wroteBack(db, run.matter_id, runId) ? "recorded" : "missing", asked, ...(status ? { reason: status } : {}) });
+      return true;
+    };
+    const started = db.get<{ payload: string }>(`SELECT payload FROM run_events WHERE run_id = ? AND type = 'agent.started' ORDER BY event_id DESC LIMIT 1`, [runId]);
+    let sid: unknown = null;
+    try {
+      sid = started ? JSON.parse(started.payload)?.session_id : null;
+    } catch {
+      sid = null;
+    }
+    if (typeof sid !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sid)) return done("no_session", false);
+    // 内核自己写的固定文字
+    ctx.deps.vouchKnownOnly?.(runId, WRITE_BACK_ASK);
+    let taskId: string;
+    try {
+      taskId = await agentClient.start(identity, { goal: WRITE_BACK_ASK, materials: p.snapshot, timeout_ms: WRITE_BACK_LIMIT_MS, wall_ms: p.wallMs, purpose: p.purpose, fx: p.fx, continue_session_id: sid, plan_first: false, task_suffix: "record", ...taskModelArgs(ctx.deps, runId) });
+    } catch {
+      return done("start_failed", true);
+    }
+    appendEvent(ctx.deps, runId, attemptId, WRITE_BACK_SEQ.started, "record.asked", { agent_task_id: taskId });
+    const until = Date.now() + WRITE_BACK_LIMIT_MS + 30_000;
+    let cursor = 0;
+    let ended = false;
+    try {
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (getRun(db, runId).status === RunStatus.cancelled) throw new RunCancelled();
+        const pr = await agentClient.poll(identity, taskId, cursor);
+        cursor = pr.next_cursor;
+        if (pr.status !== "starting" && pr.status !== "running") {
+          ended = true;
+          return done(pr.status === "succeeded" ? "" : String(pr.status), true);
+        }
+      }
+      return done("timed_out", true);
+    } finally {
+      if (!ended) await agentClient.cancel(identity, taskId, "write back ended").catch(() => undefined);
+    }
+  });
 }
 
 /**
@@ -3084,6 +3112,8 @@ export function primaryDeliverableMissing(db: KernelDb, runId: string, primaryOu
     const got = [...new Set(words)].slice(0, 3).map((f) => `《${f.replace(/\.docx$/i, "")}》`).join("");
     return { primary, cause: "only_attachments", note: `没有交出《${primary}》：助手只交了附件（${got}）。可以在本任务里“追问”，让助手补出文书` };
   }
+  const half = unfinishedDraft(db, runId);
+  if (half) return { primary, cause: "draft_unfinished", note: `《${primary}》没有写完：只写出了前 ${half.sections.length} 节。可以在本任务里“追问”，让助手接着写完，也可以把已写好的先存成草稿` };
   const state = outlineState(db, runId);
   const cause = state === "pending" ? "outline_pending" : state === "missing" ? "outline_missing" : "no_word_output";
   const why =
@@ -3127,6 +3157,8 @@ export const AGENT_WALL_MS = 8 * 60 * 60_000;
  * 正常在跑也会超过 40 分钟；固定时限只会把它截断。失控改由三道兜住：停滞判定（下面）、总时长 8 小时、每单工具调用上限与额度预占。
  * 本机配置 ZR_AGENT_WORK_LIMIT_MS 仍可设固定时限（律所策略、用例）。
  */
+/** 停下改方向（V55 B2b）：按律师新的意思重写；已读过的材料不重读，分节交过的从头交。 */
+const AGENT_REDIRECT_LINE = "【停下改方向】上一轮写到一半，律师看了已写好的部分后停下，要求按下面的意思改。已经读过的材料不用重读；文书从头按新的意思写（分节交的，第一次 part 写 first，此前交过的作废）；律师没提到的要求照上一轮。";
 /**
  * “接着做”交给助手的话（第 78 批，断点续跑）：会话里已有上一轮读过的材料、工作清单与工作区里的半成品；不从头重做，
  * 已交出且可用的文件在其上继续（用 docx.edit_draft / xlsx.edit_cells），最后照原任务交出主交付物与最终答复。

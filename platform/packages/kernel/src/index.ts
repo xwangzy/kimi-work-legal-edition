@@ -59,6 +59,7 @@ import { createLegalWorkflow, expireOrphanedAgentWaits } from "./executor/execut
 import { createKapAgentClient, type KapAgentClient, type KapMatterPolicy } from "./executor/kap-agent-client.ts";
 import type { AgentClient } from "./executor/agent-client.ts";
 import { materialTextOf } from "./services/material-text.ts";
+import { recordBlock } from "./services/matter-record.ts";
 import { recordReviewerRequests } from "./services/reviewer-requests.ts";
 import type { WorkDeps } from "./tools/tools/issues.ts";
 import type { Reader } from "./services/analysis.ts";
@@ -1200,7 +1201,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     if (!workDepsRef.fn) throw new DomainError("provider_unavailable", "内核还没有准备好，请稍后重试", 503);
     return workDepsRef.fn(tenantId);
   };
-  const workflowDeps = { onReviewed: (run: { run_id: string; matter_id: string; created_by: string; tenant_id: string }) => void db.tx(() => recordReviewerRequests(workDeps(run.tenant_id), run)), db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentStallMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, prodbSources: () => prodb.connectedSources(), reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
+  const workflowDeps = { recordBlock: (run: { matter_id: string; tenant_id: string }) => recordBlock(workDeps(run.tenant_id), run.matter_id), onReviewed: (run: { run_id: string; matter_id: string; created_by: string; tenant_id: string }) => void db.tx(() => recordReviewerRequests(workDeps(run.tenant_id), run)), db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentStallMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, prodbSources: () => prodb.connectedSources(), reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
   queue.register("legalRun", createLegalWorkflow(workflowDeps));
 
   const ocrModelPaths = {
@@ -1807,7 +1808,9 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       if (controlPlane && !(!!acct && (!lockOwner || accountMeta?.workspace_kind === "personal"))) {
         const g = governanceBody(db, tid);
         if (!g || !(Date.parse(g.expires_at) > Date.now())) return { state: "closed", reason: "unknown" };
-        return g.office.enabled && (g.office.members === null || g.office.members.includes(uid)) ? { state: "open" } : { state: "closed", reason: "not_opened" };
+        // 团队整个没开通，与开通了但没给这个人开，是两件事：前者找管理员开通，后者请管理员把他加进名单
+        if (!g.office.enabled) return { state: "closed", reason: "not_opened" };
+        return g.office.members === null || g.office.members.includes(uid) ? { state: "open" } : { state: "closed", reason: "not_listed" };
       }
       return db.get(`SELECT 1 AS x FROM office_notice_acks WHERE tenant_id = ? AND user_id = ? AND version = ?`, [tid, uid, OFFICE_NOTICE_VERSION]) ? { state: "open" } : { state: "needs_notice" };
     },

@@ -5,6 +5,7 @@
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-analysis-secret-0123456789abcdef";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { projectDocx } from "@zr-legal/docx-engine";
 import { makeKernel, waitRun, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { newMatter, until } from "./v55-helpers.ts";
@@ -248,4 +249,38 @@ test("规则本身：切块、解析、案件类型与争点对应、百分比�
   for (const t of ["三成新设备", "违约金为日万分之五", "构成违约"]) assert.equal(ODDS_RE.test(t), false, t);
   for (const p of Object.values(PACKS)) for (const c of p!.claims) for (const e of c.elements) assert.ok(e.basis && e.usual && e.text, `${c.key}.${e.key}`);
   assert.ok(Object.values(PACKS).every((p) => p!.reviewed_by === null), "没有外部律师书面审定前如实为空");
+});
+
+test("按法庭焦点归拢：律师归的才算、焦点删掉就不算、建议只比文字；敏感事项如实带出", { timeout: 60_000 }, async () => {
+  const { M, opp, ours } = await withIssues();
+  for (const text of ["剩余货款的数额是多少", "第一批货物有没有验收"]) await k.inv("issues.set", { matter_id: M, type: "court", text });
+  let v = await k.inv("analysis.view", { matter_id: M });
+  const court = v.issues.filter((i: any) => i.type === "court").map((i: any) => i.issue_id);
+  assert.deepEqual([v.focus, v.focus_guess], [{}, { [opp]: court[0] }], "只给对得上的一项建议，不替律师归");
+  assert.deepEqual([v.case.sensitive, v.case.firm_default], [false, false]);
+  v = await k.inv("analysis.focus", { matter_id: M, issue_id: opp, focus: [court[0], court[1], "没有的"] });
+  v = await k.inv("analysis.focus", { matter_id: M, issue_id: ours, focus: [court[0]] });
+  assert.deepEqual(v.focus, { [opp]: court, [ours]: [court[0]] });
+  await k.inv("issues.remove", { matter_id: M, issue_id: court[0] });
+  v = await k.inv("analysis.view", { matter_id: M });
+  assert.deepEqual(v.focus, { [opp]: [court[1]] });
+  await assert.rejects(k.inv("analysis.focus", { matter_id: M, issue_id: court[1], focus: [] }), /找不到/);
+});
+
+test("律师自己加事实：算已确认、原句在材料里核对、重复的不再加；质证意见表只排已有内容，没写的标待定", { timeout: 60_000 }, async () => {
+  const { M, docs } = await withIssues();
+  let v = await k.inv("analysis.fact_add", { matter_id: M, statement: "柏青禾付清第一批货款", occurred_on: "2024-06-01", document_version_id: docs[1], quote: "2024年6月1日付款一百二十万元" });
+  assert.deepEqual([v.added.duplicate, v.added.located], [false, true]);
+  const f = (await k.inv("facts.list", { matter_id: M })).facts.find((x: any) => x.fact_id === v.added.fact_id);
+  assert.deepEqual([f.status, f.occurred_on, f.statement], ["confirmed", "2024-06-01", "柏青禾付清第一批货款"]);
+  v = await k.inv("analysis.fact_add", { matter_id: M, statement: "柏青禾付清第一批货款", occurred_on: "2024-06-01" });
+  assert.equal(v.added.duplicate, true);
+  await assert.rejects(k.inv("analysis.fact_add", { matter_id: M, statement: "日期乱写", occurred_on: "6月1日" }), /日期写成/);
+  await assert.rejects(k.inv("analysis.cross_sheet", { matter_id: M }), /还没有要质证的证据/);
+  await k.inv("analysis.evidence", { matter_id: M, document_version_id: docs[0], party: "theirs", listed: true, purpose: "证明已经交付", cross: { authenticity: { choice: "accept" }, relevance: { choice: "dispute", note: "送的是另一份合同的货" } } });
+  const r = await k.inv("analysis.cross_sheet", { matter_id: M });
+  assert.equal(r.filename, "质证意见表.docx");
+  const html = projectDocx(k.kernel.blobs.read(k.kernel.db.get<any>(`SELECT storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r.artifact_version_id]).storage_uri)).blocks.map((b) => b.text).join("\n");
+  for (const t of ["证明已经交付", "不认可：送的是另一份合同的货", "【待定】", "还有没写的意见"]) assert.ok(html.includes(t), t);
+  assert.equal(html.includes("回单"), false, "没勾要质证的不进表");
 });

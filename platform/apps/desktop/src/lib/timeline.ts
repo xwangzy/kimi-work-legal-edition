@@ -95,6 +95,7 @@ const PRIMARY_MISSING_CAUSES: Record<string, string> = {
   no_word_output: "助手只交了表格或文字说明，可以在本任务里追问补出文书",
   no_sheet_output: "助手只交了文字说明，可以在本任务里追问补出表格",
   // V16 F6：内核新增的原因码
+  draft_unfinished: "文书只写出了前几节、没有写完，可以在本任务里追问让助手接着写，也可以先存成草稿",
   only_attachments: "助手只交了附件，没有交出主文书，可以在本任务里追问补出",
 };
 
