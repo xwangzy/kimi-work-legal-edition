@@ -1562,6 +1562,13 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   if (hasEvents && !hasTodayCheckpoint) checkpointDaily();
   const dailyTimer = setInterval(checkpointDaily, 24 * 3600 * 1000);
   dailyTimer.unref();
+  // 成果页（V55 B1b）：空闲 10 分钟的编辑会话合成一个版本
+  const draftIdleTimer = setInterval(() => {
+    void Promise.resolve()
+      .then(() => api["drafts.commit_idle"]!({}, identity))
+      .catch((e) => slog.event("KERNEL_DRAFT_COMMIT_FAILED", errFields(e)));
+  }, 60_000);
+  draftIdleTimer.unref();
   // 主线程卡顿记录（第 79 批 D-399）：内核主线程忙约 40 秒时闸门授权超时、子进程心跳中断，进行中的任务失败却查不到原因；
   // 每秒一拍，晚到 5 秒以上记一条 KERNEL_LOOP_STALL（只有毫秒数），供诊断导出定位
   let loopTickAt = Date.now();
@@ -2175,6 +2182,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       await gate.close().catch(() => {});
       clearInterval(dailyTimer);
       clearInterval(loopStallTimer);
+      clearInterval(draftIdleTimer);
       if (syncTimer) clearInterval(syncTimer);
       if (sessionCheckTimer) clearInterval(sessionCheckTimer);
       if (handoverTimer) clearInterval(handoverTimer);

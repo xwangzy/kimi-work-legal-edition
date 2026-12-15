@@ -35,7 +35,7 @@ test("对外版修订作者名：有署名用署名；没署名时对外版用�
   assert.equal((await inv("doc_style.get")).firm_name, null);
   await inv("doc_style.set", { redline_author: "王律师" });
   assert.equal(redlineAuthorOf(kernel.db, tid, "external", "某某律师事务所"), "王律师");
-  assert.equal(redlineAuthorOf(kernel.db, tid, "internal", "某某律师事务所"), "王律师");
+  assert.equal(redlineAuthorOf(kernel.db, tid, "internal", "某某律师事务所"), null, "内部修订稿固定署 AI，不跟着署名设置走（V55 §3.5）");
   await inv("doc_style.set", { redline_author: "" });
 });
 

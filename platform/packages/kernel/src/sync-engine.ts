@@ -47,6 +47,7 @@ import {
 import { importTokenRows, markTokensExported, resetTokenExport, TOKEN_ALWAYS_TABLES, TOKEN_KEY_TABLE, TOKEN_ROW_TABLE, PARTY_TABLE, tokenExportRows } from "./egress/matter-token-sync.ts";
 import { importShareBasisRows, SHARE_BASIS_TABLE, shareBasisExportRows } from "./services/share-basis.ts";
 import { REVIEW_SYNC_TABLES, applyReviewRow, collectReviewRows, reconcileArtifactStatus } from "./services/review-flow.ts";
+import { WORK_RECORD_TABLE, applyWorkRecord, collectWorkRecords } from "./services/work-records.ts";
 import { FACT_TABLE, factExportRows, factsBackfilled, importFactRows, markFactsBackfilled, resetFactBackfill } from "./services/fact-sync.ts";
 import {
   MATERIAL_REMOVAL_TABLE,
@@ -256,6 +257,8 @@ function collectRows(deps: SyncDeps, matterId: string, deviceId: string, lamport
   for (const r of db.all(`SELECT * FROM im_bindings WHERE tenant_id = ?`, [tenantId])) push("im_bindings", `${(r as any).platform}|${(r as any).im_user_id}`, r as Record<string, unknown>);
   // 第 74 批（D-327、F-5）：复核事件、对外发出登记（元数据）、引用确认、论点确认、材料用途——规则见 services/review-flow.ts
   collectReviewRows(db, matterId, w, push);
+  // V55：意见、段落与主张的对应、争点、期限、待办指派、签发逐条确认等事项记录（设备签名、只追加）——规则见 services/work-records.ts
+  collectWorkRecords(db, matterId, w, push);
   // 第 76 批（U-8）：律师移除材料的记录——同事电脑收到后按本机移除同一处理（services/material-removal.ts）；
   // 只发本机成员做的移除（R4-04：收下的同事的移除不转发，否则收方看到的是“别人替他移除”）
   for (const r of materialRemovalExportRows(db, matterId, w, deps.keyctx.device.cert.memberId)) push(MATERIAL_REMOVAL_TABLE, String(r.document_version_id), r);
@@ -688,6 +691,7 @@ function applyRow(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult
   }
   if (table === "artifact_versions") return applyArtifact(deps, r, ctx);
   // 第 74 批（D-327、F-5）：复核签发与材料用途的几张表（核验与合并规则在 services/review-flow.ts）
+  if (table === WORK_RECORD_TABLE) return applyWorkRecord(deps, r, { matterId: ctx.matterId, warnings: ctx.warnings });
   if (REVIEW_SYNC_TABLES.has(table)) return applyReviewRow(deps, r, { matterId: ctx.matterId, segMember: ctx.segMember ?? null, warnings: ctx.warnings });
   // 成员行由 applyMemberRows 按因果顺序整批处理（第四轮复核 S11A-35/S11B-35）
   if (table === "matter_members") return false;

@@ -159,6 +159,14 @@ export function newlyRepeatedSentences(before: readonly string[], after: readonl
   return out;
 }
 
+function parseDraftInfo(manifest: string | null): { form?: string } | null {
+  try {
+    return (JSON.parse(manifest ?? "{}") as { draft?: { form?: string } }).draft ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown; patches?: unknown; dry_run?: unknown }) {
   const mid = ctx.claims.mid;
   if (!mid) throw new DomainError("forbidden", "令牌未绑定事项", 403);
@@ -184,6 +192,9 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
   if (!EDITABLE_TOOLS.has(manifestTool(art.manifest))) {
     throw new DomainError("validation", "这份文书不是 docx.render_report 生成的（例如修改对照表由 docx.revise 按原件生成）：不能用本工具改；要改修订内容，在原件上用 docx.revise 补交", 422);
   }
+  // V55：律师在成果页直接改过的版本是真名原文、带着还没处理的修订。本工具会接受全部修订再改写，等于替律师把待确认的修改都点了接受
+  if ((parseDraftInfo(art.manifest)?.form ?? "") === "original")
+    throw new DomainError("validation", "律师已经在成果页直接修改过这份文书，里面有要他逐处确认的修订，不能用本工具改写。在答复里逐条写明建议改哪一段、改成什么，由律师在成果页点“让 AI 改”", 422, { reason: "lawyer_edited" });
   const raw = Array.isArray(p.patches) ? (p.patches as EditPatchInput[]) : [];
   if (raw.length === 0) throw new DomainError("validation", "patches 至少一条", 422);
   if (raw.length > EDIT_DRAFT_MAX_PATCHES) throw new DomainError("validation", `一次最多 ${EDIT_DRAFT_MAX_PATCHES} 处修改；改动更多时说明这份文书要重写，用 docx.render_report 重新生成`, 422);

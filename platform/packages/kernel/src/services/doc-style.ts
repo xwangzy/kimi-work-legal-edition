@@ -134,7 +134,10 @@ export function setDocTemplate(db: KernelDb, tenantId: string, name: string | nu
   return { sha256: sha };
 }
 
-/** 修订稿用的作者名：这台电脑设置的修订署名；没设时对外版用本所名称（10-23 拍板），内部版返回 null（调用方用缺省）。 */
+/**
+ * 修订稿用的作者名。内部版一律返回 null：修改由谁写的要看得出来，AI 的修改固定署 AI（V55 §3.5），不跟着署名设置走；
+ * 对外版用这台电脑设置的修订署名，没设时用本所名称（10-23 拍板）。
+ */
 export function redlineAuthorOf(db: KernelDb, tenantId: string, audience: "external" | "internal" = "internal", firmName: string | null = null): string | null {
-  return rowOf(db, tenantId)?.redline_author ?? (audience === "external" ? firmName : null);
+  return audience === "external" ? (rowOf(db, tenantId)?.redline_author ?? firmName) : null;
 }

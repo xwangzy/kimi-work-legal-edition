@@ -131,6 +131,8 @@ export const EVENTS = {
   // 第 74 批 FX4：foreign = 本机库里状态未结束、但是同事电脑上发起的任务条数（不恢复，只读）
   KERNEL_RUNS_RECOVERED: { level: "warn", fields: { count: "int", parked: "bool", "foreign?": "int" } },
   KERNEL_CHECKPOINT_FAILED: { level: "warn", fields: { ...ERR } },
+  KERNEL_EDIT_RUN_FAILED: { level: "warn", fields: { ...ERR } },
+  KERNEL_DRAFT_COMMIT_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_SYNC_TIMER_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_REMINDER_TICK_FAILED: { level: "warn", fields: { ...ERR } },
   // 第 74 批 FX9（M6）：同步后检查“等你复核 / 被退回”通知失败（只记错误码，不记成果与人名）

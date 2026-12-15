@@ -196,7 +196,7 @@ test("我的写作偏好：读写、清空；拦下像案号、金额、证件�
   assert.equal(tk.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM user_writing_prefs`)!.n, 0, "全空即删除");
 });
 
-test("修订署名：这台电脑设置的作者名写进 Word 修订；不设用缺省；超长拒绝；旧调用不清掉", async () => {
+test("修订署名只用于对外版：工作台出的内部修订稿一律写“律师审定”，不跟着设置走；超长拒绝；旧调用不清掉", async () => {
   const { inv } = tk;
   const { matter } = await inv("matters.create", { title: "署名", stance: "买方", consent_status: "agreed" });
   const m = matter.matter_id;
@@ -206,14 +206,14 @@ test("修订署名：这台电脑设置的作者名写进 Word 修订；不设�
   const card = (await inv("riskcards.list", { matter_id: m })).cards[0];
   await inv("riskcards.decide", { matter_id: m, card_id: card.card_id, decision: "accept" });
   const authorOf = async () => {
-    const red = await inv("riskcards.redline", { matter_id: m, document_version_id: doc.document_version_id, audience: "external" });
+    const red = await inv("riskcards.redline", { matter_id: m, document_version_id: doc.document_version_id });
     assert.equal(red.status, "applied", JSON.stringify(red));
     const xml = readZipText(Buffer.from((await inv("artifacts.download", { artifact_version_id: red.artifact_version_id, restore: false })).data_base64, "base64"), "word/document.xml")!;
     return /<w:ins [^>]*w:author="([^"]+)"/.exec(xml)?.[1];
   };
   assert.equal(await authorOf(), "律师审定（Kimi Work 辅助起草）");
   assert.equal((await inv("doc_style.set", { letterhead: "auto", redline_author: "某某律师事务所 王律师" })).redline_author, "某某律师事务所 王律师");
-  assert.equal(await authorOf(), "某某律师事务所 王律师");
+  assert.equal(await authorOf(), "律师审定（Kimi Work 辅助起草）");
   // 没带 redline_author 的旧调用不清掉
   assert.equal((await inv("doc_style.set", { letterhead: "auto" })).redline_author, "某某律师事务所 王律师");
   await assert.rejects(inv("doc_style.set", { redline_author: "字".repeat(31) }), /至多 30 字/);

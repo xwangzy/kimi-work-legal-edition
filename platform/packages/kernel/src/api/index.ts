@@ -9,7 +9,7 @@ import { accountErrorText, accountFailure, controlPlaneErrorText, CP_RULE_REJECT
 import { fetchRegistrationMeta, loginBody, smsPhoneInput, smsSendResult } from "../services/onboarding.ts";
 import { diagnoseView } from "../services/cloud-connection.ts";
 import { materialIdsRead, materialsCheckOf } from "../services/material-reads.ts";
-import { followUpChain } from "../executor/executor.ts";
+import { followUpChain, reviewLawLines } from "../executor/executor.ts";
 import { BUILTIN_MODEL_IDS, catalogProblemText, catalogReasonText, ModelCatalogService, type ModelScope } from "../services/model-catalog.ts";
 import { saveModelPref, selectedModelOf } from "../services/model-prefs.ts";
 import { launchCheck, QUOTA_VIEW_MAX_AGE_MS, type LaunchHint } from "../services/launch-check.ts";
@@ -132,7 +132,11 @@ import { placeholdersOf } from "../services/placeholders.ts";
 import { artifactCitationBlock, artifactText, checkArtifactCitations, CITATIONS_CASES_CHECK_KEY, uncheckedCitations, withDecisions, type ArtifactCitationCheck, type CitationDecision } from "../services/artifact-citations.ts";
 import { rankTitles, type TitleCandidate } from "../services/title-search.ts";
 import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.ts";
-import { createMatterFolderApi, folderViewOf } from "../services/matter-folder.ts";
+import { createMatterFolderApi, folderViewOf, materialSnippets, searchMaterials } from "../services/matter-folder.ts";
+import { createDocPageApi } from "../services/doc-page-api.ts";
+import { recoverEditRuns, type EditRunDeps } from "../services/edit-run.ts";
+import { lawRefsIn } from "../services/independent-review.ts";
+import { matterBrief } from "../services/matter-record.ts";
 import { BundleStore } from "../services/material-bundle.ts";
 import { PREFILL_MAX_DOCS, clipDocs, prefillMessages, prefillableFields, verifyPrefill } from "../services/card-prefill.ts";
 
@@ -1029,6 +1033,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return litId;
   }
 
+  recoverEditRuns({ db });
   const api: Record<string, Handler> = {
     // ─── 事项（§15.2 matters.create/update） ───
     "matters.create": async (body, id) => {
@@ -1908,6 +1913,17 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         throw e;
       }
     },
+
+    // 成果页（V55 B1a/B1b）：drafts.* / requests.* / suggestions.*
+    ...createDocPageApi({
+      depsOf: (id) => pageDeps(id),
+      requireArtifact: (aid, id) => requireArtifact(db, aid, id),
+      requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
+      nameOf: (u, t) => personNameOf(u, t),
+      isMember: (mid, u) => !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [mid, u]),
+      modelBlock: (mid) => modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid])),
+      audit: (id, action, objectId, detail) => audit(db, id, action, "artifact", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
+    }),
 
     // 案卷文件夹（第 48 批）：materials.link_folder / sync_folder / unlink_folder / search——每份文件照常走 materials.import
     ...createMatterFolderApi({
@@ -7926,6 +7942,40 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   function chainDeps(id: Identity): { db: KernelDb; keyctx: KernelKeyContext; tenantId: string } {
     return { db, keyctx, tenantId: id.tenantId };
   }
+  /** 成果页与 AI 修改任务（V55 B1b）共用的依赖。 */
+  function pageDeps(id: Identity): EditRunDeps {
+    return {
+      ...chainDeps(id),
+      blobs,
+      restore: tokens ? (mid, text) => tokens!.restore(mid, text) : null,
+      memberName: (u) => realNameOf(u, id.tenantId) ?? displayNameOf(u, null),
+      broker,
+      ...(tokens ? { learn: (mid: string, texts: readonly string[]) => void tokens!.tokenizeAll(mid, [...texts]) } : {}),
+      tokenize: (mid, texts, knownOnly) => (tokens ? tokens.tokenizeAll(mid, [...texts], { knownOnly: knownOnly === true }).map((r) => r.text) : [...texts]),
+      brief: (mid) => matterBrief(chainDeps(id), mid),
+      searchMaterials: (art, q) => {
+        const snap = parseJson<{ document_version_ids?: unknown }>(art.run_id ? (db.get<{ input_snapshot: string | null }>(`SELECT input_snapshot FROM runs WHERE run_id = ?`, [art.run_id])?.input_snapshot ?? null) : null, {});
+        const only = Array.isArray(snap.document_version_ids) && snap.document_version_ids.length > 0 ? new Set(snap.document_version_ids.map(String)) : null;
+        return searchMaterials(db, art.matter_id, q)
+          .hits.filter((h) => !only || only.has(h.document_version_id))
+          .slice(0, 8)
+          .flatMap((h) => materialSnippets(db, h.document_version_id, q).map((snippet) => ({ filename: h.filename, snippet })))
+          .slice(0, 12);
+      },
+      lawText: (texts, mid) => reviewLawLines(lawdb, lawRefsIn(texts), asOfOf(mid)),
+      matterRow: (mid) => db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid]),
+      route: (t, u) => {
+        const saved = selectedModelOf(db, t, u, "task");
+        return saved && catalog.check(saved, "task").ok ? saved : catalog.defaultFor("task");
+      },
+      audit: (_u, action, objectId, detail) => audit(db, id, action, "artifact", objectId, sha256Hex(detail), keyctx),
+      onError: (e) => slog.event("KERNEL_EDIT_RUN_FAILED", errFields(e)),
+    };
+  }
+  const asOfOf = (mid: string): string => {
+    const k = parseJson<{ analysis_as_of?: unknown }>(db.get<{ key_dates: string | null }>(`SELECT key_dates FROM matters WHERE matter_id = ?`, [mid])?.key_dates ?? null, {});
+    return typeof k.analysis_as_of === "string" && /^\d{4}-\d{2}-\d{2}$/.test(k.analysis_as_of) ? k.analysis_as_of : localToday();
+  };
   function syncDepsOf(id: Identity): SyncDeps {
     const sr = deps.shareRelay;
     return { db, blobs, keyctx, tenantId: id.tenantId, legacyMemberRows: config.legacyMemberRows, ...(sr ? { relayControl: { foreign: (mid: string) => sr.foreignController(mid), controller: (mid: string) => sr.controllerOf(mid) } } : {}) };

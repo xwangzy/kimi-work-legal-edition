@@ -158,11 +158,11 @@ export function DocStyle() {
             </span>
           </div>
 
-          {/* 修订署名（v9.4 第 22 批，C1 #4）：Word 修订里显示的作者名；对外版修订稿发出前请再看一遍 */}
+          {/* 修订署名（v9.4 第 22 批，C1 #4）：Word 修订里显示的作者名；只用于对外版；内部版里 AI 的修改固定署 AI（V55） */}
           <span className="sg-k sg-top">修订署名</span>
           <div className="sg-v">
             <input value={draft.redline_author ?? ""} maxLength={30} placeholder="律师审定（Kimi Work 辅助起草）" onChange={(e) => set({ redline_author: e.target.value || null })} aria-label="修订署名" />
-            <span className="sg-help">{draft.redline_author ? "对方打开修订稿时看到的作者名，导出对外版和内部修订稿都用它。" : v?.firm_name ? `对方打开修订稿时看到的作者名。不填：对外版写本所名称“${v.firm_name}”，内部版写框里的默认文字。` : "对方打开修订稿时看到的作者名，不填用框里的默认文字。"}</span>
+            <span className="sg-help">{draft.redline_author ? "对方打开对外版修订稿时看到的作者名。" : v?.firm_name ? `不填时，对方打开对外版修订稿看到的作者名是“${v.firm_name}”。` : "不填时，对外版修订稿用默认署名。"}内部修订稿里，AI 的修改始终署 AI。</span>
           </div>
         </div>
         <div className="settings-actions">

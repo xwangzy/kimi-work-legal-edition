@@ -143,14 +143,14 @@ export function writeReviewEvent(
 }
 
 /** 设备证书核验（律所根签发、设备编号与成员对得上）。 */
-function certOk(deps: FlowDeps, certJson: unknown, deviceId: string, member: string): DeviceCertificate | null {
+export function certOk(deps: FlowDeps, certJson: unknown, deviceId: string, member: string): DeviceCertificate | null {
   const c = parseJson<DeviceCertificate>(certJson);
   if (!c || c.deviceId !== deviceId || c.memberId !== member) return null;
   return verifyCertSignature(c, deps.keyctx.firm.rootPublicKeyPem) ? c : null;
 }
 
 /** 签名时刻之前设备已被吊销 → 不算。 */
-function revokedBefore(db: KernelDb, deviceId: string, at: string): boolean {
+export function revokedBefore(db: KernelDb, deviceId: string, at: string): boolean {
   const r = revokedAtOf(db, deviceId);
   return !!r && Date.parse(r) <= Date.parse(at);
 }
@@ -226,13 +226,13 @@ export function verifyDeliveryRow(deps: FlowDeps, row: Record<string, unknown>):
   return { ok: true, p };
 }
 
-type Verdict = "ok" | "pending" | { invalid: string };
+export type Verdict = "ok" | "pending" | { invalid: string };
 
 /**
  * 作者在签名时刻的资格：有链的按签名里的链头（因果过去）判断；作者此刻已不具备资格、且决定他现在角色的链上事件写于签名之前 → 不算。
  * 没有链的团队事项（未锚定的旧事项）按本机成员行。
  */
-function authorized(deps: FlowDeps, matterId: string, view: ChainView | null, user: string, heads: readonly string[] | null, at: string, allowed: ReadonlySet<string>): Verdict {
+export function authorized(deps: FlowDeps, matterId: string, view: ChainView | null, user: string, heads: readonly string[] | null, at: string, allowed: ReadonlySet<string>): Verdict {
   if (!view) {
     const role = deps.db.get<{ matter_role: string }>(`SELECT matter_role FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, user])?.matter_role ?? null;
     return role && allowed.has(role) ? "ok" : { invalid: `role:${role ?? "none"}` };

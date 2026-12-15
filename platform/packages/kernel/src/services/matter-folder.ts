@@ -394,6 +394,22 @@ export function snippetAround(text: string, at: number, len: number, pad = 40): 
   return `${start > 0 ? "…" : ""}${text.slice(start, end).replace(/\s+/g, " ").trim()}${end < text.length ? "…" : ""}`;
 }
 
+/** 一份材料里命中词附近的原文（每份至多 3 处、每处约 240 字），修改任务查证用。 */
+export function materialSnippets(db: KernelDb, documentVersionId: string, q: unknown): string[] {
+  const terms = searchTerms(q);
+  const text = db.get<{ content: string }>(`SELECT pt.content FROM parse_versions pv JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id WHERE pv.document_version_id = ? ORDER BY pv.created_at DESC, pv.rowid DESC LIMIT 1`, [documentVersionId])?.content ?? "";
+  const out: string[] = [];
+  let end = -1;
+  for (const m of terms.length > 0 ? text.matchAll(new RegExp(terms.map(escapeRe).join("|"), "giu")) : []) {
+    if (m.index! < end) continue;
+    const from = Math.max(0, m.index! - 80);
+    end = Math.min(text.length, m.index! + 160);
+    out.push(text.slice(from, end).replace(/\s+/g, " ").trim());
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
 export function searchMaterials(db: KernelDb, matterId: string, q: unknown): { terms: string[]; hits: MaterialSearchHit[]; truncated: boolean } {
   const terms = searchTerms(q);
   if (terms.length === 0) return { terms, hits: [], truncated: false };

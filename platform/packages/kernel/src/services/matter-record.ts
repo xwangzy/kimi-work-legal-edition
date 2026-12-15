@@ -1,0 +1,79 @@
+/**
+ * 事项记录摘要（V55 §5.1、§4.2）：争点与决定、本案指示、采用的依据——由 work_records 折叠出当前值，
+ * 给起草任务、修改任务、签发检查共用一份，不各自再拼一遍。
+ */
+import type { KernelDb } from "../db.ts";
+import type { FlowDeps } from "./review-flow.ts";
+import { listRecords, latestBySubject, type IssueType } from "./work-records.ts";
+
+export interface IssueView {
+  issue_id: string;
+  type: IssueType;
+  /** 该类里的第几项（从 1 起，律师可以调顺序） */
+  order: number;
+  text: string;
+  proc_key: string | null;
+  quote: string | null;
+  document_version_id: string | null;
+  last_point: string | null;
+  /** 列出它的理由（AI 给的一句话） */
+  reason: string | null;
+  author: string;
+  at: string;
+  choice: string;
+  scope: string | null;
+  decision_reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+}
+
+export function listIssues(deps: FlowDeps, matterId: string): IssueView[] {
+  const recs = listRecords(deps, matterId, ["issue.set", "issue.decide", "issue.remove"]);
+  const m = new Map<string, IssueView>();
+  for (const r of recs) {
+    const cur = m.get(r.subject_id);
+    if (r.kind === "issue.set") {
+      const b = r.body;
+      m.set(r.subject_id, { issue_id: r.subject_id, type: b.type, order: b.order, text: b.text, proc_key: b.proc_key ?? null, quote: b.quote ?? null, document_version_id: b.document_version_id ?? null, last_point: b.last_point ?? null, reason: b.reason ?? null, author: cur?.author ?? r.author, at: cur?.at ?? r.at, choice: cur?.choice ?? "undecided", scope: cur?.scope ?? null, decision_reason: cur?.decision_reason ?? null, decided_by: cur?.decided_by ?? null, decided_at: cur?.decided_at ?? null });
+    } else if (r.kind === "issue.remove") m.delete(r.subject_id);
+    else if (cur) Object.assign(cur, { choice: r.body.choice, scope: r.body.scope ?? null, decision_reason: r.body.reason ?? null, decided_by: r.author, decided_at: r.at });
+  }
+  return [...m.values()].sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order || a.at.localeCompare(b.at));
+}
+
+export const CHOICE_LABEL: Readonly<Record<string, string>> = { lead: "主张", backup: "备位主张", drop: "不主张", admit: "承认", deny: "否认", partial: "部分承认", unknown: "不知道，待核实", raise: "提出", waive: "不提出", later: "稍后决定", undecided: "未定" };
+
+export const activeInstructions = (deps: FlowDeps, matterId: string): { id: string; text: string; author: string; at: string }[] =>
+  [...latestBySubject(listRecords(deps, matterId, ["instruction.set"])).values()].filter((r) => r.body.active).map((r) => ({ id: r.subject_id, text: r.body.text, author: r.author, at: r.at }));
+
+export const activeAuthorities = (deps: FlowDeps, matterId: string): { id: string; name: string; quote: string | null; source: string | null; author: string; at: string }[] =>
+  [...latestBySubject(listRecords(deps, matterId, ["authority.set"])).values()].filter((r) => r.body.active).map((r) => ({ id: r.subject_id, name: r.body.name, quote: r.body.quote ?? null, source: r.body.source ?? null, author: r.author, at: r.at }));
+
+const row = (db: KernelDb, mid: string) =>
+  db.get<{ client_name: string | null; counterparty: string | null; stance: string; jurisdiction: string; key_dates: string | null; stage: string | null; event_date: string | null; region: string | null }>(`SELECT client_name, counterparty, stance, jurisdiction, key_dates, stage, event_date, region FROM matters WHERE matter_id = ?`, [mid]);
+
+/** 一项争点在给模型的文字里怎么写：没定的写“未定”，模型不得替律师决定。 */
+export function issueLine(i: IssueView): string {
+  const d = `${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `（范围：${i.scope}）` : ""}${i.decision_reason ? `，理由：${i.decision_reason}` : ""}`;
+  return `${i.order}. ${i.text} —— 律师的决定：${d}`;
+}
+
+/** 给模型的事项背景（原文形态；出站前由调用方换代号）。没有任何内容的小节不写。 */
+export function matterBrief(deps: FlowDeps, matterId: string): string {
+  const m = row(deps.db, matterId);
+  if (!m) return "";
+  const issues = listIssues(deps, matterId);
+  const of = (t: IssueType): string[] => issues.filter((i) => i.type === t).map(issueLine);
+  const sec = (title: string, lines: readonly string[]): string[] => (lines.length > 0 ? [`${title}：`, ...lines] : []);
+  return [
+    ...(m.client_name ? [`我方当事人：${m.client_name}`] : []),
+    ...(m.counterparty ? [`对方当事人：${m.counterparty}`] : []),
+    `我方立场：${m.stance}；法域：${m.jurisdiction}${m.stage ? `；程序阶段：${m.stage}` : ""}${m.region ? `；管辖地：${m.region}` : ""}`,
+    ...sec("我方主张", of("ours")),
+    ...sec("对方主张与回应方式", of("opponent")),
+    ...sec("程序性事项", of("procedural")),
+    ...sec("法庭归纳的争议焦点", of("court").map((l) => l.replace(/ —— 律师的决定.*$/, ""))),
+    ...sec("律师对本案的指示", activeInstructions(deps, matterId).map((x, i) => `${i + 1}. ${x.text}`)),
+    ...sec("律师已采用的依据", activeAuthorities(deps, matterId).map((x, i) => `${i + 1}. ${x.name}${x.quote ? `：${x.quote.slice(0, 300)}` : ""}`)),
+  ].join("\n");
+}

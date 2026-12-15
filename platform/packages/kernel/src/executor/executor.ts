@@ -2275,7 +2275,7 @@ function rulesReviewTarget(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: stri
 }
 
 /** 法条原文一节（分析截止日格式不对时按今天取版本；查库出错不影响复核，只是不附原文）。 */
-function reviewLawLines(lawdb: Lawdb, refs: ReturnType<typeof lawRefsIn>, asOf: string): string[] {
+export function reviewLawLines(lawdb: Lawdb, refs: ReturnType<typeof lawRefsIn>, asOf: string): string[] {
   if (refs.length === 0) return [];
   try {
     return lawExcerptLines(lawdb, refs, /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : localToday());

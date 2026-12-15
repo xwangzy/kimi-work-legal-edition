@@ -1,0 +1,292 @@
+/**
+ * 事项记录（V55 §5.1、§7.1；偏离登记 D-410）：意见与意见状态、段落与主张的对应、争点与决定、期限与第二人确认、待办指派、本案指示、
+ * 采用的依据、修改处置、签发人逐条确认、对外版导出——都写成只追加、设备签名的记录，当前状态由记录折叠得出。
+ *
+ * 为什么共用一张表：这些对象要的是同一件事——谁、在哪台电脑、什么时候、说了什么，以后改主意就再写一条。现有同步对只追加表“有则忽略”，
+ * 把状态做成列就传不到同事电脑（复核流程 review-flow.ts 已经这样做过一遍）。每类对象各写一套签名、核验、资格、同步规则，七套里总有一套会漏。
+ *
+ * - 编号即载荷摘要；载荷带作者写它时本机成员链的链头，资格按链上的因果过去判断（与复核事件同一套规则）。
+ * - 同一对象（subject）的记录按（序号，时刻，编号）排先后；序号 = 本机见过的最大序号 + 1，比上一条有效记录大出 1000 以上的不计入。
+ * - held：外部回稿里的批注在导入者确认前只留在本机，不随同步发出（06 §5.3）。
+ */
+import { createHash } from "node:crypto";
+import { DomainError } from "@zr-legal/domain";
+import { canonicalJson, verifyBytes } from "@zr-legal/keys";
+import type { SyncRow } from "@zr-legal/sync";
+import type { KernelDb } from "../db.ts";
+import { chainView, hasChain } from "../member-log.ts";
+import { authorized, certOk, fromFuture, headsNow, revokedBefore, REVIEW_SEQ_MAX, REVIEW_SEQ_STEP_MAX, SIGN_ROLES, WRITE_ROLES, type FlowDeps } from "./review-flow.ts";
+
+export const WORK_RECORD_V = "kwl-work-record/1";
+export const WORK_RECORD_TABLE = "work_records";
+/** 一条记录的载荷上限：段落对应一次写整份稿子，按长文书留足；其余远到不了。 */
+export const WORK_RECORD_MAX_BYTES = 512 * 1024;
+
+type Check = (b: any) => string | null;
+const str = (v: unknown, max: number, min = 1): boolean => typeof v === "string" && v.length >= min && v.length <= max;
+const optStr = (v: unknown, max: number): boolean => v === undefined || v === null || str(v, max, 0);
+const oneOf = (v: unknown, xs: readonly unknown[]): boolean => xs.includes(v);
+const dateStr = (v: unknown): boolean => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v);
+const strs = (v: unknown, n: number, max: number): boolean => Array.isArray(v) && v.length <= n && v.every((x) => str(x, max));
+
+export const REQUEST_SOURCES = ["member", "reviewer", "word_comment", "external"] as const;
+export type RequestSource = (typeof REQUEST_SOURCES)[number];
+/** 外部批注的初始状态是“待采纳”（pending_adoption），律师点过才成为 open。 */
+export const REQUEST_STATUSES = ["open", "pending_adoption", "done", "declined"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+
+export const ISSUE_TYPES = ["ours", "opponent", "procedural", "court"] as const;
+export type IssueType = (typeof ISSUE_TYPES)[number];
+export const ISSUE_CHOICES: Readonly<Record<IssueType, readonly string[]>> = {
+  ours: ["lead", "backup", "drop", "undecided"],
+  opponent: ["admit", "deny", "partial", "unknown", "undecided"],
+  procedural: ["raise", "waive", "later", "undecided"],
+  court: ["undecided"],
+};
+
+/** 每类记录：谁能写、载荷长什么样。新增一类在这里登记，其余（签名、核验、同步、删除）不用再写。 */
+const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check }>> = {
+  // ── 意见（04 §5.1 revision_requests / revision_request_events）
+  "request.add": {
+    roles: WRITE_ROLES,
+    check: (b) =>
+      !str(b.artifact_version_id, 80) ? "artifact" : !str(b.text, 4000) ? "text" : !oneOf(b.source, REQUEST_SOURCES) ? "source" : !strs(b.blocks, 200, 80) ? "blocks" : !optStr(b.raised_by, 80) || !optStr(b.raised_name, 80) || !optStr(b.quote, 500) || !optStr(b.category, 40) ? "fields" : null,
+  },
+  "request.status": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.status, REQUEST_STATUSES) ? "status" : !optStr(b.note, 500) || !optStr(b.artifact_version_id, 80) ? "fields" : null) },
+  // 意见落在哪几段（会话里新加的段落合成版本后换键、导入后重新对应）
+  "request.anchor": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) ? "artifact" : strs(b.blocks, 200, 80) ? null : "blocks") },
+  // ── 段落与主张的对应（block_issue_refs）；subject = 成果版本
+  "block_refs.set": {
+    roles: WRITE_ROLES,
+    check: (b) =>
+      !Number.isSafeInteger(b.rule) ? "rule" : !Array.isArray(b.refs) || b.refs.length > 5000 ? "refs" : b.refs.every((r: any) => str(r?.key, 80) && strs(r?.issues, 60, 80) && oneOf(r?.source, ["placeholder", "inherited", "lawyer", "model", "unmatched"])) ? null : "refs",
+  },
+  // ── 争点、对方主张、程序性事项、法庭归纳焦点
+  "issue.set": {
+    roles: WRITE_ROLES,
+    check: (b) => (!oneOf(b.type, ISSUE_TYPES) ? "type" : !str(b.text, 2000) ? "text" : !Number.isSafeInteger(b.order) ? "order" : !optStr(b.proc_key, 60) || !optStr(b.quote, 1000) || !optStr(b.document_version_id, 80) || !optStr(b.last_point, 60) || !optStr(b.reason, 1000) ? "fields" : null),
+  },
+  "issue.decide": {
+    roles: WRITE_ROLES,
+    check: (b) => (!oneOf(b.choice, ["lead", "backup", "drop", "admit", "deny", "partial", "unknown", "raise", "waive", "later", "undecided"]) ? "choice" : !optStr(b.scope, 1000) || !optStr(b.reason, 1000) ? "fields" : null),
+  },
+  "issue.remove": { roles: WRITE_ROLES, check: (b) => (optStr(b.reason, 500) ? null : "reason") },
+  // 对方文书逐段对照：subject = 文书版本；rows 里每段对到哪几项主张，或标“无需回应”
+  "opponent_map.set": {
+    roles: WRITE_ROLES,
+    check: (b) => (!Array.isArray(b.rows) || b.rows.length > 3000 ? "rows" : b.rows.every((r: any) => Number.isSafeInteger(r?.i) && str(r?.hash, 64) && strs(r?.issues, 60, 80) && typeof r?.skip === "boolean") ? null : "rows"),
+  },
+  // ── 期限（04 §3.6）
+  "deadline.set": {
+    roles: WRITE_ROLES,
+    check: (b) =>
+      !str(b.name, 200) ? "name" : !oneOf(b.category, ["service", "stated", "standing"]) ? "category" : b.due !== null && !dateStr(b.due) ? "due" : b.trigger_date !== undefined && b.trigger_date !== null && !dateStr(b.trigger_date) ? "trigger_date" : !optStr(b.rule_kind, 60) || !optStr(b.basis, 1000) || !optStr(b.owner, 80) || !optStr(b.source_document, 80) || !optStr(b.served_to, 200) || !optStr(b.served_how, 60) || !optStr(b.proc_key, 60) ? "fields" : null,
+  },
+  "deadline.check": { roles: WRITE_ROLES, check: (b) => (!dateStr(b.trigger_date) ? "trigger_date" : !str(b.rule_kind, 60) ? "rule_kind" : b.due !== null && !dateStr(b.due) ? "due" : !str(b.checked_record, 80) ? "record" : typeof b.match !== "boolean" ? "match" : null) },
+  "deadline.close": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.status, ["done", "void", "open"]) ? "status" : optStr(b.note, 500) ? null : "note") },
+  // ── 待办指派（R-43）
+  "todo.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 500) ? "text" : b.due !== undefined && b.due !== null && !dateStr(b.due) ? "due" : !optStr(b.owner, 80) || !oneOf(b.status, ["open", "done", "void"]) ? "fields" : null) },
+  // ── 本案指示、采用的依据
+  "instruction.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 1000) ? "text" : typeof b.active !== "boolean" ? "active" : null) },
+  "authority.set": { roles: WRITE_ROLES, check: (b) => (!str(b.name, 300) ? "name" : !optStr(b.quote, 4000) || !optStr(b.source, 60) || typeof b.active !== "boolean" ? "fields" : null) },
+  // ── 修改处置：subject = 处置时的基准版本。接受之后文件里看不出这处曾是谁写的，另存一份（04 §3.5“修改的来源分四类并记录”）
+  "change.disposed": {
+    roles: WRITE_ROLES,
+    check: (b) => (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 2000 ? "items" : b.items.every((x: any) => str(x?.block, 80) && oneOf(x?.action, ["accept", "reject"]) && oneOf(x?.origin, ["self", "member", "ai", "external"]) && str(x?.author, 200, 0) && str(x?.before, 4000, 0) && str(x?.after, 4000, 0)) ? null : "items"),
+  },
+  // 团队里“按人全部接受”等批量动作也逐条进 items；AI 建议的去留：
+  "suggestion.add": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) || !str(b.block, 80) || !str(b.op, 20) || !optStr(b.text, 8000) || !optStr(b.reason, 1000) || !str(b.base_hash, 64) ? "fields" : null) },
+  "suggestion.close": { roles: WRITE_ROLES, check: (b) => (oneOf(b.status, ["used", "declined", "expired"]) ? null : "status") },
+  // ── 签发页（06 §5.7）：subject = 成果版本。只有能签发的人能逐条确认
+  "signoff.confirm": { roles: SIGN_ROLES, check: (b) => (!str(b.item, 200) ? "item" : !str(b.state, 64) ? "state" : !oneOf(b.action, ["confirm", "return", "clear", "recheck"]) ? "action" : optStr(b.note, 500) ? null : "note") },
+  // 核对性的事起草人可以先做：误拦、带理由放行的理由、独立复核意见的处置
+  "check.mark": { roles: WRITE_ROLES, check: (b) => (!str(b.item, 200) ? "item" : !str(b.state, 64) ? "state" : !oneOf(b.action, ["false_positive", "explained", "fixed", "declined", "compared", "clear"]) ? "action" : optStr(b.note, 500) ? null : "note") },
+  // ── 对外版导出：记下基准与两种形态，供“与上次导出的对外版比较”
+  "export.external": { roles: WRITE_ROLES, check: (b) => (!str(b.sha256, 64) || !oneOf(b.form, ["clean", "redline"]) || !str(b.filename, 300) || !optStr(b.baseline, 80) ? "fields" : null) },
+};
+
+export const WORK_KINDS: readonly string[] = Object.keys(KINDS);
+
+export interface WorkRecordPayload {
+  v: typeof WORK_RECORD_V;
+  tenant: string;
+  matter_id: string;
+  kind: string;
+  subject_id: string;
+  author: string;
+  author_device: string;
+  seq: number;
+  at: string;
+  heads: string[];
+  body: Record<string, any>;
+}
+
+export interface WorkRecord<B = any> {
+  record_id: string;
+  kind: string;
+  subject_id: string;
+  author: string;
+  author_device: string;
+  seq: number;
+  at: string;
+  held: boolean;
+  body: B;
+}
+
+const sha256Hex = (s: string): string => createHash("sha256").update(s).digest("hex");
+const sigBytes = (id: string): Uint8Array => new TextEncoder().encode(`${WORK_RECORD_V}\n${id}`);
+
+interface Row {
+  record_id: string;
+  matter_id: string;
+  kind: string;
+  subject_id: string;
+  author_id: string;
+  author_device: string;
+  seq: number;
+  at: string;
+  payload: string;
+  signature: string;
+  author_cert: string;
+  held: number;
+}
+
+/**
+ * 一个事项里计入的记录，按先后排好。资格不通过的（写的人当时不是能写的成员、链事件还没到齐）不返回。
+ * 入库时已核过签名，这里只看资格——成员变动之后同一条记录的结论可能变。
+ */
+export function listRecords<B = any>(deps: FlowDeps, matterId: string, kinds: readonly string[], subjectId?: string): WorkRecord<B>[] {
+  const rows = deps.db.all<Row>(
+    `SELECT * FROM work_records WHERE matter_id = ? AND kind IN (${kinds.map(() => "?").join(",")})${subjectId !== undefined ? " AND subject_id = ?" : ""} ORDER BY seq, at, record_id`,
+    [matterId, ...kinds, ...(subjectId !== undefined ? [subjectId] : [])],
+  );
+  if (rows.length === 0) return [];
+  const view = hasChain(deps.db, matterId) ? chainView(deps, matterId) : null;
+  const verdicts = new Map<string, boolean>();
+  const top = new Map<string, number>();
+  const out: WorkRecord<B>[] = [];
+  for (const r of rows) {
+    const p = JSON.parse(r.payload) as WorkRecordPayload;
+    const roles = KINDS[r.kind]?.roles;
+    if (!roles) continue;
+    const key = `${r.author_id}|${roles === SIGN_ROLES ? "s" : "w"}|${p.heads.join(",")}|${r.at}`;
+    let ok = verdicts.get(key);
+    if (ok === undefined) {
+      ok = authorized(deps, matterId, view, r.author_id, view && p.heads.length > 0 ? p.heads : null, r.at, roles) === "ok";
+      verdicts.set(key, ok);
+    }
+    if (!ok) continue;
+    // 序号跳得过远的不计入：有人把序号顶到上限也冻结不了一个对象
+    const sk = `${r.kind.split(".")[0]}|${r.subject_id}`;
+    const last = top.get(sk) ?? 0;
+    if (r.seq > last + REVIEW_SEQ_STEP_MAX) continue;
+    top.set(sk, Math.max(last, r.seq));
+    out.push({ record_id: r.record_id, kind: r.kind, subject_id: r.subject_id, author: r.author_id, author_device: r.author_device, seq: r.seq, at: r.at, held: r.held === 1, body: p.body as B });
+  }
+  return out;
+}
+
+/** 每个对象最后一条（同一 kind）。 */
+export function latestBySubject<B = any>(records: readonly WorkRecord<B>[]): Map<string, WorkRecord<B>> {
+  const m = new Map<string, WorkRecord<B>>();
+  for (const r of records) m.set(r.subject_id, r);
+  return m;
+}
+
+/** 同一类对象（request.* 共用序号）的下一条序号。 */
+function nextSeq(deps: FlowDeps, matterId: string, kind: string, subjectId: string): number {
+  const family = WORK_KINDS.filter((k) => k.split(".")[0] === kind.split(".")[0]);
+  return listRecords(deps, matterId, family, subjectId).reduce((m, r) => Math.max(m, r.seq), 0) + 1;
+}
+
+export function checkBody(kind: string, body: unknown): string | null {
+  const k = KINDS[kind];
+  if (!k) return "kind";
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
+  return k.check(body);
+}
+
+/** 写一条记录（本机设备签名）；调用方在事务里、已核过权限。 */
+export function writeRecord(deps: FlowDeps, r: { matterId: string; kind: string; subjectId: string; author: string; body: Record<string, unknown>; held?: boolean }): WorkRecord {
+  const bad = checkBody(r.kind, r.body);
+  if (bad) throw new DomainError("validation", `这条记录不完整（${r.kind}：${bad}）`, 400);
+  const p: WorkRecordPayload = {
+    v: WORK_RECORD_V,
+    tenant: deps.tenantId,
+    matter_id: r.matterId,
+    kind: r.kind,
+    subject_id: r.subjectId,
+    author: r.author,
+    author_device: deps.keyctx.device.deviceId,
+    seq: nextSeq(deps, r.matterId, r.kind, r.subjectId),
+    at: new Date().toISOString(),
+    heads: headsNow(deps, r.matterId),
+    body: JSON.parse(JSON.stringify(r.body)) as Record<string, any>,
+  };
+  const payload = canonicalJson(p);
+  if (Buffer.byteLength(payload) > WORK_RECORD_MAX_BYTES) throw new DomainError("validation", "这条记录太长了", 413);
+  const id = sha256Hex(payload);
+  deps.db.run(
+    `INSERT INTO work_records (record_id, tenant_id, matter_id, kind, subject_id, author_id, author_device, seq, at, payload, signature, author_cert, held, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [id, p.tenant, p.matter_id, p.kind, p.subject_id, p.author, p.author_device, p.seq, p.at, payload, deps.keyctx.device.signer.signSync(sigBytes(id)), JSON.stringify(deps.keyctx.device.cert), r.held ? 1 : 0, p.at],
+  );
+  return { record_id: id, kind: p.kind, subject_id: p.subject_id, author: p.author, author_device: p.author_device, seq: p.seq, at: p.at, held: r.held === true, body: p.body };
+}
+
+/** 结构、编号、证书与签名（不看资格；资格依赖成员链，读的时候再判）。 */
+export function verifyRecordRow(deps: FlowDeps, row: Record<string, unknown>): { ok: true; p: WorkRecordPayload } | { ok: false; why: string } {
+  if (typeof row.payload !== "string" || Buffer.byteLength(row.payload) > WORK_RECORD_MAX_BYTES) return { ok: false, why: "payload" };
+  let p: WorkRecordPayload;
+  try {
+    p = JSON.parse(row.payload) as WorkRecordPayload;
+  } catch {
+    return { ok: false, why: "payload" };
+  }
+  if (p?.v !== WORK_RECORD_V) return { ok: false, why: "payload" };
+  if (p.tenant !== deps.tenantId) return { ok: false, why: "tenant" };
+  if (canonicalJson(p) !== row.payload || sha256Hex(row.payload) !== row.record_id) return { ok: false, why: "record_id" };
+  if (!Number.isSafeInteger(p.seq) || p.seq < 1 || p.seq > REVIEW_SEQ_MAX || !Array.isArray(p.heads) || p.heads.length > 64 || !Number.isFinite(Date.parse(p.at)) || !str(p.subject_id, 200)) return { ok: false, why: "shape" };
+  const bad = checkBody(p.kind, p.body);
+  if (bad) return { ok: false, why: `body:${bad}` };
+  const cols: [string, unknown][] = [["tenant_id", p.tenant], ["matter_id", p.matter_id], ["kind", p.kind], ["subject_id", p.subject_id], ["author_id", p.author], ["author_device", p.author_device], ["seq", p.seq], ["at", p.at]];
+  if (cols.some(([c, v]) => row[c] !== v)) return { ok: false, why: "columns" };
+  const cert = certOk(deps, row.author_cert, p.author_device, p.author);
+  if (!cert) return { ok: false, why: "cert" };
+  if (typeof row.signature !== "string" || !verifyBytes(cert.signPublicKeyPem, sigBytes(String(row.record_id)), row.signature)) return { ok: false, why: "signature" };
+  if (revokedBefore(deps.db, p.author_device, p.at)) return { ok: false, why: "revoked" };
+  return { ok: true, p };
+}
+
+/** 导出：团队事项段附上这张表（held 的不发；held 不上线）。 */
+export function collectWorkRecords(db: KernelDb, matterId: string, w: string, push: (t: string, pk: string, row: Record<string, unknown>) => void): void {
+  for (const r of db.all<Record<string, unknown>>(`SELECT * FROM work_records WHERE matter_id = ? AND held = 0 AND created_at > ? ORDER BY created_at`, [matterId, w])) {
+    const { held: _h, ...row } = r;
+    push(WORK_RECORD_TABLE, String(r.record_id), row);
+  }
+}
+
+/** 摄取：验不过的拒收并记警告；收下的进本机，当前状态读的时候再算。 */
+export function applyWorkRecord(deps: FlowDeps, r: SyncRow, ctx: { matterId: string; warnings: string[] }): boolean {
+  const row = r.row as Record<string, unknown>;
+  const reject = (why: string): boolean => {
+    ctx.warnings.push(`work_record_rejected:${String(r.pk).slice(0, 60)}（${why}）`);
+    return false;
+  };
+  if (row.matter_id !== ctx.matterId) return reject("不属于本段事项");
+  const v = verifyRecordRow(deps, row);
+  if (!v.ok) return reject(v.why);
+  if (fromFuture(v.p.at)) return reject("写入时刻晚于本机时钟 5 分钟以上");
+  return (
+    deps.db.run(
+      `INSERT OR IGNORE INTO work_records (record_id, tenant_id, matter_id, kind, subject_id, author_id, author_device, seq, at, payload, signature, author_cert, held, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?)`,
+      [row.record_id, v.p.tenant, v.p.matter_id, v.p.kind, v.p.subject_id, v.p.author, v.p.author_device, v.p.seq, v.p.at, row.payload, row.signature, row.author_cert, typeof row.created_at === "string" ? row.created_at : v.p.at],
+    ).changes > 0
+  );
+}
+
+/** 导入者确认外部批注：从此随同步发给同事（水位按 created_at，所以一并更新）。 */
+export function releaseHeld(db: KernelDb, matterId: string, recordIds: readonly string[]): number {
+  let n = 0;
+  for (const id of recordIds) n += db.run(`UPDATE work_records SET held = 0, created_at = ? WHERE record_id = ? AND matter_id = ? AND held = 1`, [new Date().toISOString(), id, matterId]).changes;
+  return n;
+}

@@ -248,6 +248,8 @@ export async function purgeMatter(
     todos: count(`SELECT COUNT(*) AS n FROM matter_todos WHERE matter_id = ?`),
     // v9.4 第 22 批：本事项的审查要点（律师写的为原文、AI 草稿为令牌形态）
     review_rules: count(`SELECT COUNT(*) AS n FROM matter_review_rules WHERE matter_id = ?`),
+    // V55：意见、争点、期限、签发确认等事项记录
+    work_records: count(`SELECT COUNT(*) AS n FROM work_records WHERE matter_id = ?`),
     key_wrappings: count(`SELECT COUNT(*) AS n FROM matter_keys WHERE matter_id = ?`),
     egress_records: count(`SELECT COUNT(*) AS n FROM egress_records WHERE matter_id = ?`),
     egress_sent: count(`SELECT COUNT(*) AS n FROM egress_records WHERE matter_id = ? AND outcome = 'sent'`),
@@ -315,6 +317,8 @@ export async function purgeMatter(
     // 复核事件（含退回意见）与本机推算的复核进度（第 74 批 D-327）
     d.db.run(`DELETE FROM artifact_review_events WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_review_state WHERE matter_id = ?`, [matterId]);
+    // V55：意见、争点、期限、签发确认等事项记录；本机的编辑工作副本、段落键缓存、按节停留时长
+    for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views"]) d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_payloads WHERE artifact_version_id IN (SELECT artifact_version_id FROM artifact_versions WHERE matter_id = ?)`, [matterId]);
     // 签名业务行（运行事件、去向记录）里的内容：登记删除清单后清除（链复核按清单报告“已清除”，清单摘要进签名的删除审计事件）；
     // 去向记录保留目的地、时间、结果、字数与代号计数，去掉备注（检索原文、URL、裁决）与材料文件名

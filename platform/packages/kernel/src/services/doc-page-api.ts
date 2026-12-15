@@ -1,0 +1,209 @@
+/**
+ * 成果页接口（V55 B1a/B1b）：drafts.*（打开、改字、取舍、保存、整版取舍、按节看过、AI 修改任务、建议）与 requests.*（意见）。
+ * 权限：看要是事项成员，写要有写权限（与其余接口同一个判断）；审计只记摘要，不写文书文字。
+ */
+import { createHash } from "node:crypto";
+import { DomainError, validation } from "@zr-legal/domain";
+import type { Identity } from "../identity.ts";
+import { addRequest, applyOps, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, lineageVersions, listRequests, noteViewed, pageView, pendingChanges, load, resolve, setRequestStatus, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
+import { enqueueEdits, stopEditRun, useSuggestion, type EditRunDeps } from "./edit-run.ts";
+import { releaseHeld, REQUEST_STATUSES, writeRecord, type RequestStatus } from "./work-records.ts";
+
+type Handler = (p: any, id: Identity) => unknown;
+
+export interface DocPageApiDeps {
+  depsOf: (id: Identity) => EditRunDeps;
+  requireArtifact: (id: string, who: Identity) => ArtRow;
+  requireMatterWriter: (matterId: string, who: Identity) => void;
+  nameOf: (userId: string, tenantId: string) => string | null;
+  isMember: (matterId: string, userId: string) => boolean;
+  /** 不能用模型的原因；没有返回 null */
+  modelBlock: (matterId: string) => string | null;
+  audit: (id: Identity, action: string, objectId: string, detail?: string) => void;
+}
+
+const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
+const revOf = (v: unknown): number => {
+  if (!Number.isSafeInteger(v) || (v as number) < 0) throw validation("缺少页面修订号，请刷新后重试");
+  return v as number;
+};
+const strList = (v: unknown, max: number): string[] => (Array.isArray(v) ? [...new Set(v.map(String))].slice(0, max) : []);
+
+export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
+  const art = (p: any, id: Identity): ArtRow => d.requireArtifact(String(p?.artifact_version_id ?? ""), id);
+  const writable = (p: any, id: Identity): ArtRow => {
+    const a = art(p, id);
+    d.requireMatterWriter(a.matter_id, id);
+    return a;
+  };
+  const canWrite = (a: ArtRow, id: Identity): boolean => {
+    try {
+      d.requireMatterWriter(a.matter_id, id);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const page = (a: ArtRow, id: Identity): Record<string, unknown> => {
+    const deps = d.depsOf(id);
+    const v = pageView(deps, a, id.userId) as any;
+    const people = new Set<string>([a.created_by, ...v.requests.flatMap((r: any) => [r.raised_by, r.entered_by, r.status_by]), ...v.concurrent.map((c: any) => c.by), ...v.blocks.flatMap((b: any) => b.changes.map((c: any) => c.author_id))].filter(Boolean));
+    return { ...v, filename: a.filename, status: a.status, kind: a.kind, matter_id: a.matter_id, run_id: a.run_id, created_by: a.created_by, can_write: canWrite(a, id), me: id.userId, names: Object.fromEntries([...people].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
+  };
+  /** 已签发版本要带 reopen（界面问过“继续修改”）。 */
+  const opts = (p: any, id: Identity) => ({ artifactVersionId: String(p.artifact_version_id), userId: id.userId, rev: revOf(p?.rev), reopen: p?.reopen === true });
+
+  return {
+    "drafts.open": (p, id) => page(art(p, id), id),
+    /** 轮询用：只返回会变的几个数，界面见变了再整页取。 */
+    "drafts.status": (p, id) => {
+      const a = art(p, id);
+      const deps = d.depsOf(id);
+      const dr = draftOf(deps, a.artifact_version_id, id.userId);
+      const vs = lineageVersions(deps, a);
+      const n = deps.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM work_records WHERE matter_id = ?`, [a.matter_id])!.n;
+      return { rev: dr?.rev ?? 0, running: dr?.running ? JSON.parse(dr.running) : null, latest_artifact_version_id: vs[vs.length - 1]?.artifact_version_id ?? a.artifact_version_id, records: n };
+    },
+
+    /** 本人改字：一次一组（通常一段）。 */
+    "drafts.edit": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      const ops = (Array.isArray(p?.ops) ? p.ops : []).slice(0, 50).map((o: any): BlockOp => {
+        const block = String(o?.block ?? "");
+        if (o?.op === "replace" && typeof o.text === "string") return { op: "replace", block, text: o.text };
+        if (o?.op === "delete") return { op: "delete", block };
+        if (o?.op === "insert_after" && Array.isArray(o.lines)) return { op: "insert_after", block, lines: o.lines.map(String).slice(0, 50), ...(["heading1", "heading2", "heading3"].includes(o.style) ? { style: o.style } : {}) };
+        throw validation("修改的内容不完整");
+      });
+      if (ops.length === 0) throw validation("没有要写入的修改");
+      const r = deps.db.tx(() => applyOps(deps, { ...opts(p, id), by: "self", ops }));
+      return { rev: r.draft.rev, noop: r.noop, page: page(a, id) };
+    },
+
+    /** 逐处接受、拒绝；scope 让界面一次点完一类：拒绝全部、接受某位同事的全部。 */
+    "drafts.resolve": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      let decisions = (Array.isArray(p?.decisions) ? p.decisions : []).slice(0, 2000).map((x: any) => ({ id: String(x?.id ?? ""), action: x?.action === "accept" ? ("accept" as const) : ("reject" as const) }));
+      const scope = p?.scope as { action?: string; author_id?: string; origin?: string; block?: string } | undefined;
+      if (scope) {
+        const pend = pendingChanges(load(deps, a, id.userId), id.userId);
+        const hit = pend.filter((c) => (!scope.block || c.block === scope.block) && (!scope.author_id || c.author_id === scope.author_id) && (!scope.origin || c.origin === scope.origin));
+        if (hit.length === 0) throw new DomainError("conflict", "没有要处理的修改了", 409);
+        decisions = hit.map((c) => ({ id: c.change.id, action: scope.action === "accept" ? ("accept" as const) : ("reject" as const) }));
+      }
+      const r = deps.db.tx(() => resolve(deps, { ...opts(p, id), decisions }));
+      return { rev: r.draft.rev, resolved: r.resolved, page: page(a, id) };
+    },
+
+    /** 编辑会话结束（离开、保存）：合成一个版本；没有改动就什么也不留。 */
+    "drafts.commit": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      const r = deps.db.tx(() => commitDraft(deps, a.artifact_version_id, id.userId));
+      if (r) d.audit(id, "draft.commit", r.art.artifact_version_id, r.art.sha256);
+      return { artifact_version_id: r?.art.artifact_version_id ?? a.artifact_version_id, saved: r !== null };
+    },
+    "drafts.discard": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      if (draftOf(deps, a.artifact_version_id, id.userId)?.running) throw new DomainError("conflict", "AI 正在改这份文书，请先停止", 409);
+      return { discarded: deps.db.tx(() => discardDraft(deps, a.artifact_version_id, id.userId)), page: page(a, id) };
+    },
+    /** 空闲 10 分钟的编辑会话合成版本（内核每分钟调用一次；只处理本人的）。 */
+    "drafts.commit_idle": (_p, id) => {
+      const made = commitIdleDrafts(d.depsOf(id), id.userId);
+      for (const x of made) d.audit(id, "draft.commit", x, "idle");
+      return { committed: made };
+    },
+    "drafts.choose": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      const made = deps.db.tx(() => {
+        commitDraft(deps, a.artifact_version_id, id.userId);
+        return chooseVersion(deps, a.artifact_version_id, id.userId);
+      });
+      d.audit(id, "draft.choose", made.artifact_version_id, a.artifact_version_id);
+      return { artifact_version_id: made.artifact_version_id };
+    },
+    "drafts.viewed": (p, id) => {
+      const a = art(p, id);
+      const deps = d.depsOf(id);
+      const items = (Array.isArray(p?.items) ? p.items : []).map((x: any) => ({ key: String(x?.key ?? ""), hash: String(x?.hash ?? ""), ms: Number(x?.ms) }));
+      deps.db.tx(() => noteViewed(deps, a.matter_id, id.userId, items));
+      return { ok: true };
+    },
+
+    // ── 意见 ──
+    "requests.list": (p, id) => {
+      const a = art(p, id);
+      return { requests: listRequests(d.depsOf(id), a) };
+    },
+    "requests.add": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      const raisedBy = p?.raised_by ? String(p.raised_by) : id.userId;
+      // 代录：提出人须是这个事项的成员（合伙人在纸上或 Word 里批注，团队成员录入）
+      if (raisedBy !== id.userId && !d.isMember(a.matter_id, raisedBy)) throw validation("提出人须是这个事项的成员");
+      const blocks = strList(p?.blocks, 200);
+      const known = new Set([...blockKeysOf(deps, a).keys, ...load(deps, a, id.userId).keys]);
+      if (blocks.some((b) => !known.has(b))) throw new DomainError("stale_change", "选中的段落已经变了，请刷新后再提意见", 409);
+      const r = deps.db.tx(() => addRequest(deps, a, { userId: id.userId, blocks, text: String(p?.text ?? ""), quote: typeof p?.quote === "string" ? p.quote : null, raisedBy, category: typeof p?.category === "string" ? p.category.slice(0, 40) : null }));
+      d.audit(id, "request.add", a.artifact_version_id, sha(r.record_id));
+      return { request_id: r.subject_id, requests: listRequests(deps, a) };
+    },
+    "requests.set_status": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      const status = String(p?.status ?? "") as RequestStatus;
+      if (!REQUEST_STATUSES.includes(status) || status === "pending_adoption") throw validation("意见状态不对");
+      const rid = String(p?.request_id ?? "");
+      const q = listRequests(deps, a).find((x) => x.request_id === rid);
+      if (!q) throw new DomainError("not_found", "找不到这条意见", 404);
+      deps.db.tx(() => setRequestStatus(deps, a.matter_id, rid, id.userId, status, { note: typeof p?.note === "string" ? p.note : null, artifactVersionId: a.artifact_version_id }));
+      return { requests: listRequests(deps, a) };
+    },
+    /** 外部批注：导入者逐条确认后才同步给同事、才能排队让 AI 改。 */
+    "requests.adopt": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      const ids = strList(p?.request_ids, 500);
+      deps.db.tx(() => {
+        for (const rid of ids) {
+          const q = listRequests(deps, a).find((x) => x.request_id === rid);
+          if (!q || q.status !== "pending_adoption") continue;
+          const recs = deps.db.all<{ record_id: string }>(`SELECT record_id FROM work_records WHERE matter_id = ? AND subject_id = ? AND held = 1`, [a.matter_id, rid]);
+          releaseHeld(deps.db, a.matter_id, recs.map((x) => x.record_id));
+          setRequestStatus(deps, a.matter_id, rid, id.userId, p?.accept === false ? "declined" : "open", { note: typeof p?.note === "string" ? p.note : null });
+        }
+      });
+      return { requests: listRequests(deps, a) };
+    },
+    "requests.run": (p, id) => {
+      const a = writable(p, id);
+      const block = d.modelBlock(a.matter_id);
+      if (block) throw new DomainError("conflict", `AI 现在不能改：${block}`, 409, { reason: block.startsWith("四项依据") ? "consent" : "policy" });
+      const deps = d.depsOf(id);
+      const state = enqueueEdits(deps, a, id.userId, strList(p?.request_ids, 50), { deep: p?.depth === "deep" });
+      return { running: state };
+    },
+    "requests.stop": (p, id) => {
+      const a = writable(p, id);
+      return { stopped: stopEditRun(a.artifact_version_id, id.userId) };
+    },
+
+    "suggestions.use": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      deps.db.tx(() => useSuggestion(deps, a, id.userId, String(p?.suggestion_id ?? "")));
+      return { page: page(a, id) };
+    },
+    "suggestions.decline": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      deps.db.tx(() => writeRecord(deps, { matterId: a.matter_id, kind: "suggestion.close", subjectId: String(p?.suggestion_id ?? "").slice(0, 80), author: id.userId, body: { status: "declined" } }));
+      return { page: page(a, id) };
+    },
+  };
+}

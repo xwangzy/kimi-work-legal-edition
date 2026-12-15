@@ -18,6 +18,8 @@ export const IdPrefix = {
   attempt: "att",
   toolOperation: "top",
   artifactVersion: "artv",
+  /** V55：事项记录的对象（意见、争点、期限、待办、本案指示、采用的依据等） */
+  workItem: "wit",
   review: "rev",
   approval: "apr",
   delivery: "dlv",

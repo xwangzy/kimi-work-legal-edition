@@ -1,0 +1,355 @@
+/**
+ * AI 修改任务（V55 B1b；04 §4.5，06 §5.2）：律师对段落说的意见，按顺序交给模型改，改出来的是原生修订、署 AI 的固定作者名。
+ *
+ * - 模型只有三个动手的工具（替换某段、某段后插入、删除某段）、一个提建议的工具和一个只读的材料检索；改不改得成由内核判，不由模型说了算。
+ * - 只能动意见点名的段落。动了别的，撤回并转成建议（“AI 还想改这一段”），不进正文。
+ * - 任务期间律师自己改过的段落以律师的为准，模型对那一段的结果降为建议。
+ * - 带有他人未处理修改的段落不动。
+ * - 一轮意见从第一条执行到队列清空合成一个版本。律师此间也在改的，不抢着合成，等编辑会话结束一起合成。
+ * - 改完对被改的段落做确定性检查：新出现的数额、日期、法条在原稿、意见、查到的材料里都没有的，交独立的一次针对性复核；复核提出的意见挂在那一段上。
+ */
+import { randomUUID } from "node:crypto";
+import { DomainError, newId } from "@zr-legal/domain";
+import type { ModelBroker } from "@zr-legal/model-broker";
+import { applyOps, blockHash, commitDraft, draftOf, ensureDraft, listRequests, load, pendingChanges, selfTouchedSince, setRequestStatus, setRunning, addRequest, type ArtRow, type BlockOp, type PageDeps, type RequestView } from "./doc-page.ts";
+import { extractCitations } from "../tools/tools/citations.ts";
+import { writeRecord } from "./work-records.ts";
+
+export interface EditRunDeps extends PageDeps {
+  broker: Pick<ModelBroker, "chat" | "resolveRoute">;
+  /** 换代号（没有启用令牌化时原样）。knownOnly：文书正文——其中不是助手写的部分登记与改字时已完整识别过，再识别会把普通词认成姓名 */
+  tokenize: (matterId: string, texts: readonly string[], knownOnly?: boolean) => string[];
+  /** 事项背景（当事人、立场、已定的争点、本案指示、采用的依据），原文形态 */
+  brief: (matterId: string) => string;
+  /** 材料检索：只在本次任务勾选的材料范围内 */
+  searchMaterials: (art: ArtRow, query: string) => { filename: string; snippet: string }[];
+  /** 条文原文（针对性复核用） */
+  lawText?: (texts: readonly string[], matterId: string) => string[];
+  matterRow: (matterId: string) => any;
+  route: (tenantId: string, userId: string) => string;
+  audit: (userId: string, action: string, objectId: string, detail: string) => void;
+  /** 任务意外中断（不含正文）：写结构化日志 */
+  onError?: (e: unknown) => void;
+}
+
+export interface EditRunState {
+  task_id: string;
+  started_at: string;
+  request_id: string | null;
+  blocks: string[];
+  queue: string[];
+  done: number;
+  changed: number;
+}
+
+const ROUNDS_MAX = 8;
+const STEP_LIMIT_MS = 8 * 60_000;
+
+const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } });
+const P = { type: "string", description: "段落编号，例如 P12" };
+const WHY = { type: "string", description: "一句话说明为什么这样改（给律师看）" };
+
+export const EDIT_TOOLS = [
+  fn("replace_paragraph", "把点名的一段换成新的完整文字。只改需要改的地方，其余文字逐字保留。", { block: P, text: { type: "string", description: "这一段修改后的完整文字" }, reason: WHY }, ["block", "text", "reason"]),
+  fn("insert_after", "在某一段后面加一段或几段。", { block: P, paragraphs: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20 }, reason: WHY }, ["block", "paragraphs", "reason"]),
+  fn("delete_paragraph", "删去点名的一段。", { block: P, reason: WHY }, ["block", "reason"]),
+  fn("suggest_change", "没被点名的段落需要跟着改时，只提建议，不动正文。", { block: P, text: { type: "string", description: "建议改成的完整文字；建议删除的留空" }, reason: WHY }, ["block", "reason"]),
+  fn("search_materials", "在本案材料里找原文（按词查，多个词用空格隔开）。需要补事实、编号、日期、金额时先查，查不到就不要写。", { query: { type: "string" } }, ["query"]),
+] as const;
+
+export const EDIT_SYSTEM = [
+  "你在帮一位中国律师改一份已经写好的法律文书。律师对其中某几段提了意见，你按意见改。",
+  "规则：",
+  "1. 只改律师点名的段落。别的段落确实要跟着改的，用 suggest_change 提出来，由律师决定。",
+  "2. 改动越小越好：没有被意见涉及的字句逐字保留，不顺手润色。",
+  "3. 事实、编号、日期、金额只能来自文书、律师的意见或 search_materials 查到的材料原文。查不到就不要写，在 reason 里说明缺什么。",
+  "4. 不要替当事人承认对己方不利的事实，不要加上律师没有决定的主张。",
+  "5. 法条只写你能确定名称和条号的，不确定就不加。",
+  "6. 段落里〔〕括起来的代号照抄，不要改写。",
+  "7. 改完后用一两句话告诉律师改了什么；没有改的，说明为什么。不要复述整段文字。",
+].join("\n");
+
+const FACT_RE = /\d[\d,，.]*\s*(?:万|亿)?元|\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?|\d+(?:\.\d+)?\s*%|[A-Z]{2,}[-—]?\d{3,}/g;
+const squash = (s: string): string => s.replace(/[\s,，]/g, "");
+
+/** 新文字里有、原稿和给过模型的材料里都没有的数额、日期、编号、法条。纯函数。 */
+export function unsupportedFacts(next: string, sources: readonly string[]): string[] {
+  const hay = squash(sources.join("\n"));
+  const facts = (next.match(FACT_RE) ?? []).filter((f) => !hay.includes(squash(f)));
+  const cites = extractCitations(next)
+    .map((c) => c.raw)
+    .filter((c) => !hay.includes(squash(c)));
+  return [...new Set([...facts, ...cites])];
+}
+
+/** 在途任务（本进程）。重启后工作副本里残留的 running 由 recoverEditRuns 清掉。 */
+const live = new Map<string, { ac: AbortController; state: EditRunState }>();
+const keyOf = (artId: string, userId: string): string => `${artId}|${userId}`;
+
+/** 启动时：上次退出时没跑完的任务不会自己续上，清掉“正在改”，已经写进工作副本的修改保留。 */
+export function recoverEditRuns(deps: Pick<PageDeps, "db">): number {
+  return deps.db.run(`UPDATE doc_drafts SET running = NULL WHERE running IS NOT NULL`, []).changes;
+}
+
+export function stopEditRun(artId: string, userId: string): boolean {
+  const l = live.get(keyOf(artId, userId));
+  if (!l) return false;
+  l.ac.abort();
+  return true;
+}
+
+export function enqueueEdits(deps: EditRunDeps, art: ArtRow, userId: string, requestIds: readonly string[], o: { deep?: boolean } = {}): EditRunState {
+  const open = new Map(listRequests(deps, art).filter((r) => r.status === "open").map((r) => [r.request_id, r]));
+  const ids = [...new Set(requestIds)].filter((id) => open.has(id));
+  if (ids.length === 0) throw new DomainError("conflict", "这几条意见已经处理过了", 409);
+  const k = keyOf(art.artifact_version_id, userId);
+  const running = live.get(k);
+  if (running) {
+    for (const id of ids) if (!running.state.queue.includes(id) && running.state.request_id !== id) running.state.queue.push(id);
+    setRunning(deps, art.artifact_version_id, userId, running.state as unknown as Record<string, unknown>);
+    return running.state;
+  }
+  deps.db.tx(() => ensureDraft(deps, art, userId));
+  const state: EditRunState = { task_id: `edit_${randomUUID().replace(/-/g, "")}`, started_at: new Date().toISOString(), request_id: null, blocks: [], queue: ids, done: 0, changed: 0 };
+  const ac = new AbortController();
+  live.set(k, { ac, state });
+  setRunning(deps, art.artifact_version_id, userId, state as unknown as Record<string, unknown>);
+  deps.audit(userId, "draft.edit_run", art.artifact_version_id, JSON.stringify({ task_id: state.task_id, requests: ids.length }));
+  void runQueue(deps, art, userId, state, ac, o.deep === true)
+    .catch((e) => deps.onError?.(e))
+    .finally(() => live.delete(k));
+  return state;
+}
+
+/** 测试与退出流程用：等在途任务结束。 */
+export async function idleEditRuns(): Promise<void> {
+  while (live.size > 0) await new Promise((r) => setTimeout(r, 10));
+}
+
+async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: EditRunState, ac: AbortController, deep: boolean): Promise<void> {
+  const since = Date.parse(state.started_at);
+  const artId = art.artifact_version_id;
+  const save = (): void => setRunning(deps, artId, userId, state as unknown as Record<string, unknown>);
+  const messages: any[] = [];
+  const done: { id: string; changed: boolean; note: string }[] = [];
+  const touched = new Map<string, string>();
+  const evidence: string[] = [];
+  try {
+    while (state.queue.length > 0 && !ac.signal.aborted) {
+      const id = state.queue.shift()!;
+      const req = listRequests(deps, art).find((r) => r.request_id === id);
+      if (!req || req.status !== "open") continue;
+      state.request_id = id;
+      state.blocks = req.blocks;
+      save();
+      const r = await runOne(deps, art, userId, state, req, messages, { since, ac, deep, touched, evidence }).catch((e) => ({ changed: false, note: failText(e, ac) }));
+      done.push({ id, ...r });
+      state.done++;
+      if (r.changed) state.changed++;
+      save();
+      deps.db.tx(() => setRequestStatus(deps, art.matter_id, id, userId, r.changed ? "done" : "open", { note: r.note }));
+    }
+    if (!ac.signal.aborted && touched.size > 0) await reviewTouched(deps, art, userId, state, touched, evidence, ac).catch((e) => deps.onError?.(e));
+  } finally {
+    setRunning(deps, artId, userId, null);
+    const d = draftOf(deps, artId, userId);
+    // 律师这段时间也改过：留在编辑会话里，离开、保存或空闲时一起合成
+    const mine = d ? Object.values((JSON.parse(d.touched) as { self?: Record<string, number> }).self ?? {}).some((t) => t >= since) : false;
+    if (d && !mine && touched.size > 0) deps.db.tx(() => commitDraft(deps, artId, userId, { tool: "draft.ai_edit" }));
+    else if (d && d.rev <= 1 && touched.size === 0) deps.db.tx(() => commitDraft(deps, artId, userId));
+  }
+}
+
+const failText = (e: unknown, ac: AbortController): string => (ac.signal.aborted ? "已停止，这条意见没有改" : `没有改成：${String((e as Error)?.message ?? e).slice(0, 160)}`);
+
+const pid = (i: number): string => `P${i + 1}`;
+
+/** 正文按段编号列出；空段不列。 */
+function listing(texts: readonly { text: string; label?: string | null }[]): string {
+  return texts.map((b, i) => (b.text.trim() ? `[${pid(i)}]${b.label ? `（编号 ${b.label}）` : ""} ${b.text}` : "")).filter(Boolean).join("\n");
+}
+
+async function runOne(
+  deps: EditRunDeps,
+  art: ArtRow,
+  userId: string,
+  state: EditRunState,
+  req: RequestView,
+  messages: any[],
+  o: { since: number; ac: AbortController; deep: boolean; touched: Map<string, string>; evidence: string[] },
+): Promise<{ changed: boolean; note: string }> {
+  const mid = art.matter_id;
+  const tok = (xs: readonly string[]): string[] => deps.tokenize(mid, xs);
+  const real = (s: string): string => (deps.restore ? deps.restore(mid, s).text : s);
+  // 段号在这一轮意见里固定：取开始执行这条意见时的段落顺序；后面增删不影响前面给模型看过的编号
+  const start = load(deps, art, userId);
+  const keys = start.keys;
+  const targets = new Set(req.blocks.length > 0 ? req.blocks : []);
+  const whole = targets.size === 0;
+  const idx = (k: string): number => keys.indexOf(k);
+  const list = listing(start.projection.blocks);
+  const names = req.blocks.map((b) => idx(b)).filter((i) => i >= 0).map(pid);
+  if (!whole && names.length === 0) return { changed: false, note: "这条意见对应的段落已经不在文书里了" };
+  const ask = [
+    whole ? "律师对整份文书提了意见（没有点名段落，由你判断改哪几段，改得越少越好）：" : `律师点名的段落：${names.join("、")}。意见：`,
+    req.text,
+    ...(req.quote ? [`意见针对的原文：“${req.quote}”`] : []),
+  ].join("\n");
+  const [brief, askT] = tok([deps.brief(mid), ask]) as [string, string];
+  const [body, title] = deps.tokenize(mid, [list, art.filename], true) as [string, string];
+  // 同一轮意见共用一段对话：正文在前、意见在后，前缀不变，缓存能命中；正文变了的重新附上被改段落的现文
+  if (messages.length === 0) messages.push({ role: "system", content: EDIT_SYSTEM }, { role: "user", content: `【案件背景】\n${brief}\n\n【文书《${title}》】每行开头的 [P数字] 是段落编号。\n${body}\n\n${askT}` });
+  else messages.push({ role: "user", content: `【文书现在的样子】前几条意见改过之后，段落编号以这一份为准。\n${body}\n\n${askT}` });
+  const matter = deps.matterRow(mid);
+  const route = deps.route(art.tenant_id, userId);
+  const efforts = deps.broker.resolveRoute(route).allowedEfforts;
+  const want = o.deep ? "high" : "low";
+  let changed = 0;
+  let suggested = 0;
+  let final = "";
+  for (let round = 0; round < ROUNDS_MAX; round++) {
+    const limit = AbortSignal.any([o.ac.signal, AbortSignal.timeout(STEP_LIMIT_MS)]);
+    const r = await deps.broker.chat({
+      matter,
+      task: { tid: art.tenant_id, uid: userId, mid, rid: state.task_id },
+      route,
+      messages,
+      tools: EDIT_TOOLS as unknown as unknown[],
+      ...(efforts.includes(want) ? { effort: want as "low" | "high" } : {}),
+      clientIdempotencyId: `${state.task_id}_${state.done}_${round}`,
+      signal: limit,
+      knownOnly: true,
+      note: "修改任务：文书全文、案件背景与律师的意见（姓名、证件、账户等已换成代号）",
+    });
+    if (o.ac.signal.aborted) throw new DomainError("cancelled", "已停止", 499);
+    const calls = r.toolCalls ?? [];
+    if (calls.length === 0) {
+      final = real((r.content ?? "").trim());
+      messages.push({ role: "assistant", content: r.content ?? "" });
+      break;
+    }
+    messages.push({ role: "assistant", content: r.content ?? "", tool_calls: calls });
+    for (const c of calls) {
+      const out = step(c.function.name, c.function.arguments);
+      messages.push({ role: "tool", tool_call_id: c.id, content: out });
+    }
+  }
+  return { changed: changed > 0, note: (final || (changed > 0 ? `改了 ${changed} 处` : "没有改动")).slice(0, 480) + (suggested > 0 ? `（另有 ${suggested} 条建议，没有动正文）` : "") };
+
+  function step(name: string, raw: string): string {
+    let a: any;
+    try {
+      a = JSON.parse(raw || "{}");
+    } catch {
+      return "参数不是合法的 JSON，请重新调用。";
+    }
+    if (name === "search_materials") {
+      const hits = deps.searchMaterials(art, real(String(a.query ?? "")).slice(0, 100));
+      o.evidence.push(...hits.map((h) => h.snippet));
+      if (hits.length === 0) return "材料里没有找到。没有依据的事实不要写进文书。";
+      return tok([hits.map((h) => `《${h.filename}》：${h.snippet}`).join("\n")])[0]!;
+    }
+    const m = /^P?(\d+)$/i.exec(String(a.block ?? "").trim());
+    const key = m ? keys[Number(m[1]) - 1] : undefined;
+    if (!key) return "没有这个段落编号。请用正文里 [P数字] 的编号。";
+    const reason = real(String(a.reason ?? "")).slice(0, 600);
+    const text = typeof a.text === "string" ? real(a.text) : null;
+    const op: "replace" | "insert_after" | "delete" | null = name === "replace_paragraph" ? "replace" : name === "insert_after" ? "insert_after" : name === "delete_paragraph" ? "delete" : name === "suggest_change" ? (text ? "replace" : "delete") : null;
+    if (!op) return "没有这个工具。";
+    const lines = Array.isArray(a.paragraphs) ? a.paragraphs.map((x: unknown) => real(String(x))).filter((x: string) => x.trim()) : [];
+    if (op === "replace" && !text?.trim()) return "缺少修改后的文字。";
+    if (op === "insert_after" && lines.length === 0) return "缺少要加的段落文字。";
+    const suggest = (why: string): string => {
+      const now = load(deps, art, userId);
+      const i = now.keys.indexOf(key);
+      if (i < 0) return "这一段已经不在文书里了。";
+      deps.db.tx(() =>
+        writeRecord(deps, { matterId: mid, kind: "suggestion.add", subjectId: newId("workItem"), author: userId, body: { artifact_version_id: art.artifact_version_id, block: key, op, text: op === "insert_after" ? lines.join("\n") : op === "delete" ? null : text, reason, base_hash: blockHash(now.projection.blocks[i]!.text) } }),
+      );
+      suggested++;
+      return why;
+    };
+    if (name === "suggest_change") return suggest("已作为建议交给律师，正文没有动。");
+    if (!whole && !targets.has(key)) return suggest("这一段律师没有点名，改动没有写进正文，已转成建议交给律师。");
+    if (selfTouchedSince(draftOf(deps, art.artifact_version_id, userId), key, o.since)) return suggest("律师刚刚自己改了这一段，以律师的为准；你的改法已转成建议。");
+    const now = load(deps, art, userId);
+    const others = pendingChanges(now, userId).filter((p) => p.block === key && p.origin !== "ai" && p.origin !== "self");
+    if (others.length > 0) return "这一段有别人还没处理的修改，不能动。请在答复里告诉律师先处理那处修改。";
+    const bop: BlockOp = op === "replace" ? { op, block: key, text: text!.replace(/\s*\n\s*/g, ""), comment: reason } : op === "delete" ? { op, block: key, comment: reason } : { op, block: key, lines, comment: reason };
+    try {
+      const w = deps.db.tx(() => applyOps(deps, { artifactVersionId: art.artifact_version_id, userId, rev: null, reopen: true, by: "ai", ops: [bop] }));
+      if (w.noop) return "文字与原来相同，没有改动。";
+    } catch (e) {
+      if (e instanceof DomainError && ["pending_change", "not_plain_text", "stale_change", "validation"].includes(e.code)) return `没有改成：${e.message}`;
+      throw e;
+    }
+    changed++;
+    o.touched.set(key, op === "insert_after" ? lines.join("\n") : op === "delete" ? "" : text!);
+    o.evidence.push(req.text);
+    return "已写入，律师会逐处确认。";
+  }
+}
+
+const REVIEW_SYSTEM = [
+  "你是一位独立复核的律师，没有参与起草。下面是一份法律文书里刚被改过的几段，以及改动里找不到出处的内容。",
+  "只核对这几处：数额、日期、编号在给你的原文里有没有依据；法条名称、条号与条文内容和文中的用法是否对得上；有没有替己方承认不利事实。",
+  "每个问题写一行，格式：[P数字] 问题。没有问题就只写“无”。不要复述原文，不要提润色意见。",
+].join("\n");
+
+async function reviewTouched(deps: EditRunDeps, art: ArtRow, userId: string, state: EditRunState, touched: Map<string, string>, evidence: string[], ac: AbortController): Promise<void> {
+  const now = load(deps, art, userId);
+  const base = now.projection.blocks.map((b) => b.base);
+  const need = [...touched].flatMap(([key, text]) => {
+    const missing = text ? unsupportedFacts(text, [...base, ...evidence]) : [];
+    return missing.length > 0 ? [{ key, text, missing }] : [];
+  });
+  if (need.length === 0) return;
+  const idx = (k: string): number => now.keys.indexOf(k);
+  const laws = deps.lawText?.(need.map((n) => n.text), art.matter_id) ?? [];
+  const user = deps.tokenize(art.matter_id, [
+    [
+      "【改过的段落】",
+      ...need.map((n) => `[${pid(idx(n.key))}] 改前：${now.projection.blocks[idx(n.key)]?.base ?? ""}\n改后：${n.text}\n找不到出处的内容：${n.missing.join("、")}`),
+      ...(laws.length > 0 ? ["【相关条文原文】", ...laws] : []),
+      ...(evidence.length > 0 ? ["【查到的材料与律师的意见】", ...[...new Set(evidence)].slice(0, 40)] : []),
+      "【全文】",
+      listing(now.projection.blocks),
+    ].join("\n"),
+  ], true)[0]!;
+  const route = deps.route(art.tenant_id, userId);
+  const efforts = deps.broker.resolveRoute(route).allowedEfforts;
+  const r = await deps.broker.chat({
+    matter: deps.matterRow(art.matter_id),
+    task: { tid: art.tenant_id, uid: userId, mid: art.matter_id, rid: state.task_id },
+    route,
+    messages: [{ role: "system", content: REVIEW_SYSTEM }, { role: "user", content: user }],
+    ...(efforts.includes("low") ? { effort: "low" as const } : {}),
+    clientIdempotencyId: `${state.task_id}_review`,
+    signal: AbortSignal.any([ac.signal, AbortSignal.timeout(STEP_LIMIT_MS)]),
+    knownOnly: true,
+    note: "修改后的针对性复核：被改的段落、全文与相关条文（姓名、证件、账户等已换成代号）",
+  });
+  const text = deps.restore ? deps.restore(art.matter_id, r.content ?? "").text : (r.content ?? "");
+  const lines = text.split("\n").map((l) => /^\s*(?:\d+[.、]\s*)?\[?P(\d+)\]?[：:，\s]*(.{4,})$/.exec(l)).filter((m): m is RegExpExecArray => !!m);
+  deps.db.tx(() => {
+    for (const m of lines.slice(0, 20)) {
+      const key = now.keys[Number(m[1]) - 1];
+      if (key) addRequest(deps, art, { userId, blocks: [key], text: m[2]!.trim(), source: "reviewer" });
+    }
+  });
+}
+
+/** 采用一条建议：按 AI 的修改写进工作副本，律师照常逐处确认。 */
+export function useSuggestion(deps: PageDeps, art: ArtRow, userId: string, suggestionId: string): { rev: number } {
+  const rec = deps.db.get<{ payload: string }>(`SELECT payload FROM work_records WHERE matter_id = ? AND kind = 'suggestion.add' AND subject_id = ? ORDER BY seq LIMIT 1`, [art.matter_id, suggestionId]);
+  const b = rec ? (JSON.parse(rec.payload) as { body: { block: string; op: string; text: string | null; reason: string | null; base_hash: string } }).body : null;
+  if (!b) throw new DomainError("not_found", "找不到这条建议", 404);
+  const l = load(deps, art, userId);
+  const i = l.keys.indexOf(b.block);
+  if (i < 0 || blockHash(l.projection.blocks[i]!.text) !== b.base_hash) throw new DomainError("stale_change", "这一段后来又改过，这条建议已经失效", 409);
+  const comment = b.reason ?? undefined;
+  const op: BlockOp = b.op === "insert_after" ? { op: "insert_after", block: b.block, lines: (b.text ?? "").split("\n"), ...(comment ? { comment } : {}) } : b.op === "delete" ? { op: "delete", block: b.block, ...(comment ? { comment } : {}) } : { op: "replace", block: b.block, text: b.text ?? "", ...(comment ? { comment } : {}) };
+  const w = applyOps(deps, { artifactVersionId: art.artifact_version_id, userId, rev: null, reopen: true, by: "ai", ops: [op] });
+  writeRecord(deps, { matterId: art.matter_id, kind: "suggestion.close", subjectId: suggestionId, author: userId, body: { status: "used" } });
+  return { rev: w.draft.rev };
+}
