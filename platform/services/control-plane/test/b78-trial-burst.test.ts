@@ -36,7 +36,7 @@ const memStore = (): StateStore & { data: string | null } =>
 type CpMod = { createControlPlane: typeof createControlPlane; devControlPlaneKeys: typeof devControlPlaneKeys };
 async function boot(o: { store: StateStore; usageDir: string; log?: CpOpsAccessRecord[]; mod?: CpMod }) {
   const m = o.mod ?? { createControlPlane, devControlPlaneKeys };
-  const cp = m.createControlPlane({
+  const cp = m.createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: m.devControlPlaneKeys(),
     serviceSecret: SECRET,
     stateStore: o.store,

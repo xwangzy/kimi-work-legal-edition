@@ -80,7 +80,7 @@ let base = "";
 const access: CpOpsAccessRecord[] = [];
 const saved: string[] = [];
 before(async () => {
-  cp = createControlPlane({
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys(),
     serviceSecret: "b75-sysadmin-all-perms-secret-0001",
     stateStore: { load: () => null, save: (j) => void saved.push(j) },
@@ -229,7 +229,7 @@ test("老的系统管理员记录平滑生效：权限不落盘（只存角色�
   const sys = staff.find((x) => x.email === staffEmail("op_7501"))!;
   assert.deepEqual([sys.roles, "perms" in sys], [["sysadmin"], false]);
   // 模拟“升级前建的系统管理员”：把落盘记录改回只有引导时的样子（角色 sysadmin，别的字段照旧），另起一个实例读回
-  const cp2 = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b75-sysadmin-all-perms-secret-0001", stateStore: { load: () => saved.at(-1)!, save: () => {} } });
+  const cp2 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "b75-sysadmin-all-perms-secret-0001", stateStore: { load: () => saved.at(-1)!, save: () => {} } });
   await new Promise<void>((r) => cp2.server.listen(0, "127.0.0.1", () => r()));
   try {
     const b2 = `http://127.0.0.1:${(cp2.server.address() as AddressInfo).port}`;

@@ -20,7 +20,7 @@ import { createAuditLog, createControlPlane, devControlPlaneKeys, UsageBook, typ
 
 const PW = "Lawyer2026secure";
 const mk = (accountCa: boolean) =>
-  createControlPlane({ keys: devControlPlaneKeys({ accountCa }), auditLog: createAuditLog(), serviceSecret: "b71-cloud-secret-0123456789abcdef01", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-b71-")), "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+  createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys({ accountCa }), auditLog: createAuditLog(), serviceSecret: "b71-cloud-secret-0123456789abcdef01", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-b71-")), "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
 let cp: ControlPlane;
 let cpNoCa: ControlPlane;
 let base = "";

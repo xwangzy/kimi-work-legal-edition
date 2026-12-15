@@ -118,7 +118,9 @@ export function createWordImportApi(d: DocPageApiDeps & { requireMatterAccess: (
       const mid = String(p?.matter_id ?? "");
       d.requireMatterAccess(mid, id);
       const f = fileParam(p);
-      return { match: looksLikeArtifact(depsOf(id), mid, f.filename, f.bytes) };
+      const deps = depsOf(id);
+      const m = looksLikeArtifact(deps, mid, f.filename, f.bytes);
+      return { match: m && { ...m, filename: deps.restore ? deps.restore(mid, m.filename).text : m.filename } };
     },
 
     /** 两人各改出一版：以这一版为准时，另一版的改动能不能直接叠上来。 */

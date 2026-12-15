@@ -1287,3 +1287,32 @@ export function rowMenu(items, o = {}) {
 
 /** 状态格：圆点 + 文字（常态不用底色徽标，例外才用 badge） */
 export const stateCell = (text, tone = "neutral", title) => h("span", { class: "state-cell", title }, dot(tone), text);
+
+// ─── V55 G0①：二维码、动态码输入 ───────────────────────────────────────
+/** 二维码（DOM 构造 SVG，不拼 HTML）；固定浅底深码（纸面令牌，深色模式也不反色） */
+export function qrElement(qr, { border = 4, label = "二维码" } = {}, pathOf) {
+  const n = qr.size + border * 2;
+  return svg("svg", { class: "qr", viewBox: `0 0 ${n} ${n}`, "shape-rendering": "crispEdges", role: "img", "aria-label": label }, svg("rect", { class: "qr-bg", width: n, height: n }), svg("path", { class: "qr-dots", d: pathOf(qr, border) }));
+}
+/** 6 位动态码输入（或恢复码）：数字键盘、一次性码自动填充、满 6 位回调 */
+export function otpInput({ name = "code", recovery = false, onFull } = {}) {
+  const i = h("input", {
+    name,
+    class: ["otp", recovery && "otp-recovery"],
+    type: "text",
+    inputmode: recovery ? "text" : "numeric",
+    autocomplete: recovery ? "off" : "one-time-code",
+    maxlength: recovery ? 24 : 6,
+    placeholder: recovery ? "XXXX-XXXX-XXXX" : "000000",
+    spellcheck: "false",
+    autocapitalize: "off",
+    "aria-label": recovery ? "恢复码" : "6 位动态码",
+  });
+  i.addEventListener("input", () => {
+    if (!recovery) i.value = i.value.replace(/\D+/g, "").slice(0, 6);
+    if (!recovery && i.value.length === 6) onFull?.(i.value);
+  });
+  return i;
+}
+/** 归一：6 位码只留数字；恢复码去空白与连字符、转大写 */
+export const normCode = (v, recovery) => (recovery ? String(v).replace(/[\s-]+/g, "").toUpperCase() : String(v).replace(/\D+/g, ""));

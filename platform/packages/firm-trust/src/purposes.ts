@@ -36,6 +36,8 @@ export const EGRESS_PURPOSES = {
 export type EgressPurpose = keyof typeof EGRESS_PURPOSES;
 export const isEgressPurpose = (x: unknown): x is EgressPurpose => typeof x === "string" && Object.hasOwn(EGRESS_PURPOSES, x);
 
+/** 不挂事项的用途：去向记录按账号归属（qa、office 的归属对象是会话与办公任务；方法试跑、要点回归重跑用虚构样例）。 */
+export const PERSONAL_PURPOSES: readonly EgressPurpose[] = ["qa", "office", "regression"];
 /** 许走模型网关的用途。其余（同步、短信、统计……）出现在模型请求里就是错的。 */
 export const GATEWAY_PURPOSES: readonly EgressPurpose[] = ["task", "review", "mapping", "edit", "learn", "method", "regression", "batch", "qa", "task_media"];
 
@@ -50,8 +52,8 @@ export interface PurposeTagFields {
   requestId: string;
   anonMatter?: string | null;
   dataLevel?: string | null;
-  /** 发出的请求体（原样字节）。 */
-  body: string | Uint8Array;
+  /** 发出的请求体（原样字节），或它的 sha256（闸门算好交给内核签）。 */
+  body: string | Uint8Array | { sha256: string };
   now?: number;
 }
 interface TagPayload {
@@ -68,10 +70,10 @@ const bodyHash = (b: string | Uint8Array) => createHash("sha256").update(typeof 
 const tagBytes = (x: TagPayload) => Buffer.from(DOMAIN + canonicalJson(x), "utf8");
 
 /** 造用途标签（x-kwl-purpose-tag 的值）。signer 为本机设备签名者或私钥 PEM（用例与工具）。 */
-export function signPurposeTag(f: PurposeTagFields, key: { signer: SyncSignerLike } | { signPrivateKeyPem: string }): string {
+export function signPurposeTag(f: PurposeTagFields, key: { signer: SyncSignerLike }): string {
   if (!isEgressPurpose(f.purpose)) throw new Error(`没有这个用途：${String(f.purpose)}`);
-  const x: TagPayload = { p: f.purpose, t: f.tid, d: f.deviceId, r: f.requestId, a: f.anonMatter ?? "", l: f.dataLevel ?? "", b: bodyHash(f.body), ts: f.now ?? Date.now() };
-  const sig = signSyncWith("signer" in key ? key.signer : key.signPrivateKeyPem, tagBytes(x));
+  const x: TagPayload = { p: f.purpose, t: f.tid, d: f.deviceId, r: f.requestId, a: f.anonMatter ?? "", l: f.dataLevel ?? "", b: typeof f.body === "object" && "sha256" in f.body ? f.body.sha256 : bodyHash(f.body), ts: f.now ?? Date.now() };
+  const sig = signSyncWith(key.signer, tagBytes(x));
   return `v1.${Buffer.from(JSON.stringify(x), "utf8").toString("base64url")}.${sig}`;
 }
 

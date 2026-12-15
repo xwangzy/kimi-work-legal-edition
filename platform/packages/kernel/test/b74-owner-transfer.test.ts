@@ -241,7 +241,7 @@ async function teamOfTwo(tag: string): Promise<{ dirA: string; dirB: string; use
   kb = await boot(dirB);
   assert.equal((await call(kb, "control_plane.sync")).report.steps.register, "ok");
   assert.ok((await call(kb, "members.list")).join_requests.some((x: any) => x.id === rq.request_id), "乙先看到申请（批准前须刷新成员页）");
-  const ap = await call(kb, "members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, "") });
+  const ap = await call(kb, "members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, ""), verified_how: "in_person" });
   assert.equal(ap.ok, true, JSON.stringify(ap));
   await close(kb);
   k = await boot(dirA, { keySlot: "profile" });

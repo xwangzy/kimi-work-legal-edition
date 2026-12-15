@@ -6,7 +6,7 @@
  * 订阅内容只有匿名编号与属性——不含事项名称与任何客户内容。
  */
 import type { KeyObject } from "node:crypto";
-import { openEnvelope, validateSummary, type AnonMatterSummary, type GatewayFeedBody, type GatewayFeedView } from "@zr-legal/firm-trust";
+import { isConfirmedMatterAction, openEnvelope, validateSummary, type AnonMatterSummary, type ConfirmedMatterAction, type FeedDevice, type GatewayFeedBody, type GatewayFeedView } from "@zr-legal/firm-trust";
 
 
 export interface FeedSubscriberOptions {
@@ -37,6 +37,14 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   private credentialCutoffs = new Map<string, number>();
   /** 第 74 批（D-315）：离开团队的成员（租户 + 成员编号）；每份订阅整体替换（重新启用即撤出）。 */
   private departed = new Set<string>();
+  /** V55：团队清单、律所根、设备目录、删除确认、不使用 AI 的事项、要求成员链的团队——每份订阅整体替换。 */
+  private teams: Set<string> | null = null;
+  private roots = new Map<string, string>();
+  private devs = new Map<string, FeedDevice>();
+  private devKeys = new Set<string>();
+  private confirmations = new Map<string, ConfirmedMatterAction>();
+  private aiBlocked = new Set<string>();
+  private chainRequired = new Set<string>();
   private lastOkAt = 0;
   private lastFetch = 0;
   private inflight: Promise<void> | null = null;
@@ -84,6 +92,34 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   departedMember(tid: string, uid: string): boolean {
     if (!this.fresh()) return false;
     return this.departed.has(`${tid}\u0000${uid}`);
+  }
+
+  governanceKnown(): boolean {
+    return this.teams !== null;
+  }
+  teamTenant(tid: string): boolean {
+    return this.teams?.has(tid) ?? false;
+  }
+  firmRoot(tid: string): string | null {
+    return this.roots.get(tid) ?? null;
+  }
+  feedDevice(tid: string, deviceId: string): FeedDevice | null {
+    return this.devs.get(`${tid}\u0000${deviceId}`) ?? null;
+  }
+  deviceListed(tid: string, deviceId: string, uid: string, signPub: string): boolean {
+    return this.devKeys.has([tid, deviceId, uid, signPub.trim()].join("\u0000"));
+  }
+  /** 放行类：订阅不新鲜即不给（控制面撤不回一张旧确认，也不能让断网的中继凭旧确认一直删）。 */
+  deleteConfirmation(tid: string, matterId: string, now: number): ConfirmedMatterAction | null {
+    if (!this.fresh()) return null;
+    const c = this.confirmations.get(`${tid}\u0000${matterId}`);
+    return c && Date.parse(c.expires_at) > now ? c : null;
+  }
+  aiBlockedMatter(tid: string, anon: string): boolean {
+    return this.aiBlocked.has(`${tid}\u0000${anon}`);
+  }
+  memberChainRequired(tid: string): boolean {
+    return this.chainRequired.has(tid);
   }
 
   matter(tid: string, anon: string): AnonMatterSummary | null {
@@ -177,6 +213,22 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
       const departed = new Set<string>();
       for (const d of Array.isArray(b.departed_members) ? b.departed_members : []) if (d && typeof d.tid === "string" && typeof d.uid === "string") departed.add(`${d.tid}\u0000${d.uid}`);
       this.departed = departed;
+      this.teams = Array.isArray(b.team_tenants) ? new Set(b.team_tenants.filter((x) => typeof x === "string")) : null;
+      this.roots = new Map((Array.isArray(b.firm_roots) ? b.firm_roots : []).filter((x) => x && typeof x.tid === "string" && typeof x.pem === "string").map((x) => [x.tid, x.pem]));
+      const devs = new Map<string, FeedDevice>();
+      const devKeys = new Set<string>();
+      for (const d of Array.isArray(b.devices) ? b.devices : []) {
+        if (!d || typeof d.tid !== "string" || typeof d.device_id !== "string" || typeof d.uid !== "string" || typeof d.sign_pub !== "string") continue;
+        devKeys.add([d.tid, d.device_id, d.uid, d.sign_pub.trim()].join("\u0000"));
+        if (!d.old) devs.set(`${d.tid}\u0000${d.device_id}`, d);
+      }
+      this.devs = devs;
+      this.devKeys = devKeys;
+      const confirmations = new Map<string, ConfirmedMatterAction>();
+      for (const c of Array.isArray(b.matter_confirmations) ? b.matter_confirmations : []) if (c && typeof c.tid === "string" && isConfirmedMatterAction(c) && c.action === "delete") confirmations.set(`${c.tid}\u0000${c.matter_id}`, c);
+      this.confirmations = confirmations;
+      this.aiBlocked = new Set((Array.isArray(b.ai_blocked_matters) ? b.ai_blocked_matters : []).filter((x) => x && typeof x.tid === "string" && typeof x.anon === "string").map((x) => `${x.tid}\u0000${x.anon}`));
+      this.chainRequired = new Set((Array.isArray(b.member_chain_required) ? b.member_chain_required : []).filter((x) => typeof x === "string"));
       this.supportUpload = supportUpload;
       this.shareRelay = shareRelay;
       this.lastOkAt = Date.now();

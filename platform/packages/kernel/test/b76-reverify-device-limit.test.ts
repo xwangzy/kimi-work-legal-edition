@@ -43,7 +43,7 @@ const nextBroadcast = (k: Kernel, type: string) => new Promise<Record<string, an
 
 test("P2-3：证书被拒的电脑用验证码重新登录时同时登录已满 → 让另一台退出后照样恢复凭据，登记通过、资料都在", { timeout: 300_000 }, async () => {
   let adv = 0;
-  const cloud = await startCloudCp({ tenant: "b76limitseed", accountCa: true, cp: { now: () => Date.now() + adv, devStaff: [STAFF], sms: { dryRunRevealAll: true } } });
+  const cloud = await startCloudCp({ tenant: "b76limitseed", accountCa: true, cp: { now: () => Date.now() + adv, devStaff: [STAFF], sms: { dryRunRevealAll: true }, consoleMfa: "off" /* V55 G0①：这里验的是律师端，控制台两步验证由控制面自己的用例覆盖 */ } });
   clouds.push(cloud);
   const headers = { "content-type": "application/json" };
   const sl = await fetch(`${cloud.base}/v1/auth/login`, { method: "POST", headers, body: JSON.stringify({ email: STAFF.email, password: STAFF.password, client: { platform: "web" } }) });

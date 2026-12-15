@@ -17,7 +17,7 @@ const W = { version: "0.14.1", platform: "darwin" };
 let cp: ControlPlane;
 let base = "";
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys({ accountCa: true }), serviceSecret: "b76-removed-member-seat-secret-01", stateStore: { load: () => null, save: () => {} } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys({ accountCa: true }), serviceSecret: "b76-removed-member-seat-secret-01", stateStore: { load: () => null, save: () => {} } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

@@ -67,6 +67,8 @@ test("登记送达：推出期限、设提醒；更正后旧期限作废、提�
   assert.deepEqual(r2.deadlines.map((d: any) => d.name), ["上诉期（判决）"]);
   assert.equal(rem().length, 1);
   assert.equal(rem()[0].due_date, r2.deadlines[0].due);
+  const listed = (await k.inv("reminders.list", {})).reminders ?? (await k.inv("reminders.list", {})).items;
+  assert.equal(listed.find((x: any) => x.reminder_id === rem()[0].reminder_id).deadline_id, r2.deadlines[0].deadline_id, "期限页据此把提醒并进登记的期限");
   await assert.rejects(k.inv("deadlines.close", { matter_id: M, deadline_id: r2.deadlines[0].deadline_id, status: "void" }), /更正或撤销/);
   const r3 = await k.inv("services.remove", { matter_id: M, service_id: r.service_id });
   assert.equal(r3.deadlines.length, 0);
@@ -119,7 +121,7 @@ test("常设期限要写起算依据；载明期限只登记；放宽单人对�
   await assert.rejects(k.inv("deadlines.save", { matter_id: mid, category: "standing", rule_kind: "civil_limitation", start: "2025-06-01" }), /起算日的依据/);
   const s1 = await k.inv("deadlines.save", { matter_id: mid, category: "standing", rule_kind: "civil_limitation", start: "2025-06-01", start_basis: "最后一期付款期限届满" });
   assert.equal(s1.deadlines[0].due, "2028-06-01");
-  await k.inv("deadlines.save", { matter_id: mid, category: "stated", name: "举证期限", due: plus(9) });
+  await k.inv("deadlines.save", { matter_id: mid, category: "stated", name: "举证期限;含补充证据", due: plus(9) });
   const r = await k.inv("services.set", { matter_id: mid, doc_type: "judgment", served_on: plus(-1), served_to: "当事人本人", served_how: "邮寄送达" });
   const deps = (k.kernel as any).workDeps("ten_deadline-firm");
   const me = k.kernel.identity.userId;
@@ -130,6 +132,7 @@ test("常设期限要写起算依据；载明期限只登记；放宽单人对�
   assert.equal(rows[1]![0], mid);
   const cal = Buffer.from((await k.inv("deadlines.export", { matter_id: mid, format: "ics" })).data_base64, "base64").toString("utf8");
   assert.equal(cal.match(/BEGIN:VEVENT/g)!.length, 3);
+  assert.match(cal.replace(/\r\n /g, ""), /举证期限\\;含补充证据/, "分号要转义，不然日历软件截断标题");
   assert.ok(cal.split("\r\n").every((l) => Buffer.byteLength(l) <= 75), "每行不超过 75 字节");
   const n = await k.inv("services.notice", { matter_id: mid, service_id: r.service_id });
   const page = await k.inv("drafts.open", { artifact_version_id: n.artifact_version_id });

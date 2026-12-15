@@ -39,7 +39,7 @@ let cp: ControlPlane;
 let base = "";
 
 before(async () => {
-  cp = createControlPlane({ keys, serviceSecret: SECRET });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -276,11 +276,11 @@ test("开通码与入组申请随状态持久化：重启后未兑换的码仍�
   const dir = mkdtempSync(join(tmpdir(), "kwl-onb-state-"));
   const path = join(dir, "cp-state");
   const k = devControlPlaneKeys();
-  const a = createControlPlane({ keys: k, serviceSecret: SECRET, stateStore: fileStateStore(path) });
+  const a = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: k, serviceSecret: SECRET, stateStore: fileStateStore(path) });
   a.ops.createTenant({ tid: "ten_onb-persist", edition: "team", seats: 2, activationRequired: true });
   const { code } = a.ops.issueActivationCode("ten_onb-persist", { member: { slug: "p1" } });
   a.server.close();
-  const b = createControlPlane({ keys: k, serviceSecret: SECRET, stateStore: fileStateStore(path) });
+  const b = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: k, serviceSecret: SECRET, stateStore: fileStateStore(path) });
   await new Promise<void>((r) => b.server.listen(0, "127.0.0.1", () => r()));
   const bBase = `http://127.0.0.1:${(b.server.address() as AddressInfo).port}`;
   try {

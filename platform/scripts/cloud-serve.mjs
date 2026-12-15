@@ -61,12 +61,16 @@
  *   // 控制面可选（第 46 批）：统一控制台
  *   "console": { "origins": ["https://console.kwl.example.com"],          // 控制台来源：只对 /v1/auth/* /v1/me/* /v1/firm/* /v1/meta /v1/ops/* 回 CORS（不带凭据）
  *                "bootstrap_admin": { "email": "admin@csi.example.com", "name": "系统管理员" }    // 没有有效系统管理员时建档，设置码写 <data_dir>/control-plane/bootstrap-admin.txt
- *              },   // console.staff_mfa（平台人员两步验证）已废弃（D-218）：出现只提示“已忽略”、不失败
+ *                "mfa": "required",                                      // 两步验证（V55）：平台人员与团队管理员登录控制台必须有第二因素，缺省 required；"off" 只给演练，ops.deployment 以 prod 开头时拒绝启动
+ *                "upstream_review": "required"                           // 上游变更双人复核（V55）：改模型服务与模型目录要另一位有路由权限的人批准；"off" 只给演练，同上
+ *              },   // console.staff_mfa（第 46 批的旧开关）已废弃：出现只提示“已忽略”，以 console.mfa 为准
  *   // 控制台、登录入口与 /v1/ops/* 对任意来源开放；安全靠 TLS + 账号密码 + 角色权限 + 登录限流与锁定 + 危险操作密码复核 + 访问审计（均在服务端）
  *   "clients": { "min_version": "0.2.0" },                                // 可选：客户端最低版本（首次启动导入状态，之后在控制台改）；低于它登录、注册、续期席位令牌回 426
  *                                                                         // 可选 "team_min_version": "0.13.0"（缺省即 0.13.0；只读配置、每次启动按它）：团队工作空间里低于它的客户端不签发席位令牌与中继凭据（426 client_outdated，scope team）
  *   "usage_dir": "/srv/kwl-shared/usage",                                 // 可选：用量账本目录（缺省 <data_dir>/control-plane/usage）；一主多备时须放共享存储
  *   "activity_dir": "/srv/kwl-shared/activity",                           // 可选（第 75 批）：活跃索引与律师端使用统计事件（缺省 <data_dir>/control-plane/activity）；一主多备时须放共享存储
+ *   "records_dir": "/srv/kwl-shared/records",                             // 可选（V55）：办公去向与对外版标识日志（缺省 <data_dir>/control-plane/records）；一主多备时须放共享存储
+ *   // 网关可选（V55）："purpose_tag": "transition"（缺省：没带用途标签的旧客户端照收并计数）或 "required"（没带即拒绝）
  *   "sms": { "allow_dry_run": true },                                     // 控制面可选（第 62 批）：只给测试 / 联调部署——允许运营在控制台打开短信 dry-run（验证码随应答返回、不发短信）；
  *                                                                         //   缺省 false；ops.deployment 以 prod 开头时配 true 即拒绝启动。短信通道本身（赛邮云 AppID、AppKey、签名、模板）在控制台“注册管理”里配
  *                                                                         //   "dry_run_reveal_all_loopback": true 只许本机回环联调栈（insecure_loopback_for_test）：登录 / 找回 / 绑定的 dry-run 验证码也随应答返回
@@ -258,8 +262,16 @@ if (consoleCfg.origins !== undefined) {
   const extra = parseOrigins(consoleCfg.origins, "console.origins");
   opsConsoleOrigins = new Set([...(opsConsoleOrigins ?? []), ...extra]);
 }
-// D-218：取消平台人员两步验证——老配置里的 staff_mfa 不拒绝启动，只提示已忽略
-if (consoleCfg.staff_mfa !== undefined) console.error("[cloud-serve] console.staff_mfa（平台人员两步验证）已废弃（D-218：平台人员登录只要账号密码，另有登录限流与锁定、危险操作密码复核），已忽略");
+// V55 G0①：控制台两步验证与上游变更复核——缺省开；off 只给演练（生产部署拒绝启动）。第 46 批的旧开关 staff_mfa 不再认，只提示
+if (consoleCfg.staff_mfa !== undefined) console.error("[cloud-serve] console.staff_mfa（平台人员两步验证）已废弃，已忽略：两步验证缺省开启，开关改为 console.mfa");
+for (const k of ["mfa", "upstream_review"]) {
+  if (consoleCfg[k] === undefined) continue;
+  if (consoleCfg[k] !== "required" && consoleCfg[k] !== "off") fail(`console.${k} 须为 "required" 或 "off"`);
+  if (consoleCfg[k] !== "off") continue;
+  if (/^prod/i.test(String(cfg.ops?.deployment ?? ""))) fail(`生产部署（ops.deployment 以 prod 开头）不能关闭 console.${k}：请删掉这一项`);
+  if (typeof cfg.ops?.deployment !== "string") fail(`关闭 console.${k} 只许用于演练部署：请同时写明 ops.deployment（例如 drill）`);
+  console.error(`[cloud-serve] 告警：console.${k} 已关闭——只用于演练部署`);
+}
 if (consoleCfg.bootstrap_admin !== undefined && (typeof consoleCfg.bootstrap_admin?.email !== "string" || typeof consoleCfg.bootstrap_admin?.name !== "string")) fail("console.bootstrap_admin 须为 { email, name }");
 if (cfg.clients !== undefined && (typeof cfg.clients !== "object" || cfg.clients === null || (cfg.clients.min_version !== undefined && cfg.clients.min_version !== null && !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(String(cfg.clients.min_version))))) fail("clients.min_version 须为 x.y.z");
 if (cfg.clients?.team_min_version !== undefined && cfg.clients.team_min_version !== null && !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(String(cfg.clients.team_min_version))) fail("clients.team_min_version 须为 x.y.z（缺省 0.13.0）");
@@ -541,6 +553,14 @@ if (cfg.role === "cp-signer") {
       if (cfg.state_store !== undefined && cfg.activity_dir === undefined) console.error("[cloud-serve] 告警：state_store 为 PostgreSQL（一主多备）但使用统计仍在本机（未配 activity_dir）——切主后新主看不到已收的事件；请把 activity_dir 指到共享存储，或只跑单实例");
       return new cpMod.ActivityBook({ dir: cfg.activity_dir ?? join(dir, "activity") });
     })(),
+    consoleMfa: consoleCfg.mfa ?? "required",
+    upstreamReview: consoleCfg.upstream_review ?? "required",
+    // V55 G1a：办公去向与标识日志（只追加，独立于状态快照）
+    recordsDir: (() => {
+      if (cfg.records_dir !== undefined && (typeof cfg.records_dir !== "string" || !cfg.records_dir)) fail("records_dir 须为目录路径");
+      if (cfg.state_store !== undefined && cfg.records_dir === undefined) console.error("[cloud-serve] 告警：state_store 为 PostgreSQL（一主多备）但办公去向与标识日志仍在本机（未配 records_dir）——切主后新主看不到");
+      return cfg.records_dir ?? join(dir, "records");
+    })(),
     routing: (() => {
       const r = cfg.routing ?? {};
       if (r.bootstrap !== undefined && (typeof r.bootstrap !== "object" || r.bootstrap === null)) fail("routing.bootstrap 须为对象");
@@ -618,6 +638,21 @@ if (cfg.role === "cp-signer") {
     const aud = /^seat-(support|notify|relay)-/.exec(kid)?.[1] ?? null;
     if (aud && aud !== ROLE_AUD[cfg.role]) fail(`seat_keys_file 里的 ${kid} 是“${aud}”受众的席位公钥，${cfg.role} 不能信任它（每个服务只放自己受众的公钥）`);
   }
+  /**
+   * V55 S1：第二跳——云端服务再往外发的主机必须登记在 firm-trust purposes.ts 的表里（哪个服务、为了哪些用途），表外即拒绝启动。
+   * 例外只有保留给测试的域名（.test / .example / .invalid，公网解析不到），以及本机回环联调（insecure_loopback_for_test）的回环地址。
+   */
+  const { secondHopRow } = await import(join(root, "packages/firm-trust/src/index.ts"));
+  const secondHop = (service, url, what) => {
+    let h = "";
+    try {
+      h = new URL(String(url)).hostname.toLowerCase();
+    } catch {
+      fail(`${what} 不是合法地址`);
+    }
+    if (secondHopRow(service, h) || /\.(test|example|invalid)$/.test(h) || (insecure && /^(127\.0\.0\.1|localhost|\[::1\])$/.test(h))) return;
+    fail(`${what} 的主机 ${h} 没有登记为${service}的外发去向：先在 packages/firm-trust/src/purposes.ts 的 SECOND_HOP_HOSTS 加一行并更新出站面说明`);
+  };
   if (cfg.role === "gateway") {
     const gw = await import(join(root, "services/legal-gateway/src/index.ts"));
     const cpBase = String(cfg.control_plane.url).replace(/\/+$/, "");
@@ -641,6 +676,9 @@ if (cfg.role === "cp-signer") {
     const localKey = cfg.upstream?.api_key_file ? read(cfg.upstream.api_key_file, "upstream.api_key_file") : null;
     const localBase = String(cfg.upstream?.base_url ?? "https://api.moonshot.cn/v1");
     if (cfg.upstream?.base_url !== undefined && !/^https:\/\//.test(localBase) && !insecure) fail("upstream.base_url 须为 https");
+    if (localKey) secondHop("gateway", localBase, "upstream.base_url");
+    const purposeTag = cfg.purpose_tag ?? "transition";
+    if (purposeTag !== "transition" && purposeTag !== "required") fail("purpose_tag 须为 transition 或 required");
     const fallbackRoutes = gw.routesFromEnv(process.env);
     // 租约持有者：主机名 + 进程号 + 随机 6 位（多台网关不再撞同一个 holder；审计 §1）
     const holder = `gw-${hostname().replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 40)}-${process.pid}-${randomBytes(3).toString("hex")}`;
@@ -655,6 +693,7 @@ if (cfg.role === "cp-signer") {
       const allow = rc.allow_hosts;
       if (!Array.isArray(allow) || allow.length === 0 || allow.length > 64 || allow.some((h) => typeof h !== "string" || !/^[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*$/.test(h)))
         fail("routing.allow_hosts 必填：上游主机名列表（小写、精确匹配、不收通配与端口，1～64 个）");
+      for (const h of allow) secondHop("gateway", `https://${h}`, "routing.allow_hosts");
       let routingKey = null;
       if (rc.key_file !== undefined) {
         try {
@@ -705,6 +744,7 @@ if (cfg.role === "cp-signer") {
       quota,
       feed,
       holder,
+      purposeTag,
       ...tuning,
       ...(contentSafety ? { contentSafety } : {}),
     });
@@ -722,6 +762,8 @@ if (cfg.role === "cp-signer") {
       return [
         { name: "kwl_gateway_upstream_responses_total", help: "上游回复（按状态类别，429 单列；error = 没有回复；每次尝试计一次）", type: "counter", values: Object.entries(m.upstream).map(([c, n]) => [{ code_class: c }, n]) },
         { name: "kwl_gateway_rejects_total", help: "网关拒绝（按原因代码）", type: "counter", values: Object.entries(m.rejects).map(([c, n]) => [{ reason: c }, n]) },
+        // V55 S1：用途标签——missing = 旧客户端没有标签、unverified = 控制面还没给设备公钥（过渡期照收）；两项降到 0 才能改成必须
+        { name: "kwl_gateway_requests_by_purpose_total", help: "模型请求按出站用途（missing = 旧客户端没带用途标签；unverified = 订阅里还没有设备公钥）", type: "counter", values: Object.entries(m.purposes).map(([c, n]) => [{ purpose: c }, n]) },
         { name: "kwl_gateway_routing_version", help: "当前路由表版本（0 = 本机兜底或未订阅）", type: "gauge", values: [[{ source: snap ? snap.source : "static" }, snap?.version ?? 0]] },
         ...(snap && health ? [{ name: "kwl_gateway_upstream_up", help: "上游可用（1 = up；按上游编号）", type: "gauge", values: Object.entries(health.report(snap)).map(([id, h]) => [{ provider: id, state: h.state }, h.state === "up" ? 1 : 0]) }] : []),
         { name: "kwl_gateway_meter_pending", help: "待回报控制面的逐请求记录条数", type: "gauge", values: [[{}, quota.pendingRecords]] },
@@ -730,6 +772,7 @@ if (cfg.role === "cp-signer") {
   } else if (cfg.role === "search") {
     const ss = await import(join(root, "services/search-service/src/index.ts"));
     if (!cfg.upstream?.api_key_file) fail("检索服务只接真实上游：缺少 upstream.api_key_file");
+    secondHop("search", cfg.upstream.base_url ?? "https://api.moonshot.cn", "upstream.base_url");
     const provider = new ss.MoonshotToolsSearchProvider({ apiKey: read(cfg.upstream.api_key_file, "upstream.api_key_file"), ...(cfg.upstream.base_url ? { baseUrl: String(cfg.upstream.base_url) } : {}) });
     const search = ss.createSearchService({ keys: seatKeys, provider, meter: { append() {} }, feed });
     svc = search;
@@ -741,6 +784,7 @@ if (cfg.role === "cp-signer") {
       if (!/^agent_[a-z0-9]{10,64}$/.test(String(r.agent_id ?? ""))) fail("research.agent_id 不合法（托管 Agent 编号 agent_…）");
       if (!/^env_[a-z0-9]{10,64}$/.test(String(r.environment_id ?? ""))) fail("research.environment_id 不合法（托管环境编号 env_…）");
       const rs = await import(join(root, "services/research-service/src/index.ts"));
+      secondHop("research", r.base_url ?? "https://api.moonshot.cn", "research.base_url");
       const kha = new rs.KhaClient({ apiKey: read(r.api_key_file, "research.api_key_file").trim(), ...(r.base_url ? { baseUrl: String(r.base_url) } : {}) });
       const cpFetchR = controlPlaneFetch(cfg.control_plane, fail);
       const ledger = rs.httpResearchLedger({ baseUrl: String(cfg.control_plane.url), serviceSecret: serviceSecret(), ...(cpFetchR ? { fetchImpl: cpFetchR } : {}) });
@@ -822,7 +866,9 @@ if (cfg.role === "cp-signer") {
     // 第 74 批（C-5）：每租户上限可配（tenant_max_bytes，字节；缺省 50 GiB；启动最先已核对过范围）
     const tenantMaxBytes = cfg.tenant_max_bytes;
     const relayDir = dataDir("relay");
-    const relay = ra.createRelayApi({ dir: relayDir, keys: seatKeys, feed, ...(opsGuard ? { opsGuard } : {}), ...(tenantMaxBytes ? { tenantMaxBytes } : {}) });
+    // V55：运营动手前先问控制面、删除执行后报给控制面（与订阅同一地址、同一服务凭据）
+    const control = ra.relayControl({ baseUrl: String(cfg.control_plane.url), serviceSecret: serviceSecret(), ...cpFetchOpt });
+    const relay = ra.createRelayApi({ dir: relayDir, keys: seatKeys, feed, control, ...(opsGuard ? { opsGuard } : {}), ...(tenantMaxBytes ? { tenantMaxBytes } : {}) });
     svc = relay;
     // 第 74 批（C-5）：容量与水位（只在指标监听上，回环或带令牌；只有租户编号与字节数，不带事项编号）
     serviceMetrics = () => {
@@ -836,6 +882,9 @@ if (cfg.role === "cp-signer") {
       }
       return [
         { name: "kwl_relay_tenant_bytes", help: "每个租户在中继上存的密文字节数（含未登记的块；不分事项）", type: "gauge", values: m.tenants.map((t) => [{ tid: t.tid }, t.bytes]) },
+        { name: "kwl_relay_legacy_writes_total", help: "团队事项没有成员链、按旧规则收下的登记（全部客户端升级后应不再增长）", type: "counter", values: [[{}, m.legacy_writes]] },
+        { name: "kwl_relay_chain_denied_total", help: "按成员链拒收的次数（按原因）", type: "counter", values: Object.entries(m.chain_denied).map(([c, n]) => [{ reason: c }, n]) },
+        { name: "kwl_relay_chains", help: "已有成员链的事项数", type: "gauge", values: [[{}, m.chains]] },
         { name: "kwl_relay_tenant_max_bytes", help: "每租户存储上限（relay.json 的 tenant_max_bytes；写满回 507 tenant_storage_full）", type: "gauge", values: [[{}, m.tenant_max_bytes]] },
         ...(disk
           ? [

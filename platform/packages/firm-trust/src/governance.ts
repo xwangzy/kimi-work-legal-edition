@@ -30,7 +30,13 @@ export interface RiskMember {
   at: string;
 }
 
-/** 已确认、没过期的确认记录（治理文件与中继订阅下发的就是它）。 */
+/** 删除已经执行的确认记录，在治理文件里继续列多久：离线超过 14 天的同事电脑也要能核到这条确认。 */
+export const EXECUTED_KEEP_MS = 180 * 24 * 3600_000;
+
+/**
+ * 已确认的确认记录（治理文件与中继订阅下发的就是它）。没过期的是放行依据；
+ * 带 executed_at 的是“这次删除已经执行过”的凭证，过期后继续列 180 天——`confirmationFor` 仍按 expires_at 判，过期的不放行。
+ */
 export interface ConfirmedMatterAction {
   id: string;
   action: ConfirmAction;
@@ -40,6 +46,8 @@ export interface ConfirmedMatterAction {
   confirmed_by: string;
   confirmed_at: string;
   expires_at: string;
+  /** 中继确认这次删除已经执行的时刻（只有 action = delete 会有）。 */
+  executed_at?: string;
 }
 
 export interface MatterConfirmation {
@@ -56,6 +64,7 @@ export interface MatterConfirmation {
   decided_at: string | null;
   /** 待确认的：这之前没人确认即过期；已确认的：这之前有效。 */
   expires_at: string;
+  executed_at?: string;
 }
 
 export interface FirmGovernanceBody {
@@ -77,7 +86,7 @@ export interface FirmGovernanceBody {
 
 const confirmedOk = (x: unknown): x is ConfirmedMatterAction =>
   isObj(x) && typeof x.id === "string" && /^mcf_[A-Za-z0-9_-]{8,40}$/.test(x.id) && (CONFIRM_ACTIONS as readonly unknown[]).includes(x.action) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) &&
-  uidOk(x.requested_by) && uidOk(x.confirmed_by) && Array.isArray(x.owners) && x.owners.length >= 1 && x.owners.every(uidOk) && isoOk(x.confirmed_at) && isoOk(x.expires_at);
+  uidOk(x.requested_by) && uidOk(x.confirmed_by) && Array.isArray(x.owners) && x.owners.length >= 1 && x.owners.every(uidOk) && isoOk(x.confirmed_at) && isoOk(x.expires_at) && (x.executed_at === undefined || isoOk(x.executed_at));
 export const isConfirmedMatterAction = confirmedOk;
 
 /** 治理文件的形状核对（信封已验签之后用）。返回问题代码或 null。 */
@@ -127,6 +136,8 @@ export const NOTICE_KINDS = [
   "member_offboarded",
   "upstream_changed",
   "mfa_changed",
+  "escrow_used",
+  "relay_op",
 ] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export interface GovernanceNotice {
@@ -188,6 +199,62 @@ export function isLabelRecord(x: unknown): x is LabelRecord {
 }
 export function isRemovalEvent(x: unknown): x is RemovalEvent {
   return isObj(x) && onlyKeys(x, ["event_id", "matter_id", "removed", "at", "lamport", "remaining"]) && typeof x.event_id === "string" && HEX64.test(x.event_id) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) && uidOk(x.removed) && isoOk(x.at) && natural(x.lamport, 1e9) && natural(x.remaining, 100_000);
+}
+
+// ─── 恢复份额的使用（律所电脑 → 控制面） ───
+
+export const ESCROW_REASONS = ["device_lost", "member_left", "other"] as const;
+/** 用恢复份额打开过一个事项：只有事项编号、时刻、第几份和原因代码，没有份额内容。 */
+export interface EscrowUse {
+  use_id: string;
+  matter_id: string;
+  at: string;
+  /** 用了第几份（五份里至少三份）。 */
+  shares: string[];
+  reason: (typeof ESCROW_REASONS)[number];
+}
+export function isEscrowUse(x: unknown): x is EscrowUse {
+  return (
+    isObj(x) && onlyKeys(x, ["use_id", "matter_id", "at", "shares", "reason"]) && typeof x.use_id === "string" && /^esu_[0-9a-f]{32}$/.test(x.use_id) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) && isoOk(x.at) &&
+    Array.isArray(x.shares) && x.shares.length >= 1 && x.shares.length <= 20 && x.shares.every((n) => typeof n === "string" && /^[1-9]\d?$/.test(n)) && new Set(x.shares).size === x.shares.length && (ESCROW_REASONS as readonly unknown[]).includes(x.reason)
+  );
+}
+
+// ─── 中继 ↔ 控制面（服务间；律所电脑不用） ───
+
+/** 中继上一个团队事项已按确认删除：中继事后报给控制面（落盘、重试、按 id 幂等）。 */
+export interface RelayDeletedEvent {
+  kind: "matter_deleted";
+  tid: string;
+  matter_id: string;
+  at: string;
+  /** 动手删除的成员。 */
+  by: string;
+  confirmation_id: string;
+}
+const TID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+export function isRelayDeletedEvent(x: unknown): x is RelayDeletedEvent {
+  return isObj(x) && onlyKeys(x, ["kind", "tid", "matter_id", "at", "by", "confirmation_id"]) && x.kind === "matter_deleted" && typeof x.tid === "string" && TID_RE.test(x.tid) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) && isoOk(x.at) && uidOk(x.by) && typeof x.confirmation_id === "string" && /^mcf_[A-Za-z0-9_-]{8,40}$/.test(x.confirmation_id);
+}
+/** 中软运营在中继上的四种动作：动手之前中继先问控制面（团队事项须有律所的确认；记进本所审计并通知）。 */
+export const RELAY_OPS = ["matter_reset", "matter_restored", "chain_cleared", "tenant_purge"] as const;
+export type RelayOp = (typeof RELAY_OPS)[number];
+export interface RelayOpAsk {
+  op: RelayOp;
+  /** 由中继按事项当前状态算出：回复丢失后重试还是同一个，状态变过（已执行过）就是新的一次。 */
+  op_id: string;
+  tid: string;
+  matter_id: string | null;
+  operator: string;
+  /** 这个事项的控制成员与链上在册负责人：确认人不能在里面。 */
+  not_by: string[];
+}
+export function isRelayOpAsk(x: unknown): x is RelayOpAsk {
+  return (
+    isObj(x) && onlyKeys(x, ["op", "op_id", "tid", "matter_id", "operator", "not_by"]) && (RELAY_OPS as readonly unknown[]).includes(x.op) && typeof x.op_id === "string" && HEX64.test(x.op_id) && typeof x.tid === "string" && TID_RE.test(x.tid) &&
+    (x.op === "tenant_purge" ? x.matter_id === null : typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id)) && typeof x.operator === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(x.operator) &&
+    Array.isArray(x.not_by) && x.not_by.length <= 1000 && x.not_by.every((u) => typeof u === "string" && DEV_RE.test(u))
+  );
 }
 
 /** 先后次序：事件时刻、逻辑时钟、编号——不看到达云端的先后（离线几小时再上报的按事件本身排）。 */

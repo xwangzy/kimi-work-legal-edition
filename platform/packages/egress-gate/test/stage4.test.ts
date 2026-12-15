@@ -5,6 +5,8 @@
  * - 自带密钥/私有端点：别名映射到上游模型 ID、补 include_usage、不带任何 x-kwl 头；端点未配置不切换；
  * - 在途请求周期复核：任务失效后在复核周期内中止上游请求（复审 N-01 的闸门侧）。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -26,7 +28,7 @@ function ctx(o: Partial<MatterEgressContext> = {}): MatterEgressContext {
     matterId: "m1",
     runId: "r1",
     userId: "u1",
-    anonMatterId: "anon-1",
+    use: "task", anonMatterId: "anon-1",
     dataLevel: "L2",
     basisComplete: true,
     modelEndpoint: "standard",
@@ -42,8 +44,8 @@ function ctx(o: Partial<MatterEgressContext> = {}): MatterEgressContext {
 class Authority implements GateAuthority {
   current: MatterEgressContext | null = ctx();
   readonly records: GateEgressRecord[] = [];
-  async authorize(): Promise<AuthorizeResult> {
-    return this.current ? { ok: true, ctx: this.current } : { ok: false, status: 403, reason: "run_not_live" };
+  async authorize(req: { purpose: GatePurpose }): Promise<AuthorizeResult> {
+    return this.current ? { ok: true, ctx: { ...this.current, use: useFor(req.purpose) } } : { ok: false, status: 403, reason: "run_not_live" };
   }
   record(r: GateEgressRecord): void {
     this.records.push(r);

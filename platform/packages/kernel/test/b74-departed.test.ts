@@ -137,7 +137,7 @@ async function confirmDevice(dir: string, admin: Kernel): Promise<Kernel> {
   assert.equal((await call(admin, "control_plane.sync")).report.steps.register, "ok");
   // 管理员先看一眼成员页（本机按快照核对申请，才能批准）
   assert.ok((await call(admin, "members.list")).join_requests.some((x: any) => x.id === rq.request_id));
-  const ap = await call(admin, "members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, "") });
+  const ap = await call(admin, "members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, ""), verified_how: "in_person" });
   assert.equal(ap.ok, true, JSON.stringify(ap));
   k = await boot(dir, { keySlot: "profile" });
   const restart = nextBroadcast(k, "kernel.restart_for_identity");

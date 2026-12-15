@@ -231,6 +231,29 @@ test("整版取舍：两个版本出自同一基准时提示并可择一，落�
   assert.equal(n.concurrent.length, 0);
   assert.equal(n.latest_artifact_version_id, made);
   assert.ok(k.kernel.db.get(`SELECT 1 AS x FROM artifact_versions WHERE artifact_version_id = ?`, [C]), "落选版本还在");
+  // 版本清单：谁保存的、怎么来的、哪一版没有采用
+  assert.deepEqual(n.versions.map((x: any) => [x.version, x.unadopted, x.how]), [[1, false, null], [2, false, "draft.save"], [3, true, "draft.save"], [4, false, "draft.choose"]]);
+});
+
+test("页面带上界面要说的话：不能改的原因、AI 不能用的原因、签发与退回", async () => {
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "t9b" });
+  let p = await open(A);
+  assert.deepEqual([p.can_write, p.read_only, p.ai_block, p.matter_title, p.team, p.closed, p.signed, p.returned], [true, null, null, "买卖合同纠纷（虚构）", false, false, null, null]);
+  const put = (d: string, list: unknown) => k.kernel.db.run(`INSERT INTO approvals (approval_id, artifact_version_id, artifact_sha256, approver_id, decision, checklist) VALUES (?,?,?,?,?,?)`, [`apr_${d}_t9b`, A, "0".repeat(64), who.user, d, JSON.stringify(list)]);
+  put("rejected", { return_note: "第二段再看一下" });
+  p = await open(A);
+  assert.equal(p.returned.note, "第二段再看一下");
+  put("approved", {});
+  k.kernel.db.run(`UPDATE artifact_versions SET status = 'approved' WHERE artifact_version_id = ?`, [A]);
+  p = await open(A);
+  assert.ok(p.signed.name && p.signed.at);
+  assert.equal(p.returned, null);
+  const closed = await newMatter(k);
+  const B = putArtifact(k, closed, answerDocx(), { ...who, lineage: "t9c" });
+  k.kernel.db.run(`UPDATE matters SET lifecycle = 'closed', model_endpoint = 'none' WHERE matter_id = ?`, [closed]);
+  p = await open(B);
+  assert.equal(p.can_write, false);
+  assert.ok(p.read_only && p.closed && p.ai_block);
 });
 
 test("按节看过：累计满 5 秒算看过；改了这一节就要重看", async () => {

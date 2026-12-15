@@ -134,17 +134,27 @@ import { artifactCitationBlock, artifactText, checkArtifactCitations, CITATIONS_
 import { rankTitles, type TitleCandidate } from "../services/title-search.ts";
 import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.ts";
 import { createMatterFolderApi, folderViewOf, materialSnippets, searchMaterials } from "../services/matter-folder.ts";
+import { inboxDrafts, markSeen } from "../services/home-inbox.ts";
+import { expectedMinutes, intentMessages, pickedOption, sanitizeOptions } from "../services/intent.ts";
 import { createDocPageApi, type DocPageApiDeps } from "../services/doc-page-api.ts";
-import { confirmationError, createFirmGovernanceApi, enqueueRemovals, gateOf, removalEventsOf } from "../services/firm-governance-api.ts";
-import { governanceBody, riskMembers, type FirmGovernanceService } from "../services/firm-governance.ts";
+import { confirmationError, createFirmGovernanceApi, enqueueRemovals, gateOf, relayRemovalOf, removalEventsOf } from "../services/firm-governance-api.ts";
+import { escrowNotSettled, escrowSettled, type EscrowService } from "../services/escrow.ts";
+import type { ConfirmedMatterAction } from "@zr-legal/firm-trust";
+import { governanceBody, noteConfirmationUsed, riskMembers, type FirmGovernanceService } from "../services/firm-governance.ts";
 import { createWordImportApi } from "../services/word-import-api.ts";
 import { isHeldArtifact, resolvedCommentKeys } from "../services/word-import.ts";
 import { recoverEditRuns, type EditRunDeps } from "../services/edit-run.ts";
 import { createMatterPageApi, type MatterPageDeps } from "../services/matter-page-api.ts";
 import { assertSignable, returnNote } from "../services/signoff.ts";
 import { hasExternalExport } from "../services/external-export.ts";
+import { addTime, matterOfSubject, metricsXlsx, noteHits, setOutside, summarize, taskMetrics, type MetricsDeps } from "../services/metrics.ts";
+import { EGRESS_PURPOSES, type EgressPurpose } from "@zr-legal/firm-trust/purposes";
+import { recordLabel } from "../services/firm-records.ts";
+import { OFFICE_NOTICE_VERSION } from "../services/office-jobs.ts";
 import { materialTextOf } from "../services/material-text.ts";
 import { createBoardApi } from "../services/board-api.ts";
+import { createAnalysisApi, createReader } from "../services/analysis-api.ts";
+import { caseInfo, type AnalysisDeps, type Reader } from "../services/analysis.ts";
 import { createLearnedApi, type LearnedSnapshot } from "../services/learned-api.ts";
 import { clearLearned, learnedPromptBlock, selectFor, type LearnedDeps } from "../services/learned.ts";
 import { ledgerAnswers } from "../executor/executor.ts";
@@ -161,7 +171,15 @@ const materialBundles = new BundleStore();
 import { materialCaseIndex } from "../services/case-provenance.ts";
 import { noteDeliverableApproved, noteDeliverableExported, noteNodeTaskStarted, noteTaskFinished, noteTaskStarted, type ActivityContext } from "../services/activity-outbox.ts";
 
+/** 出站记录里的用途（给人看的名字）与发出内容的摘要值；旧记录没有。 */
+function useOfRecord(note: string | null): { use: string | null; sent_sha256: string | null } {
+  const n = parseJson<{ use?: unknown; sent_sha256?: unknown }>(note, {});
+  return { use: typeof n.use === "string" && Object.hasOwn(EGRESS_PURPOSES, n.use) ? EGRESS_PURPOSES[n.use as EgressPurpose] : null, sent_sha256: typeof n.sent_sha256 === "string" ? n.sent_sha256 : null };
+}
+
 export interface ApiDeps {
+  /** V55 分析台：读材料的排队由这里建，任务里的工具也用同一个（同一份材料不读两遍）。 */
+  readerRef?: { current: Reader | null };
   /** 第 77 批：专业数据库检索任务（内核启动后才建好，按引用取）。 */
   research?: () => import("../services/research-jobs.ts").ResearchJobs | null;
   /** 第 78 批：律所自有订阅的专业数据库（北大法宝、威科先行）连接管理。 */
@@ -270,6 +288,8 @@ export interface ApiDeps {
   firmGov?: FirmGovernanceService;
   /** V55 G0⑥：这种协作范围的事项，删除与解除保全要不要风控确认。 */
   needsSecondPerson?: (collabScope: string) => boolean;
+  /** V55 G0⑤：恢复份额（分发状态、恢复时读入份额、使用留痕）；gate = 分发没做完不许新建团队事项（随客户端分发的制品恒为 true）。 */
+  escrow?: { service: () => EscrowService | null; gate: boolean };
 }
 
 type Handler = (params: any, id: Identity) => unknown | Promise<unknown>;
@@ -867,7 +887,26 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       insertParsePages(psvId, parsed.pages);
       insertOcrUncertain(psvId, parsed.uncertain);
     });
+    if (parsed.text.length > 10) readAhead(args.identity, args.matterId, docId);
     return { document_version_id: docId, parse_version_id: psvId, quality_flags: parsed.qualityFlags, chars: parsed.text.length, marking_notice: notice };
+  }
+  const analysisDeps = (tenantId: string): AnalysisDeps => ({ db, keyctx, tenantId, blobs, ...(tokens ? { tokens } : {}) });
+  const reader = createReader({
+    depsOf: analysisDeps,
+    chat: async (who, system, user, note, signal, subject) => (await shortChat({ tenantId: who.tenantId, userId: who.userId } as Identity, who.matterId, "analysis", [{ role: "system", content: system }, { role: "user", content: user }], note, signal, subject)).content,
+    busy: () => !!db.get(`SELECT 1 AS x FROM runs WHERE status = 'running' LIMIT 1`),
+    log: (outcome, f) => slog.event("KERNEL_MATERIAL_READ", { outcome, ms: f.ms, ...(f.reason ? { reason: f.reason } : {}) }),
+  });
+  if (deps.readerRef) deps.readerRef.current = reader;
+  const sensitiveMatter = (mid: string): boolean => {
+    const m = db.get<{ confidentiality: string; consent_status: string }>(`SELECT confidentiality, consent_status FROM matters WHERE matter_id = ?`, [mid]);
+    return !m || dataLevelOf(m.confidentiality, m.consent_status) !== "L2";
+  };
+  /** 新导入的材料：这个事项开了“自动先读”、又能用 AI 的，排进后台。 */
+  function readAhead(id: Identity, mid: string, docId: string): void {
+    const info = caseInfo(analysisDeps(id.tenantId), mid, { sensitive: sensitiveMatter(mid), firmDefault: deps.governance?.materialReadAhead() ?? false });
+    if (!info.read_ahead || modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid]))) return;
+    void reader.start({ matterId: mid, userId: id.userId, tenantId: id.tenantId }, [docId], false);
   }
 
   /**
@@ -1959,6 +1998,53 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       }
     },
 
+    // V55 §3.2 一句话入口：关键词认不出时的一次小调用；预计多久
+    "intent.match": async (p, id) => {
+      const mid = String(p?.matter_id ?? "");
+      requireMatterAccess(db, mid, id);
+      requireMatterWriter(db, mid, id, { action: "add" });
+      const text = typeof p?.text === "string" ? [...p.text.trim()].slice(0, 2000).join("") : "";
+      const options = sanitizeOptions(p?.options);
+      if ([...text].length < 4 || options.length === 0) return { id: null, reason: "none" };
+      if (modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid]))) return { id: null, reason: "offline" };
+      const names = [text, ...options.flatMap((o) => [o.title, o.gets])];
+      const t = tokens ? tokens.tokenizeAll(mid, names).map((r) => r.text) : names;
+      const shown = options.map((o, i) => ({ id: o.id, title: t[1 + i * 2]!, gets: t[2 + i * 2]! }));
+      const ac = new AbortController();
+      // 入口上的等待要短：到点就当没认出来，按描述交给助手
+      const timer = setTimeout(() => ac.abort(), 20_000);
+      try {
+        const r = await shortChat(id, mid, "intent", intentMessages(t[0]!, shown), "一句话认方法", ac.signal);
+        const hit = pickedOption(r.content, options);
+        return { id: hit?.id ?? null, reason: hit ? "matched" : "none" };
+      } catch {
+        return { id: null, reason: ac.signal.aborted ? "slow" : "failed" };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    /** 首页“等我处理的”（V55 06 §3）：待我看的稿子、待我决定、期限与待办。 */
+    "home.inbox": async (_p, id) => {
+      const pend = (await api["pending.list"]!({}, id)) as { pending: any[]; returned: any[] };
+      const work = api["work.inbox"]!({ days: 30 }, id) as { today: string; items: any[] };
+      const nm = (u: string | null): string | null => (!u || u === id.userId ? null : (personNameOf(u, id.tenantId) ?? "同事"));
+      const drafts = inboxDrafts(pageDeps(id), id.tenantId, id.userId).map((d) => ({ ...d, saved_by_name: nm(d.saved_by), requests: d.requests.map((r) => ({ ...r, by_name: r.name ?? nm(r.by) })) }));
+      return {
+        today: work.today,
+        drafts,
+        decide: [
+          ...pend.pending.map((x) => ({ kind: "sign", matter_id: x.matter_id, matter_title: x.matter_title, artifact_version_id: x.artifact_version_id, filename: x.filename, at: x.created_at, from: x.submitted_by_name, due: null })),
+          ...pend.returned.map((x) => ({ kind: "returned", matter_id: x.matter_id, matter_title: x.matter_title ?? "", artifact_version_id: x.artifact_version_id, filename: x.filename, at: x.returned_at, from: x.returned_by_name, due: null })),
+          ...work.items.filter((x) => x.kind === "issues" || x.kind === "procedural"),
+        ].sort((a, b) => String(a.due ?? "9999").localeCompare(String(b.due ?? "9999")) || String(a.at ?? "").localeCompare(String(b.at ?? ""))),
+        dates: work.items.filter((x) => x.kind !== "issues" && x.kind !== "procedural"),
+      };
+    },
+    "runs.expect": (p, id) => {
+      const skill = typeof p?.skill === "string" && p.skill ? p.skill : null;
+      return expectedMinutes(db, id.userId, skill, p?.pace === "fast" ? "fast" : null);
+    },
+
     // 成果页（V55 B1a/B1b）：drafts.* / requests.* / suggestions.*
     ...createDocPageApi(docPageApiDeps),
     // V55 C2、C4：Word 导回、两版合并
@@ -1984,6 +2070,31 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       audit: (id, action, objectId, detail) => audit(db, id, action, "artifact", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
     }),
 
+    // V55 M：度量只在本机。界面报累计秒数；律师自己看、自己导出，表里只有数值与类别
+    "metrics.time": (p, id) => {
+      const at = matterOfSubject(db, p ?? {});
+      if (!at) return { ok: false };
+      requireMatterAccess(db, at.matterId, id);
+      addTime(metricsDeps(), id, p, at);
+      return { ok: true };
+    },
+    "metrics.outside": (p, id) => {
+      const a = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
+      requireMatterWriter(db, a.matter_id, id);
+      setOutside(metricsDeps(), id.userId, a, p?.minutes);
+      return { ok: true };
+    },
+    "metrics.view": (_p, id) => {
+      const rows = taskMetrics(metricsDeps(), id);
+      return { rows, summary: summarize(rows) };
+    },
+    "metrics.export": (p, id) => {
+      const bytes = metricsXlsx(taskMetrics(metricsDeps(), id));
+      const saved = p?.save_path ? writeExportFile(String(p.save_path), bytes, config.workspaceDir) : null;
+      audit(db, id, "metrics.export", "tenant", id.tenantId, sha256Hex(bytes), keyctx);
+      return { filename: saved?.name ?? "用量与用时（只含数值）.xlsx", ...(saved ? { saved: true } : { data_base64: bytes.toString("base64") }) };
+    },
+
     // V55 A5/A5b：期限总表、送达登记、第二人确认、待办指派、首页要处理的
     ...createBoardApi({
       depsOf: (id) => matterPageDeps(id),
@@ -1994,6 +2105,20 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       relaxed: () => false,
       remind: (id, mid, d) => remindForDeadline(id, mid, d),
       saveTo: (path, bytes) => writeExportFile(path, bytes, config.workspaceDir),
+      audit: (id, action, objectId, detail) => audit(db, id, action, "matter", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
+    }),
+
+    // V55 恢复范围第 2 项：分析台二期（后台读材料、证据、要件与证明、下一步、风险评估）
+    ...createAnalysisApi({
+      depsOf: analysisDeps,
+      reader,
+      requireMatterAccess: (mid, id) => requireMatterAccess(db, mid, id),
+      requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
+      modelBlock: (mid) => modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid])),
+      sensitive: sensitiveMatter,
+      readAheadDefault: () => deps.governance?.materialReadAhead() ?? false,
+      chat: async (id, mid, system, user, note, signal, subject) => (await shortChat(id, mid, "analysis", [{ role: "system", content: system }, { role: "user", content: user }], note, signal, subject, subject ? "low" : null)).content,
+      nameOf: (u, t) => personNameOf(u, t),
       audit: (id, action, objectId, detail) => audit(db, id, action, "matter", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
     }),
 
@@ -2132,8 +2257,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       requireMatterOwner(db, matter.matter_id, id, "设置或解除法律保全需要事项负责人角色");
       const on = p?.on === true;
       // V55 G0⑥：团队事项解除保全须风控确认（设置保全照旧）。解除只动本机，依据是治理文件里的确认记录
-      if (!on && lifecycleOf(db, matter.matter_id).legal_hold) requireSecondPerson(matter, "release_hold", id);
-      const lc = setLegalHold(lifecycleDeps(), matter.matter_id, on, p?.reason);
+      // 一份确认只解除一次：以后再设保全，要重新申请
+      const lc = db.tx(() => {
+        const used = !on && lifecycleOf(db, matter.matter_id).legal_hold ? requireSecondPerson(matter, "release_hold", id) : null;
+        const r = setLegalHold(lifecycleDeps(), matter.matter_id, on, p?.reason);
+        if (used) noteConfirmationUsed(db, id.tenantId, used);
+        return r;
+      });
       audit(db, id, on ? "matter.legal_hold_set" : "matter.legal_hold_cleared", "matter", matter.matter_id, on ? sha256Hex(String(lc.legal_hold_reason)) : undefined, keyctx);
       return { lifecycle: lc };
     },
@@ -2143,11 +2273,6 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       requireMatterOwner(db, matter.matter_id, id, "删除事项数据需要事项负责人角色");
       // V55 G0⑥：团队事项的删除（提前与到期都算）须风控确认；没有确认记录就不做任何事
       requireSecondPerson(matter, "delete", id);
-      // 中继按成员链核对删除声明：链要在本机擦除之前交上去（擦除会删掉成员链）
-      if (matter.collab_scope === CollabScope.team && deps.shareRelay && !deps.shareRelay.blocked() && db.get(`SELECT 1 AS x FROM relay_matters WHERE matter_id = ?`, [matter.matter_id])) {
-        const c = await deps.shareRelay.pushChain(matter.matter_id).catch((e: unknown) => ({ error: String((e as Error)?.message ?? "relay_unreachable") }));
-        if (typeof c === "object") throw new DomainError("provider_unavailable", "还没有删除：成员记录没能交给中软核对，中软上的副本会删不掉。请联网后再试", 503, { reason: "member_chain_not_sent", code: c.error });
-      }
       // 第 74 批（D-320）：团队共享事项经中软同步过——本机是中继上的控制成员（或还不知道）就由这台电脑删掉中软上的副本；
       // 同步由另一位负责人管理时如实写“由他删除”（中继只认控制成员）
       const sr = deps.shareRelay;
@@ -2157,6 +2282,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 第 74 批（D-330 第 2 条）：负责人设备签名的删除声明（成员链 deleted 事件，引用本机链头）——须在本机擦除之前签好（擦除会删掉成员链）；
       // 随删除请求交给中软，同事的电脑据此核验是不是在册负责人删的
       const statement = relayPlan?.by === "me" ? deleteStatementOf(chainDeps(id), matter.matter_id) : null;
+      // V55：中继按成员链核对这份声明，链也先留一份（删除时交给中继；擦除会删掉成员链）
+      if (statement) sr!.stashChain(matter.matter_id);
       await purgeMatter(lifecycleDeps(), matter.matter_id, {
         by: id.userId,
         confirm_title: p?.confirm_title,
@@ -2191,6 +2318,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // V55 G1c：被移出的这一份，先把移出的计数报到中软再擦
       if (deps.firmGov && deps.controlPlane && deps.firmGov.supported !== false && !ownerDeleted) {
         const ev = removalEventsOf(chainDeps(id), matter.matter_id, id.userId);
+        const viaRelay = ev.length === 0 ? relayRemovalOf(chainDeps(id), matter.matter_id, id.userId) : null;
+        if (viaRelay) ev.push(viaRelay);
         if (ev.length > 0) {
           enqueueRemovals(db, id.tenantId, ev);
           await deps.firmGov.flush("member_removal").catch(() => undefined);
@@ -2571,6 +2700,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         runOptions = { mode, plan_first: mode === "chat" ? false : p?.plan_first !== false, preauthorized: pre };
       }
 
+      // V55 §4.1：唯一的档位是“快一点”（降推理强度、写短些）；不给就是缺省
+      if (p?.pace !== undefined && p?.pace !== null && p.pace !== "fast") throw validation("pace 只能是 fast");
+      const pace = p?.pace === "fast" && est.scenario === "a1.agent_task" ? "fast" : null;
       // 任务名（第 26 批）：律师点的场景卡名，列表与执行页用它当标题，不再拿拼好的任务说明（“请审查这份买卖合同，我方立场以事项为准；”）当标题。
       // 只存本机快照、不进提示词；固定文字，不含案情
       const title = typeof p?.title === "string" ? p.title.replace(/\s+/g, " ").trim().slice(0, 40) : "";
@@ -2759,7 +2891,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             matterId,
             est.scenario,
             String(p.idempotency_key),
-            JSON.stringify({ ...est.input, estimate_id: est.estimate_id, goal: p?.goal, ...(title ? { title } : {}), topic_hint: p?.topic_hint ?? est.input.topic_hint, ...(runOptions ? { run_options: runOptions } : {}), ...(skill ? { skill, ...skillSnapshot(deps.skills, skill, primaryOutput) } : {}), ...(skillArgs ? { skill_args: skillArgs } : {}), ...(rulesSnap ? { review_rules: rulesSnap } : {}), ...(prefsSnap ? { writing_prefs: prefsSnap } : {}), ...(learnedSnap ? { learned: learnedSnap } : {}), ...(followup ?? {}), ...(followup && p?.review_apply === true ? { review_apply: true } : {}) }),
+            JSON.stringify({ ...est.input, estimate_id: est.estimate_id, goal: p?.goal, ...(title ? { title } : {}), topic_hint: p?.topic_hint ?? est.input.topic_hint, ...(runOptions ? { run_options: runOptions } : {}), ...(pace ? { pace } : {}), ...(skill ? { skill, ...skillSnapshot(deps.skills, skill, primaryOutput) } : {}), ...(skillArgs ? { skill_args: skillArgs } : {}), ...(rulesSnap ? { review_rules: rulesSnap } : {}), ...(prefsSnap ? { writing_prefs: prefsSnap } : {}), ...(learnedSnap ? { learned: learnedSnap } : {}), ...(followup ?? {}), ...(followup && p?.review_apply === true ? { review_apply: true } : {}) }),
             Math.min(est.points, budgetCap),
             Math.min(est.points, budgetCap),
             est.estimate_id,
@@ -3103,6 +3235,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
      */
     "artifacts.download": (p, id) => {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
+      markSeen(db, art as any, id.userId);
       const restore = p?.restore !== false;
       // 应用内预览（restore:false，只显示代号形态）照常；还原真名的导出在被停用的电脑上不再提供（复核 R15A-04）
       if (restore) assertNotRevokedForExport("下载成果");
@@ -3198,6 +3331,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     /** Office 成果的应用内预览（UIUX P0-3）：内核渲染为白名单 HTML（修订显示为插入/删除，批注列在文末）；代号由界面在隔离框架内还原。 */
     "artifacts.render_html": (p, id) => {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
+      markSeen(db, art as any, id.userId);
       const buf = blobs.read(String(art.storage_uri));
       if (sha256Hex(buf) !== art.sha256) throw new DomainError("hash_mismatch", "成果文件 hash 与登记不符（完整性校验失败）", 500);
       const name = String(art.filename).toLowerCase();
@@ -4100,7 +4234,15 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 通用办公（第 78 批 D-379：PPT、文档、表格、深度研究、设计；不挂事项，产出只在本机） ───
     "office.list": (_p, id) => {
       const svc = deps.office?.() ?? null;
-      return { configured: !!svc, jobs: svc ? svc.list(id.tenantId, id.userId) : [] };
+      return { configured: !!svc, access: svc ? svc.access(id.tenantId, id.userId) : { state: "open" }, notice_version: OFFICE_NOTICE_VERSION, jobs: svc ? svc.list(id.tenantId, id.userId) : [] };
+    },
+    /** V55 G0②：个人第一次用通用办公，看过告知后确认一次。 */
+    "office.ack_notice": (p, id) => {
+      if (p?.version !== OFFICE_NOTICE_VERSION) throw validation("告知已更新，请看过新的再确认", { current_version: OFFICE_NOTICE_VERSION });
+      const at = new Date().toISOString();
+      db.run(`INSERT OR IGNORE INTO office_notice_acks (tenant_id, user_id, version, acked_at) VALUES (?,?,?,?)`, [id.tenantId, id.userId, OFFICE_NOTICE_VERSION, at]);
+      audit(db, id, "office.notice_ack", "user", id.userId, sha256Hex(JSON.stringify({ version: OFFICE_NOTICE_VERSION })), keyctx);
+      return { version: OFFICE_NOTICE_VERSION, acked_at: at };
     },
     "office.get": (p, id) => {
       const svc = deps.office?.() ?? null;
@@ -4155,9 +4297,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const f = svc.file(jobId, Number(p?.turn), String(p?.output ?? ""), id.tenantId, id.userId);
       if (p?.save_path) {
         assertNotRevokedForExport("保存通用办公文件");
-        const saved = writeExportFile(String(p.save_path), f.bytes, config.workspaceDir);
-        audit(db, id, "office.saved", "office_job", jobId, sha256Hex(f.bytes), keyctx);
-        return { filename: saved?.name ?? f.name, saved: true, size_bytes: f.bytes.byteLength };
+        // V55 G0③：通用办公产出的文件存到本机时同样是内部稿——能加的加一行看得见的标识；PDF、图片、CSV 加不了，写在建议的文件名上（桌面端）
+        const m = markInternal(f.name, f.bytes, { produceId: produceIdOf(jobId), baseline: `${jobId}:${Number(p?.turn)}` });
+        const saved = writeExportFile(String(p.save_path), m.bytes, config.workspaceDir);
+        audit(db, id, "office.saved", "office_job", jobId, sha256Hex(m.bytes), keyctx);
+        return { filename: saved?.name ?? f.name, saved: true, size_bytes: m.bytes.byteLength };
       }
       if (p?.as === "html") {
         const lower = f.name.toLowerCase();
@@ -4179,7 +4323,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 数据去向（§15.2 egress.records：只读） ───
     "egress.records": (p, id) => {
       // 第 74 批：同事电脑上写的记录（团队共享事项经同步收到）带 foreign 与发起人姓名——只读显示，不要求本机核对
-      const mark = (rs: ReturnType<typeof egress.listRecords>) => rs.map((r) => (egressRecordForeign(db, r, keyctx.device.deviceId) ? { ...r, foreign: true, by_name: foreignByName(r.run_id ?? null) } : r));
+      const mark = (rs: ReturnType<typeof egress.listRecords>) => rs.map((r) => ({ ...r, ...useOfRecord(r.note), ...(egressRecordForeign(db, r, keyctx.device.deviceId) ? { foreign: true, by_name: foreignByName(r.run_id ?? null) } : {}) }));
       if (p?.run_id) {
         requireRunAccess(db, String(p.run_id), id);
         return { records: mark(egress.listRecords({ runId: String(p.run_id) })) };
@@ -4189,6 +4333,15 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         return { records: mark(egress.listRecords({ matterId: String(p.matter_id) })) };
       }
       throw validation("需要 run_id 或 matter_id");
+    },
+    /** V55 S1：不挂事项的出站（问答、通用办公）——按账号列，只有本人看得到，只列这台电脑发出的。 */
+    "egress.personal": (_p, id) => {
+      const rows = db.all<{ record_id: string; note: string | null; destination_kind: string; destination_host: string; request_id: string | null; chars: number; segments: number; outcome: string; completed: number; created_at: string }>(
+        `SELECT e.record_id, e.destination_kind, e.destination_host, e.request_id, e.chars, e.segments, e.pseudonym_counts, e.note, e.outcome, e.completed, e.created_at FROM egress_records e
+          WHERE e.tenant_id = ? AND json_valid(e.note) AND json_extract(e.note, '$.by') = ? AND ${localEgressSql("e")} ORDER BY e.created_at DESC LIMIT 200`,
+        [id.tenantId, id.userId, keyctx.device.deviceId, keyctx.device.deviceId],
+      );
+      return { records: rows.map((r: any) => ({ ...r, pseudonym_counts: JSON.parse(r.pseudonym_counts ?? "{}"), ...useOfRecord(r.note) })) };
     },
     /** 结果不明的出站（复核 S4-21：预写后闸门或内核中断）：待人工对账的清单（本人可见的事项）。 */
     "egress.unresolved": (p, id) => {
@@ -6602,19 +6755,34 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 恢复演练（§16.3 探针 11：M-of-N 破窗与单机口令） ───
     "recovery.restore_matter": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
+      // V55 G0⑤：份额从外接介质直读或逐行录入（escrow.collect 逐份读入内存），不落盘；share_files 只给直接跑源码的旧用例用
+      const escrow = deps.escrow?.service() ?? null;
       const shareFiles: string[] = Array.isArray(p?.share_files) ? p.share_files.map(String) : [];
-      if (shareFiles.length === 0) throw validation("需要 share_files（恢复份额文件路径列表，3-of-5 至少 3 份）");
-      const shares: { x: number; y: Uint8Array }[] = [];
-      let privateKeyHash = "";
-      for (const f of shareFiles) {
-        const s = JSON.parse(readFileSync(f, "utf8")) as { x: number; y: string; privateKeyHash: string };
-        shares.push({ x: s.x, y: b64urlDecode(s.y) });
-        privateKeyHash = s.privateKeyHash;
+      let combined: { privateKeyPem: string };
+      let shareNos: number[];
+      if (p?.from_collected === true) {
+        if (!escrow) throw new DomainError("provider_unavailable", "恢复份额现在用不了，请重启应用后再试", 503);
+        const t = escrow.takePrivateKey();
+        combined = t;
+        shareNos = t.shares;
+      } else {
+        if (deps.escrow?.gate) throw validation("恢复份额请从外接介质直接读入，或逐行录入：不要拷贝到这台电脑上", { reason: "share_files_refused" });
+        if (shareFiles.length === 0) throw validation("需要 share_files（恢复份额文件路径列表，3-of-5 至少 3 份）");
+        const shares: { x: number; y: Uint8Array }[] = [];
+        let privateKeyHash = "";
+        for (const f of shareFiles) {
+          const s = JSON.parse(readFileSync(f, "utf8")) as { x: number; y: string; privateKeyHash: string };
+          shares.push({ x: s.x, y: b64urlDecode(s.y) });
+          privateKeyHash = s.privateKeyHash;
+        }
+        const c = combineRecoveryPrivateKey(shares, privateKeyHash);
+        if (!c.ok) return { ok: false as const, reason: `份额重组托管私钥失败：${c.reason}` };
+        combined = c;
+        shareNos = shares.map((s) => s.x);
       }
-      const combined = combineRecoveryPrivateKey(shares, privateKeyHash);
-      if (!combined.ok) {
-        return { ok: false as const, reason: `份额重组托管私钥失败：${combined.reason}` };
-      }
+      // 动用即留痕：托管私钥一重组出来就记，后面打没打开这个事项都算用过一次；同时通知风控与任命人（没有风控时全体合伙人）
+      const use = escrow?.recordUse({ matterId: matter.matter_id, deviceId: keyctx.device.deviceId, userId: id.userId, shares: shareNos, reason: ["device_lost", "member_left"].includes(p?.reason) ? p.reason : "other" }) ?? null;
+      if (use) void deps.firmGov?.flush("escrow_use").catch(() => undefined);
       // 恢复取托管包裹的最高纪元（第二轮复核 S11A-23：本机可能没有任何包裹，不能按“本机持有的最高纪元”起算）；
       // 有成员链的事项取链上已声明的最高纪元（第四轮复核 S12B-50：不取链上不成立的那一纪元）
       const epoch = hasChain(db, matter.matter_id)
@@ -6676,7 +6844,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const record = createBreakGlassRecord({
         matterId: matter.matter_id,
         keyEpoch: rotatedEpoch,
-        shareHolderIds: shareFiles.map((f) => basename(f)),
+        shareHolderIds: use ? use.holders : shareFiles.map((f) => basename(f)),
         actorId: id.userId,
         at: nowIso(),
       });
@@ -6687,6 +6855,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         epoch: rotatedEpoch,
         rotated: rotate,
         break_glass: { record_id: record.record_id, hash: hashBreakGlassRecord(record) },
+        ...(use ? { use_id: use.use_id, holders: use.holders, shares_note: "份额只在内存里用过，没有写到这台电脑上；请把介质交还各保管人，恢复后份额副本已从本机移除。" } : {}),
         note: rotate
           ? "已恢复并轮换到新纪元：revoke_device_ids 中的设备与未列名的设备都解不开新内容（请随后 devices.revoke 吊销丢失设备）"
           : "已用 M-of-N 份额重组托管私钥并把事项密钥包裹给当前设备；注意：若系设备丢失场景，应先 devices.revoke 吊销旧设备并以 rotate=true 重新执行（否则旧设备仍可解历史与新内容）；破窗已写审计",
@@ -6966,11 +7135,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   /** V55 G0⑥：团队事项的删除、解除保全，没有本所风控的有效确认记录就拒绝（判断在内核；界面的按钮状态只是提示）。 */
-  function requireSecondPerson(matter: { matter_id: string; collab_scope: string }, action: "delete" | "release_hold", id: Identity): void {
-    if (!deps.needsSecondPerson?.(matter.collab_scope)) return;
+  function requireSecondPerson(matter: { matter_id: string; collab_scope: string }, action: "delete" | "release_hold", id: Identity): ConfirmedMatterAction | null {
+    if (!deps.needsSecondPerson?.(matter.collab_scope)) return null;
     const g = gateOf(chainDeps(id), { tenantId: id.tenantId, matterId: matter.matter_id, action, actor: id.userId });
     if (!g.ok) throw confirmationError(action, g.reason);
     audit(db, id, `matter.${action}_confirmed_by`, "matter", matter.matter_id, sha256Hex(`${g.confirmation.id}:${g.confirmation.confirmed_by}`), keyctx);
+    return g.confirmation;
   }
 
   function requireFirmAdmin(id: Identity): void {
@@ -7590,6 +7760,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (myIssuer() !== "firm_root") {
       throw teamFault("team_scope_unavailable", "这台电脑还不能接收团队共享事项：请在 设置 → 团队 里申请，管理员确认后就能建团队共享事项", 409, { reason: "device_not_confirmed" });
     }
+    // V55 G0⑤：持有律所根的这台电脑上，恢复份额没有分发完（或恢复过电脑、还没接回托管公钥）之前不建团队事项
+    if (deps.escrow?.gate && deps.controlPlane && !escrowSettled(db, id.tenantId, keyctx.keysDir)) throw escrowNotSettled();
     if (dataLevelOf(level.confidentiality ?? "normal", level.consent_status ?? null) === "L3b") {
       throw teamFault("team_scope_unavailable", "客户要求不上云的事项不能设为团队共享：同事之间同步要经中软转送加密内容，与客户的要求不符", 409, { reason: "client_no_cloud" });
     }
@@ -8140,6 +8312,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return { db, keyctx, tenantId: id.tenantId };
   }
   /** 争点、签发、导出另要的几样：当事人与我方地位、材料文字、文书版式、标识。 */
+  function metricsDeps(): MetricsDeps {
+    return { db, selfDevice: keyctx.device.deviceId };
+  }
   function matterPageDeps(id: Identity): MatterPageDeps {
     const firmName = config.activation?.firm_name ?? null;
     return {
@@ -8150,9 +8325,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         return { stance: m?.stance ?? "", client: m?.client_name ?? null, counterparty: m?.counterparty ?? null };
       },
       style: (filename, docx) => styledForExport(id.tenantId, filename, docx).bytes,
-      mark: (filename, docx, aid) => markExternal(filename, docx, { produceId: produceIdOf(aid), visibleNote: true }),
+      mark: (filename, docx, aid, visible) => markExternal(filename, docx, { produceId: produceIdOf(aid), visibleNote: visible }),
+      // 标识日志（G1a）：云端有这项能力才许不带看得见的标识——没有日志可查的，一律带
+      labelLog: deps.firmGov && deps.controlPlane && deps.firmGov.supported === true ? (f) => recordLabel(db, id.tenantId, f) : null,
       redlineAuthor: () => redlineAuthorOf(db, id.tenantId, "external", firmName),
       today: () => localToday(),
+      onFindings: (art, findings) => noteHits(db, art, findings),
     };
   }
   /** 成果页与 AI 修改任务（V55 B1b）共用的依赖。 */
@@ -8203,13 +8381,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     return s.items.length + s.instructions.length > 0 || s.method ? s : null;
   }
   /** 一次有界的模型调用（整理方法、改写要点、认方法、分析台）：文字由调用方先换好代号；登记成短任务，闸门按登记核对。 */
-  async function shortChat(id: Identity, mid: string, kind: ShortTaskKind, messages: { role: "system" | "user"; content: string }[], note: string, signal: AbortSignal, subject: string | null = null): Promise<{ content: string; task_id: string }> {
+  async function shortChat(id: Identity, mid: string, kind: ShortTaskKind, messages: { role: "system" | "user"; content: string }[], note: string, signal: AbortSignal, subject: string | null = null, effort: "low" | null = "low"): Promise<{ content: string; task_id: string }> {
     const pd = pageDeps(id);
     const task_id = `stk_${randomUUID().replace(/-/g, "")}`;
     const route = pd.route(id.tenantId, id.userId);
     beginShortTask(db, { task_id, tenant_id: id.tenantId, user_id: id.userId, matter_id: mid, kind, subject_id: subject });
     try {
-      const r = await pd.broker.chat({ matter: pd.matterRow(mid), task: { tid: id.tenantId, uid: id.userId, mid, rid: task_id }, route, messages, ...(pd.broker.resolveRoute(route).allowedEfforts.includes("low") ? { effort: "low" as const } : {}), clientIdempotencyId: `${task_id}_1`, signal, note });
+      const r = await pd.broker.chat({ matter: pd.matterRow(mid), task: { tid: id.tenantId, uid: id.userId, mid, rid: task_id }, route, messages, ...(effort && pd.broker.resolveRoute(route).allowedEfforts.includes(effort) ? { effort: "low" as const } : {}), clientIdempotencyId: `${task_id}_1`, signal, note });
       endShortTask(db, task_id, "done");
       return { content: r.content ?? "", task_id };
     } catch (e) {
@@ -8721,7 +8899,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const rs = requireReminders();
       const mine = db.all<Record<string, unknown>>(
         `SELECT r.reminder_id, r.matter_id, r.kind, r.due_date, r.remind_at, r.days_before, r.remind_time, r.note, r.audience, r.version, r.status,
-                r.cloud_state, r.cloud_error, r.cloud_targets, r.created_at, r.updated_at, m.title AS matter_title, m.collab_scope, m.lifecycle AS matter_lifecycle,
+                r.cloud_state, r.cloud_error, r.cloud_targets, r.deadline_id, r.created_at, r.updated_at, m.title AS matter_title, m.collab_scope, m.lifecycle AS matter_lifecycle,
                 (SELECT mm.matter_role FROM matter_members mm WHERE mm.matter_id = r.matter_id AND mm.user_id = r.created_by AND mm.removed_at IS NULL) AS my_role,
                 EXISTS (SELECT 1 FROM reminder_inbox i WHERE i.reminder_id = r.reminder_id AND i.version = r.version) AS fired
            FROM reminders r JOIN matters m ON m.matter_id = r.matter_id

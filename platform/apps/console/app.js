@@ -22,18 +22,20 @@
  * - hash 路由：#/<分区>/<页>/<参数>?查询，例如 #/ops/tenants/ten_x?tab=usage、#/firm/members。
  */
 import * as api from "./api.js";
-import { initAuth, setMeta, showLogin, showReset } from "./auth.js";
+import { initAuth, setMeta, showEnroll, showLogin, showReset, showVerify } from "./auth.js";
 import { reauthDialog } from "./reauth.js";
 import { canAny, ctx, go, isFirmManager, isPersonalSpace, KIND_LABEL, PLATFORM_ROLES, roleLabel, ROLE, SECTIONS, workspaceKind } from "./domain.js";
 import { $, btn, clear, closeDrawer, errorBlock, errorRef, fmt, h, icon, toast } from "./ui.js";
 import * as meOverview from "./pages/me-overview.js";
 import * as meSecurity from "./pages/me-security.js";
 import * as meDevices from "./pages/me-devices.js";
+import * as meNotices from "./pages/me-notices.js";
 import * as firmOverview from "./pages/firm-overview.js";
 import * as firmMembers from "./pages/firm-members.js";
 import * as firmDevices from "./pages/firm-devices.js";
 import * as firmUsage from "./pages/firm-usage.js";
 import * as firmBilling from "./pages/firm-billing.js";
+import * as firmGovernance from "./pages/firm-governance.js";
 import * as overview from "./pages/overview.js";
 import * as tenants from "./pages/tenants.js";
 import * as people from "./pages/people.js";
@@ -59,6 +61,7 @@ export const NAV = [
     items: [
       { id: "overview", label: "我的概览", icon: "home", mod: meOverview, member: true },
       { id: "devices", label: "我的电脑", icon: "laptop", mod: meDevices, member: true },
+      { id: "notices", label: "通知", icon: "bell", mod: meNotices, member: true },
       // 第 72 批（D-306 第 5 条）：个人用户的用量与账单在“我的”里（读同一份 /v1/firm/usage*、/v1/firm/billing；个人空间不开放团队写接口，C-11）
       { id: "usage", label: "用量", icon: "usage", mod: firmUsage, member: true, personal: true },
       { id: "billing", label: "账单", icon: "billing", mod: firmBilling, member: true, personal: true },
@@ -70,11 +73,13 @@ export const NAV = [
     // 第 74 批（A9 §4.1）：与律师端“设置 → 团队”同名
     label: "团队",
     items: [
-      { id: "overview", label: "团队概览", icon: "building", mod: firmOverview },
-      { id: "members", label: "成员", icon: "members", mod: firmMembers },
-      { id: "devices", label: "电脑", icon: "devices", mod: firmDevices },
-      { id: "usage", label: "用量", icon: "usage", mod: firmUsage },
-      { id: "billing", label: "账单", icon: "billing", mod: firmBilling },
+      // manager = 只给管理员与合伙人；风控可能是普通律师，只看得到“风控与审计”（V55 G0⑦）
+      { id: "overview", label: "团队概览", icon: "building", mod: firmOverview, manager: true },
+      { id: "members", label: "成员", icon: "members", mod: firmMembers, manager: true },
+      { id: "devices", label: "电脑", icon: "devices", mod: firmDevices, manager: true },
+      { id: "usage", label: "用量", icon: "usage", mod: firmUsage, manager: true },
+      { id: "billing", label: "账单", icon: "billing", mod: firmBilling, manager: true },
+      { id: "governance", label: "风控与审计", icon: "shield", mod: firmGovernance },
     ],
   },
   {
@@ -166,11 +171,14 @@ function setMe(me) {
     const p = me.account?.perms;
     ctx.perms = Array.isArray(p) ? new Set(p) : Array.isArray(me.account?.roles) ? new Set(me.account.roles.flatMap((r) => PLATFORM_ROLES.find((x) => x.id === r)?.perms ?? [])) : null;
   } else ctx.perms = new Set();
+  // V55 G0⑦：能看“风控与审计”的人 = 管理员、合伙人、风控
+  ctx.risk = kind === "member" && me.risk === true;
+  ctx.governance = kind === "member" && !isPersonalSpace() && (isFirmManager(ctx.firmRole) || ctx.risk);
   ctx.tenants = null;
 }
 /** 第 72 批（D-306 第 5 条）：“本所”只给团队空间的管理员 / 合伙人；个人用户侧栏不出现任何“本所 / 我的工作室” */
-const sectionVisible = (s) => (s === "me" ? true : s === "firm" ? ctx.kind === "member" && isFirmManager(ctx.firmRole) && !isPersonalSpace() : s === "ops" ? ctx.kind === "staff" : false);
-const itemVisible = (s, it) => sectionVisible(s) && (!it.member || ctx.kind === "member") && (!it.personal || isPersonalSpace()) && (s !== "ops" || canAny(it.perms));
+const sectionVisible = (s) => (s === "me" ? true : s === "firm" ? !!ctx.governance : s === "ops" ? ctx.kind === "staff" : false);
+const itemVisible = (s, it) => sectionVisible(s) && (!it.member || ctx.kind === "member") && (!it.personal || isPersonalSpace()) && (!it.manager || isFirmManager(ctx.firmRole)) && (s !== "ops" || canAny(it.perms));
 function landing() {
   if (ctx.kind === "staff") {
     const first = NAV[2].items.find((it) => itemVisible("ops", it));
@@ -191,7 +199,8 @@ async function boot() {
   document.title = `控制台 · ${cfg.label || cfg.deployment} · Kimi Work 法律版`;
   api.setHooks({
     onAuthLost: (e) => logout(e.message || "登录已失效，请重新登录"),
-    onReauth: () => reauthDialog({ email: ctx.operatorEmail }),
+    // V55 G0①：绑定了两步验证的，复核要密码加动态码（演练部署关掉的只要密码）
+    onReauth: () => reauthDialog({ email: ctx.operatorEmail, mfa: !!(mfaOf(ctx.me)?.required && mfaOf(ctx.me)?.enrolled), hasPassword: mfaOf(ctx.me)?.has_password }),
     onOutdated: (e) => outdated(e),
   });
   initAuth({ onAuthed });
@@ -201,6 +210,8 @@ async function boot() {
   showLogin();
 }
 
+/** 两步验证状态：平台人员在 account.mfa，成员在顶层 mfa */
+export const mfaOf = (me) => me?.mfa ?? me?.account?.mfa ?? null;
 /** 登录 / 注册得到会话 */
 async function onAuthed(r) {
   if (!r?.session_token) throw new Error("控制面没有返回会话");
@@ -220,6 +231,9 @@ async function enter() {
     clear($("#boot"), errorBlock(e, () => enter()), btn("退出登录", () => logout()));
     return;
   }
+  // V55 G0①：密码对了但还没过第二因素——先验证或绑定，不进控制台
+  const gate = me.session?.restricted ?? null;
+  if (gate) return void (gate === "mfa_enroll" ? showEnroll : showVerify)(me, { onDone: () => enter(), onLogout: () => logout("已退出") });
   setMe(me);
   showApp();
 }
@@ -246,6 +260,8 @@ function outdated(e) {
 function showApp() {
   $("#boot").hidden = true;
   $("#auth").hidden = true;
+  // 登录卡片里可能还留着密码框、绑定密钥与恢复码：进来后清掉
+  clear($("#auth-card"));
   $("#app").hidden = false;
   clear($("#btn-refresh"), icon("refresh"));
   clear($("#btn-menu"), icon("menu"));
@@ -255,6 +271,7 @@ function showApp() {
   buildSearch();
   // 侧栏“告警”角标：进来就读一次未确认数（总览与告警页之后会再刷新它）；读不到不显示
   if (ctx.kind === "staff" && canAny(["tenant.read"])) api.get("/v1/ops/alerts", { status: "open", limit: 100 }).then((d) => ctx.setNavBadge("alerts", (d.alerts ?? []).length), () => {});
+  if (ctx.kind === "member") ctx.setNavBadge("me/notices", ctx.me.notices_unread);
   applyTheme();
   const want = location.hash.replace(/^#\/?/, "");
   if (!want || want === "setup") location.hash = `#/${landing()}`;
@@ -448,7 +465,7 @@ function route() {
   main.scrollTop = 0;
   ctx.reload = () => route();
   if (!itemVisible(r.section, item)) {
-    page.append(errorBlock({ status: 403, message: r.section === "firm" ? (isPersonalSpace() ? "个人空间没有“团队”：用量、账单在“我的”里" : "只有团队管理员或合伙人能查看“团队”") : r.section === "ops" ? "只有有相应角色的中软平台人员能查看" : "这一页不适用于你的账号" }));
+    page.append(errorBlock({ status: 403, message: r.section === "firm" ? (isPersonalSpace() ? "个人空间没有“团队”：用量、账单在“我的”里" : "只有团队管理员或合伙人能查看这一页") : r.section === "ops" ? "只有有相应角色的中软平台人员能查看" : "这一页不适用于你的账号" }));
     return;
   }
   try {

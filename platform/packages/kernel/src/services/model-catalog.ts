@@ -53,7 +53,7 @@ export const BUILTIN_MODEL_IDS: readonly string[] = ["legal/k3", "legal/k2.6"];
 /** 内置两项（与控制面 BUILTIN_MODEL_META 同一口径；第 47～65 批客户端写死的样子）。 */
 export const BUILTIN_CATALOG: readonly CatalogModel[] = Object.freeze([
   { id: "legal/k3", label: "K3", description: "适合复杂问题", sort: 10, thinking: "effort", efforts: ["low", "high", "max"], capabilities: ["tool_use", "thinking", "long_context"], scopes: ["qa", "task"], max_context: 262_144, default: true, available: true, reason: null },
-  // 第 72 批（D-299 第 2 条）：K2.6 本来就是带 tool_use 的 Agent 模型（任务里的子 Agent 就是它），与云端内置口径一起进任务入口
+  // 第 72 批（D-299 第 2 条）：K2.6 本来就是带 tool_use 的 Agent 模型，与云端内置口径一起进任务入口
   { id: "legal/k2.6", label: "K2.6", description: "更快、更省额度，复杂问题效果略弱", sort: 20, thinking: "toggle", efforts: [], capabilities: ["tool_use", "thinking"], scopes: ["qa", "task"], max_context: 262_144, default: false, available: true, reason: null },
 ] as CatalogModel[]);
 

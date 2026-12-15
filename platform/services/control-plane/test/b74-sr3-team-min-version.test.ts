@@ -25,7 +25,7 @@ let base = "";
 let opsToken = "";
 
 before(async () => {
-  cp = createControlPlane({ keys, serviceSecret: SECRET, devStaff: devStaffOf({ op_9311: ["operator", "sysadmin"] }) });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, devStaff: devStaffOf({ op_9311: ["operator", "sysadmin"] }) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   opsToken = await staffToken(base, staffEmail("op_9311"));
@@ -121,8 +121,8 @@ test("V2：个人工作室不受影响——同一版本 0.12.0、没报版本�
 });
 
 test("V3：team_min_version 可配置（写更高的版本即按它；不合规启动即失败）；全局 min_version 同样拦中继凭据", async () => {
-  assert.throws(() => createControlPlane({ keys, serviceSecret: SECRET, clients: { team_min_version: "0.13" } }), /team_min_version/);
-  const c2 = createControlPlane({ keys, serviceSecret: SECRET, clients: { team_min_version: "0.14.0", min_version: "0.11.0" } });
+  assert.throws(() => createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, clients: { team_min_version: "0.13" } }), /team_min_version/);
+  const c2 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, clients: { team_min_version: "0.14.0", min_version: "0.11.0" } });
   await new Promise<void>((r) => c2.server.listen(0, "127.0.0.1", () => r()));
   const b2 = `http://127.0.0.1:${(c2.server.address() as AddressInfo).port}`;
   try {

@@ -16,7 +16,7 @@ const ops = staffClient(() => base);
 /** 写进访问审计文件的记录（opsAccessLog 收到的同一批对象） */
 const written: Record<string, unknown>[] = [];
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b76-console-c1-secret-00000000000", auditLog, devStaff: devStaffOf({ op_7601: ["operator"], op_7602: ["finance"], op_7603: ["support"], op_7604: ["viewer"], op_7605: ["sysadmin"] }), opsAccessLog: (r) => void written.push(r as unknown as Record<string, unknown>) });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "b76-console-c1-secret-00000000000", auditLog, devStaff: devStaffOf({ op_7601: ["operator"], op_7602: ["finance"], op_7603: ["support"], op_7604: ["viewer"], op_7605: ["sysadmin"] }), opsAccessLog: (r) => void written.push(r as unknown as Record<string, unknown>) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

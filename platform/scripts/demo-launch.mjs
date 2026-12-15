@@ -9,7 +9,7 @@
  *   docx 交付文件（`Base url:` / `Key:` / `Model id=` 三行）在钥匙串为空或密钥不一致时自动灌入更新。密钥只经环境变量交给 stack-local，
  *   stack-local 再只经文件描述符交给网关进程；不落盘、不打印。
  * - 控制台账号（第 46 批）：不再用 ops-cli 名册与密码。stack-local 按契约 §2.4 用控制面写出的设置码设好系统管理员密码，
- *   登录信息在 platform/output/demo-cloud/stack/console-login.txt（0600），本脚本每次拉起都打印；平台人员登录只要账号密码。
+ *   登录信息在 platform/output/demo-cloud/stack/console-login.txt（0600），本脚本每次拉起都打印；本机栈登录只要账号密码（两步验证缺省关，见 stack-local.mjs）。
  * - 状态都在 platform/output/demo-cloud/stack/（git 忽略），跨重启保留。
  * - --fresh：清空演示状态（控制面与各服务数据、控制台登录信息；密钥与桌面工作区不动），下次拉起重新引导系统管理员。
  */

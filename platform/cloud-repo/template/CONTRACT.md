@@ -15,7 +15,7 @@
 **变更规则**
 1. 只加不改：新增接口、新增可选字段、新增错误码可以随时发；客户端对不认识的字段一律忽略。
 2. 改名、删字段、改语义、改签名格式 = 破坏性变更：先发能同时处理新旧两种的客户端，等 `clients.min_version` 抬到那一版之后，再在云端去掉旧的。
-3. 给客户端新增一个要调用的控制面路径，要同时改客户端的通道白名单（`egress-gate/src/cp-relay.ts`）与出站登记表并发新客户端；只给网页控制台用的接口（`/v1/ops/*`、`/v1/firm/*`、`/v1/me/*`、`/v1/auth/reauth`）不受此限；`/v1/auth/mfa/*` 自 D-218 起回 410 `mfa_removed`。这些接口对任意来源 IP 开放，由账号会话与角色权限鉴权（不再有运维网段）。
+3. 给客户端新增一个要调用的控制面路径，要同时改客户端的通道白名单（`egress-gate/src/cp-relay.ts`）与出站登记表并发新客户端；只给网页控制台用的接口（`/v1/ops/*`、`/v1/firm/*`、`/v1/me/*`、`/v1/auth/reauth`）不受此限；`/v1/auth/mfa/*` 自 V55 起恢复（只给网页控制台，D-218 期间回 410）。这些接口对任意来源 IP 开放，由账号会话与角色权限鉴权（不再有运维网段）。
 
 ## 2. 客户端会调用的控制面路径（白名单，方法 GET/POST/PUT/DELETE）
 
@@ -31,6 +31,11 @@
 /v1/activation/redeem            /v1/join-requests               /v1/join-requests/jr_<16>/{fetch|approve|reject|withdraw}
 /v1/invitations                  /v1/invitations/act_<16>/revoke
 /v1/team/roster（第 73 批 v1.8.0：GET，本人账号会话 + 设备签名）
+V55 起（均为设备签名；`/v1/meta` 的 features 有对应能力才调）：
+/v1/firm-governance              /v1/notices[/{id}/read]         /v1/matter-confirmations[/{id}/{confirm|reject|withdraw}]
+/v1/join-requests/{id}/check     /v1/devices/{id}/receipt        /v1/firm-records/{office|labels}
+/v1/audit/heads                  /v1/member-removals             /v1/anon-matters/{id}/ai-block
+/v1/escrow-uses
 ```
 请求头只放行 `x-kwl-tenant`、`x-kwl-device`、`x-kwl-ts`、`x-kwl-nonce`、`x-kwl-sig`（设备签名，时钟偏差 5 分钟）与 `x-kwl-session`（账号会话）。请求体至多 256 KiB，应答至多 8 MiB。
 
@@ -45,8 +50,13 @@
 | 账号会话 | `kws1.ses_<16>.<43 位 base64url>` | 控制面签发（只存摘要）；桌面端放 `x-kwl-session`，网页放 `Authorization: Bearer` |
 | 席位令牌 | `zst1.<载荷>.<Ed25519 签名>`，含 `aud` | 签名服务签发；网关/检索/分发离线验签（公钥 = release.json `seat_keys`） |
 | 支持/通知/中继专用凭据 | 同上，`aud` 分别为 support/notify/relay | 同上 |
-| 签名信封类型 | `kwl-quota-view`、`kwl-license`、`kwl-device-directory`、`kwl-device-revoked`、`kwl-firm-policy`、`kwl-firm-policy-current`、`kwl-firm-connector`、`kwl-firm-connectors`、`kwl-tenant-salt`、`kwl-cp-audit-page`、`kwl-invite-mac/1` | 签名服务用控制面文档签名私钥签；客户端用 release.json `control_plane_keys` 验 |
+| 签名信封类型 | `kwl-quota-view`、`kwl-license`、`kwl-device-directory`、`kwl-device-revoked`、`kwl-firm-policy`、`kwl-firm-policy-current`、`kwl-firm-connector`、`kwl-firm-connectors`、`kwl-tenant-salt`、`kwl-cp-audit-page`、`kwl-firm-governance`、`kwl-audit-heads`（V55）、`kwl-invite-mac/1` | 签名服务用控制面文档签名私钥签；客户端用 release.json `control_plane_keys` 验 |
 | 入组与批准字节格式 | `joinProofBytes`、`joinMacBytes`、`approvalMacBytes`、`firmBundleBytes`、`joinCheckCode` | `packages/firm-trust/src/onboarding.ts`，任何改动两端同时发 |
+
+**V55 用途标签**：模型请求头 `x-kwl-purpose-tag`（设备钥签名，格式与封闭清单在 `packages/firm-trust/src/purposes.ts`）。网关缺省过渡：没有标签的旧客户端照收并计数；清单外的用途 403 `purpose_not_allowed`，签名或内容对不上 403 `purpose_tag_invalid`。
+**V55 中继成员链**：`POST|GET /v1/relay/matters/{mid}/chain`。交过链的团队事项，只有链上现任且可写的成员能写（403 `not_matter_member` / `matter_role_readonly` / `matter_owner_required`）；没交过链的照旧规则（旧客户端不受影响）。删除团队事项要先有风控确认（409 `delete_confirmation_required`）。有链之后已移出的人读也拒（403 `not_reader`），离开团队的人 403 `not_matter_member`。首次交链可分批：应答 `established:false` 表示还在收，没有生效。
+**V55 服务间接口**（中继 → 控制面，服务凭据，同一地址）：`POST /v1/relay-ops/authorize`（运营动手前逐次核对，问不到不做）、`POST /v1/feed/relay-events`（删除执行后报告，落盘重试）。须先升级控制面再升级中继。
+**V55 通用办公**：附件不收图片（400 `office_attachment_image`）；团队要按人开通（领租约 403 `office_not_allowed`）。
 
 ## 4. 错误体与错误码
 

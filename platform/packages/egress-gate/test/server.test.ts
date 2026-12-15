@@ -2,6 +2,8 @@
  * 出站闸门本机服务（第 04 篇 §5.1）：只监听本机套接字；/v1 令牌化后转发、响应流原样返回；/search 去标识/泛化/拒绝且不带事项编号；
  * /fetch 的 URL 检查；每一次出网（含被拦截的）都有去向记录；依据、数据级别、端点与图像载荷按事项上下文裁决。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
@@ -23,7 +25,7 @@ function ctx(o: Partial<MatterEgressContext> = {}): MatterEgressContext {
     matterId: "m1",
     runId: "r1",
     userId: "u1",
-    anonMatterId: "anon-7f3a",
+    use: "task", anonMatterId: "anon-7f3a",
     dataLevel: "L2",
     basisComplete: true,
     modelEndpoint: "standard",
@@ -40,10 +42,10 @@ class FakeAuthority implements GateAuthority {
   current: MatterEgressContext | null = ctx();
   readonly records: GateEgressRecord[] = [];
   readonly newTokens: TokenEntry[] = [];
-  async authorize(req: { token: string; matterId: string }): Promise<AuthorizeResult> {
+  async authorize(req: { token: string; matterId: string; purpose: GatePurpose }): Promise<AuthorizeResult> {
     if (req.token !== "task-token-ok") return { ok: false, status: 401, reason: "token_invalid" };
     if (!this.current) return { ok: false, status: 403, reason: "run_not_live" };
-    return { ok: true, ctx: { ...this.current, matterId: req.matterId === "m1" ? "m1" : this.current.matterId } };
+    return { ok: true, ctx: { ...this.current, use: useFor(req.purpose), matterId: req.matterId === "m1" ? "m1" : this.current.matterId } };
   }
   record(rec: GateEgressRecord): void {
     this.records.push(rec);

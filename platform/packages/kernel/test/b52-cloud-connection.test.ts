@@ -4,6 +4,8 @@
  * - 任务（agentFailureText）、账号与激活（accountErrorText / controlPlaneErrorText）、界面时间线各自的映射；额度、登录等原有映射不变；
  * - 连接检测：内核拉起真实闸门进程，经 IPC 检测 127.0.0.1 上的本机 TLS 服务，正确的服务器得 ok、钉住不符得 tls_pin_mismatch，结论一句话。
  */
+import { useFor } from "../../egress-gate/test/use-for.ts";
+import type { GatePurpose } from "@zr-legal/egress-gate";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createHttps, type Server as HttpsServer } from "node:https";
@@ -123,7 +125,7 @@ describe("真实路径：闸门 provider → 闸门钉住不符 → 问答说明
       matterId: "c1",
       runId: "r1",
       userId: "u1",
-      anonMatterId: "anon-7f3a",
+      use: "task", anonMatterId: "anon-7f3a",
       dataLevel: "L1",
       basisComplete: true,
       modelEndpoint: "standard",
@@ -134,7 +136,7 @@ describe("真实路径：闸门 provider → 闸门钉住不符 → 问答说明
       qa: true,
       tokenizer: { keyB64: Buffer.alloc(32, 7).toString("base64"), parties: [], table: [], fullPseudonym: false, tableVersion: 1 },
     } as unknown as MatterEgressContext;
-    const authority: GateAuthority = { authorize: async (): Promise<AuthorizeResult> => ({ ok: true, ctx }), record: () => {}, tokens: () => {} };
+    const authority: GateAuthority = { authorize: async (req: { purpose: GatePurpose }): Promise<AuthorizeResult> => ({ ok: true, ctx: { ...ctx, use: useFor(req.purpose) } }), record: () => {}, tokens: () => {} };
     const seat = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.y`;
     const sock = ipcPath(realpathSync(mkdtempSync(join(tmpdir(), "kwl-b50k-"))), "g.sock");
     const g = new EgressGateServer({ authority, upstreams: { model: { baseUrl: base, seatToken: seat, pins: [SELF_PIN, BACKUP_PIN] }, search: null, fetch: "disabled", tls: strict, cloudCaPem: DEMO_CA } });

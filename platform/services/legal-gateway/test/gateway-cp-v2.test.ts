@@ -42,7 +42,7 @@ before(async () => {
   });
   await new Promise<void>((r) => up.listen(0, "127.0.0.1", () => r()));
   upBase = `http://127.0.0.1:${(up.address() as AddressInfo).port}/v1`;
-  cp = createControlPlane({ keys, serviceSecret: SECRET, usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-gw-it-")), "usage") }), routing: { bootstrap: { provider: { base_url: MAAS } } } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-gw-it-")), "usage") }), routing: { bootstrap: { provider: { base_url: MAAS } } } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

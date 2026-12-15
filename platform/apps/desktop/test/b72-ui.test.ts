@@ -79,7 +79,7 @@ test("就地归属（D-301）五条：未选事项可按发送；发送后浮层
   assert.match(c, /<MatterPlace\s+matters=\{props\.matters\}\s+goal=\{value\.goal\}/);
   // 3、4. 选了已有事项或建好新事项 → onPlace → 首页归属并 submit(m)（材料现取）
   const h = src("pages/Home.tsx");
-  assert.match(h, /onPlace=\{\(m, created\) => \{[\s\S]{0,320}void submit\(m\);/);
+  assert.match(h, /onPlace=\{\(m, created\) => \{[\s\S]{0,320}void send\(m\);/);
   assert.match(h, /const submit = async \(placed\?: Matter\) => \{\s*const matter = placed \?\? matters\.find/);
   assert.doesNotMatch(h, /if \(!matter\) return setNewMatter\(true\);/, "死分支已理顺");
   // “更多设置”进完整弹窗，建好后同样接着发起
@@ -166,15 +166,15 @@ test("第 72 批（验收 Q-2）：事项名兜底去口头起句、取冒号前
   assert.equal(suggestMatterTitle("审查这份股权转让协议，我方为受让方", ["受让方", "转让方"]), "股权转让协议审查（受让方）");
 });
 
-test("第二轮 C2：浮层固定定位、放不下就翻到上方或居中，底部按钮吸底；背后淡遮罩；打开时建议条收起并进浮层", () => {
+test("第二轮 C2：浮层固定定位、放不下就翻到上方或居中，底部按钮吸底；背后淡遮罩", () => {
   const mp = src("components/MatterPlace.tsx");
   assert.match(mp, /if \(r && vh - r\.bottom - 8 - m >= h\) top = r\.bottom \+ 8;\s*else if \(r && r\.top - 8 - m >= h\) top = r\.top - 8 - h;\s*else \{/);
   assert.match(mp, /<div className="place-mask" aria-hidden="true" onMouseDown=/);
-  assert.match(mp, /改用「\{suggestion\.title\}」/);
+  // V55 一句话入口：选好事项后才给方法建议（一行确认），浮层里不再另放一条
+  assert.doesNotMatch(mp, /suggestion/);
   const css = src("styles-composer.css");
   assert.match(css, /\.place-pop \{ position: fixed;/);
   assert.match(css, /\.place-scroll \{ flex: 1 1 auto; min-height: 0; overflow-y: auto; \}/);
-  assert.match(src("components/Composer.tsx"), /\{props\.suggestion && menu !== "place" && \(/);
 });
 
 test("第二轮 Q-8 / 第三轮：连不上云端时首页与问答页同口径一行提示（额度查询报 provider_unavailable），连上即收起", () => {

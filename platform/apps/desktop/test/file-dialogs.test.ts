@@ -144,3 +144,15 @@ test("第 78 批成批导入：materials.bundle_open 收压缩包的文件句柄
   // 逐份导入与关闭不带路径
   assert.deepEqual(fd.resolveFileParams("materials.bundle_import", { bundle_id: "b", index: 0, path: "/etc/passwd" }, s).params, { bundle_id: "b", index: 0 });
 });
+
+test("V55 Word 导回：导入与“像不像某份成果的修改稿”都只认一次性句柄；先认一下不消耗句柄，随后还能拿它导入", () => {
+  const s = fd.createHandleStore();
+  const h = s.issue("open", "/Users/x/Downloads/答辩状 改.docx");
+  const m = fd.resolveFileParams("imports.match", { matter_id: "m", file_handle: h, path: "/etc/passwd" }, s);
+  assert.equal(m.params?.path, "/Users/x/Downloads/答辩状 改.docx");
+  assert.equal("file_handle" in (m.params ?? {}), false);
+  const o = fd.resolveFileParams("imports.open", { artifact_version_id: "a", file_handle: h }, s);
+  assert.equal(o.params?.path, "/Users/x/Downloads/答辩状 改.docx");
+  assert.equal(fd.resolveFileParams("imports.open", { artifact_version_id: "a", file_handle: h }, s).error?.code, "validation", "导入用过一次即作废");
+  assert.equal(fd.resolveFileParams("imports.open", { artifact_version_id: "a", path: "/etc/passwd" }, s).params?.path, undefined);
+});

@@ -2,6 +2,7 @@
  * 全局搜索（Z3 评审 §8.2 #31）：匹配在内核里做（search.titles；余项续复核 RC-A-05、RC-B-06/07/09），这里只把结果排成三组。纯函数。
  * 任务用目标作标题（同一事项的几次任务分得清），成果标题后带“第 N 版”，副标题写所在事项与时刻。
  */
+import { docHref } from "./doc-page.ts";
 import { artifactName, ARTIFACT_LABELS, fmtWhen, SCENARIO_LABELS } from "./labels.ts";
 import { SCENARIOS, scenarioOfRun } from "./scenarios.ts";
 import { markPrefix, type MatterMark } from "./team-matters.ts";
@@ -80,7 +81,7 @@ export function searchGroups(
     },
     {
       kind: "deliverable",
-      items: r.deliverables.map((x) => ({ kind: "deliverable" as const, title: `${artifactName(x)} · 第 ${x.version} 版`, sub: `${x.matter_title} · ${fmtWhen(x.created_at, now)}`, href: `/review/${x.artifact_version_id}` })),
+      items: r.deliverables.map((x) => ({ kind: "deliverable" as const, title: `${artifactName(x)} · 第 ${x.version} 版`, sub: `${x.matter_title} · ${fmtWhen(x.created_at, now)}`, href: docHref(x.artifact_version_id, x.filename) })),
     },
     {
       // 材料（第 49 批）：跨事项按文件名找，点开进该事项的“材料”并筛出这份；副标题写所在事项与在案卷文件夹里的位置

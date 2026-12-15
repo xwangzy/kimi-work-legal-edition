@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@zr-legal/firm-trust": "*",
     "@zr-legal/keys": "*",
     "@zr-legal/research-contract": "*",
     "@zr-legal/safe-log": "*",

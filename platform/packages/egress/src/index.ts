@@ -365,7 +365,7 @@ function deserialize(r: any): EgressRecord {
 }
 
 /** 出站内容关键事实在备注中的字段（预写时确定；补全、清扫与对账都不改写它们）。 */
-export const EGRESS_CONTENT_FIELDS = ["purpose", "query", "url", "host_decision", "approval_id", "media", "model"] as const;
+export const EGRESS_CONTENT_FIELDS = ["purpose", "query", "url", "host_decision", "approval_id", "media", "model", "use", "sent_sha256", "by"] as const;
 
 /**
  * 出站内容摘要（阶段 4 复核 S4-21、终核残余）：由去向列与备注中的内容字段计算——插入时写入 content_digest 并计入签名信封；
@@ -390,6 +390,8 @@ export function egressContentDigest(r: { destination_kind: string; destination_h
       approval: note.approval_id ?? null,
       media: note.media ?? [],
       model: note.model ?? null,
+      // V55 S1：信封第 2 版——带用途的记录把用途、发出内容的摘要值与（不挂事项时的）账号一并纳入；旧记录没有用途，摘要口径不变
+      ...(note.use ? { v: 2, use: note.use, sent_sha256: note.sent_sha256 ?? null, by: note.by ?? null } : {}),
     }),
   );
 }

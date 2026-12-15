@@ -44,7 +44,7 @@ async function setup(failEnroll: boolean, opt: { dirDown?: () => boolean; now?: 
       return inner.sealEnvelope(kind, body, n);
     },
   } as any;
-  const cp = createControlPlane({ keys, signer, ...(opt.now ? { now: opt.now } : {}), stateStore: store, auditLog: createAuditLog(), serviceSecret: "s".repeat(32), usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, signer, ...(opt.now ? { now: opt.now } : {}), stateStore: store, auditLog: createAuditLog(), serviceSecret: "s".repeat(32), usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
@@ -115,7 +115,7 @@ test("R4-06：定时任务加的启动告警做完即写盘，之后一个无关
   const run = async (failFirst: boolean) => {
     const store = memoryStateStore();
     const dir = mkdtempSync(join(tmpdir(), "kwl-r4-alert-"));
-    const cp = createControlPlane({ keys: devControlPlaneKeys(), stateStore: store, auditLog: createAuditLog(), serviceSecret: "s".repeat(32), usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+    const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), stateStore: store, auditLog: createAuditLog(), serviceSecret: "s".repeat(32), usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
     await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
     const base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
     await tick(100); // 启动检查（whenIdle）已在内存里加了“缺账号设备签发钥”的严重告警

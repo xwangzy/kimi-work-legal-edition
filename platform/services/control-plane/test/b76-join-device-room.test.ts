@@ -19,7 +19,7 @@ const PW = "Lawyer2026secure";
 let cp: ControlPlane;
 let base = "";
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b76-join-room-secret-0123456789abcdef", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-b76jr-")), "usage") }) });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "b76-join-room-secret-0123456789abcdef", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-b76jr-")), "usage") }) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

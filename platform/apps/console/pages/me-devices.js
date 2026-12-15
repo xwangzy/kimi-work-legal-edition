@@ -8,6 +8,7 @@
  */
 import * as api from "../api.js";
 import { ctx, deviceCell, deviceLabel, deviceState, deviceStateCell, pageHead, platformText, versionText } from "../domain.js";
+import { denyDevice } from "./me-notices.js";
 import { btn, confirmAction, dataTable, fmt, h, load, mono, panel, rowMenu, toast } from "../ui.js";
 
 export function render(page) {
@@ -117,6 +118,8 @@ function draw(box, me, reload) {
                     deviceState(d) === "signed_in" && !d.current ? { label: "退出登录…", onClick: () => signout(d) } : null,
                     { label: d.name ? "改名…" : "起个名字…", onClick: () => rename(d) },
                     { label: "移除这台电脑…", danger: true, onClick: () => unbind(d) },
+                    // V55 G0⑧：不认得的电脑——立即停用，并通知团队管理员与风控
+                    d.current ? null : { label: "这不是我的电脑…", danger: true, onClick: async () => (await denyDevice(d.device_id, deviceLabel(d))) && reload() },
                   ], { aria: `操作：${deviceLabel(d)}` }),
           },
         ],

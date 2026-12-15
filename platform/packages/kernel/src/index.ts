@@ -61,9 +61,11 @@ import type { AgentClient } from "./executor/agent-client.ts";
 import { materialTextOf } from "./services/material-text.ts";
 import { recordReviewerRequests } from "./services/reviewer-requests.ts";
 import type { WorkDeps } from "./tools/tools/issues.ts";
+import type { Reader } from "./services/analysis.ts";
 import { startLocalServer, localServerPort, type LocalServers } from "./local-server.ts";
 import { ResearchJobs, socketGatePort } from "./services/research-jobs.ts";
-import { OfficeJobs, officeSocketPort } from "./services/office-jobs.ts";
+import { OFFICE_NOTICE_VERSION, OfficeJobs, officeSocketPort } from "./services/office-jobs.ts";
+import { recordOfficeTrace } from "./services/firm-records.ts";
 import { ProdbService, socketProdbPort } from "./services/prodb.ts";
 import type { ProdbSource } from "@zr-legal/research-contract/prodb";
 import { legalToolManifests, setLegalToolLock } from "./tools/registry.ts";
@@ -71,8 +73,11 @@ import { MatterTokenStore } from "./egress/matter-tokens.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { ReviewNotices } from "./services/review-notices.ts";
 import { readRosterCache } from "./services/team-roster.ts";
-import { confirmationAt, FirmGovernanceService, governanceBody, outboxState, riskMembers } from "./services/firm-governance.ts";
-import { enqueueRemovals, ownersOf, removalEventsOf, secondPersonNeeded } from "./services/firm-governance-api.ts";
+import { BUNDLED } from "./build-flags.ts";
+import { EscrowService } from "./services/escrow.ts";
+import { createEscrowApi, rewrapForEscrow } from "./services/escrow-api.ts";
+import { confirmationAt, enqueueOutbox, FirmGovernanceService, governanceBody, outboxState, riskMembers } from "./services/firm-governance.ts";
+import { enqueueRemovals, ownersOf, relayRemovalOf, removalEventsOf, secondPersonNeeded } from "./services/firm-governance-api.ts";
 import { wrappableDevices } from "./device-directory.ts";
 import { gateRuntimePath, KernelGate } from "./egress/kernel-gate.ts";
 import { aiAuthorizedOf, dataLevelOf, GATE_KNOWN_ONLY_SCOPE } from "./egress/gate-host.ts";
@@ -304,7 +309,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       throw new DomainError("conflict", "入组没有完成：管理员批准的结果核对不通过。请重新打开应用，用邀请码再申请一次", 409);
     }
   }
-  const firm = ensureFirmIdentity(db, keysDir, identity.tenantId);
+  // V55 G0⑤：随客户端分发的制品恒为严格；直接跑源码时（开发、用例）可用 ZR_ESCROW_GATE=on 打开，环境变量只能收紧、不能放宽
+  const escrowStrict = BUNDLED || env.ZR_ESCROW_GATE === "on";
+  const escrowRef: { current: EscrowService | null } = { current: null };
+  const firm = ensureFirmIdentity(db, keysDir, identity.tenantId, escrowStrict);
   // 暂存的设备恢复在任何组件装载设备密钥之前生效（复核 B4-R09）
   const recovery = applyStagedRecovery(db, keysDir, { firmSlug: config.firmSlug, userSlug: config.userSlug, ...(config.activation?.device_id ? { deviceId: config.activation.device_id } : {}) }, firm.rootPublicKeyPem);
   if (recovery.rejected) slog.event("KERNEL_RECOVERY_REJECTED", {});
@@ -460,9 +468,15 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     signer,
     resolveRoute: (alias) => resolveRouteForGate(alias),
     approvals,
+    deviceSigner: device.signer,
     // 自动档开始时的预授权（经事项策略钳制）：泛化后的检索；图像原样送模型不能预授权（逐次确认）
     preauth: (rid) => ({ searchGeneralized: runOptionsOf(db, rid, firmPolicy()).preauthorized.includes("search_generalized"), images: false }),
     governance,
+    // V55 §4.1“快一点”：只在所选模型支持低强度时压低
+    fastPace: (rid) => {
+      const r = db.get<{ model: string | null; pace: string | null }>(`SELECT model, json_extract(input_snapshot,'$.pace') AS pace FROM runs WHERE run_id = ?`, [rid]);
+      return r?.pace === "fast" && (resolveRouteForGate(r.model ?? "legal/k3")?.allowedEfforts ?? []).includes("low");
+    },
   });
   // 第 44 批：账号会话（令牌在 keys/account-session.json，封装；只在内核与闸门之间流转）与“要重新登录”的原因
   let accountSession: AccountSessionFile | null = config.onboarding ? null : readAccountSession(keysDir);
@@ -900,7 +914,14 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
             }
           },
           firmRootReport: () => firmRootReportRef?.() ?? null,
-          governanceSync: () => firmGov.sync().then(() => settleOffboardedRef.current?.()),
+          governanceSync: () => {
+            // 经中继得知自己被移出的，随同步报给中软（不等律师来删本机副本）
+            for (const r of db.all<{ k: string }>(`SELECT k FROM relay_kv WHERE k LIKE 'removed:%'`)) {
+              const e = relayRemovalOf({ db, keyctx, tenantId: identity.tenantId }, r.k.slice("removed:".length), identity.userId);
+              if (e) enqueueRemovals(db, identity.tenantId, [e]);
+            }
+            return firmGov.sync().then(() => settleOffboardedRef.current?.());
+          },
           // 客户端版本（主进程从安装包取，经 ZR_APP_VERSION 给内核）：随登记请求上报，控制面只做版本分布统计
           clientVersion: env.ZR_APP_VERSION ?? null,
           // 第 75 批（V49）：使用统计发件箱——设备登记成功后随同步发出（POST /v1/devices/activity，同一设备签名通道），不另开定时器与连接
@@ -1047,6 +1068,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 内核本机端点的命名管道（法律 MCP 与模型代理；Agent 宿主只经它与内核的 IPC 通信，§4.2 网络层）
   const pipePath = defaultPipePath(config);
   const broadcastRef: { current: ((msg: Record<string, unknown>) => void) | null } = { current: null };
+  const readerRef: { current: Reader | null } = { current: null };
   const researchRef: { current: ResearchJobs | null } = { current: null };
   const officeRef: { current: OfficeJobs | null } = { current: null };
   // 第 78 批（D-378）：律所自有订阅的专业数据库（北大法宝、威科先行官方 MCP）——授权经闸门 IPC、查询经闸门 /m/<事项>/prodb；
@@ -1196,6 +1218,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     memberName: () => null,
     learn: (mid, texts) => void tokens.tokenizeAll(mid, [...texts]),
     materialText: (mid, doc) => materialTextOf(db, mid, doc),
+    ...(readerRef.current ? { reader: readerRef.current } : {}),
   });
   chainEpochRef.fn = (mid) => (config.legacyMemberRows || !hasChain(db, mid) ? undefined : chainEncryptEpoch({ db, keyctx, tenantId: identity.tenantId }, mid));
   // 无事项问答（第 04 篇 §5.3；W1）：当事人词典检查在本机；问题经出站闸门的问答路由（/q/<会话>）发往网关，不带事项编号；
@@ -1358,6 +1381,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       void reviewNotices.check().catch((e) => slog.event("KERNEL_REVIEW_NOTICE_FAILED", errFields(e)));
       // 第 74 批（D-316）：收到同事的改动（可能是成员变更、同步管理移交）：30 秒后看一眼交接计数，变了才报
       handoverAfterSync.current?.();
+      // V55 G1c：收到的改动里可能有“本人被移出”——先报后擦（启用设备目录的律所不走共享文件夹，原先只有那个定时器会触发擦除，等于要到下次启动）
+      wipeAfterReportRef.current?.();
     },
     // 第 74 批（D-320）：中软上的副本有了删除结果——补发删除回执（只改中软那一项；本机设备签名）；界面据广播重读
     onRemoteDelete: (mid, r) => {
@@ -1429,6 +1454,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     shutdownHooks.push(() => deviceShare.stop());
   }
   const api = createApi({
+    readerRef,
     research: () => researchRef.current,
     prodb: () => prodb,
     office: () => officeRef.current,
@@ -1468,6 +1494,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     deviceShare,
     firmGov,
     needsSecondPerson,
+    escrow: { service: () => escrowRef.current, gate: escrowStrict },
   });
   // 第 74 批 FX9（M6）：“等你复核 / 被退回”通知按首页同一来源取对方姓名
   apiRef.current = api as unknown as Record<string, ((p: any, id: any) => unknown) | undefined>;
@@ -1576,7 +1603,27 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     return done;
   };
   governance.onSelfRevoked(() => void purgeLocalAgentData(true).catch(() => {}));
-  wipeAfterReportRef.current = () => void purgeLocalAgentData(false).catch(() => {});
+  // 几处都会触发（收到同事的改动、与中软同步之后、移出报到之后）：同时只跑一轮，跑着的时候又来了就再跑一轮
+  let wiping = false;
+  let wipeAgain = false;
+  wipeAfterReportRef.current = () => {
+    if (wiping) {
+      wipeAgain = true;
+      return;
+    }
+    wiping = true;
+    void purgeLocalAgentData(false)
+      .catch(() => {})
+      .finally(() => {
+        wiping = false;
+        if (wipeAgain) {
+          wipeAgain = false;
+          wipeAfterReportRef.current?.();
+        }
+      });
+  };
+  // 启动后每次与中软同步完再看一次：之前没报到、或因任务在跑没擦成的
+  governance.onDirectoryApplied(() => wipeAfterReportRef.current?.());
   /**
    * V55 G1a：律所把某人离职停用后（治理文件 offboarded，他名下电脑已全部吊销），本机是在册负责人的团队事项把他移出并换新密钥——
    * 走现有的“移出已离开的同事”，不另写一套。做不成的（例如他还管着同步、没有别的在用负责人）记下原因，下次同步再试。
@@ -1755,6 +1802,22 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 第 78 批（D-379）：通用办公——经出站闸门 /o/<本机任务>/office；令牌 mid = office、rid = 本机任务编号（闸门核对任务属于本人）
   const office = new OfficeJobs({
     db,
+    // V55 G0②、G1a：团队与律所缺省关，按治理文件里的名单开；取不到或过期的按没开；个人（与没有后台的单机）首次确认一次告知
+    access: (tid, uid) => {
+      if (controlPlane && !(!!acct && (!lockOwner || accountMeta?.workspace_kind === "personal"))) {
+        const g = governanceBody(db, tid);
+        if (!g || !(Date.parse(g.expires_at) > Date.now())) return { state: "closed", reason: "unknown" };
+        return g.office.enabled && (g.office.members === null || g.office.members.includes(uid)) ? { state: "open" } : { state: "closed", reason: "not_opened" };
+      }
+      return db.get(`SELECT 1 AS x FROM office_notice_acks WHERE tenant_id = ? AND user_id = ? AND version = ?`, [tid, uid, OFFICE_NOTICE_VERSION]) ? { state: "open" } : { state: "needs_notice" };
+    },
+    readPdf: async (buf, filename) => {
+      const r = await parseWithPipeline(buf, filename, "application/pdf", { ocrModelPaths, mockOcr: env.ZR_PARSE_OCR_MOCK === "1", worker: { execPath: env.KWL_PARSE_NODE || undefined, entry: env.KWL_PARSE_WORKER_ENTRY || undefined } });
+      return { text: r.text, pageCount: r.pageCount, unreadablePages: r.pages.filter((p) => p.quality === "unreadable" || (p.kind !== "text" && p.charCount === 0)).length };
+    },
+    trace: (t, tid) => {
+      if (controlPlane && governanceBody(db, tid)) recordOfficeTrace(db, tid, t);
+    },
     gate: officeSocketPort({
       socket: async () => (await gate.ensure()).socketPath,
       token: (task) => mintTaskToken({ tid: task.tid, uid: task.uid, mid: "office", rid: task.jobId, jti: `of_${randomUUID()}`, scope: ["egress:office"] }, 300),
@@ -2144,6 +2207,46 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         return r;
       };
     }
+    // V55 G0⑤：恢复份额的分发、删除回执与使用（services/escrow.ts；命令行工具经 escrow.tool_open 的一次性连接码接入）
+    const escrow = new EscrowService({
+      db,
+      tenantId: identity.tenantId,
+      keysDir,
+      firmName: config.activation?.firm_name ?? config.firmSlug,
+      firm,
+      insideDataRoot,
+      backup: {
+        dir: () => readBackupState(backupDeps.stateFile).dir,
+        pending: () => readBackupState(backupDeps.stateFile).prune_pending === true,
+        lastOkAt: () => readBackupState(backupDeps.stateFile).last_ok_at,
+        markPrune: () => void markPrunePending(backupDeps.stateFile),
+        // 正在跑的那次是删除份额之前开始的，等它结束再备份一次
+        run: async () => {
+          if (backupRun) await backupRun.catch(() => undefined);
+          await startBackup();
+        },
+      },
+      packagesCreated: () => db.all<{ at: string }>(`SELECT created_at AS at FROM audit_events WHERE action = 'recovery.package_created' AND tenant_id = ? ORDER BY audit_event_id DESC`, [identity.tenantId]).map((r) => r.at),
+      rewrap: (pub) => rewrapForEscrow(db, identity.tenantId, device.deviceId, device.keys.encPrivateKeyPem, pub),
+      audit: (action, objectId, detail) => {
+        const matter = objectId.startsWith("mat_");
+        appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action, kind: matter ? "matter" : "device", objectId: matter ? objectId : device.deviceId, matterId: matter ? objectId : null, ...(detail === undefined ? {} : { detailHash: createHash("sha256").update(JSON.stringify(detail)).digest("hex") }) });
+      },
+      notifyUse: (useId, body) => {
+        if (controlPlane) enqueueOutbox(db, identity.tenantId, { kind: "escrow_use", ref: useId, path: "/v1/escrow-uses", body });
+      },
+      requireHolder: () => {
+        notRevoked();
+        if (!existsSync(join(keysDir, "firm-root.json"))) throw new DomainError("forbidden", "恢复份额只能在律所开通时的那台电脑上分发", 403, { reason: "not_root_device" });
+        if (!isFirmAdmin()) throw new DomainError("forbidden", "需要律所管理员或合伙人角色", 403);
+      },
+      externalOnly: BUNDLED,
+    });
+    const isFirmAdmin = () => ["firm_admin", "partner"].includes(db.get<{ role: string }>(`SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ?`, [identity.tenantId, identity.userId])?.role ?? "");
+    escrowRef.current = escrow;
+    const escrowApi = createEscrowApi({ escrow, isAdmin: isFirmAdmin, invoke: async (m, p) => await api[m]!(p as never, identity) });
+    Object.assign(api, escrowApi.api);
+    shutdownHooks.push(() => escrowApi.host.close());
     shutdownHooks.push(() => {
       if (backupFirst) clearTimeout(backupFirst);
       if (backupTimer) clearInterval(backupTimer);
@@ -2377,14 +2480,12 @@ function materialCountOf(db: KernelDb, matterId: string): number {
 }
 
 /**
- * 单次运行的工具调用与子任务预算（第 78 批）：原为固定 200 次、2 个子任务——尽调一单 89 份材料，光逐份读就要上百次调用，
- * 诉讼全景会派 4～6 个子任务，每超一次律师要点一次“允许”（第 78 批盲评 T3 实测）。按材料份数放宽：每份材料多给 4 次调用；
- * 子任务每 5 份多给 1 个（向上取整），上限 1,000 次、10 个子任务。第 6 轮 T3：34 份材料原只给 4 个，方法要求的“一批不超过 6 组”
- * 照做也要问两次，实际派了 11 个、律师连点 8 次；现给 9 个，方法照做不打扰律师。预算仍是失控兜底（超了照旧出确认卡），不是工作量配额。纯函数。
+ * 单次运行的工具调用预算（第 78 批）：尽调一单 89 份材料，光逐份读就要上百次调用，按材料份数放宽：每份多给 4 次，上限 1,000 次。
+ * 预算是失控兜底（超了出确认卡），不是工作量配额。V55 A3：子任务名额为 0——材料多时用 materials.digest，由内核逐份读。纯函数。
  */
 export function runBudgetFor(materials: number): { maxToolCalls: number; maxSubagents: number } {
   const n = Math.max(0, Math.floor(materials));
-  return { maxToolCalls: Math.min(1_000, 200 + 4 * n), maxSubagents: Math.min(10, 2 + Math.ceil(n / 5)) };
+  return { maxToolCalls: Math.min(1_000, 200 + 4 * n), maxSubagents: 0 };
 }
 
 const MODE_RANK = { chat: 0, manual: 1, default: 2, auto: 3 } as const;

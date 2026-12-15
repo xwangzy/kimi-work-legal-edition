@@ -66,7 +66,7 @@ const consoleOrigin = `https://${ip}`; // 浏览器来源不带 :443
 cp.cfg.console ??= {};
 const keep = (cp.cfg.console.origins ?? []).filter((o) => typeof o === "string" && !o.includes("kwl.example.com") && !/^https:\/\/\d{1,3}(\.\d{1,3}){3}$/.test(o));
 cp.cfg.console.origins = [consoleOrigin, ...keep];
-// D-218 废弃项：运维网段与平台人员两步验证（生产入口见到只提示“已忽略”；这里从配置里删掉，免得误以为还在生效）
+// D-218 废弃项：运维网段与旧的 console.staff_mfa（V55 的两步验证用新配置项 console.mfa，缺省必须；生产入口见到只提示“已忽略”；这里从配置里删掉，免得误以为还在生效）
 const dropped = [];
 if (cp.cfg.ops && typeof cp.cfg.ops === "object" && "allow_cidrs" in cp.cfg.ops) {
   delete cp.cfg.ops.allow_cidrs;
@@ -81,7 +81,7 @@ const adminEmail = one("admin-email");
 if (adminEmail) cp.cfg.console.bootstrap_admin = { email: adminEmail, name: one("admin-name") ?? cp.cfg.console.bootstrap_admin?.name ?? "系统管理员" };
 save(cp.file, cp.cfg);
 console.log(`[ip-config] ${cp.file}：console.origins=${JSON.stringify(cp.cfg.console.origins)}${cp.fresh ? "（从样例新建：其余必改项见部署手册第 6 节）" : ""}`);
-if (dropped.length) console.log(`[ip-config] ${cp.file}：删掉已废弃的 ${dropped.join("、")}（D-218：控制台与平台运营不再按来源 IP 准入、平台人员不再有两步验证）`);
+if (dropped.length) console.log(`[ip-config] ${cp.file}：删掉已废弃的 ${dropped.join("、")}（D-218：控制台与平台运营不再按来源 IP 准入；两步验证自 V55 起由 console.mfa 控制，缺省必须，不用配置）`);
 
 // 网关、检索、共享中继
 for (const role of ["gateway", "search", "relay"]) {

@@ -8,6 +8,8 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api.ts";
+import { docHref, signHref } from "../lib/doc-page.ts";
+import { exportPath } from "../lib/signoff-page.ts";
 import { nav } from "../App.tsx";
 import { factMarksText, previewMarksOf, type ArtifactMarks } from "../lib/preview-marks.ts";
 import { onDataChanged } from "../lib/events.ts";
@@ -102,7 +104,11 @@ export function DeliverablePreview({ row, versions, taskLabel, onDownload, onSub
   const latest = versions[0] ?? cur;
   const isLatest = versions.length === 0 || latest.artifact_version_id === cur.artifact_version_id;
   const st = cur.status;
-  const toReview = () => nav(`/review/${cur.artifact_version_id}`);
+  // Word 稿签发后下载的仍是内部稿；要发出去的到导出页出对外版（V55 06 §5.6）
+  const docx = /\.docx$/i.test(cur.filename);
+  const toReview = () => nav(signHref(cur.artifact_version_id, cur.filename));
+  // Word 稿的主页面是成果页：看修改、改字、提意见、送签发都在那里
+  const toDoc = () => nav(docHref(cur.artifact_version_id, cur.filename));
   // 和列表同一口径：过程文件（答复摘要、复核意见）、重新运行前的文件、已被后面任务取代的版本不能提交复核
   const record = PROCESS_KINDS.has(cur.kind) || isEarlierRun(cur) || cur.is_latest === false;
   // 一个主操作（黑底，全视图唯一）；看旧版时不给主操作，给“回到最新版”
@@ -110,27 +116,34 @@ export function DeliverablePreview({ row, versions, taskLabel, onDownload, onSub
     <button className="btn-ghost btn-sm" onClick={() => setCur(latest)}>
       回到第 {latest.version} 版（最新）
     </button>
-  ) : record ? null : st === "draft" ? (
+  ) : record ? null : docx && (st === "draft" || st === "rejected") ? (
+    <button className="btn-primary btn-sm" onClick={toDoc}>打开修改</button>
+  ) : st === "draft" ? (
     <button className="btn-primary btn-sm" disabled={busy} aria-busy={busy} title={STATUS_NEXT.draft} onClick={() => onSubmit(cur)}>
       <BusyLabel busy={busy} busyText="正在提交…">提交复核</BusyLabel>
     </button>
   ) : st === "pending_review" || st === "rejected" ? (
     <button className="btn-primary btn-sm" onClick={toReview}>去复核</button>
   ) : st === "approved" ? (
+    docx ? (
+      <button className="btn-primary btn-sm" onClick={() => nav(exportPath(cur.artifact_version_id))}>导出对外版</button>
+    ) : (
     <button className="btn-primary btn-sm" disabled={downloading} aria-busy={downloading} onClick={() => onDownload(cur)}>
       <BusyLabel busy={downloading} busyText="正在下载…">下载</BusyLabel>
     </button>
+    )
   ) : null;
   // 复核页入口不藏进“更多”（第三轮，独立评审 #5）：待复核 / 退回时主按钮就是“去复核”；草稿在主按钮旁露一个文字按钮“复核页”，已签发露“签发记录”
-  const reviewText = isLatest && !record && (st === "draft" || st === "approved") ? (
+  const reviewText = isLatest && !record && ((st === "draft" && !docx) || st === "approved") ? (
     <button className="dlp-text-btn" title={st === "approved" ? "看签发前检查与签发记录" : "核对引用与事实，再签发"} onClick={toReview}>
       {st === "approved" ? "签发记录" : "复核页"}
     </button>
   ) : null;
   const reviewShown = isLatest && !record && st !== "superseded";
   const more: MenuItem[] = [
-    ...(reviewShown ? [] : [{ label: "打开复核页", hint: "核对引用与事实", onSelect: toReview }]),
+    ...(docx ? (isLatest && !record && (st === "draft" || st === "rejected") ? [] : [{ label: "打开稿子", hint: "看修改、改字、提意见", onSelect: toDoc }]) : reviewShown ? [] : [{ label: "打开复核页", hint: "核对引用与事实", onSelect: toReview }]),
     ...(cur.run_id ? [{ label: "看这次任务", hint: taskName(taskLabel), onSelect: () => nav(`/run/${cur.run_id}/${cur.matter_id}`) }] : []),
+    ...(docx && !record ? [{ label: st === "approved" ? "导出对外版" : "对外版…", hint: "给对方、客户或法院", onSelect: () => nav(exportPath(cur.artifact_version_id)) }] : []),
     { label: "打开事项", hint: cur.matter_title, onSelect: () => nav(`/matter/${cur.matter_id}`) },
   ];
   const fills = preview && !preview.error ? pendingFillCount(preview.text) : 0;
@@ -146,7 +159,7 @@ export function DeliverablePreview({ row, versions, taskLabel, onDownload, onSub
             {primary}
             {reviewText}
             {/* 已签发时主操作就是下载，不再重复下载图标 */}
-            {!(isLatest && st === "approved") && <DownloadButton r={cur} onDownload={(r) => onDownload(r as PreviewRow)} busy={downloading} />}
+            {!(isLatest && st === "approved" && !docx) && <DownloadButton r={cur} onDownload={(r) => onDownload(r as PreviewRow)} busy={downloading} />}
             <MenuButton label="更多操作" title="更多" className="icon-btn dl-more" items={more}>
               {Icon.more()}
             </MenuButton>

@@ -16,7 +16,7 @@ test("系统页平台访问记录：被拒的请求（带律所编号）看得�
   const written: CpOpsAccessRecord[] = [];
   const before: CpOpsAccessRecord = { at: "2026-12-01T01:00:00.000Z", action: "tenant.read", operator: "stf_old", op_key: "session", roster_version: 0, tid: "ten_before", target: null, result: "ok", via: "session", email: "old@csi.example.cn" };
   const requested: CpOpsAccessRecord = { ...before, at: "2026-12-01T00:59:59.000Z", result: "requested" };
-  const cp = createControlPlane({
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys({ accountCa: true }),
     auditLog: createAuditLog(),
     serviceSecret: "probe-secret-0123456789abcdef0123456",
@@ -57,7 +57,7 @@ test("系统页平台访问记录：被拒的请求（带律所编号）看得�
 
 test("访问审计写不进去时不进内存：接口不会显示文件里没有的记录", async () => {
   let fail = false;
-  const cp = createControlPlane({
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys({ accountCa: true }),
     auditLog: createAuditLog(),
     serviceSecret: "probe-secret-0123456789abcdef0123456",
@@ -110,7 +110,7 @@ test("控制台第三轮 P1-A′ / P2-A：常规读取刷屏挤不掉被拒与�
   const oldRejected: CpOpsAccessRecord = { at: "2026-12-01T00:00:00.000Z", action: "quota.boost", operator: "stf_old", op_key: "session", roster_version: 0, tid: "ten_old", target: null, result: "rejected:perm_denied", via: "session", email: "old@csi.example.cn", write: true };
   const reads: CpOpsAccessRecord[] = Array.from({ length: 3000 }, (_, i) => ({ at: new Date(Date.parse("2026-12-01T01:00:00.000Z") + i * 1000).toISOString(), action: "tenant.list", operator: "stf_old", op_key: "session", roster_version: 0, tid: null, target: null, result: "ok", via: "session", email: "old@csi.example.cn" }));
   let asked = 0;
-  const cp = createControlPlane({
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys({ accountCa: true }),
     auditLog: createAuditLog(),
     serviceSecret: "probe-secret-0123456789abcdef0123456",

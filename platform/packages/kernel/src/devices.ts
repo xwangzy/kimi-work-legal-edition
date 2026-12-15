@@ -147,11 +147,27 @@ export function readSecretFile<T>(path: string): T {
   return raw as T;
 }
 
-/** 首跑生成律所根密钥与恢复托管（分持落盘为开发形态）；之后只读公钥。
- * 若 db 无记录但 firm-root.json 已存在（工作区库重建/新引导同律所第二台机器），复用既有根密钥——
- * 同一律所多设备共用同一根（证书链一致的前提）；恢复托管公钥无法从文件恢复（份额仍在），
- * 以占位空串登记并如实注释（M-of-N 恢复流程不依赖库内该公钥，仅用份额）。 */
-export function ensureFirmIdentity(db: KernelDb, keysDir: string, tenantId: string): FirmIdentityRow {
+/** 把 3-of-5 份额写进本机（分发之前的暂存；分发、读回核对、签收之后由 services/escrow.ts 删除，不进备份）。 */
+export function writeRecoveryShares(keysDir: string, shares: readonly { x: number; y: Uint8Array }[], privateKeyHash: string): void {
+  for (const share of shares) {
+    writeSecret0600(join(keysDir, "recovery-shares", `share-${share.x}.json`), {
+      _comment: "恢复托管私钥的 Shamir 份额（3-of-5）：只在分发给保管人之前暂存在开通的电脑上，用恢复份额工具分发并读回核对后即删除。",
+      x: share.x,
+      y: b64urlEncode(share.y),
+      privateKeyHash,
+    });
+  }
+}
+
+/**
+ * 首跑生成律所根密钥与恢复托管（份额暂存本机等待分发）；之后只读公钥。
+ *
+ * 账本里没有律所身份、但 firm-root.json 已在（用整机恢复包在新电脑上恢复开通电脑，或账本重建）：复用既有根密钥——同一律所多设备共用同一根；
+ * 恢复托管公钥登记为空。V55 G0⑤ 起不再自动生成新的托管钥与份额：那会让已经做过的分发悄悄失效，新事项的恢复包裹换成一把
+ * 持有人手里没有份额的钥匙。停在这里等律所接回原托管公钥或重新走一次分发（services/escrow.ts adopt / begin），此前新建事项一律拒绝。
+ * strict=false 只用于直接跑源码的开发形态与旧用例（随客户端分发的制品恒为 true，见 build-flags.ts）。
+ */
+export function ensureFirmIdentity(db: KernelDb, keysDir: string, tenantId: string, strict = true): FirmIdentityRow {
   const existing = db.get<{ root_public_key_pem: string; recovery_public_key_pem: string; account_ca_public_key_pem: string | null }>(
     `SELECT root_public_key_pem, recovery_public_key_pem, account_ca_public_key_pem FROM firm_identity WHERE tenant_id = ?`,
     [tenantId],
@@ -159,35 +175,27 @@ export function ensureFirmIdentity(db: KernelDb, keysDir: string, tenantId: stri
   if (existing) return { rootPublicKeyPem: existing.root_public_key_pem, recoveryPublicKeyPem: existing.recovery_public_key_pem, accountCaPublicKeyPem: existing.account_ca_public_key_pem ?? null };
 
   const rootFile = join(keysDir, "firm-root.json");
+  const insert = (root: string, recovery: string) => db.run(`INSERT INTO firm_identity (tenant_id, root_public_key_pem, recovery_public_key_pem) VALUES (?,?,?)`, [tenantId, root, recovery]);
+  const newEscrow = () => {
+    const escrow = generateRecoveryEscrow();
+    return { publicKeyPem: escrow.publicKeyPem, ...splitRecoveryPrivateKey(escrow.privateKeyPem, 5, 3) };
+  };
   if (existsSync(rootFile)) {
     const root = getFirmRootPrivateKey(keysDir); // 自检恢复码一致性
-    // 本工作区没有创始时的托管私钥（份额在创始处）——生成独立托管对（开发形态如实注明：
-    // 本工作区的 recovery 包裹只能由本份额恢复；创始工作区事项的 recovery 包裹用其原份额）。
-    const escrow = generateRecoveryEscrow();
-    const { shares, privateKeyHash } = splitRecoveryPrivateKey(escrow.privateKeyPem, 5, 3);
-    for (const share of shares) {
-      writeSecret0600(join(keysDir, "recovery-shares", `share-${share.x}.json`), {
-        _comment: "G0 开发形态：本工作区恢复托管私钥的 Shamir 份额（3-of-5）；与创始工作区的份额不同，勿混用。",
-        x: share.x,
-        y: b64urlEncode(share.y),
-        privateKeyHash,
-      });
+    if (strict) {
+      insert(root.publicKeyPem, "");
+      return { rootPublicKeyPem: root.publicKeyPem, recoveryPublicKeyPem: "" };
     }
-    db.run(`INSERT INTO firm_identity (tenant_id, root_public_key_pem, recovery_public_key_pem) VALUES (?,?,?)`, [tenantId, root.publicKeyPem, escrow.publicKeyPem]);
+    const escrow = newEscrow();
+    writeRecoveryShares(keysDir, escrow.shares, escrow.privateKeyHash);
+    insert(root.publicKeyPem, escrow.publicKeyPem);
     return { rootPublicKeyPem: root.publicKeyPem, recoveryPublicKeyPem: escrow.publicKeyPem };
   }
 
   const root = generateFirmRoot();
-  const escrow = generateRecoveryEscrow();
-  const { shares, privateKeyHash } = splitRecoveryPrivateKey(escrow.privateKeyPem, 5, 3);
+  const escrow = newEscrow();
   // 完整托管私钥到此为止：只落份额，不持久化私钥本体
-  db.tx(() => {
-    db.run(`INSERT INTO firm_identity (tenant_id, root_public_key_pem, recovery_public_key_pem) VALUES (?,?,?)`, [
-      tenantId,
-      root.publicKeyPem,
-      escrow.publicKeyPem,
-    ]);
-  });
+  insert(root.publicKeyPem, escrow.publicKeyPem);
   writeSecret0600(join(keysDir, "firm-root.json"), {
     _comment:
       "G0 开发形态：生产形态为离线恢复码抄写+合伙人分持，根私钥不应常驻联机设备；本文件仅用于签发设备证书，切勿提交或外传。中软不托管任何密钥。",
@@ -195,14 +203,7 @@ export function ensureFirmIdentity(db: KernelDb, keysDir: string, tenantId: stri
     privateKeyPem: root.privateKeyPem,
     recoveryCode: root.recoveryCode,
   });
-  for (const share of shares) {
-    writeSecret0600(join(keysDir, "recovery-shares", `share-${share.x}.json`), {
-      _comment: "G0 开发形态：恢复托管私钥的 Shamir 份额（3-of-5）；生产由合伙人各自离线保管，不应同机落盘。",
-      x: share.x,
-      y: b64urlEncode(share.y),
-      privateKeyHash,
-    });
-  }
+  writeRecoveryShares(keysDir, escrow.shares, escrow.privateKeyHash);
   return { rootPublicKeyPem: root.publicKeyPem, recoveryPublicKeyPem: escrow.publicKeyPem };
 }
 

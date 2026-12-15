@@ -6,7 +6,8 @@
  * - 密钥：`cloud-init-secrets.mjs`（与生产同一工具）；
  * - 控制台账号（第 46 批，契约 §2.4，与生产同一流程）：控制面配置 console.bootstrap_admin，首次启动把系统管理员的设置码写进
  *   <data_dir>/control-plane/bootstrap-admin.txt；本脚本读出设置码、经 POST /v1/auth/password-reset/confirm 设好密码，
- *   把登录信息写进 <目录>/console-login.txt（0600）。平台人员登录只要账号密码（D-218 取消两步验证），不再用 ops-cli 名册与密码；
+ *   把登录信息写进 <目录>/console-login.txt（0600）。本机栈缺省关掉两步验证与上游变更双人复核（都只许演练用，
+ *   V55 G0①）；要按生产口径跑，设环境变量 KWL_STACK_MFA=on（登录控制台须绑定动态码，上游变更要两个人办）；
  * - 服务：`cloud-serve.mjs --config`（cp-signer、control-plane、gateway、search、relay；`insecure_loopback_for_test` 只许 127.0.0.1——这是与生产唯一的差别：没有 TLS）；
  * - 共享中继（第 73 批，v1.8.0 起标准服务；D-309）：端口 base+6，与生产同口径——与控制面同一张证书（--tls 时）、只信中继受众的席位公钥、
  *   订阅控制面吊销集与律所策略；client.env 写 ZR_RELAY_BASE（回环开发形态不需要钉住；--tls 时 ZR_RELAY_PINS = 控制面的钉住值）；
@@ -142,7 +143,7 @@ const cfgs = {
     // 第 62 批：本机栈允许短信 dry-run（运营在控制台打开后验证码随应答返回、不发短信）；生产入口缺省不允许
     // 第 69 批：回环形态（无 TLS）另让登录 / 找回 / 绑定的 dry-run 验证码也随应答返回——验证码登录与换账号可在本机端到端走通
     sms: { allow_dry_run: true, ...(useTls ? {} : { dry_run_reveal_all_loopback: true }) },
-    console: { origins: [consoleOrigin], bootstrap_admin: ADMIN },
+    console: { origins: [consoleOrigin], bootstrap_admin: ADMIN, ...(process.env.KWL_STACK_MFA === "on" ? {} : { mfa: "off", upstream_review: "off" }) },
     routing: { bootstrap: { provider: { id: "maas", label: "中软 MaaS", vendor: "csi-maas", base_url: upstream }, models: { "legal/k3": model, "legal/k2.6": modelK26 } }, public_key_file: pub("routing-public.txt") },
   },
   gw: {

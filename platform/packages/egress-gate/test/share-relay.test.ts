@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { canonicalJson } from "@zr-legal/keys";
 import { relayShare, shareRelayAllowed, type ShareRelayRequest } from "../src/index.ts";
 
 const credOf = (aud: string[] | undefined) =>
@@ -123,4 +124,24 @@ test("第 12 批控制成员移交：形状只有接收者成员编号、重置�
   assert.equal(seen[0]!.url, `https://relay.example-zr.cn/api/v1/relay/matters/${MID}/control`);
   assert.equal(seen[0]!.init.method, "POST");
   assert.deepEqual(JSON.parse(String(seen[0]!.init.body)), { to: "usr_firm_bob", gen: 0, instance: "" });
+});
+
+test("V55 上交成员链：每行须是规范写法的成员事件、作者证书与签名；夹带姓名、标题或别的事项的一律不合格；固定路径", async () => {
+  const pem = `-----BEGIN PUBLIC KEY-----\n${"A".repeat(60)}\n-----END PUBLIC KEY-----\n`;
+  const cert = { certId: "crt_1", deviceId: "dev_a", encPublicKeyPem: pem, expiresAt: "2027-01-01T00:00:00.000Z", issuedAt: "2026-01-01T00:00:00.000Z", memberId: "usr_a", role: "admin", signPublicKeyPem: pem, signature: "s".repeat(86) };
+  const ev = (over: Record<string, unknown> = {}) => ({ v: "kwl-member-event/1", tenant: "ten_a", matter_id: MID, kind: "member", prev: ["a".repeat(64)], lamport: 2, author_device: "dev_a", at: "2026-12-01T00:00:00.000Z", body: { user: "usr_b", role: "editor" }, ...over });
+  const row = (over: Record<string, unknown> = {}, payload = canonicalJson(ev(over))) => ({ event_id: "b".repeat(64), payload, sig: "s".repeat(86), author_cert: JSON.stringify(cert) });
+  const req = (...rows: unknown[]) => ({ step: "chain", credential, matter_id: MID, rows }) as unknown as ShareRelayRequest;
+  assert.equal(shareRelayAllowed(req(row())), null);
+  for (const [why, r] of [
+    ["别的事项", row({ matter_id: `mat_${randomUUID()}` })],
+    ["多一个字段", row({ title: "某某案" })],
+    ["事件体夹带中文", row({ body: { user: "usr_b", role: "张律师" } })],
+    ["事件体多一个字段", row({ body: { user: "usr_b", role: "editor", title: "x" } })],
+    ["不是规范写法", row({}, JSON.stringify(ev(), null, 1))],
+    ["作者与证书不是同一台电脑", row({ author_device: "dev_b" })],
+    ["行上多一个字段", { ...row(), note: "x" }],
+  ] as const)
+    assert.equal(shareRelayAllowed(req(r)), "relay_chain_invalid", why);
+  assert.equal(shareRelayAllowed(req()), "relay_chain_invalid");
 });

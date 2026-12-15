@@ -1,18 +1,19 @@
 /**
- * 我的 · 账号与安全（成员与平台人员都有）：资料、改密码、登录记录与下线、外观。
- * 接口：GET /v1/auth/me；POST /v1/auth/password、/sessions/{sid}/revoke（契约 §3.1）。
+ * 我的 · 账号与安全（成员与平台人员都有）：资料、改密码、两步验证（V55 G0①）、登录记录与下线、外观。
+ * 接口：GET /v1/auth/me；POST /v1/auth/password、/sessions/{sid}/revoke、/mfa/totp/setup|enable、/mfa/recovery（契约 §3.1）。
  */
 import * as api from "../api.js";
 import { passwordHint } from "../auth.js";
+import { enrollFlow, showRecovery } from "../mfa.js";
 import { CREATED_VIA, ctx, isPersonalSpace, pageHead, platformText, roleLabel, roleText, SESSION_SEEN_TIP, versionText } from "../domain.js";
-import { badge, btn, clear, closeDrawer, confirmAction, dataTable, errText, facts, fmt, h, load, mono, panel, segmented, toast } from "../ui.js";
+import { badge, btn, clear, closeDrawer, confirmAction, dataTable, errText, facts, fmt, h, load, mono, openDrawer, panel, segmented, toast } from "../ui.js";
 
 const KIND = { web: "网页", desktop: "客户端" };
 /** 控制台评审 P2-7：客户端按上报的系统写“客户端（macOS）/（Windows）”（原先一律写“Windows 客户端”，Mac 上显示成“Windows 客户端 darwin 0.13.1”）；没上报系统的只写“客户端” */
 const kindText = (s) => (s.kind === "desktop" && s.client?.platform ? `客户端（${platformText(s.client.platform)}）` : KIND[s.kind] ?? s.kind ?? "—");
 
 export function render(page) {
-  page.append(pageHead("账号与安全", "资料、密码与登录记录"));
+  page.append(pageHead("账号与安全", "资料、密码、登录验证与登录记录"));
   const box = h("div", { class: "stack" });
   page.append(box);
   load(box, () => api.auth.me(), (me) => {
@@ -45,7 +46,7 @@ function draw(box, me) {
       ),
       passwordPanel(a),
     ),
-    h("div", { class: "grid-2" }, appearancePanel()),
+    h("div", { class: "grid-2" }, mfaPanel(me, () => render.reloadBox?.()), appearancePanel()),
     sessionsPanel(me, () => render.reloadBox?.()),
   );
   render.reloadBox = () => load(box, () => api.auth.me(), (m) => ((ctx.me = { ...ctx.me, ...m }), draw(box, ctx.me)), "正在读取账号…");
@@ -77,6 +78,36 @@ function passwordPanel(a) {
     }
   });
   return panel("修改密码", f, { sub: "保存后，你在其他地方的登录会全部退出" });
+}
+
+/** 两步验证：平台人员、团队管理员与风控登录网页必须过；别的成员不需要，不出这块 */
+function mfaPanel(me, reload) {
+  const m = me.mfa ?? me.account?.mfa;
+  if (!m?.required) return null;
+  const change = async () => {
+    const ok = await confirmAction({ title: "换一部手机", consequences: ["用新手机扫码并输入动态码后，旧手机上的动态码立即失效；", "恢复码换成新的一批；", "你在别处的网页登录会全部退出。"], confirmLabel: "继续" });
+    if (!ok) return;
+    const box = h("div");
+    const dr = openDrawer({ title: "换一部手机", subtitle: "用新手机重新绑定两步验证", body: box });
+    enrollFlow(box, { onCancel: () => dr.close(), onDone: () => (dr.close(), toast("已换成新手机"), reload()) });
+  };
+  const renew = async () => {
+    const r = await confirmAction({ title: "换一批恢复码", consequences: ["旧的恢复码全部作废；", "新的恢复码只显示一次，请当场保存。"], confirmLabel: "生成", run: () => api.auth.newRecovery() });
+    if (!r?.recovery_codes) return;
+    const box = h("div");
+    const dr = openDrawer({ title: "新的恢复码", body: box, onClose: reload });
+    showRecovery(box, r.recovery_codes, () => dr.close(), "恢复码已更换");
+  };
+  return panel(
+    "两步验证",
+    h(
+      "div",
+      { class: "stack-sm" },
+      facts([["状态", m.enrolled ? badge("已绑定", "ok") : badge("未绑定", "warn")], m.enrolled ? ["绑定于", fmt.full(m.enrolled_at)] : null, m.enrolled ? ["剩余恢复码", h("span", { class: Number(m.recovery_left) <= 2 ? "tone-text-warn" : "" }, `${fmt.int(m.recovery_left)} 个`)] : null]),
+      h("div", { class: "btn-row" }, btn("换一部手机…", change), btn("换一批恢复码…", renew)),
+    ),
+    { sub: "登录控制台除密码外还要手机上的动态码" },
+  );
 }
 
 function appearancePanel() {

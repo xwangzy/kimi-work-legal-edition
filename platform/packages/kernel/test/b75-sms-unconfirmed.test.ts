@@ -57,7 +57,7 @@ test("端到端：赛邮云收下短信但没答复——内核 account.sms_send
   });
   await new Promise<void>((r) => submail!.listen(0, "127.0.0.1", () => r()));
   const smsBase = `http://127.0.0.1:${(submail.address() as AddressInfo).port}`;
-  cloud = await startCloudCp({ tenant: "ten_b75-sms-unused", cp: { devStaff: [STAFF], sms: { allowDryRun: false, base: smsBase, timeoutMs: 400 } } });
+  cloud = await startCloudCp({ tenant: "ten_b75-sms-unused", cp: { consoleMfa: "off" /* V55 G0①：这里验的是注册与短信，不走控制台两步验证 */, devStaff: [STAFF], sms: { allowDryRun: false, base: smsBase, timeoutMs: 400 } } });
   const post = async (path: string, body: unknown, h: Record<string, string> = {}) => (await fetch(`${cloud!.base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify(body) })).json() as Promise<any>;
   const tok = (await post("/v1/auth/login", { email: STAFF.email, password: STAFF.password, client: { platform: "web" } })).session_token as string;
   await post("/v1/auth/reauth", { password: STAFF.password }, { authorization: `Bearer ${tok}` });

@@ -4,7 +4,7 @@
  * 思考里写着“This weird repetitive tool calls concerning perhaps context problem”，最后派子代理才补写成。
  * 修法：同一任务、同一份原件连续没有写入任何修改（空 patches、空补交、与最新一版相同）从第 2 次起，退回或返回的说明写明连续次数，
  * （参数一字不差的重复调用由幂等层回放上一次的结果、不进工具：那 7 次空补交是失败调用，每次都重新执行；5 次“相同”里参数不同的 2 次会计数）
- * 给出出路：要改的都已写入就停手写最终答复；确有没写入的派子代理补交；改不了的写进最终答复。写成一次即清零。
+ * 给出出路：要改的都已写入就停手写最终答复；确有没写入的先写成文字清单再补交（V55 A3 起没有子代理）；改不了的写进最终答复。写成一次即清零。
  * 模型一律用脚本应答（不是真实模型验收）。
  */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b76-noop-streak-secret-0123456789abcdef";
@@ -79,7 +79,7 @@ test("连续没有写入（空补交、与最新一版相同）从第 2 次起�
     const e2 = await fail("docx.amend_revision", { document_version_id: dv, replace: [] });
     assert.match(e2, /这已是连续第 2 次没有写入任何修改/);
     assert.match(e2, /不要再调用 docx\.revise 或 docx\.amend_revision，直接完成核对与最终答复/);
-    assert.match(e2, /用 Agent 派一个子代理去补交/);
+    assert.match(e2, /先在回复里把每一条写成“序号、原文、新文字”/);
     // 空 patches 与空补交合并计数
     assert.match(await fail("docx.revise", { document_version_id: dv, dry_run: false, patches: [] }), /这已是连续第 3 次没有写入任何修改/);
     // 写成一次即清零

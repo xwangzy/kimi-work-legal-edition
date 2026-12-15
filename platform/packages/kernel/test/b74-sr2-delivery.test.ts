@@ -35,7 +35,7 @@ const DING = usr("ding");
 let M = "";
 
 before(async () => {
-  cloud = await startCloudCp({ tenant: TID });
+  cloud = await startCloudCp({ tenant: TID, relayChain: false });
   const env = { ...cloud.env, ZR_MODEL_PROVIDER: "upstream", ZR_RELAY_SYNC_MS: "off", ZR_RELAY_PROBE_MS: "0" };
   yi = await makeKernel(env, FIRM);
   await yi.inv("control_plane.sync");

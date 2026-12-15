@@ -6,6 +6,7 @@
  *
  * - 一个办公任务 = 一个托管会话；多轮修改在同一会话里继续（turn 递增），每轮各领一次租约、各入一次账（别名 kha-office，
  *   按该轮会话用量的增量 + 沙箱时长），失败与超时也照实入账；
+ * - 图片类附件一律不收（V55 G0②，按名字的在 validateOfficeRequest、按内容的在 office-image.ts）：不上传、不领租约、不计费；
  * - 附件先上传为托管文件、挂进会话（只读，/mnt/agents/upload/）；
  * - 每轮结束从会话文件系统取回 output/ 下的主交付物与预览图（只取白名单路径、类型与大小上限），按 SHA-256 登记，
  *   暂存到律师端取走（ack）或 24 小时；
@@ -18,7 +19,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join } from "node:path";
 import type { SeatClaims } from "@zr-legal/seat-token";
 import { KHA_PRICES, type ResearchFees } from "@zr-legal/research-contract";
-import { buildOfficeTask, cleanOfficeReply, OFFICE_JOB_RE, OFFICE_LIMITS, officeEstimate, officeOutputKindOf, validateOfficeRequest, type OfficeMode, type OfficeOutputFile, type OfficeRequestV1 } from "@zr-legal/research-contract/office";
+import { buildOfficeTask, cleanOfficeReply, OFFICE_IMAGE_REFUSED, OFFICE_JOB_RE, OFFICE_LIMITS, officeEstimate, officeOutputKindOf, validateOfficeRequest, type OfficeMode, type OfficeOutputFile, type OfficeRequestV1 } from "@zr-legal/research-contract/office";
+import { imageAttachment } from "./office-image.ts";
 import { KhaError, type KhaEvent, type KhaSession } from "./kha-client.ts";
 
 /** 办公需要的托管接口（KhaClient 实现；用例里换成回放）。 */
@@ -456,6 +458,15 @@ export function createOfficeJobs(o: OfficeOptions) {
   // 附件 base64 后约为 4/3：30 MB 附件 + 要求正文
   const MAX_BODY = Math.ceil(OFFICE_LIMITS.attachmentsMaxTotal * 1.4) + 64 * 1024;
 
+  /** 附件内容是图片：拒绝并说明（返回 true = 已应答）。 */
+  const noImage = (q: OfficeRequestV1, send: (status: number, body: unknown) => void): boolean => {
+    const name = imageAttachment(q.attachments);
+    if (name === null) return false;
+    deny("office_attachment_image");
+    send(400, { error: { code: "office_attachment_image", message: `${OFFICE_IMAGE_REFUSED}（“${name.slice(0, 60)}”的内容是图片）` } });
+    return true;
+  };
+
   /** 路由（返回 false 表示不是办公路由）。 */
   const handle = async (req: IncomingMessage, res: ServerResponse, seat: SeatClaims, p: string, send: (status: number, body: unknown) => void): Promise<boolean> => {
     if (p === "/v1/office/jobs" && req.method === "POST") {
@@ -466,6 +477,7 @@ export function createOfficeJobs(o: OfficeOptions) {
         deny(v.reason);
         return (send(400, { error: { code: v.reason, message: v.message } }), true);
       }
+      if (noImage(v.request, send)) return true;
       const r = running();
       if (r.length >= maxRunning) return (deny("busy"), send(429, { error: { code: "office_busy", message: "通用办公正忙，请稍后再试" } }), true);
       if (r.filter((j) => j.tid === seat.tid).length >= perTenant) return (deny("tenant_busy"), send(429, { error: { code: "office_tenant_busy", message: `本所同时至多 ${perTenant} 个办公任务在做：请等前面的完成` } }), true);
@@ -492,6 +504,7 @@ export function createOfficeJobs(o: OfficeOptions) {
       if (!b.ok) return (send(b.status, { error: { code: b.code, message: b.message } }), true);
       const v = validateOfficeRequest(b.body?.request, sha);
       if (!v.ok) return (send(400, { error: { code: v.reason, message: v.message } }), true);
+      if (noImage(v.request, send)) return true;
       if (v.request.mode !== j.mode) return (send(400, { error: { code: "office_mode_mismatch", message: "修改轮的类型须与任务一致" } }), true);
       if (running().filter((x) => x.tid === seat.tid).length >= perTenant) return (send(429, { error: { code: "office_tenant_busy", message: `本所同时至多 ${perTenant} 个办公任务在做：请等前面的完成` } }), true);
       const st = await startTurn(j, v.request, seat);

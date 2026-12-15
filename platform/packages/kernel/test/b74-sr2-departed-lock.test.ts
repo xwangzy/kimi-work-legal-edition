@@ -142,6 +142,8 @@ test("二、被移出后改明文 account-meta 为个人、删掉明文锁定记
   cloud = await startCloudCp({ tenant: "b74sr2lockseed", accountCa: true, cp: { now: () => Date.now() + skew } });
   const dirB = mkdtempSync(join(tmpdir(), "kwl-sr2lock-b-"));
   let kb = await registerOn(dirB, { email: "b-sr2lock@example.cn", name: "乙律师" });
+  // V55 G0①：管理员在电脑上做管理动作，这台电脑须先登记过（律所根签发的证书）
+  await call(kb, "control_plane.sync");
   assert.equal((await call(kb, "workspace.upgrade", { name: "乙律师事务所" })).ok, true);
   const inv1 = await call(kb, "team.invites.create", { name: "丙律师", role: "lawyer" });
   const inv2 = await call(kb, "team.invites.create", { name: "丁律师", role: "lawyer" });

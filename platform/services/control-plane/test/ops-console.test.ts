@@ -26,7 +26,7 @@ const kids: ChildProcess[] = [];
 
 before(async () => {
   // 第 46 批：控制面运营接口用平台人员会话（op_0001 客户运营、op_0003 开通专员）
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "ops-console-test-service-secret", devStaff: devStaffOf({ op_0001: ["operator"], op_0003: ["issuer"] }), opsAccessLog: () => {} });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "ops-console-test-service-secret", devStaff: devStaffOf({ op_0001: ["operator"], op_0003: ["issuer"] }), opsAccessLog: () => {} });
   cp.ops.createTenant({ tid: "ten_console", edition: "team", seats: 3 });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
@@ -116,7 +116,7 @@ test("cloud-init-secrets 的密钥直接拉起签名服务与控制面；console
     state_key_file: sec("cp-state.key"),
     code_pepper_file: sec("cp-code-pepper.key"),
     ops: { deployment: "test", ...(o.alias === undefined ? {} : { console_origins: o.alias }) },
-    console: { bootstrap_admin: { email: ADMIN, name: "引导" }, ...(o.origins === undefined ? {} : { origins: o.origins }) },
+    console: { mfa: "off", bootstrap_admin: { email: ADMIN, name: "引导" }, ...(o.origins === undefined ? {} : { origins: o.origins }) },
   });
   for (const bad of [["*"], ["https://ops.example/"], ["https://ops.example/console"], ["http://ops.example"], []]) {
     assert.match(spawnSync(process.execPath, [script, "--config", cfgFile(cpCfg({ origins: bad }, "bad"))], { encoding: "utf8", timeout: 30_000 }).stderr, /console\.origins/, `拒绝 ${JSON.stringify(bad)}`);

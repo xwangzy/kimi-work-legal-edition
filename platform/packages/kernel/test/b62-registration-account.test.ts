@@ -55,7 +55,7 @@ test("12 位注册邀请码的本机归一（与开通码同一规则：忽略�
 });
 
 test("旧云端：registration_meta 回 legacy、发验证码不可用；注册照旧流程（不要手机号）完成创始开通", { timeout: 180_000 }, async () => {
-  cloud = await startCloudCp({ tenant: "ten_b62-unused", cp: { devStaff: [STAFF] } });
+  cloud = await startCloudCp({ tenant: "ten_b62-unused", cp: { consoleMfa: "off" /* V55 G0①：这里验的是注册与短信，不走控制台两步验证 */, devStaff: [STAFF] } });
   cloud.setLegacyCloud(true);
   const k = await boot(mkdtempSync(join(tmpdir(), "kwl-b62-old-")));
   const m = (await k.invoke("account.registration_meta", {})) as any;

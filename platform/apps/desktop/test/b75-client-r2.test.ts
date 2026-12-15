@@ -12,7 +12,7 @@ const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, imp
 
 test("N2 / N14：事项概览待办行不截成一行无全文——每行带 title；系统推出的待办最多折两行", () => {
   const c = src("components/MatterOverview.tsx");
-  assert.equal((c.match(/<span className="todo-title" title=\{(c\.text|t\.title)\}>/g) ?? []).length, 4, "四处待办标题都带悬停全文");
+  assert.equal((c.match(/<span className="todo-title" title=\{(c\.text|t\.title)\}>/g) ?? []).length, 2, "两处待办标题都带悬停全文（手工待办在“期限与分工”里，整句显示）");
   assert.doesNotMatch(c, /<span className="todo-title">/);
   const css = src("styles-matter.css");
   assert.match(css, /\.board-col \.todo-derived \.todo-title \{ white-space: normal;[^}]*-webkit-line-clamp: 2;/);

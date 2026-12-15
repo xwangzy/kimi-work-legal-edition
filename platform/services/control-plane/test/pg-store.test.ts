@@ -161,7 +161,7 @@ test("端到端：主实例崩溃（连接被断、未正常关闭）后备实�
   const storeA = await openPgStateStore({ pg: pg(db), key, holder: "cp-a", lockId: "303", initEmpty: true });
   const hmacKey = randomBytes(32);
   const mirrorA = await openRedisNonceMirror({ redis: redisOpts(), prefix: "t303:", hmacKey });
-  const cpA = createControlPlane({ keys, serviceSecret: "s".repeat(40), stateStore: storeA, nonceMirror: mirrorA });
+  const cpA = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(40), stateStore: storeA, nonceMirror: mirrorA });
   const baseA = await listen(cpA);
   const tid = "ten_pg";
   cpA.ops.createTenant({ activationRequired: false, tid, edition: "team", seats: 3 });
@@ -195,7 +195,7 @@ test("端到端：主实例崩溃（连接被断、未正常关闭）后备实�
   assert.equal(failed.status, 500, "旧主实例不能再写（许可签发要写状态）");
   // 对照：不接 Redis 的新主实例——重放的只读请求被放行（随机数丢了）
   const storeC = await openPgStateStore({ pg: pg(db), key, holder: "cp-c", lockId: "303" });
-  const cpC = createControlPlane({ keys, serviceSecret: "s".repeat(40), stateStore: storeC });
+  const cpC = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(40), stateStore: storeC });
   const baseC = await listen(cpC);
   const dirC = await fetch(`${baseC}/v1/directory`, { headers: replayHeaders });
   assert.equal(dirC.status, 200, "对照：没有 Redis 时重放成功（这正是要补的窗口）");
@@ -213,7 +213,7 @@ test("端到端：主实例崩溃（连接被断、未正常关闭）后备实�
   const ks = ((await rc.command("SCAN", "0", "MATCH", "t303:*", "COUNT", 1000)) as [string, string[]])[1];
   rc.close();
   assert.ok(ks.length >= 1 && ks.every((k) => /^t303:[0-9a-f]{64}$/.test(k)), ks.join(","));
-  const cpB = createControlPlane({ keys, serviceSecret: "s".repeat(40), stateStore: storeB, nonceMirror: mirrorB });
+  const cpB = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(40), stateStore: storeB, nonceMirror: mirrorB });
   const baseB = await listen(cpB);
   try {
     const replay = await fetch(`${baseB}/v1/directory`, { headers: replayHeaders });

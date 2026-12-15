@@ -50,6 +50,20 @@
  * - 事项已存在时写入设备必须是当前读者。
  * 律所策略（share_relay）不允许时一律拒绝（按订阅二次核对；订阅过旧按不允许）。
  *
+ * V55（C4，根治 D-330；G0⑨）：团队事项另按**成员链**核对。
+ * - `POST /v1/relay/matters/<事项>/chain` 交成员链（成员事件行：编号、角色、设备编号、公钥与摘要）；`GET` 同一路径看链头。证书须律所根签、设备须进过
+ *   控制面的设备目录，资格、吊销、并发与内核同一套判定（firm-trust matter-chain.ts）。
+ * - 首次交链定起点：事项已登记过的，起点须由现任控制成员签、或由他本人来交，且他在这条链上当过负责人（否则任何读者都能自己编一条链把别人关在外面）；
+ *   没登记过的，提交者须是链上在册负责人。之后起点不换。
+ * - 有链的事项：查缺、上传、登记、移交、接手、删除一律先核“调用者此刻在册、角色可写”；提升纪元、移交、接手、删除另须是负责人。**建立后不退回旧规则**，
+ *   运营按事项重置也不清链（重置后仍只有链上成员能把事项重新登记起来）；链本身有问题时运营另行清除（`DELETE /v1/relay/ops/…/chain`，只许对没有登记的事项）。
+ * - 没有链的事项：照旧规则放行并计数（旧客户端不会因为云端升级写不进）；律所管理员要求“必须有链”后一律 409 member_chain_required。
+ * - 删除团队事项：须有本所风控的确认（控制面签名订阅给出），确认人不能是发起删除的人、声明作者或链上的在册负责人；声明须是在册负责人的设备签的。个人工作室照旧。
+ *   执行后报给控制面（`r/<事项>.json` 落盘、收下才删），律所的治理文件据此把这份确认再列 180 天。
+ * - 读取也按链：链上已移出的人，哪怕负责人的电脑还没轮换密钥，取新段、取历史、取块都拒。链上从没有过的读者照旧能取（链可能落后）。
+ * - 中软运营的重置、撤销删除、清链：团队事项须律所管理员提出、风控确认（控制面核对、记进本所审计并通知）；整体删除只许已终止的律所。
+ * - `GET /v1/relay/rekey-needed`：本设备是读者的事项里，读者仍含已吊销设备、已离开团队或已不在册的人的（须轮换密钥）。
+ *
  * v0 偏离（如实，D-90/D-91）：存储为本地目录（块文件 + 每租户一份只追加的登记日志，fsync 后才回复；写入失败截回原长度；
  * 某个租户的日志损坏只让该租户不可用）；保留期不按律所策略自动删除；未登记的块 24 小时后按残留删除。
  */
@@ -58,7 +72,9 @@ import { appendFileSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateS
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { KeyObject } from "node:crypto";
-import type { GatewayFeedView } from "@zr-legal/firm-trust";
+import { canonicalJson } from "@zr-legal/keys";
+import { checkDeleteStatement, checkEventRow, everOwners, WRITER_ROLES, type ChainAnchors, type ChainDevices, type ChainEventRow, type ConfirmedMatterAction, type GatewayFeedView, type RelayDeletedEvent, type RelayOp, type RelayOpAsk } from "@zr-legal/firm-trust";
+import { CHAIN_EVENTS_MAX, CHAIN_MAX_BYTES, CHAIN_ROWS_MAX, ChainStaging, chainPath, isPartialBatch, loadChains, put, rootCandidates, rootLine, rowLine, structurallySound, viewOf, type ChainState } from "./chain-store.ts";
 import { verifySeatToken, SeatTokenError, type SeatClaims } from "@zr-legal/seat-token";
 import { OpsAuthError, type OpsGuard, type OpsPermission } from "@zr-legal/ops-auth";
 
@@ -197,6 +213,8 @@ interface TenantState {
    * 只要事项的控制在过去 7 天内经过接手，无论之后移交几次，删除一律 409 delete_cooldown——“接手 → 移交给同伙 → 移交回来 → 删除”绕不过冷却。
    */
   claimedAt: Map<string, string>;
+  /** V55 C4：各团队事项的成员链（没有 = 还没交过，照旧规则）。 */
+  chains: Map<string, ChainState>;
 }
 
 export interface RelayAccessRecord {
@@ -205,7 +223,10 @@ export interface RelayAccessRecord {
    * matter_delete：负责人（当前控制成员）删除事项时删掉中软上的副本（第 74 批，D-320）；matter_purge：删除 7 天到期、块与登记行清除；
    * matter_restore：运营撤销 7 天内的删除；control_claim：控制成员已离开、由读者接手（D-315，D-330 起记审计）。
    */
-  action: "tenant_purge" | "matter_reset" | "matter_delete" | "matter_purge" | "matter_restore" | "control_claim";
+  action: "tenant_purge" | "matter_reset" | "matter_delete" | "matter_purge" | "matter_restore" | "control_claim" | "chain_established" | "chain_cleared";
+  /** V55 G0⑨：删除所依据的确认记录与确认人（团队事项）；运营动作记律所那份申请的编号。 */
+  confirmation?: string;
+  confirmed_by?: string;
   /** 运营编号（取自核验过的签名）；负责人删除时没有。 */
   operator?: string;
   /** 运营用的密钥编号；负责人删除时没有。 */
@@ -234,6 +255,15 @@ export interface RelayAccessRecord {
   result: string;
 }
 
+/** 控制面回答“运营此刻能不能动手”：不行时带状态码与代码，中继原样转给运营。 */
+export type RelayOpAnswer = { ok: true; confirmation_id: string | null } | { ok: false; status: number; code: string; message?: string };
+/** V55：中继调控制面的两个服务间接口（实现见 control-client.ts）。 */
+export interface RelayControl {
+  authorize(q: RelayOpAsk): Promise<RelayOpAnswer>;
+  /** 返回是否收下（没收下的留着重发）。 */
+  report(events: RelayDeletedEvent[]): Promise<boolean>;
+}
+
 export interface RelayApiOptions {
   dir: string;
   keys: ReadonlyMap<string, KeyObject>;
@@ -241,7 +271,7 @@ export interface RelayApiOptions {
    * 吊销集与律所策略（share_relay）；生产形态必须提供。
    * 第 74 批（D-315）：另读离开团队的成员（departedMember，订阅不新鲜时为 false）与订阅新鲜度（fresh）——只用于开放“接手控制”；没有实现即不开放。
    */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "shareRelayAllowed" | "departedMember" | "fresh"> & { refresh?: () => Promise<void> };
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "shareRelayAllowed" | "departedMember" | "fresh" | "governanceKnown" | "teamTenant" | "firmRoot" | "feedDevice" | "deviceListed" | "deleteConfirmation" | "memberChainRequired"> & { refresh?: () => Promise<void> };
   /** 测试与开发形态：不经订阅、直接认定律所允许（生产禁用）。 */
   allowAllTenants?: boolean;
   tenantMaxBytes?: number;
@@ -249,6 +279,13 @@ export interface RelayApiOptions {
   /** 运营按人鉴权（v9.3 A-10，`@zr-legal/ops-auth`）：没有 = 运营接口不开放（404）。共享运营口令已停用。 */
   opsGuard?: OpsGuard;
   accessLog?: (r: RelayAccessRecord) => void;
+  /**
+   * V55：运营动手（重置、撤销删除、清链、整体删除）前先问控制面，删除执行后报给控制面。生产形态没有它，运营接口一律 503 control_plane_required；
+   * 开发形态没有它时，团队事项一律 409（不能绕过律所确认），个人工作室照旧。
+   */
+  control?: RelayControl;
+  /** 执行报告重发的间隔（缺省 30 秒；用例可调）。 */
+  reportEveryMs?: number;
   production?: boolean;
   now?: () => number;
   waitMs?: number;
@@ -492,7 +529,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     claimedAt(mid: string): string | null;
   } | null;
   /** 第 74 批（C-5）：指标——每个租户存了多少字节（只有租户编号与字节数，不带事项编号）与每租户上限。 */
-  metrics(): { tenant_max_bytes: number; tenants: { tid: string; bytes: number }[] };
+  metrics(): { tenant_max_bytes: number; tenants: { tid: string; bytes: number }[]; /** V55：没有成员链、按旧规则收下的登记数。 */ legacy_writes: number; /** 按链拒收的次数（按原因代码）。 */ chain_denied: Record<string, number>; /** 有链的事项数。 */ chains: number };
   readonly instance: string;
 } {
   const now = o.now ?? Date.now;
@@ -540,6 +577,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     deleted: new Map(),
     restoredAt: new Map(),
     claimedAt: new Map(),
+    chains: new Map(),
   });
 
   /** 追加一行并 fsync；写入失败把文件截回写入前的长度（复核 S11A-08：不留半行）；截不回去即该租户不可用。登记日志与墓碑文件共用。 */
@@ -741,6 +779,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     // 有墓碑、还没清除的事项不核对块（到期清除时删块中途断电，重启后由下面的清扫补做）
     for (const [mid, m] of t.matters) if (!t.deleted.has(mid)) for (const c of m.committed) if (!t.chunks.has(`${mid}/${c}`)) throw new Error(`中继登记引用的块缺失（租户 ${tid}）`);
     if (needsCompact) compactJournal(t);
+    // V55：成员链（已清除的事项的链一并删掉）
+    t.chains = loadChains(t.dir, (mid) => !matterIdOk(mid) || !!t.deleted.get(mid)?.purged);
     return t;
   };
   for (const tid of readdirSync(join(o.dir, "t"))) {
@@ -822,6 +862,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
           releasePending(t, cinfo.dev, cinfo.size);
         }
         rmSync(join(t.dir, "m", mid), { recursive: true, force: true });
+        rmSync(chainPath(t.dir, mid), { force: true });
+        t.chains.delete(mid);
         noteDelete(t, mid);
         tomb.purged = true;
         retry = true;
@@ -842,6 +884,64 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     }
     return n;
   };
+  // ─── V55：删除执行后报给控制面（律所治理文件据此把这份确认再列 180 天）。先落盘、按墓碑核对、收下才删 ───
+  const reportDir = (t: TenantState) => join(t.dir, "r");
+  const reportDue = new Set<string>();
+  let reporting: Promise<void> | null = null;
+  const saveReport = (t: TenantState, e: RelayDeletedEvent): void => {
+    if (!o.control) return;
+    mkdirSync(reportDir(t), { recursive: true, mode: 0o700 });
+    const f = join(reportDir(t), `${e.matter_id}.json`);
+    const tmp = `${f}.tmp`;
+    const fd = openSync(tmp, "w", 0o600);
+    try {
+      writeSync(fd, JSON.stringify(e));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, f);
+    fsyncPath(reportDir(t));
+    reportDue.add(t.tid);
+  };
+  const flushReports = (): Promise<void> => {
+    if (!o.control || reportDue.size === 0) return reporting ?? Promise.resolve();
+    reporting ??= (async () => {
+      for (const tid of [...reportDue]) {
+        const t = tenants.get(tid);
+        if (!t || t.purging || !existsSync(reportDir(t))) {
+          reportDue.delete(tid);
+          continue;
+        }
+        let left = 0;
+        for (const f of readdirSync(reportDir(t))) {
+          const path = join(reportDir(t), f);
+          let e: RelayDeletedEvent | null = null;
+          try {
+            e = JSON.parse(readFileSync(path, "utf8")) as RelayDeletedEvent;
+          } catch {
+            e = null;
+          }
+          // 墓碑没写成、或删除已被撤销：这份报告作废
+          if (!f.endsWith(".json") || !e || t.deleted.get(e.matter_id)?.at !== e.at) {
+            rmSync(path, { force: true });
+            continue;
+          }
+          if (await o.control!.report([e]).catch(() => false)) rmSync(path, { force: true });
+          else left += 1;
+        }
+        if (left === 0) reportDue.delete(tid);
+      }
+    })().finally(() => {
+      reporting = null;
+    });
+    return reporting;
+  };
+  for (const t of tenants.values()) if (o.control && existsSync(reportDir(t))) reportDue.add(t.tid);
+  const reportTimer = setInterval(() => void flushReports().catch(() => undefined), o.reportEveryMs ?? 30_000);
+  reportTimer.unref();
+  void flushReports().catch(() => undefined);
+
   sweep();
   purgeDeleted();
   const timer = setInterval(() => {
@@ -898,12 +998,12 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     }
   };
 
-  const readJson = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
+  const readJson = async (req: IncomingMessage, max = MAX_JSON): Promise<Record<string, unknown>> => {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const c of req) {
       size += (c as Buffer).length;
-      if (size > MAX_JSON) throw new HttpError(413, "body_too_large");
+      if (size > max) throw new HttpError(413, "body_too_large");
       chunks.push(c as Buffer);
     }
     try {
@@ -918,7 +1018,25 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   /** 追加一行登记日志并 fsync（appendLine；用例可注入写入失败）。 */
   const appendJournal = (t: TenantState, line: Buffer): void => appendLine(t, journalOf(t), line, o.journalWrite);
 
-  const canRead = (t: TenantState, mid: string, dev: string) => !!t.matters.get(mid)?.readers.has(dev);
+  const isReader = (t: TenantState, mid: string, dev: string) => !!t.matters.get(mid)?.readers.has(dev);
+  /**
+   * 能不能取：是读者，且没有离开团队、链上也没有被移出（V55：移出之后、负责人的电脑还没轮换密钥这一段，读者名单里还有他，按链先拦）。
+   * 链上从没有过他的读者照旧能取——链可能落后，不因此把在册的人关在外面。
+   */
+  const readGate = (t: TenantState, mid: string, c: { dev: string; uid: string }): "ok" | "not_reader" | "removed" | "departed" => {
+    if (!isReader(t, mid, c.dev)) return "not_reader";
+    if (o.feed?.departedMember?.(t.tid, c.uid)) return "departed";
+    const ch = t.chains.get(mid);
+    const x = ch ? chainView(t, ch).members.get(c.uid) : undefined;
+    return x && !x.role ? "removed" : "ok";
+  };
+  /** 移出的人回 not_reader（客户端已按“被移出”处理这个代码：停发、转只读）；离开团队的回 not_matter_member（重新启用后能接着用）。 */
+  const requireRead = (t: TenantState, mid: string, c: { dev: string; uid: string }): void => {
+    const g = readGate(t, mid, c);
+    if (g === "removed") deny(403, "not_reader", { why: "removed" });
+    if (g === "departed") deny(403, "not_matter_member", { why: "departed" });
+    if (g !== "ok") throw new HttpError(403, "not_reader");
+  };
   /** 第 74 批（D-320）：负责人已删除的事项——读写一律 410（墓碑永久：不许旧客户端借登记把事项重新建起来）。 */
   /** 410 matter_deleted 的回复（带负责人的删除声明：同事电脑据此核验是不是在册负责人删的；没有声明即“原因未确认”）。 */
   const deletedError = (tomb: Tomb) => new HttpError(410, "matter_deleted", tomb.statement ? { statement: tomb.statement } : {});
@@ -926,7 +1044,57 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     const tomb = t.deleted.get(mid);
     if (tomb) throw deletedError(tomb);
   };
-  const canWrite = (t: TenantState, mid: string, dev: string) => !t.matters.has(mid) || canRead(t, mid, dev);
+  const canWrite = (t: TenantState, mid: string, dev: string) => !t.matters.has(mid) || isReader(t, mid, dev);
+
+  // ─── V55 C4：按成员链核对 ───
+  let legacyWrites = 0;
+  const chainDenied: Record<string, number> = {};
+  const staging = new ChainStaging();
+  const chainDevices = (tid: string): ChainDevices => ({ revoked: (d) => revoked(tid, d), revokedAt: (d) => o.feed?.feedDevice?.(tid, d)?.revoked_at ?? null });
+  const chainView = (t: TenantState, ch: ChainState) => viewOf(ch, chainDevices(t.tid));
+  /** 这家是团队、且拿得到律所根公钥：才谈得上成员链。 */
+  const teamRoot = (tid: string): string | null => (o.feed?.teamTenant?.(tid) ? (o.feed.firmRoot?.(tid) ?? null) : null);
+  const deny = (status: number, code: string, extra: Record<string, unknown> = {}): never => {
+    chainDenied[code] = (chainDenied[code] ?? 0) + 1;
+    throw new HttpError(status, code, extra);
+  };
+  /** 在册角色；离开团队的人一律按不在册（控制面的离开名单先于链上的移出）。 */
+  const chainRole = (t: TenantState, ch: ChainState, uid: string): string | null => (o.feed?.departedMember?.(t.tid, uid) ? null : (chainView(t, ch).members.get(uid)?.role ?? null));
+  /** 写入前的核对：没有链照旧规则（律所要求必须有链时拒收）；有链须在册且可写，owner = true 时须是负责人。返回是否按链核过。 */
+  const memberGate = (t: TenantState, mid: string, uid: string, owner = false): boolean => {
+    const ch = t.chains.get(mid);
+    if (!ch) {
+      if (o.feed?.memberChainRequired?.(t.tid)) deny(409, "member_chain_required");
+      return false;
+    }
+    const role = chainRole(t, ch, uid);
+    const heads = { heads: chainView(t, ch).heads };
+    if (!role) deny(403, "not_matter_member", heads);
+    if (!WRITER_ROLES.has(role!)) deny(403, "matter_role_readonly", heads);
+    if (owner && role !== "owner") deny(403, "matter_owner_required", heads);
+    return true;
+  };
+  const anchorsOf = (tid: string, mid: string): ChainAnchors | null => {
+    const rootPublicKeyPem = teamRoot(tid);
+    return rootPublicKeyPem ? { tid, matterId: mid, rootPublicKeyPem, listed: (cert) => !!o.feed?.deviceListed?.(tid, cert.deviceId, cert.memberId, cert.signPublicKeyPem) } : null;
+  };
+  const appendChain = (t: TenantState, mid: string, text: string): void => {
+    mkdirSync(join(t.dir, "c"), { recursive: true, mode: 0o700 });
+    appendLine(t, chainPath(t.dir, mid), Buffer.from(text, "utf8"));
+  };
+  /**
+   * 团队事项的删除确认：null = 不适用（个人工作室、没有接控制面治理信息的开发形态）。失败关闭：订阅不新鲜、旧控制面分不清是不是团队都不删。
+   */
+  const deletionConfirmed = async (tid: string, mid: string): Promise<{ team: boolean; confirm: ConfirmedMatterAction | null }> => {
+    if (!o.feed?.teamTenant) {
+      if (production) throw new HttpError(503, "feed_stale");
+      return { team: false, confirm: null };
+    }
+    const get = () => o.feed?.deleteConfirmation?.(tid, mid, now()) ?? null;
+    if ((!o.feed.fresh?.() || !o.feed.governanceKnown?.() || (o.feed.teamTenant(tid) && !get())) && o.feed.refresh) await o.feed.refresh().catch(() => {});
+    if (!o.feed.fresh?.() || !o.feed.governanceKnown?.()) throw new HttpError(503, "feed_stale");
+    return o.feed.teamTenant(tid) ? { team: true, confirm: get() } : { team: false, confirm: null };
+  };
 
   /** 只唤醒该事项的读者（复核 S11B-11：不再按租户广播）。 */
   const wake = (tid: string, readers: Set<string> | null) => {
@@ -939,7 +1107,10 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   const entryOut = (t: TenantState) => (e: SegEntry) => ({ seq: e.seq, matter_id: e.mid, segment_id: e.sid, dev: e.dev, sha256: e.sha, size: e.size, chunks: e.chunks, gen: t.resets.get(e.mid) ?? 0 });
 
   /** 从 since 之后扫描：只给本设备是读者的；返回可见条目与游标（扫描到哪里）。 */
-  const scan = (t: TenantState, since: number, dev: string, mid: string | null) => {
+  const scan = (t: TenantState, since: number, c: { dev: string; uid: string }, mid: string | null) => {
+    // 一次扫描里每个事项只判一次
+    const gate = new Map<string, boolean>();
+    const readable = (m: string) => gate.get(m) ?? (gate.set(m, readGate(t, m, c) === "ok"), gate.get(m)!);
     const out: SegEntry[] = [];
     let next = since;
     for (let i = since; i < t.entries.length; i++) {
@@ -949,7 +1120,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (mid !== null && e.mid !== mid) continue;
       // 第 74 批（D-330）：7 天软删除期内块与登记行还在，取新段与历史里不再出现
       if (t.deleted.has(e.mid)) continue;
-      if (!canRead(t, e.mid, dev)) continue;
+      if (!readable(e.mid)) continue;
       out.push(e);
       if (out.length >= RELAY_FEED_BATCH) break;
     }
@@ -970,6 +1141,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       const t = tenantOf(c.tid);
       notDeleted(t, mid);
       if (!canWrite(t, mid, c.dev)) throw new HttpError(403, "not_reader");
+      memberGate(t, mid, c.uid);
       const b = await readJson(req);
       if (Object.keys(b).join(",") !== "cids" || !Array.isArray(b.cids) || b.cids.length < 1 || b.cids.length > RELAY_HAVE_MAX) throw new HttpError(400, "body_invalid");
       const cids = b.cids as unknown[];
@@ -985,6 +1157,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       const t = tenantOf(c.tid);
       notDeleted(t, mid);
       if (!canWrite(t, mid, c.dev)) throw new HttpError(403, "not_reader");
+      memberGate(t, mid, c.uid);
       const declared = Number(req.headers["content-length"] ?? NaN);
       if (!Number.isSafeInteger(declared) || declared < 1 || declared > RELAY_CHUNK_MAX) throw new HttpError(413, "chunk_too_large");
       const k = `${mid}/${cid}`;
@@ -1052,7 +1225,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       const t = tenantOf(c.tid);
       notDeleted(t, mid);
       // 只给读者、只给已登记段引用的块（不能借中继互传未登记的内容）
-      if (!canRead(t, mid, c.dev)) throw new HttpError(403, "not_reader");
+      requireRead(t, mid, c);
       if (!committedIn(t, mid, cid)) throw new HttpError(404, "chunk_not_found");
       const body = readFileSync(chunkPath(t, mid, cid));
       res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store", "content-length": body.length });
@@ -1085,6 +1258,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       // 回复丢失后原样重试（复核 S12A-12）：最近一次移交正是这一次即回成功
       if (c.uid !== m.controller && m.lastControl?.by === c.uid && m.lastControl.to === b.to && m.controller === b.to) return send(res, 200, { ok: true, controller: m.controller });
       if (c.uid !== m.controller) throw new HttpError(403, "not_controller");
+      // V55：有链的事项——移交人须是在册负责人，接收者在链上也须是在册负责人（否则他拿到控制后什么都做不了）
+      if (memberGate(t, mid, c.uid, true) && chainRole(t, t.chains.get(mid)!, b.to) !== "owner") deny(409, "member_chain_behind", { heads: chainView(t, t.chains.get(mid)!).heads });
       if (b.to === m.controller) return send(res, 200, { ok: true, controller: m.controller });
       // 接收者须在该事项上登记过段、且他的某台设备当前仍是读者（第二轮复核：只看“登记过”会把控制权交给已被移出的成员，事项从此锁死）
       // 接收者须有一台当前是读者、且没有被吊销的设备（复核 S12A-11：只剩已吊销设备的负责人接手后，事项在中继上锁死）
@@ -1127,7 +1302,9 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (!registered(m)) throw new HttpError(409, "claimer_not_reader");
       // 控制成员确已离开：只认控制面签名订阅的离开名单（订阅须新鲜）。D-330 第 1 条：“他登记过段的电脑全部吊销”不再算——
       // 在职的人换电脑（旧电脑吊销、新电脑还没在这个事项登记过段）时，同事不能借此抢走控制
-      const ctlGone = (mm: MatterState) => !!o.feed?.departedMember?.(c.tid, mm.controller);
+      // V55：有链的事项——接手人须是在册负责人；控制成员在链上已不是负责人（降级、移出）也算离开，否则再没有人能轮换密钥
+      const byChain = memberGate(t, mid, c.uid, true);
+      const ctlGone = (mm: MatterState) => !!o.feed?.departedMember?.(c.tid, mm.controller) || (byChain && !!t.chains.get(mid) && chainRole(t, t.chains.get(mid)!, mm.controller) !== "owner");
       if ((!o.feed?.fresh?.() || !ctlGone(m)) && o.feed?.refresh) {
         await o.feed.refresh().catch(() => {});
         stillLive(t);
@@ -1160,6 +1337,10 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       stillLive(t);
       // 第 74 批（D-320）：已删除的事项不收登记（否则非负责人的待发段会把事项重新建起来、并借此成为控制成员）
       notDeleted(t, mid);
+      // V55：chain_heads（可选）= 客户端本机的链头；中继没有其中某个即先要他补交链
+      const { chain_heads: chainHeads } = b;
+      delete b.chain_heads;
+      if (chainHeads !== undefined && !(Array.isArray(chainHeads) && chainHeads.length <= 64 && chainHeads.every((x) => typeof x === "string" && CID_RE.test(x)))) throw new HttpError(400, "chain_heads_invalid");
       // gen：客户端知道的重置代数（第四轮复核）；instance：客户端知道的中继实例编号（第六轮复核 S11B-50）。旧客户端不带，不核对
       const keys = Object.keys(b).sort().join(",");
       const base = "blob_chunks,chunks,epoch,readers,segment_id,sha256,size";
@@ -1178,7 +1359,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (!Array.isArray(b.readers) || b.readers.length < 1 || b.readers.length > RELAY_MAX_READERS || b.readers.some((x) => typeof x !== "string" || !DEVICE_ID_RE.test(x)) || !uniq(b.readers as string[])) {
         throw new HttpError(400, "readers_invalid");
       }
-      const readers = b.readers as string[];
+      let readers = b.readers as string[];
       if (!readers.includes(c.dev)) throw new HttpError(400, "writer_not_reader");
       const m = t.matters.get(mid);
       const prev = m?.segs.get(sid);
@@ -1192,6 +1373,11 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       // 先核对读者再核对代数（第六轮复核 S11A-50）：事项在中继上时只对读者核对；不在时只对重置前的读者核对，其他设备探测不到重置
       const gen = t.resets.get(mid) ?? 0;
       if (b.gen !== undefined && b.gen !== gen && (m || t.resetReaders.get(mid)?.has(c.dev))) return send(res, 409, { error: "matter_reset", gen });
+      // V55 C4：有链的事项——在册且可写才收；提升纪元另须是负责人；控制成员已不是负责人时，他的段不能再加读者
+      const ch = t.chains.get(mid) ?? null;
+      const byChain = memberGate(t, mid, c.uid, !!m && b.epoch > m.epoch && c.uid === m.controller);
+      if (ch && Array.isArray(chainHeads) && (chainHeads as string[]).some((h) => !ch.rows.has(h))) deny(409, "member_chain_behind", { heads: chainView(t, ch).heads });
+      if (m && ch && b.epoch === m.epoch && c.uid === m.controller && chainRole(t, ch, c.uid) !== "owner") readers = readers.filter((d) => m.readers.has(d));
       // 只有控制成员能提升纪元（可一次升多级）；其他读者声明更高纪元：等控制成员的段先到（可恢复）
       if (m && b.epoch > m.epoch && c.uid !== m.controller) throw new HttpError(409, "epoch_not_established");
       for (const cid of [...(b.chunks as string[]), ...(b.blob_chunks as string[])]) if (!t.chunks.has(`${mid}/${cid}`)) throw new HttpError(409, "chunk_missing");
@@ -1222,6 +1408,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       appendJournal(t, Buffer.from(`${JSON.stringify(e)}\n`, "utf8"));
       t.entries.push(e);
       applyEntry(t, e);
+      if (!byChain && o.feed?.teamTenant?.(c.tid)) legacyWrites += 1;
       // 登记后这些块不再计入设备的未登记字节
       for (const cid of [...e.chunks, ...e.blobs]) {
         const info = t.chunks.get(`${mid}/${cid}`);
@@ -1243,7 +1430,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       const t = tenantOf(c.tid);
       const since = Number(feed[1]);
       if (!Number.isSafeInteger(since) || since > t.entries.length) throw new HttpError(400, "cursor_invalid");
-      let r = scan(t, since, c.dev, null);
+      let r = scan(t, since, c, null);
       const ws = waiters.get(c.tid) ?? new Set();
       const mine = [...ws].filter((w) => w.dev === c.dev).length;
       // 长轮询：本设备暂时没有新段，等到该设备是读者的事项有新登记或 25 秒；挂起数有上限（复核 S11A-15），超出即立即返回
@@ -1266,7 +1453,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         });
         if (res.destroyed) return;
         if (tenants.get(c.tid) !== t) throw new HttpError(410, "tenant_purged");
-        r = scan(t, r.next, c.dev, null);
+        r = scan(t, r.next, c, null);
       }
       // 不回全所登记总数（复核 S11A-12）
       return send(res, 200, { items: r.out.map(entryOut(t)), next: r.next, more: r.more, instance, server_time: iso() });
@@ -1282,11 +1469,147 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       notDeleted(t, mid);
       // 中继上还没有该事项：如实回 404（非负责人的设备据此等负责人先登记；复核 S11A-04）；重置前的读者另得到重置代数（被重置过的事项 ≥ 1）
       if (!t.matters.has(mid)) return send(res, 404, t.resetReaders.get(mid)?.has(c.dev) ? { error: "matter_unknown", gen: t.resets.get(mid) ?? 0 } : { error: "matter_unknown" });
-      if (!canRead(t, mid, c.dev)) throw new HttpError(403, "not_reader");
+      requireRead(t, mid, c);
       const since = Number(hist[2]);
       if (!Number.isSafeInteger(since) || since > t.entries.length) throw new HttpError(400, "cursor_invalid");
-      const r = scan(t, since, c.dev, mid);
+      const r = scan(t, since, c, mid);
       return send(res, 200, { items: r.out.map(entryOut(t)), next: r.next, more: r.more, instance, controller: t.matters.get(mid)!.controller, gen: t.resets.get(mid) ?? 0 });
+    }
+
+    // ─── V55 C4：交成员链、查链头、待轮换清单 ───
+    const chainReq = /^\/v1\/relay\/matters\/([^/]+)\/chain$/.exec(raw);
+    if (chainReq && (method === "POST" || method === "GET")) {
+      const c = await device(req);
+      const mid = chainReq[1]!;
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
+      const t = tenantOf(c.tid);
+      notDeleted(t, mid);
+      if (method === "GET") {
+        const ch = t.chains.get(mid);
+        const v = ch ? chainView(t, ch) : null;
+        if (!(ch && chainRole(t, ch, c.uid))) requireRead(t, mid, c);
+        return send(res, 200, ch ? { established: true, root: ch.root, heads: v!.heads, count: ch.rows.size } : { established: false, root: null, heads: [], count: 0 });
+      }
+      const b = await readJson(req, 4 * 1024 * 1024);
+      if (Object.keys(b).join(",") !== "rows" || !Array.isArray(b.rows) || b.rows.length < 1 || b.rows.length > CHAIN_ROWS_MAX) throw new HttpError(400, "chain_rows_invalid");
+      // 目录可能刚更新（新电脑写的事件）：有没登记的作者设备时先取一次新的订阅
+      let anchors = anchorsOf(c.tid, mid);
+      const received = iso();
+      const check = () => (b.rows as unknown[]).map((r) => checkEventRow(r, anchors!, received));
+      let checked = anchors ? check() : [];
+      if ((!anchors || checked.some((r) => !r.ok && r.why === "unlisted")) && o.feed?.refresh) {
+        await o.feed.refresh().catch(() => {});
+        anchors = anchorsOf(c.tid, mid);
+        checked = anchors ? check() : [];
+      }
+      stillLive(t);
+      notDeleted(t, mid);
+      if (!anchors) throw new HttpError(409, "chain_not_applicable");
+      const m = t.matters.get(mid) ?? null;
+      let ch = t.chains.get(mid) ?? null;
+      if (!m?.readers.has(c.dev) && !(ch ? chainRole(t, ch, c.uid) : !m)) throw new HttpError(403, "not_reader");
+      const rejected: { event_id: string; why: string }[] = [];
+      const fresh = new Map<string, ChainEventRow>();
+      const events = new Map((ch?.events ?? []).map((e) => [e.id, e]));
+      // 首次交链可以分批（一个事项 500 条以上成员事件）：先收着、不生效，等看得出起点成立再一次建起来
+      const staged = ch ? null : staging.get(c.tid, mid, c.dev, now());
+      for (const x of staged?.rows.values() ?? []) {
+        events.set(x.event.id, x.event);
+        fresh.set(x.event.id, x.row);
+      }
+      checked.forEach((r, i) => {
+        const row = (b.rows as ChainEventRow[])[i];
+        if (!r.ok) return void rejected.push({ event_id: CID_RE.test(String(row?.event_id)) ? row!.event_id : "", why: r.why });
+        // 删除声明不进链（它随墓碑走）
+        if (r.event.p.kind === "deleted") return void rejected.push({ event_id: r.event.id, why: "body" });
+        if (events.has(r.event.id)) return;
+        events.set(r.event.id, r.event);
+        fresh.set(r.event.id, { event_id: r.event.id, payload: canonicalJson(r.event.p), sig: row!.sig, author_cert: row!.author_cert });
+      });
+      if (events.size > CHAIN_EVENTS_MAX) throw new HttpError(413, "chain_too_large");
+      const submittedRoots = rootCandidates(ch ? checked.flatMap((r) => (r.ok ? [r.event] : [])) : [...events.values()]);
+      // 起点候选正常只有一两个：交一堆自编的起点来耗算力的不收
+      if (submittedRoots.length > 16) deny(409, "chain_root_conflict");
+      let root = ch?.root ?? null;
+      if (ch) {
+        // 起点不换：交来的是另一条链（有起点、但不是采用的那个）
+        if (submittedRoots.length > 0 && !submittedRoots.some((e) => e.id === root)) deny(409, "chain_root_conflict", { root });
+      } else {
+        // 定起点：已登记的事项须由现任控制成员签出起点或亲自来交，且他在链上当过负责人；没登记过的须提交者是链上在册负责人。
+        // 按“到目前为止交来的整条链”判，不只看第一批
+        const all = [...events.values()];
+        const good = submittedRoots.filter((e) => {
+          const probe: ChainState = { root: e.id, rows: new Map(), events: all, bytes: 0, memo: null };
+          const v = viewOf(probe, chainDevices(c.tid));
+          return m ? (e.member === m.controller || c.uid === m.controller) && everOwners(v).has(m.controller) : v.members.get(c.uid)?.role === "owner";
+        });
+        if (good.length === 0) {
+          // 这一批是满的（后面还有）、起点也在：先收着等下一批；否则整条链都看不出来，什么都不记，事项照旧规则
+          if (submittedRoots.length > 0 && isPartialBatch(b.rows as unknown[])) {
+            const full = staging.put(c.tid, mid, c.dev, [...events.values()].flatMap((e) => (fresh.has(e.id) ? [{ event: e, row: fresh.get(e.id)! }] : [])), now());
+            if (full) throw new HttpError(429, "chain_staging_full");
+            return send(res, 200, { ok: true, established: false, pending: fresh.size, stored: 0, duplicate: 0, root: null, heads: [], role: null, ...(rejected.length ? { rejected: rejected.slice(0, 200) } : {}) });
+          }
+          staging.drop(c.tid, mid, c.dev);
+          throw new HttpError(409, "chain_root_unproven");
+        }
+        root = good.sort((x, y) => (x.id < y.id ? -1 : 1))[0]!.id;
+      }
+      const sound = structurallySound([...events.values()], root!);
+      for (const id of fresh.keys()) {
+        if (sound.keep.has(id)) continue;
+        rejected.push({ event_id: id, why: sound.dropped.get(id) ?? "missing_parents" });
+        fresh.delete(id);
+      }
+      const bytes = [...fresh.values()].reduce((n, r) => n + r.payload.length + r.author_cert.length + 300, 0);
+      if ((ch?.bytes ?? 0) + bytes > CHAIN_MAX_BYTES) throw new HttpError(413, "chain_too_large");
+      const add = [...fresh.values()].map((row) => ({ at: received, row }));
+      if (!ch) {
+        const next: ChainState = { root: root!, rows: new Map(), events: [], bytes: 0, memo: null };
+        for (const x of add) put(next, x);
+        // 有事件因作者电脑已吊销、还没人接续而待定，且因此会把现在的读者关在外面：先不建立（负责人的新客户端写出吊销标记后重交即可）
+        const v = chainView(t, next);
+        const waiting = new Set([...v.status].filter(([, st]) => st.s === "pending").flatMap(([id]) => {
+          const e = v.events.get(id)!;
+          return e.p.kind === "member" ? [String(e.p.body.user)] : [];
+        }));
+        const shut = [...(m?.readers ?? [])].some((d) => !revoked(c.tid, d) && ((u) => !!u && waiting.has(u) && !v.members.get(u)?.role)(o.feed?.feedDevice?.(c.tid, d)?.uid));
+        if (shut) {
+          staging.drop(c.tid, mid, c.dev);
+          deny(409, "chain_unvouched");
+        }
+        access({ at: received, action: "chain_established", member: c.uid, device: c.dev, tid: c.tid, mid, removed_bytes: 0, result: "ok" });
+        appendChain(t, mid, rootLine(root!, received) + add.map((x) => rowLine(x.at, x.row)).join(""));
+        t.chains.set(mid, next);
+        staging.drop(c.tid, mid, c.dev);
+        ch = next;
+      } else if (add.length > 0) {
+        appendChain(t, mid, add.map((x) => rowLine(x.at, x.row)).join(""));
+        for (const x of add) put(ch, x);
+      }
+      const v = chainView(t, ch);
+      return send(res, 200, { ok: true, established: true, stored: add.length, duplicate: Math.max(0, b.rows.length + (staged?.rows.size ?? 0) - add.length - rejected.length), root: ch.root, heads: v.heads, role: chainRole(t, ch, c.uid), ...(rejected.length ? { rejected: rejected.slice(0, 50) } : {}) });
+    }
+    if (raw === "/v1/relay/rekey-needed" && method === "GET") {
+      const c = await device(req);
+      if (!o.feed?.fresh?.() && o.feed?.refresh) await o.feed.refresh().catch(() => {});
+      if (!o.feed?.fresh?.()) throw new HttpError(503, "feed_stale");
+      const t = tenantOf(c.tid);
+      const matters = [...t.matters].flatMap(([mid, m]) => {
+        if (t.deleted.has(mid) || readGate(t, mid, c) !== "ok") return [];
+        const ch = t.chains.get(mid);
+        const devices: string[] = [];
+        const members = new Set<string>();
+        for (const d of m.readers) {
+          const uid = o.feed!.feedDevice?.(c.tid, d)?.uid ?? [...m.segs.values()].find((e) => e.dev === d)?.uid ?? null;
+          const left = !!uid && (!!o.feed!.departedMember?.(c.tid, uid) || (!!ch && !chainRole(t, ch, uid)));
+          if (!revoked(c.tid, d) && !left) continue;
+          devices.push(d);
+          if (left) members.add(uid!);
+        }
+        return devices.length ? [{ matter_id: mid, members: [...members].sort(), devices: devices.sort(), epoch: m.epoch }] : [];
+      });
+      return send(res, 200, { matters });
     }
 
     // ─── 第 74 批（D-320；D-330 收紧）：负责人删除事项时删掉中软上的副本（只限当前控制成员；带删除声明；7 天软删除；先记访问审计，记不进去即不删） ───
@@ -1303,6 +1626,9 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         throw new HttpError(400, "statement_invalid");
       }
       const statement = b.statement;
+      // V55 G0⑨：团队事项须有本所风控的确认；核对在同一同步区段里做完（下面不再 await）
+      const { team, confirm } = t.deleted.has(mid) ? { team: false, confirm: null } : await deletionConfirmed(c.tid, mid);
+      stillLive(t);
       const tomb = t.deleted.get(mid);
       if (tomb) {
         // 回复丢失后原样重试：删除者本人回成功（幂等）；别人一律 410（带声明）
@@ -1322,22 +1648,58 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       const from = Math.max(Date.parse(claimed ?? "") || -Infinity, Date.parse(t.restoredAt.get(mid) ?? "") || -Infinity);
       if (Number.isFinite(from) && now() < from + RELAY_DELETE_LOCK_MS) throw new HttpError(409, "delete_cooldown", { until: iso(from + RELAY_DELETE_LOCK_MS), control: m ? m.ctl.via : "none" });
       // SR2-P3-1：声明须是这台设备签的、这个事项的、时刻合理（不晚于中继时钟 + 10 分钟、不早于最近一次撤销删除）
+      if (team) {
+        // 运营撤销过删除的：撤销之前的确认不能再用一次
+        const restored = Date.parse(t.restoredAt.get(mid) ?? "") || -Infinity;
+        if (!confirm || Date.parse(confirm.confirmed_at) <= restored) deny(409, "delete_confirmation_required");
+        if (confirm!.confirmed_by === c.uid) deny(403, "delete_confirmer_is_author");
+        const ch = t.chains.get(mid);
+        if (!ch) deny(409, "member_chain_required");
+        const v = chainView(t, ch!);
+        // 确认人不能是链上的在册负责人（按链，不按发起时报上来的名单）
+        if (v.members.get(confirm!.confirmed_by)?.role === "owner") deny(403, "delete_confirmer_is_owner");
+        const s = checkDeleteStatement(statement, v, anchorsOf(t.tid, mid)!, chainDevices(t.tid));
+        if (!s.ok) deny(403, "delete_author_not_owner", { why: s.why, heads: v.heads });
+        else if (s.member === confirm!.confirmed_by) deny(403, "delete_confirmer_is_author");
+        else if (s.member !== c.uid) deny(403, "delete_author_not_owner", { why: "not_requester", heads: v.heads });
+      }
       if (!statementBound(statement, { tid: c.tid, mid, dev: c.dev, now: now(), notBefore: Date.parse(t.restoredAt.get(mid) ?? "") || null })) throw new HttpError(400, "statement_mismatch");
       // D-330 第 4 条：中继上没有该事项（从没登记过、或刚被运营重置）时同样写墓碑——之后同事的待发段不能把事项重新建起来；
       // FX3（SR2-P2-2）：这种墓碑记 unreg，运营任何时候都能撤销
       // 第 74 批 FX10（M8 / P3-7）：软删除这一刻什么都没删——removed_bytes 记 0，事项此刻的块字节记 pending_bytes（7 天到期清除时 matter_purge 记实际删掉的）
       const bytes = matterBytes(t, mid);
       const at = iso();
-      access({ at, action: "matter_delete", member: c.uid, device: c.dev, control: m ? m.ctl.via : "none", ...(m ? { control_at: m.ctl.at } : {}), ...(claimed ? { claimed_at: claimed } : {}), tid: c.tid, mid, removed_bytes: 0, pending_bytes: bytes, result: "ok" });
+      access({ at, action: "matter_delete", member: c.uid, device: c.dev, control: m ? m.ctl.via : "none", ...(m ? { control_at: m.ctl.at } : {}), ...(claimed ? { claimed_at: claimed } : {}), ...(confirm ? { confirmation: confirm.id, confirmed_by: confirm.confirmed_by } : {}), tid: c.tid, mid, removed_bytes: 0, pending_bytes: bytes, result: "ok" });
       // 墓碑先落盘（之后的读写一律 410）；块与登记行留到 7 天后清除（期内运营可撤销）
       const rec: DeleteRecord = { k: "deleted", mid, at, by: c.uid, statement, ...(m ? {} : { unreg: true as const }) };
+      // 执行报告先落盘（墓碑没写成的，发送前按墓碑核对时作废）
+      if (confirm) saveReport(t, { kind: "matter_deleted", tid: c.tid, matter_id: mid, at, by: c.uid, confirmation_id: confirm.id });
       appendTomb(t, rec);
       t.deleted.set(mid, { at, by: c.uid, statement, purged: false, logged: false, unreg: !m });
+      void flushReports().catch(() => undefined);
       // 在长轮询的读者照样醒一次（取新段里已不再出现这个事项）
       if (m) wake(c.tid, new Set([...m.readers].filter((d) => d !== c.dev)));
       return send(res, 200, { ok: true, deleted: true, existed: false, registered: !!m, removed_bytes: 0, pending_bytes: bytes, at, purge_after: iso(Date.parse(at) + RELAY_DELETE_GRACE_MS) });
     }
 
+    /**
+     * V55：运营动手前先问控制面。团队事项须有律所管理员提出、风控确认的申请；确认人不能是这个事项的控制成员或链上负责人；
+     * 放行的同时控制面记进本所审计并通知本所——问不到就不做。返回律所那份申请的编号（个人工作室为 null）。
+     */
+    const askControl = async (op: RelayOp, t: TenantState | null, tid: string, mid: string | null, state: string, who: string): Promise<string | null> => {
+      if (!o.control) {
+        if (production) throw new HttpError(503, "control_plane_required");
+        if (mid && o.feed?.teamTenant?.(tid)) throw new HttpError(409, "relay_op_confirmation_required");
+        return null;
+      }
+      const ch = t && mid ? t.chains.get(mid) : undefined;
+      const owners = ch ? [...chainView(t!, ch).members].filter(([, m]) => m.role === "owner").map(([u]) => u) : [];
+      const controller = t && mid ? t.matters.get(mid)?.controller : undefined;
+      const q: RelayOpAsk = { op, op_id: createHash("sha256").update([instance, tid, mid ?? "", op, state].join("\n")).digest("hex"), tid, matter_id: mid, operator: who, not_by: [...new Set([...owners, ...(controller ? [controller] : [])])].slice(0, 1000) };
+      const a = await o.control.authorize(q).catch((): RelayOpAnswer => ({ ok: false, status: 503, code: "control_plane_unavailable" }));
+      if (!a.ok) throw new HttpError(a.status, a.code, a.message ? { message: a.message } : {});
+      return a.confirmation_id;
+    };
     // ─── 运营：律所退约时按租户整体删除；中继上的事项状态异常时按事项重置（先记访问审计，记不进去即不删） ───
     const opsMatter = /^\/v1\/relay\/ops\/tenants\/([A-Za-z0-9_-]{1,80})\/matters\/([^/]+)$/.exec(raw);
     if (opsMatter && method === "DELETE") {
@@ -1349,9 +1711,15 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       // FX3（SR2-P2-2）：写墓碑时中软上没有登记的（unreg，不保存任何事项数据），任何时候都能撤销（7 天后也行）：撤销后按“没有这个事项”，可重新登记
       const tomb = t.deleted.get(mid);
       if (tomb?.purged && !tomb.unreg) throw deletedError(tomb);
+      const gen = t.resets.get(mid) ?? 0;
+      const asked = await askControl(tomb ? "matter_restored" : "matter_reset", t, tid, mid, tomb ? tomb.at : String(gen), who);
+      stillLive(t);
+      // 问的这会儿状态变了（有人删除、撤销或重置过）：不按旧的回答做
+      if (t.deleted.get(mid)?.at !== tomb?.at || (t.resets.get(mid) ?? 0) !== gen) throw new HttpError(409, "matter_changed");
+      const by = asked ? { confirmation: asked } : {};
       if (tomb) {
         const at = iso();
-        access({ at, action: "matter_restore", operator: who, op_key: key, roster_version: rv, tid, mid, removed_bytes: 0, result: tomb.unreg ? "ok_unregistered" : "ok" });
+        access({ at, action: "matter_restore", operator: who, op_key: key, roster_version: rv, ...by, tid, mid, removed_bytes: 0, result: tomb.unreg ? "ok_unregistered" : "ok" });
         appendTomb(t, { k: "restored", mid, at, operator: who });
         t.deleted.delete(mid);
         t.restoredAt.set(mid, at);
@@ -1360,7 +1728,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         return send(res, 200, { ok: true, restored: true, removed_bytes: 0, ...(tomb.unreg ? { registered: false } : {}) });
       }
       const bytes = matterBytes(t, mid);
-      access({ at: iso(), action: "matter_reset", operator: who, op_key: key, roster_version: rv, tid, mid, removed_bytes: bytes, result: "ok" });
+      access({ at: iso(), action: "matter_reset", operator: who, op_key: key, roster_version: rv, ...by, tid, mid, removed_bytes: bytes, result: "ok" });
       const rec: ResetRecord = { k: "reset", mid, at: iso(), operator: who };
       appendJournal(t, Buffer.from(`${JSON.stringify(rec)}\n`, "utf8"));
       for (const x of t.entries) if (x.mid === mid) t.gone.add(x.seq);
@@ -1374,10 +1742,29 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       rmSync(join(t.dir, "m", mid), { recursive: true, force: true });
       return send(res, 200, { ok: true, removed_bytes: bytes });
     }
+    // V55：清掉一条有问题的成员链（先按事项重置、确认中继上已没有登记）；清后须由链上负责人重新交链
+    const opsChain = /^\/v1\/relay\/ops\/tenants\/([A-Za-z0-9_-]{1,80})\/matters\/([^/]+)\/chain$/.exec(raw);
+    if (opsChain && method === "DELETE") {
+      const { who, key, rv } = opsAuth(req, raw, "relay.reset");
+      const [tid, mid] = [opsChain[1]!, opsChain[2]!];
+      if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
+      const t = tenantOf(tid);
+      if (t.matters.has(mid)) throw new HttpError(409, "matter_registered");
+      const was = t.chains.get(mid);
+      if (!was) throw new HttpError(404, "chain_unknown");
+      const asked = await askControl("chain_cleared", t, tid, mid, `${was.root}:${t.resets.get(mid) ?? 0}`, who);
+      stillLive(t);
+      if (t.matters.has(mid) || t.chains.get(mid) !== was) throw new HttpError(409, "matter_changed");
+      access({ at: iso(), action: "chain_cleared", operator: who, op_key: key, roster_version: rv, ...(asked ? { confirmation: asked } : {}), tid, mid, removed_bytes: 0, result: "ok" });
+      rmSync(chainPath(t.dir, mid), { force: true });
+      t.chains.delete(mid);
+      return send(res, 200, { ok: true });
+    }
     const opsTenant = /^\/v1\/relay\/ops\/tenants\/([A-Za-z0-9_-]{1,80})$/.exec(raw);
     if (opsTenant && method === "DELETE") {
       const { who, key, rv } = opsAuth(req, raw, "tenant.purge");
       const tid = opsTenant[1]!;
+      await askControl("tenant_purge", null, tid, null, "", who);
       const t = tenants.get(tid);
       const bytes = t?.bytes ?? 0;
       access({ at: iso(), action: "tenant_purge", operator: who, op_key: key, roster_version: rv, tid, removed_bytes: bytes, result: "ok" });
@@ -1406,14 +1793,16 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   });
   server.on("close", () => {
     clearInterval(timer);
+    clearInterval(reportTimer);
     for (const tid of [...waiters.keys()]) wake(tid, null);
   });
   return Object.assign(server, {
     sweep,
     purgeDeleted,
+    flushReports,
     instance,
     metrics() {
-      return { tenant_max_bytes: tenantMax, tenants: [...tenants.values()].map((t) => ({ tid: t.tid, bytes: t.bytes })).sort((a, b) => a.tid.localeCompare(b.tid)) };
+      return { legacy_writes: legacyWrites, chain_denied: { ...chainDenied }, chains: [...tenants.values()].reduce((n, t) => n + t.chains.size, 0), tenant_max_bytes: tenantMax, tenants: [...tenants.values()].map((t) => ({ tid: t.tid, bytes: t.bytes })).sort((a, b) => a.tid.localeCompare(b.tid)) };
     },
     tenant(tid: string) {
       const t = tenants.get(tid);
@@ -1432,3 +1821,5 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     },
   });
 }
+
+export { relayControl } from "./control-client.ts";

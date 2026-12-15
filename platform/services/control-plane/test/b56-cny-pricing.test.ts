@@ -30,7 +30,7 @@ let base = "";
 const ops = staffClient(() => base);
 
 before(async () => {
-  cp = createControlPlane({
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys(),
     serviceSecret: SECRET,
     usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-b56-")), "usage") }),

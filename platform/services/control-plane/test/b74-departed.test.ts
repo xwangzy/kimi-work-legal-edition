@@ -29,7 +29,7 @@ const store = memoryStateStore();
 let cp: ControlPlane;
 let base = "";
 const dir = mkdtempSync(join(tmpdir(), "kwl-b74dep-"));
-const cpOpts = () => ({ keys, auditLog: createAuditLog(), serviceSecret: SECRET, stateStore: store, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+const cpOpts = () => ({ consoleMfa: "off" as const, upstreamReview: "off" as const, keys, auditLog: createAuditLog(), serviceSecret: SECRET, stateStore: store, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
 
 async function start(): Promise<void> {
   cp = createControlPlane(cpOpts());

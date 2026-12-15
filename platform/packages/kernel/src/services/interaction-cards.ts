@@ -337,7 +337,7 @@ export function buildApprovalCard(p: PendingApproval, ctx: CardContext): { card:
     budget:
       members !== null && members > 0
         ? `本任务的子任务额度${subLeft !== null ? `还剩 ${subLeft} 个` : "已用完"}${ctx.budget ? `（上限 ${ctx.budget.maxSubagents} 个）` : ""}，这一步要派出 ${members} 个：继续执行须你确认。批准后按实际派出数计入额度，之后再超出仍会逐次问你。`
-        : `本任务的工具调用已达预算上限${ctx.budget ? `（工具调用 ${ctx.budget.maxToolCalls} 次、子任务 ${ctx.budget.maxSubagents} 个）` : ""}：继续执行须你确认。`,
+        : `本任务的工具调用已达预算上限${ctx.budget ? `（工具调用 ${ctx.budget.maxToolCalls} 次${ctx.budget.maxSubagents > 0 ? `、子任务 ${ctx.budget.maxSubagents} 个` : ""}）` : ""}：继续执行须你确认。`,
     schedule: "创建定时任务须你确认（定时任务按“定时”渠道权限运行，遇确认即暂停）。",
     stop: "停止后台任务须你确认。",
     manual: "手动档：每一步都先问你。",

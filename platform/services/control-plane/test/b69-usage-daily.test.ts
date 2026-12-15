@@ -32,7 +32,7 @@ let base = "";
 const dir = mkdtempSync(join(tmpdir(), "kwl-b69-"));
 
 before(async () => {
-  cp = createControlPlane({ keys, auditLog: createAuditLog(), serviceSecret: SECRET, now: clock, usageBook: new UsageBook({ dir: join(dir, "usage"), now: clock }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, auditLog: createAuditLog(), serviceSecret: SECRET, now: clock, usageBook: new UsageBook({ dir: join(dir, "usage"), now: clock }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

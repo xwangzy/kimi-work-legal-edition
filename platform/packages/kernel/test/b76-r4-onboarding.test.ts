@@ -91,7 +91,7 @@ async function approve(p: Kernel, checkCode: string): Promise<void> {
   const list = await inv(p, "members.list");
   const jr = list.join_requests.find((x: any) => x.via === "account");
   assert.ok(jr, JSON.stringify(list.join_requests));
-  await inv(p, "members.approve", { join_request_id: jr.id, check_code: checkCode.replace(/ /g, "") });
+  await inv(p, "members.approve", { join_request_id: jr.id, check_code: checkCode.replace(/ /g, ""), verified_how: "in_person" });
 }
 
 test("R4-05：P 在 Z 的档案里“登录别的账号”回来——取回已批准的暂存申请、按 P 打开，不另起一次登记", { timeout: 300_000 }, async () => {

@@ -4,7 +4,7 @@
  * - 一套账号：律师、律所管理员、中软平台人员都用邮箱 + 密码登录 POST /v1/auth/login，得 kws1.… 会话令牌；
  *   令牌**只放 sessionStorage**（每个标签页一份，关掉即失效；绑定部署与控制面地址），每个请求 Authorization: Bearer；不用 Cookie；
  * - 401 session_*（失效、过期、未登录）→ onAuthLost 回登录页；
- *   401 reauth_required（危险操作要本会话 10 分钟内复核过）→ onReauth 弹复核框（密码），复核成功后**自动重试原请求一次**；
+ *   401 reauth_required（危险操作要本会话 10 分钟内复核过）→ onReauth 弹复核框（密码；绑定了两步验证的再加 6 位动态码），复核成功后**自动重试原请求一次**；
  *   426（client_outdated）→ onOutdated 显示升级提示；
  * - 错误归一为 ApiError {status, code, message}：控制面的 message 是可直接显示的中文；404 + not_found（或没有错误体）
  *   = 这条接口控制面还没有，记为 code "not_ready"，页面显示“接口未就绪”，**不造替代数据**；
@@ -30,6 +30,9 @@ const FALLBACK = {
   reauth_required: "这是敏感操作：请重新输入密码确认后再试",
   reauth_invalid: "密码不正确",
   auth_invalid: "邮箱或密码不正确",
+  mfa_code_invalid: "动态码不正确",
+  mfa_required: "请先通过两步验证",
+  mfa_enroll_required: "请先绑定两步验证",
   ops_permission_denied: "你的角色没有这项权限",
   permission_denied: "你的角色没有这项权限",
   firm_role_required: "只有本所管理员或合伙人能查看",
@@ -170,7 +173,8 @@ export async function toError(r, method, path) {
   return new ApiError(r.status, code ?? `http_${r.status}`, message, { method, pathOnly, detail: err ?? null, ...extra, rules: json?.rules ?? extra.rules ?? null });
 }
 
-export const isSessionLost = (e) => e?.status === 401 && /^session_/.test(String(e?.code ?? ""));
+/** 登录没了：会话失效、过期，或动态码连续输错被作废 */
+export const isSessionLost = (e) => e?.status === 401 && (/^session_/.test(String(e?.code ?? "")) || e?.code === "mfa_session_ended");
 export const isReauth = (e) => e?.status === 401 && e?.code === "reauth_required";
 
 /**
@@ -212,6 +216,11 @@ export const post = (path, body = {}, o) => call("POST", path, body, o);
 export const put = (path, body = {}, o) => call("PUT", path, body, o);
 export const del = (path) => call("DELETE", path);
 
+/** 带凭据 GET 一个文件（xlsx / csv / json），按控制面给的类型原样存 */
+export async function downloadFile(path, params, filename) {
+  const r = await request("GET", qs(path, params));
+  saveBlob(await r.blob(), filename);
+}
 /** 带凭据 GET 一个 CSV，存成文件（Blob 链接，不经第三方） */
 export async function downloadCsv(path, params, filename) {
   const r = await request("GET", qs(path, params));
@@ -242,7 +251,12 @@ export const auth = {
   password: (current, next) => post("/v1/auth/password", { current, next }),
   revokeSession: (sid) => post(`/v1/auth/sessions/${seg(sid)}/revoke`),
   unbindDevice: (id, password) => post(`/v1/auth/devices/${seg(id)}/unbind`, { password }),
-  reauth: (password) => post("/v1/auth/reauth", { password }, { noReauth: true }),
+  reauth: (password, code) => post("/v1/auth/reauth", { ...(password ? { password } : {}), ...(code ? { code } : {}) }, { noReauth: true }),
+  // V55 G0①：两步验证（平台人员、团队管理员与风控登录网页时）
+  mfaVerify: (code) => post("/v1/auth/mfa/verify", { code }, { noReauth: true }),
+  totpSetup: () => post("/v1/auth/mfa/totp/setup"),
+  totpEnable: (code) => post("/v1/auth/mfa/totp/enable", { code }),
+  newRecovery: () => post("/v1/auth/mfa/recovery"),
 };
 
 /** 退出：吊销会话（尽力而为；失败也照常清掉本页凭据） */

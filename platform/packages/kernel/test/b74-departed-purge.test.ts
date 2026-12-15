@@ -102,6 +102,8 @@ test("锁定：被移出 → 团队空间在内核接口上立即打不开（同
   cloud = await startCloudCp({ tenant: "b74purgeseed", accountCa: true, cp: { now: () => Date.now() + skew } });
   const dirB = mkdtempSync(join(tmpdir(), "kwl-b74purge-b-"));
   let kb = await registerOn(dirB, { email: "b-b74purge@example.cn", name: "乙律师" });
+  // V55 G0①：本所管理的写操作要在登记过的电脑上做（生产里开机即同步登记；用例关了定时同步，这里补一次）
+  await call(kb, "control_plane.sync");
   assert.equal((await call(kb, "workspace.upgrade", { name: "乙律师事务所" })).ok, true);
   const inv = await call(kb, "team.invites.create", { name: "丙律师", role: "lawyer" });
   await close(kb);

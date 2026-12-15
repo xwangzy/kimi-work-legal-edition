@@ -6,6 +6,8 @@
  * - 闸门自己的证书类拒绝在说明末尾附“[kwl:代码]”（问答与任务据此说清是证书问题，不说成“连不上”）。
  * 证书沿用 ip-cloud-ca.test.ts 的夹具（演示 CA 签发的 IP SAN 叶子、只有域名的叶子、另一把自签）。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createHttps, type Server as HttpsServer } from "node:https";
@@ -164,7 +166,7 @@ describe("闸门自己的证书类拒绝附“[kwl:代码]”", () => {
       matterId: "m1",
       runId: "r1",
       userId: "u1",
-      anonMatterId: "anon-7f3a",
+      use: "task", anonMatterId: "anon-7f3a",
       dataLevel: "L2",
       basisComplete: true,
       modelEndpoint: "standard",
@@ -175,7 +177,7 @@ describe("闸门自己的证书类拒绝附“[kwl:代码]”", () => {
       tokenizer: { keyB64: Buffer.alloc(32, 7).toString("base64"), parties: [], table: [], fullPseudonym: false, tableVersion: 1 },
     };
     const authority: GateAuthority = {
-      authorize: async (): Promise<AuthorizeResult> => ({ ok: true, ctx }),
+      authorize: async (req: { purpose: GatePurpose }): Promise<AuthorizeResult> => ({ ok: true, ctx: { ...ctx, use: useFor(req.purpose) } }),
       record: (_r: GateEgressRecord) => {},
       tokens: () => {},
     };

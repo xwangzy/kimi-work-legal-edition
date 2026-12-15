@@ -64,21 +64,21 @@ const code = (fn: () => unknown) => {
 const idle = () => new Promise((r) => setTimeout(r, 20));
 const acode = async (p: Promise<unknown>) => p.then(() => null, (e: DomainError) => e.code);
 
-test("附件本机核对：命中本人事项当事人、含证件号即不许附；图片标“本机无法核对”；类型不支持拒收", () => {
+test("附件本机核对：命中本人事项当事人、含证件号即不许附；图片一律不许附（V55 G0②）；类型不支持拒收", async () => {
   const { jobs, file } = setup();
-  const ok = jobs.stage({ path: file("总结.txt", "年度工作总结：业务收入增长 12%。") }, T.tid, T.uid);
+  const ok = await jobs.stage({ path: file("总结.txt", "年度工作总结：业务收入增长 12%。") }, T.tid, T.uid);
   assert.equal(ok.checked, "text");
   assert.match(ok.stage_id, /^ofs_[0-9a-f]{24}$/);
   try {
-    jobs.stage({ path: file("纪要.md", "与甲乙丙科技有限公司的会谈纪要") }, T.tid, T.uid);
+    await jobs.stage({ path: file("纪要.md", "与甲乙丙科技有限公司的会谈纪要") }, T.tid, T.uid);
     assert.fail("应拦下");
   } catch (e) {
     assert.equal((e as DomainError).code, "office_blocked");
     assert.deepEqual((e as DomainError).detail, { matters: [{ matter_id: "mat_1", title: "甲乙丙买卖合同纠纷" }] });
   }
-  assert.equal(code(() => jobs.stage({ path: file("名单.csv", "姓名,身份证\n某某,110101199003071234") }, T.tid, T.uid)), "office_blocked");
-  assert.equal(jobs.stage({ path: file("海报.png", PNG) }, T.tid, T.uid).checked, "image");
-  assert.equal(code(() => jobs.stage({ path: file("run.exe", "MZ") }, T.tid, T.uid)), "office_attachment");
+  assert.equal(await acode(jobs.stage({ path: file("名单.csv", "姓名,身份证\n某某,110101199003071234") }, T.tid, T.uid)), "office_blocked");
+  for (const n of ["海报.png", "扫描.JPG", "照片.heic"]) await assert.rejects(jobs.stage({ path: file(n, PNG) }, T.tid, T.uid), /暂不支持图片附件/);
+  assert.equal(await acode(jobs.stage({ path: file("run.exe", "MZ") }, T.tid, T.uid)), "office_attachment");
 });
 
 test("发起：要求先在本机核对（当事人、个人标识）；合格才经闸门 op=start，附件随请求发出（只这一次带内容）", async () => {
@@ -87,7 +87,7 @@ test("发起：要求先在本机核对（当事人、个人标识）；合格�
   assert.equal(await acode(jobs.start({ mode: "ppt", prompt: "联系电话 13812345678 的客户材料做成 PPT" }, T.tid, T.uid)), "office_blocked");
   assert.equal(await acode(jobs.start({ mode: "ppt", prompt: "把（2024）京0105民初12345号案件做成汇报 PPT" }, T.tid, T.uid)), "office_blocked", "案号也拦");
   assert.equal(gate.calls.length, 0, "拦下的没有发出");
-  const s = jobs.stage({ path: file("总结.txt", "年度工作总结") }, T.tid, T.uid);
+  const s = await jobs.stage({ path: file("总结.txt", "年度工作总结") }, T.tid, T.uid);
   const v = await jobs.start({ mode: "ppt", prompt: "把附件做成 8 页汇报 PPT", stage_ids: [s.stage_id] }, T.tid, T.uid);
   jobs.stop();
   assert.match(v.job_id, /^ofc_[0-9a-f]{32}$/);

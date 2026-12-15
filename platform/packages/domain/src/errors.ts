@@ -94,6 +94,9 @@ export const FaultCode = {
   officeUnavailable: "office_unavailable",
   /** 第 78 批：要求或附件涉及本人事项的当事人（detail.matters）或个人、案件标识（detail.kinds）——请在事项里处理。 */
   officeBlocked: "office_blocked",
+  /** V55 G0②：通用办公没给这位开通；个人第一次用还没确认告知。 */
+  officeClosed: "office_closed",
+  officeNotice: "office_notice",
   /** 第 78 批：附件不合格（detail.reason：type / empty / too_large / unreadable / expired / too_many）。 */
   officeAttachment: "office_attachment",
   /** 第 78 批：本人在做的办公任务已到上限。 */

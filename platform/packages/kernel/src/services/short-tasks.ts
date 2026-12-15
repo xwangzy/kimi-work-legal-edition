@@ -1,9 +1,12 @@
 /** 不经引擎的短任务登记（V55）：出站闸门按这张表核对令牌，任务一结束或被停止，同一令牌不能再发请求。 */
+import type { EgressPurpose } from "@zr-legal/firm-trust/purposes";
 import type { KernelDb } from "../db.ts";
 
 export const SHORT_TASK_KINDS = ["edit", "method", "point", "intent", "analysis"] as const;
 export type ShortTaskKind = (typeof SHORT_TASK_KINDS)[number];
 export const SHORT_TASK_LABEL: Readonly<Record<ShortTaskKind, string>> = { edit: "按意见修改", method: "整理成方法", point: "改写要点", intent: "认出要用的方法", analysis: "分析台" };
+/** 每类短任务的出站用途（V55 S1）。读材料、整理与评估都是逐份或逐块的有界映射，归“映射”。 */
+export const SHORT_TASK_USE: Readonly<Record<ShortTaskKind, EgressPurpose>> = { edit: "edit", method: "method", point: "learn", intent: "task", analysis: "mapping" };
 export const isShortTaskId = (id: unknown): id is string => typeof id === "string" && /^(?:edit|stk)_/.test(id);
 
 export function beginShortTask(db: KernelDb, t: { task_id: string; tenant_id: string; user_id: string; matter_id: string; kind: ShortTaskKind; subject_id?: string | null }): void {

@@ -363,6 +363,11 @@ export class FirmGovernance {
     return this.effectivePolicy().body.share_relay === "allow";
   }
 
+  /** 律所给“后台读材料”的缺省（V55；没有该项 = 由律师按事项自己开）。 */
+  materialReadAhead(): boolean {
+    return this.effectivePolicy().body.material_read_ahead === "on";
+  }
+
   /** 已固定的管理员签名门限；首次取得许可之前为 null（此时不接受任何放宽内容；复核 SF-1、S6-B07）。 */
   pinnedThreshold(): number | null {
     return this.d.db.get<{ admin_threshold: number }>(`SELECT admin_threshold FROM firm_trust WHERE tenant_id = ?`, [this.d.tenantId])?.admin_threshold ?? null;
@@ -963,7 +968,7 @@ export class FirmGovernance {
     }
   }
 
-  /** V55 G0⑧（e）：本人名下新登记的电脑——每台一条，不点不消失（services/own-devices.ts 给界面）。 */
+  /** V55 G0⑧（e）：本人名下新登记的电脑——每台一条，不点不消失（界面经 devices.own_pending 取）。 */
   private noteOwnDevice(cert: DeviceCertificate, trust: DirectoryTrust, kind: "new" | "existing", at: string): void {
     const r = this.d.db.run(`INSERT OR IGNORE INTO own_device_notices (tenant_id, device_id, key_digest, kind, trust, seen_at) VALUES (?,?,?,?,?,?)`, [this.d.tenantId, cert.deviceId, directoryKeyDigest(cert), kind, trust, at]);
     if (r.changes > 0) this.audit("device.own_new_seen", "device", cert.deviceId, { kind, trust });
@@ -1424,6 +1429,7 @@ export function localDevPolicyBody(env: NodeJS.ProcessEnv): FirmPolicyBody {
     ...(env.ZR_FIRM_SUPPORT_UPLOAD === "allow" ? { support_upload: "allow" as const } : {}),
     // 第 11 批 S11：开发形态按本机配置项（缺省不允许经共享中继同步）
     ...(env.ZR_FIRM_SHARE_RELAY === "allow" ? { share_relay: "allow" as const } : {}),
+    ...(env.ZR_FIRM_MATERIAL_READ_AHEAD === "on" ? { material_read_ahead: "on" as const } : {}),
   };
 }
 

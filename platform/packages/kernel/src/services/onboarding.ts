@@ -1591,6 +1591,8 @@ export const membersApi = (d: MembersDeps) => {
       } catch {
         throw new DomainError("forbidden", "这台电脑不能批准新成员（需要在律所开通时的那台电脑上操作）", 409);
       }
+      // V55 G0⑤：恢复过的开通电脑还没接回托管公钥——这时批准，新成员拿到的是空的托管公钥，他建的事项谁也恢复不了
+      if (!d.firm.recoveryPublicKeyPem) throw new DomainError(FaultCode.escrowNotReady, "这台电脑恢复之后还没有接回恢复托管公钥：请先用“恢复份额工具”接回或重新分发，再批准新成员", 409, { reason: "escrow_key_missing" });
       const how = await verifyTyped(call, snap, p);
       const userId = `usr_${d.config.firmSlug}_${snap.member_slug}`;
       const now = Date.now();

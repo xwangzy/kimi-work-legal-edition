@@ -1,6 +1,8 @@
 /**
  * 第 79 批 D-407：模型流只有心跳（SSE 注释行、空 delta）没有输出时，块间隔超时从不触发；另设“没有输出”的上限，到时断开（引擎按连接类错误重试）。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request, type Server, type ServerResponse } from "node:http";
@@ -18,7 +20,7 @@ const CTX: MatterEgressContext = {
   matterId: "m1",
   runId: "r1",
   userId: "u1",
-  anonMatterId: "anon-7f3a",
+  use: "task", anonMatterId: "anon-7f3a",
   dataLevel: "L2",
   basisComplete: true,
   modelEndpoint: "standard",
@@ -31,8 +33,8 @@ const CTX: MatterEgressContext = {
 
 class Authority implements GateAuthority {
   readonly records: GateEgressRecord[] = [];
-  async authorize(): Promise<AuthorizeResult> {
-    return { ok: true, ctx: CTX };
+  async authorize(req: { purpose: GatePurpose }): Promise<AuthorizeResult> {
+    return { ok: true, ctx: { ...CTX, use: useFor(req.purpose) } };
   }
   record(rec: GateEgressRecord): void {
     this.records.push(rec);

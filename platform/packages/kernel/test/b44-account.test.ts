@@ -140,10 +140,11 @@ test("同一账号第二台电脑：设备上限（试用 1 台）→ 调到 2 �
   const list = (await a.invoke("members.list")) as any;
   const jr = list.join_requests.find((x: any) => x.via === "account");
   assert.ok(jr, JSON.stringify(list.join_requests));
-  assert.equal(jr.check_code, jb.check_code);
+  // V55 G0⑧：核对码不再给管理员界面，只能输入对方屏幕上的；核对方式必选
+  assert.deepEqual([jr.check_code, jr.code_required], [null, true]);
   assert.equal(jr.verified, true);
   assert.equal(jr.account_email, "z***@example.cn", "第 76 批：与成员表同一口径，管理员只看打码邮箱");
-  await a.invoke("members.approve", { join_request_id: jr.id });
+  await a.invoke("members.approve", { join_request_id: jr.id, check_code: jb.check_code, verified_how: "in_person" });
   const rb = nextRestart(b);
   const chk = (await b.invoke("onboarding.check")) as any;
   assert.equal(chk.last_check, "approved");

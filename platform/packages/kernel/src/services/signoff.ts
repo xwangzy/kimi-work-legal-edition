@@ -66,6 +66,8 @@ export interface ConfirmRow {
   warning: { text: string; item: string } | null;
   confirmed: boolean;
   returned: string | null;
+  /** 他确认过，之后稿子或决定变了：那次确认作废，要重新点 */
+  expired: boolean;
 }
 
 export interface Blocker {
@@ -93,6 +95,8 @@ export interface SignoffView {
 export interface SignoffDeps extends PageDeps {
   /** 事项的当事人与我方地位（真名） */
   matterFacts: (matterId: string) => { stance: string; client: string | null; counterparty: string | null };
+  /** 度量：签发页算出来的拦截记进本机账本 */
+  onFindings?: (art: ArtRow, findings: readonly CheckFinding[]) => void;
 }
 
 interface Doc {
@@ -140,12 +144,13 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
   if (!isDocx(art)) return { ...base, refs_known: false, checked: [], confirm: [], blockers: [], unseen: [], other_open_requests: 0, compared: null };
   const doc = docOf(deps, art);
   const { findings, issues, refsKnown } = findingsOf(deps, art, doc);
+  deps.onFindings?.(art, findings);
   const marks = marksOf(deps, art, "check.mark");
   const mine = marksOf(deps, art, "signoff.confirm");
-  const confirmOf = (item: string, state: string): { confirmed: boolean; returned: string | null; recheck: boolean } => {
+  const confirmOf = (item: string, state: string): { confirmed: boolean; returned: string | null; recheck: boolean; expired: boolean } => {
     const m = mine.get(`${userId}|${item}`);
-    if (!m || m.state !== state) return { confirmed: false, returned: null, recheck: false };
-    return { confirmed: m.action === "confirm", returned: m.action === "return" ? (m.note ?? "") : null, recheck: m.action === "recheck" };
+    if (!m || m.state !== state) return { confirmed: false, returned: null, recheck: false, expired: m?.action === "confirm" };
+    return { confirmed: m.action === "confirm", returned: m.action === "return" ? (m.note ?? "") : null, recheck: m.action === "recheck", expired: false };
   };
   const requests = listRequests(deps, art).filter((r) => !r.held);
   const keyNo = new Map(doc.blocks.map((b) => [b.key, b.no]));
@@ -156,8 +161,12 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
   // ── 未处理的修改（任何来源）
   const authors = authorsOf(art, null);
   const pend = pendingChanges({ art, draft: null, bytes: doc.bytes, projection: doc.projection, keys: doc.keys }, userId);
-  add("pending_changes", `还有 ${pend.length} 处修改没有处理`, pend.map((c) => ({ title: `${{ ai: "AI", member: "同事", self: "本人", external: "外部" }[originOfAuthor(c.change.author, authors, userId)]}的修改`, block: c.block, block_no: c.block ? (keyNo.get(c.block) ?? null) : null, issue_id: null })));
-  if (draftOf(deps, art.artifact_version_id, userId)) add("unsaved", "你在这一版上还有没保存成版本的改动", [{ title: "先保存或放弃改动", block: null, block_no: null, issue_id: null }]);
+  // 本人改的（含按审查卡片逐张决定过的）不用再逐处点：保存成新的一版时并入正文
+  const own = pend.filter((c) => originOfAuthor(c.change.author, authors, userId) === "self");
+  const others = pend.filter((c) => !own.includes(c));
+  add("pending_changes", `还有 ${others.length} 处修改没有处理`, others.map((c) => ({ title: `${{ ai: "AI", member: "同事", self: "本人", external: "外部" }[originOfAuthor(c.change.author, authors, userId)]}的修改`, block: c.block, block_no: c.block ? (keyNo.get(c.block) ?? null) : null, issue_id: null })));
+  if (own.length > 0) add("unsaved", `你自己改的 ${own.length} 处还带着修订痕迹，保存成新的一版时并入正文`, [{ title: "你自己的修改，不用逐处处理", block: own[0]!.block, block_no: null, issue_id: null }]);
+  else if (draftOf(deps, art.artifact_version_id, userId)) add("unsaved", "你在这一版上还有没保存成版本的改动", [{ title: "先保存或放弃改动", block: null, block_no: null, issue_id: null }]);
 
   // ── 一区
   const checked: CheckedRow[] = [];
@@ -189,9 +198,9 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
 
   // ── 二区
   const confirm: ConfirmRow[] = [];
-  const push = (r: Omit<ConfirmRow, "confirmed" | "returned" | "warning"> & { warning?: ConfirmRow["warning"] }): void => {
+  const push = (r: Omit<ConfirmRow, "confirmed" | "returned" | "expired" | "warning"> & { warning?: ConfirmRow["warning"] }): void => {
     const c = confirmOf(r.item, r.state);
-    confirm.push({ warning: null, ...r, confirmed: c.confirmed, returned: c.returned });
+    confirm.push({ warning: null, ...r, confirmed: c.confirmed, returned: c.returned, expired: c.expired });
   };
   const opp = issues.filter((i) => i.type === "opponent");
   if (docType === "answer" || docType === "statement" || docType === "cross_exam") {

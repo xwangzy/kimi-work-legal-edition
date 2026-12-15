@@ -69,7 +69,7 @@ test("读回定型（真实控制面 + 状态存储）：存量租户按 persona
   const store = { load: () => saved, save: (j: string) => ((saved = j), (saves += 1)) };
   const keys = devControlPlaneKeys({ accountCa: true });
   const opts = { keys, serviceSecret: "b72-epoch-secret-0123456789abcdef01", stateStore: store, devStaff: devStaffOf({ op_7291: ["sysadmin"] }) };
-  const c1 = createControlPlane({ ...opts, auditLog: createAuditLog() });
+  const c1 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", ...opts, auditLog: createAuditLog() });
   await new Promise<void>((r) => c1.server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(c1.server.address() as AddressInfo).port}`;
   try {
@@ -98,7 +98,7 @@ test("读回定型（真实控制面 + 状态存储）：存量租户按 persona
   delete st.routing.epoch;
   saved = JSON.stringify(st);
   const n0 = saves;
-  const c2 = createControlPlane({ ...opts, auditLog: createAuditLog() });
+  const c2 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", ...opts, auditLog: createAuditLog() });
   assert.ok(saves > n0, "读回定型即写盘");
   assert.deepEqual([c2.ops.tenant(tSolo.tid)!.kind, c2.ops.tenant(tSolo.tid)!.personal], ["personal", true]);
   assert.deepEqual([c2.ops.tenant(tGrow.tid)!.kind, c2.ops.tenant(tGrow.tid)!.personal], ["team", false], "形状不再是个人的：定为团队（之后不再翻转）");
@@ -112,7 +112,7 @@ test("读回定型（真实控制面 + 状态存储）：存量租户按 persona
   assert.ok(JSON.parse(saved!).tenants.every((t: any) => t.kind === "personal" || t.kind === "team"));
   c2.server.close();
   const n1 = saves;
-  const c3 = createControlPlane({ ...opts, auditLog: createAuditLog() });
+  const c3 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", ...opts, auditLog: createAuditLog() });
   assert.equal(saves, n1, "已定型的状态读回不再写盘");
   assert.equal(JSON.parse(saved!).routing.epoch, e2, "重启纪元不变");
   assert.equal(c3.ops.tenant(tSolo.tid)!.kind, "personal");

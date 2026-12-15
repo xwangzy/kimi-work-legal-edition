@@ -7,6 +7,7 @@
  * - 一次性码（运营发的“设置密码码 / 重置码”、邮件验证码）只存 HMAC，过期或用过即作废。
  */
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import type { PendingFactor, SecondFactor } from "./totp.ts";
 
 export type AccountRole = "admin" | "partner" | "lawyer" | "assistant";
 
@@ -89,6 +90,12 @@ export interface AccountRecord {
    * 只写一次；1.9.x 回滚（只回代码）时随账号原样读回、写回、不使用（同第 74 批 handover 的兼容方式）。
    */
   milestones?: { desktop_first_at?: string };
+  /**
+   * V55 G0①：两步验证——挂在主账号（人）上；团队管理员登录网页控制台时要。密钥加密落库、恢复码只存 HMAC（totp.ts）。
+   * 旧版本只回滚代码时原样读回、写回、不使用。
+   */
+  second_factor?: SecondFactor | null;
+  second_factor_pending?: PendingFactor | null;
 }
 
 /** 第 74 批（D-316）：交接计数（POST /v1/me/offboarding）。 */
@@ -147,6 +154,10 @@ export interface SessionRecord {
   device_recovery?: { device_id: string; cert_id: string } | null;
   /** 同一新建会话仅能完成一次换钥。 */
   device_reverified?: true;
+  /** V55 G0①：这次网页登录过了第二因素的时刻；没过的受限（只能验证 / 绑定、退出）。 */
+  mfa_at?: string | null;
+  /** 这次登录里动态码已经错了几次（满 5 次这次登录作废）。 */
+  mfa_tries?: number;
 }
 
 /** 一次性码（设置密码 / 重置密码 / 邮件验证码）：只存 HMAC。 */

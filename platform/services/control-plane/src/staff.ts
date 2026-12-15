@@ -2,11 +2,13 @@
  * 平台人员（第 46 批，契约 §2.1）：中软运营、财务、客服、系统管理员与律师走同一套账号机制（邮箱唯一跨两表、scrypt、会话 kws1.、
  * 锁定 10 次 / 15 分钟锁 15 分钟、一次性码），但记录分开：人员没有律所、不能登录桌面客户端、不能调成员接口；成员账号不能获得平台角色。
  *
- * - 会话：网页，闲置 30 分钟、绝对 12 小时；邮箱 + 密码正确即发会话（第 53 批 D-218 取消两步验证与受限会话，也不再按来源 IP 限制）。
- * - 危险操作仍要本会话 10 分钟内用密码复核过（REAUTH_MS）。
+ * - 会话：网页，闲置 30 分钟、绝对 12 小时；邮箱 + 密码正确即发会话，但没过第二因素的会话受限（V55 G0① 恢复两步验证：
+ *   只能验证 / 绑定、看本人、退出）。仍不按来源 IP 限制（D-218 的这一半保留）。
+ * - 危险操作仍要本会话 10 分钟内复核过（REAUTH_MS；已绑定第二因素的要密码 + 动态码）。
  */
 import type { FailureCounter, PasswordHash } from "./accounts.ts";
 import { permsOf, type PlatformRole } from "./rbac.ts";
+import { factorView, type PendingFactor, type SecondFactor } from "./totp.ts";
 
 export interface StaffRecord extends FailureCounter {
   aid: string;
@@ -22,7 +24,13 @@ export interface StaffRecord extends FailureCounter {
   /** 建档者：人员编号，或 "bootstrap" / "recovery" / "dev"。 */
   created_by: string;
   last_login_at: string | null;
+  /** V55 G0①：第二因素（密钥加密落库、恢复码只存 HMAC）。 */
+  second_factor?: SecondFactor | null;
+  second_factor_pending?: PendingFactor | null;
 }
+
+/** 网页控制台两步验证策略（部署配置 console.mfa）：required 缺省；off 只许演练部署。 */
+export type ConsoleMfaPolicy = "required" | "off";
 
 export const STAFF_SESSION_IDLE_MS = 30 * 60_000;
 export const STAFF_SESSION_ABS_MS = 12 * 3600_000;
@@ -32,7 +40,7 @@ export const STAFF_ID_RE = /^stf_[A-Za-z0-9_-]{16}$/;
 
 export const isStaffId = (aid: string): boolean => aid.startsWith("stf_");
 
-export function staffView(s: StaffRecord) {
+export function staffView(s: StaffRecord, policy: ConsoleMfaPolicy) {
   return {
     aid: s.aid,
     email: s.email,
@@ -45,6 +53,7 @@ export function staffView(s: StaffRecord) {
     created_at: s.created_at,
     created_by: s.created_by,
     last_login_at: s.last_login_at,
+    mfa: factorView(s, policy === "required"),
   };
 }
 

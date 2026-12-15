@@ -275,7 +275,7 @@ test("第二轮 区域 8：运行中不能提交复核；摘要第一行给含�
   assert.equal(spaceDigitsCjk("本事项3份材料，合计514,335.00元"), "本事项 3 份材料，合计 514,335.00 元");
   const run = src("pages/RunView.tsx");
   assert.match(run, /running=\{!terminal\}/);
-  assert.match(run, /<span className="muted art-submit-why">完成后可提交<\/span>/);
+  assert.match(run, /<span className="muted art-submit-why">\{word \? "完成后可打开" : "完成后可提交"\}<\/span>/);
   assert.match(run, /return leadWithAmount\(all\)\.map\(\(l\) => summaryClip\(spaceDigitsCjk\(l\)\)\);/);
   const css = src("styles.css");
   assert.match(css, /\.claim-tone \{[^}]*white-space: nowrap;/);

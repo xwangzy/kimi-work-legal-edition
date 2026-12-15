@@ -181,6 +181,9 @@ test("按配置起控制面与检索服务（HTTPS）：检索服务取到签名
   const metricsToken = randomBytes(32).toString("hex");
   const base = { ...noLogs, log_dir: logDir, metrics: { host: "127.0.0.1", port: 0, token_file: write("metrics.token", metricsToken) } };
   assert.match(spawnSync(process.execPath, [script, "--config", cfgFile("search-metrics-open.json", { ...base, metrics: { host: "0.0.0.0", port: 0 } })], { encoding: "utf8", env: { ...process.env, NODE_EXTRA_CA_CERTS: join(dir, "tls.crt") }, timeout: 30_000 }).stderr, /metrics\.token_file/);
+  // V55 S1 第二跳：没登记在 SECOND_HOP_HOSTS 的外发主机（含登记给别的服务的主机、相似域名）拒绝启动
+  for (const u of ["https://api.other-model.cn/v1", "https://maas.jointpilot.com/v1", "https://api.moonshot.cn.evil.net/v1"])
+    assert.match(spawnSync(process.execPath, [script, "--config", cfgFile("search-hop.json", { ...base, upstream: { ...base.upstream, base_url: u } })], { encoding: "utf8", env: { ...process.env, NODE_EXTRA_CA_CERTS: join(dir, "tls.crt") }, timeout: 30_000 }).stderr, /没有登记为search的外发去向/, u);
   const bad = spawnSync(process.execPath, [script, "--config", cfgFile("search-bad.json", { ...base, control_plane: { ...base.control_plane, keys_file: wrongKeys } })], { encoding: "utf8", env: { ...process.env, NODE_EXTRA_CA_CERTS: join(dir, "tls.crt") }, timeout: 30_000 });
   assert.match(bad.stderr, /首次取不到控制面吊销集/);
   // 席位公钥表按角色只放该受众的密钥（复核 RB16A-16）：检索服务（通用）里放了通知受众的公钥即拒绝启动

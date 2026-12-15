@@ -52,6 +52,9 @@ export interface UsageRow {
   upstream_model: string | null;
   stream: boolean;
   qa: boolean;
+  /** V55 D3 / S1：匿名事项编号（只有律所电脑能换回事项名）与出站用途；之前的行没有。 */
+  anon?: string;
+  purpose?: string;
   status: number | null;
   outcome: "ok" | "client_gone" | "upstream_error" | "timeout" | "blocked";
   usage: UsageTokens | null;

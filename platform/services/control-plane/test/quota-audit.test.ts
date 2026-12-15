@@ -19,7 +19,7 @@ const SECRET = "quota-test-service-secret";
 const root = generateFirmRoot();
 
 before(async () => {
-  cp = createControlPlane({ keys, serviceSecret: SECRET });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -143,7 +143,7 @@ test("复核 S9A-01：成员设备在匿名摘要里塞带中文的未知键—�
   const { validAuditRecord } = await import("@zr-legal/firm-trust");
   const dir = mkdtempSync(join(tmpdir(), "kwl-cp-audit-s01-"));
   const file = join(dir, "audit.jsonl");
-  const local = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "s01-secret", auditLog: createAuditLog({ file }) });
+  const local = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "s01-secret", auditLog: createAuditLog({ file }) });
   await new Promise<void>((r) => local.server.listen(0, "127.0.0.1", () => r()));
   const b0 = base;
   base = `http://127.0.0.1:${(local.server.address() as AddressInfo).port}`;
@@ -219,7 +219,7 @@ test("复核 S9A-03：审计写不进去时吊销整体不生效（设备未吊�
   const real = createAuditLog();
   const flaky = { ...real, append: (e: Parameters<typeof real.append>[0], at: string) => (failRevoke && e.action === "device.revoke" ? (() => { throw new Error("disk full"); })() : real.append(e, at)) };
   const store = { saved: null as string | null, load: () => null, save(j: string) { this.saved = j; } };
-  const local = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "s03-secret", auditLog: flaky, stateStore: store });
+  const local = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "s03-secret", auditLog: flaky, stateStore: store });
   await new Promise<void>((r) => local.server.listen(0, "127.0.0.1", () => r()));
   const b0 = base;
   base = `http://127.0.0.1:${(local.server.address() as AddressInfo).port}`;

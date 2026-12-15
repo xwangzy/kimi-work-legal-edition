@@ -33,7 +33,7 @@ let base = "";
 let tok = "";
 
 before(async () => {
-  cp = createControlPlane({ keys, auditLog, serviceSecret: "b74-sr3-reset-service-secret-0123456789", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "b74-sr3-reset-")), "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_9321: ["operator"] }), sms: { dryRunRevealAll: true } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, auditLog, serviceSecret: "b74-sr3-reset-service-secret-0123456789", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "b74-sr3-reset-")), "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_9321: ["operator"] }), sms: { dryRunRevealAll: true } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   tok = await staffToken(base, staffEmail("op_9321"), { reauth: true });

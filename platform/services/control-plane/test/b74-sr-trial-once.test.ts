@@ -35,7 +35,7 @@ let cp: ControlPlane;
 let base = "";
 /** 同一手机号两次发码要隔 60 秒：用例里把控制面时钟往前拨。 */
 let skew = 0;
-const opts = () => ({ keys, auditLog, stateStore: store, serviceSecret: "b74-sr-trial-service-secret-0123456789ab", now: () => Date.now() + skew, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7491: ["sysadmin"], op_7492: ["operator"] }), sms: { dryRunRevealAll: true } });
+const opts = () => ({ consoleMfa: "off" as const, upstreamReview: "off" as const, keys, auditLog, stateStore: store, serviceSecret: "b74-sr-trial-service-secret-0123456789ab", now: () => Date.now() + skew, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7491: ["sysadmin"], op_7492: ["operator"] }), sms: { dryRunRevealAll: true } });
 async function start(): Promise<void> {
   cp = createControlPlane(opts());
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));

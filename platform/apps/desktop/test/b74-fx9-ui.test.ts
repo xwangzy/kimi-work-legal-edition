@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { FIRM_ROOT_LEAD, firmRootOf, firmRootPromptDue, firmRootRelevant, firmRootStatusLine, secondAdminHint } from "../src/lib/firm-root.ts";
 import { renewPromptDue, renewPromptLines, renewPromptOf, shareRelayRenewLines, transferCancelResult, transferPendingLine, memberRoleText } from "../src/lib/team-matters.ts";
 import { TRIAL_CAPACITY_DEFAULT, trialCapacityText } from "../src/lib/personal-usage.ts";
+import { inboxGroups } from "../src/lib/home-inbox.ts";
 import { checkItemText, returnedNoticeText, returnedToOther, reviewFlowNote, signedBlockersText, submitLabel } from "../src/lib/review-flow.ts";
 import { sidebarFoot } from "../src/lib/user-card.ts";
 import { derivedTodoText } from "../src/lib/todos.ts";
@@ -111,8 +112,8 @@ test("P18：没有 AI 额度的工作空间——不写“受律所共用额度�
 });
 
 test("M6：复核小修——只看 / 不能签发的人不给勾选与“作为底稿继续修改”；交给谁复核在主按钮旁；清单不露内部路径；签发后改说“签发时已知悉”", () => {
-  const rv = src("pages/Review.tsx");
-  assert.match(rv, /\{canSign && !returnedByMe && \(\s*<label className="review-ack" id="review-sign">/);
+  const rv = `${src("pages/Review.tsx")}\n${src("components/SignChecks.tsx")}`;
+  assert.match(rv, /\{canSign && !returnedByMe && !onSignoffPage && \(\s*<label className="review-ack" id="review-sign">/);
   assert.match(rv, /\/\\\.docx\$\/i\.test\(data\.filename\) && canSubmit \? \[\{ key: "revise" as const, label: "作为底稿继续修改"/, "只看成员不给“作为底稿继续修改”");
   assert.match(rv, /placeholders\.total > 0 && canSign &&/);
   assert.match(rv, /className="rv-assignee"/);
@@ -136,11 +137,11 @@ test("M6：被退回——首页“方承泽退回了 1 份 · 去看意见 →�
   const t = derivedTodoText({ kind: "returned", goal: "审合同", scenario: null, filename: "修订稿.docx", artifact_kind: "revision_draft", done_by_ai: false, run_id: null, artifact_version_id: "av_1", count: 1, at: "2026-12-01T00:00:00Z", from_name: "方承泽", note: "补一条司法解释" }, () => "任务");
   assert.match(t.title, /^方承泽退回了 1 份：/);
   assert.equal(t.who, "去看意见");
-  const home = src("pages/Home.tsx");
-  assert.match(home, /setReturned\(r\.returned \?\? \[\]\)/);
-  assert.match(home, /\{returnedText\} · 去看意见 →/);
-  assert.match(home, /份草稿待你复核 · 去复核 →/);
-  assert.match(home, /if \(m\?\.type !== "review\.notice"\) return;/, "收到同事的复核记录后当场刷新");
+  // V55 B2b：退回与待复核并进首页“等我处理的”，收到同事的复核记录后当场刷新
+  const rows = inboxGroups({ today: "2026-12-15", drafts: [], decide: [{ kind: "returned", matter_id: "m1", matter_title: "甲", artifact_version_id: "av_1", filename: "修订稿.docx", from: "方承泽", due: null }], dates: [] });
+  assert.equal(rows[0]!.rows[0]!.text, "修订稿被退回");
+  assert.match(rows[0]!.rows[0]!.sub, /^方承泽退回 · 去看意见$/);
+  assert.match(src("pages/Home.tsx"), /"review\.notice"/);
 });
 
 test("M6：“等你复核 / 被退回”系统通知——系统通知正文只用固定文字（复核 B4-B14：不带姓名、份数、事项），姓名与份数只在应用内显示；格式不对不发；设置里可关", () => {

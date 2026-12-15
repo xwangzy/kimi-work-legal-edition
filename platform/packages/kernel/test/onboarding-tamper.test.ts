@@ -58,19 +58,19 @@ test("控制面篡改：列表后改申请 → 管理员按快照签发、控制
   const inv = (await a.invoke("members.invite", { name: "周律师", role: "lawyer" })) as any;
   const dirD = mkdtempSync(join(tmpdir(), "kwl-onb-t2d-"));
   const dev = await boot(dirD);
-  await dev.invoke("onboarding.redeem", { code: inv.code });
+  const rd = (await dev.invoke("onboarding.redeem", { code: inv.code })) as any;
   const listed = ((await a.invoke("members.list")) as any).join_requests.find((x: any) => x.name === "周律师");
   assert.equal(listed.verified, true);
   const jr = t.joinRequests.get(listed.id)!;
   const realSignPub = jr.sign_pub;
   jr.sign_pub = generateDeviceKeys().signPublicKeyPem;
   // 管理员不再向控制面取申请，按快照签发：证书里是成员真实的公钥，与被换过的申请对不上，控制面（按自己存的申请）不收
-  await assert.rejects(a.invoke("members.approve", { join_request_id: listed.id }), (e: any) => e.detail?.reason === "cert_mismatch");
+  await assert.rejects(a.invoke("members.approve", { join_request_id: listed.id, check_code: rd.check_code, verified_how: "in_person" }), (e: any) => e.detail?.reason === "cert_mismatch");
   assert.equal(jr.status, "pending");
   assert.equal(jr.cert ?? null, null, "控制面没有拿到为它的公钥签发的证书");
   // 控制面把申请还原：同一份快照批准成功，成员拿到的是自己公钥的证书
   jr.sign_pub = realSignPub;
-  await a.invoke("members.approve", { join_request_id: listed.id });
+  await a.invoke("members.approve", { join_request_id: listed.id, check_code: rd.check_code, verified_how: "in_person" });
   assert.equal((jr.cert as any).signPublicKeyPem, realSignPub);
 
   // ④ 自造律所根 + 原 MAC：控制面用自己的根为成员真实公钥重签证书、签一份带自己恢复托管公钥的公钥包，管理员的 MAC 原样转交——

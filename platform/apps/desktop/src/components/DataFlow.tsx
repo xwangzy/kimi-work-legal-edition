@@ -80,7 +80,7 @@ export function DataFlowCard({ runId, tokenMap, refreshKey }: { runId: string; t
             return (
               <div key={r.record_id} className={`df-rec df-${r.outcome ?? "sent"}`}>
                 <div className="df-rec-head">
-                  <b>{destLabelOf(r)}</b>
+                  <b>{r.use ? `${r.use} · ` : ""}{destLabelOf(r)}</b>
                   <span className="muted" title={fmtTime(r.created_at)}>{fmtWhen(r.created_at)} · {r.foreign && (r.outcome === "unknown" || r.completed === 0) ? "以同事电脑为准" : outcomeLabel(r.outcome)}</span>
                 </div>
                 {note.purpose === "model" && (
@@ -117,13 +117,53 @@ export function DataFlowCard({ runId, tokenMap, refreshKey }: { runId: string; t
                     ))}
                   </div>
                 )}
-                <div className="df-line mono muted">请求 {(r.request_id ?? "—").slice(0, 24)}</div>
+                <div className="df-line mono muted" title={r.sent_sha256 ? `发出内容（换成代号之后）的 SHA-256：${r.sent_sha256}` : undefined}>
+                  请求 {(r.request_id ?? "—").slice(0, 24)}
+                  {r.sent_sha256 ? ` · 内容摘要 ${r.sent_sha256.slice(0, 16)}…` : ""}
+                </div>
               </div>
             );
           })}
         </div>
       )}
     </div>
+  );
+}
+
+/** V55 S1：不挂事项发出过什么（问答、通用办公）。只有本人看得到，不随“数据去向说明”打印给客户。 */
+export function PersonalFlow() {
+  const [rows, setRows] = useState<EgressRecord[] | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => {
+    if (rows) return;
+    api.egressPersonal().then((r) => setRows(r.records)).catch((e) => setErr((e as Error).message));
+  };
+  return (
+    <details className="dfx-fold no-print" onToggle={(e) => e.currentTarget.open && load()}>
+      <summary>
+        <span className="dfx-fold-title">不挂事项时发出过什么</span>
+        <span className="dfx-fold-sum">问答、通用办公，从这台电脑发出的；只有你看得到，不会打印出来</span>
+      </summary>
+      <div className="dfx-fold-body df-records">
+        {err && <p className="muted" role="alert">没有载入成功：{err}</p>}
+        {!err && !rows && <p className="muted">载入中…</p>}
+        {rows?.length === 0 && <p className="muted">还没有发出过。挂在事项里的，看各任务的“数据去向”。</p>}
+        {rows?.map((r) => (
+          <div key={r.record_id} className={`df-rec df-${r.outcome ?? "sent"}`}>
+            <div className="df-rec-head">
+              <b>{r.use ? `${r.use} · ` : ""}{destLabelOf(r)}</b>
+              <span className="muted" title={fmtTime(r.created_at)}>{fmtWhen(r.created_at)} · {outcomeLabel(r.outcome)}</span>
+            </div>
+            <div className="df-line">{r.chars.toLocaleString()} 字{Object.values(r.pseudonym_counts ?? {}).reduce((a, b) => a + Number(b), 0) > 0 ? ` · 换成代号 ${Object.values(r.pseudonym_counts).reduce((a, b) => a + Number(b), 0)} 处` : ""}</div>
+            <div className="df-line mono muted" title={r.sent_sha256 ? `发出内容的 SHA-256：${r.sent_sha256}` : undefined}>
+              请求 {(r.request_id ?? "—").slice(0, 24)}
+              {r.sent_sha256 ? ` · 内容摘要 ${r.sent_sha256.slice(0, 16)}…` : ""}
+            </div>
+          </div>
+        ))}
+        {rows?.length === 200 && <p className="muted">只列最近 200 条。</p>}
+      </div>
+    </details>
   );
 }
 

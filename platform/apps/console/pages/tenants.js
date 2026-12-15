@@ -1429,7 +1429,7 @@ function researchRow(t, reload) {
         { name: "enabled", type: "checkbox", label: "开通平台数据库", value: on },
         ...Object.entries(RESEARCH_SOURCE_LABEL).map(([k, label]) => ({ name: `src_${k}`, type: "checkbox", label: `　${label}`, value: on ? (rs.sources ?? []).includes(k) : true })),
         ...(prodb ? Object.entries(PRODB_LABEL).map(([k, label]) => ({ name: `pdb_${k}`, type: "checkbox", label: `允许连接 ${label}`, value: prodb.includes(k) })) : []),
-        ...(office ? [{ name: "office", type: "checkbox", label: "开通通用办公", value: office.enabled }] : []),
+        ...(office ? [{ name: "office", type: "checkbox", label: "开通通用办公", value: office.enabled, hint: "团队开通后，还要由团队管理员逐个给成员开" }] : []),
       ],
       consequences: [
         "约 15 秒内生效：律师下一次发起时按新设置放行或拒绝；",
@@ -1635,7 +1635,7 @@ function internalRow(t, reload) {
 }
 
 // ─── 操作记录（第三轮 08：全部事件中文、映射不到写原始事件码；申请人与入组申请可读可点；按动作、操作人、时间、结果筛选；加载更多；导出 CSV） ───
-const ACTION_LABEL = {
+export const ACTION_LABEL = {
   "account.create": "代建账号",
   "account.register": "注册账号",
   "account.phone_bind": "绑定手机号",
@@ -1711,6 +1711,45 @@ const ACTION_LABEL = {
   "connector.remove": "移除连接器",
   "draft.create": "新建草稿",
   "anon_summary.update": "更新匿名统计",
+  // V55：两步验证、风控与确认、全团队设置、导出、离职停用
+  "account.mfa_enable": "绑定两步验证",
+  "account.mfa_replace": "更换两步验证手机",
+  "account.mfa_verify": "两步验证",
+  "account.mfa_recovery_used": "用恢复码登录",
+  "account.mfa_recovery_renew": "更换恢复码",
+  "account.mfa_reset": "重置两步验证",
+  "account.reauth": "复核身份",
+  "account.login_sms": "用短信验证码登录",
+  "account.unlock": "解锁账号",
+  "account.phone_change": "更换手机号",
+  "device.receipt": "本人确认或否认电脑",
+  "join.check": "核对新电脑校验码",
+  "risk.propose": "提名风控（任命 / 解除）",
+  "risk.confirm": "确认风控任命 / 解除",
+  "risk.reject": "不同意风控提名",
+  "risk.withdraw": "撤回风控提名",
+  "matter.confirm_request": "申请删除事项 / 解除保全",
+  "matter.confirm_approve": "确认删除事项 / 解除保全",
+  "matter.confirm_reject": "不同意删除事项 / 解除保全",
+  "matter.confirm_withdraw": "撤回删除事项 / 解除保全的申请",
+  "matter.escrow_used": "用恢复份额打开了事项",
+  "matter.delete_executed": "事项已按确认删除",
+  "firm.relay_op_request": "申请中软重置副本 / 撤销删除",
+  "firm.relay_op_approve": "确认中软重置副本 / 撤销删除",
+  "firm.relay_op_reject": "不同意中软重置副本 / 撤销删除",
+  "firm.relay_op_withdraw": "撤回中软重置副本 / 撤销删除的申请",
+  "relay.matter_reset": "重置了一个事项的加密副本",
+  "relay.matter_restored": "撤销了一个事项的删除",
+  "relay.chain_cleared": "清掉了一个事项的成员记录",
+  "relay.tenant_purge": "删除了本所全部加密副本",
+  "matter.ai_block": "标记 / 取消“不使用 AI”",
+  "firm.usage_stats": "使用统计（开 / 关）",
+  "firm.retention": "改保留期缺省值",
+  "firm.member_chain": "改事项成员核验",
+  "firm.office_members": "改通用办公名单",
+  "firm.audit_export": "导出审计记录",
+  "firm.usage_export": "导出月度用量",
+  "team.member_offboard": "离职停用",
 };
 const LOG_KINDS = [
   ["", "全部", () => true],

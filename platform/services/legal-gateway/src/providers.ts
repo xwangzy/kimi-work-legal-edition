@@ -63,19 +63,21 @@ export class OpenAICompatProvider implements ChatProvider {
 /** 兼容旧名（第 44 批之前叫 MoonshotProvider；实为通用 OpenAI 兼容客户端）。 */
 export { OpenAICompatProvider as MoonshotProvider };
 
+export interface MockAnswer { content?: string; status?: number; toolCalls?: { id: string; name: string; args: unknown }[]; headers?: Record<string, string> }
+
 /**
  * 确定性离线上游（开发、测试与探针）：同一请求 → 同一回答；流式与非流式都给 usage；明确标识为 mock，不冒充真实供应商。
  * `script` 只供测试注入（返回 null 用缺省回答）。
  */
 export class MockProvider implements ChatProvider {
   readonly name = "mock";
-  script: ((body: Record<string, unknown>) => { content?: string; status?: number; toolCalls?: { id: string; name: string; args: unknown }[]; headers?: Record<string, string> } | null) | null = null;
+  script: ((body: Record<string, unknown>) => MockAnswer | null | Promise<MockAnswer | null>) | null = null;
   /** 最近收到的请求体（测试核对令牌化后的正文；生产网关不保留正文）。 */
   readonly seen: Record<string, unknown>[] = [];
   async chat(body: Record<string, unknown>): Promise<UpstreamResponse> {
     this.seen.push(body);
     if (this.seen.length > 50) this.seen.shift();
-    const s = this.script?.(body) ?? null;
+    const s = (await this.script?.(body)) ?? null;
     const status = s?.status ?? 200;
     const messages = (Array.isArray(body.messages) ? body.messages : []) as { content?: unknown }[];
     const promptChars = JSON.stringify(messages).length;

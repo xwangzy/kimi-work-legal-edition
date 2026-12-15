@@ -72,7 +72,12 @@ import { batchView, createInviteBatch, INVITE_REJECT, INVITE_STATUSES, inviteCod
 import { DANGER_PERMISSIONS, permsOf, rolesProblem, rolesView, sodOverride, type CpPermission, type PlatformRole } from "./rbac.ts";
 import { adminDeviceCount, customerNeeds, EDITION_LABEL, editionOf as customerEdition, needsSummary, rootHolding, unseatedOf as customerUnseated, usageNeeds } from "./ops-customers.ts";
 import { ACTIVITY_DEFAULTS, ActivityBook, ActivityInvalid, activationCohorts, adjustAt, blockDays, blockKnown, customerUsage, dauMau, dayKnown, dayNum, dayNumOfIso, dayStr, daysIn, EVENT_LIMITS, firstLast, mergeDays, parseActivityBody, personUsage, registrationCohorts, todayNum, type ActivityEventRow, type CohortPerson, type CustomerUsage, type DayMark, type EventCounts, type PersonUsage } from "./activity.ts";
-import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type StaffRecord } from "./staff.ts";
+import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type ConsoleMfaPolicy, type StaffRecord } from "./staff.ts";
+import { AUDIT_ACTION_TEXT } from "./audit-labels.ts";
+import { beginEnroll, checkSecondFactor, factorView, finishEnroll, MFA_PENDING_MS, MFA_SESSION_TRIES, otpauthUri, renewRecovery, type FactorHolder, type MfaKeys } from "./totp.ts";
+import { createGovernance, publicConfirmation, type GovernanceState, type RelayOpRequest } from "./governance.ts";
+import { parseRecords, RecordsBook } from "./records.ts";
+import { writeXlsx } from "./xlsx.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIN_SEAT_TTL_SECONDS } from "@zr-legal/seat-token";
@@ -122,6 +127,16 @@ import {
   type TenantSaltBody,
   type CpAuditActor,
   type CpAuditPage,
+  type CpAuditRecord,
+  isEgressPurpose,
+  isRelayDeletedEvent,
+  isRelayOpAsk,
+  AUDIT_GENESIS,
+  AUDIT_HEADS_MAX,
+  type AuditDailyHead,
+  type AuditHeadsBody,
+  type FeedDevice,
+  type MatterConfirmation,
 } from "@zr-legal/firm-trust";
 
 export type { ControlPlaneKeys, CpKeyPair } from "./signer.ts";
@@ -249,6 +264,34 @@ export interface JoinRequestRecord {
   kind?: "upgrade";
   /** upgrade：发起申请的成员身份（账号编号）。 */
   aid?: string;
+  /** V55 G0⑧：管理员批准时填的“我是怎么核对的”（旧客户端没有）；核对码对不上的次数（三次自动拒绝，decided_by = "check_code"）。 */
+  verified_how?: keyof typeof HOW_TEXT;
+  check_mismatches?: number;
+}
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const OFFICE_MODE_TEXT = { ppt: "演示文稿", doc: "文档", sheet: "表格", research: "深度研究", design: "设计" } as const;
+/** V55 C4：从这个版本起客户端会交成员链（控制台据此列出还没升级的电脑）。 */
+export const CHAIN_CLIENT_VERSION = "0.19.0";
+const HOW_TEXT = { in_person: "当面看屏幕", phone: "回拨他登记的电话", video: "视频看屏幕", other: "其他" } as const;
+
+/** V55 G1a：一份上游变更（模型服务或模型目录）。了结后删掉 body（里面有密钥密文）。 */
+export interface RouteChange {
+  id: string;
+  kind: "provider" | "model";
+  op: "upsert" | "delete";
+  target: string;
+  label: string;
+  /** 变更类别，给人看（不含地址与密钥）。 */
+  what: string[];
+  body: Record<string, unknown> | null;
+  /** 提交时目标现状的摘要：批准时变了就要重新提交。 */
+  base: string;
+  proposed_by: string;
+  proposed_at: string;
+  expires_at: string;
+  status: "pending" | "applied" | "rejected" | "withdrawn" | "expired";
+  decided_by: string | null;
+  decided_at: string | null;
 }
 
 export interface TenantRecord {
@@ -339,6 +382,10 @@ export interface TenantRecord {
    * 这家的用量照常进账本与计费，但不进任何活跃、激活、留存统计。普通字段（按 ...t 原样落盘），1.9.x 只回滚代码时原样读回、写回、不使用。
    */
   internal?: boolean;
+  /** V55：本所治理（风控、删除确认、通知、使用统计开关、按人开通办公……；governance.ts）。普通对象（按 ...t 原样落盘；旧版本原样读回、写回、不使用）。 */
+  governance?: GovernanceState;
+  /** V55 G1a：操作记录的每日链头（至多 400 天），随 GET /v1/audit/heads 签名下发。普通数组。 */
+  audit_heads?: AuditDailyHead[];
 }
 
 /** 第 72 批（契约 §1）：团队邀请。码 16 位（人读格式 XXXX-XXXX-XXXX-XXXX），只在发出时返回一次明文，存 HMAC。 */
@@ -386,8 +433,18 @@ export interface ControlPlaneOptions {
   codePepper?: Uint8Array;
   /** 已废弃（第 46 批）：控制面运营接口改由平台人员会话鉴权，传了也不用（启动时提示一次）。support / relay / notify 仍用 ops-auth 守卫。 */
   opsGuard?: unknown;
-  /** 已废弃（第 53 批 D-218）：平台人员不再有两步验证，账号 + 密码即登录；传了也不用（启动时提示一次）。 */
-  staffMfa?: unknown;
+  /**
+   * V55 G0①：网页控制台两步验证（部署配置 console.mfa）。required（缺省）= 平台人员与团队管理员登录控制台必须有第二因素，没绑定的
+   * 首次登录先绑定；off 只给演练与用例（生产入口在部署标识以 prod 开头时拒绝）。桌面登录、个人工作室、团队其他成员不受影响。
+   */
+  consoleMfa?: ConsoleMfaPolicy;
+  /**
+   * V55 G1a：上游变更双人复核（部署配置 console.upstream_review）。required（缺省）= 改模型服务与模型目录要另一位有路由权限的人批准才生效；
+   * off 只给演练与用例（生产入口拒绝）。停用一个上游或模型（只收紧）不等复核。
+   */
+  upstreamReview?: "required" | "off";
+  /** V55 G1a：办公去向与标识日志的目录（不给 = 只在内存，用例与演练用）。 */
+  recordsDir?: string | null;
   /** 首个系统管理员（console.bootstrap_admin，契约 §2.4）：没有有效系统管理员时建档并把设置码写到 <dataDir>/bootstrap-admin.txt。 */
   bootstrapAdmin?: { email: string; name: string };
   /** 控制面数据目录（引导文件 bootstrap-admin.txt 与找回请求 admin-recovery.request 的位置）。 */
@@ -595,7 +652,13 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   // 第 74 批（SR3-P1-1）：团队工作空间的客户端最低版本（只读配置；不设 = 0.13.0，不能关掉——要放宽只能显式写更低的版本）
   if (o.clients?.team_min_version != null && !(typeof o.clients.team_min_version === "string" && SEMVER_RE.test(o.clients.team_min_version))) throw new Error("clients.team_min_version 须为 x.y.z");
   const teamMinVersion: string = typeof o.clients?.team_min_version === "string" ? o.clients.team_min_version : TEAM_MIN_CLIENT_VERSION_DEFAULT;
-  if (o.staffMfa !== undefined) console.warn("[control-plane] staffMfa 已废弃（第 53 批取消平台人员两步验证）：已忽略");
+  const consoleMfa: ConsoleMfaPolicy = o.consoleMfa ?? "required";
+  if (consoleMfa !== "required" && consoleMfa !== "off") throw new Error("consoleMfa 须为 required 或 off");
+  const upstreamReview = o.upstreamReview ?? "required";
+  if (upstreamReview !== "required" && upstreamReview !== "off") throw new Error("upstreamReview 须为 required 或 off");
+  const records = new RecordsBook(o.recordsDir ?? null);
+  /** V55 G1a：待复核与已了结的上游变更（最近 200 条）。 */
+  let routeChanges: RouteChange[] = [];
   if (o.staffSourceAllowed !== undefined) console.warn("[control-plane] staffSourceAllowed 已废弃（第 53 批取消来源 IP 限制）：已忽略");
   if (o.opsGuard !== undefined) console.warn("[control-plane] opsGuard 已不用于控制面（第 46 批改为平台人员账号）：请改用 devStaff / bootstrapAdmin");
   const emailTaken = (e: string) => accountByEmail.has(e) || staffByEmail.has(e);
@@ -713,9 +776,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       codes: [...codes.values()],
       catalog,
       routing,
+      route_changes: routeChanges,
       alerts,
       // 第 53 批（D-218）起人员没有两步验证；落盘仍带一个空的旧字段（不含任何密钥）：rollback.sh 只回滚代码到第 52 批及以前时，
-      // 旧版读 st.mfa.totp 不会崩（旧版按它自己的 staff_mfa 策略处理）。读回时丢弃（applySnapshot）。
+      // 旧版读 st.mfa.totp 不会崩（旧版按它自己的 staff_mfa 策略处理）。读回时丢弃（applySnapshot）。V55 起的第二因素在 second_factor，不用这个旧字段。
       staff: [...staff.values()].map((x) => ({ ...x, mfa: { totp: null, pending: null, recovery: [] } })),
       clients,
       sms,
@@ -745,6 +809,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     catalog = withBuiltinPlans(structuredClone(catalogDefault));
     routing = bootstrapRouting(now(), routingBootstrap);
     alerts = [];
+    routeChanges = [];
     feedVersion = 1;
     if (withNonces) nonces.clear();
     if (raw === null) return;
@@ -760,6 +825,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 72 批（D-299 第 6 条）：之前的路由状态没有纪元——迁移时生成一次，启动即写盘（否则失败回滚会再生成一个不同的纪元）
     if ((st.routing as { epoch?: unknown } | undefined)?.epoch !== routing.epoch) migratedOnLoad = true;
     alerts = Array.isArray(st.alerts) ? st.alerts : [];
+    const rc = (st as { route_changes?: unknown }).route_changes;
+    routeChanges = Array.isArray(rc) ? (rc as RouteChange[]) : [];
     for (const a of st.accounts ?? []) {
       // 第 72 批（安全审查 P2-1）：1.7.0 之前停用的账号没有 disabled_by——一律按平台停用处理（宁严勿宽：团队侧不能启用），即时写盘
       if (a.status === "disabled" && a.disabled_by !== "platform" && a.disabled_by !== "team") {
@@ -1272,6 +1339,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const phonePepper = Buffer.from(hkdfSync("sha256", codePepper, Buffer.alloc(0), "kwl-phone/1", 32));
   const smsPepper = Buffer.from(hkdfSync("sha256", codePepper, Buffer.alloc(0), "kwl-sms-code/1", 32));
   const sealKey = Buffer.from(hkdfSync("sha256", codePepper, Buffer.alloc(0), "kwl-cp-seal/1", 32));
+  // V55 G0①：第二因素的密文钥与恢复码 HMAC 钥，同样由胡椒派生、用途分开（数据库与状态文件泄露拿不到）
+  const mfaKeys: MfaKeys = {
+    seal: Buffer.from(hkdfSync("sha256", codePepper, Buffer.alloc(0), "kwl-mfa-seal/1", 32)),
+    pepper: Buffer.from(hkdfSync("sha256", codePepper, Buffer.alloc(0), "kwl-mfa-recovery/1", 32)),
+  };
   const phoneMacOf = (phone: string): string => createHmac("sha256", phonePepper).update(`kwl-phone/1\n${phone}`).digest("hex");
   const smsCodeMac = (c: Pick<SmsCodeRecord, "purpose" | "phone_mac" | "id">, code: string): string => createHmac("sha256", smsPepper).update(`kwl-sms-code/1\n${c.purpose}\n${c.phone_mac}\n${c.id}\n${code}`).digest("hex");
   /** 部署是否允许短信 dry-run（生产入口只在配置显式允许且部署标识不是生产时允许）。 */
@@ -1450,6 +1522,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       };
       issueLicense(t);
       publishStrictest(t);
+      // V55 G0②：新团队的通用办公从空名单开始，由管理员按人开通（已有的团队保持原样，控制台提示改成名单）
+      if (t.kind === "team") gov.edit(t).office_members = [];
       tenants.set(tid, t);
       return t;
     },
@@ -2026,6 +2100,213 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     departed_members: departedList(t),
   });
 
+  // ─── V55：本所治理（规则与状态在 governance.ts；谁能调、记什么审计在各路由） ───
+  const gov = createGovernance({
+    now,
+    newId,
+    accountsOf: (t) => [...accounts.values()].filter((a) => a.tid === t.tid),
+    accountOfMember: (tid, uid) => accountOfMember(tid, uid),
+    uidOf: (a) => uidOfAccount(a),
+    memberActive: (a) => memberActive(a),
+    isTeam: (t) => kindOf(t) === "team",
+    officeEnabled: (t) => officeOf(t).enabled,
+    persist: () => persistNow(),
+    bump: () => {
+      feedVersion += 1;
+    },
+  });
+  /** 吊销一台电脑并让它上面的登录一起失效（本人否认、离职停用共用；审计由调用方记）。 */
+  const revokeDeviceFully = (t: TenantRecord, deviceId: string, by: string): void => {
+    viaRoute(() => ops.revokeDevice(t.tid, deviceId, { by }));
+    revokeSessions((x) => x.device_id === deviceId && accounts.get(x.aid)?.tid === t.tid, "device_revoked");
+  };
+  /** 操作记录的每日链头：当天（北京时间）第一次看到时记下此刻的链头。之后改写或删掉已有记录，就和律所手里的头对不上。 */
+  const stampAuditHead = (t: TenantRecord): boolean => {
+    const date = dayOf(now());
+    const last = t.audit_heads?.at(-1);
+    if (last && last.date >= date) return false;
+    const h = auditLog.head(t.tid);
+    t.audit_heads = [...(t.audit_heads ?? []), { date, seq: h.seq, hash: h.hash, signed_at: iso() }].slice(-AUDIT_HEADS_MAX);
+    return true;
+  };
+  const auditHeadsBody = (t: TenantRecord): AuditHeadsBody => (stampAuditHead(t), { tid: t.tid, issued_at: iso(), heads: t.audit_heads ?? [] });
+  const v55Daily = (): void => {
+    for (const t of tenants.values()) {
+      stampAuditHead(t);
+      gov.sweep(t);
+    }
+    for (const c of routeChanges) if (c.status === "pending" && Date.parse(c.expires_at) <= now()) Object.assign(c, { status: "expired", body: null });
+    records.prune(now());
+  };
+  const v55Timer = setInterval(() => whenIdle(v55Daily), 600_000);
+  v55Timer.unref();
+  /** 通知与确认记录给界面看的样子：成员编号旁边带姓名（网页没有本机名单）。 */
+  const nameOfUid = (t: TenantRecord, uid: string): string => accountOfMember(t.tid, uid)?.name ?? uid.replace(`usr_${t.tid.slice(4)}_`, "");
+  const confirmationView = (t: TenantRecord, c: MatterConfirmation) => ({ ...publicConfirmation(c), requested_by_name: nameOfUid(t, c.requested_by), owner_names: c.owners.map((u) => nameOfUid(t, u)), decided_by_name: c.decided_by ? nameOfUid(t, c.decided_by) : null });
+
+  /** V55：设备签名的治理接口（契约 §2～§10）。返回 true = 已应答。 */
+  const governanceDeviceRoute = async (_req: IncomingMessage, res: ServerResponse, method: string, p: string, _url: URL, raw: string, t: TenantRecord, dev: DeviceRecord, mark: (action: string, target?: string | null) => void): Promise<boolean> => {
+    const uid = dev.cert.memberId;
+    const detail = (d: Record<string, number>): void => {
+      const c = auditCtx.get(res);
+      if (c) c.entry.detail = d;
+    };
+    if (method === "GET" && p === "/v1/firm-governance") {
+      requireDeviceMemberActive(t, dev);
+      send(res, 200, await seal("kwl-firm-governance", gov.body(t)));
+      return true;
+    }
+    if (method === "GET" && p === "/v1/notices") {
+      requireDeviceMemberActive(t, dev);
+      gov.sweep(t);
+      send(res, 200, { ok: true, ...gov.noticesFor(t, uid) });
+      return true;
+    }
+    const nr = /^\/v1\/notices\/(ntc_[A-Za-z0-9_-]{16})\/read$/.exec(p);
+    if (method === "POST" && nr) {
+      requireDeviceMemberActive(t, dev);
+      gov.readNotice(t, uid, nr[1]!);
+      send(res, 200, { ok: true });
+      return true;
+    }
+    if (p === "/v1/matter-confirmations" && (method === "GET" || method === "POST")) {
+      requireDeviceMemberActive(t, dev);
+      if (method === "GET") {
+        send(res, 200, { ok: true, confirmations: gov.confirmationsFor(t, uid).slice(0, 200) });
+        return true;
+      }
+      mark("matter.confirm_request");
+      const r = gov.requestConfirmation(t, { uid, device: dev.cert.deviceId }, parseJson(raw));
+      const c = auditCtx.get(res);
+      if (c) c.entry.target = r.confirmation.matter_id;
+      detail({ delete: r.confirmation.action === "delete" ? 1 : 0, duplicate: r.duplicate ? 1 : 0 });
+      send(res, 200, { ok: true, confirmation: r.confirmation, ...(r.duplicate ? { duplicate: true } : {}) });
+      return true;
+    }
+    const mc = /^\/v1\/matter-confirmations\/(mcf_[A-Za-z0-9_-]{16})\/(confirm|reject|withdraw)$/.exec(p);
+    if (method === "POST" && mc) {
+      requireDeviceMemberActive(t, dev);
+      mark(`matter.confirm_${mc[2] === "confirm" ? "approve" : mc[2]}`, mc[1]!);
+      // 风控在电脑上确认：须是律所根签的证书（账号签发钥签的电脑，控制面自己就能造一台）
+      if (mc[2] === "confirm" && certIssuerOf(dev.cert) !== "firm_root") throw new CpError(403, "firm_root_device_required", "这台电脑还没有被本所确认：请先让管理员确认这台电脑，或在网页控制台确认");
+      const c = gov.decideConfirmation(t, uid, mc[1]!, mc[2] as "confirm" | "reject" | "withdraw", raw ? parseJson(raw) : {});
+      const x = auditCtx.get(res);
+      if (x) x.entry.target = c.matter_id;
+      detail({ delete: c.action === "delete" ? 1 : 0 });
+      send(res, 200, { ok: true, confirmation: c });
+      return true;
+    }
+    // 核对码比对的结果（管理员电脑上每比一次报一次）：同一申请三次对不上即自动拒绝
+    const jc = /^\/v1\/join-requests\/([A-Za-z0-9_-]{1,64})\/check$/.exec(p);
+    if (method === "POST" && jc) {
+      mark("join.check", jc[1]!);
+      requireAdmin(t, dev);
+      const b = parseJson(raw);
+      if (typeof b.match !== "boolean") throw new CpError(400, "check_invalid", "match 须为 true 或 false");
+      const jr = t.joinRequests.get(jc[1]!);
+      if (jr?.decided_by === "check_code") {
+        auditCtx.delete(res);
+        send(res, 200, { ok: true, mismatches: jr.check_mismatches ?? 3, locked: true });
+        return true;
+      }
+      if (!jr || jr.status !== "pending" || Date.parse(jr.created_at) + 7 * DAY_MS <= now()) throw new CpError(404, "join_unknown", "没有这个待批准的申请");
+      if (!b.match) jr.check_mismatches = (jr.check_mismatches ?? 0) + 1;
+      const n = jr.check_mismatches ?? 0;
+      const lockedNow = n >= 3;
+      if (lockedNow) {
+        Object.assign(jr, { status: "rejected", decided_at: iso(), decided_by: "check_code" });
+        gov.checkCodeLocked(t, { uid: `usr_${firmSlugOf(t.tid)}_${jr.member_slug}`, deviceId: jr.device_id });
+      }
+      detail({ match: b.match ? 1 : 0, mismatches: n, locked: lockedNow ? 1 : 0 });
+      send(res, 200, { ok: true, mismatches: n, locked: lockedNow });
+      return true;
+    }
+    const dr = /^\/v1\/devices\/([A-Za-z0-9_-]{1,128})\/receipt$/.exec(p);
+    if (method === "POST" && dr) {
+      mark("device.receipt", dr[1]!);
+      requireDeviceMemberActive(t, dev);
+      const target = t.devices.get(dr[1]!);
+      if (!target || target.cert.memberId !== uid) throw new CpError(404, "device_unknown", "你名下没有这台电脑");
+      if (dr[1] === dev.cert.deviceId) throw new CpError(409, "receipt_same_device", "不能在这台电脑上否认它自己：请在你的另一台电脑或网页上操作");
+      const answer = parseJson(raw).answer;
+      // 后来的电脑不能否认先来的：否则冒名加进来的那台反过来把本人原来的电脑挤掉
+      if (answer === "not_mine" && !target.revoked_at && dev.registered_at > target.registered_at) throw new CpError(403, "receipt_older_device", "这台电脑登记得比它晚，不能在这里否认它：请在你原来的电脑上操作，或联系管理员移除");
+      const r = gov.receipt(t, uid, dev.cert.deviceId, dr[1]!, answer);
+      if (r.answer === "not_mine" && r.first && !target.revoked_at) revokeDeviceFully(t, dr[1]!, dev.cert.deviceId);
+      if (!r.first) auditCtx.delete(res);
+      else detail({ not_mine: r.answer === "not_mine" ? 1 : 0 });
+      send(res, 200, { ok: true, device_id: dr[1], answer: r.answer, revoked: !!t.devices.get(dr[1]!)?.revoked_at });
+      return true;
+    }
+    if (method === "POST" && (p === "/v1/firm-records/office" || p === "/v1/firm-records/labels")) {
+      requireDeviceMemberActive(t, dev);
+      const kind = p.endsWith("office") ? ("office" as const) : ("labels" as const);
+      const rows = parseRecords(kind, parseJson(raw), now());
+      if (!rows) throw new CpError(400, "record_invalid", "记录不合法：每批 1–100 条，只收约定的字段（不收文件内容、事项名称；标识日志也不收文件名）");
+      let r: ReturnType<RecordsBook["append"]>;
+      try {
+        r = records.append(t.tid, kind, rows, { uid, dev: dev.cert.deviceId }, now());
+      } catch {
+        throw new CpError(500, "records_unavailable", "记录暂时写不进去：稍后会自动重发");
+      }
+      send(res, 200, { ok: true, ...r });
+      return true;
+    }
+    if (method === "GET" && p === "/v1/audit/heads") {
+      requireDeviceMemberActive(t, dev);
+      send(res, 200, await seal("kwl-audit-heads", auditHeadsBody(t)));
+      return true;
+    }
+    if (method === "POST" && p === "/v1/member-removals") {
+      // 被移出的人自己的电脑也要能报（他仍是本所成员）；已停用的账号不收
+      requireDeviceMemberActive(t, dev);
+      send(res, 200, { ok: true, ...gov.reportRemovals(t, dev.cert.deviceId, parseJson(raw)) });
+      return true;
+    }
+    // 用恢复份额打开过一个事项：先在律所电脑上记下，联网后报来（内核发件箱重发，按 use_id 幂等）
+    if (method === "POST" && p === "/v1/escrow-uses") {
+      mark("matter.escrow_used");
+      requireDeviceMemberActive(t, dev);
+      const u = gov.escrowUsed(t, { uid, device: dev.cert.deviceId }, parseJson(raw));
+      if (u.duplicate) auditCtx.delete(res);
+      else {
+        const c = auditCtx.get(res);
+        if (c) c.entry.target = u.use.matter_id;
+        detail({ shares: u.use.shares.length });
+      }
+      send(res, 200, { ok: true, ...(u.duplicate ? { duplicate: true } : {}) });
+      return true;
+    }
+    const ab = /^\/v1\/anon-matters\/([A-Za-z0-9_-]{16,64})\/ai-block$/.exec(p);
+    if (method === "PUT" && ab) {
+      mark("matter.ai_block", ab[1]!);
+      requireDeviceMemberActive(t, dev);
+      const blocked = parseJson(raw).blocked;
+      if (typeof blocked !== "boolean") throw new CpError(400, "ai_block_invalid", "blocked 须为 true 或 false");
+      const g = gov.edit(t);
+      const cur = g.ai_block[ab[1]!];
+      if (blocked === !!cur) {
+        auditCtx.delete(res);
+        send(res, 200, { ok: true, blocked });
+        return true;
+      }
+      if (blocked) {
+        if (Object.keys(g.ai_block).length >= 20_000) throw new CpError(429, "ai_block_full", "本所标记“不使用 AI”的事项太多");
+        g.ai_block[ab[1]!] = { by: uid, at: iso() };
+      } else {
+        // 放宽：当初标的人，或管理员、合伙人、风控
+        const r = effectiveRoleOf(t, dev);
+        if (cur!.by !== uid && r !== "admin" && r !== "partner" && !gov.isRisk(t, uid)) throw new CpError(403, "ai_block_not_yours", "只有当初标记的人、管理员、合伙人或风控可以取消");
+        delete g.ai_block[ab[1]!];
+      }
+      feedVersion += 1;
+      detail({ blocked: blocked ? 1 : 0 });
+      send(res, 200, { ok: true, blocked });
+      return true;
+    }
+    return false;
+  };
+
   const feedBody = (): GatewayFeedBody => {
     // 第 74 批（D-313）：先按账号现状核对离开名单（有变化即订阅版本 +1）
     syncDepartedAll();
@@ -2035,7 +2316,19 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const revokedSeats: string[] = [];
     const matters: GatewayFeedBody["matters"] = [];
     const policies: GatewayFeedBody["policies"] = [];
+    // V55：中继核成员链、删除确认，网关核用途标签与“不使用 AI”要用的几项（旧服务忽略）
+    const v55 = { team_tenants: [] as string[], firm_roots: [] as { tid: string; pem: string }[], devices: [] as FeedDevice[], matter_confirmations: [] as NonNullable<GatewayFeedBody["matter_confirmations"]>, ai_blocked_matters: [] as { tid: string; anon: string }[], member_chain_required: [] as string[] };
     for (const t of tenants.values()) {
+      const g = gov.state(t);
+      if (kindOf(t) === "team") {
+        v55.team_tenants.push(t.tid);
+        if (g.member_chain === "required") v55.member_chain_required.push(t.tid);
+        for (const c of gov.confirmed(t)) if (c.action === "delete") v55.matter_confirmations.push({ tid: t.tid, ...c });
+      }
+      if (t.root_public_key_pem) v55.firm_roots.push({ tid: t.tid, pem: t.root_public_key_pem });
+      for (const d of t.devices.values()) v55.devices.push({ tid: t.tid, device_id: d.cert.deviceId, uid: d.cert.memberId, sign_pub: d.cert.signPublicKeyPem, issuer: certIssuerOf(d.cert), ...(d.revoked_at ? { revoked_at: d.revoked_at } : {}) });
+      for (const k of g.old_keys) v55.devices.push({ tid: t.tid, device_id: k.device_id, uid: k.uid, sign_pub: k.sign_pub, issuer: "firm_root", old: true });
+      for (const anon of Object.keys(g.ai_block)) v55.ai_blocked_matters.push({ tid: t.tid, anon });
       for (const d of t.devices.values()) {
         if (d.revoked_at) revokedDevices.push({ tid: t.tid, device_id: d.cert.deviceId });
         else if (d.min_credential_iat) credentialCutoffs.push({ tid: t.tid, device_id: d.cert.deviceId, min_iat: d.min_credential_iat });
@@ -2057,7 +2350,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         share_relay: pol.share_relay === "allow" ? "allow" : "deny",
       });
     }
-    return { version: feedVersion, issued_at: iso(), revoked_devices: revokedDevices, revoked_seats: revokedSeats, matters, policies, suspended_devices: suspendedDevices(), device_credential_cutoffs: credentialCutoffs, departed_members: departedMembers };
+    return { version: feedVersion, issued_at: iso(), revoked_devices: revokedDevices, revoked_seats: revokedSeats, matters, policies, suspended_devices: suspendedDevices(), device_credential_cutoffs: credentialCutoffs, departed_members: departedMembers, ...v55 };
   };
 
   // ═══ 第 44 批：账号、会话、设备、路由、用量入账、告警 ═══
@@ -2628,26 +2921,61 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (!issueClaim) return { state: "needs_device_join", ...base };
     return { state: "needs_device_join", ...base, device_id: deviceId, claim: { kind: "member", tid: t.tid, firm, member, ...accountClaim(t, a, "member", deviceId) } };
   };
-  const authResult = (a: AccountRecord, token: string, x: SessionRecord, onb: Onboarding) => ({
-    ok: true,
-    kind: "member" as const,
-    session_token: token,
-    session: { sid: x.sid, kind: x.kind, idle_expires_at: x.idle_expires_at },
-    account: viewOf(a),
-    // 第 72 批（契约 §4）：上手状态两项也并进 onboarding（字面口径兼容）；正式位置是 person.onboarding
-    onboarding: { ...onb, ...guideOf(a) },
-    ...workspaceFields(a),
-  });
+  // ─── V55 G0①：网页控制台两步验证 ───
+  /** 这个成员身份登录网页控制台要不要第二因素：团队的管理员与风控（能确认删除）。个人工作室、团队其他成员、桌面登录都不要。 */
+  const memberMfaNeeded = (a: AccountRecord): boolean => {
+    const t = tenants.get(a.tid);
+    return consoleMfa === "required" && !!t && kindOf(t) === "team" && (a.role === "admin" || gov.isRisk(t, uidOfAccount(a)));
+  };
+  /**
+   * 这次登录现在受不受限（每次请求现算，不存在会话上：中途被任命为管理员、策略打开、第二因素被重置，都立即生效）。
+   * mfa_enroll = 还没绑定，先绑定；mfa_verify = 已绑定，这次登录还没验证。
+   */
+  const mfaRestriction = (s: SessionRecord, h: FactorHolder, needed: boolean): "mfa_enroll" | "mfa_verify" | null => (!needed || s.kind !== "web" || (s.mfa_at && h.second_factor) ? null : h.second_factor ? "mfa_verify" : "mfa_enroll");
+  const memberRestriction = (s: SessionRecord, a: AccountRecord) => mfaRestriction(s, primaryOf(a), memberMfaNeeded(a));
+  const staffRestriction = (s: SessionRecord, st: StaffRecord) => mfaRestriction(s, st, consoleMfa === "required");
+  const denyRestricted = (r: "mfa_enroll" | "mfa_verify" | null): void => {
+    if (r === "mfa_enroll") throw new CpError(403, "mfa_enroll_required", "请先绑定两步验证，再使用控制台");
+    if (r === "mfa_verify") throw new CpError(403, "mfa_required", "请先输入手机上的动态码，完成登录");
+  };
+  /**
+   * 团队管理员的本所管理接口：网页要过第二因素；桌面会话要绑在一台在用的电脑上（写操作还要是律所根签的证书）——
+   * 客户端类型是请求方自己填的，否则只有密码的人自称“桌面登录”就绕过了两步验证。
+   */
+  const gateFirmAdmin = (s: SessionRecord, a: AccountRecord, write: boolean): void => {
+    denyRestricted(memberRestriction(s, a));
+    if (s.kind === "web" || !memberMfaNeeded(a)) return;
+    const d = s.device_id ? tenants.get(a.tid)?.devices.get(s.device_id) : undefined;
+    if (!d || d.revoked_at || d.cert.memberId !== uidOfAccount(a) || (write && certIssuerOf(d.cert) !== "firm_root")) throw new CpError(403, "mfa_required", "请在网页控制台登录并完成两步验证后再操作");
+  };
+  const authResult = (a: AccountRecord, token: string, x: SessionRecord, onb: Onboarding) => {
+    const restricted = memberRestriction(x, a);
+    const session = { sid: x.sid, kind: x.kind, idle_expires_at: x.idle_expires_at, ...(restricted ? { restricted } : {}) };
+    // 还没过第二因素：只说接下来要做什么，不给律所、电脑与其他工作空间的信息
+    if (restricted) return { ok: true, kind: "member" as const, session_token: token, session, account: { aid: a.aid, name: a.name }, mfa: factorView(primaryOf(a), true) };
+    return {
+      ok: true,
+      kind: "member" as const,
+      session_token: token,
+      session,
+      account: viewOf(a),
+      // 第 72 批（契约 §4）：上手状态两项也并进 onboarding（字面口径兼容）；正式位置是 person.onboarding
+      onboarding: { ...onb, ...guideOf(a) },
+      ...workspaceFields(a),
+    };
+  };
   /**
    * 第 72 批（契约 §2.2）：以某个工作空间账号进入——与登录同一段代码（设备签名是这个账号在这台电脑上的设备时视为已登记；
    * 新电脑按这个账号算 onboardingOf；满额给一次性票据）；主账号记下 last_workspace。返回登录应答。
    */
-  const enterWorkspace = (req: IncomingMessage, x: AccountRecord, kind: SessionRecord["kind"], dev: DeviceRecord | null, client: unknown) => {
+  const enterWorkspace = (req: IncomingMessage, x: AccountRecord, kind: SessionRecord["kind"], dev: DeviceRecord | null, client: unknown, from?: SessionRecord) => {
     const t = tenantOf(x.tid);
     const own = dev && t.devices.get(dev.cert.deviceId) === dev && dev.cert.memberId === uidOfAccount(x) ? dev : null;
     const onb = onboardingOf(x, own, kind !== "web" && !(dev && !own));
     const { token, rec } = newSession(x, kind, own && onb.state === "ready" ? own.cert.deviceId : null, client);
     if (onb.state === "device_limit" && kind === "desktop") rec.limit_unbind = 1;
+    // 切换工作空间是同一个人的同一次登录：来时已过第二因素的不再要一次（from = 来时的会话，调用方已核过是同一个人）
+    if (kind === "web" && from?.mfa_at) rec.mfa_at = from.mfa_at;
     x.last_login_at = iso();
     noteLogin(x, req, "login", own ? own.cert.deviceId : null, client);
     const p = primaryOf(x);
@@ -2793,6 +3121,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       upstream_model: upstreamModel,
       stream: r.stream === true,
       qa: r.qa === true,
+      ...(typeof r.anon_matter === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(r.anon_matter) ? { anon: r.anon_matter } : {}),
+      ...(isEgressPurpose(r.purpose) ? { purpose: r.purpose } : {}),
       status: Number.isSafeInteger(r.status) ? r.status : null,
       outcome: OUTCOMES.has(r.outcome) ? r.outcome : usage ? "ok" : "upstream_error",
       usage,
@@ -3373,6 +3703,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       invite_id: a.invite_id ?? null,
       last_login_at: a.last_login_at,
       has_password: primaryOf(a).pw !== null,
+      mfa_enrolled: !!primaryOf(a).second_factor,
       devices: accountDevices(a).filter((d) => !d.revoked_at).length,
       // 第 71 批（V45）：登录中的电脑（有有效会话、未移除）——电脑数上限按这个口径计
       devices_signed_in: ((live) => accountDevices(a).filter((d) => !d.revoked_at && live.has(d.cert.deviceId)).length)(new Set(liveSessionsOf(a.aid).map((x) => x.device_id).filter(Boolean))),
@@ -3529,6 +3860,88 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (!a) throw new CpError(404, "account_unknown", "没有这个账号");
     return a;
   };
+  // ─── V55 G1a：上游变更双人复核——改模型服务（地址、密钥、参数）与模型目录，另一位有路由权限的人批准才生效；生效即告示全部团队的管理员 ───
+  const routeTarget = (r: RoutingState, kind: RouteChange["kind"], id: string): Record<string, unknown> | null => ((kind === "provider" ? r.providers.find((x) => x.id === id) : r.models.find((x) => x.alias === id)) as unknown as Record<string, unknown> | undefined) ?? null;
+  const routeBase = (r: RoutingState, kind: RouteChange["kind"], id: string): string => {
+    const x = routeTarget(r, kind, id);
+    if (!x) return "none";
+    // 探测时刻、更新人之类与配置无关的字段不算变化
+    const { probe_requested_at: _p, updated_at: _u, updated_by: _b, created_at: _c, ...rest } = x;
+    return sha256Hex(JSON.stringify(rest));
+  };
+  const applyRoute = (r: RoutingState, c: Pick<RouteChange, "kind" | "op" | "target">, b: Record<string, unknown>, by: string): boolean => {
+    if (c.kind === "provider") return c.op === "upsert" ? upsertProvider(r, c.target, b, now(), by, routingKeyId) : (deleteProvider(r, c.target, now(), by), false);
+    return c.op === "upsert" ? upsertModel(r, c.target, b, now(), by) : (deleteModel(r, c.target, now(), by), false);
+  };
+  /** 变了什么（给人看的类别；不含地址与密钥）。 */
+  const routeWhat = (kind: RouteChange["kind"], op: RouteChange["op"], x: Record<string, unknown> | null, y: Record<string, unknown> | null): string[] => {
+    if (op === "delete") return ["删除"];
+    if (!x) return ["新增"];
+    const ne = (k: string): boolean => JSON.stringify(x[k] ?? null) !== JSON.stringify(y?.[k] ?? null);
+    const out: string[] = [];
+    if (kind === "provider") {
+      if (ne("base_url")) out.push("服务地址");
+      if (ne("key_sealed") || ne("use_local_key")) out.push("密钥");
+      if (ne("vendor")) out.push("厂商");
+    } else {
+      if (ne("targets")) out.push("使用的模型服务与型号");
+      if (ne("allow_cross_vendor")) out.push("跨厂商切换");
+      if (ne("is_default")) out.push("是否缺省");
+    }
+    if (ne("enabled")) out.push(y?.enabled ? "启用" : "停用");
+    if (ne("label")) out.push("名称");
+    return out.length ? out : ["其他参数"];
+  };
+  const announceUpstream = (kind: RouteChange["kind"], label: string, what: string[]): void => {
+    for (const t of tenants.values()) {
+      if (kindOf(t) !== "team") continue;
+      gov.notify(t, gov.withRole(t, "admin"), { kind: "upstream_changed", level: "info", title: "模型服务有变更", text: `${kind === "provider" ? "模型服务商" : "模型"}“${label}”：${what.join("、")}。本所的数据仍只发往中软网关，再由网关发往已登记的模型服务。有疑问请联系中软客服。` });
+    }
+  };
+  const staffLabel = (aid: string | null): string | null => (aid ? (staff.get(aid)?.name ?? aid) : null);
+  const routeChangeView = (c: RouteChange) => {
+    const { body, base: _base, ...rest } = c;
+    // 给复核人看的具体内容：密钥只有尾号，密文不回
+    const shown = body ? Object.fromEntries(Object.entries(body).map(([k, v]) => (k === "key_sealed" ? [k, v === null ? null : "（已加密）"] : [k, v]))) : null;
+    const cur = c.status === "pending" ? routeTarget(routing, c.kind, c.target) : null;
+    const before = cur ? Object.fromEntries(Object.keys(shown ?? {}).map((k) => [k, k === "key_sealed" ? (cur[k] ? `（已加密，尾号 ${String(cur.key_hint ?? "")}）` : null) : (cur[k] ?? null)])) : null;
+    return { ...rest, proposed_by_name: staffLabel(c.proposed_by), decided_by_name: staffLabel(c.decided_by), before, after: shown };
+  };
+  const submitRouteChange = (kind: RouteChange["kind"], op: RouteChange["op"], target: string, b: Record<string, unknown>, who: StaffWho): unknown => {
+    // 先在副本上做一遍：不合格的当场退回，不进待复核
+    const probe = structuredClone(routing);
+    const before = structuredClone(routeTarget(routing, kind, target));
+    const created = applyRoute(probe, { kind, op, target }, b, who.operator);
+    const after = routeTarget(probe, kind, target);
+    const label = String((after ?? before)?.label ?? target);
+    const what = routeWhat(kind, op, before, after);
+    // 只停用（事故时要能马上停）：不等复核，照样告示
+    const stopOnly = op === "upsert" && what.length === 1 && what[0] === "停用";
+    if (upstreamReview === "off" || stopOnly) {
+      applyRoute(routing, { kind, op, target }, b, who.operator);
+      announceUpstream(kind, label, what);
+      return { ok: true, created, routing: routingView(routing, routingKeyId) };
+    }
+    if (routeChanges.some((c) => c.status === "pending" && c.kind === kind && c.target === target)) throw new CpError(409, "change_pending", "这一项已有一份变更在等复核：请先处理或撤回");
+    const c: RouteChange = { id: newId("rch"), kind, op, target, label, what, body: b, base: routeBase(routing, kind, target), proposed_by: who.operator, proposed_at: iso(), expires_at: iso(now() + 7 * DAY_MS), status: "pending", decided_by: null, decided_at: null };
+    routeChanges.unshift(c);
+    routeChanges.length = Math.min(routeChanges.length, 200);
+    return { __status: 202, ok: true, pending: true, change: routeChangeView(c), routing: routingView(routing, routingKeyId) };
+  };
+  const decideRouteChange = (id: string, act: "approve" | "reject" | "withdraw", who: StaffWho): unknown => {
+    const c = routeChanges.find((x) => x.id === id);
+    if (!c) throw new CpError(404, "change_unknown", "没有这份变更");
+    if (c.status !== "pending" || Date.parse(c.expires_at) <= now()) throw new CpError(409, "change_closed", "这份变更已经处理过或已过期");
+    if (act === "withdraw" ? c.proposed_by !== who.operator : c.proposed_by === who.operator) throw new CpError(403, act === "withdraw" ? "change_not_yours" : "change_self_review", act === "withdraw" ? "只有提交人可以撤回" : "不能复核自己提交的变更：请另一位有路由权限的人处理");
+    if (act === "approve") {
+      if (routeBase(routing, c.kind, c.target) !== c.base) throw new CpError(409, "change_stale", "提交之后这一项又变过：请撤回后按现在的内容重新提交");
+      applyRoute(routing, c, c.body ?? {}, c.proposed_by);
+      announceUpstream(c.kind, c.label, c.what);
+    }
+    Object.assign(c, { status: act === "approve" ? "applied" : act === "reject" ? "rejected" : "withdrawn", decided_by: who.operator, decided_at: iso(), body: null });
+    return { ok: true, change: routeChangeView(c), routing: routingView(routing, routingKeyId) };
+  };
+
   /** 运营路由只按方法与路径确定（先鉴权、后解析请求体；复核 RA10B-21）；GET 可带查询串。 */
   const opsSpec = (method: string, p: string, qs: URLSearchParams): OpsSpec | null => {
     const none = () => null;
@@ -3554,7 +3967,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           return { ok: true, staff: staffRow(x), setup_code: formatOneTimeCode(c.code), expires_at: c.expires_at };
         },
       };
-    const sm = /^\/v1\/ops\/staff\/(stf_[A-Za-z0-9_-]{16})\/(roles|disable|enable|reset)$/.exec(p);
+    const sm = /^\/v1\/ops\/staff\/(stf_[A-Za-z0-9_-]{16})\/(roles|disable|enable|reset|reset-mfa)$/.exec(p);
     if (method === "POST" && sm) {
       const aid = sm[1]!;
       const act = sm[2]!;
@@ -3586,9 +3999,19 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           x.failed = { count: 0, first_at: null, locked_until: null };
           return { ok: true, staff: staffRow(x) };
         });
+      // V55 G0①：手机丢了、恢复码也没了——由另一位有人员管理权限的人重置；重置后他要重新输入密码并重新绑定
+      if (act === "reset-mfa")
+        return ws((x, _b, who) => {
+          if (x.aid === who.operator) throw new CpError(409, "cannot_reset_self", "不能重置自己的两步验证：请另一位系统管理员操作（还有恢复码的，用恢复码登录后在“我的 → 安全”换手机）");
+          if (!x.second_factor && !x.second_factor_pending) throw new CpError(409, "mfa_not_enrolled", "他还没有绑定两步验证");
+          x.second_factor = null;
+          x.second_factor_pending = null;
+          const n = revokeSessions((y) => y.aid === x.aid, "mfa_reset");
+          addAlert({ kind: "anomaly", level: "warn", tid: null, aid: null, provider: null, pct: null, message: `${x.name}（${x.email}）的两步验证已由${staff.get(who.operator)?.name ?? who.operator}重置，下次登录要重新绑定；不是本人要求的请立即停用这个账号` });
+          return { ok: true, sessions_revoked: n, staff: staffRow(x) };
+        });
       return ws((x, b, who) => {
         if (x.aid === who.operator) throw new CpError(409, "cannot_reset_self", "不能重置自己：请另一位系统管理员操作（自己改密码在“我的 → 安全”）");
-        // 第 53 批起没有两步验证：旧控制台带来的 reset_mfa 忽略
         x.failed = { count: 0, first_at: null, locked_until: null };
         const n = revokeSessions((y) => y.aid === x.aid, "staff_reset");
         const c = issueAccountCode(x, x.pw ? "reset" : "setup", 24 * 3600_000, who.operator);
@@ -4276,6 +4699,16 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           if (a !== a0) accountAudit(a0, "account.reset_code", who);
           return { ok: true, reset_code: formatOneTimeCode(c.code), expires_at: c.expires_at, purpose: a.pw ? "reset" : "setup", ...(a !== a0 ? { person: a.aid } : {}) };
         }, "account.support"), danger: true };
+      // V55 G0①：团队里没有另一位管理员可以重置时，由客服核验身份后重置（复核 + 审计 + 通知本所管理员）
+      if (sub === "reset-mfa")
+        return { ...w("account.mfa_reset", (a0, _b, who) => {
+          const pr = primaryOf(a0);
+          if (!pr.second_factor && !pr.second_factor_pending) throw new CpError(409, "mfa_not_enrolled", "他还没有绑定两步验证");
+          const others = otherAdmins(a0);
+          if (others.length) throw new CpError(409, "team_admin_available", `这个团队还有别的管理员（${others.map((y) => y.name).join("、")}）：请由他们在“成员”里重置`);
+          accountAudit(a0, "account.mfa_reset", who);
+          return { ok: true, sessions_revoked: resetMemberMfa(a0, "中软客服"), account: accountRow(a0) };
+        }, "account.support"), danger: true };
       if (sub === "sessions/revoke")
         return w("account.sessions_revoke", (a, _b, who) => {
           const n = revokeSessions((x) => x.aid === a.aid, "ops_revoked");
@@ -4332,11 +4765,15 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         },
         "route.read",
       );
+    // ─── V55 G1a：上游变更复核 ───
+    if (method === "GET" && p === "/v1/ops/routing/changes") return read("routing.changes", () => ({ review: upstreamReview, changes: routeChanges.slice(0, 100).map(routeChangeView) }), "route.read");
+    const rcx = /^\/v1\/ops\/routing\/changes\/(rch_[A-Za-z0-9_-]{16})\/(approve|reject|withdraw)$/.exec(p);
+    if (method === "POST" && rcx) return { perm: "route.manage", action: `routing.change_${rcx[2]}`, tid: none, target: () => rcx[1]!, run: (_b, who) => decideRouteChange(rcx[1]!, rcx[2] as "approve" | "reject" | "withdraw", who) };
     const rp = /^\/v1\/ops\/routing\/providers\/([a-z][a-z0-9-]{1,31})(\/probe)?$/.exec(p);
     if (rp) {
       const id = rp[1]!;
-      if (method === "PUT" && !rp[2]) return { perm: "route.manage", action: "routing.provider_upsert", tid: none, target: () => id, run: (b, who) => ({ ok: true, created: upsertProvider(routing, id, b, now(), who.operator, routingKeyId), routing: routingView(routing, routingKeyId) }) };
-      if (method === "DELETE" && !rp[2]) return { perm: "route.manage", action: "routing.provider_delete", tid: none, target: () => id, run: (_b, who) => (deleteProvider(routing, id, now(), who.operator), { ok: true, routing: routingView(routing, routingKeyId) }) };
+      if (method === "PUT" && !rp[2]) return { perm: "route.manage", action: "routing.provider_upsert", tid: none, target: () => id, run: (b, who) => submitRouteChange("provider", "upsert", id, b, who) };
+      if (method === "DELETE" && !rp[2]) return { perm: "route.manage", action: "routing.provider_delete", tid: none, target: () => id, run: (_b, who) => submitRouteChange("provider", "delete", id, {}, who) };
       if (method === "POST" && rp[2]) return { perm: "route.manage", danger: false, action: "routing.probe", tid: none, target: () => id, run: () => ({ ok: true, probe_requested_at: requestProbe(routing, id, now()) }) };
       return null;
     }
@@ -4348,8 +4785,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       } catch {
         alias = "";
       }
-      if (method === "PUT") return { perm: "route.manage", action: "routing.model_upsert", tid: none, target: () => alias, run: (b, who) => ({ ok: true, created: upsertModel(routing, alias, b, now(), who.operator), routing: routingView(routing, routingKeyId) }) };
-      if (method === "DELETE") return { perm: "route.manage", action: "routing.model_delete", tid: none, target: () => alias, run: (_b, who) => (deleteModel(routing, alias, now(), who.operator), { ok: true, routing: routingView(routing, routingKeyId) }) };
+      if (method === "PUT") return { perm: "route.manage", action: "routing.model_upsert", tid: none, target: () => alias, run: (b, who) => submitRouteChange("model", "upsert", alias, b, who) };
+      if (method === "DELETE") return { perm: "route.manage", action: "routing.model_delete", tid: none, target: () => alias, run: (_b, who) => submitRouteChange("model", "delete", alias, {}, who) };
       return null;
     }
     /** 第 56 批（D-222）：新价目不能让在用的金额套餐失去售价（否则这些律所的调用全部被拒）；要撤价先把套餐改回 token 单位或限定可用模型。 */
@@ -5184,7 +5621,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     return { s: x, a: null, st };
   };
-  const staffRow = (x: StaffRecord) => ({ ...staffView(x), locked: locked(x, now()) > 0, sessions_active: liveSessionsOf(x.aid).length });
+  const staffRow = (x: StaffRecord) => ({ ...staffView(x, consoleMfa), locked: locked(x, now()) > 0, sessions_active: liveSessionsOf(x.aid).length });
   const activeSysadmins = (exceptAid?: string) => [...staff.values()].filter((x) => x.status === "active" && x.roles.includes("sysadmin") && x.aid !== exceptAid);
   const newStaffRecord = (x: { email: string; name: string; roles: PlatformRole[]; by: string; pw?: ReturnType<typeof hashPassword> | null }): StaffRecord => {
     const rec: StaffRecord = { aid: newId("stf"), email: x.email, name: x.name.trim(), roles: [...x.roles], status: "active", disabled_reason: null, pw: x.pw ?? null, pw_changed_at: x.pw ? iso() : null, created_at: iso(), created_by: x.by, last_login_at: null, failed: { count: 0, first_at: null, locked_until: null } };
@@ -5197,17 +5634,17 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (!x) throw new CpError(404, "staff_unknown", "没有这位平台人员");
     return x;
   };
-  const staffSessionView = (x: SessionRecord, cur: string | null) => ({ ...sessionView(x, cur), reauth_until: x.reauth_until ?? null });
+  const staffSessionView = (x: SessionRecord, cur: string | null) => ({ ...sessionView(x, cur), reauth_until: x.reauth_until ?? null, restricted: ((st) => (st ? staffRestriction(x, st) : null))(staff.get(x.aid)) });
   const staffAuthResult = (st: StaffRecord, token: string, x: SessionRecord) => ({
     ok: true,
     kind: "staff" as const,
     session_token: token,
-    session: { sid: x.sid, kind: x.kind, idle_expires_at: x.idle_expires_at },
-    account: staffView(st),
+    session: { sid: x.sid, kind: x.kind, idle_expires_at: x.idle_expires_at, restricted: staffRestriction(x, st) },
+    account: staffView(st, consoleMfa),
   });
   /**
-   * 平台人员登录（第 53 批 D-218）：邮箱 + 密码正确即发会话——不再有两步验证、受限会话，也不按来源 IP 限制；
-   * 仍有：按来源每分钟限流（authRoute）、10 次错 / 15 分钟锁 15 分钟、停用即拒、只许网页、访问审计写不进去即不发会话。
+   * 平台人员登录：邮箱 + 密码正确即发会话，但没过第二因素的会话受限（V55 G0①：只能验证 / 绑定、看本人、退出）；不按来源 IP 限制（D-218）。
+   * 另有：按来源每分钟限流（authRoute）、10 次错 / 15 分钟锁 15 分钟、停用即拒、只许网页、访问审计写不进去即不发会话。
    */
   const staffLogin = (res: ServerResponse, st: StaffRecord, b: Record<string, unknown>, src: string) => {
     const lk = locked(st, now());
@@ -5253,7 +5690,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const { s, st } = cur;
     const perms = permsOf(st.roles);
     const who: StaffWho = { operator: st.aid, email: st.email, perms, sid: s.sid };
-    if (method === "GET" && p === "/v1/ops/me") return send(res, 200, { ok: true, kind: "staff", account: staffView(st), session: staffSessionView(s, s.sid) });
+    denyRestricted(staffRestriction(s, st));
+    if (method === "GET" && p === "/v1/ops/me") return send(res, 200, { ok: true, kind: "staff", account: staffView(st, consoleMfa), session: staffSessionView(s, s.sid) });
     const spec = opsSpec(method, p, new URLSearchParams(qi < 0 ? "" : path.slice(qi + 1)));
     if (!spec) throw new CpError(404, "not_found", "没有这条路由");
     // 第 75 批（A2）：系统管理员持有全部权限，“开通租户 ⟂ 发开通码”的职责分离对他不再由角色表保证——这两类写操作改为一律要复核，访问审计标 sod
@@ -5315,6 +5753,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 同上
     }
     if (out && typeof out === "object" && "__csv" in (out as object)) return sendCsv(res, out as CsvOut);
+    if (out && typeof out === "object" && "__status" in (out as object)) {
+      const { __status, ...rest } = out as { __status: number };
+      return send(res, __status, rest);
+    }
     send(res, 200, out);
   };
   const sendCsv = (res: ServerResponse, c: CsvOut) => {
@@ -5327,6 +5769,15 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const authErr = (e: unknown): never => {
     if (e instanceof AuthError) throw new CpError(e.status, e.code, e.message, e.extra);
     throw e;
+  };
+  /** 被拒的尝试（动态码输错等）也进本所操作记录，与其他被拒记录同一限速（不让人撑大流水）。 */
+  const appendRejected = (a: AccountRecord, action: string, result: string): void => {
+    const e = { tid: a.tid, actor: { kind: "account" as const, id: a.aid }, action, target: a.aid };
+    try {
+      if (rejectedAllowed(e)) auditLog.append({ ...e, result }, iso());
+    } catch {
+      // 记不进去不改变“已拒绝”
+    }
   };
   const accountMark = (res: ServerResponse, a: AccountRecord, action: string) => auditCtx.set(res, { entry: { tid: a.tid, actor: { kind: "account", id: a.aid }, action, target: a.aid }, written: false });
   /** 客户端最低版本（契约 §2.5）：桌面客户端带的版本低于它 → 426；网页与没报版本的不拦。 */
@@ -5348,12 +5799,15 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       staffAccessQuiet(st, `staff.${p.slice("/v1/auth/".length).replace(/\//g, "_")}`, `rejected:${code}`, s.sid);
       throw new CpError(401, code, message);
     };
-    if (method === "GET" && p === "/v1/auth/me") return send(res, 200, { ok: true, kind: "staff", account: staffView(st), session: staffSessionView(s, s.sid), sessions: liveSessionsOf(st.aid).map((x) => staffSessionView(x, s.sid)) });
+    const restricted = staffRestriction(s, st);
+    if (method === "GET" && p === "/v1/auth/me")
+      return send(res, 200, { ok: true, kind: "staff", account: staffView(st, consoleMfa), session: staffSessionView(s, s.sid), sessions: restricted ? [] : liveSessionsOf(st.aid).map((x) => staffSessionView(x, s.sid)), mfa: factorView(st, consoleMfa === "required") });
     if (method === "POST" && p === "/v1/auth/logout") {
       revokeSessions((x) => x.sid === s.sid, "logout");
       staffAccessQuiet(st, "staff.logout", "ok", s.sid);
       return send(res, 200, { ok: true });
     }
+    denyRestricted(restricted);
     if (method === "POST" && p === "/v1/auth/password") {
       const b = parseJson(raw);
       if (!pwOk(b.current)) failed("auth_invalid", "当前密码不正确");
@@ -5375,6 +5829,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (method === "POST" && p === "/v1/auth/reauth") {
       const b = parseJson(raw);
       if (!pwOk(b.password)) failed("reauth_invalid", "密码不正确");
+      if (consoleMfa === "required" && st.second_factor) secondFactorOrThrow(st, b.code, s, (code) => staffAccessQuiet(st, "staff.reauth", `rejected:${code}`, s.sid));
       st.failed = { count: 0, first_at: null, locked_until: null };
       s.reauth_until = iso(now() + REAUTH_MS);
       staffAccessQuiet(st, "staff.reauth", "ok", s.sid);
@@ -5382,6 +5837,85 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     if (/^\/v1\/auth\/devices\//.test(p)) throw new CpError(403, "member_only", "平台人员账号没有电脑可解绑");
     if (p === "/v1/auth/phone") throw new CpError(403, "member_only", "平台人员账号没有手机号可绑定");
+    throw new CpError(404, "not_found", "没有这条路由");
+  };
+  /**
+   * V55 G0①：核对第二因素，不对就抛（先写盘：失败次数与作废的登录不能被出错回滚撤掉）。两层限制：这次登录错满 5 次作废、要重新输密码；
+   * 这个人 15 分钟内累计错 10 次锁 15 分钟（与密码的失败计数分开——密码输对不清它）。
+   */
+  const secondFactorOrThrow = (h: FactorHolder, code: unknown, s: SessionRecord, onReject: (code: string) => void, totpOnly = false): "totp" | "recovery" => {
+    const f = h.second_factor;
+    if (!f) throw new CpError(409, "mfa_not_enrolled", "还没有绑定两步验证");
+    const lk = locked(f, now());
+    if (lk) {
+      onReject("mfa_locked");
+      throw new CpError(423, "mfa_locked", `动态码错误次数过多，请 ${Math.ceil(lk / 60)} 分钟后再试`, { retry_after_s: lk });
+    }
+    const how = checkSecondFactor(h, mfaKeys, code, now(), totpOnly);
+    if (how) {
+      s.mfa_tries = 0;
+      return how;
+    }
+    s.mfa_tries = (s.mfa_tries ?? 0) + 1;
+    const left = MFA_SESSION_TRIES - s.mfa_tries;
+    if (left <= 0) revokeSessions((x) => x.sid === s.sid, "mfa_failed");
+    persistNow();
+    onReject("mfa_code_invalid");
+    if (left <= 0) throw new CpError(401, "mfa_session_ended", "动态码连续输错 5 次，这次登录已作废：请重新输入密码登录");
+    throw new CpError(401, "mfa_code_invalid", `动态码不正确：请输入手机上当前显示的 6 位数字（刚用过的要等下一个），还可以试 ${left} 次`, { attempts_left: left });
+  };
+  /** /v1/auth/mfa/*（网页会话；平台人员与团队管理员共用）：验证、绑定、换恢复码。 */
+  const mfaRoute = (res: ServerResponse, method: string, p: string, raw: string, cur: { s: SessionRecord; a: AccountRecord | null; st: StaffRecord | null }): void => {
+    const { s, st } = cur;
+    const h: FactorHolder = st ?? primaryOf(cur.a!);
+    const needed = st ? consoleMfa === "required" : memberMfaNeeded(cur.a!);
+    if (s.kind !== "web" || !needed) throw new CpError(403, "mfa_not_needed", "只有平台人员和团队管理员登录网页控制台需要两步验证");
+    const note = (action: string, result: string): void => {
+      if (st) staffAccessQuiet(st, `staff.${action}`, result, s.sid);
+      else if (result === "ok") accountMark(res, cur.a!, `account.${action}`);
+      else appendRejected(cur.a!, `account.${action}`, result);
+    };
+    const b = method === "POST" ? parseJson(raw) : {};
+    const passed = (): void => {
+      s.mfa_at = iso();
+      // 刚用密码（或短信码）加动态码证明过是本人：同时算复核过
+      s.reauth_until = iso(now() + REAUTH_MS);
+    };
+    if (method === "POST" && p === "/v1/auth/mfa/verify") {
+      const how = secondFactorOrThrow(h, b.code, s, (c) => note("mfa_verify", `rejected:${c}`));
+      passed();
+      note(how === "recovery" ? "mfa_recovery_used" : "mfa_verify", "ok");
+      return send(res, 200, { ok: true, method: how, mfa: factorView(h, true) });
+    }
+    // 已绑定的要先过验证并在 10 分钟内复核过，才能换手机或换恢复码
+    if (h.second_factor) {
+      denyRestricted(mfaRestriction(s, h, true));
+      if (!(s.reauth_until && Date.parse(s.reauth_until) > now())) throw new CpError(401, "reauth_required", "请先重新确认身份");
+    }
+    if (method === "POST" && p === "/v1/auth/mfa/totp/setup") {
+      const secret = beginEnroll(h, mfaKeys, now());
+      const who = st ? st.email : (viewOf(cur.a!).email ?? phoneOfPerson(cur.a!)?.masked ?? cur.a!.name);
+      return send(res, 200, { ok: true, secret, otpauth_uri: otpauthUri(secret, who), expires_at: iso(now() + MFA_PENDING_MS) });
+    }
+    if (method === "POST" && p === "/v1/auth/mfa/totp/enable") {
+      const again = !!h.second_factor;
+      const r = finishEnroll(h, mfaKeys, b.code, now());
+      if (r === "setup_required") throw new CpError(409, "mfa_setup_required", "绑定二维码已过期（15 分钟内有效）：请重新生成");
+      if (r === "invalid") throw new CpError(401, "mfa_code_invalid", "动态码不正确：请核对手机时间，输入当前显示的 6 位数字");
+      passed();
+      // 换了第二因素：这个人别处的网页登录一律作废
+      const ids = st ? new Set([st.aid]) : personAids(cur.a!);
+      revokeSessions((x) => ids.has(x.aid) && x.kind === "web" && x.sid !== s.sid, "mfa_changed");
+      note(again ? "mfa_replace" : "mfa_enable", "ok");
+      if (!st) noteMfa(cur.a!, `${cur.a!.name}${again ? "更换了" : "绑定了"}两步验证`, `时间 ${new Date(now() + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ")}。不是他本人操作的，请立即停用他的账号。`);
+      return send(res, 200, { ok: true, recovery_codes: r.codes.map(formatOneTimeCode), mfa: factorView(h, true) });
+    }
+    if (method === "POST" && p === "/v1/auth/mfa/recovery") {
+      if (!h.second_factor) throw new CpError(409, "mfa_not_enrolled", "还没有绑定两步验证");
+      const codes = renewRecovery(h, mfaKeys);
+      note("mfa_recovery_renew", "ok");
+      return send(res, 200, { ok: true, recovery_codes: codes.map(formatOneTimeCode), mfa: factorView(h, true) });
+    }
     throw new CpError(404, "not_found", "没有这条路由");
   };
   const authRoute = async (req: IncomingMessage, res: ServerResponse, method: string, path: string, p: string, raw: string): Promise<void> => {
@@ -5794,8 +6328,6 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       accountMark(res, a as AccountRecord, hit.purpose === "setup" ? "account.password_setup" : "account.password_reset");
       return send(res, 200, { ok: true });
     }
-    // 第 53 批（D-218）取消平台人员两步验证：旧控制台的二次验证、绑定、解绑接口一律 410（不要求会话，免得旧页面卡在验证步）
-    if (p.startsWith("/v1/auth/mfa/")) throw new CpError(410, "mfa_removed", "两步验证已取消：用邮箱和密码登录即可");
     // 以下要求会话（成员账号或平台人员）
     let cur: ReturnType<typeof anySession>;
     try {
@@ -5803,18 +6335,31 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     } catch (e) {
       return authErr(e);
     }
+    if (p.startsWith("/v1/auth/mfa/")) return mfaRoute(res, method, p, raw, cur);
     if (cur.st) return staffAuthRoute(res, method, p, raw, cur.s, cur.st);
     const s = cur.s;
     const a = cur.a!;
     // 第 72 批：凭证（密码、手机号）在主账号（人）上；会话账号 a 是当前工作空间
     const pa = primaryOf(a);
+    // V55 G0①：没过第二因素的管理员网页登录，只能看本人（不含律所与电脑）、换工作空间、退出
+    const restricted = memberRestriction(s, a);
+    if (restricted) {
+      if (method === "GET" && p === "/v1/auth/me") return send(res, 200, { ok: true, kind: "member", account: { aid: a.aid, name: a.name }, session: { ...sessionView(s, s.sid), restricted }, mfa: factorView(pa, true) });
+      if (!(p === "/v1/auth/logout" || p === "/v1/auth/workspaces" || p === "/v1/auth/workspaces/switch")) denyRestricted(restricted);
+    }
     if (method === "POST" && p === "/v1/auth/reauth") {
       const b = parseJson(raw);
-      if (!verifyPassword(b.password, pa.pw)) {
+      const factor = s.kind === "web" && memberMfaNeeded(a) && !!pa.second_factor;
+      const lk = locked(pa, now());
+      if (lk) throw new CpError(423, "account_locked", `密码错误次数过多，请 ${Math.ceil(lk / 60)} 分钟后再试`, { retry_after_s: lk });
+      if (!factor && !pa.pw) throw new CpError(409, "password_not_set", "你还没有设置登录密码：请先在登录页用“忘记密码”设置一个，再做这项操作");
+      // 用手机号验证码登录、从没设过密码的管理员：只核动态码
+      if (!(factor && !pa.pw) && !verifyPassword(b.password, pa.pw)) {
         noteFailure(pa, now());
         persistNow();
         throw new CpError(401, "reauth_invalid", "密码不正确");
       }
+      if (factor) secondFactorOrThrow(pa, b.code, s, (c) => appendRejected(a, "account.reauth", `rejected:${c}`));
       s.reauth_until = iso(now() + REAUTH_MS);
       return send(res, 200, { ok: true, reauth_until: s.reauth_until });
     }
@@ -5828,7 +6373,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         kind: "member",
         firm: { tid: t.tid, slug: t.tid.slice(4), name: t.name ?? t.tid.slice(4), role: a.role },
         account: { ...viewOf(a), device_limit: deviceLimitOf(a) },
-        session: sessionView(s, s.sid),
+        session: { ...sessionView(s, s.sid), restricted: null, reauth_until: s.reauth_until ?? null },
+        mfa: s.kind === "web" ? { ...factorView(pa, memberMfaNeeded(a)), has_password: pa.pw !== null } : null,
+        // V55 G0⑦：成员编号、是不是风控（控制台据此给“风控与审计”）与未读通知数
+        member_uid: uidOfAccount(a),
+        risk: gov.isRisk(t, uidOfAccount(a)),
+        notices_unread: gov.noticesFor(t, uidOfAccount(a)).unread,
         onboarding: dev && !dev.revoked_at ? { state: "ready", tid: t.tid, device_id: dev.cert.deviceId, ...guideOf(a) } : null,
         // 第 72 批（契约 §2.1、§4、§7）：人、当前工作空间、全部工作空间；这台电脑证书的签发者（firm_root / account_ca）
         ...workspaceFields(a),
@@ -5859,7 +6409,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const x = typeof b.aid === "string" ? accounts.get(b.aid) : undefined;
       // 不区分“不存在”与“不是你的”
       if (!x || !samePerson(x, a) || x.status !== "active" || !tenants.has(x.tid)) throw new CpError(404, "workspace_not_found", "没有这个工作空间");
-      const out = enterWorkspace(req, x, s.kind, dev, b.client);
+      const out = enterWorkspace(req, x, s.kind, dev, b.client, s);
       auditCtx.set(res, { entry: { tid: x.tid, actor: { kind: "account", id: pa.aid }, action: "account.workspace_switch", target: x.aid }, written: false });
       return send(res, 200, out);
     }
@@ -6010,6 +6560,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         }
         checkRoom();
         if (!t.account_device_ca) t.account_device_ca = { ...ca, since: iso(at) };
+        if (previousCert.signPublicKeyPem !== signPub) gov.noteOldKey(t, { device_id: deviceId, uid: previousCert.memberId, sign_pub: previousCert.signPublicKeyPem });
         t.devices.set(deviceId, { ...existing, cert, min_credential_iat: credentialCutoff(existing) });
         t.directoryVersion += 1;
         bindSession(s, deviceId);
@@ -6093,6 +6644,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 这家律所认的账号设备签发钥（首次自动登记时记下；之后 /v1/devices/register 按它验 account_ca 证书）
       if (!t.account_device_ca) t.account_device_ca = { kid: ca.kid, public_key_pem: ca.public_key_pem, since: iso(at) };
       const c = clientInfo(b.client);
+      gov.deviceAdded(t, { deviceId, uid: cert.memberId, issuer: "account_ca" });
       t.devices.set(deviceId, { cert, registered_at: iso(at), revoked_at: null, client_version: c.version && CLIENT_VERSION_RE.test(c.version) ? c.version : "legacy", client_seen_on: dayOf(at) });
       t.directoryVersion += 1;
       feedVersion += 1;
@@ -6188,7 +6740,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 74 批（v1.9.0，D-313）：features 追加 departed_members（签名设备目录与网关订阅带离开团队的成员）
     if (method === "GET" && p === "/v1/meta") {
       const pol = registrationPolicy();
-      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), ...(deviceRecoveryCa() ? ["device_credential_recovery"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
+      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["member_chain", "purpose_tag", "console_mfa", "firm_governance", "risk_role", "matter_confirmations", "executed_confirmations", "escrow_uses", "device_receipts", "join_check", "usage_stats_switch", "firm_records", "audit_heads", "offboard", "office_members", "ai_block", "label_log", "removal_reports", "usage_matters", "sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), ...(deviceRecoveryCa() ? ["device_credential_recovery"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
     }
     if (p.startsWith("/v1/me/") || p.startsWith("/v1/firm/") || p === "/v1/workspace/upgrade" || p.startsWith("/v1/team/") || p.startsWith("/v1/teams/")) return memberRoute(req, res, method, path, p, url, raw);
 
@@ -6289,6 +6841,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         addAlert({ kind: "device_flag", level: "warn", tid: t.tid, aid: me!.a.aid, provider: null, pct: null, message: `${emailOf(me!.a) ?? me!.a.name} 在电脑 ${cert.deviceId} 上重新验证后，云端登记的这台电脑的密钥已换成这台电脑的；不是本人操作请立即修改密码并联系客服` });
       }
       const changed = !existing || existing.cert.signature !== cert.signature;
+      // V55 G0⑧：新进目录的电脑、换成律所根签的证书——通知风控与任命他的人、设备归属的本人；换过的旧公钥留底（中继核它当时写的成员事件）
+      if (keyChanged) gov.noteOldKey(t, { device_id: cert.deviceId, uid: existing!.cert.memberId, sign_pub: existing!.cert.signPublicKeyPem });
+      if (!existing || keyChanged || certIssuerOf(existing.cert) !== certIssuerOf(cert)) {
+        const how = [...t.joinRequests.values()].find((j) => j.device_id === cert.deviceId && j.status === "approved" && j.cert?.signature === cert.signature)?.verified_how;
+        gov.deviceAdded(t, { deviceId: cert.deviceId, uid: cert.memberId, issuer: certIssuerOf(cert), how: how === undefined ? (existing ? null : "没有填写") : HOW_TEXT[how] });
+      }
       if (changed) {
         t.devices.set(cert.deviceId, existing ? { ...existing, cert, ...(keyChanged ? { min_credential_iat: credentialCutoff(existing) } : {}) } : { cert, registered_at: iso(), revoked_at: null });
         t.directoryVersion += 1;
@@ -6462,7 +7020,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 第 76 批：账号申请里的成员已移出 / 停用或角色已改 → 不会再被批准，告诉那台电脑别再等
       const dead = jr.status === "pending" && (accountJoinState(t, jr) ?? "ok") !== "ok";
       const status = expired || dead || jr.status === "withdrawn" ? "rejected" : jr.status;
-      return sendRaw(res, 200, { ok: true, status, ...(status === "approved" ? { cert: jr.cert, root_public_key_pem: t.root_public_key_pem, firm_bundle: jr.firm_bundle, admin_mac: jr.admin_mac } : {}) });
+      return sendRaw(res, 200, { ok: true, status, ...(jr.decided_by === "check_code" ? { reason: "check_code_locked" } : {}), ...(status === "approved" ? { cert: jr.cert, root_public_key_pem: t.root_public_key_pem, firm_bundle: jr.firm_bundle, admin_mac: jr.admin_mac } : {}) });
     }
     // 成员撤回自己的待批准申请（复核 A-09：“重新输入”时让控制面也放下，不必等 7 天）
     const rjw = /^\/v1\/join-requests\/([A-Za-z0-9_-]{1,64})\/withdraw$/.exec(p);
@@ -6483,6 +7041,37 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (method === "GET" && p === "/v1/feed/gateway") {
       requireService(req);
       return send(res, 200, await seal("kwl-gateway-feed", feedBody()));
+    }
+    // ─── V55：中继报告“按确认删除了”、运营在中继上动手前先来问（服务间凭据） ───
+    if (method === "POST" && p === "/v1/feed/relay-events") {
+      requireService(req);
+      const evs = parseJson(raw).events;
+      if (!Array.isArray(evs) || evs.length < 1 || evs.length > 100 || !evs.every(isRelayDeletedEvent)) throw new CpError(400, "record_invalid", "上报内容不合法");
+      let recorded = 0;
+      for (const e of evs) {
+        // 已不在册的租户、对不上的确认编号：照样算收到（重发也不会有结果）
+        const t = tenants.get(e.tid);
+        if (!t || !gov.noteDeleted(t, e)) continue;
+        recorded += 1;
+        audit({ tid: t.tid, actor: { kind: "service", id: "relay" }, action: "matter.delete_executed", target: e.matter_id, result: "ok" });
+      }
+      return send(res, 200, { ok: true, recorded });
+    }
+    if (method === "POST" && p === "/v1/relay-ops/authorize") {
+      requireService(req);
+      const q = parseJson(raw);
+      if (!isRelayOpAsk(q)) throw new CpError(400, "relay_op_invalid", "请求不合法");
+      const t = tenants.get(q.tid);
+      if (!t) {
+        // 控制面已没有这家：只许清掉它留在中继上的整份数据
+        if (q.op === "tenant_purge") return send(res, 200, { ok: true, confirmation_id: null });
+        throw new CpError(404, "tenant_unknown", "控制面没有这家律所");
+      }
+      // 整体删除 = 退约后清数据：订阅没终止的不许（否则它就是绕过按事项确认的一条路）
+      if (q.op === "tenant_purge" && tenantStatus(t) !== "terminated") throw new CpError(409, "tenant_active", "这家律所的订阅还没有终止，不能整体删除它的加密副本");
+      const x = gov.authorizeRelayOp(t, q);
+      if (!x.duplicate) audit({ tid: t.tid, actor: { kind: "ops", id: q.operator }, action: `relay.${q.op}`, target: q.matter_id ?? t.tid, result: "ok" });
+      return send(res, 200, { ok: true, confirmation_id: x.request?.id ?? null, ...(x.duplicate ? { duplicate: true } : {}) });
     }
     // ─── API 路由订阅与健康上报（第 44 批；服务间凭据） ───
     if (method === "GET" && p === "/v1/feed/routing") {
@@ -6520,6 +7109,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const office = est.kind === "office";
       if (research && !researchOf(t).enabled) throw new CpError(403, "research_disabled", "本所还没有开通专业数据库检索（请联系管理员在云端控制台开通）");
       if (office && !officeOf(t).enabled) throw new CpError(403, "office_disabled", "本所还没有开通通用办公（请联系管理员在云端控制台开通）");
+      // V55 G1a：按人开通——管理员只开给了一部分成员
+      if (office && !gov.officeFor(t, seat.uid)) throw new CpError(403, "office_not_allowed", "管理员没有给你开通通用办公：请联系本所管理员");
       if (!research && !office && allowed && typeof est.alias === "string" && !allowed.includes(est.alias)) throw new CpError(403, "model_not_allowed", "本所套餐不含这个模型");
       let l: ReturnType<typeof leaseQuota>;
       try {
@@ -6586,6 +7177,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (e instanceof ActivityInvalid) throw new CpError(400, "activity_invalid", e.message);
         throw e;
       }
+      // V55 G0④：管理员关掉了使用统计——一条都不留。旧客户端把 dropped 当已处理，不会一直重发
+      if (gov.statsOff(t)) return send(res, 200, { accepted: [], duplicate: [], dropped: evs.map((e) => ({ id: e.id, reason: "disabled" })), server_time: iso(), disabled: true });
       const recv = now();
       const signed = Number(req.headers["x-kwl-ts"]);
       const recvDay = dayOf(recv);
@@ -6765,7 +7358,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       } catch {
         planModels = (plan.models ?? routing.models.filter((m) => m.enabled).map((m) => m.alias)).map((alias) => modelLabel(alias));
       }
-      return send(res, 200, await seal("kwl-quota-view", { tid: t.tid, issued_at: iso(), plan: { id: plan.id, label: plan.label, note: plan.note, period: plan.period, burst: plan.burst, models: planModels, valid_until: t.subscription_until ?? null }, account: me ? { aid: me.aid, email: me.email, name: me.name } : null, accounts_required: t.accounts_required === true, ...view, models, own_recent: ownRecent, personal, own_models: ownModels, ratio_basis: "personal", research: { sources: researchOf(t).enabled ? researchOf(t).sources : [], prodb: prodbAllowedOf(t), office: officeOf(t).enabled } }));
+      return send(res, 200, await seal("kwl-quota-view", { tid: t.tid, issued_at: iso(), plan: { id: plan.id, label: plan.label, note: plan.note, period: plan.period, burst: plan.burst, models: planModels, valid_until: t.subscription_until ?? null }, account: me ? { aid: me.aid, email: me.email, name: me.name } : null, accounts_required: t.accounts_required === true, ...view, models, own_recent: ownRecent, personal, own_models: ownModels, ratio_basis: "personal", research: { sources: researchOf(t).enabled ? researchOf(t).sources : [], prodb: prodbAllowedOf(t), office: gov.officeFor(t, dev.cert.memberId) } }));
     }
     // ─── 第 66 批（V40）：本人用量明细翻页（设备签名，同 /v1/quota；签名信封 kwl-usage-page）：before = 只要这一时刻之前的行，至多 100 条；
     // 只给本人的行（uid = 证书成员），字段同 own_recent（不含请求内容）；往前最多 180 天（账本保留期内）
@@ -6823,7 +7416,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     // ─── 中软侧操作记录（S14 v0）：管理员与合伙人可取本所流水（控制面签名的分页；律所侧另行验链） ───
     if (method === "GET" && p === "/v1/audit") {
-      requireRevoker(t, dev);
+      if (!(gov.isRisk(t, dev.cert.memberId) && certIssuerOf(dev.cert) === "firm_root")) requireRevoker(t, dev);
       const after = Number(url.searchParams.get("after") ?? "0");
       const limit = Number(url.searchParams.get("limit") ?? "500");
       if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new CpError(400, "audit_range_invalid", "分页参数不合法");
@@ -6833,6 +7426,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (method === "GET" && p === "/v1/connectors") {
       return send(res, 200, await seal("kwl-firm-connectors", { tid: t.tid, version: t.connectorsVersion, issued_at: iso(), entries: [...t.connectors.values()] }));
     }
+    const v55 = await governanceDeviceRoute(req, res, method, p, url, raw, t, dev, mark);
+    if (v55) return;
     if (method === "PUT" && p.startsWith("/v1/anon-matters/")) {
       const anon = decodeURIComponent(p.slice("/v1/anon-matters/".length));
       mark("anon_summary.update", /^[A-Za-z0-9_-]{1,64}$/.test(anon) ? anon : null);
@@ -7074,6 +7669,11 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       mark(approve ? "join.approve" : "join.reject", rja[1]!);
       requireAdmin(t, dev);
       const jr = t.joinRequests.get(rja[1]!);
+      // V55 G0⑧：核对码三次不一致的申请已自动拒绝，不能再批
+      if (jr?.decided_by === "check_code") throw new CpError(409, "check_code_locked", "核对码三次不一致，这份申请已自动拒绝：请当面或回拨他登记的电话核实后，让他重新申请");
+      const vh = approve ? parseJson(raw).verified_how : undefined;
+      if (vh !== undefined && !Object.hasOwn(HOW_TEXT, String(vh))) throw new CpError(400, "verified_how_invalid", "核对方式须为 in_person / phone / video / other");
+      if (jr && vh !== undefined) jr.verified_how = vh as keyof typeof HOW_TEXT;
       if (!jr || jr.status !== "pending" || Date.parse(jr.created_at) + 7 * DAY_MS <= now()) throw new CpError(404, "join_unknown", "没有这个待批准的申请");
       // 第 72 批（U-2，D-304）：成员电脑“接收团队共享事项”——只认本所律所根签的新证书（控制面自己签不出来），同编号、同两把公钥、同成员与角色；
       // 批准即把设备记录的证书原位换成它（设备目录随之更新，管理员电脑同步后即可把团队共享事项的密钥包给这台电脑）
@@ -7101,6 +7701,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (!cv.ok || !same) throw new CpError(400, "cert_mismatch", "设备证书与申请不一致或不是本所律所根签发");
         d.cert = cert;
         Object.assign(jr, { status: "approved", decided_at: iso(), decided_by: dev.cert.deviceId, cert });
+        gov.deviceAdded(t, { deviceId: cert.deviceId, uid: cert.memberId, issuer: "firm_root", how: jr.verified_how ? HOW_TEXT[jr.verified_how] : "没有填写" });
         t.directoryVersion += 1;
         feedVersion += 1;
         return send(res, 200, { ok: true, status: jr.status, directory_version: t.directoryVersion });
@@ -7276,6 +7877,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const seatsTo = trial ? Math.max(t.seats, teamTrialSeats()) : t.seats;
     if (seatsTo !== t.seats) viaRoute(() => ops.setPlan(t.tid, { seats: seatsTo }));
     t.kind = "team";
+    gov.edit(t).office_members = [];
     t.personal = false;
     t.member_device_policy = "auto";
     t.name = name;
@@ -7540,6 +8142,257 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     return acc ? acc.name : uid ? uid.replace(`usr_${t.tid.slice(4)}_`, "") : "（未关联成员）";
   };
   const firmRecordView = (t: TenantRecord, r: UsageRow) => ({ at: r.at, request_id: r.request_id, member: memberLabel(t, r.uid), aid: r.aid, alias: r.alias, label: r.alias ? modelLabel(r.alias) : null, tokens_in: r.usage?.input ?? 0, tokens_cached: r.usage?.cached ?? 0, tokens_out: r.usage?.output ?? 0, value_cny: r.value_micro === null ? null : cny(r.value_micro), usage_source: r.usage_source, outcome: r.outcome, partial: r.partial === true, note: billingNote(r) });
+  // ─── V55 G0①：成员（人）的两步验证重置 ───
+  /** 这个人在他是管理员的每个团队里，另外还有没有有效的管理员（全部团队都有才算有）。 */
+  const otherAdmins = (a: AccountRecord): AccountRecord[] => {
+    const teams = workspacesOf(primaryOf(a)).filter((x) => x.role === "admin" && memberActive(x) && ((t) => !!t && kindOf(t) === "team")(tenants.get(x.tid)));
+    // 他在别处也是管理员的：那边的管理员不受这边约束，交客服核验身份
+    if (teams.length !== 1 || teams[0]!.aid !== a.aid) return [];
+    return [...accounts.values()].filter((y) => y.tid === a.tid && y.aid !== a.aid && y.role === "admin" && memberActive(y));
+  };
+  const noteMfa = (a: AccountRecord, title: string, text: string): void => {
+    for (const x of workspacesOf(primaryOf(a))) {
+      const t = tenants.get(x.tid);
+      if (t && kindOf(t) === "team" && (x.role === "admin" || x.aid === a.aid)) gov.notify(t, [...gov.withRole(t, "admin"), uidOfAccount(x)], { kind: "mfa_changed", level: "warn", title, text, refs: { member: uidOfAccount(x) } });
+    }
+  };
+  const resetMemberMfa = (a: AccountRecord, by: string): number => {
+    const pr = primaryOf(a);
+    pr.second_factor = null;
+    pr.second_factor_pending = null;
+    const ids = personAids(a);
+    noteMfa(a, `${a.name}的两步验证已重置`, `由${by}重置。他下次登录网页控制台要重新绑定；不是他本人要求的，请立即停用他的账号。`);
+    return revokeSessions((x) => ids.has(x.aid) && x.kind === "web", "mfa_reset");
+  };
+
+  /** V55：改人、确认风控与删除、离职停用——本次登录 10 分钟内重新确认过身份才行。 */
+  const requireFreshReauth = (s: SessionRecord): void => {
+    if (!(s.reauth_until && Date.parse(s.reauth_until) > now())) throw new CpError(401, "reauth_required", "这是重要操作：请先重新确认身份");
+  };
+  const sendFile = (res: ServerResponse, type: string, filename: string, body: Buffer): void => {
+    res.writeHead(200, { "content-type": type, "content-length": body.length, "cache-control": "no-store", "content-disposition": `attachment; filename="${filename}"` });
+    res.end(body);
+  };
+  /** 导出与读敏感记录也要留痕：先记审计并写盘，再发文件。 */
+  const auditThenPersist = (res: ServerResponse): void => {
+    const ctx = auditCtx.get(res);
+    if (ctx && !ctx.written) {
+      audit({ ...ctx.entry, result: "ok" });
+      ctx.written = true;
+    }
+    persistNow();
+  };
+  const riskView = (t: TenantRecord) => ({
+    risk: gov.risk(t).map((r) => ({ ...r, name: nameOfUid(t, r.uid), appointed_by_name: nameOfUid(t, r.appointed_by), confirmed_by_name: nameOfUid(t, r.confirmed_by) })),
+    proposals: gov.state(t).proposals.slice(0, 20).map((x) => ({ ...x, name: nameOfUid(t, x.uid), proposed_by_name: nameOfUid(t, x.proposed_by), decided_by_name: x.decided_by ? nameOfUid(t, x.decided_by) : null })),
+  });
+  const relayOpView = (t: TenantRecord, x: RelayOpRequest) => ({ ...x, requested_by_name: nameOfUid(t, x.requested_by), decided_by_name: x.decided_by ? nameOfUid(t, x.decided_by) : null });
+  /** 团队月度用量摘要：按成员与匿名事项编号。编号对应本所哪个事项，云端不知道，只能在律所电脑上换算。 */
+  const usageByMatter = (t: TenantRecord, month: string) => {
+    const rows = new Map<string, { uid: string | null; anon_matter: string | null; kind: "matter" | "qa" | "office" | "research" | "other"; requests: number; tokens_in: number; tokens_out: number }>();
+    for (const r of book.scan(`${month}-01`, `${month}-31`, (x) => x.tid === t.tid && x.usage !== null)) {
+      const kind = r.qa ? "qa" : r.alias === "kha-office" ? "office" : r.alias === "kha-research" ? "research" : r.anon ? "matter" : "other";
+      const k = [r.uid ?? "", kind, r.anon ?? ""].join("\u0000");
+      const x = rows.get(k) ?? { uid: r.uid, anon_matter: r.anon ?? null, kind, requests: 0, tokens_in: 0, tokens_out: 0 };
+      x.requests += 1;
+      x.tokens_in += r.usage!.input;
+      x.tokens_out += r.usage!.output;
+      rows.set(k, x);
+    }
+    const all = [...rows.values()].reduce((n, x) => n + x.tokens_in + x.tokens_out, 0);
+    return [...rows.values()].map((x) => ({ ...x, name: memberLabel(t, x.uid), share: ratio(x.tokens_in + x.tokens_out, all) })).sort((x, y) => y.tokens_in + y.tokens_out - x.tokens_in - x.tokens_out);
+  };
+  const USAGE_KIND_TEXT = { matter: "事项任务", qa: "问答", office: "通用办公", research: "专业数据库", other: "没有事项编号的任务" } as const;
+  /** 这台电脑的客户端认不认得成员链（没报版本的按不认得）。 */
+  const chainCapable = (d: DeviceRecord): boolean => !!d.client_version && d.client_version !== "legacy" && compareVersion(d.client_version, CHAIN_CLIENT_VERSION) >= 0;
+
+  /** V55：控制台的本所治理接口（契约 §12）。返回 true = 已应答。 */
+  const governanceFirmRoute = async (_req: IncomingMessage, res: ServerResponse, method: string, p: string, url: URL, raw: string, t: TenantRecord, s: SessionRecord, a: AccountRecord): Promise<boolean> => {
+    const uid = uidOfAccount(a);
+    const mark = (action: string, target: string | null, detail?: Record<string, number>) => auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "account", id: a.aid }, action, target, ...(detail ? { detail } : {}) }, written: false });
+    const risky = gov.isRisk(t, uid);
+    const viewer = a.role === "admin" || a.role === "partner" || risky;
+    const needViewer = (): void => {
+      if (!viewer) throw new CpError(403, "firm_role_required", "只有本所管理员、合伙人和风控可以查看");
+    };
+    const needTeam = (): void => {
+      if (kindOf(t) !== "team") throw new CpError(403, "team_only", "个人工作室没有团队管理功能：升级为团队后可用");
+    };
+    const needAdmin = (): void => {
+      if (a.role !== "admin") throw new CpError(403, "firm_role_required", "只有本所管理员可以做这项操作");
+      needTeam();
+    };
+    const done = (body: unknown): true => {
+      send(res, 200, body);
+      return true;
+    };
+    if (method === "GET" && p === "/v1/firm/governance") {
+      needViewer();
+      gov.sweep(t);
+      const g = gov.state(t);
+      const old = [...t.devices.values()].filter((d) => !d.revoked_at && certIssuerOf(d.cert) === "firm_root" && !chainCapable(d));
+      return done({
+        ok: true,
+        team: kindOf(t) === "team",
+        me: { uid, role: a.role, risk: risky },
+        ...riskView(t),
+        usage_stats: { enabled: !g.usage_stats_off, changed_at: g.usage_stats_off?.at ?? null },
+        retention_default_days: g.retention_days,
+        member_chain: { mode: g.member_chain, client_version: CHAIN_CLIENT_VERSION, old_devices: old.slice(0, 50).map((d) => ({ device_id: d.cert.deviceId, name: d.name ?? null, member: memberLabel(t, d.cert.memberId), version: d.client_version ?? null })), old_count: old.length },
+        office: { enabled: officeOf(t).enabled, members: g.office_members },
+        members: [...accounts.values()].filter((x) => x.tid === t.tid && memberActive(x)).map((x) => ({ aid: x.aid, uid: uidOfAccount(x), name: x.name, role: x.role })),
+        relay_ops: (a.role === "admin" || risky ? g.relay_ops : []).slice(0, 50).map((x) => relayOpView(t, x)),
+        confirmations: (a.role === "admin" || a.role === "partner" || risky ? g.confirmations : []).slice(0, 100).map((c) => confirmationView(t, c)),
+        offboarded: g.offboarded.slice(-50).reverse().map((x) => ({ ...x, name: nameOfUid(t, x.uid) })),
+        audit_head: t.audit_heads?.at(-1) ?? null,
+      });
+    }
+    if (method === "POST" && p === "/v1/firm/risk/proposals") {
+      mark("risk.propose", null);
+      needTeam();
+      requireFreshReauth(s);
+      const x = gov.proposeRisk(t, a, parseJson(raw));
+      mark("risk.propose", x.uid, { appoint: x.action === "appoint" ? 1 : 0 });
+      return done({ ok: true, proposal: x, ...riskView(t) });
+    }
+    const rp = /^\/v1\/firm\/risk\/proposals\/(rsk_[A-Za-z0-9_-]{16})\/(confirm|reject|withdraw)$/.exec(p);
+    if (method === "POST" && rp) {
+      mark(`risk.${rp[2]}`, rp[1]!);
+      needTeam();
+      if (rp[2] === "confirm") requireFreshReauth(s);
+      const x = gov.decideRisk(t, a, rp[1]!, rp[2] as "confirm" | "reject" | "withdraw");
+      mark(`risk.${rp[2]}`, x.uid, { appoint: x.action === "appoint" ? 1 : 0 });
+      return done({ ok: true, proposal: x, ...riskView(t) });
+    }
+    if (method === "GET" && p === "/v1/firm/matter-confirmations") {
+      needViewer();
+      gov.sweep(t);
+      return done({ ok: true, confirmations: gov.state(t).confirmations.slice(0, 200).map((c) => confirmationView(t, c)) });
+    }
+    const mc = /^\/v1\/firm\/matter-confirmations\/(mcf_[A-Za-z0-9_-]{16})\/(confirm|reject)$/.exec(p);
+    if (method === "POST" && mc) {
+      mark(`matter.confirm_${mc[2] === "confirm" ? "approve" : "reject"}`, mc[1]!);
+      requireFreshReauth(s);
+      const c = gov.decideConfirmation(t, uid, mc[1]!, mc[2] as "confirm" | "reject", parseJson(raw));
+      mark(`matter.confirm_${mc[2] === "confirm" ? "approve" : "reject"}`, c.matter_id, { delete: c.action === "delete" ? 1 : 0 });
+      return done({ ok: true, confirmation: confirmationView(t, c) });
+    }
+    // 请中软运营在中继上重置一个事项的副本、或撤销误删：管理员提出，风控确认，运营才能动手
+    if (method === "POST" && p === "/v1/firm/relay-ops") {
+      mark("firm.relay_op_request", null);
+      needAdmin();
+      requireFreshReauth(s);
+      const x = gov.requestRelayOp(t, a, parseJson(raw));
+      mark("firm.relay_op_request", x.request.matter_id, { restore: x.request.what === "restore" ? 1 : 0, duplicate: x.duplicate ? 1 : 0 });
+      return done({ ok: true, request: relayOpView(t, x.request), ...(x.duplicate ? { duplicate: true } : {}) });
+    }
+    const ro = /^\/v1\/firm\/relay-ops\/(rop_[A-Za-z0-9_-]{16})\/(confirm|reject|withdraw)$/.exec(p);
+    if (method === "POST" && ro) {
+      const act = `firm.relay_op_${ro[2] === "confirm" ? "approve" : ro[2]}`;
+      mark(act, ro[1]!);
+      needTeam();
+      if (ro[2] === "confirm") requireFreshReauth(s);
+      const x = gov.decideRelayOp(t, uid, ro[1]!, ro[2] as "confirm" | "reject" | "withdraw", raw ? parseJson(raw) : {});
+      mark(act, x.matter_id, { restore: x.what === "restore" ? 1 : 0 });
+      return done({ ok: true, request: relayOpView(t, x) });
+    }
+    if (method === "PUT" && ["/v1/firm/usage-stats", "/v1/firm/retention", "/v1/firm/member-chain", "/v1/firm/office-members"].includes(p)) {
+      mark(`firm.${p.slice("/v1/firm/".length).replace("-", "_")}`, t.tid);
+      needAdmin();
+      const b = parseJson(raw);
+      const g = gov.edit(t);
+      if (p.endsWith("usage-stats")) {
+        if (typeof b.enabled !== "boolean") throw new CpError(400, "usage_stats_invalid", "enabled 须为 true 或 false");
+        g.usage_stats_off = b.enabled ? null : (g.usage_stats_off ?? { at: iso(), by: uid });
+        mark("firm.usage_stats", t.tid, { enabled: b.enabled ? 1 : 0 });
+        return done({ ok: true, enabled: b.enabled });
+      }
+      if (p.endsWith("retention")) {
+        if (!(b.days === null || (Number.isSafeInteger(b.days) && (b.days as number) >= 365 && (b.days as number) <= 36_500))) throw new CpError(400, "retention_invalid", "保留期须为 365–36500 天，或不设（null）");
+        g.retention_days = b.days as number | null;
+        mark("firm.retention", t.tid, { days: g.retention_days ?? 0 });
+        return done({ ok: true, days: g.retention_days });
+      }
+      if (p.endsWith("member-chain")) {
+        if (b.mode !== "transition" && b.mode !== "required") throw new CpError(400, "member_chain_invalid", "mode 须为 transition 或 required");
+        g.member_chain = b.mode;
+        feedVersion += 1;
+        mark("firm.member_chain", t.tid, { required: b.mode === "required" ? 1 : 0 });
+        return done({ ok: true, mode: b.mode });
+      }
+      // V55 G0②：只按人开通，不再有“全员”——全选也存成名单，之后新加入的成员要另开
+      if (b.members === null) throw new CpError(400, "office_members_required", "通用办公只能按人开通：请逐个选成员");
+      if (!(Array.isArray(b.members) && b.members.length <= 2000 && b.members.every((u: unknown) => typeof u === "string" && !!accountOfMember(t.tid, u)))) throw new CpError(400, "office_members_invalid", "名单里有不是本所成员的编号");
+      const was = g.office_members;
+      g.office_members = [...new Set(b.members as string[])];
+      const active = [...accounts.values()].filter((x) => x.tid === t.tid && memberActive(x)).length;
+      mark("firm.office_members", t.tid, { opened: g.office_members.length, opened_before: was === null ? active : was.length, members: active });
+      return done({ ok: true, members: g.office_members });
+    }
+    if (method === "GET" && p === "/v1/firm/audit/export") {
+      mark("firm.audit_export", t.tid);
+      needViewer();
+      const day = /^\d{4}-\d{2}-\d{2}$/;
+      const from = url.searchParams.get("from") ?? dayOf(now() - 30 * DAY_MS);
+      const to = url.searchParams.get("to") ?? dayOf(now());
+      const format = url.searchParams.get("format") ?? "csv";
+      const fromMs = Date.parse(`${from}T00:00:00+08:00`);
+      const toMs = Date.parse(`${to}T00:00:00+08:00`) + DAY_MS;
+      if (!day.test(from) || !day.test(to) || !Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs || toMs - fromMs > 400 * DAY_MS || (format !== "csv" && format !== "json" && format !== "xlsx")) throw new CpError(400, "export_range_invalid", "日期须为 YYYY-MM-DD、至多 400 天；格式须为 csv、xlsx 或 json");
+      const all: CpAuditRecord[] = [];
+      for (;;) {
+        const page = auditLog.list(t.tid, all.length, 500);
+        all.push(...page);
+        if (page.length < 500) break;
+      }
+      const first = all.findIndex((r) => Date.parse(r.at) >= fromMs);
+      const recs = first < 0 ? [] : all.slice(first).filter((r) => Date.parse(r.at) < toMs);
+      const office = records.list(t.tid, "office", fromMs, toMs);
+      const labels = records.list(t.tid, "labels", fromMs, toMs);
+      mark("firm.audit_export", t.tid, { records: recs.length, office: office.length, labels: labels.length });
+      if (format === "json") {
+        // 每日链头连同信封一起给：离线用 verifyHeadsAgainstRecords(heads, records, tid, start) 即可核对这一段没有被改写
+        const start = recs.length ? { seq: recs[0]!.seq - 1, hash: recs[0]!.prev } : { seq: 0, hash: AUDIT_GENESIS };
+        const heads = await seal("kwl-audit-heads", auditHeadsBody(t));
+        auditThenPersist(res);
+        sendFile(res, "application/json; charset=utf-8", `firm-audit-${from}-${to}.json`, Buffer.from(JSON.stringify({ tid: t.tid, from, to, exported_at: iso(), start, records: recs, heads, office_records: office, label_records: labels }, null, 1)));
+        return true;
+      }
+      const whoIs = (r: CpAuditRecord): string => {
+        if (r.actor.kind === "account") return accounts.get(r.actor.id)?.tid === t.tid ? accounts.get(r.actor.id)!.name : r.actor.id;
+        if (r.actor.kind === "device") return ((d) => (d ? `${memberLabel(t, d.cert.memberId)}的电脑` : r.actor.id))(t.devices.get(r.actor.id));
+        return r.actor.kind === "ops" ? "中软平台人员" : r.actor.id;
+      };
+      const local = (x: string): string => new Date(Date.parse(x) + 8 * 3600_000).toISOString().slice(0, 19).replace("T", " ");
+      const head = ["类别", "时间（北京）", "谁", "做了什么", "对象", "结果", "明细", "序号"];
+      const rows: (string | number | null)[][] = [
+        ...recs.map((r) => ["操作记录", local(r.at), whoIs(r), AUDIT_ACTION_TEXT[r.action] ?? r.action, r.target ?? "", r.result === "ok" ? "成功" : `未成功（${r.result}）`, r.detail ? Object.entries(r.detail).map(([k, v]) => `${k}=${v}`).join("；") : "", r.seq]),
+        ...office.map((r) => ["通用办公去向", local(r.at), nameOfUid(t, r.uid), `第 ${r.turn} 轮（${OFFICE_MODE_TEXT[r.mode]}）`, r.matter_anon ?? "", "", r.files.map((f) => `${f.dir === "out" ? "发出" : "取回"} ${f.name}（${f.size} 字节，SHA-256 ${f.sha256}）`).join("；"), null]),
+        ...labels.map((r) => ["对外版标识日志", local(r.at), nameOfUid(t, r.uid), "导出带标识的对外版", "", "", `${r.size} 字节，SHA-256 ${r.sha256}`, null]),
+      ];
+      auditThenPersist(res);
+      if (format === "xlsx") sendFile(res, XLSX_TYPE, `firm-audit-${from}-${to}.xlsx`, writeXlsx([{ name: "审计记录", header: head, rows, widths: [16, 20, 16, 28, 34, 14, 60, 8] }]));
+      else sendFile(res, "text/csv; charset=utf-8", `firm-audit-${from}-${to}.csv`, Buffer.from(csv(head, rows)));
+      return true;
+    }
+    if (method === "GET" && p === "/v1/firm/usage/matters") {
+      if (a.role !== "admin" && a.role !== "partner") throw new CpError(403, "firm_role_required", "只有本所管理员和合伙人可以查看本所用量");
+      const month = url.searchParams.get("month") ?? dayOf(now()).slice(0, 7);
+      const format = url.searchParams.get("format") ?? "json";
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !["json", "csv", "xlsx"].includes(format)) throw new CpError(400, "usage_month_invalid", "month 须为 YYYY-MM，format 须为 json、csv 或 xlsx");
+      const rows = usageByMatter(t, month);
+      if (format === "json") return done({ ok: true, month, rows });
+      mark("firm.usage_export", t.tid, { rows: rows.length });
+      const head = ["成员", "用途", "匿名事项编号", "请求数", "输入 token", "输出 token", "占本月用量（%）"];
+      const out = rows.map((r) => [r.name, USAGE_KIND_TEXT[r.kind], r.anon_matter ?? "", r.requests, r.tokens_in, r.tokens_out, Math.round((r.share ?? 0) * 1000) / 10]);
+      auditThenPersist(res);
+      if (format === "xlsx") sendFile(res, XLSX_TYPE, `firm-usage-${month}.xlsx`, writeXlsx([{ name: `${month} 用量`, header: head, rows: out, widths: [16, 18, 40, 10, 14, 14, 16] }]));
+      else sendFile(res, "text/csv; charset=utf-8", `firm-usage-${month}.csv`, Buffer.from(csv(head, out)));
+      return true;
+    }
+    return false;
+  };
+
   const memberRoute = async (req: IncomingMessage, res: ServerResponse, method: string, _path: string, p: string, url: URL, raw: string): Promise<void> => {
     let me: { s: SessionRecord; a: AccountRecord };
     try {
@@ -7548,6 +8401,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       return authErr(e);
     }
     const a = me.a;
+    // V55 G0①：团队管理员的网页登录没过第二因素之前，什么都做不了；本所管理接口另核桌面会话绑没绑电脑
+    if (p.startsWith("/v1/firm/") || p.startsWith("/v1/team/invites")) gateFirmAdmin(me.s, a, method !== "GET");
+    else denyRestricted(memberRestriction(me.s, a));
     const t = tenantOf(a.tid);
     const { q, ctx } = qOf(t);
     const unit = ctx.plan.quota_unit;
@@ -7629,7 +8485,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         Object.assign(prior, { status: "active", disabled_by: null, disabled_kind: null, disabled_reason: null, role: r.role });
         Object.assign(r, { status: "accepted", accepted_by: prior.aid, accepted_at: at0 });
         feedVersion += 1;
-        const out0 = enterWorkspace(req, prior, me.s.kind, null, b.client);
+        const out0 = enterWorkspace(req, prior, me.s.kind, null, b.client, me.s);
         auditCtx.set(res, { entry: { tid: tt.tid, actor: { kind: "account", id: person.aid }, action: "team.invite_accept", target: r.id, detail: { rejoined: 1, was_left: was === "left" ? 1 : 0 } }, written: false });
         return send(res, 200, out0);
       }
@@ -7639,7 +8495,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       accounts.set(x.aid, x);
       indexAccount(x);
       Object.assign(r, { status: "accepted", accepted_by: x.aid, accepted_at: at });
-      const out = enterWorkspace(req, x, me.s.kind, null, b.client);
+      const out = enterWorkspace(req, x, me.s.kind, null, b.client, me.s);
       auditCtx.set(res, { entry: { tid: tt.tid, actor: { kind: "account", id: person.aid }, action: "team.invite_accept", target: r.id }, written: false });
       return send(res, 200, out);
     }
@@ -7656,7 +8512,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const { studio, ...r } = removeMember(t, a, "team_left");
       const to = next ?? studio;
       if (!to) throw new CpError(409, "no_other_workspace", "这是你唯一的工作空间，不能退出：请联系团队管理员");
-      const out = enterWorkspace(req, to, kind, null, b.client);
+      const out = enterWorkspace(req, to, kind, null, b.client, me.s);
       auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "account", id: a.aid }, action: "team.leave", target: a.aid, detail: { seat_released: r.seat_released, invites_revoked: r.invites_revoked } }, written: false, ...(studio ? { extra: [exitStudioEntry(studio)] } : {}) });
       return send(res, 200, out);
     }
@@ -7694,8 +8550,28 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         by_model: models.map(([alias, x]) => ({ alias, label: modelLabel(alias), tokens: x.tokens_in + x.tokens_out, requests: x.requests, share: ratio(x.tokens_in + x.tokens_out, allTok) })).sort((x, y) => y.tokens - x.tokens),
       });
     }
+    // ─── V55：通知与“这不是我的电脑”（网页；桌面走设备签名的同名接口） ───
+    if (method === "GET" && p === "/v1/me/notices") {
+      gov.sweep(t);
+      return send(res, 200, { ok: true, ...gov.noticesFor(t, uidOfAccount(a)) });
+    }
+    const mn = /^\/v1\/me\/notices\/(ntc_[A-Za-z0-9_-]{16})\/read$/.exec(p);
+    if (method === "POST" && mn) {
+      gov.readNotice(t, uidOfAccount(a), mn[1]!);
+      return send(res, 200, { ok: true });
+    }
+    const mdr = /^\/v1\/me\/devices\/([A-Za-z0-9_-]{1,128})\/receipt$/.exec(p);
+    if (method === "POST" && mdr) {
+      const d = requireDeviceOf(t, a, mdr[1]!);
+      if (me.s.device_id === d.cert.deviceId) throw new CpError(409, "receipt_same_device", "不能在这台电脑上否认它自己：请在你的另一台电脑或网页上操作");
+      const r = gov.receipt(t, uidOfAccount(a), `account:${a.aid}`, d.cert.deviceId, parseJson(raw).answer);
+      if (r.first) auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "account", id: a.aid }, action: "device.receipt", target: d.cert.deviceId, detail: { not_mine: r.answer === "not_mine" ? 1 : 0 } }, written: false });
+      if (r.answer === "not_mine" && r.first && !d.revoked_at) revokeDeviceFully(t, d.cert.deviceId, `account:${a.aid}`);
+      return send(res, 200, { ok: true, device_id: d.cert.deviceId, answer: r.answer, revoked: !!t.devices.get(d.cert.deviceId)?.revoked_at });
+    }
     if (!p.startsWith("/v1/firm/")) throw new CpError(404, "not_found", "没有这条路由");
     const write = method !== "GET";
+    if (await governanceFirmRoute(req, res, method, p, url, raw, t, me.s, a)) return;
     if (!(a.role === "admin" || (a.role === "partner" && !write))) throw new CpError(403, "firm_role_required", write ? "只有本所管理员可以做这项操作" : "只有本所管理员和合伙人可以查看本所管理信息");
     // 第 72 批（契约 §3.4，A3 R1）：个人空间不开放团队写接口（包括给自己放宽电脑上限）
     if (write && kindOf(t) === "personal") throw new CpError(403, "team_only", "个人工作室没有团队管理功能：升级为团队后可用");
@@ -7727,6 +8603,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         last_login_at: x.last_login_at,
         created_via: x.created_via,
         has_password: x.pw !== null,
+        // V55 G0①：有没有绑定两步验证（只给有无）
+        mfa_enrolled: !!primaryOf(x).second_factor,
         device_limit: deviceLimitOf(x),
         device_limit_custom: x.device_limit,
         quota_limit: x.quota_limit,
@@ -7802,11 +8680,38 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       mark("seat.revoke", sid);
       return send(res, 200, { ok: true, member: memberRow(x) });
     }
-    const fm = /^\/v1\/firm\/members\/(acc_[A-Za-z0-9_-]{16})\/(disable|enable|sessions\/revoke|reset-code|limits|remove|role)$/.exec(p);
+    const fm = /^\/v1\/firm\/members\/(acc_[A-Za-z0-9_-]{16})\/(disable|enable|sessions\/revoke|reset-code|limits|remove|role|offboard|reset-mfa)$/.exec(p);
     if (method === "POST" && fm) {
       const x = requireMemberOf(t, fm[1]!);
       const b = parseJson(raw);
       const act = fm[2]!;
+      if (act === "reset-mfa") {
+        mark("account.mfa_reset", x.aid);
+        requireFreshReauth(me.s);
+        const pr = primaryOf(x);
+        if (pr.aid === primaryOf(a).aid) throw new CpError(409, "cannot_reset_self", "不能重置自己的两步验证：请另一位管理员操作（还有恢复码的，用恢复码登录后换手机）");
+        if (!pr.second_factor && !pr.second_factor_pending) throw new CpError(409, "mfa_not_enrolled", "他还没有绑定两步验证");
+        // 他在别的团队也是管理员：这里重置会连那边的保护一起撤掉，交客服核验身份
+        if (workspacesOf(pr).some((y) => y.tid !== t.tid && y.role === "admin" && memberActive(y) && ((z) => !!z && kindOf(z) === "team")(tenants.get(y.tid)))) throw new CpError(409, "mfa_reset_by_support", "他同时是另一个团队的管理员：请联系中软客服核验身份后重置");
+        const n = resetMemberMfa(x, a.name);
+        return send(res, 200, { ok: true, sessions_revoked: n, member: memberRow(x) });
+      }
+      // V55 G1a：离职一键停用——移出团队、收回席位、退出全部登录、吊销名下全部电脑，并记进离职名单（负责人的电脑据此把他移出各事项并换密钥）
+      if (act === "offboard") {
+        mark("team.member_offboard", x.aid);
+        requireFreshReauth(me.s);
+        if (x.aid === a.aid) throw new CpError(409, "cannot_remove_self", "不能对自己做离职停用：请另一位管理员操作");
+        if (lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能停用");
+        const ho = handoverGate(x, b);
+        const { studio, ...r } = removeMember(t, x, "team_removed");
+        const devs = accountDevices(x).filter((d) => !d.revoked_at);
+        for (const d of devs) revokeDeviceFully(t, d.cert.deviceId, `account:${a.aid}`);
+        gov.offboard(t, uidOfAccount(x), a, devs.length);
+        mark("team.member_offboard", x.aid, { devices_revoked: devs.length, seat_released: r.seat_released, ...handoverAudit(ho) });
+        const waived = handoverWaivedEntry(t, { kind: "account", id: a.aid }, x, ho);
+        auditCtx.get(res)!.extra = [...devs.map((d) => ({ tid: t.tid, actor: { kind: "account" as const, id: a.aid }, action: "device.revoke", target: d.cert.deviceId })), ...(waived ? [waived] : []), ...(studio ? [exitStudioEntry(studio)] : [])];
+        return send(res, 200, { ok: true, uid: uidOfAccount(x), devices_revoked: devs.length, ...r, handover: ho.report, member: memberRow(x) });
+      }
       if (act === "remove") {
         if (x.aid === a.aid) throw new CpError(409, "cannot_remove_self", "不能移出自己：请用“退出团队”");
         if (lastAdmin(t, x)) throw new CpError(409, "last_admin", "这是本团队最后一名有效管理员，不能移出");
@@ -8044,7 +8949,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       staffAccessQuiet(null, "staff.recovery", "rejected:not_sysadmin");
       return;
     }
-    Object.assign(x, { status: "active", disabled_reason: null, pw: null, pw_changed_at: iso(), failed: { count: 0, first_at: null, locked_until: null } });
+    // V55 G0①：能写这台服务器数据目录的人才能走到这里（破例入口）；第二因素一并清掉，下次登录重新绑定
+    Object.assign(x, { status: "active", disabled_reason: null, pw: null, pw_changed_at: iso(), failed: { count: 0, first_at: null, locked_until: null }, second_factor: null, second_factor_pending: null });
     revokeSessions((y) => y.aid === x.aid, "admin_recovery");
     const c = issueAccountCode(x, "setup", 24 * 3600_000, "recovery");
     persistNow();
@@ -8111,6 +9017,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (nonceFlush) clearInterval(nonceFlush);
     clearInterval(onboardingSweep);
     clearInterval(suspendSweep);
+    clearInterval(v55Timer);
     if (recoveryTimer) clearInterval(recoveryTimer);
     if (!o.auditLog) auditLog.close();
     try {

@@ -21,7 +21,7 @@ const PW = "Lawyer2026secure";
 let cp: ControlPlane;
 let base = "";
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys({ accountCa: true }), auditLog: createAuditLog(), serviceSecret: "b69-cloud-secret-0123456789abcdef01", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-b68c-")), "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys({ accountCa: true }), auditLog: createAuditLog(), serviceSecret: "b69-cloud-secret-0123456789abcdef01", usageBook: new UsageBook({ dir: join(mkdtempSync(join(tmpdir(), "kwl-b68c-")), "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

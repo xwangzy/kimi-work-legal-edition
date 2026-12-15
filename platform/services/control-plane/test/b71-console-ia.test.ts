@@ -17,7 +17,7 @@ let cp: ControlPlane;
 let base = "";
 const ops = staffClient(() => base);
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b71-console-ia-secret-0000000000", devStaff: devStaffOf({ op_0201: ["operator"], op_0202: ["finance"], op_0203: ["support"], op_0204: ["issuer"] }), opsAccessLog: () => {} });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "b71-console-ia-secret-0000000000", devStaff: devStaffOf({ op_0201: ["operator"], op_0202: ["finance"], op_0203: ["support"], op_0204: ["issuer"] }), opsAccessLog: () => {} });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

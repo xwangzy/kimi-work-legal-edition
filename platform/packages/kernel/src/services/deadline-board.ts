@@ -312,7 +312,7 @@ export function boardXlsx(rows: readonly ExportRow[], services: ReadonlyMap<stri
   ]);
 }
 
-const ics = (t: string): string => t.replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+const ics = (t: string): string => t.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 /** RFC 5545：每行不超过 75 个字节，超出的折行。 */
 function fold(line: string): string {
   const out: string[] = [];

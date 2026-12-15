@@ -12,7 +12,7 @@ import { createLegalGateway, DEFAULT_ROUTES, httpLedger, LeaseQuota, memoryMeter
 import { createSearchService, MockSearchProvider, type SearchMeterRecord } from "@zr-legal/search-service";
 import { createSupportApi, type SupportAccessRecord } from "@zr-legal/support-api";
 import { createNotifyApi } from "@zr-legal/notify-api";
-import { createRelayApi } from "@zr-legal/relay-api";
+import { createRelayApi, relayControl, type RelayControl } from "@zr-legal/relay-api";
 import type { OpsGuard, OpsRequestHeaders } from "@zr-legal/ops-auth";
 import { devOpsRoster, fileOpsGuard } from "@zr-legal/ops-auth/testing";
 import { mkdtempSync } from "node:fs";
@@ -54,7 +54,7 @@ export interface CloudCp {
   close(): Promise<void>;
 }
 
-export async function startCloudCp(o: { tenant: string; edition?: "team" | "firm"; seats?: number; cp?: Partial<ControlPlaneOptions>; accountCa?: boolean }): Promise<CloudCp> {
+export async function startCloudCp(o: { tenant: string; edition?: "team" | "firm"; seats?: number; cp?: Partial<ControlPlaneOptions>; accountCa?: boolean; /** V55：false = 中继不按成员链核对（旧中继）——用例要验内核自己不信同事发来的内容时用；中继那一道有它自己的用例。 */ relayChain?: boolean }): Promise<CloudCp> {
   // 第 66 批（V40，D-292）：accountCa = 签名者带账号设备签发钥（个人账号新电脑直接登录）
   const keys = devControlPlaneKeys({ accountCa: o.accountCa === true });
   const serviceSecret = `svc-${Math.random().toString(36).slice(2)}`;
@@ -114,7 +114,10 @@ export async function startCloudCp(o: { tenant: string; edition?: "team" | "firm
   // 共享中继（第 11 批 S11）：按订阅核对律所策略（share_relay）
   const relayDir = mkdtempSync(join(tmpdir(), "kwl-relay-"));
   const relayOps = opsGuardFor("relay");
-  const relaySvc = createRelayApi({ dir: relayDir, keys: seatKeys, feed, opsGuard: relayOps, accessLog: () => {} });
+  if (o.relayChain === false) (feed as unknown as { teamTenant: () => boolean }).teamTenant = () => false;
+  // 中继调控制面：删除执行后的报告走真的接口；“运营动手前先问”在这里一律放行——这些用例验的是律所电脑在重置、撤销之后怎么恢复，律所审批本身由控制面与中继的用例覆盖
+  const control: RelayControl = { report: relayControl({ baseUrl: base, serviceSecret }).report, authorize: async () => ({ ok: true, confirmation_id: null }) };
+  const relaySvc = createRelayApi({ dir: relayDir, keys: seatKeys, feed, opsGuard: relayOps, accessLog: () => {}, control, reportEveryMs: 200 });
   await new Promise<void>((r) => relaySvc.listen(0, "127.0.0.1", () => r()));
   const relayBase = `http://127.0.0.1:${(relaySvc.address() as AddressInfo).port}`;
   const supportBase = `http://127.0.0.1:${(supportSvc.address() as AddressInfo).port}`;

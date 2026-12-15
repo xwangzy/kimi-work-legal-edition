@@ -39,6 +39,11 @@ export interface FirmPolicyBody {
    * 匿名事项编号、写入设备与读者设备编号。**可选字段**：没有 = 不允许（与最严模板相同）；允许即放宽（须管理员设备签名；偏离登记 D-89）。
    */
   share_relay?: "deny" | "allow";
+  /**
+   * 后台读材料的缺省（V55，04 §4.3）：on = 新导入的材料在已记录 AI 使用依据的普通事项里自动先读一遍（费用记该事项），律师可按事项关掉；
+   * off 或没有 = 律师按事项自己开。敏感事项任何时候都不自动读。**可选字段**：不涉及数据去向（读不读都走同一条路由），不算放宽。
+   */
+  material_read_ahead?: "off" | "on";
 }
 
 export function strictestTemplate(): FirmPolicyBody {
@@ -52,7 +57,7 @@ export const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 const POLICY_FIELDS = ["max_mode", "auto_preauthorizations", "fetch_allowlist_extra", "l3a_standard_model"] as const;
 /** 可选字段（没有即按最严处理；不在 POLICY_FIELDS 的“必须齐全”之列）。 */
-const OPTIONAL_POLICY_FIELDS = ["support_upload", "share_relay"] as const;
+const OPTIONAL_POLICY_FIELDS = ["support_upload", "share_relay", "material_read_ahead"] as const;
 export const DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 type Check<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -76,6 +81,7 @@ export function validatePolicyBody(x: unknown): Check<FirmPolicyBody> {
   if (b.l3a_standard_model !== "deny" && b.l3a_standard_model !== "allow") return { ok: false, reason: "l3a_standard_model_invalid" };
   if ("support_upload" in b && b.support_upload !== "deny" && b.support_upload !== "allow") return { ok: false, reason: "support_upload_invalid" };
   if ("share_relay" in b && b.share_relay !== "deny" && b.share_relay !== "allow") return { ok: false, reason: "share_relay_invalid" };
+  if ("material_read_ahead" in b && b.material_read_ahead !== "off" && b.material_read_ahead !== "on") return { ok: false, reason: "material_read_ahead_invalid" };
   return {
     ok: true,
     value: {
@@ -86,6 +92,7 @@ export function validatePolicyBody(x: unknown): Check<FirmPolicyBody> {
       // 只在原文有时带上（签名字节按原文计算：第 9 批之前的策略不含此字段）
       ...("support_upload" in b ? { support_upload: b.support_upload as "deny" | "allow" } : {}),
       ...("share_relay" in b ? { share_relay: b.share_relay as "deny" | "allow" } : {}),
+      ...("material_read_ahead" in b ? { material_read_ahead: b.material_read_ahead as "off" | "on" } : {}),
     },
   };
 }
@@ -102,6 +109,7 @@ export function stricterBody(a: FirmPolicyBody, b: FirmPolicyBody): FirmPolicyBo
     l3a_standard_model: a.l3a_standard_model === "allow" && b.l3a_standard_model === "allow" ? "allow" : "deny",
     ...(a.support_upload === "allow" && b.support_upload === "allow" ? { support_upload: "allow" as const } : {}),
     ...(a.share_relay === "allow" && b.share_relay === "allow" ? { share_relay: "allow" as const } : {}),
+    ...(a.material_read_ahead === "on" && b.material_read_ahead === "on" ? { material_read_ahead: "on" as const } : {}),
   };
 }
 

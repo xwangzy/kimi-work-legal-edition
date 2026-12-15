@@ -15,7 +15,7 @@ let cp: ControlPlane;
 let base = "";
 const ops = staffClient(() => base);
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_7651: ["sysadmin"] }) });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_7651: ["sysadmin"] }) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

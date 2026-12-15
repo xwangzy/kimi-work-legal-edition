@@ -16,7 +16,9 @@ import type { PartyEntry, TokenEntry } from "@zr-legal/tokenizer";
 import type { AuthorizeResult, CpRelayRequest, CpRelayResult, DistRelayResult, SupportRelayRequest, SupportRelayResult, NotifyRelayRequest, NotifyRelayResult, ShareRelayRequest, ShareRelayResult, GateEgressRecord, GatePurpose, GateUpstreams, MatterEgressContext, ProbeItem, SignedApproval } from "@zr-legal/egress-gate";
 import type { KernelDb } from "../db.ts";
 import { liveRunForClaims } from "../identity.ts";
-import { isShortTaskId, shortTaskForClaims } from "../services/short-tasks.ts";
+import { isEgressPurpose, signPurposeTag, type EgressPurpose } from "@zr-legal/firm-trust/purposes";
+import type { SyncSignerLike } from "@zr-legal/keys";
+import { isShortTaskId, shortTaskForClaims, SHORT_TASK_USE } from "../services/short-tasks.ts";
 import { HIDE_WINDOW, parentHeartbeatEnv, runtimeReady, spawnNodeChild, startParentHeartbeat, windowsSystemEnv } from "../executor/child-env.ts";
 import { errFields, relayChildStderr, slog } from "@zr-legal/safe-log";
 import { externalNoticeCovered, noticeCovered } from "../services/ai-authorization.ts";
@@ -186,6 +188,8 @@ export interface GateAuthorizerDeps {
   exitMode?(): { code: string; message: string } | null;
   /** 内核为本任务担保过的文字（交回修改那一轮的提示，已只换已知名单；V16 第 41 批）：闸门对逐字出现的这一段只替换已知名单。 */
   knownOnlyTexts?(runId: string): readonly string[];
+  /** 这个任务是不是按“快一点”做、所选模型又支持调强度（V55 §4.1）。 */
+  fastPace?(runId: string): boolean;
   /** 第 74 批 FX4：本机设备编号——只放行这台电脑发起的任务的出站（同事电脑上发起的任务拒绝，foreign_run）。 */
   selfDevice?: string | undefined;
 }
@@ -193,6 +197,40 @@ export interface GateAuthorizerDeps {
 /** 匿名事项编号：HMAC-SHA256(租户盐, 租户‖事项) 截 22 字符（闸门出站与事项匿名摘要上报同一口径；不能还原事项）。 */
 export function anonMatterIdOf(salt: Buffer, tenantId: string, matterId: string): string {
   return createHmac("sha256", salt).update(`${tenantId}\u0000${matterId}`).digest("base64url").slice(0, 22);
+}
+
+/**
+ * 这次出站是为了什么（V55 S1）：只按路由、内核签发的令牌与任务登记判定。短任务的用途在 SHORT_TASK_USE 里逐类写明，
+ * 新增一类短任务而没写用途，编译就过不去；认不出的返回 null，闸门拒发。
+ */
+export function useOf(purpose: GatePurpose, claims: { rid?: string | undefined; scope: readonly string[] }, kindOf: (taskId: string) => string | null): EgressPurpose | null {
+  if (purpose === "qa" || purpose === "office" || purpose === "search" || purpose === "fetch") return purpose;
+  if (purpose === "research" || purpose === "prodb") return "prodb";
+  if (claims.scope.includes(GATE_KNOWN_ONLY_SCOPE)) return "review";
+  if (claims.rid?.startsWith("pfl_")) return "mapping";
+  if (isShortTaskId(claims.rid)) {
+    const kind = kindOf(claims.rid);
+    return kind && Object.hasOwn(SHORT_TASK_USE, kind) ? SHORT_TASK_USE[kind as keyof typeof SHORT_TASK_USE] : null;
+  }
+  return "task";
+}
+
+/** 用途标签（V55 S1）：按同一张任务令牌重新判定一次用途再签，闸门说的用途对不上就不签（图片直送只能从“任务”改成“任务（非文本）”）。 */
+export function purposeTagFor(
+  o: { authorize: (req: { token: string; matterId: string; purpose: GatePurpose; light?: boolean }) => AuthorizeResult; seatToken: () => string | null; signer: SyncSignerLike },
+  req: { token: string; matterId: string; requestId: string; use: string; sha256: string },
+): string | null {
+  if (!isEgressPurpose(req.use) || !/^[0-9a-f]{64}$/.test(req.sha256) || !/^kwlg_[0-9a-f-]{36}$/.test(req.requestId)) return null;
+  const r = o.authorize({ token: req.token, matterId: req.matterId, purpose: req.use === "qa" ? "qa" : "model", light: true });
+  if (!r.ok || (r.ctx.use !== req.use && !(r.ctx.use !== "qa" && req.use === "task_media"))) return null;
+  let seat: { tid?: unknown; dev?: unknown };
+  try {
+    seat = JSON.parse(Buffer.from(String(o.seatToken() ?? "").split(".")[1] ?? "", "base64url").toString("utf8")) as typeof seat;
+  } catch {
+    return null;
+  }
+  if (typeof seat?.tid !== "string" || typeof seat.dev !== "string") return null;
+  return signPurposeTag({ purpose: req.use, tid: seat.tid, deviceId: seat.dev, requestId: req.requestId, anonMatter: r.ctx.qa ? null : r.ctx.anonMatterId, dataLevel: r.ctx.dataLevel, body: { sha256: req.sha256 } }, { signer: o.signer });
 }
 
 export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: string; matterId: string; purpose: GatePurpose; light?: boolean }) => AuthorizeResult {
@@ -219,6 +257,8 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
       [live.matterId],
     );
     if (!m) return { ok: false, status: 403, reason: "matter_unknown" };
+    const use = useOf(req.purpose, claims, (id) => d.db.get<{ kind: string }>(`SELECT kind FROM short_tasks WHERE task_id = ?`, [id])?.kind ?? null);
+    if (!use) return { ok: false, status: 403, reason: "purpose_missing" };
     // D-225：授权有效 = 四项齐备 + 依据类型与出处 + 当前次处理者清单版本（与内核 modelBlockReason、宿主、网关摘要同一函数）
     const basisComplete = aiAuthorizedOf(m);
     // 第 78 批：专业数据库检索（托管智能体、天眼查、华宇元典、本所订阅库）须按告知了这些次处理者的清单记录授权——旧清单只覆盖模型推理
@@ -233,6 +273,7 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
         matterId: live.matterId,
         runId: live.runId,
         userId: claims.uid,
+        use: use!,
         anonMatterId: anonMatterIdOf(d.anonSalt(live.tenantId), live.tenantId, live.matterId),
         dataLevel: dataLevelOf(m.confidentiality, m.consent_status),
         basisComplete,
@@ -244,6 +285,8 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
         approvalPolicy: approvalPolicyOf(m),
         // 只替换已知名单（V16 第 41 批）：开关只认内核签发的令牌里的 scope 与内核登记的担保文字，不看请求头或请求体
         ...(req.purpose === "model" && claims.scope.includes(GATE_KNOWN_ONLY_SCOPE) ? { knownOnly: true } : {}),
+        // “快一点”只管助手自己的请求；内核发起的独立复核（known_only）强度不降
+        ...(req.purpose === "model" && !req.light && !claims.scope.includes(GATE_KNOWN_ONLY_SCOPE) && d.fastPace?.(live.runId) ? { effort: "low" as const } : {}),
         ...(() => {
           const texts = req.purpose === "model" && !req.light ? (d.knownOnlyTexts?.(live.runId) ?? []) : [];
           return texts.length > 0 ? { knownOnlyTexts: texts } : {};
@@ -279,6 +322,7 @@ function authorizeResearchPoll(d: GateAuthorizerDeps, claims: CapabilityClaims, 
       matterId: req.matterId,
       runId: "",
       userId: claims.uid,
+      use: "prodb",
       anonMatterId: "",
       dataLevel: dataLevelOf(m.confidentiality, m.consent_status),
       basisComplete: false,
@@ -308,6 +352,7 @@ function authorizeOffice(d: GateAuthorizerDeps, claims: CapabilityClaims, req: {
       matterId: claims.rid,
       runId: claims.rid,
       userId: claims.uid,
+      use: "office",
       anonMatterId: "office",
       dataLevel: "L1",
       basisComplete: true,
@@ -342,6 +387,7 @@ function authorizeQa(d: GateAuthorizerDeps, claims: CapabilityClaims, req: { mat
       runId: claims.rid,
       userId: claims.uid,
       qa: true,
+      use: "qa",
       anonMatterId: "qa",
       dataLevel: "L1",
       basisComplete: true,
@@ -379,6 +425,10 @@ export function egressRowFromGate(rec: GateEgressRecord): Record<string, unknown
   const note = {
     ...(rec.phase ? { phase: rec.phase } : {}),
     purpose: rec.purpose,
+    // V55 S1：用途、发出内容（替换之后）的摘要值、不挂事项时的账号——都进内容摘要，随签名信封不可改
+    use: rec.use,
+    sent_sha256: rec.sentSha256 ?? null,
+    ...(rec.userId ? { by: rec.userId } : {}),
     reason: rec.reason,
     ...(rec.query ? { query: rec.query } : {}),
     ...(rec.url ? { url: rec.url } : {}),
@@ -459,6 +509,8 @@ export interface StartGateOptions {
   upstreams: GateUpstreams;
   authorize: (req: { token: string; matterId: string; purpose: GatePurpose; light?: boolean }) => AuthorizeResult;
   onRecord: (rec: GateEgressRecord) => void;
+  /** 用途标签（V55 S1）。 */
+  purposeTag?: (req: { token: string; matterId: string; requestId: string; use: string; sha256: string }) => string | null;
   onTokens: (matterId: string, entries: TokenEntry[]) => void;
   /** 闸门进程退出（含崩溃）。 */
   onExit?: (code: number | null) => void;
@@ -506,6 +558,15 @@ function startEgressGateNow(o: StartGateOptions): Promise<GateHandle> {
         const p = m.params ?? {};
         const purpose = p.purpose === "search" || p.purpose === "fetch" || p.purpose === "media" ? p.purpose : null;
         result = purpose && o.approval ? o.approval({ token: String(p.token ?? ""), matterId: String(p.matterId ?? ""), purpose, digest: String(p.digest ?? ""), dest: String(p.dest ?? "") }) : null;
+      } catch {
+        result = null;
+      }
+      if (child.connected) child.send({ t: "result", id: m.id, ok: true, result });
+    } else if (m?.t === "call" && m.method === "purpose_tag") {
+      let result: string | null = null;
+      try {
+        const p = m.params ?? {};
+        result = o.purposeTag?.({ token: String(p.token ?? ""), matterId: String(p.matterId ?? ""), requestId: String(p.requestId ?? ""), use: String(p.use ?? ""), sha256: String(p.sha256 ?? "") }) ?? null;
       } catch {
         result = null;
       }

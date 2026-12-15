@@ -30,7 +30,7 @@ import { materialsReadExcerpt } from "./tools/materials.ts";
 import { docxApplyRevisions, docxCompare, docxRenderReport, docxSanitize, redactApply } from "./tools/docx.ts";
 import { docxAmendRevision, docxRevise } from "./tools/revise.ts";
 import { docxEditDraft, sectionsOfDocx } from "./tools/edit-draft.ts";
-import { issueMarks, issuesGet, issuesSubmit, noteMarks, type WorkDeps } from "./tools/issues.ts";
+import { issueMarks, issuesGet, materialsDigest, issuesSubmit, noteMarks, type WorkDeps } from "./tools/issues.ts";
 import { assertMaterialInScope, factsList, factsSubmit, materialsList, outlineGet, outlineSubmit, registerToolArtifact, rulesPropose, riskcardsList, riskcardsSubmit, tableFill, tableGet, xlsxEditCells, xlsxRenderTable } from "./tools/review.ts";
 import { assertOutlineSettled } from "../services/argument-outlines.ts";
 import { checkDeliverable, factRefNos, isInternalDocument, qualityScrubNote, scrubQualitySections, type DeliverableCheck, type DeliverableSection } from "../services/deliverable-check.ts";
@@ -946,6 +946,21 @@ export const TOOLS: readonly ToolDef[] = [
       properties: { document_version_id: { type: "string" } },
     },
     invoke: async (p, ctx) => (assertMaterialInScope(ctx, p?.document_version_id), redactApply(ctx.db, ctx.blobs, ctx.claims.mid, p)),
+  },
+  {
+    name: "materials.digest",
+    title: "逐份材料要点",
+    description: "批量取材料要点：每份给出材料种类、一句话说明、带原文摘句的要点。没读过的由系统逐份读（约 40 份一批），到时间先交回读完的，其余在 pending 里再调一次。材料多于 5 份时先用它通读，再对关键处用 materials.read_excerpt 看原文。",
+    sideEffect: "read",
+    resource: "matter_materials",
+    version: "1",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["document_version_ids"],
+      properties: { document_version_ids: { type: "array", minItems: 1, maxItems: 40, items: { type: "string", minLength: 1, maxLength: 80 } } },
+    },
+    invoke: (p, ctx) => materialsDigest(ctx, p, (docId) => assertMaterialInScope(ctx, docId)),
   },
   {
     name: "materials.list",

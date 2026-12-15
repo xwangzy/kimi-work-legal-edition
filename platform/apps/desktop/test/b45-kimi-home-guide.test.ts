@@ -96,14 +96,13 @@ test("上手指南：说明卡放在侧栏右侧 / 锚点下方 / 上方，放�
   assert.equal(unionRect([]), null);
 });
 
-test("首页（Kimi 版式；第 47 批）：字标、输入框上方提示条与下方托盘、推荐 + 业务线胶囊与场景列表、页脚一行", () => {
+test("首页（V55 B2b）：有事等我处理时收件箱在上、没有时留字标；提示条与托盘照旧；“从这里开始”四个方法，其余去方法页", () => {
   const home = src("pages/Home.tsx");
   assert.match(home, /className="home-wordmark"/);
   assert.match(home, /notice=\{notice\}/, "额度提示与等你处理放到输入框上方提示条");
-  assert.match(home, /className="scene-chips"/);
-  assert.match(home, /className="scene-list"/);
-  assert.match(home, /const CHIP_LIMIT = 6;/);
-  assert.match(home, /HOME_TABS: HomeTab\[\] = \["recommended", "litigation", "transactional", "inhouse", "general"\]/);
+  assert.match(home, /<HomeInboxPanel inbox=\{inbox!\} \/>/);
+  assert.match(home, /className="home-starters"[^>]*data-tour="scenarios"/);
+  assert.doesNotMatch(home, /HOME_TABS|className="scene-list"/, "53 张卡片的分组墙收进方法页");
   // 第 66 批：首页固定页脚去掉（说明按场景出现）
   assert.doesNotMatch(home, /className="home-foot"/);
   assert.doesNotMatch(home, /className="cards scenario-cards"/, "首屏不再放大块卡片网格");

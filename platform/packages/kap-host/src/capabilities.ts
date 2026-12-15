@@ -229,12 +229,12 @@ export function capabilityLedger(f: DeviceFacts): CapabilityRow[] {
     {
       family: "子 Agent",
       entity: "Agent（coder profile）",
-      access: "原生；secondary_model.force；权限继承且只能更窄",
+      access: "缺省不提供（V55 A3：文书链路不派子任务）；开的画像里权限继承且只能更窄",
       target: "policy_limited",
       current: "pending",
       stage: "G0",
       evidence: "不能自批、不能跨事项；取消传播；子 Agent 模型来源可审计",
-      note: "子 Agent 的每次调用由宿主策略裁决（P1）；子任务请求经网关时使用低价模型（[secondary_model].force，端到端用例断言；另指模型由宿主策略独立拒绝——复核 B4-B06）；分叉上下文由宿主策略拒绝；子任务起止与结论摘要在执行态可见（K7-P）；取消传播未验证",
+      note: "子 Agent 的每次调用由宿主策略裁决（P1）；子任务与主助手同一个模型（另指模型由宿主策略独立拒绝——复核 B4-B06）；分叉上下文由宿主策略拒绝；子任务起止与结论摘要在执行态可见（K7-P）；取消传播未验证",
       evidenceTests: ["过程事件与流式回复", "K7-4 子 Agent 预算按成员计"],
     },
     {

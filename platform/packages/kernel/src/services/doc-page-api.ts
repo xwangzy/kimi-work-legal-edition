@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { DomainError, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
-import { addRequest, applyOps, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, editingNow, lineageVersions, listRequests, noteViewed, pageView, pendingChanges, load, resolve, setRequestStatus, versionDiff, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
+import { addRequest, applyOps, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, editingNow, lineageVersions, listRequests, noteViewed, pageView, parseManifest, pendingChanges, load, resolve, setRequestStatus, versionDiff, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
 import { enqueueEdits, stopEditRun, useSuggestion, type EditRunDeps } from "./edit-run.ts";
 import { releaseHeld, REQUEST_STATUSES, writeRecord, type RequestStatus } from "./work-records.ts";
 
@@ -29,6 +29,8 @@ const revOf = (v: unknown): number => {
 };
 const strList = (v: unknown, max: number): string[] => (Array.isArray(v) ? [...new Set(v.map(String))].slice(0, max) : []);
 
+import { markSeen } from "./home-inbox.ts";
+
 export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
   const art = (p: any, id: Identity): ArtRow => d.requireArtifact(String(p?.artifact_version_id ?? ""), id);
   const writable = (p: any, id: Identity): ArtRow => {
@@ -36,25 +38,64 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
     d.requireMatterWriter(a.matter_id, id);
     return a;
   };
-  const canWrite = (a: ArtRow, id: Identity): boolean => {
+  /** 不能改的原因（只看的成员、已结案、已移出）；能改返回 null。 */
+  const readOnly = (a: ArtRow, id: Identity): string | null => {
     try {
       d.requireMatterWriter(a.matter_id, id);
-      return true;
-    } catch {
-      return false;
+      return null;
+    } catch (e) {
+      return (e as Error).message;
     }
+  };
+  /** 最近一次签发、退回：谁、什么时候、退回时写的话。 */
+  const decided = (a: ArtRow, id: Identity, decision: "approved" | "rejected"): { name: string; at: string; note: string | null } | null => {
+    const r = d.depsOf(id).db.get<{ approver_id: string; created_at: string; checklist: string | null }>(`SELECT approver_id, created_at, checklist FROM approvals WHERE artifact_version_id = ? AND decision = ? ORDER BY created_at DESC LIMIT 1`, [a.artifact_version_id, decision]);
+    if (!r) {
+      // 同事在他的电脑上签发、退回的：看按事件推算的复核进度
+      const f = d.depsOf(id).db.get<{ by: string | null; at: string | null; note: string | null }>(decision === "approved" ? `SELECT approved_by AS by, approved_at AS at, NULL AS note FROM artifact_review_state WHERE artifact_version_id = ?` : `SELECT returned_by AS by, returned_at AS at, return_note AS note FROM artifact_review_state WHERE artifact_version_id = ?`, [a.artifact_version_id]);
+      return f?.by && f.at ? { name: d.nameOf(f.by, id.tenantId) ?? "同事", at: f.at, note: f.note } : null;
+    }
+    let note: unknown = null;
+    try {
+      note = JSON.parse(r.checklist ?? "{}").return_note;
+    } catch {
+      // 早期记录没有这一项
+    }
+    return { name: d.nameOf(r.approver_id, id.tenantId) ?? "同事", at: r.created_at, note: typeof note === "string" && note ? note : null };
   };
   const page = (a: ArtRow, id: Identity): Record<string, unknown> => {
     const deps = d.depsOf(id);
     const v = pageView(deps, a, id.userId) as any;
-    const people = new Set<string>([a.created_by, ...v.editing.map((e: any) => e.user_id), ...v.requests.flatMap((r: any) => [r.raised_by, r.entered_by, r.status_by]), ...v.concurrent.map((c: any) => c.by), ...v.blocks.flatMap((b: any) => b.changes.map((c: any) => c.author_id))].filter(Boolean));
-    return { ...v, filename: a.filename, status: a.status, kind: a.kind, matter_id: a.matter_id, run_id: a.run_id, created_by: a.created_by, can_write: canWrite(a, id), me: id.userId, names: Object.fromEntries([...people].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
+    const all = lineageVersions(deps, a);
+    // 合并过的两版都进了新版本，只有整版取舍落选的才标“未采用”
+    const over = new Set(all.flatMap((x) => ((man) => (man.saved_by === "draft.choose" ? (man.draft?.over ?? []) : []))(parseManifest({ manifest: x.manifest }))));
+    const m = deps.db.get<{ title: string; collab_scope: string; lifecycle: string | null }>(`SELECT title, collab_scope, lifecycle FROM matters WHERE matter_id = ?`, [a.matter_id]);
+    const ro = readOnly(a, id);
+    const people = new Set<string>([...all.map((x) => x.created_by), a.created_by, ...v.editing.map((e: any) => e.user_id), ...v.requests.flatMap((r: any) => [r.raised_by, r.entered_by, r.status_by]), ...v.concurrent.map((c: any) => c.by), ...v.blocks.flatMap((b: any) => b.changes.map((c: any) => c.author_id))].filter(Boolean));
+    return { ...v, filename: deps.restore ? deps.restore(a.matter_id, a.filename).text : a.filename, status: a.status, kind: a.kind, matter_id: a.matter_id, run_id: a.run_id, created_by: a.created_by, can_write: ro === null,
+      // 界面用：不能改的原因、AI 不能用的原因、版本清单（落选的标“未采用”）、签发与退回
+      read_only: ro,
+      ai_block: d.modelBlock(a.matter_id),
+      matter_title: m?.title ?? "",
+      team: m?.collab_scope === "team",
+      closed: (m?.lifecycle ?? "active") !== "active",
+      versions: all.map((x, i) => {
+        const man = parseManifest({ manifest: x.manifest });
+        return { artifact_version_id: x.artifact_version_id, version: i + 1, by: x.created_by, at: x.created_at, baseline_id: x.baseline_id, status: x.status, unadopted: over.has(x.artifact_version_id), how: typeof man.saved_by === "string" ? man.saved_by : null, imported: man.draft?.imported?.filename ?? null };
+      }),
+      signed: ["approved", "issued"].includes(a.status) ? decided(a, id, "approved") : null,
+      returned: a.status === "draft" ? decided(a, id, "rejected") : null,
+      me: id.userId, names: Object.fromEntries([...people].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
   };
   /** 已签发版本要带 reopen（界面问过“继续修改”）。 */
   const opts = (p: any, id: Identity) => ({ artifactVersionId: String(p.artifact_version_id), userId: id.userId, rev: revOf(p?.rev), reopen: p?.reopen === true });
 
   return {
-    "drafts.open": (p, id) => page(art(p, id), id),
+    "drafts.open": (p, id) => {
+      const a = art(p, id);
+      markSeen(d.depsOf(id).db, a, id.userId);
+      return page(a, id);
+    },
     /** 轮询用：只返回会变的几个数，界面见变了再整页取。 */
     "drafts.status": (p, id) => {
       const a = art(p, id);

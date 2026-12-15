@@ -65,8 +65,28 @@ export function removalEventsOf(deps: ChainDeps, matterId: string, only?: string
   }
   return out;
 }
+/**
+ * 经中继被移出的：移出那条事件本机读不到（中继不再给），只知道自己不是读者了——照样报，编号由事项、本人与得知的时刻算出（同一次只报一次）。
+ * 负责人那边另报了真正的事件；云端按“不同成员”数人，同一人报两条不会误算成两个人。
+ */
+export function relayRemovalOf(deps: ChainDeps, matterId: string, self: string): RemovalEvent | null {
+  const raw = deps.db.get<{ v: string }>(`SELECT v FROM relay_kv WHERE k = ?`, [`removed:${matterId}`])?.v;
+  if (!raw || !hasChain(deps.db, matterId)) return null;
+  const at = String((JSON.parse(raw) as { at?: unknown }).at ?? "");
+  if (!Number.isFinite(Date.parse(at))) return null;
+  const v = chainView(deps, matterId);
+  const remaining = [...v.members].filter(([u, m]) => m.role !== null && u !== self).length;
+  const lamport = Math.max(0, ...[...v.events.values()].map((e) => e.p.lamport)) + 1;
+  return { event_id: sha(`kwl-relay-removal/1\n${matterId}\n${self}\n${at}`), matter_id: matterId, removed: self, at, lamport, remaining };
+}
 export function enqueueRemovals(db: KernelDb, tenantId: string, events: readonly RemovalEvent[]): void {
   for (const e of events) enqueueOutbox(db, tenantId, { kind: "member_removal", ref: e.event_id, path: "/v1/member-removals", body: { events: [e] } });
+}
+
+/** 最近一次从中继取到的“该换密钥”清单（services/share-relay.ts noteRekeyNeeded）。 */
+function rekeyPending(db: KernelDb): { matter_id: string; members: string[]; devices: string[] }[] {
+  const v = db.get<{ v: string }>(`SELECT v FROM relay_kv WHERE k = 'rekey_needed'`)?.v;
+  return v ? (JSON.parse(v) as { matters: { matter_id: string; members: string[]; devices: string[] }[] }).matters : [];
 }
 
 /** 此刻的确认情况（动手之前与界面显示共用同一判断）。 */
@@ -94,6 +114,7 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
       confirmation_not_yours: ["forbidden", "只有发起人可以撤回", 403],
       confirmation_unchecked: ["validation", "请先勾选“我已核对是哪个事项、为什么这样做”", 400],
       receipt_final: ["conflict", "你已经说过这不是你的电脑，它已被移除", 409],
+      receipt_older_device: ["conflict", "这台电脑登记得比那一台晚，不能由它来否认：请在你更早登记的电脑上点，或在网页控制台里操作", 409],
       receipt_same_device: ["conflict", "这就是你正在用的电脑", 409],
       device_unknown: ["not_found", "本所名单里没有这台电脑，可能已被移除", 404],
     };
@@ -158,6 +179,18 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
         usage_stats: b.usage_stats,
         retention_default_days: b.retention_default_days,
         member_chain: b.member_chain,
+        // 已离职停用、但还没能从你负责的团队事项里移出的人（原因：他还管着同步、没有别的在用负责人……；下次同步自动再试）
+        offboard_pending: db
+          .all<{ k: string; v: string }>(`SELECT k, v FROM relay_kv WHERE k LIKE 'offboard:%'`)
+          .map((r) => {
+            const [, mid = "", uid = ""] = r.k.split(":");
+            const v = JSON.parse(r.v) as { at: string; reason: string; text: string };
+            return { matter_id: mid, title: titleFor(mid, id), user_id: uid, name: name(uid, id), ...v };
+          }),
+        // 中软按读者名单与成员链看出来、还没换新密钥的（读者里有已停用的电脑，或写过内容的人已离开）：只列我负责的，同步时自动处理，长时间还在的要看一眼
+        rekey_pending: rekeyPending(db)
+          .filter((x) => !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND matter_role = 'owner' AND removed_at IS NULL`, [x.matter_id, id.userId]))
+          .map((x) => ({ matter_id: x.matter_id, title: titleFor(x.matter_id, id), people: x.members.map((u) => name(u, id)), devices: x.devices.length })),
         last_error: d.service?.lastError ?? null,
         pending_reports: pending,
       };
@@ -216,7 +249,10 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
       // 先落库再送：送不出去也不丢，联网后自动补送；界面如实显示送到了没有
       db.run(`UPDATE cp_outbox SET next_at = NULL WHERE tenant_id = ? AND kind = 'device_receipt' AND dedupe_key = ?`, [id.tenantId, ref]);
       await service.flush("device_receipt").catch(() => undefined);
-      const sent = !!outboxState(db, id.tenantId, "device_receipt", ref)?.sent_at;
+      const st = outboxState(db, id.tenantId, "device_receipt", ref);
+      // 云端明确不收（例如这台电脑登记得更晚）：回答已撤回、提醒照旧挂着，把原因说清楚
+      if (st?.sent_at && st.last_error) fail({ error: st.last_error, status: 409 });
+      const sent = !!st?.sent_at;
       if (sent) db.run(`UPDATE own_device_notices SET reported_at = ? WHERE tenant_id = ? AND device_id = ?`, [new Date().toISOString(), id.tenantId, dev]);
       if (answer === "mine") return { ok: true, sent, text: null };
       const b = governanceBody(db, id.tenantId);
@@ -243,8 +279,17 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
       d.requireMatterOwner(m.matter_id, id, `${ACTION_TEXT[action]}需要事项负责人提出`);
       const { call, service } = need();
       const reason = ["early", "due", "other"].includes(p?.reason) ? p.reason : "other";
-      const r = await call("POST", "/v1/matter-confirmations", { action, matter_id: m.matter_id, owners: ownersOf(d.chainDeps(id), m.matter_id), reason });
+      const ask = () => call("POST", "/v1/matter-confirmations", { action, matter_id: m.matter_id, owners: ownersOf(d.chainDeps(id), m.matter_id), reason });
+      let r = await ask();
       if (!r.ok) return fail(r);
+      // 中软回的是一份已确认、但在这台电脑上用过的（解除保全只用一次）：先把它撤回再重新申请
+      const old = r.json.confirmation as MatterConfirmation;
+      if (old.status === "confirmed" && db.get(`SELECT 1 AS x FROM matter_confirmation_uses WHERE confirmation_id = ?`, [old.id])) {
+        const w = await call("POST", `/v1/matter-confirmations/${old.id}/withdraw`, {});
+        if (!w.ok) throw new DomainError("conflict", `上一份确认已经用过，${old.requested_by === id.userId ? "但没能撤回，请稍后再试" : `要由当时的申请人${name(old.requested_by, id)}再申请，或等它到期`}`, 409, { reason: "confirmation_used" });
+        r = await ask();
+        if (!r.ok) return fail(r);
+      }
       d.audit(id, `matter.confirm_requested_${action}`, "matter", m.matter_id);
       await service.sync().catch(() => undefined);
       return { ok: true, duplicate: r.json.duplicate === true, confirmation: confirmationOut(r.json.confirmation as MatterConfirmation, id) };

@@ -6,7 +6,7 @@ process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-gate-sec
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createDocx } from "@zr-legal/docx-engine";
-import { makeKernel, type TestKernel } from "./helpers.ts";
+import { makeKernel, waitRun, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { blockWith, newMatter, putArtifact, until } from "./v55-helpers.ts";
 
@@ -77,4 +77,26 @@ test("停止即作废：停止之后同一任务不再有请求到得了模型",
   assert.equal(k.kernel.db.get<any>(`SELECT status FROM short_tasks ORDER BY created_at DESC LIMIT 1`, [])!.status, "stopped");
   const st = await k.inv("drafts.status", { artifact_version_id: A });
   assert.equal(st.latest_artifact_version_id, A, "没有改成就不出版本");
+});
+
+test("“快一点”：助手任务发出的每个请求都压低推理强度，并告诉助手写短些；不选就不动", { timeout: 120_000 }, async () => {
+  const run = async (pace?: "fast"): Promise<{ efforts: unknown[]; text: string }> => {
+    const seen: any[] = [];
+    cloud.model.script = (body: any) => {
+      seen.push(body);
+      return { content: "已说明。" };
+    };
+    const est = await k.inv("runs.estimate", { matter_id: M, scenario: "a1.agent_task", document_version_ids: [] });
+    const r = await k.inv("runs.start", { matter_id: M, estimate_id: est.estimate_id, idempotency_key: `pace-${pace ?? "normal"}`, goal: "用一句话说明本事项争议", ...(pace ? { pace } : {}) });
+    await waitRun(k.inv, r.run_id, 90_000);
+    cloud.model.script = null as never;
+    assert.ok(seen.length > 0, "请求到了模型");
+    return { efforts: [...new Set(seen.map((b) => b.reasoning_effort ?? b.thinking?.effort ?? null))], text: JSON.stringify(seen[0]) };
+  };
+  const normal = await run();
+  const fast = await run("fast");
+  assert.deepEqual(fast.efforts, ["low"]);
+  assert.ok(!normal.efforts.includes("low"), JSON.stringify(normal.efforts));
+  assert.match(fast.text, /快一点|写短|精简/);
+  assert.doesNotMatch(normal.text, /选了“快一点”/);
 });

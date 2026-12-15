@@ -7,6 +7,8 @@
  * - 签名、设备、批准人、渠道、运行、用途、目的地、期限、策略版本任一不符即拒绝；同一张“本次”凭据闸门只放行一次（失败关闭）。
  * 全部在本机：抓取目标是回环上的测试站点（测试钩子把域名解析到 127.0.0.1），检索与模型上游是回环替身，不接触任何真实外部主机。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
@@ -32,7 +34,7 @@ function ctx(o: Partial<MatterEgressContext> = {}): MatterEgressContext {
     matterId: "m1",
     runId: "r1",
     userId: "u1",
-    anonMatterId: "anon-1",
+    use: "task", anonMatterId: "anon-1",
     dataLevel: "L2",
     basisComplete: true,
     modelEndpoint: "standard",
@@ -80,9 +82,9 @@ class FakeAuthority implements GateAuthority {
   next: SignedApproval | null = null;
   readonly asked: { purpose: string; digest: string; dest: string }[] = [];
   readonly records: GateEgressRecord[] = [];
-  async authorize(req: { token: string; matterId: string }): Promise<AuthorizeResult> {
+  async authorize(req: { token: string; matterId: string; purpose: GatePurpose }): Promise<AuthorizeResult> {
     if (req.token !== "task-token-ok") return { ok: false, status: 401, reason: "token_invalid" };
-    return { ok: true, ctx: { ...this.current } };
+    return { ok: true, ctx: { ...this.current, use: useFor(req.purpose) } };
   }
   async approval(req: { token: string; matterId: string; purpose: "search" | "fetch" | "media"; digest: string; dest: string }): Promise<SignedApproval | null> {
     this.asked.push({ purpose: req.purpose, digest: req.digest, dest: req.dest });

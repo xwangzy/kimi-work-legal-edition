@@ -119,11 +119,11 @@ test("申请 → 管理员核对核对码后确认 → 管理员本机设备表�
   // 两端按同一函数、同一份公钥算核对码：甲屏幕上的就是乙本机快照里的
   assert.equal(rq.check_code, joinCheckCode({ tid: stT.tenant_id, deviceId: myDevice, signPublicKeyPem: cloud.cp.ops.tenant(stT.tenant_id)!.devices.get(myDevice)!.cert.signPublicKeyPem, encPublicKeyPem: cloud.cp.ops.tenant(stT.tenant_id)!.devices.get(myDevice)!.cert.encPublicKeyPem }));
   // 核对码不一致 / 没填：不能确认
-  await assert.rejects(kb.invoke("members.approve", { join_request_id: rq.request_id }), /12 位入组核对码/);
+  await assert.rejects(kb.invoke("members.approve", { join_request_id: rq.request_id }), /12 位核对码/);
   const wrong = rq.check_code.replace(/\d$/, (x: string) => String((Number(x) + 1) % 10));
-  await assert.rejects(kb.invoke("members.approve", { join_request_id: rq.request_id, check_code: wrong }), /核对码不一致/);
+  await assert.rejects(kb.invoke("members.approve", { join_request_id: rq.request_id, check_code: wrong, verified_how: "in_person" }), /核对码不一致/);
   assert.equal(cloud.cp.ops.tenant(stT.tenant_id)!.devices.get(myDevice)!.cert.issuer, "account_ca", "没确认");
-  const ap = (await kb.invoke("members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, "") })) as any;
+  const ap = (await kb.invoke("members.approve", { join_request_id: rq.request_id, check_code: rq.check_code.replace(/ /g, ""), verified_how: "in_person" })) as any;
   assert.deepEqual([ap.ok, ap.kind], [true, "upgrade"], JSON.stringify(ap));
   assert.equal(cloud.cp.ops.tenant(stT.tenant_id)!.devices.get(myDevice)!.cert.issuer, undefined, "云端设备记录已换成律所根证书");
   // 确认后立即同步过：本机设备表含甲这台；团队共享事项的密钥包给它

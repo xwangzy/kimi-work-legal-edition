@@ -12,6 +12,8 @@
 
 /** 读材料片段的工具名：账本摘要里记材料编号的只有它。 */
 export const MATERIAL_READ_TOOL = "materials.read_excerpt";
+/** 通读要点：记下这一批真正取到要点的材料编号（V55 A3；没读成、还在读的不记）。 */
+export const MATERIAL_DIGEST_TOOL = "materials.digest";
 const OPAQUE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 const STATUS_RE = /^[a-z][a-z_]{0,23}$/;
@@ -37,6 +39,10 @@ export function toolResultSummary(result: unknown, tool?: string): Record<string
   const r = result as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   if (tool === MATERIAL_READ_TOOL && typeof r.document_version_id === "string" && OPAQUE_ID_RE.test(r.document_version_id)) out.doc = r.document_version_id;
+  if (tool === MATERIAL_DIGEST_TOOL && Array.isArray(r.digests)) {
+    out.docs = (r.digests as { document_version_id?: unknown }[]).map((x) => x?.document_version_id).filter((x) => typeof x === "string" && OPAQUE_ID_RE.test(x)).slice(0, 40);
+    for (const k of ["pending", "failed"]) if (Array.isArray(r[k])) out[`n_${k}`] = (r[k] as unknown[]).length;
+  }
   if (typeof r.status === "string" && STATUS_RE.test(r.status)) out.status = r.status;
   for (const k of COUNT_FIELDS) if (typeof r[k] === "number" && Number.isFinite(r[k])) out[k] = r[k];
   for (const k of BOOL_FIELDS) if (typeof r[k] === "boolean") out[k] = r[k];

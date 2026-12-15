@@ -5,7 +5,7 @@
  * - 补交单设一个工具 docx.amend_revision：参数平铺（document_version_id + replace / remove / add），没有 patches，
  *   合成与写入完全走 docx.revise 的 amend 路径（同一份上一次清单、最新一版纪律、held、wrap_up 与返回）；
  * - docx.revise 收到空 patches 时，退回说明指向 docx.amend_revision 并给可照抄的写法；同一任务、同一份原件连发时写明连发次数，
- *   并给出改派子代理补交这条路；
+ *   并给出出路（V55 A3 起引擎里没有子代理：先把清单写成文字再填参数，写不成的交律师）；
  * - 写入后的说明、被退回的说明、出修订稿那一段与修改轮的提示、方法模板都写明用 docx.amend_revision 补交。
  * 模型一律用脚本应答（不是真实模型验收）。
  */
@@ -88,7 +88,7 @@ async function newMatter(title: string, extra = "") {
   return { matter, doc };
 }
 
-test("空 patches 的退回说明（纯函数）：指向 docx.amend_revision、给可照抄的平铺写法；连发时写明次数并给出改派子代理的路", () => {
+test("空 patches 的退回说明（纯函数）：指向 docx.amend_revision、给可照抄的平铺写法；连发时写明次数并给出“先写成文字清单再填参数”的路", () => {
   const first = rv.emptyPatchesMessage("docv_x", { count: 69, written: true });
   assert.match(first, /上一次对这份文件提交了 69 条修改，已写成修订稿/);
   assert.match(first, /不要再调用 docx\.revise，改调用 docx\.amend_revision/);
@@ -96,7 +96,7 @@ test("空 patches 的退回说明（纯函数）：指向 docx.amend_revision、
   assert.doesNotMatch(first, /连续第/, "第一次不写连发");
   const again = rv.emptyPatchesMessage("docv_x", { count: 69, written: true }, 3);
   assert.match(again, /这已是连续第 3 次发出同一个空调用/);
-  assert.match(again, /用 Agent 派一个子代理去补交/);
+  assert.match(again, /先在回复里把要改的每一条写成“序号、原文、新文字”/);
   // 没有上一次清单：仍要求 patches 至少一条（首次提交照旧）
   assert.match(rv.emptyPatchesMessage("docv_x", null), /patches 至少一条/);
 });
@@ -137,14 +137,14 @@ test("docx.amend_revision 真实调用：写成后连发空 patches→说明写�
     assert.equal(v1.status, "applied", JSON.stringify(v1).slice(0, 800));
     assert.match(v1.note, /调用 docx\.amend_revision（document_version_id 加 replace \/ remove \/ add/, "写入后的说明指向补交工具");
     assert.equal(a.versions(), 1);
-    // 写成之后连发空 patches：第一次给写法，第二次起写明连发次数与改派子代理
+    // 写成之后连发空 patches：第一次给写法，第二次起写明连发次数与出路
     const e1 = await a.fail("docx.revise", { document_version_id: dv, dry_run: false, patches: [] });
     assert.match(e1, /上一次对这份文件提交了 4 条修改，已写成修订稿/);
     assert.match(e1, /改调用 docx\.amend_revision/);
     assert.doesNotMatch(e1, /连续第/);
     const e2 = await a.fail("docx.revise", { document_version_id: dv, dry_run: false, patches: [] });
     assert.match(e2, /这已是连续第 2 次发出同一个空调用/);
-    assert.match(e2, /用 Agent 派一个子代理去补交/);
+    assert.match(e2, /先在回复里把要改的每一条写成“序号、原文、新文字”/);
     assert.equal(a.versions(), 1, "空调用不出版本");
     // 补交工具：空的退回并给写法
     assert.match(await a.fail("docx.amend_revision", { document_version_id: dv }), /replace、remove、add 都是空的[\s\S]*\\"replace\\":\[/);

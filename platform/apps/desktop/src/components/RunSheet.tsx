@@ -41,6 +41,8 @@ export interface PendingStart {
   primaryOutput?: string;
   /** 所选材料的文件名（第 26 批，评审 U2-23：确认卡回显用到哪几份，只在本机显示）。 */
   docNames?: string[];
+  /** V55 §4.1“快一点”。 */
+  fast?: boolean;
   /** 第 66 批：首页选择器选的模型（api.modelsList("task") 的 ModelOption.id）；不给 = 内核按律师记住的或缺省。 */
   model?: string;
   estimate: {
@@ -69,6 +71,7 @@ export async function launchRun(p: PendingStart): Promise<string> {
     ...(agent && p.skill && p.reviewRules === false ? { review_rules: false } : {}),
     ...(agent && p.skill && p.primaryOutput ? { primary_output: p.primaryOutput } : {}),
     ...(p.model ? { model: p.model } : {}),
+    ...(agent && p.fast ? { pace: "fast" as const } : {}),
   });
   notifyDataChanged();
   nav(`/run/${run.run_id}/${p.matter.matter_id}`);
@@ -76,7 +79,7 @@ export async function launchRun(p: PendingStart): Promise<string> {
 }
 
 /** 预估（失败抛出内核原因，例如场景须有材料）。 */
-export async function prepareStart(matter: Matter, value: ComposerValue, o: { skill?: string; label?: string; skillArgs?: Record<string, string>; reviewRules?: boolean; primaryOutput?: string; docNames?: string[]; /** 第 66 批：所选模型。 */ model?: string } = {}): Promise<PendingStart> {
+export async function prepareStart(matter: Matter, value: ComposerValue, o: { skill?: string; label?: string; skillArgs?: Record<string, string>; reviewRules?: boolean; primaryOutput?: string; docNames?: string[]; /** 第 66 批：所选模型。 */ model?: string; fast?: boolean } = {}): Promise<PendingStart> {
   const extra: Record<string, unknown> = {};
   if (value.scenario === "s1b.draft_compare") {
     if (value.documentIds.length < 2) throw new Error("回稿比对需要选择两份文档：先选基线稿，再选回稿");
@@ -86,7 +89,7 @@ export async function prepareStart(matter: Matter, value: ComposerValue, o: { sk
   if (value.goal.trim()) extra.goal = value.goal.trim();
   if (value.scenario === "s2.case_file" && value.issues?.length) extra.issues = value.issues;
   const estimate = await api.estimate(matter.matter_id, { scenario: value.scenario, document_version_ids: value.documentIds, ...extra });
-  return { matter, value, estimate: estimate as PendingStart["estimate"], ...(o.skill ? { skill: o.skill } : {}), ...(o.label ? { label: o.label } : {}), ...(o.skillArgs ? { skillArgs: o.skillArgs } : {}), ...(o.reviewRules !== undefined ? { reviewRules: o.reviewRules } : {}), ...(o.primaryOutput ? { primaryOutput: o.primaryOutput } : {}), ...(o.docNames ? { docNames: o.docNames } : {}), ...(o.model ? { model: o.model } : {}) };
+  return { matter, value, estimate: estimate as PendingStart["estimate"], ...(o.skill ? { skill: o.skill } : {}), ...(o.label ? { label: o.label } : {}), ...(o.skillArgs ? { skillArgs: o.skillArgs } : {}), ...(o.reviewRules !== undefined ? { reviewRules: o.reviewRules } : {}), ...(o.primaryOutput ? { primaryOutput: o.primaryOutput } : {}), ...(o.docNames ? { docNames: o.docNames } : {}), ...(o.model ? { model: o.model } : {}), ...(o.fast ? { fast: true } : {}) };
 }
 
 export function RunSheet({ pending, onClose }: { pending: PendingStart; onClose: () => void }) {

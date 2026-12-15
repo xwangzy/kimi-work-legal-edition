@@ -21,6 +21,8 @@ import { importFailText } from "../lib/errors.ts";
 import { importResultText, materialOrigin, MATERIAL_ORIGIN_LABELS, supersededIds, type MaterialLike } from "../lib/material-folder.ts";
 import { countProgress } from "../lib/waiting.ts";
 import { notifyDataChanged } from "../lib/events.ts";
+import { offerAsVersion } from "../lib/word-offer.ts";
+import { nav } from "../App.tsx";
 import "../styles-materials-picker.css";
 
 const ROLE_TEXT: Record<string, string> = { ours: "我方", theirs: "对方", reference: "参考" };
@@ -72,6 +74,8 @@ export interface MaterialPickerProps {
    */
   dropZone?: "box" | "root";
   openRef?: MutableRefObject<(() => void) | null>;
+  /** 材料页用：拖进来的 Word 像某份成果的修改稿时，问一句要不要作为新版本导入（V55 06 §5.3）。 */
+  offerVersion?: boolean;
 }
 
 export function MaterialPicker(p: MaterialPickerProps) {
@@ -98,9 +102,11 @@ export function MaterialPicker(p: MaterialPickerProps) {
     setOutcomes([]);
     // 第 78 批：文件夹与 .zip 压缩包先在本机展开成逐份清单（只引用不复制的不展开）
     setBusy({ i: 0, total: 0, name: "" });
+    const offer = p.offerVersion && p.matterId && mode === "import" ? await offerAsVersion(p.matterId, files as ArrayLike<MaterialFile>) : null;
+    if (offer?.fail) out.push({ name: "", ok: false, text: offer.fail });
     const plan =
       mode === "import"
-        ? await planMaterialImports(p.matterId, files, fn, (name) => setBusy({ i: 0, total: 0, name: `正在展开《${name}》…` }))
+        ? await planMaterialImports(p.matterId, offer?.files ?? files, fn, (name) => setBusy({ i: 0, total: 0, name: `正在展开《${name}》…` }))
         : { jobs: Array.from(files as ArrayLike<MaterialFile>).map((f) => ({ name: f.name, run: () => fn(f) })), skipped: [], notes: [] as string[], done: () => {} };
     for (const s of plan.skipped) out.push({ name: s.name, ok: false, text: `${s.name}：${s.reason}` });
     for (const n of plan.notes) out.push({ name: "", ok: false, text: n });
@@ -127,6 +133,7 @@ export function MaterialPicker(p: MaterialPickerProps) {
       p.onImported?.(out);
       // 第 75 批：导入完成广播一次数据变更（上手进度、侧栏等即时刷新，不等定时）
       if (out.some((o) => o.ok !== false)) notifyDataChanged();
+      if (offer?.go) nav(offer.go);
     }
   };
 

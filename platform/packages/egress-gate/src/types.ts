@@ -2,6 +2,7 @@
  * 闸门与内核之间的契约（闸门是独立进程；事项策略、令牌化上下文与去向记录的权威都在内核——事项账本只在律所侧）。
  */
 import type { PartyEntry, TokenCategory, TokenEntry } from "@zr-legal/tokenizer";
+import type { EgressPurpose } from "@zr-legal/firm-trust/purposes";
 import type { SignedApproval } from "./approval.ts";
 import type { DataLevel } from "./search-guard.ts";
 
@@ -16,6 +17,11 @@ export interface MatterEgressContext {
   userId: string;
   /** 无事项问答（第 04 篇 §5.3）：matterId/runId 为会话编号；走网关的问答专门路由，不带事项编号。 */
   qa?: boolean;
+  /**
+   * 这次出站是为了什么（V55 S1）：封闭清单 EGRESS_PURPOSES，只由内核按任务记录判定，不采信请求方自报。
+   * 没有、不在清单里、或与所走的路由对不上，闸门拒发。
+   */
+  use: EgressPurpose;
   /** 匿名事项编号（只用于模型网关的二次检查；**检索调用不携带**）。 */
   anonMatterId: string;
   dataLevel: DataLevel;
@@ -38,6 +44,8 @@ export interface MatterEgressContext {
   knownOnly?: boolean;
   /** 内核担保过的文字（交回修改那一轮的提示；内核已只换已知名单）：请求里逐字出现的这一段只替换已知名单。按任务给出。 */
   knownOnlyTexts?: readonly string[];
+  /** 律师选了“快一点”（V55 §4.1）：这个任务的模型请求一律用低推理强度；内核只在所选模型支持时给出。 */
+  effort?: "low";
   /** 审批策略指纹（与批准凭据的 pol 比对；无事项问答为空）。 */
   approvalPolicy?: string;
   tokenizer: {
@@ -69,6 +77,12 @@ export interface GateEgressRecord {
   matterId: string;
   runId: string;
   purpose: GatePurpose;
+  /** 用途（V55 S1）；图片等非文本内容直送模型时记 task_media。 */
+  use: EgressPurpose;
+  /** 发出内容（替换之后、实际交给上游的字节）的 sha256；被拦下没发出的为 null。 */
+  sentSha256?: string | null;
+  /** 不挂事项的出站按账号归属。 */
+  userId?: string;
   /** 目的地类别：法律模型网关（标准端点）/ 自带密钥端点 / 律所私有端点 / 检索服务 / 公开网站（本机抓取）/ 未外发。 */
   destination: "legal_gateway" | "byok_model" | "private_model" | "search_service" | "research_service" | "prodb_service" | "office_service" | "public_web" | "none";
   destinationHost: string | null;
@@ -113,6 +127,8 @@ export interface GateAuthority {
   /** light：只核对活性与归属（在途复核用），内核可不下发令牌化上下文；结果不得用于令牌化。 */
   authorize(req: { token: string; matterId: string; purpose: GatePurpose; light?: boolean }): Promise<AuthorizeResult>;
   record(rec: GateEgressRecord): void;
+  /** 用途标签（V55 S1）：内核按同一任务令牌重新判定用途后用本机设备签名钥签；取不到就不带（网关过渡期照收并计数）。 */
+  purposeTag?(req: { token: string; matterId: string; requestId: string; use: EgressPurpose; sha256: string }): Promise<string | null>;
   /** 闸门新识别出的令牌条目（例如网页结果里的人名）回写内核事项令牌表（界面还原需要）。 */
   tokens(matterId: string, entries: TokenEntry[]): void;
   /**

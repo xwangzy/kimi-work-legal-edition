@@ -373,13 +373,17 @@ test("K7-4 子 Agent 预算按成员计：一次 AgentSwarm 计 items + resume_a
   p.bindSession("k6", ctx("default", 100, 10));
   assert.equal(tag(ev(p, "k6", "s1", "Agent", { prompt: "x", fork: true })), "deny:subagent_fork_disabled");
   assert.equal(tag(ev(p, "k6", "s2", "AgentSwarm", { items: ["一"], fork: true })), "deny:subagent_fork_disabled");
-  // 另指模型（复核 B4-B06）：只允许缺省或低价模型别名；“primary”与主模型一律宿主拒绝（不只依赖引擎的 [secondary_model].force）
+  // 另指模型（复核 B4-B06；V55 A3 起不再有第二个模型）：指定任何模型都拒绝
   p.bindSession("k7", ctx("default", 100, 10));
   assert.equal(tag(ev(p, "k7", "s1", "Agent", { prompt: "x", model: "primary" })), "deny:subagent_model_override_disabled");
   assert.equal(tag(ev(p, "k7", "s2", "Agent", { prompt: "x", model: "legal/k3" })), "deny:subagent_model_override_disabled");
   assert.equal(tag(ev(p, "k7", "s3", "AgentSwarm", { items: ["一"], model: "primary" })), "deny:subagent_model_override_disabled");
-  assert.equal(tag(ev(p, "k7", "s4", "Agent", { prompt: "x", model: "legal/k2.6" })), "approve:orchestration_within_budget");
+  assert.equal(tag(ev(p, "k7", "s4", "Agent", { prompt: "x", model: "legal/k2.6" })), "deny:subagent_model_override_disabled");
   assert.equal(tag(ev(p, "k7", "s5", "AgentSwarm", { items: ["一"] })), "approve:orchestration_within_budget");
+  // 产品里名额恒为 0（runBudgetFor）：直接拒绝，不出“要不要追加名额”的确认卡
+  p.bindSession("k8", ctx("default", 100, 0));
+  assert.equal(tag(ev(p, "k8", "s1", "Agent", { prompt: "x" })), "deny:subagents_off");
+  assert.equal(tag(ev(p, "k8", "s2", "AgentSwarm", { items: ["一"] })), "deny:subagents_off");
 });
 
 test("复核 B4-B05 超预算获批后计数：批准一次 5 成员集群后，下一次单个 Agent 仍须询问；拒绝则不计；工具调用次数同样补记", () => {

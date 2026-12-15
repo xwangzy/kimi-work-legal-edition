@@ -177,7 +177,7 @@ after(async () => {
 });
 
 async function boot(o: { store: StateStore; usageDir: string; billing?: unknown }) {
-  const cp = createControlPlane({
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys(),
     serviceSecret: SECRET,
     stateStore: o.store,

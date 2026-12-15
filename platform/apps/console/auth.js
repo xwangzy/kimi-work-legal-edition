@@ -1,12 +1,15 @@
 /**
- * 登录页（契约 §2、§3.1）：一个页面、三种视图——
- *   login     邮箱 + 密码（律师、律所管理员、中软平台人员同一入口；密码正确即进入，D-218 起平台人员不再有第二步）
+ * 登录页（契约 §2、§3.1）：一个页面、五种视图——
+ *   login     邮箱 + 密码（律师、团队管理员、中软平台人员同一入口）
+ *   verify    V55 G0①：平台人员、团队管理员与风控再输一次动态码（或恢复码）
+ *   enroll    第一次登录先绑定两步验证，恢复码只显示一次
  *   register  注册：开通码 / 邀请码（注册方式 code 时必填）；成功后若 onboarding 要在客户端完成开通或入组，给出下一步
  *   reset     设置或重置密码：邮箱验证码、管理员给的重置码、平台人员的设置码（首次设置也走这里）
  * 本模块只管登录卡片；拿到会话后交给 app.js 的 onAuthed。
  */
 import * as api from "./api.js";
-import { $, btn, clear, errText, h } from "./ui.js";
+import { enrollFlow } from "./mfa.js";
+import { $, btn, clear, errText, h, normCode, otpInput } from "./ui.js";
 
 const st = { meta: null, email: "", onAuthed: null };
 
@@ -52,6 +55,7 @@ function shell(title, sub, ...body) {
     h("div", { class: "auth-titles" }, h("h1", {}, title), sub ? h("p", {}, sub) : null),
     ...body,
   );
+  $("#auth").classList.remove("wide");
   $("#boot").hidden = true;
   $("#app").hidden = true;
   $("#auth").hidden = false;
@@ -109,6 +113,50 @@ export function showLogin(message, tone = "error") {
     h("p", { class: "auth-foot" }, "关闭标签页即退出；平台人员闲置 30 分钟或登录满 12 小时需重新登录。"),
   );
   (email.value ? pw : email).focus();
+}
+
+// ─── 两步验证（V55 G0①） ─────────────────────────────────────────────
+/** 密码已对：再输动态码。onDone 完成；onLogout 退出换账号 */
+export function showVerify(me, { onDone, onLogout }) {
+  let recovery = false;
+  let code;
+  const err = h("p", { class: "form-error", role: "alert" });
+  const submit = h("button", { type: "submit", class: "btn primary block" }, "验证");
+  const slot = h("div", { class: "field" });
+  const draw = () => {
+    code = otpInput({ recovery, onFull: () => form.requestSubmit() });
+    code.id = "mfa-code";
+    clear(slot, h("label", { for: "mfa-code" }, recovery ? "恢复码" : "手机上的 6 位码"), code, recovery ? h("small", { class: "hint" }, "每个恢复码只能用一次；登录后可在“账号与安全”里换一批新的。") : null);
+    code.focus();
+  };
+  const toggle = linkTo("手机不在身边？用恢复码", () => ((recovery = !recovery), (toggle.textContent = recovery ? "改用 6 位码" : "手机不在身边？用恢复码"), draw()));
+  const form = h("form", { class: "auth-form", novalidate: true }, slot, err, submit);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (submit.disabled) return;
+    err.textContent = "";
+    const c = normCode(code.value, recovery);
+    if (c.length < (recovery ? 8 : 6)) return void ((err.textContent = recovery ? "请输入完整的恢复码" : "请输入 6 位数字"), code.focus());
+    await submitting(submit, "正在验证…", async () => {
+      try {
+        await api.auth.mfaVerify(c);
+        await onDone();
+      } catch (x) {
+        if (api.isSessionLost(x)) return;
+        err.textContent = errText(x);
+        code.select();
+      }
+    });
+  });
+  shell("两步验证", `${me?.account?.email ?? me?.account?.name ?? st.email} · 打开手机上的动态码应用，输入当前显示的 6 位码。`, form, links(toggle, linkTo("换个账号登录", onLogout)), h("p", { class: "auth-foot" }, "手机和恢复码都不在了：请另一位管理员在控制台里为你重置两步验证。"));
+  draw();
+}
+/** 第一次登录：先绑定两步验证 */
+export function showEnroll(me, { onDone, onLogout }) {
+  const box = h("div", { class: "enroll-box" });
+  shell("绑定两步验证", `${me?.account?.email ?? me?.account?.name ?? st.email} · 管理账号登录控制台，除了密码还要手机上的动态码。绑定一次，以后每次登录输 6 位码。`, box, links(linkTo("退出登录", onLogout)));
+  $("#auth").classList.add("wide");
+  enrollFlow(box, { onDone });
 }
 
 // ─── 注册 ──────────────────────────────────────────────────────────

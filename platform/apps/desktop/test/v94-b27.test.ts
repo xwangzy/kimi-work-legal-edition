@@ -160,7 +160,7 @@ test("新卡：劳动仲裁申请书 / 答辩书（新方法 labor-arbitration-d
 
 test("视觉统一：一级框内边距一档、框内子块一档；样式表里没有 700 字重；b、strong 用 600", () => {
   const css = read("../src/styles.css");
-  for (const sel of [".panel", ".card", ".widget", ".status-tile", ".today-col", ".dfx-node"]) {
+  for (const sel of [".panel", ".card", ".widget", ".status-tile", ".dfx-node"]) {
     const m = new RegExp(`^\\${sel} \\{[^}]*padding: ([^;]+);`, "m").exec(css);
     assert.equal(m?.[1], "var(--sp-4)", sel);
   }

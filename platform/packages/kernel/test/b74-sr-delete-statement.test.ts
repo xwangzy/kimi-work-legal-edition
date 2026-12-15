@@ -24,6 +24,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalJson, generateDeviceKeys, generateFirmRoot, issueDeviceCertificate, signSyncWith } from "@zr-legal/keys";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
+import { grantConfirmation } from "./confirm-helper.ts";
 import { TEAM_BASIS, exportRootBackup, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { getDeviceKeys } from "../src/devices.ts";
@@ -81,6 +82,20 @@ const rawDelete = async (mid: string, statement: string) => {
   const r = await fetch(`${cloud.relay.base}/v1/relay/matters/${mid}`, { method: "DELETE", headers: { authorization: `Bearer ${relayCredA()}`, "content-type": "application/json" }, body: JSON.stringify({ statement }) });
   return { status: r.status, json: (await r.json()) as any };
 };
+/**
+ * V55：真的中继删团队事项还要本所风控确认、并按成员链核对声明（见 relay-api 的用例）。这里要验的是**同事电脑这一侧**不信中继——
+ * 所以模拟“中继被攻破、跳过了这两道核对”：让订阅说这家不是团队，中继就只做声明绑定。
+ */
+const compromisedDelete = async (mid: string, statement: string) => {
+  const feed = cloud.feed as unknown as { teamTenant: (tid: string) => boolean };
+  const real = feed.teamTenant;
+  feed.teamTenant = () => false;
+  try {
+    return await rawDelete(mid, statement);
+  } finally {
+    feed.teamTenant = real;
+  }
+};
 const opsRestore = async (mid: string) => {
   const path = `/v1/relay/ops/tenants/${TID}/matters/${mid}`;
   const r = await fetch(`${cloud.relay.base}${path}`, { method: "DELETE", headers: cloud.relay.opsHeaders("DELETE", path) as unknown as Record<string, string> });
@@ -105,12 +120,14 @@ test("S1：非负责人签的删除声明删掉中软上的副本——乙只告
   assert.equal(JSON.parse(forged).p.kind, "deleted");
   assert.deepEqual(verifyDeleteStatement(depsB(), mid, forged), { ok: false, why: "author_not_owner" });
   // 改过的客户端拿控制成员（甲）的凭据、配乙签的声明直接删：FX3（SR2-P3-1）起中继拒收（声明的作者设备不是请求的设备）
-  const r0 = await rawDelete(mid, forged);
+  const n0 = await rawDelete(mid, forged);
+  assert.deepEqual([n0.status, n0.json.error], [409, "delete_confirmation_required"], "V55：没有本所风控确认，中继先就不收");
+  const r0 = await compromisedDelete(mid, forged);
   assert.deepEqual([r0.status, r0.json.error], [400, "statement_mismatch"], JSON.stringify(r0.json));
   // 改动甲签的声明（作者设备照旧是甲的电脑，过得了中继的绑定；签名不再可验）：中继照删
   const x = JSON.parse(deleteStatementOf(depsA(), mid));
   x.p.body = { note: "改过" };
-  const d = await rawDelete(mid, JSON.stringify(x));
+  const d = await compromisedDelete(mid, JSON.stringify(x));
   assert.equal(d.status, 200, JSON.stringify(d.json));
   // 乙这一侧：收到 410（带那份声明）→ 核验不过
   await importText(kB.inv, mid, "乙的补充.txt", "乙删除前写的");
@@ -145,7 +162,7 @@ test("S2 + S3：负责人签的另一个事项的声明、别的律所设备签�
   const genuineX = deleteStatementOf(depsA(), x);
   assert.equal(verifyDeleteStatement(depsB(), x, genuineX).ok, true, "这份声明对事项 x 是有效的");
   // FX3（SR2-P3-1）：中继核对声明的事项编号——别的事项的声明直接拒收，中软上的副本不动
-  const ry = await rawDelete(y, genuineX);
+  const ry = await compromisedDelete(y, genuineX);
   assert.deepEqual([ry.status, ry.json.error], [400, "statement_mismatch"], JSON.stringify(ry.json));
   // 同事电脑这一侧照旧不认（被攻破的中继硬塞过来也一样）
   assert.deepEqual(verifyDeleteStatement(depsB(), y, genuineX), { ok: false, why: "wrong_matter" });
@@ -162,7 +179,7 @@ test("S2 + S3：负责人签的另一个事项的声明、别的律所设备签�
   const p = { v: "kwl-member-event/1", tenant: TID, matter_id: z, kind: "deleted", prev, lamport: Math.max(...prev.map((h) => v.events.get(h)!.p.lamport)) + 1, author_device: devOf(kA.kernel), at: new Date().toISOString(), body: {} };
   const id = createHash("sha256").update(canonicalJson(p)).digest("hex");
   const foreign = JSON.stringify({ p, sig: signSyncWith(keys.signPrivateKeyPem, new TextEncoder().encode(`kwl-member-event/1\n${id}`)), cert });
-  assert.equal((await rawDelete(z, foreign)).status, 200);
+  assert.equal((await compromisedDelete(z, foreign)).status, 200);
   await kB.inv("matters.members.list", { matter_id: z });
   assert.equal(warnOf(z)?.why, "signature");
   assert.equal((await kB.inv("matters.members.list", { matter_id: z })).sync, "copy_missing");
@@ -172,7 +189,7 @@ test("S4（SR-P2-1）：中软上没有登记过的事项删除也留墓碑—�
   // 中软上从没登记过的事项（随机编号；内核只对“经中软同步过”的事项删中软的副本，这里直接走中继，看中继的行为）
   const mid = `mat_${randomUUID()}`;
   const stmt = deleteStatementOf(depsA(), mid);
-  const d = await rawDelete(mid, stmt);
+  const d = await compromisedDelete(mid, stmt);
   assert.deepEqual([d.status, d.json.deleted, d.json.registered], [200, true, false]);
   assert.deepEqual(cloud.relay.server.tenant(TID)?.deleted.includes(mid), true);
   // 之后任何人的写入一律 410（带声明）
@@ -190,6 +207,7 @@ test("S5（残余，如实）：负责人删除前刚改过成员、乙还没收
   // 甲把乙改成“只看”（一条新的成员事件），没同步就删除
   await kA.inv("matters.members.add", { matter_id: mid, user_id: usr("bob"), matter_role: "viewer" });
   await kA.inv("matters.close", { matter_id: mid });
+  for (const k of [kA, kB]) grantConfirmation(k, mid, "delete", { by: kA.kernel.identity.userId, cloud });
   const out = await kA.inv("matters.purge", { matter_id: mid, confirm_title: title, early: true, reason: "客户书面要求删除" });
   assert.equal(out.lifecycle.lifecycle, "purged");
   await kB.inv("matters.members.list", { matter_id: mid });

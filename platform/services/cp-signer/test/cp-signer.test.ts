@@ -159,8 +159,8 @@ test("控制面接签名服务：设备照常取许可、目录与四类凭据�
   const svc = createSignerService({ keys, ledgerFile: join(tmp(), "ledger.jsonl"), initLedger: true, allowedCallers: [], insecureForTest: true });
   const sbase = await listen(svc);
   const signer: CpSigner = await connectRemoteSigner({ url: sbase, insecureLoopbackForTest: true });
-  assert.throws(() => createControlPlane({ signer, serviceSecret: "s".repeat(40) }), /胡椒/);
-  const cp = createControlPlane({ signer, serviceSecret: "s".repeat(40), codePepper: Buffer.alloc(32, 7) });
+  assert.throws(() => createControlPlane({ consoleMfa: "off", upstreamReview: "off", signer, serviceSecret: "s".repeat(40) }), /胡椒/);
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", signer, serviceSecret: "s".repeat(40), codePepper: Buffer.alloc(32, 7) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   try {
@@ -378,7 +378,7 @@ test("远程签名者先验回复再交付（复核 RB16A-04）；等签名期�
       return local.issueSeatToken(r);
     },
   };
-  const cp = createControlPlane({ signer: slow, serviceSecret: "s".repeat(40), codePepper: Buffer.alloc(32, 3) });
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", signer: slow, serviceSecret: "s".repeat(40), codePepper: Buffer.alloc(32, 3) });
   cpRef = cp;
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   const cbase = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;

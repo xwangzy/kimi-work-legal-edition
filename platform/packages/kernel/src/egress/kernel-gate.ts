@@ -20,15 +20,17 @@ import { MatterTokenizer, type TokenEntry } from "@zr-legal/tokenizer";
 import { recordUsage, type RouteDef } from "@zr-legal/model-broker";
 import type { KernelDb } from "../db.ts";
 import { appendAuditEvent, type LedgerSigner } from "../ledger-signer.ts";
-import { canonicalJson, sha256B64 } from "@zr-legal/keys";
+import { canonicalJson, sha256B64, type SyncSignerLike } from "@zr-legal/keys";
 import { errFields, slog } from "@zr-legal/safe-log";
-import { createGateAuthorizer, egressRowFromGate, startEgressGateReady, type GateHandle, type GateProbeResult, type GateProdbRequest, type GateProdbResult } from "./gate-host.ts";
+import { createGateAuthorizer, egressRowFromGate, purposeTagFor, startEgressGateReady, type GateHandle, type GateProbeResult, type GateProdbRequest, type GateProdbResult } from "./gate-host.ts";
 import type { MatterTokenStore } from "./matter-tokens.ts";
 import type { EgressApprovalStore } from "../services/egress-approvals.ts";
 import type { FirmGovernance } from "../control-plane/governance.ts";
 import { checkUpstream, type CpRelayRequest, type CpRelayResult, type DistRelayResult, type SupportRelayRequest, type SupportRelayResult, type NotifyRelayRequest, type NotifyRelayResult, type ShareRelayRequest, type ShareRelayResult, type TransportCheck } from "@zr-legal/egress-gate";
 
 export interface KernelGateDeps {
+  /** 这个任务按“快一点”做、且所选模型支持低推理强度（V55 §4.1）。 */
+  fastPace?: (runId: string) => boolean;
   db: KernelDb;
   /**
    * 第 74 批：本机设备编号——清扫“未补全的预写”只清这台电脑写的去向记录（同事电脑上的经同步收到、补全在他那边，见 services/egress-origin.ts）。
@@ -58,6 +60,8 @@ export interface KernelGateDeps {
   resolveRoute: (alias: string) => RouteDef | null;
   /** 律师的出站批准凭据（W1）：闸门在原本要拒绝时来取；未提供 = 闸门不受理确认。 */
   approvals?: EgressApprovalStore;
+  /** 本机设备签名者：给模型请求签用途标签（V55 S1）。未提供 = 不带标签（网关过渡期照收并计数）。 */
+  deviceSigner?: SyncSignerLike;
   /** 运行的预授权（自动档开始时律师选择、经事项策略钳制）。 */
   preauth?: (runId: string) => { searchGeneralized: boolean; images: boolean };
   /**
@@ -469,6 +473,7 @@ export class KernelGate {
       exitMode: () => gov.exitMode(),
       ...(this.d.preauth ? { preauth: this.d.preauth } : {}),
       knownOnlyTexts: (rid) => this.vouched.get(rid) ?? [],
+      ...(this.d.fastPace ? { fastPace: this.d.fastPace } : {}),
       ...(this.d.deviceId ? { selfDevice: this.d.deviceId } : {}),
     });
     const approvals = this.d.approvals;
@@ -491,6 +496,7 @@ export class KernelGate {
           }
         : {}),
       onRecord: (rec) => this.onRecord(rec),
+      ...(this.d.deviceSigner ? { purposeTag: (req) => purposeTagFor({ authorize, seatToken: () => this.upstreams.model?.seatToken ?? null, signer: this.d.deviceSigner! }, req) } : {}),
       onTokens: (mid, entries) => {
         // 无事项问答的会话（qac_ 前缀）：写会话令牌表；其余写事项令牌表（内核按事项密钥重算校验）
         this.stats.tokenEntries += mid.startsWith("qac_") ? persistQaTokens(db, mid, entries) : tokens.persist(mid, entries);

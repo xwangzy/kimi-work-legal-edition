@@ -276,7 +276,7 @@ export function guideTourSteps(role: OnboardRole): GuideStep[] {
     { key: "material", title: "加材料", body: `${materialBody(role)}。`, anchors: ["composer-add"] },
     { key: "method", title: "选法律方法", body: "诉讼仲裁、非诉、企业法务……每种方法写明会得到什么，点开即可开始。", anchors: ["scenarios"] },
     { key: "task", title: "发起任务", body: "在输入框写要做的事，按发送。开始前会先给你看计划，确认后再开始。", anchors: ["composer"] },
-    { key: "review", title: "复核成果，再交付", body: "AI 写的都是草稿：在“成果”里复核后签发，或下载 Word、导出 PDF 交出去。“期限提醒”盯答辩期、上诉期。", anchors: ["nav-deliverables", "nav-reminders"] },
+    { key: "review", title: "复核成果，再交付", body: "AI 写的都是草稿：在“成果”里复核后签发，或下载 Word、导出 PDF 交出去。“期限”盯答辩期、上诉期。", anchors: ["nav-deliverables", "nav-reminders"] },
   ];
   if (role === "team_admin")
     steps.push({ key: "keep", title: "团队：邀请同事、分配名额", body: "左下头像 → 设置 · 团队：邀请同事、分配 AI 使用名额、设本所范本。也可以先自己用起来。", anchors: ["settings"] });

@@ -3,12 +3,14 @@
  * 读要是事项成员，写要有写权限；签发人逐条确认要能签发。审计只记编号与摘要。
  */
 import { createHash } from "node:crypto";
+import { createStyledDocx, renderDocxHtml } from "@zr-legal/docx-engine";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
 import { addRequest, commitDraft, settleOwn, artOf, type ArtRow } from "./doc-page.ts";
 import { enqueueEdits, type EditRunDeps } from "./edit-run.ts";
-import { buildExternal, exportView, recordExport, type ExportDeps } from "./external-export.ts";
+import { buildExternal, exportView, propertiesOf, recordExport, type ExportDeps } from "./external-export.ts";
 import { askedOf, decideIssue, procDef, seedProcedural, setIssue, WAIVE_REASONS, type Track } from "./issues.ts";
+import { issueSheet } from "./issue-sheet.ts";
 import { activeAuthorities, activeInstructions, CHOICE_LABEL, listIssues } from "./matter-record.ts";
 import { opponentView, seedOpponent, setOpponent, type OppDeps } from "./opponent-map.ts";
 import { confirmItem, findingsOf, markCheck, signoffView } from "./signoff.ts";
@@ -73,7 +75,13 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
   };
   const signoffOut = (a: ArtRow, id: Identity): Record<string, unknown> => {
     const v = signoffView(d.depsOf(id), a, id.userId);
-    return { ...v, can_sign: d.canSign(a.matter_id, id), status: a.status, filename: a.filename, names: names(id, [...v.checked.map((c) => c.done?.by), ...v.confirm.map((c) => c.by)]) };
+    let canWrite = true;
+    try {
+      art({ artifact_version_id: a.artifact_version_id }, id, true);
+    } catch {
+      canWrite = false; // 只看的成员、已结案、被移出：界面据此收起写入口
+    }
+    return { ...v, can_sign: d.canSign(a.matter_id, id), can_write: canWrite, status: a.status, filename: a.filename, names: names(id, [...v.checked.map((c) => c.done?.by), ...v.confirm.map((c) => c.by)]) };
   };
 
   const recordOut = (mid: string, id: Identity): Record<string, unknown> => {
@@ -102,7 +110,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
       const old = p?.id ? activeAuthorities(deps, mid).find((x) => x.id === p.id) : undefined;
       const name = String(p?.name ?? old?.name ?? "").trim().slice(0, 300);
       if (!name) throw validation("请写明依据的名称与条号");
-      deps.db.tx(() => writeRecord(deps, { matterId: mid, kind: "authority.set", subjectId: old?.id ?? newId("workItem"), author: id.userId, body: { name, quote: p?.quote ? String(p.quote).slice(0, 4000) : (old?.quote ?? null), source: p?.source ? String(p.source).slice(0, 60) : (old?.source ?? null), active: p?.active !== false } }));
+      deps.db.tx(() => writeRecord(deps, { matterId: mid, kind: "authority.set", subjectId: old?.id ?? newId("workItem"), author: id.userId, body: { name, quote: p?.quote !== undefined ? String(p.quote).trim().slice(0, 4000) || null : (old?.quote ?? null), source: p?.source !== undefined ? String(p.source).trim().slice(0, 60) || null : (old?.source ?? null), active: p?.active !== false } }));
       return recordOut(mid, id);
     },
     "issues.list": (p, id) => issuesOut(matter(p, id), id),
@@ -150,6 +158,29 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
       const cur = askedOf(deps, mid);
       deps.db.tx(() => writeRecord(deps, { matterId: mid, kind: "issue.ask", subjectId: `ask:${mid}`, author: id.userId, body: { to: open ? to : (cur?.to ?? id.userId), status: open ? "open" : "done", note: text(p?.note, 400) } }));
       return issuesOut(mid, id);
+    },
+
+    /** “导出一页”：争点清单排成一份内部稿 Word，给不用产品的合伙人看。下载时照内部稿带标识、留痕。 */
+    "issues.sheet": (p, id) => {
+      const mid = matter(p, id, true);
+      const deps = d.depsOf(id);
+      const issues = listIssues(deps, mid);
+      if (issues.length === 0) throw validation("争点清单还是空的，没有可以导出的内容");
+      const m = deps.db.get<{ title: string; tenant_id: string }>(`SELECT title, tenant_id FROM matters WHERE matter_id = ?`, [mid])!;
+      const bytes = createStyledDocx(issueSheet(m.title, issues));
+      const put = deps.blobs.put(bytes, mid);
+      const aid = newId("artifactVersion");
+      const filename = "争点与回应方式（请定）.docx";
+      deps.db.tx(() => {
+        const n = deps.db.get<{ n: number }>(`SELECT COALESCE(MAX(version), 0) + 1 AS n FROM artifact_versions WHERE matter_id = ? AND kind = 'agent_report' AND audience = 'internal'`, [mid])!.n;
+        deps.db.run(
+          `INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, version, baseline_id, audience, status, filename, sha256, storage_uri, open_items, manifest, created_by, lineage)
+           VALUES (?,?,?,NULL,'agent_report',?,NULL,'internal','draft',?,?,?,'[]',?,?,?)`,
+          [aid, m.tenant_id, mid, n, filename, put.sha256, put.storage_uri, JSON.stringify({ tool: "issues.sheet", note: "按争点清单生成，未经模型", draft: { form: "original" } }), id.userId, `issue-sheet:${mid}`],
+        );
+      });
+      d.audit(id, "issues.sheet", mid, put.sha256);
+      return { artifact_version_id: aid, filename };
     },
 
     // ── 对方文书逐段对照 ──
@@ -237,24 +268,27 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     "external.view": (p, id) => {
       const a = art(p, id);
       const v = exportView(d.depsOf(id), a, id.userId);
-      return { ...v, can_sign: d.canSign(a.matter_id, id), status: a.status, names: names(id, [v.signed?.by]) };
+      return { ...v, label_optional: !!d.depsOf(id).labelLog, can_sign: d.canSign(a.matter_id, id), status: a.status, names: names(id, [v.signed?.by, ...v.exports.map((x) => x.by)]) };
     },
     /** “预览对方会看到什么”：就是将要导出的那份字节。 */
     "external.preview": (p, id) => {
       const a = art(p, id);
       d.assertExportAllowed(a);
-      const r = buildExternal(d.depsOf(id), a, id.userId, { form: p?.form === "redline" ? "redline" : "clean", baseline: p?.baseline ? String(p.baseline) : null });
-      return { filename: r.filename, unmarked: r.unmarked, stats: r.stats, data_base64: r.bytes.toString("base64") };
+      const r = buildExternal(d.depsOf(id), a, id.userId, { form: p?.form === "redline" ? "redline" : "clean", baseline: p?.baseline ? String(p.baseline) : null, visibleLabel: p?.visible_label !== false });
+      return { filename: r.filename, unmarked: r.unmarked, stats: r.stats, html: renderDocxHtml(r.bytes).html, properties: propertiesOf(r.bytes), data_base64: r.bytes.toString("base64") };
     },
     "external.export": (p, id) => {
       const a = art(p, id, true);
       d.assertExportAllowed(a);
       const deps = d.depsOf(id);
       const form = p?.form === "redline" ? "redline" : "clean";
-      const r = buildExternal(deps, a, id.userId, { form, baseline: p?.baseline ? String(p.baseline) : null });
-      const saved = p?.save_path ? d.saveTo(String(p.save_path), r.bytes) : null;
+      const visibleLabel = p?.visible_label !== false;
+      const r = buildExternal(deps, a, id.userId, { form, baseline: p?.baseline ? String(p.baseline) : null, visibleLabel });
       const digest = sha(r.bytes);
-      deps.db.tx(() => recordExport(deps, a, id.userId, { sha256: digest, form, filename: saved?.name ?? r.filename, baseline: r.baseline }));
+      // 不带可见标识的：先把标识日志排进上报队列再写文件——中途断电宁可多一条日志，不能少一条
+      if (!visibleLabel) deps.labelLog!({ sha256: digest, size: r.bytes.byteLength });
+      const saved = p?.save_path ? d.saveTo(String(p.save_path), r.bytes) : null;
+      deps.db.tx(() => recordExport(deps, a, id.userId, { sha256: digest, form, filename: saved?.name ?? r.filename, baseline: r.baseline, visibleLabel }));
       d.audit(id, "artifact.exported_external", a.artifact_version_id, digest);
       return { filename: saved?.name ?? r.filename, sha256: digest, unmarked: r.unmarked, ...(saved ? { saved: true } : { data_base64: r.bytes.toString("base64") }) };
     },

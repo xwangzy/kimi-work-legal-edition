@@ -9,7 +9,7 @@
  * 协议（JSON 消息）：
  *   内核 → 闸门：{t:"init", config} | {t:"result", id, ok, result | error} | {t:"revoke", runId} | {t:"seat", token} | {t:"cp", id, req}
  *               | {t:"dist", id, path} | {t:"support", id, req} | {t:"notify", id, req} | {t:"relay", id, req} | {t:"probe", id} | {t:"prodb", id, req} | {t:"shutdown"}
- *   闸门 → 内核：{t:"ready"} | {t:"call", id, method:"authorize"|"approval", params} | {t:"record", rec} | {t:"tokens", matterId, entries}
+ *   闸门 → 内核：{t:"ready"} | {t:"call", id, method:"authorize"|"approval"|"purpose_tag", params} | {t:"record", rec} | {t:"tokens", matterId, entries}
  *               | {t:"cp_result", id, result} | {t:"dist_result", id, result} | {t:"support_result", id, result} | {t:"notify_result", id, result}
  *               | {t:"relay_result", id, result} | {t:"probe_result", id, result} | {t:"prodb_result", id, result} | {t:"fatal", message}
  * 控制面通道（阶段 6，cp-relay.ts）：只有内核持有 IPC，故 Agent 宿主与执行域都不能借闸门访问控制面；目的地为 init 下发的固定地址。
@@ -68,7 +68,7 @@ const send = (m: unknown): void => {
 
 let nextId = 1;
 /** 待内核作答的调用：authorize（结果按结构校验）与 approval（批准凭据；闸门另行验签）。 */
-const pending = new Map<number, { method: "authorize" | "approval"; resolve: (v: any) => void; timer: NodeJS.Timeout }>();
+const pending = new Map<number, { method: "authorize" | "approval" | "purpose_tag"; resolve: (v: any) => void; timer: NodeJS.Timeout }>();
 let server: EgressGateServer | null = null;
 let socketPath: string | null = null;
 let controlPlaneBase: string | null = null;
@@ -117,6 +117,18 @@ function ipcAuthority(timeoutMs: number): GateAuthority {
         send({ t: "call", id, method: "approval", params });
       });
     },
+    purposeTag(params): Promise<string | null> {
+      if (!process.connected) return Promise.resolve(null);
+      const id = nextId++;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          resolve(null);
+        }, timeoutMs);
+        pending.set(id, { method: "purpose_tag", resolve, timer });
+        send({ t: "call", id, method: "purpose_tag", params });
+      });
+    },
     record(rec: GateEgressRecord): void {
       send({ t: "record", rec });
     },
@@ -129,7 +141,7 @@ function ipcAuthority(timeoutMs: number): GateAuthority {
 async function shutdown(code = 0): Promise<never> {
   for (const [, p] of pending) {
     clearTimeout(p.timer);
-    p.resolve(p.method === "approval" ? null : { ok: false, status: 503, reason: "gate_shutting_down" });
+    p.resolve(p.method !== "authorize" ? null : { ok: false, status: 503, reason: "gate_shutting_down" });
   }
   pending.clear();
   await server?.close().catch(() => {});
@@ -197,6 +209,10 @@ process.on("message", (raw: unknown) => {
       // 批准凭据：只取结构，签名与绑定字段由闸门自行核验（server.ts approved()）
       const a = m.result as SignedApproval | null | undefined;
       p.resolve(m.ok && a && typeof a === "object" && a.credential && typeof a.signature === "string" ? a : null);
+      return;
+    }
+    if (p.method === "purpose_tag") {
+      p.resolve(m.ok && typeof m.result === "string" && /^v1\.[A-Za-z0-9_-]{1,2000}\.[A-Za-z0-9_-]{1,400}$/.test(m.result) ? m.result : null);
       return;
     }
     // 内核的回答只按结构接受；任何异常形态都按拒绝处理

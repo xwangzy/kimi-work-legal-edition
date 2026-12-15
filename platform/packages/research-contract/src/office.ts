@@ -25,8 +25,15 @@ export const OFFICE_LIMITS = Object.freeze({
   outputMaxTotal: 48 * 1024 * 1024,
 });
 
-/** 允许附上的文件类型（只读材料：文档、表格、演示、PDF、文本、图片）。 */
-export const OFFICE_ATTACH_EXT = Object.freeze(["docx", "xlsx", "pptx", "pdf", "md", "txt", "csv", "png", "jpg", "jpeg"]);
+/**
+ * 允许附上的文件类型（只读材料：文档、表格、演示、PDF、文本）。V55 G0②：图片一律不许附——图片没有文字层，
+ * 里面的当事人信息核对不了，而办公内容是原样发给托管方的。本机、闸门、云端代理用的是同一份名单。
+ */
+export const OFFICE_ATTACH_EXT = Object.freeze(["docx", "xlsx", "pptx", "pdf", "md", "txt", "csv"]);
+const IMAGE_EXT = /\.(?:png|jpe?g|gif|bmp|webp|tiff?|heic)$/i;
+export const OFFICE_IMAGE_REFUSED = "暂不支持图片附件：图片里的当事人信息核对不了";
+/** 是不是图片（按扩展名）。 */
+export const officeIsImage = (name: unknown): boolean => typeof name === "string" && IMAGE_EXT.test(name);
 
 export interface OfficeAttachment {
   name: string;
@@ -79,6 +86,7 @@ export function validateOfficeRequest(x: unknown, digest?: (buf: Uint8Array) => 
   for (const a of atts as unknown[]) {
     if (!a || typeof a !== "object") return bad("office_attachments_invalid", "附件格式不对");
     const o = a as Record<string, unknown>;
+    if (officeIsImage(o.name)) return bad("office_attachment_image", OFFICE_IMAGE_REFUSED);
     if (!officeAttachmentNameOk(o.name)) return bad("office_attachment_type", `附件“${String(o.name ?? "").slice(0, 40)}”的类型不支持：只能附 ${OFFICE_ATTACH_EXT.join("、")}`);
     if (names.has(o.name)) return bad("office_attachments_invalid", "附件重名");
     names.add(o.name);

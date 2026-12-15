@@ -16,6 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
+import { grantConfirmation } from "./confirm-helper.ts";
 import { TEAM_BASIS, exportRootBackup, importText, makeKernel, type TestKernel } from "./helpers.ts";
 import type { Kernel } from "../src/index.ts";
 import { relayCopyOf, RELAY_COPY_WHERE } from "../src/services/matter-lifecycle.ts";
@@ -79,8 +80,10 @@ async function teamMatter(title: string, role: "editor" | "owner" = "editor"): P
   assert.ok(journal().includes(mid));
   return mid;
 }
-const closeAndPurge = async (k: { inv: TestKernel["inv"] }, mid: string, title: string) => {
+const closeAndPurge = async (k: { kernel: Kernel; inv: TestKernel["inv"] }, mid: string, title: string) => {
   await k.inv("matters.close", { matter_id: mid });
+  // V55 G0⑥：团队事项的删除要本所风控确认（规则与放行判断见 v55-second-person.test.ts）
+  for (const x of [kA, kB]) grantConfirmation(x, mid, "delete", { by: k.kernel.identity.userId, cloud });
   return k.inv("matters.purge", { matter_id: mid, confirm_title: title, early: true, reason: "客户书面要求删除" });
 };
 

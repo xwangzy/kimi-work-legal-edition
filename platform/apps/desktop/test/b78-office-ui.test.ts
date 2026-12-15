@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 
+import { OFFICE_ATTACH_EXTENSIONS } from "../src/api.ts";
 import { modelLabel } from "../src/lib/firm-usage.ts";
 
 const require = createRequire(import.meta.url);
@@ -54,12 +55,16 @@ test("主进程只转发合规的 office.changed（任务编号格式、状态�
   assert.match(main, /win\.webContents\.send\("kwl:event", \{ type: "office\.changed", job_id: msg\.job_id, status: msg\.status \}\)/);
 });
 
-test("页面：发出前有确认卡（发出的内容、发给谁、留在哪里、用时与额度）；图片附件提示本机无法核对；命中事项给“到事项中处理”", () => {
+test("页面：发出前有确认卡（发出的内容、发给谁、留在哪里、用时与额度）；附件里核对不了的地方（嵌着的图片、没认出文字的页）提醒先看过；命中事项给“到事项中处理”", () => {
   const p = src("pages/Office.tsx");
   assert.match(p, /<dt>发出的内容<\/dt>/);
   assert.match(p, /<dt>发给谁<\/dt>/);
   assert.match(p, /<dt>留在哪里<\/dt>/);
-  assert.match(p, /图片内容本机无法核对/);
+  assert.match(p, /附件里有本机核对不了的地方：请打开看过/);
+  // V55 G0②：没开通的点开是说明页；个人首次先看告知；图片不在可选类型里
+  assert.match(p, /if \(configured && access\?\.a\.state === "closed"\) return <OfficeClosed/);
+  assert.match(p, /disabled=\{configured === false \|\| needsNotice\}/);
+  assert.deepEqual(OFFICE_ATTACH_EXTENSIONS, ["docx", "xlsx", "pptx", "pdf", "md", "txt", "csv"]);
   assert.match(p, /到事项「\{m\.title\}」中处理/);
   assert.match(p, /ensureAiNotice\(api\.aiNotice, api\.ackAiNotice, "office"\)/);
   // 没做成的一轮可以在同一任务里重新提要求

@@ -1,6 +1,6 @@
 {
   "format": "kwl-residency/1",
-  "updated": "2026-12-03",
+  "updated": "2026-12-15",
   "basis": "v9.2 §3.2 数据驻留面清单（每版门禁）；调研 Y5 §1.2 主表、§1.4 门禁做法",
   "gate": "packages/kernel/test/privacy-residency.test.ts：字段齐全、强制点（文件 + 符号）存在、测试文件存在；写盘面与渲染存储键与源码扫描逐一相符——新增未登记的写盘点即失败",
   "forms": {
@@ -812,9 +812,9 @@
       "id": 25,
       "data": "律所治理与控制面同步元数据（第 6～12 批）：律所策略、连接器登记、设备目录与吊销墓碑、许可与席位、控制面文档高水位、待发动作、告警、中软运营审计流水的本机留存与签名页、匿名事项摘要的待发队列、诊断包上传记录",
       "memory": "内核（控制面客户端、律所治理）",
-      "disk": "账本 firm_policies / firm_policy_expired_seen（第 74 批 F-8：从没接受过规则时见过的已过期规则原文，只供说法与续期底稿）/ firm_connectors / firm_trust / cp_documents / cp_high_water / cp_pending_actions / cp_revoked_devices / cp_alerts / cp_audit_records / cp_audit_signed_page / seats / member_removals / anon_matter_outbox / support_uploads（SQLCipher；只有编号、版本、签名文档、计数与错误代码，匿名事项摘要只含事项密级与策略指纹，不含标题与当事人）；cp_alerts 另有告警说明文字（≤ 600 字：设备编号、成员编号、事项编号、版本号，吊销后终止任务失败一条另带 120 字以内的异常信息；不含姓名原文与事项标题——成员编号由律所或运营设定，创始成员的可能是姓名拼音；第 14 批核实复核 A-17 ②）",
+      "disk": "账本 firm_policies / firm_policy_expired_seen（第 74 批 F-8：从没接受过规则时见过的已过期规则原文，只供说法与续期底稿）/ firm_connectors / firm_trust / cp_documents / cp_high_water / cp_pending_actions / cp_revoked_devices / cp_alerts / cp_audit_records / cp_audit_signed_page / seats / member_removals / anon_matter_outbox / support_uploads（SQLCipher；只有编号、版本、签名文档、计数与错误代码，匿名事项摘要只含事项密级与策略指纹，不含标题与当事人）；cp_alerts 另有告警说明文字（≤ 600 字：设备编号、成员编号、事项编号、版本号，吊销后终止任务失败一条另带 120 字以内的异常信息；不含姓名原文与事项标题——成员编号由律所或运营设定，创始成员的可能是姓名拼音；第 14 批核实复核 A-17 ②）；V55：device_directory / device_directory_state / unlisted_devices（本机设备目录与不在目录里的设备：设备编号、成员标识、公钥与证书、状态）、firm_governance / risk_appointments / matter_confirmation_records（签名治理文件、风控任命、删除与解除保全的确认记录）、join_check_attempts（核对码错的次数）、own_device_notices（本人名下新电脑的提醒与回答）、cp_outbox（待报的回执、移出、托管使用）、pending_wipes（等上报确认后才擦除的事项编号）、cp_audit_heads（每日审计链头）",
       "local_channels": "内核 ↔ 闸门（Node IPC，控制面通道）",
-      "network": "经出站闸门控制面通道：设备公钥与证书、席位申请、匿名事项摘要、本机吊销；中软控制面保存租户、设备目录、席位、额度池与按席位的点数用量（不含内容）、运营审计流水（动作代码、执行者编号、目标编号与结果；中软运营的操作记到按人的运营编号——op_ 加数字工号、不是姓名（名册校验强制），v9.3 A-10，律所本机留存的流水里同样是运营编号）；移出成员（第 14 批续 B-10）时按成员编号向中软发“释放席位”请求（/v1/seats/<成员编号>/revoke；断网或失败时记在 member_removals，随下次控制面同步重试；第 15 批复核 R15A-16）",
+      "network": "经出站闸门控制面通道：设备公钥与证书、席位申请、匿名事项摘要、本机吊销；中软控制面保存租户、设备目录、席位、额度池与按席位的点数用量（不含内容）、运营审计流水（动作代码、执行者编号、目标编号与结果；中软运营的操作记到按人的运营编号——op_ 加数字工号、不是姓名（名册校验强制），v9.3 A-10，律所本机留存的流水里同样是运营编号）；移出成员（第 14 批续 B-10）时按成员编号向中软发“释放席位”请求（/v1/seats/<成员编号>/revoke；断网或失败时记在 member_removals，随下次控制面同步重试；第 15 批复核 R15A-16）；V55：成员移出上报（编号、时刻、移出后人数）、新电脑核对结果与本人回执、删除与解除保全的确认申请（事项编号、动作与原因枚举）",
       "logs_dumps": "运行记录只记事件码；审计只记动作与编号",
       "form": [
         "sqlcipher",
@@ -839,7 +839,9 @@
         "packages/kernel/test/control-plane.test.ts",
         "packages/kernel/test/cp-dispositions.test.ts",
         "services/control-plane/test/quota-audit.test.ts",
-        "services/control-plane/test/ops-routes.test.ts"
+        "services/control-plane/test/ops-routes.test.ts",
+        "packages/kernel/test/v55-second-person.test.ts",
+        "packages/kernel/test/v55-join-check.test.ts"
       ],
       "residual": "中软控制面能看到律所有多少设备、席位与匿名事项及其点数用量与时间；成员编号由律所设定，可能含姓名拼音（经开通码激活的成员编号为随机串）；运营编号对应哪位中软员工只在中软内部（安全管理员）可查",
       "owner": "研发-内核"
@@ -900,11 +902,11 @@
     },
     {
       "id": 28,
-      "data": "整机恢复包与本机备份（第 14 批）：恢复包（激活信息、数据库主密钥、设备私钥与证书、创始设备的律所根与 5 份恢复份额）；备份位置里的账本快照、块、工作区、封装的密钥文件与签名清单；备份状态",
+      "data": "整机恢复包与本机备份（第 14 批）：恢复包（激活信息、数据库主密钥、设备私钥与证书、创始设备的律所根；第 74 批之前生成的另带 5 份恢复份额）；备份位置里的账本快照、块、工作区、封装的密钥文件与签名清单；备份状态；V55：恢复份额的分发记录（每份的编号、保管人或保管处所、写出 / 读回 / 签收时刻、删除回执）与每次使用托管的记录——不含份额内容",
       "memory": "内核（生成与打开恢复包时的明文只在调用期间；恢复码不落盘、只返回一次）",
-      "disk": "恢复包：律师在系统对话框里选定的位置（不得在数据根内），AES-256-GCM（密钥 = HKDF(恢复码秘密)），外层明文只有律所显示名、设备编号、恢复码集编号与创建时刻；备份（格式 v2）：<位置>/KimiWorkLegal-backup/<不透明编号>/（编号由主密钥派生，看不出律所与设备），objects/<sha256> 按内容寻址存放（SQLCipher 页、按事项密钥加密的块、KWE1 工作区、按主密钥封装的密钥文件；另有少量明文：随包公开内容与 .pipe-salt 等非秘密配置），manifest.kwlb 为加密清单（文件路径、大小、摘要以主密钥派生的密钥 AES-256-GCM 加密）+ 设备签名；location.kwlm 为备份盘标记（只有 16 字节随机编号，不含律所、设备或路径；每次备份前核对，对不上即停、不在别的盘上写任何东西——复核 R2B-06）；<工作区>/backup.json（备份位置、备份盘标记编号、序号、时刻、错误代码）与 backup-index.json（相对路径、大小、修改时间、摘要）只在本机、不进备份；恢复时暂存在 <数据根>/.restore-<随机>/，成功后改名为工作区，失败即删除；<数据根>/activation.pending.json（待生效的激活记录，主密钥采用成功后改名为 activation.json，否则连同恢复出的工作区一并删除）",
-      "local_channels": "内核 → 主进程（只在待激活模式下恢复时：采用旧主密钥的请求，主进程用本机 DPAPI 重新包裹并留档原文件，不转发界面）",
-      "network": "不出网；备份位置若是同步盘或网络盘（律师选择），网盘服务商能看到对象数量、大小与写入时间，看不到文件名、目录结构与内容",
+      "disk": "恢复包：律师在系统对话框里选定的位置（不得在数据根内），AES-256-GCM（密钥 = HKDF(恢复码秘密)），外层明文只有律所显示名、设备编号、恢复码集编号与创建时刻；备份（格式 v2）：<位置>/KimiWorkLegal-backup/<不透明编号>/（编号由主密钥派生，看不出律所与设备），objects/<sha256> 按内容寻址存放（SQLCipher 页、按事项密钥加密的块、KWE1 工作区、按主密钥封装的密钥文件；另有少量明文：随包公开内容与 .pipe-salt 等非秘密配置），manifest.kwlb 为加密清单（文件路径、大小、摘要以主密钥派生的密钥 AES-256-GCM 加密）+ 设备签名；location.kwlm 为备份盘标记（只有 16 字节随机编号，不含律所、设备或路径；每次备份前核对，对不上即停、不在别的盘上写任何东西——复核 R2B-06）；<工作区>/backup.json（备份位置、备份盘标记编号、序号、时刻、错误代码）与 backup-index.json（相对路径、大小、修改时间、摘要）只在本机、不进备份；恢复时暂存在 <数据根>/.restore-<随机>/，成功后改名为工作区，失败即删除；<数据根>/activation.pending.json（待生效的激活记录，主密钥采用成功后改名为 activation.json，否则连同恢复出的工作区一并删除）；V55：恢复份额在分发之前封装暂存于 <工作区>/keys/recovery-shares/（不进备份），经恢复份额工具逐份写到保管人自带的外接介质（不得写在本机数据目录、备份位置与同一磁盘）、读回任意 3 份核对、签收之后删除；恢复时从介质直读或逐行录入，只在内存；账本 escrow_distribution / escrow_share_custody / escrow_uses",
+      "local_channels": "内核 → 主进程（只在待激活模式下恢复时：采用旧主密钥的请求，主进程用本机 DPAPI 重新包裹并留档原文件，不转发界面）；恢复份额工具 ↔ 内核（本机套接字 / 命名管道，地址由一次性连接码派生，30 分钟、错三次即关；逐行录入的份额经它送到内核内存）",
+      "network": "不出网；备份位置若是同步盘或网络盘（律师选择），网盘服务商能看到对象数量、大小与写入时间，看不到文件名、目录结构与内容；V55：每次使用托管只上报使用编号、事项编号、时刻、份额序号与原因枚举（/v1/escrow-uses），用于通知本所风控",
       "logs_dumps": "运行记录只记事件码与文件数（KERNEL_BACKUP_*、KERNEL_RESTORED_FROM_BACKUP、MAIN_ADOPT_KEY_*）；审计记生成与试解恢复包、配置备份位置",
       "form": [
         "kwl_sealed",
@@ -925,15 +927,20 @@
         {
           "file": "apps/desktop/electron/secret-store.cjs",
           "symbol": "adoptDbKey"
+        },
+        {
+          "file": "packages/kernel/src/services/escrow.ts",
+          "symbol": "EscrowService"
         }
       ],
       "tests": [
         "packages/kernel/test/backup-restore.test.ts",
         "apps/desktop/test/secret-store.test.ts",
         "packages/kernel/test/backup-location.test.ts",
-        "packages/kernel/test/backup-purge.test.ts"
+        "packages/kernel/test/backup-purge.test.ts",
+        "packages/kernel/test/v55-escrow.test.ts"
       ],
-      "residual": "恢复包 + 恢复码 = 这台电脑的全部能力；创始设备的恢复包另含律所根与全部 5 份恢复份额（可签发管理员证书、解开全所托管的事项密钥——界面单独提示，C6 落地前的过渡）；恢复包不能作废、数据库主密钥暂不能轮换（再生成一份不会让旧的失效，界面写明；轮换在 G1，复核 R2A-01）；吊销设备后不再备份、不再生成恢复包，但已生成的恢复包与已有备份不受影响；恢复后与旧电脑同一设备身份（设备编号确定性，D-42）：控制面不能单独吊销旧电脑，吊销即同时停用恢复出的新电脑——旧电脑丢失或被偷时须由管理员重新办理入组（界面提示，复核 R2A-14）；删除事项后记“待清旧代”并立即再备份一次，成功后备份位置上只留新的一代——之前几代账本快照（含该事项的密钥包裹）与该事项的块随之删除；备份位置当时不可用的，下次备份成功时删除；换过备份位置的，旧位置上的备份不会被清理；备份位置若保留旧版本（网盘版本历史、NAS 快照），旧版本连同恢复包与恢复码仍可解开已删事项，须按律所保留期清理（删除回执写明）；备份只保留最近若干代，更早的副本由备份位置自身的版本历史决定",
+      "residual": "恢复包 + 恢复码 = 这台电脑的全部能力；创始设备的恢复包另含律所根（可签发管理员证书——界面单独提示，C6 落地前的过渡）；第 74 批之前生成的旧包还含全部 5 份恢复份额（可解开全所托管的事项密钥），须销毁并重新生成（恢复份额工具的删除回执单列一行提示）；操作系统级备份与同步盘里的旧份额工具查不全，由操作人自查后填进回执；恢复包不能作废、数据库主密钥暂不能轮换（再生成一份不会让旧的失效，界面写明；轮换在 G1，复核 R2A-01）；吊销设备后不再备份、不再生成恢复包，但已生成的恢复包与已有备份不受影响；恢复后与旧电脑同一设备身份（设备编号确定性，D-42）：控制面不能单独吊销旧电脑，吊销即同时停用恢复出的新电脑——旧电脑丢失或被偷时须由管理员重新办理入组（界面提示，复核 R2A-14）；删除事项后记“待清旧代”并立即再备份一次，成功后备份位置上只留新的一代——之前几代账本快照（含该事项的密钥包裹）与该事项的块随之删除；备份位置当时不可用的，下次备份成功时删除；换过备份位置的，旧位置上的备份不会被清理；备份位置若保留旧版本（网盘版本历史、NAS 快照），旧版本连同恢复包与恢复码仍可解开已删事项，须按律所保留期清理（删除回执写明）；备份只保留最近若干代，更早的副本由备份位置自身的版本历史决定",
       "owner": "研发-内核"
     },
     {
@@ -1084,7 +1091,7 @@
       "id": 33,
       "data": "第 78 批（D-379）：通用办公（PPT、文档、表格、深度研究、设计）——律师写的要求原文、律师逐个同意附上的本机文件、托管智能体的回复与产出文件（主交付物与逐页预览图）",
       "memory": "内核（附件暂存在内存至多 30 分钟，不落盘；发出时随请求一次性经闸门）；出站闸门（筛查后转发，不落盘）；渲染进程（预览图与预览 HTML 只在显示时）",
-      "disk": "账本 office_jobs / office_turns / office_files（SQLCipher，按账号档案各一把密钥：要求原文、附件名称大小摘要（不留附件副本）、回复、产出清单与产出文件本体——不挂事项没有事项密钥，故不进块存储）；去向记录记要求摘要与附件清单",
+      "disk": "账本 office_jobs / office_turns / office_files（SQLCipher，按账号档案各一把密钥：要求原文、附件名称大小摘要（不留附件副本）、回复、产出清单与产出文件本体——不挂事项没有事项密钥，故不进块存储）；office_notice_acks 记首次使用告知的版本与确认时刻；去向记录记要求摘要与附件清单",
       "local_channels": "内核 ↔ 闸门（本机套接字 /o/<本机任务>/office，任务令牌 scope egress:office）；主进程对话框（选附件、选保存位置，渲染进程只拿一次性句柄）",
       "network": "是：闸门 → TLS + 钉住 → 中软云端办公代理（与检索服务同主机同端口 /v1/office/jobs）→ 月之暗面托管智能体 kwl-office 会话；附件上传为托管文件挂进会话；产出暂存在云端至取走或 24 小时，会话在律师结束任务或空闲 2 小时后删除（会话与上传文件一并删除）",
       "logs_dumps": "云端访问日志只有任务编号（遮盖）、状态与耗时；不记要求原文与文件名",
@@ -1110,7 +1117,89 @@
         "packages/kernel/test/b78-office-jobs.test.ts",
         "services/research-service/test/b78-office.test.ts"
       ],
-      "residual": "通用办公不做令牌化：要求与附件文字命中本人事项的当事人或含证件号、电话、银行账号等个人标识即在本机拦下，但识别依靠名单与规则，可能有遗漏；图片附件本机无法核对内容（确认卡如实提示）。要求与附件在任务存续期间位于中软云端与月之暗面托管环境",
+      "residual": "通用办公不做令牌化：要求与附件文字命中本人事项的当事人或含证件号、电话、银行账号等个人标识即在本机拦下，但识别依靠名单与规则，可能有遗漏；图片不许附，PDF 一个字都认不出的不许附，其余文件里的图片与认不出的页在确认卡写明没有核对（V55 G0②）。要求与附件在任务存续期间位于中软云端与月之暗面托管环境",
+      "owner": "研发-内核"
+    },
+    {
+      "id": 34,
+      "data": "V55 案件工作记录与成果修改：争点与回应方式、主张对照、本案指示与采用的依据、送达与期限登记及第二人核对、意见与处理、签发确认、对外版导出记录、分析台的证据与要素；成果的工作副本、段落编号、Word 导回的待确认文件、外部来源版本的搁置标记；一次修改 / 一句话理解 / 映射等短任务的记录；本人在这台电脑上看过哪一节、哪一版",
+      "memory": "内核；渲染进程（还原显示与编辑）",
+      "disk": "账本 work_records / doc_drafts / doc_block_keys / word_imports / held_artifacts / section_views / artifact_seen / short_tasks（SQLCipher；工作副本与导回文件的本体在块存储，按事项密钥加密；导回未确认的 24 小时后清掉）；删除事项时一并清除",
+      "local_channels": "内核 ↔ 界面（preload）；主进程对话框（选 Word 文件、保存导出件，渲染进程只拿一次性句柄）",
+      "network": "work_records 随团队事项的端到端加密同步发给事项成员，每条带作者设备签名；段落修改、映射经事项路由令牌化后发模型（见 #10）；其余各表不出本机",
+      "form": [
+        "sqlcipher",
+        "block_cipher",
+        "tls_pinned"
+      ],
+      "enforcement": [
+        {
+          "file": "packages/kernel/src/services/work-records.ts",
+          "symbol": "writeRecord"
+        },
+        {
+          "file": "packages/kernel/src/services/matter-lifecycle.ts",
+          "symbol": "purgeMatter"
+        },
+        {
+          "file": "packages/kernel/src/services/word-import.ts",
+          "symbol": "registerMerged"
+        }
+      ],
+      "tests": [
+        "packages/kernel/test/v55-doc-page.test.ts",
+        "packages/kernel/test/v55-signoff.test.ts",
+        "packages/kernel/test/v55-deadlines.test.ts"
+      ],
+      "residual": "记录原文（含当事人名称）对事项全体成员可见；外部来源的版本在导入人同意之前只留在他自己的电脑",
+      "logs_dumps": "—",
+      "owner": "研发-内核"
+    },
+    {
+      "id": 35,
+      "data": "V55 学到的写法、措辞与办案要点：从律师本人在产品内的修改提炼的候选与生效条目、来源事项、用在过哪些任务",
+      "memory": "内核；渲染进程（设置页显示）",
+      "disk": "账本 learned_items / learned_signals / learned_uses（SQLCipher；按本人，不随事项同步；信号只留提炼需要的片段；来源事项删除时按血缘列出由它产生的条目，由律师决定删除或改写）",
+      "local_channels": "内核 ↔ 界面（preload）",
+      "network": "提炼与改写经来源事项的路由令牌化后发模型；用到别的事项之前先在本机复扫来源当事人与新出现的姓名，命中的不带；律师主动提交到团队或本所的随知识库事项的端到端加密同步",
+      "form": [
+        "sqlcipher",
+        "tls_pinned"
+      ],
+      "enforcement": [
+        {
+          "file": "packages/kernel/src/migrations/0110_v55_learned.sql",
+          "symbol": "learned_items"
+        }
+      ],
+      "tests": [
+        "packages/kernel/test/v55-learned.test.ts"
+      ],
+      "residual": "去标识靠名单、规则与律师确认，不含名字但能认出案子的事实要靠律师自己看",
+      "logs_dumps": "—",
+      "owner": "研发-内核"
+    },
+    {
+      "id": 36,
+      "data": "V55 度量：每份文书上有操作的累计秒数与页面类别、签发检查拦过哪几处（类别与编号）、律师自报的产品外分钟数",
+      "memory": "内核；渲染进程（只算秒数）",
+      "disk": "账本 work_time / check_hits / outside_minutes（SQLCipher；只在这台电脑，删除事项时一并清除）；律师自己导出的表在他选定的位置，只有数值、类别与周次",
+      "local_channels": "内核 ↔ 界面（preload）；主进程对话框（选保存位置）",
+      "network": "否（不上报、不同步；导出后是否交给别人由律师决定）",
+      "form": [
+        "sqlcipher"
+      ],
+      "enforcement": [
+        {
+          "file": "packages/kernel/src/services/metrics.ts",
+          "symbol": "metricsSheets"
+        }
+      ],
+      "tests": [
+        "packages/kernel/test/v55-metrics.test.ts"
+      ],
+      "residual": "导出的表按周次与序号能和律师自己的记忆对上，别人对不上是哪个案件",
+      "logs_dumps": "—",
       "owner": "研发-内核"
     }
   ],

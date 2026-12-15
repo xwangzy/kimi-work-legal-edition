@@ -34,6 +34,8 @@ export const EVENTS = {
   CHILD_STDERR_UNSTRUCTURED: { level: "debug", fields: { proc: PROCS, lines: "int" } },
 
   // —— 内核 ——
+  /** V55 后台读材料：一份读完 / 没读成（只记用时与原因类别）。 */
+  KERNEL_MATERIAL_READ: { level: "info", fields: { outcome: ["done", "failed"], ms: "ms", "reason?": "ident" } },
   KERNEL_INDEX_EXCLUDE: { level: "info", fields: { outcome: ["done", "failed", "not_applicable"] } },
   KERNEL_STARTED: { level: "info", fields: { engine: ["kap", "sdk"], at_rest: ["required", "on", "off"], control_plane: ["dev", "configured"] } },
   // 第 72 批（A1 S7）：ms = close() 用时（换账号、激活后重启都经过这里；原来偶发等满主进程 8 秒强杀）
@@ -138,6 +140,8 @@ export const EVENTS = {
   KERNEL_REMINDER_TICK_FAILED: { level: "warn", fields: { ...ERR } },
   // 第 74 批 FX9（M6）：同步后检查“等你复核 / 被退回”通知失败（只记错误码，不记成果与人名）
   KERNEL_REVIEW_NOTICE_FAILED: { level: "warn", fields: { ...ERR } },
+  // V55：交成员链时中继逐行丢弃的条数（核不过的事件；只记条数，不记事项与成员）
+  KERNEL_RELAY_CHAIN_REJECTED: { level: "warn", fields: { count: "int" } },
   KERNEL_RELAY_PUSH_FAILED: { level: "warn", fields: { ...ERR } },
   // 第 74 批（D-320）：负责人删除事项后，中软上的副本有了删除结果（只记结果种类，不记事项编号）；补发回执失败另记
   KERNEL_RELAY_REMOTE_DELETE: { level: "info", fields: { outcome: ["deleted", "absent", "not_controller", "pending"] } },

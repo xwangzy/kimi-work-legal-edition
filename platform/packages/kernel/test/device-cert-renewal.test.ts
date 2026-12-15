@@ -17,7 +17,7 @@ const PHONE = "13900139612";
 
 test("持有律所根的电脑：证书过期后启动即自己续发（同一编号与密钥），登记通过、不用短信、管理动作照常；未到续发期不动", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kwl-cert-renewal-"));
-  const cloud = await startCloudCp({ tenant: "ten_renewal_unused", accountCa: true, cp: { devStaff: [STAFF], sms: { dryRunRevealAll: true } } });
+  const cloud = await startCloudCp({ tenant: "ten_renewal_unused", accountCa: true, cp: { devStaff: [STAFF], sms: { dryRunRevealAll: true }, consoleMfa: "off" /* V55 G0①：这里验的是律师端，控制台两步验证由控制面自己的用例覆盖 */ } });
   const headers = { "content-type": "application/json" };
   let kernel: Kernel | null = null;
   const boot = async () => createKernel({

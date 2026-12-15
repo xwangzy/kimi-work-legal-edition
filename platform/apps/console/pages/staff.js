@@ -3,7 +3,7 @@
  * 新建人员（得一次性设置码）、改角色、停用 / 启用、重置（发新设置码）。
  * 规则（契约 §2.2）：一人 1–3 个角色；客户运营与开通专员互斥；至少保留一名有效系统管理员；不能停用自己、不能去掉自己的系统管理员。
  * 写操作是危险操作：控制面要求 10 分钟内复核过（401 reauth_required → 复核框 → 自动重试）。
- * 接口：GET /v1/ops/staff、GET /v1/ops/roles、POST /v1/ops/staff、POST /v1/ops/staff/{aid}/roles|disable|enable|reset。
+ * 接口：GET /v1/ops/staff、GET /v1/ops/roles、POST /v1/ops/staff、POST /v1/ops/staff/{aid}/roles|disable|enable|reset|reset-mfa。
  */
 import * as api from "../api.js";
 import { isMe, pageHead, PERM_LABEL, PLATFORM_ROLES } from "../domain.js";
@@ -55,6 +55,7 @@ export function render(page) {
           { key: "name", label: "人员", render: (x) => h("div", { class: "cell-2" }, h("b", {}, x.name ?? "—", isMe(x.aid) ? badge("我", "accent") : null), h("small", {}, x.email)) },
           { key: "roles", label: "角色", sortable: false, render: (x) => roleBadges(x.roles) },
           { key: "status", label: "状态", render: (x) => badge(...(STATUS[x.status] ?? [x.status ?? "—", "neutral"])) },
+          { key: "mfa", label: "两步验证", value: (x) => (x.mfa?.enrolled ? 1 : 0), render: (x) => (x.mfa?.enrolled ? badge("已绑定", "ok") : badge(x.mfa?.required === false ? "未要求" : "未绑定", "neutral")) },
           { key: "last_login_at", label: "最近登录", value: (x) => x.last_login_at ?? "", render: (x) => h("span", { title: fmt.full(x.last_login_at) }, fmt.ago(x.last_login_at)) },
           { key: "created_at", label: "添加于", render: (x) => fmt.date(x.created_at) },
         ],
@@ -62,7 +63,7 @@ export function render(page) {
       fold("角色说明", `${st.roles.length} 个角色 · 一人 1–3 个；系统管理员含全部平台权限；客户运营与开通专员互斥`, h("div", { class: "role-grid" }, st.roles.map((r) => h("div", { class: "role-card" }, h("b", {}, r.label ?? r.id), h("p", {}, r.note ?? r.description ?? ""), h("div", { class: "badges wrap" }, rolePerms(r)))))),
     );
   };
-  page.append(pageHead("人员与权限", "中软平台人员都用邮箱 + 密码登录", btn("添加人员", () => createStaff(reload), { kind: "primary", icon: icon("plus") })), tools, box);
+  page.append(pageHead("人员与权限", "中软平台人员用邮箱、密码和手机动态码登录", btn("添加人员", () => createStaff(reload), { kind: "primary", icon: icon("plus") })), tools, box);
   tools.append(searchInput({ placeholder: "姓名、邮箱、角色", value: st.q, onInput: (v) => ((st.q = v), draw()) }));
   reload();
 }
@@ -154,6 +155,10 @@ function openStaff(x, { reload, activeSysadmins }) {
     if (r?.setup_code) await showSecret({ title: `${x.name ?? x.email} 的新设置码`, secret: r.setup_code, expiresAt: r.expires_at, note: "请经安全渠道交给本人：在登录页“首次设置密码 / 我有设置码”里使用。" });
     if (r) (dr.close(), reload());
   };
+  const resetMfa = async () => {
+    const r = await confirmAction({ title: `重置 ${x.name ?? x.email} 的两步验证`, danger: true, consequences: ["请先当面或打电话确认确实是本人要求的；", "他的登录全部退出，下次登录要重新绑定手机；", "旧的恢复码全部作废；全部平台人员会在告警里看到这次重置。"], confirmLabel: "重置", run: () => api.post(`${S(x.aid)}/reset-mfa`) });
+    if (r) after("已重置两步验证");
+  };
   const lastSys = wasSysadmin && activeSysadmins <= 1 && x.status === "active";
   const dr = openDrawer({
     title: x.name ?? x.email,
@@ -166,6 +171,7 @@ function openStaff(x, { reload, activeSysadmins }) {
         { class: "action-bar" },
         btn("改角色", editRoles, { size: "sm" }),
         x.status === "disabled" ? btn("启用", enable, { size: "sm" }) : btn("停用", disable, { size: "sm", kind: "danger", disabled: self || lastSys, title: self ? "不能停用自己" : lastSys ? "至少保留一名有效的系统管理员" : undefined }),
+        x.mfa?.enrolled ? btn("重置两步验证", resetMfa, { size: "sm", disabled: self, title: self ? "换手机请到“账号与安全”" : undefined }) : null,
         btn("重置密码与设置码", reset, { size: "sm", disabled: self, title: self ? "改自己的密码请到“账号与安全”" : undefined }),
       ),
       panel(
@@ -174,6 +180,7 @@ function openStaff(x, { reload, activeSysadmins }) {
           ["编号", mono(x.aid)],
           ["角色", roleBadges(x.roles)],
           ["添加于", `${fmt.full(x.created_at)}${x.created_by ? `（${x.created_by}）` : ""}`],
+          ["两步验证", x.mfa?.enrolled ? `已绑定（${fmt.date(x.mfa.enrolled_at)}，剩 ${x.mfa.recovery_left} 个恢复码）` : "未绑定"],
           ["最近登录", fmt.full(x.last_login_at)],
           x.disabled_reason ? ["停用原因", x.disabled_reason] : null,
         ]),

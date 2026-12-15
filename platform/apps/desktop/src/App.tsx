@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { isModKey } from "./lib/platform.ts";
+import { timeTarget, useWorkTime } from "./lib/work-timer.ts";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { account, api, members, onKernelEvent, recovery, updates, type UpdateStatus } from "./api.ts";
@@ -13,7 +14,11 @@ import { Home } from "./pages/Home.tsx";
 import { MattersPage } from "./pages/Matters.tsx";
 import { MatterPage } from "./pages/Matter.tsx";
 import { RunView } from "./pages/RunView.tsx";
+import { DocPage } from "./pages/Doc.tsx";
+import { parseDocTarget, type DocTarget } from "./lib/doc-page.ts";
 import { ReviewPage } from "./pages/Review.tsx";
+import { SignoffPage } from "./pages/Signoff.tsx";
+import { ExternalExportPage } from "./pages/ExternalExport.tsx";
 import { bootRetryDelay } from "./lib/boot-gate.ts";
 import { localDay, recoveryReminder, reminderSnoozed } from "./lib/recovery-reminder.ts";
 import { DeliverablesPage } from "./pages/Deliverables.tsx";
@@ -103,9 +108,12 @@ export function settingsTabOf(a: string | undefined): SettingsTab {
 export type Route =
   | { page: "home"; matterId?: string; startScenario?: string }
   | { page: "matters" }
-  | { page: "matter"; matterId: string }
+  | { page: "matter"; matterId: string; tab?: string; sub?: string }
   | { page: "run"; runId: string; matterId: string }
   | { page: "review"; artifactId: string }
+  | { page: "doc"; target: DocTarget }
+  | { page: "signoff"; artifactId: string }
+  | { page: "export"; artifactId: string }
   | { page: "deliverables" }
   | { page: "methods" }
   | { page: "reminders"; newForMatter?: string }
@@ -117,7 +125,7 @@ export type Route =
 
 export function parseHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, "");
-  const [page, a, b] = h.split("/").map((x) => decodeURIComponent(x));
+  const [page, a, b, c] = h.split("/").map((x) => decodeURIComponent(x));
   switch (page) {
     case "new":
       return a ? { page: "home", matterId: a } : { page: "home" };
@@ -128,11 +136,18 @@ export function parseHash(hash: string): Route {
     case "matters":
       return { page: "matters" };
     case "matter":
-      return a ? { page: "matter", matterId: a } : { page: "matters" };
+      // #/matter/<事项>/<页签>/<那一项>：首页、期限、签发页直接跳到争点的某一项、期限的某一次送达
+      return a ? { page: "matter", matterId: a, ...(b ? { tab: b } : {}), ...(c ? { sub: c } : {}) } : { page: "matters" };
     case "run":
       return a && b ? { page: "run", runId: a, matterId: b } : { page: "home" };
     case "review":
       return a ? { page: "review", artifactId: a } : { page: "deliverables" };
+    case "doc":
+      return a ? { page: "doc", target: parseDocTarget(a) } : { page: "deliverables" };
+    case "signoff":
+      return a ? { page: "signoff", artifactId: a } : { page: "deliverables" };
+    case "export":
+      return a ? { page: "export", artifactId: a } : { page: "deliverables" };
     case "deliverables":
       return { page: "deliverables" };
     case "methods":
@@ -387,6 +402,7 @@ export function App() {
       setUpdateDismissed(false);
     });
   }, []);
+  useWorkTime(timeTarget(route as unknown as { page: string }));
   const routeKey = route.page === "run" ? `run:${route.runId}` : route.page === "matter" ? `matter:${route.matterId}` : route.page;
   if (boot === null) {
     return (
@@ -447,7 +463,7 @@ export function App() {
       <Sidebar route={route} />
       <div className="shell-main">
         {kernelNotice && <div className={`banner ${kernelNotice.status === "stopped" ? "banner-red" : "banner-orange"} kernel-banner`}>{kernelNotice.message ?? "后台服务正在恢复…"}</div>}
-        {update && !updateDismissed && route.page !== "run" && route.page !== "review" && <UpdateBanner status={update} onDismiss={() => setUpdateDismissed(true)} />}
+        {update && !updateDismissed && route.page !== "run" && route.page !== "review" && route.page !== "doc" && <UpdateBanner status={update} onDismiss={() => setUpdateDismissed(true)} />}
         {revokedPersonal && (
           <div className="banner banner-orange" role="status">
             这台电脑已从账号移除。你在这台电脑上还有{[revokedPersonal.writing_prefs ? "写作偏好" : "", revokedPersonal.qa_conversations > 0 ? `${revokedPersonal.qa_conversations} 个问答` : ""].filter(Boolean).join("和")}，要清除吗？事项材料与成果按律所制度处理，这里不删。{" "}
@@ -472,7 +488,7 @@ export function App() {
             这台电脑是从备份恢复的（{fmtDate(boot.restoredAt)}）。如果原来那台电脑丢了或被偷，请马上告诉律所管理员：当前版本不能单独停用原电脑，管理员会为你重新办理入组。
           </div>
         )}
-        {reminder && route.page !== "welcome" && !reminderSnoozed(reminder, snoozedUntil, localDay()) && (reminder.everywhere ? route.page !== "run" && route.page !== "review" : route.page === "home" || route.page === "matters") && (
+        {reminder && route.page !== "welcome" && !reminderSnoozed(reminder, snoozedUntil, localDay()) && (reminder.everywhere ? route.page !== "run" && route.page !== "review" && route.page !== "doc" : route.page === "home" || route.page === "matters") && (
           // 第 47 批：主区顶部居中的提示胶囊（Kimi 首页顶部胶囊同位），不再是整宽黄条
           <div className={`top-notice ${reminder.tone === "red" ? "tone-red" : "tone-orange"}`} role="status">
             <span className="top-notice-text">{reminder.text}</span>
@@ -617,12 +633,18 @@ function Page({ route }: { route: Route }) {
     case "matters":
       return <MattersPage />;
     case "matter":
-      return <MatterPage matterId={route.matterId} />;
+      return <MatterPage matterId={route.matterId} {...(route.tab ? { tab: route.tab } : {})} {...(route.sub ? { sub: route.sub } : {})} />;
     case "run":
       return <RunView key={route.runId} runId={route.runId} matterId={route.matterId} />;
+    case "doc":
+      return <DocPage target={route.target} />;
     case "review":
       // key：换一份成果即重建页面，上一份的勾选不带到下一份（复核 A-13）
       return <ReviewPage key={route.artifactId} artifactId={route.artifactId} />;
+    case "signoff":
+      return <SignoffPage key={route.artifactId} artifactId={route.artifactId} />;
+    case "export":
+      return <ExternalExportPage key={route.artifactId} artifactId={route.artifactId} />;
     case "deliverables":
       return <DeliverablesPage />;
     case "methods":

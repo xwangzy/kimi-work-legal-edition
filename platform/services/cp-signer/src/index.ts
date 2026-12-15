@@ -17,11 +17,15 @@ import { createHash, type KeyObject } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { TLSSocket } from "node:tls";
 import {
+  auditHeadsProblem,
+  governanceProblem,
+  isConfirmedMatterAction,
   openEnvelope,
   sealEnvelope,
   validateConnectorDoc,
   validateLicense,
   validatePolicyDoc,
+  type FirmGovernanceBody,
 } from "@zr-legal/firm-trust";
 import { issueSeatToken, verifySeatToken } from "@zr-legal/seat-token";
 import { DEVICE_ID_PATTERN, issueDeviceCertificate, verifyDeviceCertificate } from "@zr-legal/keys";
@@ -144,6 +148,12 @@ export function checkEnvelopeBody(kind: EnvelopeKind, body: unknown, reqNow: num
       for (const k of ["revoked_devices", "revoked_seats", "matters", "policies"]) if (!Array.isArray(body[k])) return "feed_malformed";
       if (body.device_credential_cutoffs !== undefined && (!Array.isArray(body.device_credential_cutoffs) || !body.device_credential_cutoffs.every((d) => isObj(d) && tidOk(d) && typeof d.device_id === "string" && DEVICE_ID_PATTERN.test(d.device_id) && isInt(d.min_iat) && Number(d.min_iat) > 0))) return "feed_malformed";
       if (body.departed_members !== undefined && (!Array.isArray(body.departed_members) || !body.departed_members.every((d) => isObj(d) && typeof d.tid === "string" && typeof d.uid === "string"))) return "feed_malformed";
+      // V55：团队清单、律所根、设备目录、删除确认、不使用 AI 的事项（都可缺省：旧控制面不带）。删除确认是放行依据，在这里再核一遍“三个人不重合”
+      for (const k of ["team_tenants", "member_chain_required"]) if (body[k] !== undefined && (!Array.isArray(body[k]) || !(body[k] as unknown[]).every((x) => typeof x === "string" && TID_RE.test(x)))) return "feed_malformed";
+      if (body.firm_roots !== undefined && (!Array.isArray(body.firm_roots) || !body.firm_roots.every((d) => isObj(d) && tidOk(d) && typeof d.pem === "string" && !/PRIVATE/.test(d.pem)))) return "feed_malformed";
+      if (body.devices !== undefined && (!Array.isArray(body.devices) || !body.devices.every((d) => isObj(d) && tidOk(d) && typeof d.device_id === "string" && DEVICE_ID_PATTERN.test(d.device_id) && typeof d.uid === "string" && typeof d.sign_pub === "string" && !/PRIVATE/.test(d.sign_pub)))) return "feed_malformed";
+      if (body.ai_blocked_matters !== undefined && (!Array.isArray(body.ai_blocked_matters) || !body.ai_blocked_matters.every((d) => isObj(d) && tidOk(d) && typeof d.anon === "string"))) return "feed_malformed";
+      if (body.matter_confirmations !== undefined && (!Array.isArray(body.matter_confirmations) || !body.matter_confirmations.every((d) => isObj(d) && tidOk(d) && isConfirmedMatterAction(d) && d.confirmed_by !== d.requested_by && !d.owners.includes(d.confirmed_by)))) return "feed_confirmation_invalid";
       return null;
     }
     case "kwl-device-revoked": {
@@ -178,6 +188,21 @@ export function checkEnvelopeBody(kind: EnvelopeKind, body: unknown, reqNow: num
     case "kwl-device-enroll": {
       if (!isObj(body) || !tidOk(body) || !near(body.issued_at) || !isObj(body.cert) || body.cert.issuer !== "account_ca" || typeof body.root_public_key_pem !== "string" || !isObj(body.ca)) return "device_enroll_malformed";
       if (/PRIVATE/i.test(JSON.stringify(body))) return "device_enroll_private_material";
+      return null;
+    }
+    // V55：治理文件——形状逐项核对；放行类的确认记录再核“确认人不是发起人、不是负责人”（控制面写错也签不出来）
+    case "kwl-firm-governance": {
+      if (!isObj(body) || !tidOk(body)) return "governance_malformed";
+      const bad = governanceProblem(body, String(body.tid));
+      if (bad) return bad;
+      if (!near(body.issued_at)) return "issued_at_not_now";
+      const g = body as unknown as FirmGovernanceBody;
+      if (g.confirmations.some((c) => c.confirmed_by === c.requested_by || c.owners.includes(c.confirmed_by))) return "governance_confirmations_invalid";
+      if (g.risk.some((r) => r.uid === r.appointed_by || r.uid === r.confirmed_by || r.appointed_by === r.confirmed_by)) return "governance_risk_invalid";
+      return null;
+    }
+    case "kwl-audit-heads": {
+      if (!isObj(body) || !tidOk(body) || !near(body.issued_at) || auditHeadsProblem(body.heads) !== null) return "audit_heads_malformed";
       return null;
     }
     case "kwl-cp-audit-page": {

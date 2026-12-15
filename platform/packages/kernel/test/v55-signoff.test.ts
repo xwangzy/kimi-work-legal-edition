@@ -162,6 +162,7 @@ test("签发：两区没处理完签不了；内容变了确认失效；签完�
   await k.inv("review.submit", { artifact_version_id: A }).catch(() => null);
   let s = await k.inv("signoff.view", { artifact_version_id: A });
   assert.ok(s.blockers.some((b: any) => b.code === "unsaved"));
+  assert.equal(s.can_write, true, "能改动的成员");
   const prep = await k.inv("signoff.prepare", { artifact_version_id: A });
   assert.equal(prep.saved, true);
   A = prep.artifact_version_id;
@@ -197,6 +198,7 @@ test("签发：两区没处理完签不了；内容变了确认失效；签完�
   await k.inv("issues.decide", { matter_id: M, issue_id: partial.issue_ids[0], choice: "partial", scope: "尚欠货款500000元整", reason: "三十台已退回" });
   s = await k.inv("signoff.view", { artifact_version_id: A });
   assert.equal(s.confirm.find((c: any) => c.item === partial.item).confirmed, false);
+  assert.equal(s.confirm.find((c: any) => c.item === partial.item).expired, true, "说得清是之前的确认作废了");
   await assert.rejects(k.inv("signoff.confirm", { artifact_version_id: A, item: partial.item, state: partial.state, action: "confirm" }), (e: any) => e.code === "stale_change");
   for (const c of s.checked.filter((x: any) => !x.done)) await k.inv("checks.mark", { artifact_version_id: A, item: c.item, action: "false_positive" });
   s = await k.inv("signoff.view", { artifact_version_id: A });
@@ -222,9 +224,14 @@ test("对外版：干净稿没有批注、修订和内部标记，带标识；�
   assert.doesNotMatch(t, /内部稿|AI 辅助|〔/);
   assert.match(t, /500000/);
   assert.ok(readAigc(Buffer.from(pre.data_base64, "base64")), "带隐式标识");
+  // 预览给界面看的正文与文档属性，出自同一份字节
+  assert.match(pre.html, /500000/);
+  assert.match(pre.properties.find((x: any) => x.name === "生成内容标识")?.value ?? "", /^由 AI 辅助生成/, JSON.stringify(pre.properties));
   const r = await k.inv("external.export", { artifact_version_id: A, form: "clean" });
   assert.match(r.sha256, /^[0-9a-f]{64}$/);
   assert.ok(k.kernel.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'artifact.exported_external' AND object_id = ?`, [A]));
+  const log = (await k.inv("external.view", { artifact_version_id: A })).exports;
+  assert.deepEqual([log.length, log[0].form, log[0].filename], [1, "clean", r.filename], "导出记录看得到");
   const sent = await k.inv("deliveries.create", { artifact_version_id: A, action: "external_send", recipient_ref: "对方代理人" });
   assert.ok(sent);
   const base = v.baselines.at(-1);
@@ -232,4 +239,15 @@ test("对外版：干净稿没有批注、修订和内部标记，带标识；�
   const red = await k.inv("external.preview", { artifact_version_id: A, form: "redline", baseline: base.artifact_version_id }).catch((e: any) => e);
   if (red instanceof Error) assert.match(red.message, /修订署名/);
   else assert.equal(new Set(projectDocx(Buffer.from(red.data_base64, "base64")).blocks.flatMap((b) => b.changes.map((c) => c.author))).size, 1);
+});
+
+test("导出一页：争点清单排成内部稿 Word，决定与依据都在；空清单不给导出", { timeout: 60_000 }, async () => {
+  const r = await k.inv("issues.sheet", { matter_id: M });
+  const art = k.kernel.db.get<any>(`SELECT audience, status, storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r.artifact_version_id]);
+  assert.deepEqual([art.audience, art.status], ["internal", "draft"]);
+  const t = projectDocx(k.kernel.blobs.read(art.storage_uri)).blocks.map((b) => b.text).join("\n");
+  assert.match(t, /内部资料/);
+  assert.match(t, /承认到：/);
+  assert.match(t, /管辖异议/);
+  await assert.rejects(k.inv("issues.sheet", { matter_id: await newMatter(k) }), /还是空的/);
 });

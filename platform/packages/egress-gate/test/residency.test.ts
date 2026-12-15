@@ -4,6 +4,8 @@
  * - 已释放的令牌化器不能再用（失败关闭）；
  * - 模型请求的去向记录带可疑姓名计数，任何值都不进记录。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request, type Server } from "node:http";
@@ -18,15 +20,15 @@ import { ipcPath } from "./ipc-path.ts";
 
 const KEY = Buffer.alloc(32, 7).toString("base64");
 const ctx = (tableVersion = 1): MatterEgressContext => ({
-  tenantId: "t1", matterId: "m1", runId: "r1", userId: "u1", anonMatterId: "anon-1", dataLevel: "L2", basisComplete: true, modelEndpoint: "standard",
+  tenantId: "t1", matterId: "m1", runId: "r1", userId: "u1", use: "task", anonMatterId: "anon-1", dataLevel: "L2", basisComplete: true, modelEndpoint: "standard",
   preauth: { searchGeneralized: false, images: false }, l3aStandardAllowed: false, fetchAllowlist: [], policyVersion: 3,
   tokenizer: { keyB64: KEY, parties: [{ name: "陈建国", kind: "person" }], table: [], fullPseudonym: false, tableVersion },
 });
 class Authority implements GateAuthority {
   current = ctx();
   readonly records: GateEgressRecord[] = [];
-  async authorize(): Promise<AuthorizeResult> {
-    return { ok: true, ctx: this.current };
+  async authorize(req: { purpose: GatePurpose }): Promise<AuthorizeResult> {
+    return { ok: true, ctx: { ...this.current, use: useFor(req.purpose) } };
   }
   record(rec: GateEgressRecord): void {
     this.records.push(rec);

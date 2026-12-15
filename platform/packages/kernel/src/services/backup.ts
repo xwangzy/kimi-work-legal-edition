@@ -42,7 +42,7 @@ export const RESTORED_MARKER = ".restored-from-backup.json";
 /**
  * 不进备份的路径（相对工作区）：运行期日志与套接字、临时文件、账本本体（另行快照）、日志盐、入组/认领/设备恢复暂存、
  * 设备导出（口令包裹，复核 R2A-13）、本机备份状态与摘要索引（含备份位置路径，不随恢复带到新电脑——R2A-08/R2A-17）、恢复标记、
- * 使用统计事件编号的本机随机钥（第 75 批 V49：keys/activity-key.json 只在这台电脑，不进备份与迁移包；恢复到新电脑会另生成一把）。
+ * 恢复托管份额（V55 G0⑤）、使用统计事件编号的本机随机钥（第 75 批 V49：keys/activity-key.json 只在这台电脑，不进备份与迁移包；恢复到新电脑会另生成一把）。
  */
 const SKIP = [
   /(^|\/)logs(\/|$)/,
@@ -55,6 +55,8 @@ const SKIP = [
   /\.part$/,
   /^ledger\.db(-wal|-shm|\.tmp.*)?$/,
   /^\.log-salt$/,
+  // V55 G0⑤：恢复托管份额不进备份——否则删了本机那份，同一台电脑还能从备份里把 5 份全部还原，删除回执就是不实的
+  /^keys\/recovery-shares(\/|$)/,
   /^keys\/(join-pending|join-approved|activation-claim|recovery-staged|activity-key)/,
   /^recovery(\/|$)/,
   /^backup(-index)?\.json$/,

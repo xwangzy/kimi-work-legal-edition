@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeyObject } from "node:crypto";
 import { verifySeatToken, SeatTokenError, type SeatClaims } from "@zr-legal/seat-token";
-import type { GatewayFeedView } from "@zr-legal/firm-trust";
+import { PURPOSE_TAG_HEADER, verifyPurposeTag, type GatewayFeedView } from "@zr-legal/firm-trust";
 import type { ChatProvider, UpstreamResponse } from "./providers.ts";
 import { completionTexts, OutputTextTap, requestTexts, safetySummary, type ContentSafety, type SafetyVerdict } from "./content-safety.ts";
 import { LeaseQuota, MapQuota, type MeterPos, type QuotaHold, type QuotaSource } from "./quota.ts";
@@ -132,6 +132,11 @@ export interface GatewayOptions {
   maxSwitches?: number;
   /** 计量 settle 行里的租约持有者（缺省取 LeaseQuota 的 holder）。 */
   holder?: string;
+  /**
+   * V55 S1：用途标签（请求头 x-kwl-purpose-tag）。transition（缺省）= 没带的（0.18 及以前的客户端）照收并计数；required = 没带即拒绝。
+   * 带了的一律核：清单外的用途、签名或内容对不上，两种模式都拒绝。
+   */
+  purposeTag?: "transition" | "required";
 }
 
 class GwError extends Error {
@@ -188,6 +193,8 @@ class TenantGate {
 export interface GatewayMetrics {
   upstream: Record<"2xx" | "429" | "4xx" | "5xx" | "error", number>;
   rejects: Record<string, number>;
+  /** V55 S1：按用途计数（missing = 旧客户端没带标签）。 */
+  purposes: Record<string, number>;
 }
 
 /** Retry-After：只回整数秒（0～3600）；HTTP 日期折成秒；其他形状不回。 */
@@ -233,6 +240,10 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
   const queueTimeoutMs = o.queueTimeoutMs ?? 30_000;
   const upstreamCounts: GatewayMetrics["upstream"] = { "2xx": 0, "429": 0, "4xx": 0, "5xx": 0, error: 0 };
   const rejectCounts: Record<string, number> = {};
+  /** V55 S1：按用途计数；没带标签的记 missing，订阅里还没有设备公钥、核不了签名的记 unverified。 */
+  const purposeCounts: Record<string, number> = {};
+  const countPurpose = (k: string) => (purposeCounts[k] = (purposeCounts[k] ?? 0) + 1);
+  const purposeMode = o.purposeTag ?? "transition";
   const countReject = (code: string) => {
     // 原因代码是本模块里的固定标识；超出预期形状的归为 other（指标标签不能承载任意值）
     const k = /^[a-z0-9_]{1,48}$/.test(code) ? code : "other";
@@ -315,6 +326,8 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
       throw new GwError(status, code, message);
     };
     if (!anon) reject(400, "anon_matter_missing", "缺少匿名事项编号（无事项问答走专门路由）");
+    // V55 G1a：律师标了“不使用 AI”的事项——本机已先拦，这里是第二道；只收紧，所以订阅不新鲜也照拦
+    if (!qa && o.feed?.aiBlockedMatter?.(seat.tid, anon!)) reject(403, "matter_ai_blocked", "这个事项标了“不使用 AI”：没有发出");
     if (!(qa ? ["L0", "L1"] : ["L0", "L1", "L2", "L3a"]).includes(level)) reject(403, "data_level_not_allowed", "该数据级别不允许经标准端点推理");
     // 二次检查（阶段 6）：按控制面订阅的事项匿名摘要与律所策略
     let summaryMissing = false;
@@ -350,9 +363,32 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
       if (size > (o.maxBodyBytes ?? 32 * 1024 * 1024)) reject(413, "body_too_large", "请求体过大");
       reqChunks.push(c as Buffer);
     }
+    const rawBody = Buffer.concat(reqChunks);
+    // V55 S1：用途标签
+    const tagHeader = req.headers[PURPOSE_TAG_HEADER];
+    let purpose: string | null = null;
+    if (tagHeader === undefined) {
+      if (purposeMode === "required") reject(403, "purpose_tag_missing", "请求没有写明用途：请升级客户端");
+      countPurpose("missing");
+    } else {
+      const known = !!o.feed?.governanceKnown?.();
+      let dev = known ? (o.feed!.feedDevice?.(seat.tid, seat.dev) ?? null) : null;
+      const check = () =>
+        verifyPurposeTag(String(tagHeader), { tid: seat.tid, deviceId: seat.dev, requestId: clientRequestId ?? "", anonMatter: typeof req.headers["x-kwl-anon-matter"] === "string" ? req.headers["x-kwl-anon-matter"] : null, dataLevel: level, body: rawBody, publicKeyPem: dev?.sign_pub ?? null, now: Date.now() });
+      let v = check();
+      // 刚登记或刚换钥的电脑，订阅最多晚 15 秒：先刷新一次再判
+      if (!v.ok && known && (v.why === "device_unknown" || v.why === "signature")) {
+        await o.feed!.refresh();
+        dev = o.feed!.feedDevice?.(seat.tid, seat.dev) ?? null;
+        v = check();
+      }
+      if (v.ok) countPurpose((purpose = v.purpose));
+      else if (v.why === "device_unknown" && !known && purposeMode === "transition") countPurpose("unverified");
+      else reject(403, v.code, v.code === "purpose_not_allowed" ? "这个用途不能走模型网关" : "用途标签与请求对不上：已拒绝");
+    }
     let body: Record<string, unknown>;
     try {
-      body = JSON.parse(Buffer.concat(reqChunks).toString("utf8")) as Record<string, unknown>;
+      body = JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>;
     } catch {
       return reject(400, "body_not_json", "请求体不是 JSON");
     }
@@ -766,6 +802,9 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
         upstream_model: served?.model ?? null,
         stream,
         qa,
+        // V55 D3 / S1：匿名事项编号（团队月度用量按事项看；换回事项名只能在律所电脑上）与用途
+        anon_matter: qa ? null : anon,
+        purpose,
         status: finalStatus,
         outcome,
         usage: u,
@@ -875,5 +914,5 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
       else send(res, ge.status, { error: { type: "kwl_gateway", code: ge.code, message: ge.message } }, ge.headers);
     });
   });
-  return Object.assign(server, { metrics: (): GatewayMetrics => ({ upstream: { ...upstreamCounts }, rejects: { ...rejectCounts } }) });
+  return Object.assign(server, { metrics: (): GatewayMetrics => ({ upstream: { ...upstreamCounts }, rejects: { ...rejectCounts }, purposes: { ...purposeCounts } }) });
 }

@@ -281,3 +281,19 @@ a.pu-what:hover .pu-what-main { text-decoration: underline; text-underline-offse
 .pu-noai { grid-area: facts; align-self: center; display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border-radius: var(--r-md); background: var(--bg-subtle); border: 1px solid var(--border-subtle); }
 .pu-noai b { font-size: var(--fs-body); font-weight: var(--fw-strong); color: var(--text-strong); }
 .pu-noai span { font-size: var(--fs-caption); line-height: 1.6; color: var(--text-secondary); }
+
+/* 用时（V55 M） */
+.wt .spacer { flex: 1; }
+.wt-sum { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0 0 12px; }
+.wt-sum dt { color: var(--text-secondary); font-size: var(--fs-xs); }
+.wt-sum dd { margin: 2px 0 0; font-weight: var(--fw-strong); }
+.wt-scroll { overflow-x: auto; }
+.wt-table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+.wt-table th { text-align: left; font-weight: var(--fw-medium); color: var(--text-secondary); padding: 6px 12px 6px 0; white-space: nowrap; border-bottom: 1px solid var(--border-subtle); }
+.wt-table td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
+.wt-table td:first-child { white-space: normal; min-width: 160px; }
+.wt-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.wt-table th:last-child, .wt-table td:last-child { padding-right: 0; }
+.wt-title { text-align: left; }
+.ex-outside { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ex-outside input { width: 72px; }

@@ -6,7 +6,7 @@
  *   node scripts/dev-console.mjs [--port 5480] [--empty] [--no-usage]
  *
  * - 控制台与控制面同源（/v1/* 反向代理到进程内的控制面），不必配 CORS；静态页只发 dist/ 里的文件，CSP 与生产同口径；
- * - 平台人员用控制面的 devStaff 选项建（系统管理员、客户运营、财务），与生产同口径：邮箱 + 密码即登录（D-218 起没有第二步验证），
+ * - 平台人员用控制面的 devStaff 选项建（系统管理员、客户运营、财务），与生产同口径：邮箱 + 密码；本脚本关掉两步验证与上游变更双人复核（V55 的演练开关，生产缺省开），
  *   密码每次启动随机生成并打印；不再有运营私钥与名册；危险操作的复核只要密码；
  * - 开发数据**只经控制面的真实接口写入**（客户运营与系统管理员的会话令牌，与浏览器同一条路）：开通律所、代建负责人账号
  *   （拿设置码经 /v1/auth/password-reset/confirm 设好密码，用来以律所管理员身份登录“本所”）、上游（密钥用临时路由公钥在本机加密）、
@@ -49,7 +49,7 @@ const spki = routingPair.publicKey.export({ format: "der", type: "spki" });
 const ROUTING_PUB = Buffer.from(spki).toString("base64");
 const ROUTING_KID = createHash("sha256").update(spki).digest("hex").slice(0, 16);
 
-const cp = createControlPlane({
+const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
   keys: devControlPlaneKeys(),
   serviceSecret: SERVICE_SECRET,
   devStaff: STAFF,

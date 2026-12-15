@@ -94,7 +94,7 @@ test("别人接手后 P 的申请不显示、不自动取回；P 本人回来登
   const list = await inv(p, "members.list");
   const jr = list.join_requests.find((x: any) => x.via === "account");
   assert.ok(jr, JSON.stringify(list.join_requests));
-  await inv(p, "members.approve", { join_request_id: jr.id, check_code: String(checkCode).replace(/ /g, "") });
+  await inv(p, "members.approve", { join_request_id: jr.id, check_code: String(checkCode).replace(/ /g, ""), verified_how: "in_person" });
   // Z 换新账号 Q，交接没走完（应用被关）→ 下次启动待激活、没有交接
   const regQ = await fetch(`${cloud.base}/v1/auth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "q-b76@example.cn", password: PW, name: "戊律师", client: { platform: "web" } }) });
   assert.equal(regQ.status, 200);
@@ -224,7 +224,7 @@ test("第三轮评分 9-4：P 的申请留给本人后 Z 接着用这台电脑�
   // P 的管理员批准
   const jr = (await inv(p, "members.list")).join_requests.find((x: any) => x.via === "account");
   assert.ok(jr);
-  await inv(p, "members.approve", { join_request_id: jr.id, check_code: checkCode });
+  await inv(p, "members.approve", { join_request_id: jr.id, check_code: checkCode, verified_how: "in_person" });
   const t = cloud.cp.ops.tenant((await inv(p, "kernel.status")).tenant_id)!;
   const before = [...t.joinRequests.values()].length;
   // Z 退出登录 → “换个账号”用 P 登录（交接到待激活内核）

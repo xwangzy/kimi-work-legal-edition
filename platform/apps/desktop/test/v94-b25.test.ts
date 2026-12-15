@@ -47,7 +47,7 @@ test("预览交付包：按内核给的“同一份文件是否最新”判断�
 });
 
 test("复核页：理由不足 4 字时说明原因；签发后不再显示输入框，签发人一行写出理由", () => {
-  const r = read("../src/pages/Review.tsx");
+  const r = `${read("../src/pages/Review.tsx")}\n${read("../src/components/SignChecks.tsx")}`;
   assert.match(r, /\{outlineOpen && pending && \(/);
   assert.match(r, /理由至少写 4 个字/);
   assert.match(r, /不确认论点就签发的理由：\$\{data\.approved_by\.outline_unconfirmed_reason\}/);

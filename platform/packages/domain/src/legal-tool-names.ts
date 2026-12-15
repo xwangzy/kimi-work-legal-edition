@@ -58,6 +58,8 @@ export const LEGAL_MCP_TOOLS = [
   // 2026-12-15 V55 B2a：列出对方主张与程序性事项、读律师定下的回应方式（答辩类文书）
   "issues.submit",
   "issues.get",
+  // 2026-12-15 V55 A3：逐份材料要点（内核有界映射，代替引擎子任务）
+  "materials.digest",
 ] as const;
 
 export type LegalMcpToolName = (typeof LEGAL_MCP_TOOLS)[number];

@@ -536,6 +536,20 @@
         "legal_analysis"
       ],
       "schemaHash": "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa"
+    },
+    {
+      "name": "materials.digest",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "matter_materials",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "5ec68182fa24d9c9b5e04c5c5e6c878e317f11803c7a7e42fa67e11351b652ec"
     }
   ]
 }

@@ -23,7 +23,7 @@ let base = "";
 const dir = mkdtempSync(join(tmpdir(), "kwl-b44-"));
 
 before(async () => {
-  cp = createControlPlane({ keys, serviceSecret: SECRET, usageBook: new UsageBook({ dir: join(dir, "usage") }), devStaff: devStaffOf({ sys_1: ["sysadmin", "operator"] }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, usageBook: new UsageBook({ dir: join(dir, "usage") }), devStaff: devStaffOf({ sys_1: ["sysadmin", "operator"] }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -364,7 +364,7 @@ test("旧状态迁移：第 40 批的内部单位账本读回为 v2（本期已�
   const month = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);
   const old = { v: 1, feedVersion: 3, tenants: [{ tid: "ten_old", name: "老律所", edition: "team", seats: 2, root_public_key_pem: null, salt_b64: randomBytes(32).toString("base64"), created_at: new Date().toISOString(), license: { tid: "ten_old", edition: "team", seats: 2, issued_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86400_000).toISOString() }, subscription_until: new Date(Date.now() + 30 * 86400_000).toISOString(), devices: [], preRevoked: [], seatsByUser: [], seatCounter: 0, directoryVersion: 1, policy: null, connectors: [], connectorsVersion: 1, drafts: [], anon: [], activations: [], joinRequests: [], plan: "standard", quota: { allowance: 400_000, boost: 0, boosts: [], cap_pct: 70, cap_set_at: null, cap_set_by: null, period: month, period_used: 100_000, period_by_seat: {}, history: [{ period: "2026-10", used: 50_000, total: 400_000, boost_pct: 0 }], leases: {} }, kimiAccounts: [["usr_old_a", { ref: "kimi_0123456789abcdef0123", nickname: "张*" }]], kimi_required: true }] };
   store.save(JSON.stringify(old));
-  const c2 = createControlPlane({ keys, serviceSecret: SECRET, stateStore: store, billing: { plans: [{ id: "standard", label: "标准", seat_monthly_units: 200_000 }] } });
+  const c2 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, stateStore: store, billing: { plans: [{ id: "standard", label: "标准", seat_monthly_units: 200_000 }] } });
   const t = c2.ops.tenant("ten_old")!;
   assert.equal(t.quota.v, 2);
   assert.deepEqual(t.quota.legacy, { period_key: month, used_ratio: 0.25 }, "100000 / 400000");

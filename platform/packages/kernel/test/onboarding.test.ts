@@ -115,12 +115,13 @@ test("开通与成员入组：创始开通码 → 重启按律所身份运行；
   const list = (await a.invoke("members.list")) as any;
   assert.equal(list.join_requests.length, 1);
   const jr = list.join_requests[0];
-  assert.equal(jr.check_code, rb.check_code);
+  // V55 G0⑧：核对码不再给管理员界面，只能输入对方屏幕上的；核对方式必选
+  assert.deepEqual([jr.check_code, jr.code_required], [null, true]);
   assert.equal(jr.name, "张律师");
   assert.equal(jr.local_invite, true);
   assert.equal(jr.verified, true, "申请的 HMAC 用本机邀请记录的秘密段核对通过");
   assert.deepEqual(await a.invoke("members.attention"), { pending_joins: 1 }, "列成员页之后再问提醒：不清空批准快照");
-  await a.invoke("members.approve", { join_request_id: jr.id });
+  await a.invoke("members.approve", { join_request_id: jr.id, check_code: rb.check_code, verified_how: "in_person" });
   assert.deepEqual(await a.invoke("members.attention"), { pending_joins: 0 }, "批准后提醒立即消失（不等 60 秒缓存）");
 
   const restartB = nextRestart(b);
@@ -180,10 +181,10 @@ test("控制面篡改：列表前换掉申请公钥 → 核对不通过、不能
   const inv2 = (await a.invoke("members.invite", { name: "孙律师", role: "lawyer" })) as any;
   const dirC = mkdtempSync(join(tmpdir(), "kwl-onb-tc-"));
   const c = await boot(dirC);
-  await c.invoke("onboarding.redeem", { code: inv2.code });
+  const rc = (await c.invoke("onboarding.redeem", { code: inv2.code })) as any;
   const l2 = (await a.invoke("members.list")) as any;
   const good = l2.join_requests.find((x: any) => x.verified);
-  await a.invoke("members.approve", { join_request_id: good.id });
+  await a.invoke("members.approve", { join_request_id: good.id, check_code: rc.check_code, verified_how: "video" });
   const jr2 = t.joinRequests.get(good.id)!;
   jr2.admin_mac = "0".repeat(64);
   await assert.rejects(c.invoke("onboarding.check"), (e: any) => /核对不通过/.test(e.message));

@@ -28,6 +28,8 @@ const dir = mkdtempSync(join(tmpdir(), "kwl-b74sr2d-"));
 let cp: ControlPlane;
 let base = "";
 const cpOpts = () => ({
+  consoleMfa: "off" as const,
+  upstreamReview: "off" as const,
   keys,
   auditLog: createAuditLog(),
   serviceSecret: SECRET,

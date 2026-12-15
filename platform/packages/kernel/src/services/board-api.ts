@@ -7,7 +7,8 @@ import type { Identity } from "../identity.ts";
 import type { PageDeps } from "./doc-page.ts";
 import { ARB_PACKS } from "./arbitration-rules.ts";
 import { blindService, board, boardIcs, boardXlsx, checkService, closeDeadline, computeStanding, CONFIRM_TEXT, DOUBLE_ENTRY_NOTE, listDeadlines, listServices, NOT_COVERED, removeService, setDeadline, setService, STANDING_TYPES, type Board, type ExportRow, type ServiceView } from "./deadline-board.ts";
-import { askedOf } from "./issues.ts";
+import { isRestDay } from "../tools/tools/cn-holidays.ts";
+import { askedOf, procDef } from "./issues.ts";
 import { listIssues } from "./matter-record.ts";
 import { WRITE_ROLES } from "./review-flow.ts";
 import { deriveDeadlines, guessServed, SERVED_DOCS, SERVED_HOW } from "./served-documents.ts";
@@ -42,6 +43,16 @@ export interface TodoView {
   author: string;
   at: string;
 }
+
+/** 往前数 n 个工作日（按放假安排）。 */
+const workdaysBefore = (date: string, n: number): string => {
+  let t = Date.parse(`${date}T00:00:00Z`);
+  for (let left = n; left > 0; ) {
+    t -= 86_400_000;
+    if (!isRestDay(new Date(t).toISOString().slice(0, 10))) left--;
+  }
+  return new Date(t).toISOString().slice(0, 10);
+};
 
 const listTodos = (deps: PageDeps, mid: string): TodoView[] =>
   [...latestBySubject(listRecords(deps, mid, ["todo.set"])).values()]
@@ -266,7 +277,7 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
       const days = Math.min(Math.max(Number(p?.days ?? 30) || 30, 1), 366);
       const until = new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
       const items: Record<string, unknown>[] = [];
-      for (const mid of active(deps, id, ["deadline.set", "service.set", "todo.set", "issue.ask"])) {
+      for (const mid of active(deps, id, ["deadline.set", "service.set", "todo.set", "issue.ask", "issue.set"])) {
         const matter_title = deps.db.get<{ title: string }>(`SELECT title FROM matters WHERE matter_id = ?`, [mid])?.title ?? "";
         const at = { matter_id: mid, matter_title };
         const b = view(mid, id);
@@ -276,6 +287,17 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
         }
         for (const x of b.deadlines) if (!x.blind && x.status === "open" && ((x.due && x.due <= until) || x.due === null)) items.push({ kind: "deadline", ...at, deadline_id: x.deadline_id, text: x.name, due: x.due, overdue: x.due !== null && x.due < today, confirm_state: x.confirm_state, mine: x.owner === null || x.owner === id.userId, sort: 1 });
         for (const t of listTodos(deps, mid)) if (t.status === "open" && (t.owner === id.userId || (t.owner === null && t.author === id.userId))) items.push({ kind: "todo", ...at, todo_id: t.todo_id, text: t.text, due: t.due, overdue: t.due !== null && t.due < today, sort: 1 });
+        // 程序性事项：最后时点前 5 个工作日仍待定的每天都在；挂开庭日而开庭日没登记的，列出满 14 天后提醒去登记
+        if (members(deps, mid).some((m) => m.user_id === id.userId && WRITE_ROLES.has(m.matter_role))) {
+          for (const i of listIssues(deps, mid).filter((x) => x.type === "procedural" && (x.choice === "undecided" || x.choice === "later"))) {
+            const def = procDef(i.track, i.proc_key);
+            if (!def) continue;
+            const hit = b.deadlines.find((x) => !x.blind && x.status === "open" && x.proc_key === i.proc_key) ?? (def.due === "hearing" ? b.deadlines.find((x) => !x.blind && x.status === "open" && /开庭/.test(x.name)) : undefined);
+            if (hit?.due) {
+              if (workdaysBefore(hit.due, 5) <= today) items.push({ kind: "procedural", ...at, issue_id: i.issue_id, text: i.text, due: hit.due, overdue: hit.due < today, need: "decide", sort: 0 });
+            } else if (def.due === "hearing" && Date.now() - Date.parse(i.at) >= 14 * 86_400_000) items.push({ kind: "procedural", ...at, issue_id: i.issue_id, text: i.text, due: null, overdue: false, need: "hearing_date", sort: 0 });
+          }
+        }
         const ask = askedOf(deps, mid);
         if (ask && ask.to === id.userId) items.push({ kind: "issues", ...at, from: d.nameOf(ask.by, id.tenantId) ?? "同事", text: ask.note, open: listIssues(deps, mid).filter((i) => i.type === "opponent" && i.choice === "undecided").length, due: null, sort: 0 });
       }

@@ -11,7 +11,6 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 export const MAIN_MODEL = "legal/k3";
-export const SECONDARY_MODEL = "legal/k2.6";
 /** 模型别名（云端模型目录的 id；第 66 批）。 */
 export const MODEL_ID_RE = /^[a-z0-9][a-z0-9._/-]{1,47}$/;
 
@@ -64,6 +63,8 @@ export interface EngineConfigSpec {
   testMaxContextSize?: number | undefined;
   /** 第 66 批：内置两项之外、本事项任务选用的模型（按目录能力生成 models 段的一项）。 */
   taskModels?: readonly TaskModelSpec[];
+  /** 本画像允不允许引擎派子任务（V55 02 §3.3；缺省不允许）。 */
+  subagents?: boolean;
 }
 
 export interface EngineConfig {
@@ -112,6 +113,9 @@ export function buildEngineConfig(spec: EngineConfigSpec): EngineConfig {
   const disabled: string[] = [];
   const ctx = spec.testMaxContextSize && Number.isInteger(spec.testMaxContextSize) && spec.testMaxContextSize >= 4096 && spec.testMaxContextSize < 262144 ? spec.testMaxContextSize : 262144;
   if (!spec.execDomainAvailable) disabled.push("Bash");
+  // V55 A3：文书链路不派引擎子任务（不可核对、不受内核控制）。工具直接不给，前缀里也不再带它们的说明；宿主策略另有一道拒绝。
+  // 材料多时用 materials.digest——逐份读由内核做有界映射，摘句逐字核对
+  if (!spec.subagents) disabled.push("Agent", "AgentSwarm");
   const config: Record<string, unknown> = {
     default_model: MAIN_MODEL,
     // 引擎侧权限模式固定为 manual：运行模式由宿主策略决定；上游 auto 模式会绕过策略链自动批准计划（ExitPlanMode）
@@ -134,21 +138,15 @@ export function buildEngineConfig(spec: EngineConfigSpec): EngineConfig {
         max_context_size: ctx,
         capabilities: ["tool_use", "thinking"],
       },
-      [SECONDARY_MODEL]: {
-        provider: "kwl-gate",
-        model: SECONDARY_MODEL,
-        max_context_size: ctx,
-        capabilities: ["tool_use"],
-      },
       // 第 66 批：任务所选的其他模型（云端目录里的别名；provider 仍是闸门，上游型号由网关按别名决定）
       ...Object.fromEntries(
         (spec.taskModels ?? [])
-          .filter((m) => MODEL_ID_RE.test(m.id) && m.id !== MAIN_MODEL && m.id !== SECONDARY_MODEL)
+          .filter((m) => MODEL_ID_RE.test(m.id) && m.id !== MAIN_MODEL)
           .map((m) => [m.id, { provider: "kwl-gate", model: m.id, max_context_size: spec.testMaxContextSize && ctx !== 262144 ? ctx : (m.max_context ?? 262144), capabilities: engineCapabilitiesOf(m) }]),
       ),
     },
-    // 子 Agent 一律用 K2.6 级（需要 K3 的子任务由宿主策略按预算审批；能力账本“子 Agent”行）
-    secondary_model: { default_model: SECONDARY_MODEL, force: true },
+    // 派子任务的画像（缺省没有）：子任务与主助手同一个模型，不能另指
+    ...(spec.subagents ? { secondary_model: { default_model: MAIN_MODEL, force: true } } : {}),
     identity: { name: "Kimi Work 法律发行版助手", slug: "kimi-work-legal" },
     tools: { disabled },
     // 上游限流的耐心（第 57 批，D-230）：引擎对 429 / 5xx 逐步退避重试（0.5 秒起翻倍、封顶 32 秒），缺省 10 次，合计约两分半就放弃、整单失败。
@@ -188,10 +186,10 @@ export function buildEngineConfig(spec: EngineConfigSpec): EngineConfig {
         );
   const env: Record<string, string> = {
     ...EXPERIMENTAL_ENV,
-    KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY: "3",
     KIMI_CODE_BUILTIN_PRODUCT_SKILLS: "0",
     // 引擎文件日志关闭（审计 S3 1-8：日志在错误路径可能写入内容，且是明文落盘）；诊断走宿主自己的脱敏记录
     KIMI_LOG_LEVEL: "off",
+    ...(spec.subagents ? { KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY: "3" } : {}),
   };
   return { config, mcpJson, env, digest: { config: sha256(canonical(config)), mcp: mcpJson ? sha256(mcpJson) : null } };
 }

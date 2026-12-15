@@ -87,6 +87,8 @@ const options = {
   target: "node24",
   sourcemap: false,
   external: NATIVE_EXTERNALS,
+  // V55 G0⑤：随客户端分发的制品里恒为 true（packages/kernel/src/build-flags.ts），开发形态的便利在这里打不开
+  define: { __KWL_BUNDLED__: "true" },
   logLevel: "info",
   ...MINIFY,
 };

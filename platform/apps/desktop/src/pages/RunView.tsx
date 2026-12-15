@@ -2,6 +2,7 @@
  * 任务执行态（第 03 篇 §4.3 三栏：左 材料与覆盖；中 计划、进度、澄清、确认卡、子任务；右 成果预览与文件历史；§8.3 执行域徽标；§8.4 数据去向卡）。
  * 事件先落本机事项账本，本页按游标续读；离开本页不会取消任务。确认卡独立于聊天文本（模型文本里的“已批准”不触发权限）。
  */
+import { docHref, isWord, signHref } from "../lib/doc-page.ts";
 import { onDataChanged } from "../lib/events.ts";
 import { downloadPlan } from "../lib/download.ts";
 import { isSendEnter } from "../lib/send-key.ts";
@@ -214,14 +215,6 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       .downloadArtifact(a.artifact_version_id, restoredPlain(String(a.filename ?? ""), tokenMap))
       .then((saved) => (saved ? api.deliver({ artifact_version_id: a.artifact_version_id, action: "download" }) : undefined))
       .catch((e) => setErr(e.message));
-  const submitOne = async (a: any) => {
-    try {
-      await api.submitReview(a.artifact_version_id);
-      nav(`/review/${a.artifact_version_id}`);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
 
   const refresh = useCallback(async () => {
     // 单飞：定时器与内核广播可能同时触发；同一游标只取一次，按事件 ID 去重
@@ -958,19 +951,18 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       <p className="muted">
         {risk.decided >= risk.total
           ? revision
-            ? `${risk.total} 项意见都已处理，修订稿已生成，可以下载或提交复核。`
+            ? `${risk.total} 项意见都已处理，修订稿已生成：打开后逐处核对，改好再送签发。`
             : `${risk.total} 项意见都已处理：在审查工作台生成带修订痕迹的 Word 修订稿（原件不改动）。`
           : `逐项接受、修改或不采纳后，可一键生成带修订痕迹和批注的 Word 修订稿（原件不改动）。已处理 ${risk.decided}/${risk.total}。`}
       </p>
       {/* 全部处理完且已有修订稿：首屏主按钮换成“下载修订稿（Word）”，次按钮“提交复核”（Z3 评审 #3） */}
       {risk.decided >= risk.total && revision && (
         <div className="card-actions">
-          <button className="btn-primary" onClick={() => downloadOne(revision)}>下载修订稿（Word）</button>
-          {revision.status === "draft" && (
-            <button className="btn-ghost" onClick={() => void submitOne(revision)}>提交复核</button>
-          )}
+          {/* V55：修订稿打开就是成果页——逐处取舍、改字、送签发都在那里 */}
+          <button className="btn-primary" onClick={() => nav(docHref(revision.artifact_version_id, revision.filename))}>打开修订稿</button>
+          <button className="btn-ghost" onClick={() => downloadOne(revision)}>下载修订稿（Word）</button>
           {revision.status === "pending_review" && (
-            <button className="btn-ghost" onClick={() => nav(`/review/${revision.artifact_version_id}`)}>去复核 / 签发</button>
+            <button className="btn-ghost" onClick={() => nav(signHref(revision.artifact_version_id, revision.filename))}>去复核 / 签发</button>
           )}
         </div>
       )}
@@ -1560,6 +1552,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
 /** primary=false：同屏已有主按钮（待处理的审查意见），这里的动作降为次按钮（复核 S7B-01）。 */
 function ArtifactActions({ artifact, restore, onError, primary = true, review = true, running = false }: { artifact: any; restore: (t: string) => string; onError: (m: string) => void; primary?: boolean; review?: boolean; running?: boolean }) {
   if (!artifact) return null;
+  const word = isWord(artifact.filename);
   return (
     <div className="artifact-actions">
       <button
@@ -1577,13 +1570,18 @@ function ArtifactActions({ artifact, restore, onError, primary = true, review = 
       {/* 第 71 批第二轮（区域 8）：任务还在处理时先交出的文件（例如先出测算表、再写测算说明）不能提交复核——半成品送去复核会被后面的版本推翻 */}
       {review && artifact.status === "draft" && running && (
         <>
-          <button className={primary ? "btn-primary" : "btn-ghost"} disabled title="任务完成后才能提交复核">
-            提交复核
+          <button className={primary ? "btn-primary" : "btn-ghost"} disabled title={word ? "任务完成后再打开修改" : "任务完成后才能提交复核"}>
+            {word ? "打开修改" : "提交复核"}
           </button>
-          <span className="muted art-submit-why">完成后可提交</span>
+          <span className="muted art-submit-why">{word ? "完成后可打开" : "完成后可提交"}</span>
         </>
       )}
-      {review && artifact.status === "draft" && !running && (
+      {review && word && artifact.status === "draft" && !running && (
+        <button className={primary ? "btn-primary" : "btn-ghost"} title="逐处看修改、改字、提意见，改好再送签发" onClick={() => nav(docHref(artifact.artifact_version_id, artifact.filename))}>
+          打开修改
+        </button>
+      )}
+      {review && !word && artifact.status === "draft" && !running && (
         <button
           className={primary ? "btn-primary" : "btn-ghost"}
           onClick={async () => {
@@ -1598,7 +1596,7 @@ function ArtifactActions({ artifact, restore, onError, primary = true, review = 
           提交复核
         </button>
       )}
-      {review && artifact.status === "pending_review" && <button className={primary ? "btn-primary" : "btn-ghost"} onClick={() => nav(`/review/${artifact.artifact_version_id}`)}>去复核 / 签发</button>}
+      {review && artifact.status === "pending_review" && <button className={primary ? "btn-primary" : "btn-ghost"} onClick={() => nav(signHref(artifact.artifact_version_id, artifact.filename))}>去复核 / 签发</button>}
     </div>
   );
 }

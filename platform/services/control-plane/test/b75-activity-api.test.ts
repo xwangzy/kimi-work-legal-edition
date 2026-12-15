@@ -40,7 +40,7 @@ const dir = mkdtempSync(join(tmpdir(), "kwl-b75act-"));
 const auditLog = createAuditLog();
 const STAFF = { op_7501: ["sysadmin"], op_7502: ["finance"], op_7503: ["issuer"], op_7504: ["support"] } as const;
 const mkCp = (now?: () => number) =>
-  createControlPlane({
+  createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     ...(now ? { now } : {}),
     keys,
     auditLog,

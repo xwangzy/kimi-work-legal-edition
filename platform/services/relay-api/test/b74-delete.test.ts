@@ -230,7 +230,7 @@ test("C-5：每租户上限可配（写满回 507，客户端按可恢复退避�
   assert.throws(() => createRelayApi({ dir: mkdtempSync(join(tmpdir(), "kwl-b74ra-")), keys, feed, tenantMaxBytes: 1.5 }), /tenantMaxBytes/);
   const dir = mkdtempSync(join(tmpdir(), "kwl-b74ra-"));
   const { s, base } = await start(dir, undefined, { tenantMaxBytes: 10_000 });
-  assert.deepEqual(s.metrics(), { tenant_max_bytes: 10_000, tenants: [] });
+  assert.deepEqual(s.metrics(), { tenant_max_bytes: 10_000, tenants: [], legacy_writes: 0, chain_denied: {}, chains: 0 });
   const mid = newMid();
   assert.equal((await writeSeg(base, mid, "devA")).status, 200);
   const m1 = s.metrics();

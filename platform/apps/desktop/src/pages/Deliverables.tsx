@@ -14,6 +14,7 @@
  *   共同针对的文件在任务那一行说一次，和事项名重复的后缀不写（lib/deliverables.ts taskTitles）；完整名称在悬停与预览头；
  * - 上下键在文件之间移动（宽窗口同时换预览）；搜索、筛选后选中项不在列表里时自动换到第一份。
  */
+import { docHref, isWord, signHref } from "../lib/doc-page.ts";
 import { Fragment, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, type Matter } from "../api.ts";
 import { nav } from "../App.tsx";
@@ -123,7 +124,7 @@ export function DeliverablesPage() {
   }, [selectedId, groups]);
   // 宽窗口且有成果时是“列表 + 预览”工作区
   const ws = wide && rows !== null && rows.length > 0;
-  const open = (r: any) => (wide ? setSelectedId(r.artifact_version_id) : nav(`/review/${r.artifact_version_id}`));
+  const open = (r: any) => (wide ? setSelectedId(r.artifact_version_id) : nav(docHref(r.artifact_version_id, r.filename)));
   // 列表里现在能看到的各版本（筛选、搜索之后）；选中的不在里面时换到第一份，列表空了就清空选中
   const shownIds = shownGroups.flatMap((g) => g.tasks.flatMap((t) => [...t.files, ...t.process, ...(filter === "all" ? t.split.earlier : [])].flatMap((e) => [e.latest, ...e.older].map((x: any) => String(x.artifact_version_id)))));
   const firstShown = shownGroups[0]?.tasks.find((t) => t.files.length > 0)?.files[0]?.latest?.artifact_version_id ?? shownIds[0] ?? null;
@@ -150,6 +151,7 @@ export function DeliverablesPage() {
     }
   };
   const submit = async (r: any) => {
+    if (isWord(r.filename)) return nav(docHref(r.artifact_version_id, r.filename));
     setBusyId(r.artifact_version_id);
     setErr("");
     try {
@@ -164,7 +166,7 @@ export function DeliverablesPage() {
   };
   // 行尾“更多”：复核页（宽窗口时点行是预览，复核页从这里去）、这次任务
   const rowMenu = (r: any): MenuItem[] => [
-    ...(wide ? [{ label: r.status === "approved" ? "查看签发记录" : "打开复核页", onSelect: () => nav(`/review/${r.artifact_version_id}`) }] : []),
+    ...(wide ? [...(isWord(r.filename) ? [{ label: "打开稿子", onSelect: () => nav(docHref(r.artifact_version_id, r.filename)) }] : []), ...(r.status === "approved" ? [{ label: "查看签发记录", onSelect: () => nav(signHref(r.artifact_version_id, r.filename)) }] : isWord(r.filename) ? [] : [{ label: "打开复核页", onSelect: () => nav(`/review/${r.artifact_version_id}`) }])] : []),
     ...(r.run_id ? [{ label: "看这次任务", onSelect: () => nav(`/run/${r.run_id}/${r.matter_id}`) }] : []),
     { label: "打开事项", onSelect: () => nav(`/matter/${r.matter_id}`) },
   ];

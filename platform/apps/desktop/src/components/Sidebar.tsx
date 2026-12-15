@@ -58,7 +58,7 @@ interface Item {
 // 事项、任务改为下面的分组（对应 Kimi 的“项目”“任务”）；问答移到顶部 Work / Chat 切换。
 const WORK_NAV: Item[] = [
   { key: "deliverables", label: "成果", icon: Icon.file, href: "/deliverables" },
-  { key: "reminders", label: "期限提醒", icon: Icon.bell, href: "/reminders" },
+  { key: "reminders", label: "期限", icon: Icon.bell, href: "/reminders" },
   { key: "methods", label: "方法库", icon: Icon.plug, href: "/methods" },
 ];
 
@@ -356,7 +356,7 @@ export function Sidebar({ route }: { route: Route }) {
               </span>
             </button>
             {WORK_NAV.map((it) => {
-              const active = route.page === it.key || (it.key === "deliverables" && route.page === "review");
+              const active = route.page === it.key || (it.key === "deliverables" && (route.page === "review" || route.page === "doc"));
               return (
                 <button key={it.key} className={`nav-item${active ? " active" : ""}`} onClick={() => nav(it.href)} title={it.label} data-tour={`nav-${it.key}`}>
                   <span className="nav-icon">{it.icon()}</span>

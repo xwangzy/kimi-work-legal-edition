@@ -196,17 +196,14 @@ test("事实页说明：助手起草时也会用未确认的事实、预览标�
 
 /* ── 第 7 条：首页方法行“得到”不截断 ── */
 
-test("首页方法行：悬停写全“需要 / 得到”；“得到”一行折行读全，不再单行省略号截断", () => {
+test("首页方法：悬停写全“需要 / 得到”", () => {
   for (const c of SCENARIOS) {
     const t = sceneRowTitle(c);
     assert.match(t, /^需要：.+\n得到：/);
     assert.ok(t.endsWith(`得到：${cardGets(c)}`), c.title);
   }
-  assert.match(code("pages/Home.tsx"), /className="scene-row" title=\{sceneRowTitle\(c\)\}/);
-  const rule = src("styles.css").match(/\.scene-row-gets \{[^}]*\}/)![0];
-  assert.doesNotMatch(rule, /text-overflow|nowrap|overflow: hidden/);
-  assert.match(rule, /white-space: normal/);
-  assert.match(rule, /word-break: keep-all/, "按“ · ”分项处断行，一项不拆开");
+  // V55 B2b：首页只留四个常用方法的胶囊，“需要 / 得到”写在悬停提示里；带“得到”一行的清单在方法页
+  assert.match(code("pages/Home.tsx"), /className="scene-chip" title=\{sceneRowTitle\(c\)\}/);
 });
 
 /* ── 第 8 条：任务页预览说明不截断 ── */

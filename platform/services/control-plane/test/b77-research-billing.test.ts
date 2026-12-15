@@ -38,7 +38,7 @@ after(async () => {
 });
 
 async function boot(o: { store: StateStore; usageDir: string; billing?: unknown }) {
-  const cp = createControlPlane({
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys(),
     serviceSecret: SECRET,
     stateStore: o.store,
@@ -156,13 +156,17 @@ test("第 78 批：试用租户缺省开通平台库（运营明确设置后以�
   assert.deepEqual([pr.json.research.enabled, pr.json.research.prodb], [false, ["pkulaw"]]);
 });
 
-test("第 78 批（D-379）：通用办公——试用缺省开通、标准套餐缺省关闭；关闭时办公租约 403 office_disabled；结算别名 kha-office 按模型 + 沙箱计费", async () => {
+test("第 78 批（D-379）：通用办公——试用团队一级缺省开通、标准套餐缺省关闭，人都要另开；关闭时办公租约 403 office_disabled；结算别名 kha-office 按模型 + 沙箱计费", async () => {
   const env = await boot({ store: memStore(), usageDir: join(mkdtempSync(join(tmpdir(), "kwl-b78o-")), "usage"), billing: {} });
   const trial = await opsFirm(env, "ten_b78otr", "boss@b78otr.cn", "trial");
   const std = await opsFirm(env, "ten_b78ost", "boss@b78ost.cn", "standard");
   const need = { kind: "office", input: 3_000_000, output: 60_000, fee_micro: 72_000 };
   const vt = (await env.ops("sys_1", "GET", `/v1/ops/tenants/${trial.tid}`)).json.tenant.research.office;
   assert.deepEqual([vt.enabled, vt.by_default], [true, true]);
+  // V55 G0②：团队一级开通之后还要管理员按人开通——新团队从空名单开始，谁都领不到
+  const closed = await env.service("/v1/quota/lease", { tid: trial.tid, sid: trial.sid, holder: "rs-t0", need_estimate: need });
+  assert.deepEqual([closed.status, closed.json.error.code], [403, "office_not_allowed"], closed.text);
+  for (const f of [trial, std]) Object.assign(env.cp.ops.tenant(f.tid)!.governance!, { office_members: [f.memberId] });
   // 12-08 实跑发现：PPT 估算全按未命中价约 43 元，超过试用 5 小时频率窗口（84 元的 50%），试用律所永远发不出 PPT。
   // 估算带 cached 后约 15.8 元：试用律所两单 PPT 同时进行也放得下
   for (const holder of ["rs-t1", "rs-t2"]) {

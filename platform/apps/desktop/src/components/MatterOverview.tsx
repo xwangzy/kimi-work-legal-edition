@@ -1,15 +1,15 @@
 /**
  * 事项概览的阶段条与待办（v9.4 第 20 批；评审 C1 §3.2：事项是大本营——下一步做什么、卡在哪、谁在等我）。
  * - 阶段条：律师点选当前阶段（不由 AI 推断）；旁边是事件时点与地域——签发前按它们核对引用的适用版本与地方性规定（S-08）；
- * - 待办：手工待办（做什么、谁做、谁复核、期限）+ 从任务与成果推出的待办（等你确认、AI 已完成待你复核、待签发）。
+ * - 待办：从任务与成果推出的（等你确认、AI 已完成待你复核、待签发）；手工待办在“期限与分工”里记（V55），这里只写有几条。
  */
 import { useCallback, useEffect, useState } from "react";
-import { api, type Matter, type PendingCheck, type TodoInput, type TodoList } from "../api.ts";
+import { api, type Matter, type PendingCheck, type TodoList } from "../api.ts";
+import { casework } from "../api-casework.ts";
 import { nav } from "../App.tsx";
 import { SCENARIO_LABELS } from "../lib/labels.ts";
 import { ALL_STAGES, eventDateProblem, STAGE_LABELS, stagesFor, type Stage } from "../lib/matter-stage.ts";
-import { dueText, dueTone } from "../lib/reminders.ts";
-import { ASSIGNEE_LABELS, derivedTodoText, todoMeta } from "../lib/todos.ts";
+import { derivedTodoText } from "../lib/todos.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { Select } from "./Select.tsx";
 import { agentLabelFor, agentsLine, partiesDigest } from "../lib/parties.ts";
@@ -164,8 +164,6 @@ export function PartiesInfoRow({ matter, docs, readOnly, onChanged }: { matter: 
   );
 }
 
-const EMPTY: TodoInput = { title: "", assignee_kind: "me", assignee_name: "", reviewer_name: "", due_date: "" };
-
 /**
  * 统一待核清单（v9.4 第 21 批，主文 §6.4）：事实、审阅表、审查意见、论点、成果未决项、引用逐条决定一处列全，每项点了去处理。
  * onGo 由事项页给（切到“事实”、材料的表格审阅、打开工作台）；任务与成果直接跳转。
@@ -197,7 +195,8 @@ export function PendingChecks({ matter, onGo, onCount, hideEmpty }: { matter: Ma
   if (list.length === 0) return hideEmpty ? null : <p className="muted">没有等你核的内容。</p>;
   const go = (t: PendingCheck["target"]) => {
     if ("run_id" in t) nav(`/run/${t.run_id}/${matter.matter_id}`);
-    else if ("artifact_version_id" in t) nav(`/review/${t.artifact_version_id}`);
+    // 引用、待补占位在签发页核对；表格等不在签发页的，那一页会转到成果详情
+    else if ("artifact_version_id" in t) nav(`/signoff/${t.artifact_version_id}`);
     else onGo?.(t);
   };
   return (
@@ -213,13 +212,10 @@ export function PendingChecks({ matter, onGo, onCount, hideEmpty }: { matter: Ma
   );
 }
 
-export function MatterTodos({ matter, readOnly, othersCount = 0 }: { matter: Matter; readOnly: boolean; othersCount?: number }) {
+export function MatterTodos({ matter, readOnly, othersCount = 0, onTodos }: { matter: Matter; readOnly: boolean; othersCount?: number; onTodos?: () => void }) {
   const [list, setList] = useState<TodoList | null>(null);
+  const [assigned, setAssigned] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState<TodoInput>(EMPTY);
-  const [showDone, setShowDone] = useState(false);
-  const [err, setErr] = useState("");
   const reload = useCallback(() => {
     api
       .todos(matter.matter_id)
@@ -228,42 +224,23 @@ export function MatterTodos({ matter, readOnly, othersCount = 0 }: { matter: Mat
         setFailed(false);
       })
       .catch(() => setFailed(true));
+    casework
+      .board(matter.matter_id)
+      .then((b) => setAssigned(b.todos.filter((t) => t.status === "open").length))
+      .catch(() => setAssigned(0));
   }, [matter.matter_id]);
   useEffect(reload, [reload]);
-  const act = async (p: Promise<unknown>) => {
-    setErr("");
-    try {
-      await p;
-      reload();
-      return true;
-    } catch (e) {
-      setErr((e as Error).message);
-      return false;
-    }
-  };
-  const add = async () => {
-    if (!draft.title.trim()) return;
-    const body: TodoInput = {
-      title: draft.title.trim(),
-      assignee_kind: draft.assignee_kind,
-      assignee_name: draft.assignee_kind === "assistant" || draft.assignee_kind === "colleague" ? draft.assignee_name?.trim() || null : null,
-      reviewer_name: draft.reviewer_name?.trim() || null,
-      due_date: draft.due_date || null,
-    };
-    if (await act(api.createTodo(matter.matter_id, body))) {
-      setDraft(EMPTY);
-      setAdding(false);
-    }
-  };
   if (failed) return <p className="muted">待办没有读出来，请稍后再试。</p>;
   if (!list) return <p className="muted">载入中…</p>;
   // 第 74 批修复 FX5（真实端到端验收 A·P3-8）：只读的事项（结案、只看、被移出、负责人已删除）不再列“复核 N 份草稿”这类他做不了的事
   const derived = readOnly ? [] : list.derived;
-  const nothing = derived.length === 0 && list.open.length === 0;
+  // V55：待办只在“期限与分工”里记、派给谁也在那里改；这里只写有几条，不再另有一张能加能删的清单
+  const open = list.open.length + assigned;
+  const nothing = derived.length === 0 && open === 0;
   return (
     <div className="todos">
       {/* 与上面的待核合在“等你处理”里（第 27 批，评审 U2-29）：两边都空时才说“没有” */}
-      {nothing && !adding && othersCount === 0 && <p className="muted">{readOnly ? "没有等你处理的事。" : "没有等你处理的事。AI 完成的任务会自动出现在这里，等你复核。"}</p>}
+      {nothing && othersCount === 0 && <p className="muted">{readOnly ? "没有等你处理的事。" : "没有等你处理的事。AI 完成的任务会自动出现在这里，等你复核。"}</p>}
       {derived.map((d, i) => {
         const t = derivedTodoText(d, (s) => SCENARIO_LABELS[s] ?? "任务");
         return (
@@ -278,63 +255,11 @@ export function MatterTodos({ matter, readOnly, othersCount = 0 }: { matter: Mat
           </button>
         );
       })}
-      {list.open.map((t) => {
-        const meta = todoMeta(t);
-        const tone = t.due_date ? dueTone(t.due_date) : null;
-        return (
-          <div key={t.todo_id} className="todo-row">
-            <input type="checkbox" aria-label={`完成：${t.title}`} disabled={readOnly} checked={false} onChange={() => void act(api.updateTodo(matter.matter_id, t.todo_id, { done: true }))} />
-            <span className="todo-title" title={t.title}>{t.title}</span>
-            {meta && <span className="todo-meta">{meta}</span>}
-            {t.due_date && (
-              <span className={`todo-due${tone === "red" ? " due-red" : tone === "orange" ? " due-orange" : ""}`} title={t.due_date}>
-                {dueText(t.due_date)}
-              </span>
-            )}
-            {!readOnly && (
-              <button className="btn-link todo-del" aria-label={`删除：${t.title}`} onClick={() => void act(api.deleteTodo(matter.matter_id, t.todo_id))}>
-                删除
-              </button>
-            )}
-          </div>
-        );
-      })}
-      {adding ? (
-        <div className="todo-add">
-          <input autoFocus value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="做什么，例如：整理补充证据" aria-label="待办内容" maxLength={120} onKeyDown={(e) => e.key === "Enter" && void add()} />
-          <div className="todo-add-row">
-            <Select aria-label="谁做" value={draft.assignee_kind} onChange={(v) => setDraft({ ...draft, assignee_kind: v as TodoInput["assignee_kind"] })} options={(Object.keys(ASSIGNEE_LABELS) as TodoInput["assignee_kind"][]).map((k) => ({ value: k, label: `${ASSIGNEE_LABELS[k]}做` }))} />
-            {(draft.assignee_kind === "assistant" || draft.assignee_kind === "colleague") && (
-              <input value={draft.assignee_name ?? ""} onChange={(e) => setDraft({ ...draft, assignee_name: e.target.value })} placeholder="称呼" aria-label="谁做（称呼）" size={6} maxLength={20} />
-            )}
-            <input value={draft.reviewer_name ?? ""} onChange={(e) => setDraft({ ...draft, reviewer_name: e.target.value })} placeholder="复核人（可空）" aria-label="复核人" size={10} maxLength={20} />
-            <input type="date" value={draft.due_date ?? ""} onChange={(e) => setDraft({ ...draft, due_date: e.target.value })} aria-label="期限" />
-          </div>
-          <div className="todo-add-row">
-            <button className="btn-ghost btn-sm" disabled={!draft.title.trim()} onClick={() => void add()}>添加</button>
-            <button className="btn-link" onClick={() => { setAdding(false); setDraft(EMPTY); }}>取消</button>
-          </div>
-        </div>
-      ) : (
-        !readOnly && (
-          <button className="btn-link" onClick={() => setAdding(true)}>
-            + 加一条待办
-          </button>
-        )
-      )}
-      {list.done.length > 0 && (
-        <button className="btn-link todo-done-toggle" onClick={() => setShowDone((v) => !v)}>
-          {showDone ? "收起已完成" : `已完成 ${list.done.length} 条`}
+      {onTodos && (open > 0 || !readOnly) && (
+        <button className="btn-link" onClick={onTodos}>
+          {open > 0 ? `待办 ${open} 条，在“期限与分工”里` : "记一条待办"}
         </button>
       )}
-      {showDone &&
-        list.done.map((t) => (
-          <div key={t.todo_id} className="todo-row todo-done">
-            <input type="checkbox" aria-label={`改回未完成：${t.title}`} disabled={readOnly} checked onChange={() => void act(api.updateTodo(matter.matter_id, t.todo_id, { done: false }))} />
-            <span className="todo-title" title={t.title}>{t.title}</span>
-          </div>
-        ))}
-      {err && <div className="banner banner-red">{err}</div>}
     </div>
   );
 }

@@ -10,6 +10,7 @@
  * - 恢复：步骤检查点 + 幂等（事件 seq 唯一约束 INSERT OR IGNORE），崩溃后从最后检查点继续。
  */
 import { learnedPromptBlock } from "../services/learned.ts";
+import { PACE_FAST_LINE } from "../services/intent.ts";
 import type { LearnedSnapshot } from "../services/learned-api.ts";
 import { rulesPromptBlock, type RulesSnapshot } from "../services/review-rules.ts";
 import { localToday } from "../services/local-date.ts";
@@ -1455,7 +1456,8 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   // V55 B3/C3/R-29：自己的方法、本案指示、办案要点、写法（发起时快照；随整段提示词换代号）
   const ls = inputSnapshot(run)?.learned as LearnedSnapshot | undefined;
   const learnedBlock = ls && Array.isArray(ls.items) ? learnedPromptBlock(ls.items, ls.instructions ?? [], ls.method ?? null) : "";
-  const prefsLine = `${learnedBlock}${prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null)}`;
+  const paceLine = inputSnapshot(run)?.pace === "fast" ? PACE_FAST_LINE : "";
+  const prefsLine = `${learnedBlock}${paceLine}${prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null)}`;
   // 本次做法（V18 首轮 A3）：与宿主收到的“先出计划”同一来源（runOptionsOf：问答档一律不出计划，未给按不出计划）
   const ro = inputSnapshot(run)?.run_options as { mode?: unknown; plan_first?: unknown } | undefined;
   const planFirst = ro?.mode !== "chat" && ro?.plan_first === true;

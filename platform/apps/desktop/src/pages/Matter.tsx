@@ -19,7 +19,7 @@ import type { TableView } from "../lib/table-review.ts";
 import { reasonLabel } from "../components/DataFlow.tsx";
 import { canReocr, destLabelOf, ocrShortNote, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, reocrResultText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
 import { FactsPanel } from "../components/FactsPanel.tsx";
-import { decideMatterTab } from "../lib/matter-tab.ts";
+import { decideMatterTab, matterTabOf, matterTabPath, type MatterTab } from "../lib/matter-tab.ts";
 import { peekMatterFocus } from "../lib/search.ts";
 import { sampleBannerText } from "../lib/scenarios.ts";
 import { MatterBoard } from "./Boards.tsx";
@@ -31,6 +31,7 @@ import { notifyDataChanged } from "../lib/events.ts";
 import { RolePills } from "../components/Select.tsx";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { importFailText } from "../lib/errors.ts";
+import { offerAsVersion } from "../lib/word-offer.ts";
 import { MaterialFolderBar } from "../components/MaterialFolderBar.tsx";
 import { MaterialSearch } from "../components/MaterialSearch.tsx";
 import { filterDocsByName, importResultText, MATERIAL_ORIGIN_LABELS, materialOrigin, relDir, supersededIds, visibleMaterials } from "../lib/material-folder.ts";
@@ -39,23 +40,26 @@ import { ConfirmButton } from "../components/ConfirmButton.tsx";
 import { BasisDialog } from "../components/BasisDialog.tsx";
 import { SafePreview } from "../components/SafePreview.tsx";
 import { AddColleaguesDialog, MatterMembersPanel, useRoster, useTeamKind } from "../components/TeamMatter.tsx";
-import { canOfferShare, isTeamShared, needsShareRefresh, OWNER_DELETED_TEXT, RELAY_COPY_MISSING_TEXT, REMOVED_ME_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
+import { avatarOf, canOfferShare, isTeamShared, memberName, needsShareRefresh, OWNER_DELETED_TEXT, RELAY_COPY_MISSING_TEXT, REMOVED_ME_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
 import { ShareBasisDialog, ShareSyncSection } from "../components/ShareBasis.tsx";
 import { shareBasisPrompt } from "../lib/share-basis.ts";
 import "../styles-materials.css";
 import "../styles-matter.css";
 
-type Tab = "materials" | "facts" | "runs" | "board" | "deliverables" | "parties" | "egress" | "lifecycle" | "members";
-/** “⋯”里的几页（第 73 批：团队共享事项多“事项成员”）。 */
-const MORE_TAB_LABEL: Partial<Record<Tab, string>> = { parties: "当事人名单", egress: "数据去向记录", lifecycle: "结案与删除" };
+import { IssuesPanel } from "../components/IssuesPanel.tsx";
+import { DeadlinesPanel } from "../components/DeadlinesPanel.tsx";
 
-export function MatterPage({ matterId }: { matterId: string }) {
+type Tab = MatterTab;
+/** “更多”里的几页（V55 06 §2：看板也收进来；成员头像另在右上角）。 */
+const MORE_TAB_LABEL: Partial<Record<Tab, string>> = { parties: "当事人名单", egress: "数据去向记录", members: "事项成员", board: "看板", lifecycle: "结案与删除" };
+
+export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; tab?: string; sub?: string }) {
   const [matter, setMatter] = useState<Matter | null>(null);
   const [docs, setDocs] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
   const [policy, setPolicy] = useState<RunPolicyView | null>(null);
-  // 事项页标签（Z3 评审 IA-4、#10）：打开事项默认停在“概览”；还没有材料的新事项停在“材料”；律师点过标签后不再自动切换
-  const [tab, setTabRaw] = useState<Tab>("materials");
+  // 事项页标签：打开事项停在“材料”；地址里带页签的（从首页、期限、签发页跳来）停在那一页；律师点过标签后不再自动切换
+  const [tab, setTabRaw] = useState<Tab>(matterTabOf(wanted) ?? "materials");
   const [moreOpen, setMoreOpen] = useState(false);
   // “⋯”菜单：点外面或按 Esc 关闭（复核 Q1-20）
   const moreRef = useRef<HTMLSpanElement>(null);
@@ -75,12 +79,21 @@ export function MatterPage({ matterId }: { matterId: string }) {
     };
   }, [moreOpen]);
   // 复核 B13-U04：只在每个事项首次拿到材料列表时定一次，之后材料数变化（如拖入第一份材料）不再自动跳走
-  const tabTouched = useRef(false);
+  const tabTouched = useRef(matterTabOf(wanted) !== null);
   const tabDecidedFor = useRef<string | null>(null);
   const setTab = (t: Tab) => {
     tabTouched.current = true;
     setTabRaw(t);
+    // 地址跟着页签走（不加历史记录）：刷新、从别的页返回时还停在这一页
+    window.location.replace(`#${matterTabPath(matterId, t)}`);
   };
+  const setSub = (next: string | null) => window.location.replace(`#${matterTabPath(matterId, tab, next)}`);
+  useEffect(() => {
+    const t = matterTabOf(wanted);
+    if (!t) return;
+    tabTouched.current = true;
+    setTabRaw(t);
+  }, [wanted]);
   useEffect(() => {
     const next = decideMatterTab(tabDecidedFor.current, matter?.matter_id ?? null, docs.length, tabTouched.current);
     tabDecidedFor.current = next.decidedFor;
@@ -229,7 +242,10 @@ export function MatterPage({ matterId }: { matterId: string }) {
     const fails: string[] = [];
     setFailMsg("");
     try {
-      const list = Array.from(files);
+      // V55：像是某份成果的修改稿时先问一句，要不要作为新版本导入
+      const offer = mode === "import" ? await offerAsVersion(matterId, files) : { files: Array.from(files as ArrayLike<MaterialFile>), go: null };
+      if (offer.fail) fails.push(offer.fail);
+      const list = offer.files;
       const since = Date.now();
       for (const [i, f] of list.entries()) {
         setAdding({ i: i + 1, total: list.length, name: f.name, since });
@@ -247,6 +263,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
       setFailMsg(fails.join("\n"));
       reload();
       if (lines.length > 0) notifyDataChanged();
+      if (offer.go) nav(offer.go);
     } finally {
       setAdding(null);
       setBusy(false);
@@ -415,9 +432,13 @@ export function MatterPage({ matterId }: { matterId: string }) {
                 发起任务
               </button>
             )}
-            {!closed && !matter.is_sample && (
-              <button className="btn-ghost" onClick={() => nav(`/reminders/new/${encodeURIComponent(matterId)}`)}>
-                设提醒
+            {/* V55 06 §2：成员头像在右上角，点开是“事项成员” */}
+            {teamShared && !removedMe && (members?.members ?? []).filter((m) => !m.departed).length > 0 && (
+              <button type="button" className="matter-faces" aria-label={`事项成员：${members!.members.filter((m) => !m.departed).map((m) => memberName(m)).join("、")}`} title="事项成员" onClick={() => setTab("members")}>
+                {members!.members.filter((m) => !m.departed).slice(0, 3).map((m) => (
+                  <span key={m.user_id} className="tm-avatar tm-avatar-sm" aria-hidden="true">{avatarOf(m.name)}</span>
+                ))}
+                {members!.members.filter((m) => !m.departed).length > 3 && <span className="matter-faces-more">+{members!.members.filter((m) => !m.departed).length - 3}</span>}
               </button>
             )}
           </div>
@@ -493,7 +514,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
         )}
         {viewOnly && !closed && (
           <div className="banner banner-gray banner-inline view-only-note" role="note">
-            你在这个事项里是“只看”：可以看材料、AI 记录和成果，不能加材料、发起任务或改动。要改动，请找负责人把你改为“一起办”。
+            你在这个事项里是“只看”：可以看材料、争点、期限、记录和成果，不能加材料、发起任务或改动。要改动，请找负责人把你改为“一起办”。
           </div>
         )}
         {/* 第 74 批（D-324）：第 73 批建的团队共享事项没有共享依据——不拦同步；负责人补记，同事只看到一句 */}
@@ -536,18 +557,16 @@ export function MatterPage({ matterId }: { matterId: string }) {
         )}
         {msg && <p className="muted" role="status" style={{ whiteSpace: "pre-line" }}>{msg}</p>}
         {failMsg && <div className="banner banner-red" role="alert" style={{ whiteSpace: "pre-line" }}>{failMsg}</div>}
-        {/* 事项页标签（v9.4 U1 #9）：日常五个；当事人名单、数据去向记录、结案与删除收进“⋯” */}
-        <div className="tabs tabs-line" role="tablist" aria-label="事项">
+        {/* 事项页标签（V55 06 §2）：材料、事实、争点、成果、期限与分工、记录；看板、成员、当事人名单、数据去向记录、结案与删除收进“更多” */}
+        <div className="tabs tabs-line matter-tabs" role="tablist" aria-label="事项">
           {(
             [
-              ["board", "概览"],
               ["materials", `材料（${docs.filter((d) => !d.quarantined_at).length}）`],
               ["facts", "事实"],
-              // “任务”改名“AI 记录”（C1 §3.2）：它是 AI 运行流水，待办在概览里
-              ["runs", `AI 记录（${runs.length}）`],
+              ["issues", "争点"],
               ["deliverables", "成果"],
-              // 第 73 批（设计评分第一轮 T5 / 跨页 10）：团队共享事项“事项成员”常驻为一个标签（不再进去后才出现、也不在“⋯”里重复）
-              ...(teamShared && !removedMe ? ([["members", "事项成员"]] as [Tab, string][]) : []),
+              ["deadlines", "期限与分工"],
+              ["runs", `记录（${runs.length}）`],
             ] as [Tab, string][]
           ).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={`tab${tab === k ? " active" : ""}`} onClick={() => setTab(k)}>{l}</button>
@@ -557,12 +576,12 @@ export function MatterPage({ matterId }: { matterId: string }) {
           )}
           <span className="spacer" />
           <span className="tab-more-wrap" ref={moreRef}>
-            <button className="tab tab-more" aria-haspopup="menu" aria-expanded={moreOpen} aria-label={`更多：${[offerShare ? "改为团队共享" : "", removedMe ? "从我的电脑移除" : "", "当事人名单", "数据去向记录", canLifecycle ? "结案与删除" : ""].filter(Boolean).join("、")}`} onClick={() => setMoreOpen((v) => !v)}>
-              ⋯
+            <button className="tab tab-more" aria-haspopup="menu" aria-expanded={moreOpen} aria-label={`更多：${[offerShare ? "改为团队共享" : "", removedMe ? "从我的电脑移除" : "", "当事人名单", "数据去向记录", teamShared && !removedMe ? "事项成员" : "", "看板", canLifecycle ? "结案与删除" : ""].filter(Boolean).join("、")}`} onClick={() => setMoreOpen((v) => !v)}>
+              更多 ▾
             </button>
             {moreOpen && (
               <div className="popover tab-more-menu" role="menu">
-                {/* 第 73 批：个人事项的负责人（团队空间、进行中）有“和同事一起办…”；团队共享事项的“事项成员”是常驻标签 */}
+                {/* 第 73 批：个人事项的负责人（团队空间、进行中）可以改为团队共享 */}
                 {offerShare && (
                   <button role="menuitem" className="menu-item" onClick={() => { setSharing(true); setMoreOpen(false); }}>
                     <span className="menu-label">改为团队共享…</span>
@@ -578,6 +597,8 @@ export function MatterPage({ matterId }: { matterId: string }) {
                   [
                     ["parties", "当事人名单"],
                     ["egress", "数据去向记录"],
+                    ...(teamShared && !removedMe ? [["members", "事项成员"]] : []),
+                    ["board", "看板"],
                     ...(canLifecycle ? [["lifecycle", "结案与删除"]] : []),
                   ] as [Tab, string][]
                 ).map(([k, l]) => (
@@ -612,6 +633,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
                 documents={docs}
                 showList={false}
                 disabled={busy}
+                offerVersion
                 onImport={(f) => api.importMaterial(matterId, f) as Promise<MaterialImportResult>}
                 onMount={(f) => api.mountMaterial(matterId, f) as Promise<MaterialImportResult>}
                 onImported={(out) => {
@@ -804,7 +826,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
         )}
         {tab === "runs" && (
           <section>
-            {runs.length === 0 && <p className="muted">还没有 AI 记录。</p>}
+            {runs.length === 0 && <p className="muted">还没有记录：在这个事项里发起的任务会列在这里。</p>}
             {runs.length > 0 && (
               <table className="data">
                 <thead><tr><th>任务</th><th>状态</th><th>模式</th><th>发起</th></tr></thead>
@@ -829,6 +851,7 @@ export function MatterPage({ matterId }: { matterId: string }) {
             docs={docs}
             readOnly={locked}
             onChanged={reload}
+            onDeadlines={() => setTab("deadlines")}
             onGo={(t) => {
               // 待核清单的去处（v9.4 第 21 批）：事实标签、材料的表格审阅、审查工作台
               if ("tab" in t && t.tab === "facts") setTab("facts");
@@ -847,13 +870,15 @@ export function MatterPage({ matterId }: { matterId: string }) {
           </>
         )}
         {tab === "facts" && <FactsPanel matterId={matterId} docs={docs} readOnly={locked} />}
+        {tab === "issues" && <IssuesPanel matterId={matterId} docs={docs} members={members?.members ?? null} locked={locked || !!matter.is_sample} sub={wanted === "issues" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} />}
+        {tab === "deadlines" && <DeadlinesPanel matterId={matterId} docs={docs} locked={locked || !!matter.is_sample} sub={wanted === "deadlines" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} />}
         {tab === "parties" && <PartiesPanel matterId={matterId} onChanged={reload} readOnly={locked} />}
         {tab === "egress" && <MatterEgress matterId={matterId} matter={teamShared && !removedMe ? matter : null} onRecordBasis={matter.my_role === "owner" && !locked ? () => setRecordingBasis(true) : undefined} />}
         {tab === "lifecycle" && <MatterLifecyclePanel matter={matter} onChanged={reload} />}
         {tab === "members" && (teamShared ? (
           <MatterMembersPanel key={shareMsg?.text ?? "members"} matter={matter} view={members} error={membersErr} onReload={() => setMembersTick((t) => t + 1)} canEnable={ws.features.teamAdmin} initialMsg={shareMsg} />
         ) : (
-          <p className="muted">这个事项只有你：要和同事共享，点右上角“⋯ → 改为团队共享…”。</p>
+          <p className="muted">这个事项只有你：要和同事共享，点右边“更多 → 改为团队共享…”。</p>
         ))}
         {recordingBasis && (
           <ShareBasisDialog

@@ -40,6 +40,7 @@
     "apps/console/config.json",
     "packages/firm-trust/test/p256-device.test.ts",
     "packages/keys/test/signer-surface.test.ts",
+    "services/relay-api/test/v55-chain-parity.test.ts",
     "services/control-plane/test/b66-personal-devices.test.ts"
   ],
   "shared_contract_packages": {

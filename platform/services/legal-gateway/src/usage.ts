@@ -6,6 +6,7 @@
  * - 网关算出的 charge_units 只用于本地扣减租约余量；控制面结算时按同一价目版本重算、按 request_id 去重入账。
  * - 记录只有编号、token 数与状态：不含正文、错误体、上游密钥。
  */
+import { isEgressPurpose } from "@zr-legal/firm-trust";
 
 export type QuotaUnit = "tokens" | "cny";
 
@@ -51,6 +52,9 @@ export interface UsageRecord {
   upstream_model: string | null;
   stream: boolean;
   qa: boolean;
+  /** V55：匿名事项编号（问答为 null）与出站用途（旧客户端没有标签为 null）。 */
+  anon_matter?: string | null;
+  purpose?: string | null;
   status: number | null;
   outcome: UsageOutcome;
   usage: UsageTokens | null;
@@ -360,6 +364,8 @@ export function cleanUsageRecord(r: UsageRecord): UsageRecord {
     upstream_model: s(r.upstream_model, 128),
     stream: r.stream === true,
     qa: r.qa === true,
+    ...(typeof r.anon_matter === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(r.anon_matter) ? { anon_matter: r.anon_matter } : {}),
+    ...(isEgressPurpose(r.purpose) ? { purpose: r.purpose } : {}),
     status: ni(r.status),
     outcome: OUTCOMES.includes(r.outcome) ? r.outcome : "upstream_error",
     usage: u ? { input: n(u.input), cached: n(u.cached), output: n(u.output), reasoning: n(u.reasoning), ...(n(u.cache_write) > 0 ? { cache_write: n(u.cache_write) } : {}), ...(n(u.cache_write_1h) > 0 ? { cache_write_1h: n(u.cache_write_1h) } : {}) } : null,

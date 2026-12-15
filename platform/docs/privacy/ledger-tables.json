@@ -22,6 +22,9 @@
     "artifact_review_state": [
       7
     ],
+    "artifact_seen": [
+      34
+    ],
     "artifact_versions": [
       7
     ],
@@ -40,6 +43,9 @@
     "chain_paused_export": [
       23
     ],
+    "check_hits": [
+      36
+    ],
     "citation_decisions": [
       7
     ],
@@ -52,6 +58,9 @@
     "cp_alerts": [
       25
     ],
+    "cp_audit_heads": [
+      25
+    ],
     "cp_audit_records": [
       25
     ],
@@ -62,6 +71,9 @@
       25
     ],
     "cp_high_water": [
+      25
+    ],
+    "cp_outbox": [
       25
     ],
     "cp_pending_actions": [
@@ -79,11 +91,23 @@
     "device_cert_history": [
       20
     ],
+    "device_directory": [
+      25
+    ],
+    "device_directory_state": [
+      25
+    ],
     "device_key_changes": [
       20
     ],
     "devices": [
       20
+    ],
+    "doc_block_keys": [
+      34
+    ],
+    "doc_drafts": [
+      34
     ],
     "document_roles": [
       1
@@ -98,6 +122,15 @@
       9,
       10
     ],
+    "escrow_distribution": [
+      28
+    ],
+    "escrow_share_custody": [
+      28
+    ],
+    "escrow_uses": [
+      28
+    ],
     "evidence_anchors": [
       7
     ],
@@ -109,6 +142,9 @@
     ],
     "firm_doc_style": [
       19
+    ],
+    "firm_governance": [
+      25
     ],
     "firm_identity": [
       20
@@ -128,6 +164,9 @@
     "firm_trust": [
       25
     ],
+    "held_artifacts": [
+      34
+    ],
     "im_bindings": [
       26
     ],
@@ -137,8 +176,20 @@
     "im_intents": [
       26
     ],
+    "join_check_attempts": [
+      25
+    ],
     "key_epochs": [
       20
+    ],
+    "learned_items": [
+      35
+    ],
+    "learned_signals": [
+      35
+    ],
+    "learned_uses": [
+      35
     ],
     "material_removals": [
       1
@@ -148,6 +199,12 @@
     ],
     "matter_ai_authorizations": [
       26
+    ],
+    "matter_confirmation_records": [
+      25
+    ],
+    "matter_confirmation_uses": [
+      25
     ],
     "matter_facts": [
       7
@@ -163,6 +220,9 @@
     ],
     "matter_parties": [
       3
+    ],
+    "matter_retention_floor": [
+      26
     ],
     "matter_review_rules": [
       7
@@ -242,8 +302,17 @@
     "office_jobs": [
       33
     ],
+    "office_notice_acks": [
+      33
+    ],
     "office_turns": [
       33
+    ],
+    "outside_minutes": [
+      36
+    ],
+    "own_device_notices": [
+      25
     ],
     "parse_ocr_uncertain": [
       2
@@ -256,6 +325,9 @@
     ],
     "parse_versions": [
       2
+    ],
+    "pending_wipes": [
+      25
     ],
     "prodb_connections": [
       32
@@ -320,6 +392,9 @@
     "revise_submissions": [
       7
     ],
+    "risk_appointments": [
+      25
+    ],
     "risk_cards": [
       7
     ],
@@ -340,6 +415,12 @@
     ],
     "seats": [
       25
+    ],
+    "section_views": [
+      34
+    ],
+    "short_tasks": [
+      34
     ],
     "signed_events": [
       8
@@ -374,6 +455,9 @@
     "tool_operations": [
       26
     ],
+    "unlisted_devices": [
+      25
+    ],
     "usage_records": [
       26
     ],
@@ -388,6 +472,15 @@
     ],
     "users": [
       26
+    ],
+    "word_imports": [
+      34
+    ],
+    "work_records": [
+      34
+    ],
+    "work_time": [
+      36
     ]
   }
 }

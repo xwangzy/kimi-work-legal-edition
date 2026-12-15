@@ -172,11 +172,21 @@ test("运营鉴权端到端：命令行名册与私钥（support / relay / notif
   // D-218：老配置带运维网段（不含本机来源）与 staff_mfa = required——照常启动、只提示已忽略；下面本机来源的登录与运营请求都照常进控制面
   const ADMIN = "admin@csi.example.cn";
   const cpOps = { ...ops, password_login: true, allow_cidrs: OLD_CIDRS };
-  const cp = await start({ ...cpCfg("cp", cpOps), console: { bootstrap_admin: { email: ADMIN, name: "系统管理员" }, staff_mfa: "required" } });
+  const cp = await start({ ...cpCfg("cp", cpOps), console: { bootstrap_admin: { email: ADMIN, name: "系统管理员" }, staff_mfa: "required", mfa: "off" } });
   assert.match(cp.out(), /ops\.roster_file 对控制面已废弃/);
   assert.match(cp.out(), /ops\.password_login 对控制面已废弃/);
   assert.match(cp.out(), /ops\.allow_cidrs（运维网段）已废弃.*已忽略/);
   assert.match(cp.out(), /console\.staff_mfa（平台人员两步验证）已废弃.*已忽略/);
+  // V55 G0①：关两步验证只许演练部署——生产部署、没写明部署标识、写错值一律拒绝启动
+  assert.match(cp.out(), /告警：console\.mfa 已关闭——只用于演练部署/);
+  for (const [console_, deployment, why] of [[{ mfa: "off" }, "prod", /生产部署.*不能关闭 console\.mfa/], [{ upstream_review: "off" }, "prod-gd", /生产部署.*不能关闭 console\.upstream_review/], [{ mfa: "off" }, undefined, /请同时写明 ops\.deployment/], [{ mfa: "optional" }, "drill", /console\.mfa 须为/]] as const) {
+    const f = join(dir, `mfa-${Math.random().toString(36).slice(2)}.json`);
+    const c = cpCfg("cpbad", deployment === undefined ? undefined : { deployment });
+    writeFileSync(f, JSON.stringify({ ...c, console: console_ }));
+    const r = spawnSync(process.execPath, [script, "--config", f], { encoding: "utf8", timeout: 30_000 });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, why);
+  }
   const url = `http://127.0.0.1:${cp.port}`;
   const cpDir = join(dir, "cp", "control-plane");
   const boot = readFileSync(join(cpDir, "bootstrap-admin.txt"), "utf8");

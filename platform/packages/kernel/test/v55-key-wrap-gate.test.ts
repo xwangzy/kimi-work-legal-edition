@@ -35,7 +35,7 @@ test("静态检查：除 key-wrap.ts 外没有别处直接调用底层包裹函�
 test("静态检查：包给本机、包给恢复托管的调用文件逐个登记", () => {
   const use = (fn: string) => files.filter((f) => f.rel !== "packages/kernel/src/key-wrap.ts" && new RegExp(`(?<!\\w)${fn}\\(`).test(f.code)).map((f) => f.rel).sort();
   assert.deepEqual(use("wrapForSelf"), ["packages/kernel/src/api/index.ts", "packages/kernel/src/devices.ts", "packages/kernel/src/ws-keys.ts"]);
-  assert.deepEqual(use("wrapForEscrow"), ["packages/kernel/src/api/index.ts", "packages/kernel/src/member-log.ts"]);
+  assert.deepEqual(use("wrapForEscrow"), ["packages/kernel/src/api/index.ts", "packages/kernel/src/member-log.ts", "packages/kernel/src/services/escrow-api.ts"]);
   assert.deepEqual(use("wrapForMembers"), ["packages/kernel/src/api/index.ts", "packages/kernel/src/member-log.ts"]);
 });
 

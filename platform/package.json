@@ -31,7 +31,8 @@
     "build:tool-manifest": "node content/tool-manifest/build-lock.mjs",
     "dev:cloud-v0": "node scripts/dev-cloud-v0.mjs",
     "build:skills": "node content/skills/build-skills.mjs",
-    "build:runtime": "node scripts/build-runtime.mjs"
+    "build:runtime": "node scripts/build-runtime.mjs",
+    "escrow-tool": "node scripts/escrow-tool.mjs"
   },
   "devDependencies": {
     "@types/node": "26.0.0",

@@ -17,7 +17,7 @@ const PW = "Lawyer2026secure";
 let cp: ControlPlane;
 let base = "";
 before(async () => {
-  cp = createControlPlane({
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys({ accountCa: true }),
     serviceSecret: "b76-ops-danger-summary-secret-0001",
     stateStore: { load: () => null, save: () => {} },

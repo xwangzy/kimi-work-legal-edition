@@ -13,7 +13,7 @@ import { canonicalJson } from "@zr-legal/keys";
 import { confirmationFor, validateGovernance, verifyAuditHeads, verifyHeadsAgainstRecords, auditHeadsProblem, type AuditDailyHead, type AuditHeadsBody, type ConfirmAction, type ConfirmedMatterAction, type CpAuditRecord, type FirmGovernanceBody, type RiskMember } from "@zr-legal/firm-trust";
 import type { KernelDb } from "../db.ts";
 
-export type OutboxKind = "device_receipt" | "member_removal" | "escrow_use" | "join_check";
+export type OutboxKind = "device_receipt" | "member_removal" | "escrow_use" | "join_check" | "office" | "label";
 export type CpCall = (method: string, path: string, body?: unknown) => Promise<{ ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; status?: number; detail?: Record<string, unknown> }>;
 
 export interface FirmGovernanceDeps {
@@ -74,8 +74,16 @@ export function liveConfirmation(db: KernelDb, tenantId: string, o: { matterId: 
   if (!body) return { ok: false, reason: "governance_missing" };
   const now = o.now ?? Date.now();
   if (!(Date.parse(body.expires_at) > now)) return { ok: false, reason: "governance_stale" };
-  const c = confirmationFor(body, { matterId: o.matterId, action: o.action, now, notBy: o.actor });
-  return c && recordOk(db, tenantId, c, o.chainOwners) ? { ok: true, confirmation: c } : { ok: false, reason: "no_confirmation" };
+  // 用过的（解除保全只用一次）与不合规的逐条剔掉再找：后面若还有一份有效的，不被前面那条挡住
+  // 带 executed_at 的是“已经按它删过一次”的凭证（云端再列 180 天给离线的同事核对用），不是放行依据
+  const usable = body.confirmations.filter((c) => !c.executed_at && !db.get(`SELECT 1 AS x FROM matter_confirmation_uses WHERE confirmation_id = ?`, [c.id]) && recordOk(db, tenantId, c, o.chainOwners));
+  const c = confirmationFor({ ...body, confirmations: usable }, { matterId: o.matterId, action: o.action, now, notBy: o.actor });
+  return c ? { ok: true, confirmation: c } : { ok: false, reason: "no_confirmation" };
+}
+
+/** 记下这份确认用过了（须与动作本身同一事务；同一编号第二次写入即报错回滚）。 */
+export function noteConfirmationUsed(db: KernelDb, tenantId: string, c: ConfirmedMatterAction): void {
+  db.run(`INSERT INTO matter_confirmation_uses (confirmation_id, tenant_id, matter_id, action, used_at) VALUES (?,?,?,?,?)`, [c.id, tenantId, c.matter_id, c.action, new Date().toISOString()]);
 }
 
 /** 收到同事的删除声明时：声明那一刻有没有有效的确认记录（见过的记录都留着，声明晚到也能判）。 */
@@ -223,6 +231,14 @@ export class FirmGovernanceService {
       if (r.kind === "member_removal" && (a.error === "member_unknown" || a.error === "not_team")) {
         db.run(`UPDATE cp_outbox SET sent_at = ?, reply_json = ?, attempts = attempts + 1, last_error = ? WHERE outbox_id = ?`, [this.iso(), JSON.stringify({ refused: a.error }), a.error, r.outbox_id]);
         this.d.onSent?.(r.kind, r.dedupe_key, {});
+        continue;
+      }
+      // 本人回执被明确拒收，再发也一样：了结这条、撤回本机记下的回答，提醒重新挂出来（原因由 devices.own_answer 说给本人）
+      if (r.kind === "device_receipt" && ["receipt_older_device", "receipt_final", "receipt_same_device", "device_unknown"].includes(a.error)) {
+        db.tx(() => {
+          db.run(`UPDATE cp_outbox SET sent_at = ?, attempts = attempts + 1, last_error = ? WHERE outbox_id = ?`, [this.iso(), a.error, r.outbox_id]);
+          db.run(`UPDATE own_device_notices SET answer = NULL, answered_at = NULL WHERE tenant_id = ? AND device_id = ?`, [tenantId, r.dedupe_key.slice(0, r.dedupe_key.lastIndexOf(":"))]);
+        });
         continue;
       }
       db.run(`UPDATE cp_outbox SET attempts = attempts + 1, last_error = ?, next_at = ? WHERE outbox_id = ?`, [a.error.slice(0, 80), this.iso(this.now() + Math.min(60_000 * 2 ** Math.min(r.attempts, 8), 3600_000)), r.outbox_id]);

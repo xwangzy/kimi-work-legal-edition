@@ -74,8 +74,8 @@ before(async () => {
   });
   await new Promise<void>((r) => submail.listen(0, "127.0.0.1", () => r()));
   submailBase = `http://127.0.0.1:${(submail.address() as AddressInfo).port}`;
-  cp = createControlPlane({ keys, serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_6201: ["sysadmin"], op_6202: ["operator"], op_6203: ["support"], op_6204: ["finance"] }), opsAccessLog: (r) => void access.push(r), sms: { base: submailBase, timeoutMs: 800, dryRunRevealAll: true } });
-  prod = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_6299: ["sysadmin"] }), sms: { allowDryRun: false, base: submailBase } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_6201: ["sysadmin"], op_6202: ["operator"], op_6203: ["support"], op_6204: ["finance"] }), opsAccessLog: (r) => void access.push(r), sms: { base: submailBase, timeoutMs: 800, dryRunRevealAll: true } });
+  prod = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_6299: ["sysadmin"] }), sms: { allowDryRun: false, base: submailBase } });
   for (const c of [cp, prod]) await new Promise<void>((r) => c.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   prodBase = `http://127.0.0.1:${(prod.server.address() as AddressInfo).port}`;
@@ -413,7 +413,7 @@ test("并发注册原子占用：同一个只能用 1 次的码 6 人同时注�
 });
 
 test("重启读回：短信设置（AppKey 密文仍能解开、测试连接照常）、注册邀请码与使用记录、手机号索引；第 62 批之前的快照读回为短信关闭、不要求手机号", async () => {
-  const c2 = createControlPlane({ keys, serviceSecret: SECRET, now, stateStore: { load: () => saved.at(-1)!, save: () => {} }, devStaff: devStaffOf({ op_6201: ["sysadmin"] }), sms: { base: submailBase } });
+  const c2 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, now, stateStore: { load: () => saved.at(-1)!, save: () => {} }, devStaff: devStaffOf({ op_6201: ["sysadmin"] }), sms: { base: submailBase } });
   await new Promise<void>((r) => c2.server.listen(0, "127.0.0.1", () => r()));
   const b2 = `http://127.0.0.1:${(c2.server.address() as AddressInfo).port}`;
   try {
@@ -432,7 +432,7 @@ test("重启读回：短信设置（AppKey 密文仍能解开、测试连接照�
   delete old.registration;
   delete old.catalog.settings.phone_required;
   for (const a of old.accounts) delete a.phone;
-  const c3 = createControlPlane({ keys, serviceSecret: SECRET, now, stateStore: { load: () => JSON.stringify(old), save: () => {} } });
+  const c3 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, now, stateStore: { load: () => JSON.stringify(old), save: () => {} } });
   await new Promise<void>((r) => c3.server.listen(0, "127.0.0.1", () => r()));
   const b3 = `http://127.0.0.1:${(c3.server.address() as AddressInfo).port}`;
   try {

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { egressRowFromGate } from "../src/egress/gate-host.ts";
 
-const base = { at: "2026-10-14T00:00:00Z", requestId: "kwlg_x", tenantId: "t", matterId: "m", runId: "r", purpose: "model" as const, destination: "legal_gateway" as const, destinationHost: "gw.example.cn", outcome: "sent" as const, reason: null, chars: 10, segments: 1, tokenized: {}, media: [], policyVersion: 1, upstreamStatus: 200, durationMs: 5 };
+const base = { at: "2026-10-14T00:00:00Z", requestId: "kwlg_x", tenantId: "t", matterId: "m", runId: "r", purpose: "model" as const, use: "task" as const, destination: "legal_gateway" as const, destinationHost: "gw.example.cn", outcome: "sent" as const, reason: null, chars: 10, segments: 1, tokenized: {}, media: [], policyVersion: 1, upstreamStatus: 200, durationMs: 5 };
 
 test("去向记录：可疑姓名只记计数（规整为非负整数），没有时不写", () => {
   const row = egressRowFromGate({ ...base, suspectedNames: { high: 1, medium: 2 } });

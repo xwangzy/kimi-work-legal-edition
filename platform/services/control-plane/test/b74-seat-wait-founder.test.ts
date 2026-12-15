@@ -36,7 +36,7 @@ let base = "";
 const tokens = new Map<string, string>();
 
 before(async () => {
-  cp = createControlPlane({ keys, serviceSecret: SECRET, auditLog, devStaff: devStaffOf(Object.fromEntries(Object.entries(PEOPLE).map(([k, v]) => [k, [...v]]))) });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, auditLog, devStaff: devStaffOf(Object.fromEntries(Object.entries(PEOPLE).map(([k, v]) => [k, [...v]]))) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   for (const who of Object.keys(PEOPLE)) tokens.set(who, await staffToken(base, staffEmail(who), { reauth: who !== "op_7703" }));

@@ -67,7 +67,7 @@ export function ModeSelector({ policy, value, onChange, allowChat = true }: { po
           {value.mode === "auto" && policy && (
             <div className="mode-auto">
               <div className="mode-auto-title">放手做：本任务的用量上限</div>
-              <div className="muted">最多 {policy.budget.max_tool_calls} 步操作、{policy.budget.max_subagents} 个子任务；用完就停下（不再问你）。结果是草稿。</div>
+              <div className="muted">最多 {policy.budget.max_tool_calls} 步操作；用完就停下（不再问你）。结果是草稿。</div>
               <div className="mode-auto-title">开始时就同意、之后不再逐条问的操作</div>
               {policy.preauthorizations.length === 0 && <div className="muted">本事项不能提前同意：联网和用到当事人信息的操作仍逐条问你。</div>}
               {policy.preauthorizations.map((p) => (

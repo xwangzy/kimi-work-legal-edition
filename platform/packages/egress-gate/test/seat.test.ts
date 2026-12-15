@@ -2,6 +2,8 @@
  * 席位令牌在闸门处的失效判断（阶段 6 复核 S6-A05、S6-B06）：令牌缺失、已清除或载荷里的到期时刻已过，模型与检索请求一律不发出
  * （`seat_unavailable`，上游零请求）；内核经 IPC 热更新为有效令牌后恢复。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request, type Server } from "node:http";
@@ -21,7 +23,7 @@ const ctx: MatterEgressContext = {
   matterId: "m1",
   runId: "r1",
   userId: "u1",
-  anonMatterId: "anon-1",
+  use: "task", anonMatterId: "anon-1",
   dataLevel: "L2",
   basisComplete: true,
   modelEndpoint: "standard",
@@ -34,8 +36,8 @@ const ctx: MatterEgressContext = {
 
 const records: GateEgressRecord[] = [];
 const authority: GateAuthority = {
-  async authorize(): Promise<AuthorizeResult> {
-    return { ok: true, ctx };
+  async authorize(req: { purpose: GatePurpose }): Promise<AuthorizeResult> {
+    return { ok: true, ctx: { ...ctx, use: useFor(req.purpose) } };
   },
   record(rec) {
     records.push(rec);

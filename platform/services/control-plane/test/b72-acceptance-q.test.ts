@@ -26,7 +26,7 @@ let skew = 0;
 const dir = mkdtempSync(join(tmpdir(), "kwl-b72q-"));
 
 before(async () => {
-  cp = createControlPlane({ keys, auditLog: createAuditLog(), serviceSecret: SECRET, now: () => Date.now() + skew, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7401: ["operator"] }) });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, auditLog: createAuditLog(), serviceSecret: SECRET, now: () => Date.now() + skew, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7401: ["operator"] }) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -137,7 +137,7 @@ test("Q-1：会话最近活动只改内存、不为它整份写盘（状态存�
   let saved: string | null = null;
   let saves = 0;
   const store = { load: () => saved, save: (j: string) => ((saved = j), (saves += 1)) };
-  const c1 = createControlPlane({ keys, auditLog: createAuditLog(), serviceSecret: SECRET, stateStore: store });
+  const c1 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, auditLog: createAuditLog(), serviceSecret: SECRET, stateStore: store });
   await new Promise<void>((r) => c1.server.listen(0, "127.0.0.1", () => r()));
   const b1 = `http://127.0.0.1:${(c1.server.address() as AddressInfo).port}`;
   try {

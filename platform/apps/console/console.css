@@ -23,6 +23,8 @@
   --console-meter-h: 6px;
   --console-table-row-pad: 10px;
   --console-auth-w: 420px;
+  --console-auth-wide-w: 680px;
+  --console-qr: 184px;
   --console-drawer-nav-w: 280px;
   --console-tip-w: 200px;
   --console-x: 0px;
@@ -1155,3 +1157,51 @@ details.defs > summary small { font-weight: 400; color: var(--text-secondary); }
 .log-tools { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-5); border-bottom: 1px solid var(--border-subtle); }
 .log-more { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-5); border-top: 1px solid var(--border-subtle); }
 .panel.flush > div > .note { margin: var(--sp-3) var(--sp-5); }
+
+/* ── V55 两步验证：动态码输入、绑定、恢复码 ── */
+input.otp { font-family: var(--font-mono); font-size: var(--fs-xl); letter-spacing: 0.32em; text-align: center; padding: 8px 10px; min-height: 48px; font-variant-numeric: tabular-nums; }
+input.otp.otp-recovery { font-size: var(--fs-lg); letter-spacing: 0.08em; }
+.auth.wide .auth-card { width: min(var(--console-auth-wide-w), 100%); }
+.enroll { display: flex; flex-direction: column; gap: var(--sp-4); }
+.enroll-intro { color: var(--text-label); font-size: var(--fs-caption); }
+.enroll-scan { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+.enroll-steps { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.step-label { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; }
+.step-no { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-full); background: var(--btn-primary); color: var(--btn-primary-text); font-size: var(--fs-meta); flex: none; }
+.enroll-verify { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 320px; }
+.qr-frame { padding: var(--sp-3); border-radius: var(--r-md); background: var(--bg-paper); border: 1px solid var(--paper-border); line-height: 0; }
+.qr-frame.qr-missing { width: var(--console-qr); line-height: 1.6; }
+.qr { width: var(--console-qr); height: var(--console-qr); display: block; }
+.qr-bg { fill: var(--bg-paper); }
+.qr-dots { fill: var(--text-on-paper); }
+.manual-key > summary { cursor: pointer; color: var(--accent-text); font-size: var(--fs-caption); }
+.manual-key[open] > summary { margin-bottom: var(--sp-2); }
+.manual-key .secret-box { margin-bottom: var(--sp-2); }
+.recovery { display: flex; flex-direction: column; gap: var(--sp-3); }
+.recovery-head { display: flex; gap: var(--sp-3); align-items: flex-start; }
+.recovery-codes { margin: 0; padding: var(--sp-3) var(--sp-4); list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-5); border-radius: var(--r-md); background: var(--bg-subtle); border: 1px solid var(--border-subtle); counter-reset: rc; }
+.recovery-codes li { counter-increment: rc; display: flex; gap: var(--sp-2); align-items: baseline; }
+.recovery-codes li::before { content: counter(rc); color: var(--text-secondary); font-size: var(--fs-meta); width: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+.recovery-codes code { font-size: var(--fs-md); letter-spacing: 0.04em; user-select: all; }
+@media (max-width: 720px) {
+  .enroll-scan { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .recovery-codes { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── V55 通知、风控与审计、变更复核 ── */
+.notice-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-3); }
+.notice-item { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--bg-surface); }
+.notice-item.unread { border-color: var(--border-strong); }
+.notice-item p { margin: 0; color: var(--text-label); line-height: 1.7; }
+.notice-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.notice-head time { margin-left: auto; }
+.notice-item .btn-row:empty { display: none; }
+.check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--sp-2); max-height: 320px; overflow: auto; }
+.check-list > legend { margin-bottom: var(--sp-2); }
+.plain-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-1); color: var(--text-label); }
+.diff-table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+.diff-table th, .diff-table td { padding: var(--sp-2); border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.diff-table th { font-weight: 600; white-space: nowrap; }
+.check-list { border: 1px solid var(--border-subtle); border-radius: var(--r-md); padding: var(--sp-3); }
+.settings.wide-desc .setting-control { align-items: flex-start; }
+.settings.wide-desc .setting-control > .segmented, .settings.wide-desc .setting-control > .btn { width: auto; }

@@ -11,7 +11,7 @@ import { devStaffOf, staffClient } from "./staff-fixture.ts";
  * 原来运营路由只记平台访问日志，客服让出的那条在律所操作记录里看不到。
  */
 test("让电脑退出登录：本人与客服两条路径都进律所审计链", async () => {
-  const cp = createControlPlane({ keys: devControlPlaneKeys({ accountCa: true }), auditLog: createAuditLog(), serviceSecret: "probe-secret-0123456789abcdef0123456", devStaff: devStaffOf({ op_0203: ["support"] }), opsAccessLog: () => {} });
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys({ accountCa: true }), auditLog: createAuditLog(), serviceSecret: "probe-secret-0123456789abcdef0123456", devStaff: devStaffOf({ op_0203: ["support"] }), opsAccessLog: () => {} });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   const ops = staffClient(() => base);

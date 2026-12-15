@@ -3,7 +3,7 @@
  * 第 67 批（V41 工作线 D）改为文档工作区的两行文件行：
  * - 第一行：文件类型图形（W / X / PDF / 文）+ 短名（“修订稿”“审查意见书（内部稿）”，见 lib/deliverables.ts taskTitles）+ 右侧状态（色点 + 文字）；
  * - 第二行：针对的文件（各行不同时才写）· 第 N 版 · 给谁 · 时间，12px 次要色；
- * - 操作（提交复核、下载、更多）悬停或键盘聚焦时浮在行尾，盖住状态，不占常驻宽度；整行点开就是预览。
+ * - 操作（提交复核；Word 稿是“打开修改”；下载、更多）悬停或键盘聚焦时浮在行尾，盖住状态，不占常驻宽度；整行点开就是预览。
  * 行与行之间不画分隔线（改前分隔线与选中色块总是错位），靠留白与悬停、选中的圆角色块分开。
  * 每个任务末尾一行可展开的“过程文件 n 份”（答复摘要、独立复核意见）。旧版与过程文件不给“提交复核”。
  * 只改显示：提交复核、预览、下载都对着具体那一个版本（最新版或展开后的那一版）。
@@ -20,7 +20,7 @@ const STATUS_TONE: Record<string, string> = { draft: "pill-gray", pending_review
 
 /** 复核状态的一句话（悬停提示）：这一段是什么意思、下一步是什么。 */
 export const STATUS_HINT: Record<string, string> = {
-  draft: "AI 生成的草稿，还没复核。提交复核后在复核页核对引用与事实，再签发",
+  draft: "草稿，还没签发。核对引用与事实后再送签发",
   pending_review: "已提交复核，等你核对后签发",
   rejected: "复核时退回了，改好后再提交",
   approved: "已签发，可以对外使用",
@@ -312,6 +312,9 @@ export function FileRows<T extends ListRow>({
                   <span className="kwl-spin" aria-hidden="true" />
                   正在提交…
                 </span>
+              ) : /\.docx$/i.test(r.filename) ? (
+                // Word 稿在成果页里改、送签发
+                "打开修改"
               ) : (
                 "提交复核"
               )}

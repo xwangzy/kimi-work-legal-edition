@@ -35,13 +35,15 @@ function Widget({ title, children }: { title: string; children: React.ReactNode 
   );
 }
 
-export function MatterBoard({ matter, runs, docs, onChanged, onGo, readOnly: lockedHere = false }: {
+export function MatterBoard({ matter, runs, docs, onChanged, onGo, onDeadlines, readOnly: lockedHere = false }: {
   matter: Matter;
   runs: any[];
   /** 本事项材料（当事人信息那一行用，D-224）；不给时不显示 */
   docs?: PartiesDocRow[];
   onChanged?: () => void;
   onGo?: (target: PendingCheck["target"]) => void;
+  /** 期限、待办都在事项页的“期限与分工”里填 */
+  onDeadlines?: () => void;
   /** 第 73 批（11c T13）：事项页判定的只读（被移出 / 只看 / 结案，按 can_write）——概览不留伪操作（加待办、填期限、填写、现在填、阶段选择都不出）。 */
   readOnly?: boolean;
 }) {
@@ -80,10 +82,10 @@ export function MatterBoard({ matter, runs, docs, onChanged, onGo, readOnly: loc
           {/* 统一待核清单（v9.4 第 21 批）在前：还等你核什么、去哪里核；没有时不占行 */}
           <PendingChecks matter={matter} hideEmpty onCount={setChecks} {...(onGo ? { onGo } : {})} />
           {/* 待办（C1 §3.2）：做什么、谁做、谁复核、期限；AI 完成的任务自动变成“待你复核” */}
-          <MatterTodos matter={matter} readOnly={readOnly} othersCount={checks} />
+          <MatterTodos matter={matter} readOnly={readOnly} othersCount={checks} {...(onDeadlines ? { onTodos: onDeadlines } : {})} />
         </Widget>
-        <Widget title="最近 AI 记录">
-          {runs.length === 0 && <p className="muted">还没有 AI 记录。</p>}
+        <Widget title="最近的记录">
+          {runs.length === 0 && <p className="muted">还没有记录。</p>}
           {runs.slice(0, 6).map((r) => (
             // 任务以目标前 20 字区分（Y4 B-2）；没有目标的显示场景名；时间用相对时间
             // 第 55 批：名称、状态、时间分三段对齐（原来是一串“名称 · 状态 · 时间”的文字），状态带色点
@@ -94,10 +96,10 @@ export function MatterBoard({ matter, runs, docs, onChanged, onGo, readOnly: loc
             </button>
           ))}
         </Widget>
-        {/* 发送记录不再常驻概览（v9.4 U1 #9）；只有需要核实时才出现，完整记录在“⋯ → 数据去向记录” */}
+        {/* 发送记录不再常驻概览（v9.4 U1 #9）；只有需要核实时才出现，完整记录在“更多 → 数据去向记录” */}
         {egress.unknown > 0 && (
           <Widget title="需要你核实">
-            <p>{egress.unknown} 条记录不确定是否已经发出，请在“⋯ → 数据去向记录”里逐条核实。</p>
+            <p>{egress.unknown} 条记录不确定是否已经发出，请在“更多 → 数据去向记录”里逐条核实。</p>
           </Widget>
         )}
       </div>
@@ -114,10 +116,10 @@ export function MatterBoard({ matter, runs, docs, onChanged, onGo, readOnly: loc
         {dates.length === 0 && reminders.length === 0 ? (
           <p className="muted">
             {/* 只读事项（11c T13）：不写“填在这里”这类引导 */}
-            {readOnly ? "还没有期限。" : "开庭日、举证期限填在这里，到时提醒你。"}{" "}
-            {!readOnly && (
-              <button className="btn-link" onClick={() => nav(`/reminders/new/${encodeURIComponent(matter.matter_id)}`)}>
-                填期限
+            {readOnly ? "还没有期限。" : "收到文书登记送达日，开庭日、举证期限照文书登记，到时提醒你。"}{" "}
+            {!readOnly && onDeadlines && (
+              <button className="btn-link" onClick={onDeadlines}>
+                去登记期限
               </button>
             )}
           </p>

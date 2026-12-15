@@ -20,7 +20,7 @@ let cp: ControlPlane;
 let base = "";
 
 before(async () => {
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "b56-secret", now: () => clock, devStaff: devStaffOf({ viewer_1: ["viewer"] }) });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "b56-secret", now: () => clock, devStaff: devStaffOf({ viewer_1: ["viewer"] }) });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

@@ -13,7 +13,7 @@ import { createControlPlane, devControlPlaneKeys, fileStateStore, memoryStateSto
 test("重启后租户、许可、策略版本、订阅版本仍在；只读操作不重复写盘", () => {
   const keys = devControlPlaneKeys();
   const store = memoryStateStore();
-  const a = createControlPlane({ keys, serviceSecret: "s".repeat(24), stateStore: store });
+  const a = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(24), stateStore: store });
   const t = a.ops.createTenant({ activationRequired: false, tid: "ten_persist", edition: "firm", seats: 5 });
   const salt = t.salt_b64;
   const policyVersion = t.policy!.doc.version;
@@ -23,7 +23,7 @@ test("重启后租户、许可、策略版本、订阅版本仍在；只读操�
   a.ops.tenant("ten_persist");
   assert.equal(store.saves, saves, "只读操作不写盘");
   // “重启”：同一存储再建一次
-  const b = createControlPlane({ keys, serviceSecret: "s".repeat(24), stateStore: store });
+  const b = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(24), stateStore: store });
   const t2 = b.ops.tenant("ten_persist")!;
   assert.ok(t2, "租户仍在");
   assert.equal(t2.salt_b64, salt, "租户盐不变（网关匿名摘要按它计算）");
@@ -116,13 +116,13 @@ test("写入顺序（复核 B4-R04）：写入 → fsync 文件 → 关闭；新
 test("写盘失败（复核 B4-R01）：运维操作抛错且内存回滚；恢复后看不到失败那次的改动", () => {
   const keys = devControlPlaneKeys();
   const store = memoryStateStore();
-  const a = createControlPlane({ keys, serviceSecret: "s".repeat(24), stateStore: store });
+  const a = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(24), stateStore: store });
   a.ops.createTenant({ activationRequired: false, tid: "ten_fail", edition: "firm", seats: 5 });
   const untilBefore = a.ops.tenant("ten_fail")!.subscription_until;
   store.failNext = 1;
   assert.throws(() => a.ops.renewLicense("ten_fail", 400), /写盘失败/);
   assert.equal(a.ops.tenant("ten_fail")!.subscription_until, untilBefore, "内存回滚：没写成就等于没发生");
-  const b = createControlPlane({ keys, serviceSecret: "s".repeat(24), stateStore: store });
+  const b = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(24), stateStore: store });
   assert.equal(b.ops.tenant("ten_fail")!.subscription_until, untilBefore);
 });
 
@@ -132,7 +132,7 @@ test("写盘失败（复核 B4-R01）：HTTP 请求得到 500、进程不退出�
   const { sign } = await import("node:crypto");
   const keys = devControlPlaneKeys();
   const store = memoryStateStore();
-  const cp = createControlPlane({ keys, serviceSecret: "s".repeat(24), stateStore: store });
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(24), stateStore: store });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(cp.server.address() as import("node:net").AddressInfo).port}`;
   try {
@@ -171,7 +171,7 @@ test("写盘失败（复核 B4-R01）：HTTP 请求得到 500、进程不退出�
     // 恢复后照常
     assert.equal((await admin.call("POST", "/v1/seats/usr_l/revoke", {})).status, 200);
     assert.equal((await lawyer.call("POST", "/v1/seat-token", {})).json.error.code, "seat_revoked");
-    const again = createControlPlane({ keys, serviceSecret: "s".repeat(24), stateStore: store });
+    const again = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: "s".repeat(24), stateStore: store });
     assert.ok(again.ops.tenant(tid)!.seatsByUser.get("usr_l")?.revoked_at, "重启后吊销仍在");
   } finally {
     cp.server.closeAllConnections();

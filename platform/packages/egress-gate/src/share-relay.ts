@@ -50,7 +50,9 @@ export type ShareRelayRequest =
   /** 第 74 批（D-315）：接手控制（控制成员已离开团队时）。 */
   | { step: "control_claim"; credential: string; matter_id: string; gen: number; instance: string }
   /** V55：交成员链（团队事项写入、删除按链上的在册成员核对）。 */
-  | { step: "chain"; credential: string; matter_id: string; rows: RelayChainRow[] };
+  | { step: "chain"; credential: string; matter_id: string; rows: RelayChainRow[] }
+  /** V55：我在读的事项里，哪些该换新密钥了（读者里有已停用的电脑、或写过内容的人已离开团队）。 */
+  | { step: "rekey_needed"; credential: string };
 export interface RelayChainRow {
   event_id: string;
   payload: string;
@@ -238,6 +240,8 @@ export function shareRelayAllowed(r: unknown): string | null {
       if (!midOk) return "relay_matter_invalid";
       if (typeof x.gen !== "number" || !Number.isSafeInteger(x.gen) || x.gen < 0) return "relay_request_invalid";
       return typeof x.instance === "string" && /^([0-9a-f]{24})?$/.test(x.instance) ? null : "relay_request_invalid";
+    case "rekey_needed":
+      return keysAre(x, "credential,step") ? null : "relay_request_invalid";
     case "changes":
       if (!keysAre(x, "credential,since,step,wait")) return "relay_request_invalid";
       return cursorOk(x.since) && typeof x.wait === "boolean" ? null : "relay_cursor_invalid";
@@ -329,6 +333,10 @@ export async function relayShare(
     case "control_claim":
       path = `/v1/relay/matters/${req.matter_id}/control/claim`;
       init = { method: "POST", headers: json, body: JSON.stringify({ gen: req.gen, instance: req.instance }) };
+      break;
+    case "rekey_needed":
+      path = "/v1/relay/rekey-needed";
+      init = { method: "GET", headers: auth };
       break;
     case "changes":
       path = `/v1/relay/changes/${req.since}${req.wait ? "/wait" : ""}`;

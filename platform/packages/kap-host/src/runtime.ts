@@ -169,7 +169,7 @@ export interface StartRunRequest {
   continue_session_id?: string;
   /**
    * 第 66 批（V40）：这次任务用的模型别名（内核按云端目录核过：可用、入口含 task、能力含 tool_use）；缺省 legal/k3。
-   * 追问、修改轮由内核按任务记录沿用同一个。子 Agent 不受影响（仍强制 K2.6，见 policy.ts）。
+   * 追问、修改轮由内核按任务记录沿用同一个。引擎不派子任务（V55 A3，见 engine-config.ts）。
    */
   model?: string;
   /** 所选模型的能力与上下文窗口（取自目录；只用于生成引擎配置的 models 段）。 */
@@ -394,6 +394,7 @@ export class KapRuntime {
         fetchConfigured: this.deps.fetchConfigured ?? false,
         ...(this.deps.testMaxContextSize ? { testMaxContextSize: this.deps.testMaxContextSize } : {}),
         ...(this.taskModels.has(matterId) ? { taskModels: [this.taskModels.get(matterId)!] } : {}),
+        subagents: (this.deps.matterPolicy?.(matterId) ?? STRICTEST_MATTER_POLICY).budget.maxSubagents > 0,
         onDecision: (r) => this.decisions.set(decisionKey(r.sessionId, r.agentId, r.toolCallId), r),
         ...(this.deps.screenSearch ? { screenSearch: this.deps.screenSearch } : {}),
         ...(this.deps.logLevel ? { logLevel: this.deps.logLevel } : {}),

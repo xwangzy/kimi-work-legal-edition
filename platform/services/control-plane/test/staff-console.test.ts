@@ -33,11 +33,11 @@ before(async () => {
   const log = console.log;
   console.log = (...a: unknown[]) => void logs.push(a.join(" "));
   try {
-    cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: SECRET, dataDir, bootstrapAdmin: { email: ADMIN, name: "系统管理员" }, opsAccessLog: (r) => void access.push(r) });
+    cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, dataDir, bootstrapAdmin: { email: ADMIN, name: "系统管理员" }, opsAccessLog: (r) => void access.push(r) });
   } finally {
     console.log = log;
   }
-  cp2 = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: SECRET, auditLog: createAuditLog(), devStaff: devStaffOf({ op_7001: ["operator", "sysadmin"] }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } } } });
+  cp2 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, auditLog: createAuditLog(), devStaff: devStaffOf({ op_7001: ["operator", "sysadmin"] }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } } } });
   for (const c of [cp, cp2]) await new Promise<void>((r) => c.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   base2 = `http://127.0.0.1:${(cp2.server.address() as AddressInfo).port}`;
@@ -53,7 +53,7 @@ const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
 const web = { platform: "web" };
 const readBootstrap = () => Object.fromEntries(readFileSync(join(dataDir, "bootstrap-admin.txt"), "utf8").split("\n").filter((l) => /^[a-z_]+: /.test(l)).map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 2)]));
 
-test("首个系统管理员：引导文件 0600 只含邮箱与设置码（日志只有路径）→ 设密码（文件删）→ 邮箱 + 密码直接登录（不要两步验证、不受限）→ 两步验证接口一律 410 → 危险操作要先用密码复核", async () => {
+test("首个系统管理员：引导文件 0600 只含邮箱与设置码（日志只有路径）→ 设密码（文件删）→ 演练开关关掉两步验证时邮箱 + 密码直接登录 → 两步验证接口回“不需要” → 危险操作要先用密码复核", async () => {
   const f = join(dataDir, "bootstrap-admin.txt");
   assert.equal(statSync(f).mode & 0o777, 0o600);
   const boot = readBootstrap();
@@ -73,19 +73,20 @@ test("首个系统管理员：引导文件 0600 只含邮箱与设置码（日�
   // 密码对：直接发完整会话（没有 mfa_required / mfa_token / restricted）
   const r1 = await call(base, "POST", "/v1/auth/login", { email: ADMIN, password: ADMIN_PW, client: web });
   assert.equal(r1.status, 200, r1.text);
-  assert.deepEqual([r1.json.kind, typeof r1.json.session_token, "mfa_required" in r1.json, "mfa_token" in r1.json, "restricted" in r1.json.session, "mfa" in r1.json.account], ["staff", "string", false, false, false, false]);
+  assert.deepEqual([r1.json.kind, typeof r1.json.session_token, "mfa_required" in r1.json, "mfa_token" in r1.json, r1.json.session.restricted, r1.json.account.mfa.required], ["staff", "string", false, false, null, false]);
   const t1 = r1.json.session_token as string;
   assert.ok(Date.parse(r1.json.session.idle_expires_at) - Date.now() <= 30 * 60_000 + 1000, "人员会话闲置 30 分钟");
   // 登录后立即可用运营接口与本人接口（不再有“先绑定两步验证”的受限会话）
   assert.equal((await call(base, "GET", "/v1/ops/staff", undefined, bearer(t1))).status, 200);
   const me1 = await call(base, "GET", "/v1/auth/me", undefined, bearer(t1));
-  assert.deepEqual([me1.json.kind, "restricted" in me1.json, me1.json.account.roles, me1.json.account.perms.includes("staff.manage"), "mfa" in me1.json.account], ["staff", false, ["sysadmin"], true, false]);
+  assert.deepEqual([me1.json.kind, me1.json.session.restricted ?? null, me1.json.account.roles, me1.json.account.perms.includes("staff.manage"), me1.json.account.mfa.required], ["staff", null, ["sysadmin"], true, false]);
   // 平台人员不能调成员接口
   assert.equal((await call(base, "GET", "/v1/me/usage", undefined, bearer(t1))).json.error.code, "member_only");
-  // 两步验证的接口全部取消：有没有会话都是 410
-  for (const [path, h] of [["/v1/auth/mfa/verify", {}], ["/v1/auth/mfa/totp/setup", bearer(t1)], ["/v1/auth/mfa/totp/enable", bearer(t1)], ["/v1/auth/mfa/totp/disable", bearer(t1)]] as const) {
-    const x = await call(base, "POST", path, { code: "123456", mfa_token: "kwm1.x" }, h);
-    assert.deepEqual([x.status, x.json.error.code], [410, "mfa_removed"], path);
+  // 演练开关 console.mfa = off：两步验证接口如实说“不需要”；没有会话照样 401（缺省开启的行为见 v55-console-mfa.test.ts）
+  for (const path of ["/v1/auth/mfa/verify", "/v1/auth/mfa/totp/setup", "/v1/auth/mfa/totp/enable"]) {
+    assert.deepEqual([(await call(base, "POST", path, { code: "123456" })).status], [401], path);
+    const x = await call(base, "POST", path, { code: "123456" }, bearer(t1));
+    assert.deepEqual([x.status, x.json.error.code], [403, "mfa_not_needed"], path);
   }
   // 危险操作（人员管理）：未复核 401 → 复核只要密码；密码错 401
   const noRe = await call(base, "POST", "/v1/ops/staff", { email: "fin@csi.example.cn", name: "财务", roles: ["finance"] }, bearer(t1));
@@ -98,7 +99,7 @@ test("首个系统管理员：引导文件 0600 只含邮箱与设置码（日�
   assert.equal(fin.status, 200, fin.text);
   assert.match(fin.json.setup_code, /^[2-9A-HJ-NP-Z]{4}-/);
   const st = cp.ops.staff(ADMIN)!;
-  assert.equal("mfa" in st, false, "人员记录不再有两步验证字段");
+  assert.equal(st.second_factor ?? null, null, "演练部署没有绑定第二因素");
   assert.equal(JSON.stringify(access).includes(ADMIN_PW) || JSON.stringify(access).includes(t1), false, "访问审计不含密码与令牌");
   assert.ok(access.some((x) => x.action === "staff.login" && x.operator === st.aid && x.email === ADMIN && x.result === "ok"));
   assert.ok(access.some((x) => x.action === "staff.login" && x.operator === st.aid && x.result === "rejected:auth_invalid" && x.source === "127.0.0.1"), "密码错也记访问审计（含来源地址）");
@@ -130,7 +131,7 @@ test("人员管理：邮箱跨两表唯一、角色组合（1–3 个、运营�
   // 客服设密码、登录（直接得完整会话）→ 越权访问人员管理 403 → 被停用即失效 → 启用 → 重置发新设置码
   assert.equal((await call(base, "POST", "/v1/auth/password-reset/confirm", { email: "sup@csi.example.cn", code: sup.json.setup_code, password: "Helpdesk2026secure" })).status, 200);
   const sl = await call(base, "POST", "/v1/auth/login", { email: "sup@csi.example.cn", password: "Helpdesk2026secure", client: web });
-  assert.deepEqual([sl.status, "restricted" in sl.json.session], [200, false]);
+  assert.deepEqual([sl.status, sl.json.session.restricted], [200, null]);
   const sh = bearer(sl.json.session_token);
   const deny = await call(base, "GET", "/v1/ops/staff", undefined, sh);
   assert.deepEqual([deny.status, deny.json.error.code], [403, "perm_denied"], "客服不能看人员管理");
@@ -146,7 +147,7 @@ test("人员管理：邮箱跨两表唯一、角色组合（1–3 个、运营�
   assert.match(rs.json.setup_code, /^[2-9A-HJ-NP-Z]{4}-/);
   assert.equal((await call(base, "POST", `/v1/ops/staff/${sAid}/roles`, { roles: ["support", "viewer"] }, h)).json.staff.roles.join(), "support,viewer");
   const list = await call(base, "GET", "/v1/ops/staff", undefined, h);
-  assert.ok(list.json.staff.some((x: any) => x.email === ADMIN && !("mfa" in x)));
+  assert.ok(list.json.staff.some((x: any) => x.email === ADMIN && x.mfa.required === false));
   assert.equal("mfa_policy" in list.json, false);
   // 律师注册不能用平台人员的邮箱
   cp.ops.createTenant({ tid: "ten_mail", edition: "team", seats: 1 });
@@ -155,7 +156,7 @@ test("人员管理：邮箱跨两表唯一、角色组合（1–3 个、运营�
 });
 
 test("登录防护照旧：同一来源每分钟至多 20 次登录尝试（429）；平台人员连错 10 次锁 15 分钟（423，锁定期间密码对也不发会话）", async () => {
-  const cpL = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_7101: ["viewer"] }) });
+  const cpL = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_7101: ["viewer"] }) });
   await new Promise<void>((r) => cpL.server.listen(0, "127.0.0.1", () => r()));
   const at = `http://127.0.0.1:${(cpL.server.address() as AddressInfo).port}`;
   try {
@@ -192,7 +193,7 @@ test("全部系统管理员失联：服务器上写 admin-recovery.request → �
   assert.match((await call(base, "POST", "/v1/auth/login", { email: ADMIN, password: ADMIN_PW, client: web })).json.error.message, /设置码/);
   assert.equal((await call(base, "POST", "/v1/auth/password-reset/confirm", { email: ADMIN, code: boot.setup_code, password: "Recovered2026secure" })).status, 200);
   const r = await call(base, "POST", "/v1/auth/login", { email: ADMIN, password: "Recovered2026secure", client: web });
-  assert.deepEqual([r.status, typeof r.json.session_token, "restricted" in r.json.session], [200, "string", false], "找回后设好密码即可登录");
+  assert.deepEqual([r.status, typeof r.json.session_token, r.json.session.restricted], [200, "string", null], "找回后设好密码即可登录");
   assert.ok(access.some((x) => x.action === "staff.recovery" && x.result === "ok"));
 });
 
@@ -364,7 +365,7 @@ test("状态快照带人员与客户端版本（封装落盘、重启读回）�
   const d = mkdtempSync(join(tmpdir(), "kwl-staff-state-"));
   const key = randomBytes(32);
   const keys = devControlPlaneKeys();
-  const mk = (extra: Record<string, unknown> = {}) => createControlPlane({ keys, serviceSecret: SECRET, stateStore: fileStateStore(join(d, "state"), { key }), ...extra });
+  const mk = (extra: Record<string, unknown> = {}) => createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, stateStore: fileStateStore(join(d, "state"), { key }), ...extra });
   const a = mk({ devStaff: devStaffOf({ op_8001: ["finance"] }), clients: { min_version: "0.9.0" }, billing: {} });
   const raw = readFileSync(join(d, "state.1")).toString("latin1") + (existsSync(join(d, "state.2")) ? readFileSync(join(d, "state.2")).toString("latin1") : "");
   assert.equal(raw.includes(staffEmail("op_8001")), false, "人员记录随快照封装加密（明文里看不到邮箱）");
@@ -382,14 +383,14 @@ test("状态快照带人员与客户端版本（封装落盘、重启读回）�
   // 旧快照：没有 staff / clients；注册方式 open 保持（不被新缺省改成 code）
   const d2 = mkdtempSync(join(tmpdir(), "kwl-staff-old-"));
   const old = fileStateStore(join(d2, "state"), { key });
-  const c0 = createControlPlane({ keys, serviceSecret: SECRET, stateStore: old });
+  const c0 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, stateStore: old });
   c0.ops.createTenant({ tid: "ten_old", edition: "team", seats: 1 });
   c0.server.close();
   const snap = JSON.parse(old.load()!);
   delete snap.staff;
   delete snap.clients;
   old.save(JSON.stringify(snap));
-  const c1 = createControlPlane({ keys, serviceSecret: SECRET, stateStore: fileStateStore(join(d2, "state"), { key }), billing: {} });
+  const c1 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, stateStore: fileStateStore(join(d2, "state"), { key }), billing: {} });
   assert.equal(c1.ops.staff("anyone@x.cn"), undefined);
   await new Promise<void>((r) => c1.server.listen(0, "127.0.0.1", () => r()));
   const at1 = `http://127.0.0.1:${(c1.server.address() as AddressInfo).port}`;
@@ -403,7 +404,7 @@ test("第 53 批（D-218）之前的快照：人员记录里的 TOTP 密钥与�
   const key = randomBytes(32);
   const keys = devControlPlaneKeys();
   const store = fileStateStore(join(d, "state"), { key });
-  const a = createControlPlane({ keys, serviceSecret: SECRET, stateStore: store, devStaff: devStaffOf({ op_8101: ["sysadmin"] }) });
+  const a = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, stateStore: store, devStaff: devStaffOf({ op_8101: ["sysadmin"] }) });
   await new Promise<void>((r) => a.server.listen(0, "127.0.0.1", () => r()));
   const tok = await staffToken(`http://127.0.0.1:${(a.server.address() as AddressInfo).port}`, staffEmail("op_8101"), { reauth: false });
   a.server.closeAllConnections();
@@ -414,7 +415,7 @@ test("第 53 批（D-218）之前的快照：人员记录里的 TOTP 密钥与�
   for (const x of snap.staff) x.mfa = { totp: { secret: SECRET_B32, enabled_at: new Date().toISOString(), last_step: 1 }, pending: null, recovery: ["ab".repeat(32)] };
   for (const x of snap.sessions) x.restricted = "mfa_enroll";
   store.save(JSON.stringify(snap));
-  const b = createControlPlane({ keys, serviceSecret: SECRET, stateStore: fileStateStore(join(d, "state"), { key }) });
+  const b = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, stateStore: fileStateStore(join(d, "state"), { key }) });
   await new Promise<void>((r) => b.server.listen(0, "127.0.0.1", () => r()));
   const at = `http://127.0.0.1:${(b.server.address() as AddressInfo).port}`;
   try {

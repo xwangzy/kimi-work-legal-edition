@@ -55,12 +55,12 @@ test("复核 R2B-27：运行里在材料中核到的离线案号与成果里的�
 });
 
 test("签发页（Astra M-2）：没通过的系统检查项可直接去处理；有材料缺口须勾选“已向客户说明”才能签发；显示复核人或签发人", () => {
-  const src = readFileSync(fileURLToPath(new URL("../src/pages/Review.tsx", import.meta.url)), "utf8");
+  const src = ["pages/Review.tsx", "components/SignChecks.tsx"].map((f) => readFileSync(fileURLToPath(new URL(`../src/${f}`, import.meta.url)), "utf8")).join("\n");
   assert.match(src, /去看材料/);
   assert.match(src, /去核对/);
   assert.match(src, /看最新版本/);
   assert.match(src, /gaps_disclosed: gapsAck/);
-  assert.match(src, /\(gaps > 0 && !gapsAck\)/, "缺口没确认时签发按钮不可用");
+  assert.match(src, /: gaps > 0 && !gapsAck\s*\? "有没读到的材料，要先确认知悉"/, "缺口没确认时签发按钮不可用");
   assert.match(src, /复核人：/);
   assert.match(src, /签发人：/);
   assert.match(src, /退回人：/, "已退回的显示退回人（复核 RB16B-09）");
@@ -114,6 +114,6 @@ test("预览角标（C-03）：Markdown 与隔离框架都按“第几次出现�
   assert.ok(sp.includes('sup.className = `kwl-cite kwl-cite-${c.tone}`') && sp.includes("sup.title = c.title") && sp.includes("scanMarks("));
   const rv = readFileSync(new URL("../src/pages/RunView.tsx", import.meta.url), "utf8");
   assert.ok(rv.includes("<CitationClaims") && rv.includes("cites: previewMarks"));
-  const review = readFileSync(new URL("../src/pages/Review.tsx", import.meta.url), "utf8");
+  const review = ["pages/Review.tsx", "components/SignChecks.tsx"].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
   assert.ok(review.includes("<CitationClaims") && review.includes("{ cites }"));
 });

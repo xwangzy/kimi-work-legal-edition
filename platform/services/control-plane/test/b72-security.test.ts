@@ -29,7 +29,7 @@ const mails: string[] = [];
 const dir = mkdtempSync(join(tmpdir(), "kwl-b72s-"));
 
 before(async () => {
-  cp = createControlPlane({ keys, auditLog: createAuditLog(), serviceSecret: SECRET, now: () => Date.now() + skew, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7301: ["operator"], op_7302: ["support"] }), mailer: { from: "noreply@kwl.example.cn", send: async (to: string, _subject: string, _text: string) => void mails.push(to) } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, auditLog: createAuditLog(), serviceSecret: SECRET, now: () => Date.now() + skew, usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" }, devStaff: devStaffOf({ op_7301: ["operator"], op_7302: ["support"] }), mailer: { from: "noreply@kwl.example.cn", send: async (to: string, _subject: string, _text: string) => void mails.push(to) } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

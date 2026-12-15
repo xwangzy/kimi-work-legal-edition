@@ -5,7 +5,7 @@
  */
 import * as api from "../api.js";
 import { billingBadges, ctx, outcomeBadge, pageHead, sourceBadge } from "../domain.js";
-import { bjDay, btn, clear, dataTable, emptyBlock, errorBlock, field, fmt, h, hbars, icon, load, loadingBlock, mono, panel, readForm, segmented, stat, tabBar, toast, trendChart } from "../ui.js";
+import { bjDay, bjMonth, btn, clear, dataTable, emptyBlock, errorBlock, field, fmt, h, hbars, icon, load, monthShift, loadingBlock, mono, panel, readForm, segmented, stat, tabBar, toast, trendChart } from "../ui.js";
 
 const st = { view: "summary", days: 30, from: `${bjDay().slice(0, 7)}-01`, to: bjDay(), aid: "", alias: "", members: [], models: [] };
 const tokensOf = (r) => (Number(r.tokens_in) || 0) + (Number(r.tokens_out) || 0);
@@ -34,7 +34,7 @@ export function render(page, r) {
 function summary(box) {
   const head = h("div", { class: "toolbar" }, segmented([{ id: 7, label: "近 7 日" }, { id: 30, label: "近 30 日" }, { id: 90, label: "近 90 日" }], st.days, (d) => ((st.days = d), summary(box)), "天数"));
   const body = h("div", { class: "stack" });
-  clear(box, head, body);
+  clear(box, head, body, st.sec === "firm" ? monthly() : null);
   load(body, () => api.get("/v1/firm/usage/summary", { days: st.days }), (d) => {
     const t = d.totals ?? {};
     const daily = d.daily ?? [];
@@ -85,6 +85,26 @@ function summary(box) {
       ),
     );
   }, "正在读取用量…");
+}
+
+/** V55 D3：团队月度用量摘要（按成员与事项编号），给财务、合伙人核对成本 */
+function monthly() {
+  const months = Array.from({ length: 12 }, (_, i) => monthShift(bjMonth(), -i));
+  const sel = h("select", { "aria-label": "月份" }, months.map((m) => h("option", { value: m }, m)));
+  const save = (format, label) =>
+    btn(label, async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      try {
+        await api.downloadFile("/v1/firm/usage/matters", { month: sel.value, format }, `团队用量-${sel.value}.${format}`);
+        toast("已导出");
+      } catch (e) {
+        toast(e.message, "error");
+      } finally {
+        b.disabled = false;
+      }
+    }, { icon: icon("download"), size: "sm" });
+  return panel("月度用量摘要", h("div", { class: "toolbar" }, sel, save("xlsx", "导出 Excel"), save("csv", "导出 CSV"), h("span", { class: "muted small" }, "按成员和事项编号汇总。云端不知道编号对应哪个事项，请在律所电脑上对照。")));
 }
 
 function records(box) {

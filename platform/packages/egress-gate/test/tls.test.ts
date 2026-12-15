@@ -2,6 +2,8 @@
  * 上游传输安全（审计 S5 / 隐私安全审查 P0-5）：非回环必须 https、开发形态之外回环 http 也拒绝、安装包形态中软上游必须带钉住集；
  * 钉住按证书链 SPKI 摘要核对，不命中即在发送请求字节之前断开；证书校验失败同样不发出；去向记录写明原因。
  */
+import { useFor } from "./use-for.ts";
+import type { GatePurpose } from "../src/index.ts";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createHttps, type Server as HttpsServer } from "node:https";
@@ -138,7 +140,7 @@ describe("闸门按传输策略拒绝或中断", () => {
     matterId: "m1",
     runId: "r1",
     userId: "u1",
-    anonMatterId: "anon-7f3a",
+    use: "task", anonMatterId: "anon-7f3a",
     dataLevel: "L2",
     basisComplete: true,
     modelEndpoint: "standard",
@@ -150,8 +152,8 @@ describe("闸门按传输策略拒绝或中断", () => {
   };
   class Auth implements GateAuthority {
     readonly records: GateEgressRecord[] = [];
-    async authorize(): Promise<AuthorizeResult> {
-      return { ok: true, ctx };
+    async authorize(req: { purpose: GatePurpose }): Promise<AuthorizeResult> {
+      return { ok: true, ctx: { ...ctx, use: useFor(req.purpose) } };
     }
     record(rec: GateEgressRecord): void {
       this.records.push(rec);

@@ -22,7 +22,7 @@ const tokens = new Map<string, string>();
 const aidOf = (who: string) => cp.ops.staff(staffEmail(who))!.aid;
 
 before(async () => {
-  cp = createControlPlane({
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys(),
     serviceSecret: "ops-route-test-service-secret",
     auditLog,
@@ -193,7 +193,7 @@ test("路径按原样匹配：点段的运营请求一律 404；查询串只许 
   const lwOps = await rawCall(base, "GET", "/v1/ops/tenants", undefined, { authorization: `Bearer ${lw.json.session_token}` });
   assert.deepEqual([lwOps.status, lwOps.json.error.code], [403, "staff_required"]);
   // 没给 devStaff / 引导的控制面：没有人员，运营接口只能 401（没有会话）
-  const bare = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "x".repeat(32), opsGuard: {} });
+  const bare = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "x".repeat(32), opsGuard: {} });
   await new Promise<void>((r) => bare.server.listen(0, "127.0.0.1", () => r()));
   const bareBase = `http://127.0.0.1:${(bare.server.address() as AddressInfo).port}`;
   assert.equal((await rawCall(bareBase, "POST", "/v1/ops/tenants", { tid: "ten_gamma", edition: "team", seats: 1 })).status, 401, "传了旧的 opsGuard 也不再认（只提示一次）");

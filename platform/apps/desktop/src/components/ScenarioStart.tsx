@@ -40,6 +40,10 @@ import { RolePills, Select, type MaterialRole } from "./Select.tsx";
 import { scenarioIcon } from "./ScenarioIcon.tsx";
 import { BasisDialog } from "./BasisDialog.tsx";
 import { ensureAiNotice } from "../lib/ai-notice.ts";
+import { QuickLine } from "./QuickLine.tsx";
+import { quickAsks, quickLead, servedDefault, sideMustPick, type Expect } from "../lib/quick-start.ts";
+import { invokeExpect } from "../api-home.ts";
+import { casework } from "../api-casework.ts";
 import "../styles-start.css";
 
 interface Props {
@@ -60,12 +64,25 @@ interface Props {
   initialExtra?: string;
   onImport: (files: FileList | MaterialFile[]) => Promise<void> | void;
   onClose: () => void;
+  /** V55 一句话入口：先只显示一行确认；点“全部选项”再展开成整个面板。 */
+  quick?: { /** 换个方法 */ onSwitch: () => void; /** 不用方法，按描述交给助手 */ onPlain: () => void };
   /** 第 78 批：在面板里记录了客户授权（预填前）——上层换成新的事项对象。 */
   onMatterUpdated?: (m: Matter) => void;
 }
 
 
-export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged, onMatterUpdated }: Props) {
+export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged, onMatterUpdated, quick }: Props) {
+  const [line, setLine] = useState(!!quick);
+  const [fast, setFast] = useState(false);
+  const [expect, setExpect] = useState<Expect | null>(null);
+  useEffect(() => {
+    if (card.scenario !== "a1.agent_task") return;
+    let live = true;
+    void invokeExpect(card.skill ?? null, fast).then((e) => live && setExpect(e)).catch(() => live && setExpect(null));
+    return () => {
+      live = false;
+    };
+  }, [card, fast]);
   // 只用属于当前所选事项的材料（切换事项后旧事项的材料不显示、不勾选）
   const docsReady = !!matter && documentsFor === matter.matter_id;
   // 当事人信息的旧版本不列出（D-224：事项里只有一份当前有效；案卷文件夹里同一位置的旧版本照旧列出，回稿对比要用）
@@ -201,7 +218,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   // 第 66 批（V40 P0-4）：任务模型（云端模型目录；与首页同一份选择，记在本机）
   const [models, setModels, retryModels] = useModelCatalog("task", card.scenario === "a1.agent_task");
   const model = card.scenario === "a1.agent_task" ? (models?.selected ?? null) : null;
-  const opts = useMemo(() => ({ ...(model ? { model } : {}), ...(card.skill ? { skill: card.skill } : {}), label: card.title, ...(card.skill ? { skillArgs: { ...skillArgsOf(card, values), ...docArgsFor(card, pickedNames ? pickedNames.split("\n") : []) } } : {}), ...(rules && !useRules ? { reviewRules: false } : {}), ...primaryOpt(primaryOutputOf(card, values)) }), [card, values, rules, useRules, pickedNames, model]);
+  const opts = useMemo(() => ({ ...(model ? { model } : {}), ...(card.skill ? { skill: card.skill } : {}), label: card.title, ...(card.skill ? { skillArgs: { ...skillArgsOf(card, values), ...docArgsFor(card, pickedNames ? pickedNames.split("\n") : []) } } : {}), ...(rules && !useRules ? { reviewRules: false } : {}), ...primaryOpt(primaryOutputOf(card, values)), ...(fast ? { fast: true } : {}) }), [card, values, rules, useRules, pickedNames, model, fast]);
 
   // 疑似姓名核对之后重新估价
   const [reestimateTick, setReestimateTick] = useState(0);
@@ -273,6 +290,25 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
     }
   };
 
+  const [served, setServed] = useState<string | null>(null);
+  // V55 06 §4.1：已登记过送达的，收到日期直接带出来（可改）；没登记的照旧请律师填
+  useEffect(() => {
+    if (!matter || !card.fields.some((f) => f.kind === "date" && (f.key === "received_on" || f.key === "served_on"))) return;
+    let live = true;
+    void casework
+      .board(matter.matter_id)
+      .then((b) => {
+        const d = servedDefault(card.skill, card.fields, b.services);
+        if (!live || !d) return;
+        setValues((cur) => (cur[d.key] ? cur : { ...cur, [d.key]: d.value }));
+        setServed(d.key);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [matter?.matter_id, card]);
+
   const setField = (k: string, v: string | string[]) => {
     setGuessed(null);
     setValues((cur) => ({ ...cur, [k]: v }));
@@ -307,12 +343,14 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   // 第 70 批（V44，全库统一）：十张卡都叫“我方地位”、都必填（预选后一般不用再点）；不再在下拉框下写“按事项立场预选，可改”——
   // 面板顶部的事项一行已写着“我方 原告”，同一信息不说两遍（独立评审第 69 批 R1-6）
   const sideField = card.fields.find((f) => f.key === "side" && f.kind === "select");
+  // V55 06 §4.1：多方当事人或有反诉的，“我方是哪一方”由律师自己点
+  const mustPickSide = sideMustPick(partyRows.length, matter?.stance);
   useEffect(() => {
-    if (!sideField || values[sideField.key]) return;
+    if (!sideField || values[sideField.key] || mustPickSide) return;
     // 第 71 批 D7：劳动争议卡按事项委托人推断用人单位 / 劳动者（事项立场是“原告”这类程序地位时）
     const g = sideOptionFor(sideField.options, matter?.stance, matter?.client_name);
     if (g) setValues((cur) => (cur[sideField.key] ? cur : { ...cur, [sideField.key]: g }));
-  }, [sideField, matter?.stance, matter?.client_name, values]);
+  }, [sideField, matter?.stance, matter?.client_name, values, mustPickSide]);
   const order = (id: string) => docIds.indexOf(id) + 1;
   // 面板里添加文件：显示“正在添加…”，完成后由“新导入的自动勾选”勾上
   const addFiles = async (files: FileList | MaterialFile[]) => {
@@ -850,6 +888,32 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   const isAgent = card.scenario === "a1.agent_task";
   const startHint = estimate ? startHintOf(estimate.estimate.data_where?.start_hint) : null;
 
+  if (line && quick) {
+    const { ask, tooMany } = quickAsks(card, missing, served);
+    const full = tooMany || (!!matter && docsReady && (needDocs > 0 || !!wordGap || noCase));
+    return (
+      <QuickLine
+        title={card.title}
+        gets={deliverableSubtitle(card)}
+        lead={quickLead(card)}
+        expect={isAgent ? expect : null}
+        asks={full ? [] : ask.map((f) => <Fragment key={f.key}>{renderField(f)}</Fragment>)}
+        pickSide={!full && mustPickSide && !!sideField && !values[sideField.key]}
+        why={!matter ? "先选事项" : !docsReady ? "正在读取材料…" : full ? (wordGap ?? (needDocs > 0 ? missingMaterialsText(card, needDocs) : noCase ? `还没有材料：先写${card.brief!.label}，或添加材料` : "这个方法要先填几项")) : missing.length > 0 ? `先填写：${missing.map((f) => f.label).join("、")}` : ""}
+        canStart={ready && !full}
+        full={full}
+        busy={busy}
+        {...(isAgent ? { fast, onFast: setFast } : {})}
+        onStart={() => void start()}
+        onFull={() => setLine(false)}
+        onSwitch={quick.onSwitch}
+        onPlain={quick.onPlain}
+        onClose={onClose}
+        note={err || estErr || (errHint ? errHint.message : "")}
+      />
+    );
+  }
+
   return (
     <Modal
       title={card.title}
@@ -1004,7 +1068,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
                 choices={modelChoices(models)}
                 value={models.selected}
                 onChange={(id) => void api.modelsSelect("task", id).then(() => setModels((v) => (v ? { ...v, selected: id } : v))).catch(() => {})}
-                foot="主要步骤用所选模型，辅助步骤用 K2.6。"
+                foot="按实际用量计入你的额度。"
                 problem={models.problem ? { text: models.problem.text, onRetry: retryModels } : null}
               />
             </span>

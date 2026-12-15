@@ -42,7 +42,7 @@ async function setup(failEnroll: boolean) {
       return inner.sealEnvelope(kind, body, n);
     },
   } as any;
-  const cp = createControlPlane({ keys, signer, stateStore: store, auditLog: createAuditLog(), serviceSecret: "s".repeat(32), usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, signer, stateStore: store, auditLog: createAuditLog(), serviceSecret: "s".repeat(32), usageBook: new UsageBook({ dir: join(dir, "usage") }), routing: { bootstrap: { provider: { base_url: "https://maas.example.test/v1" } }, key_id: "0123456789abcdef" } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
   const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {

@@ -204,7 +204,8 @@ describe("法律模型网关 v0", () => {
     // safety：内容安全命中的类别编号与次数（v9.2 R11），不含文字；finishReason：上游结束原因（复核 B13-C01）；upstreamModel：实际转发的上游型号（第 28 批）；
     // 第 44 批：provider、unit、priceVersion、holder、record（逐请求记录，同样按白名单）
     for (const rec of recs) for (const k of Object.keys(rec)) assert.ok(METER_FIELDS.includes(k), k);
-    const recKeys = ["request_id", "client_request_id", "upstream_request_id", "started_at", "at", "tid", "sid", "uid", "dev", "alias", "provider", "upstream_model", "stream", "qa", "status", "outcome", "usage", "usage_source", "reserved_units", "charge_units", "latency_ms", "attempts", "finish_reason", "lease_id", "price_version"];
+    // V55 D3：加 anon_matter（匿名事项编号，团队月度用量按事项看）；请求带了用途标签的再加 purpose（v55-purpose-tag.test.ts）——都不是内容
+    const recKeys = ["request_id", "client_request_id", "upstream_request_id", "started_at", "at", "tid", "sid", "uid", "dev", "alias", "provider", "upstream_model", "stream", "qa", "anon_matter", "status", "outcome", "usage", "usage_source", "reserved_units", "charge_units", "latency_ms", "attempts", "finish_reason", "lease_id", "price_version"];
     for (const rec of recs as unknown as { record?: object | null }[]) if (rec.record) assert.deepEqual(Object.keys(rec.record), recKeys);
     const reserves = recs.filter((x) => x.kind === "reserve").map((x) => x.requestId);
     const settles = new Set(recs.filter((x) => x.kind === "settle").map((x) => x.requestId));

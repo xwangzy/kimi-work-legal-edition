@@ -67,7 +67,7 @@ if (withCp) {
     const sessions = process.env.KWL_OPS_CREDENTIALS ? oa.createOpsPasswordSessions({ credentials: oa.fileOpsCredentialSource(process.env.KWL_OPS_CREDENTIALS) }) : undefined;
     cpOpsGuard = oa.createOpsGuard({ audience: "control-plane", roster: oa.fileRosterSource({ file: process.env.KWL_OPS_ROSTER, keys: rosterKeys, deployment: process.env.KWL_OPS_DEPLOYMENT ?? "dev" }), nonces: oa.memoryNonceStore(), ...(sessions ? { sessions } : {}) });
   }
-  cp = cpMod.createControlPlane({ keys: cpMod.devControlPlaneKeys(), serviceSecret, ...(stateStore ? { stateStore } : {}), ...(auditLog ? { auditLog } : {}), ...(cpOpsGuard ? { opsGuard: cpOpsGuard } : {}) });
+  cp = cpMod.createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: cpMod.devControlPlaneKeys(), serviceSecret, ...(stateStore ? { stateStore } : {}), ...(auditLog ? { auditLog } : {}), ...(cpOpsGuard ? { opsGuard: cpOpsGuard } : {}) });
   await new Promise((r) => cp.server.listen(Number(process.env.KWL_CP_PORT ?? 0), "127.0.0.1", r));
   // 第 13 批开通与成员入组：KWL_ACTIVATION=1 时租户要求开通码，开发用创始开通码写进 <KWL_CLOUD_DIR>/founder-code.txt（0600，不输出到终端）
   const activation = process.env.KWL_ACTIVATION === "1";

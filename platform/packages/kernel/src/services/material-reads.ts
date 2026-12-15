@@ -9,7 +9,7 @@
  * - 老任务没有这两样记录的，如实写“没有逐份读取记录”，不推算。
  */
 import type { KernelDb } from "../db.ts";
-import { MATERIAL_READ_TOOL } from "../tools/result-summary.ts";
+import { MATERIAL_DIGEST_TOOL, MATERIAL_READ_TOOL } from "../tools/result-summary.ts";
 
 /** 发起时记下的本事项现行材料（编号最多记 500 份，份数照实）。 */
 export interface OnDemandMaterials {
@@ -36,13 +36,13 @@ export function materialIdsRead(db: KernelDb, runIds: readonly string[]): Set<st
   const out = new Set<string>();
   if (runIds.length === 0) return out;
   const rows = db.all<{ result_summary: string | null }>(
-    `SELECT result_summary FROM tool_operations WHERE tool = ? AND status = 'succeeded' AND run_id IN (${runIds.map(() => "?").join(",")})`,
-    [MATERIAL_READ_TOOL, ...runIds],
+    `SELECT result_summary FROM tool_operations WHERE tool IN (?, ?) AND status = 'succeeded' AND run_id IN (${runIds.map(() => "?").join(",")})`,
+    [MATERIAL_READ_TOOL, MATERIAL_DIGEST_TOOL, ...runIds],
   );
   for (const r of rows) {
     try {
-      const doc = r.result_summary ? (JSON.parse(r.result_summary) as { doc?: unknown }).doc : undefined;
-      if (typeof doc === "string" && doc) out.add(doc);
+      const s = r.result_summary ? (JSON.parse(r.result_summary) as { doc?: unknown; docs?: unknown }) : {};
+      for (const doc of [s.doc, ...(Array.isArray(s.docs) ? s.docs : [])]) if (typeof doc === "string" && doc) out.add(doc);
     } catch {
       // 摘要坏了不影响别的行
     }

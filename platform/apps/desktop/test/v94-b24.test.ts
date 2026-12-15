@@ -13,19 +13,22 @@ const { resolveFileParams } = require("../electron/file-dialogs.cjs") as { resol
 const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 
 test("复核页：有“论点未经确认”时出理由输入框，理由不足 4 字时“确认签发”不可点，理由随签发提交", () => {
-  const r = src("pages/Review.tsx");
+  const r = `${src("pages/Review.tsx")}\n${src("components/SignChecks.tsx")}`;
   assert.match(r, /const outlineOpen = data\?\.outline_unconfirmed === true;/);
   assert.match(r, /outlineOpen && pending && \(\s*<label className="field review-reason">/);
   assert.match(r, /aria-label="不确认论点就签发的理由"/);
   // 字数与内核同一算法（压空白后计，复核 Q6-09）
-  assert.match(r, /\(outlineOpen && \[\.\.\.outlineReason\.replace\(\/\\s\+\/g, " "\)\.trim\(\)\]\.length < 4\)/);
+  assert.match(r, /const tidy = \(t: string\): string => t\.replace\(\/\\s\+\/g, " "\)\.trim\(\);/);
+  assert.match(r, /const outlineShort = outlineOpen && \[\.\.\.tidy\(outlineReason\)\]\.length < 4;/);
 
   assert.match(src("components/OutlineConfirm.tsx"), /签发时须写明不确认的理由/);
 });
 
-test("修订署名：没填时说明对外版用本所名称、内部版用缺省写法", () => {
+test("修订署名：没填时说明对外版用本所名称；内部稿始终署 AI", () => {
   const d = src("components/DocStyle.tsx");
-  assert.match(d, /不填：对外版写本所名称“\$\{v\.firm_name\}”，内部版写框里的默认文字。/, "第 26 批：署名框的缺省写法是框里的占位文字（V16：“缺省”改“默认”）");
+  // V55 G0③：内部修订稿里 AI 的修改始终署 AI，署名设置只管对外版
+  assert.match(d, /不填时，对方打开对外版修订稿看到的作者名是“\$\{v\.firm_name\}”。/);
+  assert.match(d, /内部修订稿里，AI 的修改始终署 AI。/);
 });
 
 test("问答页写明流式回答被内容安全规则拦下时会撤回（D-142）", () => {

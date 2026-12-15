@@ -13,6 +13,7 @@ import { checkSealed, sealSegment } from "@zr-legal/sync";
 import type { Kernel } from "../src/index.ts";
 import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
+import { grantConfirmation } from "./confirm-helper.ts";
 import { getDeviceKeys, keysDirOf } from "../src/devices.ts";
 import { relayChunks } from "../src/sync-engine.ts";
 import { folderExport, folderImport } from "./directory-helper.ts";
@@ -530,6 +531,8 @@ test("第三轮 S11A-30：运营按事项重置后，负责人的电脑发现中
 
 test("删除事项：回执写明中继上的密文副本已删除（第 74 批 D-320）；之后 B 再写的不再发出、A 不取回、本机不留任何东西", { timeout: 120_000 }, async () => {
   await kA.inv("matters.close", { matter_id: mid, retention_years: 1 });
+  // V55 G0⑥：团队事项的删除要本所风控确认（规则见 v55-second-person.test.ts）
+  for (const k of [kA, kB]) grantConfirmation(k as never, mid, "delete", { by: kA.kernel.identity.userId, cloud });
   const r = await kA.inv("matters.purge", { matter_id: mid, confirm_title: TITLE, early: true, reason: "客户书面要求删除" });
   const row = r.receipt.receipt.copies.find((c: any) => c.where.startsWith("中软共享中继"));
   // 第 74 批（D-320）：A 是中继上的控制成员——本机擦除后删掉中软上的副本（原来是“待处理”，等 G1）

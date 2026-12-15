@@ -19,7 +19,7 @@ test("过期设备证书：密码完成身份认证但工作区保持锁定，�
   const dir = mkdtempSync(join(tmpdir(), "kwl-device-credential-"));
   let cloudClockAdvance = 0;
   const cloud = await startCloudCp({ tenant: "ten_credential_unused", accountCa: true, cp: {
-    now: () => Date.now() + cloudClockAdvance, devStaff: [STAFF], sms: { dryRunRevealAll: true },
+    now: () => Date.now() + cloudClockAdvance, devStaff: [STAFF], sms: { dryRunRevealAll: true }, consoleMfa: "off" /* V55 G0①：这里验的是律师端，控制台两步验证由控制面自己的用例覆盖 */,
   } });
   const headers = { "content-type": "application/json" };
   let kernel: Kernel | null = null;

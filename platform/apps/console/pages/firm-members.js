@@ -7,7 +7,7 @@
  *   - 成员新电脑：直接登录（缺省）/ 须确认（PUT /v1/firm/policy/member-device，写清选“须确认”的后果）；
  *   - 成员详情里的电脑：状态四态，admin 可在网页上“让它退出登录”；移除与确认新电脑仍在管理员电脑上。
  * 接口：GET /v1/firm/members（members[].seat / devices_summary / disabled_by / person_phone_masked、pending_joins、seats）；
- *       POST /v1/firm/members/{aid}/disable|enable|sessions/revoke|reset-code|limits|remove|role|devices/{id}/signout；
+ *       POST /v1/firm/members/{aid}/offboard|reset-mfa|disable|enable|sessions/revoke|reset-code|limits|remove|role|devices/{id}/signout；
  *       POST /v1/firm/seats/{aid}/assign|release；GET|POST /v1/team/invites[/{id}/revoke]；PUT /v1/firm/policy/member-device。
  */
 import * as api from "../api.js";
@@ -214,6 +214,37 @@ function memberActions(m, reload) {
     });
     if (r) after(r.seat_released ? "已移出团队，席位已释放" : "已移出团队");
   };
+  // V55 G1a：离职停用——比“移出团队”多做：名下电脑全部吊销、列入待换密钥名单。还有事项没交接的要再确认一次
+  const offboard = async (waive) => {
+    let pending = null;
+    const r = await confirmAction({
+      title: waive ? `${who}还有事项没交接` : `${who}离职停用`,
+      danger: true,
+      lead: h("p", {}, waive ? waive : `${who} · ${roleText(m.role)}${m.person_phone_masked ? ` · ${m.person_phone_masked}` : ""}`),
+      consequences: waive
+        ? ["仍然停用的话，这些事项暂时没人能加减成员，须由管理员电脑接手；", "云端记下这次没有完成交接。"]
+        : ["移出团队、退出全部登录、收回席位，名下电脑全部停用，不能再用本团队的 AI 和团队事项；", "他参与过的团队事项会标为“待更换密钥”，各事项负责人的电脑下次打开时处理；", "他电脑上的团队资料锁定，30 天后联网核对时清除；离开前已复制走的内容收不回；", "他的账号和个人空间不受影响。电脑停用不可撤销，回来须重新邀请并重新登记电脑。"],
+      typeToConfirm: waive ? undefined : m.name,
+      typeLabel: "再输入一次姓名以确认：",
+      confirmLabel: waive ? "仍然停用" : "离职停用",
+      run: async () => {
+        try {
+          return await api.post(`${api.M(m.aid)}/offboard`, waive ? { waive_handover: true } : {});
+        } catch (e) {
+          if (e?.code !== "handover_pending" || waive) throw e;
+          pending = e.message;
+          return { pending: true };
+        }
+      },
+    });
+    if (pending) return offboard(pending);
+    if (r && !r.pending) after(`已停用，${r.devices_revoked ?? 0} 台电脑一并停用`);
+  };
+  // V55 G0①：管理员（或风控）手机丢了、恢复码也没了——由另一位管理员重置
+  const resetMfa = async () => {
+    const r = await confirmAction({ title: `重置${who}的两步验证`, danger: true, consequences: ["请先当面或打电话确认确实是他本人要求的；", "他的网页登录全部退出，下次登录要重新绑定手机；", "旧的恢复码全部作废。"], confirmLabel: "重置", run: () => api.post(`${api.M(m.aid)}/reset-mfa`) });
+    if (r) after("已重置两步验证");
+  };
   const role = async () => {
     const r = await confirmAction({
       title: `改${who}的角色`,
@@ -287,6 +318,7 @@ function memberActions(m, reload) {
     });
     if (r) after("已保存个人上限");
   };
+  const offboard0 = () => offboard(null);
   const locked = Number(m.locked_s) > 0 && !off;
   const dis = (o = {}) => ({ disabled: ro || (self && o.notSelf), title: ro || (self && o.notSelf) ? why : o.title });
   const platformOff = off && wsStatus(m) === "platform";
@@ -307,7 +339,9 @@ function memberActions(m, reload) {
           ? { label: "重新邀请…", onClick: () => invite(reload, null, { name: m.name, role: m.role }), ...dis({ title: LEAVE_ENABLE_TIP.left }) }
           : { label: "启用…", onClick: () => enable(false), ...dis() }
       : { label: "停用…", onClick: disable, ...dis({ notSelf: true }) },
+    m.mfa_enrolled && !off ? { label: "重置两步验证…", onClick: resetMfa, ...dis({ notSelf: true }) } : null,
     off ? null : { label: "移出团队…", danger: true, onClick: remove, ...dis({ notSelf: true }) },
+    off ? null : { label: "离职停用…", danger: true, onClick: offboard0, ...dis({ notSelf: true }) },
   ];
   return { menu, signoutAll, reset, limits, enable, disable, remove, role, locked };
 }

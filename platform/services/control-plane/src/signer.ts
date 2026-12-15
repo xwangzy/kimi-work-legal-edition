@@ -55,6 +55,9 @@ export const ENVELOPE_KINDS = [
   // 第 66 批（V40）：个人用量明细翻页；个人账号新电脑自动登记的应答（证书 + 律所根公钥 + 律所公钥包 + 账号设备签发钥公钥）
   "kwl-usage-page",
   "kwl-device-enroll",
+  // V55：本所治理文件（风控名单、确认记录、使用统计开关……）；每日审计链头
+  "kwl-firm-governance",
+  "kwl-audit-heads",
 ] as const;
 export type EnvelopeKind = (typeof ENVELOPE_KINDS)[number];
 

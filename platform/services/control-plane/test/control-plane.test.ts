@@ -19,7 +19,7 @@ const SECRET = "cp-test-service-secret";
 const root = generateFirmRoot();
 
 before(async () => {
-  cp = createControlPlane({ keys, serviceSecret: SECRET });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -271,7 +271,7 @@ test("预先吊销（复核 S6-B31）：吊销尚未登记的设备编号——�
 });
 
 test("预先吊销的数量上限（复核 S6-C09、S6-C16）：每租户达到上限即拒绝（409 pre_revocation_limit），已登记设备的吊销不受影响", async () => {
-  const small = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "cap-secret", maxPreRevoked: 2 });
+  const small = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "cap-secret", maxPreRevoked: 2 });
   const tid = "ten_cp_cap";
   small.ops.createTenant({ activationRequired: false, tid, edition: "team", seats: 5 });
   small.ops.tenant(tid)!.root_public_key_pem = root.publicKeyPem;
@@ -287,7 +287,7 @@ test("预先吊销的数量上限（复核 S6-C09、S6-C16）：每租户达到�
 
 test("设备目录的有效期（复核 S6-C01）：签发与到期取同一时刻——控制面时钟每次读取都前进 1 毫秒时，有效期仍恰为 30 天", async () => {
   let t = Date.now();
-  const tick = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: "tick-secret", now: () => (t += 1) });
+  const tick = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: "tick-secret", now: () => (t += 1) });
   await new Promise<void>((r) => tick.server.listen(0, "127.0.0.1", () => r()));
   try {
     const tbase = `http://127.0.0.1:${(tick.server.address() as AddressInfo).port}`;

@@ -1,0 +1,42 @@
+/* V55 B2b：首页“等我处理的”、一句话入口的一行确认。颜色、字号、间距一律用 styles.css 的变量。 */
+.home.has-inbox .home-center { margin: 0; padding-top: var(--sp-5); }
+.home-live { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-4); }
+.home-live-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 8px var(--sp-3); border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--bg-subtle); color: var(--text-primary); font-size: var(--fs-body); text-align: left; }
+.home-live-row:hover { background: var(--bg-hover); }
+.home-live-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-live-go { color: var(--text-secondary); white-space: nowrap; }
+.hi { margin-bottom: var(--sp-5); }
+.hi-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.hi-h { margin: 0; font-size: var(--fs-base); font-weight: var(--fw-strong); color: var(--text-primary); }
+.hi-filter { display: inline-flex; gap: var(--sp-1); }
+.hi-group { margin-top: var(--sp-3); }
+.hi-gh { margin-bottom: 2px; font-size: var(--fs-caption); color: var(--text-secondary); }
+.hi-row { display: flex; align-items: baseline; gap: var(--sp-2); width: calc(100% + 2 * var(--sp-2)); min-width: 0; margin: 0 calc(-1 * var(--sp-2)); padding: 6px var(--sp-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--text-primary); font-size: var(--fs-base); line-height: 1.5; text-align: left; }
+.hi-row:hover { background: var(--bg-hover); }
+.hi-row:focus-visible, .home-live-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.hi-row.dim .hi-text, .hi-row.dim .hi-matter { color: var(--text-secondary); }
+.hi-due { flex: none; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.hi-row.over .hi-due, .hi-row.over .hi-sub { color: var(--status-danger-text); }
+.hi-matter { flex: 0 1 auto; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-label); }
+.hi-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hi-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-caption); color: var(--text-secondary); }
+.hi-more { font-size: var(--fs-caption); }
+.hi-empty { margin: 0 0 var(--sp-4); font-size: var(--fs-body); color: var(--text-secondary); }
+.home-none { margin: 0 0 var(--sp-4); text-align: center; font-size: var(--fs-body); color: var(--text-secondary); }
+.home-start-h { margin: 0 0 var(--sp-2); font-size: var(--fs-base); font-weight: var(--fw-strong); color: var(--text-primary); }
+.home-starters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0 0; }
+.home-recent { margin: var(--sp-5) 0 0; font-size: var(--fs-body); color: var(--text-secondary); }
+.home-recent .btn-link { margin: 0 2px; }
+
+.quick { margin: var(--sp-3) 0 0; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-default); border-radius: var(--r-lg); background: var(--bg-surface); }
+.quick-main { margin: 0; font-size: var(--fs-base); line-height: 1.6; color: var(--text-primary); }
+.quick-time { margin-left: 4px; color: var(--text-secondary); }
+.quick-asks { margin-top: var(--sp-3); display: grid; gap: var(--sp-2); }
+.quick-asks-h { font-size: var(--fs-caption); color: var(--text-secondary); }
+.quick-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-body); }
+.quick-foot .spacer { flex: 1; }
+.quick-fast { display: inline-flex; align-items: center; gap: 6px; color: var(--text-label); }
+.quick-why { margin: var(--sp-2) 0 0; font-size: var(--fs-caption); color: var(--text-secondary); }
+.quick-err { margin: var(--sp-2) 0 0; font-size: var(--fs-caption); color: var(--status-danger-text); white-space: pre-line; }
+/* 输入框在页面下半部时，事项 / 方法 / 材料菜单向上展开 */
+.home.has-inbox .composer-menu { top: auto; bottom: calc(100% + 6px); }

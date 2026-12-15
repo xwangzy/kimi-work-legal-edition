@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const { totpAt } = await import("../services/control-plane/src/totp.ts");
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const arg = (k, d) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -27,6 +28,8 @@ const keyFile = join(dir, "dummy-upstream.key");
 writeFileSync(keyFile, `sk-smoke${randomBytes(24).toString("hex")}\n`, { mode: 0o600 });
 
 const P = { cp: base + 1, gw: base + 2, console: base + 3, search: base + 4 };
+// V55：冒烟按生产口径跑——平台人员登录控制台要绑定两步验证
+process.env.KWL_STACK_MFA = "on";
 const stack = spawn(process.execPath, [join(root, "scripts/stack-local.mjs"), "--dir", join(dir, "stack"), "--base-port", String(base), "--key-file", keyFile, "--upstream", "https://upstream.invalid/v1", "--model", "smoke-model"], { stdio: ["ignore", "pipe", "pipe"] });
 let out = "";
 stack.stdout.on("data", (d) => (out += d));
@@ -79,7 +82,7 @@ await check("控制面健康检查", async () => {
 await check("接口版本 /v1/meta", async () => {
   const m = await json(await fetch(`${cp}/v1/meta`));
   if (m.api !== "kwl-cp/2") throw new Error(`api = ${m.api}`);
-  if (m.staff_mfa !== undefined) throw new Error(`/v1/meta 仍返回 staff_mfa = ${m.staff_mfa}（D-218 已取消平台人员两步验证）`);
+  for (const f of ["console_mfa", "member_chain", "purpose_tag"]) if (!m.features?.includes(f)) throw new Error(`/v1/meta 的 features 没有 ${f}`);
   return `${m.api}，注册策略 ${m.registration}`;
 });
 await check("首个系统管理员（引导文件 → 设置码设密码）", async () => {
@@ -89,10 +92,22 @@ await check("首个系统管理员（引导文件 → 设置码设密码）", as
 await check("统一账号登录（网页）", async () => {
   const r = await fetch(`${cp}/v1/auth/login`, { method: "POST", headers: { "content-type": "application/json", origin: `http://127.0.0.1:${P.console}` }, body: JSON.stringify({ email: login.email, password: login.password, client: { platform: "web", version: "1.0.0" } }) });
   const b = await json(r);
-  if (r.status !== 200 || !b.session_token) throw new Error(`HTTP ${r.status} ${b.error?.code ?? ""}${b.mfa_required ? "（仍要两步验证：D-218 已取消）" : ""}`);
+  if (r.status !== 200 || !b.session_token) throw new Error(`HTTP ${r.status} ${b.error?.code ?? ""}`);
   if (r.headers.get("access-control-allow-origin") !== `http://127.0.0.1:${P.console}`) throw new Error("没有给控制台来源回 CORS");
   token = b.session_token;
   return `会话 ${b.session.kind}${b.session.restricted ? `（受限：${b.session.restricted}）` : ""}`;
+});
+await check("两步验证：绑定之前进不了平台运营接口；绑定后放行并给出恢复码", async () => {
+  const call = (path, init = {}) => fetch(`${cp}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } });
+  const before = await call("/v1/ops/overview");
+  const bb = await json(before);
+  if (before.status !== 403 || bb.error?.code !== "mfa_enroll_required") throw new Error(`没绑定就回了 HTTP ${before.status} ${bb.error?.code ?? ""}`);
+  const setup = await json(await call("/v1/auth/mfa/totp/setup", { method: "POST", body: "{}" }));
+  if (!setup.secret) throw new Error(`取不到绑定密钥：${JSON.stringify(setup.error ?? {})}`);
+  const r = await call("/v1/auth/mfa/totp/enable", { method: "POST", body: JSON.stringify({ code: totpAt(setup.secret, Date.now()) }) });
+  const b = await json(r);
+  if (r.status !== 200 || b.recovery_codes?.length !== 10) throw new Error(`HTTP ${r.status} ${b.error?.code ?? "恢复码个数不对"}`);
+  return "已绑定，10 个恢复码";
 });
 // D-218：取消 IP 白名单准入——任意来源都能打开登录入口（入口与服务都不按来源地址拦：没有 404 / 403 staff_network）；
 // CORS 仍只回 console.origins 列出的来源。冒烟只在回环上跑，这里用未列出的网页来源 + 空请求体（不计入登录失败锁定）核对

@@ -145,8 +145,8 @@ test("助手宿主：引擎配置按所选别名加一项（能力取目录）�
   const spec = sanitizeTaskModel("legal/k3-fast", { capabilities: ["tool_use", "thinking", "long_context"], max_context: 131072, thinking: "effort" })!;
   const cfg = buildEngineConfig({ matterId: "m1", execDomainAvailable: false, legalMcpTools: [], searchConfigured: false, fetchConfigured: false, taskModels: [spec] }).config as any;
   assert.deepEqual(cfg.models["legal/k3-fast"], { provider: "kwl-gate", model: "legal/k3-fast", max_context_size: 131072, capabilities: ["tool_use", "thinking"] });
-  assert.deepEqual(Object.keys(cfg.models).sort(), ["legal/k2.6", "legal/k3", "legal/k3-fast"]);
-  assert.equal(cfg.secondary_model.default_model, "legal/k2.6", "子 Agent 仍强制 K2.6");
+  assert.deepEqual(Object.keys(cfg.models).sort(), ["legal/k3", "legal/k3-fast"]);
+  assert.equal("secondary_model" in cfg, false, "V55 A3：没有子代理，也就没有第二个模型");
   assert.equal(sanitizeTaskModel("Legal/K3!", {}), null);
   assert.deepEqual(sanitizeTaskModel("legal/x", "bogus"), { id: "legal/x", capabilities: ["tool_use"], max_context: null, thinking: "none" });
 });

@@ -127,21 +127,16 @@ button.brand-mark-btn:focus-visible { outline: 2px solid var(--focus-ring); outl
 .home-first { text-align: center; margin: var(--sp-4) 0 0; font-size: var(--fs-body); color: var(--text-secondary); }
 .notice-strong { font-weight: var(--fw-medium); }
 /* 场景区：业务线页签 + Kimi 同款能力胶囊（白底、细描边、全圆、36px 高、图标 + 名称） */
-.home-scenes { margin-top: var(--sp-6); }
 .scene-tabs { display: flex; justify-content: center; gap: var(--sp-1); margin-bottom: var(--sp-3); }
 .scene-tab { border: 0; background: transparent; height: 28px; padding: 0 var(--sp-3); border-radius: var(--r-full); color: var(--text-secondary); font-size: var(--fs-caption); }
 .scene-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
 .scene-tab.active { background: var(--bg-active); color: var(--text-primary); font-weight: var(--fw-medium); }
 .scene-tab:focus-visible, .scene-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.scene-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); }
 .scene-chip { display: inline-flex; align-items: center; gap: var(--sp-1); height: 36px; padding: 0 var(--sp-3) 0 10px; border: 1px solid var(--border-default); border-radius: var(--r-full); background: var(--bg-surface); color: var(--text-secondary); font-size: var(--fs-body); white-space: nowrap; }
 .scene-chip:hover { color: var(--text-primary); border-color: var(--border-hover); background: var(--bg-hover-soft); }
 .scene-chip:active { background: var(--bg-active); }
 .scene-chip-icon { display: inline-flex; color: var(--text-label); }
-.scene-chip-more { padding: 0 var(--sp-3); border-style: dashed; }
-.home .coming-row { text-align: center; }
 .home .today { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 var(--sp-4); }
-.home-foot { margin: 0; padding: var(--sp-3) 0 var(--sp-4); text-align: center; font-size: var(--fs-xs); color: var(--text-secondary); }
 
 .start-hint .banner-actions { margin-top: var(--sp-2); }
 
@@ -847,8 +842,6 @@ dl.cc-body dd { margin: 0; word-break: break-word; }
 .method-card .sc-gets { font-size: var(--fs-caption); color: var(--text-primary); line-height: 1.6; margin-top: 4px; }
 .method-card .sc-gives { font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.5; margin-top: auto; padding-top: 6px; }
 .sc-k { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-label); background: var(--bg-hover); border-radius: var(--r-xs); padding: 0 4px; line-height: 17px; height: 17px; margin-top: 2px; }
-.suggest-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 2px 6px; padding: 7px 10px; border-radius: var(--r-sm); background: var(--bg-subtle); border: 1px solid var(--border-subtle); font-size: var(--fs-body); } /* 第 72 批第二轮：中性灰底（Kimi 蓝只作点缀，设计评分跨页第 8 条） */
-.suggest-text { flex: 1 1 260px; }
 /* 旧的 .btn 已全部换成 .btn-ghost 并删除（V16 V-3；复核 S7B-07：两者原本同一外观） */
 .btn-sm { padding: 4px 10px; font-size: var(--fs-caption); border-radius: var(--r-sm); }
 /* 原位二次确认（components/ConfirmButton.tsx） */
@@ -954,14 +947,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .recent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 /* 首页“今天”（v9.4）：三列——等你处理 / 近期期限 / 继续工作；每列最多 3 行，空列一句话 */
 .today { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); margin: var(--sp-4) 0 var(--sp-2); }
-.today-col { border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--bg-surface); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.today-h { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-caption); font-weight: var(--fw-strong); color: var(--text-secondary); margin-bottom: var(--sp-1); }
-.today-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; text-align: left; border: 0; background: none; border-radius: var(--r-sm); padding: 6px var(--sp-2); margin: 0 calc(-1 * var(--sp-2)); font-size: var(--fs-base); color: var(--text-primary); }
-.today-row:hover { background: var(--bg-hover); }
-.today-row-strong { font-weight: var(--fw-strong); }
-.today-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.today-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.today-main .today-text { flex: 1 1 auto; }
 .today-line { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .today-line .pill { flex: none; }
 .today-sub { font-size: var(--fs-meta); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -971,7 +956,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .banner .banner-later { margin-left: var(--sp-3); color: var(--text-secondary); }
 /* 第 74 批（客户端设计评分 P22）：横幅里的按钮不折行、不被文字挤窄（960 宽时“知道了”曾被挤成竖排三字） */
 .banner button { white-space: nowrap; flex-shrink: 0; }
-.today-empty { margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 @media (max-width: 980px) { .today { grid-template-columns: minmax(0, 1fr); } }
 .recent-row { width: 100%; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto auto; gap: 12px; align-items: center; text-align: left; background: none; border: 0; border-radius: var(--r-sm); padding: 8px 10px; font-size: var(--fs-base); }
 .recent-row:hover { background: var(--bg-hover); }
@@ -1472,7 +1456,6 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .reminder-import { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 50vh; overflow: auto; }
 .recovery-verify { margin-top: var(--sp-3); }
 .steps3-why { display: block; margin-top: var(--sp-1); font-size: var(--fs-caption); }
-.coming-row { font-size: var(--fs-caption); margin: var(--sp-2) 0 0; }
 .method-soon { color: var(--text-secondary); background: var(--bg-subtle); cursor: default; border-style: dashed; }
 
 /* v9.4 第 21 批：预览交付包 */
@@ -1937,26 +1920,11 @@ button.sidebar-empty:hover { color: var(--text-primary); }
 .composer-bar .mode-selector .mode-popover { left: 0; right: auto; top: calc(100% + 8px); }
 .model-label { font-size: var(--fs-body); color: var(--text-label); padding: 0 var(--sp-2); white-space: nowrap; cursor: default; }
 /* 能力胶囊（Kimi 首页一行胶囊）：选中项浅灰实底；下方场景列表 */
-.home-scenes .scene-chips { margin-bottom: var(--sp-3); }
 .scene-chip.active { background: var(--bg-active); border-color: var(--border-hover); color: var(--text-primary); font-weight: var(--fw-medium); }
 .scene-chip.active .scene-chip-icon { color: var(--text-primary); }
-.scene-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px var(--sp-2); }
-.scene-row { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; border: 0; background: transparent; border-radius: var(--r-md); padding: 10px var(--sp-3); min-width: 0; }
-.scene-row:hover { background: var(--bg-hover-soft); }
-.scene-row:active { background: var(--bg-active); }
-.scene-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 /* 第二轮评审 N13：两列方法的标题按顶端对齐（右列“得到”折成两行时不再把标题往下推 4～5 px） */
-.scene-row { align-content: start; align-items: start; }
-.scene-row-icon { align-self: start; }
-.scene-row-icon { grid-row: 1 / span 2; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-sm); background: var(--bg-muted); color: var(--text-label); }
-.scene-row-title { font-size: var(--fs-base); color: var(--text-primary); font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 第 75 批（V49 评审 §4 第 7 条，否决项）：“得到：……”不再单行省略号截断——折行读全（按“ · ”分项处断行，一项不拆开；悬停另有“需要 / 得到”全文） */
-.scene-row-gets { font-size: var(--fs-caption); line-height: 1.45; color: var(--text-secondary); white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
-.scene-row-more { grid-column: 1 / -1; display: block; text-align: center; color: var(--text-secondary); font-size: var(--fs-caption); padding: 6px; }
-.scene-list .coming-row { grid-column: 1 / -1; text-align: center; font-size: var(--fs-caption); padding-top: var(--sp-1); }
-@media (max-width: 760px) { .scene-list { grid-template-columns: minmax(0, 1fr); } }
 /* 近期期限一栏 */
-.home .today.today-single { grid-template-columns: minmax(0, 1fr); }
 
 /* 问答（Chat 模式）：记录在侧栏，主区居中一栏（Kimi Chat 同款），输入框沿用任务输入框的圆角与阴影 */
 .chat { justify-content: center; }

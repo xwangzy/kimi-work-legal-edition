@@ -61,7 +61,7 @@ export interface PickedFile {
   folder?: boolean;
 }
 export type MaterialFile = File | PickedFile;
-const isPicked = (f: MaterialFile): f is PickedFile => typeof (f as PickedFile).handle === "string";
+export const isPicked = (f: MaterialFile): f is PickedFile => typeof (f as PickedFile).handle === "string";
 export type SaveRisk = "onedrive" | "cloud" | "network";
 const SAVE_PLACE: Record<SaveRisk, string> = {
   onedrive: "这个位置在 OneDrive 同步文件夹里",
@@ -73,7 +73,7 @@ const SAVE_PLACE: Record<SaveRisk, string> = {
  * 选保存位置（桌面客户端）：返回句柄；取消返回 null；不是桌面客户端返回 undefined（改用浏览器下载）。
  * 同步或网络位置先说明后果（复核 S5B-09：按文件是否含案件内容分别措辞；选“取消”会重新选择位置，而不是直接保存）。
  */
-async function chooseSaveTarget(name: string, content: "case" | "none" = "case"): Promise<{ handle: string; name: string } | null | undefined> {
+export async function chooseSaveTarget(name: string, content: "case" | "none" = "case"): Promise<{ handle: string; name: string } | null | undefined> {
   const pick = window.zrKernel?.pickSave;
   if (!pick) return undefined;
   for (let i = 0; i < 3; i++) {
@@ -204,7 +204,7 @@ function textToBase64(text: string): string {
   return btoa(bin);
 }
 
-function browserDownload(dataBase64: string, filename: string, type: string): void {
+export function browserDownload(dataBase64: string, filename: string, type: string): void {
   const bin = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bin], { type }));
   const a = document.createElement("a");
@@ -228,7 +228,7 @@ export class KernelError extends Error {
   }
 }
 
-async function invoke<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+export async function invoke<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   if (window.zrKernel?.invoke) {
     try {
       return (await window.zrKernel.invoke(method, params)) as T;
@@ -613,13 +613,16 @@ export interface EgressRecord {
   completed?: number;
   /** 第 74 批：同事电脑上发起的任务留下的记录（团队共享事项经同步收到）——只读，不要求在这台电脑上核对。 */
   foreign?: boolean;
+  /** V55 S1：这次发出的用途与发出内容（替换代号之后）的摘要值；升级前的记录没有。 */
+  use?: string | null;
+  sent_sha256?: string | null;
   /** 发起那个任务的同事（foreign 时）。 */
   by_name?: string | null;
 }
 
 /** 第 78 批（D-379）：通用办公任务（PPT、文档、表格、深度研究、设计；不挂事项）。 */
 export type OfficeMode = "ppt" | "doc" | "sheet" | "research" | "design";
-export const OFFICE_ATTACH_EXTENSIONS = ["docx", "xlsx", "pptx", "pdf", "md", "txt", "csv", "png", "jpg", "jpeg"];
+export const OFFICE_ATTACH_EXTENSIONS = ["docx", "xlsx", "pptx", "pdf", "md", "txt", "csv"];
 export type OfficeJobStatus = "queued" | "running" | "ready" | "failed" | "closed";
 export interface OfficeFile {
   path: string;
@@ -660,8 +663,12 @@ export interface OfficeStaged {
   name: string;
   size: number;
   sha256: string;
-  checked: "text" | "image";
+  checked: "text";
+  /** 本机核对不了的地方：文件里嵌着的图片张数、没认出文字的页数。 */
+  unchecked: { images: number; pages: number };
 }
+/** V55 G0②：能不能用通用办公。 */
+export type OfficeAccess = { state: "open" } | { state: "needs_notice" } | { state: "closed"; reason: "not_opened" | "unknown" };
 
 /** 第 78 批：本所订阅的专业数据库连接状态（prodb.status；不含任何令牌）。 */
 export type ProdbSourceId = "pkulaw" | "wkinfo";
@@ -1010,7 +1017,7 @@ export function utf8ToBase64(text: string): string {
   return btoa(bin);
 }
 
-function fileToBase64(file: File): Promise<string> {
+export function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
@@ -1053,6 +1060,8 @@ export interface ReminderItem {
   my_role: string | null;
   /** 当前版本已经响过（改动后会再提醒一次）。 */
   fired: boolean;
+  /** 这条提醒是哪一项登记的期限带出来的（V55）；自己设的为空。 */
+  deadline_id?: string | null;
 }
 /** 收到的提醒（本机到时或云端送来、核对签名后）。 */
 export interface ReminderInboxItem {
@@ -1424,7 +1433,7 @@ export const api = {
   listSuspects: (matterId: string, documentVersionIds: string[], goal?: string) => invoke<{ suspects: SuspectView[]; summary: SendSummaryView }>("matters.suspects.list", { matter_id: matterId, document_version_ids: documentVersionIds, ...(goal ? { goal } : {}) }),
   reviewSuspects: (matterId: string, items: { value: string; decision: "name" | "not_name" }[]) =>
     invoke<{ added_to_parties: number; dismissed: number; rejected: string[] }>("matters.suspects.review", { matter_id: matterId, items }),
-  startRun: (matterId: string, body: { estimate_id: string; idempotency_key: string; goal?: string; title?: string; topic_hint?: string; mode?: RunMode; plan_first?: boolean; preauthorizations?: Preauthorization[]; skill?: string; skill_args?: Record<string, string>; primary_output?: string; review_rules?: boolean; followup_of?: string; mode_raise_confirmed?: boolean; review_apply?: boolean; /** 第 78 批“接着做”：在卡住、超时或中途失败的任务的原会话上接着做（须同时给 followup_of）。 */ resume?: boolean; /** 第 66 批：所选模型（ModelOption.id）；不给 = 律师在首页记住的或缺省；追问沿用上一轮（给了不同的被拒）。 */ model?: string }) =>
+  startRun: (matterId: string, body: { estimate_id: string; idempotency_key: string; goal?: string; title?: string; topic_hint?: string; mode?: RunMode; plan_first?: boolean; preauthorizations?: Preauthorization[]; skill?: string; skill_args?: Record<string, string>; primary_output?: string; review_rules?: boolean; followup_of?: string; mode_raise_confirmed?: boolean; review_apply?: boolean; /** 第 78 批“接着做”：在卡住、超时或中途失败的任务的原会话上接着做（须同时给 followup_of）。 */ resume?: boolean; /** 第 66 批：所选模型（ModelOption.id）；不给 = 律师在首页记住的或缺省；追问沿用上一轮（给了不同的被拒）。 */ model?: string; /** V55 §4.1“快一点”。 */ pace?: "fast" }) =>
     invoke<{ run_id: string; status: string; mode?: RunMode; /** 第 66 批：这次任务实际用的模型与显示名。 */ model?: string; model_label?: string }>("runs.start", { matter_id: matterId, ...body }),
   getRun: (runId: string) =>
     invoke<{ run: any; artifacts: any[]; inflight?: { model: number; search: number; fetch: number }; unresolved_operations?: UnresolvedOperation[]; waiting_ahead?: number }>("runs.get", { run_id: runId }),
@@ -1711,6 +1720,8 @@ export const api = {
 
   // 数据去向
   egressRecords: (args: { runId?: string; matterId?: string }) => invoke<{ records: EgressRecord[] }>("egress.records", args.runId ? { run_id: args.runId } : { matter_id: args.matterId }),
+  /** 不挂事项的出站（问答、通用办公）：只有本人、只列这台电脑发出的。 */
+  egressPersonal: () => invoke<{ records: EgressRecord[] }>("egress.personal", {}),
   egressSummary: (runId: string) => invoke<EgressSummary>("egress.summary", { run_id: runId }),
   /** 结果不明的出站（预写后中断，待人工对账；阶段 4 复核 S4-21）。 */
   egressUnresolved: (matterId?: string) => invoke<{ records: any[] }>("egress.unresolved", matterId ? { matter_id: matterId } : {}),
@@ -1724,7 +1735,19 @@ export const api = {
   prodbCheck: (source: ProdbSourceId) => invoke<ProdbStatus>("prodb.check", { source }),
   prodbDisconnect: (source: ProdbSourceId) => invoke<{ revoked: boolean }>("prodb.disconnect", { source }),
   // ─── 第 78 批（D-379）：通用办公 ───
-  officeList: () => invoke<{ configured: boolean; jobs: OfficeJob[] }>("office.list"),
+  officeList: () => invoke<{ configured: boolean; access: OfficeAccess; notice_version: string; jobs: OfficeJob[] }>("office.list"),
+  /** 用时（V55 M）：只记在本机；律师自己看、自己导出，表里只有数值与类别 */
+  metricsTime: (p: { session_id: string; page: string; seconds: number; matter_id?: string; run_id?: string; artifact_version_id?: string }) => invoke<{ ok: boolean }>("metrics.time", p),
+  metricsOutside: (artifactVersionId: string, minutes: number) => invoke<{ ok: boolean }>("metrics.outside", { artifact_version_id: artifactVersionId, minutes }),
+  metricsView: () => invoke<{ rows: TaskTime[]; summary: TimeSummary }>("metrics.view", {}),
+  metricsExport: async () => {
+    const target = await chooseSaveTarget("用时（只含数值）.xlsx", "none");
+    if (target === null) return null;
+    const r = await invoke<{ filename: string; saved?: boolean; data_base64?: string }>("metrics.export", target ? { save_handle: target.handle } : {});
+    if (!target && r.data_base64) browserDownload(r.data_base64, r.filename, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    return r;
+  },
+  officeAckNotice: (version: string) => invoke<{ version: string; acked_at: string }>("office.ack_notice", { version }),
   officeGet: (jobId: string) => invoke<OfficeJob>("office.get", { job_id: jobId }),
   /** 选附件（主进程对话框）并逐个在本机核对；取消返回 null；不是桌面客户端返回 undefined。 */
   officePickAttachments: async (): Promise<OfficeStaged[] | null | undefined> => {
@@ -2530,4 +2553,33 @@ export interface DeviceShareStatus {
   problem?: string;
   restart?: boolean;
   offline?: boolean;
+}
+
+/** 每份文书的用时（本机账本；口径见内核 services/metrics.ts） */
+export interface TaskTime {
+  matter_id: string;
+  run_id: string;
+  title: string;
+  started_at: string;
+  litigation: boolean;
+  outcome: "external" | "signed" | "abandoned" | "open";
+  minutes: number;
+  by_page: Record<string, number>;
+  outside: number | null;
+  rounds: number;
+  word_rounds: number;
+  first_draft_minutes: number | null;
+  hits: number;
+  false_hits: number;
+  inferred_hits: number;
+}
+export interface TimeSummary {
+  tasks: number;
+  litigation: number;
+  finished: number;
+  abandon_rate: number | null;
+  minutes_median: number | null;
+  issues_median: number | null;
+  signoff_median: number | null;
+  hits_median: number | null;
 }

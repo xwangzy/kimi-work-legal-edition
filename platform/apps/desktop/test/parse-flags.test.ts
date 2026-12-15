@@ -46,7 +46,7 @@ test("事项页默认标签只定一次（复核 B13-U04）", () => {
   s = decideMatterTab(s.decidedFor, "m1", 1, false);
   assert.equal(s.tab, null, "之后材料数变化不改标签");
   s = decideMatterTab(s.decidedFor, "m2", 3, false);
-  assert.equal(s.tab, "board", "换到有材料的事项 → 概览");
+  assert.equal(s.tab, "materials", "换到有材料的事项也停在材料（V55：看板收进“更多”）");
   assert.equal(decideMatterTab(null, "m3", 3, true).tab, null, "律师点过标签就不动");
 });
 

@@ -193,7 +193,9 @@ export function relayCopyOf(r: { outcome: "deleted"; already?: boolean } | { out
         note:
           r.error === "delete_cooldown"
             ? "本机的事项密钥与收发件目录已删除；这个事项的同步是你接手负责的，接手满 7 天后中软上的加密副本才能删除，到时这台电脑会自动删除"
-            : `本机的事项密钥与收发件目录已删除；中软上的加密副本这次没删成，会自动重试${r.error && /not_allowed/.test(r.error) ? "（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）" : ""}`,
+            : r.error === "delete_confirmation_required"
+              ? "本机的事项密钥与收发件目录已删除；中软上的加密副本还没删：中软那边还没有本所风控对这次删除的有效确认（确认后 14 天内有效，刚确认的要过几分钟），有了确认会自动删除"
+              : `本机的事项密钥与收发件目录已删除；中软上的加密副本这次没删成，会自动重试${r.error && /not_allowed/.test(r.error) ? "（同事之间同步暂停期间删不了：本所规则续期或重新开通后自动删除）" : ""}`,
       };
     case "planned":
       return r.plan.by === "me"
@@ -325,7 +327,7 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM artifact_review_events WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_review_state WHERE matter_id = ?`, [matterId]);
     // V55：意见、争点、期限、签发确认等事项记录；本机的编辑工作副本、段落键缓存、按节停留时长
-    for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views", "short_tasks", "word_imports", "held_artifacts"]) d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
+    for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views", "short_tasks", "word_imports", "held_artifacts", "artifact_seen", "work_time", "check_hits", "outside_minutes"]) d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_payloads WHERE artifact_version_id IN (SELECT artifact_version_id FROM artifact_versions WHERE matter_id = ?)`, [matterId]);
     // 签名业务行（运行事件、去向记录）里的内容：登记删除清单后清除（链复核按清单报告“已清除”，清单摘要进签名的删除审计事件）；
     // 去向记录保留目的地、时间、结果、字数与代号计数，去掉备注（检索原文、URL、裁决）与材料文件名

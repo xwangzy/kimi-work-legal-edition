@@ -371,13 +371,13 @@ export function emptyPatchesMessage(documentVersionId: string, prev: { count: nu
   if (!prev) return `patches 至少一条：每条写 anchor（原文里要改的那段文字）与 proposed_text（改成的文字），例如 {"document_version_id":${id},"patches":[{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}]}`;
   // 第 76 批 L 第二轮真实回归：只给 amend 的写法不够——L-cr6、L-cr3、L-cr1 三单主代理压缩上下文之后连发空 patches 41 次，
   // 思考里写着“改用 amend”，发出的仍是同一个空调用；派出的子代理（新上下文）第一次就用 amend 写成。
-  // 改指向另一个工具名（docx.amend_revision，参数平铺、没有 patches），并在连发时写明改派子代理这条路。
+  // 改指向另一个工具名（docx.amend_revision，参数平铺、没有 patches）。V55 A3 起不派子代理：连发时让它先把清单写成文字再填参数。
   return `patches 是空的，没有可写的修改。本任务上一次对这份文件提交了 ${prev.count} 条修改${prev.written ? "，已写成修订稿" : ""}：更正或补充不要再调用 docx.revise，` +
     `改调用 docx.amend_revision，只写这次要动的几条——{"document_version_id":${id},"replace":[{"index":3,"patch":{"anchor":"原文里要改的那段文字","proposed_text":"改成的文字"}}]}。` +
     `按序号换掉一条写 replace（序号是上一次清单里的第几条，从 1 起），删掉一条写 "remove":[5]，新加一条写 "add":[{"anchor":"…","proposed_text":"…"}]；三项按需要写，不必都写。` +
     (streak >= 2
       ? `\n这已是连续第 ${streak} 次发出同一个空调用（参数一字不差）：不要再发 docx.revise。改调用 docx.amend_revision；` +
-        `仍发不出的，用 Agent 派一个子代理去补交——把序号、原文（anchor）、新文字（proposed_text）与批注逐条写进它的说明，让它调用 docx.amend_revision 并把返回的新版本编号交回给你。`
+        `先在回复里把要改的每一条写成“序号、原文、新文字”，再照着它填 docx.amend_revision 的参数；仍发不出的，把这几条写进最终答复“没有写入修订稿的修改”，交律师在成果页里改。`
       : "");
 }
 
@@ -415,7 +415,7 @@ function noopStreak(rid: string, documentVersionId: string, noop: boolean): numb
 export function noopExitNote(n: number): string {
   if (n < 2) return "";
   return `\n这已是连续第 ${n} 次没有写入任何修改。最新一版修订稿已写入的修改都在里面：这一轮要改的如果都已写入，不要再调用 docx.revise 或 docx.amend_revision，直接完成核对与最终答复（含“独立复核处理情况”）；` +
-    `确有没写入的，用 Agent 派一个子代理去补交——把序号、原文（anchor）、新文字（proposed_text）与批注逐条写进它的说明，让它调用 docx.amend_revision 并把返回的新版本编号交回给你；` +
+    `确有没写入的，先在回复里把每一条写成“序号、原文、新文字”，再照着它只调用一次 docx.amend_revision；` +
     `补交不了的，写进最终答复“没有写入修订稿的修改”（条款位置、建议改成的文字、原因），交律师在 Word 里决定。`;
 }
 

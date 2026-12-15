@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createDocx, readZipEntries } from "../src/index.ts";
+import { alignSignature, createDocx, readZipEntries } from "../src/index.ts";
 
 const paras = (buf: Buffer) =>
   (readZipEntries(buf).get("word/document.xml")!.toString("utf8").match(/<w:p[ >][\s\S]*?<\/w:p>/g) ?? []).map((p) => ({
@@ -38,4 +38,14 @@ test("没有附清单、只有一行“附：”的照旧；“此致”后接�
   assert.equal(a.find((p) => p.text.startsWith("答辩人："))!.style, "KwlRight");
   const b = paras(createDocx("劳动仲裁答辩书", [{ heading: "答辩意见", paragraphs: ["此致", "敬礼。我方保留进一步补充答辩意见的权利，并请仲裁委员会依法审查。", "答辩人：上海澜栖智能科技有限公司"] }]));
   assert.equal(b.find((p) => p.text.startsWith("敬礼"))!.flush, false);
+});
+
+test("以“原告”“被告”起头的整句不是落款：文末的论述照正文排（V55 走查：对外版答辩状最后一句被右对齐）", () => {
+  const p = (t: string) => ({ kind: "p", runs: [{ text: t }] }) as any;
+  for (const t of ["原告主张的违约金过高，应予调减。", "被告已按约付款", "申请人主张的加班费，没有证据支持"]) {
+    const last = alignSignature([p("二、答辩理由"), p(t)]).at(-1)!;
+    assert.equal(last.kind, t === "被告已按约付款" ? "right" : "p", t);
+  }
+  assert.equal(alignSignature([p("正文。"), p("原告：甲公司（盖章）")]).at(-1)!.kind, "right");
+  assert.equal(alignSignature([p("正文。"), p("被告 乙公司")]).at(-1)!.kind, "right");
 });

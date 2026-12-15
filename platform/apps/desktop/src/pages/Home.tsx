@@ -6,58 +6,32 @@
  * 所有场景尚未通过法律质量门槛：胶囊上不逐张标“试用”，页脚统一写一行（Z3 #16、V-a）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, onKernelEvent, type Matter, type MaterialFile, type QuotaStatus, type ReminderItem, type ReturnedItem, type RunPolicyView, planMaterialImports } from "../api.ts";
-import { returnedNoticeText } from "../lib/review-flow.ts";
+import { api, onKernelEvent, type Matter, type MaterialFile, type QuotaStatus, type RunPolicyView, planMaterialImports } from "../api.ts";
 import { modelChoices } from "../lib/model-choices.ts";
 import { useModelCatalog } from "../components/ModelPicker.tsx";
 import { consumeNewMatterRequest, nav, NEW_MATTER } from "../App.tsx";
 import { quotaNotice } from "../lib/quota-notice.ts";
 import { importResultText, visibleMaterials, type MaterialLike } from "../lib/material-folder.ts";
-import { recommendedCards } from "../lib/recommend.ts";
+import { homeInbox, matchIntent, type HomeInbox } from "../api-home.ts";
+import { inboxCount, starterCards } from "../lib/home-inbox.ts";
+import { HomeInboxPanel } from "../components/HomeInbox.tsx";
+import "../styles-home.css";
 import { Composer, type ComposerValue } from "../components/Composer.tsx";
 import { defaultChoice } from "../components/ModeSelector.tsx";
 import { NewMatterDialog } from "../components/NewMatter.tsx";
 import { CloudDownNotice, useCloudDown } from "../components/CloudNotice.tsx";
 import { prepareStart, RunSheet, type PendingStart } from "../components/RunSheet.tsx";
 import { ScenarioStart } from "../components/ScenarioStart.tsx";
-import { cardGets, COMING_SOON, sceneRowTitle, getsPlain, LINE_LABELS, SCENARIOS, suggestScenario, type BusinessLine, type ScenarioCard, startMatterFor } from "../lib/scenarios.ts";
+import { sceneRowTitle, getsPlain, matterLine, SCENARIOS, suggestScenario, type ScenarioCard, startMatterFor } from "../lib/scenarios.ts";
 import { Icon } from "../components/Icons.tsx";
+import { offerAsVersion } from "../lib/word-offer.ts";
 import { backendDownText, importFailText } from "../lib/errors.ts";
-import { dueText, dueTone, reminderKindLabel, upcomingDeadlines } from "../lib/reminders.ts";
 import { WaitBlock } from "../components/Loading.tsx";
 import { countProgress } from "../lib/waiting.ts";
 import { scopedKey } from "../lib/profile-scope.ts";
 
-const LINE_KEY = "kwl.home.line";
 /** 额度提示条关掉后记住的键（同一周期同一情形不再提示；lib/quota-notice.ts）。 */
 const QUOTA_DISMISS_KEY = "kwl.home.quota-dismissed";
-/**
- * 首页能力胶囊（第 47 批对照 Kimi 首页“推荐 / PPT / 专业研究 …”一行胶囊）：推荐 + 三条业务线 + 三线都常用的“通用”（v9.4 S1 §5.5）。
- * 点胶囊在下方列出该组场景（标题 + 得到什么），点一行打开开始面板。
- */
-type HomeTab = "recommended" | BusinessLine | "general";
-const HOME_TABS: HomeTab[] = ["recommended", "litigation", "transactional", "inhouse", "general"];
-const TAB_LABELS: Record<HomeTab, string> = { recommended: "推荐", litigation: "诉讼仲裁", transactional: "非诉交易", inhouse: "企业法务", general: "通用" };
-/** 每组先列几行（多出的点“更多”）。 */
-const CHIP_LIMIT = 6;
-function savedLine(): HomeTab {
-  try {
-    const v = localStorage.getItem(scopedKey(LINE_KEY));
-    if (v === "recommended" || v === "litigation" || v === "transactional" || v === "inhouse" || v === "general") return v;
-  } catch {
-    // 无本地存储时用缺省
-  }
-  return "recommended";
-}
-function tabIcon(t: HomeTab): ReactNode {
-  if (t === "recommended") return Icon.sparkle();
-  if (t === "litigation") return Icon.scale();
-  if (t === "transactional") return Icon.fileCheck();
-  if (t === "inhouse") return Icon.shield();
-  return Icon.compass();
-}
-
-
 import { scenarioIcon } from "../components/ScenarioIcon.tsx";
 export { scenarioIcon };
 
@@ -70,11 +44,8 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   const [mattersLoaded, setMattersLoaded] = useState(false);
   const [policy, setPolicy] = useState<RunPolicyView | null>(null);
   const [value, setValue] = useState<ComposerValue>({ goal: "", scenario: "a1.agent_task", documentIds: [], choice: defaultChoice(null) });
-  const [pendingReview, setPendingReview] = useState<any[]>([]);
-  // 第 74 批 FX9（验收 A·P3-2）：我提交、被同事退回的成果
-  const [returned, setReturned] = useState<ReturnedItem[]>([]);
   // 等你处理 / 继续工作（UIUX 增量评审 H-1）
-  const [recent, setRecent] = useState<{ run_id: string; matter_id: string; matter_title: string; scenario: string; status: string; updated_at: string; goal: string; skill?: string | null }[]>([]);
+  const [recent, setRecent] = useState<{ run_id: string; matter_id: string; matter_title: string; scenario: string; status: string; updated_at: string; goal: string; title?: string | null; skill?: string | null }[]>([]);
   // 额度提示条（第 47 批，Kimi 输入框上方“月额度已不足 10%……”同位）
   const [quota, setQuota] = useState<QuotaStatus | null>(null);
   const [quotaDismissed, setQuotaDismissed] = useState<string | null>(() => {
@@ -85,10 +56,6 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
     }
   });
   const [waiting, setWaiting] = useState<{ run_id: string; matter_id: string }[]>([]);
-  // 今天（v9.4 U1 #3）：近期期限也放到首页首屏
-  const [deadlines, setDeadlines] = useState<ReminderItem[]>([]);
-  // 读期限失败时不能说“14 天内没有期限”（复核 Q1-17）
-  const [deadlinesFailed, setDeadlinesFailed] = useState(false);
   const [newMatter, setNewMatter] = useState(false);
   const [sheet, setSheet] = useState<PendingStart | null>(null);
   const [msg, setMsg] = useState("");
@@ -97,30 +64,21 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   const [busy, setBusy] = useState(false);
   // 正在导入材料（第 51 批）：逐份导入时的真实计数与当前文件名；原来只把发送键灰掉，提示还错写成“正在发起…”
   const [importing, setImporting] = useState<{ done: number; total: number; name: string; since: number } | null>(null);
-  const [line, setLine] = useState<HomeTab>(savedLine);
-  const [moreOpen, setMoreOpen] = useState(false);
+  // V55 B2b：等我处理的（待我看的稿子、待我决定、期限与待办）
+  const [inbox, setInbox] = useState<HomeInbox | null>(null);
+  const [inboxFailed, setInboxFailed] = useState(false);
+  /** 一句话入口：正在看用哪个方法 */
+  const [matching, setMatching] = useState(false);
   // 开始面板：事项在面板里可切换（Z3 评审 #1）；matterId 为 null 表示默认“新建事项”
-  const [starting, setStarting] = useState<{ card: ScenarioCard; extra?: string; matterId: string | null } | null>(null);
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  const suggested = value.scenario === "a1.agent_task" ? suggestScenario(value.goal) : null;
-  const suggestion = suggested && suggested.id !== dismissed ? suggested : null;
-  const chooseLine = (l: HomeTab) => {
-    setLine(l);
-    setMoreOpen(false);
-    try {
-      localStorage.setItem(scopedKey(LINE_KEY), l);
-    } catch {
-      // 忽略
-    }
-  };
+  const [starting, setStarting] = useState<{ card: ScenarioCard; extra?: string; matterId: string | null; quick?: boolean } | null>(null);
   // 默认事项按卡片业务线挑（Z3 评审 #1：非诉卡不默认挂到诉讼事项上）；keep = 指定了事项（“接着做”）时照用
   // 律师亲手选过事项（首页事项下拉、新建、从事项页进来）：开卡时照用，不按业务线换（第 34 批 T1b）
   const matterChosen = useRef(!!presetMatterId);
-  const openCard = (card: ScenarioCard, extra?: string, keep?: string, typed = false) => {
+  const openCard = (card: ScenarioCard, extra?: string, keep?: string, typed = false, quick = false) => {
     const { matterId: pick, missing } = startMatterFor(keep, matters, matterId, card, matterChosen.current || typed);
     if (pick && pick !== matterId) setMatterId(pick);
     if (missing) setMsg("原来的事项已结案或不在最近的事项里，没有替你换成别的事项：请在下面选择事项，或新建一个。");
-    setStarting({ card, ...(extra ? { extra } : {}), matterId: pick });
+    setStarting({ card, ...(extra ? { extra } : {}), matterId: pick, ...(quick ? { quick } : {}) });
   };
   const switchStartMatter = (id: string) => {
     matterChosen.current = true;
@@ -133,10 +91,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
     if (!startScenario || startedFrom.current === startScenario || !mattersLoaded) return;
     const card = SCENARIOS.find((c) => c.id === startScenario);
     startedFrom.current = startScenario;
-    if (card) {
-      setLine(card.general ? "general" : card.line);
-      openCard(card, undefined, presetMatterId);
-    }
+    if (card) openCard(card, undefined, presetMatterId);
     window.history.replaceState(null, "", "#/");
   }, [startScenario, mattersLoaded, matters]);
 
@@ -198,48 +153,41 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
       .then(() => setTaskModels((v) => (v ? { ...v, selected: id } : v)))
       .catch((e) => setModelMsg((e as Error).message));
   };
-  useEffect(() => {
-    loadMatters();
-    api
-      .pending()
+  const loadInbox = useCallback(() => {
+    homeInbox()
       .then((r) => {
-        setPendingReview(r.pending);
-        setReturned(r.returned ?? []);
+        setInbox(r);
+        setInboxFailed(false);
       })
-      .catch(() => {});
+      .catch(() => setInboxFailed(true));
     api
-      .reminders()
-      .then((r) => {
-        setDeadlines(upcomingDeadlines(r.reminders));
-        setDeadlinesFailed(false);
-      })
-      .catch(() => {
-        setDeadlines([]);
-        setDeadlinesFailed(true);
-      });
-    api
-      .recentRuns(5)
+      .recentRuns(12)
       .then((r) => {
         setRecent(r.runs);
         setWaiting(r.waiting);
       })
       .catch(() => {});
-  }, [loadMatters]);
-  // 第 74 批 FX9（M6）：同步收下同事“交给你复核 / 退回”后（内核广播 review.notice）当场刷新提示条，不等换页
-  useEffect(
-    () =>
-      onKernelEvent((m) => {
-        if (m?.type !== "review.notice") return;
-        api
-          .pending()
-          .then((r) => {
-            setPendingReview(r.pending);
-            setReturned(r.returned ?? []);
-          })
-          .catch(() => {});
-      }),
-    [],
-  );
+  }, []);
+  useEffect(() => {
+    loadMatters();
+    loadInbox();
+  }, [loadMatters, loadInbox]);
+  // 同步收下同事的版本、意见、送审后当场刷新；切回窗口时也刷新一次
+  useEffect(() => {
+    const off = onKernelEvent((m) => {
+      if (["review.notice", "sync.applied", "run.updated", "run.status"].includes(String(m?.type))) loadInbox();
+    });
+    const on = (): void => {
+      if (document.visibilityState === "visible") loadInbox();
+    };
+    document.addEventListener("visibilitychange", on);
+    const t = setInterval(on, 60_000);
+    return () => {
+      off();
+      document.removeEventListener("visibilitychange", on);
+      clearInterval(t);
+    };
+  }, [loadInbox]);
   const loadMatter = useCallback((id: string) => {
     api
       .getMatter(id)
@@ -278,6 +226,30 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
     }
   };
 
+  /**
+   * 一句话入口（V55 04 §3.2）：先按关键词认（本机），认不出再用一次小调用从方法里挑；挑出来的给一行确认，律师按回车才开始。
+   * 都认不出、或律师选了“不用方法”，照原来按描述交给助手。
+   */
+  const send = async (placed?: Matter) => {
+    const mid = placed?.matter_id ?? matterId;
+    const text = value.goal.trim();
+    if (value.scenario !== "a1.agent_task" || !text || !mid) return submit(placed);
+    const local = suggestScenario(text);
+    if (local) return openCard(local, text, mid, true, true);
+    if (text.length < 4) return submit(placed);
+    setMatching(true);
+    try {
+      const r = await matchIntent(mid, text, SCENARIOS.map((c) => ({ id: c.id, title: c.title, gets: getsPlain(c).slice(0, 2).join("、") })));
+      const card = r.id ? SCENARIOS.find((c) => c.id === r.id) : undefined;
+      if (card) return openCard(card, text, mid, true, true);
+    } catch {
+      // 认不出不耽误：照描述交给助手
+    } finally {
+      setMatching(false);
+    }
+    return submit(placed);
+  };
+
   const importFiles = async (files: FileList | MaterialFile[] | File[]) => {
     if (!matterId) return;
     const title = matters.find((m) => m.matter_id === matterId)?.title ?? "本事项";
@@ -289,7 +261,10 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
     const since = Date.now();
     // 第 78 批：文件夹与 .zip 压缩包先在本机展开成逐份清单
     setImporting({ done: 0, total: 0, name: "正在准备…", since });
-    const plan = await planMaterialImports(matterId, files, (f) => api.importMaterial(matterId, f), (name) => setImporting({ done: 0, total: 0, name: `正在展开《${name}》…`, since }));
+    // V55：像是某份成果的修改稿时先问一句，要不要作为新版本导入
+    const offer = await offerAsVersion(matterId, files as ArrayLike<MaterialFile>);
+    if (offer.fail) fails.push(offer.fail);
+    const plan = await planMaterialImports(matterId, offer.files, (f) => api.importMaterial(matterId, f), (name) => setImporting({ done: 0, total: 0, name: `正在展开《${name}》…`, since }));
     for (const s of plan.skipped) fails.push(`${s.name}：${s.reason}`);
     fails.push(...plan.notes);
     let added = 0;
@@ -314,6 +289,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
       setMsg(lines.join("\n"));
       setFailMsg(fails.join("\n"));
       loadMatter(matterId);
+      if (offer.go) nav(offer.go);
     } finally {
       setBusy(false);
       setImporting(null);
@@ -332,35 +308,9 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
       // 记不住时只在本次打开期间生效
     }
   };
-  const returnedText = returnedNoticeText(returned);
-  const waitingRow =
-    waiting.length > 0 || pendingReview.length > 0 || returnedText ? (
-      <div className="notice-row">
-        <span className="act-dot act-wait" aria-hidden="true" />
-        {waiting.length > 0 && (
-          <button className="btn-link notice-strong" onClick={() => nav(`/run/${waiting[0]!.run_id}/${waiting[0]!.matter_id}`)}>
-            {waiting.length} 个任务等你确认或回答
-          </button>
-        )}
-        {waiting.length > 0 && pendingReview.length > 0 && <span aria-hidden="true">·</span>}
-        {/* 第 74 批 FX9（设计评分 P13-1）：写成可点的样子——“1 份草稿待你复核 · 去复核 →” */}
-        {pendingReview.length > 0 && (
-          <button className="btn-link notice-strong" onClick={() => nav(pendingReview.length === 1 ? `/review/${pendingReview[0].artifact_version_id}` : "/deliverables")}>
-            {pendingReview.length} 份草稿待你复核 · 去复核 →
-          </button>
-        )}
-        {(waiting.length > 0 || pendingReview.length > 0) && returnedText && <span aria-hidden="true">·</span>}
-        {/* 第 74 批 FX9（验收 A·P3-2）：提交人被退回时首页也提示（原来只能进复核页才看到意见） */}
-        {returnedText && (
-          <button className="btn-link notice-strong" onClick={() => nav(returned.length === 1 ? `/review/${returned[0]!.artifact_version_id}` : "/deliverables")}>
-            {returnedText} · 去看意见 →
-          </button>
-        )}
-      </div>
-    ) : null;
   const offlineRow = cloudDown ? <CloudDownNotice /> : null;
   const notice =
-    showQuota || waitingRow || offlineRow ? (
+    showQuota || offlineRow ? (
       <>
         {offlineRow}
         {showQuota && qn && (
@@ -378,20 +328,78 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
             )}
           </div>
         )}
-        {waitingRow}
       </>
     ) : null;
-  const tabCards = (t: HomeTab) => (t === "recommended" ? recommendedCards(recent) : t === "general" ? SCENARIOS.filter((c) => c.general) : SCENARIOS.filter((c) => c.line === t && !c.general));
-  const cards = tabCards(line);
-  const shown = moreOpen ? cards : cards.slice(0, CHIP_LIMIT);
-  // 近期期限（v9.4 U1 #3）：有期限或读不出来时显示；“继续工作”已由侧栏“任务”分组承担（第 47 批）
-  const showToday = deadlines.length > 0 || deadlinesFailed;
+  const line = matterLine(matters.find((m) => m.matter_id === matterId));
+  const starters = starterCards(recent, SCENARIOS, line);
+  const live = recent.filter((r) => ["queued", "running", "waiting_input", "waiting_approval"].includes(r.status));
+  const recentMatters = [...new Map([...recent.map((r) => [r.matter_id, r.matter_title] as const), ...matters.map((m) => [m.matter_id, m.title] as const)]).entries()].filter(([id]) => matters.some((m) => m.matter_id === id)).slice(0, 3);
+
+  const busyInbox = !!inbox && inboxCount(inbox) > 0;
+  const startPanel = starting ? (
+        <ScenarioStart
+          // 换卡（例如“改用劳动仲裁应对”）时重新挂载，上一张卡填的字段不带过去
+          key={starting.card.id}
+          card={starting.card}
+          matter={matters.find((m) => m.matter_id === starting.matterId) ?? null}
+          matters={matters}
+          onMatterChange={switchStartMatter}
+          onNewMatter={() => setNewMatter(true)}
+          documentsFor={docsFor}
+          documents={docs}
+          policy={policy}
+          {...(starting.extra ? { initialExtra: starting.extra } : {})}
+          onImport={(f) => importFiles(f)}
+          onDocsChanged={() => starting.matterId && loadMatter(starting.matterId)}
+          onMatterUpdated={(m) => setMatters((ms) => ms.map((x) => (x.matter_id === m.matter_id ? { ...x, ...m } : x)))}
+          onClose={() => setStarting(null)}
+          {...(starting.quick
+            ? {
+                quick: {
+                  onSwitch: () => {
+                    setStarting(null);
+                    nav("/methods");
+                  },
+                  onPlain: () => {
+                    const m = matters.find((x) => x.matter_id === starting.matterId);
+                    setStarting(null);
+                    void submit(m);
+                  },
+                },
+              }
+            : {})}
+        />
+  ) : null;
 
   return (
     <main className="main main-home">
-      <div className="home">
+      <div className={`home${busyInbox || live.length > 0 ? " has-inbox" : ""}`}>
         <div className="home-center">
           {/* Kimi Work 首页同款：居中粗体字标 + 右上黑色小标（Kimi 为“KIMI”+“WORK”，我方为“Kimi Work”+“法律版”，与侧栏字标、安装包与快捷方式名称一致，第 49 批）+ 输入框 + 托盘 + 能力胶囊 */}
+          {live.length > 0 && (
+            <div className="home-live" aria-label="正在跑的任务">
+              {live.slice(0, 3).map((r) => {
+                const wait = waiting.some((w) => w.run_id === r.run_id) || r.status.startsWith("waiting");
+                return (
+                  <button key={r.run_id} type="button" className="home-live-row" onClick={() => nav(`/run/${r.run_id}/${r.matter_id}`)}>
+                    <span className={`act-dot ${wait ? "act-wait" : "act-run"}`} aria-hidden="true" />
+                    <span className="home-live-text">
+                      {wait ? "等你回答" : r.status === "queued" ? "排队中" : "正在跑"}：〈{r.matter_title}〉{r.title ?? r.goal}
+                    </span>
+                    <span className="home-live-go">查看</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {busyInbox ? (
+            <>
+              <h1 className="sr-only">首页</h1>
+              <HomeInboxPanel inbox={inbox!} />
+              <h2 className="home-start-h">从这里开始</h2>
+            </>
+          ) : (
+            <>
           <h1 className="home-wordmark" aria-label="Kimi Work 法律版">
             {/* 随包字体“KWL Brand”（Inter 800，第 72 批）：两端同一字形、同一字宽（48px、字距 -0.02em 实测约 237.7），右上小标不会离开字标 */}
             <svg className="home-wordmark-svg" viewBox="0 0 239 52" role="presentation" aria-hidden="true">
@@ -401,6 +409,14 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
             </svg>
             <span className="home-wordmark-tag">法律版</span>
           </h1>
+              {inbox && mattersLoaded && matters.length > 0 && <p className="home-none">没有等你处理的事。</p>}
+              {inboxFailed && (
+                <p className="home-none">
+                  待处理的事暂时读不出来。<button type="button" className="btn-link" onClick={loadInbox}>重试</button>
+                </p>
+              )}
+            </>
+          )}
           {/* 第 75 批（D-331）：首页不再嵌上手清单（占视觉重心与首屏高度）；上手改为悬浮导览 + 右下角进度浮标，见 components/GuideCoach.tsx */}
           <Composer
             matters={matters}
@@ -421,32 +437,27 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
               matterChosen.current = true;
               setMatterId(m.matter_id);
               rememberMatter(m.matter_id);
-              void submit(m);
+              void send(m);
             }}
             documents={visibleDocs}
             policy={policy}
             value={value}
-            onChange={setValue}
+            onChange={(v) => {
+              setValue(v);
+              // 描述改了，原来那一行确认就不作数了
+              if (starting?.quick && v.goal !== value.goal) setStarting(null);
+            }}
             onImport={(f) => void importFiles(f)}
             importOne={(f) => api.importMaterial(matterId!, f)}
             onImported={() => matterId && loadMatter(matterId)}
             {...(taskModels ? { models: modelChoices(taskModels), model: taskModels.selected, onModelChange: chooseTaskModel, modelProblem: taskModels.problem ? { text: taskModels.problem.text, onRetry: retryTaskModels } : null } : {})}
             onToggleDoc={(id, on) => setValue((v) => ({ ...v, goal: v.goal.replace(/@$/, ""), documentIds: on ? (v.documentIds.includes(id) ? v.documentIds : [...v.documentIds, id]) : v.documentIds.filter((x) => x !== id) }))}
-            onSubmit={() => void submit()}
-            busy={busy}
+            onSubmit={() => void send()}
+            busy={busy || matching}
+            {...(matching ? { busyText: "正在看用哪个方法…" } : {})}
             {...(importing ? { busyText: "正在导入材料…" } : {})}
             notice={notice}
             onPickScenario={(c) => openCard(c, value.goal.replace(/\/$/, "").trim() || undefined)}
-            suggestion={
-              suggestion
-                ? {
-                    title: suggestion.title,
-                    gets: getsPlain(suggestion).join("、"),
-                    onUse: () => openCard(suggestion, value.goal, undefined, true),
-                    onDismiss: () => setDismissed(suggestion.id),
-                  }
-                : null
-            }
           />
           {importing && (
             <WaitBlock
@@ -459,89 +470,41 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
           {modelMsg && <p className="muted home-msg" role="status">{modelMsg}</p>}
           {msg && <p className="muted home-msg" role="status" style={{ whiteSpace: "pre-line" }}>{msg}</p>}
           {failMsg && <div className="banner banner-red home-msg" role="alert" style={{ whiteSpace: "pre-line" }}>{failMsg}</div>}
-          {/* 能力胶囊（第 47 批对照 Kimi 首页一行胶囊）：推荐 + 三条业务线 + 通用；下方列出该组场景（标题 + 得到什么），点一行打开开始面板 */}
-          <section className="home-scenes" aria-label="从业务场景开始" data-tour="scenarios">
-            <div className="scene-chips" role="tablist" aria-label="场景分组">
-              {HOME_TABS.map((t) => (
-                <button key={t} role="tab" aria-selected={line === t} className={`scene-chip${line === t ? " active" : ""}`} onClick={() => chooseLine(t)}>
-                  <span className="scene-chip-icon" aria-hidden="true">{tabIcon(t)}</span>
-                  {t === "recommended" || t === "general" ? TAB_LABELS[t] : LINE_LABELS[t]}
+          {starting?.quick && startPanel}
+          {/* 从这里开始（V55 06 §3）：最近用过的四个方法；其余都在“方法”页 */}
+          {!starting?.quick && (
+            <section className="home-starters" aria-label="从这里开始" data-tour="scenarios">
+              {starters.map((c) => (
+                <button key={c.id} type="button" className="scene-chip" title={sceneRowTitle(c)} aria-label={`${c.title}：给 ${c.gives}；得到 ${c.gets.join("、")}`} onClick={() => openCard(c)}>
+                  <span className="scene-chip-icon" aria-hidden="true">{scenarioIcon(c)}</span>
+                  {c.title}
                 </button>
               ))}
-              <button className="scene-chip scene-chip-more" onClick={() => nav("/methods")}>
+              <button type="button" className="btn-link" onClick={() => nav("/methods")}>
                 全部方法 →
               </button>
-            </div>
-            <div className="scene-list" role="tabpanel" aria-label={TAB_LABELS[line]}>
-              {shown.map((c) => (
-                <button key={c.id} className="scene-row" title={sceneRowTitle(c)} aria-label={`${c.title}：给 ${c.gives}；得到 ${c.gets.join("、")}`} onClick={() => openCard(c)}>
-                  <span className="scene-row-icon" aria-hidden="true">{scenarioIcon(c)}</span>
-                  <span className="scene-row-title">{c.title}</span>
-                  <span className="scene-row-gets">得到：{cardGets(c)}</span>
-                </button>
+            </section>
+          )}
+          {recentMatters.length > 0 && (
+            <p className="home-recent">
+              最近事项：
+              {recentMatters.map(([id, title], i) => (
+                <span key={id}>
+                  {i > 0 ? " · " : ""}
+                  <button type="button" className="btn-link" onClick={() => nav(`/matter/${id}`)}>
+                    {title}
+                  </button>
+                </span>
               ))}
-              {cards.length > CHIP_LIMIT && (
-                <button className="scene-row scene-row-more" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
-                  {moreOpen ? "收起" : `还有 ${cards.length - CHIP_LIMIT} 个场景`}
-                </button>
-              )}
-              {/* 即将推出（v9.4 第 20 批，S1 §5.1 第 4 条）：灰显、不能点，不挂到相近的方法上 */}
-              {line !== "general" && line !== "recommended" && COMING_SOON.some((x) => x.line === line) && (
-                <div className="coming-row muted" aria-label="即将推出">
-                  即将推出：{COMING_SOON.filter((x) => x.line === line).map((x) => x.title).join(" · ")}
-                </div>
-              )}
-            </div>
-          </section>
+            </p>
+          )}
         </div>
 
-        {/* 近期期限（v9.4 U1 #3）：“等你处理”在输入框上方提示条，“继续工作”在侧栏“任务”分组；没有期限时不显示 */}
-        {showToday && (
-          <section className="today today-single" aria-label="近期期限">
-            <div className="today-col">
-              <div className="today-h">近期期限</div>
-              {deadlinesFailed ? (
-                <p className="today-empty">
-                  期限暂时读不出来。<button className="btn-link" onClick={() => nav("/reminders")}>去期限提醒查看</button>
-                </p>
-              ) : deadlines.length === 0 ? (
-                <p className="today-empty">
-                  14 天内没有期限。<button className="btn-link" onClick={() => nav("/reminders")}>设期限</button>
-                </p>
-              ) : (
-                deadlines.slice(0, 3).map((d) => (
-                  <button key={d.reminder_id} className="today-row" onClick={() => nav(`/matter/${d.matter_id}`)} title={`${d.due_date} · ${d.matter_title}`}>
-                    <span className={`pill pill-${dueTone(d.due_date) === "red" ? "red" : dueTone(d.due_date) === "orange" ? "orange" : "gray"}`}>{dueText(d.due_date)}</span>
-                    <span className="today-text">{d.note || reminderKindLabel(d.kind)} · {d.matter_title}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </section>
-        )}
         {/* Kimi 首页页脚同位：一行灰字 */}
         {/* 第 66 批：去掉固定页脚（试用中 / 须复核 / 数据去向）。这些说明在开始面板右栏、成果复核与“设置 · 数据去向”里按场景出现 */}
       </div>
       {sheet && <RunSheet pending={sheet} onClose={() => setSheet(null)} />}
-      {starting && (
-        <ScenarioStart
-          // 换卡（例如“改用劳动仲裁应对”）时重新挂载，上一张卡填的字段不带过去
-          key={starting.card.id}
-          card={starting.card}
-          matter={matters.find((m) => m.matter_id === starting.matterId) ?? null}
-          matters={matters}
-          onMatterChange={switchStartMatter}
-          onNewMatter={() => setNewMatter(true)}
-          documentsFor={docsFor}
-          documents={docs}
-          policy={policy}
-          {...(starting.extra ? { initialExtra: starting.extra } : {})}
-          onImport={(f) => importFiles(f)}
-          onDocsChanged={() => starting.matterId && loadMatter(starting.matterId)}
-          onMatterUpdated={(m) => setMatters((ms) => ms.map((x) => (x.matter_id === m.matter_id ? { ...x, ...m } : x)))}
-          onClose={() => setStarting(null)}
-        />
-      )}
+      {starting && !starting.quick && startPanel}
       {/* 新建事项放在开始面板之后渲染：从面板里“新建事项”时盖在面板上面，建好后面板直接选中它 */}
       {newMatter && (
         <NewMatterDialog

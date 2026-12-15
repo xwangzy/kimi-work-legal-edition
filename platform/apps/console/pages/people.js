@@ -253,6 +253,12 @@ function draw(head, body, d, accs, reload, params) {
     const r = await confirmAction({ title: "全部退出登录", lead: h("p", {}, `${p.name ?? ""} 在 ${ws.length} 个工作空间里共 ${fmt.int(sessions.length)} 个登录`), consequences: ["网页与客户端的登录全部失效（约 15 秒内生效）；", "本人重新登录即可继续用；电脑上的资料保留。"], confirmLabel: "全部退出登录", run: async () => { let n = 0; for (const w of ws) n += Number((await api.post(`${api.A(w.aid)}/sessions/revoke`)).revoked) || 0; return { n }; } });
     if (r) (toast(`已退出 ${fmt.int(r.n)} 个登录`), reload());
   };
+  // V55 G0①：团队里没有另一位管理员时，由客服核验身份后重置（控制面有别的管理员会拒绝并写明找谁）
+  const adminWs = ws.find((w) => kindOf(w) === "team" && w.status !== "disabled" && w.role === "admin");
+  const resetMfa = async () => {
+    const r = await confirmAction({ title: `重置${p.name ?? ""}的两步验证`, danger: true, lead: h("p", {}, [p.name, p.phone_masked ?? a.email, adminWs.tenant_name].filter(Boolean).join(" · ")), consequences: ["先按核验流程确认是本人要求的；", "他的网页登录全部退出，下次登录要重新绑定手机，旧恢复码作废；", "团队的管理员会收到通知，操作记入审计。"], confirmLabel: "重置", run: () => api.post(`/v1/ops/accounts/${api.seg(adminWs.aid)}/reset-mfa`) });
+    if (r) (toast("已重置两步验证"), reload());
+  };
   const primary = locked
     ? btn("解锁…", () => enable(a, true), { kind: "primary", disabled: !canSupport(), title: canSupport() ? undefined : needs("account.support") })
     : btn(a.has_password === false ? "生成设置码…" : "生成重置码…", resetCode, { kind: "primary", disabled: !canSupport(), title: canSupport() ? undefined : needs("account.support") });
@@ -264,7 +270,7 @@ function draw(head, body, d, accs, reload, params) {
       pageHead(
         h("span", { class: "title-row" }, p.name || a.email || "用户", locked ? badge("已锁定", "warn") : null, ws.length && ws.every((w) => w.status === "disabled") ? badge("已停用", "neutral") : null),
         metaLine(p.phone_masked ?? "未绑定手机号", a.email, `${ws.length} 个工作空间`, `${CREATED_VIA[a.created_via] ?? "注册"}于 ${fmt.date(a.created_at)}`),
-        h("div", { class: "btn-row" }, primary, btn("全部退出登录…", signoutAll, { disabled: !canSupport() || !sessions.length, title: !canSupport() ? needs("account.support") : !sessions.length ? "没有登录会话" : undefined }), rowMenu([{ label: "复制用户编号", onClick: () => navigator.clipboard?.writeText(a.aid).then(() => toast("已复制"), () => toast(a.aid, "info")) }], { label: "更多", aria: "更多操作" })),
+        h("div", { class: "btn-row" }, primary, btn("全部退出登录…", signoutAll, { disabled: !canSupport() || !sessions.length, title: !canSupport() ? needs("account.support") : !sessions.length ? "没有登录会话" : undefined }), rowMenu([{ label: "复制用户编号", onClick: () => navigator.clipboard?.writeText(a.aid).then(() => toast("已复制"), () => toast(a.aid, "info")) }, adminWs && a.mfa_enrolled ? { label: "重置两步验证…", onClick: resetMfa, disabled: !canSupport(), title: canSupport() ? "团队里还有别的管理员时，应由他们重置" : needs("account.support") } : null], { label: "更多", aria: "更多操作" })),
       ),
       // 第 74 批（A9 §4.4）：四个关键数——能不能登录在第一格
       h(

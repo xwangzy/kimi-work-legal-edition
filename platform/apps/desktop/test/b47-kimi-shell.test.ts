@@ -67,25 +67,6 @@ test("额度提示条：本地开发与试用版（没有控制面）不提示�
   assert.equal(quotaMenuLine({ mode: "local_dev" }), null);
 });
 
-test("首页“推荐”：最近用过的场景在前（至多 3 个），其余按缺省组合补齐 6 个，不重复", async () => {
-  const { recommendedCards, RECOMMENDED_DEFAULT } = await import("../src/lib/recommend.ts");
-  const fresh = recommendedCards([]);
-  assert.deepEqual(
-    fresh.map((c) => c.id),
-    [...RECOMMENDED_DEFAULT],
-  );
-  const used = recommendedCards([
-    { scenario: "a1.agent_task", skill: "contract-review" },
-    { scenario: "s2.case_file", skill: null },
-    { scenario: "a1.agent_task", skill: "contract-review" },
-  ]);
-  assert.equal(used.length, 6);
-  assert.equal(new Set(used.map((c) => c.id)).size, 6, "不重复");
-  assert.ok(used.slice(0, 2).some((c) => c.skill === "contract-review"), "最近用过的在前");
-  // 自由描述的任务（没有方法）不匹配任何卡
-  assert.deepEqual(recommendedCards([{ scenario: "a1.agent_task", skill: null }]).map((c) => c.id), [...RECOMMENDED_DEFAULT]);
-});
-
 test("使用明细：中断未计入、失败未计入、估算标出；元单位（第 62 批）只写占本人额度的比例（控制面给 charge_ratio，客户端不折算金额）", async () => {
   const { recordChargeText } = await import("../src/lib/firm-usage.ts");
   const row = { at: "2026-11-19T10:00:00Z", kind: "task" as const, alias: "legal/k3", label: "K3", tokens_in: 1000, tokens_cached: 800, tokens_out: 200, charge: 1200, unit: "tokens" as const, value_cny: 0.01, outcome: "ok", partial: false, estimated: false };

@@ -168,7 +168,7 @@ export function TableReview({ matterId, docs, readOnly, onFill, onAsk, onExporte
       for (const c of chosen) await api.reminderCreate({ matter_id: matterId, kind: "contract", due_date: c.due, days_before: 30, remind_time: "09:00", audience: "me", note: `${c.filename.replace(/\.[^.]+$/, "")}${c.label}` });
       setCands(null);
       notifyDataChanged();
-      setMsg({ tone: "ok", text: `已设 ${chosen.length} 条到期提醒（提前 30 天），在“期限提醒”里可改。` });
+      setMsg({ tone: "ok", text: `已设 ${chosen.length} 条到期提醒（提前 30 天），在“期限”里可改。` });
     });
 
   return (

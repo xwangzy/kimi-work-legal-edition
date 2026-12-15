@@ -112,6 +112,7 @@ const call = async (who, method, path, body, token) => {
 const login = async (who, email, password) => {
   const r = await call(who, "POST", "/v1/auth/login", { email, password, client: { platform: "web" } });
   if (r.status !== 200) throw new Error(`${who} 登录失败 ${r.status} ${JSON.stringify(r.json)}`);
+  if (r.json.session?.restricted) throw new Error(`${who} 要两步验证：本脚本只对缺省（演练口径）的本机栈跑，请不要带 KWL_STACK_MFA=on 启动`);
   return r.json.session_token;
 };
 const reauth = (who, token, password) => call(who, "POST", "/v1/auth/reauth", { password }, token);

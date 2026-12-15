@@ -11,7 +11,6 @@ import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import type { FileBroker } from "@zr-legal/file-broker";
 import { argsHash, authorizeToolCall, type ManifestRegistry, type RunMode } from "@zr-legal/host-policy";
-import { SECONDARY_MODEL } from "./engine-config.ts";
 import { BUILTIN_TOOLS, CROSS_BOUNDARY, LOCKED_OFF_TOOLS, TOOL_ZONES, type ToolGrade } from "./tool-table.ts";
 
 export type DataLevel = "L0" | "L1" | "L2" | "L3a" | "L3b";
@@ -343,16 +342,20 @@ export class HostPolicy {
             return deny("bash_background_timeout_cap", spec.grade, "宿主策略拒绝：后台命令最长 60 分钟（timeout ≤ 3600）");
           }
         }
+        if ((req.toolName === "Agent" || req.toolName === "AgentSwarm") && ctx.budget.maxSubagents === 0) {
+          // V55 A3：本画像不派子任务。引擎配置里已不给这两个工具，这里是第二道；直接拒绝，不出“超预算”确认卡
+          return deny("subagents_off", spec.grade, "宿主策略拒绝：这个任务不派子任务，请自己完成；材料多时用 materials.digest 批量取要点");
+        }
         if ((req.toolName === "Agent" || req.toolName === "AgentSwarm") && (req.args as { fork?: unknown } | null)?.fork === true) {
-          // 分叉上下文的子 Agent 继承主 Agent 的模型并复制整段对话，绕过 [secondary_model].force（子 Agent 强制低价模型）：
+          // 分叉上下文的子 Agent 复制整段对话：
           // 引擎已由实验开关锁关（ZP-13），宿主策略独立拒绝（每处独立强制）
-          return deny("subagent_fork_disabled", spec.grade, "宿主策略拒绝：不支持分叉上下文的子任务（子任务一律使用独立上下文与低价模型）");
+          return deny("subagent_fork_disabled", spec.grade, "宿主策略拒绝：不支持分叉上下文的子任务（子任务一律使用独立上下文）");
         }
         if (req.toolName === "Agent" || req.toolName === "AgentSwarm") {
-          // 子任务一律低价模型（复核 B4-B06）：引擎的 [secondary_model].force 之外，宿主独立拒绝指定其他模型（每处独立强制，与 fork 同口径）
+          // 子任务不能另指模型（复核 B4-B06）：引擎的 [secondary_model].force 之外，宿主独立拒绝
           const model = (req.args as { model?: unknown } | null)?.model;
-          if (model !== undefined && model !== SECONDARY_MODEL) {
-            return deny("subagent_model_override_disabled", spec.grade, "宿主策略拒绝：子任务一律使用低价模型，不能另行指定模型");
+          if (model !== undefined) {
+            return deny("subagent_model_override_disabled", spec.grade, "宿主策略拒绝：子任务与主助手同一个模型，不能另行指定");
           }
         }
         // 子 Agent 预算按成员计（K7-4）：一次 AgentSwarm = items 与 resume_agent_ids 的成员总数；

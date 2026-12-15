@@ -59,7 +59,7 @@ before(async () => {
   });
   await new Promise<void>((r) => submail.listen(0, "127.0.0.1", () => r()));
   const submailBase = `http://127.0.0.1:${(submail.address() as AddressInfo).port}`;
-  cp = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_7501: ["sysadmin"] }), sms: { allowDryRun: false, base: submailBase, timeoutMs: 300 } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_7501: ["sysadmin"] }), sms: { allowDryRun: false, base: submailBase, timeoutMs: 300 } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });

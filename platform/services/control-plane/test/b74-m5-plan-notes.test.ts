@@ -40,7 +40,7 @@ const memStore = (): StateStore & { data: string | null } =>
 type CpMod = { createControlPlane: typeof createControlPlane; devControlPlaneKeys: typeof devControlPlaneKeys };
 async function boot(o: { store: StateStore; usageDir: string; log?: CpOpsAccessRecord[]; mod?: CpMod }) {
   const m = o.mod ?? { createControlPlane, devControlPlaneKeys };
-  const cp = m.createControlPlane({
+  const cp = m.createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: m.devControlPlaneKeys(),
     serviceSecret: SECRET,
     stateStore: o.store,
@@ -142,7 +142,7 @@ test("审计写不进去：这次不迁、不写迁移记录（下次启动再�
   st.catalog.plans.find((x: PlanSpec) => x.id === "standard").note = old("cny", "standard", 0);
   delete st.catalog.migrations.b74_plan_notes;
   store.data = JSON.stringify(st);
-  const cp = createControlPlane({
+  const cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off",
     keys: devControlPlaneKeys(),
     serviceSecret: SECRET,
     stateStore: store,

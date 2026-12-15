@@ -9,7 +9,7 @@
  */
 import * as api from "../api.js";
 import { checkRoutingKey, fingerprintText, keyHint, sealUpstreamKey } from "../seal-key.js";
-import { can, go, needs, pageHead, providerBadge } from "../domain.js";
+import { can, go, isMe, needs, pageHead, providerBadge } from "../domain.js";
 import { badge, btn, clear, confirmAction, dataTable, facts, field, fmt, h, icon, load, metaLine, mono, note, openDrawer, panel, readForm, tabBar, toast } from "../ui.js";
 
 const st = { tab: "providers", pTable: { sort: "id", asc: true }, mTable: { sort: "alias", asc: true } };
@@ -22,11 +22,12 @@ let keyCheck = null;
 const routingKeyStatus = () => keyCheck ?? Promise.resolve({ ok: false, reason: "还没读到路由：请刷新本页。" });
 
 export function render(page, r) {
-  if (r.params.tab === "providers" || r.params.tab === "models") st.tab = r.params.tab;
+  if (["providers", "models", "changes"].includes(r.params.tab)) st.tab = r.params.tab;
   const head = h("div");
   const box = h("div", { class: "stack" });
   page.append(head, box);
-  const reload = () => load(box, () => api.get("/v1/ops/routing"), (d) => draw(head, box, d, reload), "正在读取路由…");
+  // V55 G1a：待复核的变更一起读（旧控制面没有这个接口时照旧）
+  const reload = () => load(box, () => Promise.all([api.get("/v1/ops/routing"), api.get("/v1/ops/routing/changes").catch(() => null)]), ([d, c]) => draw(head, box, { ...d, review: c?.review ?? null, changes: c?.changes ?? null }, reload), "正在读取路由…");
   clear(head, pageHead("模型与路由", "客户端只认别名（legal/k3 主任务、legal/k2.6 子任务）；这里改“别名 → 上游与型号”。改动经签名订阅约 15 秒下发到全部网关。"));
   reload();
 }
@@ -49,15 +50,64 @@ function draw(head, box, d, reload) {
   );
   const tabs = h("div");
   const pane = h("div", { class: "stack" });
-  const drawTabs = () => clear(tabs, tabBar([{ id: "providers", label: "上游", count: d.providers?.length }, { id: "models", label: "模型别名", count: d.models?.length }], st.tab, (id) => ((st.tab = id), drawTabs(), drawPane())));
+  const drawTabs = () => clear(tabs, tabBar([{ id: "providers", label: "上游", count: d.providers?.length }, { id: "models", label: "模型别名", count: d.models?.length }, d.changes ? { id: "changes", label: "变更复核", count: pendingOf(d).length || undefined } : null].filter(Boolean), st.tab, (id) => ((st.tab = id), drawTabs(), drawPane())));
   const drawPane = () => {
     clear(pane);
-    if (st.tab === "models") paneModels(pane, d, reload);
+    if (st.tab === "changes" && d.changes) paneChanges(pane, d, reload);
+    else if (st.tab === "models") paneModels(pane, d, reload);
     else paneProviders(pane, d, reload);
   };
-  clear(box, warn, tabs, pane);
+  const wait = pendingOf(d);
+  clear(box, warn, wait.length ? h("div", { class: "banner info soft" }, icon("info"), h("span", { class: "spacer" }, h("b", {}, `${wait.length} 项变更待复核`), `：${wait.map((c) => c.label).join("、")}。复核通过前不生效。`), btn("去复核", () => ((st.tab = "changes"), drawTabs(), drawPane()), { size: "sm" })) : null, tabs, pane);
   drawTabs();
   drawPane();
+}
+
+// ─── 变更复核（V55 G1a：上游地址、密钥、模型目录要两个人办） ─────────────────────
+const pendingOf = (d) => (d.changes ?? []).filter((c) => c.status === "pending");
+/** 写操作的应答：要复核的回 pending（还没生效），提示语跟着变 */
+const saved = (r, text) => toast(r?.pending ? "已提交，等另一位有路由权限的同事复核后生效" : text, r?.pending ? "info" : "ok");
+const CHANGE = { pending: ["待复核", "warn"], applied: ["已生效", "ok"], rejected: ["未通过", "neutral"], withdrawn: ["已撤回", "neutral"], expired: ["已过期", "neutral"] };
+const FIELD = { label: "显示名", vendor: "厂商", base_url: "地址", enabled: "启用", key_sealed: "密钥", key_hint: "密钥尾号", max_concurrency: "并发上限", header_timeout_ms: "首包超时", idle_timeout_ms: "流式空闲超时", is_default: "默认别名", targets: "目标", allow_cross_vendor: "允许跨厂商切换", default_max_tokens: "缺省 max_tokens", description: "说明", sort: "排序", thinking: "深度思考", efforts: "档位", capabilities: "能力", scopes: "客户端入口", client_visible: "对客户端可见", max_context: "上下文窗口" };
+const showVal = (v) => (v === null || v === undefined || v === "" ? "—" : v === true ? "是" : v === false ? "否" : Array.isArray(v) ? (v.length && typeof v[0] === "object" ? v.map((t) => `${t.priority}. ${t.provider} → ${t.model}`).join("；") : v.join("、") || "—") : String(v));
+function diffTable(c) {
+  const keys = Object.keys(c.after ?? {}).filter((k) => JSON.stringify(c.after[k] ?? null) !== JSON.stringify(c.before?.[k] ?? null));
+  if (c.op === "delete") return h("p", {}, `删除${c.kind === "provider" ? "上游" : "别名"} ${c.target}`);
+  if (!keys.length) return h("p", { class: "muted" }, "没有差别");
+  return h("table", { class: "diff-table" }, h("thead", {}, h("tr", {}, h("th", {}, "项目"), h("th", {}, "原来"), h("th", {}, "改为"))), h("tbody", {}, keys.map((k) => h("tr", {}, h("th", {}, FIELD[k] ?? k), h("td", {}, showVal(c.before?.[k])), h("td", {}, showVal(c.after[k]))))));
+}
+function paneChanges(pane, d, reload) {
+  const decide = async (c, what) => {
+    const label = { approve: "通过", reject: "不通过", withdraw: "撤回" }[what];
+    const r = await confirmAction({
+      title: `${label}：${c.label}`,
+      danger: what !== "withdraw",
+      wide: true,
+      lead: h("div", { class: "stack-sm" }, h("p", { class: "muted" }, `${c.proposed_by_name} 于 ${fmt.full(c.proposed_at)} 提交`), what === "approve" ? diffTable(c) : null),
+      consequences: what === "approve" ? ["约 15 秒后下发到全部网关，正在用的客户立即按新设置走；", "改了服务地址、厂商、密钥或模型目录的，会通知各团队管理员。"] : ["这次变更作废，线上设置不变。"],
+      confirmLabel: label,
+      run: () => api.post(`/v1/ops/routing/changes/${api.seg(c.id)}/${what}`),
+    });
+    if (r) (toast({ approve: "已通过，正在下发", reject: "已退回", withdraw: "已撤回" }[what]), reload());
+  };
+  // append 会把 null 写成文字“null”：空的先去掉
+  pane.append(...[
+    note("改上游地址、密钥、模型目录，要由另一位有路由权限的同事复核；自己提交的不能自己复核。停用上游立即生效，不等复核。"),
+    d.review === "off" ? h("div", { class: "banner warn soft" }, "这是演练环境：已关闭双人复核，改动直接生效。") : null,
+    dataTable({
+      rows: d.changes ?? [],
+      state: { sort: "proposed_at", asc: false },
+      empty: "没有变更记录",
+      columns: [
+        { key: "label", label: "对象", render: (c) => h("div", { class: "cell-2" }, h("b", {}, c.label), h("small", {}, `${c.kind === "provider" ? "上游" : "模型别名"} ${c.target}`)) },
+        { key: "what", label: "改了什么", sortable: false, render: (c) => (c.op === "delete" ? "删除" : (c.what ?? []).join("、") || "—") },
+        { key: "proposed_by_name", label: "提交人" },
+        { key: "proposed_at", label: "提交于", render: (c) => h("span", { title: fmt.full(c.proposed_at) }, fmt.ago(c.proposed_at)) },
+        { key: "status", label: "状态", render: (c) => h("div", { class: "cell-2" }, badge(...(CHANGE[c.status] ?? [c.status, "neutral"])), c.decided_by_name ? h("small", {}, c.decided_by_name) : null) },
+        { key: "_act", label: "", sortable: false, class: "act", render: (c) => (c.status !== "pending" || !can("route.manage") ? null : isMe(c.proposed_by) ? btn("撤回", () => decide(c, "withdraw"), { size: "sm" }) : h("span", { class: "btn-row nowrap" }, btn("查看并通过…", () => decide(c, "approve"), { size: "sm", kind: "primary" }), btn("不通过", () => decide(c, "reject"), { size: "sm" }))) },
+      ],
+    }),
+  ].filter(Boolean));
 }
 
 // ─── 上游 ──────────────────────────────────────────────────────────
@@ -114,7 +164,7 @@ function paneProviders(pane, d, reload) {
                   confirmLabel: "删除上游",
                   run: () => api.del(`/v1/ops/routing/providers/${api.seg(p.id)}`),
                 });
-                if (ok) (toast("已删除上游"), reload());
+                if (ok) (saved(ok, "已删除上游"), reload());
               }, { size: "sm", kind: "danger", disabled: !can("route.manage"), title: needs("route.manage") }),
             ),
         },
@@ -199,7 +249,7 @@ async function editProvider(p, d, reload) {
     });
     keyInput.value = "";
     if (ok) {
-      toast(isNew ? "已登记上游" : "已保存上游");
+      saved(ok, isNew ? "已登记上游" : "已保存上游");
       dr.close();
       reload();
     }
@@ -303,7 +353,7 @@ function editModel(m, d, reload) {
       !isNew && !builtin
         ? btn("删除别名", async () => {
             const ok = await confirmAction({ title: `删除别名 ${m.alias}`, danger: true, consequences: ["约 15 秒后全部网关不再认这个别名：用它的请求返回“模型不可用”；", "历史账本行保留。"], typeToConfirm: m.alias, typeLabel: "再输入一次别名以确认：", confirmLabel: "删除别名", run: () => api.del(`/v1/ops/routing/models/${encodeURIComponent(m.alias)}`) });
-            if (ok) (toast("已删除别名"), dr.close(), reload());
+            if (ok) (saved(ok, "已删除别名"), dr.close(), reload());
           }, { kind: "danger", disabled: !can("route.manage"), title: needs("route.manage") })
         : h("span"),
       h("span", { class: "spacer" }),
@@ -352,7 +402,7 @@ function editModel(m, d, reload) {
       run: () => api.put(`/v1/ops/routing/models/${encodeURIComponent(alias)}`, { label: v.label, enabled: v.enabled, is_default: v.is_default, targets: ts, allow_cross_vendor: v.allow_cross_vendor, default_max_tokens: v.default_max_tokens ?? 8192, ...meta }),
     });
     if (ok) {
-      toast(isNew ? "已新增别名" : "已保存路由");
+      saved(ok, isNew ? "已新增别名" : "已保存路由");
       dr.close();
       reload();
     }

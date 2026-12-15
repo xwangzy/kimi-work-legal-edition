@@ -94,12 +94,13 @@ test("一、在本机改团队成员的角色（云端已接受）→ 本机已�
   assert.ok(jr, JSON.stringify(list.join_requests));
   assert.equal(jr.verified, false, "角色不一致仍不算核对通过（控制面不能悄悄改角色）");
   assert.deepEqual(jr.role_mismatch, { requested: "admin", local: "lawyer" }, "如实报两边的角色，界面据此不写“被改动过”");
-  assert.equal(jr.check_code, jb.check_code);
+  // V55 G0⑧：核对码不再给管理员界面，只能输入对方屏幕上的；核对方式必选
+  assert.equal(jr.check_code, null);
   assert.equal((await call(kb, "members.attention")).pending_joins, 1, "侧栏提醒照样计入（要管理员处理）");
   await assert.rejects(kb.invoke("members.approve", { join_request_id: jr.id }), (e: any) => e.code === "conflict" && /申请里的角色（管理员）与这台电脑记录的（律师）不一致/.test(e.message), "不带 accept_role 不批");
   await assert.rejects(kb.invoke("members.approve", { join_request_id: jr.id, accept_role: "lawyer" }), (e: any) => e.code === "conflict", "accept_role 与申请不一致不批");
   assert.equal(rowOf(cUid), "lawyer", "没批准前本机记录不动");
-  const ok = await call(kb, "members.approve", { join_request_id: jr.id, accept_role: "admin" });
+  const ok = await call(kb, "members.approve", { join_request_id: jr.id, accept_role: "admin", check_code: jb.check_code, verified_how: "phone" });
   assert.equal(ok.ok, true);
   assert.equal(rowOf(cUid), "firm_admin", "按申请的角色确认后，本机记录随之更正（他下一台电脑不再报不一致）");
   assert.ok(kb.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'member.device_approve_role_accepted'`), "按申请的角色确认记操作记录");
@@ -118,7 +119,7 @@ test("一、在本机改团队成员的角色（云端已接受）→ 本机已�
   const jr3 = (await call(kb, "members.list")).join_requests.find((x: any) => x.via === "account");
   assert.ok(jr3 && jr3.verified === true && !jr3.role_mismatch, JSON.stringify(jr3));
   cAcc.role = "assistant";
-  await assert.rejects(kb.invoke("members.approve", { join_request_id: jr3.id }), (e: any) => e.code === "conflict" && /角色在提交申请后改过：这份申请已失效/.test(e.message), "如实说明，不叫人重试");
+  await assert.rejects(kb.invoke("members.approve", { join_request_id: jr3.id, check_code: j3.check_code, verified_how: "phone" }), (e: any) => e.code === "conflict" && /角色在提交申请后改过：这份申请已失效/.test(e.message), "如实说明，不叫人重试");
   assert.ok(!(await call(kb, "members.list")).join_requests.some((x: any) => x.id === jr3.id), "刷新后不再列出");
   const r3 = await call(kc3, "onboarding.check");
   assert.equal(r3.last_check, "rejected", "那台电脑不再等");

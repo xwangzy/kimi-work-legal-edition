@@ -273,7 +273,7 @@ export const RELAY_PART_BLOB_BYTES = 1024 * 1024 * 1024;
 
 export function syncExport(
   deps: SyncDeps,
-  args: { shareDir: string; matterId?: string; medium?: "folder" | "relay"; partBytes?: number; partBlobBytes?: number; relayJoinedAt?: (matterId: string) => string | null; relayFullResend?: (matterId: string) => boolean },
+  args: { shareDir: string; matterId?: string; medium?: "folder" | "relay"; partBytes?: number; partBlobBytes?: number; relayJoinedAt?: (matterId: string) => string | null; relayFullResend?: (matterId: string) => boolean; skipMatter?: (matterId: string) => boolean },
 ): SyncExportResult {
   const relay = args.medium === "relay";
   const stateTable = relay ? "relay_export_state" : "sync_state";
@@ -310,6 +310,8 @@ export function syncExport(
       result.skippedPersonal.push(m.matter_id);
       continue;
     }
+    // V55 §8：本人在这个事项里只能看，中继不收本机的段——不出段，水位不动
+    if (args.skipMatter?.(m.matter_id)) continue;
     // 成员链（第 12 批）：没有起点的存量事项由锚定者锚定；有链的做自动处置（吊销标记、补轮换），告警随之重写
     const chainErr = prepareChain(deps, m.matter_id);
     if (chainErr) result.chainErrors.push(`${m.matter_id}：${chainErr}`);

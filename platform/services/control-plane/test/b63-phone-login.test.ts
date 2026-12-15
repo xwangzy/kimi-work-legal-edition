@@ -67,7 +67,7 @@ before(async () => {
   });
   await new Promise<void>((r) => submail.listen(0, "127.0.0.1", () => r()));
   submailBase = `http://127.0.0.1:${(submail.address() as AddressInfo).port}`;
-  cp = createControlPlane({ keys, auditLog, serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_6301: ["sysadmin"], op_6302: ["operator"], op_6303: ["support"] }), sms: { allowDryRun: false, base: submailBase, timeoutMs: 800 } });
+  cp = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, auditLog, serviceSecret: SECRET, now, stateStore: store, devStaff: devStaffOf({ op_6301: ["sysadmin"], op_6302: ["operator"], op_6303: ["support"] }), sms: { allowDryRun: false, base: submailBase, timeoutMs: 800 } });
   await new Promise<void>((r) => cp.server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(cp.server.address() as AddressInfo).port}`;
 });
@@ -321,7 +321,7 @@ test("重启读回：登录开关与模板、绑定的手机号、每日统计�
   tick(31_000); // 让 30 秒定时写盘把统计落盘（被拦下的请求不触发整份写盘）
   await smsPut({ ip_hourly_limit: 999 });
   const snap = saved.at(-1)!;
-  const c2 = createControlPlane({ keys, serviceSecret: SECRET, now, stateStore: { load: () => snap, save: () => {} }, devStaff: devStaffOf({ op_6301: ["sysadmin"] }), sms: { allowDryRun: false, base: submailBase } });
+  const c2 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, now, stateStore: { load: () => snap, save: () => {} }, devStaff: devStaffOf({ op_6301: ["sysadmin"] }), sms: { allowDryRun: false, base: submailBase } });
   await new Promise<void>((r) => c2.server.listen(0, "127.0.0.1", () => r()));
   const b2 = `http://127.0.0.1:${(c2.server.address() as AddressInfo).port}`;
   try {
@@ -340,7 +340,7 @@ test("重启读回：登录开关与模板、绑定的手机号、每日统计�
   delete old.sms.login_enabled;
   delete old.sms.projects.bind;
   delete old.sms_stats;
-  const c3 = createControlPlane({ keys, serviceSecret: SECRET, now, stateStore: { load: () => JSON.stringify(old), save: () => {} }, sms: { allowDryRun: false, base: submailBase } });
+  const c3 = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys, serviceSecret: SECRET, now, stateStore: { load: () => JSON.stringify(old), save: () => {} }, sms: { allowDryRun: false, base: submailBase } });
   await new Promise<void>((r) => c3.server.listen(0, "127.0.0.1", () => r()));
   const b3 = `http://127.0.0.1:${(c3.server.address() as AddressInfo).port}`;
   try {
@@ -362,7 +362,7 @@ test("安全审查：开着验证码登录时验证码强度不能调弱；dry-r
   assert.equal((await smsPut({ login_enabled: true })).json.error.code, "sms_login_too_weak", "调弱后不能再打开验证码登录");
   assert.equal((await smsPut({ code_length: 6, login_enabled: true })).status, 200);
   // dry-run（允许 dry-run 的部署，但没有放开全部回码）：注册码照常回，登录 / 找回 / 绑定不可用
-  const dev = createControlPlane({ keys: devControlPlaneKeys(), serviceSecret: SECRET, now, devStaff: devStaffOf({ op_6399: ["sysadmin"] }), sms: { allowDryRun: true, base: submailBase } });
+  const dev = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, now, devStaff: devStaffOf({ op_6399: ["sysadmin"] }), sms: { allowDryRun: true, base: submailBase } });
   await new Promise<void>((r) => dev.server.listen(0, "127.0.0.1", () => r()));
   const db = `http://127.0.0.1:${(dev.server.address() as AddressInfo).port}`;
   try {

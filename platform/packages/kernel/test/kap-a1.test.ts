@@ -347,26 +347,22 @@ test("追问补勾材料（V18 第 43 批续三）：上一轮只勾一份，追
   }
 });
 
-test("过程事件与流式回复（Kimi Code 增量核查 K7-P/K7-0）：运行中 runs.interactions 给出主 Agent 的工作清单、子任务状态与正在起草的文字（子任务的文字不进流式）；终态后不再返回；子任务起止进时间线", { timeout: 240_000 }, async () => {
+test("过程事件与流式回复（Kimi Code 增量核查 K7-P/K7-0）：运行中 runs.interactions 给出工作清单、进展通知与正在起草的文字；终态后不再返回；引擎里没有派子任务的工具（V55 A3）", { timeout: 240_000 }, async () => {
   const { inv } = tk;
   const { matter } = await inv("matters.create", { title: "kap 过程事件", stance: "原告", consent_status: "not_required" });
   type Msg = { role?: string; tool_call_id?: string; content?: unknown };
   const msgs = (body: Record<string, unknown>): Msg[] => (Array.isArray(body.messages) ? (body.messages as Msg[]) : []);
-  const subModels: string[] = [];
+  const toolNames = new Set<string>();
   const noteResults: string[] = [];
   cloud.model.script = (body) => {
     const first = JSON.stringify(msgs(body).find((m) => m.role === "user")?.content ?? "");
-    if (first.includes("KAPPROG-SUB")) {
-      subModels.push(String(body.model));
-      return { content: "KAPPROG-SUBANSWER 保密条款无异常" };
-    }
     if (!first.includes("KAPPROG")) return null;
+    for (const t of (body.tools ?? []) as { function?: { name?: string } }[]) toolNames.add(String(t.function?.name));
     const done = new Set(msgs(body).filter((m) => m.role === "tool").map((m) => m.tool_call_id));
     for (const m of msgs(body)) if (m.role === "tool" && m.tool_call_id === "note1" && noteResults.length === 0) noteResults.push(JSON.stringify(m.content ?? ""));
     if (!done.has("todo1")) return { toolCalls: [{ id: "todo1", name: "TodoList", args: { todos: [{ title: "读合同", status: "done" }, { title: "核对保密条款", status: "in_progress" }] } }] };
     // 进展通知（v9.2 第 5 批：嵌入声明界面能力 update_panel 后 NotifyUser 注册）
     if (!done.has("note1")) return { toolCalls: [{ id: "note1", name: "NotifyUser", args: { message: "KAPNOTE 已读完合同，正在核对保密条款" } }] };
-    if (!done.has("sub1")) return { toolCalls: [{ id: "sub1", name: "Agent", args: { description: "核对第七条", prompt: "KAPPROG-SUB 核对保密条款" } }] };
     if (!done.has("q1")) return { content: "KAPSTREAM-MAIN 正在汇总核对结果", toolCalls: [{ id: "q1", name: "AskUserQuestion", args: { questions: [{ question: "需要列出修改建议吗？", header: "范围", options: [{ label: "需要", description: "列出" }, { label: "不需要", description: "只给结论" }], multi_select: false }] } }] };
     return { content: "完成 KAPPROG-DONE" };
   };
@@ -393,17 +389,11 @@ test("过程事件与流式回复（Kimi Code 增量核查 K7-P/K7-0）：运行
     assert.ok(seen.progress.notes.some((n: any) => n.text.includes("KAPNOTE 已读完合同")), JSON.stringify(seen.progress.notes));
     assert.ok(noteResults.length > 0 && noteResults.every((t) => t.includes("Update shown to the user")), `NotifyUser 工具结果：${JSON.stringify(noteResults)}`);
     assert.deepEqual(seen.progress.todo, [{ title: "读合同", status: "done" }, { title: "核对保密条款", status: "in_progress" }]);
-    assert.equal(seen.progress.subagents.length, 1);
-    assert.equal(seen.progress.subagents[0].description, "核对第七条");
-    assert.equal(seen.progress.subagents[0].status, "done");
-    assert.match(seen.progress.subagents[0].summary ?? "", /KAPPROG-SUBANSWER/);
+    assert.equal(seen.progress.subagents.length, 0);
     assert.match(seen.live_text ?? "", /KAPSTREAM-MAIN/, "正在起草的文字是主 Agent 的");
-    assert.ok(!(seen.live_text ?? "").includes("KAPPROG-SUBANSWER"), "子任务的文字不进流式");
     const fin = await waitRun(inv, run.run_id, 150_000);
     assert.equal(fin.run.status, "succeeded", JSON.stringify(fin.events.map((e: any) => e.type)));
-    const sub = fin.events.filter((e: any) => e.type === "agent.subagent").map((e: any) => e.payload.event);
-    assert.deepEqual(sub, ["spawned", "done"], "子任务起止进时间线");
-    assert.ok(fin.events.filter((e: any) => e.type === "agent.subagent").every((e: any) => !JSON.stringify(e.payload).includes("核对第七条")), "时间线只记编号与状态，不记模型写的文字");
+    assert.equal(fin.events.some((e: any) => e.type === "agent.subagent"), false);
     const after = await inv("runs.interactions", { run_id: run.run_id }).catch(() => null);
     assert.ok(!after || (after.progress ?? null) === null, "终态后不再返回过程快照");
     // 复核 B4-B04：终态后内核内存里的过程快照与流式文字已清空（子任务结论摘要等不常驻内核进程）
@@ -412,8 +402,7 @@ test("过程事件与流式回复（Kimi Code 增量核查 K7-P/K7-0）：运行
     assert.ok(kept, "内核仍记得这个任务（用于事件续读）");
     assert.equal(kept.progress ?? null, null, "过程快照已清空");
     assert.equal(kept.liveText, undefined, "流式文字已清空");
-    // 子 Agent 强制低价模型（[secondary_model].force；Y3 N-7）：子任务的请求经网关时的模型与主 Agent 不同
-    assert.ok(subModels.length > 0 && subModels.every((m) => m !== "legal/k3"), `子任务模型：${JSON.stringify(subModels)}`);
+    assert.ok(toolNames.has("TodoList") && ![...toolNames].some((n) => /^Agent/.test(n)), JSON.stringify([...toolNames]));
   } finally {
     cloud.model.script = null;
   }

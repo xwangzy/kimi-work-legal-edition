@@ -57,6 +57,7 @@ const SKIP_REASONS: Record<string, string> = {
 /** 法律工具的中文名（律师层；原始工具名只在“处理细节”里出现）。 */
 const LEGAL_TOOL_LABELS: Record<string, string> = {
   "materials.read_excerpt": "阅读材料",
+  "materials.digest": "通读材料要点",
   "law.get_version": "查法条版本",
   "law.get_article": "查看条文原文",
   "law.search": "检索法规",

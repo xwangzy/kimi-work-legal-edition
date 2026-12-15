@@ -90,14 +90,14 @@ test("待填计数；当天时间写成“今天 00:58”", () => {
   assert.equal(whenText("11月9日 21:46"), "11月9日 21:46");
 });
 
-test("成果页接线：工作区两栏各自滚动；分段筛选；上下键换文件；搜索、筛选后选中跟着走；窄窗口仍直达复核页", () => {
+test("成果页接线：工作区两栏各自滚动；分段筛选；上下键换文件；搜索、筛选后选中跟着走；窄窗口直接打开文件", () => {
   const page = src("pages/Deliverables.tsx");
   assert.match(page, /<main className=\{`main dlws-main\$\{ws \? " is-ws" : ""\}`\}>/);
   assert.match(page, /const ws = wide && rows !== null && rows\.length > 0;/);
   assert.match(page, /<div className="dl-flow" role="tablist" aria-label="按复核流程筛选">/);
   assert.match(page, /onKeyDown=\{\(e\) => moveInList\(e, wide\)\}/);
   assert.match(page, /if \(selectedId && shownIds\.includes\(selectedId\)\) return;\s*setSelectedId\(firstShown\);/);
-  assert.match(page, /const open = \(r: any\) => \(wide \? setSelectedId\(r\.artifact_version_id\) : nav\(`\/review\/\$\{r\.artifact_version_id\}`\)\);/);
+  assert.match(page, /const open = \(r: any\) => \(wide \? setSelectedId\(r\.artifact_version_id\) : nav\(docHref\(r\.artifact_version_id, r\.filename\)\)\);/, "V55：Word 打开成果页，其余到成果详情页");
   // 第三轮（独立评审 #1、#6）：缺省“全部”，不再自动跳段；页首只有标题与搜索；分段之间没有流程箭头
   assert.match(page, /const \[filter, setFilter\] = useState<Filter>\("all"\);/);
   assert.doesNotMatch(page, /defaultFilter\(|touchedRef|className="dl-sub"|dl-flow-arrow/);
@@ -129,16 +129,16 @@ test("成果页接线：工作区两栏各自滚动；分段筛选；上下键�
 test("预览头：一个主操作（按状态），其余进图标与“更多”；版本切换是下拉；状态含义在悬停提示", () => {
   const p = src("components/DeliverablePreview.tsx");
   const primary = p.slice(p.indexOf("const primary ="), p.indexOf("const more:"));
-  assert.equal(primary.split('className="btn-primary').length - 1, 3, "草稿 / 待复核或退回 / 已签发各一个，任一时刻只渲染一个");
+  assert.equal(primary.split('className="btn-primary').length - 1, 5, "草稿（Word 是“打开修改”，其余“提交复核”）/ 待复核或退回 / 已签发（Word 是“导出对外版”，其余“下载”）各一个，任一时刻只渲染一个");
   assert.match(primary, /!isLatest \? \(\s*<button className="btn-ghost btn-sm" onClick=\{\(\) => setCur\(latest\)\}>/, "看旧版时不给黑色主按钮");
   // 与列表同一口径：过程文件、重新运行前的文件、已被取代的版本在预览里也不给“提交复核”（第三轮截图发现答复摘要给了黑色“提交复核”）
   assert.match(p, /const record = PROCESS_KINDS\.has\(cur\.kind\) \|\| isEarlierRun\(cur\) \|\| cur\.is_latest === false;/);
-  assert.match(primary, /\) : record \? null : st === "draft" \? \(/);
+  assert.match(primary, /\) : record \? null : docx && \(st === "draft" \|\| st === "rejected"\) \? \(/);
   assert.match(p, /<MenuButton label="更多操作"/);
   // 第三轮 #5：复核入口不藏进“更多”——待复核 / 退回主按钮是“去复核”；草稿旁露“复核页”，已签发露“签发记录”
   assert.match(primary, />去复核<\/button>/);
   assert.match(p, /\{st === "approved" \? "签发记录" : "复核页"\}/);
-  assert.match(p, /\.\.\.\(reviewShown \? \[\] : \[\{ label: "打开复核页"/);
+  assert.match(p, /: reviewShown \? \[\] : \[\{ label: "打开复核页"/);
   assert.match(p, /<MenuButton\s+label="切换版本"/);
   assert.doesNotMatch(p, /className="dlp-next"/, "不再有一整句状态说明");
   assert.match(p, /\{fills\} 处待填/);

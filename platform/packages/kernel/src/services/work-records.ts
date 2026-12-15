@@ -124,6 +124,26 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   },
   // 批准、退回、停用、设为必须：只有知识库负责人与批准人
   "library.decide": { roles: SIGN_ROLES, check: (b) => (!oneOf(b.action, ["approve", "reject", "retire"]) ? "action" : !str(b.submission, 80) ? "submission" : typeof b.must !== "boolean" ? "must" : optStr(b.note, 500) ? null : "note") },
+  // ── 分析台（V55 恢复范围第 2 项）：案件类型与开关、材料要点、证据、要件、事实状态、风险评估
+  "case.set": { roles: WRITE_ROLES, check: (b) => (!optStr(b.case_type, 20) ? "case_type" : b.read_ahead === null || typeof b.read_ahead === "boolean" ? null : "read_ahead") },
+  "digest.set": {
+    roles: WRITE_ROLES,
+    check: (b) =>
+      !str(b.doc_type, 40) || !str(b.gist, 2000, 0) ? "gist" : !Array.isArray(b.points) || b.points.length > 60 || !b.points.every((p: any) => str(p?.text, 2000) && optStr(p?.quote, 2000) && typeof p?.located === "boolean" && optStr(p?.on, 10)) ? "points" : !strs(b.unclear, 20, 2000) ? "unclear" : !optStr(b.purpose, 2000) || !optStr(b.form, 2000) || !oneOf(b.original, ["original", "copy", "unknown"]) || !oneOf(b.nature, ["first", "derived", "unknown"]) || !oneOf(b.link, ["direct", "indirect", "unknown"]) || !Number.isSafeInteger(b.read_chars) || !Number.isSafeInteger(b.total_chars) ? "fields" : null,
+  },
+  "evidence.set": {
+    roles: WRITE_ROLES,
+    check: (b) =>
+      !oneOf(b.party, ["ours", "theirs", "court", "unset"]) || typeof b.listed !== "boolean" ? "party" : !optStr(b.purpose, 500) || !optStr(b.form, 300) || !oneOf(b.original, ["original", "copy", "unknown"]) || !oneOf(b.nature, ["first", "derived", "unknown"]) || !oneOf(b.link, ["direct", "indirect", "unknown"]) ? "fields" : ["authenticity", "legality", "relevance", "purpose"].every((k) => oneOf(b.cross?.[k]?.choice, ["accept", "dispute", "unset"]) && optStr(b.cross[k].note, 1000)) ? null : "cross",
+  },
+  "element.set": {
+    roles: WRITE_ROLES,
+    check: (b) =>
+      !str(b.issue_id, 80) || !str(b.text, 500) || !Number.isSafeInteger(b.order) ? "text" : !oneOf(b.burden, ["us", "them", "unset"]) || !oneOf(b.state, ["in_hand", "contested", "weak", "none", "exempt"]) ? "state" : !strs(b.evidence, 40, 80) ? "evidence" : !optStr(b.burden_note, 300) || !optStr(b.basis, 300) || !optStr(b.usual, 300) || !optStr(b.gap, 500) || typeof b.ai !== "boolean" ? "fields" : b.state === "exempt" && !str(b.gap, 500) ? "gap" : null,
+  },
+  "element.remove": { roles: WRITE_ROLES, check: (b) => (optStr(b.reason, 500) ? null : "reason") },
+  "fact.attr": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.stance, ["admitted", "denied", "silent", "theirs", "pending", "exempt"]) ? "stance" : !optStr(b.why, 300) || !(b.ours === null || oneOf(b.ours, ["accept", "dispute"])) || typeof b.client !== "boolean" || !strs(b.issues, 20, 80) || typeof b.ai !== "boolean" ? "fields" : null) },
+  "risk.set": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.level, ["favorable", "uncertain", "unfavorable"]) ? "level" : !str(b.why, 1000) || !strs(b.factors, 3, 200) || typeof b.confirmed !== "boolean" || typeof b.ai !== "boolean" || !optStr(b.client_text, 1500) ? "fields" : b.confirmed && !b.client_text ? "client_text" : null) },
   // ── 对外版导出：记下基准与两种形态，供“与上次导出的对外版比较”
   "export.external": { roles: WRITE_ROLES, check: (b) => (!str(b.sha256, 64) || !oneOf(b.form, ["clean", "redline"]) || !str(b.filename, 300) || !optStr(b.baseline, 80) ? "fields" : null) },
 };

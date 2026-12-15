@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { DomainError } from "@zr-legal/domain";
 import type { InvokeCtx } from "../registry.ts";
 import type { KernelDb } from "../../db.ts";
+import { digestForAgent, type Reader } from "../../services/analysis.ts";
 import { artOf, setDraftRefs, type PageDeps } from "../../services/doc-page.ts";
 import { applyMarksToSections, forAgent, PLACEHOLDER_RE, submitIssues, type SubmitInput } from "../../services/issues.ts";
 import { docTypeOf } from "../../services/delivery-checks.ts";
@@ -13,6 +14,8 @@ import { listIssues } from "../../services/matter-record.ts";
 
 export interface WorkDeps extends PageDeps {
   materialText: (matterId: string, documentVersionId: string) => string | null;
+  /** V55：后台读材料的排队（与分析台共用）；单独用例不给 */
+  reader?: Reader | undefined;
 }
 
 function need(ctx: InvokeCtx): { deps: WorkDeps; matterId: string; userId: string } {
@@ -34,6 +37,38 @@ export function issuesSubmit(ctx: InvokeCtx, p: SubmitInput) {
 export function issuesGet(ctx: InvokeCtx) {
   const { deps, matterId } = need(ctx);
   return forAgent(deps, matterId);
+}
+
+/** 一次等多久就先交回已读完的（引擎对单次工具调用的上限是 60 秒）。 */
+const DIGEST_WAIT_MS = 45_000;
+const DIGEST_MAX = 40;
+/**
+ * materials.digest：逐份材料的要点（带原文摘句）。没读过的由内核在后台逐份读（有界映射，不派子任务），
+ * 到时间先把读完的交回，其余写在 pending 里，助手再调一次即可。
+ */
+export async function materialsDigest(ctx: InvokeCtx, p: { document_version_ids: string[] }, inScope: (documentVersionId: string) => void) {
+  const { deps, matterId, userId } = need(ctx);
+  if (!deps.reader) throw new DomainError("provider_unavailable", "这台电脑上不能批量读材料：用 materials.read_excerpt 逐份读", 503);
+  const ids = [...new Set(p.document_version_ids.map(String))].slice(0, DIGEST_MAX);
+  for (const id of ids) {
+    if (!ctx.db.get(`SELECT 1 AS x FROM document_versions WHERE document_version_id = ? AND matter_id = ? AND quarantined_at IS NULL`, [id, matterId])) throw new DomainError("not_found", "找不到材料：编号以 materials.list 为准", 404);
+    inScope(id);
+  }
+  const retry = ids.filter((id) => !digestForAgent(deps, matterId, id));
+  const done = deps.reader.start({ matterId, userId, tenantId: deps.tenantId }, retry, true);
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([done, new Promise((r) => (timer = setTimeout(r, DIGEST_WAIT_MS)))]);
+  clearTimeout(timer);
+  const digests = ids.map((id) => digestForAgent(deps, matterId, id)).filter((x) => x !== null);
+  const s = deps.reader.status(matterId);
+  const pending = ids.filter((id) => s.reading.includes(id));
+  const failed = ids.filter((id) => !pending.includes(id) && s.failed[id] && !digestForAgent(deps, matterId, id)).map((id) => ({ document_version_id: id, reason: s.failed[id] }));
+  return {
+    digests,
+    ...(pending.length > 0 ? { pending, note: `还有 ${pending.length} 份正在读：把 pending 里的编号再调一次 materials.digest 取结果，不要自己派子任务` } : {}),
+    ...(failed.length > 0 ? { failed, failed_note: "这几份没读成：用 materials.read_excerpt 直接读原文" } : {}),
+    usage: "要点是线索，不是原文：写进文书、交给律师的日期、金额、引文，先用 materials.read_excerpt 对照原文；标 unverified 的摘句在原文里没找到，不能引用。",
+  };
 }
 
 const RESPONSE_DOCS = new Set(["answer", "statement", "cross_exam"]);

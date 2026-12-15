@@ -6,7 +6,7 @@
  * 产出文件只存在这台电脑上（加密存储）；保存到本机后可直接用 Office / WPS 打开。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, KernelError, onKernelEvent, type OfficeFile, type OfficeJob, type OfficeMode, type OfficeStaged, type OfficeTurn } from "../api.ts";
+import { api, KernelError, onKernelEvent, type OfficeAccess, type OfficeFile, type OfficeJob, type OfficeMode, type OfficeStaged, type OfficeTurn } from "../api.ts";
 import { nav } from "../App.tsx";
 import { Icon } from "../components/Icons.tsx";
 import { ComposerFrame, SendButton, sendOnEnter } from "../components/ComposerFrame.tsx";
@@ -94,10 +94,29 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
   const [err, setErr] = useState<ErrView | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [access, setAccess] = useState<{ a: OfficeAccess; version: string } | null>(null);
+  const [notice, setNotice] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
-    api.officeList().then((r) => setConfigured(r.configured)).catch(() => setConfigured(false));
+    api
+      .officeList()
+      .then((r) => {
+        setConfigured(r.configured);
+        setAccess({ a: r.access, version: r.notice_version });
+        setNotice(r.configured && r.access.state === "needs_notice");
+      })
+      .catch(() => setConfigured(false));
   }, []);
+  const ackNotice = async () => {
+    try {
+      await api.officeAckNotice(access!.version);
+      setAccess({ a: { state: "open" }, version: access!.version });
+      setNotice(false);
+    } catch (e) {
+      setNotice(false);
+      setErr(errView(e));
+    }
+  };
   useEffect(() => {
     inputRef.current?.focus();
   }, [mode]);
@@ -121,6 +140,8 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
     }
   };
 
+  if (configured && access?.a.state === "closed") return <OfficeClosed reason={access.a.reason} />;
+  const needsNotice = access?.a.state === "needs_notice";
   return (
     <div className="chat chat-blank office">
       <main className="chat-main">
@@ -136,6 +157,12 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
               ))}
             </div>
           </div>
+          {needsNotice && !notice && (
+            <div className="banner banner-orange">
+              第一次使用前要先看过告知。
+              <button type="button" className="btn-link" onClick={() => setNotice(true)}>看告知</button>
+            </div>
+          )}
           {configured === false && <div className="banner banner-orange">这台电脑还没有启用通用办公（需要连上本所的云端服务）。</div>}
           {err && <ErrBanner err={err} />}
         </div>
@@ -148,7 +175,7 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
             setStaged={setStaged}
             placeholder={info.placeholder}
             busy={busy}
-            disabled={configured === false}
+            disabled={configured === false || needsNotice}
             onSubmit={() => void submit()}
             onError={setErr}
           />
@@ -176,6 +203,7 @@ function OfficeNew({ mode }: { mode: OfficeMode }) {
           </div>
         </div>
       </main>
+      {notice && <OfficeNotice onOk={() => void ackNotice()} onCancel={() => setNotice(false)} />}
       {confirm && <OfficeConfirm mode={mode} prompt={text.trim()} staged={staged} turn={1} onOk={() => void go()} onCancel={() => setConfirm(false)} />}
     </div>
   );
@@ -221,7 +249,7 @@ function OfficeComposer(p: {
     <ComposerFrame
       className="chat-composer office-composer"
       left={
-        <button type="button" className="office-attach" onClick={() => void attach()} disabled={p.busy || picking || p.disabled} title="附上本机文件（Word、Excel、PPT、PDF、文本、图片；每个不超过 20 MB）">
+        <button type="button" className="office-attach" onClick={() => void attach()} disabled={p.busy || picking || p.disabled} title="附上本机文件（Word、Excel、PPT、PDF、文本；每个不超过 20 MB）。暂不支持图片附件：图片里的当事人信息核对不了">
           <Icon.attach />
           {picking ? "正在核对…" : "附件"}
         </button>
@@ -231,7 +259,7 @@ function OfficeComposer(p: {
       {p.staged.length > 0 && (
         <div className="office-staged">
           {p.staged.map((s) => (
-            <span key={s.stage_id} className={`office-att${s.checked === "image" ? " office-att-image" : ""}`} title={s.checked === "image" ? "图片内容本机无法核对：请自己确认不含当事人信息" : "本机已核对：未发现当事人与个人标识"}>
+            <span key={s.stage_id} className={`office-att${uncheckedText(s) ? " office-att-image" : ""}`} title={uncheckedText(s) ?? "本机已核对：未发现当事人与个人标识"}>
               <Icon.file />
               <span className="office-att-name">{s.name}</span>
               <span className="office-att-size">{fmtSize(s.size)}</span>
@@ -251,11 +279,50 @@ function OfficeComposer(p: {
   );
 }
 
+/** 附件里本机核对不了的地方（嵌着的图片、没认出文字的页）；都核对过时为 null。 */
+function uncheckedText(s: OfficeStaged): string | null {
+  const parts = [s.unchecked.images > 0 ? `${s.unchecked.images} 张图片` : null, s.unchecked.pages > 0 ? `${s.unchecked.pages} 页没认出文字` : null].filter(Boolean);
+  return parts.length > 0 ? `文字已核对；${parts.join("、")}，这些地方核对不了` : null;
+}
+
+/** 团队、律所没给开通：入口留着，点开说清楚。 */
+function OfficeClosed({ reason }: { reason: "not_opened" | "unknown" }) {
+  return (
+    <div className="chat chat-blank office">
+      <main className="chat-main">
+        <div className="chat-empty office-empty">
+          <h2>通用办公</h2>
+          <p className="muted office-lead">{reason === "unknown" ? "还没有取到本所的设置，不能确定你能不能用。连上网络后再打开这一页。" : "本所尚未给你开通通用办公，请联系管理员按人开通。"}</p>
+          <p className="muted office-lead">通用办公会把你写的要求和附件原样发给云端，不换成代号，所以由本所决定谁可以用。涉及案件的文书请在事项里做。</p>
+          <button type="button" className="btn-primary" onClick={() => nav("/")}>回首页</button>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/** 个人第一次用：讲清三件事，确认一次。 */
+function OfficeNotice({ onOk, onCancel }: { onOk: () => void; onCancel: () => void }) {
+  return (
+    <Modal title="第一次用通用办公" onClose={onCancel}>
+      <ul className="ai-notice-points">
+        <li><span className="ai-notice-ico" aria-hidden="true"><Icon.eye /></span><span><b>原样发出，不换成代号</b>你写的要求和附的文件会原样经中软云端发给月之暗面托管的办公智能体，姓名、证件号不会替换。</span></li>
+        <li><span className="ai-notice-ico" aria-hidden="true"><Icon.shield /></span><span><b>本机只拦得住认得的</b>发出前会核对你事项里的当事人和证件号、电话等；别的委托人、同事事项里的名字，以及文件里的图片，核对不了。</span></li>
+        <li><span className="ai-notice-ico" aria-hidden="true"><Icon.clock /></span><span><b>对方留多久，还没有书面答复</b>云端会话在你结束任务或闲置 2 小时后删除；月之暗面一侧的留存，我们还没有拿到书面确认。</span></li>
+      </ul>
+      <div className="modal-actions">
+        <button className="btn-ghost" onClick={onCancel}>先不用</button>
+        <button className="btn-primary" autoFocus onClick={onOk}>知道了，不写案件信息</button>
+      </div>
+    </Modal>
+  );
+}
+
 // ─── 确认卡 ───
 
 function OfficeConfirm({ mode, prompt, staged, turn, onOk, onCancel }: { mode: OfficeMode; prompt: string; staged: OfficeStaged[]; turn: number; onOk: () => void; onCancel: () => void }) {
   const info = OFFICE_MODE_INFO[mode];
-  const images = staged.filter((s) => s.checked === "image");
+  const partly = staged.some((s) => uncheckedText(s) !== null);
   return (
     <Modal title={turn > 1 ? `发出第 ${turn} 轮修改` : `发出${info.label}任务`} onClose={onCancel}>
       <div className="office-confirm">
@@ -267,7 +334,7 @@ function OfficeConfirm({ mode, prompt, staged, turn, onOk, onCancel }: { mode: O
               <ul className="office-confirm-files">
                 {staged.map((s) => (
                   <li key={s.stage_id}>
-                    {s.name} · {fmtSize(s.size)} · {s.checked === "image" ? "图片（内容本机无法核对）" : "本机已核对"}
+                    {s.name} · {fmtSize(s.size)} · {uncheckedText(s) ?? "本机已核对"}
                   </li>
                 ))}
               </ul>
@@ -282,7 +349,7 @@ function OfficeConfirm({ mode, prompt, staged, turn, onOk, onCancel }: { mode: O
           <dt>用时与额度</dt>
           <dd>{info.time}，可以离开这页；按实际用量计入本月额度。</dd>
         </dl>
-        {images.length > 0 && <p className="office-confirm-warn">图片内容本机无法核对：请确认其中不含当事人姓名、证件号等信息。</p>}
+        {partly && <p className="office-confirm-warn">附件里有本机核对不了的地方：请打开看过，确认没有当事人姓名、证件号等信息再发出。</p>}
         <div className="modal-actions">
           <button className="btn-ghost" onClick={onCancel}>再改改</button>
           <button className="btn-primary" autoFocus onClick={onOk}>发出</button>
@@ -570,6 +637,9 @@ function FileCard({ jobId, turn, file, on, onOpen }: { jobId: string; turn: Offi
   );
 }
 
+/** 存到本机的默认文件名：PDF、图片、CSV 加不了看得见的标识，写在文件名上（Word、Excel、PPT 的标识在文件里）。 */
+export const internalName = (path: string): string => (/\.(?:docx|xlsx|pptx|md|txt|html?)$/i.test(path) ? path : path.replace(/(\.[A-Za-z0-9]{1,8})?$/, (ext) => `（AI 辅助·内部稿）${ext}`));
+
 /** 右侧查看栏：PPT 逐页预览、Word / Excel 版式预览、图片原图；保存到本机后可用 Office / WPS 打开。 */
 function OfficeViewer({ jobId, turn, file, onClose }: { jobId: string; turn: OfficeTurn; file: OfficeFile; onClose: () => void }) {
   const ext = extOf(file.path);
@@ -598,7 +668,7 @@ function OfficeViewer({ jobId, turn, file, onClose }: { jobId: string; turn: Off
     setSaving(true);
     setNote(null);
     try {
-      const r = await api.officeSave(jobId, turn.turn, file.path, file.path);
+      const r = await api.officeSave(jobId, turn.turn, file.path, internalName(file.path));
       if (r) setNote({ text: r.opened ? `已保存为“${r.name}”，并已打开` : `已保存为“${r.name}”` });
     } catch (e) {
       setNote({ text: e instanceof Error ? e.message : String(e), err: true });

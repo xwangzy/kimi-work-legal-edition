@@ -12,6 +12,7 @@
  * （所有成员：团队名称、我的角色、名额与用量、团队共享、离所交接、退出团队；管理员另有成员、邀请、电脑待确认、新电脑策略），
  * “管理”只留团队策略、操作记录、技术支持、代号准确度（管理员与合伙人）。
  */
+import { PersonalFlow } from "../components/DataFlow.tsx";
 import { ConfirmButton } from "../components/ConfirmButton.tsx";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import "../styles-dataflow.css";
@@ -522,6 +523,7 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
       </section>
 
       <div className="dfx-folds">
+        <PersonalFlow />
         <details className="dfx-fold">
           <summary>
             <span className="dfx-fold-title">发出前替换了什么</span>
