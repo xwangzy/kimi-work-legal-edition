@@ -136,6 +136,7 @@ import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.
 import { createMatterFolderApi, folderViewOf, materialSnippets, searchMaterials } from "../services/matter-folder.ts";
 import { inboxDrafts, markSeen } from "../services/home-inbox.ts";
 import { expectedMinutes, intentMessages, pickedOption, sanitizeOptions } from "../services/intent.ts";
+import { noteFactChange } from "../services/stale-basis.ts";
 import { createDocPageApi, type DocPageApiDeps } from "../services/doc-page-api.ts";
 import { confirmationError, createFirmGovernanceApi, enqueueRemovals, gateOf, relayRemovalOf, removalEventsOf } from "../services/firm-governance-api.ts";
 import { escrowNotSettled, escrowSettled, type EscrowService } from "../services/escrow.ts";
@@ -5021,7 +5022,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "facts.decide": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterWriter(db, matter.matter_id, id);
-      const fact = decideFact(db, matter.matter_id, id.userId, { fact_id: p?.fact_id, decision: p?.decision, statement: p?.statement });
+      const was = db.get<{ statement: string; status: string }>(`SELECT statement, status FROM matter_facts WHERE fact_id = ? AND matter_id = ?`, [String(p?.fact_id ?? ""), matter.matter_id]);
+      const fact = db.tx(() => {
+        const f = decideFact(db, matter.matter_id, id.userId, { fact_id: p?.fact_id, decision: p?.decision, statement: p?.statement });
+        // V55 06 §5.2：留下改之前的写法，稿子里还照旧写着的段落据此标“依据已变”
+        if (was && (f.status === "rejected" ? was.status !== "rejected" : f.statement !== was.statement)) noteFactChange(pageDeps(id), { matterId: matter.matter_id, userId: id.userId, factId: f.fact_id, was: was.statement, now: f.status === "rejected" ? null : f.statement });
+        return f;
+      });
       // 第 74 批（D9）：团队共享事项里确认 / 驳回的事实照常经同步发给同事（经同步收下的同一行原本不再发出）
       markFactWrite(db, matter.matter_id, fact.fact_id);
       audit(db, id, "fact.decided", "fact", fact.fact_id, sha256Hex(JSON.stringify({ status: fact.status })), keyctx);

@@ -4,9 +4,10 @@
  */
 import { createHash } from "node:crypto";
 import { DomainError, validation } from "@zr-legal/domain";
+import { ackStale, staleBasis } from "./stale-basis.ts";
 import type { Identity } from "../identity.ts";
 import { addRequest, applyOps, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, editingNow, lineageVersions, listRequests, noteViewed, pageView, parseManifest, pendingChanges, load, resolve, setRequestStatus, versionDiff, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
-import { enqueueEdits, stopEditRun, useSuggestion, type EditRunDeps } from "./edit-run.ts";
+import { dequeueEdit, enqueueEdits, stopEditRun, useSuggestion, type EditRunDeps } from "./edit-run.ts";
 import { releaseHeld, REQUEST_STATUSES, writeRecord, type RequestStatus } from "./work-records.ts";
 
 type Handler = (p: any, id: Identity) => unknown;
@@ -66,6 +67,8 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
   const page = (a: ArtRow, id: Identity): Record<string, unknown> => {
     const deps = d.depsOf(id);
     const v = pageView(deps, a, id.userId) as any;
+    const stale = staleBasis(deps, a, v.blocks);
+    if (stale.size > 0) v.blocks = v.blocks.map((b: any) => (stale.has(b.key) ? { ...b, stale: stale.get(b.key) } : b));
     const all = lineageVersions(deps, a);
     // 合并过的两版都进了新版本，只有整版取舍落选的才标“未采用”
     const over = new Set(all.flatMap((x) => ((man) => (man.saved_by === "draft.choose" ? (man.draft?.over ?? []) : []))(parseManifest({ manifest: x.manifest }))));
@@ -242,6 +245,21 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
     "requests.stop": (p, id) => {
       const a = writable(p, id);
       return { stopped: stopEditRun(a.artifact_version_id, id.userId) };
+    },
+
+    "requests.unqueue": (p, id) => {
+      const a = writable(p, id);
+      return { removed: dequeueEdit(d.depsOf(id), a.artifact_version_id, id.userId, String(p?.request_id ?? "")) };
+    },
+    /** “依据已变”的一段，律师看过决定照现在的写法留着。 */
+    "drafts.stale_ack": (p, id) => {
+      const a = writable(p, id);
+      const deps = d.depsOf(id);
+      const key = String(p?.block ?? "");
+      const x = (page(a, id) as { blocks: { key: string; stale?: { state: string } }[] }).blocks.find((b) => b.key === key)?.stale;
+      if (!x || x.state !== p?.state) throw new DomainError("stale_change", "依据又变了一次，请看最新的说明", 409);
+      deps.db.tx(() => ackStale(deps, a, id.userId, key, x.state));
+      return { page: page(a, id) };
     },
 
     "suggestions.use": (p, id) => {

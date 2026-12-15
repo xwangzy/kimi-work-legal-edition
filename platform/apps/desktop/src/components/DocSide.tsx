@@ -23,6 +23,9 @@ export interface SideActs {
   openVersion: (id: string) => void;
   compare: (from: string, to: string) => void;
   issues: () => void;
+  unqueue: (id: string) => void;
+  /** 依据已变：照新依据让 AI 重写这一段 / 照现在的留着 */
+  stale: (key: string, rewrite: boolean) => void;
 }
 
 export interface SideProps {
@@ -45,13 +48,14 @@ export interface SideProps {
 export function DocSide(p: SideProps): ReactNode {
   const { page } = p;
   const unresolved = p.items.length;
+  const moved = page.blocks.filter((b) => b.stale).length;
   return (
     <aside className="doc-side" aria-label="修改、依据与版本">
       <div className="tabs tabs-line doc-tabs" role="tablist">
         {(
           [
             ["todo", `修改与意见${unresolved > 0 ? ` ${unresolved}` : ""}`],
-            ["basis", "依据"],
+            ["basis", `依据${moved > 0 ? ` ${moved} 处已变` : ""}`],
             ["versions", "版本"],
           ] as [SideTab, string][]
         ).map(([k, l]) => (
@@ -312,6 +316,13 @@ const RequestCard = memo(function RequestCard(p: { r: DocRequest; on: boolean; p
       <p className="doc-card-text">{r.text}</p>
       {r.note && <p className={`doc-card-sub${!closed && /^没有改成|^已停止/.test(r.note) ? " warn" : ""}`}>{r.note}</p>}
       {r.status === "pending_adoption" && <p className="doc-card-sub">{page.team ? "采纳之后同事才看得到，也才能让 AI 按它改。" : "采纳之后才能让 AI 按它改。"}</p>}
+      {p.write && now === "排队中" && (
+        <div className="doc-card-acts" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="btn-link" onClick={() => acts.unqueue(r.request_id)}>
+            先不改这条
+          </button>
+        </div>
+      )}
       {p.write && !now && (
         <div className="doc-card-acts" onClick={(e) => e.stopPropagation()}>
           {r.status === "pending_adoption" && (
@@ -353,16 +364,58 @@ const RequestCard = memo(function RequestCard(p: { r: DocRequest; on: boolean; p
   );
 });
 
+/** 依据已变的段落（06 §5.2）：哪条变了、照新的重写还是照现在的留着。 */
+function StaleList({ page, acts }: { page: DocPage; acts: SideActs }): ReactNode {
+  const list = page.blocks.filter((b) => b.stale);
+  if (list.length === 0) return null;
+  const write = page.can_write && page.editable;
+  return (
+    <section>
+      <h2 className="doc-h">
+        依据已变 <span>{list.length}</span>
+      </h2>
+      {list.map((b) => (
+        <div key={b.key} className="doc-card">
+          <div className="doc-card-head">
+            <button type="button" className="doc-h-go" onClick={() => acts.goto(b.key, false)}>
+              {b.no !== null ? `第 ${b.no} 段` : "这一段"}
+            </button>
+          </div>
+          {b.stale!.reasons.map((r, i) => (
+            <p key={i} className="doc-card-text">
+              {r}
+            </p>
+          ))}
+          {write && (
+            <div className="doc-card-acts">
+              {!page.ai_block && (
+                <button type="button" className="btn-ghost btn-sm" onClick={() => acts.stale(b.key, true)}>
+                  按新依据重写这段
+                </button>
+              )}
+              <button type="button" className="btn-link" onClick={() => acts.stale(b.key, false)}>
+                知道了
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 const KIND: Readonly<Record<SourceItem["kind"], string>> = { issue: "争点", law: "法条与案例", fact: "事实" };
 function Basis(p: SideProps): ReactNode {
   const { page, sources } = p;
   const [only, setOnly] = useState(true);
-  if (p.sourcesError) return <p className="doc-empty">依据没有取到：{p.sourcesError}</p>;
-  if (!sources) return <p className="doc-empty" role="status">正在对这一稿的依据…</p>;
+  const stale = <StaleList page={page} acts={p.acts} />;
+  if (p.sourcesError) return <div className="doc-list">{stale}<p className="doc-empty">依据没有取到：{p.sourcesError}</p></div>;
+  if (!sources) return <div className="doc-list">{stale}<p className="doc-empty" role="status">正在对这一稿的依据…</p></div>;
   const cur = page.blocks.find((b) => b.key === p.current);
   const shown = only && cur ? [cur] : page.blocks.filter((b) => (sources.get(b.key)?.length ?? 0) > 0);
   return (
     <div className="doc-list">
+      {stale}
       <div className="doc-pick">
         <label>
           <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> 只看当前段

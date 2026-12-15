@@ -103,6 +103,8 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   // ── 本案指示、采用的依据
   "instruction.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 1000) ? "text" : typeof b.active !== "boolean" ? "active" : !optStr(b.run_id, 80) || !(b.ai === undefined || typeof b.ai === "boolean") ? "fields" : null) },
   "authority.set": { roles: WRITE_ROLES, check: (b) => (!str(b.name, 300) ? "name" : !optStr(b.quote, 4000) || !optStr(b.source, 60) || typeof b.active !== "boolean" || !optStr(b.run_id, 80) || !(b.ai === undefined || typeof b.ai === "boolean") ? "fields" : null) },
+  // 事实改过或驳回时，改之前那一条怎么写（06 §5.2“依据已变”要拿它对稿子）：subject = 事实编号
+  "fact.changed": { roles: WRITE_ROLES, check: (b) => (str(b.was, 2000) && (b.now === null || str(b.now, 2000)) ? null : "fields") },
   // 任务结束时写回了什么（04 §4.2）：subject = 任务编号；四样皆空 = 写明了“本次没有”
   "run.recorded": { roles: WRITE_ROLES, check: (b) => (["instructions", "authorities", "reasons"].every((k) => strs(b[k], 60, 80)) && Number.isSafeInteger(b.facts) && b.facts >= 0 ? null : "fields") },
   // ── 修改处置：subject = 处置时的基准版本。接受之后文件里看不出这处曾是谁写的，另存一份（04 §3.5“修改的来源分四类并记录”）
@@ -111,7 +113,7 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
     check: (b) => (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 2000 ? "items" : b.items.every((x: any) => str(x?.block, 80) && oneOf(x?.action, ["accept", "reject"]) && oneOf(x?.origin, ["self", "member", "ai", "external"]) && str(x?.author, 200, 0) && str(x?.before, 4000, 0) && str(x?.after, 4000, 0)) ? null : "items"),
   },
   // 团队里“按人全部接受”等批量动作也逐条进 items；AI 建议的去留：
-  "suggestion.add": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) || !str(b.block, 80) || !str(b.op, 20) || !optStr(b.text, 8000) || !optStr(b.reason, 1000) || !str(b.base_hash, 64) ? "fields" : null) },
+  "suggestion.add": { roles: WRITE_ROLES, check: (b) => (!optStr(b.request_id, 80) || !str(b.artifact_version_id, 80) || !str(b.block, 80) || !str(b.op, 20) || !optStr(b.text, 8000) || !optStr(b.reason, 1000) || !str(b.base_hash, 64) ? "fields" : null) },
   "suggestion.close": { roles: WRITE_ROLES, check: (b) => (oneOf(b.status, ["used", "declined", "expired"]) ? null : "status") },
   // ── 签发页（06 §5.7）：subject = 成果版本。只有能签发的人能逐条确认
   "signoff.confirm": { roles: SIGN_ROLES, check: (b) => (!str(b.item, 200) ? "item" : !str(b.state, 64) ? "state" : !oneOf(b.action, ["confirm", "return", "clear", "recheck"]) ? "action" : optStr(b.note, 500) ? null : "note") },

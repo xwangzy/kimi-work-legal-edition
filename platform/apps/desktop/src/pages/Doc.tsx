@@ -639,6 +639,10 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
       unfail(key);
       setSaving(failed.current.size > 0 ? "bad" : "");
     },
+    showStale: (key) => {
+      setCurrent(key);
+      setTab("basis");
+    },
     showSuggestion: (key) => {
       const s = pageRef.current?.suggestions.find((x) => x.block === key);
       if (s) pick(`s:${s.suggestion_id}`);
@@ -727,6 +731,23 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
       }).then((ok) => ok && pick(nextAfter(before, `c:${id}`, pendingList(pageRef.current!).map((x) => x.id))));
     },
     askAi: (ids) => void runIds(ids),
+    unqueue: (id) =>
+      void write(async (p) => {
+        if (!(await docApi.unqueue(p.artifact_version_id, id)).removed) say("这条已经开始改了，要停就点正文上方的“停止”。");
+        return null;
+      }),
+    stale: (key, rewrite) => {
+      const b = pageRef.current?.blocks.find((x) => x.key === key);
+      if (!b?.stale) return;
+      const { reasons, state } = b.stale;
+      if (!rewrite) return void write((p) => docApi.staleAck(p.artifact_version_id, key, state));
+      const no = runBlocked([key], pageRef.current!);
+      if (no) return say(no, { bad: true });
+      void write(async (p) => {
+        const r = await docApi.addRequest(p.artifact_version_id, { blocks: [key], text: `这一段的依据变了，按新的改：${reasons.join("；")}` });
+        return docApi.run(p.artifact_version_id, [r.request_id]);
+      });
+    },
     byMe: (r: DocRequest) => (r.blocks[0] ? goto(r.blocks[0], true) : say("这条意见没有指到哪一段，直接在正文里改就行。")),
     setRequest: (id, s) => {
       const before = items.map((x) => x.id);

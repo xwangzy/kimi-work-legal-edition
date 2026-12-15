@@ -103,6 +103,16 @@ export function stopEditRun(artId: string, userId: string): boolean {
   return true;
 }
 
+/** 把还没轮到的一条撤下来（正在改的那条只能停整个任务）。 */
+export function dequeueEdit(deps: PageDeps, artId: string, userId: string, requestId: string): boolean {
+  const l = live.get(keyOf(artId, userId));
+  const i = l?.state.queue.indexOf(requestId) ?? -1;
+  if (!l || i < 0) return false;
+  l.state.queue.splice(i, 1);
+  setRunning(deps, artId, userId, l.state as unknown as Record<string, unknown>);
+  return true;
+}
+
 export function enqueueEdits(deps: EditRunDeps, art: ArtRow, userId: string, requestIds: readonly string[], o: { deep?: boolean } = {}): EditRunState {
   const open = new Map(listRequests(deps, art).filter((r) => r.status === "open").map((r) => [r.request_id, r]));
   const ids = [...new Set(requestIds)].filter((id) => open.has(id));
@@ -278,7 +288,7 @@ async function runOne(
       const i = now.keys.indexOf(key);
       if (i < 0) return "这一段已经不在文书里了。";
       deps.db.tx(() =>
-        writeRecord(deps, { matterId: mid, kind: "suggestion.add", subjectId: newId("workItem"), author: userId, body: { artifact_version_id: art.artifact_version_id, block: key, op, text: op === "insert_after" ? lines.join("\n") : op === "delete" ? null : text, reason, base_hash: blockHash(now.projection.blocks[i]!.text) } }),
+        writeRecord(deps, { matterId: mid, kind: "suggestion.add", subjectId: newId("workItem"), author: userId, body: { artifact_version_id: art.artifact_version_id, request_id: req.request_id, block: key, op, text: op === "insert_after" ? lines.join("\n") : op === "delete" ? null : text, reason, base_hash: blockHash(now.projection.blocks[i]!.text) } }),
       );
       suggested++;
       return why;
@@ -361,7 +371,7 @@ async function reviewTouched(deps: EditRunDeps, art: ArtRow, userId: string, sta
 /** 采用一条建议：按 AI 的修改写进工作副本，律师照常逐处确认。 */
 export function useSuggestion(deps: PageDeps, art: ArtRow, userId: string, suggestionId: string): { rev: number } {
   const rec = deps.db.get<{ payload: string }>(`SELECT payload FROM work_records WHERE matter_id = ? AND kind = 'suggestion.add' AND subject_id = ? ORDER BY seq LIMIT 1`, [art.matter_id, suggestionId]);
-  const b = rec ? (JSON.parse(rec.payload) as { body: { block: string; op: string; text: string | null; reason: string | null; base_hash: string } }).body : null;
+  const b = rec ? (JSON.parse(rec.payload) as { body: { block: string; request_id?: string | null; op: string; text: string | null; reason: string | null; base_hash: string } }).body : null;
   if (!b) throw new DomainError("not_found", "找不到这条建议", 404);
   const l = load(deps, art, userId);
   const i = l.keys.indexOf(b.block);
@@ -370,5 +380,7 @@ export function useSuggestion(deps: PageDeps, art: ArtRow, userId: string, sugge
   const op: BlockOp = b.op === "insert_after" ? { op: "insert_after", block: b.block, lines: (b.text ?? "").split("\n"), ...(comment ? { comment } : {}) } : b.op === "delete" ? { op: "delete", block: b.block, ...(comment ? { comment } : {}) } : { op: "replace", block: b.block, text: b.text ?? "", ...(comment ? { comment } : {}) };
   const w = applyOps(deps, { artifactVersionId: art.artifact_version_id, userId, rev: null, reopen: true, by: "ai", ops: [op] });
   writeRecord(deps, { matterId: art.matter_id, kind: "suggestion.close", subjectId: suggestionId, author: userId, body: { status: "used" } });
+  // 这条建议是照哪条意见提的，采用了那条意见就算处理过，不用律师再点一次
+  if (b.request_id && listRequests(deps, art).some((r) => r.request_id === b.request_id && r.status === "open")) setRequestStatus(deps, art.matter_id, b.request_id, userId, "done", { note: "采用了 AI 的建议", artifactVersionId: art.artifact_version_id });
   return { rev: w.draft.rev };
 }

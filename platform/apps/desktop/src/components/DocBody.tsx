@@ -33,6 +33,7 @@ export interface BodyApi {
   retry: (key: string) => void;
   dropText: (key: string) => void;
   showSuggestion: (key: string) => void;
+  showStale: (key: string) => void;
 }
 export interface Mode {
   canEdit: boolean;
@@ -154,7 +155,7 @@ const Para = memo(function Para(p: ParaProps) {
   const others = othersIn(b);
   const own = b.changes.filter((c) => c.origin === "self");
   const showRows = p.canWrite && (p.active || (p.selected !== null && others.some((c) => c.id === p.selected))) && (others.length > 0 || own.length > 0);
-  const cls = ["doc-b", `k-${b.kind}`, b.align ? `al-${b.align}` : "", b.indent ? "ind" : "", p.active ? "cur" : "", p.inTarget ? "tgt" : "", others.length > 0 ? `has o-${others[0]!.origin}` : own.length > 0 ? "has o-self" : "", p.busy ? "busy" : "", p.basis ? "basis" : ""].filter(Boolean).join(" ");
+  const cls = ["doc-b", `k-${b.kind}`, b.align ? `al-${b.align}` : "", b.indent ? "ind" : "", p.active ? "cur" : "", p.inTarget ? "tgt" : "", others.length > 0 ? `has o-${others[0]!.origin}` : own.length > 0 ? "has o-self" : "", p.busy ? "busy" : "", p.basis ? "basis" : "", b.stale ? "stale" : ""].filter(Boolean).join(" ");
   const label = b.no !== null ? `第 ${b.no} 段` : "这一段";
   return (
     <div className={cls} data-key={b.key} data-sec={b.section}>
@@ -256,8 +257,13 @@ const Para = memo(function Para(p: ParaProps) {
             }
           }}
         />
-        {(p.asked > 0 || p.advice) && (
+        {(p.asked > 0 || p.advice || b.stale) && (
           <span className="doc-flags">
+            {b.stale && (
+              <button type="button" className="doc-flag doc-flag-btn" title={b.stale.reasons.join("\n")} onClick={() => api.current.showStale(b.key)}>
+                依据已变
+              </button>
+            )}
             {p.asked > 0 && <span className="doc-flag">{p.asked} 条意见</span>}
             {p.advice && (
               <button type="button" className="doc-flag doc-flag-btn" onClick={() => api.current.showSuggestion(b.key)}>

@@ -41,6 +41,8 @@ export interface DocBlock {
   changes: DocChange[];
   issues: string[];
   issue_source: string | null;
+  /** 依据已变：这一段照旧写着，所依据的事实、法条或决定后来变了 */
+  stale?: { reasons: string[]; state: string };
 }
 export type RequestStatus = "open" | "pending_adoption" | "done" | "declined";
 export interface DocRequest {
@@ -243,6 +245,9 @@ export const docApi = {
   adopt: (id: string, request_ids: string[], accept: boolean) => invoke<{ requests: DocRequest[] }>("requests.adopt", { ...A(id), request_ids, accept }),
   run: (id: string, request_ids: string[]) => invoke<{ running: DocRunning }>("requests.run", { ...A(id), request_ids }),
   stop: (id: string) => invoke<{ stopped: boolean }>("requests.stop", A(id)),
+  /** 撤下还没轮到的一条意见（正在改的只能停整个任务） */
+  unqueue: (id: string, request_id: string) => invoke<{ removed: boolean }>("requests.unqueue", { ...A(id), request_id }),
+  staleAck: (id: string, block: string, state: string) => invoke<{ page: DocPage }>("drafts.stale_ack", { ...A(id), block, state }),
   useSuggestion: (id: string, suggestion_id: string) => invoke<{ page: DocPage }>("suggestions.use", { ...A(id), suggestion_id }),
   declineSuggestion: (id: string, suggestion_id: string) => invoke<{ page: DocPage }>("suggestions.decline", { ...A(id), suggestion_id }),
 

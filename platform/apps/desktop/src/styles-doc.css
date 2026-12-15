@@ -46,6 +46,7 @@
 .doc-b.o-external::before { background: var(--status-warning-text); }
 .doc-b.o-self::before { width: 1px; background: var(--status-success-text); }
 .doc-b.basis::before { background: var(--border-strong); width: 1px; }
+.doc-b.stale:not(.has)::before { width: 0; background: none; border-left: 1px dashed var(--status-warning-text); }
 .doc-b.cur::before { background: var(--focus-ring); width: 2px; }
 .doc-b.tgt { background: var(--bg-hover-soft); }
 .doc-b.cur { background: var(--bg-subtle); }
