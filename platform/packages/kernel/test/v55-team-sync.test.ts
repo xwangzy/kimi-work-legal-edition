@@ -139,6 +139,12 @@ test("知识库：提交 → 别人批准 → 成员发起任务时用得上 →
     assert.match(u[0].text, /先核对验收单有没有签字。（必须遵守）/);
     assert.equal(u[0].from_library, "商事组");
   }
+  // 同一句话既是自己的要点、又已批准进知识库：只算一遍；自己改过文字以后才另算一条
+  const own = async (): Promise<number> => {
+    const r = await jia.inv("learned.for_run", { matter_id: M, goal: "写答辩状" });
+    return [...r.use, ...r.ask].filter((x: any) => x.item_id === item.item_id).length;
+  };
+  assert.equal(await own(), 0);
   const lv = (await bing.inv("library.list")).libraries[0];
   assert.deepEqual(lv.members.map((x: any) => [x.user_id, x.can_approve]).sort(), [[BING, true], [JIA, false], [YI, true]].sort());
   assert.deepEqual((await jia.inv("learned.used_in", { item_id: s.entry_id })).used_in, [], "知识库条目也能反查，没用过就是空");
@@ -148,6 +154,7 @@ test("知识库：提交 → 别人批准 → 成员发起任务时用得上 →
   assert.deepEqual((await ding.inv("library.list")).libraries, []);
   // 改一版：新版批准前仍用旧版；退回旧版就是回滚
   await jia.inv("learned.save_point", { item_id: item.item_id, text: "对方主张质量异议的，先核对验收单的签字与日期。", basis_type: "client" });
+  assert.equal(await own(), 1);
   const s2 = await jia.inv("library.submit", { matter_id: L, item_id: item.item_id });
   assert.equal(s2.entry_id, s.entry_id, "同一条的新版本");
   await sync();

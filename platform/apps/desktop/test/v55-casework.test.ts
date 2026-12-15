@@ -123,14 +123,14 @@ test("期限总表：登记的期限与它的提醒并成一行；没日期的�
   assert.equal(inbox[3].text, "管辖异议", "不改传进来的数据");
 });
 
-test("事项页签：六个在外、其余收进“更多”；地址能带到那一项；默认停在材料", () => {
+test("事项页签：五个在外（事实、争点合进分析台）、其余收进“更多”；地址能带到那一项；默认停在材料", () => {
   assert.equal(matterTabPath("m", "issues", "i1"), "/matter/m/issues/i1");
   assert.equal(matterTabOf("issues"), "issues");
   assert.equal(matterTabOf("没有的"), null);
   assert.equal(decideMatterTab(null, "m", 3, false).tab, "materials");
   const m = src("pages/Matter.tsx");
   for (const t of ["期限与分工", "记录", "更多"]) assert.ok(m.includes(t), t);
-  assert.ok(m.includes("<IssuesPanel") && m.includes("<DeadlinesPanel"));
+  assert.ok(m.includes("<AnalysisDesk") && src("components/AnalysisDesk.tsx").includes("<IssuesPanel") && m.includes("<DeadlinesPanel"));
 });
 
 test("签发只有一条路：成稿在签发页签，复核页只把人带过去；没有“全部确认”的按钮", () => {

@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { api } from "../api.ts";
 import { parseDocTarget } from "./doc-page.ts";
 
-export type TimePage = "run" | "doc" | "issues" | "facts" | "signoff" | "signoff_own" | "export";
+export type TimePage = "run" | "doc" | "issues" | "facts" | "evidence" | "elements" | "risk" | "signoff" | "signoff_own" | "export";
 export interface TimeTarget { page: TimePage; matter_id?: string; run_id?: string; artifact_version_id?: string }
 export const IDLE_MS = 120_000;
 export const READ_IDLE_MS = 300_000;
@@ -48,7 +48,7 @@ export function timeTarget(r: { page: string; [k: string]: unknown }): TimeTarge
   }
   if (r.page === "signoff" && s("artifactId")) return { page: "signoff", artifact_version_id: s("artifactId")! };
   if (r.page === "export" && s("artifactId")) return { page: "export", artifact_version_id: s("artifactId")! };
-  if (r.page === "matter" && s("matterId") && (r.tab === "issues" || r.tab === "facts")) return { page: r.tab, matter_id: s("matterId")! };
+  if (r.page === "matter" && s("matterId") && ["issues", "facts", "evidence", "elements", "risk"].includes(String(r.tab))) return { page: r.tab as TimePage, matter_id: s("matterId")! };
   return null;
 }
 

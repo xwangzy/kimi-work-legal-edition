@@ -3,10 +3,10 @@
  * 内部稿：给律师核对、带去开庭；只排已有的内容，不经模型。没写的写“待定”，AI 填而律师没改过的证明目的注明。
  */
 import type { DocBlock } from "@zr-legal/docx-engine";
-import { CROSS_ITEMS, CROSS_LABEL, type EvidenceRow } from "./analysis.ts";
+import { CROSS_ITEMS, CROSS_LABEL, NEEDS_CROSS, type EvidenceRow } from "./analysis.ts";
 
 const CHOICE = { accept: "认可", dispute: "不认可", unset: "【待定】" } as const;
-export const crossRows = (rows: readonly EvidenceRow[]): EvidenceRow[] => rows.filter((e) => e.listed && e.party === "theirs");
+export const crossRows = (rows: readonly EvidenceRow[]): EvidenceRow[] => rows.filter((e) => e.listed && NEEDS_CROSS.has(e.party));
 const name = (f: string): string => f.replace(/\.[A-Za-z0-9]{1,5}$/, "");
 
 export function crossSheet(matterTitle: string, rows: readonly EvidenceRow[]): DocBlock[] {

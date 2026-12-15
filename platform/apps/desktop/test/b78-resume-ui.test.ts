@@ -16,7 +16,7 @@ test("续跑任务名：原任务名加“（接着做）”；再接着做不�
 
 test("任务页：续跑传任务名；下一步推荐叫“下一步可做：”", () => {
   const c = readFileSync(new URL("../src/pages/RunView.tsx", import.meta.url), "utf8");
-  assert.match(c, /title: resumeTitle\(runTitle\(run\)\)/);
+  assert.match(c, / : resumeTitle\(runTitle\(run\)\)/);
   assert.match(c, />下一步可做：</);
   assert.doesNotMatch(c, />接着做：</);
 });

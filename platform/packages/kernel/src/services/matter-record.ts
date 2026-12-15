@@ -66,6 +66,18 @@ export function issueLine(i: IssueView): string {
   return `${i.order}. ${i.text} —— 律师的决定：${d}`;
 }
 
+/** 法庭归纳的焦点，连同律师归到它下面的争点（06 §4.2b）：文书按焦点组织时照这个归。 */
+function focusLines(deps: FlowDeps, matterId: string, issues: readonly IssueView[]): string[] {
+  const at = issueFocus(deps, matterId);
+  return issues
+    .filter((i) => i.type === "court")
+    .map((c) => {
+      const under = (t: IssueType): number[] => issues.filter((i) => i.type === t && at.get(i.issue_id)?.includes(c.issue_id)).map((i) => i.order);
+      const parts = [["我方主张", under("ours")], ["对方主张", under("opponent")]].filter(([, n]) => (n as number[]).length > 0).map(([l, n]) => `${l}第 ${(n as number[]).join("、")} 项`);
+      return `${c.order}. ${c.text}${parts.length > 0 ? `（律师归到这个焦点的：${parts.join("；")}）` : ""}`;
+    });
+}
+
 /** 给模型的事项背景（原文形态；出站前由调用方换代号）。没有任何内容的小节不写。 */
 export function matterBrief(deps: FlowDeps, matterId: string): string {
   const m = row(deps.db, matterId);
@@ -80,7 +92,7 @@ export function matterBrief(deps: FlowDeps, matterId: string): string {
     ...sec("我方主张", of("ours")),
     ...sec("对方主张与回应方式", of("opponent")),
     ...sec("程序性事项", of("procedural")),
-    ...sec("法庭归纳的争议焦点", of("court").map((l) => l.replace(/ —— 律师的决定.*$/, ""))),
+    ...sec("法庭归纳的争议焦点", focusLines(deps, matterId, issues)),
     ...sec("律师对本案的指示", activeInstructions(deps, matterId).map((x, i) => `${i + 1}. ${x.text}`)),
     ...sec("律师已采用的依据", activeAuthorities(deps, matterId).map((x, i) => `${i + 1}. ${x.name}${x.quote ? `：${x.quote.slice(0, 300)}` : ""}`)),
   ].join("\n");
@@ -99,8 +111,21 @@ export function recordBlock(deps: FlowDeps, matterId: string): string {
     ...sec("我方主张", of("ours")),
     ...sec("对方主张与回应方式", of("opponent")),
     ...sec("程序性事项（已定的）", proc),
-    ...sec("法庭归纳的争议焦点", of("court").map((l) => l.replace(/ —— 律师的决定.*$/, ""))),
+    ...sec("法庭归纳的争议焦点", focusLines(deps, matterId, issues)),
     ...sec("此前已采用的依据（用之前仍要核验现行效力）", activeAuthorities(deps, matterId).slice(0, 40).map((x, i) => `${i + 1}. ${x.name}`)),
   ];
   return body.length > 0 ? `【事项记录（此前任务与律师在争点页定下的；与材料不一致时以律师的决定为准）】\n${body.join("\n")}\n` : "";
+}
+
+/** 每一项我方、对方争点归到哪几个法庭焦点；焦点被删掉的不再算。 */
+export function issueFocus(d: FlowDeps, matterId: string): Map<string, string[]> {
+  const issues = listIssues(d, matterId);
+  const court = new Set(issues.filter((i) => i.type === "court").map((i) => i.issue_id));
+  const mine = new Set(issues.filter((i) => i.type === "ours" || i.type === "opponent").map((i) => i.issue_id));
+  const out = new Map<string, string[]>();
+  for (const [k, r] of latestBySubject(listRecords(d, matterId, ["issue.focus"]))) {
+    const at = (r.body.focus as string[]).filter((x) => court.has(x));
+    if (mine.has(k) && at.length > 0) out.set(k, at);
+  }
+  return out;
 }

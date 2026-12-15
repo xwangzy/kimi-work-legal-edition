@@ -13,12 +13,14 @@ export function factRef(f: Partial<Pick<FactRow, "no">>): string {
 }
 
 /** 出处：材料名 + 能否在材料里定位到原文。 */
-export function factSourceText(f: Pick<FactRow, "document_version_id" | "anchor_status" | "page">, fileOf: Map<string, string>): string {
+export function factSourceText(f: Pick<FactRow, "document_version_id" | "anchor_status" | "page"> & Partial<Pick<FactRow, "quote">>, fileOf: Map<string, string>): string {
   if (!f.document_version_id) return "没有关联材料";
   const name = fileOf.get(f.document_version_id) ?? "材料";
   // 按页解析的材料（PDF 等）带页码（v9.4 第 22 批）；Word 没有版面页码
   if (f.anchor_status === "located") return f.page ? `${name} 第 ${f.page} 页` : name;
   if (f.anchor_status === "ambiguous") return `${name}（原文出现多处）`;
+  // 律师自己加的、只写了材料没摘原句：不说“没有找到”
+  if (f.quote === null) return `${name}（没有摘原句）`;
   return `${name}（没有找到原文，确认前请核对）`;
 }
 

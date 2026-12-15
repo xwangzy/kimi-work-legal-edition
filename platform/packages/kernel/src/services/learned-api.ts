@@ -111,10 +111,10 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     if (rec.author === id.userId) {
       const blocks = blocksOf();
       const used = new Set(deps.db.all<{ i: string }>(`SELECT item_id AS i FROM learned_uses WHERE run_id = ?`, [runId]).map((x) => x.i));
-      const own = listLearned(deps, id.userId, { statuses: ["active", "paused", "retired"] }).filter((x) => used.has(x.item_id));
+      const own = listLearned(deps, id.userId, { statuses: ["active", "paused", "retired"] }).filter((x) => x.kind !== "method" && used.has(x.item_id));
       const lib = myLibraries(deps, id.userId).flatMap((mid) => {
         const v = libraryView(deps, mid, id.userId);
-        return v.entries.filter((e) => used.has(e.entry_id)).map((e) => ({ item_id: e.entry_id, kind: e.type, text: (e.current ?? e.versions.at(-1)!).content.text ?? (e.current ?? e.versions.at(-1)!).content.title, library: mid, library_name: v.name }));
+        return v.entries.filter((e) => e.type !== "method" && used.has(e.entry_id)).map((e) => ({ item_id: e.entry_id, kind: e.type, text: (e.current ?? e.versions.at(-1)!).content.text ?? (e.current ?? e.versions.at(-1)!).content.title, library: mid, library_name: v.name }));
       });
       return { ...out, mine: true, items: [...own.map((x) => ({ ...view(x, id), text: x.body.text ?? x.body.title, blocks: blocksWith(blocks, x) })), ...lib] };
     }
@@ -124,13 +124,23 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     return { ...out, mine: false, items: rec.body.shared, hidden: out.styles + out.points - rec.body.shared.length };
   };
 
+  /** 自己的要点已经批准进了自己在的知识库、文字也没再改：只按知识库那一条算，不带两遍、也不为同一句话再问一次。 */
+  const selectOwn = (deps: LearnedDeps, id: Identity, c: RunContext, use: readonly string[], skip: readonly string[]): ReturnType<typeof selectFor> => {
+    const sel = selectFor(deps, id.userId, c, use, skip);
+    // 按没取消时的清单比：在面板里取消了知识库那一条，自己那一条不补上来
+    const lib = new Map(libraryPointsFor(deps, id.userId, c).map((x) => [x.item_id, x.text.replace(/（必须遵守）$/, "")]));
+    const entry = new Map(listLearned(deps, id.userId, { kind: "point", statuses: ["active"] }).map((x) => [x.item_id, x.library_item_id]));
+    const fresh = (x: { item_id: string; text: string }): boolean => lib.get(entry.get(x.item_id) ?? "") !== x.text;
+    return { ...sel, use: sel.use.filter(fresh), ask: sel.ask.filter(fresh) };
+  };
+
   const snapshot = (p: any, id: Identity, c: RunContext): LearnedSnapshot => {
     const deps = d.depsOf(id);
     const ids = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).slice(0, 200) : []);
     const skip = ids(p?.learned?.skip);
     const use = ids(p?.learned?.use);
-    const sel = selectFor(deps, id.userId, c, use, skip);
-    const before = new Map(selectFor(deps, id.userId, c, [], skip).ask.map((a) => [a.item_id, a.members]));
+    const sel = selectOwn(deps, id, c, use, skip);
+    const before = new Map(selectOwn(deps, id, c, [], skip).ask.map((a) => [a.item_id, a.members]));
     const method_id = typeof p?.method_id === "string" && p.method_id ? p.method_id : null;
     return {
       items: [...libraryPointsFor(deps, id.userId, c, skip), ...sel.use],
@@ -273,7 +283,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     "learned.for_run": (p, id) => {
       const deps = d.depsOf(id);
       const c = contextOf(id, p);
-      const sel = selectFor(deps, id.userId, c, [], []);
+      const sel = selectOwn(deps, id, c, [], []);
       return {
         use: [...libraryPointsFor(deps, id.userId, c), ...sel.use],
         ask: sel.ask.map((a) => ({ ...a, members: a.members.map((u) => d.nameOf(u, id.tenantId) ?? "一位同事") })),
@@ -337,7 +347,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const r = usedView(id, run.matter_id, run.run_id, run.run_id, () => []);
       if (run.created_by !== id.userId) return { ...r, method: null };
       const m = JSON.parse(run.input_snapshot ?? "{}")?.learned as LearnedSnapshot | undefined;
-      return { ...r, method: m?.method ? { item_id: m.method_id, title: m.method.title } : null };
+      return { ...r, method: m?.method ? { item_id: m.method_id, title: m.method.title, own: listLearned(d.depsOf(id), id.userId, { statuses: ["active", "paused", "retired"] }).some((x) => x.item_id === m.method_id) } : null };
     },
 
     // ── 知识库 ──
@@ -400,8 +410,10 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
         return b && d.skillTitle(b) ? b : null;
       },
       onStarted: (id: Identity, runId: string, matterId: string, s: LearnedSnapshot): void => {
-        if (s.items.length === 0) return;
         const deps = d.depsOf(id);
+        // 按哪个方法做的也记下来：撤回方法时要能查到用它做过的任务
+        if (s.method_id) noteUses(deps, runId, matterId, [{ item_id: s.method_id }], new Map());
+        if (s.items.length === 0) return;
         noteUses(deps, runId, matterId, s.items, new Map(Object.entries(s.confirmed)));
         const team = deps.db.get<{ s: string }>(`SELECT collab_scope AS s FROM matters WHERE matter_id = ?`, [matterId])?.s === "team";
         // 来源事项与依据原文不写进来。进到这里的都已通过成员校验、或本人在确认框里看过成员名字后确认，文字可以给签发人看

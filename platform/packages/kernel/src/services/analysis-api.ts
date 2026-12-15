@@ -2,11 +2,11 @@
 import { createStyledDocx } from "@zr-legal/docx-engine";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
-import { addFact, arrange, assessRisks, caseInfo, createReader, crossGaps, ELEMENT_LABEL, factAttrs, FACT_STANCE_LABEL, issueFocus, listElements, listEvidence, listRisks, nextSteps, RISK_LABEL, seedElements, setCase, setElement, setEvidence, setFactAttr, setFocus, setRisk, suggestFocus, type AnalysisDeps, type Reader } from "./analysis.ts";
+import { addFact, arrange, assessRisks, caseInfo, createReader, crossGaps, ELEMENT_LABEL, factAttrs, FACT_STANCE_LABEL, listElements, listEvidence, listRisks, nextSteps, RISK_LABEL, seedElements, setCase, setElement, setEvidence, setFactAttr, setFocus, setRisk, suggestFocus, type AnalysisDeps, type Reader } from "./analysis.ts";
 import { CASE_TYPES, PACKS } from "./case-packs.ts";
 import { crossRows, crossSheet } from "./cross-sheet.ts";
 import { markFactWrite } from "./fact-sync.ts";
-import { listIssues } from "./matter-record.ts";
+import { issueFocus, listIssues } from "./matter-record.ts";
 import { writeRecord } from "./work-records.ts";
 
 type Handler = (p: any, id: Identity) => unknown;

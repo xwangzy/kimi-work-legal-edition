@@ -12,7 +12,7 @@ import { docTypeOf, LITIGATION_DOCS, type CheckFinding } from "./delivery-checks
 import type { RunLedger } from "./run-ledger.ts";
 import { localRunSql } from "./run-ownership.ts";
 
-export const TIME_PAGES = ["run", "doc", "issues", "facts", "signoff", "signoff_own", "export"] as const;
+export const TIME_PAGES = ["run", "doc", "issues", "facts", "evidence", "elements", "risk", "signoff", "signoff_own", "export"] as const;
 export type TimePage = (typeof TIME_PAGES)[number];
 const SESSION_RE = /^wt_[A-Za-z0-9_-]{16,40}$/;
 /** 没写出成品的任务按用的方法认是不是诉讼文书（否则没写成的那些不会算进放弃里）。 */

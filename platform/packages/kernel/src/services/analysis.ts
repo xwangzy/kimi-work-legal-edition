@@ -10,7 +10,7 @@ import type { BlobStore } from "../blobs.ts";
 import type { MatterTokenStore } from "../egress/matter-tokens.ts";
 import { CASE_TYPES, guessCaseType, isCaseType, packClaimFor, PACKS, type Burden, type CaseType } from "./case-packs.ts";
 import { materialTextOf } from "./material-text.ts";
-import { activeAuthorities, CHOICE_LABEL, listIssues, type IssueView } from "./matter-record.ts";
+import { activeAuthorities, CHOICE_LABEL, issueFocus, listIssues, type IssueView } from "./matter-record.ts";
 import { decideFact, FACT_LIMITS, locateQuote, submitFacts } from "./review-cards.ts";
 import type { FlowDeps } from "./review-flow.ts";
 import { latestBySubject, listRecords, writeRecord, type WorkRecord } from "./work-records.ts";
@@ -371,8 +371,10 @@ export function setEvidence(d: FlowDeps, who: Actor, p: Record<string, any>): vo
   d.db.tx(() => writeRecord(d, { matterId: who.matterId, kind: "evidence.set", subjectId: cur.document_version_id, author: who.userId, body }));
 }
 /** 质证意见还没写全的对方证据（交付前检查：每份证据都要有四项意见）。 */
+/** 要质证的：对方提交的，以及法院调取、鉴定机构出具的——后一类同样要双方发表意见（民诉法解释第 103 条：证据应当在法庭上出示，由当事人互相质证）。 */
+export const NEEDS_CROSS: ReadonlySet<string> = new Set(["theirs", "court"]);
 export const crossGaps = (rows: readonly EvidenceRow[]): { filename: string; missing: string[] }[] =>
-  rows.filter((e) => e.party === "theirs" && e.listed).map((e) => ({ filename: e.filename, missing: CROSS_ITEMS.filter((k) => e.cross[k].choice === "unset").map((k) => CROSS_LABEL[k]) })).filter((x) => x.missing.length > 0);
+  rows.filter((e) => NEEDS_CROSS.has(e.party) && e.listed).map((e) => ({ filename: e.filename, missing: CROSS_ITEMS.filter((k) => e.cross[k].choice === "unset").map((k) => CROSS_LABEL[k]) })).filter((x) => x.missing.length > 0);
 
 // ─── 要件与证明 ───
 
@@ -472,18 +474,6 @@ export function seedElements(d: FlowDeps, who: Actor, caseType: CaseType | null,
 
 // ─── 按法庭归纳的焦点排（06 §4.2b） ───
 
-/** 每一项我方、对方争点归到哪几个法庭焦点；焦点被删掉的不再算。 */
-export function issueFocus(d: FlowDeps, matterId: string): Map<string, string[]> {
-  const issues = listIssues(d, matterId);
-  const court = new Set(issues.filter((i) => i.type === "court").map((i) => i.issue_id));
-  const mine = new Set(issues.filter((i) => i.type === "ours" || i.type === "opponent").map((i) => i.issue_id));
-  const out = new Map<string, string[]>();
-  for (const [k, r] of latestBySubject(listRecords(d, matterId, ["issue.focus"]))) {
-    const at = (r.body.focus as string[]).filter((x) => court.has(x));
-    if (mine.has(k) && at.length > 0) out.set(k, at);
-  }
-  return out;
-}
 export function setFocus(d: FlowDeps, who: Actor, p: { issue_id?: unknown; focus?: unknown }): void {
   const issues = listIssues(d, who.matterId);
   const i = issues.find((x) => x.issue_id === p.issue_id);

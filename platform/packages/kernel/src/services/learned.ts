@@ -450,7 +450,7 @@ export function learnedPromptBlock(items: readonly PickedItem[], instructions: r
   ].join("");
 }
 
-export function noteUses(d: LearnedDeps, runId: string, matterId: string, items: readonly PickedItem[], confirmedMembers: ReadonlyMap<string, readonly string[]>): void {
+export function noteUses(d: LearnedDeps, runId: string, matterId: string, items: readonly Pick<PickedItem, "item_id">[], confirmedMembers: ReadonlyMap<string, readonly string[]>): void {
   for (const it of items) {
     const r = d.db.run(`INSERT OR IGNORE INTO learned_uses (item_id, run_id, matter_id, confirmed_members, at) VALUES (?,?,?,?,?)`, [it.item_id, runId, matterId, confirmedMembers.has(it.item_id) ? JSON.stringify(confirmedMembers.get(it.item_id)) : null, now()]);
     if (Number((r as any)?.changes ?? 1) > 0) d.db.run(`UPDATE learned_items SET uses = uses + 1 WHERE item_id = ?`, [it.item_id]);

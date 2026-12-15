@@ -3,6 +3,7 @@
  * 模型请求全部经真实出站闸门。人名、公司名、案情全部虚构。
  */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-analysis-secret-0123456789abcdef";
+import { recordBlock } from "../src/services/matter-record.ts";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { projectDocx } from "@zr-legal/docx-engine";
@@ -262,6 +263,8 @@ test("按法庭焦点归拢：律师归的才算、焦点删掉就不算、建�
   v = await k.inv("analysis.focus", { matter_id: M, issue_id: opp, focus: [court[0], court[1], "没有的"] });
   v = await k.inv("analysis.focus", { matter_id: M, issue_id: ours, focus: [court[0]] });
   assert.deepEqual(v.focus, { [opp]: court, [ours]: [court[0]] });
+  const brief = recordBlock((k.kernel as any).workDeps(k.kernel.db.get<any>(`SELECT tenant_id AS t FROM matters WHERE matter_id = ?`, [M])!.t), M);
+  assert.match(brief, /律师归到这个焦点的：我方主张第 \d+ 项；对方主张第 \d+ 项/, "按焦点起草要看得到归属");
   await k.inv("issues.remove", { matter_id: M, issue_id: court[0] });
   v = await k.inv("analysis.view", { matter_id: M });
   assert.deepEqual(v.focus, { [opp]: [court[1]] });

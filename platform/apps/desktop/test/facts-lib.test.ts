@@ -13,11 +13,12 @@ test("事实计数与出处", () => {
   assert.equal(factSourceText({ document_version_id: null, anchor_status: "no_document" }, files), "没有关联材料");
 });
 
-test("事项页有“事实”标签，并调用确认接口", () => {
+test("事项页“分析台”下有“事实”，并调用确认接口（V55 06 §2：事实、争点合进分析台）", () => {
   const src = (f: string) => readFileSync(fileURLToPath(new URL(`../src/${f}`, import.meta.url)), "utf8");
   assert.match(src("components/FactsPanel.tsx"), /api\.decideFact\(/);
-  assert.match(src("pages/Matter.tsx"), /\["facts", "事实"\]/);
-  assert.match(src("pages/Matter.tsx"), /<FactsPanel /);
+  assert.match(src("pages/Matter.tsx"), /\["facts", "分析台"\]/);
+  assert.match(src("pages/Matter.tsx"), /<AnalysisDesk /);
+  assert.match(src("components/AnalysisDesk.tsx"), /<FactsPanel /);
 });
 
 test("事实序号的写法与交付件一致（V16 第 41 批）：“事实 12”；旧内核没有序号时为空", () => {

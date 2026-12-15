@@ -174,9 +174,10 @@ test("真实引擎：写法、要点、本案指示、自己的方法进提示�
   const u = await k.inv("learned.used_in", { item_id: pt.item_id });
   assert.deepEqual(u.used_in.map((x: any) => x.run_id), [run.run_id]);
   const of = await k.inv("learned.of_run", { run_id: run.run_id });
-  assert.deepEqual([of.mine, of.method], [true, { item_id: me.item_id, title: "短篇意见" }]);
+  assert.deepEqual([of.mine, of.method], [true, { item_id: me.item_id, title: "短篇意见", own: true }]);
   assert.ok(of.items.some((x: any) => x.item_id === pt.item_id && x.source_title.title));
   assert.equal(of.styles + of.points, of.items.length);
+  assert.deepEqual((await k.inv("learned.used_in", { item_id: me.item_id })).used_in.map((x: any) => x.run_id), [run.run_id], "方法也查得到用它做过的任务");
   const rs = await k.inv("learned.set_status", { item_id: pt.item_id, status: "retired" });
   assert.equal(rs.used_in.length, 1, "撤回时列出用过它的任务");
 });

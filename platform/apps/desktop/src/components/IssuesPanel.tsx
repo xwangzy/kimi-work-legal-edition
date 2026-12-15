@@ -5,10 +5,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api.ts";
 import { casework, type IssueRow, type IssueType, type IssuesView } from "../api-casework.ts";
+import { analysis } from "../api-analysis.ts";
 import { nav } from "../App.tsx";
+import { byFocus, issueTag } from "../lib/analysis-page.ts";
 import { notifyDataChanged, onDataChanged } from "../lib/events.ts";
 import { ADMIT_HINT, adviceReady, CHOICE_TEXT, choiceButton, countLine, countOpponent, decided, decidedLine, GROUP_MAX, groupable, issueKey, NEEDS_TEXT, opponentDocs, OPPONENT_KEYS, orderProcedural, proceduralDue, proceduralFront, stepId, undecidedLine, UNKNOWN_HINT } from "../lib/issues-page.ts";
 import { fmtWhen } from "../lib/labels.ts";
+import type { Desk } from "./AnalysisDesk.tsx";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { BusyLabel, ListSkeleton, LoadError } from "./Loading.tsx";
 import { MatterRecord } from "./MatterRecord.tsx";
@@ -137,8 +140,9 @@ export function IssuesPanel(p: {
   sub: string | null;
   onSub: (sub: string | null) => void;
   onOpenDoc: (d: { document_version_id: string; filename: string }) => void;
+  desk: Desk;
 }) {
-  const { matterId, locked } = p;
+  const { matterId, locked, desk } = p;
   const [view, setView] = useState<IssuesView | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -149,6 +153,7 @@ export function IssuesPanel(p: {
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<{ id: string; choice: string } | null>(null);
   const [onlyOpen, setOnlyOpen] = useState(false);
+  const [wantFocus, setWantFocus] = useState(false);
   const [allOurs, setAllOurs] = useState(false);
   const [allProc, setAllProc] = useState(false);
   const [adding, setAdding] = useState<IssueType | null>(null);
@@ -179,7 +184,7 @@ export function IssuesPanel(p: {
     void (async () => {
       try {
         const { artifacts } = await api.listArtifacts(matterId);
-        const rows = (artifacts as any[]).filter((a) => a.audience === "internal" && ["draft", "returned", "pending_verification", "pending_review"].includes(a.status) && /\.docx$/i.test(a.filename) && !String(a.lineage ?? "").startsWith("issue-sheet:"));
+        const rows = (artifacts as any[]).filter((a) => a.audience === "internal" && ["draft", "returned", "pending_verification", "pending_review"].includes(a.status) && /\.docx$/i.test(a.filename) && !/^(issue|cross)-sheet:/.test(String(a.lineage ?? "")));
         const seen = new Set<string>();
         const latest = rows
           .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
@@ -226,7 +231,10 @@ export function IssuesPanel(p: {
   const ours = useMemo(() => issues.filter((i) => i.type === "ours"), [issues]);
   const opponent = useMemo(() => issues.filter((i) => i.type === "opponent"), [issues]);
   const court = useMemo(() => issues.filter((i) => i.type === "court"), [issues]);
-  const shownOpp = onlyOpen ? opponent.filter((i) => !decided(i) || i.issue_id === active) : opponent;
+  // 按法庭归纳的焦点重排（06 §4.2b）：只换排法，序号与决定都不变；归到几个焦点的，在第一个下面定，其余只列一行
+  const focusView = wantFocus && court.length > 0;
+  const groups = useMemo(() => byFocus(issues, desk.view.focus), [issues, desk.view.focus]);
+  const shownOpp = focusView ? [...new Set(groups.flatMap((g) => g.items))].filter((i) => i.type === "opponent") : onlyOpen ? opponent.filter((i) => !decided(i) || i.issue_id === active) : opponent;
   const frontProc = allProc ? procedural : procedural.filter(proceduralFront);
   const shownOurs = allOurs ? ours : ours.slice(0, 8);
   const counts = countOpponent(issues);
@@ -403,6 +411,27 @@ export function IssuesPanel(p: {
     );
   };
 
+  const setFocus = (i: IssueRow, next: readonly string[]): void => void desk.run(() => analysis.focus(matterId, i.issue_id, next));
+  const focusPick = (i: IssueRow): ReactNode => {
+    const at = desk.view.focus[i.issue_id] ?? [];
+    const guess = court.find((c) => c.issue_id === desk.view.focus_guess[i.issue_id]);
+    if (locked) return null;
+    return (
+      <div className="an-focus-pick" role="group" aria-label={`${issueTag(i)}属于哪个焦点`}>
+        <span className="an-k">属于焦点</span>
+        {court.map((c) => {
+          const on = at.includes(c.issue_id);
+          return (
+            <button key={c.issue_id} type="button" className={`an-chip${on ? " on" : ""}`} aria-pressed={on} title={c.text} disabled={desk.busy} onClick={() => setFocus(i, on ? at.filter((x) => x !== c.issue_id) : [...at, c.issue_id])}>
+              {c.order}
+            </button>
+          );
+        })}
+        {at.length === 0 && guess && <span className="muted">按文字看，可能是焦点 {guess.order}</span>}
+      </div>
+    );
+  };
+
   const rowOf = (i: IssueRow): ReactNode => {
     const due = i.type === "procedural" ? proceduralDue(i) : null;
     const ev = i.evidence.length;
@@ -428,7 +457,7 @@ export function IssuesPanel(p: {
               }
             />
           )}
-          <span className="cw-no">{i.type === "procedural" ? "" : `${i.order}.`}</span>
+          <span className="cw-no">{i.type === "procedural" ? "" : focusView && i.type !== "court" ? issueTag(i) : `${i.order}.`}</span>
           <div className="cw-body">
             {editText ? (
               <div className="cw-form">
@@ -487,6 +516,7 @@ export function IssuesPanel(p: {
                 </span>
               )}
             </p>
+            {focusView && i.type !== "court" && i.type !== "procedural" && focusPick(i)}
             {evOpen && <Evidence issue={i} docs={p.docs} onOpenDoc={p.onOpenDoc} />}
             {form?.id === i.issue_id && <ReasonForm key={form.choice} issue={i} choice={form.choice} presets={view.waive_reasons} busy={busy} onCancel={() => setForm(null)} onSave={(v) => void decide(i, form.choice, v)} />}
           </div>
@@ -613,7 +643,15 @@ export function IssuesPanel(p: {
 
       {court.length > 0 && (
         <div className="cw-sec">
-          <h2 className="section-title h-sub">法庭归纳的争议焦点</h2>
+          <div className="cw-sec-head">
+            <h2 className="section-title h-sub">法庭归纳的争议焦点</h2>
+            {ours.length + opponent.length > 0 && (
+              <label className="cw-filter">
+                <input type="checkbox" checked={wantFocus} onChange={(e) => setWantFocus(e.target.checked)} />
+                下面按焦点重排
+              </label>
+            )}
+          </div>
           <ul className="cw-list">{court.map(rowOf)}</ul>
           {addRow("court", "再加一条", COURT_HINT)}
         </div>
@@ -632,7 +670,30 @@ export function IssuesPanel(p: {
         </div>
       )}
 
-      {!empty && (
+      {focusView &&
+        groups.map((g, n) => {
+          const first = (i: IssueRow): boolean => groups.findIndex((x) => x.items.includes(i)) === n;
+          return (
+            <div key={g.focus?.issue_id ?? "rest"} className="cw-sec an-focus">
+              <h2 className="section-title h-sub">{g.focus ? `焦点 ${g.focus.order}：${g.focus.text}` : "还没归到焦点的"}</h2>
+              {g.items.length === 0 && <p className="muted">还没有归到这里的。在下面各项里点焦点的序号。</p>}
+              <ul className="cw-list">
+                {g.items.map((i) =>
+                  first(i) ? (
+                    rowOf(i)
+                  ) : (
+                    <li key={i.issue_id} className="cw-item an-again">
+                      {issueTag(i)} {i.text}
+                      <span className="muted">（也在前面的焦点下，在那里定）</span>
+                    </li>
+                  ),
+                )}
+              </ul>
+            </div>
+          );
+        })}
+
+      {!empty && !focusView && (
         <div className="cw-sec">
           <div className="section-title-row">
             <h2 className="section-title h-sub">我方可以打的点</h2>
@@ -648,7 +709,7 @@ export function IssuesPanel(p: {
         </div>
       )}
 
-      {!empty && (
+      {!empty && !focusView && (
         <div className="cw-sec">
           <div className="cw-sec-head">
             <h2 className="section-title h-sub">对方的主张，逐项要你定怎么回应</h2>
