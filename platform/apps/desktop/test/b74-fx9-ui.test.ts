@@ -48,7 +48,7 @@ test("M2：律所根——只在团队 / 律所空间、持有律所根的电脑
   // 接线：App 外壳挂一次；“稍后”只关这次启动；导出复用设置 → 备份与安全的恢复包导出；导出后重读
   const app = src("App.tsx");
   // 第二轮（设计评分）：不再弹窗——首页顶部提示胶囊（首次进入首页时一次）、团队页置顶条、侧栏底部提醒
-  assert.match(app, /<FirmRootHomeNotice onHome=\{route\.page === "home"\} \/>/);
+  assert.match(app, /<FirmRootHomeNotice onHome=\{route\.page === "home"\} /);
   assert.doesNotMatch(src("components/FirmRootBackup.tsx"), /<Modal\b/, "不弹窗、不挡操作");
   assert.match(src("pages/Connections.tsx"), /<FirmRootBanner \/>/);
   assert.match(src("components/Sidebar.tsx"), /firmRootUnbacked,/);

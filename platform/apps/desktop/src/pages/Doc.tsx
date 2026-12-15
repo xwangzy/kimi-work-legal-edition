@@ -7,6 +7,8 @@ import { nav } from "../App.tsx";
 import { api, KernelError, matterMembers, type MaterialFile, type RelayStatus } from "../api.ts";
 import { stageImportView, takeStagedImport } from "../lib/word-offer.ts";
 import { docApi, wordImport, type DiffView, type DocPage as Page, type DocOp, type DocRequest, type DocStatus, type ImportView } from "../api-doc.ts";
+import { learnedApi } from "../api-learned.ts";
+import { scopeText } from "../lib/learned-page.ts";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { MenuButton, type MenuItem } from "../components/ArtifactRow.tsx";
 import { DocBody, type BodyApi, type Mode } from "../components/DocBody.tsx";
@@ -26,6 +28,8 @@ import { isSendEnter } from "../lib/send-key.ts";
 const moved = new Map<string, string>();
 /** 跳到新版本后要说的那一句。 */
 let carry: string | null = null;
+/** 跳到新版本后要问的：这次改的措辞以后都这样吗（06 §7：措辞须本人点了才算）。 */
+let offer: { item_id: string; text: string } | null = null;
 
 const replaceHash = (path: string): void => window.location.replace(`#${path}`);
 /** 没连上后台服务（不是内核不同意）：恢复后可以原样再来一次。 */
@@ -219,7 +223,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     [flush, fresher, put, say, serial],
   );
   /** 存成一版；返回现在该看的那一版。 */
-  const commit = useCallback(async (): Promise<{ id: string; saved: boolean; learned: string[] } | null> => {
+  const commit = useCallback(async (): Promise<{ id: string; saved: boolean; learned: string[]; asks?: { item_id: string; text: string }[]; paused?: string[] } | null> => {
     await flush();
     if (failed.current.size > 0) {
       say("有一段没有存上，先处理那一段。", { bad: true });
@@ -232,7 +236,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
       try {
         const r = await docApi.commit(p.artifact_version_id);
         if (r.saved) moved.set(p.artifact_version_id, r.artifact_version_id);
-        return { id: r.artifact_version_id, saved: r.saved, learned: (r.learned?.learned ?? []).map((x) => x.text) };
+        return { id: r.artifact_version_id, saved: r.saved, learned: (r.learned?.learned ?? []).map((x) => x.text), asks: r.learned?.candidates ?? [], paused: (r.learned?.paused ?? []).map((x) => x.text) };
       } catch (e) {
         say(codeOf(e).message, { bad: true });
         return null;
@@ -242,6 +246,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
 
   // 打开、切换版本
   const [nonce, setNonce] = useState(0);
+  const [ask, setAsk] = useState<{ item_id: string; text: string } | null>(null);
   useEffect(() => {
     let live = true;
     const id = target.artifactId;
@@ -287,6 +292,8 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
           say(carry);
           carry = null;
         }
+        setAsk(offer);
+        offer = null;
         if (target.block) setTimeout(() => goto(target.block!, false), 60);
       } catch (e) {
         if (live) {
@@ -791,7 +798,8 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     setBusy("");
     if (!r) return;
     if (!r.saved) return say("没有新的改动，不用再存一版。");
-    carry = `已保存为第 ${(pageRef.current?.versions.length ?? 0) + 1} 版${r.learned.length > 0 ? `。记下了你的写法：${r.learned.slice(0, 2).join("；")}` : ""}`;
+    carry = `已保存为第 ${(pageRef.current?.versions.length ?? 0) + 1} 版${r.learned.length > 0 ? `。记下了你的写法：${r.learned.slice(0, 2).join("；")}` : ""}${r.paused?.length ? `。你又改回去了，以后不再用：${r.paused[0]}` : ""}`;
+    offer = r.asks?.[0] ?? null;
     replaceHash(`/doc/${r.id}`);
   };
   const file = async (kind: "download" | "office" | "pdf"): Promise<void> => {
@@ -898,6 +906,15 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
       {label}
     </button>
   );
+  const answer = (how: "always" | "matter" | "no"): void => {
+    if (!ask) return;
+    const id = ask.item_id;
+    setAsk(null);
+    void (how === "no" ? learnedApi.setStatus(id, "retired") : learnedApi.keepStyle(id, how === "matter"))
+      .then((r) => say(how === "always" ? `记下了，用于：${("item" in r && r.item && scopeText(r.item.scope)) || "所有文书"}。范围可以在“方法 → 写法与要点”里改。` : how === "matter" ? "记为这个案子的指示，别的案子不受影响。" : "好，不记。"))
+      .catch((e) => say(codeOf(e).message, { bad: true }));
+  };
+  if (ask) notes.push({ key: "learn", tone: "", text: `这次改的措辞以后都这样吗：${ask.text}`, acts: [link("以后都这样", () => answer("always")), link("只这个案子", () => answer("matter")), link("不用记", () => answer("no"))] });
   if (away) notes.push({ key: "away", tone: "warn", text: "后台服务没有回应。打的字先留在这里，恢复后会接着存。" });
   if (importErr) notes.push({ key: "import", tone: "warn", text: importErr.text, acts: [importErr.other ? link("打开那份稿子", () => void leaveTo(`/doc/${importErr.other}`)) : link("换一个文件", pickImport), link("关闭", () => setImportErr(null))] });
   if (page.read_only) notes.push({ key: "ro", tone: "", text: page.closed ? `${page.read_only}${/[。！？]$/.test(page.read_only) ? "" : "。"}稿子可以看、可以下载。` : page.read_only });

@@ -68,20 +68,21 @@ function useFirmRoot(): { f: FirmRootStatus | null; otherAdmins: number; cover: 
 let homeNoticeDone = false;
 
 /** 首页顶部的提示胶囊（App 外壳只在首页挂）。不是弹窗，不挡操作。 */
-export function FirmRootHomeNotice({ onHome }: { onHome: boolean }) {
+export function FirmRootHomeNotice({ onHome, merged = false, onDue }: { onHome: boolean; /** 缺恢复包的提示已经在上面说了 */ merged?: boolean; onDue?: (due: boolean) => void }) {
   const { f, cover, kind, ready } = useFirmRoot();
   const [shown, setShown] = useState(false);
   const [hidden, setHidden] = useState(homeNoticeDone);
   const due = ready && firmRootPromptDue(kind, f);
   useEffect(() => {
-    if (due && onHome && !hidden) setShown(true);
+    onDue?.(due);
+    if (due && onHome && !hidden && !merged) setShown(true);
     // 提示过之后离开首页：这次启动不再出现
     if (!onHome && shown) {
       homeNoticeDone = true;
       setHidden(true);
     }
-  }, [due, onHome, hidden, shown]);
-  if (!due || !onHome || hidden) return null;
+  }, [due, onHome, hidden, shown, merged, onDue]);
+  if (!due || !onHome || hidden || merged) return null;
   const later = () => {
     homeNoticeDone = true;
     setHidden(true);

@@ -235,7 +235,7 @@ export const docApi = {
   edit: (id: string, rev: number, ops: DocOp[], reopen: boolean) => invoke<{ rev: number; noop: boolean; page: DocPage }>("drafts.edit", { ...A(id), rev, ops, ...(reopen ? { reopen: true } : {}) }),
   resolve: (id: string, rev: number, what: { decisions: { id: string; action: "accept" | "reject" }[] } | { scope: { action: "accept" | "reject"; author_id?: string; origin?: Origin; block?: string } }, reopen: boolean) =>
     invoke<{ rev: number; resolved: number; page: DocPage }>("drafts.resolve", { ...A(id), rev, ...what, ...(reopen ? { reopen: true } : {}) }),
-  commit: (id: string) => invoke<{ artifact_version_id: string; saved: boolean; learned?: { learned: { text: string }[]; candidates: { text: string }[]; paused: { text: string }[] } }>("drafts.commit", A(id)),
+  commit: (id: string) => invoke<{ artifact_version_id: string; saved: boolean; learned?: { learned: { text: string }[]; candidates: { item_id: string; text: string }[]; paused: { text: string }[] } }>("drafts.commit", A(id)),
   discard: (id: string) => invoke<{ discarded: boolean; page: DocPage }>("drafts.discard", A(id)),
   choose: (id: string) => invoke<{ artifact_version_id: string }>("drafts.choose", A(id)),
   viewed: (id: string, items: { key: string; hash: string; ms: number }[]) => invoke<{ ok: true }>("drafts.viewed", { ...A(id), items }),

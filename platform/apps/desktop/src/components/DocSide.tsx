@@ -7,6 +7,7 @@ import type { DocPage, DocRequest, DocRunning, DocVersion } from "../api-doc.ts"
 import { ago, authorLabel, blocksLabel, changeSpan, changeText, ownChanges, raisedBy, scopeRows, versionNote, type ListItem, type ScopeRow, type SourceItem } from "../lib/doc-page.ts";
 import { isModKey, modKeyLabel } from "../lib/platform.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
+import { LearnedUsed } from "./LearnedUsed.tsx";
 
 export type SideTab = "todo" | "basis" | "versions";
 export interface SideActs {
@@ -409,13 +410,15 @@ function Basis(p: SideProps): ReactNode {
   const { page, sources } = p;
   const [only, setOnly] = useState(true);
   const stale = <StaleList page={page} acts={p.acts} />;
-  if (p.sourcesError) return <div className="doc-list">{stale}<p className="doc-empty">依据没有取到：{p.sourcesError}</p></div>;
-  if (!sources) return <div className="doc-list">{stale}<p className="doc-empty" role="status">正在对这一稿的依据…</p></div>;
+  const used = <LearnedUsed artifactId={page.artifact_version_id} onBlocks={(k) => p.acts.goto(k, false)} noOf={(k) => page.blocks.find((b) => b.key === k)?.no ?? null} />;
+  if (p.sourcesError) return <div className="doc-list">{stale}{used}<p className="doc-empty">依据没有取到：{p.sourcesError}</p></div>;
+  if (!sources) return <div className="doc-list">{stale}{used}<p className="doc-empty" role="status">正在对这一稿的依据…</p></div>;
   const cur = page.blocks.find((b) => b.key === p.current);
   const shown = only && cur ? [cur] : page.blocks.filter((b) => (sources.get(b.key)?.length ?? 0) > 0);
   return (
     <div className="doc-list">
       {stale}
+      {used}
       <div className="doc-pick">
         <label>
           <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> 只看当前段

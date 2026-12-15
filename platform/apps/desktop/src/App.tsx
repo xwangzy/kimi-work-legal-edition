@@ -254,6 +254,7 @@ export function App() {
   useEffect(loadBoot, []);
   // 恢复与备份的提醒（第 14 批；第二轮复核 R2B-05）：缺恢复包、缺备份位置只在首页与事项页提醒；备份失败、多日未成功在各页都提醒
   const [reminder, setReminder] = useState<ReturnType<typeof recoveryReminder>>(null);
+  const [firmRootDue, setFirmRootDue] = useState(false);
   const [snoozedUntil, setSnoozedUntil] = useState<string | null>(null);
   const snooze = () => {
     const until = localDay(1);
@@ -500,7 +501,7 @@ export function App() {
         {reminder && route.page !== "welcome" && !reminderSnoozed(reminder, snoozedUntil, localDay()) && (reminder.everywhere ? route.page !== "run" && route.page !== "review" && route.page !== "doc" : route.page === "home" || route.page === "matters") && (
           // 第 47 批：主区顶部居中的提示胶囊（Kimi 首页顶部胶囊同位），不再是整宽黄条
           <div className={`top-notice ${reminder.tone === "red" ? "tone-red" : "tone-orange"}`} role="status">
-            <span className="top-notice-text">{reminder.text}</span>
+            <span className="top-notice-text">{reminder.text}{firmRootDue && reminder.kind === "package" ? "全所也没法再确认新电脑。" : ""}</span>
             <button
               className="btn-link"
               onClick={() => {
@@ -521,7 +522,8 @@ export function App() {
         )}
         <div id={SHELL_NOTICE_SLOT} className="shell-notice-slot" />
         {/* 第 74 批 FX9（M2，设计评分第二轮）：持有律所根的电脑还没备份——首次进入首页时一枚提示胶囊（不弹窗、不挡操作；侧栏与团队页另有常显提醒） */}
-        <FirmRootHomeNotice onHome={route.page === "home"} />
+        {/* 缺恢复包时上面那一条已经说了，导出一份两样都解决，不再摆第二条 */}
+        <FirmRootHomeNotice onHome={route.page === "home"} merged={reminder?.kind === "package" && !reminderSnoozed(reminder, snoozedUntil, localDay())} onDue={setFirmRootDue} />
         <ErrorBoundary key={routeKey} routeLabel={route.page}>
           <Page route={route} />
         </ErrorBoundary>
