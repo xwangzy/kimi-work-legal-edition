@@ -398,3 +398,26 @@ test("本所关掉使用统计：已记下没发出的清掉、之后不再记�
   await call(owner.k, "control_plane.sync");
   assert.ok(noteActivity(db, ctx, "deliverable.approved", "art_3", {}));
 });
+
+test("治理文件同步：进行中的一轮取的是变更之前的内容时，后来的调用等到的是新的一轮", async () => {
+  const { FirmGovernanceService } = await import("../src/services/firm-governance.ts");
+  let n = 0;
+  const gates: (() => void)[] = [];
+  const svc = new FirmGovernanceService({
+    db: { get: () => undefined, all: () => [], run: () => ({ changes: 0 }) } as any, tenantId: "ten_x", userId: "usr_x", openSigned: () => null, alert: () => {}, audit: () => {},
+    call: async (_m, path) => {
+      if (path === "/v1/firm-governance") { n++; await new Promise<void>((r) => gates.push(r)); }
+      return { ok: false, error: "x", status: 404 };
+    },
+  });
+  const first = svc.sync();
+  const late = [svc.sync(), svc.sync()];
+  assert.equal(n, 1, "不并行跑");
+  gates[0]!();
+  await first;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(n, 2, "排了一轮，且只排一轮");
+  gates[1]!();
+  await Promise.all(late);
+  assert.equal(n, 2);
+});

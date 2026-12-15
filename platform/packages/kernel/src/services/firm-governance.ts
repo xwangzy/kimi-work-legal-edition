@@ -112,6 +112,7 @@ export function outboxState(db: KernelDb, tenantId: string, kind: OutboxKind, re
 export class FirmGovernanceService {
   private readonly d: FirmGovernanceDeps;
   private running: Promise<void> | null = null;
+  private queued: Promise<void> | null = null;
   /** 云端有没有治理文件这项能力：null = 还没问到。 */
   supported: boolean | null = null;
   lastError: string | null = null;
@@ -186,10 +187,18 @@ export class FirmGovernanceService {
     return { accepted: false, changed: false, code };
   }
 
-  /** 一轮：取治理文件、每天取一次审计链头、发出待上报的。失败不抛（下次同步再来）；单飞。 */
+  /** 一轮：取治理文件、每天取一次审计链头、发出待上报的。失败不抛（下次同步再来）；同一时刻只跑一轮。 */
   sync(): Promise<void> {
     if (!this.d.call) return Promise.resolve();
-    this.running ??= this.doSync().finally(() => {
+    if (this.running) {
+      // 进行中的那一轮可能是变更之前取的：排一轮在后面，调用的人等到的是此刻之后的结果（多次叫到只排一轮）
+      this.queued ??= this.running.catch(() => undefined).then(() => {
+        this.queued = null;
+        return this.sync();
+      });
+      return this.queued;
+    }
+    this.running = this.doSync().finally(() => {
       this.running = null;
     });
     return this.running;
