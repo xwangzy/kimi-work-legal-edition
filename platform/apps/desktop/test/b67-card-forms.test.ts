@@ -114,7 +114,7 @@ test("首页上传：一个材料面板两种进入——“+”打开面板并�
   assert.doesNotMatch(c, /className="popover add-pop"/, "第四轮：不再有与“@ 材料”重复的“+”小菜单");
   assert.match(c, /setMenu\("material"\);\s*\/\/[^\n]*\n\s*if \(props\.matterId && props\.importOne\) setTimeout\(\(\) => pickInPop\.current\?\.\(\), 60\);/);
   assert.match(c, /dropZone="root"\s*openRef=\{pickInPop\}/);
-  assert.match(c, /<Icon\.upload \/> 上传文件/);
+  assert.match(c, /<Icon\.upload \/> 选择文件/);
   assert.match(c, /原件只读；发给 AI 前，姓名、证件号等先换成代号/);
   const mp = src("components/MaterialPicker.tsx");
   assert.match(mp, /dropZone\?: "box" \| "root";/);

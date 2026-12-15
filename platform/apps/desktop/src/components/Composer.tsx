@@ -78,7 +78,7 @@ export function Composer(props: {
 }) {
   const { value, onChange } = props;
   const [menu, setMenu] = useState<"method" | "material" | "matter" | "add" | "place" | null>(null);
-  /** 材料弹层标题栏的“上传文件”：打开弹层里 MaterialPicker 的选择文件（进度与结果在弹层里显示）。 */
+  /** 材料弹层标题栏的“选择文件”：打开弹层里 MaterialPicker 的选择文件（进度与结果在弹层里显示）。 */
   const pickInPop = useRef<(() => void) | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // 第 66 批（V40 P0-4）：拖到输入框上的文件；没选事项时先暂存，选好事项再存进去
@@ -328,7 +328,7 @@ export function Composer(props: {
                   <span className="mat-pop-name"><Icon.folder /> <span className="mat-pop-name-text">{clipTitle(matter?.title ?? "本事项")}</span></span>
                   {props.importOne && (
                     <button type="button" className="btn-ghost btn-sm mat-pop-upload" onClick={() => pickInPop.current?.()}>
-                      <Icon.upload /> 上传文件
+                      <Icon.upload /> 选择文件
                     </button>
                   )}
                 </div>
