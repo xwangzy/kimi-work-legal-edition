@@ -1,0 +1,235 @@
+/**
+ * V55 B2a/B2b/B1b 甲/B1a 后半：助手列争点 → 律师逐项定 → 起草时没定的项强制留空 → 对方文书逐段对照 → 复核意见落到段落 →
+ * 签发两区与闸门 → 对外版导出两种形态 → 登记已发出。人名、公司名全部虚构。
+ */
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { projectDocx, readAigc } from "@zr-legal/docx-engine";
+import { importText, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
+import { mintTaskToken } from "../src/identity.ts";
+import { newMatter } from "./v55-helpers.ts";
+import { recordReviewerRequests } from "../src/services/reviewer-requests.ts";
+
+let k: TestKernel;
+before(async () => {
+  k = await makeKernel({}, "signoff-firm");
+});
+after(async () => {
+  await k.kernel.close();
+});
+
+async function agentFor(matterId: string, label: string) {
+  const { Agent, fetch } = await import("undici");
+  const live = liveTaskIdentity(k, matterId, label);
+  const token = mintTaskToken({ tid: live.tid, uid: live.uid, mid: live.mid, rid: live.rid, aid: live.aid, fen: live.fence, fx: ["read", "write_draft"], scope: ["tool:legal"] }, 300);
+  const agent = new Agent({ connect: { socketPath: k.kernel.pipePath } });
+  let seq = 0;
+  const raw = async (name: string, args: unknown) =>
+    (await fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: ++seq, method: "tools/call", params: { name, arguments: args } }), dispatcher: agent }).then((x) => x.json())) as any;
+  const call = async (name: string, args: unknown) => {
+    const r = await raw(name, args);
+    assert.equal(r.result?.isError, false, `${name}: ${JSON.stringify(r)}`);
+    return r.result.structuredContent;
+  };
+  return { live, raw, call };
+}
+
+const COMPLAINT = [
+  "民事起诉状",
+  "原告：云岚贸易有限公司",
+  "被告：青禾设备有限公司",
+  "诉讼请求",
+  "请求判令被告支付货款800000元。",
+  "事实与理由",
+  "2025年3月，原告向被告交付设备一百台。",
+  "被告于2025年4月签收全部设备。",
+  "被告尚欠原告货款800000元至今未付。",
+  "此致",
+].join("\n");
+
+let M = "";
+let DOC = "";
+let A = "";
+let agent: Awaited<ReturnType<typeof agentFor>>;
+
+test("助手列对方主张：引文核原句、建议两条排除规则、重复提交不重复列、程序性事项系统列全", { timeout: 60_000 }, async () => {
+  M = await newMatter(k, { client_name: "青禾设备有限公司", counterparty: "云岚贸易有限公司" });
+  const imp = await importText(k.inv, M, "起诉状.txt", COMPLAINT);
+  DOC = imp.document_version_id ?? imp.documents?.[0]?.document_version_id ?? k.kernel.db.get<any>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? ORDER BY created_at DESC LIMIT 1`, [M]).d;
+  agent = await agentFor(M, "issues");
+  const input = {
+    doc_kind: "民事答辩状",
+    opponent: [
+      { claim: "原告交付设备一百台", document_version_id: DOC, quote: "原告向被告交付设备一百台", advice: "deny", proved_by_our_documents: true },
+      { claim: "被告签收全部设备", document_version_id: DOC, quote: "被告于2025年4月签收全部设备", advice: "unknown", own_act: true },
+      { claim: "被告尚欠货款800000元", document_version_id: DOC, quote: "这句原文里没有", advice: "deny", reason: "部分货物退回" },
+    ],
+    procedural_hints: [{ key: "jurisdiction", note: "合同约定由原告住所地法院管辖" }],
+  };
+  const r = await agent.call("issues.submit", input);
+  assert.deepEqual(r.opponent.map((x: any) => [x.no, x.status]), [[1, "律师未定"], [2, "律师未定"], [3, "律师未定"]]);
+  assert.equal(r.notes.filter((n: string) => n.includes("不给建议")).length, 2);
+  assert.equal(r.notes.filter((n: string) => n.includes("找不到原句")).length, 1);
+  await agent.call("issues.submit", { ...input, doc_kind: "答辩状" });
+  const v = await k.inv("issues.list", { matter_id: M });
+  const opp = v.issues.filter((i: any) => i.type === "opponent");
+  assert.equal(opp.length, 3);
+  assert.deepEqual(opp.map((i: any) => i.advice), [null, null, "deny"]);
+  assert.ok(opp.every((i: any) => i.ai && i.choice === "undecided"));
+  const proc = v.issues.filter((i: any) => i.type === "procedural");
+  assert.equal(proc.length, 9);
+  assert.match(proc.find((i: any) => i.proc_key === "jurisdiction").reason, /原告住所地/);
+  // 不存在的材料、空清单都退回
+  for (const bad of [{ doc_kind: "答辩状", opponent: [] }, { doc_kind: "答辩状", opponent: [{ claim: "x", document_version_id: "dv_none" }] }]) {
+    const e = await agent.raw("issues.submit", bad);
+    assert.ok(e.error || e.result?.isError, JSON.stringify(e));
+  }
+});
+
+test("逐项定：部分承认须写范围、不提须写理由、承认不能批量、答辩期内的程序事项不能留到开庭", async () => {
+  const v = await k.inv("issues.list", { matter_id: M });
+  const [a, b, c] = v.issues.filter((i: any) => i.type === "opponent");
+  const p = (key: string) => v.issues.find((i: any) => i.proc_key === key);
+  await assert.rejects(k.inv("issues.decide", { matter_id: M, issue_id: c.issue_id, choice: "partial" }), /承认到哪里/);
+  await assert.rejects(k.inv("issues.decide", { matter_id: M, issue_ids: [a.issue_id, b.issue_id], choice: "admit" }), /一项一项/);
+  await assert.rejects(k.inv("issues.decide", { matter_id: M, issue_id: p("jurisdiction").issue_id, choice: "waive" }), /理由/);
+  await assert.rejects(k.inv("issues.decide", { matter_id: M, issue_id: p("jurisdiction").issue_id, choice: "later" }), /答辩期/);
+  await k.inv("issues.decide", { matter_id: M, issue_id: a.issue_id, choice: "admit" });
+  await assert.rejects(k.inv("issues.remove", { matter_id: M, issue_id: p("limitation").issue_id }), /不能删/);
+});
+
+test("起草：没定的项不管助手写了什么都换成占位；占位不能被助手改掉；定了以后照写", { timeout: 60_000 }, async () => {
+  const sections = [
+    { heading: "一、关于交付", paragraphs: ["〖回应 1〗被告确认原告交付了设备一百台。", "〖回应 2〗被告已签收全部设备。"] },
+    { heading: "二、关于欠款", paragraphs: ["〖回应 3〗被告承认尚欠货款800000元。", "原告未举证证明实际损失。"] },
+  ];
+  const r = await agent.call("docx.render_report", { title: "民事答辩状", sections });
+  assert.deepEqual(r.issue_marks.left_blank, [2, 3]);
+  A = r.artifact_version_id;
+  const page = await k.inv("drafts.open", { artifact_version_id: A });
+  const all = page.blocks.map((b: any) => b.text).join("\n");
+  assert.doesNotMatch(all, /〖|承认尚欠|已签收全部/);
+  assert.match(all, /【第 2 项：回应方式待定】/);
+  assert.match(all, /【第 3 项：AI 建议否认，待你确定】/);
+  // 助手绕不过去：直接改占位段被拒
+  const bad = await agent.raw("docx.edit_draft", { artifact_version_id: A, patches: [{ anchor: "【第 2 项：回应方式待定】", proposed_text: "被告已签收全部设备。" }] });
+  assert.ok(bad.error || bad.result?.isError, JSON.stringify(bad).slice(0, 400));
+  assert.match(JSON.stringify(bad), /还没定怎么回应/);
+  // 改别处：对应沿用到新版本
+  const ed = await agent.call("docx.edit_draft", { artifact_version_id: A, patches: [{ anchor: "原告未举证证明实际损失。", proposed_text: "原告没有举证证明实际损失。" }] });
+  A = ed.artifact_version_id;
+  const chk = await k.inv("checks.run", { artifact_version_id: A });
+  assert.equal(chk.refs_known, true);
+  assert.equal(chk.findings.filter((f: any) => f.kind === "placeholder").length, 2);
+  assert.equal(chk.findings.filter((f: any) => f.kind === "admission").length, 0, JSON.stringify(chk.findings));
+  // 律师定了：同样的参数重新起草，不拿回按旧决定留空的那一份
+  const v = await k.inv("issues.list", { matter_id: M });
+  const [, b, c] = v.issues.filter((i: any) => i.type === "opponent");
+  await k.inv("issues.decide", { matter_id: M, issue_id: b.issue_id, choice: "unknown" });
+  await k.inv("issues.decide", { matter_id: M, issue_id: c.issue_id, choice: "partial", scope: "尚欠货款500000元", reason: "三十台已退回" });
+  const before = await k.inv("checks.run", { artifact_version_id: A });
+  assert.equal(before.findings.filter((f: any) => f.kind === "decided_not_written").length, 2);
+  const r2 = await agent.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "首部", paragraphs: ["答辩人：青禾设备有限公司", "被答辩人：云岚贸易有限公司"] }, { heading: "一、关于交付", paragraphs: ["〖回应 1〗被告确认原告交付了设备一百台。", "〖回应 2〗对于被告签收全部设备一节，被告不知情，应由原告举证。"] }, { heading: "二、关于欠款", paragraphs: ["〖回应 3〗被告承认尚欠货款800000元。", "原告未举证证明实际损失。"] }] });
+  A = r2.artifact_version_id;
+  const got = await agent.call("issues.get", {});
+  assert.equal(got.opponent[2].status, "部分承认");
+  assert.equal(got.opponent[2].scope, "尚欠货款500000元");
+  const f2 = await k.inv("checks.run", { artifact_version_id: A });
+  // 承认的数额超出律师定的范围：拦下
+  assert.ok(f2.findings.some((f: any) => f.kind === "partial_number" && f.quote.includes("800000")), JSON.stringify(f2.findings));
+});
+
+test("对方文书逐段对照：首部自动标无需回应、引文对上的自动对、其余由律师定", async () => {
+  const v = await k.inv("opponent.view", { matter_id: M, document_version_id: DOC, start: true });
+  assert.equal(v.started, true);
+  const by = (t: string) => v.paras.find((p: any) => p.text.includes(t));
+  assert.equal(by("此致").skip, true);
+  assert.equal(by("交付设备一百台").issues.length, 1);
+  assert.equal(by("尚欠原告货款").open, true, "引文不实的没有自动对上");
+  const issues = v.issues.filter((i: any) => i.type === "opponent");
+  const changes = v.paras.filter((p: any) => p.open).map((p: any) => ({ i: p.i, hash: p.hash, ...(p.text.includes("800000") ? { issues: [issues[2].issue_id] } : { skip: true }) }));
+  await assert.rejects(k.inv("opponent.set", { matter_id: M, document_version_id: DOC, changes: [{ ...changes[0], hash: "x" }] }), (e: any) => e.code === "stale_change");
+  const w = await k.inv("opponent.set", { matter_id: M, document_version_id: DOC, changes });
+  assert.equal(w.unmapped, 0);
+});
+
+test("签发：两区没处理完签不了；内容变了确认失效；签完才能导出对外版", { timeout: 90_000 }, async () => {
+  // 改成与承认范围一致
+  let p = await k.inv("drafts.open", { artifact_version_id: A });
+  const blk = p.blocks.find((b: any) => b.text.includes("800000"));
+  await k.inv("drafts.edit", { artifact_version_id: A, rev: p.rev, ops: [{ op: "replace", block: blk.key, text: "被告认可尚欠货款500000元，其余部分不予认可。" }] });
+  // 未保存、未处理的修改都拦
+  await k.inv("review.submit", { artifact_version_id: A }).catch(() => null);
+  let s = await k.inv("signoff.view", { artifact_version_id: A });
+  assert.ok(s.blockers.some((b: any) => b.code === "unsaved"));
+  const prep = await k.inv("signoff.prepare", { artifact_version_id: A });
+  assert.equal(prep.saved, true);
+  A = prep.artifact_version_id;
+  // 独立复核的意见：事实类必须逐条处置
+  const run = { run_id: agent.live.rid, matter_id: M, created_by: agent.live.uid };
+  k.kernel.db.run(`UPDATE artifact_versions SET run_id = ? WHERE artifact_version_id = ?`, [run.run_id, A]);
+  const seq = k.kernel.db.get<any>(`SELECT COALESCE(MAX(seq),0) AS n FROM run_events WHERE run_id = ?`, [run.run_id]).n;
+  k.kernel.db.run(`INSERT INTO run_events (run_id, seq, type, payload) VALUES (?,?,?,?)`, [run.run_id, seq + 1, "review.completed", JSON.stringify({ items: [{ no: 1, level: "must", where: "民事答辩状 “原告未举证证明实际损失”", problem: "与材料记载不一致", fix: "核对" }, { no: 2, level: "tip", where: "全文", problem: "语气偏重", fix: "" }] })]);
+  const n = k.kernel.db.tx(() => recordReviewerRequests((k.kernel as any).workDeps(agent.live.tid), run));
+  assert.equal(n, 2);
+  assert.equal(k.kernel.db.tx(() => recordReviewerRequests((k.kernel as any).workDeps(agent.live.tid), run)), 0, "重复调用不重写");
+
+  s = await k.inv("signoff.view", { artifact_version_id: A });
+  assert.equal(s.can_sign, true);
+  const codes = () => s.blockers.map((b: any) => b.code);
+  assert.ok(codes().includes("reviewer_open") && codes().includes("procedural") && codes().includes("confirm"), JSON.stringify(s.blockers));
+  const rq = s.checked.find((c: any) => c.kind === "reviewer");
+  assert.match(rq.title, /不一致/);
+  assert.ok(rq.block, "按引文落到了段落上");
+  await k.inv("requests.set_status", { artifact_version_id: A, request_id: rq.request_id, status: "done", note: "已核对送货单" });
+  const v = await k.inv("issues.list", { matter_id: M });
+  for (const i of v.issues.filter((x: any) => x.type === "procedural")) await k.inv("issues.decide", { matter_id: M, issue_id: i.issue_id, choice: "waive", reason: "与本案无关" });
+  const art = k.kernel.db.get<any>(`SELECT * FROM artifact_versions WHERE artifact_version_id = ?`, [A]);
+  if (art.status !== "pending_review") await k.inv("review.submit", { artifact_version_id: A });
+  await assert.rejects(k.inv("review.approve", { artifact_version_id: A, decision: "approved", expected_sha256: art.sha256 }), (e: any) => e.code === "signoff_incomplete" && e.detail.blockers.some((b: any) => b.code === "confirm"));
+  await assert.rejects(k.inv("external.export", { artifact_version_id: A, form: "clean" }), /先签发/);
+
+  s = await k.inv("signoff.view", { artifact_version_id: A });
+  const partial = s.confirm.find((c: any) => c.kind === "partial");
+  assert.equal(partial.scope, "尚欠货款500000元");
+  await k.inv("signoff.confirm", { artifact_version_id: A, item: partial.item, state: partial.state, action: "confirm" });
+  // 决定改了：确认作废
+  await k.inv("issues.decide", { matter_id: M, issue_id: partial.issue_ids[0], choice: "partial", scope: "尚欠货款500000元整", reason: "三十台已退回" });
+  s = await k.inv("signoff.view", { artifact_version_id: A });
+  assert.equal(s.confirm.find((c: any) => c.item === partial.item).confirmed, false);
+  await assert.rejects(k.inv("signoff.confirm", { artifact_version_id: A, item: partial.item, state: partial.state, action: "confirm" }), (e: any) => e.code === "stale_change");
+  for (const c of s.checked.filter((x: any) => !x.done)) await k.inv("checks.mark", { artifact_version_id: A, item: c.item, action: "false_positive" });
+  s = await k.inv("signoff.view", { artifact_version_id: A });
+  for (const c of s.confirm) await k.inv("signoff.confirm", { artifact_version_id: A, item: c.item, state: c.state, action: "confirm" });
+  s = await k.inv("signoff.view", { artifact_version_id: A });
+  assert.deepEqual(s.blockers, []);
+  const ok = await k.inv("review.approve", { artifact_version_id: A, decision: "approved", expected_sha256: art.sha256 });
+  assert.equal(ok.decision, "approved");
+  const list = JSON.parse(k.kernel.db.get<any>(`SELECT checklist FROM approvals WHERE approval_id = ?`, [ok.approval_id]).checklist);
+  assert.ok(list.signoff.confirmed.length >= 5);
+  assert.ok(list.signoff.unseen_sections.length > 0, "没打开过的节写进记录");
+});
+
+test("对外版：干净稿没有批注、修订和内部标记，带标识；带修订稿只有一个署名；登记已发出要先有对外版", { timeout: 60_000 }, async () => {
+  const v = await k.inv("external.view", { artifact_version_id: A });
+  assert.equal(v.blocked, null, JSON.stringify(v.checks));
+  await assert.rejects(k.inv("deliveries.create", { artifact_version_id: A, action: "external_send", recipient_ref: "对方代理人" }), /导出对外版|内部稿/);
+  const pre = await k.inv("external.preview", { artifact_version_id: A, form: "clean" });
+  const p = projectDocx(Buffer.from(pre.data_base64, "base64"));
+  const t = p.blocks.map((b) => b.text).join("\n");
+  assert.equal(p.comments.length, 0);
+  assert.equal(p.blocks.flatMap((b) => b.changes).length, 0);
+  assert.doesNotMatch(t, /内部稿|AI 辅助|〔/);
+  assert.match(t, /500000/);
+  assert.ok(readAigc(Buffer.from(pre.data_base64, "base64")), "带隐式标识");
+  const r = await k.inv("external.export", { artifact_version_id: A, form: "clean" });
+  assert.match(r.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(k.kernel.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'artifact.exported_external' AND object_id = ?`, [A]));
+  const sent = await k.inv("deliveries.create", { artifact_version_id: A, action: "external_send", recipient_ref: "对方代理人" });
+  assert.ok(sent);
+  const base = v.baselines.at(-1);
+  assert.ok(base && base.exported === false);
+  const red = await k.inv("external.preview", { artifact_version_id: A, form: "redline", baseline: base.artifact_version_id }).catch((e: any) => e);
+  if (red instanceof Error) assert.match(red.message, /修订署名/);
+  else assert.equal(new Set(projectDocx(Buffer.from(red.data_base64, "base64")).blocks.flatMap((b) => b.changes.map((c) => c.author))).size, 1);
+});

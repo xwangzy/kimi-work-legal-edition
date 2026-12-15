@@ -64,25 +64,35 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   // ── 争点、对方主张、程序性事项、法庭归纳焦点
   "issue.set": {
     roles: WRITE_ROLES,
-    check: (b) => (!oneOf(b.type, ISSUE_TYPES) ? "type" : !str(b.text, 2000) ? "text" : !Number.isSafeInteger(b.order) ? "order" : !optStr(b.proc_key, 60) || !optStr(b.quote, 1000) || !optStr(b.document_version_id, 80) || !optStr(b.last_point, 60) || !optStr(b.reason, 1000) ? "fields" : null),
+    check: (b) => (!oneOf(b.type, ISSUE_TYPES) ? "type" : !str(b.text, 2000) ? "text" : !Number.isSafeInteger(b.order) ? "order" : !optStr(b.proc_key, 60) || !optStr(b.quote, 1000) || !optStr(b.document_version_id, 80) || !optStr(b.last_point, 200) || !optStr(b.reason, 1000) || !optStr(b.track, 20) || !(b.advice === undefined || b.advice === null || oneOf(b.advice, ["deny", "unknown"])) || !(b.ai === undefined || typeof b.ai === "boolean") || !(b.evidence === undefined || (Array.isArray(b.evidence) && b.evidence.length <= 12 && b.evidence.every((e: any) => optStr(e?.document_version_id, 80) && optStr(e?.quote, 600) && optStr(e?.note, 600)))) ? "fields" : null),
   },
   "issue.decide": {
     roles: WRITE_ROLES,
-    check: (b) => (!oneOf(b.choice, ["lead", "backup", "drop", "admit", "deny", "partial", "unknown", "raise", "waive", "later", "undecided"]) ? "choice" : !optStr(b.scope, 1000) || !optStr(b.reason, 1000) ? "fields" : null),
+    check: (b) => (!oneOf(b.choice, ["lead", "backup", "drop", "admit", "deny", "partial", "unknown", "raise", "waive", "later", "undecided"]) ? "choice" : !optStr(b.scope, 1000) || !optStr(b.reason, 1000) || !optStr(b.told_by, 80) ? "fields" : null),
   },
+  // 请某位成员来定（06 §4.2）：subject = ask:<事项>
+  "issue.ask": { roles: WRITE_ROLES, check: (b) => (!str(b.to, 80) ? "to" : !oneOf(b.status, ["open", "done"]) ? "status" : optStr(b.note, 500) ? null : "note") },
   "issue.remove": { roles: WRITE_ROLES, check: (b) => (optStr(b.reason, 500) ? null : "reason") },
   // 对方文书逐段对照：subject = 文书版本；rows 里每段对到哪几项主张，或标“无需回应”
   "opponent_map.set": {
     roles: WRITE_ROLES,
     check: (b) => (!Array.isArray(b.rows) || b.rows.length > 3000 ? "rows" : b.rows.every((r: any) => Number.isSafeInteger(r?.i) && str(r?.hash, 64) && strs(r?.issues, 60, 80) && typeof r?.skip === "boolean") ? null : "rows"),
   },
-  // ── 期限（04 §3.6）
+  // ── 期限（04 §3.6）。送达登记是一条，由它推出的期限各是一条；第二人独立填日期与文书类型，与登记比对
+  "service.set": {
+    roles: WRITE_ROLES,
+    check: (b) =>
+      !str(b.doc_type, 40) ? "doc_type" : !dateStr(b.served_on) ? "served_on" : typeof b.foreign !== "boolean" || typeof b.simple !== "boolean" || !optStr(b.institution, 40) || !str(b.served_to, 200) || !str(b.served_how, 40) || !optStr(b.document_version_id, 80) || !optStr(b.case_no, 100) || !optStr(b.checker, 80) || typeof b.active !== "boolean" ? "fields" : null,
+  },
+  "service.check": {
+    roles: WRITE_ROLES,
+    check: (b) => (!str(b.doc_type, 40) ? "doc_type" : !dateStr(b.served_on) ? "served_on" : typeof b.foreign !== "boolean" || typeof b.simple !== "boolean" || !optStr(b.institution, 40) ? "fields" : !str(b.checked_record, 80) ? "record" : typeof b.match !== "boolean" ? "match" : null),
+  },
   "deadline.set": {
     roles: WRITE_ROLES,
     check: (b) =>
-      !str(b.name, 200) ? "name" : !oneOf(b.category, ["service", "stated", "standing"]) ? "category" : b.due !== null && !dateStr(b.due) ? "due" : b.trigger_date !== undefined && b.trigger_date !== null && !dateStr(b.trigger_date) ? "trigger_date" : !optStr(b.rule_kind, 60) || !optStr(b.basis, 1000) || !optStr(b.owner, 80) || !optStr(b.source_document, 80) || !optStr(b.served_to, 200) || !optStr(b.served_how, 60) || !optStr(b.proc_key, 60) ? "fields" : null,
+      !str(b.name, 200) ? "name" : !oneOf(b.category, ["service", "stated", "standing"]) ? "category" : b.due !== null && !dateStr(b.due) ? "due" : !(b.start === undefined || b.start === null || dateStr(b.start)) ? "start" : !optStr(b.rule_kind, 80) || !optStr(b.basis, 1000) || !optStr(b.owner, 80) || !optStr(b.service_id, 80) || !optStr(b.document_version_id, 80) || !optStr(b.proc_key, 60) || !optStr(b.start_basis, 500) || !optStr(b.note, 1000) || !oneOf(b.confirm, ["strict", "default", "none"]) ? "fields" : null,
   },
-  "deadline.check": { roles: WRITE_ROLES, check: (b) => (!dateStr(b.trigger_date) ? "trigger_date" : !str(b.rule_kind, 60) ? "rule_kind" : b.due !== null && !dateStr(b.due) ? "due" : !str(b.checked_record, 80) ? "record" : typeof b.match !== "boolean" ? "match" : null) },
   "deadline.close": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.status, ["done", "void", "open"]) ? "status" : optStr(b.note, 500) ? null : "note") },
   // ── 待办指派（R-43）
   "todo.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 500) ? "text" : b.due !== undefined && b.due !== null && !dateStr(b.due) ? "due" : !optStr(b.owner, 80) || !oneOf(b.status, ["open", "done", "void"]) ? "fields" : null) },

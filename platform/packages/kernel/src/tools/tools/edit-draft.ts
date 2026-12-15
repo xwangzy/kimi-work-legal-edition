@@ -15,6 +15,7 @@ import { applyRevisionsToDocx, extractParagraphs, keepHouseMark, locateAnchorInD
 import { findTokens } from "@zr-legal/tokenizer";
 import type { InvokeCtx } from "../registry.ts";
 import { registerToolArtifact } from "./review.ts";
+import { assertPlaceholdersKept, carryDraftRefs, marksInPatches } from "./issues.ts";
 import { factRefNos, isInternalDocument, scrubQualityLine, type DeliverableSection } from "../../services/deliverable-check.ts";
 import { factTableRows, syncFactSection } from "../../services/fact-refs.ts";
 import { slog } from "@zr-legal/safe-log";
@@ -195,7 +196,10 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
   // V55：律师在成果页直接改过的版本是真名原文、带着还没处理的修订。本工具会接受全部修订再改写，等于替律师把待确认的修改都点了接受
   if ((parseDraftInfo(art.manifest)?.form ?? "") === "original")
     throw new DomainError("validation", "律师已经在成果页直接修改过这份文书，里面有要他逐处确认的修订，不能用本工具改写。在答复里逐条写明建议改哪一段、改成什么，由律师在成果页点“让 AI 改”", 422, { reason: "lawyer_edited" });
-  const raw = Array.isArray(p.patches) ? (p.patches as EditPatchInput[]) : [];
+  const given = Array.isArray(p.patches) ? (p.patches as EditPatchInput[]) : [];
+  // V55 B2a：新文字段首的〖回应 N〗标记，处理与 docx.render_report 相同
+  const marks = marksInPatches(ctx, given.map((x) => String(x?.proposed_text ?? "")));
+  const raw = given.map((x, i) => (x?.proposed_text === undefined ? x : { ...x, proposed_text: marks.texts[i]! }));
   if (raw.length === 0) throw new DomainError("validation", "patches 至少一条", 422);
   if (raw.length > EDIT_DRAFT_MAX_PATCHES) throw new DomainError("validation", `一次最多 ${EDIT_DRAFT_MAX_PATCHES} 处修改；改动更多时说明这份文书要重写，用 docx.render_report 重新生成`, 422);
   const buf = ctx.blobs.read(art.storage_uri);
@@ -342,6 +346,7 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
     logOutcome("not_applied", raw.length, 0, [{ reason: "apply_failed" }]);
     return { status: "not_applied" as const, written: false, conflicts: [{ index: 0, reason: "apply_failed" as const, fix: FIX.apply_failed, detail: (e as Error).message.slice(0, 200) }], note: "逐条都能定位，合并写入失败：通常是两条修改落在同一处，合并后重新提交" };
   }
+  assertPlaceholdersKept(ctx, extractParagraphs(buf).map((x) => x.text), extractParagraphs(out).map((x) => x.text));
   if (p.dry_run === true) {
     logOutcome("preview", raw.length, ops.length, conflicts);
     // 试写与正式写入返回同样的逐条明细（第 57 批真实走查：14 处试写通过 11 处，看不到是哪 3 处、为什么）
@@ -388,6 +393,7 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
     storage_uri: stored.storage_uri,
     manifest: { tool: "docx.edit_draft", edited_from: id, patches: ops.length, note: "在本任务的文书草稿上逐处修改后的新版本（旧版本保留）" },
   });
+  carryDraftRefs(ctx, id, reg.artifact_version_id, marks.marked);
   const name = art.filename.replace(/\.docx$/i, "");
   return {
     status: conflicts.length > 0 ? ("partial" as const) : ("applied" as const),

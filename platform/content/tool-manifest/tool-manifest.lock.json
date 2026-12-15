@@ -516,6 +516,26 @@
         "drafting"
       ],
       "schemaHash": "0159c1bcf6aacc87c612fa027ffa3ba500151d819dee5e332b25d582459ac8b8"
+    },
+    {
+      "name": "issues.submit",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis"
+      ],
+      "schemaHash": "d9959c9f4f3bd1568e41d7c85c9aadcc6f210eb64983e079fdb6b37a6617da0d"
+    },
+    {
+      "name": "issues.get",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis"
+      ],
+      "schemaHash": "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa"
     }
   ]
 }

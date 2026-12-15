@@ -132,6 +132,7 @@ export const EVENTS = {
   KERNEL_RUNS_RECOVERED: { level: "warn", fields: { count: "int", parked: "bool", "foreign?": "int" } },
   KERNEL_CHECKPOINT_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_EDIT_RUN_FAILED: { level: "warn", fields: { ...ERR } },
+  KERNEL_REVIEW_REQUESTS_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_DRAFT_COMMIT_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_SYNC_TIMER_FAILED: { level: "warn", fields: { ...ERR } },
   KERNEL_REMINDER_TICK_FAILED: { level: "warn", fields: { ...ERR } },

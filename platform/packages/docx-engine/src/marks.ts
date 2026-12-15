@@ -11,7 +11,7 @@ import { escapeXml, findElement, unescapeXml } from "./textmap.ts";
 
 export const INTERNAL_MARK = "AI 辅助 · 内部稿";
 /** 标识日志上线前的对外版末页那一行（06 §11）。 */
-export const EXTERNAL_VISIBLE_MARK = "本文书由人工智能辅助生成，已经签发人审阅";
+export const EXTERNAL_VISIBLE_MARK = "本文件含人工智能生成内容";
 const PRODUCER = "Kimi Work Legal（中软）";
 const PROP_AIGC = "AIGC";
 const PROP_BASE = "KwlBaseline";

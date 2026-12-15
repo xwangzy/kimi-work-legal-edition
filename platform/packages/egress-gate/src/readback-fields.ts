@@ -23,6 +23,9 @@ export const READBACK_MODEL_FIELDS: Readonly<Record<string, ModelFieldRule>> = O
   "facts.list": (k, p) => k === "party" || k === "quote" || (k === "statement" && p.lawyer_status !== "confirmed"),
   // 律师改写过的论点（lawyer_edited）与律师备注照常识别
   "outline.get": (k, p) => k === "basis" || k === "facts" || k === "counter" || (k === "claim" && p.lawyer_edited !== true),
+  // 争点清单：助手列的主张原样读回；律师改过文字的（edited）、律师写的承认范围与理由、法庭焦点照常识别
+  "issues.submit": (k, p) => k === "text" && p.edited !== true,
+  "issues.get": (k, p) => k === "text" && p.edited !== true,
   // 律师改过的格子（state=edited）是律师的值
   "table.get": (k, p) => k === "quote" || (k === "value" && p.state !== "edited"),
   // 法规库的条文原文与模型自己的检索词（V14 第 39 批）：法条里没有自然人，规则识别却会把“当事人一方明确表示”“被监护人利益”

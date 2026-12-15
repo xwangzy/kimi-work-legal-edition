@@ -13,6 +13,8 @@ import { DomainError, newId } from "@zr-legal/domain";
 import type { ModelBroker } from "@zr-legal/model-broker";
 import { applyOps, blockHash, commitDraft, draftOf, ensureDraft, listRequests, load, pendingChanges, selfTouchedSince, setRequestStatus, setRunning, addRequest, type ArtRow, type BlockOp, type PageDeps, type RequestView } from "./doc-page.ts";
 import { extractCitations } from "../tools/tools/citations.ts";
+import { applyMarks, PLACEHOLDER_RE } from "./issues.ts";
+import { listIssues } from "./matter-record.ts";
 import { writeRecord } from "./work-records.ts";
 
 export interface EditRunDeps extends PageDeps {
@@ -273,9 +275,14 @@ async function runOne(
     if (!whole && !targets.has(key)) return suggest("这一段律师没有点名，改动没有写进正文，已转成建议交给律师。");
     if (selfTouchedSince(draftOf(deps, art.artifact_version_id, userId), key, o.since)) return suggest("律师刚刚自己改了这一段，以律师的为准；你的改法已转成建议。");
     const now = load(deps, art, userId);
+    // 占位段：这一项还没定的，不替律师写（界面上的“按已定的写出来”只针对已定的项）
+    const here = now.projection.blocks[now.keys.indexOf(key)]?.text ?? "";
+    const issues = listIssues(deps, mid);
+    const open = [...here.matchAll(PLACEHOLDER_RE)].map((x) => Number(x[1])).filter((n) => issues.some((i) => i.type === "opponent" && i.order === n && i.choice === "undecided"));
+    if (op !== "insert_after" && open.length > 0) return `第 ${open.join("、")} 项怎么回应律师还没定，这一段不能写。请在答复里提醒律师先定。`;
     const others = pendingChanges(now, userId).filter((p) => p.block === key && p.origin !== "ai" && p.origin !== "self");
     if (others.length > 0) return "这一段有别人还没处理的修改，不能动。请在答复里告诉律师先处理那处修改。";
-    const bop: BlockOp = op === "replace" ? { op, block: key, text: text!.replace(/\s*\n\s*/g, ""), comment: reason } : op === "delete" ? { op, block: key, comment: reason } : { op, block: key, lines, comment: reason };
+    const bop: BlockOp = op === "replace" ? { op, block: key, text: applyMarks(text!.replace(/\s*\n\s*/g, ""), issues).text, comment: reason } : op === "delete" ? { op, block: key, comment: reason } : { op, block: key, lines: lines.map((x: string) => applyMarks(x, issues).text), comment: reason };
     try {
       const w = deps.db.tx(() => applyOps(deps, { artifactVersionId: art.artifact_version_id, userId, rev: null, reopen: true, by: "ai", ops: [bop] }));
       if (w.noop) return "文字与原来相同，没有改动。";

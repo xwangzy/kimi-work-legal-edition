@@ -263,3 +263,24 @@ test("导出的版本接受全部后就是律师看到的文字；事项删除�
   await k.inv("matters.purge", { matter_id: m3, confirm_title: "买卖合同纠纷（虚构）", early: true, reason: "客户书面要求提前删除" });
   for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views"]) assert.equal(n(t), 0, t);
 });
+
+test("整句改写、插段、删段混着来：每一段的身份跟着改动走，保存成版本后不变", async () => {
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "t-keys" });
+  let p = await open(A);
+  const k1 = blockWith(p, "显然与事实不符").key;
+  const k2 = blockWith(p, "按日万分之五").key;
+  const k3 = blockWith(p, "未举证证明").key;
+  p = (await k.inv("drafts.edit", { artifact_version_id: A, rev: 0, ops: [{ op: "replace", block: k1, text: "设备一直没有到齐。" }, { op: "insert_after", block: k1, lines: ["甲段。", "乙段。"] }, { op: "delete", block: k2 }, { op: "replace", block: k3, text: "损失多少，对方说不清。" }] })).page;
+  assert.equal(blockWith(p, "设备一直没有到齐").key, k1);
+  assert.equal(blockWith(p, "按日万分之五").key, k2);
+  const mid = blockWith(p, "乙段").key;
+  p = (await k.inv("drafts.edit", { artifact_version_id: A, rev: p.rev, ops: [{ op: "delete", block: blockWith(p, "甲段").key }] })).page;
+  assert.equal(blockWith(p, "乙段").key, mid, "新加的段在会话里身份不变");
+  const s = await k.inv("signoff.prepare", { artifact_version_id: A });
+  const v = await open(s.artifact_version_id);
+  assert.equal(blockWith(v, "设备一直没有到齐").key, k1);
+  assert.equal(blockWith(v, "损失多少").key, k3);
+  assert.ok(!v.blocks.some((b: any) => b.key === k2), "自己删的段已并入");
+  assert.equal(new Set(v.blocks.map((b: any) => b.key)).size, v.blocks.length);
+  assert.equal(v.blocks.flatMap((b: any) => b.changes).length, 0);
+});

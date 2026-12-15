@@ -1,0 +1,233 @@
+/**
+ * 争点与回应方式（V55 B2a；04 §3.4，06 §4.2、§4.2b）。
+ *
+ * - AI 列、律师定：助手用 issues.submit 列出对方的主张与依据；每一项怎么回应由律师决定，写成本人签名的记录。
+ * - AI 只可以对“否认”“不知情”给建议。认为应当承认的、主张的是我方自己的行为的（不建议“不知情”）、我方书证能证实该事实的（不建议“否认”），
+ *   一律不给建议，标“需要你定”——由内核按提交的标记去掉，不靠提示词。
+ * - 没定的项不写实质内容：起草工具收到标着〖回应 N〗的段落，第 N 项还没定就换成占位，不管助手写了什么。
+ * - 项号一经列出不变：稿中占位、签发页、对照视图都按它指。
+ */
+import { DomainError, newId } from "@zr-legal/domain";
+import { listIssues, type IssueView } from "./matter-record.ts";
+import type { FlowDeps } from "./review-flow.ts";
+import { ISSUE_CHOICES, latestBySubject, listRecords, writeRecord, type IssueType } from "./work-records.ts";
+
+export type Track = "litigation" | "arbitration";
+
+export interface ProcDef {
+  key: string;
+  title: string;
+  /** 提出的最后时点 */
+  last: string;
+  /** 从哪里来：calc 期限工具算得出；doc 文书载明、律师录入；hearing 挂在开庭日上 */
+  due: "calc" | "doc" | "hearing" | "none";
+  consequence: string;
+  /** 签发答辩状、仲裁答辩书时不能停在待定 */
+  must: boolean;
+  /** 可以选“这份文书里不提，开庭前再定” */
+  later: boolean;
+}
+
+export const PROCEDURAL: Readonly<Record<Track, readonly ProcDef[]>> = {
+  litigation: [
+    { key: "jurisdiction", title: "管辖异议", last: "提交答辩状期间", due: "calc", consequence: "答辩期内不提并应诉答辩的，视为受诉法院有管辖权（专属管辖、级别管辖除外）", must: true, later: false },
+    { key: "arb_agreement", title: "仲裁协议异议", last: "首次开庭前", due: "hearing", consequence: "首次开庭前不提，视为放弃仲裁协议，法院继续审理", must: true, later: true },
+    { key: "limitation", title: "诉讼时效抗辩", last: "一审法庭辩论终结前", due: "hearing", consequence: "一审不提，二审原则上不再支持；法院不会主动释明", must: true, later: true },
+    { key: "counterclaim", title: "反诉", last: "一审法庭辩论终结前", due: "hearing", consequence: "之后只能另行起诉", must: true, later: true },
+    { key: "add_party", title: "追加当事人", last: "一审法庭辩论终结前", due: "hearing", consequence: "遗漏必要共同诉讼人的，判决可能被发回重审", must: false, later: true },
+    { key: "appraisal", title: "鉴定申请", last: "举证期限届满前", due: "doc", consequence: "逾期不申请、不预交费用或拒不提供材料，致使待证事实无法查明的，承担举证不能的后果", must: false, later: false },
+    { key: "investigate", title: "调查取证申请", last: "举证期限届满前", due: "doc", consequence: "逾期法院可以不准许", must: false, later: false },
+    { key: "witness", title: "证人出庭申请", last: "举证期限届满前", due: "doc", consequence: "没有经申请或通知的证人不得出庭作证（双方同意并经法院准许的除外）", must: false, later: false },
+    { key: "preservation", title: "保全", last: "随时", due: "none", consequence: "财产可能在判决前转移", must: false, later: true },
+  ],
+  arbitration: [
+    { key: "arb_validity", title: "仲裁协议效力异议", last: "仲裁庭首次开庭前", due: "hearing", consequence: "首次开庭前不提，之后不能再以仲裁协议无效为由申请撤销或不予执行", must: true, later: false },
+    { key: "arbitrator", title: "选定仲裁员", last: "仲裁规则规定的期限内", due: "doc", consequence: "逾期由仲裁机构主任指定", must: true, later: false },
+    { key: "limitation", title: "仲裁时效抗辩", last: "仲裁庭辩论终结前", due: "hearing", consequence: "仲裁庭一般不主动适用时效", must: true, later: true },
+    { key: "counterclaim", title: "反请求", last: "仲裁规则规定的期限内", due: "doc", consequence: "逾期是否受理由仲裁庭决定", must: true, later: true },
+    { key: "appraisal", title: "鉴定申请", last: "仲裁庭指定的举证期限内", due: "doc", consequence: "逾期仲裁庭可以不接受", must: false, later: false },
+    { key: "witness", title: "证人出庭申请", last: "仲裁庭指定的期限内", due: "doc", consequence: "逾期仲裁庭可以不准许", must: false, later: false },
+    { key: "preservation", title: "保全", last: "随时", due: "none", consequence: "财产可能在裁决前转移", must: false, later: true },
+  ],
+};
+export const WAIVE_REASONS: readonly string[] = ["管辖没有问题", "时效未届满", "策略上不提", "已与客户确认"];
+export const procDef = (track: string | null, key: string | null): ProcDef | null => PROCEDURAL[track === "arbitration" ? "arbitration" : "litigation"].find((p) => p.key === key) ?? null;
+
+export interface SubmitInput {
+  doc_kind?: unknown;
+  opponent?: unknown;
+  procedural_hints?: unknown;
+}
+
+const s = (v: unknown, n: number): string => (typeof v === "string" ? [...v.trim()].slice(0, n).join("") : "");
+const norm = (t: string): string => t.replace(/[\s，。、；：,.;:“”"'（）()]/g, "");
+
+export interface IssueSubmitDeps extends FlowDeps {
+  /** 助手写的代号还原成真名再存（记录随事项同步，各台电脑代号表可能差几个名字） */
+  restore: (matterId: string, text: string) => string;
+  /** 材料最新解析文字（核对引文用）；不是本事项的返回 null */
+  materialText: (matterId: string, documentVersionId: string) => string | null;
+}
+
+/** 按程序把程序性事项列全（已有的不重复列）。 */
+export function seedProcedural(deps: FlowDeps, matterId: string, userId: string, track: Track): number {
+  const have = new Set(listIssues(deps, matterId).filter((i) => i.type === "procedural").map((i) => `${i.track}|${i.proc_key}`));
+  let n = 0;
+  PROCEDURAL[track].forEach((p, i) => {
+    if (have.has(`${track}|${p.key}`)) return;
+    writeRecord(deps, { matterId, kind: "issue.set", subjectId: newId("workItem"), author: userId, body: { type: "procedural", order: i + 1, text: p.title, proc_key: p.key, track, last_point: p.last, ai: true } });
+    n++;
+  });
+  return n;
+}
+
+/**
+ * 助手列出对方主张（issues.submit）。同一句主张不重复列；已有项号不变、新的接在后面。律师改过的文字与已作的决定不动。
+ * 返回每项的项号与状态，助手据此在起草时标〖回应 N〗。
+ */
+export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; userId: string }, input: SubmitInput): { opponent: { no: number; text: string; status: string }[]; notes: string[]; note: string } {
+  const list = Array.isArray(input.opponent) ? (input.opponent as Record<string, unknown>[]) : [];
+  if (list.length === 0) throw new DomainError("validation", "opponent 不能为空：把对方的诉讼请求与事实主张逐项列出", 422);
+  if (list.length > 60) throw new DomainError("validation", "一次至多列 60 项；同一事实的几句话合成一项", 422);
+  const track: Track = /仲裁/.test(s(input.doc_kind, 60)) ? "arbitration" : "litigation";
+  const notes: string[] = [];
+  const cur = listIssues(deps, at.matterId).filter((i) => i.type === "opponent");
+  const seen = new Map(cur.map((i) => [norm(i.text), i]));
+  let next = cur.reduce((m, i) => Math.max(m, i.order), 0);
+  const real = (t: string): string => deps.restore(at.matterId, t);
+  list.forEach((x, k) => {
+    const text = real(s(x.claim, 2000));
+    if (!text) throw new DomainError("validation", `第 ${k + 1} 项缺少 claim`, 422);
+    if (seen.has(norm(text))) return;
+    const doc = s(x.document_version_id, 80) || null;
+    const body = doc ? deps.materialText(at.matterId, doc) : null;
+    if (doc && body === null) throw new DomainError("validation", `第 ${k + 1} 项的 document_version_id 不是本事项的材料`, 422);
+    let quote: string | null = real(s(x.quote, 1000)) || null;
+    if (quote && body !== null && !norm(body).includes(norm(quote))) {
+      notes.push(`第 ${k + 1} 项的 quote 在对方文书里找不到原句，没有保存`);
+      quote = null;
+    }
+    const evidence = (Array.isArray(x.evidence) ? (x.evidence as Record<string, unknown>[]) : []).slice(0, 12).flatMap((e) => {
+      const id = s(e.document_version_id, 80) || null;
+      const t = id ? deps.materialText(at.matterId, id) : null;
+      if (id && t === null) return [];
+      const q = real(s(e.quote, 600)) || null;
+      return [{ document_version_id: id, quote: q && t !== null && !norm(t).includes(norm(q)) ? null : q, note: real(s(e.note, 600)) || null }];
+    });
+    // 建议的两条排除规则：由标记决定去留，助手写了也不显示
+    let advice: "deny" | "unknown" | null = x.advice === "deny" ? "deny" : x.advice === "unknown" ? "unknown" : null;
+    if (advice === "unknown" && x.own_act === true) advice = null;
+    if (advice === "deny" && x.proved_by_our_documents === true) advice = null;
+    if (x.advice !== undefined && x.advice !== null && advice === null) notes.push(`第 ${k + 1} 项不给建议，标“需要律师定”`);
+    const order = ++next;
+    writeRecord(deps, { matterId: at.matterId, kind: "issue.set", subjectId: newId("workItem"), author: at.userId, body: { type: "opponent", order, text, quote, document_version_id: doc, reason: real(s(x.reason, 1000)) || null, advice, evidence, track, ai: true } });
+    seen.set(norm(text), { order } as IssueView);
+  });
+  seedProcedural(deps, at.matterId, at.userId, track);
+  const hints = Array.isArray(input.procedural_hints) ? (input.procedural_hints as Record<string, unknown>[]) : [];
+  if (hints.length > 0) {
+    const procs = listIssues(deps, at.matterId).filter((i) => i.type === "procedural" && i.track === track);
+    for (const h of hints.slice(0, 12)) {
+      const i = procs.find((p) => p.proc_key === h.key);
+      const reason = real(s(h.note, 1000));
+      if (i && reason && i.reason !== reason) writeRecord(deps, { matterId: at.matterId, kind: "issue.set", subjectId: i.issue_id, author: at.userId, body: { type: "procedural", order: i.order, text: i.text, proc_key: i.proc_key, track: i.track, last_point: i.last_point, reason, ai: true } });
+    }
+  }
+  return {
+    ...forAgent(deps, at.matterId),
+    notes,
+    note: "已列进争点页，等律师逐项决定。起草时，回应对方第 N 项的段落开头写〖回应N〗（一段回应几项写〖回应3、5〗），系统会去掉标记并记下对应；律师还没定的项，这一段会自动换成占位，不要替律师写承认或否认。",
+  };
+}
+
+const STATUS: Readonly<Record<string, string>> = { admit: "承认", deny: "否认", partial: "部分承认", unknown: "不知情，由对方举证", undecided: "律师未定" };
+
+/** 给助手读的清单（issues.get）。 */
+export function forAgent(deps: FlowDeps, matterId: string): { opponent: { no: number; text: string; edited?: boolean; status: string; scope?: string; reason?: string }[]; procedural: { key: string; title: string; status: string; reason?: string }[]; court_focus: string[] } {
+  const all = listIssues(deps, matterId);
+  return {
+    opponent: all.filter((i) => i.type === "opponent").map((i) => ({ no: i.order, text: i.text, ...(i.ai ? {} : { edited: true }), status: STATUS[i.choice] ?? i.choice, ...(i.scope ? { scope: i.scope } : {}), ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
+    procedural: all.filter((i) => i.type === "procedural").map((i) => ({ key: i.proc_key ?? "", title: i.text, status: { raise: "提出", waive: "不提", later: "这份文书里不提，开庭前再定", undecided: "律师未定" }[i.choice] ?? i.choice, ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
+    court_focus: all.filter((i) => i.type === "court").map((i) => i.text),
+  };
+}
+
+export function decideIssue(deps: FlowDeps, matterId: string, userId: string, d: { issue_id: string; choice: string; scope?: string | null; reason?: string | null; told_by?: string | null }): IssueView {
+  const i = listIssues(deps, matterId).find((x) => x.issue_id === d.issue_id);
+  if (!i) throw new DomainError("not_found", "找不到这一项", 404);
+  if (!ISSUE_CHOICES[i.type].includes(d.choice)) throw new DomainError("validation", "这一项没有这个选项", 422);
+  const reason = s(d.reason, 1000) || null;
+  const scope = s(d.scope, 1000) || null;
+  if (d.choice === "drop" && !reason) throw new DomainError("validation", "选“不打”请写一句理由", 422);
+  if (d.choice === "waive" && !reason) throw new DomainError("validation", "选“不提”请选或写一个理由：过了时点就不能再提", 422);
+  if (d.choice === "partial" && !scope) throw new DomainError("validation", "部分承认要写明承认到哪里", 422);
+  if (d.choice === "later" && i.type === "procedural" && !procDef(i.track, i.proc_key)?.later) throw new DomainError("validation", "这一项的最后时点在答辩期内，不能留到开庭前再定", 422);
+  writeRecord(deps, { matterId, kind: "issue.decide", subjectId: i.issue_id, author: userId, body: { choice: d.choice, scope: d.choice === "partial" ? scope : null, reason, told_by: s(d.told_by, 80) || null } });
+  return listIssues(deps, matterId).find((x) => x.issue_id === d.issue_id)!;
+}
+
+/** 律师自己加一项，或改文字（改过的不再标 AI）。项号：新加的接在最后。 */
+export function setIssue(deps: FlowDeps, matterId: string, userId: string, d: { issue_id?: string | null; type?: string; text: string; choice?: string | null }): string {
+  const text = s(d.text, 2000);
+  if (!text) throw new DomainError("validation", "内容不能是空的", 422);
+  const all = listIssues(deps, matterId);
+  const old = d.issue_id ? all.find((i) => i.issue_id === d.issue_id) : null;
+  if (d.issue_id && !old) throw new DomainError("not_found", "找不到这一项", 404);
+  const type = (old?.type ?? d.type) as IssueType;
+  if (!["ours", "opponent", "court"].includes(type) && !old) throw new DomainError("validation", "只能加我方的点、对方的主张或法庭归纳的焦点", 422);
+  const id = old?.issue_id ?? newId("workItem");
+  const order = old?.order ?? all.filter((i) => i.type === type).reduce((m, i) => Math.max(m, i.order), 0) + 1;
+  writeRecord(deps, { matterId, kind: "issue.set", subjectId: id, author: userId, body: { type, order, text, ...(old ? { proc_key: old.proc_key, track: old.track, last_point: old.last_point, quote: old.quote, document_version_id: old.document_version_id, evidence: old.evidence } : {}), ai: false } });
+  if (!old && d.choice && ISSUE_CHOICES[type].includes(d.choice) && d.choice !== "undecided") decideIssue(deps, matterId, userId, { issue_id: id, choice: d.choice });
+  return id;
+}
+
+export function askedOf(deps: FlowDeps, matterId: string): { to: string; by: string; at: string; note: string | null } | null {
+  const r = latestBySubject(listRecords(deps, matterId, ["issue.ask"])).get(`ask:${matterId}`);
+  return r && r.body.status === "open" ? { to: r.body.to, by: r.author, at: r.at, note: r.body.note ?? null } : null;
+}
+
+// ─── 稿中的标记与占位 ───
+
+export const PLACEHOLDER_RE = /【第\s*(\d+)\s*项：([^】]{2,30})】/g;
+export const placeholderOf = (i: Pick<IssueView, "order" | "advice">): string => (i.advice ? `【第 ${i.order} 项：AI 建议${i.advice === "deny" ? "否认" : "答“不知情”"}，待你确定】` : `【第 ${i.order} 项：回应方式待定】`);
+const MARK_RE = /〖\s*回应\s*([\d、,，\s第项]+)〗/g;
+
+export interface Marked {
+  text: string;
+  issues: string[];
+}
+
+/** 一段文字：去掉〖回应 N〗，没定的项换成占位。没有标记的原样返回。 */
+export function applyMarks(text: string, issues: readonly IssueView[]): { text: string; issues: string[]; blanked: number[]; unknown: number[] } {
+  const nos = [...text.matchAll(MARK_RE)].flatMap((m) => (m[1]!.match(/\d+/g) ?? []).map(Number));
+  const clean = text.replace(MARK_RE, "").trim();
+  if (nos.length === 0) return { text: clean, issues: [], blanked: [], unknown: [] };
+  const by = new Map(issues.filter((i) => i.type === "opponent").map((i) => [i.order, i]));
+  const hit = [...new Set(nos)].flatMap((n) => (by.has(n) ? [by.get(n)!] : []));
+  const open = hit.filter((i) => i.choice === "undecided");
+  return { text: open.length > 0 ? open.map(placeholderOf).join("") : clean, issues: hit.map((i) => i.issue_id), blanked: open.map((i) => i.order), unknown: [...new Set(nos)].filter((n) => !by.has(n)) };
+}
+
+/** 一份文书的各节：处理标记，并报出没有任何段落回应的对方主张（项号）。 */
+export function applyMarksToSections<T extends { paragraphs?: unknown }>(sections: readonly T[], issues: readonly IssueView[]): { sections: T[]; marked: Marked[]; blanked: number[]; missing: number[]; unknown: number[] } {
+  const marked: Marked[] = [];
+  const blanked = new Set<number>();
+  const unknown = new Set<number>();
+  const out = sections.map((sec) => {
+    if (!Array.isArray(sec.paragraphs)) return sec;
+    const paragraphs = sec.paragraphs.flatMap((t) => {
+      if (typeof t !== "string") return [t];
+      const r = applyMarks(t, issues);
+      r.unknown.forEach((n) => unknown.add(n));
+      // 同一项写了几段：占位只留一处
+      if (r.blanked.length > 0 && r.blanked.every((n) => blanked.has(n))) return [];
+      if (r.issues.length > 0) marked.push({ text: r.text, issues: r.issues });
+      r.blanked.forEach((n) => blanked.add(n));
+      return [r.text];
+    });
+    return { ...sec, paragraphs };
+  });
+  const got = new Set(marked.flatMap((m) => m.issues));
+  return { sections: out, marked, blanked: [...blanked].sort((a, b) => a - b), unknown: [...unknown], missing: issues.filter((i) => i.type === "opponent" && !got.has(i.issue_id)).map((i) => i.order) };
+}

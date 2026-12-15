@@ -55,6 +55,9 @@ export const LEGAL_MCP_TOOLS = [
   "research.record_table",
   // 2026-12-08 第 78 批（D-378）：律所自有订阅的专业数据库查询（北大法宝、威科先行官方 MCP；每次律师确认）
   "prodb.query",
+  // 2026-12-15 V55 B2a：列出对方主张与程序性事项、读律师定下的回应方式（答辩类文书）
+  "issues.submit",
+  "issues.get",
 ] as const;
 
 export type LegalMcpToolName = (typeof LEGAL_MCP_TOOLS)[number];

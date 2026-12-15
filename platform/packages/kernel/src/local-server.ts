@@ -7,6 +7,7 @@
  * 身份只信任务令牌 claims（§4.2：拒绝模型或客户端自报身份）；每任务令牌由内核签发，
  * 急停即撤销（令牌过期 + 宿主进程树被杀）。阶段 2 迁移为命名管道传输（协议不变）。
  */
+import { issueStamp } from "./tools/tools/issues.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DomainError } from "@zr-legal/domain";
@@ -39,6 +40,8 @@ export interface LocalServerDeps {
   /** 第 77 批：专业数据库检索任务。 */
   research?: import("./services/research-jobs.ts").ResearchJobs;
   prodb?: import("./services/prodb.ts").ProdbService;
+  /** V55 B2a：争点与段落对应的记录依赖（带本机设备签名）。 */
+  work?: ((tenantId: string) => import("./tools/tools/issues.ts").WorkDeps) | undefined;
   /** 任务令牌验证密钥（内核进程内存中的随机密钥，identity.ts `taskTokenKey()`；复审 N-03）。 */
   secret: string;
   /**
@@ -245,7 +248,7 @@ export async function startLocalServer(deps: LocalServerDeps, opts: { host?: str
     if (sideEffect === "read") {
       let result: unknown;
       try {
-        result = await invokeTool(name, args, { claims: ctxClaims, db, blobs, lawdb, ...(deps.tokens ? { tokens: deps.tokens } : {}), firmName: deps.firmName ?? null, ...(deps.research ? { research: deps.research } : {}), ...(deps.prodb ? { prodb: deps.prodb } : {}) });
+        result = await invokeTool(name, args, { claims: ctxClaims, db, blobs, lawdb, ...(deps.tokens ? { tokens: deps.tokens } : {}), firmName: deps.firmName ?? null, ...(deps.research ? { research: deps.research } : {}), ...(deps.prodb ? { prodb: deps.prodb } : {}), ...(deps.work ? { work: deps.work } : {}) });
       } catch (e) {
         db.tx(() => {
           if (!tokenLiveness(db, claims, revoked)) recordOp(rid, aid, name, paramsHash, "failed", sideEffect, null, null);
@@ -266,7 +269,7 @@ export async function startLocalServer(deps: LocalServerDeps, opts: { host?: str
       });
     }
     // 幂等键与尝试无关：同一任务内同一工具同一参数只产生一次副作用（恢复后的新尝试不重复执行）
-    const idem = createHash("sha256").update(canonicalJson({ rid, tool: name, params: paramsHash })).digest("hex");
+    const idem = createHash("sha256").update(canonicalJson({ rid, tool: name, params: paramsHash, ...(/^docx\.(?:render_report|edit_draft)$/.test(name) && issueStamp(db, run.matterId) ? { issues: issueStamp(db, run.matterId) } : {}) })).digest("hex");
     const reserved = db.tx((): { replayUri: string | null; opId: string } => {
       requireLive(claims);
       const prior = db.get<{ tool_operation_id: string; status: string; result_uri: string | null }>(
@@ -299,7 +302,7 @@ export async function startLocalServer(deps: LocalServerDeps, opts: { host?: str
     inflightOperations.add(opId);
     let result: unknown;
     try {
-      result = await invokeTool(name, args, { claims: ctxClaims, db, blobs, lawdb, ...(deps.tokens ? { tokens: deps.tokens } : {}), firmName: deps.firmName ?? null, ...(deps.research ? { research: deps.research } : {}), ...(deps.prodb ? { prodb: deps.prodb } : {}) });
+      result = await invokeTool(name, args, { claims: ctxClaims, db, blobs, lawdb, ...(deps.tokens ? { tokens: deps.tokens } : {}), firmName: deps.firmName ?? null, ...(deps.research ? { research: deps.research } : {}), ...(deps.prodb ? { prodb: deps.prodb } : {}), ...(deps.work ? { work: deps.work } : {}) });
     } catch (e) {
       // 审查 R-07：只有“执行前就被拒”的错误（参数校验、不存在、无权、前置条件冲突）确定没有副作用 → failed（可重试）；
       // 其余异常可能发生在副作用之后 → unknown（结果不明，转人工对账，不重放）。写回只覆盖本尝试的 pending 行

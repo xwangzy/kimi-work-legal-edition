@@ -30,6 +30,7 @@ import { materialsReadExcerpt } from "./tools/materials.ts";
 import { docxApplyRevisions, docxCompare, docxRenderReport, docxSanitize, redactApply } from "./tools/docx.ts";
 import { docxAmendRevision, docxRevise } from "./tools/revise.ts";
 import { docxEditDraft, sectionsOfDocx } from "./tools/edit-draft.ts";
+import { issueMarks, issuesGet, issuesSubmit, noteMarks, type WorkDeps } from "./tools/issues.ts";
 import { assertMaterialInScope, factsList, factsSubmit, materialsList, outlineGet, outlineSubmit, registerToolArtifact, rulesPropose, riskcardsList, riskcardsSubmit, tableFill, tableGet, xlsxEditCells, xlsxRenderTable } from "./tools/review.ts";
 import { assertOutlineSettled } from "../services/argument-outlines.ts";
 import { checkDeliverable, factRefNos, isInternalDocument, qualityScrubNote, scrubQualitySections, type DeliverableCheck, type DeliverableSection } from "../services/deliverable-check.ts";
@@ -70,6 +71,8 @@ export interface InvokeCtx {
   tokens?: MatterTokenStore;
   /** 激活记录里的律所名称（V14 第 39 批：对外修订稿的署名在没设修订署名时用它，10-23 拍板）；开发形态为 null。 */
   firmName?: string | null;
+  /** V55 B2a：争点与段落对应要写本人签名的记录（设备密钥在内核，工具这里只拿现成的依赖）；单独用例不传即不处理标记。 */
+  work?: ((tenantId: string) => WorkDeps) | undefined;
   /** 第 77 批：专业数据库检索任务（没有云端检索服务的形态为空：research.* 工具如实报不可用）。 */
   research?: ResearchJobs;
   /** 第 78 批：律所自有订阅的专业数据库（北大法宝、威科先行；没有启用的形态为空）。 */
@@ -788,6 +791,9 @@ export const TOOLS: readonly ToolDef[] = [
       assertOutlineSettled(ctx.db, typeof ctx.claims.rid === "string" ? ctx.claims.rid : null);
       // 事实对照（V16 第 41 批）：内部文书正文引用了“事实 N”的，文末自动加一节对照表；对外文书不加，由交付前检查报出改成证据名称
       // 质量说明（第 42 批）：“通用辅助 · 未经本所质量验收”“草稿 · 待律师复核”不进任何交付文件——独立成段的由内核直接删掉，不靠助手自觉
+      // V55 B2a：段首的〖回应 N〗标记记成段落与主张的对应；律师还没定的项由内核换成占位，不管助手写了什么
+      const marks = issueMarks(ctx, p);
+      if (marks) p = { ...p, sections: marks.sections };
       const scrubbed = Array.isArray(p.sections) ? scrubQualitySections(p.sections as DeliverableSection[]) : { sections: p.sections, removed: 0 };
       if (scrubbed.removed > 0) p = { ...p, sections: scrubbed.sections };
       const facts = ctx.claims.rid && ctx.claims.mid ? factSectionFor(ctx, p) : null;
@@ -801,9 +807,10 @@ export const TOOLS: readonly ToolDef[] = [
       const title = String(p.title ?? "文书").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "文书";
       const textChars = sectionChars(p.sections);
       const reg = registerToolArtifact(ctx, { kind: "agent_report", filename: `${title}.docx`, sha256: r.sha256, storage_uri: r.storage_uri, manifest: { tool: "docx.render_report", sections: Array.isArray(p.sections) ? p.sections.length : 0, tables: Array.isArray(p.sections) ? p.sections.filter((s: any) => s?.table).length : 0, text_chars: textChars, ...(facts?.section ? { fact_section: "auto" } : {}) } });
+      const issue_marks = marks ? noteMarks(ctx, marks, reg.artifact_version_id, String(p.title ?? "")) : null;
       // 版本缩水检查（第 35 批）：同一任务里重出的同名文书比上一版明显变短，提示助手核对是否漏了内容
       const shrink = reg.reused ? null : shrinkCheck(ctx.db, ctx.claims.rid, "agent_report", reg.filename, reg.artifact_version_id, textChars);
-      return { ...r, ...reg, ...(quality_check ? { quality_check } : {}), ...(auto_cleaned ? { auto_cleaned } : {}), ...(shrink ? { shrink } : {}), ...(facts?.note ? { fact_table: facts.note } : {}) };
+      return { ...r, ...reg, ...(quality_check ? { quality_check } : {}), ...(auto_cleaned ? { auto_cleaned } : {}), ...(shrink ? { shrink } : {}), ...(facts?.note ? { fact_table: facts.note } : {}), ...(issue_marks ? { issue_marks } : {}) };
     },
   },
   {
@@ -1149,6 +1156,74 @@ export const TOOLS: readonly ToolDef[] = [
       },
     },
     invoke: (p, ctx) => outlineSubmit(ctx, p),
+  },
+  {
+    name: "issues.submit",
+    title: "列出对方的主张与程序性事项",
+    description:
+      "答辩状、仲裁答辩书、代理词、质证意见起草之前调用：把对方文书里的诉讼（仲裁）请求与事实主张逐项列出来，交律师在争点页逐项决定怎么回应（承认、否认、部分承认、不知情）。程序性事项（管辖异议、时效抗辩、反诉等）由系统按程序列全，不用你列；有需要律师留意的（例如合同里有仲裁条款、最后一次付款距起诉已满三年）写进 procedural_hints。" +
+      "每一项写一句独立、完整的主张，不要把几个事实并成一项；quote 逐字抄对方文书原句。你可以在 advice 里建议“deny 否认”或“unknown 不知情”，不要建议承认——应当承认的事实不写 advice，由律师定。对方主张的是我方自己做过的事（签订、收货、付款、发函）时 own_act 写 true；我方提交的书证能证实这一事实时 proved_by_our_documents 写 true：这两种情形系统不显示相应建议。" +
+      "同一主张不会重复列，再次调用只补新的。返回每项的序号 no 与律师目前的决定；律师还没定的也可以先起草，那几段系统会留空。",
+    sideEffect: "write_draft",
+    resource: "matter_work",
+    version: "1",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["doc_kind", "opponent"],
+      properties: {
+        doc_kind: { type: "string" },
+        opponent: {
+          type: "array",
+          minItems: 1,
+          maxItems: 60,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["claim"],
+            properties: {
+              claim: { type: "string" },
+              document_version_id: { type: "string" },
+              quote: { type: "string" },
+              advice: { type: "string", enum: ["deny", "unknown"] },
+              reason: { type: "string" },
+              own_act: { type: "boolean" },
+              proved_by_our_documents: { type: "boolean" },
+              evidence: {
+                type: "array",
+                maxItems: 12,
+                items: { type: "object", additionalProperties: false, properties: { document_version_id: { type: "string" }, quote: { type: "string" }, note: { type: "string" } } },
+              },
+            },
+          },
+        },
+        procedural_hints: {
+          type: "array",
+          maxItems: 12,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["key", "note"],
+            properties: {
+              key: { type: "string", enum: ["jurisdiction", "arb_agreement", "limitation", "counterclaim", "add_party", "appraisal", "investigate", "witness", "preservation", "arb_validity", "arbitrator"] },
+              note: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+    invoke: (p, ctx) => issuesSubmit(ctx, p),
+  },
+  {
+    name: "issues.get",
+    title: "读取律师定下的回应方式",
+    description:
+      "读取本事项的争点清单与律师的决定：对方主张逐项的回应方式（承认、否认、部分承认及承认到哪里、不知情、律师未定）、程序性事项提不提、法庭归纳的焦点。起草答辩类文书前读取：只按律师的决定写；“部分承认”的只承认到 scope 写明的范围；“律师未定”的项照常在对应段落段首标〖回应 N〗，系统会留出占位。",
+    sideEffect: "read",
+    resource: "matter_work",
+    version: "1",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    invoke: (_p, ctx) => issuesGet(ctx),
   },
   {
     name: "rules.propose",

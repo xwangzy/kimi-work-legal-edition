@@ -1,0 +1,83 @@
+/** V55 交付前检查的确定性规则（纯函数）。案情与名称虚构。 */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { admissionWords, docTypeOf, exportChecks, externalFilename, limitationWarning, quantitiesOf, runDeliveryChecks, type CheckBlock } from "../src/services/delivery-checks.ts";
+import { applyMarksToSections, placeholderOf } from "../src/services/issues.ts";
+import type { IssueView } from "../src/services/matter-record.ts";
+
+const issue = (order: number, o: Partial<IssueView> = {}): IssueView => ({ issue_id: `i${order}`, type: "opponent", order, text: `主张${order}`, proc_key: null, quote: null, document_version_id: null, last_point: null, reason: null, ai: true, advice: null, evidence: [], track: null, told_by: null, author: "u", at: "", choice: "undecided", scope: null, decision_reason: null, decided_by: null, decided_at: null, ...o });
+const block = (key: string, text: string, issues: string[] | null = null, inferred = false): CheckBlock => ({ key, no: 1, kind: "para", text, section: "答辩意见", issues, inferred });
+
+test("承认类用词：否定的、写对方承认的不算；我方自己的算", () => {
+  for (const t of ["对合同签订的事实无异议。", "被告对此予以认可。", "该事实属实。", "确认尚欠货款200万元。", "对真实性不持异议。", "双方对此无争议。"]) assert.ok(admissionWords(t, ["被告"]).length > 0, t);
+  for (const t of ["被告不予认可。", "对该主张不认可。", "并非属实。", "从未承认欠款。", "原告已自认收到该款。", "原告在庭审中承认货物存在瑕疵。", "合同约定了付款期限。"]) assert.equal(admissionWords(t, ["被告"]).length, 0, t);
+});
+
+test("数额、日期归一：万元与元、不同日期写法能对上", () => {
+  assert.deepEqual(quantitiesOf("确认200万元").map((x) => x.norm), quantitiesOf("即2,000,000元").map((x) => x.norm));
+  assert.equal(quantitiesOf("2024年3月12日")[0]!.norm, quantitiesOf("2024-03-12")[0]!.norm);
+  assert.deepEqual(quantitiesOf("已交付60%，共120台").map((x) => x.norm), ["60%", "120台"]);
+});
+
+test("承认词对不上律师选的承认：拦；选了承认：放行；部分承认按范围比数额", () => {
+  const base = { docType: "answer" as const, refsKnown: true, ourRoles: ["被告"] };
+  const deny = issue(1, { choice: "deny" });
+  const r = runDeliveryChecks({ ...base, blocks: [block("b1", "被告对签收货物的事实无异议。", ["i1"])], issues: [deny] });
+  assert.deepEqual(r.map((x) => [x.kind, x.issue_no, x.inferred]), [["admission", 1, false]]);
+  assert.equal(runDeliveryChecks({ ...base, blocks: [block("b1", "被告对签收货物的事实无异议。", ["i1"])], issues: [{ ...deny, choice: "admit" }] }).length, 0);
+  const partial = issue(2, { choice: "partial", scope: "只承认尚欠货款200万元" });
+  const ok = runDeliveryChecks({ ...base, blocks: [block("b2", "被告确认尚欠货款200万元。", ["i2"])], issues: [partial] });
+  assert.equal(ok.length, 0);
+  const bad = runDeliveryChecks({ ...base, blocks: [block("b2", "被告确认尚欠386万元。", ["i2"])], issues: [partial] });
+  assert.deepEqual(bad.map((x) => [x.kind, x.release]), [["partial_number", "mark"]]);
+  // 换了承认范围，原来的误拦标记不能沿用
+  const bad2 = runDeliveryChecks({ ...base, blocks: [block("b2", "被告确认尚欠386万元。", ["i2"])], issues: [{ ...partial, scope: "只承认100万元" }] });
+  assert.notEqual(bad[0]!.item, bad2[0]!.item);
+});
+
+test("没有对应记录的段落：照样拦并标推断，不会因为文字相近就放行", () => {
+  const r = runDeliveryChecks({ docType: "answer", refsKnown: true, ourRoles: ["被告"], blocks: [block("b1", "被告对主张货物已签收无异议。")], issues: [issue(1, { text: "货物已签收", choice: "admit" })] });
+  const a = r.find((x) => x.kind === "admission")!;
+  assert.equal(a.inferred, true);
+});
+
+test("占位、已定未写、没有回应、程序性事项待定：各归各类", () => {
+  const issues = [issue(1), issue(2, { choice: "deny" }), issue(3, { choice: "unknown" }), issue(1, { issue_id: "p1", type: "procedural", proc_key: "jurisdiction", track: "litigation", text: "管辖异议" }), issue(6, { issue_id: "p2", type: "procedural", proc_key: "appraisal", track: "litigation", text: "鉴定申请" })];
+  const r = runDeliveryChecks({ docType: "answer", refsKnown: true, blocks: [block("b1", "【第 1 项：回应方式待定】", ["i1"]), block("b2", "【第 2 项：AI 建议否认，待你确定】", ["i2"])], issues });
+  assert.deepEqual(r.map((x) => x.kind).sort(), ["decided_not_written", "no_response", "placeholder", "procedural"]);
+  assert.match(r.find((x) => x.kind === "procedural")!.title, /管辖异议/);
+});
+
+test("起草标记：没定的项换成占位且只留一处，定了的照写；报出没有回应的项", () => {
+  const issues = [issue(1, { advice: "deny" }), issue(2, { choice: "deny" }), issue(3)];
+  const r = applyMarksToSections([{ heading: "答辩意见", paragraphs: ["〖回应1〗原告没有交货。", "〖回应1〗进一步说，送货单缺失。", "〖回应 2〗违约金过高。", "普通段落。"] }], issues);
+  assert.deepEqual(r.sections[0]!.paragraphs, [placeholderOf(issues[0]!), "违约金过高。", "普通段落。"]);
+  assert.deepEqual([r.blanked, r.missing], [[1], [3]]);
+  assert.deepEqual(r.marked.map((m) => m.issues), [["i1"], ["i2"]]);
+});
+
+test("时效与承认的联动", () => {
+  const lim = issue(3, { issue_id: "l", type: "procedural", proc_key: "limitation", track: "litigation", choice: "later" });
+  const debt = issue(4, { text: "被告尚欠货款", choice: "partial", scope: "200万元" });
+  assert.equal(limitationWarning([lim, debt])?.order, 4);
+  assert.equal(limitationWarning([{ ...lim, choice: "raise" }, debt]), null);
+});
+
+test("导出检查：代号、当事人与地位、占位；非诉文书写不适用；文件名", () => {
+  const ok = { docType: "answer" as const, filename: "民事答辩状.docx", stance: "被告", client: "江南甲贸易有限公司", counterparty: "海东乙设备有限公司" };
+  const st = (x: Partial<Parameters<typeof exportChecks>[0]>) => exportChecks({ ...ok, text: "答辩人（被告）：江南甲贸易有限公司\n被答辩人（原告）：海东乙设备有限公司", ...x }).map((c) => c.state);
+  assert.deepEqual(st({}), ["ok", "ok", "ok"]);
+  assert.deepEqual(st({ text: "答辩人（被告）：海东乙设备有限公司\n被答辩人（原告）：江南甲贸易有限公司" }), ["ok", "fail", "ok"]);
+  assert.deepEqual(st({ text: "答辩人：江南甲贸易有限公司 〔法人·A1B2C3〕【第 2 项：回应方式待定】" }), ["fail", "ok", "fail"]);
+  assert.deepEqual(st({ docType: "other" }), ["ok", "na", "na"]);
+  assert.equal(st({ client: null, counterparty: null })[1], "na");
+  assert.equal(externalFilename("民事答辩状（修订稿·内部版）.docx", "2026-12-18"), "民事答辩状-20261218.docx");
+  assert.equal(externalFilename("采购合同-草稿.docx", "2026-12-18"), "采购合同-20261218.docx");
+  assert.deepEqual(["民事答辩状.docx", "仲裁答辩书.docx", "提交前核对清单-答辩状.xlsx", "代理词.docx", "采购合同.docx"].map(docTypeOf), ["answer", "answer", "other", "statement", "other"]);
+});
+
+test("质证意见：哪份证据缺哪一项", () => {
+  const b = (k: string, section: string, text: string): CheckBlock => ({ ...block(k, text), section });
+  const r = runDeliveryChecks({ docType: "cross_exam", refsKnown: false, issues: [], blocks: [b("1", "证据一：对账单", "真实性、合法性认可，关联性不认可，不能证明其证明目的。"), b("2", "证据二：送货单", "对真实性不认可。")] });
+  assert.deepEqual(r.map((x) => x.title), ["证据二：送货单：没有合法性、关联性、证明目的的意见"]);
+});

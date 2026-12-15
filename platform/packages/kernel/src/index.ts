@@ -57,6 +57,9 @@ import { chainEncryptEpoch, hasChain } from "./member-log.ts";
 import { createLegalWorkflow, expireOrphanedAgentWaits } from "./executor/executor.ts";
 import { createKapAgentClient, type KapAgentClient, type KapMatterPolicy } from "./executor/kap-agent-client.ts";
 import type { AgentClient } from "./executor/agent-client.ts";
+import { materialTextOf } from "./services/material-text.ts";
+import { recordReviewerRequests } from "./services/reviewer-requests.ts";
+import type { WorkDeps } from "./tools/tools/issues.ts";
 import { startLocalServer, localServerPort, type LocalServers } from "./local-server.ts";
 import { ResearchJobs, socketGatePort } from "./services/research-jobs.ts";
 import { OfficeJobs, officeSocketPort } from "./services/office-jobs.ts";
@@ -106,6 +109,8 @@ export interface Kernel {
    * 随包子进程自检（第 52 批，安装冒烟用；偏离 D-215 的验证缺口）：经产品同一代码路径逐个真拉起出站闸门、隔离解析进程、Agent 宿主与 W 执行域，
    * 只回结果码。不发网络请求、不调用模型。主进程经专用消息 kernel.child_selftest 调用，不在内核方法表里。
    */
+  /** 内部（测试用）：本机签名记录的依赖（争点、复核意见入稿）。 */
+  workDeps(tenantId: string): WorkDeps;
   childSelftest(): Promise<ChildSelftestResult>;
   onBroadcast(cb: (msg: Record<string, unknown>) => void): void;
   close(): Promise<void>;
@@ -1133,7 +1138,13 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     const r = (cp.cachedQuota()?.view as { research?: { sources?: unknown } } | undefined)?.research;
     return Array.isArray(r?.sources) ? r.sources.filter((x): x is string => typeof x === "string") : null;
   };
-  const workflowDeps = { db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentStallMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, prodbSources: () => prodb.connectedSources(), reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
+  // V55：争点、段落对应、复核意见要写本机签名的记录；keyctx 在后面才建好，这里延迟取
+  const workDepsRef: { fn: ((tenantId: string) => WorkDeps) | null } = { fn: null };
+  const workDeps = (tenantId: string): WorkDeps => {
+    if (!workDepsRef.fn) throw new DomainError("provider_unavailable", "内核还没有准备好，请稍后重试", 503);
+    return workDepsRef.fn(tenantId);
+  };
+  const workflowDeps = { onReviewed: (run: { run_id: string; matter_id: string; created_by: string; tenant_id: string }) => void db.tx(() => recordReviewerRequests(workDeps(run.tenant_id), run)), db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentStallMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, prodbSources: () => prodb.connectedSources(), reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
   queue.register("legalRun", createLegalWorkflow(workflowDeps));
 
   const ocrModelPaths = {
@@ -1142,6 +1153,16 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     dict: join(config.ocrModelDir, "ppocrv5_dict.txt"),
   };
   const keyctx = { signer, device, firm, keysDir };
+  workDepsRef.fn = (tenantId) => ({
+    db,
+    keyctx,
+    tenantId,
+    blobs,
+    restore: (mid, text) => tokens.restore(mid, text),
+    memberName: () => null,
+    learn: (mid, texts) => void tokens.tokenizeAll(mid, [...texts]),
+    materialText: (mid, doc) => materialTextOf(db, mid, doc),
+  });
   chainEpochRef.fn = (mid) => (config.legacyMemberRows || !hasChain(db, mid) ? undefined : chainEncryptEpoch({ db, keyctx, tenantId: identity.tenantId }, mid));
   // 无事项问答（第 04 篇 §5.3；W1）：当事人词典检查在本机；问题经出站闸门的问答路由（/q/<会话>）发往网关，不带事项编号；
   // 离线 mock 提供方时在本机模拟（不出站）；回答流式取回，部分内容经 chat.delta 广播给界面
@@ -1665,7 +1686,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   // 本机端点：回环 TCP（开发/桥接；ZR_KERNEL_TCP=off 关闭以验证纯管道模式）+ 命名管道（Agent 宿主通道）
   const tcpOff = env.ZR_KERNEL_TCP === "off";
   const servers: LocalServers = await startLocalServer(
-    { db, blobs, selfDeviceId: device.deviceId, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null, research, prodb },
+    { db, blobs, selfDeviceId: device.deviceId, broker, lawdb, secret: taskTokenKey(), revoked: { rids: revokedRids, jtis: revokedJtis }, stats: localStats, mcpToolsAllowlist: LEGAL_MCP_TOOLS, tokens, firmName: config.activation?.firm_name ?? null, research, prodb, work: workDeps },
     { port: tcpOff ? -1 : Number(env.ZR_KERNEL_LOCAL_PORT ?? 0), pipePath },
   );
   const localPort = localServerPort(servers.tcp);
@@ -2110,6 +2131,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     gate,
     contentCheckScheduled: contentTimer !== null,
     purgeRevokedAgentData: () => purgeLocalAgentData(false),
+    workDeps,
     childSelftest: () =>
       runChildSelftest({
         gate,

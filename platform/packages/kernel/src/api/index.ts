@@ -24,7 +24,7 @@ import { writeExportFile } from "../services/export-file.ts";
 import type { CpAuditRecord, FirmPolicyBody as FirmPolicyBodyT } from "@zr-legal/firm-trust";
 import { SUPPORT_MAX_UPLOAD_BYTES } from "@zr-legal/egress-gate";
 import { supportErrorText } from "../services/support-errors.ts";
-import { parseReminderInput, type ReminderService } from "../services/reminders.ts";
+import { parseReminderInput, remindAtOf, type ReminderService } from "../services/reminders.ts";
 import { syncAlertsView, type ShareRelaySync } from "../services/share-relay.ts";
 import type { DeviceShareConfirm } from "../services/device-share.ts";
 import { readRosterCache, rosterFromReply, rosterOfflineCode, rosterUnsupportedCode, writeRosterCache, type RosterMember } from "../services/team-roster.ts";
@@ -122,7 +122,7 @@ import { isImage, isPdf, ocrReady, parseWithPipeline, type RichParseOutcome } fr
 import { estimatePoints, scenarioCap } from "../services/estimate.ts";
 import { chargedDisplay, estimateDisplay } from "../services/usage-display.ts";
 import { docxRenderReport } from "../tools/tools/docx.ts";
-import { courtFilingStyle, createDocx, createStyledDocx, docxListLabels, extractParagraphs, isCourtFiling, isHouseStyled, isPartyDocument, markInternal, markPrintHtml, markdownToBlocks, partyDocumentStyle, renderDocxHtml, renderDocxPrintHtml, renderXlsxHtml, restyleDocx, sanitizeDocx } from "@zr-legal/docx-engine";
+import { courtFilingStyle, createDocx, createStyledDocx, docxListLabels, extractParagraphs, isCourtFiling, isHouseStyled, isPartyDocument, markExternal, markInternal, markPrintHtml, markdownToBlocks, partyDocumentStyle, renderDocxHtml, renderDocxPrintHtml, renderXlsxHtml, restyleDocx, sanitizeDocx } from "@zr-legal/docx-engine";
 import { redlineAuthorOf, docStyleView, houseStyleFor, setDocStyle, setDocTemplate } from "../services/doc-style.ts";
 import { isToolOperationInFlight } from "../local-server.ts";
 import { MATTER_STAGES } from "../services/matter-facts.ts";
@@ -135,6 +135,11 @@ import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.
 import { createMatterFolderApi, folderViewOf, materialSnippets, searchMaterials } from "../services/matter-folder.ts";
 import { createDocPageApi } from "../services/doc-page-api.ts";
 import { recoverEditRuns, type EditRunDeps } from "../services/edit-run.ts";
+import { createMatterPageApi, type MatterPageDeps } from "../services/matter-page-api.ts";
+import { assertSignable, returnNote } from "../services/signoff.ts";
+import { hasExternalExport } from "../services/external-export.ts";
+import { materialTextOf } from "../services/material-text.ts";
+import { createBoardApi } from "../services/board-api.ts";
 import { lawRefsIn } from "../services/independent-review.ts";
 import { matterBrief } from "../services/matter-record.ts";
 import { BundleStore } from "../services/material-bundle.ts";
@@ -1925,6 +1930,39 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       audit: (id, action, objectId, detail) => audit(db, id, action, "artifact", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
     }),
 
+    // V55 B2a/B2b/B1b 甲：争点、对方文书对照、签发两区、对外版导出
+    ...createMatterPageApi({
+      depsOf: (id) => matterPageDeps(id),
+      requireArtifact: (aid, id) => requireArtifact(db, aid, id),
+      requireMatterAccess: (mid, id) => requireMatterAccess(db, mid, id),
+      requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
+      requireIssuer: (mid, id) => requireIssuerRole(db, mid, id),
+      canSign: (mid, id) => issuerNow(mid, id),
+      nameOf: (u, t) => personNameOf(u, t),
+      isMember: (mid, u) => !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [mid, u]),
+      modelBlock: (mid) => modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid])),
+      assertExportAllowed: (a) => {
+        assertNotRevokedForExport("导出对外版");
+        assertExportAllowed(lawdb, db, a.run_id);
+      },
+      saveTo: (path, bytes) => writeExportFile(path, bytes, config.workspaceDir),
+      procDue: (mid, id) => ((api["deadlines.board"]!({ matter_id: mid }, id) as any).deadlines as any[]).filter((x) => !x.blind && x.status === "open"),
+      audit: (id, action, objectId, detail) => audit(db, id, action, "artifact", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
+    }),
+
+    // V55 A5/A5b：期限总表、送达登记、第二人确认、待办指派、首页要处理的
+    ...createBoardApi({
+      depsOf: (id) => matterPageDeps(id),
+      requireMatterAccess: (mid, id) => requireMatterAccess(db, mid, id),
+      requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
+      nameOf: (u, t) => personNameOf(u, t),
+      today: () => localToday(),
+      relaxed: () => false,
+      remind: (id, mid, d) => remindForDeadline(id, mid, d),
+      saveTo: (path, bytes) => writeExportFile(path, bytes, config.workspaceDir),
+      audit: (id, action, objectId, detail) => audit(db, id, action, "matter", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
+    }),
+
     // 案卷文件夹（第 48 批）：materials.link_folder / sync_folder / unlink_folder / search——每份文件照常走 materials.import
     ...createMatterFolderApi({
       db,
@@ -3394,12 +3432,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const outlineReason = outlineOpen ? outlineUnconfirmedReason(checklistObj.outline_unconfirmed_reason) : null;
       if (outlineReason) checklistObj.outline_unconfirmed_reason = outlineReason;
       else delete checklistObj.outline_unconfirmed_reason;
-      const checklist = JSON.stringify(checklistObj);
-
       if (decision === "approved") {
         // 未核实（离线）的引用不得进入签发版（§9/第 5 篇 §2.1：案号离线未核 → 阻断签发）
         // 运行里在材料中核到的离线案号（第 14 批第二轮复核 R2B-27）：与成果里的案号同一口径——律师逐个核对并勾选后可签发（D-98 扩展，待拍板）
         // 材料缺口（Astra M-2）：没读全的材料须律师确认“缺口已保留在报告中、已向客户说明”，写进签发留痕
+        // V55 签发页：修改都处理完、拦下的都处置过、取舍都由签发人本人逐条确认（06 §5.7）；确认了什么、哪几节没打开过写进签发记录
+        const so = assertSignable(matterPageDeps(id), art, id.userId);
+        if (so) checklistObj.signoff = so;
         const gaps = materialGapCount(db, art.run_id);
         if (gaps > 0 && checklistObj.gaps_disclosed !== true) {
           throw new DomainError("material_gaps_undisclosed", `本次任务有 ${gaps} 份材料没有读到：请在复核页勾选“缺口已保留在报告中，已向客户说明”后再签发`, 409, { material_gaps: gaps });
@@ -3443,6 +3482,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (level !== "device_signature") {
           throw validation("assurance_level 只接受 device_signature；im_witnessed 由所内节点 IM 见证产生，本机不可自证", { assurance_level: level });
         }
+        const checklist = JSON.stringify(checklistObj);
         const completenessHash = sha256B64(canonicalJson(checklistObj));
         const keyEpoch = currentTenantEpoch(db, id.tenantId);
         // 第 74 批（D-327）：团队共享事项的签发另带本机成员链链头（同事电脑按它核“签的时候是不是负责人 / 可签发”）与复核序号
@@ -3499,6 +3539,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       // 退回：维持批准记录形态（不签名）
       // 第 74 批（D-327）：团队共享事项另写一条设备签名的“退回”事件（可带一句意见，≤200 字），随事项同步——提交人电脑上随之回到草稿
       const teamReturn = isTeamMatter(db, art.matter_id);
+      // V55：签发人在第二区标记退回的几项连同他写的话一起回去（06 §5.7）
+      const note = reviewNoteOf(returnNote(matterPageDeps(id), art, id.userId, typeof p?.note === "string" ? p.note : null));
+      if (note) checklistObj.return_note = note;
+      const checklist = JSON.stringify(checklistObj);
       db.tx(() => {
         db.run(
           `INSERT INTO approvals (approval_id, artifact_version_id, artifact_sha256, approver_id, decision, audience, assurance_level, checklist)
@@ -3507,7 +3551,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         );
         db.run(`UPDATE artifact_versions SET status = 'draft' WHERE artifact_version_id = ?`, [art.artifact_version_id]);
         if (teamReturn) {
-          writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "return", author: id.userId, note: reviewNoteOf(p?.note) });
+          writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "return", author: id.userId, note });
           reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
         }
       });
@@ -3623,7 +3667,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       let linkedApprovalId: string | null = null;
       if (action === "external_send") {
         if (art.status !== "approved") throw new DomainError("conflict", "未经批准的成果不得外发", 409);
-        if (art.audience === "internal") throw forbidden("内部稿不得外发；请先生成受众版本并签发");
+        // V55：成果本身仍是内部稿，发出去的是从导出页生成的对外版
+        if (art.audience === "internal" && !hasExternalExport(matterPageDeps(id), art)) throw forbidden("内部稿不得外发：请先在成果页导出对外版");
         const ap = db.get(
           `SELECT approval_id FROM approvals WHERE artifact_version_id = ? AND decision = 'approved' AND artifact_sha256 = ? AND assurance_level = 'device_signature'
            ORDER BY created_at DESC LIMIT 1`,
@@ -6844,6 +6889,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    * 成果的可外传形态（下载、导出 PDF、导出对外版共用）：核对登记 hash → 还原代号 → 套文书版式。不加内部稿标识（由调用方加）。
    * bytes 可给：对外版由修订比较另行生成的字节（仍是令牌形态），照同一规则还原与套版式。
    */
+  /** 本产品生成的 Word 套本机文书版式：递交法院、仲裁机构的与当事人文书不套函头与律所模板（第 28 批、第 35 批 A-08）。 */
+  function styledForExport(tenantId: string, filename: string, docx: Buffer): { bytes: Buffer; digest: string | null } {
+    if (!/\.docx$/i.test(filename) || !isHouseStyled(docx)) return { bytes: docx, digest: null };
+    const { style, template, digest } = houseStyleFor(db, tenantId, config.activation?.firm_name ?? null);
+    return { bytes: isCourtFiling(filename) ? restyleDocx(docx, courtFilingStyle(style), null) : isPartyDocument(filename) ? restyleDocx(docx, partyDocumentStyle(style), null) : restyleDocx(docx, style, template), digest };
+  }
+
   function exportFileOf(art: any, id: Identity, o: { restore: boolean; asDocx: boolean; bytes?: Buffer; filename?: string }): { filename: string; bytes: Buffer; stored: Buffer; restored: number; unresolved: number } {
     const stored = blobs.read(String(art.storage_uri));
     if (sha256Hex(stored) !== art.sha256) throw new DomainError("hash_mismatch", "成果文件 hash 与登记不符（完整性校验失败）", 500);
@@ -6863,9 +6915,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (o.restore) {
       const { style, template, digest } = houseStyleFor(db, id.tenantId, config.activation?.firm_name ?? null);
       let styled = false;
-      if (/\.docx$/i.test(filename) && isHouseStyled(out)) {
-        // 递交法院、仲裁机构的文书不套函头与律所模板（第 28 批）；合同、协议等当事人文书同样不套（第 35 批 A-08）
-        out = isCourtFiling(filename) ? restyleDocx(out, courtFilingStyle(style), null) : isPartyDocument(filename) ? restyleDocx(out, partyDocumentStyle(style), null) : restyleDocx(out, style, template);
+      const s = styledForExport(id.tenantId, filename, out);
+      if (s.digest) {
+        out = s.bytes;
         styled = true;
       } else if (o.asDocx && /\.(md|markdown|txt)$/i.test(filename)) {
         out = createStyledDocx(markdownToBlocks(out.toString("utf8")), style, template);
@@ -7857,6 +7909,33 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     }
   }
 
+  /** 期限总表带出的提醒：提前三天（来不及的提前一天、当天），只提醒本人；期限改了改同一条，办完、作废、过期撤掉。 */
+  function remindForDeadline(id: Identity, mid: string, d: { deadline_id: string; name: string; due: string | null; rule_kind: string | null }): void {
+    const rs = deps.reminders;
+    if (!rs) return;
+    const cur = db.get<{ reminder_id: string; due_date: string }>(`SELECT reminder_id, due_date FROM reminders WHERE deadline_id = ? AND created_by = ? AND status = 'active'`, [d.deadline_id, id.userId]);
+    if (d.due === null || d.due < localToday()) {
+      if (cur) rs.cancel(cur.reminder_id);
+      return;
+    }
+    if (cur?.due_date === d.due) return;
+    const kind = /开庭/.test(d.name) ? "hearing" : /举证/.test(d.name) ? "evidence" : /^appeal|setaside|award_suit/.test(d.rule_kind ?? "") ? "appeal" : /limitation/.test(d.rule_kind ?? "") ? "limitation" : "filing";
+    for (const days_before of [3, 1, 0]) {
+      try {
+        const input = parseReminderInput({ matter_id: mid, kind, due_date: d.due, days_before, remind_time: "09:00", note: d.name, audience: "me" }, Date.now());
+        if (days_before > 0 && Date.parse(remindAtOf(input.due_date, days_before, input.remind_time)) <= Date.now()) continue;
+        const r = cur ? rs.update(cur.reminder_id, input) : rs.create(input);
+        db.run(`UPDATE reminders SET deadline_id = ? WHERE reminder_id = ?`, [d.deadline_id, r.reminder_id]);
+        void rs.tick().catch(() => {});
+        return;
+      } catch (e) {
+        // 超过三年的期限（诉讼时效）提醒设不上：期限表里照常在
+        if (!(e instanceof DomainError)) throw e;
+        return;
+      }
+    }
+  }
+
   /** 提醒对外的字段（不含缓存的密文与指纹）。 */
   function reminderOut(r: object): Record<string, unknown> {
     const { cloud_body: _b, cloud_devices: _d, ...rest } = r as Record<string, unknown>;
@@ -7941,6 +8020,22 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   /** 成员链与同步引擎的依赖（第 12 批：带中继上的控制成员，锚定者与自动轮换据此判断）。 */
   function chainDeps(id: Identity): { db: KernelDb; keyctx: KernelKeyContext; tenantId: string } {
     return { db, keyctx, tenantId: id.tenantId };
+  }
+  /** 争点、签发、导出另要的几样：当事人与我方地位、材料文字、文书版式、标识。 */
+  function matterPageDeps(id: Identity): MatterPageDeps {
+    const firmName = config.activation?.firm_name ?? null;
+    return {
+      ...pageDeps(id),
+      materialText: (mid, doc) => materialTextOf(db, mid, doc),
+      matterFacts: (mid) => {
+        const m = db.get<{ stance: string | null; client_name: string | null; counterparty: string | null }>(`SELECT stance, client_name, counterparty FROM matters WHERE matter_id = ?`, [mid]);
+        return { stance: m?.stance ?? "", client: m?.client_name ?? null, counterparty: m?.counterparty ?? null };
+      },
+      style: (filename, docx) => styledForExport(id.tenantId, filename, docx).bytes,
+      mark: (filename, docx, aid) => markExternal(filename, docx, { produceId: produceIdOf(aid), visibleNote: true }),
+      redlineAuthor: () => redlineAuthorOf(db, id.tenantId, "external", firmName),
+      today: () => localToday(),
+    };
   }
   /** 成果页与 AI 修改任务（V55 B1b）共用的依赖。 */
   function pageDeps(id: Identity): EditRunDeps {

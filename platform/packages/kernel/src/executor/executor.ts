@@ -144,6 +144,8 @@ export interface ExecutorDeps {
    * 意见交回原会话逐条处理。缺省开；本机配置 ZR_INDEPENDENT_REVIEW=off 关闭（测试与故障排查）。
    */
   independentReview?: boolean | undefined;
+  /** V55 B1a：复核与修改轮收尾后，把意见落到文书段落上（成果页意见栏、签发页第一区）。 */
+  onReviewed?: ((run: { run_id: string; matter_id: string; created_by: string; tenant_id: string }) => void) | undefined;
   /**
    * 第 77 批：本所已开通的专业数据库（控制面用量视图 research.sources 的缓存）：null = 不知道（没有控制面、还没取到、旧云端），
    * [] = 没开通。写进任务提示词的【专业数据库】一行，没开通时 Agent 不发起 research.start（免得律师确认后才被云端拒绝）。
@@ -1785,6 +1787,18 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
     outcomeStatus === "succeeded" && !missing
       ? await runReviewStage(ctx, run, runId, attemptId, identity, { skill, goalSent: reviewGoal, snapshot, ctxM, purpose, fx, wallMs, chain })
       : { remaining: [] as string[], partial: false };
+  if (ctx.deps.onReviewed && outcomeStatus === "succeeded" && !missing) {
+    const note = ctx.deps.onReviewed;
+    await ctx.step("review_to_page", async () => {
+      try {
+        note({ run_id: runId, matter_id: run.matter_id, created_by: run.created_by, tenant_id: run.tenant_id });
+      } catch (e) {
+        // 意见没落到段落上不影响任务结果：《独立复核意见》照常在成果里
+        slog.event("KERNEL_REVIEW_REQUESTS_FAILED", errFields(e));
+      }
+      return true;
+    });
+  }
   assertNoUnresolved();
   const finalStatus = outcomeStatus === "partial" || missing || redline.partial || reviewed.partial ? RunStatus.partial : RunStatus.succeeded;
   const finalRemaining = [...remaining, ...(missing ? [missing.note] : []), ...redline.remaining, ...reviewed.remaining, ...unwrittenRevisionLines(db, runId)];

@@ -8,7 +8,7 @@
  *   原件里碰巧有同名作者的，产品写入时给本人的名字加“（本所）”，不会把对方的修改认成自己人的。
  * - 取舍规则在这里执行，不靠界面：AI 与外部来源一次只能接受一处；成员的可以按人全部接受；全部拒绝都可以。
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { alignItemsOf, BLOCK_RULE_VERSION, childBlockKeys, deleteBlock, editBlockText, insertBlocksAfter, projectDocx, resolveChanges, rootBlockKeys, trackedOutsideBody, type AlignItem, type BlockChange, type BlockView, type DocProjection, type Resolution } from "@zr-legal/docx-engine";
 import { DomainError, newId } from "@zr-legal/domain";
 import type { BlobStore } from "../blobs.ts";
@@ -104,6 +104,8 @@ interface Touched {
   /** 本次会话里有没有 AI 修改 */
   ai: boolean;
   authors: Record<string, string>;
+  /** 工作副本每一段的身份，逐次改动跟着走（整句改写后按文字比对认不出来）；段数对不上时退回比对 */
+  keys?: string[];
 }
 
 const sha256Hex = (b: string | Buffer): string => createHash("sha256").update(b).digest("hex");
@@ -264,6 +266,8 @@ export function load(deps: PageDeps, art: ArtRow, userId: string): Loaded {
   const bytes = draft ? deps.blobs.read(draft.storage_uri) : original;
   const projection = projectDocx(bytes);
   if (!draft) return { art, draft, bytes, projection, keys: base.keys };
+  const tracked = touchedOf(draft).keys;
+  if (tracked?.length === projection.blocks.length) return { art, draft, bytes, projection, keys: tracked };
   const baseItems = alignItemsOf(projectDocx(original));
   return { art, draft, bytes, projection, keys: childBlockKeys({ items: baseItems, keys: base.keys }, { items: alignItemsOf(projection), fileSha: `draft:${art.artifact_version_id}:${userId}` }) };
 }
@@ -275,8 +279,10 @@ function indexOfKey(l: Loaded, key: string): number {
 }
 
 /** 写入工作副本。expectRev：界面拿着的修订号；对不上说明另一个窗口或 AI 任务已经写过，整体不写。 */
-function saveDraft(deps: PageDeps, l: Loaded, userId: string, bytes: Buffer, t: Touched): DraftRow {
+function saveDraft(deps: PageDeps, l: Loaded, userId: string, bytes: Buffer, t: Touched, keys: readonly string[] = l.keys): DraftRow {
   const { db, blobs } = deps;
+  const projection = projectDocx(bytes);
+  t.keys = keys.length === projection.blocks.length ? [...keys] : childBlockKeys({ items: alignItemsOf(l.projection), keys: l.keys }, { items: alignItemsOf(projection), fileSha: `draft:${l.art.artifact_version_id}:${randomUUID()}` });
   const put = blobs.put(bytes, l.art.matter_id);
   const now = new Date().toISOString();
   const prev = l.draft;
@@ -336,6 +342,7 @@ export function applyOps(deps: PageDeps, o: WriteOpts & { by: "self" | "ai"; ops
   let bytes = l.bytes;
   // 从后往前写：前面段落的位置不受后面增删影响
   const placed = o.ops.map((op) => ({ op, i: indexOfKey(l, op.block) })).sort((a, b) => b.i - a.i);
+  const keys = [...l.keys];
   for (const { op, i } of placed) {
     // AI 按新意见重改自己还没被处理的修改：先撤回上一轮的，再从原文改成新的——律师看到的是一处完整的修改，不是改上叠改
     if (o.by === "ai" && op.op !== "insert_after") {
@@ -346,8 +353,16 @@ export function applyOps(deps: PageDeps, o: WriteOpts & { by: "self" | "ai"; ops
     if (op.op === "replace") {
       if (op.text.length > 20_000) throw new DomainError("validation", "一段文字太长了（上限 2 万字）", 422);
       bytes = editBlockText(bytes, i, op.text, who);
-    } else if (op.op === "delete") bytes = deleteBlock(bytes, i, who);
-    else bytes = insertBlocksAfter(bytes, i, op.lines, { ...who, ...(op.style ? { style: op.style } : {}) });
+    } else if (op.op === "delete") {
+      // 撤掉自己刚加的整段：这一段就没有了；其余是标成删除，段还在
+      if (l.projection.blocks[i]!.changes.some((c) => c.kind === "insert_block" && c.author === author)) keys.splice(i, 1);
+      bytes = deleteBlock(bytes, i, who);
+    } else {
+      let at = i;
+      while (at > 0 && !l.projection.blocks[at]?.text.trim()) at--;
+      keys.splice(at + 1, 0, ...rootBlockKeys(`draft:${randomUUID()}`, op.lines.length));
+      bytes = insertBlocksAfter(bytes, i, op.lines, { ...who, ...(op.style ? { style: op.style } : {}) });
+    }
   }
   if (bytes.equals(l.bytes)) return { draft: l.draft ?? saveDraft(deps, l, o.userId, bytes, t), noop: true };
   if (o.by === "self") {
@@ -355,7 +370,7 @@ export function applyOps(deps: PageDeps, o: WriteOpts & { by: "self" | "ai"; ops
     t.authors[self] = o.userId;
     for (const { op } of placed) t.self[op.block] = Date.now();
   } else t.ai = true;
-  return { draft: saveDraft(deps, l, o.userId, bytes, t), noop: false };
+  return { draft: saveDraft(deps, l, o.userId, bytes, t, keys), noop: false };
 }
 
 function mustArt(deps: PageDeps, id: string): ArtRow {
@@ -402,7 +417,8 @@ export function resolve(deps: PageDeps, o: WriteOpts & { decisions: readonly Res
   const t = touchedOf(l.draft);
   const clip = (s: string): string => [...s].slice(0, 2000).join("");
   t.disposed.push(...picked.map(({ d, p }) => ({ block: p.block ?? `part:${p.part ?? ""}`, action: d.action, origin: p.origin, author: p.change.author.slice(0, 200), before: clip(p.change.before), after: clip(p.change.after) })));
-  return { draft: saveDraft(deps, l, o.userId, bytes, t), resolved: o.decisions.length };
+  const gone = new Set(picked.filter(({ d, p }) => p.block && ((p.change.kind === "insert_block" && d.action === "reject") || (p.change.kind === "delete_block" && d.action === "accept"))).map(({ p }) => p.block!));
+  return { draft: saveDraft(deps, l, o.userId, bytes, t, l.keys.filter((k) => !gone.has(k))), resolved: o.decisions.length };
 }
 
 /** 送签发、导出前：起草人自己的修改已经由他本人写下，不用再逐处确认，并入正文。返回并入了几处。 */
@@ -431,6 +447,8 @@ export function blockRefs(deps: PageDeps, matterId: string, artifactVersionId: s
 export interface RegisterInput {
   parent: ArtRow;
   userId: string;
+  /** 工作副本逐段跟踪的身份：整句改写后按文字比对会认成新段落，有它就以它为准；父版本里没有的是会话里新加的段 */
+  blockKeys?: readonly string[];
   bytes: Buffer;
   authors: Record<string, string>;
   extra?: Partial<DraftInfo>;
@@ -451,7 +469,9 @@ export function registerVersion(deps: PageDeps, r: RegisterInput): { art: ArtRow
   const items = alignItemsOf(projection);
   const base = blockKeysOf(deps, parent);
   const baseItems = prevDraft.form === "original" ? base.items : alignItemsOf(projectDocx(originalBytes(deps, parent)));
-  const keys = childBlockKeys({ items: baseItems, keys: base.keys }, { items, fileSha: put.sha256 });
+  const known = r.blockKeys?.length === items.length ? new Set(base.keys) : null;
+  const fresh = known ? rootBlockKeys(put.sha256, items.length) : [];
+  const keys = known ? r.blockKeys!.map((k, i) => (known.has(k) ? k : fresh[i]!)) : childBlockKeys({ items: baseItems, keys: base.keys }, { items, fileSha: put.sha256 });
   db.run(
     `INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, version, baseline_id, audience, status, filename, sha256, storage_uri, open_items, manifest, created_by, lineage)
      VALUES (?,?,?,?,?,?,?,?,'draft',?,?,?,?,?,?,?)`,
@@ -474,6 +494,28 @@ function inheritRefs(deps: PageDeps, parent: ArtRow, child: ArtRow, keys: readon
 }
 
 /**
+ * 助手起草、逐处修改草稿时登记段落与主张的对应：from 是改自哪一版（对得上的段沿用），marked 是这次写的、带〖回应 N〗标记的段。
+ * 两边都按登记的字节（代号形态）对，不还原。
+ */
+export function setDraftRefs(deps: PageDeps, to: ArtRow, userId: string, marked: readonly { text: string; issues: string[] }[], from: ArtRow | null = null): void {
+  const sq = (t: string): string => t.replace(/\s+/g, "");
+  const projection = projectDocx(deps.blobs.read(to.storage_uri));
+  const { keys, items } = blockKeysOf(deps, to);
+  const prev = from ? blockRefs(deps, to.matter_id, from.artifact_version_id) : null;
+  const old = from && prev ? blockKeysOf(deps, from) : null;
+  const carried = old ? childBlockKeys({ items: old.items, keys: old.keys }, { items, fileSha: to.sha256 }) : null;
+  const want = new Map(marked.map((m) => [sq(m.text), m.issues]));
+  const refs = keys.flatMap((key, i) => {
+    const mine = want.get(sq(projection.blocks[i]!.text));
+    if (mine) return [{ key, issues: mine, source: "placeholder" }];
+    const r = carried ? prev!.get(carried[i]!) : undefined;
+    return r ? [{ key, issues: r.issues, source: r.source }] : [];
+  });
+  if (marked.length === 0 && refs.length === 0) return;
+  writeRecord(deps, { matterId: to.matter_id, kind: "block_refs.set", subjectId: to.artifact_version_id, author: userId, body: { rule: BLOCK_RULE_VERSION, refs } });
+}
+
+/**
  * 把工作副本合成一个版本。没有改动的直接丢掉工作副本，返回 null。
  * 调用方在事务里；AI 任务还在跑时不合成（由任务结束时合成）。
  */
@@ -488,7 +530,7 @@ export function commitDraft(deps: PageDeps, artifactVersionId: string, userId: s
     return null;
   }
   const t = touchedOf(d);
-  const made = registerVersion(deps, { parent: art, userId, bytes: l.bytes, authors: authorsOf(art, d), ...(o.tool ? { tool: o.tool } : {}) });
+  const made = registerVersion(deps, { parent: art, userId, bytes: l.bytes, blockKeys: l.keys, authors: authorsOf(art, d), ...(o.tool ? { tool: o.tool } : {}) });
   if (t.disposed.length > 0) writeRecord(deps, { matterId: art.matter_id, kind: "change.disposed", subjectId: made.art.artifact_version_id, author: userId, body: { items: t.disposed.slice(0, 2000) } });
   // 会话里对新加的段落提的意见用的是临时键：换成正式的
   const rekey = new Map(l.keys.map((k, i) => [k, made.keys[i]!]).filter(([a, b]) => a !== b) as [string, string][]);
@@ -574,7 +616,7 @@ export function addRequest(deps: PageDeps, art: ArtRow, r: { userId: string; blo
     subjectId: newId("workItem"),
     author: r.userId,
     held: r.held === true,
-    body: { artifact_version_id: art.artifact_version_id, blocks: r.blocks, text: [...text].slice(0, 4000).join(""), source: r.source ?? "member", raised_by: r.raisedBy ?? r.userId, ...(r.raisedName ? { raised_name: r.raisedName } : {}), ...(r.quote ? { quote: [...r.quote].slice(0, 400).join("") } : {}), ...(r.category ? { category: r.category } : {}) },
+    body: { artifact_version_id: art.artifact_version_id, blocks: r.blocks, text: [...text].slice(0, 4000).join(""), source: r.source ?? "member", raised_by: r.raisedBy === undefined ? r.userId : r.raisedBy, ...(r.raisedName ? { raised_name: r.raisedName } : {}), ...(r.quote ? { quote: [...r.quote].slice(0, 400).join("") } : {}), ...(r.category ? { category: r.category } : {}) },
   });
 }
 

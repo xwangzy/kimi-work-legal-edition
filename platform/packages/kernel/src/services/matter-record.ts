@@ -18,6 +18,14 @@ export interface IssueView {
   last_point: string | null;
   /** 列出它的理由（AI 给的一句话） */
   reason: string | null;
+  /** AI 列的（律师还没改过）；AI 对“否认”“不知情”的建议，其余一律不给 */
+  ai: boolean;
+  advice: "deny" | "unknown" | null;
+  evidence: { document_version_id: string | null; quote: string | null; note: string | null }[];
+  /** 程序：litigation / arbitration */
+  track: string | null;
+  /** 线下带回来的决定：谁决定的 */
+  told_by: string | null;
   author: string;
   at: string;
   choice: string;
@@ -34,9 +42,9 @@ export function listIssues(deps: FlowDeps, matterId: string): IssueView[] {
     const cur = m.get(r.subject_id);
     if (r.kind === "issue.set") {
       const b = r.body;
-      m.set(r.subject_id, { issue_id: r.subject_id, type: b.type, order: b.order, text: b.text, proc_key: b.proc_key ?? null, quote: b.quote ?? null, document_version_id: b.document_version_id ?? null, last_point: b.last_point ?? null, reason: b.reason ?? null, author: cur?.author ?? r.author, at: cur?.at ?? r.at, choice: cur?.choice ?? "undecided", scope: cur?.scope ?? null, decision_reason: cur?.decision_reason ?? null, decided_by: cur?.decided_by ?? null, decided_at: cur?.decided_at ?? null });
+      m.set(r.subject_id, { issue_id: r.subject_id, type: b.type, order: b.order, text: b.text, proc_key: b.proc_key ?? null, quote: b.quote ?? null, document_version_id: b.document_version_id ?? null, last_point: b.last_point ?? null, reason: b.reason ?? null, ai: b.ai === true, advice: b.advice ?? null, evidence: (b.evidence ?? []).map((e: any) => ({ document_version_id: e.document_version_id ?? null, quote: e.quote ?? null, note: e.note ?? null })), track: b.track ?? null, told_by: cur?.told_by ?? null, author: cur?.author ?? r.author, at: cur?.at ?? r.at, choice: cur?.choice ?? "undecided", scope: cur?.scope ?? null, decision_reason: cur?.decision_reason ?? null, decided_by: cur?.decided_by ?? null, decided_at: cur?.decided_at ?? null });
     } else if (r.kind === "issue.remove") m.delete(r.subject_id);
-    else if (cur) Object.assign(cur, { choice: r.body.choice, scope: r.body.scope ?? null, decision_reason: r.body.reason ?? null, decided_by: r.author, decided_at: r.at });
+    else if (cur) Object.assign(cur, { choice: r.body.choice, scope: r.body.scope ?? null, decision_reason: r.body.reason ?? null, told_by: r.body.told_by ?? null, decided_by: r.author, decided_at: r.at });
   }
   return [...m.values()].sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order || a.at.localeCompare(b.at));
 }
