@@ -19,7 +19,7 @@ import { downgradeAgainstConfirmed } from "../services/review-vs-outline.ts";
 import { DomainError, RUN_TRANSITIONS, RunStatus, canTransitionRun, isTerminalRun, newId, sha256Hex } from "@zr-legal/domain";
 import { replaceDirectIdentifiers } from "@zr-legal/pseudonym";
 import { nicknameLegend, relationLegend } from "@zr-legal/tokenizer";
-import { findExternalRefs, readZipEntries } from "@zr-legal/docx-engine";
+import { findExternalRefs, readZipEntries, sanitizeDocx } from "@zr-legal/docx-engine";
 import type { MatterTokenStore } from "../egress/matter-tokens.ts";
 import type { ModelBroker } from "@zr-legal/model-broker";
 import type { Lawdb } from "@zr-legal/lawdb";
@@ -403,7 +403,7 @@ async function stepStart(ctx: Ctx, runId: string): Promise<{ attemptId: string; 
           ? ["载入材料", "确定性脱敏", "生成脱敏件与报告", "结算"]
           : run.scenario === "s2.case_file"
             ? ["载入材料", "事实抽取（确定性，锚点入库）", "生成目录/时间轴/矩阵/补证/质量报告", "结算"]
-            : ["载入材料", "引用核验", "模型审查", "生成交付件（修订稿/清洁稿/意见书/问题表）", "结算"];
+            : ["载入材料", "引用核验", "模型审查", "生成交付件（修订稿/意见书/问题表）", "结算"];
   appendEvent(ctx.deps, runId, attemptId, 11, "plan.created", {
     steps: planSteps,
     note: "计划先行（第 2 篇 §4.4）；v0 为固定步骤",
@@ -1134,7 +1134,7 @@ const REDLINE_SEQ = { started: 9_060, outcome: 9_061, skipped: 9_062, wrapUp: 9_
  * （真实复验：复核人把“这一轮不要调用 docx.revise”当成律师的话，据此提“必须改：撤回修订稿”）。纯函数。
  */
 export function goalForReviewer(goalSent: string): string {
-  const note = "【说明】律师在开始时选了同时出一份建议修订稿：修订稿、清洁稿是律师要的交付件，审查与出修订稿分两段完成。";
+  const note = "【说明】律师在开始时选了同时出一份建议修订稿：修订稿是律师要的交付件，审查与出修订稿分两段完成；清洁稿与对外版由律师在成果页处理完修改并签发后导出，本任务不出。";
   if (goalSent.includes(REDLINE_STAGE_ONE_LINE)) return goalSent.replace(REDLINE_STAGE_ONE_LINE, note);
   return goalSent.replace(/【分两段】[^\n]*?不要写成已经生成。/, note);
 }
@@ -1148,10 +1148,10 @@ export function redlineStagePrompt(limitMs?: number, wrapUpMs?: number): string 
     "1. 用 docx.revise 把“必须修改”“建议修改”两类意见里给出了替换文字的全部写成修订，每处的 comment 写对应意见的标题与一句理由。意见给了替换文字、只是其中的商业数字还要客户确认的，按意见里的建议值写入，comment 里注明“数字待客户确认”，不要因此整条不写；只有分级本身是“可谈”“需客户决定”、或意见没有给出替换文字的才不写。",
     "   写入的文字只用审查意见里的替换文字：不借机改意见以外的地方，不添加意见和材料里没有的事实陈述（例如“双方已协商”“已完成勘测”）。新增或改写的条款与合同其他条款冲突的（例如新增的解除事由与没改的分包、转让条款），一并改掉或在最终答复里提示。",
     "2. 直接正式提交，读返回的改后整段（changes）；有问题的用补交方式（amend）只交要更正的几条——调用 docx.amend_revision（document_version_id 加 replace / remove / add，参数平铺），留意返回里被删掉（dropped）和换了定位（retargeted）的条目，不要把全部修改重发。",
-    "   修订稿只在最新一版上改：每补交一次，修订稿、清洁稿、对外版与修改对照表就各多一版——读完 changes 把要更正的攒齐了一次补交，不要一条一条地补；同一处修改写入后这一段里只能再改一次，再改的不会写入（返回 held），确需再改的写进最终答复交律师。",
+    "   修订稿只在最新一版上改：每补交一次，修订稿与修改对照表就各多一版——读完 changes 把要更正的攒齐了一次补交，不要一条一条地补；同一处修改写入后这一段里只能再改一次，再改的不会写入（返回 held），确需再改的写进最终答复交律师。",
     "   proposed_text 只写合同条文本身：“原第 X 条不再适用”“删除某某上限”“修改为……”这类给律师看的说明写进 comment，不写进条文。",
     "3. 写完后核对：意见书、问题清单里“已写入修订稿 / 未写入”的说法要与实际写入的一致；写入时文字与意见书里的替换文字不同的（调整了措辞、数字、条号，或补交时改过），把意见书、问题清单对应项的替换文字改成与修订稿实际写入的一致——律师拿意见书对修订稿，两边条文要对得上。不一致的用 docx.edit_draft、xlsx.edit_cells 在原文书上改，不重新生成。",
-    "4. 最后完整重写最终答复（它会替换审查那一轮的答复）：保留审查结论，写明修订稿、清洁稿、修改对照表已生成，列出没有写入修订稿的意见及原因。",
+    "4. 最后完整重写最终答复（它会替换审查那一轮的答复）：保留审查结论，写明修订稿、修改对照表已生成，清洁稿与发给对方的版本在成果页处理完修改并签发后导出，列出没有写入修订稿的意见及原因。",
     ...(mins ? [`这一段的工作时限约 ${mins} 分钟：先交出修订稿，再做核对与答复。${wrapMins ? `最后约 ${wrapMins} 分钟修订稿不再出新版本（docx.revise 返回 wrap_up）：那时还没写入的修改不要再重试，逐条写进最终答复“没有写入修订稿的修改”，接着完成核对与答复。` : ""}`] : []),
   ].join("\n");
 }
@@ -2089,7 +2089,22 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
   // 第 76 批 L 真实回归（L-cr3 复核误报“原合同编号全部脱落”）：原来只有“修改文书”（revise）剔除修订稿、改看清洁稿。审合同（D-178 拆两段后
   // 同样交修订稿 / 清洁稿 / 对外版）的修订稿走 reportText 进复核全文，Word 自动编号（第一条、1.1）不在其中——复核人拿它对照带编号的原件，
   // 判成“编号全部脱落”，修改轮为此空转。现在只要交了清洁稿就一样：修订稿不进全文（只在清单里写痕迹概况），正文看带自动编号的清洁稿
-  const cleanDraft = picked.filter((r) => /（清洁稿）\.docx$/i.test(r.filename)).at(-1);
+  // V55 G0③：任务不再出清洁稿。复核人要看的“修订后全文”由系统在内存里把修订稿接受全部修改得到（不登记、不落盘）；旧任务已有清洁稿的照旧用它
+  const derived = new Map<string, Buffer>();
+  if (!picked.some((r) => /（清洁稿）\.docx$/i.test(r.filename))) {
+    for (const r of [...picked]) {
+      if (r.kind !== "revision_draft" || !/（修订稿）\.docx$/i.test(r.filename)) continue;
+      try {
+        const name = r.filename.replace(/（修订稿）\.docx$/i, "（修订后全文）.docx");
+        derived.set(name, sanitizeDocx(deps.blobs.read(r.storage_uri)).docx);
+        picked.push({ ...r, filename: name });
+      } catch {
+        /* 派生不出来的按修订稿本身复核 */
+      }
+    }
+  }
+  const bytesOf = (r: { filename: string; storage_uri: string }): Buffer => derived.get(r.filename) ?? deps.blobs.read(r.storage_uri);
+  const cleanDraft = picked.filter((r) => /（(?:清洁稿|修订后全文)）\.docx$/i.test(r.filename)).at(-1);
   if (kind === "revise" || cleanDraft) {
     const clean = cleanDraft;
     picked = picked.filter((r) => !/（修订稿(?:·对外版)?）\.docx$/i.test(r.filename));
@@ -2104,7 +2119,7 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
       const src = srcId ? deps.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM document_versions WHERE document_version_id = ? AND matter_id = ?`, [srcId, matterId]) : undefined;
       if (src) {
         try {
-          diff = revisionDiff(deps.blobs.read(src.storage_uri), deps.blobs.read(clean.storage_uri));
+          diff = revisionDiff(deps.blobs.read(src.storage_uri), bytesOf(clean));
         } catch {
           diff = [];
         }
@@ -2137,7 +2152,7 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
     return isTable === (kind === "table") ? 1 : 2;
   };
   const ordered = [...picked.map((r) => ({ r, isTable: false })), ...tables.map((r) => ({ r, isTable: true }))]
-    .map((x, i) => ({ ...x, i, rank: /（清洁稿）\.docx$/i.test(x.r.filename) ? -1 : rank(x.r.filename, x.isTable) }))
+    .map((x, i) => ({ ...x, i, rank: /（(?:清洁稿|修订后全文)）\.docx$/i.test(x.r.filename) ? -1 : rank(x.r.filename, x.isTable) }))
     .sort((a, b) => a.rank - b.rank || a.i - b.i);
   const docs = ordered.map(({ r, isTable }) => {
     if (isTable) {
@@ -2149,11 +2164,11 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
       }
       return { filename: r.filename, text };
     }
-    const buf = deps.blobs.read(r.storage_uri);
+    const buf = bytesOf(r);
     let text = "";
     try {
-      // 合同类文书（清洁稿；没有清洁稿时留下的修订稿）带自动编号写出，其余按标题与段落
-      text = /（(?:清洁稿|修订稿(?:·对外版)?)）\.docx$/i.test(r.filename) ? [...headerFooterText(buf), ...labeledTextWithRows(buf)].join("\n") : reportText(buf);
+      // 合同类文书（修订后全文；派生不出时留下的修订稿）带自动编号写出，其余按标题与段落
+      text = /（(?:清洁稿|修订后全文|修订稿(?:·对外版)?)）\.docx$/i.test(r.filename) ? [...headerFooterText(buf), ...labeledTextWithRows(buf)].join("\n") : reportText(buf);
     } catch {
       text = "";
     }

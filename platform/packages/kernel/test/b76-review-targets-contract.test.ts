@@ -20,7 +20,7 @@ after(async () => {
   await tk.kernel.close();
 });
 
-test("审合同（review）交了清洁稿：修订稿与对外版不作复核全文，正文看清洁稿；给出原件与清洁稿的段落差异", { timeout: 120_000 }, async () => {
+test("审合同（review）交了修订稿：修订稿不作复核全文，正文看系统派生的修订后全文；给出原件与它的段落差异", { timeout: 120_000 }, async () => {
   const { Agent, fetch } = await import("undici");
   const { matter } = await tk.inv("matters.create", { title: "审合同复核正文", stance: "委托方", consent_status: "agreed" });
   const original = createDocx("服务合同", [{ heading: "第一条 价款", paragraphs: ["1.1 服务费为人民币100万元。", "1.2 乙方应于收款后开具发票。"] }], { mark: false });
@@ -34,10 +34,10 @@ test("审合同（review）交了清洁稿：修订稿与对外版不作复核�
   for (const kind of ["review", "revise"] as const) {
     const t = reviewTargets({ db: tk.kernel.db, blobs: tk.kernel.blobs }, live.rid, matter.matter_id, kind)!;
     assert.equal(t.docs.some((d) => /（修订稿(?:·对外版)?）\.docx$/.test(d.filename)), false, `${kind}：修订稿（含对外版）不作复核全文`);
-    const clean = t.docs.find((d) => /（清洁稿）\.docx$/.test(d.filename));
-    assert.ok(clean, `${kind}：正文看清洁稿`);
+    const clean = t.docs.find((d) => /（修订后全文）\.docx$/.test(d.filename));
+    assert.ok(clean, `${kind}：正文看修订后全文`);
     assert.match(clean!.text, /120万元/);
-    assert.ok(t.diff.some((l) => /120万元/.test(l)), `${kind}：给出原件与清洁稿的段落差异`);
+    assert.ok(t.diff.some((l) => /120万元/.test(l)), `${kind}：给出原件与修订后全文的段落差异`);
     assert.match(t.inventory.join("\n"), /（修订稿）\.docx（修订标记 \d+ 处/, `${kind}：清单里仍列修订稿与痕迹概况`);
   }
 });

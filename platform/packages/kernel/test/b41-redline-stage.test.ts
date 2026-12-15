@@ -81,11 +81,11 @@ test("只认开始面板的选项：选了“要”才分两段，审查那一�
   // 交给复核人的委托原话不带“这一轮不要调用 docx.revise”，换成一句如实说明
   const sent = `审查这份合同\n${methodPromptLine("contract-review", { redline: YES })}`;
   assert.equal(/不要调用 docx\.revise/.test(goalForReviewer(sent)), false);
-  assert.match(goalForReviewer(sent), /修订稿、清洁稿是律师要的交付件/);
+  assert.match(goalForReviewer(sent), /修订稿是律师要的交付件/);
   assert.equal(goalForReviewer("起草合同"), "起草合同");
 });
 
-test("审查交出后另起一段写修订稿：接着原会话、单独时限，修订稿与清洁稿登记，任务完成", { timeout: 180_000 }, async () => {
+test("审查交出后另起一段写修订稿：接着原会话、单独时限，修订稿登记、不直接出清洁稿，任务完成", { timeout: 180_000 }, async () => {
   const seen = { first: [] as string[], stage: [] as string[] };
   let id = "";
   cloud.model.script = script("B41RL1", () => id, true, seen);
@@ -102,11 +102,11 @@ test("审查交出后另起一段写修订稿：接着原会话、单独时限�
     assert.equal(started?.payload.limit_ms, 20000, "用的是这一段自己的时限");
     const outcome = done.events.find((e: any) => e.type === "redline.outcome");
     assert.equal(outcome?.payload.status, "succeeded");
-    assert.equal(outcome?.payload.files >= 2, true, JSON.stringify(outcome?.payload));
+    assert.equal(outcome?.payload.files >= 1, true, JSON.stringify(outcome?.payload));
     // 时间线上审查交出在前、出修订稿在后
     assert.ok(types.indexOf("agent.outcome") >= 0 && types.lastIndexOf("redline.started") > types.indexOf("agent.outcome"), JSON.stringify(types));
     const kinds = done.artifacts.map((a: any) => a.kind);
-    assert.ok(kinds.includes("revision_draft") && kinds.includes("revision_clean"), JSON.stringify(kinds));
+    assert.ok(kinds.includes("revision_draft") && !kinds.includes("revision_clean"), JSON.stringify(kinds));
     assert.equal(done.artifacts.filter((a: any) => a.kind === "a1_agent_draft").length, 2, "最终答复有这一段之后的新版本");
     assert.equal(done.events.find((e: any) => e.type === "run.succeeded")?.payload.remaining, undefined);
     // 分段复验二：修改轮的“用 docx.edit_draft 改”清单不列修改对照表（docx.revise 生成的，edit_draft 会拒绝），只列意见书

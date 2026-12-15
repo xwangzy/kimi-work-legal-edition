@@ -197,3 +197,13 @@ export async function decideAllCitations(inv: (m: string, p?: any) => Promise<an
   for (const cite_key of keys) await inv("citations.decide", { artifact_version_id: artifactVersionId, cite_key, decision });
   return keys.length;
 }
+
+/**
+ * 修订后全文（V55 G0③ 起任务不再登记清洁稿）：把修订稿下载下来、接受全部修改，供用例核对“改完是什么样”。
+ * 产品里的清洁稿由成果页导出流程在修改处理完并签发后生成，见 v55-exports.test.ts。
+ */
+export async function acceptedOf(tk: { inv: (m: string, p?: Record<string, unknown>) => Promise<any> }, artifactVersionId: string): Promise<Buffer> {
+  const { sanitizeDocx } = await import("@zr-legal/docx-engine");
+  const d = await tk.inv("artifacts.download", { artifact_version_id: artifactVersionId });
+  return sanitizeDocx(Buffer.from(d.data_base64, "base64")).docx;
+}

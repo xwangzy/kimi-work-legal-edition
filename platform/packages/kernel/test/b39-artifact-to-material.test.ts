@@ -45,17 +45,17 @@ test("修订稿作新材料：真名还原、独立登记、原件与成果不�
   // 第一轮：100 万 → 120 万
   const r1 = await call("docx.revise", { document_version_id: doc.document_version_id, patches: [{ anchor: "服务费为人民币100万元", proposed_text: "服务费为人民币120万元" }] });
   assert.equal(r1.status, "applied");
-  const cleanBefore = tk.kernel.db.get<{ sha256: string }>(`SELECT sha256 FROM artifact_versions WHERE artifact_version_id = ?`, [r1.clean.artifact_version_id])!.sha256;
+  const cleanBefore = tk.kernel.db.get<{ sha256: string }>(`SELECT sha256 FROM artifact_versions WHERE artifact_version_id = ?`, [r1.revision.artifact_version_id])!.sha256;
 
-  // 清洁稿作为新材料
-  const m = await tk.inv("materials.from_artifact", { artifact_version_id: r1.clean.artifact_version_id });
+  // 修订稿作为新材料：材料里是接受全部修改后的文字（只留在本机材料区，没有导出入口）
+  const m = await tk.inv("materials.from_artifact", { artifact_version_id: r1.revision.artifact_version_id });
   assert.notEqual(m.document_version_id, doc.document_version_id, "独立的新材料，不覆盖原件");
   assert.match(m.filename, /^服务合同（第1轮修改后）\.docx$/, m.filename);
   const row = tk.kernel.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM document_versions WHERE document_version_id = ?`, [m.document_version_id])!;
   const imported = text(tk.kernel.blobs.read(row.storage_uri));
   assert.match(imported, /何予安确认，服务费为人民币120万元/, "材料是第一轮修改后的文字、真名已还原");
   assert.equal(/〔自然人/.test(imported), false, "材料里没有代号");
-  assert.equal(tk.kernel.db.get<{ sha256: string }>(`SELECT sha256 FROM artifact_versions WHERE artifact_version_id = ?`, [r1.clean.artifact_version_id])!.sha256, cleanBefore, "成果不变");
+  assert.equal(tk.kernel.db.get<{ sha256: string }>(`SELECT sha256 FROM artifact_versions WHERE artifact_version_id = ?`, [r1.revision.artifact_version_id])!.sha256, cleanBefore, "成果不变");
   const origRow = tk.kernel.db.get<{ superseded_by: string | null }>(`SELECT * FROM document_versions WHERE document_version_id = ?`, [doc.document_version_id]) as any;
   assert.ok(origRow, "原件仍在");
   const aud = tk.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM audit_events WHERE action = 'materials.from_artifact' AND object_id = ?`, [m.document_version_id])!;
@@ -74,7 +74,7 @@ test("修订稿作新材料：真名还原、独立登记、原件与成果不�
   // 文件名分得清轮次：第二轮成果是“服务合同（第1轮修改后）（修订稿）”；再往下一轮，底稿叫“第2轮修改后”
   const r2name = tk.kernel.db.get<{ filename: string }>(`SELECT filename FROM artifact_versions WHERE artifact_version_id = ?`, [r2.revision.artifact_version_id])!.filename;
   assert.equal(r2name, "服务合同（第1轮修改后）（修订稿）.docx");
-  const m3 = await tk.inv("materials.from_artifact", { artifact_version_id: r2.clean.artifact_version_id });
+  const m3 = await tk.inv("materials.from_artifact", { artifact_version_id: r2.revision.artifact_version_id });
   assert.equal(m3.filename, "服务合同（第2轮修改后）.docx");
 });
 
@@ -91,7 +91,7 @@ test("非 Word 成果不能作为材料", async () => {
   await assert.rejects(tk.inv("materials.from_artifact", { artifact_version_id: id }), /只有 Word 成果/);
 });
 
-test("docx.compare 可以拿原件对本事项的清洁稿：助手交付前能核对实际写入的结果；别的事项的成果仍是“不存在”", { timeout: 120_000 }, async () => {
+test("docx.compare 可以拿原件对本事项的修订稿：助手交付前能核对实际写入的结果；别的事项的成果仍是“不存在”", { timeout: 120_000 }, async () => {
   const { Agent, fetch } = await import("undici");
   const { matter } = await tk.inv("matters.create", { title: "比对清洁稿", stance: "委托方", consent_status: "agreed" });
   const original = createDocx("服务合同", [{ heading: "第一条 价款", paragraphs: ["1.1 服务费为人民币100万元。", "1.2 乙方应于收款后开具发票。"] }], { mark: false });
@@ -105,7 +105,7 @@ test("docx.compare 可以拿原件对本事项的清洁稿：助手交付前能�
     fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: ++seq, method: "tools/call", params: { name, arguments: args } }), dispatcher: agent }).then((x) => x.json()) as Promise<any>;
   const r1 = (await raw("docx.revise", { document_version_id: doc.document_version_id, patches: [{ anchor: "服务费为人民币100万元", proposed_text: "服务费为人民币120万元" }] })).result.structuredContent;
   assert.match(r1.note, /docx\.compare/, "写入成功的说明里告诉助手怎么核对");
-  const cmp = await raw("docx.compare", { baseline_document_version_id: doc.document_version_id, current_document_version_id: r1.clean.artifact_version_id });
+  const cmp = await raw("docx.compare", { baseline_document_version_id: doc.document_version_id, current_document_version_id: r1.revision.artifact_version_id });
   assert.equal(cmp.result?.isError, false, JSON.stringify(cmp));
   const changes = cmp.result.structuredContent.changes as any[];
   assert.equal(changes.length, 1, JSON.stringify(changes));
@@ -116,7 +116,7 @@ test("docx.compare 可以拿原件对本事项的清洁稿：助手交付前能�
   const live2 = liveTaskIdentity(tk, other.matter.matter_id, "cmp2");
   tk.kernel.db.run(`UPDATE runs SET input_snapshot = ? WHERE run_id = ?`, [JSON.stringify({ goal: "改", document_version_ids: [otherDoc.document_version_id] }), live2.rid]);
   const token2 = mintTaskToken({ tid: live2.tid, uid: live2.uid, mid: live2.mid, rid: live2.rid, aid: live2.aid, fen: live2.fence, fx: ["read", "write_draft"], scope: ["tool:legal"] }, 300);
-  const cross = (await fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token2}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "docx.compare", arguments: { baseline_document_version_id: otherDoc.document_version_id, current_document_version_id: r1.clean.artifact_version_id } } }), dispatcher: agent }).then((x) => x.json())) as any;
+  const cross = (await fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token2}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "docx.compare", arguments: { baseline_document_version_id: otherDoc.document_version_id, current_document_version_id: r1.revision.artifact_version_id } } }), dispatcher: agent }).then((x) => x.json())) as any;
   assert.equal(cross.result?.isError, true);
   assert.match(cross.result.content[0].text, /not_found/);
 });

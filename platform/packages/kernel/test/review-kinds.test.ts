@@ -1,13 +1,13 @@
 /**
  * v9.4 第 19 批 C-02 / C-05（评审 C1 §2.2）：风险卡四类（风险 / 缺失 / 偏离规则 / 前后不一致）、判断依据来源三分、
  * 缺失卡说清“查过哪些说法与文件”并由内核在材料里复查（找得到即标可能误报）、缺失条款以段后插入写进修订稿、
- * 谈判梯度可选用“可退让”一级（底线不能选）、修订稿分对外版（无批注）与内部版、导出审查意见表。
+ * 谈判梯度可选用“可退让”一级（底线不能选）、修订稿一律内部版（V55 G0③）、导出审查意见表。
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createDocx, extractParagraphs, readZipText } from "@zr-legal/docx-engine";
 import { findTokens } from "@zr-legal/tokenizer";
-import { importBytes, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
+import { acceptedOf, importBytes, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { submitRiskCards } from "../src/services/review-cards.ts";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -111,7 +111,7 @@ test("梯度选用（C-05）：接受时选可退让，修订稿写可退让；�
   assert.equal(back.card.chosen_level, "suggestion");
 });
 
-test("缺失条款写进修订稿（段后插入）；没给插入位置的只进意见表；对外版无批注、内部版带规则与类型；意见表一行一卡", { timeout: 60_000 }, async () => {
+test("缺失条款写进修订稿（段后插入）；没给插入位置的只进意见表；修订稿一律内部版、批注带规则与类型；意见表一行一卡", { timeout: 60_000 }, async () => {
   const s = await setup("缺失与两版");
   submitRiskCards(s.deps, s.scope, {
     document_version_id: s.doc.document_version_id,
@@ -130,25 +130,18 @@ test("缺失条款写进修订稿（段后插入）；没给插入位置的只�
   const ins = pv.cards.find((c: any) => c.insert);
   assert.equal(ins.new, "12.2 本条保密义务在本合同终止后五年内继续有效。");
 
-  const ext = await tk.inv("riskcards.redline", { matter_id: m, document_version_id: s.doc.document_version_id, audience: "external" });
-  assert.equal(ext.status, "applied", JSON.stringify(ext));
-  assert.deepEqual(ext.no_insert_point, [fm.card_id]);
-  assert.match(ext.filename, /对外版/);
-  const extBuf = Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: ext.artifact_version_id })).data_base64, "base64");
-  const paras = extractParagraphs(extBuf).map((p) => p.text);
+  const int = await tk.inv("riskcards.redline", { matter_id: m, document_version_id: s.doc.document_version_id });
+  assert.equal(int.status, "applied", JSON.stringify(int));
+  assert.deepEqual(int.no_insert_point, [fm.card_id]);
+  assert.match(int.filename, /内部版/);
+  const paras = extractParagraphs(await acceptedOf(tk, int.artifact_version_id)).map((p) => p.text);
   const at = paras.indexOf("12.1 双方对本合同内容负有保密义务。");
   assert.equal(paras[at + 1], "12.2 本条保密义务在本合同终止后五年内继续有效。", "缺失条款插在 12.1 之后");
   assert.ok(paras.includes("15.1 争议提交买方所在地人民法院诉讼解决。"));
-  const extComments = readZipText(extBuf, "word/comments.xml");
-  assert.ok(!extComments || !/<w:comment\b/.test(extComments), "对外版不带批注");
-  assert.doesNotMatch(readZipText(extBuf, "word/document.xml") ?? "", /commentReference/);
-
-  const int = await tk.inv("riskcards.redline", { matter_id: m, document_version_id: s.doc.document_version_id, audience: "internal" });
   const intBuf = Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: int.artifact_version_id })).data_base64, "base64");
   const intComments = readZipText(intBuf, "word/comments.xml") ?? "";
   assert.match(intComments, /【缺失】/);
   assert.match(intComments, /【偏离规则】[\s\S]*规则：R-3 管辖须在我方所在地/);
-  assert.match(int.filename, /内部版/);
 
   // 意见表：一行一卡（含没进修订稿的缺失卡），缺失核查列写清查过的说法
   const t = await tk.inv("riskcards.export_table", { matter_id: m, document_version_id: s.doc.document_version_id });

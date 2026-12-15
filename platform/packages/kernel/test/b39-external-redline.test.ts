@@ -58,7 +58,7 @@ after(async () => {
   await tk.kernel.close();
 });
 
-test("docx.revise 另交《修订稿·对外版》（无批注、署名为本所设置）；对照表里联动行与未写理由的行如实标注；复核清单写出修订作者与批注条数", { timeout: 120_000 }, async () => {
+test("V55 G0③：docx.revise 只出内部修订稿，docx.sanitize 拒绝；对照表里联动行与未写理由的行如实标注；复核清单写出修订作者与批注条数", { timeout: 120_000 }, async () => {
   const { Agent, fetch } = await import("undici");
   await tk.inv("doc_style.set", { redline_author: "苏州衡正律师事务所" }).catch(() => undefined);
   const { matter } = await tk.inv("matters.create", { title: "对外修订稿", stance: "委托方", consent_status: "agreed" });
@@ -71,16 +71,11 @@ test("docx.revise 另交《修订稿·对外版》（无批注、署名为本所
   const res = (await fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "docx.revise", arguments: { document_version_id: doc.document_version_id, patches: [{ anchor: "服务费为人民币100万元", proposed_text: "服务费为人民币120万元", comment: "按客户预算调整价款" }, { anchor: "乙方应于收款后开具发票", proposed_text: "乙方应于收款后五日内开具发票" }] } } }), dispatcher: agent }).then((x) => x.json())) as any;
   const r = res.result.structuredContent;
   assert.equal(r.status, "applied", JSON.stringify(r));
-  assert.ok(r.external?.filename?.endsWith("（修订稿·对外版）.docx"), JSON.stringify(r.external));
-  assert.match(r.note, /对外版/);
-  const ext = tk.kernel.db.get<{ storage_uri: string; kind: string }>(`SELECT storage_uri, kind FROM artifact_versions WHERE artifact_version_id = ?`, [r.external.artifact_version_id])!;
-  assert.equal(ext.kind, "revision_draft");
-  const ex = tk.kernel.blobs.read(ext.storage_uri);
-  const exml = readZipText(ex, "word/document.xml") ?? "";
-  assert.match(exml, /<w:ins\b/);
-  assert.equal(exml.includes(AI), false, "对外版里没有 AI 署名");
-  assert.match(exml, /w:author="苏州衡正律师事务所"/);
-  assert.equal(/commentReference/.test(exml), false);
+  assert.equal("external" in r || "clean" in r, false, "V55 G0③：任务里不产出对外版与清洁稿");
+  assert.equal(tk.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM artifact_versions WHERE run_id = ? AND kind IN ('revision_draft','revision_clean')`, [live.rid])!.n, 1, "只登记一份内部修订稿");
+  // docx.sanitize 同样不能绕过导出流程
+  const sani = (await fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "docx.sanitize", arguments: { document_version_id: doc.document_version_id } } }), dispatcher: agent }).then((x) => x.json())) as any;
+  assert.match(String(sani.error?.message ?? ""), /已拒绝/, JSON.stringify(sani));
   // 内部版照旧带批注、AI 署名
   const internal = tk.kernel.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r.revision.artifact_version_id])!;
   assert.match(readZipText(tk.kernel.blobs.read(internal.storage_uri), "word/document.xml") ?? "", /commentReference/);
@@ -89,17 +84,15 @@ test("docx.revise 另交《修订稿·对外版》（无批注、署名为本所
   const ct = (readZipText(tk.kernel.blobs.read(cmp.storage_uri), "word/document.xml") ?? "").replace(/<[^>]+>/g, "");
   assert.match(ct, /按客户预算调整价款/);
   assert.match(ct, /助手未注明理由，请律师核对/);
-  // 复核清单：对外版不进复核正文；清单写出修订作者与批注条数
+  // 复核清单：修订稿不进复核正文；清单写出修订作者与批注条数
   const t = reviewTargets({ db: tk.kernel.db, blobs: tk.kernel.blobs }, live.rid, matter.matter_id, "revise")!;
-  assert.equal(t.docs.some((d) => /修订稿/.test(d.filename)), false, "修订稿（含对外版）不作复核正文，正文看清洁稿");
+  assert.equal(t.docs.some((d) => /修订稿/.test(d.filename)), false, "修订稿不作复核正文，正文看派生的修订后全文");
   const inv = t.inventory.join("\n");
   assert.match(inv, /（修订稿）\.docx（修订标记 \d+ 处；修订作者：Kimi Work 法律助手（AI 建议，待律师确认）；本产品写的批注 1 条；原件原有的批注 0 条）/);
-  // 第 76 批第四轮重跑 L-cr4：对外版修订作者取自设置，复核人不列必须改
-  assert.match(inv, /（修订稿·对外版）\.docx（修订标记 \d+ 处；修订作者：苏州衡正律师事务所；本产品写的批注 0 条；原件原有的批注 0 条；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏；修订作者取自本所“修订署名”设置（律师在设置里改，修改轮的工具改不了），认为不妥的列“建议改”并写明请律师在设置里改，不列“必须改”）/);
   assert.equal(r.note.includes("原件原有的批注"), false, "原件没有批注时不提条数");
 });
 
-test("V16 第 41 批：原件带对方批注走 docx.revise——对外版保留对方那条，返回说明与复核清单如实写明，不说“对外版不带批注”", { timeout: 120_000 }, async () => {
+test("V16 第 41 批：原件带对方批注走 docx.revise——内部修订稿保留对方那条，复核清单按作者分开数", { timeout: 120_000 }, async () => {
   const { Agent, fetch } = await import("undici");
   const { matter } = await tk.inv("matters.create", { title: "对外修订稿带对方批注", stance: "委托方", consent_status: "agreed" });
   // 原件：第 1.2 款上有对方律师留的一条批注
@@ -120,22 +113,13 @@ test("V16 第 41 批：原件带对方批注走 docx.revise——对外版保留
   const res = (await fetch("http://tools.kwl/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "docx.revise", arguments: { document_version_id: doc.document_version_id, patches: [{ anchor: "服务费为人民币100万元", proposed_text: "服务费为人民币120万元", comment: "按客户预算调整价款" }] } } }), dispatcher: agent }).then((x) => x.json())) as any;
   const r = res.result.structuredContent;
   assert.equal(r.status, "applied", JSON.stringify(r));
-  // 返回给助手的说明：去掉的是本产品写的批注；原件原有的 1 条保留，由律师决定去留
-  assert.match(r.note, /去掉的是本产品写的修改理由批注/);
-  assert.match(r.note, /原件原有的批注 1 条与原有的修订痕迹原样保留/);
-  assert.match(r.note, /不要替律师删/);
-  assert.equal(/不带批注|发给对方前须删除批注/.test(r.note), false, r.note);
-  // 对外版：对方那条批注仍在，本产品的批注不在
-  const ext = tk.kernel.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r.external.artifact_version_id])!;
-  const exBuf = tk.kernel.blobs.read(ext.storage_uri);
-  const ec = readZipText(exBuf, "word/comments.xml") ?? "";
+  // 原件原有的批注留在内部修订稿里，由律师在成果页决定去留
+  const rev = tk.kernel.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r.revision.artifact_version_id])!;
+  const ec = readZipText(tk.kernel.blobs.read(rev.storage_uri), "word/comments.xml") ?? "";
   assert.match(ec, /对方法务[\s\S]*开票时间请再确认/);
-  assert.equal(ec.includes("按客户预算调整价款"), false);
-  assert.match(readZipText(exBuf, "word/document.xml") ?? "", /<w:commentReference w:id="7"\/>/);
-  // 复核清单：批注按作者分开数；对外版写明保留原件批注不算遗漏
+  // 复核清单：批注按作者分开数；
   const inv = reviewTargets({ db: tk.kernel.db, blobs: tk.kernel.blobs }, live.rid, matter.matter_id, "revise")!.inventory.join("\n");
   assert.match(inv, /（修订稿）\.docx（[^\n]*本产品写的批注 1 条；原件原有的批注 1 条（作者：对方法务））/);
-  assert.match(inv, /（修订稿·对外版）\.docx（[^\n]*本产品写的批注 0 条；原件原有的批注 1 条（作者：对方法务）；对外版按设计只去掉本产品写的批注，原件原有的批注保留，不算遗漏；修订作者取自本所“修订署名”设置（律师在设置里改，修改轮的工具改不了），认为不妥的列“建议改”并写明请律师在设置里改，不列“必须改”）/);
   // 给复核人的核对清单同样写明
   const { reviewMessages } = await import("../src/services/independent-review.ts");
   const m = reviewMessages({ kind: "revise", stance: "委托方", jurisdiction: "中国大陆", asOf: "2026-11-10", goal: "改", materials: [], docs: [{ filename: "服务合同（清洁稿）.docx", text: "1.1 服务费为人民币120万元。" }], inventory: [inv] });

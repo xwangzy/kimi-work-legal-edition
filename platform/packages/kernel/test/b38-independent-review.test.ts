@@ -284,7 +284,7 @@ test("复核意见解析：标准格式、续行与“建议改”；交回修�
   assert.equal(fixPrompt("draft", f, "").includes("成果编号"), false, "没有文件时不出清单");
   assert.equal(fixPrompt("revise", f, "", undefined, targets).includes("artv_doc-2"), false, "修订任务不列编号");
   const m = reviewMessages({ kind: "revise", stance: "委托方", jurisdiction: "中国大陆", asOf: "2026-11-07", goal: "改第8.1款", materials: [{ filename: "原件.docx", text: "原文" }], docs: [{ filename: "清洁稿.docx", text: "改后" }], diff: ["［修改前］8.1 50万元\n［修改后］8.1 20万元"] });
-  assert.match(m[1]!.content, /原件与清洁稿的段落差异[\s\S]*8\.1 20万元/);
+  assert.match(m[1]!.content, /原件与修订后全文的段落差异[\s\S]*8\.1 20万元/);
   assert.match(m[1]!.content, /授权范围/);
 });
 

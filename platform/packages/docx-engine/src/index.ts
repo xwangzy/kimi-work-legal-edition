@@ -13,3 +13,7 @@ export * from "./props.ts";
 export * from "./render-html.ts";
 export * from "./numbering.ts";
 export * from "./print-html.ts";
+export * from "./tracked.ts";
+export * from "./marks.ts";
+export * from "./align.ts";
+export * from "./redline.ts";

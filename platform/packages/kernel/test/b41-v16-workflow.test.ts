@@ -7,7 +7,7 @@
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
+import { acceptedOf, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { REVIEW_KIND_OF_SKILL, reviewMessages } from "../src/services/independent-review.ts";
 import { primaryDeliverableMissing } from "../src/executor/executor.ts";
 import { checkRedLineSources } from "../src/tools/tools/review.ts";
@@ -219,7 +219,7 @@ test("docx.revise：表后新增一款、表格新增一行、删除一行——
     const out = await a.call("docx.revise", { document_version_id: doc.document_version_id, patches });
     assert.equal(out.status, "applied", JSON.stringify(out).slice(0, 800));
     const dl = async (id: string) => Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: id })).data_base64, "base64");
-    const clean = await dl(out.clean.artifact_version_id);
+    const clean = await acceptedOf(tk, out.revision.artifact_version_id);
     const t = extractParagraphs(clean).map((p) => p.text);
     const labels = docxListLabels(clean);
     assert.equal(labels[t.indexOf("发生一级故障的，乙方应在故障恢复后48小时内组织复盘会议。")], "1.2");

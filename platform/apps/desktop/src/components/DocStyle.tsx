@@ -162,7 +162,7 @@ export function DocStyle() {
           <span className="sg-k sg-top">修订署名</span>
           <div className="sg-v">
             <input value={draft.redline_author ?? ""} maxLength={30} placeholder="律师审定（Kimi Work 辅助起草）" onChange={(e) => set({ redline_author: e.target.value || null })} aria-label="修订署名" />
-            <span className="sg-help">{draft.redline_author ? "对方打开修订稿时看到的作者名，对外版和内部版都用它。" : v?.firm_name ? `对方打开修订稿时看到的作者名。不填：对外版写本所名称“${v.firm_name}”，内部版写框里的默认文字。` : "对方打开修订稿时看到的作者名，不填用框里的默认文字。"}</span>
+            <span className="sg-help">{draft.redline_author ? "对方打开修订稿时看到的作者名，导出对外版和内部修订稿都用它。" : v?.firm_name ? `对方打开修订稿时看到的作者名。不填：对外版写本所名称“${v.firm_name}”，内部版写框里的默认文字。` : "对方打开修订稿时看到的作者名，不填用框里的默认文字。"}</span>
           </div>
         </div>
         <div className="settings-actions">

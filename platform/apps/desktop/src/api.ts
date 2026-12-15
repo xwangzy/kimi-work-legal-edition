@@ -1372,7 +1372,7 @@ export const api = {
     invoke<{ document_version_id: string; chars: number; sha256: string; note: string }>("materials.import", { matter_id: matterId, data_base64: utf8ToBase64(text), filename, mime: "text/plain", ...(supersedes ? { supersedes } : {}) }),
   /** 材料用途（我方 / 对方 / 参考；null 清除）。 */
   setMaterialRole: (documentVersionId: string, role: "ours" | "theirs" | "reference" | null) => invoke<{ role: string | null }>("materials.set_role", { document_version_id: documentVersionId, role }),
-  /** 把本事项的 Word 成果作为新材料（V14 第 39 批：在上一轮修订稿 / 清洁稿 / 起草稿上继续修改）。 */
+  /** 把本事项的 Word 成果作为新材料（V14 第 39 批：在上一轮修订稿 / 起草稿上继续修改）。 */
   artifactToMaterial: (artifactVersionId: string) => invoke<{ document_version_id: string; filename: string; note: string }>("materials.from_artifact", { artifact_version_id: artifactVersionId }),
   mountMaterial: async (matterId: string, file: MaterialFile) => {
     if (isPicked(file)) return invoke("materials.mount", { matter_id: matterId, file_handle: file.handle, filename: file.name });
@@ -1614,10 +1614,10 @@ export const api = {
   /** “接受后”预览：与生成修订稿同一套定位（只读，余项续复核 RC-B-01）。 */
   previewRedline: (matterId: string, documentVersionId: string, o: { run_id?: string } = {}) =>
     invoke<{ status: "ok" | "conflicts" | "not_docx" | "document_version_superseded" | "no_patches"; paragraphs: string[]; cards: KernelPreviewCard[] }>("riskcards.preview_redline", { matter_id: matterId, document_version_id: documentVersionId, ...o }),
-  /** audience：对外版只有修订、内部版另带批注（C1 §2.2 第 6 条）。 */
-  buildRedline: (matterId: string, documentVersionId: string, o: { run_id?: string; skip_card_ids?: string[]; audience?: "external" | "internal" } = {}) =>
+  /** 生成内部修订稿（V55 G0③：对外版与清洁稿走成果页的导出流程）。 */
+  buildRedline: (matterId: string, documentVersionId: string, o: { run_id?: string; skip_card_ids?: string[] } = {}) =>
     invoke<
-      | { status: "applied"; artifact_version_id: string; filename: string; applied: number; skipped: string[]; no_insert_point?: string[]; clean?: { artifact_version_id: string; filename: string } }
+      | { status: "applied"; artifact_version_id: string; filename: string; applied: number; skipped: string[]; no_insert_point?: string[] }
       | { status: "preview"; reason: string; conflicts: { index: number; reason: string; detail?: string; card_id: string | null }[]; skipped: string[]; no_insert_point?: string[] }
     >("riskcards.redline", { matter_id: matterId, document_version_id: documentVersionId, ...o }),
   /** 导出审查意见表（Excel 草稿成果，C1 §2.2 第 8 条）。 */

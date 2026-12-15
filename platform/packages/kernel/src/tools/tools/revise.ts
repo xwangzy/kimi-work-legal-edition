@@ -1,12 +1,12 @@
 /**
- * docx.revise（第 28 批）：Agent 在律师上传的 Word 原件副本上写修订，交出《修订稿》与《清洁稿》。
+ * docx.revise（第 28 批）：Agent 在律师上传的 Word 原件副本上写修订，交出《修订稿》与《修改对照表》。
  *
  * 此前 Agent 只能读材料纯文本，“按我的意见改这份合同”只能重新生成一份新文档（原版式、编号、表格全丢，也没有修订痕迹），
  * 或者把修改意见写在答复里；docx.apply_revisions 要求原件 hash 且不登记成果，对 Agent 不可见。
  *
  * - 修订稿：复用结构化补丁（services/structured-patch.ts）——锚点必须出现在 Agent 看到的令牌化视图里、代号按事项令牌表还原、
  *   全部锚点唯一定位才写、原件只读不覆盖，登记为 revision_draft（与审查工作台生成的修订稿同一种成果）；
- * - 清洁稿：修订稿接受全部修订（docx-engine sanitizeDocx，与 S1 清洁稿同一函数），登记为 revision_clean；
+ * - 清洁稿与对外版：V55 G0③ 起不在这里生成，由成果页导出流程在修改处理完并签发后生成；
  * - 锚点完整性 hash 由本工具按 Agent 给出的锚点计算（Agent 拿不到原件字节）：绑定关系靠“锚点在令牌化视图里”这一条；
  * - 任一条不成立：整体不写，逐条返回原因与改法（不返回还原后的原文，结果仍经本机端点令牌化）。
  * - 补交（V16 第 41 批）：内核记住本任务对这份原件最后一次提交的完整清单（revise_submissions），更正时助手只交要换、要删、要加的几条（amend），
@@ -14,10 +14,8 @@
  */
 import { slog } from "@zr-legal/safe-log";
 import { DomainError, sha256Hex } from "@zr-legal/domain";
-import { createDocx, existingRevisions, externalRedline, headerFooterParagraphs, minimalChange, readZipEntries, sanitizeDocx } from "@zr-legal/docx-engine";
+import { createDocx, existingRevisions, headerFooterParagraphs, minimalChange, readZipEntries } from "@zr-legal/docx-engine";
 import { AI_REVISION_AUTHOR } from "../../services/structured-patch.ts";
-import { redlineAuthorOf } from "../../services/doc-style.ts";
-import { LAWYER_APPROVED_AUTHOR } from "../../services/review-cards.ts";
 import { applyStructuredPatches, headerFooterHint, isSubItemLabel, type ChangeRow, type NumberingShifts, type PatchConflict, type StructuredPatch } from "../../services/structured-patch.ts";
 import type { InvokeCtx } from "../registry.ts";
 import { registerToolArtifact } from "./review.ts";
@@ -239,7 +237,7 @@ function draftingNote(raw: readonly RevisePatchInput[]): Record<string, unknown>
   if (hits.length === 0) return {};
   return {
     drafting_notes: hits,
-    drafting_notes_note: `有 ${hits.length} 条修改的 proposed_text 里像是写给律师的说明、不是合同条文（见 drafting_notes，index 是第几条）：这些字会原样进合同正文与清洁稿。用 amend.replace 把说明移到 comment，proposed_text 只留条文；整条只是说明、没有条文的，用 amend.remove 去掉。确属合同条文的不用改。`,
+    drafting_notes_note: `有 ${hits.length} 条修改的 proposed_text 里像是写给律师的说明、不是合同条文（见 drafting_notes，index 是第几条）：这些字会原样进合同正文。用 amend.replace 把说明移到 comment，proposed_text 只留条文；整条只是说明、没有条文的，用 amend.remove 去掉。确属合同条文的不用改。`,
   };
 }
 
@@ -557,7 +555,7 @@ export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; p
       written: false,
       ...latestRef,
       ...heldNote,
-      note: `这次的清单与${latestName}写入的完全相同，没有重新生成，也没有多出版本。要核对写入的结果，读上一次写入返回的 changes，或用 docx.compare（baseline 填原件的 document_version_id，current 填清洁稿的 artifact_version_id）。${noopExitNote(n)}`,
+      note: `这次的清单与${latestName}写入的完全相同，没有重新生成，也没有多出版本。要核对写入的结果，读上一次写入返回的 changes，或用 docx.compare（baseline 填原件的 document_version_id，current 填修订稿的 artifact_version_id）。${noopExitNote(n)}`,
     };
   }
   record(raw, "submitted");
@@ -586,7 +584,7 @@ export function docxRevise(ctx: InvokeCtx, p: { document_version_id?: unknown; p
     ...out0,
     ...heldNote,
     ...(stageVersions >= 3
-      ? { versions_note: `这一段已经写出 ${stageVersions} 版修订稿（每写一次，修订稿、清洁稿、对外版与修改对照表各多一版）：剩下要更正的，读完 changes 攒齐了一次补交，不要一条一条地补。` }
+      ? { versions_note: `这一段已经写出 ${stageVersions} 版修订稿（每写一次，修订稿与修改对照表各多一版）：剩下要更正的，读完 changes 攒齐了一次补交，不要一条一条地补。` }
       : {}),
   };
   if (!amended) return out;
@@ -640,7 +638,7 @@ function reviseOnce(
   const srcBuf = src && src.filename.toLowerCase().endsWith(".docx") ? ctx.blobs.read(src.storage_uri) : null;
   const prior = srcBuf ? existingRevisions(srcBuf) : null;
   const priorNote = prior && prior.total > 0
-    ? { existing_revisions: prior, existing_revisions_note: `原件里已有他人的修订痕迹 ${prior.total} 处（插入 ${prior.insertions}、删除 ${prior.deletions}、移动 ${prior.moves}、格式 ${prior.format_changes}）：修订稿原样保留；清洁稿会把它们与本次修改一并接受。在计划与最终答复里告诉律师这一点；完全落在对方插入的文字之内的可以改（记成我方修订），跨过对方修订边界的不能自动写，列明请律师在 Word 里处理` }
+    ? { existing_revisions: prior, existing_revisions_note: `原件里已有他人的修订痕迹 ${prior.total} 处（插入 ${prior.insertions}、删除 ${prior.deletions}、移动 ${prior.moves}、格式 ${prior.format_changes}）：修订稿原样保留。在计划与最终答复里告诉律师这一点；完全落在对方插入的文字之内的可以改（记成我方修订），跨过对方修订边界的不能自动写，列明请律师在 Word 里处理` }
     : {};
   const hf = srcBuf ? headerFooterLeftovers(srcBuf, patches.filter((x) => !x.insert_after && !x.insert_after_table && !x.insert_row_after && !x.delete_row).map((x) => ({ anchor: ctx.tokens!.restore(mid, x.anchor).text, proposed: ctx.tokens!.restore(mid, x.proposed_text).text, part: headerFooterHint(x.paragraph_hint) }))) : [];
   // 原件页眉页脚的文字（令牌化后给助手照抄锚点；V10 第 36 批）
@@ -688,45 +686,8 @@ function reviseOnce(
       note,
     };
   }
-  // 清洁稿：从刚登记的修订稿字节派生（接受全部修订、去掉批注），原件与修订稿都不动
-  const rev = ctx.db.get<{ storage_uri: string; manifest: string }>(`SELECT storage_uri, manifest FROM artifact_versions WHERE artifact_version_id = ?`, [r.artifact_version_id]);
-  if (!rev) throw new DomainError("internal", "修订稿登记后读取失败", 500);
-  const clean = sanitizeDocx(ctx.blobs.read(rev.storage_uri));
-  const stored = ctx.blobs.put(clean.docx, mid);
-  const cleanName = r.filename.replace(/（修订稿）\.docx$/i, "（清洁稿）.docx");
-  const cleanReg = registerToolArtifact(ctx, {
-    kind: "revision_clean",
-    filename: cleanName,
-    sha256: stored.sha256,
-    storage_uri: stored.storage_uri,
-    manifest: {
-      tool: "docx.revise",
-      source_document_version_id: documentVersionId,
-      derived_from: r.sha256,
-      accepted: clean.removed,
-      note: "清洁稿：修订稿接受全部修订、去掉批注（含律师尚未逐条确认的修改）；原件不变",
-    },
-  });
-  // 对外版修订稿（V14 第 39 批，基线走查 B 独立评分）：修订痕迹保留、本产品写的批注去掉、本产品写的修订改署名为设置里的修订署名（没设用本所名称，10-23 拍板）；
-  // 原件原有的批注（对方律师留的等）与对方原有修订原样保留（V16 第 41 批），发出前由律师决定去留
-  let keptComments = 0;
-  const externalReg = (() => {
-    try {
-      const author = redlineAuthorOf(ctx.db, String(ctx.claims.tid ?? ""), "external", ctx.firmName ?? null) || LAWYER_APPROVED_AUTHOR;
-      const ext = externalRedline(ctx.blobs.read(rev.storage_uri), AI_REVISION_AUTHOR, author);
-      keptComments = (readZipEntries(ext.docx).get("word/comments.xml")?.toString("utf8").match(/<w:comment\b/g) ?? []).length;
-      const put = ctx.blobs.put(ext.docx, mid);
-      return registerToolArtifact(ctx, {
-        kind: "revision_draft",
-        filename: r.filename.replace(/（修订稿）\.docx$/i, "（修订稿·对外版）.docx"),
-        sha256: put.sha256,
-        storage_uri: put.storage_uri,
-        manifest: { tool: "docx.revise", audience: "external", source_document_version_id: documentVersionId, derived_from: r.sha256, author, comments_removed: ext.comments, comments_kept: keptComments, reauthored: ext.reauthored, note: "对外版修订稿：修订痕迹保留，本产品写的批注（修改理由）去掉、原件原有的批注保留，本产品的修订署名为本所设置；原件与内部版修订稿不变" },
-      });
-    } catch {
-      return null;
-    }
-  })();
+  // V55 G0③：本工具只出内部修订稿与修改对照表。清洁稿与对外版不再随手生成——没有人逐处看过的修改不能变成可以发出去的文件；
+  // 两者由成果页的导出流程在修改全部处理、律师签发之后生成（services/exports.ts）
   // 修改对照表（第 35 批）：按实际写入的修改逐段列“修改前 / 修改后 / 修改理由”，供律师复核与向客户说明——律师要的“修改对照及修改说明”
   const compareReg = registerComparison(ctx, r, { id: documentVersionId, filename: src?.filename ?? r.filename });
   return {
@@ -736,18 +697,12 @@ function reviseOnce(
     changes: previewChanges(r.paragraphs, r.spans),
     ...(r.header_footer_changes ? { header_footer_changes: r.header_footer_changes.map((c) => ({ part: c.place, before: c.before, after: c.after })) } : {}),
     revision: { artifact_version_id: r.artifact_version_id, filename: r.filename },
-    clean: { artifact_version_id: cleanReg.artifact_version_id, filename: cleanReg.filename },
     ...(compareReg ? { comparison: { artifact_version_id: compareReg.artifact_version_id, filename: compareReg.filename } } : {}),
-    ...(externalReg ? { external: { artifact_version_id: externalReg.artifact_version_id, filename: externalReg.filename } } : {}),
     ...priorNote,
     ...hfNote,
     ...numberingNotes(r, true),
     ...draftingNote(raw),
-    note: `已写入。先逐段读 changes 里的 after（改后的整段）：语句通顺、与前后文衔接（没有多出或漏掉的字）、编号与互引正确；有问题的只用 amend 补交那几条——调用 docx.amend_revision（document_version_id 加 replace / remove / add，只写要动的几条）；会生成新版本的修订稿、清洁稿与对照表，旧版本保留——不要把全部修改重发。修订稿保留原件版式、编号与表格，修改以修订痕迹显示（有批注的附批注）；${
-      externalReg
-        ? `另有《修订稿·对外版》：同样的修订痕迹，去掉的是本产品写的修改理由批注${keptComments > 0 ? `；原件原有的批注 ${keptComments} 条与原有的修订痕迹原样保留（不是遗漏，是否删去由律师在发出前决定，不要替律师删）` : "，原件原有的修订痕迹（如有）原样保留"}，本产品的修订署名为本所设置——所以修改理由照常写进 comment（它进内部修订稿与修改对照表），不要为了“能直接发对方”而去掉 comment 重交；`
-        : ""
-    }清洁稿已接受全部修订、去掉全部批注；${compareReg ? "修改对照表逐段列出修改前后与理由（由系统按实际写入的修改生成，不用另写）；" : ""}原件不变。内部修订稿里本产品写的批注是给律师的修改理由，不要原样发给对方${externalReg ? "（发对方用对外版或清洁稿）" : "（发对方前删去这些批注或改用清洁稿）"}。要核对实际写入的结果，用 docx.compare（baseline 填原件的 document_version_id，current 填清洁稿的 artifact_version_id）。`,
+    note: `已写入。先逐段读 changes 里的 after（改后的整段）：语句通顺、与前后文衔接（没有多出或漏掉的字）、编号与互引正确；有问题的只用 amend 补交那几条——调用 docx.amend_revision（document_version_id 加 replace / remove / add，只写要动的几条）；会生成新版本的修订稿与对照表，旧版本保留——不要把全部修改重发。修订稿保留原件版式、编号与表格，修改以修订痕迹显示（有批注的附批注），是内部稿；${compareReg ? "修改对照表逐段列出修改前后与理由（由系统按实际写入的修改生成，不用另写）；" : ""}原件不变。要核对实际写入的结果，用 docx.compare（baseline 填原件的 document_version_id，current 填修订稿的 artifact_version_id，按接受全部修改后的文字比对）。清洁稿与发给对方的修订稿不由你生成：律师在成果页逐处处理完修改并签发后，由系统导出——最终答复里这样告诉律师，不要写成已经生成。修改理由照常写进 comment（它进内部修订稿与修改对照表，系统导出对外版时会去掉）。`,
   };
 }
 
@@ -766,7 +721,7 @@ export function isReferenceOnlyChange(before: string, after: string): boolean {
 }
 
 /**
- * 生成并登记《修改对照表》（Word，原文形态与修订稿一致）；没有可列的修改或生成失败时返回 null（不影响修订稿与清洁稿）。
+ * 生成并登记《修改对照表》（Word，原文形态与修订稿一致）；没有可列的修改或生成失败时返回 null（不影响修订稿）。
  * V13 第 38 批（W2 律师评分：律师要求“增删条款引起的条号、援引条号跟着改，并在对照表里单独列出来”，原表混在一起、顺延清单只列前 20 条被截断）：
  * 一、按修改意见的修改；二、援引条号联动（只改了援引号的段落）；三、条款编号顺延（原件 → 修订后，全部列出）。条款一栏写“原号（现号）”。
  */

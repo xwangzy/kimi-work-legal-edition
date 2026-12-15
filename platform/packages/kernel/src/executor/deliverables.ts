@@ -8,7 +8,7 @@ import { sha256Hex, newId } from "@zr-legal/domain";
 import { createXlsx } from "@zr-legal/docx-engine";
 import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
-import { docxApplyRevisions, docxRenderReport, docxSanitize } from "../tools/tools/docx.ts";
+import { docxApplyRevisions, docxRenderReport } from "../tools/tools/docx.ts";
 import { parseDocument } from "../services/parser.ts";
 import { fileDay } from "./casefile.ts";
 
@@ -72,29 +72,6 @@ export function buildCitationRevisionOps(intercepted: InterceptedCitation[]): {
   return ops;
 }
 
-export function registerDerivedDocument(
-  db: KernelDb,
-  blobs: BlobStore,
-  args: { tenantId: string; matterId: string; filename: string; bytes: Buffer; supersedes?: string | null; uploadedBy: string },
-): { document_version_id: string; parse_version_id: string } {
-  const stored = blobs.put(args.bytes, args.matterId);
-  const docId = newId("documentVersion");
-  const parsed = parseDocument(args.filename, "application/octet-stream", args.bytes);
-  db.run(
-    `INSERT INTO document_versions (document_version_id, matter_id, tenant_id, filename, sha256, size_bytes, mime, storage_mode, storage_uri, supersedes, uploaded_by)
-     VALUES (?,?,?,?,?,?,?,'import',?,?,?)`,
-    [docId, args.matterId, args.tenantId, args.filename, stored.sha256, args.bytes.length, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", stored.storage_uri, args.supersedes ?? null, args.uploadedBy],
-  );
-  const psvId = newId("parseVersion");
-  db.run(
-    `INSERT INTO parse_versions (parse_version_id, document_version_id, parser, parser_version, page_count, quality_flags, text_uri)
-     VALUES (?,?,?,?,?,?,?)`,
-    [psvId, docId, parsed.parser, parsed.parserVersion, parsed.pageCount, JSON.stringify(parsed.qualityFlags), `db://parse_texts/${psvId}`],
-  );
-  db.run(`INSERT INTO parse_texts (parse_version_id, content) VALUES (?,?)`, [psvId, parsed.text]);
-  return { document_version_id: docId, parse_version_id: psvId };
-}
-
 export function buildS1Deliverables(
   db: KernelDb,
   blobs: BlobStore,
@@ -136,24 +113,7 @@ export function buildS1Deliverables(
       },
       open_items: [],
     });
-    // 2. 清洁稿：由同一批准内容派生（接受修订后的定稿文本）
-    const revisedDoc = registerDerivedDocument(db, blobs, {
-      tenantId: args.tenantId,
-      matterId: args.matterId,
-      filename: `修订稿-${args.primaryDoc.filename}`,
-      bytes: blobs.read(applied.storage_uri),
-      supersedes: args.primaryDoc.document_version_id,
-      uploadedBy: args.createdBy,
-    });
-    const clean = docxSanitize(db, blobs, args.matterId, { document_version_id: revisedDoc.document_version_id });
-    artifacts.push({
-      kind: "s1_clean",
-      filename: `清洁稿-${args.primaryDoc.filename}`,
-      sha256: clean.sha256,
-      storage_uri: clean.storage_uri,
-      manifest: { derived_from: applied.sha256, removed: clean.removed, note: "预览派生：接受全部修订（含未被律师接受的建议）；批准流接入后改由批准内容派生（§2.4）" },
-      open_items: [],
-    });
+    // V55 G0③：不再随手出清洁稿——律师逐处处理完修改并签发后，由成果页导出
   } else if (!isDocx) {
     degraded.push("主材料非 DOCX：降级为仅在意见书中列出改引建议（§S1 失败与降级）");
   } else {

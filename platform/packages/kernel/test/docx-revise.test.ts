@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { LEGAL_MCP_TOOLS } from "@zr-legal/domain";
 import { createStyledDocx, extractParagraphs, readZipEntries, writeZip } from "@zr-legal/docx-engine";
-import { importBytes, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
+import { acceptedOf, importBytes, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { mintTaskToken } from "../src/identity.ts";
 import { findTool, legalToolLockProblems } from "../src/tools/registry.ts";
 import { methodPromptLine, primaryDeliverableMissing } from "../src/executor/executor.ts";
@@ -73,7 +73,7 @@ test("docx.revise 已登记、锁文件一致、对 Agent 开放", () => {
   assert.equal(legalToolLockProblems().has("docx.revise"), false, String(legalToolLockProblems().get("docx.revise")));
 });
 
-test("在原件上修订：令牌形态锚点还原、修订稿保留表格并显示修订、清洁稿接受全部修订、原件不变", { timeout: 120_000 }, async () => {
+test("在原件上修订：令牌形态锚点还原、修订稿保留表格并显示修订、接受全部修订后文字正确、不产出清洁稿与对外版、原件不变", { timeout: 120_000 }, async () => {
   const { matter } = await tk.inv("matters.create", { title: "技术服务合同修改", stance: "委托方", consent_status: "agreed", key_dates: { analysis_as_of: "2026-10-28" } });
   await tk.inv("matters.parties.upsert", { matter_id: matter.matter_id, name: "王建国", kind: "person" });
   const original = contractDocx();
@@ -99,11 +99,10 @@ test("在原件上修订：令牌形态锚点还原、修订稿保留表格并�
     assert.equal(out.status, "applied", JSON.stringify(out));
     assert.equal(out.applied, 4);
     assert.match(out.revision.filename, /（修订稿）\.docx$/);
-    assert.match(out.clean.filename, /（清洁稿）\.docx$/);
+    assert.equal("clean" in out || "external" in out, false, "V55 G0③：不再直接产出清洁稿与对外版");
+    assert.match(out.note, /清洁稿与发给对方的修订稿不由你生成/);
     const rows = tk.kernel.db.all<{ kind: string; run_id: string }>(`SELECT kind, run_id FROM artifact_versions WHERE run_id = ? ORDER BY kind`, [a.live.rid]);
-    // V14 第 39 批：另有《修订稿·对外版》（同为 revision_draft）
-    assert.deepEqual(rows.map((r) => r.kind), ["agent_report", "revision_clean", "revision_draft", "revision_draft"], "修订稿（内部版、对外版）、清洁稿与修改对照表都登记在本任务下");
-    assert.match(out.external.filename, /（修订稿·对外版）\.docx$/);
+    assert.deepEqual(rows.map((r) => r.kind), ["agent_report", "revision_draft"], "只登记内部修订稿与修改对照表");
 
     // 修改对照表（第 35 批）：按实际写入的修改逐段列修改前、修改后与理由；姓名是真名、不残留代号
     assert.match(out.comparison.filename, /（修改对照表）\.docx$/);
@@ -129,7 +128,7 @@ test("在原件上修订：令牌形态锚点还原、修订稿保留表格并�
     assert.match(revXml, /<w:ins\b[^>]*>(?:(?!<\/w:ins>)[\s\S])*（变更须提前书面通知甲方）/, "只标改动的字：姓名照原样保留，插入的是括注");
     assert.equal(/〔自然人·/.test(revXml), false, "交付件不残留代号");
 
-    const clean = Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: out.clean.artifact_version_id })).data_base64, "base64");
+    const clean = await acceptedOf(tk, out.revision.artifact_version_id);
     const cleanXml = readZipEntries(clean).get("word/document.xml")!.toString("utf8");
     assert.equal(/<w:(ins|del)\b/.test(cleanXml), false, "清洁稿不含修订标记");
     const text = extractParagraphs(clean).map((x) => x.text).join("\n");
@@ -168,7 +167,7 @@ test("锚点不成立：整体不写、逐条给出改法；段后插入新条�
       patches: [{ anchor: "提交乙方所在地有管辖权的人民法院诉讼解决。", proposed_text: "第九条 保密\n9.1 双方对履行本合同知悉的对方商业秘密负有保密义务，本条在合同终止后五年内持续有效。", insert_after: true }],
     });
     assert.equal(ok.status, "applied", JSON.stringify(ok));
-    const clean = Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: ok.clean.artifact_version_id })).data_base64, "base64");
+    const clean = await acceptedOf(tk, ok.revision.artifact_version_id);
     const paras = extractParagraphs(clean).map((x) => x.text);
     const at = paras.findIndex((t) => t.includes("提交乙方所在地有管辖权的人民法院诉讼解决"));
     assert.equal(paras[at + 1], "第九条 保密", "新条款插在锚点段之后");
@@ -435,7 +434,7 @@ test("自动编号的合同（第 29 批）：材料文字带条款号；修订�
       ],
     });
     assert.equal(out.status, "applied", JSON.stringify(out));
-    const clean = Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: out.clean.artifact_version_id })).data_base64, "base64");
+    const clean = await acceptedOf(tk, out.revision.artifact_version_id);
     const paras = extractParagraphs(clean).map((x) => x.text);
     assert.ok(paras.includes("甲方应于验收合格后三十日内一次性向乙方支付全部服务费用。"), `清洁稿：${JSON.stringify(paras)}`);
     assert.equal(paras.some((t) => /^3\.2/.test(t)), false, "编号仍由 Word 自动生成，不写进段落文字");
@@ -507,7 +506,7 @@ test("自动编号的段落：新文字开头抄进去的编号去掉；删条�
     const out = await a.call("docx.revise", { document_version_id: doc.document_version_id, patches });
     assert.equal(out.status, "applied", JSON.stringify(out));
     assert.match(out.numbering_note, /用 amend\.add 补几条修改把它们改成新号/);
-    const clean = Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: out.clean.artifact_version_id })).data_base64, "base64");
+    const clean = await acceptedOf(tk, out.revision.artifact_version_id);
     const paras = extractParagraphs(clean).map((x) => x.text);
     assert.ok(paras.includes("乙方应按本合同附件一还款计划表按期还本付息。"), JSON.stringify(paras));
     assert.ok(paras.includes("乙方逾期还款的，按日万分之三支付违约金。"), "插入的条款继承自动编号，文字里不再写“3.3”");
@@ -526,19 +525,21 @@ test("自动编号的段落：新文字开头抄进去的编号去掉；删条�
   }
 });
 
-test("导出 PDF 的打印页（第 29 批）：与“下载 Word”同一份文件、真名已还原；修订稿拒绝、清洁稿可以", { timeout: 120_000 }, async () => {
+test("导出 PDF 的打印页（第 29 批）：与“下载 Word”同一份文件、真名已还原；修订稿拒绝、其他 Word 可以且带内部稿标识", { timeout: 120_000 }, async () => {
   const { matter } = await tk.inv("matters.create", { title: "导出 PDF", stance: "委托方", consent_status: "agreed", key_dates: { analysis_as_of: "2026-10-28" } });
   await tk.inv("matters.parties.upsert", { matter_id: matter.matter_id, name: "王建国", kind: "person" });
   const doc = await importBytes(tk.inv, matter.matter_id, "技术服务合同（乙方提供稿）.docx", contractDocx(), DOCX_MIME);
   const a = await agentFor(matter.matter_id, "print");
   try {
-    const out = await a.call("docx.revise", { document_version_id: doc.document_version_id, patches: [{ anchor: "乙方所在地", proposed_text: "甲方住所地" }] });
-    assert.equal(out.status, "applied");
-    const r = await tk.inv("artifacts.print_html", { artifact_version_id: out.clean.artifact_version_id });
-    assert.match(r.filename, /（清洁稿）\.pdf$/);
+    const out = await a.call("docx.revise", { document_version_id: doc.document_version_id, patches: [{ anchor: "乙方所在地", proposed_text: "甲方住所地" }, { anchor: "乙方项目联系人", proposed_text: "乙方的项目联系人" }] });
+    assert.equal(out.status, "applied", JSON.stringify(out));
+    // 修订稿拒绝；可打印的 Word 用修改对照表核对（同一条导出路径），每页带内部稿标识
+    const r = await tk.inv("artifacts.print_html", { artifact_version_id: out.comparison.artifact_version_id });
+    assert.match(r.filename, /（修改对照表）\.pdf$/);
+    assert.match(r.html, /AI 辅助 · 内部稿/);
     assert.match(r.html, /<!doctype html>/);
     assert.ok(r.html.includes("王建国"), "打印页是还原真名后的文件（与下载 Word 同一份）");
-    assert.ok(r.html.includes("甲方住所地有管辖权"), "清洁稿的文字");
+    assert.ok(r.html.includes("甲方住所地有管辖权"), "对照表的文字");
     assert.equal(/〔自然人·/.test(r.html), false, "不残留代号");
     await assert.rejects(() => tk.inv("artifacts.print_html", { artifact_version_id: out.revision.artifact_version_id }), /清洁稿/, "修订稿不直接导出 PDF");
     const audit = tk.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM audit_events WHERE action = 'artifact.print_pdf'`);

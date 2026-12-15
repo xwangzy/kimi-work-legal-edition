@@ -9,6 +9,12 @@ export const FaultCode = {
   revoked: "revoked",
   // 并发与版本
   staleBaseline: "stale_baseline",
+  /** V55：要处理的那处修改已经不在这一版里（版本换了或已被处理） */
+  staleChange: "stale_change",
+  /** V55：要改的地方还有没处理的修改（AI、同事或外部的） */
+  pendingChange: "pending_change",
+  /** V55：段里有脚注、超链接、图片等，不能当纯文字改 */
+  notPlainText: "not_plain_text",
   leaseConflict: "lease_conflict",
   approvalInvalidated: "approval_invalidated",
   // 材料与解析

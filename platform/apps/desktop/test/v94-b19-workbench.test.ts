@@ -53,13 +53,12 @@ test("梯度行：已接受时标出写进修订稿的那一级；缺失卡首�
   assert.equal(RULE_SOURCE_LABEL.general, "通用建议，须你判断");
 });
 
-test("工作台源码：对外版缺省、导出审查意见表、可退让“用这一级”、缺失卡写查过的说法与可能误报", () => {
+test("工作台源码：只生成内部修订稿（V55 G0③）、导出审查意见表、可退让“用这一级”、缺失卡写查过的说法与可能误报", () => {
   const src = readFileSync(fileURLToPath(new URL("../src/components/ReviewWorkbench.tsx", import.meta.url)), "utf8");
-  assert.match(src, /useState<"external" \| "internal">\("external"\)/, "缺省对外版");
-  assert.match(src, /label: "对外版"[,}]/, "V18 A5：选项可带说明（hint）");
+  assert.doesNotMatch(src, /"external"/, "工作台不再能直接出对外版");
   assert.match(src, /api\.exportReviewTable\(/);
   assert.match(src, /decide\(c, "accept", undefined, "fallback"\)/);
   assert.match(src, /row\.key === "fallback"/, "只有可退让一级能选（底线不能）");
   assert.match(src, /可能误报/);
-  assert.match(src, /api\.buildRedline\(matterId, documentVersionId, \{ audience,/);
+  assert.match(src, /api\.buildRedline\(matterId, documentVersionId, \{ \.\.\.\(runFilter/);
 });

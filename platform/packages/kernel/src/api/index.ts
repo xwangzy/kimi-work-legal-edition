@@ -72,7 +72,7 @@ import {
 import type { KernelDb } from "../db.ts";
 import type { MatterTokenStore } from "../egress/matter-tokens.ts";
 import { upstreamTransport, type KernelGate } from "../egress/kernel-gate.ts";
-import { applyStructuredPatches, registerCleanCopy } from "../services/structured-patch.ts";
+import { applyStructuredPatches } from "../services/structured-patch.ts";
 import { authorizationStateOf, basisCompleteOf, dataLevelOf, parseBasis, BASIS_KEYS } from "../egress/gate-host.ts";
 import { egressRecordForeign, localEgressSql } from "../services/egress-origin.ts";
 import { recordAuthorization, sameAuth } from "../services/authorization-sync.ts";
@@ -122,7 +122,7 @@ import { isImage, isPdf, ocrReady, parseWithPipeline, type RichParseOutcome } fr
 import { estimatePoints, scenarioCap } from "../services/estimate.ts";
 import { chargedDisplay, estimateDisplay } from "../services/usage-display.ts";
 import { docxRenderReport } from "../tools/tools/docx.ts";
-import { courtFilingStyle, createDocx, createStyledDocx, docxListLabels, extractParagraphs, isCourtFiling, isHouseStyled, isPartyDocument, markdownToBlocks, partyDocumentStyle, renderDocxHtml, renderDocxPrintHtml, renderXlsxHtml, restyleDocx } from "@zr-legal/docx-engine";
+import { courtFilingStyle, createDocx, createStyledDocx, docxListLabels, extractParagraphs, isCourtFiling, isHouseStyled, isPartyDocument, markInternal, markPrintHtml, markdownToBlocks, partyDocumentStyle, renderDocxHtml, renderDocxPrintHtml, renderXlsxHtml, restyleDocx, sanitizeDocx } from "@zr-legal/docx-engine";
 import { redlineAuthorOf, docStyleView, houseStyleFor, setDocStyle, setDocTemplate } from "../services/doc-style.ts";
 import { isToolOperationInFlight } from "../local-server.ts";
 import { MATTER_STAGES } from "../services/matter-facts.ts";
@@ -1608,7 +1608,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (sha256Hex(buf) !== art.sha256) throw new DomainError("hash_mismatch", "成果文件 hash 与登记不符（完整性校验失败）", 500);
       const r = tokens ? restoreArtifactBytes(String(art.filename), buf, (t) => tokens.restore(art.matter_id, t)) : null;
       if (r && r.unresolved.length > 0) throw validation(`这份成果里有 ${r.unresolved.length} 处代号还原不了，不能作为材料（会把代号带进原件）：请下载核对后再上传`);
-      const bytes = r?.changed ? r.bytes : buf;
+      let bytes = r?.changed ? r.bytes : buf;
+      // V55 G0③：任务不再出清洁稿。拿修订稿接着改下一轮时，材料里放接受全部修改后的文字——材料只留在本机，没有导出入口
+      if (art.kind === "revision_draft") bytes = sanitizeDocx(bytes).docx;
       let filename = String(art.filename);
       if (tokens && filename.includes("〔")) {
         const named = tokens.restore(art.matter_id, filename);
@@ -2959,47 +2961,29 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
      */
     "artifacts.download": (p, id) => {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
+      const restore = p?.restore !== false;
       // 应用内预览（restore:false，只显示代号形态）照常；还原真名的导出在被停用的电脑上不再提供（复核 R15A-04）
-      if (p?.restore !== false) assertNotRevokedForExport("下载成果");
-      const buf = blobs.read(String(art.storage_uri));
-      const actual = sha256Hex(buf);
-      if (actual !== art.sha256) throw new DomainError("hash_mismatch", "成果文件 hash 与登记不符（完整性校验失败）", 500);
-      const r = tokens && p?.restore !== false ? restoreArtifactBytes(String(art.filename), buf, (t) => tokens.restore(art.matter_id, t)) : null;
-      if (r?.changed || (r && r.unresolved.length > 0)) {
-        audit(db, id, "artifact.exported", "artifact", art.artifact_version_id, sha256Hex(JSON.stringify({ restored: r.restored, unresolved: r.unresolved.length })), keyctx);
+      if (restore) assertNotRevokedForExport("下载成果");
+      const f = exportFileOf(art, id, { restore, asDocx: p?.as === "docx" });
+      let out = f.bytes;
+      let filename = f.filename;
+      // V55 G0③：下载的一律是内部稿——看得见的一行标识加文件属性里的隐式记录；对外版只从签发后的导出流程出（artifacts.export_external）
+      if (restore) {
+        const m = markInternal(filename, out, { produceId: produceIdOf(art.artifact_version_id), baseline: art.artifact_version_id });
+        out = m.bytes;
+        // 加不了标识的格式（PDF、图片、CSV）写在文件名上
+        if (!m.visible) filename = filename.replace(/(\.[A-Za-z0-9]{1,8})?$/, (ext) => `（AI 辅助·内部稿）${ext}`);
       }
-      let out = r?.changed ? r.bytes : buf;
-      let filename = String(art.filename);
-      // 文件名也是令牌形态（助手拟的标题带当事人名，第 35 批 R3：“关于〔自然人·…〕劳动合同解除……意见书.docx”）：导出时同样还原，去掉文件名不允许的字符
-      if (tokens && p?.restore !== false && filename.includes("〔")) {
-        const named = tokens.restore(art.matter_id, filename);
-        if (named.restored > 0) filename = named.text.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || filename;
-      }
-      // 文书版式（B-4）：导出时套本机的函头、字体与律所模板——本产品生成的 Word 重新套版式；Markdown / 文本成果可“下载 Word”。预览不套
-      if (p?.restore !== false) {
-        const { style, template, digest } = houseStyleFor(db, id.tenantId, config.activation?.firm_name ?? null);
-        let styled = false;
-        if (/\.docx$/i.test(filename) && isHouseStyled(out)) {
-          // 递交法院、仲裁机构的文书不套函头与律所模板（第 28 批）；合同、协议等当事人文书同样不套（第 35 批 A-08）
-          out = isCourtFiling(filename) ? restyleDocx(out, courtFilingStyle(style), null) : isPartyDocument(filename) ? restyleDocx(out, partyDocumentStyle(style), null) : restyleDocx(out, style, template);
-          styled = true;
-        } else if (p?.as === "docx" && /\.(md|markdown|txt)$/i.test(filename)) {
-          out = createStyledDocx(markdownToBlocks(out.toString("utf8")), style, template);
-          filename = filename.replace(/\.(md|markdown|txt)$/i, ".docx");
-          styled = true;
-        }
-        if (styled) audit(db, id, "artifact.styled", "artifact", art.artifact_version_id, digest, keyctx);
-      }
-      const changed = !out.equals(buf);
+      const changed = !out.equals(f.stored);
       // 桌面客户端：导出直写到律师选定的位置（还原真名的明文只落在那里；Y5 P1-4）；预览（restore:false）不接受保存位置
-      const saved = p?.save_path && p?.restore !== false ? writeExportFile(String(p.save_path), out, config.workspaceDir) : null;
+      const saved = p?.save_path && restore ? writeExportFile(String(p.save_path), out, config.workspaceDir) : null;
       if (saved) audit(db, id, "artifact.saved", "artifact", art.artifact_version_id, sha256Hex(out), keyctx);
       return {
         filename: saved?.name ?? filename,
         sha256: art.sha256,
         exported_sha256: changed ? sha256Hex(out) : art.sha256,
-        tokens_restored: r?.restored ?? 0,
-        unresolved_tokens: r?.unresolved.length ?? 0,
+        tokens_restored: f.restored,
+        unresolved_tokens: f.unresolved,
         size_bytes: out.length,
         ...(saved ? { saved: true } : { data_base64: out.toString("base64") }),
       };
@@ -3047,18 +3031,19 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
 
     /**
      * 导出 PDF 用的打印页（第 29 批：律师指定要 PDF）。与“下载 Word”同一份文件——还原真名、套本机文书版式（递交法院的文书不套函头）——
-     * 再按文书版式排成打印页；桌面端主进程交给 Chromium 打印成 PDF 并写到律师选定的位置。只收 Word 成果；修订稿须用清洁稿导出。
+     * 再按文书版式排成打印页；桌面端主进程交给 Chromium 打印成 PDF 并写到律师选定的位置。只收 Word 成果；每页带内部稿标识（V55 G0③）。
      * 只给可信界面（与下载同一口径）：被停用的电脑不提供；记审计。
      */
     "artifacts.print_html": (p, id) => {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
       if (!/\.docx$/i.test(String(art.filename))) throw new DomainError("unsupported_file", "只有 Word 成果可以导出 PDF；表格请下载 Excel", 422);
-      if (art.kind === "revision_draft") throw new DomainError("unsupported_file", "修订稿带修订痕迹，不能直接导出 PDF：请用清洁稿导出", 422);
-      const d = api["artifacts.download"]!({ artifact_version_id: art.artifact_version_id }, id) as { filename: string; data_base64: string };
-      const name = String(d.filename).replace(/\.docx$/i, "");
+      if (art.kind === "revision_draft") throw new DomainError("unsupported_file", "修订稿带修订痕迹，不能直接导出 PDF：在成果页处理完修改并签发后，导出清洁稿的 PDF", 422);
+      assertNotRevokedForExport("导出 PDF");
+      const d = exportFileOf(art, id, { restore: true, asDocx: false });
+      const name = d.filename.replace(/\.docx$/i, "");
       let html: string;
       try {
-        html = renderDocxPrintHtml(Buffer.from(d.data_base64, "base64"), name);
+        html = markPrintHtml(renderDocxPrintHtml(d.bytes, name));
       } catch (e) {
         throw new DomainError("unsupported_file", `这份文件导出不了 PDF：${(e as Error).message.slice(0, 80)}`, 422);
       }
@@ -4336,6 +4321,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterWriter(db, matter.matter_id, id);
       if (!tokens) throw new DomainError("provider_unavailable", "令牌化工作区未启用", 503);
+      // V55 G0③、06 §5.8：工作台出的一律是内部版；清洁稿与对外版走成果页同一个导出流程（卡片全部决定完、修改全部处理、签发之后）
+      if (p?.audience === "external") throw new DomainError("validation", "对外版不在这里生成：先生成修订稿，再到成果页签发后导出对外版（可选清洁稿，或带修订痕迹的稿）", 422, { reason: "export_flow" });
       const r = buildRedlineFromCards(
         { db, blobs, tokens, lawdb },
         {
@@ -4344,17 +4331,14 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           run_id: typeof p?.run_id === "string" ? p.run_id : null,
           skip_card_ids: Array.isArray(p?.skip_card_ids) ? p.skip_card_ids.map(String) : [],
           created_by: id.userId,
-          audience: p?.audience === "external" ? "external" : "internal",
-          author: redlineAuthorOf(db, id.tenantId, p?.audience === "external" ? "external" : "internal", config.activation?.firm_name ?? null),
+          author: redlineAuthorOf(db, id.tenantId, "internal", config.activation?.firm_name ?? null),
         },
       );
       const byIndex = new Map(r.cards.map((c) => [c.index, c.card_id]));
       const conflicts = r.result.status === "preview" ? r.result.conflicts.map((c) => ({ ...c, card_id: byIndex.get(c.index) ?? null })) : [];
       audit(db, id, r.result.status === "applied" ? "riskcards.redline_applied" : "riskcards.redline_preview", "document_version", String(p?.document_version_id ?? ""), sha256Hex(JSON.stringify({ cards: r.cards.length, skipped: r.skipped.length, status: r.result.status })), keyctx);
-      // 清洁稿（第 29 批）：与修订稿一起生成，律师不用自己在 Word 里接受全部修订
-      const clean = r.result.status === "applied" ? registerCleanCopy({ db, blobs }, r.result.artifact_version_id, id.userId) : null;
       return r.result.status === "applied"
-        ? { status: "applied", artifact_version_id: r.result.artifact_version_id, filename: r.result.filename, applied: r.result.applied, skipped: r.skipped, no_insert_point: r.no_insert_point, ...(clean ? { clean } : {}) }
+        ? { status: "applied", artifact_version_id: r.result.artifact_version_id, filename: r.result.filename, applied: r.result.applied, skipped: r.skipped, no_insert_point: r.no_insert_point }
         : { status: "preview", reason: r.result.reason, conflicts, skipped: r.skipped, no_insert_point: r.no_insert_point };
     },
     // 导出审查意见表（C1 §2.2 第 8 条）：草稿成果，下载时还原代号；审计只记卡数
@@ -6840,6 +6824,46 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
 
   /** 退出模式（第 02 篇 §10、§9.13）下不可用的动作：模型、同步、新任务与签发（复核 S6-A04、S6-B10）。 */
   /** 被律所停用的电脑不再把事项导出成明文（复核 R15A-04：与备份、恢复包同一口径；许可到期等其他退出原因不拦导出）。 */
+  /**
+   * 成果的可外传形态（下载、导出 PDF、导出对外版共用）：核对登记 hash → 还原代号 → 套文书版式。不加内部稿标识（由调用方加）。
+   * bytes 可给：对外版由修订比较另行生成的字节（仍是令牌形态），照同一规则还原与套版式。
+   */
+  function exportFileOf(art: any, id: Identity, o: { restore: boolean; asDocx: boolean; bytes?: Buffer; filename?: string }): { filename: string; bytes: Buffer; stored: Buffer; restored: number; unresolved: number } {
+    const stored = blobs.read(String(art.storage_uri));
+    if (sha256Hex(stored) !== art.sha256) throw new DomainError("hash_mismatch", "成果文件 hash 与登记不符（完整性校验失败）", 500);
+    const buf = o.bytes ?? stored;
+    let filename = o.filename ?? String(art.filename);
+    const r = tokens && o.restore ? restoreArtifactBytes(filename, buf, (t) => tokens.restore(art.matter_id, t)) : null;
+    if (r?.changed || (r && r.unresolved.length > 0)) {
+      audit(db, id, "artifact.exported", "artifact", art.artifact_version_id, sha256Hex(JSON.stringify({ restored: r.restored, unresolved: r.unresolved.length })), keyctx);
+    }
+    let out = r?.changed ? r.bytes : buf;
+    // 文件名也是令牌形态（助手拟的标题带当事人名，第 35 批 R3：“关于〔自然人·…〕劳动合同解除……意见书.docx”）：导出时同样还原，去掉文件名不允许的字符
+    if (tokens && o.restore && filename.includes("〔")) {
+      const named = tokens.restore(art.matter_id, filename);
+      if (named.restored > 0) filename = named.text.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || filename;
+    }
+    // 文书版式（B-4）：导出时套本机的函头、字体与律所模板——本产品生成的 Word 重新套版式；Markdown / 文本成果可“下载 Word”。预览不套
+    if (o.restore) {
+      const { style, template, digest } = houseStyleFor(db, id.tenantId, config.activation?.firm_name ?? null);
+      let styled = false;
+      if (/\.docx$/i.test(filename) && isHouseStyled(out)) {
+        // 递交法院、仲裁机构的文书不套函头与律所模板（第 28 批）；合同、协议等当事人文书同样不套（第 35 批 A-08）
+        out = isCourtFiling(filename) ? restyleDocx(out, courtFilingStyle(style), null) : isPartyDocument(filename) ? restyleDocx(out, partyDocumentStyle(style), null) : restyleDocx(out, style, template);
+        styled = true;
+      } else if (o.asDocx && /\.(md|markdown|txt)$/i.test(filename)) {
+        out = createStyledDocx(markdownToBlocks(out.toString("utf8")), style, template);
+        filename = filename.replace(/\.(md|markdown|txt)$/i, ".docx");
+        styled = true;
+      }
+      if (styled) audit(db, id, "artifact.styled", "artifact", art.artifact_version_id, digest, keyctx);
+    }
+    return { filename, bytes: out, stored, restored: r?.restored ?? 0, unresolved: r?.unresolved.length ?? 0 };
+  }
+
+  /** 文件属性里的产出编号：成果编号的摘要，不含事项信息。 */
+  const produceIdOf = (artifactVersionId: string): string => sha256Hex(`kwl-produce|${artifactVersionId}`).slice(0, 32);
+
   function assertNotRevokedForExport(what: string): void {
     const exit = deps.governance?.exitMode();
     if (exit?.code === "device_revoked") throw new DomainError("exit_mode", `这台电脑已被律所停用：${what}不可用。电脑上已有的内容请按律所制度处理`, 403);

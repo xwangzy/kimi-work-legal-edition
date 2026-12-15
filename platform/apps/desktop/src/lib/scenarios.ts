@@ -838,23 +838,23 @@ export const SCENARIOS: ScenarioCard[] = [
     intents: [["核对", "引用"], ["核验", "引用"], ["引用", "法条"], ["法条", "有效", "这份"], ["现行有效", "这份"], ["现行有效", "文书"], ["现行有效", "代理词"], ["现行有效", "起诉状"], ["文稿", "体检"]],
   },
   {
-    // 第 28 批：在原件上改（修订稿 + 清洁稿）。此前“按我的意见改这份 Word”没有入口——自由描述时助手按合同审查做，只出风险卡与表格
+    // 第 28 批：在原件上改（修订稿 + 修改对照表）。此前“按我的意见改这份 Word”没有入口——自由描述时助手按合同审查做，只出风险卡与表格
     id: "doc-revise",
     line: "transactional",
     general: true,
     title: "按你的意见修改文书",
     gives: "要修改的 Word 文书（.docx）；修改意见写在下面",
-    gets: ["修订稿.docx（修订痕迹）", "清洁稿.docx", "修改对照表.docx（附件）"],
+    gets: ["修订稿.docx（修订痕迹）", "修改对照表.docx（附件）"],
     scenario: "a1.agent_task",
     skill: "doc-revise",
     verb: "开始修改",
-    goal: "修改范围：{scope}。请按以下意见直接在原文上修改这份文书，给我修订稿和清洁稿：{opinion}",
+    goal: "修改范围：{scope}。请按以下意见直接在原文上修改这份文书，给我修订稿：{opinion}",
     fields: [
       { key: "opinion", label: "修改意见", kind: "long", placeholder: "例如：付款改为 3-4-3 分期；验收期改为 15 个工作日；争议解决改为我方所在地法院", required: true, help: "一处一条；你没提的风险只提示、不擅自改" },
       { key: "scope", label: "修改范围", kind: "select", options: ["只改意见点到的条款", "连带调整定义与互相引用的条款"] },
     ],
     minMaterials: 1,
-    steps: ["把你的意见拆成逐处修改（含定义、互引）", "在原件副本上逐处修改，保留原版式、编号与表格", "生成带修订痕迹的修订稿和接受全部修订的清洁稿", "按实际修改生成对照表；你没提的风险只提示"],
+    steps: ["把你的意见拆成逐处修改（含定义、互引）", "在原件副本上逐处修改，保留原版式、编号与表格", "生成带修订痕迹的修订稿；清洁稿和发对方的版本，你签发后导出", "按实际修改生成对照表；你没提的风险只提示"],
     intents: [["修改", "合同"], ["修改", "这份"], ["修订稿"], ["清洁稿"], ["清洁版"], ["修订痕迹"], ["按", "意见", "修改"], ["帮我", "改"]],
     // 第 34 批路由体检：“对方改了几处，帮我看看改了什么”是审对方的回稿，不是我方改文书
     // 第 35 批真实走查（N3）：“审查……出一份审查意见书，并给出建议的修改条款”被引到这里——要的是审查成果里的修改建议，不是我方改原件
@@ -892,7 +892,7 @@ export const SCENARIOS: ScenarioCard[] = [
     line: "transactional",
     title: "审合同",
     gives: "一份合同（Word 最佳）",
-    gets: ["审查意见书（内部稿）.docx", "逐条审查意见（审查工作台）", "问题清单.xlsx（附件）", "建议修订稿与清洁稿（可选）"],
+    gets: ["审查意见书（内部稿）.docx", "逐条审查意见（审查工作台）", "问题清单.xlsx（附件）", "建议修订稿（可选）"],
     scenario: "a1.agent_task",
     skill: "contract-review",
     verb: "开始审查",
@@ -1136,7 +1136,7 @@ export const SCENARIOS: ScenarioCard[] = [
     line: "inhouse",
     title: "合同审核",
     gives: "一份合同（Word 最佳）",
-    gets: ["审查意见书（内部稿）.docx", "逐条审核意见（审查工作台）", "问题清单.xlsx（附件）", "建议修订稿与清洁稿（可选）"],
+    gets: ["审查意见书（内部稿）.docx", "逐条审核意见（审查工作台）", "问题清单.xlsx（附件）", "建议修订稿（可选）"],
     scenario: "a1.agent_task",
     skill: "contract-review",
     verb: "开始审核",
@@ -1838,7 +1838,7 @@ export function sampleBannerText(m: { stance?: string | null } | null | undefine
 /**
  * 开始面板默认勾哪些材料。documents 按导入时间新的在前（matters.get：ORDER BY created_at DESC）。
  * V14 第 39 批真实走查 T2R2：针对一份文书的方法原写“只预选最近一份 Word”，却把列表反过来取，勾上的是最早那份——
- * 律师在成果页点“作为底稿继续修改”后，开始面板勾的是原件而不是刚加进来的上一轮清洁稿，直接开始就在原件上改了第二轮。
+ * 律师在成果页点“作为底稿继续修改”后，开始面板勾的是原件而不是刚加进来的上一轮稿子，直接开始就在原件上改了第二轮。
  */
 export function preselectDocs(card: Pick<ScenarioCard, "minMaterials" | "scenario" | "skill">, all: readonly { document_version_id: string; filename: string; supersedes?: string | null }[]): string[] {
   // 第 71 批（主 Agent 拍板）：不需要材料也能做的卡（minMaterials 0）仍一份不预选——没勾 = 助手按需读取本事项全部材料（D-183），

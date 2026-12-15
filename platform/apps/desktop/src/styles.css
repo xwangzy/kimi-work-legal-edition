@@ -1578,7 +1578,6 @@ table.data.visibility-table th:first-child, table.data.visibility-table td:first
 .wb-split { display: inline-flex; align-items: center; }
 .wb-split .select-trigger { border-top-right-radius: 0; border-bottom-right-radius: 0; min-width: 0; }
 .wb-split > .btn-ghost { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; border-color: var(--border-strong); }
-.wb-audience { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .wb-why { font-size: var(--fs-xs); white-space: nowrap; }
 /* 小提示入口：ⓘ 与“快捷键”；悬停、聚焦或点一下显示 */
 .wb-tip { position: relative; display: inline-flex; align-items: center; }

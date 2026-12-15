@@ -718,8 +718,8 @@ export const TOOLS: readonly ToolDef[] = [
   },
   {
     name: "docx.sanitize",
-    title: "受众净化",
-    description: "接受修订、清除批注与作者属性，产出对外版本；保留生成标识。",
+    title: "受众净化（已停用）",
+    description: "已停用：清洁稿与对外版由律师在成果页逐处处理修改、签发之后导出，任务里不能生成。调用会被拒绝。",
     sideEffect: "write_draft",
     resource: "matter_documents",
     version: "1",
@@ -729,7 +729,9 @@ export const TOOLS: readonly ToolDef[] = [
       required: ["document_version_id"],
       properties: { document_version_id: { type: "string" } },
     },
-    invoke: async (p, ctx) => (assertMaterialInScope(ctx, p?.document_version_id), docxSanitize(ctx.db, ctx.blobs, ctx.claims.mid, p)),
+    invoke: async () => {
+      throw new DomainError("forbidden", "清洁稿与对外版不在任务里生成：律师在成果页逐处处理完修改并签发后，由系统导出。请在最终答复里这样告诉律师，不要另想办法生成", 403);
+    },
   },
   {
     name: "docx.render_report",
@@ -806,16 +808,16 @@ export const TOOLS: readonly ToolDef[] = [
   },
   {
     name: "docx.revise",
-    title: "在原件上修订（修订稿 + 清洁稿）",
+    title: "在原件上修订（修订稿）",
     description:
       "按律师意见修改已上传的 Word 原件：每处给出要改的原文（anchor，逐字照抄材料原文、同一段落之内）与新文字（proposed_text，空串为删除；insert_after=true 为在该段之后插入新段落），" +
       "表格相关：insert_after_table=true 把新段落插在整张表格之后（“在第 6.1 款及其后表格之后新增一款”：anchor 写表格前紧挨着的那一段、或表格里任一格的原文，新款沿用表格前那一段的格式与自动编号）；insert_row_after=true 在 anchor 所在的表格行之后新增一行（proposed_text 各格用“｜”分隔，纵向合并的格子留空或不写；整行以修订痕迹显示）；delete_row=true 删除 anchor 所在的整行（proposed_text 为空串）。这四种落位一条修改只用一种。" +
       "表格里的格子：anchor 只写这一格的原文，paragraph_hint 写“行名｜列名”（如“定金｜比例”），行名、列名照原件写。" +
-      "在原件副本上生成带修订痕迹的修订稿（保留原版式、编号、表格）与接受全部修订后的清洁稿，并由系统按实际写入的修改生成《修改对照表》（逐段修改前、修改后与理由），登记为本任务草稿成果；原件不变。" +
+      "在原件副本上生成带修订痕迹的修订稿（保留原版式、编号、表格；内部稿），并由系统按实际写入的修改生成《修改对照表》（逐段修改前、修改后与理由），登记为本任务草稿成果；原件不变。清洁稿与发给对方的版本不在这里出：律师在成果页逐处处理并签发后由系统导出。" +
       "直接正式提交：写入后返回 changes（每个改到的段落改前与改后的整段文字），逐段读一遍。任一处找不到或有歧义时整体不写，逐条返回原因（index 是第几条，从 1 起）。" +
       "补交：内核记着本任务对这份原件上一次提交的完整清单（试写、被退回、已写入都算），更正时不要重发全部修改，只写 amend——replace 按 index 换掉几条、remove 去掉几条、add 在末尾加几条（amend: {} 即照上一次清单原样提交）；给了 amend 就不给 patches。只改几条的也可以用 docx.amend_revision（参数平铺，不带 patches）。内核合成新的完整清单后从原件重新生成，已写入过的生成新版本、旧版本保留。" +
       "dry_run=true 只试写、不生成文件（清单特别大或律师要先看预览时用），试写后正式写入用 amend: {}。" +
-      "修订稿只在最新一版上改（第 76 批）：写成之后再改一律用 amend；每写一次，修订稿、清洁稿、对外版与修改对照表各多一版，要更正的攒齐了一次补交；清单与最新一版相同的不重出（status=unchanged）；同一处修改在同一段里写入后只能再改写一次，再改的不写入（held）；出修订稿那一段最后几分钟不再出新版本（status=wrap_up），把 not_written 列进最终答复。" +
+      "修订稿只在最新一版上改（第 76 批）：写成之后再改一律用 amend；每写一次，修订稿与修改对照表各多一版，要更正的攒齐了一次补交；清单与最新一版相同的不重出（status=unchanged）；同一处修改在同一段里写入后只能再改写一次，再改的不写入（held）；出修订稿那一段最后几分钟不再出新版本（status=wrap_up），把 not_written 列进最终答复。" +
       "页眉、页脚里的文字（材料正文里看不到，试写结果的 header_footer_text 会列出）也能改：该条 paragraph_hint 写“页眉”或“页脚”，anchor 照抄 header_footer_text 里的原文；页眉页脚不加批注，修改理由写在最终答复里。",
     sideEffect: "write_draft",
     resource: "matter_documents",
@@ -853,7 +855,7 @@ export const TOOLS: readonly ToolDef[] = [
       "本任务已经用 docx.revise 对这份原件提交过修改清单（写成修订稿、试写或被退回都算）之后，要更正、去掉或补加几条时用本工具：只写这次要动的几条，其余各条内核记着，不用重发。" +
       "replace 按序号换掉几条：[{index, patch}]，index 是上一次清单里的第几条（从 1 起，以最近一次返回的清单为准），patch 与 docx.revise 的 patches 每条同一写法（anchor 逐字照抄原件原文、proposed_text、comment 等）；" +
       "remove 写要去掉的序号；add 在清单末尾加新的修改（同 patches 每条的写法）。三项至少写一项，同一条不要既换又删。" +
-      "内核在上一次清单上合成新的完整清单，从原件重新生成：已写成过修订稿的出新版本（修订稿、清洁稿、对外版与修改对照表，旧版本保留），返回与 docx.revise 相同（changes 改后整段、amend 统计、dropped / retargeted、held、wrap_up），逐段读一遍。" +
+      "内核在上一次清单上合成新的完整清单，从原件重新生成：已写成过修订稿的出新版本（修订稿与修改对照表，旧版本保留），返回与 docx.revise 相同（changes 改后整段、amend 统计、dropped / retargeted、held、wrap_up），逐段读一遍。" +
       "要更正的攒齐了一次补交。试写过、要照试写的清单原样正式写入的，用 docx.revise 写 amend: {}。",
     sideEffect: "write_draft",
     resource: "matter_documents",

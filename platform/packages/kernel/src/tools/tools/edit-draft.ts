@@ -177,7 +177,7 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
     if (latest && latest !== id) throw new DomainError("validation", `这份文书已有更新的版本：此前各轮的文书只能在最新版上改，否则其后的修改会丢。请改用成果编号 ${latest}`, 422, { latest_artifact_version_id: latest });
   }
   if (art.kind !== "agent_report" || !art.filename.toLowerCase().endsWith(".docx")) {
-    throw new DomainError("validation", "只能修改 docx.render_report 生成的 Word 文书；修订稿、清洁稿要改的，在原件上重新用 docx.revise 提交全部修改", 422);
+    throw new DomainError("validation", "只能修改 docx.render_report 生成的 Word 文书；修订稿要改的，在原件上用 docx.amend_revision 补交", 422);
   }
   // 安全评审 M1：按生成工具判断，不按成果类别猜——《修改对照表》也登记为本任务的 Word 成果，但内容是原件原文，
   // 本工具的结果按“助手写的文字”读回（只换已知名单），不能作用于它

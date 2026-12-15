@@ -6,7 +6,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createDocx, readZipText, extractParagraphs } from "@zr-legal/docx-engine";
-import { makeKernel, runScenario, importBytes, downloadArtifact, type TestKernel } from "./helpers.ts";
+import { acceptedOf, makeKernel, runScenario, importBytes, downloadArtifact, type TestKernel } from "./helpers.ts";
 
 let tk: TestKernel;
 
@@ -28,7 +28,7 @@ async function newMatter(title: string): Promise<any> {
   return matter;
 }
 
-test("S1: DOCX 合同 → 修订稿/清洁稿/意见书/问题表（修订稿可被 Word 语义回读）", { timeout: 120_000 }, async () => {
+test("S1: DOCX 合同 → 修订稿/意见书/问题表（修订稿可被 Word 语义回读）", { timeout: 120_000 }, async () => {
   const { inv } = tk;
   const matter = await newMatter("S1-DOCX 端到端");
   const contractBuf = createDocx("股权转让协议（示例）", [
@@ -42,7 +42,7 @@ test("S1: DOCX 合同 → 修订稿/清洁稿/意见书/问题表（修订稿可
   });
   assert.equal(run.status, "succeeded");
   const kinds = artifacts.map((a: any) => a.kind).sort();
-  assert.deepEqual(kinds, ["s1_clean", "s1_issue_table", "s1_opinion", "s1_redline"]);
+  assert.deepEqual(kinds, ["s1_issue_table", "s1_opinion", "s1_redline"]);
 
   // 修订稿：原生 w:del/w:ins + 批注
   const redline = artifacts.find((a: any) => a.kind === "s1_redline");
@@ -53,9 +53,8 @@ test("S1: DOCX 合同 → 修订稿/清洁稿/意见书/问题表（修订稿可
   assert.match(xml, /<w:ins\b[^>]*>[\s\S]*?中华人民共和国律师法》第四十一/);
   assert.match(xml, /w:author="Kimi Work 法律发行版（AI 建议）"/);
 
-  // 清洁稿：无修订痕迹、定稿文本正确
-  const cleanArt = artifacts.find((a: any) => a.kind === "s1_clean");
-  const cleanBuf = await downloadArtifact(inv, cleanArt.artifact_version_id);
+  // 接受全部修改后：无修订痕迹、定稿文本正确（V55 G0③：清洁稿不再随手产出，由成果页导出）
+  const cleanBuf = await acceptedOf(tk, redline.artifact_version_id);
   const cleanXml = readZipText(cleanBuf, "word/document.xml")!;
   assert.ok(!/<w:del\b/.test(cleanXml) && !/<w:ins\b/.test(cleanXml));
   assert.ok(extractParagraphs(cleanBuf).map((p) => p.text).join("\n").includes("《中华人民共和国律师法》第四十一条"), "定稿文字（第 28 批起修订只标改动的字，接受后文字分在相邻的几段 run 里）");

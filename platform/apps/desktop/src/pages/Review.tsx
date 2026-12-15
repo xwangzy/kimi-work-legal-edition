@@ -127,7 +127,7 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
         return api.deliver({ artifact_version_id: data.artifact_version_id, action: "download" });
       }),
     );
-  // 导出 PDF（第 29 批）：与“下载 Word”同一份文件；修订稿不导出（用清洁稿）
+  // 导出 PDF（第 29 批）：与“下载 Word”同一份文件；修订稿不导出（签发后导出清洁稿的 PDF）
   const exportPdf = () =>
     runFile("pdf", () =>
       api.exportArtifactPdf(data.artifact_version_id).then((r) => {
@@ -312,7 +312,7 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
     ? []
     : [
         { key: "download" as const, label: downloadPlan(data.filename).label, busyText: "正在保存…", run: download },
-        ...(/\.docx$/i.test(data.filename) && data.kind !== "revision_draft" ? [{ key: "pdf" as const, label: "导出 PDF", busyText: "正在导出…", title: "与“下载 Word”同一份文件，排版后存成 PDF（修订稿请用清洁稿导出）", run: exportPdf }] : []),
+        ...(/\.docx$/i.test(data.filename) && data.kind !== "revision_draft" ? [{ key: "pdf" as const, label: "导出 PDF", busyText: "正在导出…", title: "与“下载 Word”同一份文件，排版后存成 PDF（修订稿签发后可导出清洁稿的 PDF）", run: exportPdf }] : []),
         // 第 74 批 FX9（验收 A·P3-1）：只看成员不能往事项里加材料——不给“作为底稿继续修改”
         ...(/\.docx$/i.test(data.filename) && canSubmit ? [{ key: "revise" as const, label: "作为底稿继续修改", busyText: "正在加入材料…", title: "把这份 Word 作为新材料加入本事项，在它上面按你的意见继续修改（下一轮修订痕迹以它为底稿；原件与这份成果都不变）", run: reviseFurther }] : []),
         ...(/\.(docx|xlsx)$/i.test(data.filename) ? [{ key: "office" as const, label: `在 ${/\.xlsx$/i.test(data.filename) ? "Excel" : "Word"} 中打开`, busyText: "正在打开…", title: "保存到你选的位置，再用 Word / WPS 打开那一份", run: () => openInOffice() }] : []),

@@ -48,8 +48,8 @@ test("A5 工作台头部两层：上层返回 + 合同名 + 进度，下层小�
   assert.ok(top.includes("重大 {progress.high_open} 项待处理"), "进度里重大待处理单独强调");
   assert.ok(!/生成修订稿|导出审查意见表|只看本次任务/.test(top), "上层不放操作");
   const bar = /<div className="wb-bar">([\s\S]*?)\n {6}<\/div>\n {6}\{msg && \(/.exec(w)?.[1] ?? "";
-  for (const s of ["wb-meta", "只看本次任务", "导出审查意见表", "意见表 Word", "对外版", "生成修订稿", "<Tip "]) assert.ok(bar.includes(s), `下层有 ${s}`);
-  // 两行长说明不再常驻：对外版说明在 ⓘ 提示里，禁用原因放按钮提示 + 一行短字
+  for (const s of ["wb-meta", "只看本次任务", "导出审查意见表", "意见表 Word", "生成修订稿", "<Tip "]) assert.ok(bar.includes(s), `下层有 ${s}`);
+  // 两行长说明不再常驻：修订稿说明在 ⓘ 提示里，禁用原因放按钮提示 + 一行短字
   assert.ok(!/className="wb-why muted">\s*\{accepted === 0/.test(w));
   assert.match(w, /title=\{redlineWhy\?\.full\}/, "禁用原因在按钮提示里");
   assert.match(w, /先接受或修改后接受至少一项（还有 \$\{openCount\} 项未处理）/);
