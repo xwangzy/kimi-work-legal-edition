@@ -6,15 +6,19 @@
  * 所有场景尚未通过法律质量门槛：胶囊上不逐张标“试用”，页脚统一写一行（Z3 #16、V-a）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { learnedApi } from "../api-learned.ts";
+import { methodFor, methodIdOf } from "../lib/learned-page.ts";
 import { api, onKernelEvent, type Matter, type MaterialFile, type QuotaStatus, type RunPolicyView, planMaterialImports } from "../api.ts";
 import { modelChoices } from "../lib/model-choices.ts";
 import { useModelCatalog } from "../components/ModelPicker.tsx";
 import { consumeNewMatterRequest, nav, NEW_MATTER } from "../App.tsx";
 import { quotaNotice } from "../lib/quota-notice.ts";
 import { importResultText, visibleMaterials, type MaterialLike } from "../lib/material-folder.ts";
+import { exactCard, intentOptions } from "../lib/intent-options.ts";
 import { homeInbox, matchIntent, type HomeInbox } from "../api-home.ts";
 import { inboxCount, starterCards } from "../lib/home-inbox.ts";
 import { HomeInboxPanel } from "../components/HomeInbox.tsx";
+import { TrustInbox, TrustQuiet, useTrustHome } from "../components/TrustInbox.tsx";
 import "../styles-home.css";
 import { Composer, type ComposerValue } from "../components/Composer.tsx";
 import { defaultChoice } from "../components/ModeSelector.tsx";
@@ -70,15 +74,15 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   /** 一句话入口：正在看用哪个方法 */
   const [matching, setMatching] = useState(false);
   // 开始面板：事项在面板里可切换（Z3 评审 #1）；matterId 为 null 表示默认“新建事项”
-  const [starting, setStarting] = useState<{ card: ScenarioCard; extra?: string; matterId: string | null; quick?: boolean } | null>(null);
+  const [starting, setStarting] = useState<{ card: ScenarioCard; extra?: string; matterId: string | null; quick?: boolean; method?: { id: string; from: string } } | null>(null);
   // 默认事项按卡片业务线挑（Z3 评审 #1：非诉卡不默认挂到诉讼事项上）；keep = 指定了事项（“接着做”）时照用
   // 律师亲手选过事项（首页事项下拉、新建、从事项页进来）：开卡时照用，不按业务线换（第 34 批 T1b）
   const matterChosen = useRef(!!presetMatterId);
-  const openCard = (card: ScenarioCard, extra?: string, keep?: string, typed = false, quick = false) => {
+  const openCard = (card: ScenarioCard, extra?: string, keep?: string, typed = false, quick = false, method?: { id: string; from: string }) => {
     const { matterId: pick, missing } = startMatterFor(keep, matters, matterId, card, matterChosen.current || typed);
     if (pick && pick !== matterId) setMatterId(pick);
     if (missing) setMsg("原来的事项已结案或不在最近的事项里，没有替你换成别的事项：请在下面选择事项，或新建一个。");
-    setStarting({ card, ...(extra ? { extra } : {}), matterId: pick, ...(quick ? { quick } : {}) });
+    setStarting({ card, ...(extra ? { extra } : {}), matterId: pick, ...(quick ? { quick } : {}), ...(method ? { method } : {}) });
   };
   const switchStartMatter = (id: string) => {
     matterChosen.current = true;
@@ -89,8 +93,22 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   const startedFrom = useRef<string | null>(null);
   useEffect(() => {
     if (!startScenario || startedFrom.current === startScenario || !mattersLoaded) return;
-    const card = SCENARIOS.find((c) => c.id === startScenario);
     startedFrom.current = startScenario;
+    const own = methodIdOf(startScenario);
+    if (own) {
+      // V55 R-29：#/start/my-<方法>：自己的、知识库里的方法，以它的内置方法为底打开开始面板
+      window.history.replaceState(null, "", "#/");
+      void learnedApi
+        .methods()
+        .then((r) => {
+          const m = methodFor(r, own);
+          if (m) openCard(m.card, undefined, presetMatterId, false, false, { id: own, from: m.from });
+          else setMsg("这个方法已停用或删掉了，请换一个。");
+        })
+        .catch((e) => setMsg((e as Error).message));
+      return;
+    }
+    const card = SCENARIOS.find((c) => c.id === startScenario);
     if (card) openCard(card, undefined, presetMatterId);
     window.history.replaceState(null, "", "#/");
   }, [startScenario, mattersLoaded, matters]);
@@ -227,27 +245,30 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   };
 
   /**
-   * 一句话入口（V55 04 §3.2）：先按关键词认（本机），认不出再用一次小调用从方法里挑；挑出来的给一行确认，律师按回车才开始。
+   * 一句话入口（V55 04 §3.2）：先用一次小调用从方法清单里挑，连不上才按本机关键词认；挑出来的给一行确认，律师按回车才开始。
    * 都认不出、或律师选了“不用方法”，照原来按描述交给助手。
    */
   const send = async (placed?: Matter) => {
     const mid = placed?.matter_id ?? matterId;
     const text = value.goal.trim();
     if (value.scenario !== "a1.agent_task" || !text || !mid) return submit(placed);
-    const local = suggestScenario(text);
-    if (local) return openCard(local, text, mid, true, true);
+    const line = matterLine(placed ?? matters.find((m) => m.matter_id === mid));
+    const exact = exactCard(text, line);
+    if (exact) return openCard(exact, text, mid, true, true);
     if (text.length < 4) return submit(placed);
+    let picked: ScenarioCard | null | undefined;
     setMatching(true);
     try {
-      const r = await matchIntent(mid, text, SCENARIOS.map((c) => ({ id: c.id, title: c.title, gets: getsPlain(c).slice(0, 2).join("、") })));
-      const card = r.id ? SCENARIOS.find((c) => c.id === r.id) : undefined;
-      if (card) return openCard(card, text, mid, true, true);
+      const r = await matchIntent(mid, text, intentOptions(line));
+      // 明确说“没有合适的”就照描述交给助手；连不上、太慢、还不能发给模型才退回本机关键词
+      picked = r.id ? (SCENARIOS.find((c) => c.id === r.id) ?? null) : r.reason === "none" ? null : undefined;
     } catch {
-      // 认不出不耽误：照描述交给助手
+      picked = undefined;
     } finally {
       setMatching(false);
     }
-    return submit(placed);
+    const card = picked === undefined ? suggestScenario(text) : picked;
+    return card ? openCard(card, text, mid, true, true) : submit(placed);
   };
 
   const importFiles = async (files: FileList | MaterialFile[] | File[]) => {
@@ -336,10 +357,12 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   const recentMatters = [...new Map([...recent.map((r) => [r.matter_id, r.matter_title] as const), ...matters.map((m) => [m.matter_id, m.title] as const)]).entries()].filter(([id]) => matters.some((m) => m.matter_id === id)).slice(0, 3);
 
   const busyInbox = !!inbox && inboxCount(inbox) > 0;
+  const trust = useTrustHome();
   const startPanel = starting ? (
         <ScenarioStart
           // 换卡（例如“改用劳动仲裁应对”）时重新挂载，上一张卡填的字段不带过去
-          key={starting.card.id}
+          key={`${starting.method?.id ?? ""}${starting.card.id}`}
+          {...(starting.method ? { method: starting.method } : {})}
           card={starting.card}
           matter={matters.find((m) => m.matter_id === starting.matterId) ?? null}
           matters={matters}
@@ -373,7 +396,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
 
   return (
     <main className="main main-home">
-      <div className={`home${busyInbox || live.length > 0 ? " has-inbox" : ""}`}>
+      <div className={`home${busyInbox || live.length > 0 || trust.must > 0 ? " has-inbox" : ""}`}>
         <div className="home-center">
           {/* Kimi Work 首页同款：居中粗体字标 + 右上黑色小标（Kimi 为“KIMI”+“WORK”，我方为“Kimi Work”+“法律版”，与侧栏字标、安装包与快捷方式名称一致，第 49 批）+ 输入框 + 托盘 + 能力胶囊 */}
           {live.length > 0 && (
@@ -392,6 +415,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
               })}
             </div>
           )}
+          <TrustInbox t={trust.t} reload={trust.reload} />
           {busyInbox ? (
             <>
               <h1 className="sr-only">首页</h1>
@@ -417,6 +441,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
               )}
             </>
           )}
+          <TrustQuiet t={trust.t} />
           {/* 第 75 批（D-331）：首页不再嵌上手清单（占视觉重心与首屏高度）；上手改为悬浮导览 + 右下角进度浮标，见 components/GuideCoach.tsx */}
           <Composer
             matters={matters}

@@ -2,12 +2,16 @@
  * 事项数据生命周期（结案 → 保留期 → 删除；法律保全）。事项页“结案与删除”标签与已删除事项页共用。
  * 动作均由事项负责人执行，内核再核对一次；删除不可恢复，出具本机签名的删除回执。
  */
+import { LearnedFromMatter } from "./LearnedFromMatter.tsx";
 import { ConfirmButton } from "./ConfirmButton.tsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type DeletionReceiptView, type Matter, type MatterLifecycle } from "../api.ts";
 import { fmtTime } from "../lib/labels.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { Select } from "./Select.tsx";
+import type { SecondPerson } from "../api-trust.ts";
+import { daysText, gateView, retentionOptions } from "../lib/trust.ts";
+import { SecondPersonGate } from "./SecondPerson.tsx";
 import { receiptOwnerDeleted, receiptPlain, receiptRelayNote, receiptRestoreText, receiptRows, receiptTitle, shortReceiptId } from "../lib/deletion-receipt.ts";
 
 const YEAR_CHOICES = [1, 3, 5, 10, 15, 20, 30];
@@ -42,7 +46,10 @@ const day = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : "—")
 export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }: { matter: Matter; onChanged: () => void; /** 删除当时还知道的事项名称（内核删除后名称换成占位）：回执标题用它。 */ deletedTitle?: string | null }) {
   const [lc, setLc] = useState<MatterLifecycle | null>(null);
   const [receipt, setReceipt] = useState<DeletionReceiptView | null>(null);
-  const [years, setYears] = useState(10);
+  // 保留期：空 = 按本所规定（V55 G1a）
+  const [years, setYears] = useState("10");
+  const [firmDays, setFirmDays] = useState<number | null>(null);
+  const [sp, setSp] = useState<SecondPerson | undefined>(undefined);
   const [holdReason, setHoldReason] = useState("");
   const [confirmTitle, setConfirmTitle] = useState("");
   const [early, setEarly] = useState(false);
@@ -69,13 +76,18 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
     }
   };
 
+  const loaded = useRef("");
   const load = () =>
     api
       .matterLifecycle(matter.matter_id)
       .then((r) => {
         setLc(r.lifecycle);
         setReceipt(r.receipt);
-        setYears(r.retention_years.default);
+        const firm = r.retention_default_days ?? null;
+        setFirmDays(firm);
+        setSp(r.second_person);
+        setYears((v) => (loaded.current === matter.matter_id ? v : firm ? "" : String(r.retention_years.default)));
+        loaded.current = matter.matter_id;
       })
       .catch((e) => setMsg((e as Error).message));
   useEffect(() => {
@@ -120,10 +132,10 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
           </p>
           <label className="field">
             <span>保留期</span>
-            <Select aria-label="保留期" value={String(years)} onChange={(v) => setYears(Number(v))} disabled={!owner || busy} options={YEAR_CHOICES.map((y) => ({ value: String(y), label: `${y} 年` }))} />
+            <Select aria-label="保留期" value={years} onChange={setYears} disabled={!owner || busy} options={retentionOptions(firmDays, YEAR_CHOICES)} />
           </label>
           <div className="modal-actions">
-            <button className="btn-primary" disabled={!owner || busy} onClick={() => void act(() => api.closeMatter(matter.matter_id, years), `已结案，保留 ${years} 年（留痕）`)}>结案</button>
+            <button className="btn-primary" disabled={!owner || busy} onClick={() => void act(() => api.closeMatter(matter.matter_id, years ? Number(years) : undefined), `已结案，保留 ${years ? `${years} 年` : daysText(firmDays ?? 3650)}（留痕）`)}>结案</button>
           </div>
         </div>
       )}
@@ -153,9 +165,12 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
         <h3>法律保全</h3>
         <p className="muted">诉讼保全、监管调查或客户要求保存期间，设置法律保全：保全解除前本事项数据不能删除。</p>
         {lc.legal_hold ? (
+          <>
+          <SecondPersonGate matterId={matter.matter_id} action="release_hold" sp={sp} owner={owner} reason="other" onChanged={load} />
           <div className="modal-actions">
-            <ConfirmButton label="解除保全" disabled={!owner || busy} question="解除后本事项数据可以被删除。确定解除？" confirmLabel="确定解除" onConfirm={() => act(() => api.setLegalHold(matter.matter_id, false), "已解除法律保全（留痕）")} />
+            <ConfirmButton label="解除保全" disabled={!owner || busy || !gateView(sp, "release_hold", null).go} question="解除后本事项数据可以被删除。确定解除？" confirmLabel="确定解除" onConfirm={() => act(() => api.setLegalHold(matter.matter_id, false), "已解除法律保全（留痕）")} />
           </div>
+          </>
         ) : (
           <>
             <label className="field">
@@ -178,6 +193,7 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
             不会删除：挂载的原件（在你自己的文件夹里）。操作记录只保留“何时做过什么”（时间、去向、字数），不再含内容。
             已发给模型或检索服务的内容（均为代号化后的文字）无法撤回；团队事项在其他成员电脑上的副本须等对方上线后处理，删除证明会如实写明。
           </p>
+          <LearnedFromMatter matterId={matter.matter_id} />
           {beforeRetention && (
             <>
               <label className="lifecycle-check">
@@ -192,6 +208,7 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
               )}
             </>
           )}
+          <SecondPersonGate matterId={matter.matter_id} action="delete" sp={sp} owner={owner} reason={beforeRetention ? "early" : "due"} ready={!beforeRetention || (early && !!reason.trim())} onChanged={load} />
           <label className="field">
             <span>输入事项名称“{matter.title}”以确认</span>
             <input aria-label="输入事项名称以确认删除" value={confirmTitle} onChange={(e) => setConfirmTitle(e.target.value)} disabled={!owner || busy} />
@@ -199,7 +216,7 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
           <div className="modal-actions">
             <button
               className="btn-ghost btn-danger"
-              disabled={!owner || busy || confirmTitle !== matter.title || (beforeRetention && (!early || !reason.trim()))}
+              disabled={!owner || busy || !gateView(sp, "delete", null).go || confirmTitle !== matter.title || (beforeRetention && (!early || !reason.trim()))}
               onClick={() => void act(() => api.purgeMatter(matter.matter_id, { confirm_title: confirmTitle, early: beforeRetention && early, reason: reason.trim() }), "已删除本事项数据，删除回执已生成")}
             >
               删除本事项数据

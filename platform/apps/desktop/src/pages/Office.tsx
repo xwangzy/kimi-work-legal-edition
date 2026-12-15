@@ -285,14 +285,19 @@ function uncheckedText(s: OfficeStaged): string | null {
   return parts.length > 0 ? `文字已核对；${parts.join("、")}，这些地方核对不了` : null;
 }
 
+const OFFICE_CLOSED_TEXT = {
+  unknown: "还没有取到本所的设置，不能确定你能不能用。连上网络后再打开这一页。",
+  not_opened: "本所还没有开通通用办公。需要的话，请本所管理员在网页控制台里开通。",
+  not_listed: "本所开通了通用办公，还没有给你开。需要的话，请本所管理员把你加进可用名单。",
+} as const;
 /** 团队、律所没给开通：入口留着，点开说清楚。 */
-function OfficeClosed({ reason }: { reason: "not_opened" | "unknown" }) {
+function OfficeClosed({ reason }: { reason: "not_opened" | "not_listed" | "unknown" }) {
   return (
     <div className="chat chat-blank office">
       <main className="chat-main">
         <div className="chat-empty office-empty">
           <h2>通用办公</h2>
-          <p className="muted office-lead">{reason === "unknown" ? "还没有取到本所的设置，不能确定你能不能用。连上网络后再打开这一页。" : "本所尚未给你开通通用办公，请联系管理员按人开通。"}</p>
+          <p className="muted office-lead">{OFFICE_CLOSED_TEXT[reason]}</p>
           <p className="muted office-lead">通用办公会把你写的要求和附件原样发给云端，不换成代号，所以由本所决定谁可以用。涉及案件的文书请在事项里做。</p>
           <button type="button" className="btn-primary" onClick={() => nav("/")}>回首页</button>
         </div>

@@ -33,6 +33,8 @@ import { TeamShare } from "../components/TeamShare.tsx";
 import { POLICY_DRAFT_PRESET, SHARE_RELAY_CHANGED, SHARE_RELAY_RELOAD, ShareRelayExpiring, ShareRelayRow } from "../components/ShareRelayRow.tsx";
 import { relaxationText as relaxationLabel, TEAM_ROSTER_VISIBILITY_TEXT } from "../lib/team-matters.ts";
 import { MembersAdmin } from "../components/MembersAdmin.tsx";
+import { EscrowPanel } from "../components/EscrowPanel.tsx";
+import { GovernancePanel } from "../components/GovernancePanel.tsx";
 import { MemberDevicePolicy, TeamAdmin } from "../components/TeamAdmin.tsx";
 import { LeaveTeam, TeamHeader, WorkspaceSection } from "../components/TeamSpace.tsx";
 import { useWorkspace, type WorkspaceState } from "../components/WorkspaceSwitch.tsx";
@@ -907,6 +909,9 @@ function TeamTab({ ws, mySafety }: { ws: WorkspaceState; mySafety: string | null
           <PolicyTab key={policyKey} relayRowAbove />
         </section>
       )}
+      {/* V55：恢复份额（G0⑤）与本所治理（G0⑦、G1a）——所内每个人都看得到，能做什么按角色 */}
+      <EscrowPanel admin={f.adminTab} />
+      <GovernancePanel canExport={f.teamRead} />
       <section className="panel device-section" aria-labelledby="sec-share">
         <h2 className="section-h h-section" id="sec-share">协作与离开</h2>
         <TeamShare admin={f.teamRead} note={note} canEnable={f.teamAdmin} relayRowAbove={f.adminTab} />

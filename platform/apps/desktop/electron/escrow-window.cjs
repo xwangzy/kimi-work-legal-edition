@@ -89,7 +89,7 @@ function createEscrowTool({ electron, parent, exiting = () => false, log = () =>
     export: async (p) => {
       const n = Number(p.share_no);
       const holder = str(p.holder, 40);
-      const dir = await pickMedium(`第 ${n} 份（${holder}）：请选他带来的 U 盘`);
+      const dir = await pickMedium(`第 ${n} 份（${holder}）：请选放这一份的 U 盘`);
       if (!dir) return { canceled: true };
       return { ...(await call("escrow.export_share", { share_no: n, holder, dir })), place: path.basename(dir) || dir };
     },

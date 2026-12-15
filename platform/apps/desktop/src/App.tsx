@@ -23,6 +23,8 @@ import { bootRetryDelay } from "./lib/boot-gate.ts";
 import { localDay, recoveryReminder, reminderSnoozed } from "./lib/recovery-reminder.ts";
 import { DeliverablesPage } from "./pages/Deliverables.tsx";
 import { MethodsPage } from "./pages/Methods.tsx";
+import { LearnedPage } from "./pages/Learned.tsx";
+import { LibraryPage } from "./pages/Library.tsx";
 import { ConnectionsPage } from "./pages/Connections.tsx";
 import { ChatPage } from "./pages/Chat.tsx";
 import { OfficePage, isOfficeMode } from "./pages/Office.tsx";
@@ -115,7 +117,9 @@ export type Route =
   | { page: "signoff"; artifactId: string }
   | { page: "export"; artifactId: string }
   | { page: "deliverables" }
-  | { page: "methods" }
+  | { page: "methods"; source?: "mine" | "team" | "firm" }
+  | { page: "learned"; sub?: string }
+  | { page: "library"; libraryId?: string }
   | { page: "reminders"; newForMatter?: string }
   | { page: "inbox" }
   | { page: "connections"; tab: SettingsTab }
@@ -151,7 +155,12 @@ export function parseHash(hash: string): Route {
     case "deliverables":
       return { page: "deliverables" };
     case "methods":
-      return { page: "methods" };
+      return a === "mine" || a === "team" || a === "firm" ? { page: "methods", source: a } : { page: "methods" };
+    // V55：#/learned、#/learned/points、#/learned/<某一条>；#/library/<知识库>
+    case "learned":
+      return a ? { page: "learned", sub: a } : { page: "learned" };
+    case "library":
+      return a ? { page: "library", libraryId: a } : { page: "library" };
     // 独立的“看板”页已撤（V18 第 43 批）：内容与事项页“概览”相同；旧地址落到事项列表
     case "boards":
       return { page: "matters" };
@@ -648,7 +657,11 @@ function Page({ route }: { route: Route }) {
     case "deliverables":
       return <DeliverablesPage />;
     case "methods":
-      return <MethodsPage />;
+      return <MethodsPage {...(route.source ? { source: route.source } : {})} />;
+    case "learned":
+      return <LearnedPage key={route.sub ?? ""} {...(route.sub ? { sub: route.sub } : {})} />;
+    case "library":
+      return <LibraryPage {...(route.libraryId ? { matterId: route.libraryId } : {})} />;
     case "connections":
       return <ConnectionsPage tab={route.tab} />;
     case "chat":

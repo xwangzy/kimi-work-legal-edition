@@ -8,6 +8,12 @@ import { App } from "./App.tsx";
 import "./styles-doc.css";
 // V55：争点、对照、签发、导出、期限与分工
 import "./styles-casework.css";
+// V55：分析台（事实、证据与质证、要件与证明、风险）
+import "./styles-analysis.css";
+// V55：写法与要点、我的方法、知识库
+import "./styles-learned.css";
+// V55：恢复份额、风控确认、本所治理、本人名下电脑
+import "./styles-trust.css";
 // 第 75 批（D-333）：按可用高度收紧版式密度——放在 App 之后引入，层叠在各页样式之后
 import "./styles-density.css";
 import { applyWindowChrome } from "./lib/window-chrome.ts";

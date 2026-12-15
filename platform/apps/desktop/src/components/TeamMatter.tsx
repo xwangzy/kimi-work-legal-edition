@@ -12,6 +12,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, matterMembers, team, teamMatters, type Matter, type MatterMemberRow, type MatterMembersView, type MatterSync, type TeamRoster } from "../api.ts";
 import { nav } from "../App.tsx";
+import { EscrowGo } from "./EscrowPanel.tsx";
+import { isEscrowNotReady } from "../lib/trust.ts";
 import {
   addResultText,
   avatarOf,
@@ -269,13 +271,15 @@ export function ScopeField({ variant, scope, onScope, picked, onPicked, avail, r
  * - dialog（加同事、和同事一起办）：名单常显，顶上一行“已选 n 人”。
  * 名单 6 人及以上出搜索框，最多 6 行高内滚；复选框用产品样式。加进来的人一律“一起办”，要只给看到事项成员里改（三个入口同一说法）。
  */
-export function ColleaguePicker({ roster, picked, onPicked, variant, exclude = [], emptyText = "团队里还没有其他同事。" }: {
+export function ColleaguePicker({ roster, picked, onPicked, variant, exclude = [], emptyText = "团队里还没有其他同事。", foot = "加进来的同事默认是“一起办”；要只给看，加进来后在事项成员里改。" }: {
   roster: TeamRoster | null;
   picked: string[];
   onPicked: (ids: string[]) => void;
   variant: "inline" | "dialog";
   exclude?: string[];
   emptyText?: string;
+  /** 名单下的一行说明（知识库里说的是“可提交”）。 */
+  foot?: string;
 }) {
   const [open, setOpen] = useState(false);
   const all = pickableColleagues(roster, exclude);
@@ -316,7 +320,7 @@ export function ColleaguePicker({ roster, picked, onPicked, variant, exclude = [
       )}
       {/* 第二轮复评 T14（38）：名单取不到 / 用的是上次的名单——灰底说明条放在名单上方，不夹在“已选 n 人”与名单之间 */}
       {listShown && <ColleagueList list={all} picked={picked} onPicked={onPicked} emptyText={emptyText} />}
-      {listShown && all.length > 0 && <p className="cp-foot">加进来的同事默认是“一起办”；要只给看，加进来后在事项成员里改。</p>}
+      {listShown && all.length > 0 && <p className="cp-foot">{foot}</p>}
     </div>
   );
 }
@@ -936,6 +940,7 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [escrowBlocked, setEscrowBlocked] = useState(false);
   // 第 74 批（D-324）：改为团队共享须选共享依据（无缺省）
   const [basis, setBasis] = useState<ShareBasisDraft>(EMPTY_SHARE_BASIS);
   const basisNeed = mode === "share" ? shareBasisMissing(basis) : null;
@@ -967,6 +972,7 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
     } catch (e) {
       // 内核按 code + detail.reason 拒（personal_workspace / workspace_unknown / device_not_confirmed / client_no_cloud 等）：如实显示
       setErr(teamFaultText(e));
+      setEscrowBlocked(isEscrowNotReady(e));
       setBusy(false);
       return;
     }
@@ -1028,6 +1034,7 @@ export function AddColleaguesDialog({ mode, matter, existing = [], sync = null, 
         {err && (
           <div className="banner banner-red" role="alert">
             {err}
+            {escrowBlocked && <EscrowGo onGo={onClose} />}
           </div>
         )}
         {!blocked && !nobody && !err && basisNeed && <span className="authz-wait-note">{basisNeed}</span>}

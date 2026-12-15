@@ -500,7 +500,7 @@ test("接线：两处新建表单都有“谁能看到”（完整弹窗在“�
   const k = nm.indexOf("更多设置（事件时点");
   assert.ok(i > 0 && j > i && k > j, "顺序：怎么处理 → 谁能看到 → 更多设置");
   assert.match(nm, /\.\.\.sc\.submit,/, "一个事务里建事项、加人（matters.create 带 collab_scope 与 members）");
-  assert.match(nm, /<div className="modal-actions modal-actions-sticky nm-actions">\s*\{err && <div className="banner banner-red" role="alert">\{err\}<\/div>\}/);
+  assert.match(nm, /<div className="modal-actions modal-actions-sticky nm-actions">\s*\{err && <div className="banner banner-red" role="alert">\{err\}(?:\{escrowBlocked && <EscrowGo onGo=\{onClose\} \/>\})?<\/div>\}/); // V55：恢复份额没分发被拒时，错误条里跟着“去处理”入口
   assert.match(css0(), /\.modal:has\(\.nm-actions\) > \.modal-head \{ position: sticky; top: 0;/, "实拍：滚动时标题栏留在顶上");
   assert.match(nm, /initial\?: \{ title\?: string; stance\?: string; confidentiality\?: string; scope\?: CollabScope; members\?: string\[\]; basis\?: ShareBasisDraft \}/, "第 74 批：连同共享依据");
   const mp = code("components/MatterPlace.tsx");

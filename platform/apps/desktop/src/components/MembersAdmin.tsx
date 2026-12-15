@@ -173,9 +173,9 @@ export function MembersAdmin() {
 }
 
 /**
- * 入组申请表（第 13 批起）：请对方念出他屏幕上的 12 位入组核对码再批准。
+ * 入组申请表（第 13 批起）：输入对方屏幕上的 12 位核对码再批准（V55 起三种申请同一做法）。
  * 第 72 批（D-304）：团队设置“电脑待确认”与旧云端的完整成员页共用。设计评分第三轮 C19：列宽固定（三种状态不左右跳）；“申请人”两行
- * （姓名 + 灰字电脑名）；核对说明只在列头与表下一句；接收共享的申请不显示号码，填进本行由这台电脑逐位核对。
+ * （姓名 + 灰字电脑名）；核对说明只在列头与表下一句；填进本行由内核逐位核对。
  */
 export function JoinRequestTable({ requests, act, relay = null }: { requests: any[]; act: RowAct; relay?: boolean | (() => Promise<boolean | null>) | null }) {
   // 第 76 批第三轮评分 N1-2：批准 / 拒绝成功即移除这一行（原来要等重新读取，约 3 秒内“已批准”与仍可点的按钮同屏）
@@ -202,7 +202,7 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
             <th>申请人</th>
             <th>角色</th>
             <th>申请时间</th>
-            <th>怎么核对的、对方屏幕上的核对码</th>
+            <th>怎么核对的、对方屏幕上的入组核对码</th>
           </tr>
         </thead>
         <tbody>
@@ -276,22 +276,26 @@ function CodeCheck({ r, button, acceptRole, rejectQuestion, act, okText, rejecte
   // 复测 N6：错误写在这一行（多行待确认时不串）
   const [rowErr, setRowErr] = useState("");
   const [locked, setLocked] = useState(false);
+  const [missed, setMissed] = useState(0);
   const typedDigits = typed.replace(/[\s-]/g, "");
   const ready = twelveDigits(typed) && how !== null;
   const onErr = (e: unknown) => {
     setRowErr(upgradeErrorText(e));
-    if ((e as { detail?: { reason?: unknown } })?.detail?.reason === "check_code_locked") setLocked(true);
+    const d = (e as { detail?: { reason?: unknown; mismatches?: unknown } })?.detail;
+    if (d?.reason === "check_code_locked") setLocked(true);
+    if (d?.reason === "check_code_mismatch") setMissed(Number(d.mismatches) || 0);
   };
   const reject = <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={rejectQuestion} confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), async () => rejectedText(), onErr)} />;
   if (locked || r.code_locked) {
     return (
       <span className="join-check">
         <span className="activate-error" role="alert">{rowErr || CODE_LOCKED_TEXT}</span>
-        <span className="join-actions">{reject}</span>
+        {/* 刚锁定的已经自动拒绝；重新打开还列着的（拒绝没送到），才要再点一次 */}
+        {!locked && <span className="join-actions">{reject}</span>}
       </span>
     );
   }
-  const left = codeLeftText(r.code_mismatches);
+  const left = codeLeftText(Math.max(missed, Number(r.code_mismatches) || 0));
   return (
     <span className="join-check">
       <span className="join-check-how" role="radiogroup" aria-label="你是怎么核对的">
@@ -329,9 +333,8 @@ function CodeCheck({ r, button, acceptRole, rejectQuestion, act, okText, rejecte
         <span className="activate-error members-row-error" role="alert">
           {rowErr}
         </span>
-      ) : (
-        left && <span className="muted members-row-error">{left}</span>
-      )}
+      ) : null}
+      {left && <span className="muted members-row-error">{left}</span>}
     </span>
   );
 }

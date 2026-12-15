@@ -90,7 +90,8 @@ export interface UsedView {
   hidden?: number;
   /** 本人：每条与影响的段落；能签发的人：只有文字 */
   items: { item_id?: string; kind: "style" | "point"; text: string; blocks?: string[]; source_title?: { title: string } | null; library?: string; library_name?: string; status?: LearnedStatus }[];
-  method?: { item_id: string; title: string } | null;
+  /** own：本人的方法；false = 知识库里的。 */
+  method?: { item_id: string; title: string; own: boolean } | null;
 }
 
 export interface SharedMethod {
@@ -136,6 +137,7 @@ export interface LibraryView {
   scope: "team" | "firm";
   my_role: string | null;
   can_approve: boolean;
+  can_must: boolean;
   entries: LibraryEntry[];
   members: { user_id: string; name: string; role: string; can_approve: boolean }[];
   me: string;

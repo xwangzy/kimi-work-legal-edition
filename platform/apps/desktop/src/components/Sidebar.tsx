@@ -59,7 +59,7 @@ interface Item {
 const WORK_NAV: Item[] = [
   { key: "deliverables", label: "成果", icon: Icon.file, href: "/deliverables" },
   { key: "reminders", label: "期限", icon: Icon.bell, href: "/reminders" },
-  { key: "methods", label: "方法库", icon: Icon.plug, href: "/methods" },
+  { key: "methods", label: "方法", icon: Icon.plug, href: "/methods" },
 ];
 
 /** 侧栏收起（对齐 Kimi：头部右侧的收起按钮；收起后点品牌标识展开）记在本机偏好。 */

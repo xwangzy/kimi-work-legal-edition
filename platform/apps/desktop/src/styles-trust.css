@@ -1,0 +1,67 @@
+/* V55：恢复份额、风控确认、本所治理、本人名下电脑。只用设计变量；细线分行，不叠卡片。 */
+.trust-sec > .section-h { display: flex; align-items: center; gap: var(--sp-2); scroll-margin-top: var(--sp-5); }
+.trust-sec > .section-h:focus { outline: none; }
+.trust-sec > .section-h:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; border-radius: var(--r-xs); }
+.trust-sec > .section-h .pill { font-weight: var(--fw-regular); }
+.trust-lead, .trust-line { margin: 0 0 var(--sp-2); max-width: 680px; font-size: var(--fs-body); line-height: 1.7; text-wrap: pretty; }
+.trust-sec > .trust-lead { color: var(--text-secondary); }
+.trust-line.muted { color: var(--text-secondary); }
+.setting-v .trust-line, .modal-body .trust-line { margin: 0; }
+.modal-body .trust-line { margin-top: var(--sp-3); }
+.trust-warn { color: var(--status-warning-text); }
+.trust-small { font-size: var(--fs-caption); line-height: 1.6; }
+.trust-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: var(--sp-3) 0; }
+.trust-go { margin-left: var(--sp-2); }
+.trust-code { margin: var(--sp-3) 0; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-default); border-radius: var(--r-sm); }
+.trust-code p { margin: 0 0 var(--sp-2); }
+.trust-code-v { margin: 0 0 var(--sp-2); font-size: var(--fs-2xl); letter-spacing: 0.06em; user-select: all; overflow-wrap: anywhere; }
+.trust-fp { overflow-wrap: anywhere; color: var(--text-primary); user-select: all; }
+.trust-table { max-width: 560px; margin: var(--sp-2) 0; }
+.trust-receipt, .trust-list, .trust-notices { list-style: none; margin: 0; padding: 0; }
+.trust-receipt li { padding: var(--sp-2) 0; border-top: 1px solid var(--border-subtle); color: var(--text-primary); overflow-wrap: anywhere; }
+.trust-list { display: grid; gap: var(--sp-2); font-size: var(--fs-body); line-height: 1.7; }
+.trust-list b { font-weight: var(--fw-medium); }
+.trust-notices li { padding: var(--sp-2) 0; border-top: 1px solid var(--border-subtle); }
+.trust-notices li:first-child { border-top: 0; }
+.trust-notices p { margin: 2px 0 0; max-width: 680px; font-size: var(--fs-caption); line-height: 1.7; color: var(--text-label); overflow-wrap: anywhere; }
+.trust-n-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-3); font-size: var(--fs-body); }
+.trust-n-h .btn-link { margin-left: auto; font-size: var(--fs-caption); }
+.trust-notices .unread .trust-n-t { font-weight: var(--fw-strong); }
+.trust-notices .is-critical.unread .trust-n-t { color: var(--status-danger-text); }
+.trust-export { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: var(--sp-1) 0 var(--sp-2); font-size: var(--fs-body); }
+.trust-export label { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.trust-export .select-trigger { min-width: 210px; }
+
+/* 批准新电脑：怎么核对的一行，号码与按钮一行 */
+.join-check { display: grid; gap: var(--sp-2); }
+.join-check-how { display: flex; flex-wrap: wrap; gap: 4px var(--sp-4); font-size: var(--fs-body); }
+.join-check-how label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.join-check-how input { margin: 0; }
+.join-legacy:has(.join-check) { display: grid; gap: var(--sp-2); }
+
+/* 首页：要你确认的、安静的提示行 */
+.trust-inbox { margin-bottom: var(--sp-5); }
+.trust-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) 0; border-top: 1px solid var(--border-subtle); font-size: var(--fs-base); }
+.setting-v .trust-row { font-size: var(--fs-body); }
+.setting-v .trust-row:first-child { border-top: 0; padding-top: 0; }
+.trust-row-t { flex: 1 1 320px; min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.trust-row-a { display: inline-flex; flex-wrap: wrap; gap: var(--sp-2); }
+.trust-done { outline: none; margin: 0; padding: var(--sp-2) 0; border-top: 1px solid var(--border-subtle); font-size: var(--fs-body); line-height: 1.7; }
+.trust-done .btn-link, .trust-quiet .btn-link { margin-left: var(--sp-2); font-size: inherit; }
+.trust-quiet { margin: 0 0 var(--sp-3); font-size: var(--fs-caption); line-height: 1.7; color: var(--text-secondary); text-align: center; }
+.trust-quiet p { margin: 0; }
+.trust-quiet .is-urgent { color: var(--status-danger-text); }
+.has-inbox .trust-quiet { text-align: left; }
+
+/* 事项页：风控确认 */
+.sp { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--sp-3); margin: var(--sp-3) 0; padding: var(--sp-3) 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+.sp-k { font-size: var(--fs-body); font-weight: var(--fw-medium); line-height: 1.7; }
+.lifecycle-card .sp-text { margin: 0 0 var(--sp-2); line-height: 1.7; }
+.sp-ok .sp-text, .sp-stale .sp-text { margin-bottom: 0; }
+.sp-text .pill { margin-right: var(--sp-2); }
+.trust-dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); margin: 0; font-size: var(--fs-body); line-height: 1.7; }
+.trust-dl dt { color: var(--text-secondary); }
+.trust-dl dd { margin: 0; overflow-wrap: anywhere; }
+.trust-check { margin-top: var(--sp-4); }
+.trust-sec .device-k .pill { margin-left: var(--sp-2); }
+.trust-all { margin-left: var(--sp-4); }

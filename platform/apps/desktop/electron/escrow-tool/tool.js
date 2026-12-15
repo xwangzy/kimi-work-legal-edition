@@ -24,7 +24,7 @@ export function holdersProblem(holders, threshold = 3) {
 export function statusLine(st) {
   if (!st.holds_root) return "这台电脑不是开通本所时用的那台，只能在这里用份额恢复一个事项。";
   if (st.needs === "distribute") return "5 份恢复份额还在这台电脑上，没有交给保管人。在此之前不能建团队事项。";
-  if (st.needs === "adopt") return "这台电脑恢复过，还没有接回本所的托管公钥。接回之前不能建团队事项。";
+  if (st.needs === "adopt") return "这台电脑恢复过，还没有接回本所的恢复设置。接回之前不能建团队事项。";
   if (st.needs === "redistribute") return "这台电脑上没有份额，也没有分发记录。请用保管人手里的 3 份确认一次；找不齐的再重新分发。";
   return "恢复份额已经交给保管人，这台电脑上没有留。";
 }
@@ -107,8 +107,8 @@ function home() {
         : h("li", {}, h("b", {}, "把 5 份分发给保管人"), h("p", { class: "muted" }, "约 20 分钟。要准备 5 个 U 盘，由保管人自己带来；任意 3 份可以打开本所全部团队事项，所以一个人最多拿 2 份，人手不够的可以写保管处所（如“银行保管箱”）。"), btn("开始分发", () => { s.redistribute = false; go("holders"); }, { cls: "primary", off: !s.two })),
     );
   if (st.holds_root && at === null && st.needs !== "distribute") {
-    items.push(h("li", {}, h("b", {}, st.needs === "adopt" ? "接回托管公钥" : "用 3 份核对保管人手里的份额还能用"), h("p", { class: "muted" }, st.needs === "adopt" ? "读入保管人手里任意 3 份，或用同事电脑上显示的托管公钥。" : "读入任意 3 份，核对它们仍能打开本所的托管；份额不会留在这台电脑上。"), btn(st.needs === "adopt" ? "接回" : "核对", () => { s.read = 0; go("adopt"); }, { cls: st.needs ? "primary" : "ghost", off: !s.two })));
-    items.push(h("li", {}, h("b", {}, "重新分发"), h("p", { class: "muted" }, "只在原来的份额找不齐 3 份时用：会换一把新的托管钥匙，原来的份额对这台电脑上的事项不再有用。"), btn("重新分发", () => { s.holders = ["", "", "", "", ""]; s.redistribute = true; go("holders"); }, { off: !s.two })));
+    items.push(h("li", {}, h("b", {}, st.needs === "adopt" ? "接回本所的恢复设置" : "用 3 份核对保管人手里的份额还能用"), h("p", { class: "muted" }, st.needs === "adopt" ? "读入保管人手里任意 3 份；凑不齐的，可以用同事电脑上的公开码。" : "读入任意 3 份，核对它们还能用；份额不会留在这台电脑上。"), btn(st.needs === "adopt" ? "接回" : "核对", () => { s.read = 0; go("adopt"); }, { cls: st.needs ? "primary" : "ghost", off: !s.two })));
+    items.push(h("li", {}, h("b", {}, "重新分发"), h("p", { class: "muted" }, "只在原来的份额找不齐 3 份时用：会换一把新的钥匙，原来的份额对这台电脑上的事项不再有用。"), btn("重新分发", () => { s.holders = ["", "", "", "", ""]; s.redistribute = true; go("holders"); }, { off: !s.two })));
   }
   items.push(h("li", {}, h("b", {}, "用份额恢复一个事项"), h("p", { class: "muted" }, "要 3 位保管人带着各自的份额。每用一次都会留下记录，并通知本所风控与合伙人。"), btn("恢复事项", () => { s.have = []; go("restore"); }, { off: !s.two })));
   if (st.receipt) items.push(h("li", {}, h("b", {}, "上次的回执"), h("p", { class: "muted" }, "保管人签收与删除情况。"), btn("查看回执", () => run(async () => { s.receipt = (await op("receipt")).text; go("receipt"); }))));
@@ -131,7 +131,7 @@ function holders() {
   return shell(
     s.redistribute ? "重新分发恢复份额" : "分发恢复份额",
     stepper(0),
-    s.redistribute ? h("p", { class: "note warn" }, "重新分发会换一把新的托管钥匙。原来的份额能找齐 3 份的，请返回改用“核对”或“接回托管公钥”。") : null,
+    s.redistribute ? h("p", { class: "note warn" }, "重新分发会换一把新的钥匙。原来的份额能找齐 3 份的，请返回改用“核对”或“接回”。") : null,
     note(),
     h("p", {}, "这 5 份各由谁保管？"),
     h(
@@ -197,8 +197,10 @@ function distribute() {
       h("p", {}, `从刚写好的 U 盘里任意读回 ${s.st.threshold} 份，试着合起来核对一次。核对通过之前，这台电脑上的份额不会删。`),
       h("p", { class: "muted" }, `已读入 ${s.read} 份，还差 ${s.st.threshold - s.read} 份。`),
       reader("verify", s.read ? "读下一份" : "插好 U 盘，读第一份", async (r) => {
+        const again = !r.verified && r.read === s.read;
         s.read = r.verified ? 0 : r.read;
         await refresh();
+        if (again) return say(`第 ${r.share_no} 份刚才已经读过，还差 ${r.need} 份。请换一个 U 盘。`, "warn");
         say(r.verified ? r.text : `第 ${r.share_no} 份已读入，还差 ${r.need} 份。请换下一个 U 盘。`, "good");
       }),
       h("details", {}, h("summary", { class: "muted" }, "有一份写坏了，要重写"), h("ul", { class: "rows" }, [0, 1, 2, 3, 4].map(writeRow))),
@@ -251,28 +253,29 @@ const key = { pem: "", fp: "" };
 function adopt() {
   const first = !s.st.key_ready;
   return shell(
-    first ? "接回托管公钥" : "核对保管人手里的份额",
+    first ? "接回本所的恢复设置" : "核对保管人手里的份额",
     note(),
     h("p", {}, "请保管人带来任意 3 份，逐份读入。读入的内容只用来核对，不会留在这台电脑上。"),
     h("p", { class: "muted" }, `已读入 ${s.read} 份，还差 ${s.st.threshold - s.read} 份。`),
     reader("adopt", s.read ? "读下一份" : "插好 U 盘，读第一份", async (r) => {
       if (!r.done) {
+        if (r.read === s.read) return say(`第 ${r.share_no} 份刚才已经读过，还差 ${r.need} 份。请换一个 U 盘。`, "warn");
         s.read = r.read;
         return say(`第 ${r.share_no} 份已读入，还差 ${r.need} 份。`, "good");
       }
       s.read = 0;
       await refresh();
-      go("home", { text: `已核对：这些份额能打开本所的托管。托管公钥指纹 ${r.fingerprint}。请把 U 盘交还各位保管人。`, tone: "good" });
+      go("home", { text: `已核对：这些份额还能用。恢复份额识别码 ${r.fingerprint}。请把 U 盘交还各位保管人。`, tone: "good" });
     }),
     first
       ? h(
           "details",
           {},
-          h("summary", { class: "muted" }, "手边没有 3 份，用同事电脑上的托管公钥"),
-          h("p", {}, "请同事打开“设置 → 团队 → 恢复份额”，把托管公钥整段发给你；再打电话请他念出那台电脑上显示的 16 位指纹。"),
-          h("label", { class: "field" }, h("span", {}, "托管公钥（含首尾两行）"), h("textarea", { value: key.pem, spellcheck: "false", oninput: (e) => (key.pem = e.target.value) })),
-          h("label", { class: "field" }, h("span", {}, "同事念的 16 位指纹"), h("input", { type: "text", class: "mono", maxlength: 24, value: key.fp, oninput: (e) => (key.fp = e.target.value) })),
-          btn("接回", () => run(async () => { const r = await op("adopt_key", { public_key_pem: `${key.pem.trim()}\n`, fingerprint: key.fp }); await refresh(); go("home", { text: `已接回，${r.rewrapped.done} 个事项补上了恢复托管。`, tone: "good" }); })),
+          h("summary", { class: "muted" }, "手边没有 3 份，用同事电脑上的公开码"),
+          h("p", {}, "请同事打开“设置 → 团队 → 恢复份额”，展开“恢复份额识别码”，点“复制接回用的公开码”发给你；再打电话请他念出那里的 16 位识别码。"),
+          h("label", { class: "field" }, h("span", {}, "公开码（含首尾两行）"), h("textarea", { value: key.pem, spellcheck: "false", oninput: (e) => (key.pem = e.target.value) })),
+          h("label", { class: "field" }, h("span", {}, "同事念的 16 位识别码"), h("input", { type: "text", class: "mono", maxlength: 24, value: key.fp, oninput: (e) => (key.fp = e.target.value) })),
+          btn("接回", () => run(async () => { const r = await op("adopt_key", { public_key_pem: `${key.pem.trim()}\n`, fingerprint: key.fp }); await refresh(); go("home", { text: `已接回，${r.rewrapped.done} 个事项可以用保管人手里的份额恢复了。`, tone: "good" }); })),
         )
       : null,
     h("div", { class: "actions" }, toHome()),
@@ -308,7 +311,7 @@ function receipt() {
 function gone() {
   return shell(
     "工具已经断开",
-    h("p", {}, "连接码过期（30 分钟），或客户端重新启动了。这台电脑上的份额没有变化，没做完的可以接着做。"),
+    h("p", {}, "连接码过期（30 分钟）、在客户端里关掉了，或客户端重新启动了。这台电脑上的份额没有变化，没做完的可以接着做。"),
     h("p", {}, "请回到客户端“设置 → 团队 → 恢复份额”，再点一次“打开恢复份额工具”。"),
     note(),
     h("label", { class: "field" }, h("span", {}, "或输入那里显示的连接码"), h("input", { type: "text", class: "mono", maxlength: 20, autocomplete: "off", oninput: (e) => (s.code = e.target.value) })),

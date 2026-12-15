@@ -276,14 +276,13 @@ export function adminErrorText(e: unknown): string {
 
 /**
  * 第 76 批第二轮评分 N1：账号新电脑的申请里的角色与这台电脑记录的不一致——在团队页改过角色、或以新角色重新邀请后换电脑都会这样，
- * 不是“传送中被改动”。如实写两边各是什么，请管理员先与本人核对；确认问句写明按申请的角色确认、证书也按它签。纯函数。
+ * 不是“传送中被改动”。如实写两边各是什么，请管理员先与本人核对，并写明按申请的角色批准会改什么。纯函数。
  */
-export function roleMismatchText(requested: string, local: string): { line: string; question: (who: string) => string; button: string } {
+export function roleMismatchText(requested: string, local: string): { line: string; button: string } {
   const req = WS_ROLE_LABEL[requested as WorkspaceRole] ?? requested;
   const loc = WS_ROLE_LABEL[local as WorkspaceRole] ?? local;
   return {
-    line: `申请里的角色是${req}，这台电脑记录的是${loc}。改过角色或以新角色重新邀请后会这样，不是申请被改动；请先与本人核对角色。`,
-    question: (who) => `这是${who}的账号在一台新电脑上申请加入，申请里的角色是${req}（这台电脑原来记录的是${loc}）。请先电话或当面联系本人，核对他现在的角色，并请他读出新电脑屏幕上的 12 位入组核对码，与这里逐位对照。都对得上吗？确认后这台新电脑按${req}工作，这里的记录也改为${req}。`,
+    line: `申请里的角色是${req}，这台电脑记录的是${loc}。改过角色或以新角色重新邀请后会这样，不是申请被改动；请先与本人核对角色。批准后这台新电脑按${req}工作，这里的记录也改为${req}。`,
     button: `按${req}批准`,
   };
 }

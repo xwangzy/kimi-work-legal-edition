@@ -77,7 +77,7 @@ test("接线：电脑待确认跟着团队策略一行的开通 / 续期重读�
   assert.match(pending, /relayAfterConfirm\(await api\.relayStatus\(\)\.catch\(\(\) => undefined\), relay\)/);
   assert.match(pending, /<JoinRequestTable requests=\{requests\} act=\{act\} relay=\{relayNow\} \/>/);
   // 结果句在确认成功之后才算（不是点按钮前按挂载时的状态拼好）
-  assert.match(src, /members\.approve\(r\.id, typedDigits\), async \(\) => confirmedText\(r, typeof relay === "function" \? await relay\(\) : relay\)/);
+  assert.match(src, /okText=\{async \(\) => confirmedText\(r, typeof relay === "function" \? await relay\(\) : relay\)\}/);
   assert.match(src, /setDone\(\{ tone: text\.startsWith\("已拒绝"\)/);
   // 团队策略那一行开通 / 续期后确实发出这个事件
   assert.match(code("components/ShareRelayRow.tsx"), /dispatchEvent\(new Event\(SHARE_RELAY_CHANGED\)\)/);

@@ -20,6 +20,8 @@ import { useWorkspace } from "../components/WorkspaceSwitch.tsx";
 import { templatesLabel } from "../lib/workspace.ts";
 import { Icon } from "../components/Icons.tsx";
 import { scenarioIcon } from "./Home.tsx";
+import { KnowledgeTabs } from "../components/KnowledgeTabs.tsx";
+import { MethodShelf, type MethodSource } from "../components/MethodShelf.tsx";
 import "../styles-methods.css";
 
 type Tab = "all" | CatalogLine | "templates";
@@ -32,7 +34,7 @@ function lineIcon(l: CatalogLine | "all") {
   return Icon.compass();
 }
 
-export function MethodsPage() {
+export function MethodsPage({ source }: { source?: MethodSource }) {
   const ws = useWorkspace();
   const tplLabel = templatesLabel(ws.kind);
   const [tab, setTab] = useState<Tab>("all");
@@ -53,20 +55,29 @@ export function MethodsPage() {
   const sections = useMemo(() => buildCatalog({ line: q || tab === "templates" ? "all" : tab, query: q }), [tab, q]);
   const found = sections.reduce((n, s) => n + s.count, 0);
   const showTemplates = tab === "templates" && !q;
+  const sources: [string, string][] = [["", "内置"], ["mine", "我的"], ...(ws.kind === "personal" ? [] : ([["team", "团队"], ["firm", "本所"]] as [string, string][]))];
 
   return (
     <main className="main">
       <div className="main-wide mc-page">
         <header className="mc-head">
           <div className="mc-head-text">
-            <h1 className="page-title">方法库</h1>
-            <p className="mc-sub">{SCENARIOS.length} 个法律工作方法，按办案阶段排列。结果都是草稿，须律师复核后使用。</p>
+            <h1 className="page-title">方法</h1>
           </div>
-          <label className="dl-search mc-search">
+          {!source && <label className="dl-search mc-search">
             <span className="dl-search-icon" aria-hidden="true"><Icon.search /></span>
             <input type="search" aria-label="搜索方法" placeholder="搜索方法、文书或材料，如“起诉状”“回稿”" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
+          </label>}
         </header>
+        <KnowledgeTabs at="methods" />
+        {/* V55 R-29、R-31：内置的、我的、团队的、本所的分开列，来源一眼分清 */}
+        <div className="lk-sources" role="group" aria-label="谁的方法">
+          {sources.map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={(source ?? "") === k} className={`btn-ghost btn-sm${(source ?? "") === k ? " on" : ""}`} onClick={() => nav(k ? `/methods/${k}` : "/methods")}>{label}</button>
+          ))}
+        </div>
+        {source ? <MethodShelf key={source} source={source} /> : <>
+        <p className="mc-sub lk-sub">{SCENARIOS.length} 个内置的法律工作方法，按办案阶段排列。结果都是草稿，须律师复核后使用。</p>
 
         <div className="mc-filters">
           <div className="mc-chips" role="tablist" aria-label="业务线">
@@ -153,6 +164,7 @@ export function MethodsPage() {
             </div>
           </>
         )}
+        </>}
       </div>
     </main>
   );

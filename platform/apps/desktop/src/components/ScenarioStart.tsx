@@ -43,6 +43,10 @@ import { ensureAiNotice } from "../lib/ai-notice.ts";
 import { QuickLine } from "./QuickLine.tsx";
 import { quickAsks, quickLead, servedDefault, sideMustPick, type Expect } from "../lib/quick-start.ts";
 import { invokeExpect } from "../api-home.ts";
+import { NO_CHOICE, type LearnedChoice } from "../lib/learned-page.ts";
+import { NeedsLine } from "./NeedsLine.tsx";
+import { LearnedForRun } from "./LearnedForRun.tsx";
+import { PaceLine } from "./PaceLine.tsx";
 import { casework } from "../api-casework.ts";
 import "../styles-start.css";
 
@@ -68,12 +72,15 @@ interface Props {
   quick?: { /** 换个方法 */ onSwitch: () => void; /** 不用方法，按描述交给助手 */ onPlain: () => void };
   /** 第 78 批：在面板里记录了客户授权（预填前）——上层换成新的事项对象。 */
   onMatterUpdated?: (m: Matter) => void;
+  /** V55 R-29：按自己的或知识库里的方法发起；from 写明是谁的、以哪个内置方法为底。 */
+  method?: { id: string; from: string };
 }
 
 
-export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged, onMatterUpdated, quick }: Props) {
+export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged, onMatterUpdated, quick, method }: Props) {
   const [line, setLine] = useState(!!quick);
   const [fast, setFast] = useState(false);
+  const [learned, setLearned] = useState<LearnedChoice>(NO_CHOICE);
   const [expect, setExpect] = useState<Expect | null>(null);
   useEffect(() => {
     if (card.scenario !== "a1.agent_task") return;
@@ -218,7 +225,9 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   // 第 66 批（V40 P0-4）：任务模型（云端模型目录；与首页同一份选择，记在本机）
   const [models, setModels, retryModels] = useModelCatalog("task", card.scenario === "a1.agent_task");
   const model = card.scenario === "a1.agent_task" ? (models?.selected ?? null) : null;
-  const opts = useMemo(() => ({ ...(model ? { model } : {}), ...(card.skill ? { skill: card.skill } : {}), label: card.title, ...(card.skill ? { skillArgs: { ...skillArgsOf(card, values), ...docArgsFor(card, pickedNames ? pickedNames.split("\n") : []) } } : {}), ...(rules && !useRules ? { reviewRules: false } : {}), ...primaryOpt(primaryOutputOf(card, values)), ...(fast ? { fast: true } : {}) }), [card, values, rules, useRules, pickedNames, model, fast]);
+  // 从头写的我的方法没有业务线：不按诉讼或非诉提示
+  const free = !!method && card.id.startsWith("my-");
+  const opts = useMemo(() => ({ ...(model ? { model } : {}), ...(card.skill ? { skill: card.skill } : {}), label: card.title, ...(card.skill ? { skillArgs: { ...skillArgsOf(card, values), ...docArgsFor(card, pickedNames ? pickedNames.split("\n") : []) } } : {}), ...(rules && !useRules ? { reviewRules: false } : {}), ...primaryOpt(primaryOutputOf(card, values)), ...(fast ? { fast: true } : {}), ...(card.scenario === "a1.agent_task" ? { learned } : {}), ...(method ? { methodId: method.id } : {}) }), [card, values, rules, useRules, pickedNames, model, fast, learned, method?.id]);
 
   // 疑似姓名核对之后重新估价
   const [reestimateTick, setReestimateTick] = useState(0);
@@ -888,13 +897,20 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   const isAgent = card.scenario === "a1.agent_task";
   const startHint = estimate ? startHintOf(estimate.estimate.data_where?.start_hint) : null;
 
+  const carry = isAgent && matter ? (
+    <>
+      <NeedsLine matterId={matter.matter_id} skill={card.skill} />
+      <LearnedForRun matterId={matter.matter_id} skill={card.skill ?? null} output={primaryOutputOf(card, values) ?? null} goal={goal} value={learned} onChange={setLearned} />
+    </>
+  ) : null;
+
   if (line && quick) {
     const { ask, tooMany } = quickAsks(card, missing, served);
     const full = tooMany || (!!matter && docsReady && (needDocs > 0 || !!wordGap || noCase));
     return (
       <QuickLine
         title={card.title}
-        gets={deliverableSubtitle(card)}
+        gets={free ? "按这个方法写出的文书" : deliverableSubtitle(card)}
         lead={quickLead(card)}
         expect={isAgent ? expect : null}
         asks={full ? [] : ask.map((f) => <Fragment key={f.key}>{renderField(f)}</Fragment>)}
@@ -910,6 +926,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
         onPlain={quick.onPlain}
         onClose={onClose}
         note={err || estErr || (errHint ? errHint.message : "")}
+        carry={carry}
       />
     );
   }
@@ -920,7 +937,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
       onClose={onClose}
       size="card"
       icon={scenarioIcon(card)}
-      subtitle={<span title={gets.join("、")}>{deliverableSubtitle(card)}</span>}
+      subtitle={<span title={gets.join("、")}>{free ? "交付：按这个方法写出的文书" : deliverableSubtitle(card)}</span>}
       headExtra={<HowItWorks card={card} gets={gets} hasPrefs={hasPrefs} isAgent={isAgent} />}
     >
       <div className="ss ss2 ss3" ref={panelRef} data-form={form}>
@@ -972,12 +989,13 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
             </button>
           )}
           {matter && hints.length > 0 && <FactHints matter={matter} hints={hints} onSaved={(f, v) => setFilled((cur) => ({ ...cur, [f]: v }))} />}
-          {matter && lineMismatchText(card, matter) && <span className="ss-ctx-warn">{lineMismatchText(card, matter)}</span>}
-          {matter && !lineMismatchText(card, matter) && stanceMismatchText(card.id, matter.stance) && <span className="ss-ctx-warn">{stanceMismatchText(card.id, matter.stance)}</span>}
+          {matter && !free && lineMismatchText(card, matter) && <span className="ss-ctx-warn">{lineMismatchText(card, matter)}</span>}
+          {matter && (free || !lineMismatchText(card, matter)) && stanceMismatchText(card.id, matter.stance) && <span className="ss-ctx-warn">{stanceMismatchText(card.id, matter.stance)}</span>}
         </div>
+        {method && <p className="lk-hint lk-from-method">{method.from}</p>}
         {!matter && (
           <div className="ss-need">
-            还没有{LINE_LABELS[card.line]}事项。先新建一个事项（写明客户和我方立场），再开始{card.title}。{" "}
+            还没有{free ? "" : LINE_LABELS[card.line]}事项。先新建一个事项（写明客户和我方立场），再开始{card.title}。{" "}
             <button className="btn-link" onClick={onNewMatter}>新建事项</button>
           </div>
         )}
@@ -987,6 +1005,9 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
             <Fragment key={k}>{sections[k]}</Fragment>
           ))}
         </div>
+
+        {carry}
+        {isAgent && <PaceLine fast={fast} onFast={setFast} expect={expect} />}
 
         {confirmedFacts === 0 && (
           <p className="banner banner-orange">这个事项还没有确认过的事实：AI 会先用材料载明的事实做矩阵（标【未确认】，评估写“初步判断”）。到事项页“事实”里逐条确认后再做，结论更可靠。</p>

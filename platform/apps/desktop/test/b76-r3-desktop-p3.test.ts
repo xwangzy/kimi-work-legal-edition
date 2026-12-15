@@ -45,20 +45,20 @@ test("9-6 / 9-7：等批准页“现在查一下”取得焦点；结果行始�
   assert.match(code("styles-auth.css"), /\.activate-note-slot \{ min-height: 1\.6em; margin: 0; \}/);
 });
 
-test("N1-1～N1-5：确认框显示核对码；处理成功即移除该行；角色不一致用提醒色；结果句取得焦点", () => {
+test("N1-1～N1-5：批准一律由人输入核对码（不显示本机算出的那串）；处理成功即移除该行；角色不一致用提醒色；结果句取得焦点", () => {
   const cb = code("components/ConfirmButton.tsx");
   assert.match(cb, /detail\?: ReactNode;/);
   assert.match(cb, /<p className="confirm-dialog-q">\{p\.question\}<\/p>\s*\{p\.detail\}/);
   const src = code("components/MembersAdmin.tsx");
   const table = src.slice(src.indexOf("export function JoinRequestTable("), src.indexOf("function deviceWord("));
-  // N1-1：两种批准确认框都带核对码
-  assert.equal((table.match(/detail=\{codeBox\(r\.check_code\)\}/g) ?? []).length, 2);
-  assert.match(table, /<p className="confirm-dialog-code" aria-label="入组核对码">/);
+  // N1-1（V55 G0⑧ 改口径）：原来确认框里显示本机算出的核对码，照抄就能过；现在三种批准（普通、角色不一致、接收共享）都要输入对方屏幕上的数字
+  assert.equal((table.match(/<CodeCheck r=\{r\}/g) ?? []).length, 3);
+  assert.doesNotMatch(src, /r\.check_code|codeBox|confirm-dialog-code/, "界面任何一处都不显示本机算出的核对码");
   // N1-2：所有批准 / 拒绝都经 settle（成功后加入 gone、过滤掉该行），升级确认也一样
   assert.match(table, /const rows = requests\.filter\(\(r\) => !gone\.has\(r\.id\)\);/);
   assert.match(table, /\{rows\.map\(\(r\) => \(/);
   assert.doesNotMatch(table, /act\(\(\) => members\.(approve|reject)\(/, "不再有绕过 settle 的批准 / 拒绝");
-  assert.match(table, /<UpgradeConfirm r=\{r\} act=\{\(fn, ok, onErr\) => act\(settle\(r\.id, fn\), ok, onErr\)\}/);
+  assert.equal((table.match(/<CodeCheck r=\{r\}[^\n]* act=\{\(fn, ok, onErr\) => act\(settle\(r\.id, fn\), ok, onErr\)\}/g) ?? []).length, 3, "三种批准都经 settle");
   // N1-3：角色不一致是提醒色，真篡改仍是红色
   assert.match(table, /<span className="join-warn">\{t\.line\}<\/span>/);
   assert.match(table, /<span className="activate-error">这份申请在传送中被改动过/);

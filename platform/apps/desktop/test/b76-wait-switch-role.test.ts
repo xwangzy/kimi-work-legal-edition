@@ -47,12 +47,13 @@ test("N1：申请里的角色与本机记录不一致——如实写两边各是
   assert.match(t.line, /不是申请被改动/);
   assert.doesNotMatch(t.line, /传送中被改动/);
   assert.equal(t.button, "按管理员批准");
-  assert.match(t.question("庚测试律师"), /庚测试律师的账号在一台新电脑上申请加入，申请里的角色是管理员（这台电脑原来记录的是律师）/);
-  assert.match(t.question("庚测试律师"), /12 位入组核对码/);
+  assert.match(t.line, /批准后这台新电脑按管理员工作，这里的记录也改为管理员。$/);
   const tsx = code("components/MembersAdmin.tsx");
-  assert.match(tsx, /\{r\.role_mismatch \? \(/, "角色不一致先于“被改动过”判断");
+  assert.match(tsx, /: r\.role_mismatch \? \(/, "角色不一致先于“被改动过”判断");
   assert.ok(tsx.indexOf("r.role_mismatch ?") < tsx.indexOf("这份申请在传送中被改动过"));
-  assert.match(tsx, /members\.approve\(r\.id, undefined, r\.role_mismatch\.requested\)/);
+  // V55 G0⑧：角色不一致也要输核对码、写明怎么核对的；按申请的角色批准时带上它
+  assert.match(tsx, /<CodeCheck r=\{r\} button=\{t\.button\} acceptRole=\{r\.role_mismatch\.requested\}/);
+  assert.match(tsx, /members\.approve\(r\.id, typedDigits, how!, acceptRole\)/);
   assert.match(code("api.ts"), /\.\.\.\(acceptRole \? \{ accept_role: acceptRole \} : \{\}\)/);
 });
 

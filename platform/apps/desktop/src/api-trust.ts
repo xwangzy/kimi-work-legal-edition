@@ -2,7 +2,8 @@
  * 成员与设备、风控确认、恢复份额、本所治理的接口（V55 G0⑤～⑧、G1a、G1c）。
  * 返回形状以内核 services/escrow-api.ts、firm-governance-api.ts 与 matters.lifecycle 为准；份额内容不经这里（electron/escrow-window.cjs）。
  */
-import { chooseSaveTarget, invoke } from "./api.ts";
+import { browserDownload, chooseSaveTarget, invoke } from "./api.ts";
+import { auditRange } from "./lib/trust.ts";
 
 // ─── 恢复份额 ───
 
@@ -30,13 +31,13 @@ export interface EscrowCode {
 }
 export const escrow = {
   status: () => invoke<EscrowStatus>("escrow.status"),
-  /** 生成一次性连接码；桌面客户端同时打开工具窗口并自动连上。window = 工具窗口开了没有（网页开发形态没有这个窗口）。 */
-  open: async (): Promise<EscrowCode & { window: boolean }> => {
+  /** 生成一次性连接码；桌面客户端同时打开工具窗口并自动连上。window = 工具窗口开了没有（网页开发形态没有这个窗口），connected = 已经自动连上。 */
+  open: async (): Promise<EscrowCode & { window: boolean; connected: boolean }> => {
     const r = await invoke<EscrowCode>("escrow.tool_open");
     const f = window.zrKernel?.openEscrowTool;
     const theme = document.documentElement.dataset.theme === "dark" ? ("dark" as const) : ("light" as const);
     const w = f ? await f({ code: r.code, expires_at: r.expires_at, theme }).catch(() => ({ ok: false, connected: false })) : null;
-    return { ...r, window: !!w?.ok };
+    return { ...r, window: !!w?.ok, connected: !!w?.connected };
   },
   close: () => invoke<{ ok: boolean }>("escrow.tool_close"),
 };
@@ -136,8 +137,10 @@ export const governance = {
   read: (id: string) => invoke<{ ok: true }>("governance.notice_read", { notice_id: id }),
   /** 导出审计记录：桌面客户端由内核写到系统保存框选的位置（取消返回 null）；网页开发形态走浏览器下载。 */
   exportAudit: async (o: { from?: string; to?: string; format: "json" | "csv" }) => {
-    const target = await chooseSaveTarget(`审计记录-${new Date().toISOString().slice(0, 10)}.${o.format}`, "none");
+    const target = await chooseSaveTarget(`审计记录-${auditRange(Date.now()).to}.${o.format}`, "none");
     if (target === null) return null;
-    return invoke<{ filename: string; saved?: boolean; data_base64?: string; sha256: string; counts: { local: number; cloud: number } }>("governance.audit_export", { ...o, ...(target ? { save_handle: target.handle } : {}) });
+    const r = await invoke<{ filename: string; saved?: boolean; data_base64?: string; sha256: string; counts: { local: number; cloud: number } }>("governance.audit_export", { ...o, ...(target ? { save_handle: target.handle } : {}) });
+    if (!target && r.data_base64) browserDownload(r.data_base64, r.filename, o.format === "csv" ? "text/csv" : "application/json");
+    return r;
   },
 };

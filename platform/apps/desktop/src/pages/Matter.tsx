@@ -18,7 +18,8 @@ import { TableReview } from "../components/TableReview.tsx";
 import type { TableView } from "../lib/table-review.ts";
 import { reasonLabel } from "../components/DataFlow.tsx";
 import { canReocr, destLabelOf, ocrShortNote, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, reocrResultText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
-import { FactsPanel } from "../components/FactsPanel.tsx";
+import { AnalysisDesk } from "../components/AnalysisDesk.tsx";
+import { isDeskTab, type DeskTab } from "../lib/analysis-page.ts";
 import { decideMatterTab, matterTabOf, matterTabPath, type MatterTab } from "../lib/matter-tab.ts";
 import { peekMatterFocus } from "../lib/search.ts";
 import { sampleBannerText } from "../lib/scenarios.ts";
@@ -26,6 +27,7 @@ import { MatterBoard } from "./Boards.tsx";
 import { MatterDeliverables } from "./Deliverables.tsx";
 import { ResearchJobs } from "../components/ResearchJobs.tsx";
 import { MatterLifecyclePanel } from "../components/MatterLifecycle.tsx";
+import { CopyMatterId } from "../components/SecondPerson.tsx";
 import { ReviewWorkbench } from "../components/ReviewWorkbench.tsx";
 import { notifyDataChanged } from "../lib/events.ts";
 import { RolePills } from "../components/Select.tsx";
@@ -46,7 +48,6 @@ import { shareBasisPrompt } from "../lib/share-basis.ts";
 import "../styles-materials.css";
 import "../styles-matter.css";
 
-import { IssuesPanel } from "../components/IssuesPanel.tsx";
 import { DeadlinesPanel } from "../components/DeadlinesPanel.tsx";
 
 type Tab = MatterTab;
@@ -87,6 +88,9 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
     // 地址跟着页签走（不加历史记录）：刷新、从别的页返回时还停在这一页
     window.location.replace(`#${matterTabPath(matterId, t)}`);
   };
+  // 分析台下有五页：再点“分析台”回到刚才看的那一页
+  const deskTab = useRef<DeskTab>("facts");
+  if (isDeskTab(tab)) deskTab.current = tab;
   const setSub = (next: string | null) => window.location.replace(`#${matterTabPath(matterId, tab, next)}`);
   useEffect(() => {
     const t = matterTabOf(wanted);
@@ -557,26 +561,25 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
         )}
         {msg && <p className="muted" role="status" style={{ whiteSpace: "pre-line" }}>{msg}</p>}
         {failMsg && <div className="banner banner-red" role="alert" style={{ whiteSpace: "pre-line" }}>{failMsg}</div>}
-        {/* 事项页标签（V55 06 §2）：材料、事实、争点、成果、期限与分工、记录；看板、成员、当事人名单、数据去向记录、结案与删除收进“更多” */}
+        {/* 事项页标签（V55 06 §2）：材料、分析台（事实、争点、证据、要件、风险）、成果、期限与分工、记录；看板、成员、当事人名单、数据去向记录、结案与删除收进“更多” */}
         <div className="tabs tabs-line matter-tabs" role="tablist" aria-label="事项">
           {(
             [
               ["materials", `材料（${docs.filter((d) => !d.quarantined_at).length}）`],
-              ["facts", "事实"],
-              ["issues", "争点"],
+              ["facts", "分析台"],
               ["deliverables", "成果"],
               ["deadlines", "期限与分工"],
               ["runs", `记录（${runs.length}）`],
             ] as [Tab, string][]
           ).map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={tab === k} className={`tab${tab === k ? " active" : ""}`} onClick={() => setTab(k)}>{l}</button>
+            <button key={k} role="tab" aria-selected={tab === k || (k === "facts" && isDeskTab(tab))} className={`tab${tab === k || (k === "facts" && isDeskTab(tab)) ? " active" : ""}`} onClick={() => setTab(k === "facts" ? deskTab.current : k)}>{l}</button>
           ))}
           {MORE_TAB_LABEL[tab] && (
             <button role="tab" aria-selected className="tab active">{MORE_TAB_LABEL[tab]}</button>
           )}
           <span className="spacer" />
           <span className="tab-more-wrap" ref={moreRef}>
-            <button className="tab tab-more" aria-haspopup="menu" aria-expanded={moreOpen} aria-label={`更多：${[offerShare ? "改为团队共享" : "", removedMe ? "从我的电脑移除" : "", "当事人名单", "数据去向记录", teamShared && !removedMe ? "事项成员" : "", "看板", canLifecycle ? "结案与删除" : ""].filter(Boolean).join("、")}`} onClick={() => setMoreOpen((v) => !v)}>
+            <button className="tab tab-more" aria-haspopup="menu" aria-expanded={moreOpen} aria-label={`更多：${[offerShare ? "改为团队共享" : "", removedMe ? "从我的电脑移除" : "", "当事人名单", "数据去向记录", teamShared && !removedMe ? "事项成员" : "", "看板", canLifecycle ? "结案与删除" : "", teamShared && !removedMe ? "复制事项编号" : ""].filter(Boolean).join("、")}`} onClick={() => setMoreOpen((v) => !v)}>
               更多 ▾
             </button>
             {moreOpen && (
@@ -606,6 +609,8 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
                     <span className="menu-label">{l}</span>
                   </button>
                 ))}
+                {/* V55：请风控确认、用恢复份额恢复时要报编号（风控与工具都看不到事项名称） */}
+                {teamShared && !removedMe && <CopyMatterId id={matter.matter_id} />}
               </div>
             )}
           </span>
@@ -869,8 +874,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
             <MatterDeliverables matterId={matterId} />
           </>
         )}
-        {tab === "facts" && <FactsPanel matterId={matterId} docs={docs} readOnly={locked} />}
-        {tab === "issues" && <IssuesPanel matterId={matterId} docs={docs} members={members?.members ?? null} locked={locked || !!matter.is_sample} sub={wanted === "issues" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} />}
+        {isDeskTab(tab) && <AnalysisDesk matterId={matterId} tab={tab} docs={docs} members={members?.members ?? null} locked={locked} sample={!!matter.is_sample} sub={wanted === tab ? (sub ?? null) : null} onTab={setTab} onSub={setSub} onOpenDoc={openPreview} onBasis={() => setBasisOpen(true)} />}
         {tab === "deadlines" && <DeadlinesPanel matterId={matterId} docs={docs} locked={locked || !!matter.is_sample} sub={wanted === "deadlines" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} />}
         {tab === "parties" && <PartiesPanel matterId={matterId} onChanged={reload} readOnly={locked} />}
         {tab === "egress" && <MatterEgress matterId={matterId} matter={teamShared && !removedMe ? matter : null} onRecordBasis={matter.my_role === "owner" && !locked ? () => setRecordingBasis(true) : undefined} />}

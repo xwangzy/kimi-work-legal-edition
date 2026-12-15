@@ -211,7 +211,7 @@ test("场景卡（评审 S2 §3）：律师函字段键与方法参数 letter_ty
   assert.ok(card("appeal").fields.some((f) => f.key === "domicile"));
   assert.ok(card("enforcement").fields.some((f) => f.key === "due_on"));
   assert.deepEqual(getsPlain(card("casefile")), ["证据目录", "事实时间轴", "争点证据矩阵（框架）", "补证清单"], "你得到什么不写扩展名");
-  assert.match(read("../src/pages/Home.tsx"), /key=\{starting\.card\.id\}/, "换卡时重新挂载，上一张卡的字段不带过去");
+  assert.match(read("../src/pages/Home.tsx"), /key=\{`\$\{starting\.method\?\.id \?\? ""\}\$\{starting\.card\.id\}`\}/, "换卡时重新挂载，上一张卡的字段不带过去");
 });
 
 test("弹窗里再弹两步确认时，Esc 只关最上面一个（结案与删除、当事人名单、期限提醒都在弹窗里用长说明确认）", () => {

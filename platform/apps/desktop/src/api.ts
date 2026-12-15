@@ -670,7 +670,7 @@ export interface OfficeStaged {
   unchecked: { images: number; pages: number };
 }
 /** V55 G0②：能不能用通用办公。 */
-export type OfficeAccess = { state: "open" } | { state: "needs_notice" } | { state: "closed"; reason: "not_opened" | "unknown" };
+export type OfficeAccess = { state: "open" } | { state: "needs_notice" } | { state: "closed"; reason: "not_opened" | "not_listed" | "unknown" };
 
 /** 第 78 批：本所订阅的专业数据库连接状态（prodb.status；不含任何令牌）。 */
 export type ProdbSourceId = "pkulaw" | "wkinfo";
@@ -1436,7 +1436,7 @@ export const api = {
   listSuspects: (matterId: string, documentVersionIds: string[], goal?: string) => invoke<{ suspects: SuspectView[]; summary: SendSummaryView }>("matters.suspects.list", { matter_id: matterId, document_version_ids: documentVersionIds, ...(goal ? { goal } : {}) }),
   reviewSuspects: (matterId: string, items: { value: string; decision: "name" | "not_name" }[]) =>
     invoke<{ added_to_parties: number; dismissed: number; rejected: string[] }>("matters.suspects.review", { matter_id: matterId, items }),
-  startRun: (matterId: string, body: { estimate_id: string; idempotency_key: string; goal?: string; title?: string; topic_hint?: string; mode?: RunMode; plan_first?: boolean; preauthorizations?: Preauthorization[]; skill?: string; skill_args?: Record<string, string>; primary_output?: string; review_rules?: boolean; followup_of?: string; mode_raise_confirmed?: boolean; review_apply?: boolean; /** 第 78 批“接着做”：在卡住、超时或中途失败的任务的原会话上接着做（须同时给 followup_of）。 */ resume?: boolean; /** 第 66 批：所选模型（ModelOption.id）；不给 = 律师在首页记住的或缺省；追问沿用上一轮（给了不同的被拒）。 */ model?: string; /** V55 §4.1“快一点”。 */ pace?: "fast" }) =>
+  startRun: (matterId: string, body: { estimate_id: string; idempotency_key: string; goal?: string; title?: string; topic_hint?: string; mode?: RunMode; plan_first?: boolean; preauthorizations?: Preauthorization[]; skill?: string; skill_args?: Record<string, string>; primary_output?: string; review_rules?: boolean; followup_of?: string; mode_raise_confirmed?: boolean; review_apply?: boolean; /** 第 78 批“接着做”：在卡住、超时或中途失败的任务的原会话上接着做（须同时给 followup_of）。 */ resume?: boolean; /** 第 66 批：所选模型（ModelOption.id）；不给 = 律师在首页记住的或缺省；追问沿用上一轮（给了不同的被拒）。 */ model?: string; /** V55 §4.1“快一点”。 */ pace?: "fast"; /** V55 §7：这次不带的、先问过本人说“用”的写法与要点。 */ learned?: { use: string[]; skip: string[] }; /** 用自己的或知识库里的方法发起。 */ method_id?: string }) =>
     invoke<{ run_id: string; status: string; mode?: RunMode; /** 第 66 批：这次任务实际用的模型与显示名。 */ model?: string; model_label?: string }>("runs.start", { matter_id: matterId, ...body }),
   getRun: (runId: string) =>
     invoke<{ run: any; artifacts: any[]; inflight?: { model: number; search: number; fetch: number }; unresolved_operations?: UnresolvedOperation[]; waiting_ahead?: number }>("runs.get", { run_id: runId }),
@@ -1691,7 +1691,7 @@ export const api = {
 
   // 复核与签发
   /** 提交复核；团队共享事项可带“交给谁复核”（第 74 批 D-327：本事项负责人或可签发成员；不带即第一位负责人）。 */
-  submitReview: (artifactVersionId: string, assignee?: string | null) => invoke<{ status: string; assignee?: string; assignee_name?: string | null; lawyer_note?: string }>("review.submit", { artifact_version_id: artifactVersionId, ...(assignee ? { assignee } : {}) }),
+  submitReview: (artifactVersionId: string, assignee?: string | null, note?: string) => invoke<{ status: string; assignee?: string; assignee_name?: string | null; lawyer_note?: string }>("review.submit", { artifact_version_id: artifactVersionId, ...(assignee ? { assignee } : {}), ...(note ? { note } : {}) }),
   /** 第 74 批（D-327）：团队共享事项里待复核的改交给别人 / 撤回复核。 */
   reassignReview: (artifactVersionId: string, assignee: string) => invoke<{ status: string; assignee: string; assignee_name: string | null }>("review.assign", { artifact_version_id: artifactVersionId, assignee }),
   withdrawReview: (artifactVersionId: string) => invoke<{ status: string }>("review.withdraw", { artifact_version_id: artifactVersionId }),

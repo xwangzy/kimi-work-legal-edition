@@ -2,7 +2,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { BusyLabel } from "./Loading.tsx";
 import { Icon } from "./Icons.tsx";
-import { expectText, expectTip, type Expect } from "../lib/quick-start.ts";
+import { expectText, expectTip, quotaText, type Expect } from "../lib/quick-start.ts";
 
 export function QuickLine(p: {
   title: string;
@@ -24,6 +24,8 @@ export function QuickLine(p: {
   onPlain: () => void;
   onClose: () => void;
   note: string;
+  /** V55 §7：这次会带上的写法与要点 */
+  carry?: ReactNode;
 }) {
   const startRef = useRef<HTMLButtonElement>(null);
   const was = useRef(false);
@@ -56,6 +58,7 @@ export function QuickLine(p: {
           <span className="quick-time" title={expectTip(p.expect)}>
             {expectText(p.expect)}
             {p.fast ? "，写得更短" : ""}
+            {quotaText(p.expect) ? `，${quotaText(p.expect)}` : ""}
           </span>
         )}
       </p>
@@ -65,6 +68,7 @@ export function QuickLine(p: {
           {p.asks}
         </div>
       )}
+      {p.carry}
       <div className="quick-foot">
         {!p.full ? (
           <button ref={startRef} type="button" className="btn btn-primary btn-sm" disabled={p.busy || !p.canStart} aria-busy={p.busy} onClick={p.onStart}>

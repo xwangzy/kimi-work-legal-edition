@@ -31,7 +31,7 @@ import {
 } from "../src/lib/workspace.ts";
 import { dayTime } from "../src/lib/labels.ts";
 import { auditResultShort, auditRunText, auditSentence, mergeAuditRuns } from "../src/lib/firm-usage.ts";
-import { adminErrorText, devicesCell, JOIN_FOOT, MEMBER_DEVICE_POLICY, upgradeErrorText, twelveDigits, memberActions, memberMenu, memberStatus, removeDetails, removeLines, sameCheckCode, seatSummary, splitInvites, upgradeTitle, type TeamMemberRow } from "../src/lib/team-admin.ts";
+import { adminErrorText, devicesCell, joinFoot, MEMBER_DEVICE_POLICY, upgradeErrorText, twelveDigits, memberActions, memberMenu, memberStatus, removeDetails, removeLines, sameCheckCode, seatSummary, splitInvites, upgradeTitle, type TeamMemberRow } from "../src/lib/team-admin.ts";
 import { deviceLimitOf, switchOutcome, waitForProfileSwitch } from "../src/lib/account-switch.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
@@ -389,7 +389,7 @@ test("补测 D2 / D4 / D9 / D6：团队共享处两条提示不同时出现、�
   const ma = read("../src/components/MembersAdmin.tsx");
   assert.match(ma, /r\.kind === "upgrade" \? \(\s*r\.verified === false/, "升级行：输入框与按钮在核对码这一格，不显示号码");
   assert.doesNotMatch(ma, /members-code-label|填在这里/, "设计评分第三轮 C19：行内不再重复核对说明");
-  assert.doesNotMatch(ma.slice(ma.indexOf("function UpgradeConfirm("), ma.indexOf("export function PendingDevices(")), /r\.check_code/, "升级行不拿本机核对码比");
+  assert.doesNotMatch(ma, /r\.check_code/, "任何一行都不拿本机核对码比、也不显示它（V55 G0⑧）");
   assert.match(ma, /<td className="members-nowrap">\{ROLE_LABEL\[r\.role\] \?\? r\.role\}<\/td>\s*<td className="members-nowrap">\{dayTime\(r\.requested_at\)\}<\/td>/);
   assert.match(read("../src/styles-team.css"), /\.members-table \.members-nowrap \{ white-space: nowrap; \}/);
   // 第 73 批（D-307）：入口已在事项里（“⋯ → 和同事一起办…”、新建事项“谁能看到”）——不再断言“不承诺入口”，改断言入口在
@@ -414,13 +414,15 @@ test("复测 N1～N7：侧栏计数即时与周期重取；横幅按共享通道
   assert.match(css, /\.members-code-input \{ font-family: var\(--font-mono\);[^}]*width: calc\(15\.5ch \+ 20px\);[^}]*max-width: 100%/);
   assert.match(ma, /placeholder="000 000 000 000"/);
   // N5：表头与说明对两种行都成立
-  assert.match(ma, /<th>对方读出的入组核对码<\/th>/);
-  // 旧的入组申请行仍显示号码，它的确认框照旧说“与这里逐位对照”；表头与表下说明不再这样写
+  assert.match(ma, /<th>怎么核对的、对方屏幕上的入组核对码<\/th>/);
   assert.doesNotMatch(ma, /一致再批准）<\/th>|批准前，请先电话或当面联系对方，请他读出自己屏幕上的入组核对码，与这里逐位对照/);
   // N6：升级行的错误写在本行、role=alert
-  const uc = ma.slice(ma.indexOf("function UpgradeConfirm("), ma.indexOf("export function PendingDevices("));
+  const uc = ma.slice(ma.indexOf("function CodeCheck("), ma.indexOf("function confirmedText("));
   // 第 74 批（D9）：结果句在确认成功之后按那一刻的同事之间同步状态写（电脑待确认传入重读函数）
-  assert.match(uc, /members\.approve\(r\.id, typedDigits\), async \(\) => confirmedText\(r, typeof relay === "function" \? await relay\(\) : relay\), onErr\)/);
+  assert.match(ma, /okText=\{async \(\) => confirmedText\(r, typeof relay === "function" \? await relay\(\) : relay\)\}/);
+  assert.match(uc, /act\(\(\) => members\.approve\(r\.id, typedDigits, how!, acceptRole\), async \(\) => okText\(\), onErr\)/);
+  // V55 G0⑧：十二位都输了、也选了怎么核对的，才能批准
+  assert.match(uc, /const ready = twelveDigits\(typed\) && how !== null;/);
   assert.match(uc, /className="activate-error members-row-error" role="alert"/);
   // N7：页底那串改名“本机识别码”，并写明不是入组核对码
   const c = read("../src/pages/Connections.tsx").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
@@ -441,8 +443,11 @@ test("设计评分第三轮 C10 / C15 / C18 / C19 / C8：审计与待确认同�
   assert.match(ma, /<th>申请人<\/th>/);
   assert.match(ma, /<div className="join-name">[\s\S]{0,200}<div className="muted join-sub">\{r\.device_name \?\? "电脑"\}<\/div>/);
   assert.doesNotMatch(ma, /upgradeTitle\(|申请接收团队共享事项<\/|请对方读出他屏幕上的号码）/);
-  assert.equal(JOIN_FOOT, "先电话或当面联系对方，请他读出自己屏幕上的号码；对不上就点“拒绝”并联系客服。");
-  assert.equal(upgradeErrorText({ detail: { reason: "check_code_mismatch" } }), "号码不一致，请让对方重念一遍");
+  // V55 G0⑧（06 §11）：固定说明写清楚用哪条路核对；不一致用内核的原话
+  assert.equal(joinFoot(["王律师"]), "请当面看那台电脑的屏幕，或回拨王律师在所内登记的电话听他念。不要用对方打来的电话核对，也不要用他发来的截图。");
+  assert.match(joinFoot(["王律师", "李律师"]), /回拨对方在所内登记的电话/);
+  assert.equal(upgradeErrorText({ message: "内核原话", detail: { reason: "check_code_mismatch", left: 2 } }), "内核原话");
+  assert.equal(upgradeErrorText({ message: "x", detail: { reason: "upgrade_stale" } }), adminErrorText({ detail: { reason: "upgrade_stale" } }));
   assert.match(ma, /<span className="join-actions">\s*<button type="button" className="btn-primary btn-sm"/);
   assert.match(read("../src/styles-team.css"), /\.join-actions \{ display: inline-flex; flex-wrap: nowrap;/);
   const pd = ma.slice(ma.indexOf("export function PendingDevices("));

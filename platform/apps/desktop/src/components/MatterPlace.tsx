@@ -14,6 +14,8 @@ import { Select } from "./Select.tsx";
 import { LEVELS, quickCreateMatter, STANCE_GROUPS, STANCE_OPTIONS, useMatterScope } from "./NewMatter.tsx";
 import { MatterMarkBadge, ScopeField } from "./TeamMatter.tsx";
 import { useWorkspace } from "./WorkspaceSwitch.tsx";
+import { EscrowGo } from "./EscrowPanel.tsx";
+import { isEscrowNotReady } from "../lib/trust.ts";
 import { createErrorText, markPrefix, matterMark, type CollabScope } from "../lib/team-matters.ts";
 import { stanceLabel } from "../lib/labels.ts";
 import { suggestMatterTitle, suggestStance } from "../lib/matter-place.ts";
@@ -97,6 +99,7 @@ export function MatterPlace({ matters, goal, onPlace, onMore, onCancel, anchor }
   const kind = useWorkspace().kind;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [escrowBlocked, setEscrowBlocked] = useState(false);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && onCancel();
     document.addEventListener("keydown", esc);
@@ -112,6 +115,7 @@ export function MatterPlace({ matters, goal, onPlace, onMore, onCancel, anchor }
       onPlace(await quickCreateMatter({ title, stance, confidentiality: level }, sc.submit), true);
     } catch (e) {
       setErr(sc.submit.collab_scope ? createErrorText(e, sc.nameOf) : (e as Error).message);
+      setEscrowBlocked(isEscrowNotReady(e));
       setBusy(false);
     }
   };
@@ -173,7 +177,7 @@ export function MatterPlace({ matters, goal, onPlace, onMore, onCancel, anchor }
                 {levelHint && <span className="place-hint">{levelHint}</span>}
               </div>
               <ScopeField variant="place" scope={sc.scope} onScope={sc.setScope} picked={sc.picked} onPicked={sc.setPicked} avail={sc.avail} relay={sc.relay} basis={sc.basis} onBasis={sc.setBasis} />
-              {err && <div className="banner banner-red place-err" role="alert">{err}</div>}
+              {err && <div className="banner banner-red place-err" role="alert">{err}{escrowBlocked && <EscrowGo onGo={onCancel} />}</div>}
             </div>
             <div className="place-actions">
               <button type="button" className="btn-link" onClick={() => onMore({ title, stance, confidentiality: level, scope: sc.scope, members: sc.picked, basis: sc.basis })}>更多设置</button>

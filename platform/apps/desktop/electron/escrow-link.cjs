@@ -81,16 +81,18 @@ async function openLink(rawCode, onClose) {
   }
 }
 
+/** 回执上的时刻一律北京时间（律所存档用）。 */
+const bj = (iso) => (Number.isFinite(Date.parse(iso)) ? `${new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}` : String(iso));
 /** 一条确认过的结果 → 可打印、可存档的回执（不含份额内容）。 */
 const STATUS_W = { 已删除: "已删除", 待清: "待清　", 未发现: "未发现", 已发现: "已发现" };
 function receiptText(r) {
   return [
     `${r.firm_name} · 恢复份额分发与删除回执`,
-    `时间：${r.at}`,
-    `托管公钥指纹：${r.fingerprint}`,
+    `时间：${bj(r.at)}（北京时间）`,
+    `恢复份额识别码：${r.fingerprint}`,
     "",
     "一、保管人签收",
-    ...r.holders.map((h) => `  第 ${h.share_no} 份　${h.holder}　${h.read_back ? "已读回核对" : "已写出　　"}　签收：${h.acknowledged_at ?? "未签收"}`),
+    ...r.holders.map((h) => `  第 ${h.share_no} 份　${h.holder}　${h.read_back ? "已读回核对" : "已写出　　"}　签收：${h.acknowledged_at ? bj(h.acknowledged_at) : "未签收"}`),
     "",
     "二、删除情况",
     ...r.lines.map((l) => `  ${STATUS_W[l.status] ?? l.status}　${l.where}\n  　　　　${l.note}`),

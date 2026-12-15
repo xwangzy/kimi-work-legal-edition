@@ -1,5 +1,5 @@
 /** “方法”“写法与要点”“知识库”三页与开始面板共用的纯函数（V55 06 §4.3、§7）。 */
-import type { ForRun, LearnedItem, LibraryEntry, LibraryVersion, LibraryView, MethodBody, PointItem, StyleItem, UsedIn, UsedView } from "../api-learned.ts";
+import type { ForRun, LearnedItem, LibraryEntry, LibraryVersion, LibraryView, MethodBody, MethodItem, PointItem, SharedMethod, StyleItem, UsedIn, UsedView } from "../api-learned.ts";
 import { SCENARIOS, type ScenarioCard } from "./scenarios.ts";
 
 export interface Scope {
@@ -88,7 +88,7 @@ export function carryCount(r: ForRun, c: LearnedChoice): CarryCount {
 const both = (styles: number, points: number): string => [styles > 0 ? `${styles} 条写法` : "", points > 0 ? `${points} 条办案要点` : ""].filter(Boolean).join("、");
 export function carryLine(n: CarryCount, off: number): string {
   const t = both(n.styles, n.points);
-  return `${t ? `这次带上你的 ${t}` : "这次不带写法和要点"}${off > 0 ? `，取消了 ${off} 条` : ""}${n.asks > 0 ? `；${n.asks} 条要先问你` : ""}`;
+  return `${t ? `这次带上 ${t}` : "这次不带写法和要点"}${off > 0 ? `，取消了 ${off} 条` : ""}${n.asks > 0 ? `；${n.asks} 条要先问你` : ""}`;
 }
 /** 取消 / 恢复一条。 */
 export function toggleSkip(c: LearnedChoice, id: string, on: boolean): LearnedChoice {
@@ -106,8 +106,8 @@ export function askText(a: ForRun["ask"][number]): string {
 // ── 这份用到了哪些 ──
 export function usedLine(v: UsedView, what = "这一稿"): string | null {
   if (v.styles + v.points === 0) return null;
-  if (v.mine) return `${what}用了你的 ${both(v.styles, v.points)}`;
-  const who = v.by_name ? `${v.by_name}的` : "发起人的";
+  if (v.mine) return `${what}用了 ${both(v.styles, v.points)}`;
+  const who = v.by_name ? `${v.by_name}带上的` : "发起人带上的";
   return v.items.length > 0 ? `${what}用了${who} ${both(v.styles, v.points)}` : `${what}用了 ${v.styles + v.points} 条个人写法或要点`;
 }
 
@@ -131,6 +131,14 @@ export function methodCard(m: { item_id: string; body: MethodBody }): ScenarioCa
     steps,
     intents: [],
   } as ScenarioCard;
+}
+/** 开始面板要用的方法：自己的在用的，或知识库里批准过的；from 写明来源，不冒充内置。 */
+export function methodFor(r: { mine: readonly MethodItem[]; shared: readonly SharedMethod[] }, id: string): { card: ScenarioCard; from: string } | null {
+  const mine = r.mine.find((m) => m.item_id === id && m.status === "active");
+  const m = mine ?? r.shared.find((x) => x.item_id === id);
+  if (!m) return null;
+  const who = "library" in m ? `来自${LIB_SCOPE[m.library.scope]}知识库〈${m.library.name}〉的方法` : "你自己的方法";
+  return { card: methodCard(m), from: `${who}，${m.base_title ? `以内置方法〈${m.base_title}〉为底` : "没有用内置方法"}。` };
 }
 /** #/start/my-<编号> */
 export const methodStart = (id: string): string => `/start/my-${id}`;
@@ -172,9 +180,10 @@ export function whoSees(l: Pick<LibraryView, "members" | "me">): string {
   return n.length === 1 ? "现在只有你自己能看见" : `${n.slice(0, 6).join("、")}${n.length > 6 ? `等 ${n.length} 人` : ""}能看见`;
 }
 /** 这个库现在批得了吗：自己提交的要别人批，只有一个能批准的人时说清楚。 */
-export function approverGap(l: Pick<LibraryView, "members" | "me">): string | null {
+export function approverGap(l: Pick<LibraryView, "members" | "me" | "scope">): string | null {
   const others = l.members.filter((m) => m.can_approve && m.user_id !== l.me);
-  return others.length > 0 ? null : "除了你没有别人能批准：你自己提交的要由另一位批准人处理，先把同事加进来并设为批准人。";
+  if (others.length > 0) return null;
+  return l.scope === "firm" ? "名单里除了你没有别的批准人：你自己提交的要由另一位处理。请把本所指定的另一位批准人加进来，并设为批准人。" : "除了你没有别人能批准：你自己提交的要由另一位批准人处理，先把同事加进来并设为批准人。";
 }
 /** 依据是个人判断、某地法院做法的：不能设为必须，也不能进本所。 */
 export const canMust = (v: LibraryVersion, type: "point" | "method"): boolean => type === "method" || !["judgment", "court"].includes(String(v.content.basis_type));

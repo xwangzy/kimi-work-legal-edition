@@ -19,6 +19,8 @@ import { Select } from "./Select.tsx";
 import { eventDateProblem, STAGE_LABELS, stagesFor } from "../lib/matter-stage.ts";
 import { createErrorText, pickableColleagues, scopeAvailability, scopeToSubmit, type CollabScope } from "../lib/team-matters.ts";
 import { ScopeField, useDeviceShareApplied, useRelayState, useRoster, useTeamKind } from "./TeamMatter.tsx";
+import { EscrowGo } from "./EscrowPanel.tsx";
+import { isEscrowNotReady } from "../lib/trust.ts";
 import { EMPTY_SHARE_BASIS, shareBasisMissing, shareBasisToSubmit, type ShareBasisDraft } from "../lib/share-basis.ts";
 
 // 我方立场（v9.4：补上劳动争议、借贷担保、委托服务、建设工程与二审的立场——S1 评审 §2.4；按业务类型分组提示）
@@ -106,6 +108,7 @@ export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () =
     if (t) setF((cur) => ({ ...cur, stance: t.stances.includes(cur.stance) || (t.stance_aliases ?? []).includes(cur.stance) ? cur.stance : t.stances[0]!, stage: t.stage ?? cur.stage }));
   };
   const [err, setErr] = useState("");
+  const [escrowBlocked, setEscrowBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = async () => {
@@ -143,6 +146,7 @@ export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () =
       onCreated(r.matter);
     } catch (e) {
       setErr(sc.submit.collab_scope ? createErrorText(e, sc.nameOf) : (e as Error).message);
+      setEscrowBlocked(isEscrowNotReady(e));
     } finally {
       setBusy(false);
     }
@@ -239,7 +243,7 @@ export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () =
       )}
       {/* 第 73 批：底部按钮吊底（与开始面板、发起前确认同一修法），出错的一句写在按钮旁 */}
       <div className="modal-actions modal-actions-sticky nm-actions">
-        {err && <div className="banner banner-red" role="alert">{err}</div>}
+        {err && <div className="banner banner-red" role="alert">{err}{escrowBlocked && <EscrowGo onGo={onClose} />}</div>}
         {/* 第 74 批（D-324）：团队共享还没选共享依据时，按钮旁说一句 */}
         {!err && sc.basisNeed && <span className="authz-wait-note">{sc.basisNeed}</span>}
         <button className="btn-ghost" onClick={onClose}>取消</button>
