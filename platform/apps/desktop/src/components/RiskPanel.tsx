@@ -2,6 +2,7 @@
  * 分析台 · 风险（V55 04 §3.4“风险评估”最小版）：按争点写有利、不确定、不利，和决定结果的两三个变量。
  * 不写胜诉率、百分比。只有团队看得到，不进入任何对外的文书；要给客户，须由律师改成自己的话并确认。
  */
+import { aiStopped } from "../lib/ai-block.ts";
 import { useState } from "react";
 import { analysis, type DeskIssue, type RiskLevel, type RiskRow } from "../api-analysis.ts";
 import { issueTag, RISK_LEVELS, RISK_TONE, sortIssues } from "../lib/analysis-page.ts";
@@ -23,7 +24,7 @@ export function RiskPanel({ desk }: { desk: Desk }) {
         )}
       </div>
     );
-  const lack = view.ai_block ? "现在不能用 AI" : view.elements.length === 0 ? "先在“要件与证明”里列出要件" : null;
+  const lack = aiStopped(view.ai_block) ? "现在不能用 AI" : view.elements.length === 0 ? "先在“要件与证明”里列出要件" : null;
   const of = (i: DeskIssue): RiskRow | undefined => view.risks.find((r) => r.issue_id === i.issue_id);
   const ok = view.risks.filter((r) => r.confirmed).length;
   return (
@@ -39,8 +40,8 @@ export function RiskPanel({ desk }: { desk: Desk }) {
         )}
       </div>
       <p className="facts-note muted">
-        只有团队看得到，不会写进对外的文书。这里不写胜诉率和百分比，只写有利、不确定、不利和决定结果的几个变量。
-        {lack && !locked && !view.ai_block && ` ${lack}，AI 才能写。`}
+        只有团队看得到，不会写进对外的文书。这里不写胜诉率或胜诉的百分比，只写有利、不确定、不利和决定结果的几个变量。
+        {lack && !locked && !aiStopped(view.ai_block) && ` ${lack}，AI 才能写。`}
       </p>
       <ul className="cw-list">
         {issues.map((i) => {

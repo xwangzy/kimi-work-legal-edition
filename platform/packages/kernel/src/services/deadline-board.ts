@@ -6,6 +6,7 @@
  * - 登记一改，之前的确认就作废（确认指向的是那一条登记记录的编号）。
  * - 没有第二人确认的一直显示提示；只有一位能写的成员时没有第二人，提示常驻。
  */
+import { DEADLINE_TYPES, type DeadlineMatterType } from "@zr-legal/firm-trust";
 import { createXlsx } from "@zr-legal/docx-engine";
 import { DomainError, newId } from "@zr-legal/domain";
 import { calcDeadline, proceduralPeriod, PROCEDURAL_PERIOD_TYPES, type CalcDeadlineParams, type ProceduralPeriodType } from "../tools/tools/deadline.ts";
@@ -264,16 +265,21 @@ export interface Board {
   /** 要我做第二人确认的 */
   to_check: string[];
   second_person: boolean;
+  /** 本所允许一个人确认普通关键期限的几类事项 */
+  relaxed: DeadlineMatterType[];
 }
 
-/** 写给某一位成员看的总表。relaxed：律所风控角色允许单人的期限类别（strict 的在团队事项里不生效）。 */
-export function board(deps: FlowDeps, matterId: string, userId: string, o: { writers: readonly string[]; team: boolean; relaxed?: boolean }): Board {
+/** 这份文书属于哪一类程序（放宽单人确认按这三类设）。 */
+export const matterTypeOf = (docType: string): DeadlineMatterType => (docType.startsWith("labor_") ? "labor" : docType.startsWith("arb_") ? "arbitration" : "litigation");
+
+/** 写给某一位成员看的总表。relaxed：律所风控允许单人确认的事项类型（strict 的在团队事项里不生效）。 */
+export function board(deps: FlowDeps, matterId: string, userId: string, o: { writers: readonly string[]; team: boolean; relaxed?: (type: DeadlineMatterType) => boolean }): Board {
   const services = listServices(deps, matterId);
   const blind = new Set(services.filter((v) => v.checker === userId && v.author !== userId && v.check.state === "none").map((v) => v.service_id));
   const second = o.writers.length > 1;
   const deadlines = listDeadlines(deps, matterId).map((d): BoardRow => {
     const v = d.service_id ? services.find((x) => x.service_id === d.service_id) : undefined;
-    const need = v && (d.confirm === "strict" ? true : d.confirm === "default" && !(o.relaxed && o.team));
+    const need = v && (d.confirm === "strict" ? true : d.confirm === "default" && !(o.team && o.relaxed?.(matterTypeOf(v.doc_type))));
     const confirm_state: ConfirmState = !need ? "n/a" : v!.check.state === "ok" ? "ok" : v!.check.state === "mismatch" ? "mismatch" : second ? "pending" : "alone";
     const hide = !!v && blind.has(v.service_id);
     return { ...d, ...(hide ? { due: null, start: null, rule_kind: null, basis: null, note: null, recalculated: null, name: "等你独立核对后显示" } : {}), confirm_state, confirmed_by: v?.check.state === "ok" ? v.check.by : null, blind: hide };
@@ -283,6 +289,7 @@ export function board(deps: FlowDeps, matterId: string, userId: string, o: { wri
     deadlines,
     to_check: [...blind],
     second_person: second,
+    relaxed: o.team && o.relaxed ? DEADLINE_TYPES.filter(o.relaxed) : [],
   };
 }
 

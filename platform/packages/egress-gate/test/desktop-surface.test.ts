@@ -156,7 +156,9 @@ test("预加载脚本只暴露最小接口；渲染进程源码里只有 api.ts 
   // frameless / setWindowTheme（第 64 批无边框窗口）：一个只读布尔；换色只发 light / dark 两个取值（主进程另判主框架），不碰内核
   // restartKernel：第 72 批（A1 H5）应用内重拉内核——主进程只认应用主窗口、两次至少隔 15 秒、走按身份重启（不带换账号交接），不能借它切换身份（09 安全审查重点 7 已核）
   // openAuth：第 78 批专业数据库授权页——主进程只放行北大法宝、威科先行的授权请求（auth-browser.cjs，下面另有行为用例）
-  assert.deepEqual(exposed.sort(), ["exportPdf", "fileHandleFor", "frameless", "installUpdate", "invoke", "onEvent", "openAuth", "openSaved", "pickFiles", "pickFolder", "pickSave", "platform", "rendererNet", "restartKernel", "saveText", "setWindowTheme", "updateStatus"].sort());
+  // openEscrowTool（V55 G0⑤）：只让主进程打开“恢复份额工具”窗口，份额内容只在那个窗口与主进程之间走，页面拿不到
+  // startDictation（V55 恢复第 9 项）：等同系统菜单“开始听写”，本应用不取麦克风；只回有没有开始
+  assert.deepEqual(exposed.sort(), ["exportPdf", "fileHandleFor", "frameless", "installUpdate", "invoke", "onEvent", "openAuth", "openEscrowTool", "openSaved", "pickFiles", "pickFolder", "pickSave", "platform", "rendererNet", "restartKernel", "saveText", "setWindowTheme", "startDictation", "updateStatus"].sort());
 });
 
 test("对外口径（第 02 篇 §12 禁用词；复核 S5-A03）：界面、确认卡、告知函与估价文字不出现绝对化承诺", () => {
@@ -192,13 +194,15 @@ test("主进程转发内核广播只认白名单（复核 B4-B14）：run.update
   const main = read("electron/main.cjs");
   // 转发分支：在 kernel.on("message") 里、排除 RPC 应答与 kernel.ready/fatal 之后，只有一处 webContents.send 转发内核消息
   const onMsg = main.slice(main.indexOf('kernel.on("message"'), main.indexOf('kernel.on("exit"'));
-  const fwd = /if \(msg && \(([^)]*)\)\) \{\s*for \(const win of BrowserWindow\.getAllWindows\(\)\) win\.webContents\.send\("kwl:event", msg\);/.exec(onMsg);
+  const fwd = /if \(msg && \(([^)]*)\)\) \{\s*for \(const win of appWindows\(\)\) win\.webContents\.send\("kwl:event", msg\);/.exec(onMsg);
+  // V55：只发给应用自己的窗口（恢复份额工具是另一个窗口、另一份预加载脚本，收不到内核广播）
+  assert.match(main, /function appWindows\(\) \{\s*return BrowserWindow\.getAllWindows\(\)\.filter\(\(w\) => !escrowTool\.isToolWindow\(w\)\);/);
   assert.ok(fwd, "转发分支须按类型白名单判断");
   assert.deepEqual([...fwd[1]!.matchAll(/msg\.type === "([^"]+)"/g)].map((m) => m[1]).sort(), ["kernel.event", "run.settled", "run.updated"]);
   assert.doesNotMatch(fwd[1]!, /typeof msg\.type/, "不得“有 type 即转发”");
   assert.equal(onMsg.match(/webContents\.send\("kwl:event", msg\)/g)?.length, 1, "内核消息只有这一处转发");
   // 第 78 批：专业数据库连接、第 77 批检索任务的状态广播——各自重新拼出固定字段再转发（不原样转发内核消息）
-  assert.match(onMsg, /msg\.type === "prodb\.changed" && \(msg\.source === "pkulaw" \|\| msg\.source === "wkinfo"\)\) \{\s*for \(const win of BrowserWindow\.getAllWindows\(\)\) win\.webContents\.send\("kwl:event", \{ type: "prodb\.changed", source: msg\.source \}\);/);
+  assert.match(onMsg, /msg\.type === "prodb\.changed" && \(msg\.source === "pkulaw" \|\| msg\.source === "wkinfo"\)\) \{\s*for \(const win of appWindows\(\)\) win\.webContents\.send\("kwl:event", \{ type: "prodb\.changed", source: msg\.source \}\);/);
   assert.match(onMsg, /win\.webContents\.send\("kwl:event", \{ type: "research\.changed", matter_id: msg\.matter_id, job_id: msg\.job_id, status: msg\.status \}\);/);
   // 通知：title 与 body 只能是字面量常量（三元选择两条固定文字可以），不得拼接或插值
   const notes = [...main.matchAll(/new Notification\(\{([^}]*)\}\)/g)].map((m) => m[1]!);

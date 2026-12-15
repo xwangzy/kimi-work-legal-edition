@@ -322,3 +322,6 @@ export function argRiskCount(x: Pick<OutlineItemView, "arg_id" | "basis" | "coun
   const off = new Set(d.dropBasis[x.arg_id] ?? []);
   return x.basis.filter((b, i) => !off.has(i) && !!b.exceptions?.trim()).length + (x.counter?.trim() ? 1 : 0);
 }
+
+/** 论点确认卡底部：对方主张还有没定回应的（V55 §4.2）。论点是我方怎么打，回应是对方每一项认不认，两件事。 */
+export const OUTLINE_OPEN_HINT = "论点确认不等于定了这些；现在起草，对应的段落会留空，定了之后可以一次写出来。";

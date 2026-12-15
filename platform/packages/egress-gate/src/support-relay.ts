@@ -2,9 +2,10 @@
  * 支持通道（第 9 批，v9.2 §5.1 S13 诊断包上传；与控制面通道 cp-relay.ts、分发通道 dist-relay.ts 同一做法）。
  *
  * 内核不直接联网：律师确认上传的脱敏诊断包由内核经 IPC 交给闸门，闸门发往**随客户端构建固定**的支持服务地址
- * （release.json 的 support_base，钉住集同规则）。只有两种请求、都由闸门按固定形状拼出：
+ * （release.json 的 support_base，钉住集同规则）。只有下面几种请求、都由闸门按固定形状拼出：
  *   ① 申请工单 `POST /v1/support/tickets`（无请求体）；② 上传 `PUT /v1/support/packages/<工单号>`（请求体 ≤ 2 MiB，
  *   附单次上传令牌与内容摘要，摘要由闸门按实际字节重算、与内核声明不符即不发）。
+ * V55 恢复第 8 项另加两种，都没有请求体：③ 看这台电脑传过哪些 `GET /v1/support/packages`；④ 删掉自己传的一份 `DELETE /v1/support/packages/<工单号>`。
  * 凭据是控制面签发的**只限支持服务**的短期凭据（受众 support、15 分钟；复核 S9B-03），由内核随请求交来，闸门核对形态与载荷里的受众后附上——
  * 通用席位令牌不发给支持服务；不跟随跳转；响应 ≤ 64 KiB；闸门不解析、不记录诊断包内容。
  */
@@ -13,6 +14,8 @@ import { transportFailureReason, type TransportCheck } from "./tls-policy.ts";
 
 export type SupportRelayRequest =
   | { step: "ticket"; credential: string }
+  | { step: "list"; credential: string }
+  | { step: "delete"; credential: string; ticket: string }
   | { step: "upload"; credential: string; ticket: string; upload_token: string; content_sha256: string; body_b64: string };
 export type SupportRelayResult = { ok: true; status: number; body: string } | { ok: false; reason: string };
 
@@ -37,8 +40,9 @@ function supportAudience(cred: string): boolean {
 export function supportRelayAllowed(r: unknown): string | null {
   const x = r as Record<string, unknown> | null;
   if (!x || typeof x !== "object") return "support_request_invalid";
-  if (x.step === "ticket") {
-    if (Object.keys(x).sort().join(",") !== "credential,step") return "support_request_invalid";
+  if (x.step === "ticket" || x.step === "list" || x.step === "delete") {
+    if (Object.keys(x).sort().join(",") !== (x.step === "delete" ? "credential,step,ticket" : "credential,step")) return "support_request_invalid";
+    if (x.step === "delete" && (typeof x.ticket !== "string" || !TICKET_RE.test(x.ticket))) return "support_ticket_invalid";
     if (typeof x.credential !== "string" || !CREDENTIAL_RE.test(x.credential)) return "support_credential_invalid";
     return supportAudience(x.credential) ? null : "support_credential_audience";
   }
@@ -77,6 +81,12 @@ export async function relaySupport(
   if (req.step === "ticket") {
     path = "/v1/support/tickets";
     init = { method: "POST", headers: { authorization: `Bearer ${req.credential}` } };
+  } else if (req.step === "list") {
+    path = "/v1/support/packages";
+    init = { method: "GET", headers: { authorization: `Bearer ${req.credential}` } };
+  } else if (req.step === "delete") {
+    path = `/v1/support/packages/${req.ticket}`;
+    init = { method: "DELETE", headers: { authorization: `Bearer ${req.credential}` } };
   } else {
     const body = Buffer.from(req.body_b64, "base64");
     // 规范 base64 + 字节摘要由闸门重算：与内核声明不一致即不发（防止 IPC 上被夹带别的字节）

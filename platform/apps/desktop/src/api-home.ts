@@ -20,7 +20,7 @@ export interface InboxDraft {
   saved_by_name: string | null;
 }
 export interface InboxDecide {
-  kind: "sign" | "returned" | "issues" | "procedural" | "library";
+  kind: "sign" | "returned" | "issues" | "procedural" | "library" | "isolation";
   matter_id: string;
   matter_title: string;
   artifact_version_id?: string;

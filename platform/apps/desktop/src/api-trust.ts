@@ -60,12 +60,14 @@ export interface UnlistedDevice {
 export const trustDevices = {
   ownPending: () => invoke<{ items: OwnDevice[] }>("devices.own_pending"),
   ownAnswer: (deviceId: string, answer: "mine" | "not_mine") => invoke<{ ok: true; sent: boolean; text: string | null }>("devices.own_answer", { device_id: deviceId, answer }),
-  unlisted: () => invoke<{ items: UnlistedDevice[] }>("devices.unlisted"),
+  unlisted: () => invoke<{ items: UnlistedDevice[]; conflicts: { key: string; text: string }[] }>("devices.unlisted"),
 };
 
 // ─── 风控确认 ───
 
-export type ConfirmAction = "delete" | "release_hold";
+export type ConfirmAction = "delete" | "release_hold" | "release_isolation";
+/** 本机动手前要看有没有确认的两种；撤销隔离确认后由云端直接生效。 */
+export type GateAction = Exclude<ConfirmAction, "release_isolation">;
 export interface Gate {
   ok: boolean;
   confirmed_by_name?: string;
@@ -74,6 +76,20 @@ export interface Gate {
 }
 /** matters.lifecycle 的 second_person。 */
 export type SecondPerson = { needed: false } | { needed: true; risk_names: string[]; delete: Gate; release_hold: Gate };
+/** 事项隔离：只有名单里的人可以接触。 */
+export interface IsolationView {
+  at: string;
+  set_by: string | null;
+  allowed: { user_id: string; name: string | null }[];
+  /** 在事项里、但不在名单上，还没移出 */
+  outside: { user_id: string; name: string | null }[];
+  /** 有人申请撤销并被确认过，但他不是负责人，不算数 */
+  bad_release: string | null;
+  is_owner: boolean;
+}
+export const matterIsolation = (matterId: string) => invoke<{ isolation: IsolationView | null }>("matters.isolation", { matter_id: matterId });
+/** 关 / 恢复这个事项的外部检索。pending：恢复要本所另一个人同意，此刻还关着。 */
+export const setSearchBlock = (matterId: string, blocked: boolean) => invoke<{ blocked: boolean; pending: boolean }>("matters.search_block", { matter_id: matterId, blocked });
 export interface Confirmation {
   id: string;
   action: ConfirmAction;
@@ -114,6 +130,8 @@ export interface GovernanceOverview {
   me_risk?: boolean;
   recipients?: { user_id: string; name: string }[];
   usage_stats?: boolean;
+  /** 本所规定新建事项一律为团队事项 */
+  team_matters_only?: boolean;
   retention_default_days?: number | null;
   offboard_pending?: { matter_id: string; title: string | null; user_id: string; name: string; at: string; reason: string; text: string }[];
   rekey_pending?: { matter_id: string; title: string | null; people: string[]; devices: number }[];

@@ -60,7 +60,8 @@ import {
   materialRemovalExportRows,
   type QuarantinedStorage,
 } from "./services/material-removal.ts";
-import { certInDirectory, directoryGated, directoryNewerThan, noteUnlistedDevice, wrappableDevices } from "./device-directory.ts";
+import { isDirectoryStamp } from "@zr-legal/firm-trust";
+import { certInDirectory, directoryGated, directoryNewerThan, noteDirectoryStamp, noteUnlistedDevice, ownStamp, wrappableDevices } from "./device-directory.ts";
 import { AUTH_COLUMNS, AUTH_RECORD_TABLE, applyCurrentAuthorization, authorizationExportRows, authorizationGoverned, importAuthorizationRows } from "./services/authorization-sync.ts";
 
 export interface SyncDeps {
@@ -506,6 +507,7 @@ export function syncExport(
           event_count: partRows.length,
           created_at: nowIso(),
           device_cert_json: deviceCertJson,
+          ...ownStamp(db, tenantId),
         },
         keyRows,
         rows: partRows,
@@ -642,7 +644,7 @@ function exportChainOnly(
   const keyRows = keyRowsNow;
   const segmentId = `seg_${keyctx.device.deviceId}_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
   const sealed = sealSegment({
-    header: { segment_id: segmentId, device_id: keyctx.device.deviceId, matter_id: matterId, from_lamport: head, to_lamport: head, key_epoch: o.epoch, event_count: rows.length, created_at: nowIso(), device_cert_json: o.certJson },
+    header: { segment_id: segmentId, device_id: keyctx.device.deviceId, matter_id: matterId, from_lamport: head, to_lamport: head, key_epoch: o.epoch, event_count: rows.length, created_at: nowIso(), device_cert_json: o.certJson, ...ownStamp(db, tenantId) },
     keyRows,
     rows,
     matterKey: o.matterKey,
@@ -1127,6 +1129,7 @@ export function preverifySegment(deps: SyncDeps, seg: SegmentFile): { ok: true; 
     noteUnlisted(deps, cert, "segment", h.matter_id);
     return { ok: false, outcome: "deferred" };
   }
+  if (isDirectoryStamp(h.directory)) noteDirectoryStamp(db, deps.tenantId, h.directory, h.device_id);
   return { ok: true, cert };
 }
 

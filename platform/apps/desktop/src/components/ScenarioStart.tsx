@@ -29,6 +29,9 @@ import { Modal } from "./Modal.tsx";
 import { useDismiss } from "./useDismiss.ts";
 import { scenarioChoice } from "./ModeSelector.tsx";
 import { launchRun, prepareStart, RunSheet, type PendingStart } from "./RunSheet.tsx";
+import { startExtras } from "../lib/pending-options.ts";
+import type { LengthTarget, ViewingRef } from "../api-matter-ask.ts";
+import { LengthPick } from "./LengthPick.tsx";
 import { StartHintBanner } from "./StartHint.tsx";
 import { BusyLabel, ListSkeleton } from "./Loading.tsx";
 import { startHintOf, type StartHint } from "../lib/start-block.ts";
@@ -44,6 +47,8 @@ import { QuickLine } from "./QuickLine.tsx";
 import { quickAsks, quickLead, servedDefault, sideMustPick, type Expect } from "../lib/quick-start.ts";
 import { invokeExpect } from "../api-home.ts";
 import { NO_CHOICE, type LearnedChoice } from "../lib/learned-page.ts";
+import { BATCH_CARD } from "../lib/batch-page.ts";
+import { matterTabPath } from "../lib/matter-tab.ts";
 import { NeedsLine } from "./NeedsLine.tsx";
 import { LearnedForRun } from "./LearnedForRun.tsx";
 import { PaceLine } from "./PaceLine.tsx";
@@ -75,10 +80,15 @@ interface Props {
   onMatterUpdated?: (m: Matter) => void;
   /** V55 R-29：按自己的或知识库里的方法发起；from 写明是谁的、以哪个内置方法为底。 */
   method?: { id: string; from: string };
+  /** V55 恢复第 3 项：从事项里说的——带上正在看的那一项，发起后留在这一页。 */
+  viewing?: ViewingRef | null;
+  onStarted?: (runId: string) => void;
 }
 
 
-export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged, onMatterUpdated, quick, method }: Props) {
+export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatter, documentsFor, documents: allDocs, policy, initialExtra, onImport, onClose, onDocsChanged, onMatterUpdated, quick, method, viewing, onStarted }: Props) {
+  // 目标篇幅（V55 恢复第 9 项）：写进任务，做完由内核按实际字数核对
+  const [length, setLength] = useState<LengthTarget | null>(null);
   const [line, setLine] = useState(!!quick);
   const [fast, setFast] = useState(false);
   const [learned, setLearned] = useState<LearnedChoice>(NO_CHOICE);
@@ -228,7 +238,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   const model = card.scenario === "a1.agent_task" ? (models?.selected ?? null) : null;
   // 从头写的我的方法没有业务线：不按诉讼或非诉提示
   const free = !!method && card.id.startsWith("my-");
-  const opts = useMemo(() => ({ ...(model ? { model } : {}), ...(card.skill ? { skill: card.skill } : {}), label: card.title, ...(card.skill ? { skillArgs: { ...skillArgsOf(card, values), ...docArgsFor(card, pickedNames ? pickedNames.split("\n") : []) } } : {}), ...(rules && !useRules ? { reviewRules: false } : {}), ...primaryOpt(primaryOutputOf(card, values)), ...(fast ? { fast: true } : {}), ...(card.scenario === "a1.agent_task" ? { learned } : {}), ...(method ? { methodId: method.id } : {}) }), [card, values, rules, useRules, pickedNames, model, fast, learned, method?.id]);
+  const opts = useMemo(() => ({ ...(model ? { model } : {}), ...(card.skill ? { skill: card.skill } : {}), label: card.title, ...(card.skill ? { skillArgs: { ...skillArgsOf(card, values), ...docArgsFor(card, pickedNames ? pickedNames.split("\n") : []) } } : {}), ...(rules && !useRules ? { reviewRules: false } : {}), ...primaryOpt(primaryOutputOf(card, values)), ...(fast ? { fast: true } : {}), ...(card.scenario === "a1.agent_task" ? { learned } : {}), ...(method ? { methodId: method.id } : {}), ...(card.scenario === "a1.agent_task" ? startExtras({ viewing: viewing ?? null, length, ...(onStarted ? { stay: onStarted } : {}) }) : {}) }), [card, values, rules, useRules, pickedNames, model, fast, learned, method?.id, viewing?.kind, viewing?.id, length, onStarted]);
 
   // 疑似姓名核对之后重新估价
   const [reestimateTick, setReestimateTick] = useState(0);
@@ -900,6 +910,14 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
 
   const carry = isAgent && matter ? (
     <>
+      {card.id === BATCH_CARD && (
+        <p className="lk-hint">
+          有好几份生效文书？
+          <button type="button" className="btn-link" onClick={() => (onClose(), nav(matterTabPath(matter.matter_id, "batch", "new")))}>
+            批量出申请书
+          </button>
+        </p>
+      )}
       <NeedsLine matterId={matter.matter_id} skill={card.skill} />
       <LearnedForRun matterId={matter.matter_id} skill={card.skill ?? null} output={primaryOutputOf(card, values) ?? null} goal={goal} value={learned} onChange={setLearned} />
     </>
@@ -1009,6 +1027,7 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
 
         {carry}
         {isAgent && <PaceLine fast={fast} onFast={setFast} expect={expect} />}
+        {isAgent && <LengthPick value={length} onChange={setLength} />}
 
         {confirmedFacts === 0 && (
           <p className="banner banner-orange">这个事项还没有确认过的事实：AI 会先用材料载明的事实做矩阵（标【未确认】，评估写“初步判断”）。到事项页“事实”里逐条确认后再做，结论更可靠。</p>

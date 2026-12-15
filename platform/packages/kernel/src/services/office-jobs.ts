@@ -160,6 +160,27 @@ export function pptxText(buf: Buffer): string {
   return out.join("\n");
 }
 
+/**
+ * Word、Excel、PPT 文件里正文以外的文字：页眉页脚、批注、脚注尾注、文本框、工作表名、单元格批注、图表、文件属性。
+ * 附件是原件发出去的，正文抽取不取的地方也得核对（V55 工作包 T：这些地方写着当事人名字的，原先一份也拦不住）。
+ * 同一段里拆成几块的文字连起来，其余标记处断行。
+ */
+export function ooxmlSideText(buf: Buffer): string {
+  const out: string[] = [];
+  for (const e of listEntries(buf)) {
+    if (!/\.(?:xml|rels)$/i.test(e.name) || /(?:^|\/)(?:styles|theme\d*|fontTable|settings|webSettings|numbering|\[Content_Types\])\.xml$|\/theme\//i.test(e.name)) continue;
+    const xml = readEntryText(buf, e.name) ?? "";
+    // 工作表名、图形的替代文字、超链接地址写在属性里
+    for (const m of xml.matchAll(/<(?:sheet|[a-z]+:docPr|[a-z]+:cNvPr|Relationship)\b[^>]*>/g)) for (const a of m[0].matchAll(/\s(?:name|descr|title|Target)="([^"]*)"/g)) out.push(a[1]!);
+    if (/^xl\/worksheets\/sheet\d+\.xml$/.test(e.name)) {
+      for (const m of xml.matchAll(/<(?:odd|even|first)(?:Header|Footer)>([^<]*)</g)) out.push(m[1]!); // 单元格另按表格取，这里只补打印的页眉页脚
+      continue;
+    }
+    out.push(xml.replace(/<\/(?:[a-z0-9]+:)?(?:p|si|comment|title|creator|subject|keywords|description)>/gi, "\n").replace(/<(?:[a-z0-9]+:)?(?:br|tab|cr)\b[^>]*>/g, " ").replace(/<\/(?:[a-z0-9]+:)?(?:t|r|rPr|pPr|text|instrText|delText)>|<(?:[a-z0-9]+:)?(?:t|r|rPr|text|instrText|delText)(?:\s[^>]*)?>/g, "").replace(/<[^>]*>/g, "\n"));
+  }
+  return out.join("\n").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&").replace(/\n{2,}/g, "\n");
+}
+
 const TITLE_MAX = 40;
 export function officeTitleOf(prompt: string): string {
   const t = prompt.replace(/\s+/g, " ").trim();
@@ -350,12 +371,15 @@ export class OfficeJobs {
         if (!text.trim()) throw new DomainError("office_attachment", `“${name}”里一个字也没认出来，里面有没有当事人信息核对不了，没有附上`, 422, { reason: "no_text" });
       } else {
         text = ext === "pptx" ? pptxText(bytes) : parseDocument(name, "", bytes).text;
+        if (ext === "docx" || ext === "pptx" || ext === "xlsx") text += `\n${ooxmlSideText(bytes)}`;
         if (ext === "docx" || ext === "pptx" || ext === "xlsx") unchecked.images = listEntries(bytes).filter((e) => /(?:^|\/)media\/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|webp)$/i.test(e.name)).length;
       }
     } catch (e) {
       if (e instanceof DomainError) throw e;
       throw new DomainError("office_attachment", `“${name}”打不开（文件可能已损坏或加密），没有附上`, 422, { reason: "unreadable" });
     }
+    // 文件名随附件一起发出，也要核对
+    this.screen(name.replace(/\.[^.]+$/, ""), tid, uid, `附件“${name}”的文件名`);
     this.screen(text, tid, uid, `附件“${name}”`);
     const sha = createHash("sha256").update(bytes).digest("hex");
     const id = `ofs_${randomBytes(12).toString("hex")}`;

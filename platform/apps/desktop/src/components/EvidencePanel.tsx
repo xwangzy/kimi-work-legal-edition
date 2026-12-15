@@ -2,6 +2,7 @@
  * 分析台 · 证据与质证（V55 04 §3.4“证据”）：每份材料一行——谁提交的、要证明什么、证据属性；对方提交的逐份写真实性、合法性、关联性、证明目的四项意见。
  * AI 读材料时填的标“AI 列的”，保存过就是律师自己的。没有“四项都认可”这样的一次全选。
  */
+import { aiStopped } from "../lib/ai-block.ts";
 import { useEffect, useState } from "react";
 import { analysis, type Cross, type CrossChoice, type EvidenceRow, type Party } from "../api-analysis.ts";
 import { ATTR_LABEL, CROSS_KEYS, CROSS_LABEL, crossLine, inFilter, needsCross, PARTY_LABEL, purposeText, type EvidenceFilter } from "../lib/analysis-page.ts";
@@ -95,7 +96,7 @@ function Row({ e, desk, open, onToggle }: { e: EvidenceRow; desk: Desk; open: bo
           </p>
         </div>
         <div className="cw-act">
-          {!locked && !reading && !noText && !e.digest && !view.ai_block && (
+          {!locked && !reading && !noText && !e.digest && !aiStopped(view.ai_block) && (
             <button type="button" className="btn-link" disabled={busy} onClick={() => void desk.run(() => analysis.read(desk.matterId, [id]))}>
               {failed ? "再读一次" : "让 AI 读"}
             </button>

@@ -125,7 +125,7 @@ test("常设期限要写起算依据；载明期限只登记；放宽单人对�
   const r = await k.inv("services.set", { matter_id: mid, doc_type: "judgment", served_on: plus(-1), served_to: "当事人本人", served_how: "邮寄送达" });
   const deps = (k.kernel as any).workDeps("ten_deadline-firm");
   const me = k.kernel.identity.userId;
-  assert.equal(board(deps, mid, me, { writers: [me, SECOND], team: true, relaxed: true }).deadlines.find((d) => d.rule_kind === "appeal_judgment")!.confirm_state, "pending");
+  assert.equal(board(deps, mid, me, { writers: [me, SECOND], team: true, relaxed: () => true }).deadlines.find((d) => d.rule_kind === "appeal_judgment")!.confirm_state, "pending");
   const x = await k.inv("deadlines.export", { matter_id: mid });
   const rows = readCreatedXlsx(Buffer.from(x.data_base64, "base64"))![0]!.rows;
   assert.equal(rows.length, 4);

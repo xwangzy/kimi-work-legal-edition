@@ -569,3 +569,14 @@ export function recordChargeText(r: NonNullable<QuotaStatus["own_recent"]>[numbe
   const v = r.unit === "cny" ? (typeof r.charge_ratio === "number" ? `占本人额度 ${fmtPct(r.charge_ratio)}` : "已计入") : `${fmtCount(r.charge)} token`;
   return r.estimated ? `${v}（估算）` : v;
 }
+
+/** 任务页：因系统原因没做完时，这一次用掉的额度怎么处理了（R-40）。没有申报过的返回 null，不写。 */
+export function refundLine(r: { state: "sending" | "done" | "pending" | "rejected" | "none"; share: number | null } | null | undefined): string | null {
+  if (!r) return null;
+  const pct = r.share === null ? "" : r.share < 0.001 ? "（不到每席额度的 0.1%）" : `（每席额度的 ${(r.share * 100).toFixed(1)}%）`;
+  if (r.state === "done") return `这次没做完是系统的原因，用掉的额度已经返还${pct}。`;
+  if (r.state === "pending") return "这次没做完是系统的原因，已申请返还用掉的额度，等客服核对。";
+  if (r.state === "sending") return "这次没做完是系统的原因，用掉的额度会自动申请返还，联网后送出。";
+  if (r.state === "rejected") return "返还申请没有通过，原因在首页的提醒里。";
+  return "这次没有扣额度，不用返还。";
+}

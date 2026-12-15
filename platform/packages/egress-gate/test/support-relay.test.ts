@@ -52,6 +52,19 @@ test("固定路径与请求头：附内核交来的支持凭据、上传带单�
   assert.ok(Buffer.from(seen[1]!.init.body as Uint8Array).equals(body));
 });
 
+test("V55 恢复第 8 项：看自己传过哪些、删掉一份——只拼固定路径，不带请求体；多余字段、坏工单号、通用凭据都不发", async () => {
+  const seen: { url: string; init: RequestInit }[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => (seen.push({ url, init }), new Response("{}", { status: 200 }))) as unknown as typeof fetch;
+  const o = { baseUrl: "https://support.example-zr.cn", fetchImpl };
+  assert.equal((await relaySupport({ step: "list", credential }, o)).ok, true);
+  assert.equal((await relaySupport({ step: "delete", credential, ticket: "SUP-AB12-CD34" }, o)).ok, true);
+  assert.deepEqual(seen.map((x) => [x.init.method, x.url, x.init.body]), [["GET", "https://support.example-zr.cn/v1/support/packages", undefined], ["DELETE", "https://support.example-zr.cn/v1/support/packages/SUP-AB12-CD34", undefined]]);
+  assert.equal(supportRelayAllowed({ step: "list", credential, ticket: "SUP-AB12-CD34" }), "support_request_invalid");
+  assert.equal(supportRelayAllowed({ step: "delete", credential }), "support_request_invalid");
+  assert.equal(supportRelayAllowed({ step: "delete", credential, ticket: "../ops/packages" }), "support_ticket_invalid");
+  assert.equal(supportRelayAllowed({ step: "delete", credential: "x", ticket: "SUP-AB12-CD34" }), "support_credential_invalid");
+});
+
 test("摘要由闸门重算：与内核声明不符、非规范 base64 不发；未配置、传输策略不合格不发；响应过大拒收", async () => {
   let calls = 0;
   const fetchImpl = (async () => {

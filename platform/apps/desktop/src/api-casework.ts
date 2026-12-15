@@ -242,6 +242,8 @@ export interface BoardView {
   deadlines: DeadlineRow[];
   to_check: string[];
   second_person: boolean;
+  /** 本所允许一个人确认普通关键期限的几类事项 */
+  relaxed: ("litigation" | "arbitration" | "labor")[];
   todos: TodoRow[];
   today: string;
   me: string;

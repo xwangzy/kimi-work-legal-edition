@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { nav } from "../App.tsx";
 import { api, KernelError, matterMembers, type MaterialFile, type RelayStatus } from "../api.ts";
 import { stageImportView, takeStagedImport } from "../lib/word-offer.ts";
+import { AiBlockLine } from "../components/AiBlockLine.tsx";
+import { aiStopped, type AiBlock } from "../lib/ai-block.ts";
 import { docApi, wordImport, type DiffView, type DocPage as Page, type DocOp, type DocRequest, type DocStatus, type ImportView } from "../api-doc.ts";
 import { learnedApi } from "../api-learned.ts";
 import { scopeText } from "../lib/learned-page.ts";
@@ -19,6 +21,10 @@ import { DocSide, type SideActs, type SideTab } from "../components/DocSide.tsx"
 import { Icon } from "../components/Icons.tsx";
 import { LoadError, WaitBlock } from "../components/Loading.tsx";
 import { Modal } from "../components/Modal.tsx";
+import type { LengthTarget } from "../api-matter-ask.ts";
+import { lengthText, overText } from "../lib/length-target.ts";
+import { DictateButton } from "../components/Dictate.tsx";
+import { LengthPick } from "../components/LengthPick.tsx";
 import { Select } from "../components/Select.tsx";
 import { acceptedText, ago, blocksLabel, diffSummary, editBlock, holesOf, isVisible, nextAfter, othersIn, pasteOps, pendingList, PASTE_MAX, rangeKeys, runBlocked, runningText, runResult, shareBlocks, sourcesOf, splitOps, syncText, trackRun, type DocTarget, type RunBatch, type SourceItem } from "../lib/doc-page.ts";
 import { restoredPlain, restoreTokens } from "../lib/tokens.ts";
@@ -691,7 +697,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     if (no) return say(no, { bad: true });
     await write((q) => docApi.run(q.artifact_version_id, ids));
   };
-  const submit = async (words: string, by: string, ai: boolean): Promise<boolean> => {
+  const submit = async (words: string, by: string, ai: boolean, length: LengthTarget | null): Promise<boolean> => {
     const p = pageRef.current;
     if (!p || !words || busy) return false;
     const no = ai ? runBlocked(chips, p) : null;
@@ -704,7 +710,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     });
     if (ok) {
       setQuote(null);
-      if (ai) await write((q) => docApi.run(q.artifact_version_id, [rid]));
+      if (ai) await write((q) => docApi.run(q.artifact_version_id, [rid], length));
       else pick(`r:${rid}`);
     }
     setBusy("");
@@ -887,7 +893,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
 
   const title = page.filename.replace(/\.docx$/i, "");
   const signedNow = ["approved", "issued"].includes(page.status);
-  const state = [`第 ${page.version} 版`, page.status === "approved" ? "已签发" : page.status === "issued" ? "已发出" : page.status === "pending_review" ? "待复核" : "草稿", !page.can_write ? null : saving === "wait" || saving === "saving" ? "保存中" : saving === "bad" ? "有一段没存上" : page.dirty ? "已保存，还没成为新版本" : "已保存", syncText({ team: page.team, held: page.held, blocked: !!relay?.blocked, pending: relay?.pending_upload ?? 0, at: relay?.push_last_ok_at ?? null })].filter(Boolean).join(" · ");
+  const state = [`第 ${page.version} 版`, lengthText(page.length, { short: true }), page.status === "approved" ? "已签发" : page.status === "issued" ? "已发出" : page.status === "pending_review" ? "待复核" : "草稿", !page.can_write ? null : saving === "wait" || saving === "saving" ? "保存中" : saving === "bad" ? "有一段没存上" : page.dirty ? "已保存，还没成为新版本" : "已保存", syncText({ team: page.team, held: page.held, blocked: !!relay?.blocked, pending: relay?.pending_upload ?? 0, at: relay?.push_last_ok_at ?? null })].filter(Boolean).join(" · ");
   const newest = page.versions.find((v) => v.artifact_version_id === page.latest_artifact_version_id);
   const old = !page.editable && newest && newest.artifact_version_id !== page.artifact_version_id;
   const nameOf = (u: string): string => (u === page.me ? "我" : (page.names[u] ?? "同事"));
@@ -926,12 +932,13 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     const who = [...new Set(page.concurrent.map((c) => c.by))].filter((u) => u !== page.me).map(nameOf).join("、");
     notes.push({ key: "two", tone: "warn", text: page.concurrent.some((c) => c.by === page.me) || page.created_by === page.me ? (who ? `你和${who}各改出了一个版本。` : "同一版上改出了两个版本。") : `${nameOf(page.created_by)}和${who || "你"}各改出了一个版本。`, acts: page.can_write ? link("并排比较", () => void commit().then((r) => r && replaceHash(`/doc/${r.id}?merge=1`))) : undefined });
   }
+  if (overText(page.length)) notes.push({ key: "length", tone: "warn", text: `这一稿${overText(page.length)}。` });
   if (page.returned) notes.push({ key: "back", tone: "warn", text: `${page.returned.name}退回：${page.returned.note || "没有写理由"}${/[。！？]$/.test(page.returned.note ?? "") ? "" : "。"}` });
   if (signedNow) notes.push({ key: "signed", tone: "", text: `这一版已${page.signed ? `由${page.signed.name}` : ""}签发。继续修改会产生新版本，需要重新签发。` });
   if (page.held) notes.push({ key: "held", tone: "", text: "这是外部回稿，只在你这台电脑上，同事还看不到。", acts: page.can_write && page.team ? link("给同事看", () => void act(async (p) => (await wordImport.share(p.artifact_version_id), null)).then((ok) => ok && say("已经给同事看了，随事项同步。"))) : undefined });
   if (peers.length > 0) notes.push({ key: "peer", tone: "", text: `${peers.map((e) => `${e.name}正在改（${ago(e.at) === "刚刚" ? "" : "约 "}${ago(e.at)}）`).join("，")}。可能有延迟，等他保存后再改，可以少一次合并。` });
   if (holes.open > 0 && !old && page.can_write && !signedNow) notes.push({ key: "open", tone: "warn", text: `还有 ${holes.open} 处没定怎么回应，定完才能签发。`, acts: [link("看第一处", () => goto(holes.firstOpen, false)), link("去定", () => void leaveTo(`/matter/${page.matter_id}/issues`))] });
-  if (holes.decided > 0 && canEdit && !running) notes.push({ key: "write", tone: "", text: `有 ${holes.decided} 处已经定了，还没写进稿子。`, acts: page.ai_block ? undefined : link("按已定的写出来", () => void write((p) => docApi.writeDecided(p.artifact_version_id))) });
+  if (holes.decided > 0 && canEdit && !running) notes.push({ key: "write", tone: "", text: `有 ${holes.decided} 处已经定了，还没写进稿子。`, acts: aiStopped(page.ai_block) ? undefined : link("按已定的写出来", () => void write((p) => docApi.writeDecided(p.artifact_version_id))) });
 
   const sub = target.merge ? "merge" : importing ? "import" : compare ? "compare" : "";
   const blocked = chips.length > 0 ? runBlocked(chips, page) : null;
@@ -1068,6 +1075,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
               quote={quote}
               blocked={blocked}
               aiBlock={page.ai_block}
+              matterId={page.matter_id}
               people={people}
               busy={!!busy}
               queueing={!!running}
@@ -1125,15 +1133,16 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
 }
 
 /** 底部唯一的输入框：对着选中的段（或整份稿子）说意见。 */
-function Say(p: { label: string | null; quote: string | null; blocked: string | null; aiBlock: string | null; people: { value: string; label: string }[]; busy: boolean; queueing: boolean; onClear: () => void; onSend: (words: string, by: string, ai: boolean) => Promise<boolean> }): ReactNode {
+function Say(p: { label: string | null; quote: string | null; blocked: string | null; aiBlock: AiBlock | null; matterId: string; people: { value: string; label: string }[]; busy: boolean; queueing: boolean; onClear: () => void; onSend: (words: string, by: string, ai: boolean, length: LengthTarget | null) => Promise<boolean> }): ReactNode {
   const [text, setText] = useState("");
   const [by, setBy] = useState("");
+  const [length, setLength] = useState<LengthTarget | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const canAi = !p.aiBlock && !by;
+  const canAi = !aiStopped(p.aiBlock) && !by;
   const words = text.trim();
   const send = async (ai: boolean): Promise<void> => {
     if (!words || p.busy) return;
-    if (!(await p.onSend(words, by, ai))) return;
+    if (!(await p.onSend(words, by, ai, length))) return;
     setText("");
     setBy("");
   };
@@ -1172,7 +1181,9 @@ function Say(p: { label: string | null; quote: string | null; blocked: string | 
         }}
       />
       <div className="doc-say-acts">
-        {p.aiBlock && <span className="doc-sub">{p.aiBlock}</span>}
+        {p.aiBlock && <span className="doc-sub"><AiBlockLine block={p.aiBlock} matterId={p.matterId} /></span>}
+        <DictateButton target={ref} />
+        {canAi && <LengthPick compact keep value={length} onChange={setLength} />}
         {p.people.length > 0 && <Select value={by} options={[{ value: "", label: "我提的" }, ...p.people]} aria-label="提出人" className="doc-say-who" onChange={setBy} />}
         {canAi && (
           <button type="button" className="btn-ghost btn-sm" disabled={!words || p.busy} onClick={() => void send(false)}>

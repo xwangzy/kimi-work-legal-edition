@@ -123,7 +123,7 @@ test("内核接口：经闸门令牌化后发出、回来还原真名；四项�
   // 四项依据未齐：不发出
   const { matter: m2 } = await tk.inv("matters.create", { title: "预填测试 依据未齐", stance: "原告", consent_status: "pending", model_endpoint: "standard" });
   const d2 = await importText(tk.inv, m2.matter_id, "起诉状.txt", COMPLAINT);
-  await assert.rejects(tk.inv("cards.prefill", { matter_id: m2.matter_id, card_title: "起诉状起草", fields: FIELDS, document_version_ids: [d2.document_version_id] }), /没有预填：四项依据/);
+  await assert.rejects(tk.inv("cards.prefill", { matter_id: m2.matter_id, card_title: "起诉状起草", fields: FIELDS, document_version_ids: [d2.document_version_id] }), /没有预填：还没有记录 AI 使用依据/);
 });
 
 test("去哪个法院、按什么管辖不预填（12-09 真实预填：合同争议条款被填成“乙方住所地人民法院”“协议管辖”，本案却是专属管辖）", () => {

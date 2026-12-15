@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { api } from "../api.ts";
 import { casework, type CheckedRow, type CheckFinding, type ConfirmRow, type QuoteLine, type SignoffView } from "../api-casework.ts";
 import { nav } from "../App.tsx";
+import { ArchivePanel } from "../components/ArchiveCopy.tsx";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { BusyLabel, ListSkeleton, LoadError } from "../components/Loading.tsx";
 import { Modal } from "../components/Modal.tsx";
@@ -40,6 +41,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
   const [returning, setReturning] = useState(false);
   const [returnText, setReturnText] = useState("");
   const [ack, setAck] = useState(false);
+  const [justSigned, setJustSigned] = useState(false);
   const [assignee, setAssignee] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -171,6 +173,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
         // 个人事项没有“送签发”这一步：签的人就是本人，登记送签和签发连着做
         if (draft) await api.submitReview(artifactId);
         await api.approve(artifactId, { decision: "approved", expected_sha256: view.sha256, checklist: sc.checklist(ack) });
+        setJustSigned(true);
         notifyDataChanged();
         await load();
       } catch (e) {
@@ -442,6 +445,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
             {flow?.approved_by ? `${personName(flow.approved_by)}已签发（${fmtWhen(flow.approved_at ?? "")}）` : data.approved_by ? `${data.approved_by.name ?? "你"}已签发（${fmtWhen(data.approved_by.at ?? "")}）` : "已签发"}。要发给对方或客户的，从“导出对外版”导出；之后再改会生成新的一版，要重新签发。
           </div>
         )}
+        {signed && <ArchivePanel key={artifactId} artifactId={artifactId} canWrite={!viewOnly} justSigned={justSigned} />}
         {returned && (
           <div className="banner banner-orange">
             {byMe ? `你已退回给${personName(flow!.submitted_by)}` : `${personName(flow!.returned_by)}退回了`}（{fmtWhen(flow!.returned_at ?? "")}）{flow!.return_note ? `：${flow!.return_note}` : ""}

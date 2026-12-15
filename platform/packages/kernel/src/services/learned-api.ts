@@ -64,7 +64,7 @@ const POINT_SYSTEM = [
 ].join("\n");
 
 export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handler>; hooks: { snapshot: (p: any, id: Identity, c: RunContext) => LearnedSnapshot; onStarted: (id: Identity, runId: string, matterId: string, s: LearnedSnapshot) => void; onOwnEdits: (id: Identity, artId: string, pairs: readonly EditPair[]) => HarvestResult; baseOf: (id: Identity, methodId: string) => string | null } } {
-  const isMember = (id: Identity, matterId: string): boolean => !!d.depsOf(id).db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, id.userId]);
+  const isMember = (id: Identity, matterId: string): boolean => !!d.depsOf(id).db.get(`SELECT 1 AS x FROM open_matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, id.userId]);
   /** 条目里后来认出了来源事项的当事人（保存之后才登记的）：列给本人改。 */
   const sourceNames = (id: Identity, it: LearnedItem): string[] => {
     if (!it.source_matter_id || it.tier === "format") return [];

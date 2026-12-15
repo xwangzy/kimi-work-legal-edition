@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { toolAddress } from "../../../packages/kernel/src/services/escrow-tool-host.ts";
 import type { Confirmation, GovernanceNotice, SecondPerson } from "../src/api-trust.ts";
-import { auditRange, codeLeft, daysText, EMPTY_TRUST, escrowHomeLine, escrowView, gateView, governanceFresh, isEscrowNotReady, latestOf, matterCall, retentionOptions, trustMust, trustQuiet } from "../src/lib/trust.ts";
+import { auditRange, codeLeft, daysText, EMPTY_TRUST, escrowHomeLine, escrowView, gateView, governanceFresh, isEscrowNotReady, isolationLines, latestOf, matterCall, retentionOptions, trustMust, trustQuiet } from "../src/lib/trust.ts";
 
 const require = createRequire(import.meta.url);
 const win = require("../electron/escrow-window.cjs");
@@ -155,4 +155,16 @@ test("接线：建团队事项三处被拒都给去处理的入口；删除与�
   assert.match(read("../src/components/SecondPerson.tsx"), /disabled=\{busy \|\| !checked\} onClick=\{\(\) => void decide\("confirm"\)\}/);
   const { SAVE_METHODS } = require("../electron/file-dialogs.cjs");
   assert.equal(SAVE_METHODS.get("governance.audit_export"), "save_path");
+});
+
+test("隔离说明：写清谁能接触、谁要移出；已申请撤销就不再给按钮；非负责人只看说明", () => {
+  const v = { at: "2026-12-15T02:00:00Z", set_by: "丁律师", allowed: [{ user_id: "a", name: "甲律师" }, { user_id: "b", name: "乙律师" }], outside: [{ user_id: "c", name: "丙律师" }], bad_release: null, is_owner: true };
+  const own = isolationLines(v, null);
+  assert.match(own.main, /丁律师.*只有甲律师、乙律师可以接触/);
+  assert.equal(own.outside, "丙律师还在事项里但不在名单上，请移出。");
+  assert.equal(own.ask, true);
+  const asked = isolationLines(v, conf({ action: "release_isolation" }));
+  assert.deepEqual([asked.ask, /等风控确认/.test(asked.release)], [false, true]);
+  assert.deepEqual([isolationLines({ ...v, is_owner: false }, null).ask, /要由负责人移出/.test(isolationLines({ ...v, is_owner: false }, null).outside)], [false, true]);
+  assert.match(isolationLines({ ...v, bad_release: "甲律师" }, null).release, /不算数/);
 });

@@ -1,4 +1,6 @@
 /** 成果页、Word 导回、两版合并的接口（V55 B1a、C2、C4）。返回形状以内核 doc-page-api.ts、word-import-api.ts 为准。 */
+import type { LengthTarget, VersionLength } from "./api-matter-ask.ts";
+import type { AiBlock } from "./lib/ai-block.ts";
 import { fileToBase64, invoke, isPicked, KernelError, type MaterialFile } from "./api.ts";
 
 export type Origin = "self" | "member" | "ai" | "external";
@@ -90,6 +92,10 @@ export interface DocVersion {
   unadopted: boolean;
   how: string | null;
   imported: string | null;
+  /** 正文字数（不是 Word 数不出来时为 null）、比上一版的差、定过的篇幅核对 */
+  chars: number | null;
+  delta: number | null;
+  length: VersionLength["check"];
 }
 export interface DocPage {
   artifact_version_id: string;
@@ -98,6 +104,7 @@ export interface DocPage {
   running: DocRunning | null;
   saved_at: string;
   version: number;
+  length: VersionLength | null;
   latest_artifact_version_id: string;
   editable: boolean;
   concurrent: { artifact_version_id: string; version: number; by: string; at: string }[];
@@ -121,7 +128,7 @@ export interface DocPage {
   created_by: string;
   can_write: boolean;
   read_only: string | null;
-  ai_block: string | null;
+  ai_block: AiBlock | null;
   matter_title: string;
   team: boolean;
   closed: boolean;
@@ -243,7 +250,7 @@ export const docApi = {
   addRequest: (id: string, r: { blocks: string[]; text: string; quote?: string; raised_by?: string }) => invoke<{ request_id: string; requests: DocRequest[] }>("requests.add", { ...A(id), ...r }),
   setRequest: (id: string, request_id: string, status: "open" | "done" | "declined", note?: string) => invoke<{ requests: DocRequest[] }>("requests.set_status", { ...A(id), request_id, status, ...(note ? { note } : {}) }),
   adopt: (id: string, request_ids: string[], accept: boolean) => invoke<{ requests: DocRequest[] }>("requests.adopt", { ...A(id), request_ids, accept }),
-  run: (id: string, request_ids: string[]) => invoke<{ running: DocRunning }>("requests.run", { ...A(id), request_ids }),
+  run: (id: string, request_ids: string[], length?: LengthTarget | null) => invoke<{ running: DocRunning }>("requests.run", { ...A(id), request_ids, ...(length ? { length_target: length } : {}) }),
   stop: (id: string) => invoke<{ stopped: boolean }>("requests.stop", A(id)),
   /** 撤下还没轮到的一条意见（正在改的只能停整个任务） */
   unqueue: (id: string, request_id: string) => invoke<{ removed: boolean }>("requests.unqueue", { ...A(id), request_id }),

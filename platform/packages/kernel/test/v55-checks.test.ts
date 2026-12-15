@@ -1,8 +1,8 @@
 /** V55 交付前检查的确定性规则（纯函数）。案情与名称虚构。 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { admissionWords, docTypeOf, exportChecks, externalFilename, limitationWarning, quantitiesOf, runDeliveryChecks, type CheckBlock } from "../src/services/delivery-checks.ts";
-import { applyMarksToSections, placeholderOf } from "../src/services/issues.ts";
+import { admissionWords, docTypeOf, exportChecks, externalFilename, limitationWarning, quantitiesOf, runDeliveryChecks, scopeQuantitiesOf, type CheckBlock } from "../src/services/delivery-checks.ts";
+import { applyMarksToSections, placeholderOf, trackOf } from "../src/services/issues.ts";
 import type { IssueView } from "../src/services/matter-record.ts";
 
 const issue = (order: number, o: Partial<IssueView> = {}): IssueView => ({ issue_id: `i${order}`, type: "opponent", order, text: `主张${order}`, proc_key: null, quote: null, document_version_id: null, last_point: null, reason: null, ai: true, advice: null, evidence: [], track: null, told_by: null, author: "u", at: "", choice: "undecided", scope: null, decision_reason: null, decided_by: null, decided_at: null, ...o });
@@ -11,6 +11,28 @@ const block = (key: string, text: string, issues: string[] | null = null, inferr
 test("承认类用词：否定的、写对方承认的不算；我方自己的算", () => {
   for (const t of ["对合同签订的事实无异议。", "被告对此予以认可。", "该事实属实。", "确认尚欠货款200万元。", "对真实性不持异议。", "双方对此无争议。"]) assert.ok(admissionWords(t, ["被告"]).length > 0, t);
   for (const t of ["被告不予认可。", "对该主张不认可。", "并非属实。", "从未承认欠款。", "原告已自认收到该款。", "原告在庭审中承认货物存在瑕疵。", "合同约定了付款期限。"]) assert.equal(admissionWords(t, ["被告"]).length, 0, t);
+});
+
+test("承认类用词：仲裁里我方叫“被申请人”、“确认收到”“没有意见”“不否认”都拦；转述、假设、请求法院确认不拦", () => {
+  const arb = ["被申请人", "答辩人"];
+  for (const t of ["被申请人认可双方存在劳动关系。", "被申请人确认未缴纳社会保险。"]) assert.ok(admissionWords(t, arb).length > 0, t);
+  assert.equal(admissionWords("申请人认可其未请假。", arb).length, 0);
+  assert.equal(admissionWords("被上诉人认可延误由其造成。", ["上诉人"]).length, 0);
+  for (const t of ["答辩人确认收到该款。", "被告对此没有意见。", "被告对签名不否认。", "对该事实双方没有争议。", "被告同意原告的上述主张。", "原告主张被告逾期，该情况属实。"]) assert.ok(admissionWords(t, ["被告", "答辩人"]).length > 0, t);
+  for (const t of ["是否属实应由原告举证。", "若原告所述属实，其应持有原件。", "原告称被告已认可欠款，没有依据。", "请求法院对该事实予以确认。", "该行为不构成被告的自认。", "该单据未经被告确认。", "原告对付款记录无异议。", "被告不同意原告的主张。", "请求确认合同无效。"]) assert.equal(admissionWords(t, ["被告", "答辩人"]).length, 0, t);
+});
+
+test("部分承认：汉字与大写金额、百分之几、外币、没写“元”的万元、以年和小时计的期间都比得到；合同约定的数与指明文件的日期不算", () => {
+  const norms = (t: string) => scopeQuantitiesOf(t).map((q) => q.norm);
+  assert.deepEqual(norms("壹佰捌拾万元整"), ["1800000元"]);
+  assert.deepEqual([norms("一百八十万元"), norms("180万")], [["1800000元"], ["1800000元"]]);
+  assert.deepEqual([norms("百分之八十五"), norms("日万分之五"), norms("8万美元"), norms("十五天"), norms("15日"), norms("3年"), norms("第2份")], [["85%"], ["5‱"], ["80000美元"], ["15天"], ["15天"], ["3年"], []]);
+  const run = (scope: string, text: string) => runDeliveryChecks({ docType: "answer", refsKnown: true, ourRoles: ["被告"], blocks: [block("b", text, ["i1"])], issues: [issue(1, { choice: "partial", scope })] }).length;
+  assert.equal(run("只承认收到设备12台", "被告对收到二十台设备无异议。"), 1);
+  assert.equal(run("只承认收到设备12台", "原告主张20台，被告无异议。"), 1);
+  assert.equal(run("只承认收到设备12台", "原告主张20台，被告仅认可收到12台。"), 0);
+  assert.equal(run("只承认尚欠200万元", "依2023年9月5日签订的采购合同，被告认可尚欠贰佰万元。"), 0);
+  assert.equal(run("承认2024年3月12日签收", "被告认可于2024年3月12日、5月6日签收。"), 1);
 });
 
 test("数额、日期归一：万元与元、不同日期写法能对上", () => {
@@ -80,4 +102,9 @@ test("质证意见：哪份证据缺哪一项", () => {
   const b = (k: string, section: string, text: string): CheckBlock => ({ ...block(k, text), section });
   const r = runDeliveryChecks({ docType: "cross_exam", refsKnown: false, issues: [], blocks: [b("1", "证据一：对账单", "真实性、合法性认可，关联性不认可，不能证明其证明目的。"), b("2", "证据二：送货单", "对真实性不认可。")] });
   assert.deepEqual(r.map((x) => x.title), ["证据二：送货单：没有合法性、关联性、证明目的的意见"]);
+});
+
+test("按文书名称判程序：名称里带“仲裁”但在法院的，按诉讼列程序性事项", () => {
+  for (const t of ["仲裁答辩书", "劳动争议仲裁答辩书", "仲裁代理词"]) assert.equal(trackOf(t), "arbitration", t);
+  for (const t of ["民事答辩状", "民事答辩状（不服劳动仲裁裁决）", "答辩意见（申请撤销仲裁裁决案）", "答辩意见（申请确认仲裁协议效力案）", "二审答辩状"]) assert.equal(trackOf(t), "litigation", t);
 });

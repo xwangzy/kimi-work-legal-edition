@@ -2,6 +2,8 @@
  * 成果页右侧栏（V55 06 §5.1）：修改与意见（J/K/A/N/E，与审查工作台同一套键位）、依据、版本。
  * AI 的和外部的修改只能一处一处接受，可以一次全部拒绝；同事的可以一次接受某个人的全部。
  */
+import { lengthText, overText } from "../lib/length-target.ts";
+import { aiStopped } from "../lib/ai-block.ts";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { DocPage, DocRequest, DocRunning, DocVersion } from "../api-doc.ts";
 import { ago, authorLabel, blocksLabel, changeSpan, changeText, ownChanges, raisedBy, scopeRows, versionNote, type ListItem, type ScopeRow, type SourceItem } from "../lib/doc-page.ts";
@@ -150,7 +152,7 @@ function Todo(p: SideProps): ReactNode {
           <h2 className="doc-h">
             意见 <span>{requests.length > 0 ? `${requests.length} 条没处理` : "都处理过了"}</span>
           </h2>
-          {write && !page.ai_block && askable.length > 1 && (
+          {write && !aiStopped(page.ai_block) && askable.length > 1 && (
             <div className="doc-pick">
               <label>
                 <input type="checkbox" checked={chosen.length === askable.length} onChange={(e) => setPicked(new Set(e.target.checked ? askable : []))} /> 全选
@@ -169,7 +171,7 @@ function Todo(p: SideProps): ReactNode {
               running={p.running}
               write={write}
               acts={acts}
-              pick={askable.length > 1 && !page.ai_block && i.request.status === "open" ? { on: picked.has(i.request.request_id), set: (v) => setPicked((s) => new Set(v ? [...s, i.request.request_id] : [...s].filter((x) => x !== i.request.request_id))) } : null}
+              pick={askable.length > 1 && !aiStopped(page.ai_block) && i.request.status === "open" ? { on: picked.has(i.request.request_id), set: (v) => setPicked((s) => new Set(v ? [...s, i.request.request_id] : [...s].filter((x) => x !== i.request.request_id))) } : null}
             />
           ))}
           {done.length > 0 && (
@@ -338,7 +340,7 @@ const RequestCard = memo(function RequestCard(p: { r: DocRequest; on: boolean; p
           )}
           {r.status === "open" && (
             <>
-              {!page.ai_block && (
+              {!aiStopped(page.ai_block) && (
                 <button type="button" className="btn-ghost btn-sm" onClick={() => acts.askAi([r.request_id])}>
                   {r.note && /^没有改成|^已停止/.test(r.note) ? "再试一次" : "让 AI 改"}
                 </button>
@@ -389,7 +391,7 @@ function StaleList({ page, acts }: { page: DocPage; acts: SideActs }): ReactNode
           ))}
           {write && (
             <div className="doc-card-acts">
-              {!page.ai_block && (
+              {!aiStopped(page.ai_block) && (
                 <button type="button" className="btn-ghost btn-sm" onClick={() => acts.stale(b.key, true)}>
                   按新依据重写这段
                 </button>
@@ -471,6 +473,8 @@ function Versions({ page, acts }: { page: DocPage; acts: SideActs }): ReactNode 
           <b>第 {v.version} 版</b>
           {here && <span className="pill pill-gray">正在看</span>}
           <p className="doc-card-sub">{versionNote(v, page.names, page.me)}</p>
+          {v.chars !== null && <p className="doc-card-sub">{lengthText({ chars: v.chars, delta: v.delta, check: v.length })}</p>}
+          {overText({ chars: v.chars, delta: v.delta, check: v.length }) && <p className="length-over">{overText({ chars: v.chars, delta: v.delta, check: v.length })}</p>}
         </div>
         <div className="doc-ver-acts">
           {!here && (

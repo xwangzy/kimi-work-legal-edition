@@ -25,6 +25,8 @@ import { errFields, slog } from "@zr-legal/safe-log";
 import { createGateAuthorizer, egressRowFromGate, purposeTagFor, startEgressGateReady, type GateHandle, type GateProbeResult, type GateProdbRequest, type GateProdbResult } from "./gate-host.ts";
 import type { MatterTokenStore } from "./matter-tokens.ts";
 import type { EgressApprovalStore } from "../services/egress-approvals.ts";
+import { searchBlocked } from "@zr-legal/firm-trust";
+import { governanceBody } from "../services/firm-governance.ts";
 import type { FirmGovernance } from "../control-plane/governance.ts";
 import { checkUpstream, type CpRelayRequest, type CpRelayResult, type DistRelayResult, type SupportRelayRequest, type SupportRelayResult, type NotifyRelayRequest, type NotifyRelayResult, type ShareRelayRequest, type ShareRelayResult, type TransportCheck } from "@zr-legal/egress-gate";
 
@@ -470,6 +472,7 @@ export class KernelGate {
       tokenizerContext: (mid) => tokens.gateContext(mid),
       fetchAllowlist: () => gov.fetchAllowlist(),
       l3aStandardAllowed: () => gov.l3aStandardAllowed(),
+      searchBlocked: (tid, anon) => searchBlocked(governanceBody(db, tid), anon),
       exitMode: () => gov.exitMode(),
       ...(this.d.preauth ? { preauth: this.d.preauth } : {}),
       knownOnlyTexts: (rid) => this.vouched.get(rid) ?? [],

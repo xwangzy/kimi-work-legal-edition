@@ -676,8 +676,26 @@ export const listRisks = (d: FlowDeps, matterId: string): RiskRow[] => {
   const ids = new Set(listIssues(d, matterId).map((i) => i.issue_id));
   return [...latestBySubject(listRecords(d, matterId, ["risk.set"]))].filter(([k]) => ids.has(k)).map(([k, r]) => ({ issue_id: k, level: r.body.level, why: r.body.why, factors: r.body.factors, confirmed: r.body.confirmed === true, client_text: r.body.client_text ?? null, by: r.author, at: r.at, ai: r.body.ai === true }));
 };
-/** 胜诉率、百分比、几成把握一律不收（产品里不出现）。 */
-export const ODDS_RE = /\d+(?:\.\d+)?\s*[%％]|百分之|[一二三四五六七八九十两\d]\s*成(?:的)?(?:把握|可能|胜算|机会)|胜诉率|胜算/;
+/** 胜诉率、几成把握一律不收（产品里不出现）。 */
+export const ODDS_RE = /百分之|[一二三四五六七八九十两\d]\s*成(?:的)?(?:把握|可能|胜算|机会)|胜诉率|胜算/;
+const PCT_RE = /(\d+(?:\.\d+)?)\s*[%％]/g;
+const NEAR_ODDS_RE = /胜诉|胜率|把握|可能|概率|几率|机会|支持率|赢/;
+/**
+ * 写了胜诉百分比没有。案子里本来就有的百分比（“减价30%”“违约金20%”）照写——真实模型走查时减价那一项争点因此整条被丢；
+ * 案子里找不到的、或者挨着“可能、把握”这类词的，按胜诉百分比处理。
+ */
+export function writesOdds(t: string, known: string): boolean {
+  if (ODDS_RE.test(t)) return true;
+  const ours = new Set([...known.matchAll(PCT_RE)].map((m) => Number(m[1])));
+  return [...t.matchAll(PCT_RE)].some((m) => !ours.has(Number(m[1])) || NEAR_ODDS_RE.test(t.slice(Math.max(0, m.index - 8), m.index + m[0].length + 6)));
+}
+/** 案子里写着的内容：争点、要件与证据要点（只用来认其中的百分比）。 */
+const caseText = (d: FlowDeps, matterId: string): string =>
+  [
+    ...listIssues(d, matterId).map((i) => i.text),
+    ...listElements(d, matterId).flatMap((e) => [e.text, e.gap ?? ""]),
+    ...listEvidence(d, matterId).flatMap((e) => (e.digest ? [e.digest.gist, ...e.digest.points.flatMap((p) => [p.text, p.quote ?? ""])] : [])),
+  ].join("\n");
 export function setRisk(d: FlowDeps, who: Actor, p: Record<string, any>, ai = false): void {
   const issue = listIssues(d, who.matterId).find((i) => i.issue_id === p.issue_id);
   if (!issue) throw new DomainError("not_found", "找不到这个争点", 404);
@@ -687,15 +705,16 @@ export function setRisk(d: FlowDeps, who: Actor, p: Record<string, any>, ai = fa
   const client = Object.hasOwn(p, "client_text") ? orNull(p.client_text, 1500) : (cur?.client_text ?? null);
   const confirmed = !ai && p.confirmed === true;
   const factors = (Array.isArray(p.factors) ? p.factors : (cur?.factors ?? [])).map((x: unknown) => cut(x, 200)).filter(Boolean).slice(0, 3);
-  for (const t of [why, client ?? "", ...factors]) if (ODDS_RE.test(t)) throw validation("这里不写胜诉率或百分比：写有利、不确定或不利，以及决定结果的几个变量", { reason: "odds" });
+  const known = caseText(d, who.matterId);
+  for (const t of [why, client ?? "", ...factors]) if (writesOdds(t, known)) throw validation("这里不写胜诉率或百分比：写有利、不确定或不利，以及决定结果的几个变量", { reason: "odds" });
   if (confirmed && !client) throw validation("确认前，请把要给客户看的这一段改成你自己的话", { reason: "client_text" });
   writeRecord(d, { matterId: who.matterId, kind: "risk.set", subjectId: issue.issue_id, author: who.userId, body: { level: pick(p.level, RISK_LEVELS, cur?.level ?? "uncertain"), why, factors, confirmed, client_text: client, ai } });
 }
 
 export const RISK_SYSTEM = [
   "你在帮一位中国律师给每个争点做内部的风险判断，供团队讨论。只根据给的内容判断。",
-  "每个争点给：level（favorable 对我方有利、uncertain 不确定、unfavorable 对我方不利；拿不准时写 uncertain）；why（两三句话，写明依据哪份证据、哪条要件，不复述案情）；factors（决定结果的两三个变量，例如“送货单签收人有没有代理权”）。",
-  "不写胜诉率、百分比、几成把握；不写对法官或当事人的评价；证据不足的直接写不足。",
+  "每个争点给：level（favorable 对我方有利、uncertain 不确定、unfavorable 对我方不利；拿不准时写 uncertain）；why（两三句话，写明依据哪份证据、哪条要件，不复述案情）。哪份证据写了什么、缺什么，只照【证据要点】说；【证据要点】里没写的，说“现有要点里没有”，不要说那份证据缺少；factors（决定结果的两三个变量，例如“送货单签收人有没有代理权”）。",
+  "不写胜诉率、胜诉的百分比、几成把握（案子里本来有的比例，如减价、违约金的百分比，可以写）；不写对法官或当事人的评价；证据不足的直接写不足。",
   '只输出一个 JSON 对象：{"risks":[{"issue":"A1","level":"","why":"","factors":["",""]}]}',
 ].join("\n");
 export async function assessRisks(d: AnalysisDeps, who: Actor, chat: Chat, signal: AbortSignal): Promise<{ written: number; dropped: number }> {
@@ -703,17 +722,22 @@ export async function assessRisks(d: AnalysisDeps, who: Actor, chat: Chat, signa
   if (issues.length === 0) throw validation("还没有争点。先在争点页列出双方的主张", { reason: "no_issues" });
   const els = listElements(d, who.matterId);
   if (els.length === 0) throw validation("先整理要件与证明，再评估风险", { reason: "no_elements" });
-  const names = new Map(listEvidence(d, who.matterId).map((e) => [e.document_version_id, e.filename]));
+  const ev = listEvidence(d, who.matterId);
+  const names = new Map(ev.map((e) => [e.document_version_id, e.filename]));
+  // 用到的证据各写了什么：只给文件名时，模型会把“原告的截图缺某一条”安到我方那份完整聊天记录头上（真实模型走查）
+  const used = new Set(els.flatMap((e) => e.evidence));
+  const about = ev.filter((e) => e.digest && used.has(e.document_version_id)).slice(0, 80).map((e) => `《${e.filename}》${e.party === "ours" ? "（我方）" : e.party === "theirs" ? "（对方）" : ""}${e.digest!.gist}；${e.digest!.points.slice(0, 12).map((p) => p.text).join("；")}`);
   const A = new Map(issues.map((i, n) => [`A${n + 1}`, i]));
   const lines = [...A].flatMap(([k, i]) => [
     `${k}（${i.type === "ours" ? "我方主张" : i.type === "opponent" ? "对方主张" : "法庭归纳的焦点"}）${i.text} —— ${CHOICE_LABEL[i.choice] ?? i.choice}`,
     ...els.filter((e) => e.issue_id === i.issue_id).map((e) => `  · ${e.text}｜举证：${e.burden === "us" ? "我方" : e.burden === "them" ? "对方" : "未定"}｜${ELEMENT_LABEL[e.state]}${e.evidence.length > 0 ? `｜${e.evidence.map((x) => `《${names.get(x) ?? "材料"}》`).join("")}` : ""}${e.gap ? `｜${e.gap}` : ""}`),
   ]);
   const auth = activeAuthorities(d, who.matterId).map((a) => `${a.name}${a.quote ? `：${a.quote.slice(0, 300)}` : ""}`);
-  const [user] = toks(d, who.matterId, [[...lines, ...(auth.length > 0 ? ["【律师采用的依据】", ...auth] : [])].join("\n").slice(0, 60_000)]);
+  const [user] = toks(d, who.matterId, [[...lines, ...(about.length > 0 ? ["【证据要点】", ...about] : []), ...(auth.length > 0 ? ["【律师采用的依据】", ...auth] : [])].join("\n").slice(0, 60_000)]);
   const raw = jsonOf(await chat(RISK_SYSTEM, user!, "按争点评估风险（团队内部，未确认）", signal, null));
   if (!raw) throw new DomainError("provider_unavailable", "没有得到可用的结果，可以再试一次", 502, { reason: "bad_output" });
   const n = { written: 0, dropped: 0 };
+  const known = caseText(d, who.matterId);
   d.db.tx(() => {
     const cur = new Map(listRisks(d, who.matterId).map((r) => [r.issue_id, r]));
     for (const x of Array.isArray(raw.risks) ? raw.risks : []) {
@@ -721,8 +745,8 @@ export async function assessRisks(d: AnalysisDeps, who: Actor, chat: Chat, signa
       if (!i || cur.get(i.issue_id)?.ai === false) continue;
       const why = real(d, who.matterId, cut(x.why, 600));
       const factors = (Array.isArray(x.factors) ? x.factors : []).map((f: unknown) => real(d, who.matterId, cut(f, 200))).filter(Boolean);
-      // 写了百分比的整条不要
-      if (!why || [why, ...factors].some((t) => ODDS_RE.test(t))) {
+      // 写了胜诉百分比的整条不要
+      if (!why || [why, ...factors].some((t) => writesOdds(t, known))) {
         n.dropped += 1;
         continue;
       }

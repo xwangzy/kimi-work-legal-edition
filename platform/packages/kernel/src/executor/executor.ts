@@ -52,6 +52,8 @@ import { materialRepealedPromptLine, materialRepealedReviewLines } from "../serv
 import { onDemandMaterialsOf } from "../services/material-reads.ts";
 import { runIsLocal } from "../services/run-ownership.ts";
 import { followUpChain, ledgerAnswers } from "../services/run-answers.ts";
+import { viewingLine, type Viewing } from "../services/matter-ask.ts";
+import { lengthLine, type LengthTarget } from "../services/text-length.ts";
 import { needsOf, needsPromptLine } from "../services/skill-needs.ts";
 import { WRITE_BACK_ASK, WRITE_BACK_LINE } from "../services/write-back.ts";
 export { followUpChain, ledgerAnswers };
@@ -1430,7 +1432,11 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   const needs = inputSnapshot(run)?.skill_needs;
   const needsLine = needsPromptLine(needsOf(db, run.matter_id, Array.isArray(needs) ? needs.map(String) : []));
   const recordLine = writesBack ? (ctx.deps.recordBlock?.({ matter_id: run.matter_id, tenant_id: run.tenant_id }) ?? "") : "";
-  const prefsLine = `${learnedBlock}${recordLine}${paceLine}${writesBack ? WRITE_BACK_LINE : ""}${needsLine}${prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null)}`;
+  // V55 恢复第 3、9 项：律师说话时正在看的那一项；目标篇幅
+  const viewing = viewingLine(inputSnapshot(run)?.viewing as Viewing | undefined);
+  const target = (inputSnapshot(run)?.length_target ?? null) as LengthTarget | null;
+  const lengthAsk = lengthLine(target, null);
+  const prefsLine = `${viewing}${learnedBlock}${recordLine}${paceLine}${lengthAsk}${writesBack ? WRITE_BACK_LINE : ""}${needsLine}${prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null)}`;
   // 本次做法（V18 首轮 A3）：与宿主收到的“先出计划”同一来源（runOptionsOf：问答档一律不出计划，未给按不出计划）
   const ro = inputSnapshot(run)?.run_options as { mode?: unknown; plan_first?: unknown } | undefined;
   const planFirst = ro?.mode !== "chat" && ro?.plan_first === true;
@@ -1464,7 +1470,7 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   const resuming = !!continueSession && inputSnapshot(run)?.resume === true;
   // V55 B2b：律师停下来改方向的（上一轮是取消的），不是“从停下的地方继续”，而是按新的意思重写
   const redirected = resuming && db.get<{ status: string }>(`SELECT status FROM runs WHERE run_id = ?`, [String(inputSnapshot(run)?.followup_of ?? "")])?.status === "cancelled";
-  const promptText = continueSession ? `${resuming ? `${redirected ? AGENT_REDIRECT_LINE : AGENT_RESUME_LINE}\n` : ""}${learnedBlock}${agentFollowUpPrompt(goal, methodLine, materials.length > 0)}` : fullGoal;
+  const promptText = continueSession ? `${resuming ? `${redirected ? AGENT_REDIRECT_LINE : AGENT_RESUME_LINE}\n` : ""}${viewing}${learnedBlock}${agentFollowUpPrompt(goal, methodLine, materials.length > 0)}${lengthAsk ? `\n${lengthAsk.trim()}` : ""}` : fullGoal;
   // 追问补勾的材料（发起时由内核比对上一轮的勾选得出）：点名告诉模型哪几份是新增的，用快照里的文件名（与宿主列出的清单一致）
   const addedIds = new Set<string>(continueSession && Array.isArray(inputSnapshot(run)?.followup_added_document_version_ids) ? (inputSnapshot(run).followup_added_document_version_ids as string[]) : []);
   const addedLine = followUpAddedLine(materials.flatMap((m, i) => (addedIds.has(m.document_version_id) ? [snapshot[i]!.filename] : [])));
@@ -2889,6 +2895,14 @@ function notifyAgentFailure(deps: ExecutorDeps, error: string | null | undefined
   }
 }
 
+const AI_BUSY = "AI 服务繁忙（请求太多被限流），任务没有完成";
+const AI_UNREACHABLE = "AI 服务暂时连不上，任务没有完成";
+/** 没做完是不是系统的原因（R-40 用量返还只认这几种）：服务连不上、太忙、超时。额度、登录、事项设置、内容拦截都不是。 */
+export function systemFailureOf(status: string, reason: string | null): "upstream_failed" | "timed_out" | null {
+  if (status === "timed_out") return "timed_out";
+  return status === "failed" && reason && (reason.startsWith(AI_BUSY) || reason.startsWith(AI_UNREACHABLE)) ? "upstream_failed" : null;
+}
+
 /**
  * 任务失败时给律师看的一句话（第 28 批模型不可用演练：原来写“Agent 任务未成功：host_reported_failure”）。
  * 第 46 批（主文 §5-2）：不再把原始错误拼进括号——原文留在任务事件 agent.outcome 的 error 字段里（诊断信息可导出），这里只给原因与办法；
@@ -2925,8 +2939,8 @@ export function agentFailureText(reason: string | null, error: string | null): s
   if (has("account_disabled", /账号已停用/)) return "你的账号已被停用，任务没有完成：请联系律所管理员或中软客服；已完成且可验证的部分保留";
   if (has("client_outdated", /客户端版本过旧/)) return "客户端版本过旧，任务没有完成：请升级到最新版本后点“重新运行”；已完成且可验证的部分保留";
   // 限流（第 29 批 429 演练）：服务是通的，只是请求太多——说“繁忙”，不说“连不上”
-  if (/\b429\b|rate.?limit|queue_timeout|排队超时/i.test(err)) return "AI 服务繁忙（请求太多被限流），任务没有完成；已完成且可验证的部分保留，可以过几分钟点“重新运行”";
-  if (/通道不可达|不可达|ECONNREFUSED|ECONNRESET|ETIMEDOUT|\b50[234]\b|provider/i.test(err)) return "AI 服务暂时连不上，任务没有完成；已完成且可验证的部分保留，可以稍后点“重新运行”";
+  if (/\b429\b|rate.?limit|queue_timeout|排队超时/i.test(err)) return `${AI_BUSY}；已完成且可验证的部分保留，可以过几分钟点“重新运行”`;
+  if (/通道不可达|不可达|ECONNREFUSED|ECONNRESET|ETIMEDOUT|\b50[234]\b|provider/i.test(err)) return `${AI_UNREACHABLE}；已完成且可验证的部分保留，可以稍后点“重新运行”`;
   // AI 服务账户欠费或额度用完（V16 第 41 批真实走查：全量回归发起后上游返回“403 预扣费额度失败, 用户剩余额度: ¥0.95…, 需要预扣费额度: ¥1.38…（request id: …）”，
   // 这句话原样显示给了律师）：不是律师能处理的事，说清是谁的事、怎么办；金额与请求编号不显示（留在任务事件与诊断信息里）
   // 本产品自己的月度额度提示（“本所本月 AI 额度已用完……”）已经是律师话，照原样走下面的分支

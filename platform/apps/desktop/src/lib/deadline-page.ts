@@ -17,6 +17,13 @@ export function dueWords(due: string | null, status: "open" | "done" = "open", n
   return { text: `还有 ${n} 天`, tone: n <= 3 ? "red" : n <= 7 ? "orange" : "plain" };
 }
 
+const TYPE_WORD = { litigation: "诉讼", arbitration: "商事仲裁", labor: "劳动仲裁" } as const;
+/** 期限页开头一句：哪些期限要第二人核对。 */
+export function checkLead(b: Pick<BoardView, "second_person" | "relaxed">): string {
+  if (!b.second_person) return "这个事项只有一位能改动的成员，没有第二人核对。";
+  if (b.relaxed.length === 0) return "上诉期、答辩期这类期限要由第二人独立核对一次送达日和文书类型。";
+  return `本所允许${b.relaxed.map((t) => TYPE_WORD[t]).join("、")}的普通期限由一个人确认；上诉期、不服劳动仲裁裁决的起诉期和申请撤销仲裁裁决的期限仍要第二人独立核对。`;
+}
 /** 第二人确认一栏。 */
 export function confirmCell(d: Pick<DeadlineRow, "confirm_state" | "confirmed_by">, texts: Readonly<Record<ConfirmState, string>>, names: Readonly<Record<string, string>>, me: string): { text: string; tone: "ok" | "warn" | "bad" | "none" } {
   if (d.confirm_state === "n/a") return { text: "", tone: "none" };

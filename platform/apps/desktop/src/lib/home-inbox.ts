@@ -37,7 +37,7 @@ export function draftText(d: InboxDraft, now = Date.now()): string {
   if (d.ai > 0) parts.push(`AI 改了 ${d.ai} 处待你看`);
   if (d.others > 0) parts.push(`${d.ai > 0 ? "另有" : "有"} ${d.others} 处修改待你看`);
   for (const r of d.requests) parts.push(`${r.by_name ?? "你"}提了 ${r.n} 条意见`);
-  if (d.fresh) parts.push(d.saved_by_name ? `${d.saved_by_name}${agoText(d.created_at, now)}保存了新版本` : `新完成 · ${agoText(d.created_at, now)}`);
+  if (d.fresh) parts.push(d.saved_by_name ? `${d.saved_by_name}${agoText(d.created_at, now).replace(/^\d/, " $&")}保存了新版本` : `新完成 · ${agoText(d.created_at, now)}`);
   return parts.join(" · ");
 }
 function decideRow(x: InboxDecide, today: string, now: number): InboxRow {
@@ -45,6 +45,7 @@ function decideRow(x: InboxDecide, today: string, now: number): InboxRow {
   if (x.kind === "sign") return { ...base, key: `s${x.artifact_version_id}`, text: `${stem(x.filename ?? "")}待签发`, sub: [x.from ? `${x.from}送来` : "", agoText(x.at, now)].filter(Boolean).join(" · "), to: `/signoff/${x.artifact_version_id}` };
   if (x.kind === "returned") return { ...base, key: `r${x.artifact_version_id}`, text: `${stem(x.filename ?? "")}被退回`, sub: `${x.from ? `${x.from}退回` : "退回"} · 去看意见`, to: docHref(x.artifact_version_id ?? "", x.filename) };
   if (x.kind === "library") return { ...base, key: `l${x.entry_id}`, text: `${x.from ?? "同事"}提交了一条${x.type === "method" ? "方法" : "要点"}，请你批准`, sub: [x.text ?? "", agoText(x.at, now)].filter(Boolean).join(" · "), to: `/library/${x.matter_id}` };
+  if (x.kind === "isolation") return { ...base, key: `g${x.matter_id}`, text: `请把${x.text ?? "名单外的同事"}移出这个事项`, sub: `本所风控设了隔离 · ${agoText(x.at, now)}`, to: `/matter/${x.matter_id}/members` };
   if (x.kind === "issues") return { ...base, key: `i${x.matter_id}`, text: `${x.from ?? "同事"}请你定对方的主张怎么回应`, sub: [x.open ? `${x.open} 项没定` : "", x.text ?? ""].filter(Boolean).join(" · "), to: `/matter/${x.matter_id}/issues` };
   return x.need === "hearing_date"
     ? { ...base, key: `p${x.issue_id ?? `${x.matter_id}|${x.due}`}`, text: `${x.text}还没定，开庭日也没登记`, sub: "登记开庭日后会按它提醒", to: `/matter/${x.matter_id}/deadlines` }

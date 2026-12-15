@@ -150,6 +150,16 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   "element.remove": { roles: WRITE_ROLES, check: (b) => (optStr(b.reason, 500) ? null : "reason") },
   "fact.attr": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.stance, ["admitted", "denied", "silent", "theirs", "pending", "exempt"]) ? "stance" : !optStr(b.why, 300) || !(b.ours === null || oneOf(b.ours, ["accept", "dispute"])) || typeof b.client !== "boolean" || !strs(b.issues, 20, 80) || typeof b.ai !== "boolean" ? "fields" : null) },
   "risk.set": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.level, ["favorable", "uncertain", "unfavorable"]) ? "level" : !str(b.why, 1000) || !strs(b.factors, 3, 200) || typeof b.confirmed !== "boolean" || typeof b.ai !== "boolean" || !optStr(b.client_text, 1500) ? "fields" : b.confirmed && !b.client_text ? "client_text" : null) },
+  // ── 批量同类文书（R-15）：subject = 批次编号；其余四类的 subject = 批次编号/材料编号，一份原件一行
+  "batch.set": { roles: WRITE_ROLES, check: (b) => (!str(b.title, 120) ? "title" : b.kind !== "enforcement" ? "kind" : !strs(b.docs, 30, 80) || b.docs.length === 0 ? "docs" : typeof b.active === "boolean" ? null : "active") },
+  "batch.read": {
+    roles: WRITE_ROLES,
+    check: (b) => (typeof b.ok !== "boolean" ? "ok" : !optStr(b.why, 300) || !(b.partial === undefined || typeof b.partial === "boolean") ? "fields" : Array.isArray(b.fields) && b.fields.length <= 160 && b.fields.every((f: any) => str(f?.key, 20) && str(f?.value, 8000) && optStr(f?.quote, 8000)) ? null : "fields"),
+  },
+  "batch.edit": { roles: WRITE_ROLES, check: (b) => (!str(b.key, 60) ? "key" : !oneOf(b.action, ["set", "keep", "skip", "drop", "clear"]) ? "action" : !optStr(b.value, 8000) || !optStr(b.was, 8000) ? "fields" : b.action === "set" && !str(b.value, 8000) ? "value" : null) },
+  // 这一份核对好了：state 是当时那一组值的摘要，之后值变了就不再算数
+  "batch.check": { roles: WRITE_ROLES, check: (b) => (str(b.state, 64, 0) ? null : "state") },
+  "batch.made": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) ? "artifact" : str(b.state, 64) ? null : "state") },
   // ── 对外版导出：记下基准与两种形态，供“与上次导出的对外版比较”
   "export.external": { roles: WRITE_ROLES, check: (b) => (!str(b.sha256, 64) || !oneOf(b.form, ["clean", "redline"]) || !str(b.filename, 300) || !optStr(b.baseline, 80) ? "fields" : null) },
 };
@@ -255,10 +265,16 @@ export function checkBody(kind: string, body: unknown): string | null {
   return k.check(body);
 }
 
+let lastAt = 0;
+/** 同一毫秒里写几条也有先后：各处按 at 排序，否则律师说的几句话、几项依据每次显示的次序会变。 */
+const nextAt = (): string => new Date((lastAt = Math.max(Date.now(), lastAt + 1))).toISOString();
+
 /** 写一条记录（本机设备签名）；调用方在事务里、已核过权限。 */
 export function writeRecord(deps: FlowDeps, r: { matterId: string; kind: string; subjectId: string; author: string; body: Record<string, unknown>; held?: boolean }): WorkRecord {
   const bad = checkBody(r.kind, r.body);
   if (bad) throw new DomainError("validation", `这条记录不完整（${r.kind}：${bad}）`, 400);
+  // 后台在跑的（读材料、分析）可能在事项删除之后才写：密钥已销毁，不能再留下新的内容
+  if (deps.db.get(`SELECT 1 AS x FROM matters WHERE matter_id = ? AND lifecycle = 'purged'`, [r.matterId])) throw new DomainError("conflict", "这个事项已删除", 409, { reason: "matter_purged" });
   const p: WorkRecordPayload = {
     v: WORK_RECORD_V,
     tenant: deps.tenantId,
@@ -268,7 +284,7 @@ export function writeRecord(deps: FlowDeps, r: { matterId: string; kind: string;
     author: r.author,
     author_device: deps.keyctx.device.deviceId,
     seq: nextSeq(deps, r.matterId, r.kind, r.subjectId),
-    at: new Date().toISOString(),
+    at: nextAt(),
     heads: headsNow(deps, r.matterId),
     body: JSON.parse(JSON.stringify(r.body)) as Record<string, any>,
   };

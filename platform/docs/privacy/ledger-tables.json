@@ -10,6 +10,12 @@
     "approvals": [
       12
     ],
+    "archive_copies": [
+      17
+    ],
+    "archive_settings": [
+      19
+    ],
     "argument_outlines": [
       7
     ],
@@ -39,6 +45,9 @@
     ],
     "chain_checkpoints": [
       8
+    ],
+    "chain_late_events": [
+      25
     ],
     "chain_paused_export": [
       23
@@ -102,6 +111,9 @@
     ],
     "devices": [
       20
+    ],
+    "directory_seen": [
+      25
     ],
     "doc_block_keys": [
       34
@@ -208,6 +220,9 @@
     ],
     "matter_facts": [
       7
+    ],
+    "matter_isolations": [
+      25
     ],
     "matter_key_history": [
       20

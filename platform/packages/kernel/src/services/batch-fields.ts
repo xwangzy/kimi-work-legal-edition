@@ -88,7 +88,7 @@ export function labelOfKey(key: string): string {
   const d = defOf(k);
   return k.side === "doc" ? d.label : k.side === "m" ? (k.sub === "label" ? "款项名称" : "金额") : k.sub === "name" ? SIDE_LABEL[k.side] : `${SIDE_LABEL[k.side]}${d.label}`;
 }
-export const isOrg = (name: string): boolean => /(?:公司|厂|店|中心|合作社|事务所|医院|学校|银行|支行|分行|集团|协会|基金会|委员会|经营部|工作室|合伙企业|合伙）?|院|局|馆|社|部|所)$/.test(name.trim());
+export const isOrg = (name: string): boolean => /(?:公司|厂|店|中心|合作社|事务所|医院|学校|银行|支行|分行|集团|协会|基金会|委员会|经营部|工作室|合伙企业|[（(][^）)]*合伙[）)]|院|局|馆|社|部|所)$/.test(name.trim());
 
 // ─── 原件 ───
 
@@ -379,6 +379,10 @@ export function checkRow(src: Source, p: RowInput): RowCheck {
         v.input = v.value;
       } else {
         if (q) at(q);
+        // 主文、利息这类长句：AI 说的那一句就在原件里，只是抄的时候漏了话（真实模型 10 份里出过 1 处），给原件那一句可以直接换上
+        if (q && d.kind === "long") v.suggest = v.quote;
+        const said = k.sub === "name" && q ? /[：:]\s*([^，,。；;（(]{2,40})/.exec(tidy(src.raw.slice(q.start, q.end))) : null;
+        if (said) v.suggest = said[1]!;
         if (d.kind === "caseno" && header) v.suggest = header.replace("(", "（").replace(")", "）");
         bad = { state: "differ", why: d.kind === "long" ? "有几个字和原件不一样" : "原件里找不到这几个字，可能认错或写错了" };
       }
@@ -443,7 +447,7 @@ export function checkRow(src: Source, p: RowInput): RowCheck {
   if (start) {
     try {
       const r = calcDeadline({ start, type: "enforcement_application" });
-      if (r.deadline) apply_by = { date: r.deadline, basis: `从${dateText(start)}起算二年（民事诉讼法第二百五十条）`, past: r.deadline < p.today, days: Math.round((Date.parse(r.deadline) - Date.parse(p.today)) / 86_400_000) };
+      if (r.deadline) apply_by = { date: r.deadline, basis: `从${dateText(start)}起算二年，民事诉讼法第二百五十条`, past: r.deadline < p.today, days: Math.round((Date.parse(r.deadline) - Date.parse(p.today)) / 86_400_000) };
     } catch {
       /* 算不出就不显示 */
     }
@@ -461,7 +465,8 @@ export function checkRow(src: Source, p: RowInput): RowCheck {
     notes.push({ key, text, state: kept ? "kept" : "open", by: kept ? e.by : null, add });
   };
   const orders = flatten(val("orders") ?? "");
-  const have = new Set(cents.map((x) => x.c).filter((c): c is number => c !== null));
+  // 抄错了的那一笔已经在金额上标了（并给出原件的数额），这里不再说一遍“没有列”
+  const have = new Set([...cents.map((x) => x.c), ...monies.map((g) => parseMoney(by.get(`${g}.amount`)!.suggest ?? ""))].filter((c): c is number => c !== null));
   if (orders) {
     if (from !== null) {
       const op = src.raw.slice(src.map[from] ?? src.raw.length);
@@ -474,19 +479,28 @@ export function checkRow(src: Source, p: RowInput): RowCheck {
       const fee = /(?:案件受理费|仲裁费|保全费|财产保全费)[^。]{0,60}?由[^。]{0,30}?(?:被告|被申请人)[^。]{0,40}?(?:负担|承担)/.exec(flatten(op))?.[0];
       if (fee) for (const c of new Set(centsIn(fee))) if (!have.has(c)) note(`n:fee:${c}`, `主文说${fee.slice(0, 2) === "仲裁" ? "仲裁费" : "诉讼费用"} ${moneyText(c)} 由对方负担，没有列进金额`, { key: "fee", value: String(c) });
     }
-    for (const c of new Set(centsIn(val("orders")!))) if (!have.has(c) && !notes.some((n) => n.key === `n:fee:${c}`)) note(`n:money:${c}`, `给付主文里有 ${moneyText(c)}，没有列进金额`, { key: "money", value: String(c) });
+    for (const c of new Set(val("orders")!.split("\n").flatMap((line) => loose(centsIn(line), have)))) if (!notes.some((n) => n.key === `n:fee:${c}`)) note(`n:money:${c}`, `给付主文里有 ${moneyText(c)}，没有列进金额`, { key: "money", value: String(c) });
   }
   const named = live.filter((g) => g[0] === "r").map((g) => flatten(val(`${g}.name`) ?? ""));
   for (const m of src.raw.matchAll(DEBTOR_LINE)) {
     const n = tidy(m[1]!).replace(/\n/g, "");
     const f = flatten(n);
-    if (f && orders.includes(f) && !named.includes(f) && !notes.some((x) => x.key === `n:resp:${f}`)) note(`n:resp:${f}`, `主文里还有${n}，没有列为被执行人`, { key: "party", value: n });
+    // 认错了名字的那一名已经在字段上标了，不再说一遍“没有列”
+    const wrong = live.some((g) => g[0] === "r" && flatten(by.get(`${g}.name`)!.suggest ?? "") === f);
+    if (f && !wrong && orders.includes(f) && !named.includes(f) && !notes.some((x) => x.key === `n:resp:${f}`)) note(`n:resp:${f}`, `主文里还有${n}，没有列为被执行人`, { key: "party", value: n });
   }
   for (const [i, x] of cents.entries()) {
     const twin = cents.slice(0, i).find((y) => y.c === x.c && x.c !== null && by.get(`${y.g}.amount`)!.quote !== null && by.get(`${y.g}.amount`)!.quote === by.get(`${x.g}.amount`)!.quote && by.get(`${y.g}.label`)!.value === by.get(`${x.g}.label`)!.value);
     if (twin) note(`n:twin:${x.g}`, `“${val(`${x.g}.label`) ?? "这笔款"} ${moneyText(x.c!)}”列了两次`);
   }
   if (apply_by?.past) note("n:late", `按${dateText(start!)}起算，申请执行的二年已在${dateText(apply_by.date)}届满。法院仍会受理，对方可以提时效异议，请先核对有没有中断`);
+  const court = val("court");
+  const issuer = val("issuer") ?? "";
+  if (court && /仲裁/.test(issuer) && !/劳动|人事/.test(issuer) && !/中级|知识产权|海事|金融/.test(court)) note("n:level", "仲裁裁决一般向被执行人住所地或财产所在地的中级人民法院申请，请核对填的法院");
+  const dueOn = isoOf(val("due_on"));
+  if (dueOn && dueOn >= p.today) note("n:early", `履行期到${dateText(dueOn)}才满，没到期之前申请，法院一般不受理`);
+  const issued = isoOf(val("issued_on"));
+  if (issued && effective && effective < issued) note("n:order", "生效日期早于文书日期，请核对");
   if (paid !== null && total !== null && paid > total) note("n:over", "对方已履行的数额比判决的合计还多，请核对");
 
   const open = fields.filter((f) => OPEN_STATES.has(f.state)).length + notes.filter((n) => n.state === "open").length;
@@ -501,6 +515,11 @@ export function checkRow(src: Source, p: RowInput): RowCheck {
   };
 }
 
+/** 一项主文里没列进来的数额；分期各笔加起来就是已列的那一笔的，不算漏。 */
+function loose(line: readonly number[], have: ReadonlySet<number>): number[] {
+  const rest = line.filter((c) => !have.has(c));
+  return rest.length > 1 && line.includes(rest.reduce((n, c) => n + c, 0)) ? [] : rest;
+}
 const cutText = (t: string, n: number): string => ([...t].length > n ? `${[...t].slice(0, n).join("")}…` : t);
 const numbersIn = (kind: "date" | "money", text: string): string[] => (kind === "date" ? datesIn(text) : centsIn(text).map(String));
 const isoOf = (shown: string | null): string | null => (shown ? (datesIn(shown)[0] ?? null) : null);

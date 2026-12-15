@@ -2,11 +2,12 @@
  * 成果页接口（V55 B1a/B1b）：drafts.*（打开、改字、取舍、保存、整版取舍、按节看过、AI 修改任务、建议）与 requests.*（意见）。
  * 权限：看要是事项成员，写要有写权限（与其余接口同一个判断）；审计只记摘要，不写文书文字。
  */
+import { assertAi, type AiBlock } from "./ai-block.ts";
 import { createHash } from "node:crypto";
 import { DomainError, validation } from "@zr-legal/domain";
 import { ackStale, staleBasis } from "./stale-basis.ts";
 import type { Identity } from "../identity.ts";
-import { addRequest, applyOps, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, editingNow, lineageVersions, listRequests, noteViewed, pageView, parseManifest, pendingChanges, load, resolve, setRequestStatus, versionDiff, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
+import { addRequest, applyOps, artOf, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, editingNow, lineageVersions, listRequests, noteViewed, pageView, parseManifest, pendingChanges, load, resolve, setRequestStatus, versionDiff, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
 import { dequeueEdit, enqueueEdits, stopEditRun, useSuggestion, type EditRunDeps } from "./edit-run.ts";
 import { releaseHeld, REQUEST_STATUSES, writeRecord, type RequestStatus } from "./work-records.ts";
 
@@ -19,7 +20,7 @@ export interface DocPageApiDeps {
   nameOf: (userId: string, tenantId: string) => string | null;
   isMember: (matterId: string, userId: string) => boolean;
   /** 不能用模型的原因；没有返回 null */
-  modelBlock: (matterId: string) => string | null;
+  aiBlock: (matterId: string) => AiBlock | null;
   audit: (id: Identity, action: string, objectId: string, detail?: string) => void;
 }
 
@@ -31,6 +32,7 @@ const revOf = (v: unknown): number => {
 const strList = (v: unknown, max: number): string[] => (Array.isArray(v) ? [...new Set(v.map(String))].slice(0, max) : []);
 
 import { markSeen } from "./home-inbox.ts";
+import { checkLength, countText, lengthTargetOf, versionLengths } from "./text-length.ts";
 
 export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
   const art = (p: any, id: Identity): ArtRow => d.requireArtifact(String(p?.artifact_version_id ?? ""), id);
@@ -72,20 +74,30 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
     const all = lineageVersions(deps, a);
     // 合并过的两版都进了新版本，只有整版取舍落选的才标“未采用”
     const over = new Set(all.flatMap((x) => ((man) => (man.saved_by === "draft.choose" ? (man.draft?.over ?? []) : []))(parseManifest({ manifest: x.manifest }))));
+    // 篇幅（恢复第 9 项）：每一版比它改自的那一版多或少多少字；正在改的这一稿另算
+    const lens = versionLengths(deps, all.flatMap((x) => { const full = artOf(deps, x.artifact_version_id); return full ? [full] : []; }));
+    const here = all.findIndex((x) => x.artifact_version_id === a.artifact_version_id);
+    const draft = v.dirty ? draftOf(deps, a.artifact_version_id, id.userId) : null;
+    const baseChars = here >= 0 ? (lens[here]?.chars ?? null) : null;
+    const nowChars = draft ? (v.blocks as { text: string }[]).reduce((n, b) => n + countText(b.text), 0) : baseChars;
+    const draftTarget = draft?.length_target ? lengthTargetOf(JSON.parse(draft.length_target)) : null;
+    const length = draft ? { chars: nowChars, delta: nowChars === null || baseChars === null ? null : nowChars - baseChars, check: checkLength(draftTarget, nowChars, baseChars) } : here >= 0 ? (lens[here] ?? null) : null;
     const m = deps.db.get<{ title: string; collab_scope: string; lifecycle: string | null }>(`SELECT title, collab_scope, lifecycle FROM matters WHERE matter_id = ?`, [a.matter_id]);
     const ro = readOnly(a, id);
     const people = new Set<string>([...all.map((x) => x.created_by), a.created_by, ...v.editing.map((e: any) => e.user_id), ...v.requests.flatMap((r: any) => [r.raised_by, r.entered_by, r.status_by]), ...v.concurrent.map((c: any) => c.by), ...v.blocks.flatMap((b: any) => b.changes.map((c: any) => c.author_id))].filter(Boolean));
     return { ...v, filename: deps.restore ? deps.restore(a.matter_id, a.filename).text : a.filename, status: a.status, kind: a.kind, matter_id: a.matter_id, run_id: a.run_id, created_by: a.created_by, can_write: ro === null,
       // 界面用：不能改的原因、AI 不能用的原因、版本清单（落选的标“未采用”）、签发与退回
       read_only: ro,
-      ai_block: d.modelBlock(a.matter_id),
+      ai_block: d.aiBlock(a.matter_id),
       matter_title: m?.title ?? "",
       team: m?.collab_scope === "team",
       closed: (m?.lifecycle ?? "active") !== "active",
       versions: all.map((x, i) => {
         const man = parseManifest({ manifest: x.manifest });
-        return { artifact_version_id: x.artifact_version_id, version: i + 1, by: x.created_by, at: x.created_at, baseline_id: x.baseline_id, status: x.status, unadopted: over.has(x.artifact_version_id), how: typeof man.saved_by === "string" ? man.saved_by : null, imported: man.draft?.imported?.filename ?? null };
+        return { artifact_version_id: x.artifact_version_id, version: i + 1, by: x.created_by, at: x.created_at, baseline_id: x.baseline_id, status: x.status, unadopted: over.has(x.artifact_version_id), how: typeof man.saved_by === "string" ? man.saved_by : null, imported: man.draft?.imported?.filename ?? null, chars: lens[i]?.chars ?? null, delta: lens[i]?.delta ?? null, length: lens[i]?.check ?? null };
       }),
+      /** 这一稿的字数、比上一版的差、定过的篇幅 */
+      length,
       signed: ["approved", "issued"].includes(a.status) ? decided(a, id, "approved") : null,
       returned: a.status === "draft" ? decided(a, id, "rejected") : null,
       me: id.userId, names: Object.fromEntries([...people].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
@@ -236,10 +248,9 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
     },
     "requests.run": (p, id) => {
       const a = writable(p, id);
-      const block = d.modelBlock(a.matter_id);
-      if (block) throw new DomainError("conflict", `AI 现在不能改：${block}`, 409, { reason: block.startsWith("四项依据") ? "consent" : "policy" });
+      assertAi(d.aiBlock(a.matter_id), "AI 现在不能改");
       const deps = d.depsOf(id);
-      const state = enqueueEdits(deps, a, id.userId, strList(p?.request_ids, 50), { deep: p?.depth === "deep" });
+      const state = enqueueEdits(deps, a, id.userId, strList(p?.request_ids, 50), { deep: p?.depth === "deep", length: lengthTargetOf(p?.length_target) });
       return { running: state };
     },
     "requests.stop": (p, id) => {

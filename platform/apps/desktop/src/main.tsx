@@ -10,8 +10,12 @@ import "./styles-doc.css";
 import "./styles-casework.css";
 // V55：分析台（事实、证据与质证、要件与证明、风险）
 import "./styles-analysis.css";
+// V55：批量文书
+import "./styles-batch.css";
 // V55：写法与要点、我的方法、知识库
 import "./styles-learned.css";
+// V55：事项里的输入框与记录、目标篇幅
+import "./styles-ask.css";
 // V55：恢复份额、风控确认、本所治理、本人名下电脑
 import "./styles-trust.css";
 // 第 75 批（D-333）：按可用高度收紧版式密度——放在 App 之后引入，层叠在各页样式之后

@@ -29,6 +29,7 @@ import { CpAuditPanel } from "./FirmUsage.tsx";
 import { PersonalUsage } from "./PersonalUsage.tsx";
 import { AccountSection } from "../components/AccountPanel.tsx";
 import { SupportUpload } from "../components/SupportUpload.tsx";
+import { DiagPackages } from "../components/DiagPackages.tsx";
 import { TeamShare } from "../components/TeamShare.tsx";
 import { POLICY_DRAFT_PRESET, SHARE_RELAY_CHANGED, SHARE_RELAY_RELOAD, ShareRelayExpiring, ShareRelayRow } from "../components/ShareRelayRow.tsx";
 import { relaxationText as relaxationLabel, TEAM_ROSTER_VISIBILITY_TEXT } from "../lib/team-matters.ts";
@@ -47,6 +48,10 @@ import { DepartedMembers } from "../components/DepartedMembers.tsx";
 import { DocStyle } from "../components/DocStyle.tsx";
 import { WritingPrefs } from "../components/WritingPrefs.tsx";
 import { Select } from "../components/Select.tsx";
+import { ArchiveSetting } from "../components/ArchiveCopy.tsx";
+import { ARCHIVE_LAYOUT_TEXT } from "../lib/archive.ts";
+import type { ArchiveLayout } from "../api-archive.ts";
+import { DictationSetting } from "../components/Dictate.tsx";
 import { SettingRow } from "../components/SettingRow.tsx";
 import { FirmRootBanner, FirmRootRow } from "../components/FirmRootBackup.tsx";
 import { Icon } from "../components/Icons.tsx";
@@ -286,6 +291,8 @@ function GeneralTab({ version }: { version: string }) {
             在 Windows“设置 → 系统 → 通知”里关闭 Kimi Work 的通知。
           </details>
         </SettingRow>
+        {/* V55 恢复第 9 项：系统听写，缺省不出现 */}
+        <DictationSetting />
         {/* 首次上手指南（2026-11）：五步认识事项、发起任务、复核成果、期限与问答 */}
         <SettingRow label="上手指南" hint="用一分钟认识事项、发起任务、复核成果和期限提醒。">
           <button className="btn-ghost btn-sm" onClick={() => window.dispatchEvent(new Event(OPEN_GUIDE))}>
@@ -306,6 +313,7 @@ function WritingTab() {
       <div className="panel">
         <DocStyle />
         <WritingPrefs />
+        <ArchiveSetting />
         <SettingRow label="本所范本" hint="本所常用的合同范本，审合同时每条意见旁会列出范本的写法。">
           <button className="btn-ghost btn-sm" onClick={() => nav("/methods")}>
             去“方法与模板”管理范本 →
@@ -959,6 +967,7 @@ function BackupTab({ caps, gate, support = null, supportOpen = false }: { caps: 
         <DiagExportRow>
           <SupportUpload allowed={gate ? !!gate.support_upload_allowed : null} configured={gate ? !!gate.support_configured : null} />
         </DiagExportRow>
+        <DiagPackages />
         {/* Windows 环境自检（v9.2 §3.7；Y5 P1-6）：只提示会让“本机加密保存”打折扣的系统设置，读不到的写“未知”；给 IT 看，默认折叠 */}
         {env && env.platform === "win32" && (
           // 不自动展开（第 26 批，评审 U2-11）：律师只需知道要不要找 IT；明细给 IT，可一键复制
@@ -1768,7 +1777,7 @@ function DraftContent({ d }: { d: PolicyDraft }) {
         有效期：{fmtTime(String(doc.issued_at ?? ""))} 至 {fmtTime(String(doc.expires_at ?? ""))}
         <div className="muted">
           最高档位：{MODE_TEXT[String(b.max_mode)] ?? String(b.max_mode)} · “放手做”可以事先同意：{Array.isArray(b.auto_preauthorizations) && b.auto_preauthorizations.length > 0 ? b.auto_preauthorizations.join("、") : "无"} ·
-          官方网站之外还可打开的网站：{Array.isArray(b.fetch_allowlist_extra) && b.fetch_allowlist_extra.length > 0 ? b.fetch_allowlist_extra.join("、") : "无"} · 敏感事项用通用 AI 服务：{b.l3a_standard_model === "allow" ? "放开" : "不放开"} · 上传诊断包给中软支持：{b.support_upload === "allow" ? "允许" : "不允许"} · 经中软共享服务的团队共享：{b.share_relay === "allow" ? "允许" : "不允许"}
+          官方网站之外还可打开的网站：{Array.isArray(b.fetch_allowlist_extra) && b.fetch_allowlist_extra.length > 0 ? b.fetch_allowlist_extra.join("、") : "无"} · 敏感事项用通用 AI 服务：{b.l3a_standard_model === "allow" ? "放开" : "不放开"} · 上传诊断包给中软支持：{b.support_upload === "allow" ? "允许" : "不允许"} · 经中软共享服务的团队共享：{b.share_relay === "allow" ? "允许" : "不允许"} · 新材料自动让 AI 先读：{b.material_read_ahead === "on" ? "缺省打开" : "由律师按事项打开"} · 系统听写：{b.dictation === "on" ? "允许" : "不允许"} · 签发后另存的子文件夹：{b.archive_layout ? `建议${ARCHIVE_LAYOUT_TEXT[b.archive_layout as ArchiveLayout]}` : "没有建议"}
         </div>
       </div>
     );
@@ -1799,6 +1808,8 @@ function PolicyDraftForm({ busy, base = null, onSubmit }: { busy: boolean; base?
   const [l3a, setL3a] = useState(base?.l3a_standard_model === "allow");
   const [support, setSupport] = useState(base?.support_upload === "allow");
   const [relay, setRelay] = useState(base?.share_relay === "allow");
+  const [dictation, setDictation] = useState(base?.dictation === "on");
+  const [archive, setArchive] = useState<ArchiveLayout | "">(base?.archive_layout ?? "");
   const [ttl, setTtl] = useState(30);
   // 第 73 批（设计评分第一轮 T8）：团队策略首行“关闭…”——预置“不允许同事之间同步”、滚到这里并提示核对（其余各项保持现在生效的样子）
   const formRef = useRef<HTMLDivElement>(null);
@@ -1849,11 +1860,19 @@ function PolicyDraftForm({ busy, base = null, onSubmit }: { busy: boolean; base?
               <label className="pd-check">
                 <input type="checkbox" checked={relay} onChange={(e) => setRelay(e.target.checked)} /> 同事之间可以经中软同步团队事项（加密，中软打不开）
               </label>
+              <label className="pd-check">
+                <input type="checkbox" checked={dictation} onChange={(e) => setDictation(e.target.checked)} /> 律师可以用电脑系统自带的听写（语音由操作系统处理，有的系统会发给系统厂商）
+              </label>
               {relay && (
                 <span className="sg-help">
                   开启后，团队事项会加密后经中软在同事电脑之间同步（中软打不开）；负责人删除团队共享事项后，中软上的副本 7 天内彻底清除；关闭后已存的副本保留到律所停止使用。
                 </span>
               )}
+            </span>
+            <span className="sg-k">签发后另存</span>
+            <span className="sg-v sg-select">
+              <Select aria-label="签发后另存的子文件夹建议" value={archive} onChange={(v) => setArchive(v as ArchiveLayout | "")} options={[{ value: "", label: "不给建议" }, ...(Object.keys(ARCHIVE_LAYOUT_TEXT) as ArchiveLayout[]).map((k) => ({ value: k, label: ARCHIVE_LAYOUT_TEXT[k] }))]} />
+              <span className="sg-help">建议怎么分子文件夹；存到哪里由每位律师在自己电脑上选</span>
             </span>
             <span className="sg-k">有效期</span>
             <span className="sg-v">
@@ -1862,14 +1881,14 @@ function PolicyDraftForm({ busy, base = null, onSubmit }: { busy: boolean; base?
               </span>
             </span>
           </div>
-          {(support || relay) && <div className="banner banner-gray">勾选后，没更新软件的电脑会暂时按最严规则运行，直到更新。建议先让全所电脑更新到最新版。</div>}
+          {(support || relay || dictation || archive) && <div className="banner banner-gray">勾选后，没更新软件的电脑会暂时按最严规则运行，直到更新。建议先让全所电脑更新到最新版。</div>}
           <div className="muted pd-note">{base ? "初值是现在生效的规则，只改要改的那几项。" : ""}放宽的规则须管理员各自在电脑上确认后才生效（团队版 1 人，律所版 2 人）。</div>
           <button
             className="btn-primary btn-sm"
             disabled={busy}
             onClick={() =>
               onSubmit(
-                { max_mode: maxMode, auto_preauthorizations: maxMode === "auto" && preSearch ? ["search_generalized"] : [], fetch_allowlist_extra: [...new Set(domains)], l3a_standard_model: l3a ? "allow" : "deny", ...(support ? { support_upload: "allow" } : {}), ...(relay ? { share_relay: "allow" } : {}) },
+                { max_mode: maxMode, auto_preauthorizations: maxMode === "auto" && preSearch ? ["search_generalized"] : [], fetch_allowlist_extra: [...new Set(domains)], l3a_standard_model: l3a ? "allow" : "deny", ...(support ? { support_upload: "allow" } : {}), ...(relay ? { share_relay: "allow" } : {}), ...(base?.material_read_ahead ? { material_read_ahead: base.material_read_ahead } : {}), ...(dictation ? { dictation: "on" } : {}), ...(archive ? { archive_layout: archive } : {}) },
                 ttl,
               )
             }

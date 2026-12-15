@@ -17,8 +17,8 @@ import { Modal } from "./Modal.tsx";
 import { notifyDataChanged } from "../lib/events.ts";
 import { Select } from "./Select.tsx";
 import { eventDateProblem, STAGE_LABELS, stagesFor } from "../lib/matter-stage.ts";
-import { createErrorText, pickableColleagues, scopeAvailability, scopeToSubmit, type CollabScope } from "../lib/team-matters.ts";
-import { ScopeField, useDeviceShareApplied, useRelayState, useRoster, useTeamKind } from "./TeamMatter.tsx";
+import { createErrorText, pickableColleagues, scopeAvailability, scopeToSubmit, withTeamOnly, type CollabScope } from "../lib/team-matters.ts";
+import { ScopeField, useDeviceShareApplied, useRelayState, useRoster, useTeamKind, useTeamOnly } from "./TeamMatter.tsx";
 import { EscrowGo } from "./EscrowPanel.tsx";
 import { isEscrowNotReady } from "../lib/trust.ts";
 import { EMPTY_SHARE_BASIS, shareBasisMissing, shareBasisToSubmit, type ShareBasisDraft } from "../lib/share-basis.ts";
@@ -77,15 +77,17 @@ export function useMatterScope(level: string, initial?: { scope?: CollabScope; m
   const roster = useRoster(team);
   const relay = useRelayState(team);
   const applied = useDeviceShareApplied(team && ws.issuer === "account_ca");
-  const avail = scopeAvailability({ kind, issuer: ws.issuer, level, roster, applied });
+  const teamOnly = useTeamOnly(team);
+  const avail = withTeamOnly(scopeAvailability({ kind, issuer: ws.issuer, level, roster, applied }), teamOnly, level);
+  const eff: CollabScope = avail.must && avail.team ? "team" : scope;
   // 只提交名单里还能加的人（“更多设置”带过来的选择可能已过时）；名单还没取到时原样交给内核核验
   const ok = roster && roster.members.length > 0 ? new Set(pickableColleagues(roster).map((m) => m.user_id)) : null;
   const nameOf = (id: string) => roster?.members.find((m) => m.user_id === id)?.name ?? null;
-  const base = scopeToSubmit(scope, avail, ok ? picked.filter((id) => ok.has(id)) : picked);
+  const base = scopeToSubmit(eff, avail, ok ? picked.filter((id) => ok.has(id)) : picked);
   // 真要提交团队共享时才要依据（选了一起办但不能选、回落到只有我时不要）
   const basisNeed = base.collab_scope === "team" ? shareBasisMissing(basis) : null;
   const sb = base.collab_scope === "team" ? shareBasisToSubmit(basis) : null;
-  return { scope, setScope, picked, setPicked, basis, setBasis, basisNeed, avail, relay, nameOf, submit: sb ? { ...base, share_basis: sb } : base };
+  return { scope: eff, setScope, picked, setPicked, basis, setBasis, basisNeed, avail, relay, nameOf, submit: sb ? { ...base, share_basis: sb } : base };
 }
 
 export function NewMatterDialog({ onClose, onCreated, initial }: { onClose: () => void; onCreated: (m: Matter) => void; /** 第 72 批：从首页“放进哪个事项”的“更多设置”进来时带上已填的三项（第 73 批：连同“谁能看到”与选的同事；第 74 批：连同共享依据）。 */ initial?: { title?: string; stance?: string; confidentiality?: string; scope?: CollabScope; members?: string[]; basis?: ShareBasisDraft } }) {

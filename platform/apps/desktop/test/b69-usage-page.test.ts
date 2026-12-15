@@ -138,3 +138,10 @@ test("最近记录（第四轮）：同一分钟里同一类、同一模型的�
   );
   assert.deepEqual(items.map((x) => [x.n, x.charge.text]), [[2, "0.5%"], [1, "0.4%"], [1, "0.1%"], [2, "未计入 · 未成功"]]);
 });
+
+test("V55：失败返还与同事调拨各说一句；都没有就不显示", async () => {
+  const { quotaNotes } = await import("../src/lib/personal-usage.ts");
+  assert.deepEqual(quotaNotes(q()), []);
+  assert.deepEqual(quotaNotes(q({ refunded_ratio: 0.012, transfer_ratio: -0.2 })), ["没做成的任务已返还 1.2%，不算在已用里", "本期调出每席额度的 20%"]);
+  assert.match(quotaNotes(q({ transfer_ratio: 0.5 }))[0]!, /调入/);
+});

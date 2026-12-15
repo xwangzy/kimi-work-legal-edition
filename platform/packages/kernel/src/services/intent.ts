@@ -40,13 +40,12 @@ export function pickedOption(reply: string, options: readonly IntentOption[]): I
 const DEFAULT_RANGE = { low: 15, high: 40 } as const;
 const WAITING = /question|approval|waiting|outline/i;
 
-/** 本人最近几次同类任务（首轮、做完的）。 */
+/** 本人最近几次同类任务（首轮、做完的）；skill 为 null = 没套方法、照律师写的做的那些。 */
 function ownRuns(db: KernelDb, userId: string, skill: string | null, pace: "fast" | null): string[] {
-  if (!skill) return [];
   return db
     .all<{ run_id: string }>(
       `SELECT run_id FROM runs WHERE created_by = ? AND scenario = 'a1.agent_task' AND status IN ('succeeded','partial')
-          AND json_extract(input_snapshot,'$.skill') = ? AND json_extract(input_snapshot,'$.followup_of') IS NULL AND COALESCE(json_extract(input_snapshot,'$.pace'),'') = ?
+          AND json_extract(input_snapshot,'$.skill') IS ? AND json_extract(input_snapshot,'$.followup_of') IS NULL AND COALESCE(json_extract(input_snapshot,'$.pace'),'') = ?
         ORDER BY created_at DESC LIMIT 10`,
       [userId, skill, pace ?? ""],
     )
@@ -77,7 +76,8 @@ export function expectedMinutes(db: KernelDb, userId: string, skill: string | nu
       for (let i = 1; i < ev.length; i++) if (!WAITING.test(ev[i - 1]!.type)) ms += Math.max(0, Date.parse(ev[i]!.created_at) - Date.parse(ev[i - 1]!.created_at));
       return ms / 60_000;
     })
-    .filter((x) => x >= 0.5)
+    // 没套方法的多半是问一句，几秒也算数
+    .filter((x) => x >= (skill ? 0.5 : 0.02))
     .sort((a, b) => a - b);
   if (mins.length < 3) return { ...DEFAULT_RANGE, from: "general", times: mins.length };
   const at = (q: number): number => mins[Math.min(mins.length - 1, Math.floor(q * mins.length))]!;

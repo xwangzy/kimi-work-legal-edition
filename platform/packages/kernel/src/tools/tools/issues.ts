@@ -113,6 +113,25 @@ export function issueMarks(ctx: InvokeCtx, p: { title?: unknown; sections?: unkn
   return docTypeOf(`${String(p.title ?? "")}.docx`) === "answer" ? r : { ...r, missing: [] };
 }
 
+/**
+ * 整份重出答辩状同样守住占位：律师还没定怎么回应的项，既没标〖回应 N〗、也没照写占位的，不收。
+ * 真实任务里出过这个口子（12-16）：助手为处理复核意见把答辩状整份重出、不带标记，16 项没定的回应全被替律师写满。
+ */
+export function assertUndecidedMarked(ctx: InvokeCtx, r: NonNullable<ReturnType<typeof issueMarks>>, title: string): void {
+  if (docTypeOf(`${title}.docx`) !== "answer") return;
+  const { deps, matterId } = need(ctx);
+  const open = new Set(listIssues(deps, matterId).filter((i) => i.type === "opponent" && i.choice === "undecided").map((i) => i.order));
+  const written = new Set(r.sections.flatMap((s) => (Array.isArray(s.paragraphs) ? s.paragraphs : [])).flatMap((t) => (typeof t === "string" ? [...t.matchAll(PLACEHOLDER_RE)].map((m) => Number(m[1])) : [])));
+  const lost = r.missing.filter((n) => open.has(n) && !written.has(n));
+  if (lost.length > 0)
+    throw new DomainError(
+      "validation",
+      `对方主张第 ${lost.join("、")} 项律师还没定怎么回应，文书没有写出：在回应这几项的段落开头标〖回应 N〗再交，系统会把没定的换成占位。不要替律师选承认还是否认，也不要不标记直接写；律师在争点页定了之后再补写。`,
+      422,
+      { reason: "undecided_unmarked", items: lost },
+    );
+}
+
 /** 登记对应，并把留空的、没回应到的项告诉助手。 */
 export function noteMarks(ctx: InvokeCtx, r: NonNullable<ReturnType<typeof issueMarks>>, artifactVersionId: string, title: string): Record<string, unknown> | null {
   const { deps, userId } = need(ctx);

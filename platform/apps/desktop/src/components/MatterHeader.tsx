@@ -5,6 +5,7 @@
  * 第 73 批（D-310）：团队共享事项在第二行末尾多一枚“团队共享 · n 人”胶囊（同一种可展开胶囊，展开列人、底部“事项成员 →”）；个人事项不出。
  */
 import type { Matter, MatterBasis, MatterMembersView, RunPolicyView } from "../api.ts";
+import { searchLine } from "../lib/trust.ts";
 import { TeamPill } from "./TeamMatter.tsx";
 import { BASIS_FIELDS, BASIS_VALUE_LABELS, ENDPOINT_LABELS } from "../lib/labels.ts";
 import { jurisdictionLabel, stanceLabel } from "../lib/labels.ts";
@@ -18,7 +19,7 @@ export function basisComplete(b: MatterBasis | undefined): boolean {
   return BASIS_FIELDS.every((f) => b[f.key] !== "pending");
 }
 
-export function MatterHeader({ matter, policy, onEditBasis, onToggleFullPseudonym, onParties, onConsentNotice, onClearRefusal, team, onMembers, removed = false, viewer = false }: {
+export function MatterHeader({ matter, policy, onEditBasis, onToggleFullPseudonym, onParties, onConsentNotice, onClearRefusal, onSearchBlock, team, onMembers, removed = false, viewer = false }: {
   matter: Matter;
   /** 产品评分第二轮（13b）：只看成员——客户授权由负责人记录，不出“待记录 / 待重新确认”这类他自己处理不了的提示。 */
   viewer?: boolean;
@@ -35,6 +36,8 @@ export function MatterHeader({ matter, policy, onEditBasis, onToggleFullPseudony
   onConsentNotice?: () => void;
   /** 清除“当事人拒绝云端处理”的记录（律师核实新的书面同意后；留痕）。 */
   onClearRefusal?: () => void;
+  /** 关闭 / 恢复本事项的外部检索（V55 恢复第 8 项）。 */
+  onSearchBlock?: (blocked: boolean) => void;
 }) {
   const level = matter.data_level ?? "L2";
   const basis = matter.basis;
@@ -100,7 +103,12 @@ export function MatterHeader({ matter, policy, onEditBasis, onToggleFullPseudony
             </div>
             <div className="protect-line">
               <span className="protect-k">联网检索</span>
-              <span>{level === "L3b" || refused ? "不可用" : level === "L3a" ? "只发改写后的一般性查询，每一条都要你确认" : "自动去掉当事人名称后发出；含当事人名称的要你确认"}</span>
+              <span>{searchLine({ level, refused, blocked: matter.search_blocked })}</span>
+              {onSearchBlock && typeof matter.search_blocked === "boolean" && level !== "L3b" && !refused && (
+                <button className="btn-link" onClick={() => onSearchBlock(!matter.search_blocked)}>
+                  {matter.search_blocked ? "恢复" : "关闭"}
+                </button>
+              )}
             </div>
             <div className="protect-line">
               <span className="protect-k">案卷保存</span>

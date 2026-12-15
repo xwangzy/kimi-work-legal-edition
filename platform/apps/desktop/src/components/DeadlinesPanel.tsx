@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api.ts";
 import { casework, type BoardView, type DeadlineOptions, type DeadlineRow, type ServiceRow, type ServiceSuggestion } from "../api-casework.ts";
 import { nav } from "../App.tsx";
-import { confirmCell, dueWords, mismatchText, serviceLine } from "../lib/deadline-page.ts";
+import { checkLead, confirmCell, dueWords, mismatchText, serviceLine } from "../lib/deadline-page.ts";
 import { notifyDataChanged, onDataChanged } from "../lib/events.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { BlindCheck, ServiceForm, StandingForm, StatedForm } from "./DeadlineForms.tsx";
@@ -231,7 +231,7 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
         </div>
       </div>
       <p className="cw-lead">
-        {board.second_person ? "上诉期、答辩期这类期限要由第二人独立核对一次送达日和文书类型。" : "这个事项只有一位能改动的成员，没有第二人核对。"}
+        {checkLead(board)}
         {board.double_entry}。
       </p>
       {sugg.length > 0 && !locked && (

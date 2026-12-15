@@ -127,7 +127,7 @@ export function usageWhereOf(db: KernelDb, me: { tenantId: string; userId: strin
     const part = runIds.slice(i, i + 200);
     for (const r of db.all<{ run_id: string; matter_id: string; matter_title: string; input_snapshot: string | null }>(
       `SELECT r.run_id, r.matter_id, m.title AS matter_title, r.input_snapshot FROM runs r JOIN matters m ON m.matter_id = r.matter_id
-         JOIN matter_members mm ON mm.matter_id = r.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
+         JOIN open_matter_members mm ON mm.matter_id = r.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
         WHERE r.tenant_id = ? AND m.lifecycle <> 'purged' AND r.run_id IN (${part.map(() => "?").join(",")})`,
       [me.userId, me.tenantId, ...part],
     ))

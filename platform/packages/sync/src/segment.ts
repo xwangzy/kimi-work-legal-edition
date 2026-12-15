@@ -28,6 +28,8 @@ export interface SegmentHeader {
   device_cert_json: string;
   /** key_rows 的规范 JSON 摘要（随段头签名；复核 S11A-02）。 */
   key_rows_hash?: string;
+  /** 写这一段时本机手里的本所设备目录：版本与摘要（随段头签名；收到的电脑拿它与自己的比对）。旧版本写的段没有。 */
+  directory?: { version: number; digest: string };
 }
 
 export interface SyncRow {

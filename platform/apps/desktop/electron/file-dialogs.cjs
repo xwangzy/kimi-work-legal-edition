@@ -40,6 +40,8 @@ const FOLDER_METHODS = new Map([
   ["onboarding.restore", "dir"],
   // 第 48 批：关联案卷文件夹（同步只带事项编号，内核按本机记下的位置读取）
   ["materials.link_folder", "path"],
+  // V55 恢复第 8 项：签发后另存到律所指定的文件夹（位置由内核按律师各自记下）
+  ["archive.set", "dir"],
   // 第 78 批：成批导入（选中或拖进来的文件夹）
   ["materials.bundle_open", "path"],
 ]);

@@ -27,14 +27,6 @@ export function readLine(v: Pick<AnalysisView, "evidence" | "reading" | "no_text
 export const failedRows = (v: Pick<AnalysisView, "evidence" | "failed">): { id: string; filename: string; why: string }[] =>
   v.evidence.filter((e) => v.failed[e.document_version_id]).map((e) => ({ id: e.document_version_id, filename: e.filename, why: v.failed[e.document_version_id]! }));
 export const READ_HINT = "每份材料让 AI 读一遍，摘出带原文的要点，有日期的放进事实；用的是本月额度，记在这个事项上。";
-/** 为什么现在不能用 AI：后台给的原因换成律师能懂的话；能自己解决的（记录依据）另给入口。没认出来的照原文。 */
-export function aiBlockText(reason: string): { text: string; basis: boolean } {
-  if (/没有出处|补记|重新确认|次处理者/.test(reason) && reason.startsWith("四项依据")) return { text: "AI 使用依据要补记或重新确认，补好以后才能让 AI 读。", basis: true };
-  if (reason.startsWith("四项依据")) return { text: "还没开始读。记录 AI 使用依据后开始。", basis: true };
-  if (reason.includes("（L3a）")) return { text: "这是敏感事项，律所还没有允许它用 AI；要用，请律所管理员放开。下面的内容可以自己写。", basis: false };
-  if (reason.includes("（L3b）") || reason.startsWith("当事人拒绝")) return { text: "当事人不同意用云端 AI，这个事项不发出任何材料。下面的内容可以自己写。", basis: false };
-  return { text: `现在不能用 AI：${reason.replace(/[。.]$/, "")}。下面的内容可以自己写。`, basis: false };
-}
 export function readAheadHint(c: AnalysisView["case"]): string {
   if (c.sensitive) return c.read_ahead ? "这是敏感事项，你已为它单独打开：新加的材料会自动让 AI 读。" : "敏感事项不会自动读。要读，点“读”，或在这里为本事项单独打开。";
   if (c.read_ahead_by === "default") return c.firm_default ? "律所设为自动先读；在这里可以为本事项关掉。" : "新加的材料自动让 AI 先读一遍。缺省关着。";

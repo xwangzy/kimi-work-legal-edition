@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { adviceReady, choiceButton, countLine, countOpponent, GROUP_MAX, groupable, issueKey, opponentDocs, orderProcedural, proceduralDue, stepId, undecidedLine } from "../src/lib/issues-page.ts";
-import { attention, attentionText, confirmCell, dueWords, mergeAgenda, mismatchText, servedReady } from "../src/lib/deadline-page.ts";
+import { attention, attentionText, checkLead, confirmCell, dueWords, mergeAgenda, mismatchText, servedReady } from "../src/lib/deadline-page.ts";
 import { baselineWarning, blockerGo, cardsLeftText, checkLine, choiceWords, confirmLabel, pendingLine, splitQuotes, unseenShort } from "../src/lib/signoff-page.ts";
 import { decideMatterTab, matterTabOf, matterTabPath } from "../src/lib/matter-tab.ts";
 
@@ -149,4 +149,19 @@ test("对外版、期限表经系统保存框落盘；核对之前的界面不�
   const sig = /export function BlindCheck\(p: \{([^}]*)\}/.exec(src("components/DeadlineForms.tsx"))?.[1] ?? "";
   assert.ok(sig.includes("serviceId") && !/ServiceRow|BoardView;/.test(sig.replace(/onDone[^;]*/, "")), "核对表单只拿到编号，拿不到登记人填的日期");
   assert.ok(src("components/Sidebar.tsx").includes('label: "期限"') && src("lib/guide-steps.ts").includes("“期限”帮你盯"), "期限只有一个入口名");
+});
+
+test("期限页开头：本所放宽了哪几类要写明，上诉期与申请撤销裁决始终两个人", () => {
+  assert.match(checkLead({ second_person: true, relaxed: [] }), /上诉期、答辩期这类期限要由第二人/);
+  assert.match(checkLead({ second_person: true, relaxed: ["litigation", "labor"] }), /允许诉讼、劳动仲裁的普通期限由一个人确认；上诉期.*申请撤销仲裁裁决的期限仍要第二人/);
+  assert.match(checkLead({ second_person: false, relaxed: ["litigation"] }), /只有一位/);
+});
+
+test("论点确认卡：对方主张还有没定回应的，确认前先说清楚会留空，并能去争点页（真实任务：只确认了论点，拿到满篇占位）", () => {
+  const card = src("components/OutlineConfirm.tsx");
+  assert.match(card, /openIssues \? "，没定的留空" : ""/);
+  assert.match(card, /去争点页定/);
+  const run = src("pages/RunView.tsx");
+  assert.match(run, /undecidedLine\(countOpponent\(v\.issues\)\)/);
+  assert.match(run, /open=\{openIssues \? \{ line: openIssues, onGo: \(\) => nav\(`\/matter\/\$\{matterId\}\/issues`\) \} : null\}/);
 });

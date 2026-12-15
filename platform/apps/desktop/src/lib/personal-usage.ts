@@ -341,6 +341,15 @@ export function kindSplit(q: QuotaStatus): { task: { ratio: number; requests: nu
   return { task: { ratio: Math.max(0, k.task.ratio), requests: k.task.requests ?? 0 }, qa: { ratio: Math.max(0, k.qa.ratio), requests: k.qa.requests ?? 0 } };
 }
 
+/** V55：额度的两种来去——系统失败返还的、同事之间调拨的。都没有就不显示。调拨按每席额度说，与“已用”的分母可能不同，所以写明。 */
+export function quotaNotes(q: QuotaStatus): string[] {
+  const p = q.personal;
+  const out: string[] = [];
+  if (p?.refunded_ratio && p.refunded_ratio > 0) out.push(`没做成的任务已返还 ${fmtPct(p.refunded_ratio)}，不算在已用里`);
+  if (p?.transfer_ratio) out.push(`本期${p.transfer_ratio > 0 ? "调入" : "调出"}每席额度的 ${fmtPct(Math.abs(p.transfer_ratio))}`);
+  return out;
+}
+
 /** 距重置的大字（第 69 批）：{ n: "4", unit: "天后" }；不到 1 天按小时，不到 1 小时写“1 小时内”；已过或没有时刻为 null。 */
 export function resetIn(resetsAt: string | null | undefined, nowMs: number): { n: string; unit: string } | null {
   const t = resetsAt ? Date.parse(resetsAt) : NaN;

@@ -195,7 +195,7 @@ test("四项依据没齐的事项不能让 AI 改，直接改字照常", async (
   const p = await open(A);
   const b = blockWith(p, "未举证");
   const r = (await k.inv("requests.add", { artifact_version_id: A, blocks: [b.key], text: "改" })).request_id;
-  await assert.rejects(k.inv("requests.run", { artifact_version_id: A, request_ids: [r] }), /四项依据/);
+  await assert.rejects(k.inv("requests.run", { artifact_version_id: A, request_ids: [r] }), /还没有记录 AI 使用依据/);
   assert.equal((await k.inv("drafts.edit", { artifact_version_id: A, rev: 0, ops: [{ op: "replace", block: b.key, text: "原告没有举证。" }] })).noop, false);
 });
 

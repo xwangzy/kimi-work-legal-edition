@@ -2,6 +2,7 @@
  * 分析台 · 要件与证明（V55 06 §6.2，04 §3.4）：每个争点要证明哪几件事、谁举证、现在有什么证据、缺什么；缺口变成“下一步”。
  * 清单来自案件类型，内容有没有律师审定照实写。状态只有五种短词，不写“已证明”，不写胜负。
  */
+import { aiStopped } from "../lib/ai-block.ts";
 import { useEffect, useState } from "react";
 import { analysis, type Burden, type DeskIssue, type ElementRow, type ElementState, type NextStep } from "../api-analysis.ts";
 import { casework } from "../api-casework.ts";
@@ -111,7 +112,7 @@ export function ElementsPanel({ desk, sub }: { desk: Desk; sub: string | null })
                 按{c.case_type_label}的清单列
               </button>
             )}
-            <button type="button" className="btn-ghost btn-sm" disabled={busy || view.arranging || !!view.ai_block || !read} title={view.ai_block ? "现在不能用 AI" : read ? "对着读过的材料，把证据放到要件下，标出缺什么；你定过的不动" : "先让 AI 把材料读一遍"} onClick={desk.arrange}>
+            <button type="button" className="btn-ghost btn-sm" disabled={busy || view.arranging || aiStopped(view.ai_block) || !read} title={aiStopped(view.ai_block) ? "现在不能用 AI" : read ? "对着读过的材料，把证据放到要件下，标出缺什么；你定过的不动" : "先让 AI 把材料读一遍"} onClick={desk.arrange}>
               让 AI 整理
             </button>
           </div>
@@ -120,7 +121,7 @@ export function ElementsPanel({ desk, sub }: { desk: Desk; sub: string | null })
       <p className="facts-note muted">
         {view.elements.length > 0 && <>{elementCount(view.elements)}。</>}
         {c.has_pack ? packNote(c) : c.case_type ? `${c.case_type_label}还没有要件清单：可以自己加，或让 AI 按读过的材料整理。` : "先在上面选案件类型，有清单的类型可以一下列出来。"}
-        {!read && !view.ai_block && !locked && " 让 AI 整理之前，先让它把材料读一遍。"}
+        {!read && !aiStopped(view.ai_block) && !locked && " 让 AI 整理之前，先让它把材料读一遍。"}
       </p>
       {groups.map((g) =>
         focusView && court ? (

@@ -302,13 +302,13 @@ test("D-315：甲负责同步的事项二——报错给“由你接手”的出
     for (const h of handlers) h(req, res);
   });
   try {
-    await assert.rejects(call(kB, "matters.relay_takeover", { matter_id: mid2 }), (e: any) => fault("provider_unavailable", "relay_claim_unsupported")(e) && !JARGON.test(e.message));
+    await assert.rejects(call(kB, "matters.relay_takeover", { matter_id: mid2, confirm: true }), (e: any) => fault("provider_unavailable", "relay_claim_unsupported")(e) && !JARGON.test(e.message));
   } finally {
     srv.removeAllListeners("request");
     for (const h of handlers) srv.on("request", h);
   }
   assert.equal((await call(kB, "matters.members.list", { matter_id: mid2 })).relay_controller, userA, "没接手成：仍是甲");
-  const t = await call(kB, "matters.relay_takeover", { matter_id: mid2 });
+  const t = await call(kB, "matters.relay_takeover", { matter_id: mid2, confirm: true });
   assert.deepEqual([t.controller, t.previous, t.already, t.chain_recorded], [userB, userA, false, true], JSON.stringify(t));
   assert.match(t.lawyer_note, /^已改由你负责这个事项的同事之间同步/);
   assert.match(t.lawyer_note, /甲律师已离开团队，可以把他从事项移出/);
@@ -318,7 +318,7 @@ test("D-315：甲负责同步的事项二——报错给“由你接手”的出
   assert.equal((await call(kB, "matters.member_log", { matter_id: mid2 })).control_to, userB, "成员链上记了 control → 乙");
   assert.ok(kB.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'matter.relay_takeover' AND object_id = ?`, [mid2]), "操作记录");
   // 回复丢失重试：已由你管理
-  const again = await call(kB, "matters.relay_takeover", { matter_id: mid2 });
+  const again = await call(kB, "matters.relay_takeover", { matter_id: mid2, confirm: true });
   assert.deepEqual([again.already, again.controller], [true, userB]);
   const l1 = await call(kB, "matters.members.list", { matter_id: mid2 });
   assert.deepEqual([l1.can_manage, l1.takeover, l1.relay_controller], [true, null, userB]);

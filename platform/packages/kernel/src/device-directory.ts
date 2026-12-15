@@ -19,6 +19,7 @@
  * 按设备编号、归属成员、两把公钥比对，不按证书编号（证书每年续签一次，换编号不换钥）。
  */
 import { createHash } from "node:crypto";
+import type { DirectoryStamp } from "@zr-legal/firm-trust";
 import type { DeviceCertificate } from "@zr-legal/keys";
 import type { KernelDb } from "./db.ts";
 
@@ -207,4 +208,45 @@ export function directoryNewerThan(db: KernelDb, tenantId: string, at: string, s
   const iat = Date.parse(directoryState(db, tenantId)?.directory_issued_at ?? "");
   const t = Date.parse(at);
   return Number.isFinite(iat) && Number.isFinite(t) && iat > t + skewMs;
+}
+
+// ─── 同所电脑彼此比对目录（V55 04 §9.3 第 8 项） ───
+
+/**
+ * 记下某台电脑手里某一版目录的摘要。同一版本见到第二种摘要：有人收到的是另一份目录（控制面出错，或只对这台电脑给了假的一份）。
+ * 只告警、不停用：摘要由对方自报，成员电脑可以乱报，不能据此让别人停下来。
+ */
+export function noteDirectoryStamp(db: KernelDb, tenantId: string, s: DirectoryStamp, deviceId: string, o: { own?: boolean; at?: string } = {}): void {
+  db.run(`INSERT INTO directory_seen (tenant_id, version, digest, device_id, own, seen_at) VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET own = MAX(own, excluded.own)`, [
+    tenantId,
+    s.version,
+    s.digest,
+    deviceId,
+    o.own ? 1 : 0,
+    o.at ?? new Date().toISOString(),
+  ]);
+}
+
+/** 本机现行目录的版本与摘要：写同步段时带在段头。没有收到过目录的为空。 */
+export function ownStamp(db: KernelDb, tenantId: string): { directory?: DirectoryStamp } {
+  const r = db.get<DirectoryStamp>(`SELECT version, digest FROM directory_seen WHERE tenant_id = ? AND own = 1 ORDER BY version DESC LIMIT 1`, [tenantId]);
+  return r ? { directory: { version: r.version, digest: r.digest } } : {};
+}
+
+export interface DirectoryConflict {
+  version: number;
+  mine: string;
+  theirs: string;
+  peer_device: string;
+  seen_at: string;
+}
+
+/** 与本机同一版本、内容却不同的目录。 */
+export function directoryConflicts(db: KernelDb, tenantId: string): DirectoryConflict[] {
+  return db.all<DirectoryConflict>(
+    `SELECT a.version, a.digest AS mine, b.digest AS theirs, b.device_id AS peer_device, b.seen_at
+       FROM directory_seen a JOIN directory_seen b ON b.tenant_id = a.tenant_id AND b.version = a.version AND b.digest <> a.digest AND b.own = 0
+      WHERE a.tenant_id = ? AND a.own = 1 ORDER BY b.seen_at DESC LIMIT 50`,
+    [tenantId],
+  );
 }

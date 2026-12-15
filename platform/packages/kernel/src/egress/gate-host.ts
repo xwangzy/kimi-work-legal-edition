@@ -184,6 +184,8 @@ export interface GateAuthorizerDeps {
   fetchAllowlist(matterId: string): readonly string[];
   /** L3a 事项经标准端点推理是否已由律所管理员放开（律所策略：控制面下发且经管理员设备签名；开发形态为本机配置项）。 */
   l3aStandardAllowed(): boolean;
+  /** 本所关了这个事项的外部检索（治理文件里的名单；收紧类，文件过期照样拦）。 */
+  searchBlocked?(tenantId: string, anonMatterId: string): boolean;
   /** 退出模式（许可到期或未取得、本设备被吊销；阶段 6）：一切出站拒绝。 */
   exitMode?(): { code: string; message: string } | null;
   /** 内核为本任务担保过的文字（交回修改那一轮的提示，已只换已知名单；V16 第 41 批）：闸门对逐字出现的这一段只替换已知名单。 */
@@ -193,6 +195,9 @@ export interface GateAuthorizerDeps {
   /** 第 74 批 FX4：本机设备编号——只放行这台电脑发起的任务的出站（同事电脑上发起的任务拒绝，foreign_run）。 */
   selfDevice?: string | undefined;
 }
+
+/** 会把检索词或网址发到外面的几条路由。 */
+const EXTERNAL_LOOKUPS: ReadonlySet<string> = new Set(["search", "research", "prodb", "fetch"]);
 
 /** 匿名事项编号：HMAC-SHA256(租户盐, 租户‖事项) 截 22 字符（闸门出站与事项匿名摘要上报同一口径；不能还原事项）。 */
 export function anonMatterIdOf(salt: Buffer, tenantId: string, matterId: string): string {
@@ -263,6 +268,9 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
     const basisComplete = aiAuthorizedOf(m);
     // 第 78 批：专业数据库检索（托管智能体、天眼查、华宇元典、本所订阅库）须按告知了这些次处理者的清单记录授权——旧清单只覆盖模型推理
     const level = dataLevelOf(m.confidentiality, m.consent_status);
+    const anonMatterId = anonMatterIdOf(d.anonSalt(live.tenantId), live.tenantId, live.matterId);
+    // V55 恢复第 8 项：这个事项关了外部检索——检索、专业数据库、网页抓取都不发；模型推理不受影响
+    if (EXTERNAL_LOOKUPS.has(req.purpose) && d.searchBlocked?.(live.tenantId, anonMatterId)) return { ok: false, status: 403, reason: "matter_search_blocked" };
     if ((req.purpose === "research" || req.purpose === "prodb") && basisComplete && level !== "L0" && level !== "L1" && !externalNoticeCovered(m.basis_notice_version)) {
       return { ok: false, status: 403, reason: "notice_update_required" };
     }
@@ -274,7 +282,7 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
         runId: live.runId,
         userId: claims.uid,
         use: use!,
-        anonMatterId: anonMatterIdOf(d.anonSalt(live.tenantId), live.tenantId, live.matterId),
+        anonMatterId,
         dataLevel: dataLevelOf(m.confidentiality, m.consent_status),
         basisComplete,
         modelEndpoint: m.model_endpoint as MatterEgressContext["modelEndpoint"],

@@ -327,7 +327,7 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM artifact_review_events WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_review_state WHERE matter_id = ?`, [matterId]);
     // V55：意见、争点、期限、签发确认等事项记录；本机的编辑工作副本、段落键缓存、按节停留时长
-    for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views", "short_tasks", "word_imports", "held_artifacts", "artifact_seen", "work_time", "check_hits", "outside_minutes"]) d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
+    for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views", "short_tasks", "word_imports", "held_artifacts", "artifact_seen", "work_time", "check_hits", "outside_minutes", "archive_copies"]) d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_payloads WHERE artifact_version_id IN (SELECT artifact_version_id FROM artifact_versions WHERE matter_id = ?)`, [matterId]);
     // 签名业务行（运行事件、去向记录）里的内容：登记删除清单后清除（链复核按清单报告“已清除”，清单摘要进签名的删除审计事件）；
     // 去向记录保留目的地、时间、结果、字数与代号计数，去掉备注（检索原文、URL、裁决）与材料文件名

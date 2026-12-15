@@ -2,6 +2,7 @@
  * 分析台的接口（V55 06 §6，04 §3.4）：案件类型与后台读材料、证据与质证、要件与证明、事实的状态、下一步、风险评估。
  * 只做参数与返回形状；规则都在后台，界面照返回的画。
  */
+import type { AiBlock } from "./lib/ai-block.ts";
 import { invoke } from "./api.ts";
 import type { IssueType } from "./api-casework.ts";
 
@@ -106,7 +107,7 @@ export interface AnalysisView {
   cross_gaps: { filename: string; missing: string[] }[];
   risks: RiskRow[];
   risk_labels: Record<RiskLevel, string>;
-  ai_block: string | null;
+  ai_block: AiBlock | null;
 }
 type V = Promise<AnalysisView>;
 const at = <T>(m: string) => (matterId: string, p: Record<string, unknown> = {}): Promise<T> => invoke<T>(m, { matter_id: matterId, ...p });

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AnalysisView, Cross, FactAttr } from "../src/api-analysis.ts";
-import { aiBlockText, byFocus, clientFacts, crossLine, DESK_TABS, elementCount, elementTone, purposeText, factsByIssue, failedRows, inFilter, isDeskTab, issueTag, packNote, readAheadHint, readLine, sortIssues, stanceLabel, STANCES, STATE_HINT } from "../src/lib/analysis-page.ts";
+import { byFocus, clientFacts, crossLine, DESK_TABS, elementCount, elementTone, purposeText, factsByIssue, failedRows, inFilter, isDeskTab, issueTag, packNote, readAheadHint, readLine, sortIssues, stanceLabel, STANCES, STATE_HINT } from "../src/lib/analysis-page.ts";
 import { factSourceText } from "../src/lib/facts.ts";
 import { matterTabOf, matterTabPath } from "../src/lib/matter-tab.ts";
 
@@ -38,13 +38,6 @@ test("自动先读：敏感事项写明不会自动读；为本事项打开的�
   assert.match(readAheadHint({ ...CASE, sensitive: true, read_ahead: true, read_ahead_by: "matter" }), /单独打开/);
   assert.match(readAheadHint(CASE), /缺省关着/);
   assert.match(readAheadHint({ ...CASE, read_ahead: true, firm_default: true }), /律所设为自动/);
-});
-
-test("不能用 AI 的原因说成律师能懂的话，能自己补的给入口", () => {
-  for (const r of ["四项依据待确认：模型推理与联网都不会发生，只运行本机能力", "敏感事项（L3a）经标准端点推理须由律所管理员放开（或改用律所私有端点）", "当事人限制（L3b）：不使用云端模型与联网检索，只允许律所私有模型端点"]) assert.ok(!/L3|端点|推理/.test(aiBlockText(r).text), r);
-  assert.equal(aiBlockText("四项依据待确认：x").basis, true);
-  assert.equal(aiBlockText("敏感事项（L3a）x").basis, false);
-  assert.match(aiBlockText("席位已用完").text, /席位已用完/);
 });
 
 test("事实的态度：待核不另出标签；对方说的接上我方认不认；律师能选到每一种", () => {

@@ -53,7 +53,7 @@ export function inboxDrafts(deps: PageDeps, tenantId: string, userId: string, o:
     `SELECT av.*, m.title AS matter_title, r.created_by AS run_owner
        FROM artifact_versions av
        JOIN matters m ON m.matter_id = av.matter_id AND COALESCE(m.lifecycle,'active') = 'active'
-       JOIN matter_members mm ON mm.matter_id = av.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
+       JOIN open_matter_members mm ON mm.matter_id = av.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
        LEFT JOIN runs r ON r.run_id = av.run_id
       WHERE av.tenant_id = ? AND av.audience = 'internal' AND av.status IN ('draft','pending_verification','blocked') AND av.created_at >= ? AND lower(av.filename) LIKE '%.docx'
         AND NOT EXISTS (SELECT 1 FROM artifact_versions n WHERE n.matter_id = av.matter_id AND n.kind = av.kind AND n.audience = av.audience AND n.lineage IS av.lineage AND n.status <> 'superseded' AND n.version > av.version)

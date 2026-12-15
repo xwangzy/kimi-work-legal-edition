@@ -70,6 +70,11 @@ export interface IssueSubmitDeps extends FlowDeps {
   materialText: (matterId: string, documentVersionId: string) => string | null;
 }
 
+/**
+ * 按文书名称判程序。名称里有“仲裁”不等于在仲裁：不服仲裁裁决起诉的答辩状、申请撤销裁决、申请确认仲裁协议效力，都在法院。
+ */
+export const trackOf = (docKind: string): Track => (/仲裁/.test(docKind) && !/民事|行政|诉讼|起诉|上诉|法院|不服|撤销|确认仲裁协议|[一二]审|再审|仲裁前置/.test(docKind) ? "arbitration" : "litigation");
+
 /** 按程序把程序性事项列全（已有的不重复列）。 */
 export function seedProcedural(deps: FlowDeps, matterId: string, userId: string, track: Track): number {
   const have = new Set(listIssues(deps, matterId).filter((i) => i.type === "procedural").map((i) => `${i.track}|${i.proc_key}`));
@@ -90,7 +95,7 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
   const list = Array.isArray(input.opponent) ? (input.opponent as Record<string, unknown>[]) : [];
   if (list.length === 0) throw new DomainError("validation", "opponent 不能为空：把对方的诉讼请求与事实主张逐项列出", 422);
   if (list.length > 60) throw new DomainError("validation", "一次至多列 60 项；同一事实的几句话合成一项", 422);
-  const track: Track = /仲裁/.test(s(input.doc_kind, 60)) ? "arbitration" : "litigation";
+  const track = trackOf(s(input.doc_kind, 60));
   const notes: string[] = [];
   const cur = listIssues(deps, at.matterId).filter((i) => i.type === "opponent");
   const seen = new Map(cur.map((i) => [norm(i.text), i]));

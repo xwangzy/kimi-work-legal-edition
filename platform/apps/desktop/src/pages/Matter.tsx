@@ -17,8 +17,13 @@ import { prepareStart, RunSheet, type PendingStart } from "../components/RunShee
 import { TableReview } from "../components/TableReview.tsx";
 import type { TableView } from "../lib/table-review.ts";
 import { reasonLabel } from "../components/DataFlow.tsx";
-import { canReocr, destLabelOf, ocrShortNote, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, MODE_LABELS, parseFlagsText, reocrResultText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
+import { canReocr, destLabelOf, ocrShortNote, fmtTime, fmtWhen, jurisdictionLabel, materialStateLabel, parseFlagsText, reocrResultText, removalTeamNote, RUN_STATUS_LABELS, SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
 import { AnalysisDesk } from "../components/AnalysisDesk.tsx";
+import { MatterAsk } from "../components/MatterAsk.tsx";
+import { MatterTimeline } from "../components/MatterTimeline.tsx";
+import type { Thread } from "../api-matter-ask.ts";
+import { viewingFor } from "../lib/matter-ask.ts";
+import { BatchDocs } from "../components/BatchDocs.tsx";
 import { isDeskTab, type DeskTab } from "../lib/analysis-page.ts";
 import { decideMatterTab, matterTabOf, matterTabPath, type MatterTab } from "../lib/matter-tab.ts";
 import { peekMatterFocus } from "../lib/search.ts";
@@ -30,6 +35,8 @@ import { MatterLifecyclePanel } from "../components/MatterLifecycle.tsx";
 import { CopyMatterId } from "../components/SecondPerson.tsx";
 import { ReviewWorkbench } from "../components/ReviewWorkbench.tsx";
 import { notifyDataChanged } from "../lib/events.ts";
+import { setSearchBlock } from "../api-trust.ts";
+import { searchBlockDone } from "../lib/trust.ts";
 import { RolePills } from "../components/Select.tsx";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { importFailText } from "../lib/errors.ts";
@@ -42,7 +49,7 @@ import { ConfirmButton } from "../components/ConfirmButton.tsx";
 import { BasisDialog } from "../components/BasisDialog.tsx";
 import { SafePreview } from "../components/SafePreview.tsx";
 import { AddColleaguesDialog, MatterMembersPanel, useRoster, useTeamKind } from "../components/TeamMatter.tsx";
-import { avatarOf, canOfferShare, isTeamShared, memberName, needsShareRefresh, OWNER_DELETED_TEXT, RELAY_COPY_MISSING_TEXT, REMOVED_ME_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
+import { avatarOf, canOfferShare, isTeamShared, memberName, needsShareRefresh, OWNER_DELETED_TEXT, RELAY_COPY_MISSING_TEXT, REMOVED_ME_TEXT, REMOVED_SEALED_TEXT, removeLocalCopyLines, sharedMaterialNote, teamFaultText } from "../lib/team-matters.ts";
 import { ShareBasisDialog, ShareSyncSection } from "../components/ShareBasis.tsx";
 import { shareBasisPrompt } from "../lib/share-basis.ts";
 import "../styles-materials.css";
@@ -52,7 +59,7 @@ import { DeadlinesPanel } from "../components/DeadlinesPanel.tsx";
 
 type Tab = MatterTab;
 /** “更多”里的几页（V55 06 §2：看板也收进来；成员头像另在右上角）。 */
-const MORE_TAB_LABEL: Partial<Record<Tab, string>> = { parties: "当事人名单", egress: "数据去向记录", members: "事项成员", board: "看板", lifecycle: "结案与删除" };
+const MORE_TAB_LABEL: Partial<Record<Tab, string>> = { parties: "当事人名单", egress: "数据去向记录", members: "事项成员", board: "看板", batch: "批量文书", lifecycle: "结案与删除" };
 
 export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; tab?: string; sub?: string }) {
   const [matter, setMatter] = useState<Matter | null>(null);
@@ -93,10 +100,16 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
   if (isDeskTab(tab)) deskTab.current = tab;
   const setSub = (next: string | null) => window.location.replace(`#${matterTabPath(matterId, tab, next)}`);
   useEffect(() => {
+    // “去记录使用依据”从别的页跳来（V55 恢复第 6 项）：事项页打开，记录框直接开着
+    if (wanted === "basis") {
+      setBasisOpen(true);
+      window.location.replace(`#/matter/${encodeURIComponent(matterId)}`);
+    }
     const t = matterTabOf(wanted);
     if (!t) return;
     tabTouched.current = true;
     setTabRaw(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted]);
   useEffect(() => {
     const next = decideMatterTab(tabDecidedFor.current, matter?.matter_id ?? null, docs.length, tabTouched.current);
@@ -132,6 +145,11 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
   const [usageOpen, setUsageOpen] = useState<string | null>(null);
   const [reocrBusy, setReocrBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ filename: string; text: string | null; error?: string } | null>(null);
+  /** 在这一页刚看过的那份材料（换页就不算了）：底部输入框说话时带上它。 */
+  const [lookedAt, setLookedAt] = useState<string | null>(null);
+  useEffect(() => setLookedAt(null), [tab, matterId]);
+  /** 记录里点了“接着说”的那件事，交给底部输入框。 */
+  const [follow, setFollow] = useState<Thread | null>(null);
   const [showOld, setShowOld] = useState(false);
   // 第 73 批：事项成员（团队共享事项才取）；个人事项“和同事一起办…”弹窗；改为一起办之后的一句结果
   // 类型不知道（刚切到的团队档案）时按名单推断：“和同事一起办…”照常给，由内核判断并如实显示原因
@@ -276,6 +294,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
 
   /** 预览原文（第 66 批 D4）：本机解析出的文字，不联网、不发给 AI。 */
   const openPreview = (d: { document_version_id: string; filename: string }) => {
+    setLookedAt(d.document_version_id);
     setPreview({ filename: d.filename, text: null });
     api
       .materialText(d.document_version_id)
@@ -424,15 +443,17 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
     sensitive: "not_applicable",
     subprocessor: matter.consent_status === "agreed" || matter.consent_status === "not_required" ? "confirmed" : "pending",
   };
+  const composing = composerOpen || !!value.goal.trim();
+  const asking = !locked && !composing;
   return (
     <main className="main">
-      <div className="main-wide">
+      <div className={`main-wide${asking ? " has-ask" : ""}`}>
         <Breadcrumb items={[{ label: "事项", href: "/matters" }, { label: matter.title }]} />
         <div className="page-head">
           <h1 className="page-title">{matter.title}</h1>
           <div className="page-head-actions">
             {!locked && (
-              <button className="btn-ghost" aria-expanded={composerOpen || !!value.goal.trim()} onClick={() => setComposerOpen((v) => !v || !!value.goal.trim())}>
+              <button className="btn-ghost" aria-expanded={composing} onClick={() => setComposerOpen((v) => !v || !!value.goal.trim())}>
                 发起任务
               </button>
             )}
@@ -487,6 +508,13 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
                 onEditBasis: () => setBasisOpen(true),
                 onToggleFullPseudonym: (on: boolean) => void patch({ full_pseudonym: on }, on ? "已开启全部化名：机构名称也替换为代号（留痕）" : "已关闭全部化名（留痕）"),
                 onClearRefusal: () => void patch({ consent_status: "pending" }, "已清除“当事人拒绝云端处理”的记录（留痕）：请按回执核实四项依据"),
+                onSearchBlock: (blocked: boolean) =>
+                  void setSearchBlock(matterId, blocked)
+                    .then((r) => {
+                      setMsg(searchBlockDone(blocked, r));
+                      notifyDataChanged();
+                    })
+                    .catch((e) => setMsg((e as Error).message)),
                 onConsentNotice: () =>
                   void api
                     .consentNotice(matterId)
@@ -535,7 +563,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
             </div>
           ) : null;
         })()}
-        {!locked && (composerOpen || !!value.goal.trim()) && <div className="matter-composer has-text">
+        {!locked && composing && <div className="matter-composer has-text">
           <Composer
             autoFocus
             matterId={matterId}
@@ -579,7 +607,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
           )}
           <span className="spacer" />
           <span className="tab-more-wrap" ref={moreRef}>
-            <button className="tab tab-more" aria-haspopup="menu" aria-expanded={moreOpen} aria-label={`更多：${[offerShare ? "改为团队共享" : "", removedMe ? "从我的电脑移除" : "", "当事人名单", "数据去向记录", teamShared && !removedMe ? "事项成员" : "", "看板", canLifecycle ? "结案与删除" : "", teamShared && !removedMe ? "复制事项编号" : ""].filter(Boolean).join("、")}`} onClick={() => setMoreOpen((v) => !v)}>
+            <button className="tab tab-more" aria-haspopup="menu" aria-expanded={moreOpen} aria-label={`更多：${[offerShare ? "改为团队共享" : "", removedMe ? "从我的电脑移除" : "", "当事人名单", "数据去向记录", teamShared && !removedMe ? "事项成员" : "", "看板", "批量文书", canLifecycle ? "结案与删除" : "", teamShared && !removedMe ? "复制事项编号" : ""].filter(Boolean).join("、")}`} onClick={() => setMoreOpen((v) => !v)}>
               更多 ▾
             </button>
             {moreOpen && (
@@ -602,6 +630,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
                     ["egress", "数据去向记录"],
                     ...(teamShared && !removedMe ? [["members", "事项成员"]] : []),
                     ["board", "看板"],
+                    ["batch", "批量文书"],
                     ...(canLifecycle ? [["lifecycle", "结案与删除"]] : []),
                   ] as [Tab, string][]
                 ).map(([k, l]) => (
@@ -829,26 +858,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
             )}
           </section>
         )}
-        {tab === "runs" && (
-          <section>
-            {runs.length === 0 && <p className="muted">还没有记录：在这个事项里发起的任务会列在这里。</p>}
-            {runs.length > 0 && (
-              <table className="data">
-                <thead><tr><th>任务</th><th>状态</th><th>模式</th><th>发起</th></tr></thead>
-                <tbody>
-                  {runs.map((r) => (
-                    <tr key={r.run_id} className="row-link" onClick={() => nav(`/run/${r.run_id}/${matterId}`)}>
-                      <td>{r.title ? r.title : `${SCENARIO_LABELS[r.scenario] ?? r.scenario}${r.goal ? ` · ${String(r.goal).slice(0, 40)}` : ""}`}</td>
-                      <td>{RUN_STATUS_LABELS[r.status] ?? r.status}</td>
-                      <td>{r.mode ? (MODE_LABELS[r.mode as keyof typeof MODE_LABELS] ?? r.mode) : "—"}</td>
-                      <td className="nowrap" title={fmtTime(r.created_at)}>{fmtWhen(r.created_at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-        )}
+        {tab === "runs" && <MatterTimeline matterId={matterId} canAsk={!locked} onFollow={setFollow} />}
         {tab === "board" && (
           <MatterBoard
             matter={matter}
@@ -876,6 +886,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
         )}
         {isDeskTab(tab) && <AnalysisDesk matterId={matterId} tab={tab} docs={docs} members={members?.members ?? null} locked={locked} sample={!!matter.is_sample} sub={wanted === tab ? (sub ?? null) : null} onTab={setTab} onSub={setSub} onOpenDoc={openPreview} onBasis={() => setBasisOpen(true)} />}
         {tab === "deadlines" && <DeadlinesPanel matterId={matterId} docs={docs} locked={locked || !!matter.is_sample} sub={wanted === "deadlines" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} />}
+        {tab === "batch" && <BatchDocs matterId={matterId} matterTitle={matter.title} sharedNote={sharedMaterialNote(teamShared)} docs={docs} locked={locked || !!matter.is_sample} sub={wanted === "batch" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} onBasis={() => setBasisOpen(true)} onImported={reload} />}
         {tab === "parties" && <PartiesPanel matterId={matterId} onChanged={reload} readOnly={locked} />}
         {tab === "egress" && <MatterEgress matterId={matterId} matter={teamShared && !removedMe ? matter : null} onRecordBasis={matter.my_role === "owner" && !locked ? () => setRecordingBasis(true) : undefined} />}
         {tab === "lifecycle" && <MatterLifecyclePanel matter={matter} onChanged={reload} />}
@@ -923,6 +934,21 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
               reload();
               notifyDataChanged();
             }}
+          />
+        )}
+        {/* V55 恢复第 3 项：事项里任何一页都能说一句话；展开了“发起任务”的大输入框时收起，不同时出现两个 */}
+        {asking && (
+          <MatterAsk
+            key={matterId}
+            matter={matter}
+            docs={docs}
+            policy={policy}
+            viewing={viewingFor(tab, wanted === tab ? sub : null, lookedAt)}
+            follow={follow}
+            onFollowUsed={() => setFollow(null)}
+            onBasis={() => setBasisOpen(true)}
+            onImport={(f) => upload(f, "import", true)}
+            onChanged={reload}
           />
         )}
       </div>
@@ -977,6 +1003,18 @@ function RemoveLocalCopyDialog({ matter, ownerDeleted = false, onClose, onDone }
       setBusy(false);
     }
   };
+  // 移出只封存：先由风控允许。请谁办说清楚，不让他输完名称才被拒
+  if (matter.removed_sealed && !ownerDeleted)
+    return (
+      <Modal title={`从我的电脑移除「${matter.title}」`} onClose={onClose}>
+        <p>{REMOVED_SEALED_TEXT}</p>
+        <div className="modal-actions">
+          <button type="button" className="btn-ghost" autoFocus onClick={onClose}>
+            知道了
+          </button>
+        </div>
+      </Modal>
+    );
   return (
     <Modal title={`从我的电脑移除「${matter.title}」`} onClose={() => !busy && onClose()}>
       <ul className="relay-lines">

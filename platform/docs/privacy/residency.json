@@ -506,9 +506,9 @@
     },
     {
       "id": 17,
-      "data": "打印 / 导出副本（结案归档、离所交接归档、删除回执、设备恢复包）",
+      "data": "打印 / 导出副本（结案归档、离所交接归档、删除回执、设备恢复包、签发后另存到律所文件夹的文书）",
       "memory": "渲染、内核",
-      "disk": "结案归档 ZIP（开放格式明文）、删除回执 JSON（无内容）、设备恢复包（scrypt）；离所交接（第 14 批续 B-10）引导离所的人把名下只在本机的事项逐个导出归档（同一格式的明文 ZIP；建议文件名为“离所归档-事项编号后六位-日期.zip”，不带事项标题；界面提示交给律所或接手同事、不要存到个人网盘）",
+      "disk": "签发后另存的文书（V55 恢复第 8 项，还原真名的明文 Word）：写到律师在系统对话框里选过的律所文件夹，只在签发后、律师点了或打开了“签发后自动存”时写；存过哪几份记在账本 archive_copies（相对位置、摘要、结果），随事项删除，文件夹里的文件不随事项删除；结案归档 ZIP（开放格式明文）、删除回执 JSON（无内容）、设备恢复包（scrypt）；离所交接（第 14 批续 B-10）引导离所的人把名下只在本机的事项逐个导出归档（同一格式的明文 ZIP；建议文件名为“离所归档-事项编号后六位-日期.zip”，不带事项标题；界面提示交给律所或接手同事、不要存到个人网盘）",
       "local_channels": "同 #7",
       "network": "否",
       "logs_dumps": "—",
@@ -532,6 +532,7 @@
       ],
       "tests": [
         "packages/kernel/test/matter-archive.test.ts",
+        "packages/kernel/test/v55-archive.test.ts",
         "packages/kernel/test/device-recovery.test.ts"
       ],
       "residual": "归档 ZIP 无口令选项（P2-6；离所交接会一次导出名下全部个人事项，这一残余随之放大，口令选项在 G1 一并处理——第 15 批复核 R15A-15）；恢复码卡片可打印（只打印卡片本身、界面提示勿打印成 PDF 存到网盘）：Windows 打印假脱机文件在打印完成前落在系统目录，选“打印到 PDF/OneNote”会生成可能位于同步盘的文件（第 14 批复核 R2A-04）",
@@ -1217,6 +1218,16 @@
       ],
       "reason": "非内容索引版本标记与旧漫游数据提示标记（只写版本号或时间）；删除回执（不含案件内容）写到系统对话框选定的位置；冒烟形态（KWL_SMOKE=1）内核死亡时把内核输出环形缓冲（≤ 16 KB）追加到 CI 或 IT 指定的冒烟结果文件旁（<out>.kernel.log），从不写入用户数据根；签名的云端地址配置生效后原样存为 <数据根>/cloud-endpoints.applied.json（第 52 批 D-217 防回滚：临时文件 0600 写完再改名；只有地址、钉住、测试构建的演示 CA 与发布方签名，不含任何案件信息）"
     },
+    "apps/desktop/electron/escrow-window.cjs": {
+      "apis": [
+        "writeFileSync"
+      ],
+      "rows": [
+        17,
+        28
+      ],
+      "reason": "恢复份额分发与删除回执（V55 E）：管理员点“保存回执”后写到系统对话框选定的位置，0600；写有律所名、时间、识别码、各份编号与保管人姓名、签收情况，不含份额本身"
+    },
     "apps/desktop/electron/secret-store.cjs": {
       "apis": [
         "copyFileSync",
@@ -1365,6 +1376,16 @@
         19
       ],
       "reason": "在线内容更新（第 8 批 S6/S7）：经签名通道清单下载的法规库包与方法模板包（中软公开内容，非案卷）在 <工作区>/content/ 下暂存、核验、改名落位；增量包从在用的法规库复制可写副本后应用"
+    },
+    "packages/kernel/src/services/archive-copy.ts": {
+      "apis": [
+        "copyFile",
+        "open"
+      ],
+      "rows": [
+        17
+      ],
+      "reason": "签发后另存到律所文件夹（V55 恢复第 8 项）：只写律师在系统对话框里选定的文件夹及其下按规则分的子文件夹；同目录临时文件写完后以“已存在就失败”的方式落位，不覆盖；落位后读回核对摘要；不得写入数据根；选文件夹时写一个空文件再删掉，只为确认有写入权限"
     },
     "packages/kernel/src/services/export-file.ts": {
       "apis": [
@@ -1534,6 +1555,7 @@
     ],
     "keys": {
       "kwl.home.line": "首页能力胶囊分组偏好（推荐/诉讼/非诉/企业法务/通用；第 47 批加“推荐”）；执行页“接着做”按它挑同一业务线的场景卡（只读，推荐与通用时不按业务线挑）",
+      "kwl.dictation": "设置 → 通用 → 听写：在这台电脑的输入框旁显示听写（值为 \"1\"；缺省不存、不显示；只是一个开关，不含语音与文字；V55 恢复第 9 项）",
       "kwl.update.later": "更新横幅“稍后”记住的版本号",
       "kwl.update.rejected-seen": "已知道未通过核验的版本号",
       "kwl.ui.theme": "设置 → 通用 → 外观（浅色/深色；跟随系统时不存）",
@@ -1556,6 +1578,7 @@
       "apps/desktop/src/App.tsx",
       "apps/desktop/src/components/Sidebar.tsx",
       "apps/desktop/src/pages/Home.tsx",
+      "apps/desktop/src/lib/dictation.ts",
       "apps/desktop/src/lib/ui-prefs.ts",
       "apps/desktop/src/pages/RunView.tsx",
       "apps/desktop/src/pages/Activate.tsx",

@@ -7,6 +7,8 @@ export type BasisType = "law" | "court" | "client" | "judgment";
 export interface MethodStep {
   text: string;
   from: string;
+  /** 预览时：这一步里带了当事人等案情，提示改掉 */
+  problem?: string | null;
 }
 export interface MethodBody {
   title: string;
@@ -110,7 +112,7 @@ export interface MethodDraft extends MethodBody {
   from_run_id: string | null;
   source_matter_id: string | null;
   scope: Scope;
-  steps: (MethodStep & { problem?: string | null })[];
+  steps: MethodStep[];
   problem: string | null;
 }
 

@@ -975,6 +975,16 @@ function wireIpc() {
       return { ok: false };
     }
   });
+  // 系统听写（V55 恢复第 9 项）：macOS 上等同“编辑 › 开始听写”，由系统弹出、收音、转文字，写进当前光标处；本应用不取麦克风权限。
+  // Windows 的语音输入（Win+H）只能由人按键唤起，这里如实返回没有开始，界面给按键提示
+  ipcMain.handle("kwl:start-dictation", (e) => {
+    if (!fromAppMainFrame(e) || process.platform !== "darwin") return { started: false };
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!win || !win.isFocused()) return { started: false };
+    win.webContents.focus();
+    Menu.sendActionToFirstResponder("startDictation:");
+    return { started: true };
+  });
   ipcMain.handle("kwl:invoke", (e, method, params) => {
     if (!fromAppMainFrame(e)) return Promise.resolve({ ok: false, error: { code: "forbidden", message: "只接受应用主窗口的调用" } });
     if (rendererEscrowBlocked(method, params)) return Promise.resolve({ ok: false, error: { code: "forbidden", message: "这件事只能在“恢复份额工具”里做" } });

@@ -17,6 +17,7 @@ import { extractCitations } from "../tools/tools/citations.ts";
 import { applyMarks, PLACEHOLDER_RE } from "./issues.ts";
 import { listIssues } from "./matter-record.ts";
 import { writeRecord } from "./work-records.ts";
+import { countText, lengthLine, versionLength, type LengthTarget } from "./text-length.ts";
 
 export interface EditRunDeps extends PageDeps {
   broker: Pick<ModelBroker, "chat" | "resolveRoute">;
@@ -113,18 +114,26 @@ export function dequeueEdit(deps: PageDeps, artId: string, userId: string, reque
   return true;
 }
 
-export function enqueueEdits(deps: EditRunDeps, art: ArtRow, userId: string, requestIds: readonly string[], o: { deep?: boolean } = {}): EditRunState {
+export function enqueueEdits(deps: EditRunDeps, art: ArtRow, userId: string, requestIds: readonly string[], o: { deep?: boolean; length?: LengthTarget | null } = {}): EditRunState {
   const open = new Map(listRequests(deps, art).filter((r) => r.status === "open").map((r) => [r.request_id, r]));
   const ids = [...new Set(requestIds)].filter((id) => open.has(id));
   if (ids.length === 0) throw new DomainError("conflict", "这几条意见已经处理过了", 409);
   const k = keyOf(art.artifact_version_id, userId);
   const running = live.get(k);
+  // 目标篇幅跟着工作副本走，合成版本时写进版本；这次没定就沿用这一稿正在用的
+  const target = (): void => {
+    if (o.length) deps.db.run(`UPDATE doc_drafts SET length_target = ? WHERE base_version_id = ? AND user_id = ?`, [JSON.stringify(o.length), art.artifact_version_id, userId]);
+  };
   if (running) {
+    target();
     for (const id of ids) if (!running.state.queue.includes(id) && running.state.request_id !== id) running.state.queue.push(id);
     setRunning(deps, art.artifact_version_id, userId, running.state as unknown as Record<string, unknown>);
     return running.state;
   }
-  deps.db.tx(() => ensureDraft(deps, art, userId));
+  deps.db.tx(() => {
+    ensureDraft(deps, art, userId);
+    target();
+  });
   const state: EditRunState = { task_id: `edit_${randomUUID().replace(/-/g, "")}`, started_at: new Date().toISOString(), request_id: null, blocks: [], queue: ids, done: 0, changed: 0 };
   const ac = new AbortController();
   beginShortTask(deps.db, { task_id: state.task_id, tenant_id: art.tenant_id, user_id: userId, matter_id: art.matter_id, kind: "edit", subject_id: art.artifact_version_id });
@@ -213,10 +222,14 @@ async function runOne(
   const idx = (k: string): number => keys.indexOf(k);
   const list = listing(start.projection.blocks);
   const names = req.blocks.map((b) => idx(b)).filter((i) => i >= 0).map(pid);
+  // 篇幅：上限与现在的字数都由内核数好给模型，不让它自己估
+  const lt = start.draft?.length_target ? (JSON.parse(start.draft.length_target) as LengthTarget) : null;
+  const length = lt ? `${lengthLine(lt, versionLength(deps, art)).trim()}现在全文 ${start.projection.blocks.reduce((n, b) => n + countText(b.text), 0)} 字。` : "";
   if (!whole && names.length === 0) return { changed: false, note: "这条意见对应的段落已经不在文书里了" };
   const ask = [
     whole ? "律师对整份文书提了意见（没有点名段落，由你判断改哪几段，改得越少越好）：" : `律师点名的段落：${names.join("、")}。意见：`,
     req.text,
+    ...(length ? [length.trim()] : []),
     ...(req.quote ? [`意见针对的原文：“${req.quote}”`] : []),
   ].join("\n");
   const [brief, askT] = tok([deps.brief(mid), ask]) as [string, string];

@@ -15,6 +15,7 @@ import { applyRevisionsToDocx, extractParagraphs, keepHouseMark, locateAnchorInD
 import { findTokens } from "@zr-legal/tokenizer";
 import type { InvokeCtx } from "../registry.ts";
 import { registerToolArtifact } from "./review.ts";
+import { lengthNote } from "./length-note.ts";
 import { assertPlaceholdersKept, carryDraftRefs, marksInPatches } from "./issues.ts";
 import { factRefNos, isInternalDocument, scrubQualityLine, type DeliverableSection } from "../../services/deliverable-check.ts";
 import { factTableRows, syncFactSection } from "../../services/fact-refs.ts";
@@ -401,6 +402,7 @@ export function docxEditDraft(ctx: InvokeCtx, p: { artifact_version_id?: unknown
     applied_patch_nos: appliedNos,
     ...(conflicts.length > 0 ? { conflicts } : {}),
     ...reg,
+    ...lengthNote(ctx, reg.artifact_version_id),
     edited_from: id,
     ...(factSynced ? { fact_table: "文末的“事实对照”已按改后正文引用的事实序号重新生成（系统附的，不要手工改这一节）" } : {}),
     ...(repeated.length > 0

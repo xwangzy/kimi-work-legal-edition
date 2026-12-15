@@ -1,6 +1,7 @@
 /**
  * 期限与分工的接口（V55 A5、A5b、R-43）：送达登记、期限总表、第二人确认、期限表与日历文件导出、给客户的告知草稿、待办指派、首页“要你处理的”。
  */
+import type { DeadlineMatterType } from "@zr-legal/firm-trust";
 import { createStyledDocx, type DocBlock } from "@zr-legal/docx-engine";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
@@ -26,8 +27,8 @@ export interface BoardApiDeps {
   requireMatterWriter: (matterId: string, who: Identity) => void;
   nameOf: (userId: string, tenantId: string) => string | null;
   today: () => string;
-  /** 律所风控角色把某类事项的普通关键期限放宽为单人（strict 的不受影响） */
-  relaxed: (matterId: string) => boolean;
+  /** 律所风控把某类事项的普通关键期限放宽为单人（strict 的不受影响） */
+  relaxed: (id: Identity, type: DeadlineMatterType) => boolean;
   /** 给本人设（改、撤）这一项期限的提醒；due 为 null 时撤掉 */
   remind: (id: Identity, matterId: string, d: { deadline_id: string; name: string; due: string | null; rule_kind: string | null }) => void;
   saveTo: (path: string, bytes: Buffer) => { name: string };
@@ -72,7 +73,7 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
     const deps = d.depsOf(id);
     const ms = members(deps, mid);
     const team = deps.db.get<{ s: string }>(`SELECT collab_scope AS s FROM matters WHERE matter_id = ?`, [mid])?.s === "team";
-    return board(deps, mid, id.userId, { writers: ms.filter((m) => WRITE_ROLES.has(m.matter_role)).map((m) => m.user_id), team, relaxed: d.relaxed(mid) });
+    return board(deps, mid, id.userId, { writers: ms.filter((m) => WRITE_ROLES.has(m.matter_role)).map((m) => m.user_id), team, relaxed: (t) => d.relaxed(id, t) });
   };
   const opts = (mid: string, id: Identity) => {
     const ms = new Set(members(d.depsOf(id), mid).map((m) => m.user_id));
@@ -124,7 +125,7 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
   const active = (deps: PageDeps, id: Identity, kinds: readonly string[]): string[] =>
     deps.db
       .all<{ m: string }>(
-        `SELECT DISTINCT w.matter_id AS m FROM work_records w JOIN matters t ON t.matter_id = w.matter_id JOIN matter_members mm ON mm.matter_id = w.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
+        `SELECT DISTINCT w.matter_id AS m FROM work_records w JOIN matters t ON t.matter_id = w.matter_id JOIN open_matter_members mm ON mm.matter_id = w.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
           WHERE w.kind IN (${kinds.map(() => "?").join(",")}) AND t.tenant_id = ? AND t.lifecycle = 'active'`,
         [id.userId, ...kinds, id.tenantId],
       )

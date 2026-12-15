@@ -31,12 +31,13 @@ import { docxApplyRevisions, docxCompare, docxRenderReport, docxSanitize, normal
 import { dropParts, joinedSections, savePart, type PartNo, type PartSection } from "../services/draft-parts.ts";
 import { docxAmendRevision, docxRevise } from "./tools/revise.ts";
 import { docxEditDraft, sectionsOfDocx } from "./tools/edit-draft.ts";
-import { issueMarks, issuesGet, materialsDigest, issuesSubmit, noteMarks, recordWriteBack, type WorkDeps } from "./tools/issues.ts";
+import { assertUndecidedMarked, issueMarks, issuesGet, materialsDigest, issuesSubmit, noteMarks, recordWriteBack, type WorkDeps } from "./tools/issues.ts";
 import { assertMaterialInScope, factsList, factsSubmit, materialsList, outlineGet, outlineSubmit, registerToolArtifact, rulesPropose, riskcardsList, riskcardsSubmit, tableFill, tableGet, xlsxEditCells, xlsxRenderTable } from "./tools/review.ts";
 import { assertOutlineSettled } from "../services/argument-outlines.ts";
 import { checkDeliverable, factRefNos, isInternalDocument, qualityScrubNote, scrubQualitySections, type DeliverableCheck, type DeliverableSection } from "../services/deliverable-check.ts";
 import { FACT_SHEET_NAME, factSection, factTableRows, unknownFactNote } from "../services/fact-refs.ts";
 import { sectionChars, shrinkCheck } from "../services/version-shrink.ts";
+import { lengthNote } from "./tools/length-note.ts";
 import { localToday } from "../services/local-date.ts";
 import type { MatterTokenStore } from "../egress/matter-tokens.ts";
 import { errFields, slog } from "@zr-legal/safe-log";
@@ -806,7 +807,10 @@ export const TOOLS: readonly ToolDef[] = [
         p = { ...p, sections: joinedSections(ctx.db, rid, given.title, part, given.sections) };
       }
       const marks = issueMarks(ctx, p);
-      if (marks) p = { ...p, sections: marks.sections };
+      if (marks) {
+        assertUndecidedMarked(ctx, marks, String(p.title ?? ""));
+        p = { ...p, sections: marks.sections };
+      }
       const scrubbed = Array.isArray(p.sections) ? scrubQualitySections(p.sections as DeliverableSection[]) : { sections: p.sections, removed: 0 };
       if (scrubbed.removed > 0) p = { ...p, sections: scrubbed.sections };
       const facts = ctx.claims.rid && ctx.claims.mid ? factSectionFor(ctx, p) : null;
@@ -824,7 +828,7 @@ export const TOOLS: readonly ToolDef[] = [
       const issue_marks = marks ? noteMarks(ctx, marks, reg.artifact_version_id, String(p.title ?? "")) : null;
       // 版本缩水检查（第 35 批）：同一任务里重出的同名文书比上一版明显变短，提示助手核对是否漏了内容
       const shrink = reg.reused ? null : shrinkCheck(ctx.db, ctx.claims.rid, "agent_report", reg.filename, reg.artifact_version_id, textChars);
-      return { ...r, ...reg, ...(quality_check ? { quality_check } : {}), ...(auto_cleaned ? { auto_cleaned } : {}), ...(shrink ? { shrink } : {}), ...(facts?.note ? { fact_table: facts.note } : {}), ...(issue_marks ? { issue_marks } : {}) };
+      return { ...r, ...reg, ...lengthNote(ctx, reg.artifact_version_id), ...(quality_check ? { quality_check } : {}), ...(auto_cleaned ? { auto_cleaned } : {}), ...(shrink ? { shrink } : {}), ...(facts?.note ? { fact_table: facts.note } : {}), ...(issue_marks ? { issue_marks } : {}) };
     },
   },
   {

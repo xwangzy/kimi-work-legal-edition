@@ -9,6 +9,7 @@
  * - 本所的：批准人是律所在管理端指定的执业律师（签名的治理文件里），不是谁建库谁批准；“必须”只有管理合伙人或其指定的合伙人能定。
  * - 30 天没人处理的提交自动失效。
  */
+import { isolation } from "./isolation.ts";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import { knowledgeApproverAt } from "@zr-legal/firm-trust";
 import { governanceBody } from "./firm-governance.ts";
@@ -59,7 +60,7 @@ export const isLibrary = (d: Pick<LearnedDeps, "db">, matterId: string): boolean
 
 export function myLibraries(d: LearnedDeps, userId: string): string[] {
   return d.db
-    .all<{ m: string }>(`SELECT m.matter_id AS m FROM matters m JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ? AND m.lifecycle = 'active' AND ${IS_LIBRARY_SQL} ORDER BY m.created_at`, [userId, d.tenantId])
+    .all<{ m: string }>(`SELECT m.matter_id AS m FROM matters m JOIN open_matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ? AND m.lifecycle = 'active' AND ${IS_LIBRARY_SQL} ORDER BY m.created_at`, [userId, d.tenantId])
     .map((r) => r.m);
 }
 
@@ -147,6 +148,7 @@ const sourceBlocked = (d: LearnedDeps, matterId: string | null): string | null =
   if (!matterId) return null;
   const m = d.db.get<{ confidentiality: string; consent_status: string; lifecycle: string }>(`SELECT confidentiality, consent_status, lifecycle FROM matters WHERE matter_id = ?`, [matterId]);
   if (!m || m.lifecycle === "purged") return "产生它的事项已经删除，没法核对里面有没有案情";
+  if (isolation(d.db, matterId)) return "它来自设了隔离的事项";
   if (m.confidentiality !== "normal" || m.consent_status === "refused") return "它来自敏感事项";
   return null;
 };

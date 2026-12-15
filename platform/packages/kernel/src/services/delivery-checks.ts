@@ -6,6 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import type { IssueView } from "./matter-record.ts";
+import { cnAmountToNumber } from "./deliverable-check.ts";
 import { PLACEHOLDER_RE, procDef } from "./issues.ts";
 
 export interface CheckBlock {
@@ -35,18 +36,53 @@ export const LITIGATION_DOCS: ReadonlySet<DocType> = new Set(["answer", "complai
 const sha = (t: string): string => createHash("sha256").update(t).digest("hex").slice(0, 24);
 export const sentencesOf = (t: string): string[] => t.split(/(?<=[。；！？!?;\n])/).map((x) => x.trim()).filter(Boolean);
 
-/** 承认类用词。带否定的不算；写明是对方承认、认可的不算（那是对方的自认）。 */
-const ADMIT_RE = /(?:没有|并无|无|不持)异议|无争议|属实|予以确认|确认(?:尚)?欠|认可|承认|自认/g;
-const NEG_RE = /(?:不|未|没有|并未|并不|从未|拒绝|难以|无法|不能|不予|未予|非|并非|不应|不得)(?:能|予|予以|曾|作出?|以)?$/;
-const THEIRS_RE = /(?:原告|申请人|被上诉人|上诉人|对方|其|第三人)(?:已|也|亦|曾|自己|在[^，。；]{0,20}中|当庭|明确|书面){0,3}$/;
+/**
+ * 承认类用词。带否定的不算；写明是对方承认、认可的不算（那是对方的自认）；转述、假设、讲法条的尽量不算。
+ * 取舍：漏拦比误拦严重。拿不准的照拦，误拦的律师一次点掉；排除条件都只认紧挨着承认词的那几个字，不跨逗号猜。
+ */
+const ROLES = "被申请人|申请人|被上诉人|上诉人|被答辩人|答辩人|原告|被告|第三人";
+const NO_DISPUTE = "(?:没有|并没有|并无|无|不持|不表|不表示|未提出|不提出?|未提)(?:任何|其他)?(?:异议|争议|意见|反对)";
+const ADMIT_RE = new RegExp(`${NO_DISPUTE}|(?:不|不予|未|未予|并不|无从|无法)否认|属实|确认|认可|承认|自认|同意(?:${ROLES}|对方)[^，。；]{0,30}(?:陈述|主张|说法|意见|请求)`, "g");
+const NEG_RE = /(?:不|未|没有|并未|并不|从未|拒绝|难以|无法|不能|不予|未予|非|并非|不应|不得)(?:能|予|予以|曾|作出?|以|是|经|作|属|过)?$/;
+/** 否定词与承认词之间隔了宾语的（未对签收单予以确认、未经双方确认、不构成被告的自认）。后面跟着“的事实”一类的不算否定。 */
+const NEG_FAR_RE = /(?:(?:从未|未曾|始终未|一直未|没有|从来没有)(?:对|就|以|经)(?:(?!事实|情况|一事|一节)[^，。；]){1,16}|未经(?:(?!同意|许可|通知|事实|一事|情况|后)[^，。；的]){1,10}|(?:不构成|不存在|谈不上|不属于|不能视为|不应视为|不得视为|不视为|不等于|不代表|是否|并非)(?:(?!事实|一事|争议)[^，。；]){0,10})(?:予以)?$/;
+/** 这里的“确认”不是在承认对方的事实：请求法院确认、须经盖章确认后生效、确认合同无效一类的请求。 */
+const ASK_RE = /(?:请求|恳请|请|申请|诉请)(?:依法|贵院|贵会|贵委|法院|人民法院|仲裁庭|合议庭|法庭)[^，。；]{0,30}$/;
+const NEEDS_RE = /(?:须|需|应|应当|必须|有待|尚待|待)(?:经|由)?[^，。；]{0,10}$/;
+const IF_RE = /(?:^|[，。；：])(?:若|如|如果|假如|假设|假定|倘若|要是)[^，。；]{0,24}$/;
+const SAID = "(?:诉称|声称|称|主张|认为|陈述|提出|所谓)";
 export function admissionWords(sentence: string, ourRoles: readonly string[] = []): string[] {
   const out: string[] = [];
+  const ours = ["我方", "我司", ...ourRoles].join("|");
+  // 对方：没给我方地位时，只把原告、申请人、上诉人一侧当作对方（答辩状的写法），被告一侧不敢排除
+  const them = ["对方", ...ROLES.split("|").filter((r) => (ourRoles.length > 0 ? !ourRoles.includes(r) : !/^(?:被告|被申请人|答辩人)$/.test(r)))].join("|");
+  const subject = `(?<!被)(?:${them})`;
+  const theirsNear = new RegExp(`(?:${subject}|其)(?:已|也|亦|曾|自己|均|在[^，。；]{0,20}中|[^，。；对就]{0,6}(?:一审|二审|庭审|笔录|谈话|诉讼|仲裁)[^，。；对就]{0,6}|当庭|明确|书面){0,4}$`);
+  const theirsFar = new RegExp(`(?:^|[，。；：])${subject}(?:对|就)(?:(?!(?:${ours})(?!提交|提供|出具|支付|交付|的))[^，。；]){0,30}$`);
+  const reported = new RegExp(`${subject}${SAID}(?:${ours})(?:(?!${ours})[^，。；]){0,16}$`);
   for (const m of sentence.matchAll(ADMIT_RE)) {
+    const w = m[0];
     const before = sentence.slice(0, m.index);
-    if (/^(?:认可|承认|属实|自认|予以确认)/.test(m[0]) && NEG_RE.test(before)) continue;
-    const theirs = THEIRS_RE.exec(before);
-    if (theirs && !ourRoles.some((r) => theirs[0].startsWith(r))) continue;
-    out.push(m[0]);
+    const after = sentence.slice(m.index + w.length);
+    const verb = /^(?:确认|认可|承认|自认|属实)$/.test(w);
+    if (w.startsWith("同意") && NEG_RE.test(before)) continue;
+    if (verb && (NEG_RE.test(before) || NEG_FAR_RE.test(before))) continue;
+    if (w === "确认") {
+      if (ASK_RE.test(before) || NEEDS_RE.test(before)) continue;
+      // “确认”的用法很多，只有我方确认、双方确认、予以确认、表示确认，或者句首省了主语直接“确认……”的才算
+      if (!new RegExp(`(?:(?:${ours})(?:对|就)?[^，。；]{0,30}|(?:双方|各方)[^，。；]{0,8}|予以|表示|(?:^|[，。；：]))$`).test(before)) continue;
+      if (/^(?:书|函|单|合同无效|(?:其|该|案涉)?(?:协议|条款|合同)(?:无效|未生效))/.test(after)) continue;
+    }
+    if (w === "属实" && IF_RE.test(before)) continue;
+    if (verb && (theirsNear.test(before) || reported.test(before))) continue;
+    if (!verb && (theirsNear.test(before) || theirsFar.test(before))) continue;
+    // 引号里是对方的说法：原告主张“被告已予以确认”
+    const open = before.lastIndexOf("“");
+    if (open > before.lastIndexOf("”") && after.includes("”") && new RegExp(`(?:${subject}[^，。；]{0,8}${SAID}|所谓)[：:，]?$`).test(before.slice(0, open))) continue;
+    if (/所谓[^，。；“”]{0,8}$/.test(before)) continue;
+    // 讲自认制度本身，不是在自认
+    if (w === "自认" && /(?:规定的|关于|构成)$/.test(before)) continue;
+    out.push(w);
   }
   return out;
 }
@@ -69,6 +105,73 @@ export function quantitiesOf(text: string): { raw: string; norm: string }[] {
   take(/(\d[\d,，]*(?:\.\d+)?)\s*(%|％|‰)/g, (m) => `${num(m[1]!)}${m[2] === "‰" ? "‰" : "%"}`);
   take(/(\d[\d,，]*(?:\.\d+)?)\s*(台|吨|件|套|只|箱|公斤|千克|平方米|米|份|个月|天|日|次|批|辆|股)/g, (m) => `${num(m[1]!)}${m[2]}`);
   return out;
+}
+
+/**
+ * 部分承认比对范围用的数：在 quantitiesOf 之外，认汉字与大写数字、百分之几、没写“元”的万元、外币、以年和小时计的期间，以及省略了年份的日期。
+ * 单独的“一”（一台、一次、一份函）太常见，不当数量。第几项、第几条不是数量。
+ */
+const CN_NUM = "[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]";
+const CN_UNIT = "元|圆|台|吨|件|套|只|箱|公斤|千克|公里|平方米|立方米|米|亩|份|个月|个|天|日|次|批|辆|股|年|小时|课时|工作日|周|张|幅|人|名|桶|根|间|户|笔|‰|%";
+const MORE_UNIT = "美元|欧元|英镑|日元|港元|港币|公里|立方米|亩|小时|课时|工作日|周|年|张|幅|人|名|桶|根|间|户|笔";
+export function scopeQuantitiesOf(text: string): { raw: string; norm: string }[] {
+  const out: { raw: string; norm: string }[] = [];
+  const word = (x: string): number | null => cnAmountToNumber(x);
+  // ① 汉字数字换成阿拉伯数字（只换后面跟着单位的，和“百分之”“千分之”“万分之”后面的）
+  let t = text
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(new RegExp(`(百|千|万)分之(${CN_NUM}+(?:点${CN_NUM}+)?|\\d+(?:\\.\\d+)?)`, "g"), (all, base: string, v: string) => {
+      const [i, f] = v.split("点") as [string, string?];
+      const n = /^\d/.test(v) ? Number(v) : word(i) === null ? null : Number(`${word(i)}${f ? `.${[...f].map((c) => word(c) ?? "").join("")}` : ""}`);
+      return n === null ? all : `${n}${{ 百: "%", 千: "‰", 万: "‱" }[base]}`;
+    })
+    .replace(new RegExp(`(?<![第\\d${CN_NUM.slice(1, -1)}])(${CN_NUM}+)(余|多|来)?(万|亿)?(?:(${CN_UNIT})(整)?|(?=美元|欧元|英镑|日元|港元|港币))`, "g"), (all, v: string, _more, big: string | undefined, unit: string | undefined) => {
+      if (v === "一") return all;
+      const n = word(v + (big ?? ""));
+      return n === null ? all : `${n}${unit === "圆" ? "元" : unit === "日" ? "天" : (unit ?? "")}`;
+    });
+  t = t.replace(/(\d)\s*(?:余|多)\s*(万|亿|元)/g, "$1$2").replace(/第\s*\d+\s*(?:份|批|次|台|件|笔|期|年|个月|天|项|条)/g, (x) => "　".repeat(x.length));
+  const take = (re: RegExp, f: (m: string[]) => string | null): void => {
+    t = t.replace(re, (...a) => {
+      const m = a.filter((_x, i) => i < a.length - 2) as string[];
+      const norm = f(m);
+      if (norm === null) return m[0]!;
+      out.push({ raw: m[0]!, norm });
+      return "　".repeat(m[0]!.length);
+    });
+  };
+  const num = (x: string): number => Number(x.replace(/[,，\s]/g, ""));
+  const big = (x: string | undefined): number => ({ 亿: 1e8, 万: 1e4, 千: 1e3 })[x ?? ""] ?? 1;
+  // ② quantitiesOf 不认的先取走，再交给它
+  take(/(\d[\d,，]*(?:\.\d+)?)\s*‱/g, (m) => `${num(m[1]!)}‱`);
+  take(/(\d[\d,，]*(?:\.\d+)?)\s*(亿|万|千)?\s*(美元|欧元|英镑|日元|港元|港币)/g, (m) => `${num(m[1]!) * big(m[2])}${m[3] === "港币" ? "港元" : m[3]}`);
+  for (const q of quantitiesOf(t)) {
+    out.push({ raw: q.raw, norm: q.norm.replace(/日$/, "天") });
+    t = t.replace(q.raw, "　".repeat(q.raw.length));
+  }
+  take(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g, (m) => `-${m[1]!.padStart(2, "0")}-${m[2]!.padStart(2, "0")}`);
+  take(new RegExp(`(?<![\\d第])(\\d[\\d,，]*(?:\\.\\d+)?)\\s*(万)?\\s*(${MORE_UNIT})`, "g"), (m) => (m[3] === "年" && /^(?:19|20)\d\d$/.test(m[1]!) ? null : `${num(m[1]!) * big(m[2])}${m[3] === "名" ? "人" : m[3]}`));
+  take(/(?<![\d第])(\d[\d,，]*(?:\.\d+)?)\s*(亿|万)/g, (m) => `${Math.round(num(m[1]!) * big(m[2]) * 100) / 100}元`);
+  return out;
+}
+/** 稿中的数在不在范围内。省略年份的日期按月日对；只写到月的，范围里有那个月的日期就算在内。 */
+export const inScope = (norm: string, scope: ReadonlySet<string>): boolean =>
+  scope.has(norm) || (/^-\d\d-\d\d$/.test(norm) && [...scope].some((x) => /^\d{4}-/.test(x) && x.endsWith(norm))) || (/^\d{4}-\d\d$/.test(norm) && [...scope].some((x) => x.startsWith(`${norm}-`)));
+
+/**
+ * 一句话里哪些数是在承认。只排除三种看得准的：明写不认可的那半句；“原告主张……，被告仅认可其中……”里对方主张的、合同约定的数；
+ * “依某年某月某日的某合同”里指明文件用的日期。其余都算，宁可误拦。
+ */
+export function admittedQuantities(sentence: string, ourRoles: readonly string[] = []): { raw: string; norm: string }[] {
+  const parts = sentence.split(/(?<=[，,])(?!\d)/);
+  const admits = parts.map((c) => admissionWords(c, ourRoles).length > 0);
+  const only = parts.findIndex((c, i) => admits[i] && /(?:仅|只)/.test(c) && scopeQuantitiesOf(c).length > 0);
+  return parts.flatMap((c, i) => {
+    if (!admits[i] && /(?:不|未|难以|无法)(?:能|予|予以)?(?:认可|承认|确认)|否认/.test(c) && !/(?:不|未|无从|无法)(?:予)?否认/.test(c)) return [];
+    if (only > i && !admits[i] && new RegExp(`(?:${ROLES}|对方)(?:${SAID}|所称)|约定`).test(c)) return [];
+    const cut = admits[i] ? c : c.replace(/(?:就|依|依据|根据|按照|按)\s*(?:双方)?(?:于)?\s*\d{4}\s*[年\-/.]\s*\d{1,2}\s*[月\-/.]\s*\d{1,2}\s*日?\s*(?=(?:签订|订立|签署|达成|出具)?的?(?:《|[^，。；]{0,10}(?:合同|协议|订单|约定书)))/g, "");
+    return scopeQuantitiesOf(cut);
+  });
 }
 
 export interface CheckFinding {
@@ -146,9 +249,9 @@ export function runDeliveryChecks(p: CheckInput): CheckFinding[] {
         }
         // ③ 部分承认：句中的数额、日期、数量要在“承认到哪里”之内
         if (admitted.length === 0 && partial.length > 0) {
-          const scope = new Set(partial.flatMap((i) => quantitiesOf(i.scope ?? "").map((q) => q.norm)));
-          for (const q of quantitiesOf(st)) {
-            if (scope.has(q.norm)) continue;
+          const scope = new Set(partial.flatMap((i) => scopeQuantitiesOf(i.scope ?? "").map((q) => q.norm)));
+          for (const q of admittedQuantities(st, p.ourRoles)) {
+            if (inScope(q.norm, scope)) continue;
             out.push({ item: `num:${sha(`${st}|${q.norm}|${partial.map((i) => i.scope).join()}`)}`, kind: "partial_number", title: `第 ${partial[0]!.order} 项只承认到“${partial[0]!.scope}”，这句出现了“${q.raw}”`, quote: st, ...at(b), issue_id: partial[0]!.issue_id, issue_no: partial[0]!.order, inferred, release: "mark" });
           }
         }

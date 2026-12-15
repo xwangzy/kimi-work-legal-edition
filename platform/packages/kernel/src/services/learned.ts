@@ -7,6 +7,7 @@
  * - 实体判断：不自动生效，只能由律师写成办案要点。
  * 每条带来源事项。用到别的事项之前再拿来源事项的当事人名单扫一遍；目标是团队事项而成员不都在来源事项里的，逐次问本人。
  */
+import { isolation } from "./isolation.ts";
 import { createHash } from "node:crypto";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import { canonicalJson } from "@zr-legal/keys";
@@ -420,6 +421,9 @@ export function selectFor(d: LearnedDeps, userId: string, c: RunContext, confirm
     const src = it.source_matter_id;
     const other = src !== null && src !== c.matter_id;
     if (other && it.tier !== "format") {
+      // 来源事项对本人隔离了：不用（04 §6.5 第 3 条）
+      const wall = isolation(d.db, src);
+      if (wall && !wall.allowed.includes(userId)) continue;
       const row = d.db.get<{ title: string; lifecycle: string }>(`SELECT title, lifecycle FROM matters WHERE matter_id = ?`, [src]);
       const gone = !row || row.lifecycle === "purged";
       if (!gone && d.namesIn(src, `${text}\n${it.body.basis ?? ""}`).length > 0) {
@@ -467,7 +471,7 @@ export function noteUses(d: LearnedDeps, runId: string, matterId: string, items:
 /** 撤回一条要点、来源事项出了问题时：哪些文书用过它。只列本人现在还在的事项。 */
 export function usedIn(d: LearnedDeps, userId: string, itemId: string): { matter_id: string; matter_title: string; run_id: string; at: string; artifacts: { artifact_version_id: string; filename: string; status: string }[] }[] {
   return d.db
-    .all<{ run_id: string; matter_id: string; at: string; title: string }>(`SELECT u.run_id, u.matter_id, u.at, m.title FROM learned_uses u JOIN matters m ON m.matter_id = u.matter_id AND m.lifecycle <> 'purged' JOIN matter_members mm ON mm.matter_id = u.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL JOIN runs r ON r.run_id = u.run_id AND r.created_by = ? WHERE u.item_id = ? ORDER BY u.at DESC`, [userId, userId, itemId])
+    .all<{ run_id: string; matter_id: string; at: string; title: string }>(`SELECT u.run_id, u.matter_id, u.at, m.title FROM learned_uses u JOIN matters m ON m.matter_id = u.matter_id AND m.lifecycle <> 'purged' JOIN open_matter_members mm ON mm.matter_id = u.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL JOIN runs r ON r.run_id = u.run_id AND r.created_by = ? WHERE u.item_id = ? ORDER BY u.at DESC`, [userId, userId, itemId])
     .map((u) => ({ matter_id: u.matter_id, matter_title: u.title, run_id: u.run_id, at: u.at, artifacts: d.db.all(`SELECT artifact_version_id, filename, status FROM artifact_versions WHERE run_id = ? ORDER BY created_at`, [u.run_id]) }));
 }
 

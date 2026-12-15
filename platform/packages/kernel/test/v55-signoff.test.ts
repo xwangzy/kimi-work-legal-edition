@@ -119,6 +119,13 @@ test("起草：没定的项不管助手写了什么都换成占位；占位不�
   const bad = await agent.raw("docx.edit_draft", { artifact_version_id: A, patches: [{ anchor: "【第 2 项：回应方式待定】", proposed_text: "被告已签收全部设备。" }] });
   assert.ok(bad.error || bad.result?.isError, JSON.stringify(bad).slice(0, 400));
   assert.match(JSON.stringify(bad), /还没定怎么回应/);
+  // 整份重出、不带标记同样绕不过去（真实任务里出过：为处理复核意见把没定的项全部写满）
+  const whole = await agent.raw("docx.render_report", { title: "民事答辩状", sections: [{ heading: "一、逐项答辩", paragraphs: ["〖回应 1〗原告确已交付设备。", "被告已签收全部设备。", "被告承认尚欠货款800000元。"] }] });
+  assert.ok(whole.error || whole.result?.isError);
+  assert.match(JSON.stringify(whole), /第 2、3 项律师还没定怎么回应/);
+  // 照抄占位的可以
+  const copied = await agent.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "一、逐项答辩", paragraphs: ["〖回应 1〗原告确已交付设备。", "【第 2 项：回应方式待定】", "【第 3 项：AI 建议否认，待你确定】", "原告未举证证明实际损失。"] }] });
+  A = copied.artifact_version_id;
   // 改别处：对应沿用到新版本
   const ed = await agent.call("docx.edit_draft", { artifact_version_id: A, patches: [{ anchor: "原告未举证证明实际损失。", proposed_text: "原告没有举证证明实际损失。" }] });
   A = ed.artifact_version_id;

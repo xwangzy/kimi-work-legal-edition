@@ -79,6 +79,8 @@ export interface DraftInfo {
   over?: string[];
   /** 登记时算好的段落键（同事电脑直接用，不受各自代号表差异影响） */
   keys?: { rule: number; keys: string[] };
+  /** 这一稿定的目标篇幅（见 text-length.ts） */
+  length_target?: unknown;
 }
 
 export interface DraftRow {
@@ -92,6 +94,8 @@ export interface DraftRow {
   running: string | null;
   opened_at: string;
   updated_at: string;
+  /** 这次修改定的目标篇幅（见 text-length.ts） */
+  length_target?: string | null;
 }
 
 export interface DisposedItem {
@@ -527,7 +531,7 @@ export function registerVersion(deps: PageDeps, r: RegisterInput): { art: ArtRow
   const id = newId("artifactVersion");
   const manifest = parseManifest(parent);
   const v = db.get<{ next: number }>(`SELECT COALESCE(MAX(version), 0) + 1 AS next FROM artifact_versions WHERE matter_id = ? AND kind = ? AND audience = ?`, [parent.matter_id, parent.kind, parent.audience])!;
-  const { over: _o, imported: _i, keys: _k, ...prevDraft } = manifest.draft ?? {};
+  const { over: _o, imported: _i, keys: _k, length_target: _l, ...prevDraft } = manifest.draft ?? {};
   const projection = projectDocx(r.bytes);
   learnHumanText(deps, parent.matter_id, projection);
   const items = alignItemsOf(projection);
@@ -597,7 +601,7 @@ export function commitDraft(deps: PageDeps, artifactVersionId: string, userId: s
     return null;
   }
   const t = touchedOf(d);
-  const made = registerVersion(deps, { parent: art, userId, bytes: l.bytes, blockKeys: l.keys, authors: authorsOf(art, d), ...(o.tool ? { tool: o.tool } : {}) });
+  const made = registerVersion(deps, { parent: art, userId, bytes: l.bytes, blockKeys: l.keys, authors: authorsOf(art, d), ...(o.tool ? { tool: o.tool } : {}), ...(d.length_target ? { extra: { length_target: JSON.parse(d.length_target) } } : {}) });
   if (t.disposed.length > 0) writeRecord(deps, { matterId: art.matter_id, kind: "change.disposed", subjectId: made.art.artifact_version_id, author: userId, body: { items: t.disposed.slice(0, 2000) } });
   // 会话里对新加的段落提的意见用的是临时键：换成正式的
   const rekey = new Map(l.keys.map((k, i) => [k, made.keys[i]!]).filter(([a, b]) => a !== b) as [string, string][]);

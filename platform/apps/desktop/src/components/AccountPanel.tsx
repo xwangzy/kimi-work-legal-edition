@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { account, type AccountMe, type AccountStatus } from "../api.ts";
 import { LOGOUT_CONFIRM, LOGOUT_HINT, checkPassword, dayLabel, deviceLine, emailLooksValid, loginRequiredText, notRegisteredActions, phoneBindForm, phoneLabel, phoneLooksValid, phoneNotRegistered, registrationFields, resetNextText, roleLabel, saveLoginMethod, sessionLine, smsCodeLooksValid, type LoginMethod, type RegistrationMeta } from "../lib/account.ts";
+import { NewDeviceConfirm } from "./NewDeviceConfirm.tsx";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { Modal } from "./Modal.tsx";
 import { PasswordField } from "./PasswordField.tsx";
@@ -960,6 +961,7 @@ export function AccountSection({ firm }: { firm: string | null }) {
           </ul>
         </SettingRow>
       )}
+      {me?.personal && <NewDeviceConfirm onChanged={load} />}
       {/* 第 66 批（V40）：最近 5 次登录与新电脑登记（时刻、哪台电脑、平台、粗粒度网段）——不认识的马上移除那台电脑并改密码 */}
       {me && (me.recent_logins?.length ?? 0) > 0 && (
         <SettingRow label="最近登录" hint="最近几次登录与新电脑登记。位置只到网段（不精确到地址）；不认识的请移除对应电脑并修改密码。">

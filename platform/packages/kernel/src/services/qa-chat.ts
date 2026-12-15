@@ -472,7 +472,7 @@ export class QaChatService {
   check(text: string, tenantId: string, userId: string): QaBlocked | null {
     const matters = this.d.db.all<{ matter_id: string; title: string; confidentiality: string; consent_status: string }>(
       `SELECT m.matter_id, m.title, m.confidentiality, m.consent_status FROM matters m
-         JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
+         JOIN open_matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
         WHERE m.tenant_id = ?`,
       [userId, tenantId],
     );

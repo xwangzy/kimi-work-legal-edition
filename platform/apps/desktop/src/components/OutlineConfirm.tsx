@@ -26,6 +26,7 @@ import {
   liveFactState,
   modeText,
   outlineOverview,
+  OUTLINE_OPEN_HINT,
   pendingFactUses,
   sharedPendingFacts,
   type OutlineDraft,
@@ -44,6 +45,8 @@ interface Props {
   /** confirmFacts：同时确认留下的论点引用的待确认事实（第 28 批）。 */
   onConfirm: (decisions: ReturnType<typeof decisionsOf>, note: string, confirmFacts: boolean) => void;
   onStop: () => void;
+  /** 对方主张里律师还没定怎么回应的（V55 §4.2：没定的在稿里一律留空）；都定了或不适用时不传。 */
+  open?: { line: string; onGo: () => void } | null;
 }
 
 type Choice = "keep" | "edit" | "drop";
@@ -53,7 +56,7 @@ const CHOICES: { v: Choice; label: string; title: string }[] = [
   { v: "drop", label: "不用", title: "起草时不写这条" },
 ];
 
-export function OutlineConfirm({ outline, plain, busy, canStop, onConfirm, onStop }: Props) {
+export function OutlineConfirm({ outline, plain, busy, canStop, onConfirm, onStop, open: openIssues }: Props) {
   const [d, setD] = useState<OutlineDraft>(emptyDraft);
   const [note, setNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
@@ -266,6 +269,17 @@ export function OutlineConfirm({ outline, plain, busy, canStop, onConfirm, onSto
         {(noteOpen || note) && (
           <textarea className="oc-note" rows={2} autoFocus={noteOpen && !note} placeholder="给助手的补充要求，例如：违约金按合同第 8.2 条计算" value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} aria-label="补充要求" />
         )}
+        {openIssues && (
+          <div className="oc-open" role="note">
+            <span>
+              <b>{openIssues.line}</b>
+              {OUTLINE_OPEN_HINT}
+            </span>
+            <button type="button" className="btn-ghost btn-sm" onClick={openIssues.onGo}>
+              去争点页定
+            </button>
+          </div>
+        )}
         <div className="cc-actions oc-actions">
           {!(noteOpen || note) && (
             <button type="button" className="oc-tool oc-note-btn" onClick={() => setNoteOpen(true)}>
@@ -281,7 +295,7 @@ export function OutlineConfirm({ outline, plain, busy, canStop, onConfirm, onSto
             </button>
           )}
           <button className="btn-primary" disabled={busy || kept === 0} title={kept === 0 ? "至少留一条论点" : undefined} onClick={() => onConfirm(decisionsOf(outline, d, plain), note.trim(), withFacts && pendingFacts.length > 0)}>
-            确认并开始起草（{kept} 条论点）
+            确认并开始起草（{kept} 条论点{openIssues ? "，没定的留空" : ""}）
           </button>
         </div>
       </footer>

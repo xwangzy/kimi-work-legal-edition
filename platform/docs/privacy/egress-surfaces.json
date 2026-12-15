@@ -604,12 +604,12 @@
    "id": "19",
    "name": "系统听写",
    "what": "语音",
-   "path": "操作系统自带听写，不经出站闸门",
+   "path": "操作系统自带听写，不经出站闸门；本产品不取麦克风、不收语音，只把光标交给系统",
    "recognition": "—",
    "needs_basis": "—",
    "uses": [],
    "records": "none",
-   "default": "不提供",
+   "default": "关；律所允许且本人在这台电脑上打开才出现",
    "cost": "—",
    "receivers": [
     "os"
@@ -620,7 +620,7 @@
    "destinations": [],
    "sources": [],
    "gate_routes": [],
-   "status": "planned"
+   "status": "live"
   },
   {
    "id": "20",

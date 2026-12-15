@@ -2,10 +2,12 @@
  * 事项页“分析台”（V55 06 §6，04 §3.4）：事实、争点、证据与质证、要件与证明、风险五页，共用一份数据。
  * 页首一条：案件类型、AI 读材料读到哪里、新材料要不要自动先读。AI 列的都标“AI 列的”，律师改过即去掉。
  */
+import { aiStopped } from "../lib/ai-block.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { analysis, type AnalysisView } from "../api-analysis.ts";
 import { nav } from "../App.tsx";
-import { aiBlockText, DESK_TABS, failedRows, readAheadHint, readLine, READ_HINT, type DeskTab } from "../lib/analysis-page.ts";
+import { AiBlockLine } from "./AiBlockLine.tsx";
+import { DESK_TABS, failedRows, readAheadHint, readLine, READ_HINT, type DeskTab } from "../lib/analysis-page.ts";
 import { notifyDataChanged, onDataChanged } from "../lib/events.ts";
 import { matterTabPath } from "../lib/matter-tab.ts";
 import { ElementsPanel } from "./ElementsPanel.tsx";
@@ -153,7 +155,7 @@ export function AnalysisDesk(p: {
     busy: busy || job !== null,
     run,
     arrange: () => long("arrange", () => analysis.arrange(matterId), (r) => `AI 整理完了：${r.arranged.elements + r.arranged.added} 条要件、${r.arranged.facts} 条事实的对方态度。都标着“AI 列的”，你定过的没有动。`),
-    assess: () => long("assess", () => analysis.assess(matterId), (r) => `AI 写了 ${r.assessed.written} 个争点的初步判断，都标“未确认”。${r.assessed.dropped > 0 ? `另有 ${r.assessed.dropped} 个因为写了胜诉率或百分比没有收。` : ""}`),
+    assess: () => long("assess", () => analysis.assess(matterId), (r) => `AI 写了 ${r.assessed.written} 个争点的初步判断，都标“未确认”。${r.assessed.dropped > 0 ? `另有 ${r.assessed.dropped} 个因为写了胜诉率或胜诉的百分比没有收。` : ""}`),
     onOpenDoc: p.onOpenDoc,
     go: (t, sub) => nav(matterTabPath(matterId, t, sub ?? null)),
     setNote,
@@ -207,7 +209,7 @@ function DeskBar(p: { desk: Desk; reading: boolean; since: number | null; onStop
   const failed = failedRows(view);
   const unread = view.unread.filter((x) => !view.reading.includes(x));
   const fresh = unread.length > 0 && unread.length === view.evidence.length - view.no_text.length;
-  const block = view.ai_block ? aiBlockText(view.ai_block) : null;
+  const block = view.ai_block;
   const read = (docs?: string[]): void => void run(() => analysis.read(matterId, docs));
   return (
     <div className="an-bar">
@@ -240,21 +242,14 @@ function DeskBar(p: { desk: Desk; reading: boolean; since: number | null; onStop
         </div>
         {!locked && (
           <span className="switch-row an-auto" title={readAheadHint(c)}>
-            <button type="button" role="switch" className="switch" aria-checked={c.read_ahead} aria-label="新材料自动先读" aria-describedby="an-auto-hint" disabled={busy || (!!view.ai_block && !c.read_ahead)} onClick={() => void run(() => analysis.setCase(matterId, { read_ahead: !c.read_ahead }))} />
+            <button type="button" role="switch" className="switch" aria-checked={c.read_ahead} aria-label="新材料自动先读" aria-describedby="an-auto-hint" disabled={busy || (aiStopped(view.ai_block) && !c.read_ahead)} onClick={() => void run(() => analysis.setCase(matterId, { read_ahead: !c.read_ahead }))} />
             新材料自动先读
           </span>
         )}
       </div>
       <div className="an-hint" id="an-auto-hint">
         {block ? (
-          <>
-            {block.text}
-            {block.basis && p.onBasis && !locked && (
-              <button type="button" className="btn-link" onClick={p.onBasis}>
-                去记录
-              </button>
-            )}
-          </>
+          <AiBlockLine block={block} matterId={matterId} readOnly={locked} onBasis={p.onBasis} after="下面的内容可以自己写。" />
         ) : p.reading ? (
           <ReadWait since={p.since} />
         ) : (
@@ -275,7 +270,7 @@ function DeskBar(p: { desk: Desk; reading: boolean; since: number | null; onStop
               <li key={f.id}>
                 {f.filename}：{f.why}
                 {!locked && !view.reading.includes(f.id) && (
-                  <button type="button" className="btn-link" disabled={busy || !!view.ai_block} onClick={() => read([f.id])}>
+                  <button type="button" className="btn-link" disabled={busy || aiStopped(view.ai_block)} onClick={() => read([f.id])}>
                     再读一次
                   </button>
                 )}
@@ -284,7 +279,7 @@ function DeskBar(p: { desk: Desk; reading: boolean; since: number | null; onStop
           </ul>
           {failed.length > 5 && <p>还有 {failed.length - 5} 份，在“证据与质证”里看。</p>}
           {!locked && failed.length > 1 && (
-            <button type="button" className="btn-link" disabled={busy || !!view.ai_block} onClick={() => read(failed.map((f) => f.id))}>
+            <button type="button" className="btn-link" disabled={busy || aiStopped(view.ai_block)} onClick={() => read(failed.map((f) => f.id))}>
               这 {failed.length} 份都再读一次
             </button>
           )}

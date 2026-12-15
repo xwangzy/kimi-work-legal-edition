@@ -46,8 +46,8 @@ test("申请费：执行分段、保全 5000 元封顶与按实际保全、支�
   assert.equal(calcCourtFee({ kind: "payment_order", amount_yuan: 1_000_000 }).fee_yuan, 4600);
   assert.equal(calcCourtFee({ kind: "labor" }).fee_yuan, 10);
   const none = calcCourtFee({ kind: "enforcement", amount_yuan: 0 });
-  assert.equal(none.fee_yuan, 0);
   assert.ok(none.warnings.some((w) => w.includes("50 元至 500 元")));
+  assert.equal(none.fee_yuan, null, "没有算就不给数，不能是 0 元");
   assert.throws(() => calcCourtFee({ kind: "case_property" }), /amount_yuan/);
   assert.throws(() => calcCourtFee({ kind: "divorce" as never, amount_yuan: 1 }), /kind/);
 });

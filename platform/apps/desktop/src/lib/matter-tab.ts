@@ -3,8 +3,8 @@
  * #/matter/<事项>/issues/<那一项>、#/matter/<事项>/deadlines/<那一次送达>。
  * 分析台一个页签下有事实、争点、证据与质证、要件与证明、风险五页，各有自己的地址（facts、issues、evidence、elements、risk）。
  */
-export type MatterTab = "materials" | "facts" | "issues" | "evidence" | "elements" | "risk" | "deliverables" | "deadlines" | "runs" | "board" | "parties" | "egress" | "lifecycle" | "members";
-const TABS: ReadonlySet<string> = new Set<MatterTab>(["materials", "facts", "issues", "evidence", "elements", "risk", "deliverables", "deadlines", "runs", "board", "parties", "egress", "lifecycle", "members"]);
+export type MatterTab = "materials" | "facts" | "issues" | "evidence" | "elements" | "risk" | "deliverables" | "deadlines" | "runs" | "board" | "batch" | "parties" | "egress" | "lifecycle" | "members";
+const TABS: ReadonlySet<string> = new Set<MatterTab>(["materials", "facts", "issues", "evidence", "elements", "risk", "deliverables", "deadlines", "runs", "board", "batch", "parties", "egress", "lifecycle", "members"]);
 export const matterTabOf = (t: string | null | undefined): MatterTab | null => (t && TABS.has(t) ? (t as MatterTab) : null);
 export const matterTabPath = (matterId: string, tab: MatterTab, sub?: string | null): string => `/matter/${encodeURIComponent(matterId)}/${tab}${sub ? `/${encodeURIComponent(sub)}` : ""}`;
 

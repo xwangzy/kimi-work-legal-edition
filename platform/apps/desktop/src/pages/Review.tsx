@@ -12,6 +12,7 @@ import { artifactName, fmtTime } from "../lib/labels.ts";
 import { blankPagesText, partialPagesText } from "../lib/citation-review.ts";
 import { factMarksSummary, previewCites, previewFactMarks, type FactMarkView } from "../lib/citation-review.ts";
 import { SignChecks, useSignChecks } from "../components/SignChecks.tsx";
+import { ArchivePanel } from "../components/ArchiveCopy.tsx";
 import { Breadcrumb } from "../components/Breadcrumb.tsx";
 import { BusyLabel, ListSkeleton, LoadError, WaitBlock } from "../components/Loading.tsx";
 import { Select } from "../components/Select.tsx";
@@ -246,6 +247,7 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
     else if (k === "citations") document.getElementById("review-citations")?.scrollIntoView({ block: "start" });
     else nav(data?.latest_artifact_version_id && data.latest_artifact_version_id !== data.artifact_version_id ? `/review/${data.latest_artifact_version_id}` : `/matter/${data.matter_id}`);
   };
+  const [justSigned, setJustSigned] = useState(false);
   const act = useCallback(
     async (decision: "approved" | "rejected") => {
       if (signing) return;
@@ -259,6 +261,7 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
           ...(decision === "rejected" && data.review_flow ? { note: returnNoteOf(returnNote) } : {}),
           checklist: sc.checklist(ack),
         });
+        if (decision === "approved") setJustSigned(true);
         reload();
       } catch (e) {
         setErr((e as Error).message);
@@ -383,6 +386,7 @@ export function ReviewPage({ artifactId }: { artifactId: string }) {
         )}
         {err && !data && <LoadError what="这份成果" message={err} onRetry={reload} />}
         {err && data && <div className="banner banner-red">{err}</div>}
+        {data && latest && (data.status === "approved" || data.status === "issued") && <ArchivePanel key={artifactId} artifactId={artifactId} canWrite={canSubmit} justSigned={justSigned} />}
         {/* 首屏占位（第 51 批）：左预览、右检查两栏的骨架，数据回来前保持最终版式，不只剩一个“…” */}
         {!data && !err && (
           <div className="review-cols">

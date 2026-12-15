@@ -25,7 +25,7 @@ export function reviewNoticeItems(db: KernelDb, userId: string): ReviewNoticeIte
   for (const r of db.all<{ artifact_version_id: string; submitted_by: string; submitted_at: string | null }>(
     `SELECT a.artifact_version_id, rs.submitted_by, rs.submitted_at
        FROM artifact_versions a JOIN artifact_review_state rs ON rs.artifact_version_id = a.artifact_version_id
-       JOIN matter_members mm ON mm.matter_id = a.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
+       JOIN open_matter_members mm ON mm.matter_id = a.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
       WHERE a.status = 'pending_review' AND rs.status = 'pending_review' AND rs.assignee_id = ? AND rs.submitted_by IS NOT NULL AND rs.submitted_by <> ? AND ${LATEST}`,
     [userId, userId, userId],
   ))
@@ -33,7 +33,7 @@ export function reviewNoticeItems(db: KernelDb, userId: string): ReviewNoticeIte
   for (const r of db.all<{ artifact_version_id: string; returned_by: string; returned_at: string | null }>(
     `SELECT a.artifact_version_id, rs.returned_by, rs.returned_at
        FROM artifact_versions a JOIN artifact_review_state rs ON rs.artifact_version_id = a.artifact_version_id
-       JOIN matter_members mm ON mm.matter_id = a.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
+       JOIN open_matter_members mm ON mm.matter_id = a.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
       WHERE a.status = 'draft' AND rs.status = 'draft' AND rs.returned_by IS NOT NULL AND rs.returned_by <> ? AND rs.submitted_by = ? AND ${LATEST}`,
     [userId, userId, userId],
   ))

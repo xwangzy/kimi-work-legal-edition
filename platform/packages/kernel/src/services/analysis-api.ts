@@ -1,4 +1,5 @@
 /** 分析台二期的接口（V55 恢复范围第 2 项）：读要是事项成员，写要有写权限；AI 的调用先过事项的 AI 使用依据，费用记该事项。 */
+import { assertAi, type AiBlock } from "./ai-block.ts";
 import { createStyledDocx } from "@zr-legal/docx-engine";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
@@ -17,7 +18,7 @@ export interface AnalysisApiDeps {
   requireMatterAccess: (matterId: string, who: Identity) => { matter_id: string; stance: string | null; stage: string | null };
   requireMatterWriter: (matterId: string, who: Identity) => void;
   /** 不能用 AI 的原因（没有依据、当事人限制等）；能用返回 null */
-  modelBlock: (matterId: string) => string | null;
+  aiBlock: (matterId: string) => AiBlock | null;
   sensitive: (matterId: string) => boolean;
   /** 律所给“后台读材料”的缺省 */
   readAheadDefault: () => boolean;
@@ -38,8 +39,7 @@ export function createAnalysisApi(a: AnalysisApiDeps): Record<string, Handler> {
     return m;
   };
   const ai = (matterId: string): void => {
-    const why = a.modelBlock(matterId);
-    if (why) throw new DomainError("forbidden", `${why}，现在不能用 AI 读材料或整理`, 403, { reason: "model_block" });
+    assertAi(a.aiBlock(matterId), "AI 现在不能读材料或整理", "forbidden", 403);
   };
   const view = (matterId: string, id: Identity): Record<string, unknown> => {
     const d = a.depsOf(id.tenantId);
@@ -70,7 +70,7 @@ export function createAnalysisApi(a: AnalysisApiDeps): Record<string, Handler> {
       cross_gaps: crossGaps(evidence),
       risks: listRisks(d, matterId).map((r) => ({ ...r, by_name: a.nameOf(r.by, id.tenantId) })),
       risk_labels: RISK_LABEL,
-      ai_block: a.modelBlock(matterId),
+      ai_block: a.aiBlock(matterId),
     };
   };
   const once = async <T>(key: string, f: (signal: AbortSignal) => Promise<T>): Promise<T> => {

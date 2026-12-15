@@ -316,6 +316,7 @@
    * 滑块只在悬停滚动区时出现（接近 macOS“滚动时才出现”）；颜色随明暗取正文色的透明度。
    */
   --scrollbar-size: 0px;
+  --ask-dock-h: 96px; /* 事项页底部输入框的高度：由 MatterAsk 量好写在 html 上，这里是没量到时的大约值 */
   --scrollbar-thumb: color-mix(in srgb, var(--text-primary) 26%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--text-primary) 46%, transparent);
 }

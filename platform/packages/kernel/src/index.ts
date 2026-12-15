@@ -16,7 +16,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:f
 import { signSyncWith, SoftwareSigner, verifyBytes, verifyDeviceCertificate, type DeviceCertificate } from "@zr-legal/keys";
 import { collectRecoveryContent, openRecoveryPackage, peekRecoveryPackage, sealRecoveryPackage } from "./services/recovery-package.ts";
 import { cleanupRestoreStaging, configureBackup, markPrunePending, readBackupState, RESTORED_MARKER, restoreFromBackup, runBackup, type BackupDeps } from "./services/backup.ts";
-import { ActivityOutbox, loadOrCreateActivityKey, noteTaskFinished, pruneActivity, type ActivityContext } from "./services/activity-outbox.ts";
+import { ActivityOutbox, loadOrCreateActivityKey, noteTaskFinished, pruneActivity, runAttemptNo, type ActivityContext } from "./services/activity-outbox.ts";
 import { writeExportFile } from "./services/export-file.ts";
 
 import { EgressGate, type DestinationKind } from "@zr-legal/egress";
@@ -55,7 +55,7 @@ import { totalmem } from "node:os";
 import { createBlobCipher } from "./blob-cipher.ts";
 import { reevaluateChains, syncExport, syncImport, type SyncDeps } from "./sync-engine.ts";
 import { chainEncryptEpoch, hasChain } from "./member-log.ts";
-import { createLegalWorkflow, expireOrphanedAgentWaits } from "./executor/executor.ts";
+import { createLegalWorkflow, expireOrphanedAgentWaits, systemFailureOf } from "./executor/executor.ts";
 import { createKapAgentClient, type KapAgentClient, type KapMatterPolicy } from "./executor/kap-agent-client.ts";
 import type { AgentClient } from "./executor/agent-client.ts";
 import { materialTextOf } from "./services/material-text.ts";
@@ -78,7 +78,8 @@ import { BUNDLED } from "./build-flags.ts";
 import { EscrowService } from "./services/escrow.ts";
 import { createEscrowApi, rewrapForEscrow } from "./services/escrow-api.ts";
 import { confirmationAt, enqueueOutbox, FirmGovernanceService, governanceBody, outboxState, riskMembers } from "./services/firm-governance.ts";
-import { enqueueRemovals, ownersOf, relayRemovalOf, removalEventsOf, secondPersonNeeded } from "./services/firm-governance-api.ts";
+import { noteDailyCounts, noteTrustReports, queueRefund, removedCopySealed, runKeyWipe } from "./services/firm-duties.ts";
+import { enqueueRemovals, everOwnersOf, ownersOf, relayRemovalOf, removalEventsOf, secondPersonNeeded } from "./services/firm-governance-api.ts";
 import { wrappableDevices } from "./device-directory.ts";
 import { gateRuntimePath, KernelGate } from "./egress/kernel-gate.ts";
 import { aiAuthorizedOf, dataLevelOf, GATE_KNOWN_ONLY_SCOPE } from "./egress/gate-host.ts";
@@ -544,6 +545,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   let lastSyncOk: boolean | null = null;
   /** 第 71 批：控制面客户端的引用（会话核对在客户端建好之前就要定义）。 */
   const controlPlaneRef: { current: ControlPlaneClient | null } = { current: null };
+  const keyWipeRef: { current: (() => Promise<unknown>) | null } = { current: null };
   // 第 72 批（U-2）：成员电脑“接收团队共享事项”的事后确认（控制面客户端建好之后再建；同步发现证书已被换发时据此取回）
   const deviceShareRef: { current: DeviceShareConfirm | null } = { current: null };
   /** 退出登录后仍记住上次的邮箱与姓名（不含令牌）：重新登录页预填与称呼；第 64 批起重启后也记得（读本机记录）。 */
@@ -915,6 +917,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
             }
           },
           firmRootReport: () => firmRootReportRef?.() ?? null,
+          keyWipe: () => keyWipeRef.current?.() ?? Promise.resolve(),
           governanceSync: () => {
             // 经中继得知自己被移出的，随同步报给中软（不等律师来删本机副本）
             for (const r of db.all<{ k: string }>(`SELECT k FROM relay_kv WHERE k LIKE 'removed:%'`)) {
@@ -977,6 +980,12 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     openSigned: (env, kind) => governance.openSigned(env, kind),
     alert: (area, code, subject, detail) => governance.alert(area, code, subject, detail),
     audit: (action, kind, objectId, detail) => appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action, kind, objectId, matterId: kind === "matter" ? objectId : null, ...(detail === undefined ? {} : { detailHash: createHash("sha256").update(JSON.stringify(detail)).digest("hex") }) }),
+    everOwnersOf: (mid) => everOwnersOf({ db, keyctx, tenantId: identity.tenantId }, mid),
+    beforeFlush: () => {
+      if (!governanceBody(db, identity.tenantId)?.team) return;
+      noteDailyCounts(db, identity.tenantId, identity.userId);
+      noteTrustReports(db, identity.tenantId);
+    },
     onChanged: (body) => {
       // 关闭使用统计：不再采集，待发的也清掉
       if (body.usage_stats === "off") db.run(`DELETE FROM activity_outbox WHERE sent_at IS NULL AND dropped_at IS NULL`, []);
@@ -1536,6 +1545,36 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     enqueueRemovals(db, identity.tenantId, [e]);
     return !!outboxState(db, identity.tenantId, "member_removal", e.event_id)?.sent_at;
   };
+  const removalSealed = (matterId: string): boolean => {
+    const e = db.get<{ e: string | null }>(`SELECT event_id AS e FROM pending_wipes WHERE matter_id = ? AND wiped_at IS NULL`, [matterId])?.e;
+    return !!e && !!controlPlane && firmGov.supported !== false && removedCopySealed(db, identity.tenantId, matterId, identity.userId, [e]);
+  };
+  const stopLocalRuns = (matter_id: string, why: string): void => {
+    // 先终止该事项进行中的任务（复核 B3-A20：被移出或被吊销后不能继续运行、继续写会话与工作区），再擦除；
+    // 任务收尾需要片刻，本轮擦除若因“仍在运行”失败，下一次同步或启动时再试
+    // 内核自身的终止（不经成员校验：被移出的律师已过不了 runs.cancel 的成员门禁）：标为已取消并立即撤销任务令牌
+    // 只终止这台电脑发起的任务（第 74 批 FX4：同事电脑上发起的任务不在这里运行，本机副本随擦除一并处理）
+    for (const r of db.all<{ run_id: string }>(
+      `SELECT r.run_id FROM runs r WHERE r.matter_id = ? AND r.status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling') AND ${localRunSql("r")}`,
+      [matter_id, device.deviceId],
+    )) {
+      // 第 75 批（V49）：内核自身的终止也是进入终态——使用统计 task.finished（cancelled）与迁移同一事务
+      const changed = db.tx(() => {
+        const n = db.run(
+          `UPDATE runs SET status = 'cancelled', cancel_reason = ?, status_version = status_version + 1, updated_at = ?
+            WHERE run_id = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
+          [why, new Date().toISOString(), r.run_id],
+        ).changes;
+        if (n > 0) noteTaskFinished(db, activity, r.run_id, "cancelled");
+        return n;
+      });
+      revokeRun(r.run_id);
+      // 内核自身的终止上签名链（复核 C-A20：不经状态机接口，也要留痕）
+      if (changed > 0) {
+        appendAuditEvent(db, keyctx.signer, { tenantId: identity.tenantId, actorId: identity.userId, action: "run.cancelled_by_kernel", kind: "run", objectId: r.run_id, matterId: matter_id, detailHash: createHash("sha256").update(why).digest("hex") });
+      }
+    }
+  };
   const purgeLocalAgentData = async (all: boolean): Promise<string[]> => {
     // 只凭正向证据擦除（复核 B3-A19）：本人在该事项的成员行已墓碑（removed_at 非空）且没有有效行、事项已结案或删除、或本设备被吊销；
     // “本机根本没有本人的成员行”（同步未到、本机数据重建、换了登录律师）不擦除，只告警——擦除不可逆
@@ -1562,37 +1601,15 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     const done: string[] = [];
     for (const { matter_id } of rows) {
       try {
-        // 先终止该事项进行中的任务（复核 B3-A20：被移出或被吊销后不能继续运行、继续写会话与工作区），再擦除；
-        // 任务收尾需要片刻，本轮擦除若因“仍在运行”失败，下一次同步或启动时再试
-        // 内核自身的终止（不经成员校验：被移出的律师已过不了 runs.cancel 的成员门禁）：标为已取消并立即撤销任务令牌
-        // 只终止这台电脑发起的任务（第 74 批 FX4：同事电脑上发起的任务不在这里运行，本机副本随擦除一并处理）
-        for (const r of db.all<{ run_id: string }>(
-          `SELECT r.run_id FROM runs r WHERE r.matter_id = ? AND r.status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling') AND ${localRunSql("r")}`,
-          [matter_id, device.deviceId],
-        )) {
-          const why = all ? "本设备已被吊销" : "你已被移出该事项";
-          // 第 75 批（V49）：内核自身的终止也是进入终态——使用统计 task.finished（cancelled）与迁移同一事务
-          const changed = db.tx(() => {
-            const n = db.run(
-              `UPDATE runs SET status = 'cancelled', cancel_reason = ?, status_version = status_version + 1, updated_at = ?
-                WHERE run_id = ? AND status NOT IN ('succeeded','partial','failed','cancelled','expired','timed_out','reconciling')`,
-              [why, new Date().toISOString(), r.run_id],
-            ).changes;
-            if (n > 0) noteTaskFinished(db, activity, r.run_id, "cancelled");
-            return n;
-          });
-          revokeRun(r.run_id);
-          // 内核自身的终止上签名链（复核 C-A20：不经状态机接口，也要留痕）
-          if (changed > 0) {
-            appendAuditEvent(db, keyctx.signer, { tenantId: identity.tenantId, actorId: identity.userId, action: "run.cancelled_by_kernel", kind: "run", objectId: r.run_id, matterId: matter_id, detailHash: createHash("sha256").update(why).digest("hex") });
-          }
-        }
+        stopLocalRuns(matter_id, all ? "本设备已被吊销" : "你已被移出该事项");
         // V55 G1c：本人被移出的团队事项，擦除之前先把“谁在什么时候被移出、移出后还剩几人”报给中软（不含内容）；
         // 报到了才擦，报不上去就留着、下次再报（任务已终止、不能再写；只是副本还没擦）
         if (!all && !removalReported(matter_id)) {
           void firmGov.flush("member_removal").catch(() => undefined);
           continue;
         }
+        // 报到了也只是封存：有风控负责人的所，风控允许后才清除（每次与中软同步后再看一次）
+        if (!all && removalSealed(matter_id)) continue;
         await purgeAgentDataFor(matter_id);
         db.run(`UPDATE pending_wipes SET wiped_at = ? WHERE matter_id = ?`, [new Date().toISOString(), matter_id]);
         appendAuditEvent(db, keyctx.signer, { tenantId: identity.tenantId, actorId: identity.userId, action: "matter.local_agent_data_purged", kind: "matter", objectId: matter_id, matterId: matter_id, detailHash: createHash("sha256").update(all ? "device_revoked" : "membership_removed").digest("hex") });
@@ -1604,6 +1621,23 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     return done;
   };
   governance.onSelfRevoked(() => void purgeLocalAgentData(true).catch(() => {}));
+  // V55 恢复第 8 项：停用或移出团队后，下次联网时删掉本机的团队事项密钥
+  if (controlPlane) {
+    keyWipeRef.current = () =>
+      runKeyWipe({
+        db,
+        tenantId: identity.tenantId,
+        deviceId: device.deviceId,
+        call: (m, p, b) => controlPlane.request(m, p, b),
+        openSigned: (env, kind) => governance.openSigned(env, kind),
+        purgeAgent: purgeAgentDataFor,
+        stopRuns: (mid) => stopLocalRuns(mid, "你已不在本所团队"),
+        audit: (action, objectId, detail) => appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action, kind: "device", objectId, matterId: null, detailHash: createHash("sha256").update(JSON.stringify(detail)).digest("hex") }),
+      }).then((r) => {
+        // 回执要在这一轮发出去：之后这台电脑可能再也不联网
+        if (r) return firmGov.flush("key_wipe").then(() => broadcastRef.current?.({ type: "governance.updated" }));
+      });
+  }
   // 几处都会触发（收到同事的改动、与中软同步之后、移出报到之后）：同时只跑一轮，跑着的时候又来了就再跑一轮
   let wiping = false;
   let wipeAgain = false;
@@ -1627,7 +1661,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   governance.onDirectoryApplied(() => wipeAfterReportRef.current?.());
   /**
    * V55 G1a：律所把某人离职停用后（治理文件 offboarded，他名下电脑已全部吊销），本机是在册负责人的团队事项把他移出并换新密钥——
-   * 走现有的“移出已离开的同事”，不另写一套。做不成的（例如他还管着同步、没有别的在用负责人）记下原因，下次同步再试。
+   * 走现有的“移出已离开的同事”，不另写一套。他是负责人的不自动移出：凭离开名单放宽权限的事要负责人在自己电脑上确认（界面“已离开成员”里办）。做不成的（例如他还管着同步、没有别的在用负责人）记下原因，下次同步再试。
    */
   settleOffboardedRef.current = async () => {
     const body = governanceBody(db, identity.tenantId);
@@ -1635,8 +1669,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     for (const g of body.offboarded) {
       // 重新入职（名下又有在用电脑）的不动
       if (g.uid === identity.userId || wrappableDevices(db, identity.tenantId, [g.uid]).length > 0) continue;
-      for (const m of db.all<{ matter_id: string }>(
-        `SELECT m.matter_id FROM matters m
+      for (const m of db.all<{ matter_id: string; role: string }>(
+        `SELECT m.matter_id, x.matter_role AS role FROM matters m
            JOIN matter_members me ON me.matter_id = m.matter_id AND me.user_id = ? AND me.removed_at IS NULL AND me.matter_role = 'owner'
            JOIN matter_members x ON x.matter_id = m.matter_id AND x.user_id = ? AND x.removed_at IS NULL
           WHERE m.tenant_id = ? AND m.collab_scope = 'team' AND m.lifecycle <> 'purged'`,
@@ -1644,7 +1678,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       )) {
         const k = `offboard:${m.matter_id}:${g.uid}`;
         try {
-          await (api["matters.members.remove"] as (p: unknown, id: Identity) => unknown)({ matter_id: m.matter_id, user_id: g.uid, confirm_departed: true }, identity);
+          await (api["matters.members.remove"] as (p: unknown, id: Identity) => unknown)({ matter_id: m.matter_id, user_id: g.uid, confirm_departed: m.role !== "owner" }, identity);
           db.run(`DELETE FROM relay_kv WHERE k = ?`, [k]);
         } catch (e) {
           const reason = String(((e as DomainError)?.detail as { reason?: unknown } | undefined)?.reason ?? (e as DomainError)?.code ?? "failed");
@@ -1676,6 +1710,9 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   };
   queue.setOnSettle((runId) => {
     approvals.revokeRun(runId);
+    const done = db.get<{ status: string; terminal_reason: string | null }>(`SELECT status, terminal_reason FROM runs WHERE run_id = ?`, [runId]);
+    const system = done ? systemFailureOf(done.status, done.terminal_reason) : null;
+    if (system && runIsLocal(db, runId, device.deviceId) && governance.mode === "control_plane" && queueRefund(db, identity.tenantId, runId, runAttemptNo(db, runId), system)) void firmGov.flush("refund").catch(() => undefined);
     broadcast({ type: "run.settled", run_id: runId });
   });
   broadcastRef.current = broadcast;
@@ -1828,7 +1865,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     // 与无事项问答同一口径：本人在册事项的当事人词典（容忍写法变体）
     parties: (text, tid, uid) => {
       const ms = db.all<{ matter_id: string; title: string }>(
-        `SELECT m.matter_id, m.title FROM matters m JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ?`,
+        `SELECT m.matter_id, m.title FROM matters m JOIN open_matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ?`,
         [uid, tid],
       );
       return ms.filter((m) => tokens.partiesIn(m.matter_id, text).length > 0);

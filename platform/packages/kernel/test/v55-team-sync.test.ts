@@ -19,6 +19,8 @@ import type { FlowDeps } from "../src/services/review-flow.ts";
 import { editBlockText, projectDocx } from "@zr-legal/docx-engine";
 import { answerDocx, blockWith, putArtifact } from "./v55-helpers.ts";
 import { listRecords, writeRecord } from "../src/services/work-records.ts";
+import { projectIsolations } from "../src/services/isolation.ts";
+import { ownersOf } from "../src/services/firm-governance-api.ts";
 
 const FIRM = "v55ts-firm";
 const TID = `ten_${FIRM}`;
@@ -341,4 +343,50 @@ test("批量同类文书：甲建的一批随事项同步，乙接着核对、�
   const own = (await yi.inv("matters.create", { title: "乙自己的事项（虚构）", stance: "原告", basis: FULL, basis_source: "engagement_terms", basis_ref: "委托代理合同 第 9 条" })).matter.matter_id;
   await assert.rejects(jia.inv("batches.list", { matter_id: own }), (e: any) => e.code === "not_found" || e.code === "forbidden");
   await assert.rejects(yi.inv("batches.view", { matter_id: own, batch_id: b }), (e: any) => e.code === "not_found", "换个事项拿同一编号也看不到");
+});
+
+test("隔离：不在名单里的人整个事项都看不到、加不进来；要点不能提交到知识库；负责人收到“请移出”；撤销要负责人提出才算", { timeout: 300_000 }, async () => {
+  const X = (await yi.inv("matters.create", { title: "隔离的案子（虚构）", stance: "被告", collab_scope: "team", share_basis: TEAM_BASIS })).matter.matter_id;
+  await yi.inv("matters.members.add", { matter_id: X, user_id: JIA, matter_role: "editor" });
+  await yi.inv("matters.members.add", { matter_id: X, user_id: BING, matter_role: "editor" });
+  await sync();
+  const sees = async (k: any): Promise<boolean> => (await k.inv("matters.list")).matters.some((m: any) => m.matter_id === X);
+  assert.deepEqual([await sees(jia), await sees(bing)], [true, true]);
+  const { item } = await bing.inv("learned.save_point", { text: "验收条款先看有没有约定逾期视为合格。", source_matter_id: X });
+  const mine = await yi.inv("learned.save_point", { text: "交货单先核对签收人有没有授权。", source_matter_id: X });
+
+  const at = new Date().toISOString();
+  const set = (release: unknown): void => {
+    for (const k of [yi, jia, bing, ding] as any[]) projectIsolations(k.kernel.db, TID, { isolations: [{ matter_id: X, allowed: [YI, JIA], at, by: DING, release }] } as any, (mid) => ownersOf(depsOf(k) as any, mid));
+  };
+  set(null);
+  // 名单外的丙：列表、事项页、搜索、首页、任务都没有它；名单里的照旧
+  assert.deepEqual([await sees(yi), await sees(jia), await sees(bing)], [true, true, false]);
+  await assert.rejects(bing.inv("matter.record", { matter_id: X }), (e: any) => e.code === "not_found");
+  for (const m of ["search.titles", "work.inbox", "home.inbox"]) assert.doesNotMatch(JSON.stringify(await bing.inv(m, { q: "隔离的案子" })), /隔离的案子/, m);
+  assert.match(JSON.stringify(await jia.inv("search.titles", { q: "隔离的案子" })), /隔离的案子/);
+  // 加不进来
+  await assert.rejects(yi.inv("matters.members.add", { matter_id: X, user_id: DING, matter_role: "viewer" }), (e: any) => e.detail?.reason === "matter_isolated");
+  // 负责人首页：请把丙移出
+  const todo = (await yi.inv("home.inbox")).decide.find((d: any) => d.kind === "isolation");
+  assert.equal(todo?.matter_id, X);
+  const v = (await yi.inv("matters.isolation", { matter_id: X })).isolation;
+  assert.deepEqual([v.allowed.length, v.outside.map((o: any) => o.user_id), v.is_owner], [2, [BING], true]);
+  // 丙自己那条要点：来源对他隔离了，别的任务里不再用
+  const pick = await bing.inv("learned.for_run", { matter_id: M, goal: "写答辩状" });
+  assert.ok(![...pick.use, ...pick.ask].some((x: any) => x.item_id === item.item_id), JSON.stringify(pick));
+  // 名单内的乙：自己照用，但提交不了
+  const L = (await yi.inv("library.create", { name: "隔离用例库", scope: "team" })).matter_id;
+  await assert.rejects(yi.inv("library.submit", { matter_id: L, item_id: mine.item.item_id }), /隔离/);
+
+  // 移出丙之后，首页那条消失
+  await yi.inv("matters.members.remove", { matter_id: X, user_id: BING });
+  assert.ok(!(await yi.inv("home.inbox")).decide.some((d: any) => d.kind === "isolation"));
+  // 撤销：提出人是甲（不是负责人）不算；是负责人乙才算
+  const rel = (who: string) => ({ requested_by: who, confirmed_by: DING, at: new Date().toISOString() });
+  set(rel(JIA));
+  assert.ok((await yi.inv("matters.isolation", { matter_id: X })).isolation.bad_release);
+  set(rel(YI));
+  assert.equal((await yi.inv("matters.isolation", { matter_id: X })).isolation, null);
+  await yi.inv("matters.members.add", { matter_id: X, user_id: DING, matter_role: "viewer" });
 });

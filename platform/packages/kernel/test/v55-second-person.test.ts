@@ -221,7 +221,13 @@ test("保留期：团队缺省、负责人只能选更长的；重新打开再�
   assert.ok(days((await call(owner.k, "matters.close", { matter_id: solo, retention_years: 1 })).lifecycle.retention_until) <= 366);
 });
 
-test("被移出的电脑：连不上就不擦，报到中软之后才擦；上报只有编号、时刻与人数", { timeout: 600_000 }, async () => {
+/** 风控在控制台点“允许清除”（接口本身由控制面用例验证），随治理文件下发。 */
+async function allowErase(mid: string, uid: string): Promise<void> {
+  const g = t.tenant.governance;
+  g.erase_removed.push({ matter_id: mid, uid, events: g.removals[mid].map((x: any) => x.event_id), by: risk.uid, at: new Date().toISOString() });
+}
+
+test("被移出的电脑：连不上就不擦，报到中软之后也只是封存，风控允许了才擦；上报只有编号、时刻与人数", { timeout: 600_000 }, async () => {
   const mid = await shared("庚公司知识产权纠纷");
   const r = await call(owner.k, "matters.members.remove", { matter_id: mid, user_id: mate.uid });
   assert.equal(r.removed, mate.uid);
@@ -234,6 +240,12 @@ test("被移出的电脑：连不上就不擦，报到中软之后才擦；上�
   t.cloud.setControlPlaneAvailable(true);
   // 负责人那边的上报已送到与否都不影响：被移出的电脑自己报到了才擦
   await call(owner.k, "control_plane.sync");
+  const sealed = fault("forbidden", "removed_copy_sealed");
+  await assert.rejects(call(mate.k, "matters.remove_local_copy", { matter_id: mid, confirm_title: "庚公司知识产权纠纷" }), sealed);
+  assert.equal((await call(mate.k, "matters.get", { matter_id: mid })).matter.removed_sealed, true);
+  await allowErase(mid, mate.uid);
+  await t.syncAll(mate);
+  assert.equal((await call(mate.k, "matters.get", { matter_id: mid })).matter.removed_sealed, false);
   await call(mate.k, "matters.remove_local_copy", { matter_id: mid, confirm_title: "庚公司知识产权纠纷" });
   const got = t.tenant.governance.removals[mid];
   assert.deepEqual([got.length, new Set(got.map((x: any) => x.removed)).size], [2, 1], "负责人与被移出的电脑各报一条，说的是同一个人");
@@ -243,7 +255,7 @@ test("被移出的电脑：连不上就不擦，报到中软之后才擦；上�
   assert.ok((await call(risk.k, "governance.notices")).notices.some((n: any) => n.kind === "members_removed" && n.refs.matter_id === mid), "移出后只剩一个人：风控收到通知");
 });
 
-test("自动擦除（经成员链得知被移出）同样先报后擦：报不上去就留着，下次报到了自动擦", { timeout: 600_000 }, async () => {
+test("自动擦除（经成员链得知被移出）：先报、再封存，风控允许后下次同步自动擦", { timeout: 600_000 }, async () => {
   const mid = await shared("己公司仓储合同纠纷");
   const ws = () => mate.k.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM matter_ws_keys WHERE matter_id = ?`, [mid])!.n;
   const dev = mate.k.db.get<{ device_id: string }>(`SELECT device_id FROM devices WHERE member_id = ? AND status = 'active'`, [mate.uid])!.device_id;
@@ -264,12 +276,20 @@ test("自动擦除（经成员链得知被移出）同样先报后擦：报不�
   await settle();
   assert.equal(ws(), 1, "连不上：没擦");
   t.cloud.setControlPlaneAvailable(true);
-  for (let i = 0; i < 20 && ws() > 0; i++) {
+  const sent = () => t.tenant.governance.removals[mid]?.some((x: any) => x.removed === mate.uid);
+  for (let i = 0; i < 20 && (i < 3 || !sent()); i++) {
     mate.k.db.run(`UPDATE cp_outbox SET next_at = NULL`); // 退避时刻到了
     await tick();
     await settle();
   }
-  assert.equal(ws(), 0, "报到之后擦了");
+  assert.ok(sent());
+  assert.equal(ws(), 1, "报到了也只是封存");
+  await allowErase(mid, mate.uid);
+  for (let i = 0; i < 20 && ws() > 0; i++) {
+    await t.syncAll(mate);
+    await settle();
+  }
+  assert.equal(ws(), 0, "风控允许之后擦了");
   const w = mate.k.db.get<{ noted_at: string; wiped_at: string | null }>(`SELECT noted_at, wiped_at FROM pending_wipes WHERE matter_id = ?`, [mid])!;
   assert.ok(w.wiped_at);
   assert.ok(t.tenant.governance.removals[mid].some((x: any) => x.removed === mate.uid));
@@ -405,7 +425,7 @@ test("治理文件同步：进行中的一轮取的是变更之前的内容时�
   let n = 0;
   const gates: (() => void)[] = [];
   const svc = new FirmGovernanceService({
-    db: { get: () => undefined, all: () => [], run: () => ({ changes: 0 }) } as any, tenantId: "ten_x", userId: "usr_x", openSigned: () => null, alert: () => {}, audit: () => {},
+    db: { get: () => undefined, all: () => [], run: () => ({ changes: 0 }), tx: (f: () => unknown) => f() } as any, tenantId: "ten_x", userId: "usr_x", openSigned: () => null, alert: () => {}, audit: () => {},
     call: async (_m, path) => {
       if (path === "/v1/firm-governance") { n++; await new Promise<void>((r) => gates.push(r)); }
       return { ok: false, error: "x", status: 404 };

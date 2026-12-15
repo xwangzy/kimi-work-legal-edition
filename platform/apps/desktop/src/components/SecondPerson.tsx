@@ -1,13 +1,13 @@
 /** 团队事项删除、解除保全的风控确认（V55 G0⑥）：事项页里请求与查看进度；风控本人核对后确认。规则与放行都在内核。 */
 import { useEffect, useState } from "react";
-import { confirmations, type Confirmation, type ConfirmAction, type SecondPerson } from "../api-trust.ts";
+import { confirmations, type Confirmation, type GateAction, type SecondPerson } from "../api-trust.ts";
 import { notifyDataChanged } from "../lib/events.ts";
 import { dayTime } from "../lib/labels.ts";
 import { ACTION_WORD, gateView, latestOf, matterCall, REASON_WORD } from "../lib/trust.ts";
 import { Modal } from "./Modal.tsx";
 
 /** 能不能动手由父组件用 gateView(sp, action, null).go 判断；这里只管说明、请求与撤回。 */
-export function SecondPersonGate({ matterId, action, sp, owner, reason, ready = true, onChanged }: { matterId: string; action: ConfirmAction; sp: SecondPerson | undefined; owner: boolean; reason: "early" | "due" | "other"; /** 能不能现在就请（提前删除要先写明） */ ready?: boolean; onChanged: () => void | Promise<void> }) {
+export function SecondPersonGate({ matterId, action, sp, owner, reason, ready = true, onChanged }: { matterId: string; action: GateAction; sp: SecondPerson | undefined; owner: boolean; reason: "early" | "due" | "other"; /** 能不能现在就请（提前删除要先写明） */ ready?: boolean; onChanged: () => void | Promise<void> }) {
   const [latest, setLatest] = useState<Confirmation | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -128,7 +128,7 @@ export function ConfirmationDialog({ c, onClose, onDone }: { c: Confirmation; on
         <dt>为什么</dt>
         <dd>{c.action === "delete" ? REASON_WORD[c.reason] : "发起人没有写明，请向他核实"}</dd>
       </dl>
-      <p className="trust-line">{c.action === "delete" ? "确认后 14 天内，负责人可以删除这个事项的全部数据。删除后不能恢复。" : "确认后 14 天内，负责人可以解除保全。解除后这个事项的数据可以被删除。"}</p>
+      <p className="trust-line">{c.action === "release_isolation" ? "确认后立即撤销：名单外的同事可以再被加进这个事项，由它整理的要点和方法也可以提交到团队或本所。" : c.action === "delete" ? "确认后 14 天内，负责人可以删除这个事项的全部数据。删除后不能恢复。" : "确认后 14 天内，负责人可以解除保全。解除后这个事项的数据可以被删除。"}</p>
       {!c.title && <p className="trust-line">请打电话向{c.requested_by_name}问清是哪个事项，并请他念出编号核对（他在事项页“更多”里能复制）。</p>}
       <label className="cw-check trust-check">
         <input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />

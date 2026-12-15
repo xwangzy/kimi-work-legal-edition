@@ -49,6 +49,8 @@ const PATHS: readonly RegExp[] = [
   /^\/v1\/auth\/devices\/[A-Za-z0-9_-]{1,128}\/name$/,
   // 第 71 批（V45，D-298）：让本人账号的一台电脑退出登录（POST，空请求体；可逆，不吊销设备）
   /^\/v1\/auth\/devices\/[A-Za-z0-9_-]{1,128}\/signout$/,
+  // V55 恢复第 8 项（云端待做）：个人工作室新电脑登录的二次确认（开关；放行或拒绝一台，请求体只有一个布尔值）
+  /^\/v1\/auth\/new-device-confirm(?:\/[A-Za-z0-9_-]{1,128})?$/,
   /^\/v1\/audit\?after=\d{1,15}&limit=\d{1,3}$/,
   // 第 13 批：开通与成员入组（开通码兑换、入组申请与取回、管理员发邀请与批准；记录编号固定 16 位）
   /^\/v1\/activation\/redeem$/,
@@ -98,9 +100,16 @@ const PATHS: readonly RegExp[] = [
   /^\/v1\/join-requests\/jr_[A-Za-z0-9_-]{16}\/check$/,
   /^\/v1\/devices\/[A-Za-z0-9_-]{1,200}\/receipt$/,
   /^\/v1\/member-removals$/,
+  // V55 恢复第 8 项：没进目录的电脑写的成员改动后来生效了；两台电脑收到的设备目录不一样（只有编号、时刻、版本与摘要）
+  /^\/v1\/late-events$/,
+  /^\/v1\/directory-conflicts$/,
   /^\/v1\/escrow-uses$/,
   /^\/v1\/audit\/heads$/,
-  /^\/v1\/firm-records\/(?:office|labels)$/,
+  /^\/v1\/firm-records\/(?:office|labels|device-counts)$/,
+  // V55 恢复第 8 项：停用后删除本机团队事项密钥（取指令、回执）；系统失败的用量返还（只有请求编号与原因）；按事项关外部检索（匿名编号与一个开关）
+  /^\/v1\/device\/key-wipe(?:\/done)?$/,
+  /^\/v1\/usage\/refunds$/,
+  /^\/v1\/anon-matters\/[A-Za-z0-9_-]{16,64}\/search-block$/,
   /^\/v1\/anon-matters\/[A-Za-z0-9_-]{16,64}\/ai-block$/,
 ];
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);

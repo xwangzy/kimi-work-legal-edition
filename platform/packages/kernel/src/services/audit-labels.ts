@@ -7,7 +7,7 @@ const L: Readonly<Record<string, string>> = {
   "account.device_rename": "改电脑名称", "account.device_signout": "让一台电脑退出登录", "account.device_signout_for_login": "登录名额已满，让一台电脑退出登录", "account.device_unbind": "解绑电脑", "account.device_unbind_for_login": "登录名额已满，解绑一台电脑",
   "account.login": "登录", "account.logout": "退出登录", "account.password_change": "修改密码", "account.phone_bind": "绑定手机号", "account.session_revoke": "让一处登录下线", "account.switch": "换账号",
   "device.directory_added": "收到新电脑的登记", "device.directory_added_revoked": "收到已停用电脑的登记", "device.key_change_confirmed": "确认一台电脑换了密钥", "device.own_confirmed": "确认新电脑是本人的", "device.own_denied": "声明新电脑不是本人的", "device.own_new_seen": "看到本人名下的新电脑",
-  "device.revoke": "停用电脑", "device.revoke_confirmed": "停用电脑已生效", "device.self_revoked": "这台电脑已被停用", "device.share_confirm_request": "申请由同事确认这台电脑", "device.share_confirm_withdraw": "撤回电脑确认申请", "device.share_confirmed": "确认同事的电脑",
+  "device.revoke": "停用电脑", "matter.search_closed": "关闭本事项的外部检索", "matter.search_reopen_requested": "申请恢复本事项的外部检索", "matter.search_reopened": "恢复本事项的外部检索", "device.team_keys_wiped": "停用后删除本机的团队事项密钥", "device.revoke_confirmed": "停用电脑已生效", "device.self_revoked": "这台电脑已被停用", "device.share_confirm_request": "申请由同事确认这台电脑", "device.share_confirm_withdraw": "撤回电脑确认申请", "device.share_confirmed": "确认同事的电脑",
   "seat.dropped": "席位已释放", "seat.revoked": "席位已停用", "license.accepted": "收到订阅许可",
   // 当事人授权与数据去向
   "ai_authorization.set": "登记客户对使用 AI 的授权", "ai_notice.ack": "确认使用 AI 的告知", "matter.consent_notice": "生成给客户的告知", "egress.reconciled": "核对发出记录", "matter.suspects_reviewed": "核对疑似姓名",
@@ -15,7 +15,7 @@ const L: Readonly<Record<string, string>> = {
   "materials.import": "导入材料", "materials.import_duplicate": "导入材料（已在事项里，没有重复保存）", "materials.from_artifact": "把成果转为材料", "materials.bundle_open": "打开压缩包或文件夹", "materials.classified_refused": "带密级标志的材料被拒收", "materials.link_folder": "关联案卷文件夹", "materials.unlink_folder": "取消关联案卷文件夹", "materials.sync_folder": "从案卷文件夹更新材料", "materials.mount": "把材料交给任务使用", "materials.quarantined": "隔离材料", "materials.reparse": "重新识别材料", "materials.set_role": "改材料的用途",
   "word.import": "导入 Word 改稿", "word.import.share": "分享 Word 改稿的导入记录",
   // 成果与修改
-  "artifact.saved": "保存成果新版本", "artifact.exported": "导出成果", "artifact.exported_external": "导出对外版", "artifact.print_pdf": "导出 PDF", "artifact.styled": "套用文书格式", "artifact.review_assign": "指定审核人", "artifact.review_withdraw": "撤回送审", "artifact.submit_review": "送审", "artifact.approved": "签发通过", "artifact.rejected": "退回",
+  "artifact.saved": "保存成果新版本", "artifact.exported": "导出成果", "artifact.archived_internal": "内部稿另存到律所文件夹", "artifact.archived_external": "对外版另存到律所文件夹", "artifact.archive_failed": "另存到律所文件夹没有成功", "archive.set": "设置签发后另存的文件夹", "archive.clear": "不再另存到律所文件夹", "artifact.exported_external": "导出对外版", "artifact.print_pdf": "导出 PDF", "artifact.styled": "套用文书格式", "artifact.review_assign": "指定审核人", "artifact.review_withdraw": "撤回送审", "artifact.submit_review": "送审", "artifact.approved": "签发通过", "artifact.rejected": "退回",
   "document.patch_applied": "按意见修改已写入", "document.patch_preview": "预览修改", "draft.choose": "在两版之间选定一版", "draft.commit": "保存修改", "draft.edit_run": "让 AI 按意见修改", "draft.merge": "合并两版修改", "draft.parts_saved": "保存写到一半的草稿", "request.add": "提修改意见", "check.mark": "处理交付前检查项", "citation.decided": "核对引用",
   "doc_style.set": "改文书格式", "doc_style.template_set": "设置文书模板", "doc_style.template_cleared": "清除文书模板", "writing_prefs.set": "改写作偏好",
   // 事项
@@ -44,7 +44,7 @@ const L: Readonly<Record<string, string>> = {
   // 恢复与迁移
   "recovery.break_glass": "启用紧急恢复", "recovery.escrow_distribution_started": "开始分发恢复份额", "recovery.escrow_key_adopted": "启用新的恢复密钥", "recovery.escrow_local_deleted": "删除本机的恢复份额", "recovery.escrow_renewed": "重新分发恢复份额", "recovery.escrow_share_acknowledged": "持有人确认收到份额", "recovery.escrow_share_exported": "导出一份恢复份额", "recovery.escrow_used": "用恢复份额恢复", "recovery.escrow_verified": "核验恢复份额", "recovery.escrow_verify_failed": "恢复份额核验没通过", "recovery.export_device": "导出本机恢复文件", "recovery.import_device": "导入恢复文件",
   // 其他
-  "content.installed": "更新内容包", "content.revoked": "内容包已撤回", "content.seq_conflict": "内容包序号冲突，没有安装", "lawdb.load": "载入法规库", "sample.installed": "载入示例事项", "diagnostics.export": "导出诊断包", "diagnostics.upload_attempt": "尝试上传诊断包", "eval.open": "打开评测", "eval.recall": "评测抽查", "eval.save_report": "保存评测报告", "eval.save_work": "保存评测答卷", "metrics.export": "导出用时统计",
+  "content.installed": "更新内容包", "content.revoked": "内容包已撤回", "content.seq_conflict": "内容包序号冲突，没有安装", "lawdb.load": "载入法规库", "sample.installed": "载入示例事项", "diagnostics.export": "导出诊断包", "diagnostics.upload_attempt": "尝试上传诊断包", "diagnostics.package_deleted": "删除传给客服的诊断包", "account.new_device_confirm_on": "打开新电脑登录确认", "account.new_device_confirm_off": "关掉新电脑登录确认", "account.new_device_allowed": "放行一台新电脑", "account.new_device_denied": "拒绝一台新电脑", "eval.open": "打开评测", "eval.recall": "评测抽查", "eval.save_report": "保存评测报告", "eval.save_work": "保存评测答卷", "metrics.export": "导出用时统计",
   "im.bind": "绑定即时通讯账号", "im.unbind": "解绑即时通讯账号", "relay.sync": "与同步服务同步", "sync.export": "导出同步段", "sync.import": "收到同步段", "sync.tick_error": "同步出错",
 };
 const PREFIX: readonly [string, string][] = [

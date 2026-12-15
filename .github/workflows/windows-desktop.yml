@@ -170,6 +170,24 @@ jobs:
           if (-not $again.WaitForExit(120000)) { $again.Kill(); throw "第二次冒烟未立即退出" }
           if ($again.ExitCode -ne 3) { throw "结果文件已存在时冒烟应以 3 退出（实际 $($again.ExitCode)）" }
           if ((Get-FileHash $out).Hash -ne $before.Hash) { throw "已存在的结果文件被覆盖" }
+      - name: 静默卸载，再以“为所有用户”静默安装（IT 用分发工具推送的形态）
+        shell: pwsh
+        working-directory: platform
+        timeout-minutes: 10
+        run: |
+          $perUser = Join-Path $env:LOCALAPPDATA "Programs\KimiWorkLegal"
+          $un = Get-ChildItem $perUser -Filter "Uninstall*.exe" | Select-Object -First 1
+          Start-Process $un.FullName -ArgumentList "/S" -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $perUser "KimiWorkLegal.exe")); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path (Join-Path $perUser "KimiWorkLegal.exe")) { throw "静默卸载后程序还在" }
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA "KimiWorkLegal"))) { throw "卸载把案件数据一起删了" }
+          $exe = Get-ChildItem apps/desktop/release/KimiWorkLegal-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -ArgumentList "/S","/allusers" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "全机静默安装失败：$($p.ExitCode)" }
+          $app = Join-Path $env:ProgramFiles "KimiWorkLegal\KimiWorkLegal.exe"
+          if (-not (Test-Path $app)) { throw "未装到 Program Files：$app" }
+          $wer = Get-ItemProperty "HKLM:\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications"
+          foreach ($n in "kwl-egress.exe","kwl-host.exe","kwl-parse.exe") { if ($wer.$n -ne 1) { throw "全机安装没有把 $n 登记为崩溃报告排除项" } }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -115,7 +115,7 @@ test("接线：成员页用 departedOwnerRemovable / removeDeparted、takeoverOf
   assert.match(src, /className="mm-confirm" role="alertdialog" aria-label="改由你负责同步这个事项"/);
   const api = readFileSync(fileURLToPath(new URL("../src/api.ts", import.meta.url)), "utf8");
   assert.match(api, /removeDeparted: \(matterId: string, userId: string\) => invoke<[^>]+>\("matters\.members\.remove", \{ matter_id: matterId, user_id: userId, confirm_departed: true \}\)/);
-  assert.match(api, /takeover: \(matterId: string\) => invoke<[^>]+>\("matters\.relay_takeover", \{ matter_id: matterId \}\)/);
+  assert.match(api, /takeover: \(matterId: string\) => invoke<[^>]+>\("matters\.relay_takeover", \{ matter_id: matterId, confirm: true \}\)/);
   // 本批改到的界面文案里不出现研发词
   const lib = readFileSync(fileURLToPath(new URL("../src/lib/team-matters.ts", import.meta.url)), "utf8");
   const block = lib.slice(lib.indexOf("export function departedOwnerRemovable"), lib.indexOf("export function takeoverResult"));

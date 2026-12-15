@@ -149,7 +149,7 @@ test("卡片结构：三选一、规则收进弹出说明、核对声明缺省�
   const card = src("components/OutlineConfirm.tsx");
   assert.match(card, /const \[withFacts, setWithFacts\] = useState\(false\)/, "“我已对照材料核过”是律师本人的声明，缺省不勾");
   assert.match(card, /同时确认这 \{pendingFacts\.length\} 条事实（我已对照材料核过）/, "评测驱动按“同时确认”找这个复选框（eval/driver.js、e2e ui.mjs）");
-  assert.match(card, /确认并开始起草（\{kept\} 条论点）/, "评测驱动按这个按钮前缀点");
+  assert.match(card, /确认并开始起草（\{kept\} 条论点/, "评测驱动按这个按钮前缀点");
   assert.match(card, /role="radiogroup"/);
   assert.match(card, /\{ v: "keep", label: "采用"[\s\S]*\{ v: "edit", label: "改写"[\s\S]*\{ v: "drop", label: "不用"/);
   assert.match(card, /function RulesTip\(\)[\s\S]*签发时须写明不确认的理由/);

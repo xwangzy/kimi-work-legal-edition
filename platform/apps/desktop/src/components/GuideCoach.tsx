@@ -48,7 +48,8 @@ type Progress = OnboardProgress & { firm: string | null; user: string | null };
 const COACH_PAGES: ReadonlySet<Route["page"]> = new Set(["home", "matters", "matter", "deliverables", "methods", "reminders", "run", "review"]);
 /** 工作区页面：浮标只显示收起的圆点（不挡任务过程与复核），点开才是面板。 */
 // 第二轮评审 N10：成果页右侧是预览，展开的浮标会盖住预览右下角（可能盖到段角标）——与任务页、复核页一样只留圆点
-const COMPACT_PAGES: ReadonlySet<Route["page"]> = new Set(["run", "review", "deliverables"]);
+// V55：事项页底部常驻输入框，展开的浮标会盖住发送按钮——只留圆点，停在输入框上方、正文右边的空白里（styles-ask.css）
+const COMPACT_PAGES: ReadonlySet<Route["page"]> = new Set(["run", "review", "deliverables", "matter"]);
 /** 视口矮（Windows 150% 等）：五步做完时不自动展开“上手完成”面板（免得盖住首页方法列表），浮标写“上手完成”，点开再看。 */
 const roomy = () => typeof window === "undefined" || window.innerHeight >= 740;
 

@@ -44,14 +44,14 @@ function partyNames(db: KernelDb, tenantId: string, userId: string): string[] {
     }
   };
   for (const m of db.all<{ client_name: string | null; counterparty: string | null }>(
-    `SELECT m.client_name, m.counterparty FROM matters m JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ? AND m.lifecycle <> 'purged'`,
+    `SELECT m.client_name, m.counterparty FROM matters m JOIN open_matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ? AND m.lifecycle <> 'purged'`,
     [userId, tenantId],
   )) {
     add(m.client_name);
     add(m.counterparty);
   }
   for (const p of db.all<{ name: string }>(
-    `SELECT p.name FROM matter_parties p JOIN matter_members mm ON mm.matter_id = p.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL`,
+    `SELECT p.name FROM matter_parties p JOIN open_matter_members mm ON mm.matter_id = p.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL`,
     [userId],
   )) add(p.name);
   return [...out];
@@ -92,7 +92,7 @@ export function setWritingPrefs(db: KernelDb, tenantId: string, userId: string, 
   };
   // 落款与其他说明都核（复核 Q4-01：落款里写“代理丙科技有限公司”也是案情）；本所名称与律师姓名不是当事人，不会被拦
   const parties = partyNames(db, tenantId, userId);
-  const myMatters = partiesIn ? db.all<{ matter_id: string }>(`SELECT m.matter_id FROM matters m JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ? AND m.lifecycle <> 'purged'`, [userId, tenantId]) : [];
+  const myMatters = partiesIn ? db.all<{ matter_id: string }>(`SELECT m.matter_id FROM matters m JOIN open_matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE m.tenant_id = ? AND m.lifecycle <> 'purged'`, [userId, tenantId]) : [];
   for (const [field, text] of [["落款", prefs.signature], ["其他说明", prefs.notes]] as const) {
     if (!text) continue;
     let p = caseLikeProblem(text, parties);

@@ -11,6 +11,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { api, matterMembers, team, teamMatters, type Matter, type MatterMemberRow, type MatterMembersView, type MatterSync, type TeamRoster } from "../api.ts";
+import { governance } from "../api-trust.ts";
 import { nav } from "../App.tsx";
 import { EscrowGo } from "./EscrowPanel.tsx";
 import { isEscrowNotReady } from "../lib/trust.ts";
@@ -68,6 +69,7 @@ import {
   type TransferRoleAfter,
 } from "../lib/team-matters.ts";
 import { notifyDataChanged } from "../lib/events.ts";
+import { MatterIsolation } from "./MatterIsolation.tsx";
 import { Icon } from "./Icons.tsx";
 import { ListSkeleton, LoadError } from "./Loading.tsx";
 import { Modal } from "./Modal.tsx";
@@ -119,6 +121,23 @@ export function useTeamKind(): { ws: WorkspaceState; kind: WorkspaceKind | null 
   const probe = ws.ready && ws.kind === null;
   const roster = useRoster(probe);
   return { ws, kind: effectiveKind(ws.kind, probe ? roster : null) };
+}
+
+/** 本所是不是规定新建一律为团队事项（取不到按没有规定，内核建事项时还会再判）。 */
+export function useTeamOnly(enabled: boolean): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    void governance
+      .overview()
+      .then((g) => live && setOn(g.team_matters_only === true))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [enabled]);
+  return enabled && on;
 }
 
 /** 同事之间同步的状态（relay.status → true 已开通 / false 没开通 / null 不知道；configured：中软是否已为本所开通服务）。 */
@@ -226,7 +245,7 @@ export function ScopeField({ variant, scope, onScope, picked, onPicked, avail, r
       )}
       <div className={`seg ${modal ? "authz-seg" : "place-seg"}`} role="radiogroup" aria-label="谁能看到">
         {SCOPE_OPTIONS.map((o) => {
-          const off = o.v === "team" && !avail.team;
+          const off = o.v === "team" ? !avail.team : !!avail.must;
           return (
             <button
               key={o.v}
@@ -257,7 +276,10 @@ export function ScopeField({ variant, scope, onScope, picked, onPicked, avail, r
           )}
         </p>
       ) : (
-        <p className={note}>{scopeHint(effective, relay.ready, relay.configured, relay.sync ?? null)}</p>
+        <p className={note}>
+          {avail.must ? "本所规定新建事项一律为团队事项，可以先不加同事。" : ""}
+          {scopeHint(effective, relay.ready, relay.configured, relay.sync ?? null)}
+        </p>
       )}
       {effective === "team" && basis && onBasis && <ShareBasisField value={basis} onChange={onBasis} compact={!modal} />}
       {effective === "team" && <ColleaguePicker variant="inline" roster={roster} picked={picked} onPicked={onPicked} />}
@@ -493,6 +515,7 @@ export function MatterMembersPanel({ matter, view, error, onReload, canEnable, i
         <Icon.lock />
         <span>加进来的同事在自己的电脑上也能看到这个事项的材料、任务和成果，内容在你们的电脑之间加密同步。</span>
       </p>
+      <MatterIsolation matterId={matter.matter_id} />
       {notice && (
         <div className="mm-notice" role="note">
           <span>{notice.text}</span>

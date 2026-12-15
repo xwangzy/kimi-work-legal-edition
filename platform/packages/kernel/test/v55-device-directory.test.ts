@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { canonicalJson, generateDeviceKeys, issueDeviceCertificate, signBytes, unwrapMatterKey, type DeviceCertificate } from "@zr-legal/keys";
 import { openSegmentBody, parseSegment, scanSegments, sealSegment, writeSegment, type KeyRow, type SyncRow } from "@zr-legal/sync";
 import { createKernel } from "../src/index.ts";
-import { certInDirectory, unlistedDevices } from "../src/device-directory.ts";
+import { certInDirectory, directoryConflicts, ownStamp, unlistedDevices, upsertDirectoryDevice } from "../src/device-directory.ts";
+import { noteTrustReports } from "../src/services/firm-duties.ts";
 import { getDeviceKeys, getFirmRootPrivateKey } from "../src/devices.ts";
 import { chainView, MEMBER_EVENTS_TABLE, writeEvent } from "../src/member-log.ts";
 import { writeRecord } from "../src/services/work-records.ts";
@@ -92,11 +93,11 @@ function matterKeyOf(k: K | TestKernel, m: string): { epoch: number; key: Uint8A
   return { epoch: r.epoch, key: unwrapMatterKey(r.wrapped_key, d.keys.encPrivateKeyPem) };
 }
 /** 用改过的客户端封一段，放进一个新文件夹（介质），返回文件夹。 */
-function seal(signer: Signer, m: string, mk: { epoch: number; key: Uint8Array }, rows: { t: string; pk: string; row: Record<string, unknown> }[], keyRows: KeyRow[] = []): { share: string; sid: string } {
+function seal(signer: Signer, m: string, mk: { epoch: number; key: Uint8Array }, rows: { t: string; pk: string; row: Record<string, unknown> }[], keyRows: KeyRow[] = [], directory?: { version: number; digest: string }): { share: string; sid: string } {
   const share = mkdtempSync(join(tmpdir(), "kwl-v55dir-share-"));
   const sid = `seg_${signer.deviceId}_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
   const sealed = sealSegment({
-    header: { segment_id: sid, device_id: signer.deviceId, matter_id: m, from_lamport: 1, to_lamport: 1, key_epoch: mk.epoch, event_count: rows.length, created_at: new Date().toISOString(), device_cert_json: JSON.stringify(signer.cert) },
+    header: { segment_id: sid, device_id: signer.deviceId, matter_id: m, from_lamport: 1, to_lamport: 1, key_epoch: mk.epoch, event_count: rows.length, created_at: new Date().toISOString(), device_cert_json: JSON.stringify(signer.cert), ...(directory ? { directory } : {}) },
     keyRows,
     rows: rows.map((r) => ({ ...r, src_device: signer.deviceId, src_lamport: 9_000_000 })) as SyncRow[],
     matterKey: mk.key,
@@ -225,6 +226,45 @@ test("对抗④：根私钥离线签一张冒充负责人的证书写“加人�
   await importText(kB.inv, m, "照常发出.txt", "材料");
   await sync(kB, kC);
   assert.equal(((await kC.inv("matters.get", { matter_id: m })).documents as any[]).length, 1, "伪造一条事件不能让事项停发");
+  // 这台电脑后来被登记进了目录：那条改动跟着生效——要让风控知道，而且只报一次
+  const late = () => kB.kernel.db.all<{ event_id: string; effective_at: string | null }>(`SELECT event_id, effective_at FROM chain_late_events WHERE matter_id = ?`, [m]);
+  assert.deepEqual(late().map((e) => [e.event_id, e.effective_at]), [[row.event_id, null]]);
+  upsertDirectoryDevice(kB.kernel.db, TID, x.cert, { trust: "firm_root", source: "directory", status: "active", version: 999, at: new Date().toISOString() });
+  kB.kernel.db.run(`UPDATE device_directory_state SET rev = rev + 1`);
+  await sync(kB);
+  assert.ok(membersOf(kB, m).includes(usr("test-lawyer")), "前提：事件生效了");
+  assert.ok(late()[0]!.effective_at);
+  noteTrustReports(kB.kernel.db, TID);
+  noteTrustReports(kB.kernel.db, TID);
+  const sent = kB.kernel.db.all<{ body_json: string }>(`SELECT body_json FROM cp_outbox WHERE kind = 'late_event'`);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(Object.keys(JSON.parse(sent[0]!.body_json).events[0]).sort(), ["author", "author_device", "effective_at", "event_id", "kind", "matter_id", "received_at"]);
+  assert.ok(!sent[0]!.body_json.includes("对抗四"));
+});
+
+test("各台电脑彼此比对设备目录：段头带版本与摘要、随段签名；同一版本摘要不同即告警并报给风控，不停用任何人", { timeout: 180_000 }, async () => {
+  const m = await newMatter(kB, "比对目录");
+  await kB.inv("matters.members.add", { matter_id: m, user_id: usr("carol") });
+  for (const k of [kB, kC]) await k.inv("control_plane.sync");
+  await importText(kB.inv, m, "一.txt", "材料");
+  await sync(kB, kC, kC);
+  const mine = ownStamp(kB.kernel.db, TID).directory!;
+  assert.deepEqual(ownStamp(kC.kernel.db, TID).directory, mine, "同一版目录，两台电脑算出来一样");
+  assert.deepEqual(directoryConflicts(kB.kernel.db, TID), []);
+  assert.deepEqual((await kB.inv("devices.unlisted")).conflicts, []);
+  // 卡萝的电脑收到的是另一份
+  const theirs = "ab".repeat(32);
+  const { share } = seal(realDevice(kC), m, matterKeyOf(kB, m), [], [], { version: mine.version, digest: theirs });
+  await folderImport(kB, { share_dir: share });
+  const c = directoryConflicts(kB.kernel.db, TID);
+  assert.deepEqual(c.map((y) => [y.version, y.mine, y.theirs, y.peer_device]), [[mine.version, mine.digest, theirs, dev("carol")]]);
+  assert.match((await kB.inv("devices.unlisted")).conflicts[0].text, /收到的本所设备目录，和这台电脑的不一样/);
+  noteTrustReports(kB.kernel.db, TID);
+  noteTrustReports(kB.kernel.db, TID);
+  assert.equal(kB.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM cp_outbox WHERE kind = 'directory_conflict'`)!.n, 1);
+  await importText(kB.inv, m, "二.txt", "照常能写");
+  await sync(kB, kC);
+  assert.equal(((await kC.inv("matters.get", { matter_id: m })).documents as any[]).length, 2, "只告警：不停发、不停用");
 });
 
 test("对抗⑤：冒名签发与冒名第二人确认——离线冒负责人之名写的记录不计入", { timeout: 180_000 }, async () => {

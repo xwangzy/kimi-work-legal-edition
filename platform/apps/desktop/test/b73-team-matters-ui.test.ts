@@ -668,7 +668,7 @@ test("端到端验收 P3-2～P3-4：已申请等确认不再给“去申请 →�
   const mt = code("pages/Matter.tsx");
   // 第 74 批（D-320）：负责人已删除（ownerDeleted）与被移出同样转只读
   assert.match(mt, /const viewOnly = !removedMe && !ownerDeleted && \(matter\.can_write === false \|\| \(matter\.can_write === undefined && matter\.my_role === "viewer"\)\);\s*const locked = closed \|\| viewOnly \|\| removedMe \|\| ownerDeleted;/);
-  assert.match(mt, /\{!locked && \(\s*<button className="btn-ghost" aria-expanded=\{composerOpen/);
+  assert.match(mt, /\{!locked && \(\s*<button className="btn-ghost" aria-expanded=\{composing\}/);
   assert.match(mt, /\{matView === "list" && !locked && \(\s*<MaterialPicker/);
   assert.match(mt, /readOnly=\{locked\} disabled=\{busy\} onChanged=\{reload\}/);
   assert.match(mt, /你在这个事项里是“只看”：可以看材料、争点、期限、记录和成果，不能加材料、发起任务或改动。/);

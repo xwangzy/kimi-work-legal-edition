@@ -29,6 +29,8 @@ export const NO_SEAT_TEXT = "你还没有分配到 AI 使用名额，同事之�
 export const NO_SEAT_CONFIRMED_TEXT = "这台电脑已经管理员确认；但你还没有分配到 AI 使用名额，同事之间同步暂时用不了：请找管理员在“设置 → 团队”里分配。";
 /** 第 73 批（验收 P2-2）：负责人已把我移出这个事项（本机如实得知）。 */
 export const REMOVED_ME_TEXT = "负责人已把你移出这个事项：之后同事的改动你不会再收到，你的改动也不会再同步给同事；你电脑上已有的内容保留，只能查看。";
+/** 有风控负责人的所：移出只封存，清除要先由风控允许。 */
+export const REMOVED_SEALED_TEXT = "这台电脑上的这份副本已封存，现在还不能移除。需要移除的，请本所风控负责人在网页控制台“本所治理”里允许；允许后这台电脑下次联网就可以移除。";
 /**
  * 被移出的成员“从我的电脑移除”（第二轮复评 T13，内核 matters.remove_local_copy）：确认框要写清的三件事。纯函数。
  * 第 74 批（D-320）：ownerDeleted = 负责人已删除这个事项（中软上的副本已删）——第二条换成如实的一句。
@@ -99,6 +101,13 @@ export interface ScopeAvailability {
   reason: string | null;
   /** 原因是这台电脑还没经团队确认：给“去申请 →”（设置 → 团队）。 */
   apply: boolean;
+  /** 本所规定新建一律为团队事项：“只有我”不能选。 */
+  must?: boolean;
+}
+/** 本所规定新建一律为团队事项时，把“只有我”去掉；客户要求不上云的照旧只在本机。纯函数。 */
+export function withTeamOnly(a: ScopeAvailability, teamOnly: boolean, level: string): ScopeAvailability {
+  if (!teamOnly || !a.show || level === "strict") return a;
+  return { ...a, must: true, reason: a.team ? null : `本所规定新建事项一律为团队事项。${a.reason ?? ""}` };
 }
 
 /**
@@ -864,6 +873,7 @@ export function relaxationText(r: string): string {
   if (k === "l3a_standard_model") return "敏感事项可以用通用 AI 服务（全部化名）";
   if (k === "support_upload") return "律师可以把问题报告直接发给客服（每次确认；保存 7 天）";
   if (k === "share_relay") return "同事之间可以经中软同步团队事项（加密，中软打不开）";
+  if (k === "dictation") return "律师可以用电脑系统自带的听写（语音由操作系统处理，不经过中软）";
   if (k === "connector") return `登记律所系统接入：${v}`;
   return r;
 }

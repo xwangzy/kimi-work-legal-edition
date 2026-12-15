@@ -10,7 +10,7 @@ import { projectDocx } from "@zr-legal/docx-engine";
 import { makeKernel, waitRun, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { newMatter, until } from "./v55-helpers.ts";
-import { jsonOf, ODDS_RE, partsOf, READ_CHARS, READ_PARTS, takePart } from "../src/services/analysis.ts";
+import { jsonOf, partsOf, READ_CHARS, READ_PARTS, takePart, writesOdds } from "../src/services/analysis.ts";
 import { guessCaseType, packClaimFor, PACKS } from "../src/services/case-packs.ts";
 
 const SLUG = "v55-analysis";
@@ -101,7 +101,7 @@ test("先读一份建立缓存，再并行其余；停止之后不落库；没�
   assert.equal((await k.inv("analysis.view", { matter_id: N })).evidence[0].digest, null);
   const X = (await k.inv("matters.create", { title: "没有依据（虚构）", stance: "被告" })).matter.matter_id;
   await put(X, "单据.txt", "交付钢板两吨，双方签字确认。");
-  await assert.rejects(k.inv("analysis.read", { matter_id: X }), /四项依据/);
+  await assert.rejects(k.inv("analysis.read", { matter_id: X }), /还没有记录 AI 使用依据/);
 });
 
 async function withIssues(): Promise<{ M: string; docs: string[]; ours: string; opp: string }> {
@@ -188,13 +188,26 @@ test("证据四项质证意见没写全的列出来；材料页标过我方、�
 });
 
 test("风险评估：不收百分比；AI 给的标未确认；确认要先有律师自己写的话", { timeout: 60_000 }, async () => {
-  const { M, opp, ours } = await withIssues();
+  const { M, opp, ours, docs } = await withIssues();
   await assert.rejects(k.inv("analysis.assess", { matter_id: M }), /先整理要件与证明/);
   await k.inv("analysis.case", { matter_id: M, case_type: "sale" });
   await k.inv("analysis.seed", { matter_id: M });
   cloud.model.script = (body: any) => (JSON.stringify(body.messages[0]).includes("内部的风险判断") ? { content: JSON.stringify({ risks: [{ issue: "A1", level: "favorable", why: "胜诉可能性约 80%", factors: [] }, { issue: "A2", level: "unfavorable", why: "只有一份回单，附言没写合同号。", factors: ["有没有对账单", "另有交易往来"] }] }) } : null);
   let v = await k.inv("analysis.assess", { matter_id: M });
   assert.deepEqual([v.assessed.written, v.assessed.dropped, v.risks.length], [1, 1, 1], "写了百分比的整条不要");
+  // 真实模型走查：只给文件名时，模型把“原告的截图缺某一条”说成我方聊天记录缺。现在连同每份写了什么、谁提交的一起给
+  await k.inv("materials.set_role", { document_version_id: docs[0], role: "theirs" });
+  await k.inv("analysis.element", { matter_id: M, element_id: v.elements[0].element_id, evidence: [docs[0]], state: "in_hand" });
+  const answer = cloud.model.script!;
+  let asked = "";
+  cloud.model.script = (body: any) => {
+    if (JSON.stringify(body.messages[0]).includes("内部的风险判断")) asked = userOf(body);
+    return answer(body);
+  };
+  await k.inv("analysis.assess", { matter_id: M });
+  const about = asked.slice(asked.indexOf("【证据要点】"));
+  assert.match(about, /《送货单\.txt》（对方）.*交付第一批货物/);
+  assert.equal(asked.includes("柏青禾"), false, "要点照样换代号");
   const r = v.risks[0];
   assert.deepEqual([r.confirmed, r.ai, r.client_text], [false, true, null]);
   await assert.rejects(k.inv("analysis.risk", { matter_id: M, issue_id: r.issue_id, confirmed: true }), /自己的话/);
@@ -247,8 +260,11 @@ test("规则本身：切块、解析、案件类型与争点对应、百分比�
   assert.equal(packClaimFor("sale", "opponent", "respondent", "请求支付逾期付款违约金")?.key, "breach");
   assert.equal(packClaimFor("labor", "opponent", "respondent", "违法解除赔偿金")?.key, "dismissal");
   assert.equal(packClaimFor("sale", "ours", "respondent", "与本案无关的话"), null);
-  for (const t of ["胜诉率较高", "约 70%", "百分之六十", "八成把握", "有七成可能"]) assert.ok(ODDS_RE.test(t), t);
-  for (const t of ["三成新设备", "违约金为日万分之五", "构成违约"]) assert.equal(ODDS_RE.test(t), false, t);
+  for (const t of ["胜诉率较高", "约 70%", "百分之六十", "八成把握", "有七成可能"]) assert.ok(writesOdds(t, ""), t);
+  for (const t of ["三成新设备", "违约金为日万分之五", "构成违约"]) assert.equal(writesOdds(t, ""), false, t);
+  const known = "原告请求就3号机减价30%，即115,800元";
+  assert.equal(writesOdds("30%的减价幅度没有评估依据", known), false, "案子里本来就有的百分比照写");
+  for (const t of ["有 30% 的可能得到支持", "把握约 30%", "约 70%"]) assert.ok(writesOdds(t, known), t);
   for (const p of Object.values(PACKS)) for (const c of p!.claims) for (const e of c.elements) assert.ok(e.basis && e.usual && e.text, `${c.key}.${e.key}`);
   assert.ok(Object.values(PACKS).every((p) => p!.reviewed_by === null), "没有外部律师书面审定前如实为空");
 });
@@ -287,4 +303,29 @@ test("律师自己加事实：算已确认、原句在材料里核对、重复�
   const html = projectDocx(k.kernel.blobs.read(k.kernel.db.get<any>(`SELECT storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r.artifact_version_id]).storage_uri)).blocks.map((b) => b.text).join("\n");
   for (const t of ["证明已经交付", "不认可：送的是另一份合同的货", "【待定】", "还有没写的意见"]) assert.ok(html.includes(t), t);
   assert.equal(html.includes("回单"), false, "没勾要质证的不进表");
+});
+
+test("读到一半事项被删除：读完也不再留下任何记录", { timeout: 60_000 }, async () => {
+  const M = await newMatter(k, { title: "读到一半删除（虚构）" });
+  await put(M, "送货单.txt", "2024年4月20日 石桥重工有限公司交付第一批货物六十件，签收人在场。");
+  let release = (): void => {};
+  let asked = false;
+  cloud.model.script = async (body: any) => {
+    if (!reads(body)) return null;
+    asked = true;
+    await new Promise<void>((r) => (release = r));
+    return reader()(body);
+  };
+  await k.inv("analysis.read", { matter_id: M });
+  await until(async () => asked);
+  const n = () => k.kernel.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM work_records WHERE matter_id = ?`, [M])!.n;
+  const before = n();
+  await k.inv("matters.close", { matter_id: M, reason: "已结案", retention_days: 0 });
+  await k.inv("matters.purge", { matter_id: M, confirm_title: "读到一半删除（虚构）", early: true, reason: "客户书面要求提前删除" });
+  const after = n();
+  assert.ok(after <= before);
+  release();
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(n(), after);
+  cloud.model.script = null;
 });

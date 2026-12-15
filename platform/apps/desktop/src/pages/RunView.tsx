@@ -22,6 +22,9 @@ import { Markdown, tokens as renderTokens } from "../components/Markdown.tsx";
 import { PreviewError, SafePreview } from "../components/SafePreview.tsx";
 import { ReviewWorkbench } from "../components/ReviewWorkbench.tsx";
 import { ARTIFACT_STATUS_LABELS, CITE_STATE_LABELS, fileListName, EFFECTIVENESS_LABELS, fmtShortTime, fmtTime, jurisdictionLabel, MODE_LABELS, RUN_STATUS_LABELS, resumeTitle, runName, stanceLabel, stepTime, stripMarkdownInline, TERMINAL_STATUSES, TOKEN_CATEGORY_LABELS } from "../lib/labels.ts";
+import type { LengthTarget } from "../api-matter-ask.ts";
+import { lengthText, overText } from "../lib/length-target.ts";
+import { LengthPick } from "../components/LengthPick.tsx";
 import { cutKeepingTokens, forgetRestored, restoredPlain, restoreTokens } from "../lib/tokens.ts";
 import { leadWithAmount, spaceDigitsCjk, summaryClip } from "../lib/summary-clip.ts";
 import { followUpMaterialsText, nextScenarios, scenarioOfRun, type BusinessLine } from "../lib/scenarios.ts";
@@ -50,6 +53,8 @@ import { scrollBehavior } from "../lib/ui-prefs.ts";
 import "../styles-run.css";
 import { goalPreview, goalRows } from "../lib/goal-brief.ts";
 import { OutlineConfirm } from "../components/OutlineConfirm.tsx";
+import { refundLine } from "../lib/firm-usage.ts";
+import { countOpponent, undecidedLine } from "../lib/issues-page.ts";
 import { confirmAndAnswer, outlineAnswer, outlineQuestion, type OutlineView } from "../lib/outline.ts";
 import { pendingReviewSuggestions, REVIEW_APPLY_HEAD, REVIEW_LEVEL_LABEL, reviewApplyText } from "../lib/review-suggestions.ts";
 import { scopedKey } from "../lib/profile-scope.ts";
@@ -171,6 +176,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   }, []);
   const [followText, setFollowText] = useState("");
   /** 追问前的一行确认（复核 B3-B10）：沿用的档位、估价与内容去向；问答档要写入草稿须明确勾选（复核 B3-B09）。 */
+  const [followLength, setFollowLength] = useState<LengthTarget | null>(null);
   const [followConfirm, setFollowConfirm] = useState<{ estimate_id: string; points_display: string; preview: string; warning: string | null; blocked: boolean; busyRunId: string | null; sendSummary?: SendSummaryView; mustReview: boolean } | null>(null);
   const [followRaise, setFollowRaise] = useState(false);
   /** 追问时补勾的材料（上一轮没勾的）与勾选列表是否展开。 */
@@ -684,6 +690,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
         goal: text,
         plan_first: false,
         followup_of: runId,
+        ...(followLength ? { length_target: followLength } : {}),
         ...(raise ? { mode: "default" as RunMode, mode_raise_confirmed: true } : {}),
         // 按勾选的复核意见修改（D-223）：这一轮内核不再独立复核、不再自动修改；律师把那段指示整个改掉了就按普通追问
         ...(reviewApply && text.startsWith(REVIEW_APPLY_HEAD) ? { review_apply: true } : {}),
@@ -692,6 +699,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       setReviewApply(false);
       setReviewPick([]);
       setFollowConfirm(null);
+      setFollowLength(null);
       setFollowAdd([]);
       setFollowAddOpen(false);
       nav(`/run/${r.run_id}/${matterId}`);
@@ -731,6 +739,18 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   };
 
   // 确认提纲：先记下律师的逐条决定，再替律师答 Agent 的确认题（选“已确认”）；没有确认题时 Agent 下次读取 outline.get 即得确认版
+  // V55 §4.2：论点确认时，对方主张还有没定回应的先说清楚——没定的在稿里一律留空（真实任务：律师以为确认论点就够了，拿到的是满篇占位）
+  const [openIssues, setOpenIssues] = useState<string | null>(null);
+  const outlineId = outline?.outline_id ?? null;
+  useEffect(() => {
+    if (!outlineId) return setOpenIssues(null);
+    let live = true;
+    void casework.issues(matterId).then(
+      (v) => live && setOpenIssues(undecidedLine(countOpponent(v.issues))),
+      () => live && setOpenIssues(null),
+    );
+    return () => void (live = false);
+  }, [outlineId, matterId]);
   const confirmOutline = async (decisions: Parameters<typeof api.decideOutline>[2], note: string, confirmFacts: boolean) => {
     if (!outline) return;
     setBusy(true);
@@ -943,6 +963,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       {/* 第 74 批（客户端设计评分 P20）：同事电脑上发起的任务——失败说明里“点重新运行 / 导出诊断”是发起那台电脑上的操作，这里如实指向那台电脑 */}
       {foreign && status === "failed" && <p className="muted">{`这个任务是在${foreignWhere}上发起的：要重新运行或导出诊断信息，请在${foreignWhere}上操作。`}</p>}
       {run?.terminal_reason && !foreign && !issues.some((s) => s.title === String(run.terminal_reason) || s.detail === String(run.terminal_reason)) && <p className="muted">{hint(String(run.terminal_reason))}</p>}
+      {!foreign && refundLine(run?.refund) && <p className="muted">{refundLine(run?.refund)}</p>}
       {(status === "failed" || status === "timed_out" || status === "expired") && run && !foreign && (
         <div className="card-actions">
           {run.scenario === "a1.agent_task" && unresolved.length === 0 && (
@@ -1059,6 +1080,8 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
       </button>
       {opts.primary && isPrimaryFile(String(a.filename ?? ""), primaryName) && <span className="tag tag-gray">主文书</span>}
       {Number(a.version) > 1 && <span className="muted done-file-ver">第 {a.version} 版</span>}
+      {lengthText(a.length, { short: true }) && <span className="muted done-file-ver">{lengthText(a.length, { short: true })}</span>}
+      {overText(a.length) && <span className="length-over">{overText(a.length)}</span>}
       <span className="spacer" />
       <button className="btn-ghost btn-sm" onClick={() => openInPane(a)}>
         预览
@@ -1323,6 +1346,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                 canStop={!!outlineQ && outlineQ.others === 0}
                 onConfirm={(d, n, f) => void confirmOutline(d, n, f)}
                 onStop={() => void stopOutline()}
+                open={openIssues ? { line: openIssues, onGo: () => nav(`/matter/${matterId}/issues`) } : null}
               />
             )}
             <div className="interactions" ref={cardsRef}>
@@ -1435,6 +1459,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                     本轮允许写入草稿（风险卡、事实、文书草稿），改用“标准”档（留痕）
                   </label>
                 )}
+                <LengthPick keep={doneFiles.current.length > 0} value={followLength} onChange={setFollowLength} />
                 <div className="modal-actions">
                   <button className="btn-ghost" disabled={busy} onClick={() => setFollowConfirm(null)}>取消</button>
                   <button className="btn-primary" disabled={busy || followConfirm.blocked} onClick={() => void followUp()}>确认追问</button>

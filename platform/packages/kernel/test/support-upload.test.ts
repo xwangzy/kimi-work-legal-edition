@@ -64,3 +64,19 @@ test("管理员开启后：预览 → 确认上传，中软收到的字节就是
   // 支持服务收到的凭据是“只限支持服务”的短期凭据（复核 S9B-03）：同一张凭据在网关被拒
   assert.ok(cloud.support.access.some((x) => x.action === "upload" && x.result === "ok"));
 });
+
+test("V55 恢复第 8 项：看得到还留在客服那边的、自己能删；删过再删说已经没有；工单号不对不发", { timeout: 60_000 }, async () => {
+  const l = await tk.inv("diagnostics.packages");
+  assert.equal(l.supported, true);
+  assert.equal(l.packages.length, 1);
+  const { ticket, bytes, uploaded_at, expires_at } = l.packages[0];
+  assert.equal(ticket, (await tk.inv("diagnostics.uploads")).uploads[0].ticket);
+  assert.ok(bytes > 0);
+  assert.equal(Math.round((Date.parse(expires_at) - Date.parse(uploaded_at)) / 86_400_000), 7);
+  await assert.rejects(() => tk.inv("diagnostics.package_delete", { ticket: "SUP-../../x" }), (e: any) => e.code === "validation");
+  assert.deepEqual(await tk.inv("diagnostics.package_delete", { ticket }), { deleted: true, already_gone: false });
+  assert.deepEqual((await tk.inv("diagnostics.packages")).packages, []);
+  assert.equal((await fetch(`${cloud.support.base}/v1/support/ops/packages/${ticket}`, { headers: cloud.support.opsHeaders("GET", `/v1/support/ops/packages/${ticket}`) })).status, 404, "客服那边确实没有了");
+  assert.deepEqual(await tk.inv("diagnostics.package_delete", { ticket }), { deleted: true, already_gone: true });
+  assert.ok(tk.kernel.db.all(`SELECT 1 FROM audit_events WHERE action = 'diagnostics.package_deleted' AND object_id = ?`, [ticket]).length >= 1);
+});

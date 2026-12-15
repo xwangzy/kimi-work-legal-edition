@@ -8,12 +8,15 @@
  * - 风控身份只给“确认”的权力，不给内容：事项访问仍只看事项成员（api requireMatterAccess），这里不碰。
  * - 上报走 cp_outbox：发成之前一直留着、退避重试；云端还没有这项能力（404）也留着，不当作已发送。
  */
+import { projectIsolations } from "./isolation.ts";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@zr-legal/keys";
 import { confirmationFor, validateGovernance, verifyAuditHeads, verifyHeadsAgainstRecords, auditHeadsProblem, type AuditDailyHead, type AuditHeadsBody, type ConfirmAction, type ConfirmedMatterAction, type CpAuditRecord, type FirmGovernanceBody, type RiskMember } from "@zr-legal/firm-trust";
 import type { KernelDb } from "../db.ts";
 
-export type OutboxKind = "device_receipt" | "member_removal" | "escrow_use" | "join_check" | "office" | "label";
+/** 再报也一样的返还答复。账本里还没有（refund_rows_unknown）的照常退避重试，入账有延迟。 */
+const REFUND_FINAL: ReadonlySet<string> = new Set(["refund_nothing", "refund_conflict", "refund_invalid", "contract_plan_period"]);
+export type OutboxKind = "device_receipt" | "member_removal" | "escrow_use" | "join_check" | "office" | "label" | "device_counts" | "key_wipe" | "late_event" | "directory_conflict" | "refund";
 export type CpCall = (method: string, path: string, body?: unknown) => Promise<{ ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; status?: number; detail?: Record<string, unknown> }>;
 
 export interface FirmGovernanceDeps {
@@ -24,6 +27,10 @@ export interface FirmGovernanceDeps {
   openSigned: <T>(envelope: unknown, kind: string) => T | null;
   alert: (area: string, code: string, subject: string | null, detail: string) => void;
   audit: (action: string, kind: string, objectId: string, detail?: unknown) => void;
+  /** 本机成员链上的负责人（核撤销隔离的提出人）；本机没有这个事项时返回空 */
+  everOwnersOf?: (matterId: string) => readonly string[];
+  /** 每轮发件之前（放进当天的计数） */
+  beforeFlush?: () => void;
   now?: () => number;
   /** 治理文件有变化（版本升高）之后：离职停用的人移出并轮换等。 */
   onChanged?: (body: FirmGovernanceBody) => void;
@@ -178,9 +185,14 @@ export class FirmGovernanceService {
       }
     });
     for (const r of bad) this.d.alert("governance", "risk_entry_invalid", r.uid, `风控任命不合规（${riskEntryProblem(db, tenantId, r) ?? "?"}）：本机不认`);
+    this.projectIsolation();
     const changed = !cur || cur.version !== b.version;
     if (changed) this.d.onChanged?.(b);
     return { accepted: true, changed };
+  }
+  /** 隔离名单投影到本机；成员链后到的，下一轮同步再核一次撤销 */
+  private projectIsolation(): void {
+    projectIsolations(this.d.db, this.d.tenantId, governanceBody(this.d.db, this.d.tenantId), this.d.everOwnersOf ?? (() => []));
   }
   private reject(code: string, detail: string): { accepted: false; changed: false; code: string } {
     this.d.alert("governance", code, null, detail);
@@ -214,6 +226,8 @@ export class FirmGovernanceService {
       this.supported = false;
       this.lastError = "unsupported";
     } else this.lastError = g?.error ?? "unreachable";
+    this.projectIsolation();
+    if (this.supported) this.d.beforeFlush?.();
     await this.syncAuditHeads().catch(() => undefined);
     await this.flush().catch(() => undefined);
   }
@@ -248,6 +262,11 @@ export class FirmGovernanceService {
           db.run(`UPDATE cp_outbox SET sent_at = ?, attempts = attempts + 1, last_error = ? WHERE outbox_id = ?`, [this.iso(), a.error, r.outbox_id]);
           db.run(`UPDATE own_device_notices SET answer = NULL, answered_at = NULL WHERE tenant_id = ? AND device_id = ?`, [tenantId, r.dedupe_key.slice(0, r.dedupe_key.lastIndexOf(":"))]);
         });
+        continue;
+      }
+      // 返还申请被明确答复“没有可返还的”：了结，不反复报
+      if (r.kind === "refund" && (REFUND_FINAL.has(a.error) || (a.error === "refund_rows_unknown" && r.attempts >= 8))) {
+        db.run(`UPDATE cp_outbox SET sent_at = ?, attempts = attempts + 1, last_error = ? WHERE outbox_id = ?`, [this.iso(), a.error, r.outbox_id]);
         continue;
       }
       db.run(`UPDATE cp_outbox SET attempts = attempts + 1, last_error = ?, next_at = ? WHERE outbox_id = ?`, [a.error.slice(0, 80), this.iso(this.now() + Math.min(60_000 * 2 ** Math.min(r.attempts, 8), 3600_000)), r.outbox_id]);

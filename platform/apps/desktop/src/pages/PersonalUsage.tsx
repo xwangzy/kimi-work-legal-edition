@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type QuotaStatus } from "../api.ts";
 import { fmtCount, fmtLeft, fmtPct, modelLabel, periodRange } from "../lib/firm-usage.ts";
-import { bjClock, bjDayTime, burstView, collapseFree, dailySeries, dayGroups, kindSplit, limitedNote, ownModels, paceView, personalView, planNoteText, resetIn, rowScale, trialCapacityText, usageStatus, usageTone, whereView, type UsageRow } from "../lib/personal-usage.ts";
+import { bjClock, bjDayTime, burstView, collapseFree, dailySeries, dayGroups, kindSplit, limitedNote, ownModels, paceView, personalView, planNoteText, resetIn, rowScale, trialCapacityText, quotaNotes, usageStatus, usageTone, whereView, type UsageRow } from "../lib/personal-usage.ts";
 export { personalView };
 import { ListSkeleton, LoadError } from "../components/Loading.tsx";
 import { DailyBars, UsageRing } from "../components/UsageCharts.tsx";
@@ -93,6 +93,7 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
   const tone = noAi ? "ok" : usageTone(v);
   const range = periodRange(q.period);
   const resetAt = bjDayTime(q.period?.resets_at);
+  const notes = quotaNotes(q);
   const until = resetIn(q.period?.resets_at, nowMs);
   const burst = q.burst ?? null;
   const status = usageStatus(q, v, resetAt, bjClock(burst?.resets_at));
@@ -206,6 +207,8 @@ export function PersonalUsage({ admin = false }: { admin?: boolean }) {
             </p>
           )}
         </div>
+
+        {notes.length > 0 && !noAi && <p className="pu-notes">{notes.join("。")}。</p>}
 
         {/* 5 小时频率限制：窗口是全所共用的，单席位时就是本人的才显示；多人律所被窗口卡住时只在上面的状态句里说 */}
         {/* 第五轮：本期额度已用完时 5 小时一行没有意义（新任务本来就发不起），不显示 */}

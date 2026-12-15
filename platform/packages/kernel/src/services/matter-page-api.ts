@@ -2,6 +2,7 @@
  * 争点页、对方文书对照、签发页、对外版导出的接口（V55 B2a、B2b、B1b 甲、B1a 后半）。
  * 读要是事项成员，写要有写权限；签发人逐条确认要能签发。审计只记编号与摘要。
  */
+import { assertAi, type AiBlock } from "./ai-block.ts";
 import { createHash } from "node:crypto";
 import { createStyledDocx, renderDocxHtml } from "@zr-legal/docx-engine";
 import { DomainError, newId, validation } from "@zr-legal/domain";
@@ -32,7 +33,7 @@ export interface MatterPageApiDeps {
   canSign: (matterId: string, who: Identity) => boolean;
   nameOf: (userId: string, tenantId: string) => string | null;
   isMember: (matterId: string, userId: string) => boolean;
-  modelBlock: (matterId: string) => string | null;
+  aiBlock: (matterId: string) => AiBlock | null;
   /** 被停用的电脑不导出；来源许可核对 */
   assertExportAllowed: (art: ArtRow) => void;
   saveTo: (path: string, bytes: Buffer) => { name: string };
@@ -277,8 +278,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     /** “按已定的写出来”：已经定了、稿中还是占位的项，一次交给 AI 写。 */
     "drafts.write_decided": (p, id) => {
       const a = art(p, id, true);
-      const block = d.modelBlock(a.matter_id);
-      if (block) throw new DomainError("conflict", `AI 现在不能改：${block}`, 409);
+      assertAi(d.aiBlock(a.matter_id), "AI 现在不能改");
       const deps = d.depsOf(id);
       const { findings, issues } = findingsOf(deps, a);
       const todo = findings.filter((f) => f.kind === "decided_not_written" && f.block);

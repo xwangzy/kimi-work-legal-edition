@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { DomainError } from "@zr-legal/domain";
 import { projectDocx } from "@zr-legal/docx-engine";
 import { blockKeysOf, blockRefs, lineageVersions, listRequests, originalBytes, originOfAuthor, authorsOf, parseManifest, pendingChanges, sectionsOf, artOf, draftOf, type ArtRow, type PageDeps, type RequestView } from "./doc-page.ts";
-import { docTypeOf, limitationWarning, LITIGATION_DOCS, ourRolesOf, quantitiesOf, runDeliveryChecks, sentencesOf, type CheckBlock, type CheckFinding, type DocType } from "./delivery-checks.ts";
+import { docTypeOf, inScope, limitationWarning, LITIGATION_DOCS, ourRolesOf, runDeliveryChecks, scopeQuantitiesOf, sentencesOf, type CheckBlock, type CheckFinding, type DocType } from "./delivery-checks.ts";
 import { CHOICE_LABEL, listIssues, type IssueView } from "./matter-record.ts";
 import { PLACEHOLDER_RE, procDef } from "./issues.ts";
 import { opponentProgress } from "./opponent-map.ts";
@@ -213,14 +213,14 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
         push({ item, state: sha([i.issue_id, i.choice, i.decision_reason]), kind: "procedural", title: `程序 · ${i.text}`, by: i.decided_by, told_by: i.told_by, choice: CHOICE_LABEL[i.choice] ?? i.choice, reason: [i.decision_reason, i.reason].filter(Boolean).join("；") || null, scope: null, quotes: [], issue_ids: [i.issue_id], ...(i.proc_key === "limitation" && warn ? { warning: { text: `稿中第 ${warn.order} 项承认了欠款：之后再提时效，可能被认为已同意履行`, item: `${warn.choice}:${warn.issue_id}` } } : {}) });
       }
     const quotesFor = (i: IssueView, all: boolean): QuoteLine[] => {
-      const scope = new Set(quantitiesOf(i.scope ?? "").map((q) => q.norm));
+      const scope = new Set(scopeQuantitiesOf(i.scope ?? "").map((q) => q.norm));
       return doc.blocks
         .filter((b) => b.issues?.includes(i.issue_id))
         .flatMap((b) =>
           sentencesOf(b.text).flatMap((t) => {
-            const qs = quantitiesOf(t);
+            const qs = scopeQuantitiesOf(t);
             if (!all && qs.length === 0) return [];
-            const off = i.choice === "partial" && qs.some((q) => !scope.has(q.norm));
+            const off = i.choice === "partial" && qs.some((q) => !inScope(q.norm, scope));
             const fp = findings.some((f) => f.block === b.key && f.quote === t && marks.get(f.item)?.action === "false_positive");
             return [{ block: b.key, no: b.no, section: b.section, text: t, marked: fp, off_scope: off }];
           }),

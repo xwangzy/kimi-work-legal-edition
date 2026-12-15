@@ -1,7 +1,7 @@
 /**
  * 风控确认、恢复份额、本所治理、本人名下电脑的显示规则（V55 G0⑤～⑧、G1a）。纯函数；判断在内核，这里只管怎么说。
  */
-import type { Confirmation, ConfirmAction, EscrowStatus, Gate, GovernanceNotice, GovernanceOverview, OwnDevice, SecondPerson } from "../api-trust.ts";
+import type { Confirmation, ConfirmAction, EscrowStatus, Gate, GovernanceNotice, GovernanceOverview, OwnDevice, SecondPerson, GateAction, IsolationView } from "../api-trust.ts";
 import { dayTime } from "./labels.ts";
 
 // ─── 恢复份额 ───
@@ -69,7 +69,7 @@ export function retentionOptions(firmDays: number | null | undefined, years: rea
 
 // ─── 风控确认 ───
 
-export const ACTION_WORD: Readonly<Record<ConfirmAction, string>> = { delete: "删除", release_hold: "解除保全" };
+export const ACTION_WORD: Readonly<Record<ConfirmAction, string>> = { delete: "删除", release_hold: "解除保全", release_isolation: "撤销隔离" };
 export const REASON_WORD: Readonly<Record<Confirmation["reason"], string>> = { early: "保留期没到，要提前删除", due: "保留期已满", other: "发起人没有写明，请向他核实" };
 
 export interface GateView {
@@ -81,7 +81,7 @@ export interface GateView {
   ask: boolean;
 }
 /** 事项页里“风控确认”这一段说什么。latest = 这个事项这个动作最近的一份申请。 */
-export function gateView(sp: SecondPerson | undefined, action: ConfirmAction, latest: Confirmation | null, now = Date.now()): GateView {
+export function gateView(sp: SecondPerson | undefined, action: GateAction, latest: Confirmation | null, now = Date.now()): GateView {
   const w = ACTION_WORD[action];
   const what = action === "delete" ? "删除团队事项" : "解除团队事项的保全";
   if (!sp || !sp.needed) return { kind: "free", text: "", go: true, ask: false };
@@ -100,6 +100,17 @@ export function gateView(sp: SecondPerson | undefined, action: ConfirmAction, la
   if (latest?.status === "rejected") return { kind: "rejected", text: `${latest.decided_by_name ?? "风控"}没有同意（${dayTime(latest.decided_at)}）。请先和他说清楚原因，再重新申请。`, go: false, ask: true };
   if (latest?.status === "expired") return { kind: "expired", text: "上一次申请已过期，要重新请风控确认。", go: false, ask: true };
   return { kind: "none", text: `${what}要本所风控（${sp.risk_names.join("、")}）确认；确认后 14 天内可以${w}。`, go: false, ask: true };
+}
+/** 事项成员页的隔离说明。 */
+export function isolationLines(v: IsolationView, latest: Confirmation | null): { main: string; outside: string; release: string; ask: boolean } {
+  const names = (xs: readonly { name: string | null }[]) => xs.map((x) => x.name ?? "名单里的一位同事").join("、");
+  const pending = latest?.status === "pending";
+  return {
+    main: `这个事项设了隔离（${v.set_by ?? "本所风控"} ${dayTime(v.at)}）：只有${names(v.allowed)}可以接触。由它整理的要点和方法只能自己用，不能提交到团队或本所。`,
+    outside: v.outside.length > 0 ? `${names(v.outside)}还在事项里但不在名单上，${v.is_owner ? "请移出" : "要由负责人移出"}。` : "",
+    release: pending ? `${latest.requested_by_name}已申请撤销，等风控确认。` : v.bad_release ? `${v.bad_release}申请的撤销不算数：要由负责人申请。` : "",
+    ask: v.is_owner && !pending,
+  };
 }
 /** 某事项某动作最近的一份申请（撤回的不算）。 */
 export function latestOf(items: readonly Confirmation[], matterId: string, action: ConfirmAction): Confirmation | null {
@@ -149,3 +160,14 @@ export function auditRange(now: number, days = 90): { from: string; to: string }
   const d = (t: number) => new Date(t + 8 * 3_600_000).toISOString().slice(0, 10);
   return { from: d(now - (days - 1) * 86_400_000), to: d(now) };
 }
+
+// ─── 按事项关闭外部检索（恢复第 8 项） ───
+/** 事项头“联网检索”一行的说明。客户要求不上云、敏感的规则在前：它们本来就更严。 */
+export function searchLine(o: { level: string; refused: boolean; blocked: boolean | null | undefined }): string {
+  if (o.level === "L3b" || o.refused) return "不可用";
+  if (o.blocked) return "已关闭：联网检索、专业数据库和打开网页都不用，只查本机法规库";
+  return o.level === "L3a" ? "只发改写后的一般性查询，每一条都要你确认" : "自动去掉当事人名称后发出；含当事人名称的要你确认";
+}
+/** 点了之后说的话。 */
+export const searchBlockDone = (want: boolean, r: { blocked: boolean; pending: boolean }): string =>
+  want ? "已关闭本事项的外部检索，同事的电脑同步后也不再检索" : r.pending ? "已申请恢复。要本所另一位管理员、合伙人或风控在控制台同意，同意之前仍然关着" : "已恢复本事项的外部检索";

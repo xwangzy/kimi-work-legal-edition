@@ -180,8 +180,8 @@ export function calcLitigationBudget(p: LitigationBudgetParams): LitigationBudge
   let firstFull = 0;
   if (forum === "court") {
     const r = calcCourtFee({ kind: "case_property", amount_yuan: total, ...(p.simple_procedure ? { reductions: ["simple_procedure"] } : {}) });
-    firstFee = r.fee_yuan;
-    firstFull = r.full_fee_yuan;
+    firstFee = r.fee_yuan ?? 0;
+    firstFull = r.full_fee_yuan ?? 0;
     r.basis.forEach((b) => basis.add(b));
     basis.add("《诉讼费用交纳办法》第二十条第一款");
     basis.add("《诉讼费用交纳办法》第二十九条");
@@ -202,7 +202,7 @@ export function calcLitigationBudget(p: LitigationBudgetParams): LitigationBudge
     if (!plaintiff) throw new DomainError("validation", "preservation 只用于原告（申请人）视角：被告视角不测算对方的保全费", 422);
     const pa = round2(amount(p.preservation.amount_yuan, "preservation.amount_yuan"));
     const r = calcCourtFee({ kind: "preservation", amount_yuan: pa });
-    presFee = r.fee_yuan;
+    presFee = r.fee_yuan ?? 0;
     r.basis.forEach((b) => basis.add(b));
     basis.add("《诉讼费用交纳办法》第三十八条第三款");
     fees.push({ item: "财产保全申请费", stage: "first_instance", amount_yuan: presFee, payer: presInClaims ? "我方预交；已列入诉讼请求，判决按支持比例由对方负担" : "我方负担（可以列入诉讼请求）", incurred: !!p.filed, steps: r.steps, basis: r.basis });
@@ -286,7 +286,7 @@ export function calcLitigationBudget(p: LitigationBudgetParams): LitigationBudge
       const base = round2(plaintiff ? total - s.supported : s.supported);
       if (base > 0) {
         const ar = calcCourtFee({ kind: "case_property", amount_yuan: base });
-        appealFee = ar.fee_yuan;
+        appealFee = ar.fee_yuan ?? 0;
         basis.add("《诉讼费用交纳办法》第十七条");
         notes.push(`我方就${plaintiff ? "未获支持" : "被判支付"}的 ${money(base)} 元上诉，二审受理费 ${money(appealFee)} 元（按上诉请求数额；二审改判的，费用负担随之调整，本表不再测算二审结果）`);
       } else notes.push("这一情景我方没有不利部分，不上诉");
@@ -310,7 +310,7 @@ export function calcLitigationBudget(p: LitigationBudgetParams): LitigationBudge
       let enfFee = 0;
       if (p.forced_enforcement && s.supported > 0 && forum === "court") {
         const er = calcCourtFee({ kind: "enforcement", amount_yuan: s.supported });
-        enfFee = er.fee_yuan;
+        enfFee = er.fee_yuan ?? 0;
         basis.add("《诉讼费用交纳办法》第三十八条第一款");
         notes.push(`不主动履行被强制执行的，另负担申请执行费 ${money(enfFee)} 元；迟延履行期间的加倍债务利息另计，本表未测算`);
       }

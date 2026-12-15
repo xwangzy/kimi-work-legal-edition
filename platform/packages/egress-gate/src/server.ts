@@ -81,6 +81,8 @@ export function gateRefusalText(reason: string): string {
       return "这台电脑还没有取得本所的使用许可，AI 请求已拒绝发出：请联网后重新打开程序，仍不行请联系本所管理员";
     case "notice_update_required":
       return "本事项的客户授权是按旧版 AI 次处理者清单记录的，没有告知专业数据库与托管智能体：请在事项的“客户授权”里按新清单重新记录一次后再检索（用 AI 不受影响）";
+    case "matter_search_blocked":
+      return "这个事项关了外部检索：检索词和网址都没有发出。请只用本机法规库与案卷里的材料，不要再试检索";
     case "purpose_missing":
       return "这次请求没有写明用途，已拒绝发出：请重新运行任务；仍不行请把诊断包发给支持人员";
     case "control_plane_unconfigured":

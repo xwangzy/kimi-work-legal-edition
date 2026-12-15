@@ -14,7 +14,7 @@ const SHOWN = 5;
 export function GovernancePanel({ canExport }: { canExport: boolean }) {
   const [g, setG] = useState<GovernanceOverview | null>(null);
   const [err, setErr] = useState("");
-  const [unlisted, setUnlisted] = useState<UnlistedDevice[]>([]);
+  const [unlisted, setUnlisted] = useState<{ key: string; text: string }[]>([]);
   const [decide, setDecide] = useState<Confirmation[]>([]);
   const [asking, setAsking] = useState<Confirmation | null>(null);
   const [done, setDone] = useState("");
@@ -28,7 +28,7 @@ export function GovernancePanel({ canExport }: { canExport: boolean }) {
         else setDecide([]);
       })
       .catch((e) => setErr((e as Error).message));
-    void trustDevices.unlisted().then((r) => setUnlisted(r.items)).catch(() => undefined);
+    void trustDevices.unlisted().then((r) => setUnlisted([...r.conflicts, ...r.items.map((x) => ({ key: x.device_id, text: x.text }))])).catch(() => undefined);
   };
   useEffect(() => {
     load();
@@ -99,7 +99,7 @@ export function GovernancePanel({ canExport }: { canExport: boolean }) {
                 ) : (
                   <ul className="trust-list">
                     {unlisted.map((u) => (
-                      <li key={u.device_id} className="trust-warn">
+                      <li key={u.key} className="trust-warn">
                         {u.text}
                       </li>
                     ))}

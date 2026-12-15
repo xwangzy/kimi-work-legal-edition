@@ -917,13 +917,14 @@ export function chainEpoch(view: ChainView): number {
 
 /**
  * 可以收新密钥的成员。
- * 第 74 批（D-313）：已离开团队的成员（签名的离开名单或同事名单，见 services/departed.ts；本机用户自己除外）不算——
+ * 第 74 批（D-313）：已离开团队的成员（见 services/departed.ts；本机用户自己除外）不算。V55 第 8 项：只认签名的离开名单——
+ * 同事名单不是签名文件，改得动它的人就能让一位在岗的同事收不到新密钥——
  * 轮换、加人改角色、补包裹都不再包给他的电脑，自动处置者也不选他（defaultRotator）。只收紧、可逆：重新启用后补包裹恢复。
  */
 function keyRecipients(deps: ChainDeps, users: string[]): string[] {
   if (users.length === 0) return [];
   const gone = departedMembers(deps.db, deps.keyctx?.keysDir, deps.tenantId, { self: deps.keyctx?.device.cert.memberId ?? null });
-  return gone.size > 0 ? users.filter((u) => !gone.has(u)) : users;
+  return gone.size > 0 ? users.filter((u) => !gone.get(u)?.signed) : users;
 }
 
 /** 在用、未吊销、登记在设备目录里的设备（V55 G0⑧：选设备只认目录表，见 device-directory.ts）。 */
@@ -1261,8 +1262,26 @@ export function refreshChainAlerts(deps: ChainDeps, matterId: string, h: ChainHe
       [matterId, k, w.detail.slice(0, 300), at, at, w.peerDevice, w.peerMember],
     );
   }
+  noteLateEvents(deps, matterId, h);
   // 链模式下不再用第 11 批的两种告警（由链判断）
   db.run(`DELETE FROM sync_alerts WHERE matter_id = ? AND kind IN ('epoch_conflict', 'owner_unverifiable')`, [matterId]);
+}
+
+/**
+ * 作者电脑没进目录、因而不生效的成员改动：记下来；后来这台电脑进了目录、这条生效了，标上时刻，由 services/firm-duties.ts 报给风控。
+ * 只记目录已经看过、里面仍没有这台电脑的——目录只是晚到一步（新电脑刚登记的常态）不算。
+ */
+function noteLateEvents(deps: ChainDeps, matterId: string, h: ChainHealth): void {
+  const { db } = deps;
+  for (const e of h.pendingUnlisted) {
+    if (!directoryNewerThan(db, deps.tenantId, e.received)) continue;
+    const kind = e.p.kind === "member" || e.p.kind === "control" ? e.p.kind : isRootKind(e.p.kind) ? "root" : "other";
+    db.run(`INSERT OR IGNORE INTO chain_late_events (event_id, matter_id, kind, author_device, author, received_at) VALUES (?,?,?,?,?,?)`, [e.id, matterId, kind, e.p.author_device, e.member, e.received]);
+  }
+  const waiting = db.all<{ event_id: string }>(`SELECT event_id FROM chain_late_events WHERE matter_id = ? AND effective_at IS NULL`, [matterId]);
+  if (waiting.length === 0) return;
+  const view = chainView(deps, matterId);
+  for (const w of waiting) if (view.status.get(w.event_id)?.s === "valid") db.run(`UPDATE chain_late_events SET effective_at = ? WHERE event_id = ?`, [nowIso(), w.event_id]);
 }
 
 /**

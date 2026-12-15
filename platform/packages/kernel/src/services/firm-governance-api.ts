@@ -6,11 +6,12 @@ import { auditLabel } from "./audit-labels.ts";
 import { createHash } from "node:crypto";
 import { DomainError, FaultCode, notFound, validation } from "@zr-legal/domain";
 import { canonicalJson } from "@zr-legal/keys";
-import type { ConfirmAction, GovernanceNotice, MatterConfirmation, RemovalEvent } from "@zr-legal/firm-trust";
+import { everOwners, firmSwitchOn, searchBlocked, type ConfirmAction, type GovernanceNotice, type MatterConfirmation, type RemovalEvent } from "@zr-legal/firm-trust";
 import type { KernelDb } from "../db.ts";
 import type { Identity } from "../identity.ts";
-import { unlistedDevices } from "../device-directory.ts";
+import { directoryConflicts, memberOfDevice, unlistedDevices } from "../device-directory.ts";
 import { chainView, hasChain, type ChainDeps } from "../member-log.ts";
+import { isolation, outsideMembers } from "./isolation.ts";
 import { enqueueOutbox, governanceBody, isRisk, liveConfirmation, outboxState, riskMembers, type CpCall, type FirmGovernanceService } from "./firm-governance.ts";
 
 type Handler = (p: any, id: Identity) => unknown;
@@ -21,6 +22,9 @@ export interface FirmGovernanceApiDeps {
   call: CpCall | null;
   requireMatterAccess: (matterId: string, id: Identity) => { matter_id: string; title: string; collab_scope: string };
   requireMatterOwner: (matterId: string, id: Identity, why: string) => void;
+  requireMatterWriter: (matterId: string, id: Identity) => unknown;
+  /** 匿名事项编号（租户盐 HMAC）；没连控制面为 null。 */
+  anonIdOf: (matterId: string) => string | null;
   nameOf: (userId: string, tenantId: string) => string | null;
   chainDeps: (id: Identity) => ChainDeps;
   audit: (id: Identity, action: string, kind: string, objectId: string, detail?: string) => void;
@@ -30,7 +34,7 @@ export interface FirmGovernanceApiDeps {
   saveTo: (path: string, bytes: Buffer) => { name: string };
 }
 
-const ACTION_TEXT: Record<ConfirmAction, string> = { delete: "删除", release_hold: "解除保全" };
+const ACTION_TEXT: Record<ConfirmAction, string> = { delete: "删除", release_hold: "解除保全", release_isolation: "撤销隔离" };
 const sha = (s: string | Buffer): string => createHash("sha256").update(s).digest("hex");
 
 /** 链上的全部在册负责人；没有成员链（旧开发形态）时取成员表。 */
@@ -41,6 +45,12 @@ export function ownersOf(deps: ChainDeps, matterId: string): string[] {
     if (o.length > 0) return o;
   }
   return deps.db.all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND matter_role = 'owner' AND removed_at IS NULL`, [matterId]).map((r) => r.user_id);
+}
+
+/** 当过负责人的全部成员（链上任何时候）；撤销隔离按它核：申请提出之后移交了负责人，申请照样算数。 */
+export function everOwnersOf(deps: ChainDeps, matterId: string): string[] {
+  const now = ownersOf(deps, matterId);
+  return hasChain(deps.db, matterId) ? [...new Set([...now, ...everOwners(chainView(deps, matterId))])] : now;
 }
 
 /**
@@ -178,6 +188,7 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
         me_risk: risk.some((r) => r.uid === id.userId),
         recipients: b.governance_recipients.map((u) => ({ user_id: u, name: name(u, id) })),
         usage_stats: b.usage_stats,
+        team_matters_only: firmSwitchOn(b, "team_matters_only"),
         retention_default_days: b.retention_default_days,
         member_chain: b.member_chain,
         // 已离职停用、但还没能从你负责的团队事项里移出的人（原因：他还管着同步、没有别的在用负责人……；下次同步自动再试）
@@ -270,13 +281,22 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
     },
     "devices.unlisted": (_p, id) => ({
       items: unlistedDevices(db, id.tenantId).map((x) => ({ ...x, member_name: name(x.member_id, id), text: `出现一台本所设备目录里没有的电脑（登记在${name(x.member_id, id)}名下）：它写的内容暂不采用，也收不到事项密钥。请向${name(x.member_id, id)}核实。` })),
+      // 同一版目录、内容却不同：不说是谁错了——可能是中软那边出错，也可能是某台电脑收到了假的一份
+      conflicts: directoryConflicts(db, id.tenantId).map((c) => {
+        const m = memberOfDevice(db, id.tenantId, c.peer_device);
+        return {
+          key: `${c.version}:${c.theirs}`,
+          text: `${m ? `${name(m, id)}的电脑` : "同事的一台电脑"}（尾号 ${c.peer_device.slice(-6)}）收到的本所设备目录，和这台电脑的不一样（第 ${c.version} 版）。已通知风控负责人；弄清之前，请先不要给团队事项加人或换密钥。`,
+        };
+      }),
     }),
 
     // ─── 删除、解除保全的第二人确认（G0⑥） ───
     "matters.confirmation_request": async (p, id) => {
       const action = p?.action as ConfirmAction;
-      if (action !== "delete" && action !== "release_hold") throw validation("请选择要确认的是删除还是解除保全");
+      if (!(action in ACTION_TEXT)) throw validation("请选择要确认的是删除、解除保全还是撤销隔离");
       const m = d.requireMatterAccess(String(p?.matter_id ?? ""), id);
+      if (action === "release_isolation" && !isolation(db, m.matter_id)) throw new DomainError("conflict", "这个事项没有设隔离", 409, { reason: "not_isolated" });
       d.requireMatterOwner(m.matter_id, id, `${ACTION_TEXT[action]}需要事项负责人提出`);
       const { call, service } = need();
       const reason = ["early", "due", "other"].includes(p?.reason) ? p.reason : "other";
@@ -294,6 +314,35 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
       d.audit(id, `matter.confirm_requested_${action}`, "matter", m.matter_id);
       await service.sync().catch(() => undefined);
       return { ok: true, duplicate: r.json.duplicate === true, confirmation: confirmationOut(r.json.confirmation as MatterConfirmation, id) };
+    },
+    /** 这个事项的隔离（04 §6.5）：名单、还没移出的名单外成员。没有隔离的返回 null。 */
+    "matters.isolation": (p, id) => {
+      const m = d.requireMatterAccess(String(p?.matter_id ?? ""), id);
+      const i = isolation(db, m.matter_id);
+      if (!i) return { isolation: null };
+      const who = (u: string) => ({ user_id: u, name: name(u, id) });
+      return { isolation: { at: i.at, set_by: name(i.set_by, id), allowed: i.allowed.map(who), outside: outsideMembers(db, m.matter_id).map(who), bad_release: i.bad_release ? name(i.bad_release.requested_by, id) : null, is_owner: ownersOf(d.chainDeps(id), m.matter_id).includes(id.userId) } };
+    },
+    /**
+     * 按事项关闭外部检索（恢复第 8 项）：关，谁都可以，立即生效（治理文件取回后本机闸门就拦）；开，须另一位合伙人或风控同意。
+     * 要联网才关得了：只记在本机的话，同事的电脑照样会检索。
+     */
+    "matters.search_block": async (p, id) => {
+      const mid = String(p?.matter_id ?? "");
+      d.requireMatterWriter(mid, id);
+      if (typeof p?.blocked !== "boolean") throw validation("请选择关闭还是恢复");
+      const anon = d.anonIdOf(mid);
+      const { service, call } = need();
+      if (!anon) throw new DomainError("provider_unavailable", "这台电脑没有连接中软服务，做不了这件事", 503);
+      const r = await call("PUT", `/v1/anon-matters/${anon}/search-block`, { blocked: p.blocked });
+      if (!r.ok) return fail(r);
+      await service.sync();
+      const blocked = searchBlocked(governanceBody(db, id.tenantId), anon);
+      // 云端已关、治理文件却没取回来：本机还拦不住，如实说，不当作已经关好
+      if (p.blocked && !blocked) throw new DomainError("provider_unavailable", "云端已经记下，但这台电脑还没收到：请稍后再看，收到之前这个事项仍会检索", 503, { reason: "search_block_not_synced" });
+      const pending = !!r.json.pending;
+      d.audit(id, p.blocked ? "matter.search_closed" : pending ? "matter.search_reopen_requested" : "matter.search_reopened", "matter", mid);
+      return { blocked, pending };
     },
     "matters.confirmations": async (_p, id) => {
       const r = await need().call("GET", "/v1/matter-confirmations");

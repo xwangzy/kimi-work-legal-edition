@@ -26,8 +26,9 @@ export interface CalcCourtFeeResult {
   kind: CourtFeeKind;
   amount_yuan: number | null;
   segments: { from_yuan: number; to_yuan: number | null; rule: string; fee_yuan: number }[];
-  full_fee_yuan: number;
-  fee_yuan: number;
+  /** null＝没有算（没有执行金额的按件收费，幅度内由法院定），不是 0 元。 */
+  full_fee_yuan: number | null;
+  fee_yuan: number | null;
   steps: string[];
   basis: string[];
   warnings: string[];
@@ -106,6 +107,7 @@ export function calcCourtFee(p: CalcCourtFeeParams): CalcCourtFeeResult {
   const basis: string[] = [];
   let segments: CalcCourtFeeResult["segments"] = [];
   let full = 0;
+  const uncounted = p.kind === "enforcement" && amount === 0;
 
   switch (p.kind) {
     case "case_property":
@@ -125,7 +127,7 @@ export function calcCourtFee(p: CalcCourtFeeParams): CalcCourtFeeResult {
     case "enforcement":
       basis.push(`${BASIS_ROOT}第十四条第（一）项`);
       if (amount === 0) {
-        warnings.push("没有执行金额或者价额的，每件交纳 50 元至 500 元（具体以法院为准），此处未计算幅度内的具体数额");
+        warnings.push("未复算：没有执行金额或者价额的，每件交纳 50 元至 500 元（具体以法院为准），此处未计算幅度内的具体数额，文书里不要写成 0 元");
         steps.push("没有执行金额：每件 50 元至 500 元，以法院确定为准");
         break;
       }
@@ -168,5 +170,5 @@ export function calcCourtFee(p: CalcCourtFeeParams): CalcCourtFeeResult {
   }
   if (p.kind === "case_property") warnings.push("上诉的，按不服一审判决部分的上诉请求数额交纳（第十七条），上诉时须按上诉请求数额另行计算");
   warnings.push("结果是按《诉讼费用交纳办法》的预估，以受理法院的交费通知为准；非财产案件、无争议金额的知识产权案件等按件幅度收费的，由各省规定具体标准，此处未计算");
-  return { kind: p.kind, amount_yuan: needsAmount ? amount! : null, segments, full_fee_yuan: full, fee_yuan: fee, steps, basis, warnings };
+  return { kind: p.kind, amount_yuan: needsAmount ? amount! : null, segments, full_fee_yuan: uncounted ? null : full, fee_yuan: uncounted ? null : fee, steps, basis, warnings };
 }

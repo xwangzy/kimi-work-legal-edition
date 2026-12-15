@@ -37,6 +37,7 @@ import {
   validatePolicyDoc,
   CLOCK_SKEW_MS,
   departedMembersOf,
+  directoryDigest,
   DIRECTORY_MAX_TTL_MS,
   DOMAIN_RE,
   RUN_MODES,
@@ -52,6 +53,8 @@ import {
   type SignedFirmConnector,
   type SignedFirmPolicy,
   type TenantSaltBody,
+  ARCHIVE_LAYOUTS,
+  type ArchiveLayout,
 } from "@zr-legal/firm-trust";
 import type { KernelDb } from "../db.ts";
 import { appendAuditEvent, type LedgerSigner } from "../ledger-signer.ts";
@@ -66,6 +69,7 @@ import {
   settleUnlistedDevices,
   upsertDirectoryDevice,
   type DirectoryTrust,
+  noteDirectoryStamp,
 } from "../device-directory.ts";
 import { aiAuthorizedOf, anonMatterIdOf, dataLevelOf } from "../egress/gate-host.ts";
 
@@ -366,6 +370,16 @@ export class FirmGovernance {
   /** 律所给“后台读材料”的缺省（V55；没有该项 = 由律师按事项自己开）。 */
   materialReadAhead(): boolean {
     return this.effectivePolicy().body.material_read_ahead === "on";
+  }
+
+  /** 律所是否允许系统听写（V55 恢复第 9 项；没有该项 = 不提供）。 */
+  dictationAllowed(): boolean {
+    return this.effectivePolicy().body.dictation === "on";
+  }
+
+  /** 律所建议的归档分文件夹办法（V55 恢复第 8 项；没有该项 = 没有建议）。 */
+  archiveLayout(): ArchiveLayout | null {
+    return this.effectivePolicy().body.archive_layout ?? null;
   }
 
   /** 已固定的管理员签名门限；首次取得许可之前为 null（此时不接受任何放宽内容；复核 SF-1、S6-B07）。 */
@@ -787,6 +801,7 @@ export class FirmGovernance {
       if (id) revoked.push({ id, revoked_at: String((r as { revoked_at?: unknown })?.revoked_at ?? nowIso) });
     }
     const listedRevoked = new Set(revoked.map((r) => r.id));
+    noteDirectoryStamp(db, tenantId, { version: b.version, digest: directoryDigest(b) }, this.d.deviceId, { own: true, at: nowIso });
     // V55 G0⑧：目录表还没由目录填过（从旧版本升级、或新装后第一次）：版本没变也走完整摄取，把表填满
     const fillDirectory = !directoryState(db, tenantId)?.applied_at;
     if (hw && b.version === hw.version && !fillDirectory) {
@@ -1430,6 +1445,8 @@ export function localDevPolicyBody(env: NodeJS.ProcessEnv): FirmPolicyBody {
     // 第 11 批 S11：开发形态按本机配置项（缺省不允许经共享中继同步）
     ...(env.ZR_FIRM_SHARE_RELAY === "allow" ? { share_relay: "allow" as const } : {}),
     ...(env.ZR_FIRM_MATERIAL_READ_AHEAD === "on" ? { material_read_ahead: "on" as const } : {}),
+    ...((ARCHIVE_LAYOUTS as readonly string[]).includes(env.ZR_FIRM_ARCHIVE_LAYOUT ?? "") ? { archive_layout: env.ZR_FIRM_ARCHIVE_LAYOUT as ArchiveLayout } : {}),
+    ...(env.ZR_FIRM_DICTATION === "on" ? { dictation: "on" as const } : {}),
   };
 }
 

@@ -87,6 +87,7 @@
 .sw-time { width: 16px; height: 2px; border-radius: var(--r-full); background: var(--border-strong); }
 
 /* 5 小时频率限制：标签 · 细条 · 数值，一行 */
+.pu-notes { margin-top: 14px; font-size: var(--fs-xs); line-height: 1.55; color: var(--text-secondary); }
 .pu-window { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr) auto; align-items: center; gap: 20px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border-subtle); }
 .pu-window-k { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--fs-caption); font-weight: var(--fw-medium); color: var(--text-strong); }
 .pu-window-k em { font-style: normal; font-size: var(--fs-xs); font-weight: var(--fw-regular); color: var(--text-secondary); }
