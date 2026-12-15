@@ -154,7 +154,7 @@ test("补交：六条里两条定位不到整批不写→只换这两条写入�
     assert.ok(second.changes.some((c: any) => /定金人民币320,000元（合同价款的10%）/.test(c.after) && /960,000/.test(c.before)), flat);
     assert.match(second.note, /逐段读 changes/);
     assert.match(second.note, /amend/);
-    let paras = await cleanText(second.clean.artifact_version_id);
+    let paras = await cleanText(second.revision.artifact_version_id);
     assert.deepEqual(rowOf(paras, "定金"), ["定金", "10%", "960,000", "本合同签订之日起5个工作日内"]);
     assert.deepEqual(rowOf(paras, "质保金"), ["质保金", "10%", "320,000", "验收合格满12个月之日起10日内"], "先改行名，同一行按原行名定位的两格照样改到");
     assert.deepEqual(rowOf(paras, "验收款"), ["验收款", "25%", "800,000", "验收合格之日起10日内"], "“25%”里的“5%”没被误改");
@@ -168,7 +168,7 @@ test("补交：六条里两条定位不到整批不写→只换这两条写入�
     assert.equal(third.amend.dropped.length, 1, "已写入的清单上删一条：报出删掉的是哪一条");
     assert.match(third.amend_note, /这次删掉的 1 条不再写进修订稿/);
     assert.deepEqual({ ...third.amend, dropped: [] }, { base: 6, replaced: 0, removed: 1, added: 1, total: 6, dropped: [], retargeted: [], text_changed: [] });
-    paras = await cleanText(third.clean.artifact_version_id);
+    paras = await cleanText(third.revision.artifact_version_id);
     assert.deepEqual(rowOf(paras, "质保金"), ["质保金", "10%", "160,000", "验收合格满12个月之日起10日内"], "删掉的那条回到原文");
     assert.ok(paras.includes("4.1 乙方应于2027年1月25日前交货。"), "新加的一条写入");
     assert.deepEqual(rowOf(paras, "定金"), ["定金", "10%", "960,000", "本合同签订之日起5个工作日内"], "其余修改照旧");
@@ -205,7 +205,7 @@ test("补交：没有上一次清单时报错；另一个任务、另一份文�
     assert.equal(out.status, "applied", JSON.stringify(out).slice(0, 800));
     assert.equal(out.applied, 4);
     assert.deepEqual(out.amend, { base: 4, replaced: 0, removed: 0, added: 0, total: 4, dropped: [], retargeted: [], text_changed: [] });
-    const paras = await cleanText(out.clean.artifact_version_id);
+    const paras = await cleanText(out.revision.artifact_version_id);
     assert.deepEqual(rowOf(paras, "质保金"), ["质保金", "10%", "160,000", "验收合格满12个月之日起10日内"]);
     // 清单存在库里（任务可能跨进程恢复），事项删除时随事项删除
     const row = tk.kernel.db.get<{ outcome: string; patches: string }>(`SELECT outcome, patches FROM revise_submissions WHERE run_id = ? AND document_version_id = ?`, [a.live.rid, doc.document_version_id]);

@@ -6,13 +6,13 @@ when_to_use: 已开庭或证据交换完成、争议焦点已由法庭归纳（�
 arguments: [focus_points, deadline]
 kwl:
   id: agency-statement
-  version: 1.4.0
+  version: 1.5.0
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
   requires_outline: true
   tools_required: [facts.list, materials.list, materials.read_excerpt, docx.render_report]
-  tools_optional: [facts.submit, law.search, law.get_article, citations.verify, outline.submit, outline.get, xlsx.render_table]
+  tools_optional: [issues.submit, issues.get, facts.submit, law.search, law.get_article, citations.verify, outline.submit, outline.get, xlsx.render_table]
   outputs: [代理词（草稿）.docx, 争点与依据对照表.xlsx（附件）]
   source_lineage: [spec:v9.3主文§5.3诉讼线文书, skill:issue-evidence-matrix@1.0.0（要件与证据）]
 ---
@@ -39,6 +39,14 @@ kwl:
 
 ## 3. 步骤
 1. **逐个焦点论证**：每个焦点写“我方观点 → 事实（按第 2 节第 3 项口径，注明证据编号与笔录出处）→ 法律依据（已核验的条文）→ 对对方观点的回应”。对方庭审中的自认、前后矛盾单独引出，注明笔录出处。
+   **对方主张的回应方式以争点页为准**：成文前调用 `issues.get`；清单是空的、而事项里有对方的诉辩文书的，先用 `issues.submit` 逐项列出（一项一句，quote 逐字抄对方原句；应当承认的不写 advice）。
+   - 承认：写“对……无异议”，并写明承认的是哪一项；
+   - 部分承认：只承认到律师写明的范围（数额、日期、数量逐字照抄 scope），范围以外的写明不认可；承认的那一句里不出现对方主张的总额；
+   - 否认：先写“……与事实不符”，再写我方事实与证据编号。**不得用正面陈述代替否认**（“对方交付货物后，我方已支付 120 万元”“即便对方已交付……”会被当作自认）；要作让步假设的，写明“退一步讲，即使法院认定……（我方不予认可）”；
+   - 不知情：写“我方不清楚，请对方举证”，不顺带承认相关事实；
+   - 程序性事项只写律师定了“提”的；定了“不提”或“开庭前再定”的，正文一个字不写。
+   **段首标记**：回应对方第 N 项主张的每一段，段首写〖回应 N〗（N 是 `issues.submit` / `issues.get` 给的序号，一段回应几项的写〖回应 2、5〗），系统登记对应关系后把标记去掉，律师看不到它。律师还没定的项，照常在该回应的位置写一段、标〖回应 N〗，系统会把这一段换成“【第 N 项：回应方式待定】”——不要自己挑一种写法，不要把这一项的内容写进别的段落。
+   有“法庭归纳的焦点”的（`issues.get` 的 court_focus），按它组织各节，不另立焦点。
 2. **依据核验**：实体法条文用 `law.search`、`law.get_article` 按行为时定位，`citations.verify` 批量核验；核验不通过的不写条号；程序规定按第 2 节的写法。案例只引律师提供的（本产品没有案例检索与核验工具），写明案号与出处，不编造、不凭记忆补案号。
 3. **结论段**：按我方诉讼请求（或答辩意见）写明请求法院支持或驳回的具体事项，不写“必然”“一定”等判断。
 4. **对照表**：见第 5 节。

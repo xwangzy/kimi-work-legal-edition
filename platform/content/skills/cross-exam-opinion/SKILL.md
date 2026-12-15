@@ -6,12 +6,12 @@ when_to_use: 对方已提交证据目录与证据材料（事项中有），庭�
 arguments: [hearing_on, side, proof_deadline, extra, issues, originals]
 kwl:
   id: cross-exam-opinion
-  version: 1.4.0
+  version: 1.5.0
   lines: [诉讼仲裁]
   chain: casefile
   tier: beta
   tools_required: [materials.list, materials.read_excerpt, facts.list, docx.render_report]
-  tools_optional: [law.search, law.get_article, citations.verify, xlsx.render_table, evidence.rules_check]
+  tools_optional: [issues.get, law.search, law.get_article, citations.verify, xlsx.render_table, evidence.rules_check]
   outputs: [质证意见（草稿）.docx, 质证意见表.xlsx（附件）]
   source_lineage: [spec:v9.3主文§5.3诉讼线文书, skill:issue-evidence-matrix@1.0.0（证据与要件对应）]
 ---
@@ -38,6 +38,7 @@ kwl:
    - 合法性：取得方式与形式是否合法（如录音录像的取得方式、境外形成证据的证明手续、电子数据的完整性）；
    - 关联性：与本案争议事实是否相关、与哪个争点相关；
    - 证明目的：对方主张的证明目的能否成立，我方意见与理由（结合已确认事实与我方证据编号）。
+   **与争点页一致**：成文前调用 `issues.get`（不可用或清单为空时跳过）。律师定为否认、不知情的对方主张，涉及它的证据不能写“真实性、关联性均认可”而不加保留，也不能在意见里把该事实当成既成事实陈述；要认可真实性的，写明“对真实性无异议，但不认可其证明目的”，并在最终答复里列出这几份请律师确认。每份证据真实性、合法性、关联性、证明目的四项都要有意见，没有异议的也写明。
 2. **需要动作的单列**：需要核对原件、申请鉴定（笔迹、印章、电子数据）、申请证人出庭、补充反证或调查取证的，列入“待办”工作表，写明动作与期限要求（这些是给律师的待办，**不写进质证意见正文**：正文只对证据发表意见，需要申请的写“我方保留申请鉴定的权利”这类对法庭的表述）——申请证人出庭、申请人民法院调查收集证据须在**举证期限届满前**提出（民事证据规定第六十九条第一款、第二十条第一款）；申请鉴定须在**人民法院指定期间内**提出并预交费用，逾期视为放弃申请（同规定第三十一条第一款）。条号已在本方法编写时对照官方文本核过，写进意见前仍按第 2 节写法核对；期限以法院通知为准，不要按开庭日写；是否提出由律师决定。
 3. **法律依据**：涉及证据规则（如电子数据、域外证据的形式要求）属程序规定，按第 2 节的写法（条号标“待律师核对”）；涉及实体法的用法律工具查证并 `citations.verify` 批量核验，核验不通过的不写条号。
 4. **成文**：`docx.render_report` 生成质证意见（title 写“质证意见”，sections 写法见第 5 节）；质证意见表用 `xlsx.render_table` 作为附件生成（不可用或来不及的，待办写进最终答复）。回报中列出需要律师决定的待办与待你确认的事实。

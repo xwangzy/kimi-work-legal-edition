@@ -69,7 +69,7 @@ test("质量说明不进文书与表格；修改草稿想加回去的那一条�
       ],
     });
     assert.match(r3.auto_cleaned, /3 处质量说明/);
-    const sheets = readCreatedXlsx(Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: r3.artifact_version_id })).data_base64, "base64"))!;
+    const sheets = readCreatedXlsx(tk.kernel.blobs.read(tk.kernel.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r3.artifact_version_id])!.storage_uri))!; // 下载件首行另有内部稿标识（V55 G0③），核对内容读存储原件
     assert.deepEqual(sheets[0]!.rows.map((r) => r.map(String)), [["项目", "内容"], ["截止日", "2026-11-12"]]);
     assert.deepEqual(sheets[1]!.rows.map((r) => r.map((c) => String(c ?? ""))), [["序号", "核对项", "状态"], ["1", "管辖条款", "已核"], ["2", "送达地址"]], "清空的格在读回时不占位");
 
