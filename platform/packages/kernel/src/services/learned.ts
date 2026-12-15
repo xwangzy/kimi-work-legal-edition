@@ -209,6 +209,12 @@ export function wordingOf(before: string, after: string): { from: string; to: st
   });
 }
 
+/** 这一处改动是不是某条写法的来历：给“从哪次修改学来的”用，规则与学的时候同一套。 */
+export function matchesRule(ruleKey: string, before: string, after: string): boolean {
+  if (ruleKey.startsWith("f:")) return FORMAT_RULES.find((r) => `f:${r.key}` === ruleKey)?.hit(before, after) ?? false;
+  return wordingOf(before, after).some((w) => wordingKey(w.from, w.to) === ruleKey);
+}
+
 export interface EditPair {
   before: string;
   after: string;
@@ -451,10 +457,10 @@ export function noteUses(d: LearnedDeps, runId: string, matterId: string, items:
   }
 }
 
-/** 撤回一条要点、来源事项出了问题时：哪些文书用过它。 */
-export function usedIn(d: LearnedDeps, itemId: string): { matter_id: string; matter_title: string; run_id: string; at: string; artifacts: { artifact_version_id: string; filename: string; status: string }[] }[] {
+/** 撤回一条要点、来源事项出了问题时：哪些文书用过它。只列本人现在还在的事项。 */
+export function usedIn(d: LearnedDeps, userId: string, itemId: string): { matter_id: string; matter_title: string; run_id: string; at: string; artifacts: { artifact_version_id: string; filename: string; status: string }[] }[] {
   return d.db
-    .all<{ run_id: string; matter_id: string; at: string; title: string }>(`SELECT u.run_id, u.matter_id, u.at, m.title FROM learned_uses u JOIN matters m ON m.matter_id = u.matter_id WHERE u.item_id = ? ORDER BY u.at DESC`, [itemId])
+    .all<{ run_id: string; matter_id: string; at: string; title: string }>(`SELECT u.run_id, u.matter_id, u.at, m.title FROM learned_uses u JOIN matters m ON m.matter_id = u.matter_id AND m.lifecycle <> 'purged' JOIN matter_members mm ON mm.matter_id = u.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL JOIN runs r ON r.run_id = u.run_id AND r.created_by = ? WHERE u.item_id = ? ORDER BY u.at DESC`, [userId, userId, itemId])
     .map((u) => ({ matter_id: u.matter_id, matter_title: u.title, run_id: u.run_id, at: u.at, artifacts: d.db.all(`SELECT artifact_version_id, filename, status FROM artifact_versions WHERE run_id = ? ORDER BY created_at`, [u.run_id]) }));
 }
 

@@ -203,7 +203,10 @@ if (trial) {
   writeFileSync(join(stage, "electron/trial.json"), `${JSON.stringify(cfg, null, 2)}\n`);
   log(`试用构建：本机网关 → ${trial.upstreamBase}（${trial.model}）${trial.expires ? `，${trial.expires} 到期` : ""}；密钥已封装`);
 }
-for (const f of ["preload.cjs", "kernel.bundle.cjs"]) cpSync(join(desktop, "electron", f), join(stage, "electron", f));
+for (const f of ["preload.cjs", "escrow-preload.cjs", "kernel.bundle.cjs"]) cpSync(join(desktop, "electron", f), join(stage, "electron", f));
+// 恢复份额工具窗口（V55 G0⑤）：三个静态文件加设计令牌；窗口只加载这四个文件（electron/escrow-window.cjs）
+cpSync(join(desktop, "electron/escrow-tool"), join(stage, "electron/escrow-tool"), { recursive: true });
+cpSync(join(root, "packages/design-tokens/src/tokens.css"), join(stage, "electron/escrow-tool/tokens.css"));
 // 第三方许可声明（第 62 批）：主进程 + 内核/解析/闸门制品按打包清单列出；渲染进程由 vite build.license 生成；
 // 放在安装目录的 Resources/notices 下（用户可直接打开，不在 asar 里）
 {

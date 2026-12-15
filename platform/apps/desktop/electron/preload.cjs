@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld("zrKernel", {
    * 结果：{ ok: true, result: "restarted" } / { ok: false, result: "failed" | "skipped" } / { ok: false, reason: "too_soon", retry_after_ms } / { ok: false, reason: "exiting" }
    */
   restartKernel: () => ipcRenderer.invoke("kwl:restart-kernel"),
+  /** 恢复份额工具（V55 G0⑤）：主进程开独立窗口并用这个一次性连接码连内核；主界面自己碰不到份额。 */
+  openEscrowTool: (o) => ipcRenderer.invoke("kwl:escrow-tool", o ?? {}),
   /** 自动更新（W7）：状态与“重启并安装”（只在更新已下载并通过发布签名核验后可用）。 */
   updateStatus: () => ipcRenderer.invoke("kwl:update-status"),
   installUpdate: () => ipcRenderer.invoke("kwl:update-install"),

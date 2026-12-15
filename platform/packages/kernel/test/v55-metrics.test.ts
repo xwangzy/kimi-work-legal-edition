@@ -7,6 +7,8 @@ import { readZipEntries } from "@zr-legal/docx-engine";
 import { DomainError, newId } from "@zr-legal/domain";
 import { makeKernel, type TestKernel } from "./helpers.ts";
 import { answerDocx, newMatter, putArtifact } from "./v55-helpers.ts";
+import { ledgerOfCalls, runLedger } from "../src/services/run-ledger.ts";
+import { toolResultSummaryJson } from "../src/tools/result-summary.ts";
 import { addTime, noteHits, taskMetrics, weekOf, type MetricsDeps } from "../src/services/metrics.ts";
 
 let k: TestKernel;
@@ -112,4 +114,31 @@ test("接口：无权的事项不计；导出的表只有数值、类别与周�
   assert.match(text, new RegExp(weekOf(iso(Date.now() - 3600_000))));
   for (const leak of ["蓝鲸", "虚构", m, r, a, who.userId, iso(Date.now()).slice(0, 10) + "T"]) assert.ok(!text.includes(leak), leak);
   assert.equal(weekOf("2026-12-13T17:00:00.000Z"), "2026-12-14", "按北京时间算周一");
+});
+
+test("账本四个数：首次之后的命中率、过期重写与前缀变了分开、输出占比；复核另起会话不算重写；回读按字数折算，老账本没记的不编", async () => {
+  const c = (use: string, start: number, uncached: number, cached: number, output = 100, ms = 10_000) => ({ use, start, end: start + ms, uncached, cached, output });
+  const MIN = 60_000;
+  const l = ledgerOfCalls([
+    c("task", 0, 10_000, 0),
+    c("task", MIN, 1_000, 10_000),
+    c("review", 2 * MIN, 8_000, 0),
+    c("task", 10 * MIN, 12_000, 0),
+    c("task", 11 * MIN, 13_000, 1_000),
+  ], 0);
+  assert.equal(l.hit_rate, Math.round((11_000 / 37_000) * 1000) / 1000);
+  assert.deepEqual([l.calls, l.expired_rewrites, l.other_rewrites], [5, 1, 1]);
+  assert.equal(l.output_share, Math.round((500 / (55_000 + 500)) * 1000) / 1000);
+  assert.equal(ledgerOfCalls([c("task", 0, 10, 0)], null).hit_rate, null);
+  const m = await newMatter(k, { title: "账本（虚构）" });
+  const r = run(m, NOW, "case-analysis");
+  k.kernel.db.run(`INSERT INTO attempts (attempt_id, run_id, seq, status, fence_token) VALUES ('att_ledger',?,1,'succeeded',1)`, [r]);
+  const op = (id: string, summary: string | null) => k.kernel.db.run(`INSERT INTO tool_operations (tool_operation_id, run_id, attempt_id, tool, operation, params_hash, status, result_summary) VALUES (?,?,'att_ledger','materials.read_excerpt','read','h','succeeded',?)`, [id, r, summary]);
+  assert.equal(runLedger(k.kernel.db, r).reread_tokens, 0, "没有回读");
+  op("to_old", JSON.stringify({ doc: "d1" }));
+  assert.equal(runLedger(k.kernel.db, r).reread_tokens, null, "老账本没记字数");
+  const s = toolResultSummaryJson({ document_version_id: "d1", text: "甲".repeat(1600) }, "materials.read_excerpt")!;
+  assert.ok(!s.includes("甲"), "只记长度");
+  op("to_new", s);
+  assert.equal(runLedger(k.kernel.db, r).reread_tokens, 1000);
 });

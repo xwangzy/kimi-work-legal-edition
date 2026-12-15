@@ -112,6 +112,7 @@ export interface DocPage {
   previous_artifact_version_id: string | null;
   imported: { filename: string; by: string; external?: boolean } | null;
   filename: string;
+  kind: string;
   status: string;
   matter_id: string;
   run_id: string | null;

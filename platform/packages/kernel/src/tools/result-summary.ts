@@ -39,6 +39,8 @@ export function toolResultSummary(result: unknown, tool?: string): Record<string
   const r = result as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   if (tool === MATERIAL_READ_TOOL && typeof r.document_version_id === "string" && OPAQUE_ID_RE.test(r.document_version_id)) out.doc = r.document_version_id;
+  // 回读了多少字（V55 A3 账本四个数之一）：只记长度
+  if (tool === MATERIAL_READ_TOOL && typeof r.text === "string") out.chars = [...r.text].length;
   if (tool === MATERIAL_DIGEST_TOOL && Array.isArray(r.digests)) {
     out.docs = (r.digests as { document_version_id?: unknown }[]).map((x) => x?.document_version_id).filter((x) => typeof x === "string" && OPAQUE_ID_RE.test(x)).slice(0, 40);
     for (const k of ["pending", "failed"]) if (Array.isArray(r[k])) out[`n_${k}`] = (r[k] as unknown[]).length;
@@ -72,7 +74,7 @@ export function toolResultSummaryJson(result: unknown, tool?: string): string | 
     const s = toolResultSummary(result, tool);
     if (!s) return null;
     const j = JSON.stringify(s);
-    return j.length <= 800 ? j : JSON.stringify({ status: s.status ?? null, truncated_summary: true, ...(s.doc ? { doc: s.doc } : {}) });
+    return j.length <= 800 ? j : JSON.stringify({ status: s.status ?? null, truncated_summary: true, ...(s.doc ? { doc: s.doc } : {}), ...(typeof s.chars === "number" ? { chars: s.chars } : {}) });
   } catch {
     return null;
   }

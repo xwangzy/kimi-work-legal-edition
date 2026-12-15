@@ -17,6 +17,7 @@ const { createUrlPolicy } = require("./url-policy.cjs");
 // 第 78 批：专业数据库授权页（系统浏览器）——只放行北大法宝、威科先行的授权请求本身（auth-browser.cjs）
 const authBrowser = require("./auth-browser.cjs");
 const { APP_INDEX_URL, handleAppProtocol, registerAppScheme } = require("./app-protocol.cjs");
+const { createEscrowTool, rendererEscrowBlocked } = require("./escrow-window.cjs");
 const { resolveBundledRuntime, verifyRuntimeDigests, gateClosure } = require("./runtime-paths.cjs");
 const { adoptDbKey, loadOrCreateDbKey, purgeOldDumps } = require("./secret-store.cjs");
 const { quarantineUnreadable, unsealFailedCauses } = require("./unreadable-data.cjs");
@@ -488,7 +489,7 @@ function startUpdater() {
     log: { warn: () => slog.event("MAIN_UPDATE_WARN", {}), error: () => slog.event("MAIN_UPDATE_FAILED", {}) },
     onStatus: (st) => {
       updateState.last = st;
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "update.status", ...st });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "update.status", ...st });
     },
   });
 }
@@ -774,48 +775,48 @@ async function startKernel() {
     // 只转发白名单内的类型（复核 B4-B14）：内核今后新增的带 type 消息（诊断、内部状态）不会自动到达渲染进程，
     // 也不能冒充主进程自己合成的 update.status、focus.run、kernel.status
     if (msg && (msg.type === "run.updated" || msg.type === "run.settled" || msg.type === "kernel.event")) {
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", msg);
+      for (const win of appWindows()) win.webContents.send("kwl:event", msg);
       notifyWaiting(msg);
     }
     // 第 78 批：专业数据库连接状态变了（只转发数据源，界面据此重读状态；原先不在白名单里，连上后卡片一直停在“等待授权”），
     // 第 77 批检索任务状态变了（只转发事项、任务编号与状态；原先同样不在白名单里，检索任务列表不会自己刷新）
     if (msg && msg.type === "prodb.changed" && (msg.source === "pkulaw" || msg.source === "wkinfo")) {
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "prodb.changed", source: msg.source });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "prodb.changed", source: msg.source });
     }
     if (msg && msg.type === "research.changed" && typeof msg.matter_id === "string" && typeof msg.job_id === "string" && typeof msg.status === "string") {
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "research.changed", matter_id: msg.matter_id, job_id: msg.job_id, status: msg.status });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "research.changed", matter_id: msg.matter_id, job_id: msg.job_id, status: msg.status });
     }
     // 第 78 批（D-379）：通用办公任务状态变了（只转发本机任务编号与状态）
     if (msg && msg.type === "office.changed" && typeof msg.job_id === "string" && /^ofc_[0-9a-f]{32}$/.test(msg.job_id) && ["queued", "running", "ready", "failed", "closed"].includes(msg.status)) {
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "office.changed", job_id: msg.job_id, status: msg.status });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "office.changed", job_id: msg.job_id, status: msg.status });
     }
     // 问答回答生成中的部分内容：只转发流编号与文字（界面按发起时生成的流编号认领）
     if (msg && msg.type === "chat.delta" && typeof msg.stream_id === "string" && typeof msg.text === "string") {
       // 第 71 批第三轮：另带会话编号（格式受限），新问答在生成中就能在侧栏选中
       const conv = typeof msg.conversation_id === "string" && /^[A-Za-z0-9_-]{4,80}$/.test(msg.conversation_id) ? { conversation_id: msg.conversation_id } : {};
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "chat.delta", stream_id: msg.stream_id, text: msg.text, ...conv });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "chat.delta", stream_id: msg.stream_id, text: msg.text, ...conv });
     }
     // 问答的回答进度（第 48 批）：只转发流编号、阶段（思考中 / 撰写中）与已收到的思考字数，界面据此显示等待状态；不转发思考内容
     if (msg && msg.type === "chat.progress" && typeof msg.stream_id === "string" && (msg.phase === "thinking" || msg.phase === "writing") && Number.isSafeInteger(msg.thought_chars) && msg.thought_chars >= 0) {
       const conv = typeof msg.conversation_id === "string" && /^[A-Za-z0-9_-]{4,80}$/.test(msg.conversation_id) ? { conversation_id: msg.conversation_id } : {};
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "chat.progress", stream_id: msg.stream_id, phase: msg.phase, thought_chars: msg.thought_chars, ...conv });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "chat.progress", stream_id: msg.stream_id, phase: msg.phase, thought_chars: msg.thought_chars, ...conv });
     }
     // 登录已失效（第 44 批）：只转发原因代码（会话过期、账号停用等），界面据此出“请重新登录”
     if (msg && msg.type === "account.login_required" && typeof msg.reason === "string" && /^[a-z_]{1,40}$/.test(msg.reason)) {
       fileHandles.clear();
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "account.login_required", reason: msg.reason });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "account.login_required", reason: msg.reason });
     }
     // 第 74 批 FX9（M6）：同事交给你复核 / 退回你提交的成果——只转发核过格式的种类、份数、人名与成果编号，系统通知只写“某某请你复核 1 份成果”
     if (msg && msg.type === "review.notice") {
       const rn = reviewNoticeOf(msg);
       if (rn) {
-        for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "review.notice", kind: rn.kind, count: rn.count, from_name: rn.from_name, artifact_version_id: rn.artifact_version_id });
+        for (const win of appWindows()) win.webContents.send("kwl:event", { type: "review.notice", kind: rn.kind, count: rn.count, from_name: rn.from_name, artifact_version_id: rn.artifact_version_id });
         notifyReview(rn);
       }
     }
     // 期限提醒到时（第 10 批 S9）：只转发条数，系统通知只写“有 N 条期限提醒”
     if (msg && msg.type === "reminder.due" && Number.isInteger(msg.count) && msg.count > 0) {
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "reminder.due", count: msg.count });
+      for (const win of appWindows()) win.webContents.send("kwl:event", { type: "reminder.due", count: msg.count });
       notifyReminder(msg.count);
     }
   });
@@ -850,7 +851,7 @@ async function startKernel() {
  */
 function notifyWaiting(msg) {
   if (msg.type !== "run.updated" || !msg.waiting || typeof msg.run_id !== "string") return;
-  const wins = BrowserWindow.getAllWindows();
+  const wins = appWindows();
   if (wins.length === 0 || wins.some((w) => w.isFocused())) return;
   const win = wins[0];
   try {
@@ -874,7 +875,7 @@ function notifyWaiting(msg) {
  * 通知中心会留存通知文字（驻留面第 22 类），所以只写条数，不写事项名、期限类型与备注；点击通知打开“期限提醒”页。
  */
 function notifyReminder(count) {
-  const wins = BrowserWindow.getAllWindows();
+  const wins = appWindows();
   const win = wins[0];
   try {
     if (win && !wins.some((w) => w.isFocused())) win.flashFrame(true);
@@ -900,7 +901,7 @@ function notifyReminder(count) {
  * 律师在“设置 → 通用 → 通知”关掉后内核不再广播（notify_prefs）。
  */
 function notifyReview(rn) {
-  const wins = BrowserWindow.getAllWindows();
+  const wins = appWindows();
   const win = wins[0];
   try {
     if (win && !wins.some((w) => w.isFocused())) win.flashFrame(true);
@@ -925,7 +926,7 @@ function notifyReview(rn) {
 
 /** 向界面广播后台服务状态（界面据此显示“正在恢复”横幅，不弹系统对话框打断律师）。 */
 function broadcastStatus(payload) {
-  for (const win of BrowserWindow.getAllWindows()) win.webContents.send("kwl:event", { type: "kernel.status", ...payload });
+  for (const win of appWindows()) win.webContents.send("kwl:event", { type: "kernel.status", ...payload });
 }
 
 /**
@@ -957,9 +958,26 @@ function whenKernel(timeoutMs) {
 /** 文件对话框的一次性句柄（file-dialogs.cjs）：渲染进程只拿句柄与文件名，路径只在主进程与内核之间。 */
 const fileHandles = createHandleStore();
 
+/** 恢复份额工具（V55 G0⑤）：独立窗口、独立会话与独立 IPC 通道，份额不经主界面（escrow-window.cjs）。 */
+const escrowTool = createEscrowTool({ electron: require("electron"), parent: () => appWindows()[0] ?? null, exiting: () => appExiting, log: (code, fields) => slog.event(code, fields) });
+/** 主界面的窗口（不含恢复份额工具窗口）。 */
+function appWindows() {
+  return BrowserWindow.getAllWindows().filter((w) => !escrowTool.isToolWindow(w));
+}
+
 function wireIpc() {
+  ipcMain.handle("kwl:escrow-tool", async (e, o) => {
+    if (!fromAppMainFrame(e)) return { ok: false };
+    try {
+      return await escrowTool.open(o && typeof o === "object" ? o : {});
+    } catch (err) {
+      slog.event("MAIN_ESCROW_WINDOW_FAILED", errFields(err));
+      return { ok: false };
+    }
+  });
   ipcMain.handle("kwl:invoke", (e, method, params) => {
     if (!fromAppMainFrame(e)) return Promise.resolve({ ok: false, error: { code: "forbidden", message: "只接受应用主窗口的调用" } });
+    if (rendererEscrowBlocked(method, params)) return Promise.resolve({ ok: false, error: { code: "forbidden", message: "这件事只能在“恢复份额工具”里做" } });
     // 导出类方法只往对话框选定的位置写；读取类方法的句柄换成路径（渲染进程自带的写入路径一律剥掉）
     const r = resolveFileParams(String(method), params, fileHandles);
     if (r.error) return Promise.resolve({ ok: false, error: r.error });
@@ -1304,6 +1322,8 @@ function createWindow() {
   setTimeout(reveal, 3000);
   attachWindowState(win, stateFile, 500, () => scaleOfWindow(require("electron").screen, win));
   win.on("focus", () => win.flashFrame(false));
+  // 主窗口关了，恢复份额工具不单独留着（份额还在本机，下次接着做）
+  win.on("closed", () => escrowTool.close());
   // 试用构建：窗口标题始终带“（试用版）”（界面会改写标题以显示待处理数）
   const trial = trialConfig();
   if (trial) {
@@ -1350,7 +1370,7 @@ if (smoke.rejected) {
   } else app.quit();
 } else {
   app.on("second-instance", () => {
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = appWindows()[0];
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
@@ -1502,7 +1522,7 @@ app.whenReady().then(() => {
   startUpdater();
   win.webContents.once("did-finish-load", () => noticeLegacyData(win));
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (appWindows().length === 0) createWindow();
   });
 });
 

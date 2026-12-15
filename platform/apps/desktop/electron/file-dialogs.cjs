@@ -52,6 +52,8 @@ const SAVE_METHODS = new Map([
   ["eval.save_work", "save_path"],
   ["eval.save_report", "save_path"],
   ["control_plane.audit_export", "save_path"],
+  // 本所审计记录（V55 G1a）
+  ["governance.audit_export", "save_path"],
   // 第 14 批：恢复包
   ["recovery.create_package", "path"],
   // 第 15 批 B-4：文书版式样张

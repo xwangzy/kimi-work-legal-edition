@@ -139,6 +139,10 @@ test("知识库：提交 → 别人批准 → 成员发起任务时用得上 →
     assert.match(u[0].text, /先核对验收单有没有签字。（必须遵守）/);
     assert.equal(u[0].from_library, "商事组");
   }
+  const lv = (await bing.inv("library.list")).libraries[0];
+  assert.deepEqual(lv.members.map((x: any) => [x.user_id, x.can_approve]).sort(), [[BING, true], [JIA, false], [YI, true]].sort());
+  assert.deepEqual((await jia.inv("learned.used_in", { item_id: s.entry_id })).used_in, [], "知识库条目也能反查，没用过就是空");
+  await assert.rejects(ding.inv("learned.used_in", { item_id: s.entry_id }), (e: any) => e.code === "not_found");
   // 丁不在知识库里
   await assert.rejects(ding.inv("library.get", { matter_id: L }), (e: any) => ["not_found", "forbidden"].includes(e.code));
   assert.deepEqual((await ding.inv("library.list")).libraries, []);
@@ -177,6 +181,16 @@ test("来源事项成员不都在时：用到团队事项前逐次问本人，�
   const rec = listRecords(depsOf(jia), M, ["learned.used"], run.run_id).at(-1)!;
   assert.ok(rec.body.shared.some((x: any) => /计算基数/.test(x.text)));
   assert.equal(JSON.stringify(rec.body).includes("甲自己的案子"), false, "来源事项不写进记录");
+  // 同事的电脑：任务记录里不带甲的要点、写法；签发人看得到文字，其余成员只看到条数
+  await sync();
+  for (const k of [yi, bing, ding]) {
+    const snap = k.kernel.db.get(`SELECT input_snapshot AS s FROM runs WHERE run_id = ?`, [run.run_id])?.s;
+    assert.ok(snap, "同事收到任务记录");
+    assert.doesNotMatch(String(snap), /计算基数|"learned"/);
+  }
+  const seenBy = async (k: any) => k.inv("learned.of_run", { run_id: run.run_id });
+  assert.deepEqual([(await seenBy(bing)).items.length > 0, (await seenBy(ding)).items, (await seenBy(ding)).points > 0], [true, [], true]);
+  assert.equal(JSON.stringify(await seenBy(bing)).includes("甲自己的案子"), false);
   assert.equal(JSON.parse(jia.kernel.db.get(`SELECT confirmed_members AS c FROM learned_uses WHERE run_id = ? AND item_id = ?`, [run.run_id, item.item_id]).c).length, 3);
 });
 

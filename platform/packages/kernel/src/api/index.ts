@@ -147,6 +147,7 @@ import { recoverEditRuns, type EditRunDeps } from "../services/edit-run.ts";
 import { createMatterPageApi, type MatterPageDeps } from "../services/matter-page-api.ts";
 import { assertSignable, returnNote } from "../services/signoff.ts";
 import { hasExternalExport } from "../services/external-export.ts";
+import { runLedger } from "../services/run-ledger.ts";
 import { addTime, matterOfSubject, metricsXlsx, noteHits, setOutside, summarize, taskMetrics, type MetricsDeps } from "../services/metrics.ts";
 import { EGRESS_PURPOSES, type EgressPurpose } from "@zr-legal/firm-trust/purposes";
 import { recordLabel } from "../services/firm-records.ts";
@@ -2089,7 +2090,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       return { rows, summary: summarize(rows) };
     },
     "metrics.export": (p, id) => {
-      const bytes = metricsXlsx(taskMetrics(metricsDeps(), id));
+      const bytes = metricsXlsx(taskMetrics(metricsDeps(), id), (runId) => runLedger(db, runId));
       const saved = p?.save_path ? writeExportFile(String(p.save_path), bytes, config.workspaceDir) : null;
       audit(db, id, "metrics.export", "tenant", id.tenantId, sha256Hex(bytes), keyctx);
       return { filename: saved?.name ?? "用量与用时（只含数值）.xlsx", ...(saved ? { saved: true } : { data_base64: bytes.toString("base64") }) };

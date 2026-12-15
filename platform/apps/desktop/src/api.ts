@@ -36,6 +36,8 @@ declare global {
       setWindowTheme?: (theme: "light" | "dark", dim?: boolean) => void;
       /** 第 78 批：专业数据库授权页（系统浏览器；主进程只放行北大法宝、威科先行的授权请求）；旧主进程没有。 */
       openAuth?: (url: string) => Promise<{ ok: boolean; reason?: string }>;
+      /** V55 G0⑤：恢复份额工具（主进程开的独立窗口）；旧主进程没有。 */
+      openEscrowTool?: (o: { code: string; expires_at: string; theme: "light" | "dark" }) => Promise<{ ok: boolean; connected?: boolean }>;
     };
   }
 }
@@ -1310,8 +1312,9 @@ export const api = {
   setShareBasis: (id: string, shareBasis: { basis: ShareBasisKind; note?: string | null; ref?: string | null }) =>
     invoke<{ matter: Matter; share_basis: ShareBasisView | null; lawyer_note?: string }>("matters.share_basis.set", { matter_id: id, share_basis: shareBasis }),
   // 数据生命周期（结案 → 保留期 → 删除；法律保全）
-  matterLifecycle: (id: string) => invoke<{ lifecycle: MatterLifecycle; retention_years: { min: number; max: number; default: number }; receipt: DeletionReceiptView | null }>("matters.lifecycle", { matter_id: id }),
-  closeMatter: (id: string, retentionYears: number) => invoke<{ lifecycle: MatterLifecycle; agent_data_purged: boolean }>("matters.close", { matter_id: id, retention_years: retentionYears }),
+  matterLifecycle: (id: string) => invoke<{ lifecycle: MatterLifecycle; retention_years: { min: number; max: number; default: number }; retention_default_days?: number | null; second_person?: import("./api-trust.ts").SecondPerson; receipt: DeletionReceiptView | null }>("matters.lifecycle", { matter_id: id }),
+  /** 保留期不给 = 按本所定的（没有定的 10 年）。 */
+  closeMatter: (id: string, retentionYears?: number) => invoke<{ lifecycle: MatterLifecycle; agent_data_purged: boolean }>("matters.close", { matter_id: id, ...(retentionYears ? { retention_years: retentionYears } : {}) }),
   reopenMatter: (id: string) => invoke<{ lifecycle: MatterLifecycle }>("matters.reopen", { matter_id: id }),
   setLegalHold: (id: string, on: boolean, reason?: string) => invoke<{ lifecycle: MatterLifecycle }>("matters.hold", { matter_id: id, on, reason }),
   /** 结案归档：桌面客户端由内核直接写到律师选定的位置；返回 null = 律师取消。 */
@@ -2113,7 +2116,8 @@ export const members = {
   attention: () => invoke<{ pending_joins: number }>("members.attention"),
   invite: (name: string, role: string) => invoke<any>("members.invite", { name, role }),
   /** 第 72 批（U-2）：“接收团队共享事项”的确认要带对方念出的 12 位核对码（内核逐位核对，不一致不签发）。 */
-  approve: (joinRequestId: string, checkCode?: string, acceptRole?: string) => invoke<any>("members.approve", { join_request_id: joinRequestId, ...(checkCode ? { check_code: checkCode } : {}), ...(acceptRole ? { accept_role: acceptRole } : {}) }),
+  /** V55 G0⑧：一律要带对方念出的 12 位核对码与“怎么核对的”。 */
+  approve: (joinRequestId: string, checkCode: string, how: "in_person" | "phone" | "video", acceptRole?: string) => invoke<any>("members.approve", { join_request_id: joinRequestId, check_code: checkCode, verified_how: how, ...(acceptRole ? { accept_role: acceptRole } : {}) }),
   reject: (joinRequestId: string) => invoke<any>("members.reject", { join_request_id: joinRequestId }),
   revokeInvitation: (activationId: string) => invoke<any>("members.revoke_invitation", { activation_id: activationId }),
   // 成员离所（B-10）：成员列表、移出前提醒、移出律所（停用全部电脑 + 释放席位）、停用一台电脑

@@ -268,6 +268,19 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
         setFresh(null);
         setPeers(p.editing.map((e) => ({ ...e, name: p.names[e.user_id] ?? "同事" })));
         put(p);
+        // 换了一份稿子（不是同一份的另一版）：从头看起，上一份选中的、打了一半的意见不带过来
+        if (prev && !p.versions.some((v) => v.artifact_version_id === prev.artifact_version_id)) {
+          batch.current = null;
+          setCurrent(null);
+          setChips([]);
+          setQuote(null);
+          setSelected(null);
+          setHint(null);
+          setTab("todo");
+          bodyRef.current?.scrollTo(0, 0);
+        }
+        // 审合同的修订稿：改动都是我接受过的审查意见，打开就要看得见改了哪里
+        if (!prev || !p.versions.some((v) => v.artifact_version_id === prev.artifact_version_id)) setMine(p.kind === "revision_draft");
         setImportErr(null);
         setNote((n) => (carry ? null : n));
         if (carry) {
@@ -1012,7 +1025,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
           </div>
           {running && <RunLine running={running} onStop={() => void stop()} />}
           {canEdit ? (
-            <Say
+            <Say key={page.versions[0]?.artifact_version_id}
               label={chips.length > 0 ? blocksLabel(chips, page.blocks) || "这一段" : null}
               quote={quote}
               blocked={blocked}

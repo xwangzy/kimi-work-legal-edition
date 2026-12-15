@@ -74,6 +74,11 @@ test("格式改过两次自动生效；措辞改过两次成候选、不自动�
   assert.equal(items.find((x) => x.tier === "format")!.status, "active");
   // 单字的“之”、格式规则已经管到的“综上所述”都不另成措辞候选
   assert.deepEqual(items.filter((x) => x.tier === "wording"), []);
+  // 来历：哪份文书、哪次修改、改前改后
+  const from = (await k.inv("learned.origin", { item_id: items.find((x) => x.tier === "format")!.item_id })).origins;
+  assert.equal(from.length, 1);
+  assert.deepEqual([from[0].matter_id, from[0].n, from[0].artifact_version_id], [M, 2, r.artifact_version_id]);
+  assert.ok(from[0].edits.length === 2 && from[0].edits.every((e: any) => /综上所述/.test(e.before) && !/综上所述/.test(e.after)));
   // 没有任务来源的（对方稿、律师自己的原件）不学
   const before = (await list()).length;
   const B = putArtifact(k, M, doc(), { ...who, lineage: "ext" });
@@ -168,6 +173,10 @@ test("真实引擎：写法、要点、本案指示、自己的方法进提示�
   assert.doesNotMatch(seen[0]!, /足以/, "停用的写法不进提示词");
   const u = await k.inv("learned.used_in", { item_id: pt.item_id });
   assert.deepEqual(u.used_in.map((x: any) => x.run_id), [run.run_id]);
+  const of = await k.inv("learned.of_run", { run_id: run.run_id });
+  assert.deepEqual([of.mine, of.method], [true, { item_id: me.item_id, title: "短篇意见" }]);
+  assert.ok(of.items.some((x: any) => x.item_id === pt.item_id && x.source_title.title));
+  assert.equal(of.styles + of.points, of.items.length);
   const rs = await k.inv("learned.set_status", { item_id: pt.item_id, status: "retired" });
   assert.equal(rs.used_in.length, 1, "撤回时列出用过它的任务");
 });
@@ -183,6 +192,14 @@ test("任务存成我的方法：只整理成草稿，案情带着标出来，�
   assert.equal(ok.item.body.version, 1);
   assert.equal((await k.inv("learned.methods", {})).mine.some((x: any) => x.item_id === ok.item.item_id), true);
   assert.deepEqual(parseMethod("没有按格式").steps, []);
+  // 来源事项后来登记的当事人出现在方法里：列给本人改，改之前别的事项里用不了
+  const src = await newMatter(k, { title: "方法的来源（虚构）" });
+  const { item: m2 } = await k.inv("learned.save_method", { title: "看货方资料", steps: ["先看青峰铸造的送货单"], source_matter_id: src });
+  await k.inv("matters.update", { matter_id: src, patch: { counterparty: "青峰铸造有限公司" } });
+  const seen = (await list("method")).find((x) => x.item_id === m2.item_id)!;
+  assert.deepEqual([seen.source_state, seen.source_names], ["ok", ["青峰铸造"]]);
+  const est = await k.inv("runs.estimate", { matter_id: M, scenario: "a1.agent_task", document_version_ids: [] });
+  await assert.rejects(k.inv("runs.start", { matter_id: M, estimate_id: est.estimate_id, idempotency_key: `v55m-${Date.now()}`, goal: "看资料", method_id: m2.item_id, plan_first: false }), (e: any) => e.code === "validation" && /来源案件的当事人/.test(e.message));
 });
 
 test("清除本人数据：写法、要点、方法一起清", async () => {

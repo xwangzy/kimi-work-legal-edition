@@ -3,9 +3,9 @@
  */
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
-import { artOf, load, type EditPair, type PageDeps } from "./doc-page.ts";
+import { artOf, load, versionDiff, type ArtRow, type EditPair, type PageDeps } from "./doc-page.ts";
 import { docTypeOf } from "./delivery-checks.ts";
-import { assertGeneral, BASIS_TEXT, blocksWith, cleanScope, fromMatter, harvest, keepStyle, learnedOf, learnedPromptBlock, listLearned, METHOD_LIMITS, noteUses, saveMethod, savePoint, selectFor, setStatus, usedIn, type HarvestResult, type LearnedDeps, type LearnedItem, type MethodBody, type PickedItem, type RunContext } from "./learned.ts";
+import { assertGeneral, BASIS_TEXT, blocksWith, cleanScope, fromMatter, harvest, keepStyle, learnedOf, learnedPromptBlock, listLearned, matchesRule, METHOD_LIMITS, noteUses, saveMethod, savePoint, selectFor, setStatus, usedIn, type HarvestResult, type LearnedDeps, type LearnedItem, type MethodBody, type PickedItem, type RunContext } from "./learned.ts";
 import { decideEntry, entriesOf, libraryMethods, libraryPointsFor, libraryView, myLibraries, submitToLibrary } from "./library.ts";
 import { activeInstructions } from "./matter-record.ts";
 import { SIGN_ROLES } from "./review-flow.ts";
@@ -62,24 +62,66 @@ const POINT_SYSTEM = [
 ].join("\n");
 
 export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handler>; hooks: { snapshot: (p: any, id: Identity, c: RunContext) => LearnedSnapshot; onStarted: (id: Identity, runId: string, matterId: string, s: LearnedSnapshot) => void; onOwnEdits: (id: Identity, artId: string, pairs: readonly EditPair[]) => HarvestResult; baseOf: (id: Identity, methodId: string) => string | null } } {
-  const view = (it: LearnedItem, id: Identity): Record<string, unknown> => ({
-    ...it,
-    source_title: it.source_matter_id ? (d.depsOf(id).db.get<{ title: string; lifecycle: string }>(`SELECT title, lifecycle FROM matters WHERE matter_id = ?`, [it.source_matter_id]) ?? null) : null,
-    ...(it.kind === "method" && it.body.base_skill ? { base_title: d.skillTitle(it.body.base_skill) } : {}),
-  });
+  const isMember = (id: Identity, matterId: string): boolean => !!d.depsOf(id).db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, id.userId]);
+  /** 条目里后来认出了来源事项的当事人（保存之后才登记的）：列给本人改。 */
+  const sourceNames = (id: Identity, it: LearnedItem): string[] => {
+    if (!it.source_matter_id || it.tier === "format") return [];
+    const b = it.body;
+    const text = it.kind === "method" ? [b.title, b.purpose, ...b.steps.map((x: { text: string }) => x.text), ...b.checks].join("\n") : `${b.text}\n${b.basis ?? ""}`;
+    return d.depsOf(id).namesIn(it.source_matter_id, text);
+  };
+  const view = (it: LearnedItem, id: Identity): Record<string, unknown> => {
+    const src = it.source_matter_id ? (d.depsOf(id).db.get<{ title: string; lifecycle: string }>(`SELECT title, lifecycle FROM matters WHERE matter_id = ?`, [it.source_matter_id]) ?? null) : null;
+    const state = !it.source_matter_id ? "none" : !src || src.lifecycle === "purged" ? "gone" : !isMember(id, it.source_matter_id) ? "left" : "ok";
+    return {
+      ...it,
+      source_title: state === "ok" ? src : null,
+      // none 没有来源事项 / ok / gone 来源事项已删除 / left 本人已不在来源事项里
+      source_state: state,
+      source_names: state === "gone" ? [] : sourceNames(id, it),
+      ...(it.kind === "method" && it.body.base_skill ? { base_title: d.skillTitle(it.body.base_skill) } : {}),
+    };
+  };
+  /** 同一个修改版本：本人在这份稿子上保存出来的那一版。 */
+  const savedFrom = (id: Identity, art: ArtRow): ArtRow | null => d.depsOf(id).db.get<ArtRow>(`SELECT * FROM artifact_versions WHERE matter_id = ? AND baseline_id = ? AND created_by = ? ORDER BY created_at LIMIT 1`, [art.matter_id, art.artifact_version_id, id.userId]) ?? null;
   const contextOf = (id: Identity, p: any): RunContext => {
     const m = d.requireMatterAccess(String(p?.matter_id ?? ""), id);
     const title = p?.skill ? (d.skillTitle(String(p.skill)) ?? "") : "";
     const out = String(p?.output ?? title);
     return { matter_id: m.matter_id, stance: m.stance ?? null, case_type: "", text: [m.title, m.template_id ?? "", m.stage ?? "", m.region ?? "", m.client_name ?? "", m.jurisdiction ?? "", title, String(p?.goal ?? "")].join(" "), doc_type: docTypeOf(`${out}.docx`) };
   };
-  const methodFor = (id: Identity, methodId: string): { body: MethodBody; scope: any } => {
+  const methodFor = (id: Identity, methodId: string, targetMatter?: string): { body: MethodBody; scope: any } => {
     const deps = d.depsOf(id);
     const lib = libraryMethods(deps, id.userId).find((m) => m.item_id === methodId);
     if (lib) return { body: lib.body, scope: lib.scope };
     const it = learnedOf(deps, id.userId, methodId);
     if (it.kind !== "method" || it.status !== "active") throw validation("这个方法已停用，请换一个");
+    if (targetMatter && it.source_matter_id !== targetMatter) {
+      const hit = sourceNames(id, it)[0];
+      if (hit) throw validation(`方法〈${it.body.title}〉里有来源案件的当事人（${hit}），请先改掉再用`);
+    }
     return { body: it.body, scope: it.scope };
+  };
+
+  const usedView = (id: Identity, matterId: string, runId: string | null, objectId: string, blocksOf: () => { key: string; text: string }[]): Record<string, unknown> => {
+    const deps = d.depsOf(id);
+    const rec = runId ? listRecords(deps, matterId, ["learned.used"], runId).at(-1) : undefined;
+    if (!rec) return { styles: 0, points: 0, mine: false, items: [] };
+    const out = { styles: rec.body.styles as number, points: rec.body.points as number, by: rec.author, by_name: d.nameOf(rec.author, id.tenantId) };
+    if (rec.author === id.userId) {
+      const blocks = blocksOf();
+      const used = new Set(deps.db.all<{ i: string }>(`SELECT item_id AS i FROM learned_uses WHERE run_id = ?`, [runId]).map((x) => x.i));
+      const own = listLearned(deps, id.userId, { statuses: ["active", "paused", "retired"] }).filter((x) => used.has(x.item_id));
+      const lib = myLibraries(deps, id.userId).flatMap((mid) => {
+        const v = libraryView(deps, mid, id.userId);
+        return v.entries.filter((e) => used.has(e.entry_id)).map((e) => ({ item_id: e.entry_id, kind: e.type, text: (e.current ?? e.versions.at(-1)!).content.text ?? (e.current ?? e.versions.at(-1)!).content.title, library: mid, library_name: v.name }));
+      });
+      return { ...out, mine: true, items: [...own.map((x) => ({ ...view(x, id), text: x.body.text ?? x.body.title, blocks: blocksWith(blocks, x) })), ...lib] };
+    }
+    const role = deps.db.get<{ r: string }>(`SELECT matter_role AS r FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, id.userId])?.r;
+    if (!role || !SIGN_ROLES.has(role)) return { ...out, mine: false, items: [] };
+    if (rec.body.shared.length > 0) d.audit(id, "learned.viewed_by_signer", objectId);
+    return { ...out, mine: false, items: rec.body.shared, hidden: out.styles + out.points - rec.body.shared.length };
   };
 
   const snapshot = (p: any, id: Identity, c: RunContext): LearnedSnapshot => {
@@ -93,7 +135,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     return {
       items: [...libraryPointsFor(deps, id.userId, c, skip), ...sel.use],
       instructions: activeInstructions(deps, c.matter_id).map((x) => x.text),
-      method: method_id ? methodFor(id, method_id).body : null,
+      method: method_id ? methodFor(id, method_id, c.matter_id).body : null,
       method_id,
       confirmed: Object.fromEntries(use.filter((u) => before.has(u)).map((u) => [u, before.get(u)!])),
     };
@@ -110,7 +152,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const deps = d.depsOf(id);
       deps.db.tx(() => setStatus(deps, id.userId, String(p?.item_id ?? ""), s as "active"));
       d.audit(id, `learned.${s}`, String(p?.item_id));
-      return { item: view(learnedOf(deps, id.userId, String(p.item_id)), id), used_in: s === "retired" ? usedIn(deps, String(p.item_id)) : [] };
+      return { item: view(learnedOf(deps, id.userId, String(p.item_id)), id), used_in: s === "retired" ? usedIn(deps, id.userId, String(p.item_id)) : [] };
     },
     /** 全部暂停、全部恢复（只动写法）。 */
     "learned.pause_styles": (p, id) => {
@@ -239,7 +281,38 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
         instructions: activeInstructions(deps, c.matter_id),
       };
     },
-    "learned.used_in": (p, id) => ({ used_in: usedIn(d.depsOf(id), learnedOf(d.depsOf(id), id.userId, String(p?.item_id ?? "")).item_id) }),
+    /** 自己的条目，或自己在的知识库里的条目：本人在这台电脑上的哪些任务、文书用过。 */
+    "learned.used_in": (p, id) => {
+      const deps = d.depsOf(id);
+      const itemId = String(p?.item_id ?? "");
+      if (!myLibraries(deps, id.userId).some((mid) => entriesOf(deps, mid).some((e) => e.entry_id === itemId))) learnedOf(deps, id.userId, itemId);
+      return { used_in: usedIn(deps, id.userId, itemId) };
+    },
+    /** 一条写法从哪份文书的哪次修改来：只列本人还在的事项，附改前改后。 */
+    "learned.origin": (p, id) => {
+      const deps = d.depsOf(id);
+      const page = d.pageDeps(id);
+      const it = learnedOf(deps, id.userId, String(p?.item_id ?? ""));
+      if (it.kind !== "style" || !it.rule_key) return { origins: [] };
+      const rows = deps.db.all<{ a: string; matter_id: string; title: string; n: number; at: string }>(
+        `SELECT s.artifact_version_id AS a, s.matter_id, m.title, s.n, s.at FROM learned_signals s JOIN matters m ON m.matter_id = s.matter_id AND m.lifecycle <> 'purged' JOIN matter_members mm ON mm.matter_id = s.matter_id AND mm.user_id = s.user_id AND mm.removed_at IS NULL
+          WHERE s.tenant_id = ? AND s.user_id = ? AND s.rule_key = ? ORDER BY s.at DESC LIMIT 20`,
+        [id.tenantId, id.userId, it.rule_key],
+      );
+      return {
+        origins: rows.map((r, i) => {
+          const from = artOf(page, r.a);
+          const to = from ? savedFrom(id, from) : null;
+          let edits: { before: string; after: string }[] = [];
+          try {
+            if (from && to && i < 5) edits = versionDiff(page, from, to).filter((x) => x.kind === "changed" && matchesRule(it.rule_key!, x.before, x.after)).slice(0, 3).map((x) => ({ before: x.before.slice(0, 600), after: x.after.slice(0, 600) }));
+          } catch {
+            // 文件已清理或读不出：仍列出是哪份文书
+          }
+          return { matter_id: r.matter_id, matter_title: r.title, artifact_version_id: to?.artifact_version_id ?? from?.artifact_version_id ?? null, filename: from?.filename ?? null, n: r.n, at: r.at, edits };
+        }),
+      };
+    },
     /** 删除事项、发现利益冲突时：这个事项留下了哪些条目。 */
     "learned.from_matter": (p, id) => {
       const mid = String(p?.matter_id ?? "");
@@ -250,23 +323,21 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const a = d.requireArtifact(String(p?.artifact_version_id ?? ""), id);
       const deps = d.depsOf(id);
       const runId = a.run_id ?? deps.db.get<{ r: string | null }>(`SELECT run_id AS r FROM artifact_versions WHERE matter_id = ? AND lineage = ? AND run_id IS NOT NULL ORDER BY created_at LIMIT 1`, [a.matter_id, a.lineage ?? ""])?.r ?? null;
-      const rec = runId ? listRecords(deps, a.matter_id, ["learned.used"], runId).at(-1) : undefined;
-      if (!rec) return { styles: 0, points: 0, mine: false, items: [] };
-      const out = { styles: rec.body.styles as number, points: rec.body.points as number, by: rec.author, by_name: d.nameOf(rec.author, id.tenantId) };
-      if (rec.author === id.userId) {
-        const page = d.pageDeps(id);
-        const art = artOf(page, a.artifact_version_id)!;
+      const page = d.pageDeps(id);
+      const art = artOf(page, a.artifact_version_id)!;
+      const blocks = (): { key: string; text: string }[] => {
         const l = /\.docx$/i.test(art.filename) ? load(page, art, id.userId) : null;
-        const blocks = l ? l.projection.blocks.map((b, i) => ({ key: l.keys[i]!, text: b.text })) : [];
-        const used = new Set(deps.db.all<{ i: string }>(`SELECT item_id AS i FROM learned_uses WHERE run_id = ?`, [runId]).map((x) => x.i));
-        const own = listLearned(deps, id.userId, { statuses: ["active", "paused", "retired"] }).filter((x) => used.has(x.item_id));
-        const lib = myLibraries(deps, id.userId).flatMap((mid) => entriesOf(deps, mid).filter((e) => used.has(e.entry_id)).map((e) => ({ item_id: e.entry_id, kind: e.type, text: (e.current ?? e.versions.at(-1)!).content.text ?? (e.current ?? e.versions.at(-1)!).content.title, library: mid })));
-        return { ...out, mine: true, items: [...own.map((x) => ({ ...view(x, id), text: x.body.text ?? x.body.title, blocks: blocksWith(blocks, x) })), ...lib] };
-      }
-      const role = deps.db.get<{ r: string }>(`SELECT matter_role AS r FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [a.matter_id, id.userId])?.r;
-      if (!role || !SIGN_ROLES.has(role)) return { ...out, mine: false, items: [] };
-      if (rec.body.shared.length > 0) d.audit(id, "learned.viewed_by_signer", a.artifact_version_id);
-      return { ...out, mine: false, items: rec.body.shared, hidden: out.styles + out.points - rec.body.shared.length };
+        return l ? l.projection.blocks.map((b, i) => ({ key: l.keys[i]!, text: b.text })) : [];
+      };
+      return usedView(id, a.matter_id, runId, a.artifact_version_id, blocks);
+    },
+    /** 任务页：这次带上了什么、按哪个自己的方法做。规则与成果的“依据”栏相同。 */
+    "learned.of_run": (p, id) => {
+      const run = d.requireRun(String(p?.run_id ?? ""), id);
+      const r = usedView(id, run.matter_id, run.run_id, run.run_id, () => []);
+      if (run.created_by !== id.userId) return { ...r, method: null };
+      const m = JSON.parse(run.input_snapshot ?? "{}")?.learned as LearnedSnapshot | undefined;
+      return { ...r, method: m?.method ? { item_id: m.method_id, title: m.method.title } : null };
     },
 
     // ── 知识库 ──
@@ -315,7 +386,10 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
   };
   const named = (v: ReturnType<typeof libraryView>, id: Identity): Record<string, unknown> => {
     const ids = new Set(v.entries.flatMap((e) => e.versions.flatMap((x) => [x.by, x.decided_by])).filter((x): x is string => !!x));
-    return { ...v, me: id.userId, names: Object.fromEntries([...ids].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
+    // 谁能看见：现在的成员；谁能批准：负责人与批准人
+    const rows = d.depsOf(id).db.all<{ u: string; r: string }>(`SELECT user_id AS u, matter_role AS r FROM matter_members WHERE matter_id = ? AND removed_at IS NULL ORDER BY added_at`, [v.matter_id]);
+    const members = rows.map((m) => ({ user_id: m.u, name: d.nameOf(m.u, id.tenantId) ?? "同事", role: m.r, can_approve: SIGN_ROLES.has(m.r) }));
+    return { ...v, members, me: id.userId, names: Object.fromEntries([...ids].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
   };
   return {
     api,

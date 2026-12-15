@@ -288,12 +288,26 @@ export function roleMismatchText(requested: string, local: string): { line: stri
   };
 }
 
-/** 设计评分第三轮 C19：电脑待确认表下只留一句核对说明（列头已写“对方读出的 12 位核对码”）。 */
-export const JOIN_FOOT = "先电话或当面联系对方，请他读出自己屏幕上的号码；对不上就点“拒绝”并联系客服。";
+/** V55 G0⑧：核对方式（进审计）。 */
+export const VERIFIED_HOW = [
+  ["in_person", "当面看屏幕"],
+  ["phone", "回拨所内登记电话"],
+  ["video", "视频看屏幕"],
+] as const;
+export type VerifiedHow = (typeof VERIFIED_HOW)[number][0];
+export const CODE_LOCKED_TEXT = "核对码连续三次不一致，这份申请已自动拒绝。请告诉本所风控，并请对方在那台电脑上重新申请。";
+/** 已经错过几次：满三次自动拒绝，提前说清楚。 */
+export const codeLeftText = (n: unknown): string | null => (Number(n) > 0 ? `已经不一致 ${Number(n)} 次，满 3 次自动拒绝。` : null);
+/** 表下的固定说明（06 §11）：一位申请人写他的名字，几位或没有名字写“对方”。 */
+export function joinFoot(names: readonly (string | null | undefined)[]): string {
+  const who = names.length === 1 && names[0] ? names[0] : "对方";
+  return `请当面看那台电脑的屏幕，或回拨${who}在所内登记的电话听他念。不要用对方打来的电话核对，也不要用他发来的截图。`;
+}
 
-/** 设计评分第三轮 C19：确认 / 拒绝失败时本行的一句话——号码不一致只写“号码不一致，请让对方重念一遍”，其余按管理员话术。纯函数。 */
+/** 确认 / 拒绝失败时本行的一句话：核对码不一致、已锁定用内核的原话（写着还能不能试、该告诉谁），其余按管理员话术。纯函数。 */
 export function upgradeErrorText(e: unknown): string {
   const reason = (e as { detail?: { reason?: unknown } })?.detail?.reason;
-  if (reason === "check_code_mismatch") return "号码不一致，请让对方重念一遍";
+  const message = (e as { message?: unknown })?.message;
+  if (["check_code_mismatch", "check_code_locked", "check_code_required", "verified_how_required"].includes(String(reason)) && typeof message === "string") return message;
   return adminErrorText(e);
 }

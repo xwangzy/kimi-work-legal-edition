@@ -1,7 +1,7 @@
 /**
  * 设置 → 管理 → 成员（第 13 批开通与成员入组；只有管理员能用，控制面同样核对）。
  * 邀请：填姓名与角色 → 生成一次性邀请码（只显示这一次）→ 经微信或当面交给同事。
- * 批准：同事在新装的客户端输入邀请码后，这里出现待批准申请；请对方念出他屏幕上的 12 位数字，与这里一致再批准。
+ * 批准：同事在新装的客户端输入邀请码后，这里出现待批准申请；当面看或回拨电话听他念屏幕上的 12 位数字，输进来由内核逐位核对（V55 G0⑧：界面拿不到本机算出的那串）。
  */
 import { useEffect, useRef, useState } from "react";
 import { api, members, type RosterMember } from "../api.ts";
@@ -9,7 +9,7 @@ import { ConfirmButton } from "./ConfirmButton.tsx";
 import { dayTime, fmtTime } from "../lib/labels.ts";
 import { memberLabel, memberStatusText, removalLines } from "../lib/offboarding.ts";
 import { Select } from "./Select.tsx";
-import { JOIN_FOOT, roleMismatchText, twelveDigits, upgradeErrorText } from "../lib/team-admin.ts";
+import { CODE_LOCKED_TEXT, codeLeftText, joinFoot, roleMismatchText, twelveDigits, upgradeErrorText, VERIFIED_HOW, type VerifiedHow } from "../lib/team-admin.ts";
 import { shareReadyText } from "../lib/workspace.ts";
 import { relayAfterConfirm, relayReady } from "../lib/team-matters.ts";
 import { SHARE_RELAY_CHANGED, SHARE_RELAY_RELOAD } from "./ShareRelayRow.tsx";
@@ -185,7 +185,6 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
     setGone((g) => new Set(g).add(id));
     return out;
   };
-  const codeBox = (code: unknown) => (code ? <p className="confirm-dialog-code" aria-label="入组核对码">{String(code)}</p> : null);
   const rows = requests.filter((r) => !gone.has(r.id));
   // 第 76 批第四轮评分 N1-6：最后一行处理完、重新读取之前不留一张空表头
   if (rows.length === 0) return <p className="muted team-empty">没有待确认的电脑。</p>;
@@ -203,7 +202,7 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
             <th>申请人</th>
             <th>角色</th>
             <th>申请时间</th>
-            <th>对方读出的入组核对码</th>
+            <th>怎么核对的、对方屏幕上的核对码</th>
           </tr>
         </thead>
         <tbody>
@@ -224,45 +223,33 @@ export function JoinRequestTable({ requests, act, relay = null }: { requests: an
                       <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这份申请？对方可以重新申请。" confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), rejectedText(r))} />
                     </span>
                   ) : (
-                    <UpgradeConfirm r={r} act={(fn, ok, onErr) => act(settle(r.id, fn), ok, onErr)} relay={relay} />
+                    <CodeCheck r={r} button="确认" rejectQuestion="拒绝这份申请？对方可以重新申请。" act={(fn, ok, onErr) => act(settle(r.id, fn), ok, onErr)} okText={async () => confirmedText(r, typeof relay === "function" ? await relay() : relay)} rejectedText={() => rejectedText(r)} />
                   )
-                ) : (
+                ) : r.role_mismatch ? (
+                  ((t) => (
+                    <span className="join-legacy">
+                      {/* 第 76 批第二轮评分 N1：只是角色与本机记录不一致——如实写，核对后可按申请的角色批准（不再报“被改动过”）；第三轮 N1-3：提醒色，红色留给真篡改 */}
+                      <span className="join-warn">{t.line}</span>
+                      <CodeCheck r={r} button={t.button} acceptRole={r.role_mismatch.requested} rejectQuestion="拒绝这台新电脑的申请？对方可以重新登录后再申请。" act={(fn, ok, onErr) => act(settle(r.id, fn), ok, onErr)} okText={() => `已批准${r.name ?? ""}`} rejectedText={() => "已拒绝"} />
+                    </span>
+                  ))(roleMismatchText(r.role_mismatch.requested, r.role_mismatch.local))
+                ) : r.local_invite && r.verified === false ? (
                   <span className="settings-choice join-legacy">
-                    <span className="members-check">{r.check_code}</span>
-                    {r.role_mismatch ? (
-                      ((t) => (
-                        <>
-                          {/* 第 76 批第二轮评分 N1：只是角色与本机记录不一致——如实写，核对后可按申请的角色批准（不再报“被改动过”） */}
-                          {/* 第三轮评分 N1-3：这是“请核对”，不是篡改告警——提醒色，红色留给真篡改 */}
-                          <span className="join-warn">{t.line}</span>
-                          <span className="join-actions">
-                            <ConfirmButton label={t.button} danger={false} className="btn-primary btn-sm" question={t.question(r.name ?? r.account_email ?? "本所成员")} detail={codeBox(r.check_code)} confirmLabel="都已核对，批准" onConfirm={() => act(settle(r.id, () => members.approve(r.id, undefined, r.role_mismatch.requested)), `已批准${r.name ?? ""}`)} />
-                            <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这台新电脑的申请？对方可以重新登录后再申请。" confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), "已拒绝")} />
-                          </span>
-                        </>
-                      ))(roleMismatchText(r.role_mismatch.requested, r.role_mismatch.local))
-                    ) : r.local_invite && r.verified === false ? (
-                      <>
-                        <span className="activate-error">这份申请在传送中被改动过，不要批准；请拒绝并重新发邀请，同时告知 Kimi Work 客服</span>
-                        {/* 第 54 批真实联调：原来只有这句提示、没有“拒绝”按钮，管理员照提示做不了 */}
-                        <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={`拒绝${r.name ? ` ${r.name} ` : ""}的这份申请？他需要新的邀请码才能再次申请。`} confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), "已拒绝")} />
-                      </>
-                    ) : r.local_invite ? (
-                      <span className="join-actions">
-                        <ConfirmButton label="批准" danger={false} className="btn-primary btn-sm" question={r.via === "account" ? `这是${r.name ?? r.account_email ?? "本所成员"}的账号在一台新电脑上申请加入。请先电话或当面联系本人，请他读出新电脑屏幕上的 12 位入组核对码，与这里逐位对照。号码一致吗？` : `请先电话或当面联系${r.name ?? "对方"}，请他读出屏幕上的入组核对码，与这里逐位对照。号码一致吗？`} detail={codeBox(r.check_code)} confirmLabel="已核对一致，批准" onConfirm={() => act(settle(r.id, () => members.approve(r.id)), `已批准${r.name ?? ""}`)} />
-                        <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={r.via === "account" ? "拒绝这台新电脑的申请？对方可以重新登录后再申请。" : `拒绝${r.name ? ` ${r.name} ` : ""}的申请？他需要新的邀请码才能再次申请。`} confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), "已拒绝")} />
-                      </span>
-                    ) : (
-                      <span className="muted">请在发出邀请的电脑上处理</span>
-                    )}
+                    <span className="activate-error">这份申请在传送中被改动过，不要批准；请拒绝并重新发邀请，同时告知 Kimi Work 客服</span>
+                    {/* 第 54 批真实联调：原来只有这句提示、没有“拒绝”按钮，管理员照提示做不了 */}
+                    <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={`拒绝${r.name ? ` ${r.name} ` : ""}的这份申请？他需要新的邀请码才能再次申请。`} confirmLabel="拒绝" onConfirm={() => act(settle(r.id, () => members.reject(r.id)), "已拒绝")} />
                   </span>
+                ) : r.local_invite ? (
+                  <CodeCheck r={r} button="批准" rejectQuestion={r.via === "account" ? "拒绝这台新电脑的申请？对方可以重新登录后再申请。" : `拒绝${r.name ? ` ${r.name} ` : ""}的申请？他需要新的邀请码才能再次申请。`} act={(fn, ok, onErr) => act(settle(r.id, fn), ok, onErr)} okText={() => `已批准${r.name ?? ""}`} rejectedText={() => "已拒绝"} />
+                ) : (
+                  <span className="muted">请在发出邀请的电脑上处理</span>
                 )}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="muted join-foot">{JOIN_FOOT}</p>
+      <p className="muted join-foot">{joinFoot(rows.map((r) => r.name))}</p>
     </>
   );
 }
@@ -280,42 +267,70 @@ function rejectedText(r: any): string {
 }
 
 /**
- * 第 72 批（U-2b）：确认成员电脑接收团队共享事项——管理员输入对方读出的 12 位入组核对码（界面拿不到本机算出的那串，逐位比对在内核）。
- * 设计评分第三轮 C19：输错只写“号码不一致，请让对方重念一遍”；“确认 / 拒绝”两个按钮不分家；“拒绝”可逆，不用红色。
+ * V55 G0⑧：批准任何一台新电脑（新成员、同一账号的新电脑、接收团队共享）都走这一套——输入对方屏幕上的 12 位核对码、写明是怎么核对的。
+ * 界面拿不到本机算出的那串（显示了就能照抄），比对在内核；不一致、连续三次自动拒绝的话都用内核原文。
  */
-function UpgradeConfirm({ r, act, relay }: { r: any; act: RowAct; relay: boolean | (() => Promise<boolean | null>) | null }) {
+function CodeCheck({ r, button, acceptRole, rejectQuestion, act, okText, rejectedText }: { r: any; button: string; acceptRole?: string; rejectQuestion: string; act: RowAct; okText: () => string | Promise<string>; rejectedText: () => string }) {
   const [typed, setTyped] = useState("");
+  const [how, setHow] = useState<VerifiedHow | null>(null);
   // 复测 N6：错误写在这一行（多行待确认时不串）
   const [rowErr, setRowErr] = useState("");
+  const [locked, setLocked] = useState(false);
   const typedDigits = typed.replace(/[\s-]/g, "");
-  const ready = twelveDigits(typed);
-  const onErr = (e: unknown) => setRowErr(upgradeErrorText(e));
-  return (
-    <span className="members-upgrade">
-      {/* 复测 N4：占位写号码的样子（000 000 000 000），按 15 个等宽字符留宽；窄屏可缩 */}
-      <input
-        className="members-code-input"
-        inputMode="numeric"
-        maxLength={17}
-        placeholder="000 000 000 000"
-        aria-label="对方读出的入组核对码"
-        aria-invalid={rowErr ? true : undefined}
-        value={typed}
-        onChange={(e) => {
-          setTyped(e.target.value);
-          setRowErr("");
-        }}
-      />
-      <span className="join-actions">
-        <button type="button" className="btn-primary btn-sm" disabled={!ready} onClick={() => void act(() => members.approve(r.id, typedDigits), async () => confirmedText(r, typeof relay === "function" ? await relay() : relay), onErr)}>
-          确认
-        </button>
-        <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question="拒绝这份申请？对方可以重新申请。" confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), rejectedText(r), onErr)} />
+  const ready = twelveDigits(typed) && how !== null;
+  const onErr = (e: unknown) => {
+    setRowErr(upgradeErrorText(e));
+    if ((e as { detail?: { reason?: unknown } })?.detail?.reason === "check_code_locked") setLocked(true);
+  };
+  const reject = <ConfirmButton label="拒绝" danger={false} className="btn-ghost btn-sm" question={rejectQuestion} confirmLabel="拒绝" onConfirm={() => act(() => members.reject(r.id), async () => rejectedText(), onErr)} />;
+  if (locked || r.code_locked) {
+    return (
+      <span className="join-check">
+        <span className="activate-error" role="alert">{rowErr || CODE_LOCKED_TEXT}</span>
+        <span className="join-actions">{reject}</span>
       </span>
-      {rowErr && (
+    );
+  }
+  const left = codeLeftText(r.code_mismatches);
+  return (
+    <span className="join-check">
+      <span className="join-check-how" role="radiogroup" aria-label="你是怎么核对的">
+        {VERIFIED_HOW.map(([k, label]) => (
+          <label key={k}>
+            <input type="radio" name={`how-${r.id}`} checked={how === k} onChange={() => setHow(k)} />
+            {label}
+          </label>
+        ))}
+      </span>
+      <span className="members-upgrade">
+        {/* 复测 N4：占位写号码的样子（000 000 000 000），按 15 个等宽字符留宽；窄屏可缩 */}
+        <input
+          className="members-code-input"
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={17}
+          placeholder="000 000 000 000"
+          aria-label="对方读出的入组核对码"
+          aria-invalid={rowErr ? true : undefined}
+          value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            setRowErr("");
+          }}
+        />
+        <span className="join-actions">
+          <button type="button" className="btn-primary btn-sm" disabled={!ready} onClick={() => void act(() => members.approve(r.id, typedDigits, how!, acceptRole), async () => okText(), onErr)}>
+            {button}
+          </button>
+          {reject}
+        </span>
+      </span>
+      {rowErr ? (
         <span className="activate-error members-row-error" role="alert">
           {rowErr}
         </span>
+      ) : (
+        left && <span className="muted members-row-error">{left}</span>
       )}
     </span>
   );

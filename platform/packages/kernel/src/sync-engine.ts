@@ -1678,13 +1678,15 @@ export function syncStatus(deps: SyncDeps, args: { shareDir?: string }): Record<
 /**
  * 任务记录随团队事项同步时去掉发起人的写作偏好（v9.4 第 22 批，复核 Q4-07）：偏好是律师个人的格式设置（落款里有本人姓名），
  * 不属于事项；同事的设备只需要知道这个任务做了什么。本事项的审查要点快照照常同步（它是事项内容，工作台要用它显示要点原文）。
+ * V55：本人的写法、要点、方法（learned）同样不出本机——同事能看到哪几条由 learned.used 记录决定（04 §6.5 第 5 条）。
  */
 export function withoutWritingPrefs(row: Record<string, unknown>): Record<string, unknown> {
-  if (typeof row.input_snapshot !== "string" || !row.input_snapshot.includes("writing_prefs")) return row;
+  if (typeof row.input_snapshot !== "string" || !/"(?:writing_prefs|learned)"/.test(row.input_snapshot)) return row;
   try {
     const snap = JSON.parse(row.input_snapshot) as Record<string, unknown>;
-    if (!("writing_prefs" in snap)) return row;
+    if (!("writing_prefs" in snap) && !("learned" in snap)) return row;
     delete snap.writing_prefs;
+    delete snap.learned;
     return { ...row, input_snapshot: JSON.stringify(snap) };
   } catch {
     return row;

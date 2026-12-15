@@ -9,6 +9,7 @@ import { createXlsx, type SheetSpec } from "@zr-legal/docx-engine";
 import { DomainError } from "@zr-legal/domain";
 import type { KernelDb } from "../db.ts";
 import { docTypeOf, LITIGATION_DOCS, type CheckFinding } from "./delivery-checks.ts";
+import type { RunLedger } from "./run-ledger.ts";
 import { localRunSql } from "./run-ownership.ts";
 
 export const TIME_PAGES = ["run", "doc", "issues", "facts", "signoff", "signoff_own", "export"] as const;
@@ -258,4 +259,15 @@ export function metricsSheets(rows: readonly TaskMetrics[]): SheetSpec[] {
     { name: "说明", rows: [["口径"], ["产品内操作：有输入、点击、滚动的累计时间，停手超过 2 分钟不计（成果页在滚动时放宽到 5 分钟）。从发起算到导出对外版；没有导出的，算到签发内部版。"], ["这张表只有数值，没有事项名称、文件名和任何文字。是否交给别人由你决定。"]] },
   ];
 }
-export const metricsXlsx = (rows: readonly TaskMetrics[]): Buffer => createXlsx(metricsSheets(rows));
+/** AI 处理量一页：每次任务一行，同样只有数值（序号与“每份文书”一页对应）。 */
+export function ledgerSheet(rows: readonly TaskMetrics[], of: (runId: string) => RunLedger): SheetSpec {
+  const body = [...rows].reverse().map((r, i) => {
+    const l = of(r.run_id);
+    return [i + 1, weekOf(r.started_at), l.calls, l.input, l.output, l.hit_rate ?? "只有一次调用", l.expired_rewrites, l.other_rewrites, l.output_share ?? 0, l.reread_tokens ?? "没有记录"];
+  });
+  return { name: "AI 处理量", rows: [["序号", "发起那一周（周一）", "调用次数", "读入（token）", "写出（token）", "首次之后重复利用的比例", "隔久了重读的次数", "其他原因重读的次数", "写出占比", "回头读原文（约，token）"], ...body], percents: body.flatMap((b, i) => [...(typeof b[5] === "number" ? [`F${i + 2}`] : []), `I${i + 2}`]) };
+}
+export const metricsXlsx = (rows: readonly TaskMetrics[], ledger?: (runId: string) => RunLedger): Buffer => {
+  const [a, b, c] = metricsSheets(rows);
+  return createXlsx([a!, b!, ...(ledger ? [ledgerSheet(rows, ledger)] : []), c!]);
+};

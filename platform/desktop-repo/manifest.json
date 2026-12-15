@@ -53,6 +53,7 @@
     "scripts/endpoint-profile.mjs",
     "scripts/sign-update.mjs",
     "scripts/run-tests-watchdog.mjs",
+    "scripts/escrow-tool.mjs",
     "scripts/lib/release-pins.mjs",
     "scripts/lib/package-targets.mjs",
     "scripts/lib/dev-content-keys.mjs",

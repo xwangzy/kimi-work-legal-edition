@@ -13,7 +13,7 @@ function pick(o: unknown): GateUsage | null {
     input: u.prompt_tokens,
     output: Number(u.completion_tokens ?? 0) || 0,
     cached,
-    cacheWrite: Number(u.prompt_cache_write_tokens ?? 0) || 0,
+    cacheWrite: Number(u.prompt_tokens_details?.cache_write_tokens ?? u.prompt_cache_write_tokens ?? 0) || 0,
     reasoning: Number(u.completion_tokens_details?.reasoning_tokens ?? 0) || 0,
   };
 }

@@ -7,17 +7,17 @@
  *
  *   node scripts/escrow-tool.mjs
  *
+ * 安装包里不需要它：客户端“设置 → 团队 → 恢复份额”会打开同一套流程的独立窗口（apps/desktop/electron/escrow-window.cjs）。
  * 不带任何参数：连接码与份额都在提示里输入，不进命令行历史。连接码在客户端里打开（设置 → 恢复份额），30 分钟内有效、只能用一次。
  * 本工具只转述内核的结果，判断都在内核（packages/kernel/src/services/escrow.ts）；份额不经过本工具写到任何地方。
  * 任何时候按 Ctrl+C 或输入“退出”都可以停下：没走到“删除”那一步之前，这台电脑上的份额都还在。
  */
-import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { connect } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import escrowLink from "../apps/desktop/electron/escrow-link.cjs";
+
+const { openLink, receiptFile, receiptText } = escrowLink;
 
 if (process.argv.length > 2) {
   console.error("本工具不接受任何参数：连接码与份额请在提示里输入，不要写在命令行上。");
@@ -59,59 +59,11 @@ async function yes(q) {
   }
 }
 
-/** 与内核 toolAddress 同一算法：通道地址由连接码派生。 */
-function addressOf(code) {
-  const id = createHash("sha256").update(`kwl-escrow-tool:${code}`).digest("hex").slice(0, 20);
-  return process.platform === "win32" ? `\\\\.\\pipe\\kwl-escrow-${id}` : join(tmpdir(), `kwl-escrow-${id}`, "s");
-}
-class Link {
-  constructor(sock) {
-    this.sock = sock;
-    this.n = 0;
-    this.pending = new Map();
-    createInterface({ input: sock }).on("line", (l) => {
-      const m = JSON.parse(l);
-      const p = this.pending.get(m.id);
-      this.pending.delete(m.id);
-      if (!p) return;
-      if (m.error) p.no(Object.assign(new Error(m.error.message), { detail: m.error.detail ?? {} }));
-      else p.ok(m.result);
-    });
-    sock.on("close", () => {
-      for (const p of this.pending.values()) p.no(Object.assign(new Error("与客户端的连接断开了：请在客户端里重新打开一次，拿到新的连接码再来"), { gone: true }));
-      this.pending.clear();
-    });
-    sock.on("error", () => undefined);
-  }
-  send(x) {
-    return new Promise((ok, no) => {
-      if (this.sock.destroyed) return no(Object.assign(new Error("与客户端的连接断开了：请重新拿一个连接码"), { gone: true }));
-      const id = ++this.n;
-      this.pending.set(id, { ok, no });
-      this.sock.write(`${JSON.stringify({ id, ...x })}\n`);
-    });
-  }
-  call(method, params = {}) {
-    return this.send({ method, params });
-  }
-}
 async function open() {
   for (let i = 0; i < 3; i++) {
-    const code = (await ask("请输入客户端上显示的 12 位连接码（输入时不显示）：", { hidden: true })).replace(/[\s-]/g, "").toUpperCase();
-    const sock = connect(addressOf(code));
-    const ok = await new Promise((r) => {
-      sock.once("connect", () => r(true));
-      sock.once("error", () => r(false));
-    });
-    if (ok) {
-      const l = new Link(sock);
-      try {
-        await l.send({ code });
-        return l;
-      } catch (e) {
-        say(e.message);
-      }
-    } else say("连不上：连接码不对、已过期，或客户端没有开着。");
+    const r = await openLink(await ask("请输入客户端上显示的 12 位连接码（输入时不显示）：", { hidden: true }));
+    if (r.link) return r.link;
+    say(r.error);
   }
   throw new Quit();
 }
@@ -136,24 +88,6 @@ async function readShare(link, method, label) {
     for (const t of ["KWS1 下面的第 1 行", "第 2 行", "第 3 行"]) rows.push(await ask(`${t}（连同行末的校验字符，输入时不显示）：`, { hidden: true }));
     return link.call(method, { text: rows.join("\n") });
   });
-}
-
-const STATUS_W = { 已删除: "已删除", 待清: "待清　", 未发现: "未发现", 已发现: "已发现" };
-function receiptText(r) {
-  return [
-    `${r.firm_name} · 恢复份额分发与删除回执`,
-    `时间：${r.at}`,
-    `托管公钥指纹：${r.fingerprint}`,
-    "",
-    "一、保管人签收",
-    ...r.holders.map((h) => `  第 ${h.share_no} 份　${h.holder}　${h.read_back ? "已读回核对" : "已写出　　"}　签收：${h.acknowledged_at ?? "未签收"}`),
-    "",
-    "二、删除情况",
-    ...r.lines.map((l) => `  ${STATUS_W[l.status] ?? l.status}　${l.where}\n  　　　　${l.note}`),
-    "",
-    r.scope,
-    "",
-  ].join("\n");
 }
 
 async function distribute(link, st) {
@@ -220,7 +154,7 @@ async function showReceipt(receipt) {
   const to = await ask("把回执存成文件：输入完整文件名（回执里没有份额内容），直接回车不存：");
   if (to) {
     try {
-      writeFileSync(to, `\uFEFF${text.replace(/\n/g, "\r\n")}`, { flag: "wx" });
+      writeFileSync(to, receiptFile(receipt), { flag: "wx" });
       say("已保存。");
     } catch {
       say("没有存成（位置不存在或已有同名文件）：请直接抄录或打印上面的内容。");
