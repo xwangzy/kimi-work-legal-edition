@@ -126,7 +126,7 @@ test("要件与证明：按案件类型列出、举证责任随我方地位、�
   assert.deepEqual([of(opp).length, of(ours).length], [4, 2]);
   assert.ok(of(opp).every((e: any) => e.burden === "them"), "对方的请求由对方举证");
   assert.ok(of(ours).every((e: any) => e.burden === "us"), "我方的付款抗辩由我方举证");
-  assert.ok(v.elements.every((e: any) => e.state === "none" && e.ai));
+  assert.ok(v.elements.every((e: any) => e.state === "none" && e.ai && e.from_list), "来源写明是清单，不说成 AI 列的");
   assert.equal(v.steps.length, 2, "只把我方要证明的列进下一步");
   assert.match(v.steps[0].how, /律师调查令/);
   const el = of(ours)[0];
@@ -163,6 +163,7 @@ test("让 AI 整理：只认给出的编号、不动律师定过的、没有依�
   v = await k.inv("analysis.arrange", { matter_id: M });
   for (const name of ["柏青禾", "欧阳明远"]) assert.equal(asked.includes(name), false);
   assert.equal(v.arranged.added, 0, "已经有要件的争点不再加");
+  assert.ok(v.elements.every((e: any) => !e.from_list), "律师或 AI 动过以后，不再算清单原样");
   assert.deepEqual([v.elements.find((e: any) => e.element_id === mine.element_id).state, v.elements.find((e: any) => e.element_id === mine.element_id).ai], ["weak", false], "律师定过的不动");
   const theirs = v.elements.filter((e: any) => e.issue_id === opp);
   assert.deepEqual(theirs.filter((e: any) => e.state === "in_hand").map((e: any) => e.evidence), [[docs[0]]], "编出来的证据编号不收");

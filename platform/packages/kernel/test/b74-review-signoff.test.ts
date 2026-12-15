@@ -131,7 +131,7 @@ test("交给谁复核：候选只有负责人与可签发成员（缺省负责�
   await assert.rejects(jia.inv("review.submit", { artifact_version_id: opinion.artifact_version_id, assignee: DING }), fault("validation", /负责人或“一起办 · 可签发”/));
   await assert.rejects(jia.inv("review.submit", { artifact_version_id: opinion.artifact_version_id, assignee: JIA }), fault("validation"));
   assert.equal(statusOf(jia, opinion.artifact_version_id), "draft");
-  const sub = await jia.inv("review.submit", { artifact_version_id: opinion.artifact_version_id, assignee: BING });
+  const sub = await jia.inv("review.submit", { artifact_version_id: opinion.artifact_version_id, assignee: BING, note: "  重点看  第三条 " });
   assert.deepEqual([sub.status, sub.assignee], ["pending_review", BING]);
   assert.match(sub.lawyer_note, /^已交给.+复核/);
   const ev = jia.kernel.db.get<{ kind: string; author_id: string; assignee_id: string; signature: string }>(`SELECT kind, author_id, assignee_id, signature FROM artifact_review_events WHERE artifact_version_id = ?`, [opinion.artifact_version_id])!;
@@ -140,6 +140,8 @@ test("交给谁复核：候选只有负责人与可签发成员（缺省负责�
   // 一个同步周期（甲先发，其余收）
   await cycle([jia, yi, bing, ding]);
   for (const k of [yi, bing, ding]) assert.equal(statusOf(k, opinion.artifact_version_id), "pending_review", "三台都收敛到待复核");
+  assert.equal((await flowOf(bing, opinion.artifact_version_id)).submit_note, "重点看 第三条", "附言随事件到对方电脑");
+  assert.equal((await flowOf(yi, opinion.artifact_version_id)).default_assignee, BING, "负责人自己送签发时缺省交给别人");
   // 丙：等你复核（事项待办 + 首页“待你复核”）
   const todosB = await bing.inv("todos.list", { matter_id: M });
   const mine = todosB.derived.filter((t: any) => t.kind === "to_sign" && t.artifact_version_id === opinion.artifact_version_id);

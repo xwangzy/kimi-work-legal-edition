@@ -68,7 +68,7 @@ kwl:
 |---|---|---|
 | materials.list | 找起诉状、对方证据与我方材料 | 无 |
 | materials.read_excerpt | 读起诉状与证据原文 | parse_version_id，区间 |
-| issues.submit | 把对方的请求与事实主张逐项列给律师定 | doc_kind，opponent[{claim, document_version_id, quote, advice, own_act, proved_by_our_documents}]，procedural_hints |
+| issues.submit | 把对方的请求与事实主张逐项列给律师定 | doc_kind，opponent[{claim, document_version_id, quote, advice, own_act, proved_by_our_documents}]，ours[{point, reason, evidence}]，procedural_hints |
 | issues.get | 成文前读律师定的回应方式 | 无 |
 | facts.list | 事实（含律师确认状态） | 无 |
 | facts.submit | 把材料载明、事实表里还没有的关键事实提交为待确认事实，供律师在论点卡上一并确认 | facts[{statement, quote, document_version_id, occurred_on, amount_yuan}] |

@@ -179,3 +179,4 @@
 .rm-head .rm-head-text { flex: 1 1 340px; }
 .rm-head .page-head-actions { flex: none; flex-wrap: wrap; }
 .rm-head .page-head-actions > button { white-space: nowrap; }
+.so-send-note { width: 220px; }

@@ -1409,7 +1409,7 @@ export const membersApi = (d: MembersDeps) => {
       roleAck.delete(snap.id);
       attentionCache = null;
       d.audit("member.join_check_locked", "device", snap.device_id);
-      throw new DomainError(FaultCode.checkCodeLocked, cloudLocked ? CHECK_LOCKED_TEXT : `核对码连续三次不一致，这份申请已自动拒绝。请告诉本所${riskWho()}，并请对方在那台电脑上重新申请。`, 409, { reason: "check_code_locked" });
+      throw new DomainError(FaultCode.checkCodeLocked, cloudLocked && d.riskNames?.() ? CHECK_LOCKED_TEXT : `核对码连续三次不一致，这份申请已自动拒绝。请告诉本所${riskWho()}，并请对方在那台电脑上重新申请。`, 409, { reason: "check_code_locked" });
     }
     throw new DomainError("conflict", `核对码不一致：不要批准。请让对方重新念一遍；仍不一致请点〔拒绝〕，并告诉本所${riskWho()}。`, 409, { reason: "check_code_mismatch", mismatches: n, left: CHECK_CODE_MAX_MISMATCHES - n });
   };

@@ -395,6 +395,8 @@ export interface ElementRow {
   /** 缺什么 / 为什么不用证明 */
   gap: string | null;
   ai: boolean;
+  /** 按案件类型的清单列出来、还没有人或 AI 动过 */
+  from_list: boolean;
 }
 export function listElements(d: FlowDeps, matterId: string): ElementRow[] {
   const docs = new Set(d.db.all<{ id: string }>(`SELECT document_version_id AS id FROM document_versions WHERE matter_id = ? AND quarantined_at IS NULL`, [matterId]).map((x) => x.id));
@@ -406,12 +408,12 @@ export function listElements(d: FlowDeps, matterId: string): ElementRow[] {
       const b = r.body;
       // 证据材料被移走了：不再算有证据
       const evidence = (b.evidence as string[]).filter((x) => docs.has(x));
-      m.set(r.subject_id, { element_id: r.subject_id, issue_id: b.issue_id, order: b.order, text: b.text, burden: b.burden, burden_note: b.burden_note ?? null, basis: b.basis ?? null, usual: b.usual ?? null, evidence, state: evidence.length === 0 && b.evidence.length > 0 && b.state !== "exempt" ? "none" : b.state, gap: b.gap ?? null, ai: b.ai === true });
+      m.set(r.subject_id, { element_id: r.subject_id, issue_id: b.issue_id, order: b.order, text: b.text, burden: b.burden, burden_note: b.burden_note ?? null, basis: b.basis ?? null, usual: b.usual ?? null, evidence, state: evidence.length === 0 && b.evidence.length > 0 && b.state !== "exempt" ? "none" : b.state, gap: b.gap ?? null, ai: b.ai === true, from_list: b.from_list === true });
     }
   }
   return [...m.values()].filter((e) => issues.has(e.issue_id)).sort((a, b) => issues.get(a.issue_id)! - issues.get(b.issue_id)! || a.order - b.order);
 }
-export function setElement(d: FlowDeps, who: Actor, p: Record<string, any>, ai = false): string {
+export function setElement(d: FlowDeps, who: Actor, p: Record<string, any>, ai = false, fromList = false): string {
   const all = listElements(d, who.matterId);
   const cur = p.element_id ? all.find((e) => e.element_id === p.element_id) : undefined;
   if (p.element_id && !cur) throw new DomainError("not_found", "这条要件已经删掉了", 404);
@@ -429,7 +431,7 @@ export function setElement(d: FlowDeps, who: Actor, p: Record<string, any>, ai =
   const gap = has("gap") ? orNull(p.gap, 500) : (cur?.gap ?? null);
   if (state === "exempt" && !gap) throw validation("不用证明的，写一句为什么（对方自认、生效裁判确认、众所周知等）", { reason: "why_exempt" });
   const id = cur?.element_id ?? newId("workItem");
-  const body = { issue_id: issueId, order: cur?.order ?? Math.max(0, ...all.filter((e) => e.issue_id === issueId).map((e) => e.order)) + 1, text, burden: pick(p.burden, BURDENS, cur?.burden ?? "unset"), burden_note: has("burden_note") ? orNull(p.burden_note, 300) : (cur?.burden_note ?? null), basis: has("basis") ? orNull(p.basis, 300) : (cur?.basis ?? null), usual: has("usual") ? orNull(p.usual, 300) : (cur?.usual ?? null), evidence, state, gap, ai };
+  const body = { issue_id: issueId, order: cur?.order ?? Math.max(0, ...all.filter((e) => e.issue_id === issueId).map((e) => e.order)) + 1, text, burden: pick(p.burden, BURDENS, cur?.burden ?? "unset"), burden_note: has("burden_note") ? orNull(p.burden_note, 300) : (cur?.burden_note ?? null), basis: has("basis") ? orNull(p.basis, 300) : (cur?.basis ?? null), usual: has("usual") ? orNull(p.usual, 300) : (cur?.usual ?? null), evidence, state, gap, ai, ...(fromList ? { from_list: true } : {}) };
   writeRecord(d, { matterId: who.matterId, kind: "element.set", subjectId: id, author: who.userId, body });
   return id;
 }
@@ -461,7 +463,7 @@ export function seedElements(d: FlowDeps, who: Actor, caseType: CaseType | null,
       continue;
     }
     for (const e of c.elements) {
-      setElement(d, who, { issue_id: i.issue_id, text: e.text, burden: burdenSide(e.burden, i, employerIsUs), burden_note: e.burden === "employer" ? "依规定由用人单位举证" : null, basis: e.basis, usual: e.usual }, true);
+      setElement(d, who, { issue_id: i.issue_id, text: e.text, burden: burdenSide(e.burden, i, employerIsUs), burden_note: e.burden === "employer" ? "依规定由用人单位举证" : null, basis: e.basis, usual: e.usual }, true, true);
       added += 1;
     }
   }

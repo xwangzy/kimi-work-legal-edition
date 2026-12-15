@@ -516,13 +516,13 @@
     },
     {
       "name": "issues.submit",
-      "version": "1",
+      "version": "2",
       "sideEffect": "write_draft",
       "resource": "matter_work",
       "purposes": [
         "legal_analysis"
       ],
-      "schemaHash": "d9959c9f4f3bd1568e41d7c85c9aadcc6f210eb64983e079fdb6b37a6617da0d"
+      "schemaHash": "dc47068289265f7e53e3599278b1530baa447bdbcd71bed22a08faf28aabd1ec"
     },
     {
       "name": "issues.get",

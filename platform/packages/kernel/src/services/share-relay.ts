@@ -817,6 +817,7 @@ export class ShareRelaySync {
     const digest = this.chainDigest(rows);
     if (!force && this.kv(`chain:${mid}`) === digest) return "unchanged";
     let rejected = 0;
+    let established = true;
     try {
       // 每次至多 500 行、约 1.5 MiB；按逻辑时钟排好分批（exportEventRows 已按 lamport 排序）
       for (let i = 0; i < rows.length; ) {
@@ -827,6 +828,7 @@ export class ShareRelaySync {
           batch.push(rows[i++]!);
         }
         const { json } = await this.call({ step: "chain", matter_id: mid, rows: batch });
+        established = json?.established !== false;
         // 核不过的行中继逐行丢弃：记条数，不整批重试
         if (Array.isArray(json?.rejected) && json.rejected.length > 0) rejected += json.rejected.length;
       }
@@ -837,6 +839,11 @@ export class ShareRelaySync {
       return { error: code };
     }
     if (rejected > 0) slog.event("KERNEL_RELAY_CHAIN_REJECTED", { count: rejected });
+    // 整条交完中继仍说没立起来：不当作交成，下次照旧重交
+    if (!established) {
+      this.setKv(`chainerr:${mid}`, JSON.stringify({ at: this.iso(), code: "chain_not_established" }));
+      return { error: "chain_not_established" };
+    }
     this.setKv(`chain:${mid}`, digest);
     this.d.db.run(`DELETE FROM relay_kv WHERE k = ?`, [`chainerr:${mid}`]);
     return "sent";

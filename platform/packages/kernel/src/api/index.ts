@@ -3412,7 +3412,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (isTeamMatter(db, art.matter_id)) {
         const assignee = reviewAssignee(art.matter_id, p?.assignee, id);
         db.tx(() => {
-          writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "submit", author: id.userId, assignee });
+          writeReviewEvent(chainDeps(id), { matterId: art.matter_id, artifactVersionId: art.artifact_version_id, sha256: art.sha256, kind: "submit", author: id.userId, assignee, note: typeof p?.note === "string" ? p.note : null });
           db.run(`UPDATE artifact_versions SET status = 'pending_review' WHERE artifact_version_id = ? AND status = 'draft'`, [art.artifact_version_id]);
           reconcileArtifactStatus(chainDeps(id), art.matter_id, art.artifact_version_id);
         });
@@ -7104,7 +7104,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         [matterId],
       )
       .filter((r) => r.user_id !== "node_service" && !left.has(r.user_id))
-      .map((r) => ({ user_id: r.user_id, name: realNameOf(r.user_id, id.tenantId), role: r.matter_role, is_me: r.user_id === id.userId }));
+      .map((r) => ({ user_id: r.user_id, name: realNameOf(r.user_id, id.tenantId), role: r.matter_role, is_me: r.user_id === id.userId }))
+      // 缺省交给别人签：起草的人自己签，等于没有第二双眼睛
+      .sort((a, b) => Number(a.is_me) - Number(b.is_me));
   }
 
   /** 第 74 批（D-327）：复核页的团队复核进度（个人事项 null）。 */
@@ -7123,6 +7125,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       default_assignee: cands[0]?.user_id ?? null,
       submitted_by: who(f.submitted_by),
       submitted_at: f.submitted_at,
+      submit_note: f.submit_note,
       assignee: who(f.assignee_id),
       approved_by: who(f.approved_by),
       approved_at: f.approved_at,

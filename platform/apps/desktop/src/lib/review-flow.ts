@@ -29,6 +29,8 @@ export interface ReviewFlowView {
   approved_at: string | null;
   returned_by: FlowPerson | null;
   returned_at: string | null;
+  /** 送签发时写的一句话（旧内核没有） */
+  submit_note?: string | null;
   return_note: string | null;
   withdrawn_by: FlowPerson | null;
   sent_by: FlowPerson | null;

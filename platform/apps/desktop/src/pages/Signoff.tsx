@@ -32,6 +32,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [sendNote, setSendNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
@@ -196,7 +197,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
       }
     })();
   const submit = (): void => void act("submit", async () => {
-    await api.submitReview(artifactId, flow ? to : undefined);
+    await api.submitReview(artifactId, flow ? to : undefined, sendNote.trim() || undefined);
     notifyDataChanged();
   });
 
@@ -431,6 +432,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
         {flow?.submitted_by && pending && (
           <p className="cw-lead">
             {personName(flow.submitted_by)} {fmtWhen(flow.submitted_at ?? "")} 送来{flow.assignee ? `，请${personName(flow.assignee)}签发` : ""}。
+            {flow.submit_note ? `附言：${flow.submit_note}` : ""}
           </p>
         )}
         {!live && flash}
@@ -610,6 +612,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
             {draft && flow && !byMe && !viewOnly && (
               <span className="rv-submit-group">
                 <Select aria-label="送给谁签发" className="rv-assignee" value={to ?? ""} placeholder="送给谁签发" disabled={!!busy || flow.candidates.length === 0} options={reviewerOptions(flow.candidates)} onChange={setAssignee} />
+                <input type="text" className="so-send-note" aria-label="给签发人附一句话（可不写）" placeholder="附一句话（可不写）" maxLength={RETURN_NOTE_MAX} value={sendNote} disabled={!!busy} onChange={(e) => setSendNote(e.target.value)} />
                 <button type="button" className="btn-primary" disabled={!!busy || !to} onClick={submit}>
                   <BusyLabel busy={busy === "submit"} busyText="正在送出…">
                     送签发

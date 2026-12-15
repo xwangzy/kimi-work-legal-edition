@@ -71,6 +71,10 @@ test("助手列对方主张：引文核原句、建议两条排除规则、重�
   assert.equal(r.notes.filter((n: string) => n.includes("不给建议")).length, 2);
   assert.equal(r.notes.filter((n: string) => n.includes("找不到原句")).length, 1);
   await agent.call("issues.submit", { ...input, doc_kind: "答辩状" });
+  // 我方可以打的点：依据核原句；主打、备用由律师选，没选的不写进文书
+  const o = await agent.call("issues.submit", { ...input, ours: [{ point: "付款条件未成就", reason: "验收没做", evidence: [{ document_version_id: DOC, quote: "被告于2025年4月签收全部设备" }] }, { point: "部分货物已退回", evidence: [{ document_version_id: DOC, quote: "原文没有这句" }] }, { point: "付款条件未成就" }] });
+  assert.deepEqual(o.our_points.map((x: any) => [x.text, x.status]), [["付款条件未成就", "律师未定，不要写进文书"], ["部分货物已退回", "律师未定，不要写进文书"]]);
+  assert.equal(o.notes.filter((n: string) => n.includes("我方第 2 点")).length, 1);
   const v = await k.inv("issues.list", { matter_id: M });
   const opp = v.issues.filter((i: any) => i.type === "opponent");
   assert.equal(opp.length, 3);

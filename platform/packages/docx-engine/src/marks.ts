@@ -11,6 +11,7 @@ import { escapeXml, findElement, unescapeXml } from "./textmap.ts";
 
 export const INTERNAL_MARK = "AI 辅助 · 内部稿";
 /** 标识日志上线前的对外版末页那一行（06 §11）。 */
+export const EXTERNAL_CREATOR = "由 AI 辅助生成";
 export const EXTERNAL_VISIBLE_MARK = "本文件含人工智能生成内容";
 const PRODUCER = "Kimi Work Legal（中软）";
 const PROP_AIGC = "AIGC";
@@ -287,6 +288,9 @@ export function markExternal(filename: string, bytes: Buffer, i: AigcInfo & { vi
   const files = readZipEntries(bytes);
   setCustomProp(files, PROP_AIGC, aigcRecord(i));
   setCustomProp(files, PROP_BASE, null);
+  // 作者栏只留方案定的这一句（06 §5.7）：“须经律师复核”是写给所内看的
+  const core = files.get("docProps/core.xml");
+  if (core) files.set("docProps/core.xml", Buffer.from(core.toString("utf8").replace(/<dc:creator>[\s\S]*?<\/dc:creator>/, `<dc:creator>${EXTERNAL_CREATOR}</dc:creator>`), "utf8"));
   if (ext === "docx" && i.visibleNote) {
     const xml = files.get("word/document.xml")!.toString("utf8");
     const p = `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:color w:val="7F7F7F"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">${escapeXml(EXTERNAL_VISIBLE_MARK)}</w:t></w:r></w:p>`;

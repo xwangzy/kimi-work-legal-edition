@@ -289,6 +289,8 @@ export interface ReviewFlow {
   status: "draft" | "pending_review" | "approved" | "issued" | null;
   submitted_by: string | null;
   submitted_at: string | null;
+  /** 送签发时写的一句话 */
+  submit_note: string | null;
   assignee_id: string | null;
   approved_by: string | null;
   approved_at: string | null;
@@ -324,7 +326,7 @@ const cmp = (a: Item, b: Item) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ??
 export function deriveReviewFlow(deps: FlowDeps, art: { artifact_version_id: string; matter_id: string; sha256: string }): ReviewFlow {
   const { db } = deps;
   const view = hasChain(db, art.matter_id) ? chainView(deps, art.matter_id) : null;
-  const out: ReviewFlow = { status: null, submitted_by: null, submitted_at: null, assignee_id: null, approved_by: null, approved_at: null, returned_by: null, returned_at: null, return_note: null, withdrawn_by: null, sent_by: null, sent_at: null, invalid: [], pending: 0, any: false, max_seq: 0 };
+  const out: ReviewFlow = { status: null, submitted_by: null, submitted_at: null, submit_note: null, assignee_id: null, approved_by: null, approved_at: null, returned_by: null, returned_at: null, return_note: null, withdrawn_by: null, sent_by: null, sent_at: null, invalid: [], pending: 0, any: false, max_seq: 0 };
   /** 等链事件到齐的记录的序号（下一条序号要避开它们）。 */
   const pendingSeqs: number[] = [];
   const items: Item[] = [];
@@ -442,6 +444,7 @@ export function deriveReviewFlow(deps: FlowDeps, art: { artifact_version_id: str
   if (last) {
     out.submitted_by = last.author;
     out.submitted_at = last.at;
+    out.submit_note = last.note ?? null;
     out.assignee_id = last.assignee ?? null;
     for (const a of win) if (a.kind === "assign") out.assignee_id = a.assignee ?? out.assignee_id;
   }

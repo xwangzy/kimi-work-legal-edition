@@ -84,6 +84,7 @@ test("Word 内部稿标识：页眉一行、隐式记录、基准编号；正文
   assert.equal(readBaseline(e), null);
   assert.match(readAigc(e)!, /某某律师事务所/);
   assert.equal(texts(e).at(-1), EXTERNAL_VISIBLE_MARK);
+  assert.match(readZipEntries(e).get("docProps/core.xml")!.toString("utf8"), /<dc:creator>由 AI 辅助生成<\/dc:creator>/);
 });
 
 test("Excel 内部稿标识：首行插入，公式、冻结、筛选、打印标题跟着下移", () => {

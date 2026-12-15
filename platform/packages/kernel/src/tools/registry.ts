@@ -1190,12 +1190,12 @@ export const TOOLS: readonly ToolDef[] = [
     name: "issues.submit",
     title: "列出对方的主张与程序性事项",
     description:
-      "答辩状、仲裁答辩书、代理词、质证意见起草之前调用：把对方文书里的诉讼（仲裁）请求与事实主张逐项列出来，交律师在争点页逐项决定怎么回应（承认、否认、部分承认、不知情）。程序性事项（管辖异议、时效抗辩、反诉等）由系统按程序列全，不用你列；有需要律师留意的（例如合同里有仲裁条款、最后一次付款距起诉已满三年）写进 procedural_hints。" +
+      "答辩状、仲裁答辩书、代理词、质证意见起草之前调用：把对方文书里的诉讼（仲裁）请求与事实主张逐项列出来，交律师在争点页逐项决定怎么回应（承认、否认、部分承认、不知情）。程序性事项（管辖异议、时效抗辩、反诉等）由系统按程序列全，不用你列；有需要律师留意的（例如合同里有仲裁条款、最后一次付款距起诉已满三年）写进 procedural_hints。我方可以打的点写进 ours：一条一句话的抗辩理由，reason 写为什么站得住，evidence 写所依据的材料与原句；主打还是备用由律师选。" +
       "每一项写一句独立、完整的主张，不要把几个事实并成一项；quote 逐字抄对方文书原句。你可以在 advice 里建议“deny 否认”或“unknown 不知情”，不要建议承认——应当承认的事实不写 advice，由律师定。对方主张的是我方自己做过的事（签订、收货、付款、发函）时 own_act 写 true；我方提交的书证能证实这一事实时 proved_by_our_documents 写 true：这两种情形系统不显示相应建议。" +
       "同一主张不会重复列，再次调用只补新的。返回每项的序号 no 与律师目前的决定；律师还没定的也可以先起草，那几段系统会留空。",
     sideEffect: "write_draft",
     resource: "matter_work",
-    version: "1",
+    version: "2",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1218,6 +1218,24 @@ export const TOOLS: readonly ToolDef[] = [
               reason: { type: "string" },
               own_act: { type: "boolean" },
               proved_by_our_documents: { type: "boolean" },
+              evidence: {
+                type: "array",
+                maxItems: 12,
+                items: { type: "object", additionalProperties: false, properties: { document_version_id: { type: "string" }, quote: { type: "string" }, note: { type: "string" } } },
+              },
+            },
+          },
+        },
+        ours: {
+          type: "array",
+          maxItems: 30,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["point"],
+            properties: {
+              point: { type: "string" },
+              reason: { type: "string" },
               evidence: {
                 type: "array",
                 maxItems: 12,

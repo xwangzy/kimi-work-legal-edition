@@ -56,6 +56,7 @@ export const procDef = (track: string | null, key: string | null): ProcDef | nul
 export interface SubmitInput {
   doc_kind?: unknown;
   opponent?: unknown;
+  ours?: unknown;
   procedural_hints?: unknown;
 }
 
@@ -95,6 +96,15 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
   const seen = new Map(cur.map((i) => [norm(i.text), i]));
   let next = cur.reduce((m, i) => Math.max(m, i.order), 0);
   const real = (t: string): string => deps.restore(at.matterId, t);
+  /** 依据只认本事项的材料；摘句在原文里对不上的留空 */
+  const evidenceOf = (v: unknown): { document_version_id: string | null; quote: string | null; note: string | null }[] =>
+    (Array.isArray(v) ? (v as Record<string, unknown>[]) : []).slice(0, 12).flatMap((e) => {
+      const id = s(e.document_version_id, 80) || null;
+      const t = id ? deps.materialText(at.matterId, id) : null;
+      if (id && t === null) return [];
+      const q = real(s(e.quote, 600)) || null;
+      return [{ document_version_id: id, quote: q && t !== null && !norm(t).includes(norm(q)) ? null : q, note: real(s(e.note, 600)) || null }];
+    });
   list.forEach((x, k) => {
     const text = real(s(x.claim, 2000));
     if (!text) throw new DomainError("validation", `第 ${k + 1} 项缺少 claim`, 422);
@@ -107,13 +117,7 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
       notes.push(`第 ${k + 1} 项的 quote 在对方文书里找不到原句，没有保存`);
       quote = null;
     }
-    const evidence = (Array.isArray(x.evidence) ? (x.evidence as Record<string, unknown>[]) : []).slice(0, 12).flatMap((e) => {
-      const id = s(e.document_version_id, 80) || null;
-      const t = id ? deps.materialText(at.matterId, id) : null;
-      if (id && t === null) return [];
-      const q = real(s(e.quote, 600)) || null;
-      return [{ document_version_id: id, quote: q && t !== null && !norm(t).includes(norm(q)) ? null : q, note: real(s(e.note, 600)) || null }];
-    });
+    const evidence = evidenceOf(x.evidence);
     // 建议的两条排除规则：由标记决定去留，助手写了也不显示
     let advice: "deny" | "unknown" | null = x.advice === "deny" ? "deny" : x.advice === "unknown" ? "unknown" : null;
     if (advice === "unknown" && x.own_act === true) advice = null;
@@ -122,6 +126,18 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
     const order = ++next;
     writeRecord(deps, { matterId: at.matterId, kind: "issue.set", subjectId: newId("workItem"), author: at.userId, body: { type: "opponent", order, text, quote, document_version_id: doc, reason: real(s(x.reason, 1000)) || null, advice, evidence, track, ai: true } });
     seen.set(norm(text), { order } as IssueView);
+  });
+  const mine = listIssues(deps, at.matterId).filter((i) => i.type === "ours");
+  const had = new Set(mine.map((i) => norm(i.text)));
+  let nth = mine.reduce((m, i) => Math.max(m, i.order), 0);
+  (Array.isArray(input.ours) ? (input.ours as Record<string, unknown>[]) : []).slice(0, 30).forEach((x, k) => {
+    const text = real(s(x.point, 1000));
+    if (!text || had.has(norm(text))) return;
+    had.add(norm(text));
+    const asked = Array.isArray(x.evidence) ? x.evidence.length : 0;
+    const evidence = evidenceOf(x.evidence);
+    if (evidence.length < asked || evidence.some((e) => e.document_version_id && !e.quote)) notes.push(`我方第 ${k + 1} 点有依据对不上材料原句，标给律师核对`);
+    writeRecord(deps, { matterId: at.matterId, kind: "issue.set", subjectId: newId("workItem"), author: at.userId, body: { type: "ours", order: ++nth, text, reason: real(s(x.reason, 1000)) || null, evidence, ai: true } });
   });
   seedProcedural(deps, at.matterId, at.userId, track);
   const hints = Array.isArray(input.procedural_hints) ? (input.procedural_hints as Record<string, unknown>[]) : [];
@@ -143,11 +159,12 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
 const STATUS: Readonly<Record<string, string>> = { admit: "承认", deny: "否认", partial: "部分承认", unknown: "不知情，由对方举证", undecided: "律师未定" };
 
 /** 给助手读的清单（issues.get）。 */
-export function forAgent(deps: FlowDeps, matterId: string): { opponent: { no: number; text: string; edited?: boolean; status: string; scope?: string; reason?: string }[]; procedural: { key: string; title: string; status: string; reason?: string }[]; court_focus: string[] } {
+export function forAgent(deps: FlowDeps, matterId: string): { opponent: { no: number; text: string; edited?: boolean; status: string; scope?: string; reason?: string }[]; procedural: { key: string; title: string; status: string; reason?: string }[]; our_points: { text: string; status: string; reason?: string }[]; court_focus: string[] } {
   const all = listIssues(deps, matterId);
   return {
     opponent: all.filter((i) => i.type === "opponent").map((i) => ({ no: i.order, text: i.text, ...(i.ai ? {} : { edited: true }), status: STATUS[i.choice] ?? i.choice, ...(i.scope ? { scope: i.scope } : {}), ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
     procedural: all.filter((i) => i.type === "procedural").map((i) => ({ key: i.proc_key ?? "", title: i.text, status: { raise: "提出", waive: "不提", later: "这份文书里不提，开庭前再定", undecided: "律师未定" }[i.choice] ?? i.choice, ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
+    our_points: all.filter((i) => i.type === "ours").map((i) => ({ text: i.text, status: { lead: "主打", backup: "备用", drop: "不打，不要写进文书" }[i.choice] ?? "律师未定，不要写进文书", ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
     court_focus: all.filter((i) => i.type === "court").map((i) => i.text),
   };
 }
