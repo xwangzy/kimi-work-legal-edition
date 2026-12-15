@@ -90,14 +90,21 @@ export function requireActiveMatter(db: KernelDb, matterId: string): void {
   }
 }
 
-export async function closeMatter(d: LifecycleDeps, matterId: string, retentionYears?: unknown): Promise<{ lifecycle: ReturnType<typeof lifecycleOf>; agent_data_purged: boolean }> {
+export async function closeMatter(d: LifecycleDeps, matterId: string, retentionYears?: unknown, firmDays: number | null = null): Promise<{ lifecycle: ReturnType<typeof lifecycleOf>; agent_data_purged: boolean }> {
   const r = row(d.db, matterId);
   if (r.lifecycle !== "active") throw new DomainError("conflict", "事项不在进行中，无法结案", 409);
   if (d.db.get<{ n: number }>(OPEN_RUN, [matterId])!.n > 0) throw new DomainError("conflict", "事项还有进行中的任务：请等它们结束或取消后再结案", 409);
   const years = retentionYears === undefined ? RETENTION_YEARS.default : Number(retentionYears);
   if (!Number.isInteger(years) || years < RETENTION_YEARS.min || years > RETENTION_YEARS.max) throw new DomainError("validation", `保留期须为 ${RETENTION_YEARS.min}–${RETENTION_YEARS.max} 年`, 422);
   const now = new Date().toISOString();
-  d.db.run(`UPDATE matters SET lifecycle = 'closed', closed_at = ?, retention_until = ? WHERE matter_id = ? AND lifecycle = 'active'`, [now, addYears(now, years), matterId]);
+  // V55 G1a：本所定了保留期的团队事项，没选就按本所的；负责人只能选更长的。重新打开过再结案的，也不能比上一次定的更早到期
+  const floor = d.db.get<{ u: string }>(`SELECT floor_until AS u FROM matter_retention_floor WHERE matter_id = ?`, [matterId])?.u ?? null;
+  const firmUntil = firmDays === null ? null : new Date(Date.parse(now) + firmDays * 86_400_000).toISOString();
+  let until = retentionYears === undefined && firmUntil ? firmUntil : addYears(now, years);
+  if (firmUntil && until < firmUntil) throw new DomainError("validation", `本所规定团队事项结案后至少保留 ${firmDays} 天：只能选更长的`, 422, { reason: "retention_below_firm", firm_days: firmDays });
+  if (firmUntil && floor && until < floor) until = floor;
+  d.db.run(`UPDATE matters SET lifecycle = 'closed', closed_at = ?, retention_until = ? WHERE matter_id = ? AND lifecycle = 'active'`, [now, until, matterId]);
+  if (firmUntil) d.db.run(`INSERT INTO matter_retention_floor (matter_id, floor_until) VALUES (?,?) ON CONFLICT(matter_id) DO UPDATE SET floor_until = MAX(floor_until, excluded.floor_until)`, [matterId, until]);
   // 结案后不再有 Agent 工作：本机的会话、工作区与材料快照一并清理（交付件已登记为成果，不受影响）；
   // 宿主忙（例如尚有收尾中的会话）时不阻断结案，由启动与同步后的清扫补做（kernel index purgeLocalAgentData）
   let purged = true;
@@ -318,7 +325,7 @@ export async function purgeMatter(
     d.db.run(`DELETE FROM artifact_review_events WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_review_state WHERE matter_id = ?`, [matterId]);
     // V55：意见、争点、期限、签发确认等事项记录；本机的编辑工作副本、段落键缓存、按节停留时长
-    for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views"]) d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
+    for (const t of ["work_records", "doc_drafts", "doc_block_keys", "section_views", "short_tasks", "word_imports", "held_artifacts"]) d.db.run(`DELETE FROM ${t} WHERE matter_id = ?`, [matterId]);
     d.db.run(`DELETE FROM artifact_payloads WHERE artifact_version_id IN (SELECT artifact_version_id FROM artifact_versions WHERE matter_id = ?)`, [matterId]);
     // 签名业务行（运行事件、去向记录）里的内容：登记删除清单后清除（链复核按清单报告“已清除”，清单摘要进签名的删除审计事件）；
     // 去向记录保留目的地、时间、结果、字数与代号计数，去掉备注（检索原文、URL、裁决）与材料文件名

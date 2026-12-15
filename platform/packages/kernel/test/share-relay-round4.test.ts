@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
+import { folderExport, folderImport } from "./directory-helper.ts";
 
 const FIRM = "r4-firm";
 const TID = `ten_${FIRM}`;
@@ -70,10 +71,10 @@ test("S11B-34：成员之间经共享文件夹互相同步过一轮后开启中�
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob") });
   await imp(kA, m, "A自己写的.txt", "A 写的材料");
   const share = mkdtempSync(join(tmpdir(), "kwl-r4-echo-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: m });
-  await kB.inv("sync.import", { share_dir: share });
-  await kB.inv("sync.export", { share_dir: share, matter_id: m });
-  await kA.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m });
+  await folderImport(kB, { share_dir: share });
+  await folderExport(kB, { share_dir: share, matter_id: m });
+  await folderImport(kA, { share_dir: share });
   assert.deepEqual(kA.kernel.db.all(`SELECT t FROM relay_imported WHERE matter_id = ?`, [m]), [], "回声送回的本机自己的行不记为收到");
   await kA.inv("relay.sync");
   assert.equal(entries().filter((e) => e.mid === m).reduce((n, e) => n + e.blobs.length, 0), 1, "负责人第一次中继导出引用本机写的那份材料");
@@ -90,8 +91,8 @@ test("S11B-35：控制成员是共同负责人（文件夹时代事项、他先�
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob"), matter_role: "owner" });
   await imp(kA, m, "A的材料.txt", "A 的材料");
   const share = mkdtempSync(join(tmpdir(), "kwl-r4-co-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: m });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m });
+  await folderImport(kB, { share_dir: share });
   await kB.inv("relay.sync");
   await kA.inv("relay.sync");
   assert.equal(cloud.relay.server.tenant(TID)!.controller(m), usr("bob"));
@@ -184,11 +185,11 @@ test("S11B-38：稳态下非负责人的段（中继与共享文件夹）不产�
     assert.deepEqual([conf(kA), conf(kC)], [0, 0]);
   }
   const share = mkdtempSync(join(tmpdir(), "kwl-r4-warn-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: m });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m });
+  await folderImport(kB, { share_dir: share });
   await imp(kB, m, "B经文件夹.txt", "F");
-  await kB.inv("sync.export", { share_dir: share, matter_id: m });
-  const r = await kA.inv("sync.import", { share_dir: share });
+  await folderExport(kB, { share_dir: share, matter_id: m });
+  const r = await folderImport(kA, { share_dir: share });
   assert.equal((r.originConflicts as string[]).filter((x) => x.startsWith("member_row_rejected")).length, 0);
 });
 
@@ -197,8 +198,8 @@ test("S11B-39①：升级前经共享文件夹收到、没有“收到过”记�
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob"), matter_role: "owner" });
   await imp(kA, m, "A写的.txt", "A 写的材料");
   const share = mkdtempSync(join(tmpdir(), "kwl-r4-old-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: m });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m });
+  await folderImport(kB, { share_dir: share });
   // 模拟升级前的数据目录：摄取时没有记下“收到过”
   kB.kernel.db.run(`DELETE FROM relay_imported WHERE matter_id = ?`, [m]);
   await kA.inv("relay.sync");
@@ -211,19 +212,19 @@ test("第四轮反向对照 R32：同段里先出现“共同负责人加的人�
   const m = await newMatter("同段重试");
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("carol"), matter_role: "owner" });
   const s1 = mkdtempSync(join(tmpdir(), "kwl-r4-fix1-"));
-  await kA.inv("sync.export", { share_dir: s1, matter_id: m });
-  await kC.inv("sync.import", { share_dir: s1 });
+  await folderExport(kA, { share_dir: s1, matter_id: m });
+  await folderImport(kC, { share_dir: s1 });
   await kC.inv("matters.members.add", { matter_id: m, user_id: usr("dave") });
-  await kC.inv("sync.export", { share_dir: s1, matter_id: m });
-  await kA.inv("sync.import", { share_dir: s1 });
+  await folderExport(kC, { share_dir: s1, matter_id: m });
+  await folderImport(kA, { share_dir: s1 });
   // A 重新加一次 carol（刷新）：carol 的成员行序号变得比 dave 的大
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("carol"), matter_role: "owner" });
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob") });
   const lam = (u: string) => kA.kernel.db.get<{ l: number }>(`SELECT row_lamport AS l FROM matter_members WHERE matter_id = ? AND user_id = ?`, [m, usr(u)])!.l;
   assert.ok(lam("carol") > lam("dave"), "前提：carol 的行序号大于 dave 的");
   const s2 = mkdtempSync(join(tmpdir(), "kwl-r4-fix2-"));
-  await kA.inv("sync.export", { share_dir: s2, matter_id: m });
-  await kB.inv("sync.import", { share_dir: s2 });
+  await folderExport(kA, { share_dir: s2, matter_id: m });
+  await folderImport(kB, { share_dir: s2 });
   const got = kB.kernel.db.all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? ORDER BY user_id`, [m]).map((r) => r.user_id);
   assert.deepEqual(got, [usr("bob"), usr("carol"), usr("dave"), usr("test-lawyer")]);
 });
@@ -234,14 +235,14 @@ test("第四轮反向对照 R34（第 12 批）：成员行没有作者签名不
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob") });
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("dave") });
   const s1 = mkdtempSync(join(tmpdir(), "kwl-r4-old1-"));
-  await kA.inv("sync.export", { share_dir: s1, matter_id: m });
-  await kB.inv("sync.import", { share_dir: s1 });
+  await folderExport(kA, { share_dir: s1, matter_id: m });
+  await folderImport(kB, { share_dir: s1 });
   // 模拟旧版客户端：转发的成员行不带作者签名
   kB.kernel.db.run(`UPDATE matter_members SET author_sig = NULL, author_cert = NULL WHERE matter_id = ? AND author_device != ?`, [m, `dev_${FIRM}_bob`]);
   await imp(kB, m, "B写.txt", "B");
   const s2 = mkdtempSync(join(tmpdir(), "kwl-r4-old2-"));
-  await kB.inv("sync.export", { share_dir: s2, matter_id: m });
-  await kD.inv("sync.import", { share_dir: s2 });
+  await folderExport(kB, { share_dir: s2, matter_id: m });
+  await folderImport(kD, { share_dir: s2 });
   assert.ok(kD.kernel.db.get(`SELECT 1 AS x FROM matter_keys WHERE matter_id = ? AND wrapped_for = ?`, [m, `dev_${FIRM}_dave`]), "从同事的段按链引导、持钥");
   assert.deepEqual(await docs(kD, m), ["B写.txt"]);
 });

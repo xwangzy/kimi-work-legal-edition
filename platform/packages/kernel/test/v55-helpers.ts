@@ -15,15 +15,15 @@ export async function newMatter(k: Pick<TestKernel, "inv">, extra: Record<string
   return (await k.inv("matters.create", { title: "买卖合同纠纷（虚构）", stance: "被告", basis: FULL_BASIS, basis_source: "engagement_terms", basis_ref: "委托代理合同 第 9 条", ...extra })).matter.matter_id;
 }
 
-export function putArtifact(k: { kernel: any }, matterId: string, bytes: Buffer, o: { tenant: string; user: string; filename?: string; kind?: string; lineage?: string | null; manifest?: unknown }): string {
+export function putArtifact(k: { kernel: any }, matterId: string, bytes: Buffer, o: { tenant: string; user: string; filename?: string; kind?: string; lineage?: string | null; manifest?: unknown; baseline?: string }): string {
   const id = newId("artifactVersion");
   const put = k.kernel.blobs.put(bytes, matterId);
   const kind = o.kind ?? "agent_report";
   const v = k.kernel.db.get(`SELECT COALESCE(MAX(version), 0) + 1 AS n FROM artifact_versions WHERE matter_id = ? AND kind = ?`, [matterId, kind]).n;
   k.kernel.db.run(
-    `INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, version, audience, status, filename, sha256, storage_uri, open_items, manifest, created_by, lineage)
-     VALUES (?,?,?,NULL,?,?,'internal','draft',?,?,?,'[]',?,?,?)`,
-    [id, o.tenant, matterId, kind, v, o.filename ?? "答辩状.docx", sha256Hex(bytes), put.storage_uri, JSON.stringify(o.manifest ?? { tool: "docx.memo" }), o.user, o.lineage ?? "l1"],
+    `INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, version, baseline_id, audience, status, filename, sha256, storage_uri, open_items, manifest, created_by, lineage)
+     VALUES (?,?,?,NULL,?,?,?,'internal','draft',?,?,?,'[]',?,?,?)`,
+    [id, o.tenant, matterId, kind, v, o.baseline ?? null, o.filename ?? "答辩状.docx", sha256Hex(bytes), put.storage_uri, JSON.stringify(o.manifest ?? { tool: "docx.memo" }), o.user, o.lineage ?? "l1"],
   );
   return id;
 }

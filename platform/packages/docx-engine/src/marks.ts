@@ -14,7 +14,7 @@ export const INTERNAL_MARK = "AI 辅助 · 内部稿";
 export const EXTERNAL_VISIBLE_MARK = "本文件含人工智能生成内容";
 const PRODUCER = "Kimi Work Legal（中软）";
 const PROP_AIGC = "AIGC";
-const PROP_BASE = "KwlBaseline";
+export const PROP_BASE = "KwlBaseline";
 
 export interface AigcInfo {
   /** 产出编号：成果版本编号的摘要，不含事项信息 */

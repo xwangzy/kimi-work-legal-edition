@@ -3,13 +3,13 @@
  * 读要是事项成员，写要有写权限；签发人逐条确认要能签发。审计只记编号与摘要。
  */
 import { createHash } from "node:crypto";
-import { DomainError, validation } from "@zr-legal/domain";
+import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
 import { addRequest, commitDraft, settleOwn, artOf, type ArtRow } from "./doc-page.ts";
 import { enqueueEdits, type EditRunDeps } from "./edit-run.ts";
 import { buildExternal, exportView, recordExport, type ExportDeps } from "./external-export.ts";
 import { askedOf, decideIssue, procDef, seedProcedural, setIssue, WAIVE_REASONS, type Track } from "./issues.ts";
-import { CHOICE_LABEL, listIssues } from "./matter-record.ts";
+import { activeAuthorities, activeInstructions, CHOICE_LABEL, listIssues } from "./matter-record.ts";
 import { opponentView, seedOpponent, setOpponent, type OppDeps } from "./opponent-map.ts";
 import { confirmItem, findingsOf, markCheck, signoffView } from "./signoff.ts";
 import { ISSUE_CHOICES, writeRecord } from "./work-records.ts";
@@ -76,8 +76,35 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     return { ...v, can_sign: d.canSign(a.matter_id, id), status: a.status, filename: a.filename, names: names(id, [...v.checked.map((c) => c.done?.by), ...v.confirm.map((c) => c.by)]) };
   };
 
+  const recordOut = (mid: string, id: Identity): Record<string, unknown> => {
+    const deps = d.depsOf(id);
+    const who = <T extends { author: string }>(x: T): T & { author_name: string | null } => ({ ...x, author_name: d.nameOf(x.author, id.tenantId) });
+    return { instructions: activeInstructions(deps, mid).map(who), authorities: activeAuthorities(deps, mid).map(who) };
+  };
   return {
     // ── 争点 ──
+    /** 本案指示与采用的依据：以后在这个事项里起草、修改都照做；停用后留着记录。 */
+    "matter.record": (p, id) => recordOut(matter(p, id), id),
+    "matter.instruction": (p, id) => {
+      const mid = matter(p, id);
+      d.requireMatterWriter(mid, id);
+      const deps = d.depsOf(id);
+      const old = p?.id ? activeInstructions(deps, mid).find((x) => x.id === p.id) : undefined;
+      const text = String(p?.text ?? old?.text ?? "").trim().slice(0, 1000);
+      if (!text) throw validation("请写下指示");
+      deps.db.tx(() => writeRecord(deps, { matterId: mid, kind: "instruction.set", subjectId: old?.id ?? newId("workItem"), author: id.userId, body: { text, active: p?.active !== false } }));
+      return recordOut(mid, id);
+    },
+    "matter.authority": (p, id) => {
+      const mid = matter(p, id);
+      d.requireMatterWriter(mid, id);
+      const deps = d.depsOf(id);
+      const old = p?.id ? activeAuthorities(deps, mid).find((x) => x.id === p.id) : undefined;
+      const name = String(p?.name ?? old?.name ?? "").trim().slice(0, 300);
+      if (!name) throw validation("请写明依据的名称与条号");
+      deps.db.tx(() => writeRecord(deps, { matterId: mid, kind: "authority.set", subjectId: old?.id ?? newId("workItem"), author: id.userId, body: { name, quote: p?.quote ? String(p.quote).slice(0, 4000) : (old?.quote ?? null), source: p?.source ? String(p.source).slice(0, 60) : (old?.source ?? null), active: p?.active !== false } }));
+      return recordOut(mid, id);
+    },
     "issues.list": (p, id) => issuesOut(matter(p, id), id),
     "issues.seed": (p, id) => {
       const mid = matter(p, id, true);

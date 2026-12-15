@@ -14,6 +14,7 @@ import { createRelayApi } from "@zr-legal/relay-api";
 import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
+import { folderExport, folderImport } from "./directory-helper.ts";
 
 const FIRM = "r7-firm";
 const TID = `ten_${FIRM}`;
@@ -71,17 +72,17 @@ test("S11B-55（第 12 批）：两位共同负责人并发移出不同成员、
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob"), matter_role: "owner" });
   for (const u of ["carol", "dave"]) await kA.inv("matters.members.add", { matter_id: m, user_id: usr(u) });
   const s0 = dir("c0");
-  await kA.inv("sync.export", { share_dir: s0, matter_id: m });
-  for (const k of [kB, kC, kD]) await k.inv("sync.import", { share_dir: s0 });
+  await folderExport(kA, { share_dir: s0, matter_id: m });
+  for (const k of [kB, kC, kD]) await folderImport(k, { share_dir: s0 });
   // A 与 bob 各自移出一人：各得纪元 2（同号、不同密钥）
   await kA.inv("matters.members.remove", { matter_id: m, user_id: usr("carol") });
   await kB.inv("matters.members.remove", { matter_id: m, user_id: usr("dave") });
   const sa = dir("ca");
   const sb = dir("cb");
-  await kA.inv("sync.export", { share_dir: sa, matter_id: m });
-  await kB.inv("sync.export", { share_dir: sb, matter_id: m });
-  await kA.inv("sync.import", { share_dir: sb });
-  await kB.inv("sync.import", { share_dir: sa });
+  await folderExport(kA, { share_dir: sa, matter_id: m });
+  await folderExport(kB, { share_dir: sb, matter_id: m });
+  await folderImport(kA, { share_dir: sb });
+  await folderImport(kB, { share_dir: sa });
   // 两边的成员关系一致：carol、dave 都已移出（并发的移出都生效）
   const gone = (k: K | TestKernel) => k.kernel.db.all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND removed_at IS NOT NULL ORDER BY user_id`, [m]).map((r) => r.user_id);
   assert.deepEqual(gone(kA), [usr("carol"), usr("dave")]);
@@ -95,26 +96,26 @@ test("S11B-55（第 12 批）：两位共同负责人并发移出不同成员、
   // 等待的一方此时写的内容暂不发出
   await imp(wait, m, "等待期间.txt", "等待新纪元期间写的");
   const cw = dir("cw");
-  const pausedEx = await wait.inv("sync.export", { share_dir: cw, matter_id: m });
+  const pausedEx = await folderExport(wait, { share_dir: cw, matter_id: m });
   assert.deepEqual(alerts(wait, m), ["rekey_needed"], "等待方有 rekey_needed");
   assert.deepEqual(pausedEx.pausedConflict, [m], "等待期间只发成员链");
   // 被移出者收到等待期间发出的段也读不到内容（复核 S12B-16）
   for (const k of [kC, kD]) {
-    await k.inv("sync.import", { share_dir: cw });
+    await folderImport(k, { share_dir: cw });
     assert.equal(k.kernel.db.get(`SELECT 1 AS x FROM document_versions WHERE matter_id = ? AND filename = ?`, [m, "等待期间.txt"]), undefined);
   }
   // 补轮换的一方的新纪元送到 → 解除；等待期间的内容随后送达
   const s3 = dir("c3");
-  await rot.inv("sync.export", { share_dir: s3, matter_id: m });
-  await wait.inv("sync.import", { share_dir: s3 });
+  await folderExport(rot, { share_dir: s3, matter_id: m });
+  await folderImport(wait, { share_dir: s3 });
   assert.deepEqual(alerts(wait, m), [], `新纪元送到后解除（${waitName}）`);
   const s4 = dir("c4");
-  assert.equal((await wait.inv("sync.export", { share_dir: s4, matter_id: m })).pausedConflict.length, 0);
-  await rot.inv("sync.import", { share_dir: s4 });
+  assert.equal((await folderExport(wait, { share_dir: s4, matter_id: m })).pausedConflict.length, 0);
+  await folderImport(rot, { share_dir: s4 });
   assert.ok((await docs(rot, m)).includes("等待期间.txt"), "等待期间写的内容随后送达");
   // 被移出的 carol、dave 都读不到
   for (const k of [kC, kD]) {
-    await k.inv("sync.import", { share_dir: s4 });
+    await folderImport(k, { share_dir: s4 });
     assert.equal(k.kernel.db.get(`SELECT 1 AS x FROM document_versions WHERE matter_id = ? AND filename = ?`, [m, "等待期间.txt"]), undefined, "被移出者读不到（本机库里没有）");
   }
 });
@@ -152,26 +153,26 @@ test("第六轮反向对照缺口 R64/R65（第 12 批）：改大成员行序�
   const m = await newMatter("序号跳跃");
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob") });
   const s1 = dir("j1");
-  await kA.inv("sync.export", { share_dir: s1, matter_id: m });
-  await kB.inv("sync.import", { share_dir: s1 });
+  await folderExport(kA, { share_dir: s1, matter_id: m });
+  await folderImport(kB, { share_dir: s1 });
   // A 本机把一行的序号改成极大值（被盗设备或恶意负责人）：导出时重新签名，B 按跳跃上限拒收
   kA.kernel.db.run(`UPDATE matter_members SET row_lamport = 99999999 WHERE matter_id = ? AND user_id = ?`, [m, usr("bob")]);
   await imp(kA, m, "触发导出.txt", "x");
   const s2 = dir("j2");
-  await kA.inv("sync.export", { share_dir: s2, matter_id: m });
-  await kB.inv("sync.import", { share_dir: s2 });
+  await folderExport(kA, { share_dir: s2, matter_id: m });
+  await folderImport(kB, { share_dir: s2 });
   assert.ok((kB.kernel.db.get<{ l: number }>(`SELECT row_lamport AS l FROM matter_members WHERE matter_id = ? AND user_id = ?`, [m, usr("bob")])!.l) < 99999999, "段里的成员行不采信");
   // 首同步延后：dave 先只收到编辑 bob 的段（bob 不是负责人）→ 延后并说明原因
   const m2 = await newMatter("首同步延后");
   await kA.inv("matters.members.add", { matter_id: m2, user_id: usr("bob") });
   await kA.inv("matters.members.add", { matter_id: m2, user_id: usr("dave") });
   const sa = dir("d1");
-  await kA.inv("sync.export", { share_dir: sa, matter_id: m2 });
-  await kB.inv("sync.import", { share_dir: sa });
+  await folderExport(kA, { share_dir: sa, matter_id: m2 });
+  await folderImport(kB, { share_dir: sa });
   await imp(kB, m2, "B写.txt", "B");
   const sb = dir("d2");
-  await kB.inv("sync.export", { share_dir: sb, matter_id: m2 });
-  const rd = await kD.inv("sync.import", { share_dir: sb });
+  await folderExport(kB, { share_dir: sb, matter_id: m2 });
+  const rd = await folderImport(kD, { share_dir: sb });
   assert.deepEqual(rd.dispositions.map((x: any) => x.outcome), ["applied"], JSON.stringify(rd.originConflicts));
   assert.ok(kD.kernel.db.get(`SELECT 1 AS x FROM matter_keys WHERE matter_id = ? AND wrapped_for = ?`, [m2, `dev_${FIRM}_dave`]), "按链引导、持钥");
 });

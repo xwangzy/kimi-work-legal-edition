@@ -88,6 +88,20 @@ const PATHS: readonly RegExp[] = [
   // 第 75 批（V49，D-336 / D-341 用户 12-03 放行）：律师端使用统计（POST，设备签名，随控制面同步；请求体只有租户编号与至多 200 条事件——
   // 事件编号、类型、截到分钟的时刻与按类型白名单的枚举 / 小整数；不含事项、任务、成果编号与任何文字。口径见 residency.json 第 31 类）
   /^\/v1\/devices\/activity$/,
+  // V55（G0④～⑧、G1a、G1c）：本所治理文件、通知、删除与解除保全的第二人确认、核对码比对结果、本人对新电脑的回答、成员移出的计数、
+  // 操作记录每日链头、办公去向与标识日志、不使用 AI 的事项——只有编号、时刻、计数与枚举，不含事项名称、姓名与内容；路径与《V55 云端接口契约》一致
+  /^\/v1\/firm-governance$/,
+  /^\/v1\/notices$/,
+  /^\/v1\/notices\/[A-Za-z0-9_-]{1,80}\/read$/,
+  /^\/v1\/matter-confirmations$/,
+  /^\/v1\/matter-confirmations\/mcf_[A-Za-z0-9_-]{8,40}\/(?:confirm|reject|withdraw)$/,
+  /^\/v1\/join-requests\/jr_[A-Za-z0-9_-]{16}\/check$/,
+  /^\/v1\/devices\/[A-Za-z0-9_-]{1,200}\/receipt$/,
+  /^\/v1\/member-removals$/,
+  /^\/v1\/escrow-uses$/,
+  /^\/v1\/audit\/heads$/,
+  /^\/v1\/firm-records\/(?:office|labels)$/,
+  /^\/v1\/anon-matters\/[A-Za-z0-9_-]{16,64}\/ai-block$/,
 ];
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
 // 第 44 批：x-kwl-session = 账号会话令牌（内核从封装文件读出、只附在控制面请求上）

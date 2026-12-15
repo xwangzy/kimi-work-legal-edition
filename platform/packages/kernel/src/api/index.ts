@@ -65,7 +65,6 @@ import {
   unwrapPrivateKeyScrypt,
   verifyBytes,
   verifyDeviceCertificate,
-  wrapMatterKey,
   wrapPrivateKeyScrypt,
   type DeviceCertificate,
 } from "@zr-legal/keys";
@@ -90,6 +89,8 @@ import type { TaskQueue } from "../queue.ts";
 import type { KernelConfig } from "../config.ts";
 import { runModeOf, type Identity } from "../identity.ts";
 import type { AsyncMutex } from "../mutex.ts";
+import { certInDirectory, directoryGated, wrappableDevices } from "../device-directory.ts";
+import { wrapForEscrow, wrapForMembers, wrapForSelf } from "../key-wrap.ts";
 import { currentTenantEpoch, ensureNodeDevice, getDeviceKeys, getFirmRootPrivateKey, stageDeviceRecovery, type KernelKeyContext } from "../devices.ts";
 import { archivedCertsOf, certVerifying, deviceTombstoned, rowPayloadHash, verifyCertSignature } from "../ledger-signer.ts";
 import { syncExport, syncImport, syncStatus, type SyncDeps } from "../sync-engine.ts";
@@ -122,7 +123,7 @@ import { isImage, isPdf, ocrReady, parseWithPipeline, type RichParseOutcome } fr
 import { estimatePoints, scenarioCap } from "../services/estimate.ts";
 import { chargedDisplay, estimateDisplay } from "../services/usage-display.ts";
 import { docxRenderReport } from "../tools/tools/docx.ts";
-import { courtFilingStyle, createDocx, createStyledDocx, docxListLabels, extractParagraphs, isCourtFiling, isHouseStyled, isPartyDocument, markExternal, markInternal, markPrintHtml, markdownToBlocks, partyDocumentStyle, renderDocxHtml, renderDocxPrintHtml, renderXlsxHtml, restyleDocx, sanitizeDocx } from "@zr-legal/docx-engine";
+import { courtFilingStyle, createDocx, createStyledDocx, docxListLabels, extractParagraphs, isCourtFiling, isHouseStyled, isPartyDocument, markExternal, markInternal, markPrintHtml, markdownToBlocks, partyDocumentStyle, renderDocxHtml, renderDocxPrintHtml, renderXlsxHtml, resolveComments, restyleDocx, sanitizeDocx } from "@zr-legal/docx-engine";
 import { redlineAuthorOf, docStyleView, houseStyleFor, setDocStyle, setDocTemplate } from "../services/doc-style.ts";
 import { isToolOperationInFlight } from "../local-server.ts";
 import { MATTER_STAGES } from "../services/matter-facts.ts";
@@ -133,13 +134,23 @@ import { artifactCitationBlock, artifactText, checkArtifactCitations, CITATIONS_
 import { rankTitles, type TitleCandidate } from "../services/title-search.ts";
 import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.ts";
 import { createMatterFolderApi, folderViewOf, materialSnippets, searchMaterials } from "../services/matter-folder.ts";
-import { createDocPageApi } from "../services/doc-page-api.ts";
+import { createDocPageApi, type DocPageApiDeps } from "../services/doc-page-api.ts";
+import { confirmationError, createFirmGovernanceApi, enqueueRemovals, gateOf, removalEventsOf } from "../services/firm-governance-api.ts";
+import { governanceBody, riskMembers, type FirmGovernanceService } from "../services/firm-governance.ts";
+import { createWordImportApi } from "../services/word-import-api.ts";
+import { isHeldArtifact, resolvedCommentKeys } from "../services/word-import.ts";
 import { recoverEditRuns, type EditRunDeps } from "../services/edit-run.ts";
 import { createMatterPageApi, type MatterPageDeps } from "../services/matter-page-api.ts";
 import { assertSignable, returnNote } from "../services/signoff.ts";
 import { hasExternalExport } from "../services/external-export.ts";
 import { materialTextOf } from "../services/material-text.ts";
 import { createBoardApi } from "../services/board-api.ts";
+import { createLearnedApi, type LearnedSnapshot } from "../services/learned-api.ts";
+import { clearLearned, learnedPromptBlock, selectFor, type LearnedDeps } from "../services/learned.ts";
+import { ledgerAnswers } from "../executor/executor.ts";
+import { isLibrary, IS_LIBRARY_SQL } from "../services/library.ts";
+import { docTypeOf } from "../services/delivery-checks.ts";
+import { beginShortTask, endShortTask, type ShortTaskKind } from "../services/short-tasks.ts";
 import { lawRefsIn } from "../services/independent-review.ts";
 import { matterBrief } from "../services/matter-record.ts";
 import { BundleStore } from "../services/material-bundle.ts";
@@ -255,6 +266,10 @@ export interface ApiDeps {
   shareRelay?: ShareRelaySync;
   /** 第 72 批（U-2，D-304）：账号签发钥登记的团队成员电脑“事后确认”为可接收团队共享事项（成员电脑一侧）。 */
   deviceShare?: DeviceShareConfirm | null;
+  /** V55：本所治理（治理文件、确认记录、上报发件箱、每日链头）。 */
+  firmGov?: FirmGovernanceService;
+  /** V55 G0⑥：这种协作范围的事项，删除与解除保全要不要风控确认。 */
+  needsSecondPerson?: (collabScope: string) => boolean;
 }
 
 type Handler = (params: any, id: Identity) => unknown | Promise<unknown>;
@@ -1039,6 +1054,31 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   recoverEditRuns({ db });
+  const docPageApiDeps: DocPageApiDeps = {
+    depsOf: (id) => pageDeps(id),
+    requireArtifact: (aid, id) => requireArtifact(db, aid, id),
+    requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
+    nameOf: (u, t) => personNameOf(u, t),
+    isMember: (mid, u) => !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [mid, u]),
+    modelBlock: (mid) => modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid])),
+    audit: (id, action, objectId, detail) => audit(db, id, action, "artifact", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
+  };
+  const learned = createLearnedApi({
+    depsOf: (id) => learnedDeps(id),
+    pageDeps: (id) => pageDeps(id),
+    requireMatterAccess: (mid, id) => requireMatterAccess(db, mid, id),
+    requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
+    requireRun: (rid, id) => requireRunAccess(db, rid, id),
+    requireArtifact: (aid, id) => requireArtifact(db, aid, id),
+    nameOf: (u, t) => personNameOf(u, t),
+    skillTitle: (sid) => (deps.skills?.ok ? (deps.skills.skills.find((x) => x.id === sid)?.title ?? null) : null),
+    createTeamMatter: async (title, id) => ((await api["matters.create"]!({ title, stance: "知识库", collab_scope: "team", share_basis: { basis: "other", note: "知识库：只放审过的通用要点与方法，不含案情" } }, id)) as { matter: { matter_id: string } }).matter.matter_id,
+    answersOf: (rid) => ledgerAnswers(db, [rid]),
+    tokenize: (mid, texts) => (tokens ? tokens.tokenizeAll(mid, [...texts]).map((r) => r.text) : [...texts]),
+    chat: (id, mid, kind, messages, note, signal) => shortChat(id, mid, kind, messages, note, signal),
+    modelBlock: (mid) => modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid])),
+    audit: (id, action, objectId, detail) => audit(db, id, action, "learned", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
+  });
   const api: Record<string, Handler> = {
     // ─── 事项（§15.2 matters.create/update） ───
     "matters.create": async (body, id) => {
@@ -1116,11 +1156,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         db.run(`INSERT INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,1,?,?)`, [
           matterId,
           keyctx.device.deviceId,
-          wrapMatterKey(matterKey, keyctx.device.keys.encPublicKeyPem),
+          wrapForSelf(matterKey, keyctx.device.keys.encPublicKeyPem),
         ]);
         db.run(`INSERT INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,1,'recovery',?)`, [
           matterId,
-          wrapMatterKey(matterKey, keyctx.firm.recoveryPublicKeyPem),
+          wrapForEscrow(matterKey, keyctx.firm),
         ]);
         // 团队事项的成员链起点（第 12 批；个人事项不同步、不写链）
         if (scope === "team" && !config.legacyMemberRows) writeGenesis({ db, keyctx, tenantId: id.tenantId }, matterId, id.userId, matterKey);
@@ -1159,7 +1199,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
                 m.model_endpoint, m.collab_scope, m.consent_status, m.basis, m.basis_source, m.basis_ref, m.basis_notice_version, m.full_pseudonym, m.key_dates, m.status, m.created_at, m.stage, m.event_date, m.region,
                 m.lifecycle, m.closed_at, m.retention_until, m.legal_hold, m.legal_hold_reason, m.purged_at
            FROM matters m JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
-          WHERE m.tenant_id = ? AND m.status = 'active' AND (m.lifecycle <> 'purged' OR ? = 1) ORDER BY m.created_at DESC LIMIT 100`,
+          WHERE m.tenant_id = ? AND m.status = 'active' AND (m.lifecycle <> 'purged' OR ? = 1) AND NOT ${IS_LIBRARY_SQL} ORDER BY m.created_at DESC LIMIT 100`,
         [id.userId, id.tenantId, _p?.include_purged === true ? 1 : 0],
       );
       // 进行中与等你确认的任务（UIUX 增量评审 P0-F：侧栏状态点、窗口标题与系统通知，离开执行页也知道有任务在等你）
@@ -1920,15 +1960,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     },
 
     // 成果页（V55 B1a/B1b）：drafts.* / requests.* / suggestions.*
-    ...createDocPageApi({
-      depsOf: (id) => pageDeps(id),
-      requireArtifact: (aid, id) => requireArtifact(db, aid, id),
-      requireMatterWriter: (mid, id) => requireMatterWriter(db, mid, id),
-      nameOf: (u, t) => personNameOf(u, t),
-      isMember: (mid, u) => !!db.get(`SELECT 1 AS x FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [mid, u]),
-      modelBlock: (mid) => modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid])),
-      audit: (id, action, objectId, detail) => audit(db, id, action, "artifact", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
-    }),
+    ...createDocPageApi(docPageApiDeps),
+    // V55 C2、C4：Word 导回、两版合并
+    ...createWordImportApi({ ...docPageApiDeps, requireMatterAccess: (mid, id) => requireMatterAccess(db, mid, id) }),
 
     // V55 B2a/B2b/B1b 甲：争点、对方文书对照、签发两区、对外版导出
     ...createMatterPageApi({
@@ -1963,7 +1997,24 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       audit: (id, action, objectId, detail) => audit(db, id, action, "matter", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
     }),
 
+    // V55 B3/C3/R-29/R-31：学到的东西与知识库
+    ...learned.api,
+
     // 案卷文件夹（第 48 批）：materials.link_folder / sync_folder / unlink_folder / search——每份文件照常走 materials.import
+    ...createFirmGovernanceApi({
+      db,
+      service: deps.firmGov ?? null,
+      call: deps.controlPlane ? (m, p, b) => deps.controlPlane!.request(m, p, b) : null,
+      requireMatterAccess: (mid, who) => requireMatterAccess(db, mid, who),
+      requireMatterOwner: (mid, who, why) => requireMatterOwner(db, mid, who, why),
+      nameOf: (u, t) => personNameOf(u, t),
+      chainDeps,
+      audit: (who, action, kind, objectId, detail) => audit(db, who, action, kind, objectId, detail, keyctx),
+      verifyLedger: async () => keyctx.signer.verifyChainAsync(),
+      sign: (bytes) => keyctx.device.signer.signSync(bytes),
+      deviceId: keyctx.device.deviceId,
+      saveTo: (path, bytes) => writeExportFile(path, bytes, config.workspaceDir),
+    }),
     ...createMatterFolderApi({
       db,
       workspaceDir: config.workspaceDir,
@@ -2044,13 +2095,26 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "matters.lifecycle": (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       const lc = lifecycleOf(db, matter.matter_id);
-      return { lifecycle: lc, retention_years: RETENTION_YEARS, receipt: lc.lifecycle === "purged" ? receiptView(matter.matter_id) : null };
+      const needed = !!deps.needsSecondPerson?.(matter.collab_scope) && lc.lifecycle !== "purged";
+      const gate = (action: "delete" | "release_hold") => {
+        const g = gateOf(chainDeps(id), { tenantId: id.tenantId, matterId: matter.matter_id, action, actor: id.userId });
+        return g.ok ? { ok: true, confirmed_by_name: personNameOf(g.confirmation.confirmed_by, id.tenantId) ?? "风控", until: g.confirmation.expires_at } : { ok: false, reason: g.reason };
+      };
+      return {
+        lifecycle: lc,
+        retention_years: RETENTION_YEARS,
+        // V55 G1a：本所定的保留期（天；负责人只能延长），没定为 null
+        retention_default_days: retentionDays(matter.collab_scope, id.tenantId),
+        // V55 G0⑥：删除与解除保全要不要风控确认、现在有没有
+        second_person: needed ? { needed: true, risk_names: riskMembers(db, id.tenantId).map((r) => personNameOf(r.uid, id.tenantId) ?? "风控"), delete: gate("delete"), release_hold: gate("release_hold") } : { needed: false },
+        receipt: lc.lifecycle === "purged" ? receiptView(matter.matter_id) : null,
+      };
     },
 
     "matters.close": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterOwner(db, matter.matter_id, id, "结案需要事项负责人角色");
-      const out = await closeMatter(lifecycleDeps(), matter.matter_id, p?.retention_years);
+      const out = await closeMatter(lifecycleDeps(), matter.matter_id, p?.retention_years, retentionDays(matter.collab_scope, id.tenantId));
       audit(db, id, "matter.closed", "matter", matter.matter_id, sha256Hex(String(out.lifecycle.retention_until)), keyctx);
       return out;
     },
@@ -2067,6 +2131,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterOwner(db, matter.matter_id, id, "设置或解除法律保全需要事项负责人角色");
       const on = p?.on === true;
+      // V55 G0⑥：团队事项解除保全须风控确认（设置保全照旧）。解除只动本机，依据是治理文件里的确认记录
+      if (!on && lifecycleOf(db, matter.matter_id).legal_hold) requireSecondPerson(matter, "release_hold", id);
       const lc = setLegalHold(lifecycleDeps(), matter.matter_id, on, p?.reason);
       audit(db, id, on ? "matter.legal_hold_set" : "matter.legal_hold_cleared", "matter", matter.matter_id, on ? sha256Hex(String(lc.legal_hold_reason)) : undefined, keyctx);
       return { lifecycle: lc };
@@ -2075,6 +2141,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "matters.purge": async (p, id) => {
       const matter = requireMatterAccess(db, String(p?.matter_id ?? ""), id);
       requireMatterOwner(db, matter.matter_id, id, "删除事项数据需要事项负责人角色");
+      // V55 G0⑥：团队事项的删除（提前与到期都算）须风控确认；没有确认记录就不做任何事
+      requireSecondPerson(matter, "delete", id);
+      // 中继按成员链核对删除声明：链要在本机擦除之前交上去（擦除会删掉成员链）
+      if (matter.collab_scope === CollabScope.team && deps.shareRelay && !deps.shareRelay.blocked() && db.get(`SELECT 1 AS x FROM relay_matters WHERE matter_id = ?`, [matter.matter_id])) {
+        const c = await deps.shareRelay.pushChain(matter.matter_id).catch((e: unknown) => ({ error: String((e as Error)?.message ?? "relay_unreachable") }));
+        if (typeof c === "object") throw new DomainError("provider_unavailable", "还没有删除：成员记录没能交给中软核对，中软上的副本会删不掉。请联网后再试", 503, { reason: "member_chain_not_sent", code: c.error });
+      }
       // 第 74 批（D-320）：团队共享事项经中软同步过——本机是中继上的控制成员（或还不知道）就由这台电脑删掉中软上的副本；
       // 同步由另一位负责人管理时如实写“由他删除”（中继只认控制成员）
       const sr = deps.shareRelay;
@@ -2114,6 +2187,15 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const ownerDeleted = matter.collab_scope === CollabScope.team && deletedByOwner(matter.matter_id);
       if (matter.collab_scope !== CollabScope.team || (!removedFromMatter(matter.matter_id) && !ownerDeleted)) {
         throw new DomainError("forbidden", "只有已被负责人移出、或负责人已删除的团队共享事项才能在这里删除本机副本；要删除事项，请找负责人（结案后删除）", 403, { reason: "not_removed" });
+      }
+      // V55 G1c：被移出的这一份，先把移出的计数报到中软再擦
+      if (deps.firmGov && deps.controlPlane && deps.firmGov.supported !== false && !ownerDeleted) {
+        const ev = removalEventsOf(chainDeps(id), matter.matter_id, id.userId);
+        if (ev.length > 0) {
+          enqueueRemovals(db, id.tenantId, ev);
+          await deps.firmGov.flush("member_removal").catch(() => undefined);
+          if (!db.get(`SELECT 1 AS x FROM cp_outbox WHERE tenant_id = ? AND kind = 'member_removal' AND dedupe_key = ? AND sent_at IS NOT NULL`, [id.tenantId, ev[0]!.event_id])) throw new DomainError("provider_unavailable", "还没有删除：你被移出这件事要先报给中软留记录（不含任何内容），现在连不上。请联网后再试", 503, { reason: "removal_not_reported" });
+        }
       }
       await purgeMatter(lifecycleDeps(), matter.matter_id, {
         by: id.userId,
@@ -2494,6 +2576,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const title = typeof p?.title === "string" ? p.title.replace(/\s+/g, " ").trim().slice(0, 40) : "";
       // 方法模板（首页业务场景卡；UIUX P0-2 / Demo 融合 §4）：只接受已验签安装的模板，Agent 按模板执行
       let skill: string | undefined;
+      if (p && !p.skill && p.method_id) p.skill = learned.hooks.baseOf(id, String(p.method_id)) ?? undefined;
       if (p?.skill !== undefined && p?.skill !== null && p?.skill !== "") {
         if (est.scenario !== "a1.agent_task") throw validation("方法模板只用于 Agent 任务");
         const installed = deps.skills?.ok ? deps.skills.skills.map((x) => x.id) : [];
@@ -2542,6 +2625,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       let rulesSnap: RulesSnapshot | null = rulesActive ? snapshotOf(rulesActive) : null;
       const prefsNow = est.scenario === "a1.agent_task" ? getWritingPrefs(db, id.tenantId, id.userId) : null;
       const prefsSnap = prefsNow && hasPrefs(prefsNow) ? prefsNow : null;
+      if (isLibrary({ db }, matterId)) throw validation("这是知识库，不是案件：请回到具体事项里发起任务");
 
       // 追问（集成核查 P1-1）：在本事项、本人发起、已完成的上一次 Agent 运行的会话上继续
       let followup: { followup_of: string; continue_session_id: string; followup_added_document_version_ids?: string[]; resume?: true } | undefined;
@@ -2659,6 +2743,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         if (busy) throw new DomainError("conflict", `这个事项里还有一个任务在进行${busy.goal ? `（“${busy.goal}”）` : ""}。请等它完成，或在它的执行页取消后再开始`, 409, { run_id: busy.run_id });
       }
 
+      // V55 B3/C3：这次用哪些写法、要点、本案指示与哪个自己的方法。追问沿用上一轮的（引擎已有上下文），只带上一轮之后新定的本案指示
+      const learnedSnap = est.scenario !== "a1.agent_task" ? null : learnedForRun(p, id, matter, skill ?? null, followup?.followup_of ?? null);
+
       const runId = newId("run");
       // 第 75 批（V49）：任务行与使用统计 task.started 同一事务（示例事项、幂等键 sample- 开头的不记；节点设备上下文为空不记）
       db.tx(() => {
@@ -2672,7 +2759,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             matterId,
             est.scenario,
             String(p.idempotency_key),
-            JSON.stringify({ ...est.input, estimate_id: est.estimate_id, goal: p?.goal, ...(title ? { title } : {}), topic_hint: p?.topic_hint ?? est.input.topic_hint, ...(runOptions ? { run_options: runOptions } : {}), ...(skill ? { skill, ...skillSnapshot(deps.skills, skill, primaryOutput) } : {}), ...(skillArgs ? { skill_args: skillArgs } : {}), ...(rulesSnap ? { review_rules: rulesSnap } : {}), ...(prefsSnap ? { writing_prefs: prefsSnap } : {}), ...(followup ?? {}), ...(followup && p?.review_apply === true ? { review_apply: true } : {}) }),
+            JSON.stringify({ ...est.input, estimate_id: est.estimate_id, goal: p?.goal, ...(title ? { title } : {}), topic_hint: p?.topic_hint ?? est.input.topic_hint, ...(runOptions ? { run_options: runOptions } : {}), ...(skill ? { skill, ...skillSnapshot(deps.skills, skill, primaryOutput) } : {}), ...(skillArgs ? { skill_args: skillArgs } : {}), ...(rulesSnap ? { review_rules: rulesSnap } : {}), ...(prefsSnap ? { writing_prefs: prefsSnap } : {}), ...(learnedSnap ? { learned: learnedSnap } : {}), ...(followup ?? {}), ...(followup && p?.review_apply === true ? { review_apply: true } : {}) }),
             Math.min(est.points, budgetCap),
             Math.min(est.points, budgetCap),
             est.estimate_id,
@@ -2681,6 +2768,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           ],
         );
         noteTaskStarted(db, deps.activity, runId);
+        if (learnedSnap) learned.hooks.onStarted(id, runId, matterId, learnedSnap);
       });
       queue.enqueue(runId);
       if (followupModeRaised) audit(db, id, "run.followup_mode_raised", "run", runId, sha256Hex(followupModeRaised), keyctx);
@@ -3023,6 +3111,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       let filename = f.filename;
       // V55 G0③：下载的一律是内部稿——看得见的一行标识加文件属性里的隐式记录；对外版只从签发后的导出流程出（artifacts.export_external）
       if (restore) {
+        // 处理过的意见：Word 里对应的批注标“已解决”，不删除（06 §5.3）
+        if (/\.docx$/i.test(filename)) out = resolveComments(out, resolvedCommentKeys(pageDeps(id), art));
         const m = markInternal(filename, out, { produceId: produceIdOf(art.artifact_version_id), baseline: art.artifact_version_id });
         out = m.bytes;
         // 加不了标识的格式（PDF、图片、CSV）写在文件名上
@@ -3175,6 +3265,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
       requireMatterWriter(db, art.matter_id, id);
       if (art.status !== "draft") throw new DomainError("conflict", `当前状态 ${art.status} 不能提交复核`, 409);
+      if (isTeamMatter(db, art.matter_id) && isHeldArtifact({ db }, art.artifact_version_id)) throw new DomainError("conflict", "这一版来自外部回稿，还只在你的电脑上。先点“给同事看”，再交复核", 409, { reason: "held" });
       // 第 74 批（D-327）：团队共享事项“交给谁复核”——写一条设备签名的提交事件，随事项同步；对方电脑按事件推算出“等你复核”
       if (isTeamMatter(db, art.matter_id)) {
         const assignee = reviewAssignee(art.matter_id, p?.assignee, id);
@@ -3606,7 +3697,9 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
             firmRow?.account_ca_public_key_pem ?? null,
           ) ?? cert);
       const signatureValid = signerCert ? verifyBytes(signerCert.signPublicKeyPem, new TextEncoder().encode(ap.signed_payload), ap.signature) : false;
-      const certChainValid = signerCert && firmRow ? verifyCertSignature(signerCert, firmRow.root_public_key_pem, firmRow.account_ca_public_key_pem ?? null) : false;
+      // V55 G0⑧：别的电脑签的审批，还须是进过设备目录的设备；本机自己签的照旧（账号签发钥登记的电脑不进目录的在用行）
+      const signerListed = !!signerCert && (signerCert.deviceId === keyctx.device.deviceId || certInDirectory(db, art.tenant_id, signerCert));
+      const certChainValid = signerCert && firmRow && signerListed ? verifyCertSignature(signerCert, firmRow.root_public_key_pem, firmRow.account_ca_public_key_pem ?? null) : false;
       const signedAt = parseJson<any>(ap.signed_payload, {})?.signed_at ?? ap.created_at;
       let signerStatus: string = "unknown";
       if (device) {
@@ -3723,7 +3816,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         `SELECT m.matter_id, m.title, m.client_name, m.counterparty, m.created_at,
                 (SELECT MAX(r.updated_at) FROM runs r WHERE r.matter_id = m.matter_id) AS last_at
            FROM matters m JOIN matter_members mm ON mm.matter_id = m.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
-          WHERE m.tenant_id = ? AND m.status = 'active' AND m.lifecycle <> 'purged'`,
+          WHERE m.tenant_id = ? AND m.status = 'active' AND m.lifecycle <> 'purged' AND NOT ${IS_LIBRARY_SQL}`,
         [id.userId, id.tenantId],
       );
       const titleOf = new Map(matters.map((m) => [m.matter_id, m.title]));
@@ -4881,6 +4974,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (!deps.controlPlane || !deps.governance) return { mode: "local_dev", edition, note: edition === "trial" ? "试用版：不连接中软服务" : "开发形态：律所策略取本机配置项，不检查许可" };
       // 手动同步：连同控制面拒绝过的待同步吊销一起重发（自动同步不重发；复核 S6-A22）
       const report = await deps.controlPlane.sync({ retryFailed: true });
+      await deps.firmGov?.syncAuditHeads().catch(() => undefined);
       return { report, status: deps.governance.status() };
     },
     "control_plane.alerts.ack": (p, id) => {
@@ -5571,6 +5665,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (hasChain(db, matter.matter_id)) {
         const r = db.tx(() => rotateChainKey(chainDeps(id), matter.matter_id, { reason: `member.remove ${userId}`, memberChange: { user: userId, role: null } }));
         audit(db, id, removeAction, "matter", matter.matter_id, userId, keyctx);
+        // V55 G1c：移出这件事报给中软（编号、时刻、移出后人数；不含内容），同一事项一天移出多人时由云端通知风控
+        if (deps.firmGov && deps.controlPlane && matter.collab_scope === CollabScope.team) {
+          enqueueRemovals(db, id.tenantId, removalEventsOf(chainDeps(id), matter.matter_id, userId));
+          void deps.firmGov.flush("member_removal").catch(() => undefined);
+        }
         return {
           matter_id: matter.matter_id,
           removed: userId,
@@ -5596,16 +5695,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         // 旧纪元行保留——旧内容对原持有者可读、新内容不可读
         newEpoch = currentMatterEpoch(db, matter.matter_id) + 1;
         const newKey = generateMatterKey();
-        const remaining = db.all<{ device_id: string; enc_pub_pem: string }>(
-          `SELECT d.device_id, d.enc_pub_pem FROM devices d
-             JOIN matter_members mm ON mm.user_id = d.member_id AND mm.matter_id = ? AND mm.removed_at IS NULL
-           WHERE d.tenant_id = ? AND d.status = 'active'`,
-          [matter.matter_id, id.tenantId],
-        );
+        const remaining = wrapForMembers(db, id.tenantId, currentMembersOf(matter.matter_id), newKey);
         for (const d of remaining) {
-          db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matter.matter_id, newEpoch, d.device_id, wrapMatterKey(newKey, d.enc_pub_pem)]);
+          db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matter.matter_id, newEpoch, d.device_id, d.wrapped_key]);
         }
-        db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,'recovery',?)`, [matter.matter_id, newEpoch, wrapMatterKey(newKey, keyctx.firm.recoveryPublicKeyPem)]);
+        db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,'recovery',?)`, [matter.matter_id, newEpoch, wrapForEscrow(newKey, keyctx.firm)]);
         db.run(`INSERT INTO key_epochs (scope, scope_id, epoch, reason) VALUES ('matter', ?, ?, ?)`, [matter.matter_id, newEpoch, `member.remove ${userId}`]);
         // 负责人在本机轮换出新纪元（只包给本机认定的成员）：本机的纪元冲突随之解除（第七轮复核 S11B-55 并发轮换的出路）
         db.run(`DELETE FROM sync_alerts WHERE matter_id = ? AND kind = 'epoch_conflict'`, [matter.matter_id]);
@@ -5839,6 +5933,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // ─── 共享文件夹同步（§7.1/§7.2：段式导出/摄取/状态；个人事项与无权限事项不出本机） ───
     "sync.export": (p, id) => {
       assertNotExitMode("同步");
+      assertFolderSyncAllowed(id);
       const shareDir = String(p?.share_dir ?? "");
       if (!shareDir) throw validation("需要 share_dir（律所自有共享目录，§7.2）");
       const r = syncExport(syncDepsOf(id), { shareDir, ...(p?.matter_id ? { matterId: String(p.matter_id) } : {}) });
@@ -5851,6 +5946,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
 
     "sync.import": (p, id) => {
       assertNotExitMode("同步");
+      assertFolderSyncAllowed(id);
       const shareDir = String(p?.share_dir ?? "");
       if (!shareDir) throw validation("需要 share_dir");
       const r = syncImport(syncDepsOf(id), { shareDir });
@@ -6176,9 +6272,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     // 电脑已停用（退出模式）时也能清：这是删除个人数据，不是新的处理；事项里的材料、成果与已发起任务的输入快照按律所留存规则走，不在这里删
     "members.offboard_clear_personal": (_p, id) => {
       const writingPrefs = clearWritingPrefs(db, id.tenantId, id.userId);
+      const learnedCount = clearLearned(db, id.tenantId, id.userId);
       const qaConversations = deps.qa?.clearAll(id.tenantId, id.userId) ?? 0;
-      audit(db, id, "member.offboard_clear_personal", "user", id.userId, sha256Hex(JSON.stringify({ writing_prefs: writingPrefs, qa_conversations: qaConversations })), keyctx);
-      const done = [writingPrefs > 0 ? "写作偏好" : "", qaConversations > 0 ? `${qaConversations} 个问答` : ""].filter(Boolean);
+      audit(db, id, "member.offboard_clear_personal", "user", id.userId, sha256Hex(JSON.stringify({ writing_prefs: writingPrefs, learned: learnedCount, qa_conversations: qaConversations })), keyctx);
+      const done = [writingPrefs > 0 ? "写作偏好" : "", learnedCount > 0 ? "学到的写法、要点与方法" : "", qaConversations > 0 ? `${qaConversations} 个问答` : ""].filter(Boolean);
       return { cleared: { writing_prefs: writingPrefs, qa_conversations: qaConversations }, note: done.length > 0 ? `已清除你在这台电脑上的${done.join("和")}` : "这台电脑上没有你的写作偏好和问答记录" };
     },
     // 团队事项交给一位同事：对方还不是负责人就先设为负责人（成员事件），本人是中继上的控制成员就再移交控制（先设负责人、后移交，中继拒绝时如实返回）
@@ -6309,7 +6406,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       );
       // 他在这台电脑上按人存的数据一并清除（复核 Q4 建议 3）：写作偏好与问答记录。只有共用电脑时才会有——
       // 他自己电脑上的要由他本人在离所交接的最后一步清除（复核 Q5-11）
-      const prefsCleared = clearWritingPrefs(db, id.tenantId, uid);
+      const prefsCleared = clearWritingPrefs(db, id.tenantId, uid) + clearLearned(db, id.tenantId, uid);
       const qaCleared = deps.qa?.clearAll(id.tenantId, uid) ?? 0;
       audit(db, id, "member.remove", "member", uid, sha256Hex(JSON.stringify({ devices: cp.length, control_plane: cp, seat_released: !seatError, retry: !fresh, writing_prefs_cleared: prefsCleared, qa_cleared: qaCleared })), keyctx);
       const failed = cp.filter((s) => s === "failed").length;
@@ -6401,24 +6498,25 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (dataLevelOf(matter.confidentiality, matter.consent_status) === "L3b") {
         throw forbidden("当事人限制（L3b）的事项不允许授权节点（只在成员电脑上运行）");
       }
+      // V55 G0⑧（d）：启用了设备目录的律所不开放节点授权——节点设备不进目录，按同一条规则拿不到事项密钥
+      if (directoryGated(db, id.tenantId)) throw new DomainError("forbidden", "本所按设备目录发放事项内容，所内节点没有登记在目录里：这期间不能授权所内节点", 403, { reason: "node_not_listed" });
       // v0 同机形态默认 node_<firm>（5a）；跨工作区节点可显式指定已登记的节点设备（其证书须已在库）
       const nodeDeviceId = String(p?.node_device_id ?? "");
-      let node: { deviceId: string; encPublicKeyPem?: string; keys?: { encPublicKeyPem: string }; memberId?: string };
+      let node: { deviceId: string; memberId?: string };
       if (nodeDeviceId) {
-        const row = db.get<{ device_id: string; enc_pub_pem: string; status: string; member_id: string }>(`SELECT device_id, enc_pub_pem, status, member_id FROM devices WHERE device_id = ? AND tenant_id = ?`, [nodeDeviceId, id.tenantId]);
+        const row = db.get<{ device_id: string; status: string; member_id: string }>(`SELECT device_id, status, member_id FROM devices WHERE device_id = ? AND tenant_id = ?`, [nodeDeviceId, id.tenantId]);
         if (!row || row.status !== "active") throw validation(`节点设备 ${nodeDeviceId} 未登记或已吊销（须先登记其证书）`);
-        node = { deviceId: row.device_id, encPublicKeyPem: row.enc_pub_pem, memberId: row.member_id };
+        node = { deviceId: row.device_id, memberId: row.member_id };
       } else {
         const nd = ensureNodeDevice(db, keyctx.keysDir, id, { firmSlug: config.firmSlug });
-        node = { deviceId: nd.deviceId, keys: nd.keys, memberId: nd.memberId };
+        node = { deviceId: nd.deviceId, memberId: nd.memberId };
       }
-      const nodeEncPub = node.encPublicKeyPem ?? node.keys!.encPublicKeyPem;
       // 成员链（第 12 批）：节点是服务成员（viewer），授权是成员事件 + 节点设备在当前纪元的包裹摘要
       if (hasChain(db, matter.matter_id) && node.memberId) {
         const nodeMember = node.memberId;
         const r = db.tx(() => {
           db.run(`INSERT OR IGNORE INTO users (user_id, tenant_id, display_name) VALUES (?,?,?)`, [nodeMember, id.tenantId, nodeMember]);
-          const out = addOrUpdateMember(chainDeps(id), matter.matter_id, nodeMember, "viewer", [{ device_id: node.deviceId, enc_pub_pem: nodeEncPub }]);
+          const out = addOrUpdateMember(chainDeps(id), matter.matter_id, nodeMember, "viewer");
           db.run(`UPDATE matters SET node_allowed = 1 WHERE matter_id = ?`, [matter.matter_id]);
           return out;
         });
@@ -6439,7 +6537,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       if (!myWrap) throw new DomainError("internal", "本机缺少当前纪元事项密钥，无法为节点授权", 500);
       const matterKey = unwrapMatterKey(myWrap.wrapped_key, keyctx.device.keys.encPrivateKeyPem);
       db.tx(() => {
-        db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matter.matter_id, epoch, node.deviceId, wrapMatterKey(matterKey, nodeEncPub)]);
+        for (const w of wrapForMembers(db, id.tenantId, [node.memberId ?? ""], matterKey, { skip: (x) => x !== node.deviceId }))
+          db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matter.matter_id, epoch, w.device_id, w.wrapped_key]);
         // 节点是显式的「服务成员」（§5.3）：节点内核身份须为事项成员方可走同一访问校验链路
         if (node.memberId) {
           db.run(`INSERT OR IGNORE INTO users (user_id, tenant_id, display_name) VALUES (?,?,?)`, [node.memberId, id.tenantId, node.memberId]);
@@ -6550,12 +6649,12 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           matter.matter_id,
           epoch,
           keyctx.device.deviceId,
-          wrapMatterKey(matterKey, keyctx.device.keys.encPublicKeyPem),
+          wrapForSelf(matterKey, keyctx.device.keys.encPublicKeyPem),
         ]);
         if (rotate && hasChain(db, matter.matter_id)) {
           // 成员链（第 12 批）：轮换是链上的 rekey 事件（新纪元只包给链上未移出成员的在用设备，减去 revoke_device_ids）
           rotatedEpoch = rotateChainKey(chainDeps(id), matter.matter_id, {
-            reason: `recovery.restore rotate${revokeDeviceIds.length > 0 ? `（吊销候选 ${revokeDeviceIds.join("/")}）` : ""}`,
+            reason: `recovery.restore rotate${revokeDeviceIds.length > 0 ? ` exclude ${revokeDeviceIds.join("/")}` : ""}`.slice(0, 300),
             exclude: new Set(revokeDeviceIds),
           }).epoch;
         } else if (rotate) {
@@ -6565,16 +6664,10 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           const newEpoch = (db.get<{ e: number | null }>(`SELECT MAX(epoch) AS e FROM matter_keys WHERE matter_id = ?`, [matter.matter_id])?.e ?? epoch) + 1;
           rotatedEpoch = newEpoch;
           const newKey = generateMatterKey();
-          const remaining = db.all<{ device_id: string; enc_pub_pem: string }>(
-            `SELECT d.device_id, d.enc_pub_pem FROM devices d
-               JOIN matter_members mm ON mm.user_id = d.member_id AND mm.matter_id = ? AND mm.removed_at IS NULL
-             WHERE d.tenant_id = ? AND d.status = 'active'`,
-            [matter.matter_id, id.tenantId],
-          ).filter((d) => !revokeDeviceIds.includes(d.device_id));
-          for (const d of remaining) {
-            db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matter.matter_id, newEpoch, d.device_id, wrapMatterKey(newKey, d.enc_pub_pem)]);
+          for (const d of wrapForMembers(db, id.tenantId, currentMembersOf(matter.matter_id), newKey, { skip: (x) => revokeDeviceIds.includes(x) })) {
+            db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matter.matter_id, newEpoch, d.device_id, d.wrapped_key]);
           }
-          db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,'recovery',?)`, [matter.matter_id, newEpoch, wrapMatterKey(newKey, keyctx.firm.recoveryPublicKeyPem)]);
+          db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,'recovery',?)`, [matter.matter_id, newEpoch, wrapForEscrow(newKey, keyctx.firm)]);
           db.run(`INSERT INTO key_epochs (scope, scope_id, epoch, reason) VALUES ('matter', ?, ?, ?)`, [matter.matter_id, newEpoch, `recovery.restore rotate${revokeDeviceIds.length > 0 ? `（吊销候选 ${revokeDeviceIds.join("/")}）` : ""}`]);
           db.run(`DELETE FROM sync_alerts WHERE matter_id = ? AND kind = 'epoch_conflict'`, [matter.matter_id]);
         }
@@ -6867,6 +6960,19 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
   }
 
   /** 律所管理员（成员角色）：告警确认、公钥变更核对。 */
+  /** V55 G1a：本所给团队事项定的保留期（天）；没定、个人事项为 null。 */
+  function retentionDays(collabScope: string, tenantId: string): number | null {
+    return collabScope === CollabScope.team ? (governanceBody(db, tenantId)?.retention_default_days ?? null) : null;
+  }
+
+  /** V55 G0⑥：团队事项的删除、解除保全，没有本所风控的有效确认记录就拒绝（判断在内核；界面的按钮状态只是提示）。 */
+  function requireSecondPerson(matter: { matter_id: string; collab_scope: string }, action: "delete" | "release_hold", id: Identity): void {
+    if (!deps.needsSecondPerson?.(matter.collab_scope)) return;
+    const g = gateOf(chainDeps(id), { tenantId: id.tenantId, matterId: matter.matter_id, action, actor: id.userId });
+    if (!g.ok) throw confirmationError(action, g.reason);
+    audit(db, id, `matter.${action}_confirmed_by`, "matter", matter.matter_id, sha256Hex(`${g.confirmation.id}:${g.confirmation.confirmed_by}`), keyctx);
+  }
+
   function requireFirmAdmin(id: Identity): void {
     const role = db.get<{ role: string }>(`SELECT role FROM memberships WHERE tenant_id = ? AND user_id = ?`, [id.tenantId, id.userId])?.role;
     if (role !== "firm_admin" && role !== "partner") throw forbidden("需要律所管理员或合伙人角色");
@@ -7392,9 +7498,21 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     if (userId === id.userId) return myIssuer() === "firm_root";
     // 第 74 批（D-313）：已离开团队的成员（签名的离开名单或同事名单）不算能接收——此后的新纪元不包给他
     if (departedNow(id).has(userId)) return false;
-    return db
-      .all<{ device_id: string }>(`SELECT device_id FROM devices WHERE tenant_id = ? AND member_id = ? AND status = 'active' AND role <> 'node'`, [id.tenantId, userId])
-      .some((d) => !deviceTombstoned(db, d.device_id));
+    // V55 G0⑧：与包密钥同一处判定——启用设备目录的租户，没进目录的电脑不算能接收
+    return wrappableDevices(db, id.tenantId, [userId]).length > 0;
+  }
+
+  /**
+   * 共享目录（律所自己的文件夹）同步：启用设备目录的律所不提供（V55 G0⑧ d）——目录里的段不经中继的设备核对，
+   * 没有链的首同步段按成员行引导，持律所根的人离线签一台设备就能写进来。
+   */
+  function assertFolderSyncAllowed(id: Identity): void {
+    if (directoryGated(db, id.tenantId)) throw new DomainError("forbidden", "本所按设备目录同步团队事项，不提供共享文件夹同步", 403, { reason: "folder_sync_disabled" });
+  }
+
+  /** 事项现有成员（按投影；没有成员链的旧路径用）。 */
+  function currentMembersOf(matterId: string): string[] {
+    return db.all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND removed_at IS NULL`, [matterId]).map((r) => r.user_id);
   }
 
   /** 第 74 批（D-313）：本机知道的离开团队的成员（签名的设备目录 + 同事名单缓存；本人除外；services/departed.ts）。 */
@@ -7602,7 +7720,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
    */
   function addMemberRows(id: Identity, matterId: string, userId: string, matterRole: string): { epoch: number; wrapped: number } {
     const epoch = currentMatterEpoch(db, matterId);
-    const devices = db.all<{ device_id: string; enc_pub_pem: string }>(`SELECT device_id, enc_pub_pem FROM devices WHERE tenant_id = ? AND member_id = ? AND status = 'active'`, [id.tenantId, userId]);
+    const devices = wrappableDevices(db, id.tenantId, [userId]);
     const rowLamport = nextMemberLamport(db, matterId);
     db.run(
       `INSERT INTO matter_members (matter_id, user_id, matter_role, added_by, removed_at, removed_lamport, author_device, row_lamport)
@@ -7618,8 +7736,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const myWrapped = db.get<{ wrapped_key: string }>(`SELECT wrapped_key FROM matter_keys WHERE matter_id = ? AND epoch = ? AND wrapped_for = ?`, [matterId, epoch, keyctx.device.deviceId]);
       if (!myWrapped) throw new DomainError("internal", "这台电脑还没拿到这个事项的最新内容，暂时不能加人：同步一次后再试", 500, { reason: "own_wrap_missing" });
       const matterKey = unwrapMatterKey(myWrapped.wrapped_key, keyctx.device.keys.encPrivateKeyPem);
-      for (const d of devices) {
-        db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, epoch, d.device_id, wrapMatterKey(matterKey, d.enc_pub_pem)]);
+      for (const d of wrapForMembers(db, id.tenantId, [userId], matterKey)) {
+        db.run(`INSERT OR IGNORE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, epoch, d.device_id, d.wrapped_key]);
       }
     }
     return { epoch, wrapped: devices.length };
@@ -8047,7 +8165,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       broker,
       ...(tokens ? { learn: (mid: string, texts: readonly string[]) => void tokens!.tokenizeAll(mid, [...texts]) } : {}),
       tokenize: (mid, texts, knownOnly) => (tokens ? tokens.tokenizeAll(mid, [...texts], { knownOnly: knownOnly === true }).map((r) => r.text) : [...texts]),
-      brief: (mid) => matterBrief(chainDeps(id), mid),
+      brief: (mid) => `${matterBrief(chainDeps(id), mid)}${stylesBlock(id, mid)}`,
+      onOwnEdits: (artId, _u, pairs) => learned.hooks.onOwnEdits(id, artId, pairs),
       searchMaterials: (art, q) => {
         const snap = parseJson<{ document_version_ids?: unknown }>(art.run_id ? (db.get<{ input_snapshot: string | null }>(`SELECT input_snapshot FROM runs WHERE run_id = ?`, [art.run_id])?.input_snapshot ?? null) : null, {});
         const only = Array.isArray(snap.document_version_ids) && snap.document_version_ids.length > 0 ? new Set(snap.document_version_ids.map(String)) : null;
@@ -8066,6 +8185,57 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       audit: (_u, action, objectId, detail) => audit(db, id, action, "artifact", objectId, sha256Hex(detail), keyctx),
       onError: (e) => slog.event("KERNEL_EDIT_RUN_FAILED", errFields(e)),
     };
+  }
+  function learnedForRun(p: any, id: Identity, m: any, skill: string | null, followupOf: string | null): LearnedSnapshot | null {
+    const title = skill && deps.skills?.ok ? (deps.skills.skills.find((x) => x.id === skill)?.title ?? "") : "";
+    const s = learned.hooks.snapshot(p, id, {
+      matter_id: m.matter_id,
+      stance: m.stance ?? null,
+      case_type: "",
+      text: [m.title, m.template_id, m.stage, m.region, m.client_name, m.jurisdiction, title, String(p?.goal ?? "")].filter(Boolean).join(" "),
+      doc_type: docTypeOf(`${title}.docx`),
+    });
+    if (followupOf) {
+      const before = parseJson<{ learned?: LearnedSnapshot }>(db.get<{ s: string | null }>(`SELECT input_snapshot AS s FROM runs WHERE run_id = ?`, [followupOf])?.s ?? null, {}).learned?.instructions ?? [];
+      const added = s.instructions.filter((x) => !before.includes(x));
+      return added.length > 0 ? { items: [], instructions: added, method: null, method_id: null, confirmed: {} } : null;
+    }
+    return s.items.length + s.instructions.length > 0 || s.method ? s : null;
+  }
+  /** 一次有界的模型调用（整理方法、改写要点、认方法、分析台）：文字由调用方先换好代号；登记成短任务，闸门按登记核对。 */
+  async function shortChat(id: Identity, mid: string, kind: ShortTaskKind, messages: { role: "system" | "user"; content: string }[], note: string, signal: AbortSignal, subject: string | null = null): Promise<{ content: string; task_id: string }> {
+    const pd = pageDeps(id);
+    const task_id = `stk_${randomUUID().replace(/-/g, "")}`;
+    const route = pd.route(id.tenantId, id.userId);
+    beginShortTask(db, { task_id, tenant_id: id.tenantId, user_id: id.userId, matter_id: mid, kind, subject_id: subject });
+    try {
+      const r = await pd.broker.chat({ matter: pd.matterRow(mid), task: { tid: id.tenantId, uid: id.userId, mid, rid: task_id }, route, messages, ...(pd.broker.resolveRoute(route).allowedEfforts.includes("low") ? { effort: "low" as const } : {}), clientIdempotencyId: `${task_id}_1`, signal, note });
+      endShortTask(db, task_id, "done");
+      return { content: r.content ?? "", task_id };
+    } catch (e) {
+      endShortTask(db, task_id, signal.aborted ? "stopped" : "failed");
+      throw e;
+    }
+  }
+  function learnedDeps(id: Identity): LearnedDeps {
+    return {
+      ...chainDeps(id),
+      namesIn: (mid, text) => {
+        if (!tokens) return [];
+        // 名单里的（含简称、别名写法）与材料里认出来过的人名、单位名都算
+        const seen = tokens.table(mid).filter((e) => (e.category === "person" || e.category === "org") && [...e.value].length >= 2 && text.includes(e.value)).map((e) => e.value);
+        return [...new Set([...tokens.partiesIn(mid, text), ...seen])];
+      },
+      sign: (digest) => keyctx.device.signer.signSync(Buffer.from(digest, "utf8")),
+      verify: (digest, signature) => verifyBytes(keyctx.device.cert.signPublicKeyPem, Buffer.from(digest, "utf8"), signature),
+    };
+  }
+  /** 按意见修改、解释一处时也用律师的写法与适用的要点（要逐次确认的不在这里用）。 */
+  function stylesBlock(id: Identity, mid: string): string {
+    const m = db.get<{ title: string; stance: string | null }>(`SELECT title, stance FROM matters WHERE matter_id = ?`, [mid]);
+    if (!m) return "";
+    const sel = selectFor(learnedDeps(id), id.userId, { matter_id: mid, stance: m.stance, case_type: "", text: m.title, doc_type: "other" });
+    return sel.use.length > 0 ? `\n${learnedPromptBlock(sel.use, [], null)}` : "";
   }
   const asOfOf = (mid: string): string => {
     const k = parseJson<{ analysis_as_of?: unknown }>(db.get<{ key_dates: string | null }>(`SELECT key_dates FROM matters WHERE matter_id = ?`, [mid])?.key_dates ?? null, {});

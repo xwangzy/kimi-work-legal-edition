@@ -20,6 +20,7 @@ import { DomainError } from "@zr-legal/domain";
 import { errFields, slog } from "@zr-legal/safe-log";
 import type { KernelDb } from "../db.ts";
 import { nowIso } from "../db.ts";
+import { directoryGated, wrappableDevices } from "../device-directory.ts";
 
 export const REMINDER_KINDS = ["hearing", "evidence", "appeal", "limitation", "contract", "filing", "other"] as const;
 export type ReminderKind = (typeof REMINDER_KINDS)[number];
@@ -224,14 +225,15 @@ export class ReminderService {
         ? [this.#d.userId]
         : this.#d.db.all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND removed_at IS NULL`, [matterId]).map((r) => r.user_id);
     if (!members.includes(this.#d.userId)) members.push(this.#d.userId);
-    const rows = this.#d.db.all<{ device_id: string; enc_pub_pem: string; member_id: string }>(
-      `SELECT device_id, enc_pub_pem, member_id FROM devices
-        WHERE tenant_id = ? AND status = 'active' AND role <> 'node'
-          AND device_id NOT IN (SELECT device_id FROM cp_revoked_devices WHERE tenant_id = ?)
-          AND member_id IN (${members.map(() => "?").join(",")})
-        ORDER BY (device_id = ?) DESC, (member_id = ?) DESC, member_id, device_id`,
-      [this.#d.tenantId, this.#d.tenantId, ...members, this.#d.deviceId, this.#d.userId],
-    );
+    // V55 G0⑧：接收设备与包事项密钥同一处判定（device-directory.ts）——目录里没有的电脑收不到提醒内容；本机自己总在内
+    //（账号签发钥登记的电脑收不到团队事项，但给自己设提醒照旧）
+    const own = this.#d.db.all<{ device_id: string; enc_pub_pem: string; member_id: string }>(`SELECT device_id, enc_pub_pem, member_id FROM devices WHERE device_id = ? AND tenant_id = ? AND status = 'active' AND device_id NOT IN (SELECT device_id FROM cp_revoked_devices)`, [this.#d.deviceId, this.#d.tenantId]);
+    const nodes = new Set(this.#d.db.all<{ device_id: string }>(`SELECT device_id FROM devices WHERE tenant_id = ? AND role = 'node'`, [this.#d.tenantId]).map((r) => r.device_id));
+    const me = this.#d.userId;
+    const others = wrappableDevices(this.#d.db, this.#d.tenantId, members)
+      .filter((r) => r.device_id !== this.#d.deviceId && !nodes.has(r.device_id))
+      .sort((a, b) => Number(b.member_id === me) - Number(a.member_id === me) || (a.member_id < b.member_id ? -1 : a.member_id > b.member_id ? 1 : a.device_id < b.device_id ? -1 : 1));
+    const rows = [...own, ...others];
     return rows.slice(0, REMINDER_MAX_TARGETS).map(({ device_id, enc_pub_pem }) => ({ device_id, enc_pub_pem }));
   }
 
@@ -827,11 +829,15 @@ export class ReminderService {
     if (typeof b.remind_at !== "string" || Number.isNaN(Date.parse(b.remind_at))) return { v: "rejected", reason: "malformed" };
 
     // 发出设备：本机目录里还没有 → 暂缓；已吊销（含墓碑）或成员不符 → 不收
+    // V55 G0⑧：启用设备目录的租户按目录表认发出设备（同步来的设备行不作依据）；本机自己仍看设备表
+    const fromDirectory = b.from_dev !== this.#d.deviceId && directoryGated(this.#d.db, this.#d.tenantId);
     const sender = this.#d.db.get<{ sign_pub_pem: string; member_id: string; status: string; revoked: number }>(
       `SELECT sign_pub_pem, member_id, status, EXISTS (SELECT 1 FROM cp_revoked_devices c WHERE c.tenant_id = d.tenant_id AND c.device_id = d.device_id) AS revoked
-         FROM devices d WHERE d.device_id = ? AND d.tenant_id = ?`,
+         FROM ${fromDirectory ? "device_directory" : "devices"} d WHERE d.device_id = ? AND d.tenant_id = ?${fromDirectory ? " AND d.is_current = 1 AND d.trust = 'firm_root'" : ""}`,
       [b.from_dev, this.#d.tenantId],
     );
+    // 本机记着它已吊销的，不管目录里有没有：直接不收
+    if (fromDirectory && this.#d.db.get(`SELECT 1 AS x FROM devices WHERE device_id = ? AND status = 'revoked' UNION SELECT 1 FROM cp_revoked_devices WHERE device_id = ?`, [b.from_dev, b.from_dev])) return { v: "rejected", reason: "sender_revoked" };
     if (!sender) return { v: "hold", reason: "unknown_sender", until: this.#now() + HOLD_RETRY_MS };
     if (sender.status !== "active" || sender.revoked === 1) return { v: "rejected", reason: "sender_revoked" };
     if (sender.member_id !== b.from_member) return { v: "rejected", reason: "context_mismatch" };

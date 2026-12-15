@@ -282,6 +282,9 @@ function rawChanges(xml: string, paras: readonly ParagraphMap[]): { changes: Raw
   return { changes, owner };
 }
 
+/** 每一处修改由哪些修订元素组成（部件里的起点）。导入时按处换作者名用。 */
+export const changeElements = (xml: string): { id: string; els: number[] }[] => rawChanges(xml, mapParagraphs(xml)).changes.map((c) => ({ id: c.id, els: c.els }));
+
 const flagOn = (rPr: string | null, tag: string): boolean => {
   if (!rPr) return false;
   const m = new RegExp(`<w:${tag}\\b([^>]*)/>`).exec(rPr);

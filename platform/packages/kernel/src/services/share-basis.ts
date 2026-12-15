@@ -33,6 +33,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson, signSyncWith, verifyBytes, type DeviceCertificate } from "@zr-legal/keys";
 import type { KernelDb } from "../db.ts";
 import type { KernelKeyContext } from "../devices.ts";
+import { certInDirectory } from "../device-directory.ts";
 import { verifyCertSignature } from "../ledger-signer.ts";
 import { chainView, hasChain, revokedAtOf, roleAtHeads } from "../member-log.ts";
 
@@ -280,7 +281,7 @@ export function importShareBasisRows(
     } catch {
       cert = null;
     }
-    if (!cert || cert.deviceId !== r.author_device || cert.memberId !== r.recorded_by || !verifyCertSignature(cert, keyctx.firm.rootPublicKeyPem)) {
+    if (!cert || cert.deviceId !== r.author_device || cert.memberId !== r.recorded_by || !verifyCertSignature(cert, keyctx.firm.rootPublicKeyPem) || !certInDirectory(db, tenantId, cert)) {
       bad("证书核验不通过");
       continue;
     }

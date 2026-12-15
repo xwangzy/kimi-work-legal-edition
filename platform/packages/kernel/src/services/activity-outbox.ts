@@ -70,6 +70,8 @@ export interface ActivityContext {
   selfDeviceId?: string | undefined;
   /** 用例调时钟。 */
   now?: (() => number) | undefined;
+  /** V55 G0④：本所关闭了使用统计（治理文件 usage_stats = off）——不采集。 */
+  off?: (() => boolean) | undefined;
 }
 
 /** 发给云端的一条事件（顶层键严格按类型白名单）。 */
@@ -135,7 +137,7 @@ export function activityAttrsOf(type: ActivityType, raw: Record<string, unknown>
  * 返回事件编号（写入或已存在）；字段不合白名单返回 null。
  */
 export function noteActivity(db: KernelDb, ctx: ActivityContext | null | undefined, type: ActivityType, localId: string, attrs: Record<string, unknown>, variant?: string): string | null {
-  if (!ctx) return null;
+  if (!ctx || ctx.off?.()) return null;
   const clean = activityAttrsOf(type, attrs);
   if (!clean || !localId) return null;
   const now = ctx.now?.() ?? Date.now();

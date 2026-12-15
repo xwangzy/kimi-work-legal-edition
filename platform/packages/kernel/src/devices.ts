@@ -25,7 +25,6 @@ import {
   splitRecoveryPrivateKey,
   unwrapMatterKey,
   verifyDeviceCertificate,
-  wrapMatterKey,
   type DeviceCertificate,
   type DeviceKeys,
   type DeviceRole,
@@ -34,6 +33,7 @@ import { verifyDeviceCertificateAny } from "@zr-legal/firm-trust";
 import type { KernelDb } from "./db.ts";
 import type { Identity } from "./identity.ts";
 import type { LedgerSigner } from "./ledger-signer.ts";
+import { wrapForSelf } from "./key-wrap.ts";
 
 export interface FirmIdentityRow {
   rootPublicKeyPem: string;
@@ -280,7 +280,7 @@ export function applyStagedJoin(db: KernelDb, keysDir: string, identity: Identit
     db.run(
       `INSERT INTO devices (device_id, tenant_id, member_id, role, sign_pub_pem, enc_pub_pem, cert_json, status, key_epoch_at_issue)
        VALUES (?,?,?,?,?,?,?, 'active', ?)
-       ON CONFLICT(device_id) DO UPDATE SET cert_json = excluded.cert_json, sign_pub_pem = excluded.sign_pub_pem, enc_pub_pem = excluded.enc_pub_pem`,
+       ON CONFLICT(device_id) DO UPDATE SET cert_json = excluded.cert_json, sign_pub_pem = excluded.sign_pub_pem, enc_pub_pem = excluded.enc_pub_pem, member_id = excluded.member_id, role = excluded.role`,
       [deviceId, identity.tenantId, identity.userId, st.cert.role, st.keys.signPublicKeyPem, st.keys.encPublicKeyPem, JSON.stringify(st.cert), currentTenantEpoch(db, identity.tenantId)],
     );
   });
@@ -409,7 +409,7 @@ export function applyStagedRecovery(db: KernelDb, keysDir: string, slugs: { firm
     }
     try {
       rewrapped++;
-      return wrapMatterKey(k, encPub);
+      return wrapForSelf(k, encPub);
     } finally {
       k.fill(0);
     }

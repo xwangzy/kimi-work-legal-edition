@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { DomainError, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
-import { addRequest, applyOps, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, lineageVersions, listRequests, noteViewed, pageView, pendingChanges, load, resolve, setRequestStatus, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
+import { addRequest, applyOps, blockKeysOf, chooseVersion, commitDraft, commitIdleDrafts, discardDraft, draftOf, editingNow, lineageVersions, listRequests, noteViewed, pageView, pendingChanges, load, resolve, setRequestStatus, versionDiff, type ArtRow, type BlockOp, type PageDeps } from "./doc-page.ts";
 import { enqueueEdits, stopEditRun, useSuggestion, type EditRunDeps } from "./edit-run.ts";
 import { releaseHeld, REQUEST_STATUSES, writeRecord, type RequestStatus } from "./work-records.ts";
 
@@ -47,7 +47,7 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
   const page = (a: ArtRow, id: Identity): Record<string, unknown> => {
     const deps = d.depsOf(id);
     const v = pageView(deps, a, id.userId) as any;
-    const people = new Set<string>([a.created_by, ...v.requests.flatMap((r: any) => [r.raised_by, r.entered_by, r.status_by]), ...v.concurrent.map((c: any) => c.by), ...v.blocks.flatMap((b: any) => b.changes.map((c: any) => c.author_id))].filter(Boolean));
+    const people = new Set<string>([a.created_by, ...v.editing.map((e: any) => e.user_id), ...v.requests.flatMap((r: any) => [r.raised_by, r.entered_by, r.status_by]), ...v.concurrent.map((c: any) => c.by), ...v.blocks.flatMap((b: any) => b.changes.map((c: any) => c.author_id))].filter(Boolean));
     return { ...v, filename: a.filename, status: a.status, kind: a.kind, matter_id: a.matter_id, run_id: a.run_id, created_by: a.created_by, can_write: canWrite(a, id), me: id.userId, names: Object.fromEntries([...people].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
   };
   /** 已签发版本要带 reopen（界面问过“继续修改”）。 */
@@ -62,7 +62,17 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
       const dr = draftOf(deps, a.artifact_version_id, id.userId);
       const vs = lineageVersions(deps, a);
       const n = deps.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM work_records WHERE matter_id = ?`, [a.matter_id])!.n;
-      return { rev: dr?.rev ?? 0, running: dr?.running ? JSON.parse(dr.running) : null, latest_artifact_version_id: vs[vs.length - 1]?.artifact_version_id ?? a.artifact_version_id, records: n };
+      return { rev: dr?.rev ?? 0, running: dr?.running ? JSON.parse(dr.running) : null, latest_artifact_version_id: vs[vs.length - 1]?.artifact_version_id ?? a.artifact_version_id, records: n, editing: editingNow(deps, a, id.userId).map((e) => ({ ...e, name: d.nameOf(e.user_id, id.tenantId) ?? "同事" })) };
+    },
+    /** 看同事改了什么：只列有差别的段。缺省和上一版比。 */
+    "versions.diff": (p, id) => {
+      const a = art(p, id);
+      const deps = d.depsOf(id);
+      const from = p?.from ? d.requireArtifact(String(p.from), id) : a.baseline_id ? d.requireArtifact(a.baseline_id, id) : null;
+      if (!from) return { by_name: d.nameOf(a.created_by, id.tenantId), at: a.created_at, from: null, changes: [] };
+      if (from.matter_id !== a.matter_id || from.lineage !== a.lineage || from.kind !== a.kind) throw validation("只能比同一份文书的两版");
+      const ord = new Map(lineageVersions(deps, a).map((v, i) => [v.artifact_version_id, i + 1]));
+      return { by_name: d.nameOf(a.created_by, id.tenantId) ?? "同事", at: a.created_at, from: { artifact_version_id: from.artifact_version_id, version: ord.get(from.artifact_version_id) ?? null }, version: ord.get(a.artifact_version_id) ?? null, changes: versionDiff(deps, from, a) };
     },
 
     /** 本人改字：一次一组（通常一段）。 */
@@ -103,7 +113,7 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
       const deps = d.depsOf(id);
       const r = deps.db.tx(() => commitDraft(deps, a.artifact_version_id, id.userId));
       if (r) d.audit(id, "draft.commit", r.art.artifact_version_id, r.art.sha256);
-      return { artifact_version_id: r?.art.artifact_version_id ?? a.artifact_version_id, saved: r !== null };
+      return { artifact_version_id: r?.art.artifact_version_id ?? a.artifact_version_id, saved: r !== null, ...(r?.learned ? { learned: r.learned } : {}) };
     },
     "drafts.discard": (p, id) => {
       const a = writable(p, id);

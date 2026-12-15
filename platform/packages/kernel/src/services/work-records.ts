@@ -50,7 +50,7 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   "request.add": {
     roles: WRITE_ROLES,
     check: (b) =>
-      !str(b.artifact_version_id, 80) ? "artifact" : !str(b.text, 4000) ? "text" : !oneOf(b.source, REQUEST_SOURCES) ? "source" : !strs(b.blocks, 200, 80) ? "blocks" : !optStr(b.raised_by, 80) || !optStr(b.raised_name, 80) || !optStr(b.quote, 500) || !optStr(b.category, 40) ? "fields" : null,
+      !str(b.artifact_version_id, 80) ? "artifact" : !str(b.text, 4000) ? "text" : !oneOf(b.source, REQUEST_SOURCES) ? "source" : !strs(b.blocks, 200, 80) ? "blocks" : !optStr(b.raised_by, 80) || !optStr(b.raised_name, 80) || !optStr(b.quote, 500) || !optStr(b.category, 40) || !optStr(b.comment_key, 64) ? "fields" : null,
   },
   "request.status": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.status, REQUEST_STATUSES) ? "status" : !optStr(b.note, 500) || !optStr(b.artifact_version_id, 80) ? "fields" : null) },
   // 意见落在哪几段（会话里新加的段落合成版本后换键、导入后重新对应）
@@ -96,6 +96,8 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   "deadline.close": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.status, ["done", "void", "open"]) ? "status" : optStr(b.note, 500) ? null : "note") },
   // ── 待办指派（R-43）
   "todo.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 500) ? "text" : b.due !== undefined && b.due !== null && !dateStr(b.due) ? "due" : !optStr(b.owner, 80) || !oneOf(b.status, ["open", "done", "void"]) ? "fields" : null) },
+  // ── 正在改（C4）：开始改一条、保存一条；只是提醒，不加锁。subject = 文书的第一版编号
+  "edit.presence": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) ? "artifact" : typeof b.on === "boolean" ? null : "on") },
   // ── 本案指示、采用的依据
   "instruction.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 1000) ? "text" : typeof b.active !== "boolean" ? "active" : null) },
   "authority.set": { roles: WRITE_ROLES, check: (b) => (!str(b.name, 300) ? "name" : !optStr(b.quote, 4000) || !optStr(b.source, 60) || typeof b.active !== "boolean" ? "fields" : null) },
@@ -111,6 +113,17 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   "signoff.confirm": { roles: SIGN_ROLES, check: (b) => (!str(b.item, 200) ? "item" : !str(b.state, 64) ? "state" : !oneOf(b.action, ["confirm", "return", "clear", "recheck"]) ? "action" : optStr(b.note, 500) ? null : "note") },
   // 核对性的事起草人可以先做：误拦、带理由放行的理由、独立复核意见的处置
   "check.mark": { roles: WRITE_ROLES, check: (b) => (!str(b.item, 200) ? "item" : !str(b.state, 64) ? "state" : !oneOf(b.action, ["false_positive", "explained", "fixed", "declined", "compared", "clear"]) ? "action" : optStr(b.note, 500) ? null : "note") },
+  // ── 学到的东西在成果里的痕迹（06 §7.2）：subject = 任务编号。条目的来源事项与依据不写进来；shared 只有成员校验通过或本人确认过的
+  "learned.used": { roles: WRITE_ROLES, check: (b) => (!Number.isSafeInteger(b.styles) || !Number.isSafeInteger(b.points) ? "counts" : !Array.isArray(b.shared) || b.shared.length > 60 || !b.shared.every((x: any) => str(x?.text, 600) && oneOf(x?.kind, ["style", "point"])) ? "shared" : null) },
+  // ── 知识库（团队、本所的要点、方法、范本；03 §3、04 §6.2～6.3）：一个知识库是一个团队事项，成员、密钥、轮换、托管、同步都沿用事项那一套
+  "library.meta": { roles: SIGN_ROLES, check: (b) => (!oneOf(b.scope, ["team", "firm"]) ? "scope" : !str(b.name, 60) ? "name" : null) },
+  // 提交一版：subject = 条目编号；同一条目再次提交就是新版本
+  "library.submit": {
+    roles: WRITE_ROLES,
+    check: (b) => (!oneOf(b.type, ["point", "method"]) ? "type" : typeof b.content !== "object" || b.content === null || JSON.stringify(b.content).length > 64_000 ? "content" : typeof b.scope !== "object" || b.scope === null ? "scope" : !optStr(b.note, 500) || !optStr(b.base_version, 80) ? "fields" : null),
+  },
+  // 批准、退回、停用、设为必须：只有知识库负责人与批准人
+  "library.decide": { roles: SIGN_ROLES, check: (b) => (!oneOf(b.action, ["approve", "reject", "retire"]) ? "action" : !str(b.submission, 80) ? "submission" : typeof b.must !== "boolean" ? "must" : optStr(b.note, 500) ? null : "note") },
   // ── 对外版导出：记下基准与两种形态，供“与上次导出的对外版比较”
   "export.external": { roles: WRITE_ROLES, check: (b) => (!str(b.sha256, 64) || !oneOf(b.form, ["clean", "redline"]) || !str(b.filename, 300) || !optStr(b.baseline, 80) ? "fields" : null) },
 };

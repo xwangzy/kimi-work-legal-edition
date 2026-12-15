@@ -9,6 +9,8 @@
  * - 预算：入队预留、成功结算、失败/取消释放；
  * - 恢复：步骤检查点 + 幂等（事件 seq 唯一约束 INSERT OR IGNORE），崩溃后从最后检查点继续。
  */
+import { learnedPromptBlock } from "../services/learned.ts";
+import type { LearnedSnapshot } from "../services/learned-api.ts";
 import { rulesPromptBlock, type RulesSnapshot } from "../services/review-rules.ts";
 import { localToday } from "../services/local-date.ts";
 import { prefsPromptLine } from "../services/writing-prefs.ts";
@@ -1450,7 +1452,10 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   // 本事项审查要点（发起时快照的那一版）与律师本人的写作偏好（v9.4 第 22 批，C1 #21、#29）：随整段提示词令牌化
   const rulesSnap = inputSnapshot(run)?.review_rules;
   const rulesBlock = rulesSnap && typeof rulesSnap === "object" && Array.isArray(rulesSnap.rules) ? rulesPromptBlock(rulesSnap as RulesSnapshot) : "";
-  const prefsLine = prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null);
+  // V55 B3/C3/R-29：自己的方法、本案指示、办案要点、写法（发起时快照；随整段提示词换代号）
+  const ls = inputSnapshot(run)?.learned as LearnedSnapshot | undefined;
+  const learnedBlock = ls && Array.isArray(ls.items) ? learnedPromptBlock(ls.items, ls.instructions ?? [], ls.method ?? null) : "";
+  const prefsLine = `${learnedBlock}${prefsPromptLine(inputSnapshot(run)?.writing_prefs ?? null)}`;
   // 本次做法（V18 首轮 A3）：与宿主收到的“先出计划”同一来源（runOptionsOf：问答档一律不出计划，未给按不出计划）
   const ro = inputSnapshot(run)?.run_options as { mode?: unknown; plan_first?: unknown } | undefined;
   const planFirst = ro?.mode !== "chat" && ro?.plan_first === true;
@@ -1482,7 +1487,7 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   const continueSession = typeof inputSnapshot(run)?.continue_session_id === "string" ? String(inputSnapshot(run).continue_session_id) : null;
   // 第 78 批“接着做”：上一轮卡住、超时或中途失败，在原会话上把没做完的做完（不是新的追问）
   const resuming = !!continueSession && inputSnapshot(run)?.resume === true;
-  const promptText = continueSession ? `${resuming ? `${AGENT_RESUME_LINE}\n` : ""}${agentFollowUpPrompt(goal, methodLine, materials.length > 0)}` : fullGoal;
+  const promptText = continueSession ? `${resuming ? `${AGENT_RESUME_LINE}\n` : ""}${learnedBlock}${agentFollowUpPrompt(goal, methodLine, materials.length > 0)}` : fullGoal;
   // 追问补勾的材料（发起时由内核比对上一轮的勾选得出）：点名告诉模型哪几份是新增的，用快照里的文件名（与宿主列出的清单一致）
   const addedIds = new Set<string>(continueSession && Array.isArray(inputSnapshot(run)?.followup_added_document_version_ids) ? (inputSnapshot(run).followup_added_document_version_ids as string[]) : []);
   const addedLine = followUpAddedLine(materials.flatMap((m, i) => (addedIds.has(m.document_version_id) ? [snapshot[i]!.filename] : [])));

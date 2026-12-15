@@ -25,8 +25,12 @@ export interface User {
   created_at: string;
 }
 
-/** 约束：管理员角色不自动获得案卷正文权限。 */
-export type OrgRole = "firm_admin" | "knowledge_admin" | "partner" | "lawyer" | "paralegal" | "it" | "finance";
+/**
+ * 约束：管理员角色不自动获得案卷正文权限。
+ * risk = 风控 / 质控（V55 G0⑦）：确认团队事项的删除与解除保全；同样不自动获得案卷正文权限——没被加入的事项，内容一概看不到。
+ * 可以与合伙人并存（并存时这里仍是 partner，风控名单以控制面签发的本所治理文件为准，见 kernel/services/firm-governance.ts）。
+ */
+export type OrgRole = "firm_admin" | "knowledge_admin" | "partner" | "lawyer" | "paralegal" | "it" | "finance" | "risk";
 
 export interface Membership {
   membership_id: string;

@@ -8,6 +8,7 @@
  *   原件里碰巧有同名作者的，产品写入时给本人的名字加“（本所）”，不会把对方的修改认成自己人的。
  * - 取舍规则在这里执行，不靠界面：AI 与外部来源一次只能接受一处；成员的可以按人全部接受；全部拒绝都可以。
  */
+import type { HarvestResult } from "./learned.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { alignItemsOf, BLOCK_RULE_VERSION, childBlockKeys, deleteBlock, editBlockText, insertBlocksAfter, projectDocx, resolveChanges, rootBlockKeys, trackedOutsideBody, type AlignItem, type BlockChange, type BlockView, type DocProjection, type Resolution } from "@zr-legal/docx-engine";
 import { DomainError, newId } from "@zr-legal/domain";
@@ -28,6 +29,13 @@ export interface PageDeps extends FlowDeps {
    * 律师亲手写进去的、导入带回来的新名字没在名单里就会以明文出去——所以登记版本前先学一遍。没有启用令牌化时不传。
    */
   learn?: (matterId: string, texts: readonly string[]) => void;
+  /** 本人的一次编辑会话合成版本后：他改过的段落改前、改后各是什么（“我的写法”从这里学） */
+  onOwnEdits?: (artifactVersionId: string, userId: string, pairs: readonly EditPair[]) => HarvestResult;
+}
+
+export interface EditPair {
+  before: string;
+  after: string;
 }
 
 /** 律师、同事、对方写的段落（有非 AI 修改的段）：登记版本与发起修改任务前先完整识别。 */
@@ -66,7 +74,7 @@ export interface DraftInfo {
   authors?: Record<string, string>;
   by?: string;
   /** Word 导回（C2）：文件名、导入者 */
-  imported?: { filename: string; by: string };
+  imported?: { filename: string; by: string; external?: boolean };
   /** 整版取舍：以本版的上一版为准，落选的是哪一版 */
   over?: string[];
   /** 登记时算好的段落键（同事电脑直接用，不受各自代号表差异影响） */
@@ -292,7 +300,60 @@ function saveDraft(deps: PageDeps, l: Loaded, userId: string, bytes: Buffer, t: 
     [l.art.artifact_version_id, userId, l.art.tenant_id, l.art.matter_id, put.storage_uri, put.sha256, JSON.stringify(t), now, now],
   );
   dropBlob(deps, prev?.storage_uri ?? null, put.storage_uri);
+  notePresence(deps, l.art, userId, true);
   return draftOf(deps, l.art.artifact_version_id, userId)!;
+}
+
+// ─── 同事正在改、同事改了什么（C4；06 §5.4） ───
+
+/** 开始改、每隔这么久还在改的，告诉同事一次；超过两倍没有新消息就不再显示。 */
+export const PRESENCE_EVERY_MS = 10 * 60_000;
+const rootOf = (deps: Pick<PageDeps, "db">, art: ArtRow): string => lineageVersions(deps, art)[0]?.artifact_version_id ?? art.artifact_version_id;
+const isTeam = (deps: Pick<PageDeps, "db">, matterId: string): boolean => deps.db.get<{ s: string }>(`SELECT collab_scope AS s FROM matters WHERE matter_id = ?`, [matterId])?.s === "team";
+
+function notePresence(deps: PageDeps, art: ArtRow, userId: string, on: boolean): void {
+  // 只留在本机的外部回稿：同事看不到这一版，也不说在改
+  if (!isTeam(deps, art.matter_id) || isHeld(deps, art.artifact_version_id)) return;
+  const root = rootOf(deps, art);
+  const last = listRecords<{ on: boolean }>(deps, art.matter_id, ["edit.presence"], root).findLast((r) => r.author === userId);
+  if (on ? last?.body.on && Date.now() - Date.parse(last.at) < PRESENCE_EVERY_MS : !last?.body.on) return;
+  writeRecord(deps, { matterId: art.matter_id, kind: "edit.presence", subjectId: root, author: userId, body: { artifact_version_id: art.artifact_version_id, on } });
+}
+
+/** 正在改这份文书的同事（可能有几分钟延迟）。 */
+export function editingNow(deps: PageDeps, art: ArtRow, userId: string, now = Date.now()): { user_id: string; at: string }[] {
+  const last = new Map<string, { on: boolean; at: string }>();
+  for (const r of listRecords<{ on: boolean }>(deps, art.matter_id, ["edit.presence"], rootOf(deps, art))) if (r.author !== userId) last.set(r.author, { on: r.body.on, at: r.at });
+  return [...last].filter(([, v]) => v.on && now - Date.parse(v.at) < 2 * PRESENCE_EVERY_MS).map(([user_id, v]) => ({ user_id, at: v.at }));
+}
+
+export interface VersionDiff {
+  key: string;
+  kind: "changed" | "added" | "removed";
+  before: string;
+  after: string;
+  no: number | null;
+}
+
+/** 两版之间哪几段不一样（按段落键对；看的是文字，不看是谁改的）。 */
+export function versionDiff(deps: PageDeps, from: ArtRow, to: ArtRow): VersionDiff[] {
+  const side = (a: ArtRow) => ({ keys: blockKeysOf(deps, a).keys, p: projectDocx(originalBytes(deps, a)) });
+  const a = side(from);
+  const b = side(to);
+  const was = new Map(a.keys.map((k, i) => [k, a.p.blocks[i]!.text]));
+  const out: VersionDiff[] = [];
+  let no = 0;
+  const seen = new Set<string>();
+  b.keys.forEach((key, i) => {
+    const after = b.p.blocks[i]!.text;
+    if (after.trim()) no++;
+    seen.add(key);
+    const before = was.get(key);
+    if (before === after || (before === undefined && !after.trim())) return;
+    out.push({ key, kind: before === undefined ? "added" : after.trim() ? "changed" : "removed", before: before ?? "", after, no: after.trim() ? no : null });
+  });
+  a.keys.forEach((key) => !seen.has(key) && was.get(key)!.trim() && out.push({ key, kind: "removed", before: was.get(key)!, after: "", no: null }));
+  return out;
 }
 
 /** 工作副本换下来的旧块：没有别的版本、工作副本引用时删掉。 */
@@ -434,6 +495,7 @@ export function discardDraft(deps: PageDeps, artifactVersionId: string, userId: 
   const d = draftOf(deps, artifactVersionId, userId);
   if (!d) return false;
   deps.db.run(`DELETE FROM doc_drafts WHERE base_version_id = ? AND user_id = ?`, [artifactVersionId, userId]);
+  notePresence(deps, mustArt(deps, artifactVersionId), userId, false);
   dropBlob(deps, d.storage_uri, null);
   return true;
 }
@@ -453,6 +515,8 @@ export interface RegisterInput {
   authors: Record<string, string>;
   extra?: Partial<DraftInfo>;
   tool?: string;
+  /** 父版本没有的段标“需要重新对应”（导入、合并带进来的：不知道它回应哪一项） */
+  flagNew?: boolean;
 }
 
 /** 登记一个新版本（父版本、同一份文件的下一版），并把段落与主张的对应继承过去。调用方在事务里。 */
@@ -478,18 +542,21 @@ export function registerVersion(deps: PageDeps, r: RegisterInput): { art: ArtRow
     [id, parent.tenant_id, parent.matter_id, parent.run_id, parent.kind, v.next, parent.artifact_version_id, parent.audience, parent.filename, put.sha256, put.storage_uri, parent.open_items ?? "[]", JSON.stringify({ ...manifest, saved_by: r.tool ?? "draft.save", draft: { ...prevDraft, form: "original", authors: r.authors, by: r.userId, ...(r.extra ?? {}), keys: { rule: BLOCK_RULE_VERSION, keys } } }), r.userId, parent.lineage],
   );
   const art = mustArt(deps, id);
-  inheritRefs(deps, parent, art, keys, r.userId);
+  // 父版本还只在本机的（外部回稿没放出），接着改出来的也只在本机
+  deps.db.run(`INSERT OR IGNORE INTO held_artifacts (artifact_version_id, matter_id, held_by, at) SELECT ?, matter_id, held_by, ? FROM held_artifacts WHERE artifact_version_id = ?`, [id, new Date().toISOString(), parent.artifact_version_id]);
+  inheritRefs(deps, parent, art, keys, r.userId, r.flagNew ? projection.blocks.flatMap((b, i) => (b.text.trim() && !new Set(base.keys).has(keys[i]!) ? [keys[i]!] : [])) : []);
   return { art, keys };
 }
 
-/** 新版本的段落沿用父版本的对应；父版本有对应、这一版认不出的新段落标“需要重新对应”（unmatched 且没有主张）只在导入时出现，由 C2 另写。 */
-function inheritRefs(deps: PageDeps, parent: ArtRow, child: ArtRow, keys: readonly string[], userId: string): void {
+/** 新版本的段落沿用父版本的对应；fresh：导入、合并带进来的新段落，标“需要重新对应”（unmatched 且没有主张）。 */
+function inheritRefs(deps: PageDeps, parent: ArtRow, child: ArtRow, keys: readonly string[], userId: string, fresh: readonly string[]): void {
   const prev = blockRefs(deps, parent.matter_id, parent.artifact_version_id);
   if (!prev) return;
   const refs = keys.flatMap((k) => {
     const r = prev.get(k);
     return r ? [{ key: k, issues: r.issues, source: r.source === "unmatched" ? "unmatched" : r.source === "lawyer" ? "lawyer" : "inherited" }] : [];
   });
+  refs.push(...fresh.map((key) => ({ key, issues: [], source: "unmatched" })));
   writeRecord(deps, { matterId: child.matter_id, kind: "block_refs.set", subjectId: child.artifact_version_id, author: userId, body: { rule: BLOCK_RULE_VERSION, refs } });
 }
 
@@ -519,7 +586,7 @@ export function setDraftRefs(deps: PageDeps, to: ArtRow, userId: string, marked:
  * 把工作副本合成一个版本。没有改动的直接丢掉工作副本，返回 null。
  * 调用方在事务里；AI 任务还在跑时不合成（由任务结束时合成）。
  */
-export function commitDraft(deps: PageDeps, artifactVersionId: string, userId: string, o: { tool?: string } = {}): { art: ArtRow } | null {
+export function commitDraft(deps: PageDeps, artifactVersionId: string, userId: string, o: { tool?: string } = {}): { art: ArtRow; learned?: HarvestResult } | null {
   const art = mustArt(deps, artifactVersionId);
   const l = load(deps, art, userId);
   const d = l.draft;
@@ -538,7 +605,20 @@ export function commitDraft(deps: PageDeps, artifactVersionId: string, userId: s
     for (const q of listRequests(deps, art))
       if (q.blocks.some((b) => rekey.has(b))) writeRecord(deps, { matterId: art.matter_id, kind: "request.anchor", subjectId: q.request_id, author: userId, body: { artifact_version_id: made.art.artifact_version_id, blocks: q.blocks.map((b) => rekey.get(b) ?? b) } });
   deps.db.run(`DELETE FROM doc_drafts WHERE base_version_id = ? AND user_id = ?`, [artifactVersionId, userId]);
+  notePresence(deps, made.art, userId, false);
   dropBlob(deps, d.storage_uri, made.art.storage_uri);
+  if (deps.onOwnEdits) {
+    // 一段里同时有 AI 修改的，分不清哪个字是谁改的，不算
+    const base = blockKeysOf(deps, art);
+    const before = new Map(base.keys.map((k, i) => [k, base.items[i]!.text]));
+    const pairs = l.projection.blocks.flatMap((b, i) => {
+      const key = l.keys[i]!;
+      if (!t.self[key] || b.changes.some((c) => isAiAuthor(c.author)) || t.disposed.some((x) => x.block === key && x.origin !== "self")) return [];
+      const was = before.get(key);
+      return was !== undefined && was !== b.text ? [{ before: was, after: b.text }] : [];
+    });
+    if (pairs.length > 0) return { art: made.art, learned: deps.onOwnEdits(art.artifact_version_id, userId, pairs) };
+  }
   return { art: made.art };
 }
 
@@ -586,6 +666,8 @@ export interface RequestView {
   note: string | null;
   /** 只在本机（外部批注确认前） */
   held: boolean;
+  /** 来自 Word 批注的：批注的指纹（再导出时据此标“已解决”） */
+  comment_key: string | null;
 }
 
 /** 一份文件（同一 lineage）各版上的全部意见，当前状态由事件折叠。 */
@@ -596,7 +678,7 @@ export function listRequests(deps: PageDeps, art: ArtRow): RequestView[] {
   for (const r of recs.filter((x) => x.kind === "request.add" && ids.has(x.body.artifact_version_id))) {
     if (out.has(r.subject_id)) continue;
     const b = r.body;
-    out.set(r.subject_id, { request_id: r.subject_id, artifact_version_id: b.artifact_version_id, blocks: b.blocks, text: b.text, quote: b.quote ?? null, source: b.source, category: b.category ?? null, raised_by: b.raised_by ?? null, raised_name: b.raised_name ?? null, entered_by: r.author, at: r.at, status: b.source === "external" ? "pending_adoption" : "open", status_by: null, status_at: null, note: null, held: r.held });
+    out.set(r.subject_id, { request_id: r.subject_id, artifact_version_id: b.artifact_version_id, blocks: b.blocks, text: b.text, quote: b.quote ?? null, source: b.source, category: b.category ?? null, raised_by: b.raised_by ?? null, raised_name: b.raised_name ?? null, entered_by: r.author, at: r.at, status: b.source === "external" ? "pending_adoption" : "open", status_by: null, status_at: null, note: null, held: r.held, comment_key: b.comment_key ?? null });
   }
   for (const r of recs) {
     const q = out.get(r.subject_id);
@@ -607,7 +689,7 @@ export function listRequests(deps: PageDeps, art: ArtRow): RequestView[] {
   return [...out.values()].sort((a, b) => a.at.localeCompare(b.at));
 }
 
-export function addRequest(deps: PageDeps, art: ArtRow, r: { userId: string; blocks: string[]; text: string; quote?: string | null; source?: RequestSource; raisedBy?: string | null; raisedName?: string | null; category?: string | null; held?: boolean }): WorkRecord {
+export function addRequest(deps: PageDeps, art: ArtRow, r: { userId: string; blocks: string[]; text: string; quote?: string | null; source?: RequestSource; raisedBy?: string | null; raisedName?: string | null; category?: string | null; held?: boolean; commentKey?: string }): WorkRecord {
   const text = r.text.trim();
   if (!text) throw new DomainError("validation", "意见不能是空的", 422);
   return writeRecord(deps, {
@@ -615,13 +697,15 @@ export function addRequest(deps: PageDeps, art: ArtRow, r: { userId: string; blo
     kind: "request.add",
     subjectId: newId("workItem"),
     author: r.userId,
-    held: r.held === true,
-    body: { artifact_version_id: art.artifact_version_id, blocks: r.blocks, text: [...text].slice(0, 4000).join(""), source: r.source ?? "member", raised_by: r.raisedBy === undefined ? r.userId : r.raisedBy, ...(r.raisedName ? { raised_name: r.raisedName } : {}), ...(r.quote ? { quote: [...r.quote].slice(0, 400).join("") } : {}), ...(r.category ? { category: r.category } : {}) },
+    held: r.held === true || isHeld(deps, art.artifact_version_id),
+    body: { artifact_version_id: art.artifact_version_id, blocks: r.blocks, text: [...text].slice(0, 4000).join(""), source: r.source ?? "member", raised_by: r.raisedBy === undefined ? r.userId : r.raisedBy, ...(r.raisedName ? { raised_name: r.raisedName } : {}), ...(r.quote ? { quote: [...r.quote].slice(0, 400).join("") } : {}), ...(r.category ? { category: r.category } : {}), ...(r.commentKey ? { comment_key: r.commentKey } : {}) },
   });
 }
 
-export function setRequestStatus(deps: PageDeps, matterId: string, requestId: string, userId: string, status: RequestStatus, o: { note?: string | null; artifactVersionId?: string | null } = {}): WorkRecord {
-  return writeRecord(deps, { matterId, kind: "request.status", subjectId: requestId, author: userId, body: { status, ...(o.note ? { note: [...o.note].slice(0, 500).join("") } : {}), ...(o.artifactVersionId ? { artifact_version_id: o.artifactVersionId } : {}) } });
+const isHeld = (deps: PageDeps, id: string): boolean => !!deps.db.get(`SELECT 1 AS x FROM held_artifacts WHERE artifact_version_id = ?`, [id]);
+
+export function setRequestStatus(deps: PageDeps, matterId: string, requestId: string, userId: string, status: RequestStatus, o: { note?: string | null; artifactVersionId?: string | null; held?: boolean } = {}): WorkRecord {
+  return writeRecord(deps, { matterId, kind: "request.status", subjectId: requestId, author: userId, held: o.held === true, body: { status, ...(o.note ? { note: [...o.note].slice(0, 500).join("") } : {}), ...(o.artifactVersionId ? { artifact_version_id: o.artifactVersionId } : {}) } });
 }
 
 // ─── 按节看过 ───
@@ -704,6 +788,11 @@ export function pageView(deps: PageDeps, art: ArtRow, userId: string): Record<st
     requests: listRequests(deps, art),
     suggestions: listSuggestions(deps, art, l),
     refs_known: refs !== null,
+    /** 外部回稿：还只在这台电脑上，没有给同事看 */
+    held: isHeld(deps, art.artifact_version_id),
+    editing: editingNow(deps, art, userId),
+    previous_artifact_version_id: art.baseline_id,
+    imported: parseManifest(art).draft?.imported ?? null,
   };
 }
 

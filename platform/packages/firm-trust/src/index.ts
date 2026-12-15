@@ -11,3 +11,6 @@ export * from "./request-auth.ts";
 export * from "./audit-chain.ts";
 export * from "./onboarding.ts";
 export * from "./device-anchors.ts";
+export * from "./governance.ts";
+export * from "./purposes.ts";
+export * from "./matter-chain.ts";

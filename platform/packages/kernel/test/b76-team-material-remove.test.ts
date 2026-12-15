@@ -21,6 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TEAM_BASIS, importText, makeKernel, type TestKernel } from "./helpers.ts";
+import { folderImport } from "./directory-helper.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel, getDeviceKeys, keysDirOf } from "../src/index.ts";
 import { unwrapMatterKey } from "@zr-legal/keys";
@@ -191,7 +192,7 @@ test("三、负向：冒名的移除不收（记同步告警，同事电脑上�
   // R4-04：正常客户端只发本人做的移除——冒称乙的那条甲电脑不发出；改过的客户端直接封段发出（同样以甲电脑的设备签发）
   assert.equal(yi.kernel.db.get(`SELECT 1 AS x FROM sync_conflicts WHERE matter_id = ? AND kind = 'material_removal_invalid' AND detail LIKE ?`, [M, `%${forged}%`]), undefined, "前提：冒称的那条没有经正常导出发出");
   const forgedShare = sealAsJia([{ t: MATERIAL_REMOVAL_TABLE, pk: forged, row: { document_version_id: forged, matter_id: M, removed_by: YI, removed_at: new Date().toISOString(), reason: "removed_by_lawyer" } }], "b76u8forge");
-  assert.equal((await yi.inv("sync.import", { share_dir: forgedShare })).segmentsApplied, 1);
+  assert.equal((await folderImport(yi, { share_dir: forgedShare })).segmentsApplied, 1);
   const invalid = yi.kernel.db
     .all<{ detail: string }>(`SELECT detail FROM sync_conflicts WHERE matter_id = ? AND kind = 'material_removal_invalid'`, [M])
     .map((r) => JSON.parse(r.detail) as { document_version_id: string; why: string; by: string });
@@ -234,7 +235,7 @@ test("四、旧版本客户端的兼容：段里有不认识的表时整段照�
     signer: keys.signPrivateKeyPem,
   });
   writeSegment(share, TID, devId, sid, sealed);
-  const r = await yi.inv("sync.import", { share_dir: share });
+  const r = await folderImport(yi, { share_dir: share });
   console.log(`[U-8 四] 乙电脑摄取含不认识的表的段：segmentsApplied=${r.segmentsApplied} segmentsSkipped=${r.segmentsSkipped} rowsApplied=${r.rowsApplied}`);
   assert.equal(r.segmentsApplied, 1, JSON.stringify(r).slice(0, 600));
   assert.equal(r.segmentsSkipped, 0);

@@ -8,6 +8,7 @@
  * - 一轮意见从第一条执行到队列清空合成一个版本。律师此间也在改的，不抢着合成，等编辑会话结束一起合成。
  * - 改完对被改的段落做确定性检查：新出现的数额、日期、法条在原稿、意见、查到的材料里都没有的，交独立的一次针对性复核；复核提出的意见挂在那一段上。
  */
+import { beginShortTask, endShortTask, recoverShortTasks } from "./short-tasks.ts";
 import { randomUUID } from "node:crypto";
 import { DomainError, newId } from "@zr-legal/domain";
 import type { ModelBroker } from "@zr-legal/model-broker";
@@ -85,11 +86,12 @@ export function unsupportedFacts(next: string, sources: readonly string[]): stri
 }
 
 /** 在途任务（本进程）。重启后工作副本里残留的 running 由 recoverEditRuns 清掉。 */
-const live = new Map<string, { ac: AbortController; state: EditRunState }>();
+const live = new Map<string, { ac: AbortController; state: EditRunState; stopped?: () => void }>();
 const keyOf = (artId: string, userId: string): string => `${artId}|${userId}`;
 
 /** 启动时：上次退出时没跑完的任务不会自己续上，清掉“正在改”，已经写进工作副本的修改保留。 */
 export function recoverEditRuns(deps: Pick<PageDeps, "db">): number {
+  recoverShortTasks(deps.db);
   return deps.db.run(`UPDATE doc_drafts SET running = NULL WHERE running IS NOT NULL`, []).changes;
 }
 
@@ -97,6 +99,7 @@ export function stopEditRun(artId: string, userId: string): boolean {
   const l = live.get(keyOf(artId, userId));
   if (!l) return false;
   l.ac.abort();
+  l.stopped?.();
   return true;
 }
 
@@ -114,12 +117,21 @@ export function enqueueEdits(deps: EditRunDeps, art: ArtRow, userId: string, req
   deps.db.tx(() => ensureDraft(deps, art, userId));
   const state: EditRunState = { task_id: `edit_${randomUUID().replace(/-/g, "")}`, started_at: new Date().toISOString(), request_id: null, blocks: [], queue: ids, done: 0, changed: 0 };
   const ac = new AbortController();
-  live.set(k, { ac, state });
+  beginShortTask(deps.db, { task_id: state.task_id, tenant_id: art.tenant_id, user_id: userId, matter_id: art.matter_id, kind: "edit", subject_id: art.artifact_version_id });
+  // 停止即作废：在途的与后面的模型请求都过不了闸门
+  live.set(k, { ac, state, stopped: () => endShortTask(deps.db, state.task_id, "stopped") });
   setRunning(deps, art.artifact_version_id, userId, state as unknown as Record<string, unknown>);
   deps.audit(userId, "draft.edit_run", art.artifact_version_id, JSON.stringify({ task_id: state.task_id, requests: ids.length }));
   void runQueue(deps, art, userId, state, ac, o.deep === true)
     .catch((e) => deps.onError?.(e))
-    .finally(() => live.delete(k));
+    .finally(() => {
+      live.delete(k);
+      try {
+        endShortTask(deps.db, state.task_id, "done");
+      } catch {
+        // 内核正在退出：下次启动时清
+      }
+    });
   return state;
 }
 

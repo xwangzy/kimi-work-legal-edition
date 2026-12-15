@@ -11,12 +11,14 @@
  * 本模块只读写本机库，不碰介质；介质收发见 sync-engine.ts。
  */
 import { createHash } from "node:crypto";
-import { canonicalJson, generateMatterKey, signSyncWith, unwrapMatterKey, verifyBytes, wrapMatterKey, type DeviceCertificate } from "@zr-legal/keys";
+import { canonicalJson, generateMatterKey, signSyncWith, unwrapMatterKey, verifyBytes, type DeviceCertificate } from "@zr-legal/keys";
 import type { KernelDb } from "./db.ts";
 import type { KernelKeyContext } from "./devices.ts";
 import { DomainError } from "@zr-legal/domain";
 import { deviceTombstoned, verifyCertSignature } from "./ledger-signer.ts";
 import { departedMembers } from "./services/departed.ts";
+import { certInDirectory, directoryGated, directoryNewerThan, memberOfDevice, wrappableDevices, type WrapDevice } from "./device-directory.ts";
+import { wrapForEscrow, wrapForMembers } from "./key-wrap.ts";
 
 export interface ChainDeps {
   db: KernelDb;
@@ -139,6 +141,8 @@ export function exportEventRows(deps: ChainDeps, matterId: string): MemberEventR
     if (st?.s === "valid") return true;
     if (st?.s !== "pending") return false;
     const e = v.events.get(r.event_id)!;
+    // V55 G0⑧：作者设备不在本机目录里的事件不转发——同事的电脑自己会按他那份目录判；后代同理
+    if (st.why === "author_unlisted" || causedByUnlisted(v, e)) return false;
     return v.members.get(e.member)?.role === "owner" || st.why === "revoked_unvouched";
   });
 }
@@ -270,7 +274,7 @@ export function storeIncomingEvents(deps: ChainDeps, matterId: string, rows: unk
 
 // ─── 有效集与投影 ───
 
-export type EventStatus = { s: "valid" } | { s: "pending"; why: "missing_parents" | "revoked_unvouched" | "parent_pending" } | { s: "rejected"; why: string };
+export type EventStatus = { s: "valid" } | { s: "pending"; why: "missing_parents" | "revoked_unvouched" | "parent_pending" | "author_unlisted" } | { s: "rejected"; why: string };
 
 export interface MemberState {
   role: string | null;
@@ -386,7 +390,40 @@ function viewKey(db: KernelDb, matterId: string): string {
   // 起点与采用时刻都进键（复核 S12B-18：重新引导后重新采用同一起点时也换键）
   const root = `${ch?.root_id ?? ""}@${ch?.adopted_at ?? ""}`;
   const rv = db.get<{ a: number; b: number }>(`SELECT (SELECT COUNT(*) FROM devices WHERE status = 'revoked') AS a, (SELECT COUNT(*) FROM cp_revoked_devices) AS b`, []);
-  return `${root}|${ev?.n ?? 0}|${ev?.r ?? ""}|${rv?.a ?? 0}|${rv?.b ?? 0}`;
+  // V55 G0⑧：设备目录表有变化（目录后来到了、吊销、换钥）即重算——作者设备在不在目录里决定事件是有效还是待定
+  const dir = db.get<{ r: number | null }>(`SELECT SUM(rev + 1) AS r FROM device_directory_state`, [])?.r ?? 0;
+  return `${root}|${ev?.n ?? 0}|${ev?.r ?? ""}|${rv?.a ?? 0}|${rv?.b ?? 0}|${dir}`;
+}
+
+/**
+ * V55 G0⑧：成员事件的作者设备须在本机设备目录表里，且证书与表里一致（设备编号、归属成员、两把公钥）。
+ * 只验律所根的签名不够：持根私钥的人可以离线签一张冒充事项负责人的证书，不进目录、没有通知，写一条“加人”，负责人的电脑同步后会自动把密钥补包给被加的人。
+ * 核对放在有效性判定里，不放在入库核验（verifyEventRow）里——被拒的事件不存、目录后来到了也不会重算，而成员电脑的目录落后于链上事件是常态。
+ */
+function authorListed(deps: ChainDeps, e: StoredEvent): boolean {
+  let cert: DeviceCertificate;
+  try {
+    cert = JSON.parse(e.certJson) as DeviceCertificate;
+  } catch {
+    return false;
+  }
+  return certInDirectory(deps.db, deps.tenantId, cert);
+}
+
+/** 这条待定事件是不是因为某个祖先的作者设备不在目录里才待定（待定事件没有祖先集，沿前序走）。 */
+function causedByUnlisted(v: ChainView, e: StoredEvent): boolean {
+  const seen = new Set<string>();
+  const todo = [e.id];
+  while (todo.length > 0) {
+    const id = todo.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const st = v.status.get(id);
+    if (st?.s !== "pending") continue;
+    if (st.why === "author_unlisted") return true;
+    todo.push(...(v.events.get(id)?.p.prev ?? []));
+  }
+  return false;
 }
 
 function computeView(deps: ChainDeps, matterId: string, opts: { liveBefore?: Map<string, string> }): ChainView {
@@ -404,6 +441,7 @@ function computeView(deps: ChainDeps, matterId: string, opts: { liveBefore?: Map
     return view;
   }
   // 第一遍：结构、作者资格、纪元号（假定所有设备都在用）
+  const gated = directoryGated(db, deps.tenantId);
   const tentative: StoredEvent[] = [];
   const projMemo = new Map<string, Map<string, MemberState>>();
   for (const e of all) {
@@ -465,6 +503,12 @@ function computeView(deps: ChainDeps, matterId: string, opts: { liveBefore?: Map
     const w = e.p.body.wraps as { epoch: number } | undefined;
     if (w && !past.some((x) => declsOf(x).some((d) => d.epoch === w.epoch))) {
       status.set(e.id, { s: "rejected", why: "wraps_epoch_undeclared" });
+      continue;
+    }
+    // V55 G0⑧：结构与作者资格都成立，但作者设备不在目录里——待定，不进成员关系、不据此移出任何人；每次目录摄取之后重算。
+    // 起点不在此列：本机已采用的起点照旧，新采用的起点在 rootAcceptable 里核
+    if (gated && !authorListed(deps, e)) {
+      status.set(e.id, { s: "pending", why: "author_unlisted" });
       continue;
     }
     status.set(e.id, { s: "valid" });
@@ -693,11 +737,17 @@ export function applyProjection(deps: ChainDeps, matterId: string, view: ChainVi
   // （复核 S12B-06：不据待定把人从本机移出——移出会触发本机数据擦除）；加人、改角色与成立的移出照常写回（复核 S12B-21：
   // 原先任意待定事件都冻结整行，成员伪造一条缺前序事件就能让负责人移不掉人）
   const h = chainHealth(deps, matterId, view);
-  const pendingUsers = new Set<string>();
-  for (const e of [...h.pendingRevoked, ...h.pendingMissing]) {
-    if (e.p.kind === "member") pendingUsers.add(String(e.p.body.user));
-    if (isRootKind(e.p.kind)) for (const m of (e.p.body.members as { user: string }[]) ?? []) pendingUsers.add(m.user);
-  }
+  const named = (evs: StoredEvent[], into: Set<string>) => {
+    for (const e of evs) {
+      if (e.p.kind === "member") into.add(String(e.p.body.user));
+      if (isRootKind(e.p.kind)) for (const m of (e.p.body.members as { user: string }[]) ?? []) into.add(m.user);
+    }
+    return into;
+  };
+  // V55 G0⑧：作者设备不在目录里的事件同一口径，但只在“目录还没来得及说话”时拦移出——目录看过仍不在的，伪造一条就不能让负责人移不掉人
+  const pendingUsers = named([...h.pendingRevoked, ...h.pendingMissing, ...(h.unlistedWaiting ? h.pendingUnlisted : [])], new Set<string>());
+  // 只在待定的这类事件里出现过的人：本机行原样留着，不当作“查无此人”移出（移出会触发本机擦除，擦除只凭成立的移出事件）
+  const unlistedUsers = named(h.pendingUnlisted, new Set<string>());
   // 互相降级或移出、尚无第三位负责人处置的两人：不据此把他们从本机移出（复核 S12B-33：否则移出者本机被擦除；内容由告警暂停）
   for (const [a, b] of h.memberConflict) {
     pendingUsers.add(a);
@@ -735,7 +785,7 @@ export function applyProjection(deps: ChainDeps, matterId: string, view: ChainVi
   const self = deps.keyctx?.device.cert.memberId;
   const selfNamed = !!self && [...view.events.values()].some((e) => e.p.kind === "member" && String(e.p.body.user) === self);
   for (const r of db.all<{ user_id: string }>(`SELECT user_id FROM matter_members WHERE matter_id = ? AND removed_at IS NULL`, [matterId])) {
-    if (view.members.has(r.user_id) || pendingUsers.has(r.user_id) || (r.user_id === self && selfNamed)) continue;
+    if (view.members.has(r.user_id) || pendingUsers.has(r.user_id) || unlistedUsers.has(r.user_id) || (r.user_id === self && selfNamed)) continue;
     db.run(`UPDATE matter_members SET removed_at = ?, removed_lamport = ?, author_sig = NULL, author_cert = NULL WHERE matter_id = ? AND user_id = ?`, [nowIso(), view.root.p.lamport, matterId, r.user_id]);
   }
 }
@@ -767,6 +817,8 @@ export function adoptRoot(deps: ChainDeps, matterId: string, bootstrap: boolean,
 
 function rootAcceptable(deps: ChainDeps, matterId: string, e: StoredEvent, bootstrap: boolean): boolean {
   const { db } = deps;
+  // V55 G0⑧：起点的作者设备同样须在设备目录里；目录还没到的，首同步延后、之后再试
+  if (!authorListed(deps, e)) return false;
   const b = e.p.body as { creator?: string; members: { user: string; role: string; removed?: boolean }[] };
   if (e.p.kind === "genesis") {
     if (e.member !== b.creator) return false;
@@ -864,22 +916,19 @@ export function chainEpoch(view: ChainView): number {
 }
 
 /**
- * 在用、未吊销的设备（成员 → 设备编号与加密公钥）。
+ * 可以收新密钥的成员。
  * 第 74 批（D-313）：已离开团队的成员（签名的离开名单或同事名单，见 services/departed.ts；本机用户自己除外）不算——
  * 轮换、加人改角色、补包裹都不再包给他的电脑，自动处置者也不选他（defaultRotator）。只收紧、可逆：重新启用后补包裹恢复。
  */
-function liveDevicesOf(deps: ChainDeps, users: string[]): { device_id: string; enc_pub_pem: string; member_id: string }[] {
-  const { db, tenantId } = deps;
+function keyRecipients(deps: ChainDeps, users: string[]): string[] {
   if (users.length === 0) return [];
-  const gone = departedMembers(db, deps.keyctx?.keysDir, tenantId, { self: deps.keyctx?.device.cert.memberId ?? null });
-  if (gone.size > 0) users = users.filter((u) => !gone.has(u));
-  if (users.length === 0) return [];
-  return db
-    .all<{ device_id: string; enc_pub_pem: string; member_id: string }>(
-      `SELECT device_id, enc_pub_pem, member_id FROM devices WHERE tenant_id = ? AND status = 'active' AND member_id IN (${users.map(() => "?").join(",")})`,
-      [tenantId, ...users],
-    )
-    .filter((d) => !deviceTombstoned(db, d.device_id));
+  const gone = departedMembers(deps.db, deps.keyctx?.keysDir, deps.tenantId, { self: deps.keyctx?.device.cert.memberId ?? null });
+  return gone.size > 0 ? users.filter((u) => !gone.has(u)) : users;
+}
+
+/** 在用、未吊销、登记在设备目录里的设备（V55 G0⑧：选设备只认目录表，见 device-directory.ts）。 */
+function liveDevicesOf(deps: ChainDeps, users: string[]): WrapDevice[] {
+  return wrappableDevices(deps.db, deps.tenantId, keyRecipients(deps, users));
 }
 
 /**
@@ -900,10 +949,10 @@ export function rotateChainKey(
   if (o.memberChange) members.set(o.memberChange.user, o.memberChange.role);
   const users = [...members].filter(([, r]) => r !== null).map(([u]) => u);
   const everExcluded = excludedDevices(view);
-  const devices = liveDevicesOf(deps, users).filter((d) => !o.exclude?.has(d.device_id) && !everExcluded.has(d.device_id));
   const key = generateMatterKey();
-  for (const d of devices) db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, epoch, d.device_id, wrapMatterKey(key, d.enc_pub_pem)]);
-  db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,'recovery',?)`, [matterId, epoch, wrapMatterKey(key, keyctx.firm.recoveryPublicKeyPem)]);
+  const devices = wrapForMembers(db, tenantId, keyRecipients(deps, users), key, { skip: (d) => !!o.exclude?.has(d) || everExcluded.has(d) });
+  for (const d of devices) db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, epoch, d.device_id, d.wrapped_key]);
+  db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,'recovery',?)`, [matterId, epoch, wrapForEscrow(key, keyctx.firm)]);
   db.run(`INSERT OR IGNORE INTO key_epochs (scope, scope_id, epoch, reason) VALUES ('matter', ?, ?, ?)`, [matterId, epoch, o.reason.slice(0, 300)]);
   const decl: KeyDecl = { epoch, fp: keyFingerprint(key), wraps: localWraps(db, matterId, epoch), ...(o.exclude && o.exclude.size > 0 ? { excluded: [...o.exclude].sort() } : {}) };
   const event = o.memberChange
@@ -918,7 +967,7 @@ export function rotateChainKey(
 /**
  * 加人或改角色（链模式）：成员事件带对方在用设备在当前纪元的包裹（本机须持有当前纪元密钥）。在调用方的事务里执行。
  */
-export function addOrUpdateMember(deps: ChainDeps, matterId: string, user: string, role: string, extraDevices: { device_id: string; enc_pub_pem: string }[] = []): { epoch: number; wrapped: number } {
+export function addOrUpdateMember(deps: ChainDeps, matterId: string, user: string, role: string): { epoch: number; wrapped: number } {
   const { db, keyctx, tenantId } = deps;
   writeDueMarks(deps, matterId);
   const view = chainView(deps, matterId);
@@ -928,19 +977,23 @@ export function addOrUpdateMember(deps: ChainDeps, matterId: string, user: strin
   // 本机这把落选（等胜者的包裹期间）：不用它包给新设备、也不在链上声明（复核 S12B-11）
   const key = enc !== null && ownKeyIsWinner(deps, matterId, view, epoch) ? ownKey(deps, matterId, epoch) : null;
   const excluded = excludedDevices(view);
-  const devs = [...new Map([...liveDevicesOf(deps, [user]), ...extraDevices].map((d) => [d.device_id, d])).values()].filter((d) => !excluded.has(d.device_id));
   const wraps: Record<string, string> = {};
+  let wrapped = 0;
   if (key) {
-    for (const d of devs) {
-      const existing = db.get<{ wrapped_key: string }>(`SELECT wrapped_key FROM matter_keys WHERE matter_id = ? AND epoch = ? AND wrapped_for = ?`, [matterId, epoch, d.device_id]);
-      const w = existing && wrapDeclared(view, epoch, d.device_id, existing.wrapped_key) ? existing.wrapped_key : wrapMatterKey(key, d.enc_pub_pem);
+    const reuse = (dev: string): string | null => {
+      const w = db.get<{ wrapped_key: string }>(`SELECT wrapped_key FROM matter_keys WHERE matter_id = ? AND epoch = ? AND wrapped_for = ?`, [matterId, epoch, dev])?.wrapped_key;
+      return w && wrapDeclared(view, epoch, dev, w) ? w : null;
+    };
+    for (const d of wrapForMembers(db, tenantId, keyRecipients(deps, [user]), key, { skip: (x) => excluded.has(x), reuse })) {
+      const w = d.wrapped_key;
+      wrapped += 1;
       db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, epoch, d.device_id, w]);
       if (!wrapDeclared(view, epoch, d.device_id, w)) wraps[d.device_id] = wrapDigest(w);
     }
   }
   writeEvent(deps, matterId, "member", { user, role, ...(Object.keys(wraps).length > 0 ? { wraps: { epoch, wraps } } : {}) }, view);
   applyProjection(deps, matterId, chainView(deps, matterId));
-  return { epoch, wrapped: key ? devs.length : 0 };
+  return { epoch, wrapped };
 }
 
 /**
@@ -1048,6 +1101,10 @@ export type ChainAlertKind = "chain_pending" | "rekey_needed" | "epoch_supersede
 export interface ChainHealth {
   pendingRevoked: StoredEvent[];
   pendingMissing: StoredEvent[];
+  /** V55 G0⑧：作者设备不在设备目录里的事件（及其后代）。 */
+  pendingUnlisted: StoredEvent[];
+  /** 其中还要等目录的（收下之后还没有更新的目录来过）：暂停发出；目录已经看过仍不在里面的不再拦，只留告警。 */
+  unlistedWaiting: boolean;
   rekeyNeeded: boolean;
   superseded: boolean;
   rootConflict: StoredEvent | null;
@@ -1062,12 +1119,19 @@ export interface ChainHealth {
 /** 判断该事项链的健康状况（不写库）。 */
 export function chainHealth(deps: ChainDeps, matterId: string, view: ChainView): ChainHealth {
   const { db, keyctx } = deps;
-  const h: ChainHealth = { pendingRevoked: [], pendingMissing: [], rekeyNeeded: false, superseded: false, rootConflict: null, memberConflict: [], revokedChanges: [] };
+  const h: ChainHealth = { pendingRevoked: [], pendingMissing: [], pendingUnlisted: [], unlistedWaiting: false, rekeyNeeded: false, superseded: false, rootConflict: null, memberConflict: [], revokedChanges: [] };
   if (!view.root) return h;
   const effectiveMembers = new Set([...view.members].filter(([, s]) => s.role !== null).map(([u]) => u));
   for (const e of view.events.values()) {
     const st = view.status.get(e.id);
     if (st?.s !== "pending") continue;
+    if (st.why === "author_unlisted" || causedByUnlisted(view, e)) {
+      h.pendingUnlisted.push(e);
+      // 本机收下之后还没有更新的目录来过：可能只是目录落后，先按待定处理、暂停发出（这条事件可能正是移出或换密钥）。
+      // 之后的目录仍没有这台设备：它就是没登记——不再让一条伪造的事件把整个事项一直停着，告警照留
+      if (!directoryNewerThan(db, deps.tenantId, e.received)) h.unlistedWaiting = true;
+      continue;
+    }
     if (st.why === "revoked_unvouched" || (st.why === "parent_pending" && [...(view.anc.get(e.id) ?? [])].some((x) => (view.status.get(x) as any)?.why === "revoked_unvouched"))) h.pendingRevoked.push(e);
     else {
       // 缺前序：只有作者是本链在册负责人、且经本链在册成员转发来的才算——成员或所内任意设备伪造缺前序的事件不能让全员停发
@@ -1086,7 +1150,7 @@ export function chainHealth(deps: ChainDeps, matterId: string, view: ChainView):
     if (!info || h.rekeyNeeded) continue;
     for (const dev of info.wraps.keys()) {
       if (dev === "recovery") continue;
-      const m = db.get<{ member_id: string }>(`SELECT member_id FROM devices WHERE device_id = ?`, [dev])?.member_id;
+      const m = memberOfDevice(db, deps.tenantId, dev);
       if (m && !effectiveMembers.has(m)) {
         h.rekeyNeeded = true;
         break;
@@ -1167,6 +1231,10 @@ export function refreshChainAlerts(deps: ChainDeps, matterId: string, h: ChainHe
   } else if (h.pendingMissing.length > 0) {
     const e = h.pendingMissing[0]!;
     want.set("chain_pending", { detail: `${h.pendingMissing.length} 条成员事件缺少前序事件，等待其余同步段`, peerDevice: e.p.author_device, peerMember: e.member });
+  }
+  if (h.unlistedWaiting && !want.has("chain_pending")) {
+    const e = h.pendingUnlisted[0]!;
+    want.set("chain_pending", { detail: `设备 ${e.p.author_device} 还不在本机的设备目录里，它写的 ${h.pendingUnlisted.length} 条成员事件暂不生效：等设备目录更新`, peerDevice: e.p.author_device, peerMember: e.member });
   }
   if (h.rekeyNeeded) want.set("rekey_needed", { detail: "当前纪元的密钥包裹里仍有已移出成员的设备，等待负责人轮换", peerDevice: null, peerMember: h.waitingFor ?? null });
   if (h.superseded) want.set("epoch_superseded", { detail: "本机当前纪元的密钥在并发轮换中落选，等待采用胜出的密钥或再次轮换", peerDevice: null, peerMember: null });
@@ -1297,6 +1365,7 @@ export function maintainChain(
     !deviceRevoked(db, keyctx.device.deviceId) &&
     h.pendingRevoked.length === 0 &&
     h.pendingMissing.length === 0 &&
+    !h.unlistedWaiting &&
     h.memberConflict.length === 0;
   try {
     if (h.rekeyNeeded && iRotate) {
@@ -1312,14 +1381,13 @@ export function maintainChain(
       if (top && key && ownKeyIsWinner(deps, matterId, view, view.maxEpoch)) {
         const excluded = excludedDevices(view);
         const users = [...view.members].filter(([, s]) => s.role !== null).map(([u]) => u);
-        const missing = liveDevicesOf(deps, users).filter((d) => !top.wraps.has(d.device_id) && !excluded.has(d.device_id));
-        if (missing.length > 0) {
+        const lacks = (dev: string) => !top.wraps.has(dev) && !excluded.has(dev);
+        if (liveDevicesOf(deps, users).some((d) => lacks(d.device_id))) {
           db.tx(() => {
             const wraps: Record<string, string> = {};
-            for (const d of missing) {
-              const w = wrapMatterKey(key, d.enc_pub_pem);
-              db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, view.maxEpoch, d.device_id, w]);
-              wraps[d.device_id] = wrapDigest(w);
+            for (const d of wrapForMembers(db, tenantId, keyRecipients(deps, users), key, { skip: (x) => !lacks(x) })) {
+              db.run(`INSERT OR REPLACE INTO matter_keys (matter_id, epoch, wrapped_for, wrapped_key) VALUES (?,?,?,?)`, [matterId, view.maxEpoch, d.device_id, d.wrapped_key]);
+              wraps[d.device_id] = wrapDigest(d.wrapped_key);
             }
             writeEvent(deps, matterId, "wrap", { wraps: { epoch: view.maxEpoch, wraps } }, view);
           });
@@ -1470,6 +1538,7 @@ export function verifyDeleteStatement(deps: ChainDeps, matterId: string, stateme
   if (e.p.prev.some((id) => v.status.get(id)?.s !== "valid")) return bad("parents_unknown");
   if (e.p.lamport !== Math.max(...e.p.prev.map((id) => v.events.get(id)!.p.lamport)) + 1) return bad("bad_lamport");
   if (roleAtHeads(v, e.p.prev, e.member).role !== "owner") return bad("author_not_owner");
+  if (!authorListed(deps, e)) return bad("author_unlisted");
   if (deviceRevoked(deps.db, e.p.author_device)) return bad("author_revoked");
   return { ok: true, member: e.member, device: e.p.author_device, at: e.p.at };
 }

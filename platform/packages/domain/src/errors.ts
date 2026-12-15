@@ -102,6 +102,13 @@ export const FaultCode = {
   officeJobClosed: "office_job_closed",
   /** 第 78 批：上一轮还在做。 */
   officeTurnRunning: "office_turn_running",
+  // V55 G0：本机密钥与设备安全
+  /** 恢复份额还没分发完、或没有可信的恢复托管公钥（detail.reason）：不能新建团队事项、不能包密钥。 */
+  escrowNotReady: "escrow_not_ready",
+  /** 团队事项的删除、解除保全须本所风控 / 质控角色确认（detail.reason）。 */
+  riskConfirmRequired: "risk_confirm_required",
+  /** 入组核对码连续三次不一致，申请已自动拒绝（detail.reason）。 */
+  checkCodeLocked: "check_code_locked",
   // 通用
   validation: "validation",
   notFound: "not_found",

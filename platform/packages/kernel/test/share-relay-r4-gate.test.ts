@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { folderExport, folderImport } from "./directory-helper.ts";
 const { TEAM_BASIS, makeKernel } = await import("./helpers.ts");
 const { startCloudCp } = await import("./cloud-cp.ts");
 const { relayChunks } = await import("../src/sync-engine.ts");
@@ -83,8 +84,8 @@ test("② S11A-35（中继）：先经共享文件夹、后开中继，共同负
   await importText(kA, mid, "甲.txt", "甲");
   // 事项先经共享文件夹到了 carol（律所开中继之前的常态）——这里只经文件夹导出一次，模拟“开启前已在用”
   const share = mkdtempSync(join(tmpdir(), "kwl-r4b-share-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: mid });
-  await kC.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: mid });
+  await folderImport(kC, { share_dir: share });
   // 开启中继后 carol 的电脑先同步（两位都是负责人，负责人不等待）
   await kC.inv("relay.sync");
   LOG("控制成员：", cloud.relay.server.tenant(TID)!.controller(mid));

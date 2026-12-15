@@ -110,6 +110,65 @@ export function validAuditRecord(x: unknown): x is CpAuditRecord {
   );
 }
 
+/**
+ * V55 G1a：每日链头。控制面每天把每家律所操作记录的最后一条（序号、摘要）记下并随信封签名下发，律所电脑每天取一次存本机——
+ * 云端之后改写、删掉已有的记录，就与律所手里的头对不上。
+ */
+export interface AuditDailyHead {
+  /** 北京时间日期。 */
+  date: string;
+  seq: number;
+  hash: string;
+  signed_at: string;
+}
+export interface AuditHeadsBody {
+  tid: string;
+  issued_at: string;
+  heads: AuditDailyHead[];
+}
+export const AUDIT_HEADS_MAX = 400;
+
+export function auditHeadsProblem(x: unknown): string | null {
+  if (!Array.isArray(x) || x.length > AUDIT_HEADS_MAX) return "heads_malformed";
+  let prev: AuditDailyHead | null = null;
+  for (const h of x as AuditDailyHead[]) {
+    if (!h || typeof h !== "object" || typeof h.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(h.date) || !Number.isSafeInteger(h.seq) || h.seq < 0 || typeof h.hash !== "string" || !/^[0-9a-f]{64}$/.test(h.hash) || typeof h.signed_at !== "string" || !Number.isFinite(Date.parse(h.signed_at))) return "heads_malformed";
+    if (prev && (h.date <= prev.date || h.seq < prev.seq || (h.seq === prev.seq && h.hash !== prev.hash))) return "heads_out_of_order";
+    prev = h;
+  }
+  return null;
+}
+
+/** 已存的头与新取到的头对照：同一天的序号与摘要不许变，已存的日期不许消失（超出 400 天的除外），序号不许倒退。 */
+export function verifyAuditHeads(stored: readonly AuditDailyHead[], fresh: readonly AuditDailyHead[]): { ok: true } | { ok: false; reason: string; date: string | null } {
+  const p = auditHeadsProblem(fresh);
+  if (p) return { ok: false, reason: p, date: null };
+  const by = new Map(fresh.map((h) => [h.date, h]));
+  const first = fresh[0]?.date ?? null;
+  for (const s of stored) {
+    const n = by.get(s.date);
+    if (!n) {
+      if (first !== null && s.date < first && fresh.length >= AUDIT_HEADS_MAX) continue;
+      return { ok: false, reason: "head_missing", date: s.date };
+    }
+    if (n.seq !== s.seq || n.hash !== s.hash) return { ok: false, reason: "head_changed", date: s.date };
+  }
+  return { ok: true };
+}
+
+/** 拿操作记录（从 start 的下一条起、连续；缺省从第 1 条起）逐条重算，核每个头指到的那一条摘要相同。start 之前的头不看。 */
+export function verifyHeadsAgainstRecords(heads: readonly AuditDailyHead[], records: readonly CpAuditRecord[], tid: string, start: { seq: number; hash: string } = { seq: 0, hash: AUDIT_GENESIS }): { ok: true } | { ok: false; reason: string; date: string | null } {
+  const chain = verifyAuditChain(records, tid, start);
+  if (!chain.ok) return { ok: false, reason: chain.reason, date: null };
+  for (const h of heads) {
+    if (h.seq < start.seq) continue;
+    const at = h.seq === start.seq ? start.hash : records[h.seq - start.seq - 1]?.hash;
+    if (at === undefined) return { ok: false, reason: "records_truncated", date: h.date };
+    if (at !== h.hash) return { ok: false, reason: "head_mismatch", date: h.date };
+  }
+  return { ok: true };
+}
+
 export type AuditChainCheck = { ok: true } | { ok: false; reason: string; seq: number | null };
 
 /**

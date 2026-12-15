@@ -15,6 +15,7 @@ import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { getDeviceKeys, keysDirOf } from "../src/devices.ts";
 import { relayChunks } from "../src/sync-engine.ts";
+import { folderExport, folderImport } from "./directory-helper.ts";
 
 const FIRM = "relay-firm";
 const TID = `ten_${FIRM}`;
@@ -150,8 +151,8 @@ test("复核 S11A-04、S11B-03/04：非负责人的设备等负责人先登记�
   await importText(kA, m2, "旧材料.txt", "开启中继之前的材料");
   // 事项先经共享文件夹到了 B（A 尚未经中继发出）
   const share = mkdtempSync(join(tmpdir(), "kwl-share-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: m2 });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m2 });
+  await folderImport(kB, { share_dir: share });
   assert.deepEqual(await docs(kB, m2), ["旧材料.txt"]);
   // B 第一次中继导出：非负责人，只从此刻起导出
   kB.kernel.db.run(`DELETE FROM relay_export_state WHERE matter_id = ?`, [m2]);
@@ -197,25 +198,25 @@ test("第二轮 S11A-18：中继或共享文件夹已在用之后才加入的成
   // 第二轮 S11A-24：段体的纪元字段不在签名范围内，改了即判不合格（不能借它让段被当作“加入前的旧纪元”静默丢弃）
   const probe = mkdtempSync(join(tmpdir(), "kwl-share-epoch-"));
   await importText(kA, m5, "丁.txt", "丁");
-  await kA.inv("sync.export", { share_dir: probe, matter_id: m5 });
+  await folderExport(kA, { share_dir: probe, matter_id: m5 });
   const segDir = join(probe, TID, "segments", dev("test-lawyer"));
   for (const f of readdirSync(segDir)) {
     const j = JSON.parse(readFileSync(join(segDir, f), "utf8"));
     j.body.epoch = 0;
     writeFileSync(join(segDir, f), JSON.stringify(j));
   }
-  const tampered = await kD.inv("sync.import", { share_dir: probe });
+  const tampered = await folderImport(kD, { share_dir: probe });
   assert.ok(tampered.dispositions.length > 0 && tampered.dispositions.every((x: any) => x.outcome === "invalid"), JSON.stringify(tampered.dispositions));
   // 共享文件夹介质：同样
   const { matter: mf } = await kA.inv("matters.create", { title: "文件夹迟到成员", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: mf.matter_id, user_id: usr("bob") });
   await importText(kA, mf.matter_id, "甲.txt", "甲");
   const share = mkdtempSync(join(tmpdir(), "kwl-share-late-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: mf.matter_id });
+  await folderExport(kA, { share_dir: share, matter_id: mf.matter_id });
   await kA.inv("matters.members.add", { matter_id: mf.matter_id, user_id: usr("carol") });
   await importText(kA, mf.matter_id, "乙.txt", "乙");
-  await kA.inv("sync.export", { share_dir: share, matter_id: mf.matter_id });
-  await kC.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: mf.matter_id });
+  await folderImport(kC, { share_dir: share });
   assert.ok(kC.kernel.db.get(`SELECT 1 AS x FROM matter_keys WHERE matter_id = ? AND wrapped_for = ?`, [mf.matter_id, dev("carol")]), "文件夹介质的迟到成员同样持有包裹");
   // 第二轮 S11A-20：非负责人不能“恢复即轮换”（新纪元只认负责人签发的包裹）
   const shares = [1, 2, 3].map((x) => join(kA.dir, FIRM, "keys", "recovery-shares", `share-${x}.json`));
@@ -252,8 +253,8 @@ test("第二轮 S11B-19/20/21/22/25：共同负责人不能在中继事项上调
   const { matter: m7 } = await kA.inv("matters.create", { title: "先文件夹后中继", stance: "受让方", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS });
   await kA.inv("matters.members.add", { matter_id: m7.matter_id, user_id: usr("bob") });
   const share = mkdtempSync(join(tmpdir(), "kwl-share-pre-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: m7.matter_id });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m7.matter_id });
+  await folderImport(kB, { share_dir: share });
   await importText(kB, m7.matter_id, "B开启前.txt", "B 在经中继同步之前写入");
   await kA.inv("relay.sync");
   kB.kernel.db.run(`UPDATE relay_outbox SET next_at = ?`, [new Date(Date.now() - 1000).toISOString()]);
@@ -316,12 +317,12 @@ test("第三轮 S11B-28/29/30：编辑成员改过标题、或事项先经共享
   await kA.inv("matters.members.add", { matter_id: mf.matter_id, user_id: usr("bob") });
   await importText(kA, mf.matter_id, "大材料.txt", "证据".repeat(50_000));
   const share = mkdtempSync(join(tmpdir(), "kwl-share-era-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: mf.matter_id });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: mf.matter_id });
+  await folderImport(kB, { share_dir: share });
   // B 第一次收到之后 A 又经共享文件夹送来一份材料：B 开启中继后也不转发（反向对照 R27）
   await importText(kA, mf.matter_id, "后续材料.txt", "后续".repeat(20_000));
-  await kA.inv("sync.export", { share_dir: share, matter_id: mf.matter_id });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: mf.matter_id });
+  await folderImport(kB, { share_dir: share });
   await kA.inv("relay.sync");
   kB.kernel.db.run(`DELETE FROM relay_export_state WHERE matter_id = ?`, [mf.matter_id]);
   await importText(kB, mf.matter_id, "B小改动.txt", "小");
@@ -493,12 +494,12 @@ test("复核 S11A-01（两种介质都适用）：介质上被换成同事项另
   const share = mkdtempSync(join(tmpdir(), "kwl-share-swap-"));
   const d1 = await importText(kB, mid, "原件甲.txt", "原件甲的内容");
   const d2 = await importText(kB, mid, "原件乙.txt", "原件乙的内容");
-  await kB.inv("sync.export", { share_dir: share, matter_id: mid });
+  await folderExport(kB, { share_dir: share, matter_id: mid });
   const relOf = (id: string) => kB.kernel.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM document_versions WHERE document_version_id = ?`, [id])!.storage_uri.slice("blob://".length);
   const [rel1, rel2] = [relOf(d1.document_version_id), relOf(d2.document_version_id)];
   // 两份都是该事项密钥加密的合法密文：把甲的块换成乙的
   copyFileSync(join(share, TID, "blobs", ...rel2.split("/")), join(share, TID, "blobs", ...rel1.split("/")));
-  await kA.inv("sync.import", { share_dir: share });
+  await folderImport(kA, { share_dir: share });
   assert.ok((await docs(kA, mid)).includes("原件甲.txt"), "材料行照常摄取");
   assert.equal(existsSync(join(kA.kernel.blobs.dir, ...rel1.split("/"))), false, "被换的块没有复制进本机");
   assert.ok(existsSync(join(kA.kernel.blobs.dir, ...rel2.split("/"))), "没被换的照常复制");

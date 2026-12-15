@@ -24,6 +24,7 @@ import { canonicalJson, verifyBytes, type DeviceCertificate } from "@zr-legal/ke
 import type { SyncRow } from "@zr-legal/sync";
 import type { KernelDb } from "../db.ts";
 import type { KernelKeyContext } from "../devices.ts";
+import { certInDirectory } from "../device-directory.ts";
 import { certVerifying, verifyCertSignature } from "../ledger-signer.ts";
 import { chainView, hasChain, revokedAtOf, roleAtHeads, type ChainView } from "../member-log.ts";
 
@@ -146,7 +147,8 @@ export function writeReviewEvent(
 export function certOk(deps: FlowDeps, certJson: unknown, deviceId: string, member: string): DeviceCertificate | null {
   const c = parseJson<DeviceCertificate>(certJson);
   if (!c || c.deviceId !== deviceId || c.memberId !== member) return null;
-  return verifyCertSignature(c, deps.keyctx.firm.rootPublicKeyPem) ? c : null;
+  // V55 G0⑧：只验律所根的签名不够（持根私钥的人能离线签一张冒充他人的证书）——还须是进过设备目录的设备
+  return verifyCertSignature(c, deps.keyctx.firm.rootPublicKeyPem) && certInDirectory(deps.db, deps.tenantId, c) ? c : null;
 }
 
 /** 签名时刻之前设备已被吊销 → 不算。 */
@@ -199,8 +201,9 @@ function signerCert(deps: FlowDeps, deviceId: string, data: Uint8Array, signatur
   const dev = db.get<{ cert_json: string }>(`SELECT cert_json FROM devices WHERE device_id = ?`, [deviceId]);
   const cur = parseJson<DeviceCertificate>(dev?.cert_json ?? null);
   const root = deps.keyctx.firm.rootPublicKeyPem;
-  if (cur && cur.deviceId === deviceId && verifyCertSignature(cur, root) && verifyBytes(cur.signPublicKeyPem, data, signature)) return cur;
-  return certVerifying(db, deviceId, cur, root, data, signature, witnessSeq);
+  if (cur && cur.deviceId === deviceId && verifyCertSignature(cur, root) && verifyBytes(cur.signPublicKeyPem, data, signature)) return certInDirectory(db, deps.tenantId, cur) ? cur : null;
+  const old = certVerifying(db, deviceId, cur, root, data, signature, witnessSeq);
+  return old && certInDirectory(db, deps.tenantId, old) ? old : null;
 }
 
 /** 已发出登记行的签名（不看批准是否有效）。 */

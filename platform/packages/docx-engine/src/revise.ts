@@ -1010,7 +1010,7 @@ function nextIdSeed(xml: string): number {
 }
 
 /** 确保 comments part 的关系与内容类型注册存在（幂等）。 */
-function ensureCommentsInfrastructure(files: Map<string, Buffer>): void {
+export function ensureCommentsInfrastructure(files: Map<string, Buffer>): void {
   const relsName = "word/_rels/document.xml.rels";
   const ctName = "[Content_Types].xml";
   const rels = files.get(relsName)?.toString("utf8") ?? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`;

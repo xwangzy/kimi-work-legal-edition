@@ -19,6 +19,7 @@ import { canonicalJson, signSyncWith, verifyBytes, type DeviceCertificate } from
 import { isGenericAlias, MatterTokenizer, type TokenEntry } from "@zr-legal/tokenizer";
 import type { KernelDb } from "../db.ts";
 import type { KernelKeyContext } from "../devices.ts";
+import { certInDirectory } from "../device-directory.ts";
 import { deviceTombstoned, verifyCertSignature } from "../ledger-signer.ts";
 import { newMatterTokenKey } from "./gate-host.ts";
 
@@ -92,7 +93,7 @@ function verifyKeyOrigin(deps: TokenSyncDeps, row: Pick<KeyRow, "matter_id" | "k
   } catch {
     return null;
   }
-  if (!cert || cert.deviceId !== row.origin_device || !verifyCertSignature(cert, deps.keyctx.firm.rootPublicKeyPem)) return null;
+  if (!cert || cert.deviceId !== row.origin_device || !verifyCertSignature(cert, deps.keyctx.firm.rootPublicKeyPem) || !certInDirectory(deps.db, deps.tenantId, cert)) return null;
   const key = Buffer.from(String(row.key_b64), "base64");
   if (key.length < 16) return null;
   return verifyBytes(cert.signPublicKeyPem, keyPayload(deps.tenantId, row.matter_id, tokenKeyFp(key), row.origin_device), row.origin_sig) ? cert : null;

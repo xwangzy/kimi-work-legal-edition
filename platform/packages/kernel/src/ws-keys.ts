@@ -7,8 +7,9 @@
  */
 import { randomBytes } from "node:crypto";
 import { deriveZoneKey, ZONE_PURPOSES, type ZonePurpose } from "@zr-legal/at-rest";
-import { unwrapMatterKey, wrapMatterKey } from "@zr-legal/keys";
+import { unwrapMatterKey } from "@zr-legal/keys";
 import type { KernelDb } from "./db.ts";
+import { wrapForSelf } from "./key-wrap.ts";
 
 export interface WsKeyDeps {
   db: KernelDb;
@@ -29,7 +30,7 @@ export function ensureWsKey(d: WsKeyDeps, matterId: string): number {
   if (cur?.g) return cur.g;
   const key = randomBytes(32);
   try {
-    d.db.run(`INSERT OR IGNORE INTO matter_ws_keys (matter_id, gen, device_id, wrapped_key) VALUES (?,?,?,?)`, [matterId, 1, d.deviceId, wrapMatterKey(key, d.encPublicKeyPem)]);
+    d.db.run(`INSERT OR IGNORE INTO matter_ws_keys (matter_id, gen, device_id, wrapped_key) VALUES (?,?,?,?)`, [matterId, 1, d.deviceId, wrapForSelf(key, d.encPublicKeyPem)]);
   } finally {
     key.fill(0);
   }

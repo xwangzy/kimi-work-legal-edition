@@ -16,6 +16,7 @@ import type { PartyEntry, TokenEntry } from "@zr-legal/tokenizer";
 import type { AuthorizeResult, CpRelayRequest, CpRelayResult, DistRelayResult, SupportRelayRequest, SupportRelayResult, NotifyRelayRequest, NotifyRelayResult, ShareRelayRequest, ShareRelayResult, GateEgressRecord, GatePurpose, GateUpstreams, MatterEgressContext, ProbeItem, SignedApproval } from "@zr-legal/egress-gate";
 import type { KernelDb } from "../db.ts";
 import { liveRunForClaims } from "../identity.ts";
+import { isShortTaskId, shortTaskForClaims } from "../services/short-tasks.ts";
 import { HIDE_WINDOW, parentHeartbeatEnv, runtimeReady, spawnNodeChild, startParentHeartbeat, windowsSystemEnv } from "../executor/child-env.ts";
 import { errFields, relayChildStderr, slog } from "@zr-legal/safe-log";
 import { externalNoticeCovered, noticeCovered } from "../services/ai-authorization.ts";
@@ -210,7 +211,7 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
     // 第 77 批：专业数据库检索的后台取结果（内核自己签的令牌，不带运行编号）：只核对事项与律所；闸门只放行 poll / ack（start 须有在途运行）
     if (req.purpose === "research" && !claims.rid) return authorizeResearchPoll(d, claims, req);
     // 第 78 批：开始面板“AI 读材料预填”（令牌 rid = pfl_…，不是运行）：只认模型推理；核对预填记录在做、本人本所本事项，之后与运行同一套事项授权与令牌化
-    const live = req.purpose === "model" && typeof claims.rid === "string" && claims.rid.startsWith("pfl_") ? prefillForClaims(d.db, claims, d.revoked) : liveRunForClaims(d.db, claims, d.revoked, d.selfDevice);
+    const live = req.purpose === "model" && typeof claims.rid === "string" && claims.rid.startsWith("pfl_") ? prefillForClaims(d.db, claims, d.revoked) : req.purpose === "model" && isShortTaskId(claims.rid) ? shortTaskForClaims(d.db, claims, d.revoked) : liveRunForClaims(d.db, claims, d.revoked, d.selfDevice);
     if (typeof live === "string") return { ok: false, status: 403, reason: live };
     if (live.matterId !== req.matterId) return { ok: false, status: 403, reason: "matter_mismatch" };
     const m = d.db.get<{ tenant_id: string; client_name: string | null; counterparty: string | null; confidentiality: string; consent_status: string; basis: string | null; basis_source: string | null; basis_ref: string | null; basis_notice_version: string | null; model_endpoint: string; policy_version: number; full_pseudonym: number; collab_scope: string }>(

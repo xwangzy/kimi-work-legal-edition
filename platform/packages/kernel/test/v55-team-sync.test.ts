@@ -1,0 +1,250 @@
+/**
+ * V55：团队事项里的工作记录与知识库，真实控制面与共享中继（HTTP 服务）+ 四台律所根电脑。
+ * 乙 负责人、甲 一起办、丙 一起办 · 可签发、丁 只看。人名、公司名全部虚构。
+ * 正向：甲提的意见、丙定的争点随事项同步，各台折叠出同一结果；知识库提交 → 别人批准 → 全体可用 → 停用即不再用。
+ * 负向：只看成员改客户端写的记录、冒别人名写的记录、篡改过内容的记录、自己批准自己提交的、没批准的，都不算数；没确认的外部批注（held）不出本机；不在成员名单里的人看不到知识库。
+ */
+process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-team-sync-secret-0123456789abc";
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LAWDB_FIXTURE, makeKernel, TEAM_BASIS, type TestKernel } from "./helpers.ts";
+import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
+import { createKernel } from "../src/index.ts";
+import { SoftwareSigner } from "@zr-legal/keys";
+import { getDeviceKeys } from "../src/devices.ts";
+import type { FlowDeps } from "../src/services/review-flow.ts";
+import { editBlockText, projectDocx } from "@zr-legal/docx-engine";
+import { answerDocx, blockWith, putArtifact } from "./v55-helpers.ts";
+import { listRecords, writeRecord } from "../src/services/work-records.ts";
+
+const FIRM = "v55ts-firm";
+const TID = `ten_${FIRM}`;
+const usr = (s: string): string => `usr_${FIRM}_${s}`;
+const [YI, JIA, BING, DING] = [usr("test-lawyer"), usr("jia"), usr("bing"), usr("ding")];
+type K = { kernel: any; dir: string; inv: (m: string, p?: any) => Promise<any> };
+let cloud: CloudCp;
+let yi: TestKernel;
+let jia: K;
+let bing: K;
+let ding: K;
+let M = "";
+const FULL = { engagement: "confirmed", personal_info: "confirmed", sensitive: "not_applicable", subprocessor: "confirmed" };
+
+before(async () => {
+  cloud = await startCloudCp({ tenant: TID });
+  const env = { ...cloud.env, ZR_MODEL_PROVIDER: "upstream", ZR_RELAY_SYNC_MS: "off", ZR_RELAY_PROBE_MS: "0" };
+  yi = await makeKernel(env, FIRM);
+  await yi.inv("control_plane.sync");
+  const second = async (slug: string): Promise<K> => {
+    const ws = mkdtempSync(join(tmpdir(), `kwl-v55ts-${slug}-`));
+    mkdirSync(join(ws, FIRM, "keys"), { recursive: true });
+    copyFileSync(join(yi.dir, FIRM, "keys", "firm-root.json"), join(ws, FIRM, "keys", "firm-root.json"));
+    const kernel = await createKernel({ dataDir: ws, firmSlug: FIRM, userSlug: slug, env: { ...process.env, ZR_LAWDB_FILE: process.env.ZR_LAWDB_FILE ?? LAWDB_FIXTURE, ZR_LAWDB_ALLOW_TEST_FIXTURE: "1", ...env } as NodeJS.ProcessEnv });
+    return { kernel, dir: ws, inv: (m, p) => kernel.invoke(m, p) as Promise<any> };
+  };
+  jia = await second("jia");
+  bing = await second("bing");
+  ding = await second("ding");
+  for (const k of [jia, bing, ding, yi, jia, bing, ding]) await k.inv("control_plane.sync");
+  const body = { max_mode: "default", auto_preauthorizations: [], fetch_allowlist_extra: [], l3a_standard_model: "deny", share_relay: "allow" };
+  const { draft } = await yi.inv("firm_policy.create_draft", { kind: "policy", body });
+  await yi.inv("firm_policy.sign", { draft_id: draft.draft_id, expected_digest: draft.digest });
+  await yi.inv("firm_policy.publish", { draft_id: draft.draft_id });
+  await cloud.feed.refresh();
+  for (const k of [yi, jia, bing, ding]) await k.inv("control_plane.sync");
+  M = (await yi.inv("matters.create", { title: "买卖合同纠纷（虚构）", stance: "被告", collab_scope: "team", share_basis: TEAM_BASIS, basis: FULL, basis_source: "engagement_terms", basis_ref: "委托代理合同 第 9 条" })).matter.matter_id;
+  await yi.inv("matters.members.add", { matter_id: M, user_id: JIA, matter_role: "editor" });
+  await yi.inv("matters.members.add", { matter_id: M, user_id: BING, matter_role: "issuer" });
+  await yi.inv("matters.members.add", { matter_id: M, user_id: DING, matter_role: "viewer" });
+  await sync();
+});
+after(async () => {
+  for (const k of [jia, bing, ding]) await k?.kernel.close().catch(() => {});
+  await yi?.kernel.close();
+  await cloud?.close();
+});
+async function sync(): Promise<void> {
+  for (let i = 0; i < 2; i++) for (const k of [yi, jia, bing, ding]) await k.inv("relay.sync");
+}
+/** 绕开接口直接用这台电脑的设备密钥写记录（模拟改过的客户端）。 */
+function depsOf(k: any): FlowDeps {
+  const db = k.kernel.db;
+  const me = k.kernel.identity.userId;
+  const dev = db.get(`SELECT device_id, cert_json FROM devices WHERE member_id = ? AND role <> 'node' AND status = 'active' ORDER BY rowid DESC LIMIT 1`, [me]);
+  const root = db.get(`SELECT root_public_key_pem FROM firm_identity WHERE tenant_id = ?`, [TID]);
+  const signer = new SoftwareSigner(getDeviceKeys(join(k.dir, FIRM, "keys")).signPrivateKeyPem);
+  return { db, tenantId: TID, keyctx: { device: { deviceId: dev.device_id, memberId: me, cert: JSON.parse(dev.cert_json), signer }, firm: { rootPublicKeyPem: root.root_public_key_pem } } } as unknown as FlowDeps;
+}
+const ins = async (k: any): Promise<string[]> => (await k.inv("matter.record", { matter_id: M })).instructions.map((x: any) => x.text);
+
+test("争点的决定、本案指示随事项同步：四台电脑折叠出同一结果", { timeout: 300_000 }, async () => {
+  await jia.inv("issues.set", { matter_id: M, type: "ours", text: "付款条件没有成就" });
+  await jia.inv("matter.instruction", { matter_id: M, text: "不主动提调解" });
+  await sync();
+  const i = (await bing.inv("issues.list", { matter_id: M })).issues.find((x: any) => x.text === "付款条件没有成就");
+  assert.ok(i, "丙收到甲列的争点");
+  await bing.inv("issues.decide", { matter_id: M, issue_id: i.issue_id, choice: "lead" });
+  await sync();
+  for (const k of [yi, jia, bing, ding]) {
+    const x = (await k.inv("issues.list", { matter_id: M })).issues.find((y: any) => y.issue_id === i.issue_id);
+    assert.deepEqual([x.choice, x.decided_by], ["lead", BING]);
+    assert.deepEqual(await ins(k), ["不主动提调解"]);
+  }
+});
+
+test("负向：只看成员改客户端写的、冒名写的、改过内容的记录，别人的电脑一律不认；held 的不出本机", { timeout: 300_000 }, async () => {
+  await assert.rejects(ding.inv("matter.instruction", { matter_id: M, text: "丁写的" }), (e: any) => e.code === "forbidden");
+  // 绕开界面与权限检查直接写库（签名有效，资格不够）
+  ding.kernel.db.tx(() => writeRecord(depsOf(ding), { matterId: M, kind: "instruction.set", subjectId: "wi_forged_role", author: DING, body: { text: "只看成员写的", active: true } }));
+  // 冒名：丁的设备签、作者写成丙
+  ding.kernel.db.tx(() => writeRecord(depsOf(ding), { matterId: M, kind: "instruction.set", subjectId: "wi_forged_name", author: BING, body: { text: "冒名写的", active: true } }));
+  // 篡改：甲的一条记录改了正文没法重签
+  jia.kernel.db.tx(() => writeRecord(depsOf(jia), { matterId: M, kind: "instruction.set", subjectId: "wi_tampered", author: JIA, body: { text: "原来的指示", active: true } }));
+  assert.throws(() => jia.kernel.db.run(`UPDATE work_records SET at = at`, []), /只追加/);
+  for (const t of jia.kernel.db.all(`SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'work_records'`, [])) jia.kernel.db.run(`DROP TRIGGER ${t.name}`, []);
+  jia.kernel.db.run(`UPDATE work_records SET payload = replace(payload, '原来的指示', '改过的指示') WHERE subject_id = 'wi_tampered'`, []);
+  // 没确认的外部批注
+  jia.kernel.db.tx(() => writeRecord(depsOf(jia), { matterId: M, kind: "instruction.set", subjectId: "wi_held", author: JIA, body: { text: "还没确认的", active: true }, held: true }));
+  await sync();
+  for (const k of [yi, bing]) assert.deepEqual(await ins(k), ["不主动提调解"]);
+  assert.equal(bing.kernel.db.get(`SELECT 1 AS x FROM work_records WHERE subject_id IN ('wi_held','wi_forged_name','wi_tampered')`, []), undefined, "冒名、篡改、held 的连库都没进");
+  assert.ok(!listRecords(depsOf(bing), M, ["instruction.set"]).some((r) => r.subject_id === "wi_forged_role"));
+});
+
+test("知识库：提交 → 别人批准 → 成员发起任务时用得上 → 停用即不用；自己批自己、改客户端批都不算；案情与高保密来源挡在外面", { timeout: 300_000 }, async () => {
+  const lib = await yi.inv("library.create", { name: "商事组", scope: "team" });
+  const L = lib.matter_id;
+  assert.ok(!(await yi.inv("matters.list")).matters.some((m: any) => m.matter_id === L), "知识库不混进事项列表");
+  await yi.inv("matters.members.add", { matter_id: L, user_id: JIA, matter_role: "editor" });
+  await yi.inv("matters.members.add", { matter_id: L, user_id: BING, matter_role: "issuer" });
+  await sync();
+  const { item } = await jia.inv("learned.save_point", { text: "对方主张质量异议的，先核对验收单有没有签字。", basis_type: "client", source_matter_id: M });
+  const s = await jia.inv("library.submit", { matter_id: L, item_id: item.item_id, note: "用过两次" });
+  await sync();
+  const forRun = async (k: any): Promise<any[]> => (await k.inv("learned.for_run", { matter_id: M, goal: "写答辩状" })).use.filter((x: any) => x.from_library);
+  assert.deepEqual(await forRun(bing), [], "没批准的不用");
+  await assert.rejects(jia.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "approve" }), (e: any) => e.code === "forbidden");
+  // 甲绕开界面给自己批准：资格不够，且作者就是提交人
+  jia.kernel.db.tx(() => writeRecord(depsOf(jia), { matterId: L, kind: "library.decide", subjectId: s.entry_id, author: JIA, body: { action: "approve", submission: s.submission, must: false, note: null } }));
+  await sync();
+  assert.deepEqual(await forRun(bing), []);
+  await bing.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "approve", must: true });
+  await sync();
+  for (const k of [yi, jia, bing]) {
+    const u = await forRun(k);
+    assert.equal(u.length, 1);
+    assert.match(u[0].text, /先核对验收单有没有签字。（必须遵守）/);
+    assert.equal(u[0].from_library, "商事组");
+  }
+  // 丁不在知识库里
+  await assert.rejects(ding.inv("library.get", { matter_id: L }), (e: any) => ["not_found", "forbidden"].includes(e.code));
+  assert.deepEqual((await ding.inv("library.list")).libraries, []);
+  // 改一版：新版批准前仍用旧版；退回旧版就是回滚
+  await jia.inv("learned.save_point", { item_id: item.item_id, text: "对方主张质量异议的，先核对验收单的签字与日期。", basis_type: "client" });
+  const s2 = await jia.inv("library.submit", { matter_id: L, item_id: item.item_id });
+  assert.equal(s2.entry_id, s.entry_id, "同一条的新版本");
+  await sync();
+  assert.match((await forRun(bing))[0].text, /有没有签字/);
+  await yi.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s2.submission, action: "approve" });
+  await sync();
+  assert.match((await forRun(jia))[0].text, /签字与日期/);
+  await yi.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "approve" });
+  await sync();
+  assert.match((await forRun(jia))[0].text, /有没有签字/, "批准较早的一版即回滚");
+  await yi.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "retire" });
+  await sync();
+  for (const k of [yi, jia, bing]) assert.deepEqual(await forRun(k), []);
+  // 高保密来源不能提交；任务不能在知识库里发起
+  const H = (await jia.inv("matters.create", { title: "敏感事项（虚构）", stance: "原告", confidentiality: "high" })).matter.matter_id;
+  const { item: hi } = await jia.inv("learned.save_point", { text: "先核对保全期限。", source_matter_id: H });
+  await assert.rejects(jia.inv("library.submit", { matter_id: L, item_id: hi.item_id }), (e: any) => e.code === "forbidden");
+});
+
+test("来源事项成员不都在时：用到团队事项前逐次问本人，列出是谁；确认后记下", { timeout: 300_000 }, async () => {
+  const P = (await jia.inv("matters.create", { title: "甲自己的案子（虚构）", stance: "被告" })).matter.matter_id;
+  const { item } = await jia.inv("learned.save_point", { text: "违约金条款先看有没有约定计算基数。", source_matter_id: P });
+  const r = await jia.inv("learned.for_run", { matter_id: M, goal: "写答辩状" });
+  const a = r.ask.find((x: any) => x.item_id === item.item_id);
+  assert.ok(a, "不自动用");
+  assert.equal(a.members.length, 3);
+  assert.ok(!r.use.some((x: any) => x.item_id === item.item_id));
+  const est = await jia.inv("runs.estimate", { matter_id: M, scenario: "a1.agent_task", document_version_ids: [] });
+  const run = await jia.inv("runs.start", { matter_id: M, estimate_id: est.estimate_id, idempotency_key: `v55ts-${Date.now()}`, goal: "写答辩状", plan_first: false, learned: { use: [item.item_id] } });
+  await jia.inv("runs.cancel", { run_id: run.run_id, expected_version: jia.kernel.db.get(`SELECT status_version AS v FROM runs WHERE run_id = ?`, [run.run_id]).v, reason: "用例到此为止" });
+  const rec = listRecords(depsOf(jia), M, ["learned.used"], run.run_id).at(-1)!;
+  assert.ok(rec.body.shared.some((x: any) => /计算基数/.test(x.text)));
+  assert.equal(JSON.stringify(rec.body).includes("甲自己的案子"), false, "来源事项不写进记录");
+  assert.equal(JSON.parse(jia.kernel.db.get(`SELECT confirmed_members AS c FROM learned_uses WHERE run_id = ? AND item_id = ?`, [run.run_id, item.item_id]).c).length, 3);
+});
+
+test("外部回稿：导入者没点“给同事看”之前，版本、批注、在它上面接着改的版本都不出本机；点了之后全员收到", { timeout: 300_000 }, async () => {
+  const A = putArtifact(jia, M, answerDocx(), { tenant: TID, user: JIA, lineage: "ext1" });
+  await sync();
+  const has = (k: any, id: string) => !!k.kernel.db.get(`SELECT 1 AS x FROM artifact_versions WHERE artifact_version_id = ?`, [id]);
+  assert.ok(has(bing, A));
+  const f = Buffer.from((await jia.inv("artifacts.download", { artifact_version_id: A })).data_base64, "base64");
+  const i = projectDocx(f).blocks.find((b) => b.text.includes("未举证"))!;
+  const back = editBlockText(f, i.index, `${i.text}（对方加的一句）`, { author: "对方经办", comment: "外部批注：请确认" });
+  const v = await jia.inv("imports.open", { artifact_version_id: A, filename: "对方回稿.docx", external: true, data_base64: back.toString("base64") });
+  const r = await jia.inv("imports.apply", { import_id: v.import_id, options: { who: { name: "对方律师" } }, seen: v.plan.look.map((l: any) => l.id) });
+  const p = await jia.inv("drafts.open", { artifact_version_id: r.artifact_version_id });
+  const b = blockWith(p, "万分之五");
+  await jia.inv("drafts.edit", { artifact_version_id: r.artifact_version_id, rev: 0, ops: [{ op: "replace", block: b.key, text: `${b.text}（甲补）` }] });
+  const c = (await jia.inv("drafts.commit", { artifact_version_id: r.artifact_version_id })).artifact_version_id;
+  await assert.rejects(jia.inv("review.submit", { artifact_version_id: c, assignee: BING }), (e: any) => e.detail?.reason === "held");
+  await sync();
+  for (const k of [yi, bing, ding]) {
+    assert.equal(has(k, r.artifact_version_id) || has(k, c), false, "没放出的版本不在同事电脑上");
+    assert.equal(k.kernel.db.all(`SELECT payload FROM work_records WHERE matter_id = ?`, [M]).some((x: any) => /外部批注/.test(x.payload)), false);
+  }
+  await jia.inv("imports.share", { artifact_version_id: c });
+  await sync();
+  for (const k of [yi, bing, ding]) {
+    assert.ok(has(k, r.artifact_version_id) && has(k, c));
+    const q = (await k.inv("drafts.open", { artifact_version_id: c })).requests;
+    assert.deepEqual(q.map((x: any) => [x.text, x.status, x.raised_name]), [["外部批注：请确认", "pending_adoption", "对方律师"]]);
+  }
+});
+
+test("甲、丙同时从第一版各改一段：各自都看得到两版；丙合并后全员只剩一条线，甲的改动是待处理的同事修改", { timeout: 300_000 }, async () => {
+  const A = putArtifact(jia, M, answerDocx(), { tenant: TID, user: JIA, lineage: "con1" });
+  await sync();
+  const change = async (k: any, has: string, add: string) => {
+    const p = await k.inv("drafts.open", { artifact_version_id: A });
+    const b = blockWith(p, has);
+    await k.inv("drafts.edit", { artifact_version_id: A, rev: 0, ops: [{ op: "replace", block: b.key, text: b.text + add }] });
+    return (await k.inv("drafts.commit", { artifact_version_id: A })).artifact_version_id;
+  };
+  // 甲开始改：丙那边看得到“甲正在改”；甲保存后提示消失
+  const p0 = await jia.inv("drafts.open", { artifact_version_id: A });
+  const k0 = blockWith(p0, "验收合格");
+  const e0 = await jia.inv("drafts.edit", { artifact_version_id: A, rev: 0, ops: [{ op: "replace", block: k0.key, text: `${k0.text}x` }] });
+  await sync();
+  assert.deepEqual((await bing.inv("drafts.open", { artifact_version_id: A })).editing.map((x: any) => x.user_id), [JIA]);
+  assert.deepEqual((await jia.inv("drafts.open", { artifact_version_id: A })).editing, [], "自己不提示自己");
+  assert.ok(e0.rev > 0);
+  await jia.inv("drafts.discard", { artifact_version_id: A });
+  await sync();
+  assert.deepEqual((await bing.inv("drafts.status", { artifact_version_id: A })).editing, []);
+  const a1 = await change(jia, "未举证", "（甲的补充）");
+  const b1 = await change(bing, "万分之五", "（丙的补充）");
+  await sync();
+  for (const k of [jia, bing, yi]) assert.deepEqual((await k.inv("drafts.open", { artifact_version_id: b1 })).concurrent.map((x: any) => x.artifact_version_id).sort(), [a1, b1].sort());
+  const df = await bing.inv("versions.diff", { artifact_version_id: a1 });
+  assert.deepEqual(df.changes.map((x: any) => [x.kind, x.after.endsWith("（甲的补充）")]), [["changed", true]]);
+  const v = await bing.inv("versions.merge_preview", { artifact_version_id: b1 });
+  assert.equal(v.others[0].conflicts.length, 0);
+  const m = (await bing.inv("versions.merge", { artifact_version_id: b1 })).artifact_version_id;
+  await sync();
+  for (const k of [jia, bing, yi, ding]) {
+    const p = await k.inv("drafts.open", { artifact_version_id: m });
+    assert.equal(p.concurrent.length, 0);
+    assert.equal(p.latest_artifact_version_id, m);
+    const of = (t: string) => p.blocks.flatMap((b: any) => b.changes).find((c: any) => c.after.includes(t));
+    assert.equal(of("甲的补充").author_id, JIA);
+    assert.equal(of("丙的补充").author_id, BING);
+  }
+});

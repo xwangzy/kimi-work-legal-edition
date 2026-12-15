@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import { canonicalJson, type DeviceCertificate } from "@zr-legal/keys";
+import type { ConfirmedMatterAction } from "./governance.ts";
 
 // ─── 许可（端侧离线验签 30 天，过期进入退出模式） ───
 
@@ -181,6 +182,30 @@ export interface GatewayFeedBody {
    * 中继据此在“控制成员已离开”时开放接手（放宽类判定：订阅须新鲜）。每份订阅整体替换（重新启用即撤出）。旧服务忽略。
    */
   departed_members?: { tid: string; uid: string }[];
+  /**
+   * V55（G0⑨、C4、S1、G1a）：以下几项旧服务忽略；新服务遇到旧控制面（没有这几项）时按各自的过渡规则处理。
+   * team_tenants：团队空间（删除事项须第二人确认）；firm_roots：团队的律所根公钥（中继验成员链）；
+   * devices：本所设备目录里每台电脑的成员、签名公钥与吊销时刻（含已吊销的与换钥前的旧公钥，old = true）——中继核成员链作者、网关核用途标签；
+   * matter_confirmations：已确认、没过期的删除确认；ai_blocked_matters：标了“不使用 AI”的匿名事项；
+   * member_chain_required：要求成员链齐备才收写入的团队。
+   */
+  team_tenants?: string[];
+  firm_roots?: { tid: string; pem: string }[];
+  devices?: FeedDevice[];
+  matter_confirmations?: ({ tid: string } & ConfirmedMatterAction)[];
+  ai_blocked_matters?: { tid: string; anon: string }[];
+  member_chain_required?: string[];
+}
+
+export interface FeedDevice {
+  tid: string;
+  device_id: string;
+  uid: string;
+  sign_pub: string;
+  issuer: "firm_root" | "account_ca";
+  revoked_at?: string | null;
+  /** 换钥之前用过的公钥：只用来核它当时签的历史，不再是这台电脑现在的钥。 */
+  old?: true;
 }
 
 /** 网关与检索服务对控制面订阅的只读视图（订阅器在云端服务一侧实现：services/control-plane 的 GatewayFeedSubscriber）。 */
@@ -204,6 +229,19 @@ export interface GatewayFeedView {
    * 订阅不新鲜（超过 maxStaleMs 没成功取到）时一律返回 false。
    */
   departedMember?(tid: string, uid: string): boolean;
+  /** V55：订阅里有没有给出团队清单（旧控制面没有 = false：中继按“分不清是不是团队”处理）。 */
+  governanceKnown?(): boolean;
+  teamTenant?(tid: string): boolean;
+  firmRoot?(tid: string): string | null;
+  /** 目录里这台电脑现在的公钥（吊销的也给，带吊销时刻）；没有 = null。 */
+  feedDevice?(tid: string, deviceId: string): FeedDevice | null;
+  /** 这台设备、这名成员、这把签名公钥是否进过目录（含已吊销与换钥前的）。 */
+  deviceListed?(tid: string, deviceId: string, uid: string, signPub: string): boolean;
+  /** 已确认、没过期的删除确认（放行类：订阅不新鲜即 null）。 */
+  deleteConfirmation?(tid: string, matterId: string, now: number): ConfirmedMatterAction | null;
+  /** 标了“不使用 AI”（收紧类：订阅不新鲜照拦）。 */
+  aiBlockedMatter?(tid: string, anon: string): boolean;
+  memberChainRequired?(tid: string): boolean;
   /** 第 74 批：订阅此刻是否新鲜（最近一次成功取得在 maxStaleMs 之内；没有实现 = 不新鲜）。 */
   fresh?(): boolean;
   /** 按需刷新（单飞、限频）：遇到未知事项或级别不符时调用一次。 */

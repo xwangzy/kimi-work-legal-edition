@@ -56,6 +56,17 @@ import {
 import type { KernelDb } from "../db.ts";
 import { appendAuditEvent, type LedgerSigner } from "../ledger-signer.ts";
 import { currentTenantEpoch } from "../devices.ts";
+import {
+  directoryGated,
+  directoryKeyDigest,
+  directoryState,
+  enableDirectoryGate,
+  markDirectoryRevoked,
+  noteDirectoryApplied,
+  settleUnlistedDevices,
+  upsertDirectoryDevice,
+  type DirectoryTrust,
+} from "../device-directory.ts";
 import { aiAuthorizedOf, anonMatterIdOf, dataLevelOf } from "../egress/gate-host.ts";
 
 export type GovernanceMode = "control_plane" | "local_dev";
@@ -176,6 +187,18 @@ const CERT_PROBLEM_TEXT: Readonly<Record<string, string>> = Object.freeze({
   cert_not_issued_by_firm_root: "证书未由本所律所根签发：已拒绝，不用于事项密钥包裹",
 });
 
+/** 证书按签发时刻核验（不看是否已过期）。 */
+function verifyAtIssue(cert: DeviceCertificate, rootPublicKeyPem: string): boolean {
+  const issued = Date.parse(String(cert?.issuedAt));
+  return Number.isFinite(issued) && verifyDeviceCertificate(cert, rootPublicKeyPem, new Date(issued)).ok;
+}
+
+/** 账号签发钥的证书只作提醒用（不作依据）：形状合格即可，来源由控制面信封保证。 */
+function accountCertShapeOk(cert: DeviceCertificate): boolean {
+  const id = (x: unknown) => typeof x === "string" && x.length > 0 && x.length <= 200;
+  return id(cert.deviceId) && id(cert.memberId) && id(cert.certId) && id(cert.role) && typeof cert.signPublicKeyPem === "string" && cert.signPublicKeyPem.length <= 4096 && typeof cert.encPublicKeyPem === "string" && cert.encPublicKeyPem.length <= 4096;
+}
+
 export class FirmGovernance {
   readonly mode: GovernanceMode;
   /** 控制面形态但没有控制面地址（已接入过控制面、或产品构建要求控制面）：退出模式。 */
@@ -193,6 +216,9 @@ export class FirmGovernance {
     const required = d.env.ZR_REQUIRE_CONTROL_PLANE === "1";
     this.mode = d.controlPlaneBase || latched || required ? "control_plane" : "local_dev";
     this.unconfigured = this.mode === "control_plane" && !d.controlPlaneBase;
+    // V55 G0⑧：设备目录门控按租户启用。接控制面、从没接受过目录的（新装）从这里起就只按目录判断；
+    // 以前接受过目录的（旧版本升级）等第一次把目录表填满时启用（applyDirectory）——否则升级后头一次联网之前，同事写过的成员事件会一起变成待定
+    if (this.mode === "control_plane" && !this.highWater("directory")) enableDirectoryGate(d.db, d.tenantId, new Date(this.now()).toISOString());
     // 开发形态下做的本机吊销没有入队：进入控制面形态时补建待同步动作（复核 S6-C10）
     if (this.mode === "control_plane") {
       d.db.run(
@@ -756,22 +782,38 @@ export class FirmGovernance {
       if (id) revoked.push({ id, revoked_at: String((r as { revoked_at?: unknown })?.revoked_at ?? nowIso) });
     }
     const listedRevoked = new Set(revoked.map((r) => r.id));
-    if (hw && b.version === hw.version) {
+    // V55 G0⑧：目录表还没由目录填过（从旧版本升级、或新装后第一次）：版本没变也走完整摄取，把表填满
+    const fillDirectory = !directoryState(db, tenantId)?.applied_at;
+    if (hw && b.version === hw.version && !fillDirectory) {
       // 内容未变：只更新有效期（控制面重新签发的同一版本目录）
       const cur = this.doc<Record<string, unknown>>("directory");
       db.tx(() => {
         // 第 74 批（D-330 第 5 条）：签发时刻一并记下——放宽类判定（移出已离开的负责人、接手同步管理）要求本机这份目录 10 分钟内签发
         if (cur) this.saveDoc("directory", b.version, { ...cur.body, issued_at: b.issued_at, expires_at: b.expires_at, departed_members: departed });
+        // 重新签发的同一版本：“目录有没有看过这之后的情形”按签发时刻判（device-directory.ts directoryNewerThan）
+        noteDirectoryApplied(db, tenantId, { version: b.version, issuedAt: b.issued_at, expiresAt: b.expires_at, at: nowIso });
         this.confirmRevocations(listedRevoked, iat);
       });
+      this.notifyDirectory();
       return { accepted: true, changed: false };
     }
     const now = new Date(this.now());
     let changed = false;
     let seatCleared = false;
     let selfRevoked: string | null = null;
+    // 这次填表之前本机就认识的电脑（旧版本升级上来的）：不当作“新登记的一台”提醒本人
+    const firstFill = fillDirectory;
+    const ownMember = this.d.userId;
+    const directoryRow = (cert: DeviceCertificate, trust: DirectoryTrust, status: "active" | "expired" | "revoked"): void => {
+      const wasKnown = !!db.get(`SELECT 1 AS x FROM devices WHERE device_id = ?`, [cert.deviceId]);
+      const r = upsertDirectoryDevice(db, tenantId, cert, { trust, source: "directory", status, version: b.version, at: nowIso });
+      if (r.changed) changed = true;
+      if (r.isNew && status === "active" && cert.memberId === ownMember && cert.deviceId !== this.d.deviceId && !(firstFill && wasKnown))
+        this.noteOwnDevice(cert, trust, firstFill ? "existing" : "new", nowIso);
+    };
     const ownCert = db.get<{ sign_pub_pem: string; enc_pub_pem: string }>(`SELECT sign_pub_pem, enc_pub_pem FROM devices WHERE device_id = ?`, [this.d.deviceId]);
     db.tx(() => {
+      enableDirectoryGate(db, tenantId, nowIso);
       const tombstones = new Map(
         db.all<{ device_id: string; revoked_at: string }>(`SELECT device_id, revoked_at FROM cp_revoked_devices WHERE tenant_id = ?`, [tenantId]).map((r) => [r.device_id, r.revoked_at] as const),
       );
@@ -791,9 +833,17 @@ export class FirmGovernance {
         const id = typeof cert?.deviceId === "string" ? cert.deviceId : "?";
         // 第 66 批（V40，D-292）：个人账号自动登记的电脑（控制面签的 account_ca 证书）不进本机设备表——团队共享与成员日志只认律所根签发的设备；
         // 它们本来就是同一账号的别的电脑（各机工作区独立、不同步案卷），不当作“证书无效”告警
-        if (cert && typeof cert === "object" && cert.issuer === "account_ca") continue;
+        // V55 G0⑧：只在目录表里记一行（trust = account_ca），用来提醒本人“你的名下新登记了一台电脑”；任何“能做什么”的判断都不认它
+        if (cert && typeof cert === "object" && cert.issuer === "account_ca") {
+          if (accountCertShapeOk(cert) && cert.deviceId !== this.d.deviceId) directoryRow(cert, "account_ca", tombstones.has(cert.deviceId) ? "revoked" : "active");
+          continue;
+        }
         const cv = cert && typeof cert === "object" ? verifyDeviceCertificate(cert, this.d.rootPublicKeyPem, now) : { ok: false as const, reason: "证书缺失" };
         if (!cv.ok) {
+          // V55 G0⑧：目录列着、只是证书过了有效期的设备：记进目录表（认它写过的历史），不进设备表、不给它包新密钥
+          if (cert && typeof cert === "object" && certProblemCode(cv.reason) === "cert_expired" && verifyAtIssue(cert, this.d.rootPublicKeyPem) && cert.deviceId !== this.d.deviceId) {
+            directoryRow(cert, "firm_root", tombstones.has(cert.deviceId) ? "revoked" : "expired");
+          }
           const code = certProblemCode(cv.reason);
           this.alert("directory", code, id.slice(0, 200), `设备目录中设备 ${id.slice(0, 200)} 的${CERT_PROBLEM_TEXT[code]}（${cv.reason}）`);
           continue;
@@ -807,6 +857,8 @@ export class FirmGovernance {
         }
         const tomb = tombstones.get(cert.deviceId);
         if (tomb !== undefined) {
+          // 已吊销的也记进目录表（状态 revoked）：它吊销前写过的成员事件仍要按链上位置验
+          directoryRow(cert, "firm_root", "revoked");
           const row = db.get<{ status: string }>(`SELECT status FROM devices WHERE device_id = ?`, [cert.deviceId]);
           if (!row) {
             // 本机不认识的已吊销设备：以“已吊销”身份记入设备表（复核 S6-B28）
@@ -835,13 +887,18 @@ export class FirmGovernance {
             [cert.deviceId, tenantId, cert.memberId, cert.role, cert.signPublicKeyPem, cert.encPublicKeyPem, JSON.stringify(cert), currentTenantEpoch(db, tenantId)],
           );
           this.audit("device.directory_added", "device", cert.deviceId, { member: cert.memberId, role: cert.role, code: safetyCode(cert) });
+          directoryRow(cert, "firm_root", "active");
           changed = true;
           continue;
         }
-        if (row.status === "revoked") continue;
+        if (row.status === "revoked") {
+          directoryRow(cert, "firm_root", "revoked");
+          continue;
+        }
         if (row.sign_pub_pem === cert.signPublicKeyPem && row.enc_pub_pem === cert.encPublicKeyPem && row.member_id === cert.memberId) {
           // 目录回到本机已知的公钥：挂起的变更作废（复核 S6-B21）
           db.run(`UPDATE device_key_changes SET status = 'dismissed', resolved_at = ?, resolved_by = 'directory_reverted' WHERE device_id = ? AND tenant_id = ? AND status = 'pending'`, [nowIso, cert.deviceId, tenantId]);
+          directoryRow(cert, "firm_root", "active");
           continue;
         }
         // 已知设备的公钥（或归属成员）变了：挂起，核对安全码后才替换；替换前不向新公钥包裹事项密钥
@@ -873,6 +930,9 @@ export class FirmGovernance {
         this.revokeDeviceRow(r.id, "control_plane_directory");
         changed = true;
       }
+      for (const r of revoked) markDirectoryRevoked(db, tenantId, r.id, nowIso);
+      settleUnlistedDevices(db, tenantId, nowIso);
+      noteDirectoryApplied(db, tenantId, { version: b.version, issuedAt: b.issued_at, expiresAt: b.expires_at, at: nowIso });
       const mySeat = this.doc<{ sid: string }>("seat")?.body.sid;
       if (mySeat && b.revoked_seats.includes(mySeat)) seatCleared = this.clearSeatRow() || seatCleared;
       this.confirmRevocations(listedRevoked, iat);
@@ -884,7 +944,34 @@ export class FirmGovernance {
     });
     if (seatCleared) this.notifySeatCleared();
     if (selfRevoked) for (const cb of this.selfRevokedListeners) cb();
+    this.notifyDirectory();
     return { accepted: true, changed };
+  }
+
+  private readonly directoryListeners = new Set<() => void>();
+  /** 目录摄取完成（含同一版本重新签发）：成员链的待定事件、延后的段据此重算（内核启动时接上）。 */
+  onDirectoryApplied(cb: () => void): void {
+    this.directoryListeners.add(cb);
+  }
+  private notifyDirectory(): void {
+    for (const cb of this.directoryListeners) {
+      try {
+        cb();
+      } catch {
+        // 重算失败不影响目录已接受；下一次摄取再算
+      }
+    }
+  }
+
+  /** V55 G0⑧（e）：本人名下新登记的电脑——每台一条，不点不消失（services/own-devices.ts 给界面）。 */
+  private noteOwnDevice(cert: DeviceCertificate, trust: DirectoryTrust, kind: "new" | "existing", at: string): void {
+    const r = this.d.db.run(`INSERT OR IGNORE INTO own_device_notices (tenant_id, device_id, key_digest, kind, trust, seen_at) VALUES (?,?,?,?,?,?)`, [this.d.tenantId, cert.deviceId, directoryKeyDigest(cert), kind, trust, at]);
+    if (r.changes > 0) this.audit("device.own_new_seen", "device", cert.deviceId, { kind, trust });
+  }
+
+  /** 这个租户是否已启用“只按设备目录判断”。 */
+  directoryGated(): boolean {
+    return directoryGated(this.d.db, this.d.tenantId);
   }
 
   /** 吊销本机设备表里的一台设备并推进租户密钥纪元（该设备引用旧纪元的事件此后一律拒收）。 */
@@ -893,6 +980,7 @@ export class FirmGovernance {
     const next = currentTenantEpoch(db, tenantId) + 1;
     db.run(`UPDATE devices SET status = 'revoked', revoked_at = ?, revoked_epoch = ? WHERE device_id = ?`, [new Date(this.now()).toISOString(), next, deviceId]);
     db.run(`INSERT INTO key_epochs (scope, scope_id, epoch, reason) VALUES ('tenant', ?, ?, ?)`, [tenantId, next, `control_plane.revoke ${deviceId}`]);
+    markDirectoryRevoked(db, tenantId, deviceId, new Date(this.now()).toISOString());
     this.audit("device.revoke", "device", deviceId, { by });
   }
 
@@ -1136,6 +1224,8 @@ export class FirmGovernance {
           tenantId,
         ]);
         if (r.changes !== 1) throw new Error("device_not_active");
+        // 核对过安全码才写进目录表；旧的那把留作历史行（验它写过的事件）
+        if (directoryGated(db, tenantId)) upsertDirectoryDevice(db, tenantId, cert, { trust: "firm_root", source: "directory", status: "active", at: new Date(this.now()).toISOString() });
         db.run(`UPDATE device_key_changes SET status = 'confirmed', resolved_at = ?, resolved_by = ? WHERE device_id = ?`, [new Date(this.now()).toISOString(), by, deviceId]);
         this.audit("device.key_change_confirmed", "device", deviceId, { by, code: p.safety_code });
       });
@@ -1150,6 +1240,7 @@ export class FirmGovernance {
   recordLocalRevocation(deviceId: string): void {
     this.d.db.tx(() => {
       this.tombstone(deviceId, new Date(this.now()).toISOString(), "local");
+      markDirectoryRevoked(this.d.db, this.d.tenantId, deviceId, new Date(this.now()).toISOString());
       if (this.mode === "control_plane") {
         const open = this.d.db.get(`SELECT 1 AS x FROM cp_pending_actions WHERE tenant_id = ? AND kind = 'revoke_device' AND target = ? AND done_at IS NULL`, [this.d.tenantId, deviceId]);
         if (!open) this.d.db.run(`INSERT INTO cp_pending_actions (tenant_id, kind, target, created_at) VALUES (?, 'revoke_device', ?, ?)`, [this.d.tenantId, deviceId, new Date(this.now()).toISOString()]);

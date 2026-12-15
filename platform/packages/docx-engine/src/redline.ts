@@ -118,10 +118,88 @@ function modifiedParagraph(pXml: string, baseText: string, mark: () => string): 
 const partText = (files: Map<string, Buffer>, re: RegExp): string =>
   [...files.keys()].filter((n) => re.test(n)).sort().map((n) => mapParagraphs(files.get(n)!.toString("utf8")).map((p) => p.text.trim()).filter(Boolean).join("\n")).join("\n");
 
+const squash = (s: string): string => s.replace(/[\s　]+/g, "");
 const hasTracked = (xml: string): boolean => /<w:(?:ins|del|moveFrom|moveTo)\b/.test(xml);
+
+/** 新稿各段怎么看（缺省：定稿，看到什么就是什么）。 */
+interface CurrentView {
+  /** 拿来和基准比的文字 */
+  text: (j: number) => string;
+  /** 不参与比较的段（已经标了修订的新增、并进前一段的后半） */
+  skip: (j: number) => boolean;
+  /** 改写前先把这一段理成可以标痕迹的样子 */
+  prepare: (j: number, pXml: string) => string;
+}
 
 /** base 与 current 都须是没有修订痕迹的定稿。 */
 export function redlineBetween(base: Buffer, current: Buffer, who: { author: string; date?: string | undefined }): RedlineResult {
+  return markDifferences(base, current, who, null);
+}
+
+/** 一段里文字级的修订全部接受（段落标记上的修订留着）。 */
+function acceptRuns(pXml: string): string {
+  let xml = removeElements(pXml, ["w:rPrChange"]);
+  for (const t of ["w:del", "w:moveFrom"]) {
+    const re = new RegExp(`<${t}\\b[^>]*[^/]>`, "g");
+    for (let m = re.exec(xml); m; m = re.exec(xml)) {
+      const e = findElement(xml, t, m.index);
+      if (!e) break;
+      xml = xml.slice(0, e.start) + xml.slice(e.end);
+      re.lastIndex = e.start;
+    }
+  }
+  return xml.replace(/<w:(?:ins|moveTo)\b(?:[^>]*[^/])?>|<\/w:(?:ins|moveTo)>/g, "").replace(/<w:move(?:From|To)Range(?:Start|End)\b[^>]*\/>/g, "");
+}
+
+/**
+ * 把没有标修订的改动补标出来（V55 C2 Word 导回）：current 里已有的修订原样留着，拒绝它们之后仍和 base 对不上的地方，记成 who 的修订。
+ * base 须是没有修订痕迹的定稿。同一段里既有修订又有没标的改动时，整段重新比对、归到 who 名下。
+ */
+export function trackSilentChanges(base: Buffer, current: Buffer, who: { author: string; date?: string | undefined }): RedlineResult & { mixed: number } {
+  const xml = readZipEntries(current).get("word/document.xml")?.toString("utf8") ?? "";
+  const ps = mapParagraphs(xml);
+  const original = ps.map((p) => p.segments.filter((s) => !s.inserted).map((s) => s.text).join(""));
+  const tracked = ps.map((p) => hasTracked(xml.slice(p.xmlStart, p.xmlEnd)));
+  const markInserted = ps.map((p) => {
+    const px = xml.slice(p.xmlStart, p.xmlEnd);
+    const open = /^<w:p\b[^>]*>/.exec(px)![0];
+    const e = findElement(px, "w:pPr", open.length);
+    return !!e && /^\s*$/.test(px.slice(open.length, e.start)) && /<w:(?:ins|moveTo)\b[^>]*\/>/.test(px.slice(e.start, e.end));
+  });
+  // 段落标记是插入的：拒绝之后和下一段是同一段（Word 的规则），文字归到这一组的第一段
+  const skip = new Set<number>();
+  for (let j = 0; j < ps.length; j++) {
+    if (!markInserted[j]) continue;
+    let k = j;
+    while (k + 1 < ps.length && markInserted[k]) k++;
+    const members = Array.from({ length: k - j + 1 }, (_x, n) => j + n);
+    const filled = members.filter((m) => original[m] !== "");
+    const keep = filled[0] ?? (markInserted[k] ? -1 : k);
+    if (keep >= 0) original[keep] = filled.map((m) => original[m]).join("");
+    for (const m of members) if (m !== keep) skip.add(m);
+    j = k;
+  }
+  // 整行标了插入的：拒绝之后这一行不存在
+  ps.forEach((p, j) => {
+    const row = enclosingElement(xml, "tr", p.xmlStart, "inner");
+    if (!row) return;
+    const tr = findElement(xml.slice(row.start, row.end), "w:trPr");
+    if (tr && !xml.slice(row.start, row.start + tr.start).includes("<w:tc") && /<w:ins\b/.test(xml.slice(row.start + tr.start, row.start + tr.end))) skip.add(j);
+  });
+  let mixed = 0;
+  const r = markDifferences(base, current, who, {
+    text: (j) => original[j]!,
+    skip: (j) => skip.has(j),
+    prepare: (j, px) => {
+      if (!tracked[j]) return px;
+      mixed++;
+      return acceptRuns(px);
+    },
+  });
+  return { ...r, mixed };
+}
+
+function markDifferences(base: Buffer, current: Buffer, who: { author: string; date?: string | undefined }, view: CurrentView | null): RedlineResult {
   const bf = readZipEntries(base);
   const cf = readZipEntries(current);
   const documentOf = (f: Map<string, Buffer>): string => {
@@ -131,13 +209,20 @@ export function redlineBetween(base: Buffer, current: Buffer, who: { author: str
   };
   const bx = documentOf(bf);
   const cx = documentOf(cf);
-  if (hasTracked(bx) || hasTracked(cx)) throw new DomainError("pending_change", "比较生成修订稿要用两份没有修订痕迹的定稿", 409);
+  if (hasTracked(bx) || (!view && hasTracked(cx))) throw new DomainError("pending_change", "比较生成修订稿要用两份没有修订痕迹的定稿", 409);
   const bp = mapParagraphs(bx);
   const cp = mapParagraphs(cx);
   const bCells = paragraphCells(bx);
   const cCells = paragraphCells(cx);
   const items = (ps: ParagraphMap[], cells: ReturnType<typeof paragraphCells>): AlignItem[] => ps.map((p, i) => ({ text: p.text, slot: cells[i] ? `${cells[i]!.table}-${cells[i]!.row}-${cells[i]!.col}` : null }));
-  const toBase = alignItems(items(bp, bCells), items(cp, cCells));
+  const textAt = (j: number): string => (view ? view.text(j) : cp[j]!.text);
+  const skipped = (j: number): boolean => view?.skip(j) ?? false;
+  // 不参与比较的段抽掉再对齐，免得它们占了别段的位置
+  const live = cp.map((_p, j) => j).filter((j) => !skipped(j));
+  const all = items(cp, cCells);
+  const aligned = alignItems(items(bp, bCells), live.map((j) => ({ text: textAt(j), slot: all[j]!.slot ?? null })));
+  const toBase: (number | null)[] = cp.map(() => null);
+  live.forEach((j, n) => (toBase[j] = aligned[n]!));
   const toCur = new Map<number, number>();
   toBase.forEach((i, j) => i !== null && toCur.set(i, j));
   const date = who.date ?? new Date().toISOString();
@@ -165,7 +250,7 @@ export function redlineBetween(base: Buffer, current: Buffer, who: { author: str
     for (const [k, r] of rows) if (!r.members.every((i) => alone(i) || ps[i]!.text.trim() === "") || !r.members.some((i) => ps[i]!.text.trim() !== "")) rows.delete(k);
     return rows;
   };
-  const addedRows = rowAll(cx, cp, cCells, (j) => toBase[j] === null);
+  const addedRows = rowAll(cx, cp, cCells, (j) => toBase[j] === null && !skipped(j));
   const inAddedRow = new Set<number>();
   for (const r of addedRows.values()) {
     newRows.set(r.start, r);
@@ -177,17 +262,22 @@ export function redlineBetween(base: Buffer, current: Buffer, who: { author: str
   for (const r of deletedRows.values()) r.members.forEach((i) => inDeletedRow.add(i));
 
   cp.forEach((p, j) => {
+    if (skipped(j)) return;
     const i = toBase[j];
-    const px = cx.slice(p.xmlStart, p.xmlEnd);
+    const raw = cx.slice(p.xmlStart, p.xmlEnd);
+    const now = textAt(j);
     if (i === null || i === undefined) {
-      if (p.text.trim() === "" && !inAddedRow.has(j)) return;
+      if (now.trim() === "" && !inAddedRow.has(j)) return;
       if (!inAddedRow.has(j)) stats.added++;
-      edits.push({ at: p.xmlStart, end: p.xmlEnd, xml: insertedParagraph(px, mark) });
+      edits.push({ at: p.xmlStart, end: p.xmlEnd, xml: insertedParagraph(view ? view.prepare(j, raw) : raw, mark) });
       return;
     }
-    if (bp[i]!.text === p.text) return;
-    if (bp[i]!.text.trim() === "" && p.text.trim() === "") return;
+    if (bp[i]!.text === now) return;
+    // 补标没有修订标记的改动时，只差空白的不算：别的软件另存一次，空格、分页符的写法就会变
+    if (view && squash(bp[i]!.text) === squash(now)) return;
+    if (bp[i]!.text.trim() === "" && now.trim() === "") return;
     stats.modified++;
+    const px = view ? view.prepare(j, raw) : raw;
     edits.push({ at: p.xmlStart, end: p.xmlEnd, xml: p.text === "" && px.endsWith("/>") && !px.includes("</w:p>") ? modifiedParagraph(px.replace(/\s*\/>$/, "></w:p>"), bp[i]!.text, mark) : modifiedParagraph(px, bp[i]!.text, mark) });
   });
   for (const r of addedRows.values()) {

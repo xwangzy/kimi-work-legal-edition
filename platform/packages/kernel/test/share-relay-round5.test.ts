@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { TEAM_BASIS, makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
+import { folderExport, folderImport } from "./directory-helper.ts";
 
 const FIRM = "r5-firm";
 const TID = `ten_${FIRM}`;
@@ -59,13 +60,13 @@ test("S11B-41（第 12 批）：成员行签名被抹掉不影响链模式；共
   await kA.inv("matters.members.add", { matter_id: m, user_id: usr("bob"), matter_role: "owner" });
   await imp(kA, m, "A的材料.txt", "A 的材料");
   const share = mkdtempSync(join(tmpdir(), "kwl-r5-up-"));
-  await kA.inv("sync.export", { share_dir: share, matter_id: m });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m });
+  await folderImport(kB, { share_dir: share });
   // 模拟这次同步发生在升级之前（0039 新列为空）
   for (const k of [kA, kB]) k.kernel.db.run(`UPDATE matter_members SET author_sig = NULL, author_cert = NULL WHERE matter_id = ?`, [m]);
   await imp(kA, m, "升级后A又写的.txt", "x");
-  await kA.inv("sync.export", { share_dir: share, matter_id: m });
-  await kB.inv("sync.import", { share_dir: share });
+  await folderExport(kA, { share_dir: share, matter_id: m });
+  await folderImport(kB, { share_dir: share });
   // 第 12 批：有成员链的事项，成员行只是链的投影、不逐行签名（补签名的行规则断言见 member-log-legacy）；成员关系按链一致
   const roles = (k: any) => k.kernel.db.all(`SELECT user_id, matter_role, removed_at IS NULL AS live FROM matter_members WHERE matter_id = ? ORDER BY user_id`, [m]);
   assert.deepEqual(roles(kB), roles(kA), "B 的成员关系与 A 一致");
