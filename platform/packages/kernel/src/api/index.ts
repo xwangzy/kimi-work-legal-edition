@@ -135,7 +135,7 @@ import { rankTitles, type TitleCandidate } from "../services/title-search.ts";
 import { latestVersionOf, withFileVersions } from "../services/artifact-lineage.ts";
 import { createMatterFolderApi, folderViewOf, materialSnippets, searchMaterials } from "../services/matter-folder.ts";
 import { inboxDrafts, markSeen } from "../services/home-inbox.ts";
-import { expectedMinutes, intentMessages, pickedOption, sanitizeOptions } from "../services/intent.ts";
+import { expectedMinutes, expectedQuotaPct, intentMessages, pickedOption, sanitizeOptions } from "../services/intent.ts";
 import { noteFactChange } from "../services/stale-basis.ts";
 import { createDocPageApi, type DocPageApiDeps } from "../services/doc-page-api.ts";
 import { confirmationError, createFirmGovernanceApi, enqueueRemovals, gateOf, relayRemovalOf, removalEventsOf } from "../services/firm-governance-api.ts";
@@ -2045,7 +2045,11 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     },
     "runs.expect": (p, id) => {
       const skill = typeof p?.skill === "string" && p.skill ? p.skill : null;
-      return expectedMinutes(db, id.userId, skill, p?.pace === "fast" ? "fast" : null);
+      const pace = p?.pace === "fast" ? "fast" : null;
+      const q = deps.controlPlane?.cachedQuota() ?? null;
+      const view = q && Date.now() - q.at <= QUOTA_VIEW_MAX_AGE_MS ? q.view : null;
+      const pct = expectedQuotaPct(db, id.userId, skill, pace, view?.own ?? null);
+      return { ...expectedMinutes(db, id.userId, skill, pace), ...(pct ? { quota_pct: pct, quota_term: view!.period.kind === "week" ? "本周" : "本月" } : {}) };
     },
 
     // 成果页（V55 B1a/B1b）：drafts.* / requests.* / suggestions.*
@@ -6873,7 +6877,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         epoch: rotatedEpoch,
         rotated: rotate,
         break_glass: { record_id: record.record_id, hash: hashBreakGlassRecord(record) },
-        ...(use ? { use_id: use.use_id, holders: use.holders, shares_note: "份额只在内存里用过，没有写到这台电脑上；请把介质交还各保管人，恢复后份额副本已从本机移除。" } : {}),
+        ...(use ? { use_id: use.use_id, holders: use.holders, shares_note: "份额只在内存里用过，没有写到这台电脑上；请把 U 盘交还各位保管人。" } : {}),
         note: rotate
           ? "已恢复并轮换到新纪元：revoke_device_ids 中的设备与未列名的设备都解不开新内容（请随后 devices.revoke 吊销丢失设备）"
           : "已用 M-of-N 份额重组托管私钥并把事项密钥包裹给当前设备；注意：若系设备丢失场景，应先 devices.revoke 吊销旧设备并以 rotate=true 重新执行（否则旧设备仍可解历史与新内容）；破窗已写审计",

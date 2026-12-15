@@ -44,16 +44,16 @@ function decideRow(x: InboxDecide, today: string, now: number): InboxRow {
   const base = { matter: x.matter_title, due: x.due, overdue: !!x.overdue, dim: false };
   if (x.kind === "sign") return { ...base, key: `s${x.artifact_version_id}`, text: `${stem(x.filename ?? "")}待签发`, sub: [x.from ? `${x.from}送来` : "", agoText(x.at, now)].filter(Boolean).join(" · "), to: `/signoff/${x.artifact_version_id}` };
   if (x.kind === "returned") return { ...base, key: `r${x.artifact_version_id}`, text: `${stem(x.filename ?? "")}被退回`, sub: `${x.from ? `${x.from}退回` : "退回"} · 去看意见`, to: docHref(x.artifact_version_id ?? "", x.filename) };
-  if (x.kind === "issues") return { ...base, key: `i${x.matter_id}`, text: `${x.from ?? "同事"}请你定对方的主张怎么回应`, sub: [x.open ? `${x.open} 项没定` : "", x.text ?? ""].filter(Boolean).join(" · "), to: `/matter/${x.matter_id}?tab=issues` };
+  if (x.kind === "issues") return { ...base, key: `i${x.matter_id}`, text: `${x.from ?? "同事"}请你定对方的主张怎么回应`, sub: [x.open ? `${x.open} 项没定` : "", x.text ?? ""].filter(Boolean).join(" · "), to: `/matter/${x.matter_id}/issues` };
   return x.need === "hearing_date"
-    ? { ...base, key: `p${x.issue_id}`, text: `${x.text}还没定，开庭日也没登记`, sub: "登记开庭日后会按它提醒", to: `/matter/${x.matter_id}?tab=deadlines` }
-    : { ...base, key: `p${x.issue_id}`, text: `${x.text}提不提`, sub: x.due ? leftText(x.due, today) : "", to: `/matter/${x.matter_id}?tab=issues` };
+    ? { ...base, key: `p${x.issue_id ?? `${x.matter_id}|${x.due}`}`, text: `${x.text}还没定，开庭日也没登记`, sub: "登记开庭日后会按它提醒", to: `/matter/${x.matter_id}/deadlines` }
+    : { ...base, key: `p${x.issue_id ?? `${x.matter_id}|${x.due}`}`, text: `${x.text}提不提`, sub: x.due ? leftText(x.due, today) : "", to: `/matter/${x.matter_id}/issues${x.issue_id ? `/${x.issue_id}` : ""}` };
 }
 function dateRow(x: InboxDate, today: string): InboxRow {
-  const base = { matter: x.matter_title, due: x.due, overdue: !!x.overdue, dim: x.kind === "deadline" && x.mine === false, to: `/matter/${x.matter_id}?tab=deadlines` };
-  if (x.kind === "check") return { ...base, key: `c${x.service_id}`, text: "请核对期限", sub: `${x.from ?? "同事"}请你做第二人核对` };
-  if (x.kind === "mismatch") return { ...base, key: `m${x.service_id}`, text: `${x.text ?? "送达日"}两人填的不一致`, sub: x.diff ?? "" };
-  if (x.kind === "todo") return { ...base, key: `t${x.todo_id}`, text: x.text ?? "", sub: x.due ? leftText(x.due, today) : "", to: `/matter/${x.matter_id}` };
+  const base = { matter: x.matter_title, due: x.due, overdue: !!x.overdue, dim: x.kind === "deadline" && x.mine === false, to: `/matter/${x.matter_id}/deadlines` };
+  if (x.kind === "check") return { ...base, key: `c${x.service_id}`, text: "请核对期限", sub: `${x.from ?? "同事"}请你做第二人核对`, to: `/matter/${x.matter_id}/deadlines/${x.service_id}` };
+  if (x.kind === "mismatch") return { ...base, key: `m${x.service_id}`, text: `${x.text ?? "送达日"}两人填的不一致`, sub: x.diff ?? "", to: `/matter/${x.matter_id}/deadlines/${x.service_id}` };
+  if (x.kind === "todo") return { ...base, key: `t${x.todo_id}`, text: x.text ?? "", sub: x.due ? leftText(x.due, today) : "" };
   return { ...base, key: `d${x.deadline_id}`, text: `${x.text ?? ""}${/届满|到期|开庭|日$/.test(x.text ?? "") ? "" : "届满"}`, sub: [x.due ? leftText(x.due, today) : "日期还没定", x.confirm_state === "ok" ? "已由两人确认" : x.confirm_state === "pending" ? "等第二人核对" : x.confirm_state === "mismatch" ? "两人填的不一致" : ""].filter(Boolean).join(" · ") };
 }
 
@@ -66,7 +66,8 @@ function mergeProcedural(list: readonly InboxDecide[]): InboxDecide[] {
     const g = x.kind === "procedural" ? at.get(k) : undefined;
     if (g) {
       g.names.push(x.text ?? "");
-      out[g.i] = { ...out[g.i]!, text: g.names.length > 2 ? `${g.names.slice(0, 2).join("、")}等 ${g.names.length} 项` : g.names.join("、") };
+      const { issue_id: _one, ...rest } = out[g.i]!;
+      out[g.i] = { ...rest, text: g.names.length > 2 ? `${g.names.slice(0, 2).join("、")}等 ${g.names.length} 项` : g.names.join("、") };
       continue;
     }
     if (x.kind === "procedural") at.set(k, { i: out.length, names: [x.text ?? ""] });

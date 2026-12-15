@@ -18,9 +18,14 @@ export interface Expect {
   low: number;
   high: number;
   from: "own" | "general";
+  /** 这类任务一次约占本期额度（超过 2% 才有） */
+  quota_pct?: number;
+  quota_term?: "本月" | "本周";
 }
 
 export const expectText = (e: Expect | null): string => (!e ? "" : `预计 ${e.low}～${e.high} 分钟`);
+/** 超过本期额度 2% 才说（06 §4.1） */
+export const quotaText = (e: Expect | null): string => (e?.quota_pct ? `约占${e.quota_term ?? "本月"}额度 ${e.quota_pct}%` : "");
 export const expectTip = (e: Expect | null): string => (!e ? "" : e.from === "own" ? "按你最近几次同类任务算的，不含等你回答的时间" : "这类任务一般要这么久，不含等你回答的时间");
 
 /** 一行话的主句。 */

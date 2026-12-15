@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { makeKernel, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { newMatter } from "./v55-helpers.ts";
-import { expectedMinutes, pickedOption, sanitizeOptions } from "../src/services/intent.ts";
+import { expectedMinutes, expectedQuotaPct, pickedOption, sanitizeOptions } from "../src/services/intent.ts";
 
 const SLUG = "v55-intent";
 const who = { tenant: `ten_${SLUG}`, user: `usr_${SLUG}_test-lawyer` };
@@ -72,6 +72,14 @@ test("预计时间：做过三次以上用自己的，扣掉等律师的时间�
   const e = expectedMinutes(db, who.user, "defense-draft");
   assert.deepEqual([e.from, e.low, e.high, e.times], ["own", 20, 40, 4]);
   assert.equal(expectedMinutes(db, who.user, "defense-draft", "fast").from, "general", "快一点另算");
+
+  const own = { used_ratio: 0.1, tokens: 10_000_000 };
+  assert.equal(expectedQuotaPct(db, who.user, "defense-draft", null, own), null, "没有用量记录不估");
+  for (const [i, n] of [3_000_000, 4_000_000, 5_000_000, 6_000_000].entries())
+    db.run(`INSERT INTO usage_records (usage_id, request_id, tenant_id, user_id, run_id, route, provider_model, tokens_cached_input, tokens_output) VALUES (?,?,?,?,?,'agent','m',?,?)`, [`use_${i}`, `req_${i}`, who.tenant, who.user, `run_exp${i}`, n - 1000, 1000]);
+  assert.equal(expectedQuotaPct(db, who.user, "defense-draft", null, own), 5);
+  assert.equal(expectedQuotaPct(db, who.user, "defense-draft", null, { used_ratio: 0.01, tokens: 10_000_000 }), null, "不到 2% 不说");
+  assert.equal(expectedQuotaPct(db, who.user, "defense-draft", null, null), null, "云端没给本人用量不估");
 });
 
 test("清单只收干净的编号，答复只认一个序号", () => {
