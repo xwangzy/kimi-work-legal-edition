@@ -68,7 +68,7 @@ test("一份文书的时间：争点页归到正在写的诉讼文书；导出�
   const [x, ...rest] = taskMetrics(deps(), who);
   assert.equal(rest.length, 0, "重做不另算一份");
   assert.deepEqual([x!.run_id, x!.outcome, x!.litigation], [r1, "signed", true]);
-  assert.deepEqual(x!.by_page, { run: 1, doc: 8, issues: 10, facts: 0, signoff: 4, signoff_own: 6, export: 0 });
+  assert.deepEqual(x!.by_page, { run: 1, doc: 8, issues: 10, facts: 0, evidence: 0, elements: 0, risk: 0, signoff: 4, signoff_own: 6, export: 0 });
   assert.equal(x!.minutes, 29);
   assert.deepEqual([x!.rounds, x!.word_rounds, x!.first_draft_minutes], [2, 1, 20]);
   assert.deepEqual([x!.hits, x!.inferred_hits, x!.false_hits], [2, 1, 0], "同一处只记一次");
