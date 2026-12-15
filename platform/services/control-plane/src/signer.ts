@@ -58,6 +58,8 @@ export const ENVELOPE_KINDS = [
   // V55：本所治理文件（风控名单、确认记录、使用统计开关……）；每日审计链头
   "kwl-firm-governance",
   "kwl-audit-heads",
+  // V55 第 8 项：已停用成员的电脑删除本机团队事项密钥包裹的指令
+  "kwl-key-wipe",
 ] as const;
 export type EnvelopeKind = (typeof ENVELOPE_KINDS)[number];
 

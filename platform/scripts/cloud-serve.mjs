@@ -43,7 +43,7 @@
  *   "content_safety_policy_file": "...",                 // 网关可选
  *   // 网关可选（第 44 批）：路由订阅（控制面 /v1/feed/routing，签名信封 kwl-routing-feed）；配了就必须配上游主机白名单
  *   "routing": { "feed": true, "key_file": "/run/secrets/routing-key.pem", "allow_hosts": ["maas.jointpilot.com"] },
- *   "tenant_concurrency": 4, "queue_timeout_ms": 30000, "upstream_header_timeout_ms": 120000, "upstream_idle_timeout_ms": 120000,
+ *   "tenant_concurrency": 10, "queue_timeout_ms": 30000, "upstream_header_timeout_ms": 120000, "upstream_idle_timeout_ms": 120000,
  *   // 支持：
  *   "meter_key_file": "...",
  *   "blob_store": { "kind": "s3", "endpoint": "https://obs.cn-north-4.myhuaweicloud.com", "bucket": "kwl-prod-support", "region": "cn-north-4", "prefix": "support",
@@ -608,6 +608,7 @@ if (cfg.role === "cp-signer") {
     ...(storeMetrics ? storeMetrics() : []),
     { name: "kwl_cp_quota_leases_total", help: "额度租约（按结果：发放、受限、拒发原因、回报）", type: "counter", values: Object.entries(cpInstance.metrics().quota).map(([k, n]) => [{ result: k.replace(":", "_") }, n]) },
     // 客户端版本分布（v9.3 P3）：30 天内报到过、未吊销的设备数；轮换签名密钥前看旧版本占比
+    { name: "kwl_cp_directory_conflicts", help: "律所电脑报来的设备目录对不上的处数（应为 0；不为 0 先查云端下发的目录）", type: "gauge", values: [[{}, cpInstance.metrics().directory_conflicts]] },
     { name: "kwl_cp_client_devices", help: "活跃设备按客户端版本（30 天内报到、未吊销）", type: "gauge", values: Object.entries(cpInstance.metrics().client_versions).map(([v, n]) => [{ version: v }, n]) },
   ];
 } else {

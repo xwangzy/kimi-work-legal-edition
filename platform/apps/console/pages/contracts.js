@@ -1,0 +1,253 @@
+/**
+ * 合同与结算单（V55 D5）。两处用：客户详情“订阅与账单”里的一家客户（contractPanel），运营“计费”页里的全部客户（allContracts）。
+ * 没有支付通道：只出结算单、登记已开票与已收款。价格只来自录入的合同。
+ * 接口：GET/PUT /v1/ops/tenants/{tid}/contract、POST …/contract/upstream、…/statements、…/statements/{id}/invoice|payment|void、GET …/statements/{id}/export、
+ *       POST …/refunds/{id}/approve|reject；GET /v1/ops/contracts、/v1/ops/statements(.csv)。
+ */
+import * as api from "../api.js";
+import { can, go, needs } from "../domain.js";
+import { bjDay, btn, clear, confirmAction, dataTable, facts, fmt, fold, h, icon, load, note, panel, selectEl, stateCell, toast } from "../ui.js";
+
+export const STATEMENT = { issued: ["待开票", "warn"], invoiced: ["已开票，待收款", "info"], paid: ["已收款", "ok"], void: ["已作废", "neutral"], none_due: ["无需付款", "neutral"] };
+export const REFUND = { done: ["已返还", "ok"], pending: ["待核对", "warn"], rejected: ["未返还", "neutral"] };
+export const REFUND_REASON = { upstream_failed: "模型服务出错", timed_out: "超时", app_crashed: "客户端异常退出", other_system: "其他系统原因" };
+const SETTLE = { month: "按月", quarter: "按季" };
+const OVER = { settle: "继续用，到期结算", stop: "用到 100% 就停" };
+const M = "billing.manage";
+const gated = (o = {}) => ({ ...o, disabled: o.disabled || !can(M), title: needs(M) ?? o.title });
+
+const termFields = (v, seats) => [
+  { name: "no", label: "合同编号", type: "text", required: true, maxlength: 60, value: v.no ?? "" },
+  { name: "signed_on", label: "签订日", type: "date", value: v.signed_on ?? "" },
+  { name: "start", label: "起", type: "date", required: true, value: v.start ?? "" },
+  { name: "end", label: "止（含当日）", type: "date", required: true, value: v.end ?? "" },
+  { name: "seats", label: "席位", type: "number", min: 3, step: 1, required: true, value: v.seats ?? Math.max(3, seats ?? 3), hint: "至少 3 席" },
+  { name: "seat_price_year_cny", label: "每席每年（元）", type: "number", min: 0, step: "0.01", required: true, value: v.seat_price_year_cny ?? "" },
+  { name: "next_year_seat_price_cny", label: "第二年起每席每年（元）", type: "number", min: 0, step: "0.01", value: v.next_year_seat_price_cny ?? "", hint: "不填 = 与第一年相同" },
+  { name: "settle", label: "结算周期", type: "select", options: Object.entries(SETTLE), value: v.settle ?? "quarter" },
+  { name: "overage", label: "额度用完后", type: "select", options: Object.entries(OVER), value: v.overage ?? "settle" },
+  { name: "overage_per_10pct_cny", label: "加量单价（元）", type: "number", min: 0, step: "0.01", value: v.overage_per_10pct_cny ?? "", hint: "每份 = 一个席位一个月额度的 10%" },
+  { name: "member_multiple", label: "每人上限（每席额度的几倍）", type: "number", min: 1, max: 20, step: 1, value: v.member_multiple ?? 3 },
+  { name: "upstream_threshold_pct", label: "上游价格变动超过多少才调整（%）", type: "number", min: 1, max: 100, step: 1, value: v.upstream_threshold_pct ?? 10 },
+  { name: "note", label: "备注", type: "text", maxlength: 200, value: v.note ?? "" },
+];
+const termsOf = (v) => ({ ...v, signed_on: v.signed_on || null, note: v.note || null });
+
+/** 一家客户的合同、待出与已出的结算单、返还核对 */
+export function contractPanel(tid, refresh) {
+  const box = h("div", { class: "stack-sm" });
+  const reload = () => load(box, () => api.get(`${api.T(tid)}/contract`), (d) => draw(box, tid, d, reload, refresh ?? reload), "正在读取合同…");
+  reload();
+  return box;
+}
+
+/** refresh = 整页重读：改了合同，本期账单与加量单价也跟着变 */
+function draw(box, tid, d, reload, refresh) {
+  const c = d.contract;
+  const T = api.T(tid);
+  const act = async (o, msg, after = reload) => {
+    const r = await confirmAction(o);
+    if (r) (toast(msg), after());
+  };
+  const edit = (mode) => {
+    const last = (d.contracts ?? [])[0];
+    const v = mode === "update" ? c : mode === "renew" ? { ...last, no: "", signed_on: "", start: last ? nextDay(last.end) : "", end: "" } : {};
+    return act({
+      title: mode === "update" ? "修改合同" : mode === "renew" ? "录入续签的合同" : "录入合同",
+      wide: true,
+      fields: termFields(v ?? {}, d.seats?.opened),
+      validate: (x) => (x.overage === "settle" && !(x.overage_per_10pct_cny > 0) ? { field: "overage_per_10pct_cny", message: "超出继续用的合同，须填加量单价" } : null),
+      consequences: ["只记录合同，不改已开通的席位：席位数不一致时请在上面的“订阅”里同步调整；", mode === "update" ? "加席位会多出一份按剩余天数算的补差结算单；" : "从起日开始按合同算额度与结算；", "会记进客户自己的操作记录。"],
+      confirmLabel: "保存",
+      run: (x) => api.put(`${T}/contract`, { mode, ...(mode === "update" ? { id: c.id } : {}), terms: termsOf(x) }),
+    }, "已保存", refresh);
+  };
+  const issue = (x) =>
+    act({
+      title: `出结算单：${x.title}`,
+      lead: h("div", { class: "stack-sm" }, linesTable(x.lines, x.amount_cny), x.months?.some((m) => m.estimated) ? h("p", { class: "tone-text-warn" }, "有月份没有留下当期记录，是按现在的席位与套餐算的：请先人工核对。") : null),
+      consequences: ["出单后客户的管理员和合伙人会收到通知，能下载明细；", "金额有误时可以作废后重出。"],
+      confirmLabel: "出单",
+      run: () => api.post(`${T}/statements`, { ref: x.ref }),
+    }, "已出单");
+  const decide = (r, what) =>
+    act({
+      title: what === "approve" ? "返还这笔用量" : "不返还",
+      danger: what === "reject",
+      lead: h("p", {}, `${r.name}，${fmt.pct(r.share)}的每席额度，${r.requests} 次调用。${r.why === "no_failure_seen" ? "账本里最后一次调用是成功的。" : "本期自动返还已到上限。"}`),
+      fields: [{ name: "note", label: what === "approve" ? "说明" : "原因", type: "text", maxlength: 200, required: what === "reject" }],
+      consequences: ["结果会通知本人。"],
+      confirmLabel: what === "approve" ? "返还" : "不返还",
+      run: (v) => api.post(`${T}/refunds/${api.seg(r.id)}/${what}`, { note: v.note || null }),
+    }, "已处理");
+  const up = d.upstream;
+  const pending = (d.refunds ?? []).filter((r) => r.status === "pending");
+  clear(
+    box,
+    panel(
+      "合同",
+      h(
+        "div",
+        { class: "stack-sm" },
+        !c ? h("p", { class: "muted" }, (d.contracts ?? []).length ? "现在没有生效的合同。" : "还没有录入合同：按套餐出月度账单。") : null,
+        c && d.seats?.opened !== c.seats ? h("div", { class: "banner warn soft" }, icon("alert"), h("span", {}, `合同是 ${c.seats} 席，现在开通的是 ${d.seats.opened} 席：请核对。`)) : null,
+        up?.needs_adjust
+          ? h("div", { class: "banner warn soft" }, icon("alert"), h("span", { class: "spacer" }, `上游价格较合同基准${up.change_pct > 0 ? "上涨" : "下降"} ${Math.abs(up.change_pct)}%，超过约定的 ${up.threshold_pct}%。`), btn("登记调整…", () => act({ title: "从下个计费周期起调整每席额度", fields: [{ name: "note", label: "说明", type: "text", maxlength: 200 }], consequences: ["下月 1 日起，每席含的额度按现在的价格计算；本期不变，席位价格不变；", "客户的管理员和合伙人会收到通知。"], confirmLabel: "登记", run: (v) => api.post(`${T}/contract/upstream`, { note: v.note || null }) }, "已登记"), gated({ size: "sm" })))
+          : null,
+        d.suggest_seats ? h("div", { class: "banner info soft" }, icon("info"), h("span", {}, `${d.suggest_seats.months.join("、")} 连续两个月超出额度 30% 以上：可以建议客户加 ${d.suggest_seats.seats} 席。`)) : null,
+        c
+          ? facts([
+              ["编号", c.no],
+              ["期限", `${c.start} 至 ${c.end}`],
+              ["席位", `${fmt.int(c.seats)} 席，每席每年 ${fmt.cny(c.seat_price_year_cny)}${c.next_year_seat_price_cny !== null ? `；第二年起 ${fmt.cny(c.next_year_seat_price_cny)}` : ""}`],
+              ["结算", `${SETTLE[c.settle]}；额度用完后${OVER[c.overage]}${c.overage_per_10pct_cny !== null ? `，每份 ${fmt.cny(c.overage_per_10pct_cny)}` : ""}`],
+              ["每人上限", `每席额度的 ${c.member_multiple} 倍（没有单独设置的成员）`],
+              ["上游价格", up?.scheduled ? `已登记调整，${fmt.date(up.scheduled.from)} 起生效` : up?.change_pct === null || up?.change_pct === undefined ? "价目不全，算不出变动" : `较基准 ${up.change_pct > 0 ? "+" : ""}${up.change_pct}%（超过 ${up.threshold_pct}% 才调整）`],
+              c.note ? ["备注", c.note] : null,
+            ])
+          : null,
+        d.progress ? h("p", { class: "muted small" }, progressText(d.progress, c)) : null,
+        (d.contracts ?? []).length > 1 ? fold("全部合同", `${d.contracts.length} 份`, h("ul", { class: "plain-list" }, d.contracts.map((x) => h("li", {}, `${x.no} · ${x.start} 至 ${x.end} · ${x.seats} 席`)))) : null,
+      ),
+      { sub: c ? undefined : "席位、额度与结算按合同走", actions: h("span", { class: "btn-row" }, c ? btn("修改…", () => edit("update"), gated({ size: "sm" })) : null, (d.contracts ?? []).length ? btn("续签…", () => edit("renew"), gated({ size: "sm" })) : btn("录入合同…", () => edit("new"), gated({ size: "sm", icon: icon("plus") }))) },
+    ),
+    (d.due ?? []).length ? panel("待出的结算单", dataTable({ rows: d.due, empty: "", columns: [{ key: "title", label: "项目" }, { key: "from", label: "期间", render: (x) => `${x.from} 至 ${x.to}` }, { key: "amount_cny", label: "金额", num: true, render: (x) => fmt.cny(x.amount_cny) }, { key: "_act", label: "", sortable: false, class: "act", render: (x) => btn("出单…", () => issue(x), gated({ size: "sm", kind: "primary" })) }] }), { flush: true }) : null,
+    (d.statements ?? []).length ? panel("结算单", statementsTable(d.statements, reload), { flush: true }) : null,
+    pending.length || (d.refunds ?? []).length ? panel("失败返还", refundsTable(d.refunds, decide), { flush: true, sub: pending.length ? `${pending.length} 笔待核对` : "系统原因失败的任务，用掉的额度自动返还" }) : null,
+  );
+}
+const nextDay = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+export const progressText = (p, c) => {
+  const used = (p.used ?? []).map((m) => `${m.month} 用了 ${m.used_ratio === null ? "—" : fmt.pct(m.used_ratio)}`).join("，");
+  return `本结算期到 ${p.ends}：${used || "还没有用量"}。${p.net_packs > 0 ? `到现在超出 ${p.net_packs} 份，约 ${fmt.cny(p.amount_cny)}${c?.settle === "quarter" ? "；同一季度里没用满的月份可以抵" : ""}。` : "没有超出。"}`;
+};
+export const linesTable = (lines, total) => dataTable({ rows: lines ?? [], empty: "没有超出，金额为 0", columns: [{ key: "what", label: "项目", sortable: false }, { key: "qty", label: "数量", num: true, sortable: false, render: (l) => fmt.num(l.qty) }, { key: "price_cny", label: "单价", num: true, sortable: false, render: (l) => fmt.cny(l.price_cny) }, { key: "amount_cny", label: "金额", num: true, sortable: false, render: (l) => fmt.cny(l.amount_cny) }], footer: (lines ?? []).length ? { what: "合计", amount_cny: fmt.cny(total) } : null });
+
+export function refundsTable(rows, decide) {
+  return dataTable({
+    rows: rows ?? [],
+    state: { sort: "received_at", asc: false },
+    empty: "没有返还记录",
+    columns: [
+      { key: "received_at", label: "时间", render: (r) => h("span", { title: fmt.full(r.received_at) }, fmt.ago(r.received_at)) },
+      { key: "name", label: "成员" },
+      { key: "reason", label: "原因", render: (r) => REFUND_REASON[r.reason] ?? "其他" },
+      { key: "share", label: "占每席额度", num: true, render: (r) => (r.share > 0 && r.share < 0.001 ? "<0.1%" : fmt.pct(r.share)) },
+      { key: "status", label: "状态", render: (r) => h("div", { class: "cell-2" }, stateCell(...(REFUND[r.status] ?? [r.status, "neutral"])), r.note ? h("small", {}, r.note) : null) },
+      decide ? { key: "_act", label: "", sortable: false, class: "act", render: (r) => (r.status === "pending" ? h("span", { class: "btn-row nowrap" }, btn("返还…", () => decide(r, "approve"), gated({ size: "sm" })), btn("不返还…", () => decide(r, "reject"), gated({ size: "sm" }))) : null) } : null,
+    ].filter(Boolean),
+  });
+}
+
+/** 结算单表：开票、收款、作废、下载明细。withTenant = 跨客户（多一列客户） */
+function statementsTable(rows, reload, withTenant) {
+  const path = (s) => `${api.T(s.tid)}/statements/${api.seg(s.id)}`;
+  const act = async (s, what) => {
+    const r = await confirmAction({
+      title: { invoice: "登记已开票", payment: "登记已收款", void: "作废结算单" }[what],
+      danger: what === "void",
+      lead: h("p", {}, `${s.no}，${s.title}，${fmt.cny(s.amount_cny)}`),
+      fields:
+        what === "invoice"
+          ? [{ name: "no", label: "发票号码", type: "text", maxlength: 60, required: true }, { name: "on", label: "开票日期", type: "date", value: bjDay(), required: true }]
+          : what === "payment"
+            ? [{ name: "amount_cny", label: "实收（元）", type: "number", min: 0, step: "0.01", value: s.amount_cny, required: true }, { name: "on", label: "到账日期", type: "date", value: bjDay(), required: true }]
+            : [{ name: "reason", label: "原因", type: "text", maxlength: 200, required: true }],
+      consequences: [what === "void" ? "客户不再看到这份结算单；可以重新出一份。" : "这里只是登记，不会开票或扣款；登记后不能改。"],
+      confirmLabel: { invoice: "登记", payment: "登记", void: "作废" }[what],
+      run: (v) => api.post(`${path(s)}/${what}`, v),
+    });
+    if (r) (toast("已登记"), reload());
+  };
+  const save = async (ev, s) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    try {
+      await api.downloadFile(`${path(s)}/export`, { format: "xlsx" }, `结算单-${s.no}.xlsx`);
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      b.disabled = false;
+    }
+  };
+  return dataTable({
+    rows,
+    state: { sort: "issued_at", asc: false },
+    empty: "还没有结算单",
+    foldActions: true,
+    columns: [
+      { key: "no", label: "编号", render: (s) => h("div", { class: "cell-2" }, h("b", {}, s.no), h("small", { title: s.title }, withTenant ? s.title.replace(`${s.contract_no} `, "") : s.title)) },
+      withTenant ? { key: "tenant_name", label: "客户", render: (s) => h("button", { type: "button", class: "link", onclick: () => go(`tenants/${encodeURIComponent(s.tid)}?tab=bill`) }, s.tenant_name) } : null,
+      { key: "issued_at", label: "出单", render: (s) => fmt.date(s.issued_at) },
+      { key: "amount_cny", label: "金额", num: true, render: (s) => fmt.cny(s.amount_cny) },
+      { key: "status", label: "状态", render: (s) => h("div", { class: "cell-2" }, stateCell(...(STATEMENT[s.status] ?? [s.status, "neutral"])), s.void ? h("small", {}, s.void.reason) : s.payment ? h("small", {}, `${s.payment.on} 到账`) : s.invoice ? h("small", {}, `发票 ${s.invoice.no}`) : null) },
+      {
+        key: "_act",
+        label: "",
+        sortable: false,
+        class: "act",
+        render: (s) =>
+          h(
+            "span",
+            { class: "btn-row nowrap" },
+            s.status === "issued" ? btn("开票…", () => act(s, "invoice"), gated({ size: "sm" })) : null,
+            s.status === "issued" || s.status === "invoiced" ? btn("收款…", () => act(s, "payment"), gated({ size: "sm" })) : null,
+            s.status !== "paid" && s.status !== "void" ? btn("作废…", () => act(s, "void"), gated({ size: "sm" })) : null,
+            btn("明细", (ev) => save(ev, s), { size: "sm", icon: icon("download") }),
+          ),
+      },
+    ].filter(Boolean),
+  });
+}
+
+/** 计费页：全部客户的合同、待办与结算单 */
+export function allContracts() {
+  const box = h("div", { class: "stack" });
+  let status = "";
+  const reload = () =>
+    load(
+      box,
+      () => Promise.all([api.get("/v1/ops/contracts"), api.get("/v1/ops/statements", status ? { status } : {})]),
+      ([c, s]) => {
+        const todo = (c.rows ?? []).filter((x) => x.due.length || x.upstream_pct !== null || x.pending_refunds || (x.contract && x.contract.seats !== x.seats_opened));
+        clear(
+          box,
+          panel(
+            "合同",
+            dataTable({
+              rows: c.rows ?? [],
+              state: { sort: "todo", asc: false },
+              empty: "还没有录入合同：在客户详情的“订阅与账单”里录入",
+              onRow: (x) => go(`tenants/${encodeURIComponent(x.tid)}?tab=bill`),
+              columns: [
+                { key: "name", label: "客户", render: (x) => h("b", {}, x.name) },
+                { key: "contract", label: "合同", value: (x) => x.contract?.end ?? "", render: (x) => (x.contract ? h("div", { class: "cell-2" }, x.contract.no, h("small", {}, `至 ${x.contract.end}`)) : h("span", { class: "muted" }, "已到期")) },
+                { key: "seats", label: "席位", num: true, value: (x) => x.contract?.seats ?? 0, render: (x) => (x.contract ? fmt.int(x.contract.seats) : "—") },
+                { key: "open_cny", label: "未收款", num: true, render: (x) => (x.open ? `${fmt.cny(x.open_cny)}（${x.open} 份）` : "—") },
+                { key: "todo", label: "要处理", value: (x) => x.due.length + x.pending_refunds + (x.upstream_pct !== null ? 1 : 0), render: (x) => [x.due.length ? `${x.due.length} 份待出单` : null, x.upstream_pct !== null ? "上游价格要调整" : null, x.pending_refunds ? `${x.pending_refunds} 笔返还待核对` : null, x.contract && x.contract.seats !== x.seats_opened ? "席位与合同不一致" : null, x.suggest_seats ? `可建议加 ${x.suggest_seats} 席` : null].filter(Boolean).join("，") || h("span", { class: "muted" }, "无") },
+              ],
+            }),
+            { flush: true, sub: todo.length ? `${todo.length} 家要处理` : undefined },
+          ),
+          panel("结算单", statementsTable(s.rows ?? [], reload, true), {
+            flush: true,
+            actions: h("span", { class: "btn-row" }, selectEl([["", "全部"], ...Object.entries(STATEMENT).map(([k, [l]]) => [k, l])], status, (v) => ((status = v), reload()), { "aria-label": "状态" }), btn("导出 CSV", async (ev) => {
+              const b = ev.currentTarget;
+              b.disabled = true;
+              try {
+                await api.downloadCsv("/v1/ops/statements.csv", status ? { status } : {}, `结算单-${bjDay()}.csv`);
+              } catch (e) {
+                toast(e.message, "error");
+              } finally {
+                b.disabled = false;
+              }
+            }, { size: "sm", icon: icon("download") })),
+          }),
+          note("没有支付通道：这里出结算单，开票与收款在线下办，办完回来登记。"),
+        );
+      },
+      "正在读取合同…",
+    );
+  reload();
+  return box;
+}

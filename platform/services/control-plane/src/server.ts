@@ -21,8 +21,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { StateStore } from "./state-store.ts";
 import { createAuditLog, type AuditEntry, type AuditLog } from "./audit-log.ts";
-import { availability, boostPct as quotaBoost, chargeLease, closeLease, emptyQuota, ensurePeriod, forecastExhaust, leaseQuota, memberLimitOf, migrateQuota, outstanding, pausedOf, QuotaError, quotaView, ratio, setCap as quotaSetCap, sweepLeases, totalsOf, usedOf, type QuotaCtx, type QuotaState, revokeLeases } from "./quota.ts";
-import { B62_CNY_PER_MTOK, catalogFromConfig, isBuiltinPlan, microToCny, migrateCatalog, NO_AI_PLAN_ID, periodBill, periodBounds, planNoteUpdates, planOf, PlanError, trialBurstUpdates, seatQuotaUnits, tokensToCny, tokensToMicro, unitOut, validatePlan, validateSettings, withBuiltinPlans, type B62MigrationRecord, type Catalog, type PlanNotesMigrationRecord, type PlanSpec, type TrialBurstMigrationRecord } from "./billing.ts";
+import { availability, boostPct as quotaBoost, chargeLease, closeLease, emptyQuota, ensurePeriod, forecastExhaust, leaseQuota, memberLimitOf, migrateQuota, outstanding, pausedOf, QuotaError, quotaView, ratio, setCap as quotaSetCap, sweepLeases, totalsOf, usedOf, type QuotaCtx, type QuotaState, revokeLeases, noteLimitHit, revokeTransfer, seatUnits, transferNet, transferQuota, type QuotaTransfer } from "./quota.ts";
+import { B62_CNY_PER_MTOK, catalogFromConfig, isBuiltinPlan, microToCny, migrateCatalog, NO_AI_PLAN_ID, periodBill, periodBounds, planNoteUpdates, planOf, PlanError, trialBurstUpdates, tokensToCny, tokensToMicro, unitOut, validatePlan, validateSettings, withBuiltinPlans, type B62MigrationRecord, type Catalog, type PlanNotesMigrationRecord, type PlanSpec, type TrialBurstMigrationRecord } from "./billing.ts";
 import { feeCostMicro, KHA_PRICES, RESEARCH_SOURCES, type ResearchFees, type ResearchSource } from "@zr-legal/research-contract";
 import { amountOf, billedOf, bootstrapRouting, modelMetaOf, currentPrices, deleteModel, deleteProvider, migratePricingToModels, migrateRouting, modelCatalogBody, moneyOf, priceTableOf, pricingView, recordHealth, requestProbe, reserveRates, resolvePrice, routingFeedBody, RoutingError, routingView, setPrices, setPricing, upsertModel, upsertProvider, type RoutingState, unpricedAliasesIn, validatePrices, type PriceTable } from "./routing.ts";
 import { addAgg, dayOf, emptyAgg, rowAgg, splitRatios, UsageBook, usedIn, type Agg, type UsageRow, type UsageTokens } from "./usage-ledger.ts";
@@ -75,7 +75,9 @@ import { ACTIVITY_DEFAULTS, ActivityBook, ActivityInvalid, activationCohorts, ad
 import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, STAFF_SESSION_IDLE_MS, staffView, type ConsoleMfaPolicy, type StaffRecord } from "./staff.ts";
 import { AUDIT_ACTION_TEXT } from "./audit-labels.ts";
 import { beginEnroll, checkSecondFactor, factorView, finishEnroll, MFA_PENDING_MS, MFA_SESSION_TRIES, otpauthUri, renewRecovery, type FactorHolder, type MfaKeys } from "./totp.ts";
-import { createGovernance, publicConfirmation, type GovernanceState, type RelayOpRequest } from "./governance.ts";
+import { createGovernance, publicConfirmation, type FirmChange, type GovernanceState, type RelayOpRequest } from "./governance.ts";
+import { baseAt, contractOfMonth, contractOn, priceIndex, refundedIn, upstreamFactor, type BillingState, type Statement } from "./contracts.ts";
+import { createFirmBilling } from "./firm-billing.ts";
 import { parseRecords, RecordsBook } from "./records.ts";
 import { writeXlsx } from "./xlsx.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -137,6 +139,11 @@ import {
   type AuditHeadsBody,
   type FeedDevice,
   type MatterConfirmation,
+  type IsolationRelease,
+  FIRM_SWITCHES,
+  GOV_MATTER_ID_RE,
+  isDeviceCounts,
+  directoryDigest,
 } from "@zr-legal/firm-trust";
 
 export type { ControlPlaneKeys, CpKeyPair } from "./signer.ts";
@@ -226,7 +233,7 @@ export interface AlertRecord {
   id: string;
   at: string;
   /** usage_missing（第 62 批）：上游没给真实用量、按估算记的请求（不计入额度，待对账）——持续出现说明上游或网关的用量采集有问题，额度会被绕过。 */
-  kind: "threshold" | "cap" | "exhausted" | "anomaly" | "route_down" | "device_flag" | "usage_missing" | "new_device";
+  kind: "threshold" | "cap" | "exhausted" | "anomaly" | "route_down" | "device_flag" | "usage_missing" | "new_device" | "refund_pending" | "upstream_price" | "directory_conflict";
   level: "info" | "warn" | "critical";
   tid: string | null;
   aid: string | null;
@@ -384,6 +391,8 @@ export interface TenantRecord {
   internal?: boolean;
   /** V55：本所治理（风控、删除确认、通知、使用统计开关、按人开通办公……；governance.ts）。普通对象（按 ...t 原样落盘；旧版本原样读回、写回、不使用）。 */
   governance?: GovernanceState;
+  /** V55 D5：合同、结算单与用量返还（contracts.ts）。普通对象（按 ...t 原样落盘；旧版本原样读回、写回、不使用：回滚后按没有合同处理）。 */
+  billing?: BillingState;
   /** V55 G1a：操作记录的每日链头（至多 400 天），随 GET /v1/audit/heads 签名下发。普通数组。 */
   audit_heads?: AuditDailyHead[];
 }
@@ -562,7 +571,7 @@ export interface ControlPlane {
   server: Server;
   ops: ControlPlaneOps;
   /** 服务内部指标（额度租约按结果计数；客户端版本分布）。 */
-  metrics(): { quota: Record<string, number>; client_versions: Record<string, number> };
+  metrics(): { quota: Record<string, number>; client_versions: Record<string, number>; directory_conflicts: number };
   /** seat = 全部席位公钥（通用 + 各受众）；seatFor(受众) = 只给那一受众服务的公钥表（A-8 按受众拆分）。 */
   publicKeys: { envelope: Record<string, string>; seat: Record<string, string>; seatFor(aud?: SeatAudience): Record<string, string> };
   /** 用量账本（第 44 批；用例与运维脚本读）。 */
@@ -733,7 +742,21 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         if (!a || a.quota_limit === null) return null;
         return plan.quota_unit === "cny" ? Math.round(a.quota_limit * 1_000_000) : Math.round(a.quota_limit);
       },
+      ...(t.billing
+        ? {
+            contract: contractCtx(t, plan, now()) ?? null,
+            contractAt: (at: number) => contractCtx(t, plan, at) ?? null,
+            refunded: (period: string, uid?: string) => refundedIn(t.billing, plan.quota_unit, period, uid),
+          }
+        : {}),
     };
+  };
+  /** V55 D5：此刻的上游价格指数（按基准里记的型号查当前价目；那个型号已不在价目里 = null，不触发调整）。 */
+  const priceIndexOf = (model: string | null): number | null => priceIndex(resolvePrice(currentPrices(routing), routing, defaultAlias(), model)?.rates.sale);
+  const defaultAlias = (): string => (routing.models.find((m) => m.is_default) ?? routing.models.find((m) => m.alias === "legal/k3") ?? routing.models[0])?.alias ?? "legal/k3";
+  const contractCtx = (t: TenantRecord, plan: PlanSpec, at: number): NonNullable<QuotaCtx["contract"]> | null => {
+    const c = contractOn(t.billing, dayOf(at));
+    return c ? { overage: c.overage, member_multiple: c.member_multiple, factor: upstreamFactor(c, plan.quota_unit, priceIndexOf(baseAt(c, at)?.model ?? null), at) } : null;
   };
   const qOf = (t: TenantRecord): { q: QuotaState; ctx: QuotaCtx } => {
     const ctx = ctxOf(t);
@@ -1972,6 +1995,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     feedVersion += 1;
     return true;
   };
+  let approversSync: ((t: TenantRecord) => void) | null = null;
   const syncDepartedAll = (): void => {
     const byTid = new Map<string, AccountRecord[]>();
     for (const a of accounts.values()) {
@@ -1980,6 +2004,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       else byTid.set(a.tid, [a]);
     }
     for (const t of tenants.values()) if (t.departed || byTid.has(t.tid)) syncDeparted(t, byTid.get(t.tid) ?? []);
+    // V55：停用、移出或改了角色的人同时从本所知识库的批准人里停任（写上时刻）
+    for (const t of tenants.values()) if (t.governance?.knowledge_approvers?.length) approversSync?.(t);
   };
   /** 目录与订阅里的离开名单（按成员编号排序）。 */
   const departedList = (t: TenantRecord): { uid: string; at: string; reason: DepartedReason }[] =>
@@ -2114,6 +2140,25 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     bump: () => {
       feedVersion += 1;
     },
+    deviceOwner: (t, id) => t.devices.get(id)?.cert.memberId ?? null,
+    directoryStamp: (t) => ((b) => ({ version: b.version, digest: directoryDigest(b) }))(directoryBody(t)),
+  });
+  approversSync = (t) => gov.syncApprovers(t);
+  // ─── V55 D5：合同、结算单与返还 ───
+  const firmBilling = createFirmBilling({
+    now,
+    book,
+    qOf: (t) => qOf(t),
+    planFor: (t) => planFor(t),
+    price: (model) => {
+      const m = model === undefined || model === null ? (resolvePrice(currentPrices(routing), routing, defaultAlias(), null)?.key ?? null) : model;
+      return { model: m, index: priceIndexOf(m), version: currentPrices(routing).version };
+    },
+    nameOf: (t, uid) => memberLabel(t, uid),
+    notify: (t, to, n) => gov.notify(t, to === "admins" ? [...gov.withRole(t, "admin"), ...gov.withRole(t, "partner")] : to, n),
+    bump: () => {
+      feedVersion += 1;
+    },
   });
   /** 吊销一台电脑并让它上面的登录一起失效（本人否认、离职停用共用；审计由调用方记）。 */
   const revokeDeviceFully = (t: TenantRecord, deviceId: string, by: string): void => {
@@ -2134,6 +2179,13 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     for (const t of tenants.values()) {
       stampAuditHead(t);
       gov.sweep(t);
+      // V55 D5：上游价格变动超过合同约定的比例，提醒运营登记（同一版价目只提醒一次）
+      const up = firmBilling.upstreamPending(t);
+      const key = `upstream:${currentPrices(routing).version}`;
+      if (up !== null && !t.quota.alerts_sent.includes(key)) {
+        t.quota.alerts_sent.push(key);
+        addAlert({ kind: "upstream_price", level: "warn", tid: t.tid, aid: null, provider: null, pct: Math.round(up), message: `${t.name ?? t.tid}：上游价格较合同基准变动 ${up}%，超过约定比例，请在客户详情里登记每席额度调整` });
+      }
     }
     for (const c of routeChanges) if (c.status === "pending" && Date.parse(c.expires_at) <= now()) Object.assign(c, { status: "expired", body: null });
     records.prune(now());
@@ -2142,7 +2194,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   v55Timer.unref();
   /** 通知与确认记录给界面看的样子：成员编号旁边带姓名（网页没有本机名单）。 */
   const nameOfUid = (t: TenantRecord, uid: string): string => accountOfMember(t.tid, uid)?.name ?? uid.replace(`usr_${t.tid.slice(4)}_`, "");
-  const confirmationView = (t: TenantRecord, c: MatterConfirmation) => ({ ...publicConfirmation(c), requested_by_name: nameOfUid(t, c.requested_by), owner_names: c.owners.map((u) => nameOfUid(t, u)), decided_by_name: c.decided_by ? nameOfUid(t, c.decided_by) : null });
+  const confirmationView = (t: TenantRecord, c: MatterConfirmation | IsolationRelease) => ({ ...(c.action === "release_isolation" ? c : publicConfirmation(c)), requested_by_name: nameOfUid(t, c.requested_by), owner_names: c.owners.map((u) => nameOfUid(t, u)), decided_by_name: c.decided_by ? nameOfUid(t, c.decided_by) : null });
 
   /** V55：设备签名的治理接口（契约 §2～§10）。返回 true = 已应答。 */
   const governanceDeviceRoute = async (_req: IncomingMessage, res: ServerResponse, method: string, p: string, _url: URL, raw: string, t: TenantRecord, dev: DeviceRecord, mark: (action: string, target?: string | null) => void): Promise<boolean> => {
@@ -2172,11 +2224,21 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (p === "/v1/matter-confirmations" && (method === "GET" || method === "POST")) {
       requireDeviceMemberActive(t, dev);
       if (method === "GET") {
-        send(res, 200, { ok: true, confirmations: gov.confirmationsFor(t, uid).slice(0, 200) });
+        send(res, 200, { ok: true, confirmations: [...gov.confirmationsFor(t, uid), ...gov.releasesFor(t, uid)].sort((x, y) => (x.requested_at < y.requested_at ? 1 : -1)).slice(0, 200) });
+        return true;
+      }
+      const ask = parseJson(raw);
+      if (ask.action === "release_isolation") {
+        mark("isolation.release_request");
+        const r0 = gov.requestRelease(t, { uid, device: dev.cert.deviceId }, ask);
+        const c0 = auditCtx.get(res);
+        if (c0) c0.entry.target = r0.release.matter_id;
+        detail({ duplicate: r0.duplicate ? 1 : 0 });
+        send(res, 200, { ok: true, confirmation: r0.release, ...(r0.duplicate ? { duplicate: true } : {}) });
         return true;
       }
       mark("matter.confirm_request");
-      const r = gov.requestConfirmation(t, { uid, device: dev.cert.deviceId }, parseJson(raw));
+      const r = gov.requestConfirmation(t, { uid, device: dev.cert.deviceId }, ask);
       const c = auditCtx.get(res);
       if (c) c.entry.target = r.confirmation.matter_id;
       detail({ delete: r.confirmation.action === "delete" ? 1 : 0, duplicate: r.duplicate ? 1 : 0 });
@@ -2186,9 +2248,17 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const mc = /^\/v1\/matter-confirmations\/(mcf_[A-Za-z0-9_-]{16})\/(confirm|reject|withdraw)$/.exec(p);
     if (method === "POST" && mc) {
       requireDeviceMemberActive(t, dev);
-      mark(`matter.confirm_${mc[2] === "confirm" ? "approve" : mc[2]}`, mc[1]!);
+      const release = gov.isReleaseId(t, mc[1]!);
+      mark(`${release ? "isolation.release" : "matter.confirm"}_${mc[2] === "confirm" ? "approve" : mc[2]}`, mc[1]!);
       // 风控在电脑上确认：须是律所根签的证书（账号签发钥签的电脑，控制面自己就能造一台）
       if (mc[2] === "confirm" && certIssuerOf(dev.cert) !== "firm_root") throw new CpError(403, "firm_root_device_required", "这台电脑还没有被本所确认：请先让管理员确认这台电脑，或在网页控制台确认");
+      if (release) {
+        const y = gov.decideRelease(t, uid, mc[1]!, mc[2] as "confirm" | "reject" | "withdraw", raw ? parseJson(raw) : {});
+        const c0 = auditCtx.get(res);
+        if (c0) c0.entry.target = y.matter_id;
+        send(res, 200, { ok: true, confirmation: y });
+        return true;
+      }
       const c = gov.decideConfirmation(t, uid, mc[1]!, mc[2] as "confirm" | "reject" | "withdraw", raw ? parseJson(raw) : {});
       const x = auditCtx.get(res);
       if (x) x.entry.target = c.matter_id;
@@ -2263,6 +2333,22 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       send(res, 200, { ok: true, ...gov.reportRemovals(t, dev.cert.deviceId, parseJson(raw)) });
       return true;
     }
+    if (method === "POST" && p === "/v1/late-events") {
+      requireDeviceMemberActive(t, dev);
+      const { devices, ...r } = gov.reportLate(t, parseJson(raw));
+      for (const id of devices) audit({ tid: t.tid, actor: { kind: "device", id: dev.cert.deviceId }, action: "matter.late_events", target: id, result: "ok" });
+      send(res, 200, { ok: true, ...r });
+      return true;
+    }
+    if (method === "POST" && p === "/v1/directory-conflicts") {
+      requireDeviceMemberActive(t, dev);
+      const { fresh, ...r } = gov.reportDirectoryConflicts(t, dev.cert.deviceId, parseJson(raw));
+      for (const c of fresh) audit({ tid: t.tid, actor: { kind: "device", id: dev.cert.deviceId }, action: "device.directory_conflict", target: c.peer_device, result: "ok", detail: { version: c.version, cloud_differs: c.cloud === "theirs" || c.cloud === "neither" ? 1 : 0 } });
+      // 也可能是云端自己出了问题：平台侧同时告警
+      if (fresh.length) addAlert({ kind: "directory_conflict", level: "critical", tid: t.tid, aid: null, provider: null, pct: null, message: `${t.name ?? t.tid} 有 ${fresh.length} 处设备目录对不上（版本 ${[...new Set(fresh.map((c) => c.version))].join("、")}）：${((bad, old) => [bad ? `${bad} 处与云端现在的目录也不同` : "", old ? `${old} 处的版本已经更新、没法核对` : ""].filter(Boolean).join("，") || "报告的电脑与云端现在的目录一致")(fresh.filter((c) => c.cloud === "theirs" || c.cloud === "neither").length, fresh.filter((c) => c.cloud === "unknown").length)}。累计 ${gov.state(t).directory_conflicts.length} 处` });
+      send(res, 200, { ok: true, ...r });
+      return true;
+    }
     // 用恢复份额打开过一个事项：先在律所电脑上记下，联网后报来（内核发件箱重发，按 use_id 幂等）
     if (method === "POST" && p === "/v1/escrow-uses") {
       mark("matter.escrow_used");
@@ -2275,6 +2361,59 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         detail({ shares: u.use.shares.length });
       }
       send(res, 200, { ok: true, ...(u.duplicate ? { duplicate: true } : {}) });
+      return true;
+    }
+    // 本机计数（每台电脑每天一次）：只有三个数，不含事项编号与名称
+    if (method === "POST" && p === "/v1/firm-records/device-counts") {
+      requireDeviceMemberActive(t, dev);
+      const c = parseJson(raw);
+      if (!isDeviceCounts(c)) throw new CpError(400, "record_invalid", "计数不合法：只收约定的三个字段");
+      gov.noteCounts(t, { uid, device: dev.cert.deviceId }, c);
+      send(res, 200, { ok: true });
+      return true;
+    }
+    // 停用、移出成员的电脑来取“删除本机密钥包裹”的指令（这里故意不要求成员在用）
+    if (method === "GET" && p === "/v1/device/key-wipe") {
+      send(res, 200, await seal("kwl-key-wipe", { tid: t.tid, device_id: dev.cert.deviceId, uid, issued_at: iso(), wipe: gov.keyWipeFor(t, uid, dev.cert.deviceId) }));
+      return true;
+    }
+    if (method === "POST" && p === "/v1/device/key-wipe/done") {
+      mark("device.key_wipe_done", dev.cert.deviceId);
+      const r = gov.keyWipeDone(t, uid, dev.cert.deviceId, parseJson(raw));
+      if (r.duplicate) auditCtx.delete(res);
+      else detail({ removed: r.removed });
+      send(res, 200, { ok: true, ...(r.duplicate ? { duplicate: true } : {}) });
+      return true;
+    }
+    // 系统失败的用量返还（R-40）
+    if (p === "/v1/usage/refunds" && (method === "GET" || method === "POST")) {
+      requireDeviceMemberActive(t, dev);
+      if (method === "GET") {
+        send(res, 200, { ok: true, refunds: firmBilling.refundsFor(t, uid) });
+        return true;
+      }
+      mark("quota.refund_request");
+      const r = firmBilling.requestRefund(t, { uid, device: dev.cert.deviceId }, parseJson(raw));
+      if (r.duplicate) auditCtx.delete(res);
+      else {
+        const c = auditCtx.get(res);
+        if (c) c.entry.target = r.refund.id;
+        detail({ requests: r.refund.request_ids.length, done: r.refund.status === "done" ? 1 : 0 });
+        if (r.refund.status === "pending") addAlert({ kind: "refund_pending", level: "info", tid: t.tid, aid: accountOfMember(t.tid, uid)?.aid ?? null, provider: null, pct: null, message: `${t.name ?? t.tid} 有一笔用量返还等核对` });
+      }
+      send(res, 200, { ok: true, refund: firmBilling.refundsFor(t, uid).find((x) => x.id === r.refund.id) ?? null, ...(r.duplicate ? { duplicate: true } : {}) });
+      return true;
+    }
+    const sb = /^\/v1\/anon-matters\/([A-Za-z0-9_-]{16,64})\/search-block$/.exec(p);
+    if (method === "PUT" && sb) {
+      mark("matter.search_block", sb[1]!);
+      requireDeviceMemberActive(t, dev);
+      const blocked = parseJson(raw).blocked;
+      if (typeof blocked !== "boolean") throw new CpError(400, "search_block_invalid", "blocked 须为 true 或 false");
+      const r = gov.setSearchBlock(t, uid, sb[1]!, blocked);
+      if (!r.changed) auditCtx.delete(res);
+      else detail({ blocked: blocked ? 1 : 0, pending: r.change ? 1 : 0 });
+      send(res, 200, { ok: true, blocked: r.blocked, ...(r.change ? { pending: { id: r.change.id, expires_at: r.change.expires_at } } : {}) });
       return true;
     }
     const ab = /^\/v1\/anon-matters\/([A-Za-z0-9_-]{16,64})\/ai-block$/.exec(p);
@@ -2317,11 +2456,12 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const matters: GatewayFeedBody["matters"] = [];
     const policies: GatewayFeedBody["policies"] = [];
     // V55：中继核成员链、删除确认，网关核用途标签与“不使用 AI”要用的几项（旧服务忽略）
-    const v55 = { team_tenants: [] as string[], firm_roots: [] as { tid: string; pem: string }[], devices: [] as FeedDevice[], matter_confirmations: [] as NonNullable<GatewayFeedBody["matter_confirmations"]>, ai_blocked_matters: [] as { tid: string; anon: string }[], member_chain_required: [] as string[] };
+    const v55 = { team_tenants: [] as string[], firm_roots: [] as { tid: string; pem: string }[], devices: [] as FeedDevice[], matter_confirmations: [] as NonNullable<GatewayFeedBody["matter_confirmations"]>, ai_blocked_matters: [] as { tid: string; anon: string }[], member_chain_required: [] as string[], isolated_matters: [] as NonNullable<GatewayFeedBody["isolated_matters"]> };
     for (const t of tenants.values()) {
       const g = gov.state(t);
       if (kindOf(t) === "team") {
         v55.team_tenants.push(t.tid);
+        for (const x of g.isolations) v55.isolated_matters.push({ tid: t.tid, matter_id: x.matter_id, allowed: x.allowed, released_by: x.release?.requested_by ?? null });
         if (g.member_chain === "required") v55.member_chain_required.push(t.tid);
         for (const c of gov.confirmed(t)) if (c.action === "delete") v55.matter_confirmations.push({ tid: t.tid, ...c });
       }
@@ -2560,8 +2700,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
    * 第 68 批（V42）：本人用量的分母（“套餐与用量”大数字、明细每行、翻页共用一个）：个人上限（设了或套餐对个人生效）> 单席位律所的总额度（含加量）> 每席位额度。
    */
   const personalDenom = (q: QuotaState, ctx: QuotaCtx, uid: string): number => {
-    const ml = memberLimitOf(ctx, uid);
-    return Math.max(1, ml.limit ?? (ctx.seats <= 1 ? totalsOf(q, ctx).total : seatQuotaUnits(ctx.plan)));
+    const ml = memberLimitOf(ctx, uid, q);
+    return Math.max(1, ml.limit ?? (ctx.seats <= 1 ? totalsOf(q, ctx).total : seatUnits(ctx)));
   };
   const orgOf = (tid: string) => ({ slug: tid.slice(4), name: tenants.get(tid)?.name ?? tid.slice(4) });
   // 第 68 批（V42，D-295）：每个账号的电脑数上限一律由云端配置决定（账号单独设的 > 套餐的 > 缺省），个人账号与多人律所同一口径；
@@ -3179,10 +3319,27 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       f();
     };
     for (const th of plan.alert_thresholds) if (pct >= th) once(`${q.period_key}:t:${th}`, () => addAlert({ kind: th >= 100 ? "exhausted" : "threshold", level: th >= 100 ? "critical" : th >= 90 ? "warn" : "info", tid: t.tid, aid: null, provider: null, pct: th, message: th >= 100 ? `${t.name ?? t.tid} 本期额度已用完` : `${t.name ?? t.tid} 本期已用 ${th}%` }));
+    // V55 D5：用到 80%、100% 各通知一次团队负责人；个人用到自己上限的 80%、100% 通知本人与负责人（只写百分比）
+    if (kindOf(t) === "team") {
+      const heads = [...gov.withRole(t, "admin"), ...gov.withRole(t, "partner")];
+      const go = ctx.contract?.overage === "settle" && (tot.cap === null || tot.cap > tot.total);
+      for (const th of [80, 100]) if (pct >= th) once(`${q.period_key}:nt:${th}`, () => gov.notify(t, heads, { kind: "quota", level: th >= 100 ? "warn" : "info", title: th >= 100 ? "团队本期额度已用到 100%" : "团队本期额度已用到 80%", text: th < 100 ? (go ? "用完以后照常用，超出部分按合同结算。想到 100% 就停，可在“用量”里设。" : "用完以后要等下一期，或请中软加量。") : go ? "大家照常用，超出部分按合同结算。" : "本期的 AI 任务先停下：可联系中软加量，或等下一期。" }));
+      for (const uid of uids) {
+        const ml = memberLimitOf(ctx, uid, q);
+        if (ml.limit === null || ml.limit <= 0 || t.seats <= 1) continue;
+        const mp = (usedOf(q, ctx, uid) / ml.limit) * 100;
+        for (const th of [80, 100])
+          if (mp >= th)
+            once(`${q.period_key}:nm:${uid}:${th}`, () => {
+              gov.notify(t, [uid], { kind: "quota", level: th >= 100 ? "warn" : "info", title: `你本期的个人上限已用到 ${th}%`, text: th >= 100 ? "要继续用，请团队负责人放开上限或从别人那里调拨。" : "快用完时可请团队负责人放开上限。" });
+              gov.notify(t, heads.filter((u) => u !== uid), { kind: "quota", level: "info", title: `${nameOfUid(t, uid)}的个人上限已用到 ${th}%`, text: "可在“用量”的“额度分配”里放开上限，或从别人那里调拨，立刻生效。" });
+            });
+      }
+    }
     if (tot.cap !== null && used >= tot.cap) once(`${q.period_key}:cap`, () => addAlert({ kind: "cap", level: "warn", tid: t.tid, aid: null, provider: null, pct: q.cap_pct, message: `${t.name ?? t.tid} 已到律所设定的上限（${q.cap_pct}%）` }));
     for (const uid of uids) {
       const a = accountOfMember(t.tid, uid);
-      const ml = memberLimitOf(ctx, uid);
+      const ml = memberLimitOf(ctx, uid, q);
       if (ml.limit !== null) {
         const mp = (usedOf(q, ctx, uid) / ml.limit) * 100;
         for (const th of plan.alert_thresholds) if (mp >= th) once(`${q.period_key}:m:${uid}:${th}`, () => addAlert({ kind: th >= 100 ? "exhausted" : "threshold", level: th >= 100 ? "warn" : "info", tid: t.tid, aid: a?.aid ?? null, provider: null, pct: th, message: `${a?.email ?? uid} 个人额度已用 ${th}%` }));
@@ -3627,7 +3784,42 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const billPlan: PlanSpec = h ? { ...plan, id: h.plan_id ?? plan.id, label: h.plan_label ?? plan.label, seat_price_cny: h.seat_price_cny ?? null, boost_price_factor: h.boost_price_factor ?? plan.boost_price_factor } : plan;
     const billSeats = h?.seats ?? t.seats;
     const basis = cur ? "current" : h ? "period_end" : "current_estimate";
-    return { tid: t.tid, name: t.name ?? t.tid.replace(/^ten_/, ""), plan: { id: billPlan.id, label: billPlan.label }, seats: billSeats, basis, ...periodBill({ plan: billPlan, seats: billSeats, boost_pct: boost, value_micro: agg.value_micro, cost_micro: agg.cost_micro, unpriced: agg.unpriced, uncosted: agg.uncosted, requests: agg.requests }), requests: agg.requests, tokens: agg.tokens_in + agg.tokens_out, unpriced_rows: agg.unpriced, unpriced_note: agg.unpriced ? "价目生效前" : null, unpriced_est_value_cny: agg.unpriced ? cny(unpricedValue) : null, unpriced_est_cost_cny: agg.unpriced ? cny(unpricedCost) : null, pending_reconcile: agg.pending ?? 0, est_value_cny: cny(agg.est_value_micro ?? 0), est_cost_cny: cny(agg.est_cost_micro ?? 0) };
+    // V55 D5：有合同的月份按合同折算（年费 ÷ 12 × 席位 + 加购份数 × 单价）；超出部分按结算周期另出结算单，不摊到月
+    const ctr = contractOfMonth(t.billing, month);
+    const byContract = ctr
+      ? ((seatFee: number, boostFee: number, cost: number | null) => ({ contract: ctr.no, boost_pack_cny: ctr.overage_per_10pct_cny ?? null, seat_price_cny: Math.round((ctr.seat_price_year_cny / 12) * 100) / 100, seat_fee_cny: seatFee, boost_fee_cny: boostFee, revenue_cny: Math.round((seatFee + boostFee) * 100) / 100, margin_cny: cost === null ? null : Math.round((seatFee + boostFee - cost) * 100) / 100 }))(
+          Math.round((ctr.seat_price_year_cny / 12) * billSeats * 100) / 100,
+          Math.round((boost / 10) * billSeats * (ctr.overage_per_10pct_cny ?? 0) * 100) / 100,
+          agg.requests > 0 && agg.uncosted > 0 && agg.cost_micro === 0 ? null : microToCny(agg.cost_micro),
+        )
+      : {};
+    return { tid: t.tid, name: t.name ?? t.tid.replace(/^ten_/, ""), plan: { id: billPlan.id, label: billPlan.label }, seats: billSeats, basis, ...periodBill({ plan: billPlan, seats: billSeats, boost_pct: boost, value_micro: agg.value_micro, cost_micro: agg.cost_micro, unpriced: agg.unpriced, uncosted: agg.uncosted, requests: agg.requests }), ...byContract, requests: agg.requests, tokens: agg.tokens_in + agg.tokens_out, unpriced_rows: agg.unpriced, unpriced_note: agg.unpriced ? "价目生效前" : null, unpriced_est_value_cny: agg.unpriced ? cny(unpricedValue) : null, unpriced_est_cost_cny: agg.unpriced ? cny(unpricedCost) : null, pending_reconcile: agg.pending ?? 0, est_value_cny: cny(agg.est_value_micro ?? 0), est_cost_cny: cny(agg.est_cost_micro ?? 0) };
+  };
+  /** V55 D5：一份结算单的导出（xlsx 分表、csv 连排）：明细、各月用量、按成员、按匿名事项、返还。不含成本与内部金额口径。 */
+  const statementFile = (t: TenantRecord, x: Statement, format: string): { type: string; filename: string; body: Buffer } => {
+    const at = firmBilling.usageAttachment(t, x);
+    const pct = (v: number | null): string => (v === null ? "" : v > 0 && v < 0.001 ? "<0.1%" : `${Math.round(v * 1000) / 10}%`);
+    const parts: { name: string; header: string[]; rows: (string | number | null)[][]; widths: number[] }[] = [
+      {
+        name: "结算单",
+        header: ["项目", "数量", "单位", "单价（元）", "金额（元）"],
+        rows: [...x.lines.map((l) => [l.what, l.qty, l.unit, l.price_cny, l.amount_cny]), ["合计", null, null, null, x.amount_cny], ["结算单号", x.no, null, null, null], ["合同编号", x.contract_no, null, null, null], ["期间", `${x.from} 至 ${x.to}`, null, null, null], ["开票", x.invoice ? `${x.invoice.no}（${x.invoice.on}）` : "未开票", null, null, null], ["收款", x.payment ? `${x.payment.on} 收 ${x.payment.amount_cny} 元` : "未收款", null, null, null], ...(x.void ? [["状态", "已作废", null, null, null]] : [])],
+        widths: [34, 18, 36, 14, 14],
+      },
+    ];
+    if (x.kind === "overage") {
+      parts.push({ name: "各月用量", header: ["月份", "已用占团队额度", "超出份数（负数为没用满）", "加购额度"], rows: x.months.map((m) => [m.month, pct(m.used_ratio), m.over_packs, m.boost_pct ? `${m.boost_pct}%` : ""]), widths: [12, 18, 26, 12] });
+      parts.push({ name: "按成员", header: ["成员", "请求数", "占比"], rows: at.members.map((m) => [m.name, m.requests, pct(m.share)]), widths: [20, 12, 12] });
+      parts.push({ name: "按事项（匿名编号）", header: ["匿名事项编号", "请求数", "占比"], rows: at.matters.map((m) => [m.anon, m.requests, pct(m.share)]), widths: [44, 12, 12] });
+      parts.push({ name: "失败返还", header: ["成员", "日期", "返还（占每席额度）"], rows: at.refunds.map((f) => [f.name, dayOf(Date.parse(f.decided_at ?? f.received_at)), pct(f.share)]), widths: [20, 14, 20] });
+    }
+    if (format === "xlsx") return { type: XLSX_TYPE, filename: `statement-${x.no}.xlsx`, body: writeXlsx(parts) };
+    return { type: "text/csv; charset=utf-8", filename: `statement-${x.no}.csv`, body: Buffer.from(csv(["分类", "1", "2", "3", "4", "5"], parts.flatMap((g) => [[g.name, ...g.header], ...g.rows.map((row) => [g.name, ...row])]))) };
+  };
+  const statementOf = (t: TenantRecord, id: string, withVoid: boolean): Statement => {
+    const x = firmBilling.state(t).statements.find((y) => y.id === id && (withVoid || !y.void));
+    if (!x) throw new CpError(404, "statement_unknown", "没有这份结算单");
+    return x;
   };
   const deviceRow = (t: TenantRecord, d: DeviceRecord) => {
     const a = accountOfMember(t.tid, d.cert.memberId);
@@ -3678,8 +3870,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     let usedRatio: number | null = null;
     if (t) {
       const { q, ctx } = qOf(t);
-      const ml = memberLimitOf(ctx, uidOfAccount(a));
-      usedRatio = ratio(usedOf(q, ctx, uidOfAccount(a)), ml.limit ?? seatQuotaUnits(ctx.plan));
+      const ml = memberLimitOf(ctx, uidOfAccount(a), q);
+      usedRatio = ratio(usedOf(q, ctx, uidOfAccount(a)), ml.limit ?? seatUnits(ctx));
     }
     return {
       aid: a.aid,
@@ -3730,8 +3922,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const unit = ctx.plan.quota_unit;
     const uid = uidOfAccount(a);
     const agg = book.member(t.tid, uid, q.period_from, q.period_to);
-    const ml = memberLimitOf(ctx, uid);
-    const denom = ml.limit ?? seatQuotaUnits(ctx.plan);
+    const ml = memberLimitOf(ctx, uid, q);
+    const denom = ml.limit ?? seatUnits(ctx);
     const used = usedIn(unit, agg);
     const from = dayOf(now() - 29 * DAY_MS);
     const daily = [...book.daily(null, from, dayOf(now()))].length ? lastDays(30).map((day) => ({ day, used: unitOut(unit, usedIn(unit, book.member(t.tid, uid, day, day))), requests: book.member(t.tid, uid, day, day).requests })) : [];
@@ -3760,8 +3952,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const uid = k.split("\u0000")[1] || null;
       const acc = uid ? accountOfMember(t.tid, uid) : undefined;
       const u = usedIn(unit, a);
-      const ml = uid ? memberLimitOf(ctx, uid) : { limit: null };
-      return { aid: acc?.aid ?? null, uid, email: acc ? emailOf(acc) : null, name: acc?.name ?? null, used: unitOut(unit, u), used_ratio_of_firm: ratio(u, tot.total), own_ratio: ratio(u, ml.limit ?? seatQuotaUnits(ctx.plan)), requests: a.requests };
+      const ml = uid ? memberLimitOf(ctx, uid, q) : { limit: null };
+      return { aid: acc?.aid ?? null, uid, email: acc ? emailOf(acc) : null, name: acc?.name ?? null, used: unitOut(unit, u), used_ratio_of_firm: ratio(u, tot.total), own_ratio: ratio(u, ml.limit ?? seatUnits(ctx)), requests: a.requests };
     }).sort((x, y) => y.used_ratio_of_firm - x.used_ratio_of_firm);
     return {
       unit,
@@ -4962,6 +5154,24 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         return { period: month, priced: catalog.plans.some((x) => x.seat_price_cny !== null), rows, totals };
       }, "billing.read");
     }
+    // ─── V55 D5：合同与结算单（跨客户） ───
+    if (method === "GET" && p === "/v1/ops/contracts")
+      return read("billing.contracts", () => {
+        const rows = [...tenants.values()].filter((t) => t.billing && (t.billing.contracts.length || t.billing.refunds.length)).map((t) => {
+          const v = firmBilling.opsView(t);
+          const open = v.statements.filter((x) => x.status === "issued" || x.status === "invoiced");
+          return { tid: t.tid, name: t.name ?? t.tid.slice(4), contract: v.contract ? { no: v.contract.no, start: v.contract.start, end: v.contract.end, seats: v.contract.seats, settle: v.contract.settle, overage: v.contract.overage } : null, seats_opened: t.seats, due: v.due.map((x) => ({ ref: x.ref, kind: x.kind, title: x.title, amount_cny: x.amount_cny })), open: open.length, open_cny: Math.round(open.reduce((n, x) => n + x.amount_cny, 0) * 100) / 100, upstream_pct: firmBilling.upstreamPending(t), pending_refunds: firmBilling.pendingRefunds(t), suggest_seats: v.suggest_seats?.seats ?? null };
+        });
+        return { rows, without_contract: [...tenants.values()].filter((t) => kindOf(t) === "team" && !firmBilling.active(t)).length };
+      }, "billing.read");
+    if (method === "GET" && (p === "/v1/ops/statements" || p === "/v1/ops/statements.csv"))
+      return read(p.endsWith(".csv") ? "billing.statements_export" : "billing.statements", () => {
+        const status = qs.get("status");
+        if (status && !["issued", "invoiced", "paid", "void", "none_due"].includes(status)) throw new CpError(400, "status_invalid", "没有这种状态");
+        const rows = [...tenants.values()].flatMap((t) => firmBilling.state(t).statements.map((x) => firmBilling.statementOut(t, x))).filter((x) => !status || x.status === status).sort((x, y) => (x.issued_at < y.issued_at ? 1 : -1));
+        if (p.endsWith(".csv")) return { __csv: csv(["结算单号", "客户", "租户编号", "合同编号", "项目", "期间起", "期间止", "金额(元)", "状态", "出单日", "发票号", "开票日", "收款日", "实收(元)", "作废原因"], rows.map((x) => [x.no, x.tenant_name, x.tid, x.contract_no, x.title, x.from, x.to, x.amount_cny, { issued: "待开票", invoiced: "已开票", paid: "已收款", void: "已作废", none_due: "无需付款" }[x.status], dayOf(Date.parse(x.issued_at)), x.invoice?.no ?? "", x.invoice?.on ?? "", x.payment?.on ?? "", x.payment?.amount_cny ?? "", x.void?.reason ?? ""])), filename: `statements-${dayOf(now())}.csv` };
+        return { rows: rows.slice(0, 1000), total: rows.length };
+      }, "billing.read");
     // ─── 系统 ───
     // 平台访问记录：每个请求先记“已请求”再记结果，这里只列结果（成功 / 被拒），最近的在前；被拒的在鉴权前就记、没有“已请求”那一条。
     // 两份留存合并去重（同一条记录在两份里是同一个对象），按时间排、同一时刻保持写入顺序
@@ -5167,6 +5377,78 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
             bill: canMoney ? billRow(t, periodBounds("month", now()).key) : null,
             license: { issued_at: t.license.issued_at, expires_at: t.license.expires_at },
           };
+        },
+      };
+    // ─── V55 D5：一家客户的合同、结算单、返还。写操作都是危险操作（要复核），并记进客户自己的操作记录 ───
+    if (method === "GET" && rest === "contract") return { perm: "billing.read", action: "tenant.contract", tid: at, target: none, run: () => ({ ok: true, ...firmBilling.opsView(tenantOf(tid)) }) };
+    const firmAudit = (who: StaffWho, action: string, target: string | null, detail?: Record<string, number>) => audit({ tid, actor: { kind: "ops", id: who.operator }, action, target, result: "ok", ...(detail ? { detail } : {}) });
+    if (method === "PUT" && rest === "contract")
+      return {
+        perm: "billing.manage",
+        action: "contract.put",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          if (kindOf(t) !== "team") throw new CpError(409, "contract_team_only", "个人工作室不按合同结算：请先升级为团队");
+          const x = firmBilling.putContract(t, b, who.operator);
+          firmAudit(who, "contract.put", x.contract.id, { seats: x.contract.seats, seats_added: x.seats_added });
+          return { ok: true, ...firmBilling.opsView(t) };
+        },
+      };
+    if (method === "POST" && rest === "contract/upstream")
+      return {
+        perm: "billing.manage",
+        action: "contract.upstream_adjust",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          firmAudit(who, "contract.upstream_adjust", firmBilling.adjustUpstream(t, b, who.operator).id);
+          return { ok: true, ...firmBilling.opsView(t) };
+        },
+      };
+    if (method === "POST" && rest === "statements")
+      return {
+        perm: "billing.manage",
+        action: "statement.issue",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          const x = firmBilling.issue(t, b.ref, who.operator);
+          firmAudit(who, "statement.issue", x.id, { amount_fen: Math.round(x.amount_cny * 100) });
+          return { ok: true, statement: firmBilling.statementOut(t, x) };
+        },
+      };
+    const stq = /^statements\/(stm_[A-Za-z0-9_-]{16})\/(invoice|payment|void|export)$/.exec(rest);
+    if (stq && method === "GET" && stq[2] === "export")
+      return { perm: "billing.read", action: "statement.export", tid: at, target: () => stq[1]!, run: () => ({ __file: ((t) => statementFile(t, statementOf(t, stq[1]!, true), qs.get("format") ?? "xlsx"))(tenantOf(tid)) }) };
+    if (stq && method === "POST" && stq[2] !== "export")
+      return {
+        perm: "billing.manage",
+        action: `statement.${stq[2]}`,
+        tid: at,
+        target: () => stq[1]!,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          const x = firmBilling.act(t, stq[1]!, stq[2] as "invoice" | "payment" | "void", b, who.operator);
+          firmAudit(who, `statement.${stq[2]}`, x.id, { amount_fen: Math.round(x.amount_cny * 100) });
+          return { ok: true, statement: firmBilling.statementOut(t, x) };
+        },
+      };
+    const rfq = /^refunds\/(rfd_[0-9a-f]{32})\/(approve|reject)$/.exec(rest);
+    if (rfq && method === "POST")
+      return {
+        perm: "billing.manage",
+        action: `refund.${rfq[2]}`,
+        tid: at,
+        target: () => rfq[1]!,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          const x = firmBilling.decideRefund(t, rfq[1]!, rfq[2] as "approve" | "reject", b, who.operator);
+          firmAudit(who, `refund.${rfq[2]}`, x.id, { requests: x.request_ids.length });
+          return { ok: true, ...firmBilling.opsView(t) };
         },
       };
     if (method === "GET" && rest === "usage") return { perm: "usage.read", action: "tenant.usage", tid: at, target: none, run: () => ({ tid, issued_at: iso(), ...tenantUsage(tenantOf(tid)) }) };
@@ -5753,6 +6035,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       // 同上
     }
     if (out && typeof out === "object" && "__csv" in (out as object)) return sendCsv(res, out as CsvOut);
+    if (out && typeof out === "object" && "__file" in (out as object)) {
+      const f = (out as { __file: { type: string; filename: string; body: Buffer } }).__file;
+      return sendFile(res, f.type, f.filename, f.body);
+    }
     if (out && typeof out === "object" && "__status" in (out as object)) {
       const { __status, ...rest } = out as { __status: number };
       return send(res, __status, rest);
@@ -6740,7 +7026,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 74 批（v1.9.0，D-313）：features 追加 departed_members（签名设备目录与网关订阅带离开团队的成员）
     if (method === "GET" && p === "/v1/meta") {
       const pol = registrationPolicy();
-      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["member_chain", "purpose_tag", "console_mfa", "firm_governance", "risk_role", "matter_confirmations", "executed_confirmations", "escrow_uses", "device_receipts", "join_check", "usage_stats_switch", "firm_records", "audit_heads", "offboard", "office_members", "ai_block", "label_log", "removal_reports", "usage_matters", "sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), ...(deviceRecoveryCa() ? ["device_credential_recovery"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
+      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["member_chain", "purpose_tag", "console_mfa", "firm_governance", "risk_role", "matter_confirmations", "executed_confirmations", "escrow_uses", "device_receipts", "join_check", "usage_stats_switch", "firm_records", "device_counts", "firm_switches", "search_block", "knowledge_approvers", "key_wipe", "isolations", "single_confirm", "erase_removed", "late_events", "directory_conflicts", "usage_refunds", "support_packages", "audit_heads", "offboard", "office_members", "ai_block", "label_log", "removal_reports", "usage_matters", "sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), ...(deviceRecoveryCa() ? ["device_credential_recovery"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
     }
     if (p.startsWith("/v1/me/") || p.startsWith("/v1/firm/") || p === "/v1/workspace/upgrade" || p.startsWith("/v1/team/") || p.startsWith("/v1/teams/")) return memberRoute(req, res, method, path, p, url, raw);
 
@@ -7119,6 +7405,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         quotaCount(`lease_denied:${e instanceof QuotaError && /^[a-z_]{1,40}$/.test(e.code) ? e.code : "other"}`);
         // 第 56 批：因全所约束被拒时留下“最近被拒的那次请求”（quota.ts last_denied，视图据此如实显示暂停）。出错的请求会整体回滚内存状态，
         // 所以这里自己落盘并直接回 402（应答体与外层出错路径相同），不再往外抛。
+        // V55 D5：撞到个人上限的日期留下来（每人每天一条），同样自己落盘直接回
+        if (e instanceof QuotaError && e.code === "quota_seat_limit" && noteLimitHit(q, seat.uid, dayOf(now()))) return send(res, 402, { error: { code: e.code, message: e.message } });
         if (e instanceof QuotaError && e.status === 402 && q.last_denied && ["quota_cap_reached", "quota_exhausted", "quota_burst"].includes(e.code)) return send(res, 402, { error: { code: e.code, message: e.message } });
         throw e;
       }
@@ -7340,6 +7628,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         by_kind: { task: { ratio: taskRatio!, requests: kindTot.task.requests }, qa: { ratio: qaRatio!, requests: kindTot.qa.requests } },
         // 第 68 批（V42）：本人进行中的任务预留（只算本人席位的在途租约；原来客户端只能拿全所的 in_flight_ratio）
         in_flight_ratio: mySid ? ratio(outstanding(q, mySid), pDenom) : 0,
+        // V55 D5：本期因系统失败返还的（used_ratio 已扣掉；各日之和 − refunded_ratio = used_ratio）
+        ...(refundedIn(t.billing, qUnit, q.period_key, dev.cert.memberId) ? { refunded_ratio: ratio(refundedIn(t.billing, qUnit, q.period_key, dev.cert.memberId), pDenom) } : {}),
+        // V55 第 8 项：本期别人调拨给我的净额（负数 = 调出去的）
+        ...(transferNet(q, dev.cert.memberId) ? { transfer_ratio: Math.round((transferNet(q, dev.cert.memberId) / Math.max(1, seatUnits(ctx))) * 1000) / 1000 } : {}),
         remaining_ratio: Math.min(1, Math.max(0, ratio(av.avail, pDenom))),
         limited_by: av.avail >= pDenom ? null : av.by,
         // 暂停原因（null = 没暂停）：律所层面的暂停（本期用完、律所上限、频率窗口）优先，其次本人已无可用（个人上限等）
@@ -8187,6 +8479,36 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     proposals: gov.state(t).proposals.slice(0, 20).map((x) => ({ ...x, name: nameOfUid(t, x.uid), proposed_by_name: nameOfUid(t, x.proposed_by), decided_by_name: x.decided_by ? nameOfUid(t, x.decided_by) : null })),
   });
   const relayOpView = (t: TenantRecord, x: RelayOpRequest) => ({ ...x, requested_by_name: nameOfUid(t, x.requested_by), decided_by_name: x.decided_by ? nameOfUid(t, x.decided_by) : null });
+  /** V55 第 8 项：一份待确认的放宽；mine / can_decide 给界面决定显示哪几个按钮，真正的判断在 governance.ts。 */
+  const changeView = (t: TenantRecord, x: FirmChange, me: string) => ({ ...x, text: gov.changeText(t, x), requested_by_name: nameOfUid(t, x.requested_by), decided_by_name: x.decided_by ? nameOfUid(t, x.decided_by) : null, mine: x.requested_by === me, can_decide: x.status === "pending" && gov.canDecide(t, me, x) });
+  const transferView = (t: TenantRecord, x: QuotaTransfer) => ({ id: x.id, from_name: nameOfUid(t, x.from), to_name: nameOfUid(t, x.to), pct: x.pct, at: x.at, by_name: nameOfUid(t, x.by), revoked_at: x.revoked_at, revoked_by_name: x.revoked_by ? nameOfUid(t, x.revoked_by) : null });
+  /** 匿名事项编号：与律所电脑同一口径（HMAC-SHA256(租户盐, 租户‖事项) 截 22 字符）。 */
+  const anonMatterOf = (t: TenantRecord, matterId: string): string => createHmac("sha256", Buffer.from(t.salt_b64, "base64")).update(`${t.tid}\u0000${matterId}`).digest("base64url").slice(0, 22);
+  /** 操作记录里“谁”：导出与页面同一写法。 */
+  const auditWho = (t: TenantRecord, r: CpAuditRecord): string => {
+    if (r.actor.kind === "account") return accounts.get(r.actor.id)?.tid === t.tid ? accounts.get(r.actor.id)!.name : r.actor.id;
+    if (r.actor.kind === "device") return ((d) => (d ? `${memberLabel(t, d.cert.memberId)}的电脑` : r.actor.id))(t.devices.get(r.actor.id));
+    return r.actor.kind === "ops" ? "中软平台人员" : r.actor.id;
+  };
+  /** 操作记录里的“对象”：成员、电脑写名字，事项写编号后几位，其余原样。 */
+  const auditTarget = (t: TenantRecord, r: CpAuditRecord): string | null => {
+    const x = r.target;
+    if (!x || x === t.tid) return null;
+    if (x.startsWith("acc_")) return accounts.get(x)?.tid === t.tid ? accounts.get(x)!.name : x;
+    if (x.startsWith("usr_")) return nameOfUid(t, x);
+    const dev = t.devices.get(x);
+    if (dev) return `${memberLabel(t, dev.cert.memberId)}的电脑${dev.name ? `（${dev.name}）` : ""}`;
+    const iso0 = /^(mat_[0-9a-f-]{36}):(usr_[A-Za-z0-9_-]+)$/.exec(x);
+    if (iso0) return `事项 …${iso0[1]!.slice(-8)}，${nameOfUid(t, iso0[2]!)}`;
+    if (x.startsWith("mat_")) return `事项 …${x.slice(-8)}`;
+    if (r.action.startsWith("deadline.")) return ({ litigation: "诉讼", arbitration: "仲裁", labor: "劳动仲裁" } as Record<string, string>)[x] ?? null;
+    if (x in FIRM_SWITCH_TEXT) return FIRM_SWITCH_TEXT[x as keyof typeof FIRM_SWITCH_TEXT];
+    if (r.action.startsWith("matter.")) return `事项 …${x.slice(-6)}`;
+    return null;
+  };
+  const FIRM_SWITCH_TEXT = { team_matters_only: "新建事项一律为团队事项", no_shared_folder_sync: "团队事项不用共享文件夹同步" } as const;
+  /** 操作记录页的分类（按动作前缀）。 */
+  const AUDIT_GROUPS: Record<string, string[]> = { all: [], member: ["account.", "team.", "invitation.", "seat."], device: ["device.", "join.", "seat_token", "relay_token"], matter: ["matter.", "relay.", "firm.relay_op"], policy: ["isolation.", "deadline.", "firm.", "risk.", "knowledge.", "policy.", "connector.", "draft."], billing: ["quota.", "contract.", "statement.", "refund.", "license.", "usage."] };
   /** 团队月度用量摘要：按成员与匿名事项编号。编号对应本所哪个事项，云端不知道，只能在律所电脑上换算。 */
   const usageByMatter = (t: TenantRecord, month: string) => {
     const rows = new Map<string, { uid: string | null; anon_matter: string | null; kind: "matter" | "qa" | "office" | "research" | "other"; requests: number; tokens_in: number; tokens_out: number }>();
@@ -8242,8 +8564,17 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         office: { enabled: officeOf(t).enabled, members: g.office_members },
         members: [...accounts.values()].filter((x) => x.tid === t.tid && memberActive(x)).map((x) => ({ aid: x.aid, uid: uidOfAccount(x), name: x.name, role: x.role })),
         relay_ops: (a.role === "admin" || risky ? g.relay_ops : []).slice(0, 50).map((x) => relayOpView(t, x)),
-        confirmations: (a.role === "admin" || a.role === "partner" || risky ? g.confirmations : []).slice(0, 100).map((c) => confirmationView(t, c)),
+        confirmations: (a.role === "admin" || a.role === "partner" || risky ? [...g.confirmations.slice(0, 100), ...g.isolation_releases.slice(0, 100)] : []).map((c) => confirmationView(t, c)),
+        isolations: [...g.isolations].sort((x, y) => (x.at < y.at ? 1 : -1)).slice(0, 2000).map((x) => ({ matter_id: x.matter_id, allowed: x.allowed, allowed_names: x.allowed.map((u) => nameOfUid(t, u)), at: x.at, by_name: nameOfUid(t, x.by), release: x.release ? { at: x.release.at, requested_by_name: nameOfUid(t, x.release.requested_by), confirmed_by_name: nameOfUid(t, x.release.confirmed_by) } : null })),
+        single_confirm: g.single_confirm.map((x) => ({ type: x.type, at: x.at, by_name: nameOfUid(t, x.by) })),
+        removals: gov.removalsOf(t).slice(0, 200).map((x) => ({ matter_id: x.matter_id, uid: x.uid, name: nameOfUid(t, x.uid), at: x.at, remaining: x.remaining, erase: x.permit ? { at: x.permit.at, by_name: nameOfUid(t, x.permit.by) } : null })),
         offboarded: g.offboarded.slice(-50).reverse().map((x) => ({ ...x, name: nameOfUid(t, x.uid) })),
+        switches: Object.fromEntries(FIRM_SWITCHES.map((k) => [k, ((x) => ({ on: x?.on === true, at: x?.at ?? null, by_name: x ? nameOfUid(t, x.by) : null, confirmed_by_name: x?.confirmed_by ? nameOfUid(t, x.confirmed_by) : null }))(g.switches[k])])),
+        search_blocked: Object.entries(g.search_block).sort((x, y) => (x[1].at < y[1].at ? 1 : -1)).slice(0, 200).map(([anon, x]) => ({ anon, at: x.at, by_name: nameOfUid(t, x.by) })),
+        changes: g.changes.slice(0, 50).map((x) => changeView(t, x, uid)),
+        knowledge: { approvers: g.knowledge_approvers.map((x) => ({ uid: x.uid, name: nameOfUid(t, x.uid), must: x.must, at: x.at, ended_at: x.ended_at, ended_why: x.ended_why ?? null, proposed_by_name: nameOfUid(t, x.proposed_by), confirmed_by_name: nameOfUid(t, x.confirmed_by), licensed_by_name: nameOfUid(t, x.licensed.by), licensed_at: x.licensed.at })).reverse() },
+        counts: gov.countsOf(t),
+        key_wipes: Object.entries(g.key_wipes).slice(-50).reverse().map(([dev, x]) => ({ device_id: dev, name: t.devices.get(dev)?.name ?? null, member: ((c) => (c ? memberLabel(t, c.cert.memberId) : null))(t.devices.get(dev)), at: x.at, removed: x.removed })),
         audit_head: t.audit_heads?.at(-1) ?? null,
       });
     }
@@ -8271,8 +8602,15 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     }
     const mc = /^\/v1\/firm\/matter-confirmations\/(mcf_[A-Za-z0-9_-]{16})\/(confirm|reject)$/.exec(p);
     if (method === "POST" && mc) {
-      mark(`matter.confirm_${mc[2] === "confirm" ? "approve" : "reject"}`, mc[1]!);
+      const release = gov.isReleaseId(t, mc[1]!);
+      const act = `${release ? "isolation.release" : "matter.confirm"}_${mc[2] === "confirm" ? "approve" : "reject"}`;
+      mark(act, mc[1]!);
       requireFreshReauth(s);
+      if (release) {
+        const y = gov.decideRelease(t, uid, mc[1]!, mc[2] as "confirm" | "reject", parseJson(raw));
+        mark(act, y.matter_id);
+        return done({ ok: true, confirmation: confirmationView(t, y) });
+      }
       const c = gov.decideConfirmation(t, uid, mc[1]!, mc[2] as "confirm" | "reject", parseJson(raw));
       mark(`matter.confirm_${mc[2] === "confirm" ? "approve" : "reject"}`, c.matter_id, { delete: c.action === "delete" ? 1 : 0 });
       return done({ ok: true, confirmation: confirmationView(t, c) });
@@ -8295,6 +8633,221 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const x = gov.decideRelayOp(t, uid, ro[1]!, ro[2] as "confirm" | "reject" | "withdraw", raw ? parseJson(raw) : {});
       mark(act, x.matter_id, { restore: x.what === "restore" ? 1 : 0 });
       return done({ ok: true, request: relayOpView(t, x) });
+    }
+    // ─── V55 第 8 项：律所开关、按事项关闭外部检索、本所知识库的批准人。收紧即时，放宽由另一个人确认 ───
+    const sw = /^\/v1\/firm\/switches\/([a-z_]{1,40})$/.exec(p);
+    if (method === "PUT" && sw) {
+      mark("firm.switch", sw[1]!);
+      needAdmin();
+      const on = parseJson(raw).on;
+      if (on === false) requireFreshReauth(s);
+      const x = gov.setSwitch(t, uid, sw[1]!, on);
+      mark("firm.switch", sw[1]!, { on: on ? 1 : 0, pending: x.change ? 1 : 0 });
+      return done({ ok: true, applied: x.applied, change: x.change ? changeView(t, x.change, uid) : null });
+    }
+    if (method === "PUT" && p === "/v1/firm/search-block") {
+      mark("matter.search_block", null);
+      needAdmin();
+      const b = parseJson(raw);
+      // 给事项编号（在律所电脑的事项页能复制）或匿名编号；编号在云端只算成匿名编号，不留原文
+      const anon = typeof b.matter_id === "string" && GOV_MATTER_ID_RE.test(b.matter_id) ? anonMatterOf(t, b.matter_id) : typeof b.anon === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(b.anon) ? b.anon : null;
+      if (!anon || typeof b.blocked !== "boolean") throw new CpError(400, "search_block_invalid", "请填完整的事项编号（mat_ 开头）");
+      if (!b.blocked) requireFreshReauth(s);
+      const x = gov.setSearchBlock(t, uid, anon, b.blocked);
+      mark("matter.search_block", anon, { blocked: b.blocked ? 1 : 0, pending: x.change ? 1 : 0 });
+      return done({ ok: true, anon, blocked: x.blocked, change: x.change ? changeView(t, x.change, uid) : null });
+    }
+    if (method === "POST" && p === "/v1/firm/knowledge-approvers") {
+      mark("knowledge.approver_propose", null);
+      needAdmin();
+      requireFreshReauth(s);
+      const x = gov.proposeApprover(t, a, parseJson(raw));
+      mark("knowledge.approver_propose", x.change.uid!, { must: x.change.must ? 1 : 0, licensed_declared: 1, duplicate: x.duplicate ? 1 : 0 });
+      return done({ ok: true, change: changeView(t, x.change, uid), ...(x.duplicate ? { duplicate: true } : {}) });
+    }
+    const ka = /^\/v1\/firm\/knowledge-approvers\/(usr_[A-Za-z0-9_-]{1,200})\/(must|end)$/.exec(p);
+    if (method === "POST" && ka) {
+      const act = ka[2] === "end" ? "knowledge.approver_end" : "knowledge.approver_must";
+      mark(act, ka[1]!);
+      needAdmin();
+      if (ka[2] === "end") {
+        gov.endApprover(t, a, ka[1]!);
+        return done({ ok: true });
+      }
+      const must = parseJson(raw).must;
+      if (must === true) requireFreshReauth(s);
+      const x = gov.setApproverMust(t, a, ka[1]!, must);
+      mark(act, ka[1]!, { must: must ? 1 : 0, pending: x.change ? 1 : 0 });
+      return done({ ok: true, applied: x.applied, change: x.change ? changeView(t, x.change, uid) : null });
+    }
+    // ─── V55 04 §6.5 隔离、§13 第 11b 项期限单人确认：只有风控能设 ───
+    if (method === "PUT" && p === "/v1/firm/isolations") {
+      mark("isolation.set", null);
+      needTeam();
+      const b = parseJson(raw);
+      // 批量导入时可以写登录邮箱：只在本所在用成员里对，对不上的由规则指明是第几条
+      if (risky && Array.isArray(b.items)) {
+        const byEmail = new Map([...accounts.values()].filter((y) => y.tid === t.tid && memberActive(y)).flatMap((y) => ((e) => (e ? [[e.toLowerCase(), uidOfAccount(y)] as const] : []))(emailOf(y))));
+        for (const y of b.items as { allowed?: unknown }[]) if (y && typeof y === "object" && Array.isArray(y.allowed)) y.allowed = y.allowed.map((v) => (typeof v === "string" && v.includes("@") ? (byEmail.get(v.trim().toLowerCase()) ?? v) : v));
+      }
+      const x = gov.setIsolations(t, uid, b);
+      // 改名单可能放人进来：要复核；第一次设是纯收紧，不用
+      if (x.changes.some((c) => !c.created)) requireFreshReauth(s);
+      for (const c of x.changes) {
+        const row = (action: string, target: string, detail?: Record<string, number>) => audit({ tid: t.tid, actor: { kind: "account", id: a.aid }, action, target, result: "ok", ...(detail ? { detail } : {}) });
+        row(c.created ? "isolation.set" : "isolation.change", c.matter_id, { added: c.added.length, removed: c.removed.length });
+        for (const u of c.added) row("isolation.allow", `${c.matter_id}:${u}`);
+        for (const u of c.removed) row("isolation.disallow", `${c.matter_id}:${u}`);
+      }
+      // 已逐个事项、逐人记过：不再重复记一行总的
+      auditCtx.delete(res);
+      return done({ ok: true, changed: x.changes.length, unchanged: x.unchanged });
+    }
+    // 04 §9.3：移出后他电脑上的 AI 工作文件只封存；清除不能恢复，只有风控能允许
+    if (method === "PUT" && p === "/v1/firm/erase-removed") {
+      const b = parseJson(raw);
+      mark("matter.erase_allow", null);
+      needTeam();
+      const x = gov.allowErase(t, uid, b);
+      if (x.created) {
+        requireFreshReauth(s);
+        mark("matter.erase_allow", `${x.permit.matter_id}:${x.permit.uid}`);
+      } else auditCtx.delete(res);
+      return done({ ok: true, permit: x.permit, ...(x.created ? {} : { duplicate: true }) });
+    }
+    if (method === "PUT" && p === "/v1/firm/single-confirm") {
+      mark("deadline.single_confirm", null);
+      needTeam();
+      const x = gov.setSingleConfirm(t, uid, parseJson(raw).types);
+      if (x.added.length) requireFreshReauth(s);
+      for (const ty of [...x.added, ...x.removed]) audit({ tid: t.tid, actor: { kind: "account", id: a.aid }, action: x.added.includes(ty) ? "deadline.single_allow" : "deadline.single_revoke", target: ty, result: "ok" });
+      auditCtx.delete(res); // 上面已按类型逐条记过
+      return done({ ok: true, single_confirm: gov.state(t).single_confirm });
+    }
+    const ch = /^\/v1\/firm\/changes\/(fch_[A-Za-z0-9_-]{16})\/(confirm|reject|withdraw)$/.exec(p);
+    if (method === "POST" && ch) {
+      const act = `firm.change_${ch[2] === "confirm" ? "approve" : ch[2]}`;
+      mark(act, ch[1]!);
+      needTeam();
+      if (ch[2] === "confirm") requireFreshReauth(s);
+      const x = gov.decideChange(t, uid, ch[1]!, ch[2] as "confirm" | "reject" | "withdraw");
+      mark(act, x.uid ?? x.anon ?? x.switch ?? x.id, { ...(x.kind === "kb_appoint" || x.kind === "kb_must" ? { knowledge: 1 } : {}) });
+      return done({ ok: true, change: changeView(t, x, uid) });
+    }
+    // ─── V55 第 8 项：看板、额度调拨、操作记录 ───
+    const needHead = (): void => {
+      if (a.role !== "admin" && a.role !== "partner") throw new CpError(403, "firm_role_required", "只有本所管理员和合伙人可以查看");
+    };
+    if (method === "GET" && p === "/v1/firm/dashboard") {
+      needHead();
+      needTeam();
+      const T = todayNum(now());
+      const keys = activity.memberKeysOf(t.tid);
+      const sum = (from: number, to: number): { started: number; done: number; approved: number; exported: number } | null => {
+        const cs = keys.map((k) => activity.countsOf(t.tid, k, from, to)).filter((c) => c !== null);
+        return cs.length ? { started: cs.reduce((n, c) => n + c.started, 0), done: cs.reduce((n, c) => n + c.done_ok, 0), approved: cs.reduce((n, c) => n + c.approved, 0), exported: cs.reduce((n, c) => n + c.exported, 0) } : null;
+      };
+      const { q, ctx } = qOf(t);
+      const tot = totalsOf(q, ctx);
+      const live = [...accounts.values()].filter((x) => x.tid === t.tid && memberActive(x));
+      const off = gov.statsOff(t);
+      return done({
+        ok: true,
+        days: 28,
+        stats_off: off,
+        // 任务、签发、对外版导出来自律所电脑上报的使用统计：只给全所合计，不到人；没有电脑报过 = null（界面写“还没有数据”，不写 0）
+        totals: sum(T - 27, T),
+        before: sum(T - 55, T - 28),
+        weeks: [3, 2, 1, 0].map((w) => ({ from: dayStr(T - w * 7 - 6), to: dayStr(T - w * 7), ...(sum(T - w * 7 - 6, T - w * 7) ?? { started: null, done: null, approved: null, exported: null }) })),
+        members: { active: live.length, in_use: live.filter((x) => firmMemberUse(x).in_use_30d).length, seats: t.seats, assigned: [...t.seatsByUser.values()].filter((x) => !x.revoked_at).length },
+        quota: { used_ratio: ratio(usedOf(q, ctx), tot.total), paused: pausedOf(q, ctx), forecast: forecastExhaust(q, ctx), resets_at: periodBounds(ctx.plan.period, now()).resets_at },
+        pending: { releases: gov.state(t).isolation_releases.filter((x) => x.status === "pending").length, risk: gov.state(t).proposals.filter((x) => x.status === "pending").length, confirmations: gov.state(t).confirmations.filter((x) => x.status === "pending").length, changes: gov.state(t).changes.filter((x) => x.status === "pending").length, relay_ops: gov.state(t).relay_ops.filter((x) => x.status === "pending").length },
+        personal_matters: gov.countsOf(t),
+      });
+    }
+    if (p === "/v1/firm/quota/allocation" && method === "GET") {
+      needHead();
+      needTeam();
+      const { q, ctx } = qOf(t);
+      const seat = Math.max(1, seatUnits(ctx));
+      return done({
+        ok: true,
+        period: q.period_key,
+        resets_at: periodBounds(ctx.plan.period, now()).resets_at,
+        overage: ctx.contract?.overage ?? null,
+        default_multiple: ctx.contract?.member_multiple ?? null,
+        members: [...accounts.values()]
+          .filter((x) => x.tid === t.tid && memberActive(x))
+          .map((x) => {
+            const u = uidOfAccount(x);
+            const ml = memberLimitOf(ctx, u, q);
+            const used = usedOf(q, ctx, u);
+            return { aid: x.aid, uid: u, name: x.name, role: x.role, used_pct: Math.round((used / seat) * 1000) / 10, limit_pct: ml.limit === null ? null : Math.round((ml.limit / seat) * 1000) / 10, own_limit: x.quota_limit !== null && x.quota_limit !== undefined, transfer_pct: Math.round((transferNet(q, u) / seat) * 1000) / 10, used_ratio: ml.limit ? ratio(used, ml.limit) : null, hit_days: (q.limit_hits ?? []).filter((h) => h.uid === u && h.day >= q.period_from).map((h) => h.day) };
+          }),
+        transfers: (q.transfers ?? []).map((x) => transferView(t, x)).reverse(),
+      });
+    }
+    if (method === "POST" && p === "/v1/firm/quota/transfers") {
+      mark("quota.transfer", null);
+      needAdmin();
+      const b = parseJson(raw);
+      const from = requireMemberOf(t, String(b.from_aid ?? ""));
+      const to = requireMemberOf(t, String(b.to_aid ?? ""));
+      if (!memberActive(from) || !memberActive(to)) throw new CpError(409, "transfer_member_inactive", "停用的成员不能调出或调入");
+      const { q, ctx } = qOf(t);
+      const x = transferQuota(q, ctx, { from: uidOfAccount(from), to: uidOfAccount(to), pct: b.pct, by: uid });
+      mark("quota.transfer", to.aid, { pct: x.pct });
+      gov.notify(t, [x.from, x.to].filter((u) => u !== uid), { kind: "quota", level: "info", title: `${from.name}调给${to.name} ${x.pct}% 的每席额度`, text: `${a.name}操作，立刻生效，本期有效。` });
+      return done({ ok: true, transfer: transferView(t, x) });
+    }
+    const qt = /^\/v1\/firm\/quota\/transfers\/(qtr_[A-Za-z0-9_-]{16})\/revoke$/.exec(p);
+    if (method === "POST" && qt) {
+      mark("quota.transfer_revoke", qt[1]!);
+      needAdmin();
+      const { q, ctx } = qOf(t);
+      const x = revokeTransfer(q, ctx, qt[1]!, uid);
+      mark("quota.transfer_revoke", accountOfMember(t.tid, x.to)?.aid ?? null, { pct: x.pct });
+      gov.notify(t, [x.from, x.to].filter((u) => u !== uid), { kind: "quota", level: "info", title: `撤销了一笔 ${x.pct}% 的额度调拨`, text: `${a.name}操作，立刻生效。` });
+      return done({ ok: true, transfer: transferView(t, x) });
+    }
+    if (method === "GET" && p === "/v1/firm/audit/records") {
+      needViewer();
+      needTeam();
+      const before = Number(url.searchParams.get("before") ?? "");
+      const group = url.searchParams.get("group") ?? "all";
+      if (!Object.keys(AUDIT_GROUPS).includes(group)) throw new CpError(400, "audit_group_invalid", "没有这个分类");
+      const head = auditLog.head(t.tid).seq;
+      const out: CpAuditRecord[] = [];
+      // 从新到旧按段读，凑满 50 条或读完为止；next 是下一页的起点
+      let hi = Number.isSafeInteger(before) && before > 1 ? Math.min(before - 1, head) : head;
+      while (hi > 0 && out.length < 50) {
+        const lo = Math.max(0, hi - 500);
+        const page = auditLog.list(t.tid, lo, hi - lo);
+        for (let i = page.length - 1; i >= 0 && out.length < 50; i--) {
+          const r = page[i]!;
+          hi = r.seq - 1;
+          if (group === "all" || AUDIT_GROUPS[group]!.some((x) => r.action.startsWith(x))) out.push(r);
+        }
+        if (!page.length) break;
+        if (out.length < 50) hi = lo;
+      }
+      return done({ ok: true, records: out.map((r) => ({ seq: r.seq, at: r.at, who: auditWho(t, r), action: r.action, text: AUDIT_ACTION_TEXT[r.action] ?? r.action, target: auditTarget(t, r), ok: r.result === "ok", result: r.result, detail: r.detail ?? null })), next: hi > 0 && out.length === 50 ? hi + 1 : null, total: head });
+    }
+    // ─── V55 D5：团队看到的合同与结算单 ───
+    if (method === "GET" && p === "/v1/firm/contract") {
+      needHead();
+      return done({ ok: true, ...firmBilling.firmView(t) });
+    }
+    const fs0 = /^\/v1\/firm\/statements\/(stm_[A-Za-z0-9_-]{16})\/export$/.exec(p);
+    if (method === "GET" && fs0) {
+      mark("statement.export", fs0[1]!);
+      needHead();
+      const format = url.searchParams.get("format") ?? "xlsx";
+      if (format !== "xlsx" && format !== "csv") throw new CpError(400, "export_format_invalid", "格式须为 xlsx 或 csv");
+      const f = statementFile(t, statementOf(t, fs0[1]!, false), format);
+      auditThenPersist(res);
+      sendFile(res, f.type, f.filename, f.body);
+      return true;
     }
     if (method === "PUT" && ["/v1/firm/usage-stats", "/v1/firm/retention", "/v1/firm/member-chain", "/v1/firm/office-members"].includes(p)) {
       mark(`firm.${p.slice("/v1/firm/".length).replace("-", "_")}`, t.tid);
@@ -8355,20 +8908,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         const start = recs.length ? { seq: recs[0]!.seq - 1, hash: recs[0]!.prev } : { seq: 0, hash: AUDIT_GENESIS };
         const heads = await seal("kwl-audit-heads", auditHeadsBody(t));
         auditThenPersist(res);
-        sendFile(res, "application/json; charset=utf-8", `firm-audit-${from}-${to}.json`, Buffer.from(JSON.stringify({ tid: t.tid, from, to, exported_at: iso(), start, records: recs, heads, office_records: office, label_records: labels }, null, 1)));
+        sendFile(res, "application/json; charset=utf-8", `firm-audit-${from}-${to}.json`, Buffer.from(JSON.stringify({ tid: t.tid, from, to, exported_at: iso(), start, records: recs, heads, office_records: office, label_records: labels, personal_matters: gov.countsOf(t) }, null, 1)));
         return true;
       }
-      const whoIs = (r: CpAuditRecord): string => {
-        if (r.actor.kind === "account") return accounts.get(r.actor.id)?.tid === t.tid ? accounts.get(r.actor.id)!.name : r.actor.id;
-        if (r.actor.kind === "device") return ((d) => (d ? `${memberLabel(t, d.cert.memberId)}的电脑` : r.actor.id))(t.devices.get(r.actor.id));
-        return r.actor.kind === "ops" ? "中软平台人员" : r.actor.id;
-      };
+      const whoIs = (r: CpAuditRecord): string => auditWho(t, r);
       const local = (x: string): string => new Date(Date.parse(x) + 8 * 3600_000).toISOString().slice(0, 19).replace("T", " ");
       const head = ["类别", "时间（北京）", "谁", "做了什么", "对象", "结果", "明细", "序号"];
       const rows: (string | number | null)[][] = [
         ...recs.map((r) => ["操作记录", local(r.at), whoIs(r), AUDIT_ACTION_TEXT[r.action] ?? r.action, r.target ?? "", r.result === "ok" ? "成功" : `未成功（${r.result}）`, r.detail ? Object.entries(r.detail).map(([k, v]) => `${k}=${v}`).join("；") : "", r.seq]),
         ...office.map((r) => ["通用办公去向", local(r.at), nameOfUid(t, r.uid), `第 ${r.turn} 轮（${OFFICE_MODE_TEXT[r.mode]}）`, r.matter_anon ?? "", "", r.files.map((f) => `${f.dir === "out" ? "发出" : "取回"} ${f.name}（${f.size} 字节，SHA-256 ${f.sha256}）`).join("；"), null]),
         ...labels.map((r) => ["对外版标识日志", local(r.at), nameOfUid(t, r.uid), "导出带标识的对外版", "", "", `${r.size} 字节，SHA-256 ${r.sha256}`, null]),
+        // V55 第 8 项：本所成员的个人事项数量——只有全所合计一个数，不到人、不含内容
+        ...((c) => [["个人事项数量", c.as_of ? local(c.as_of) : "", "", "本所成员的个人事项合计", "", "", c.personal_matters === null ? "还没有电脑报过" : `${c.personal_matters} 个（${c.members} 名成员里 ${c.reported_members} 名的电脑报过）`, null]])(gov.countsOf(t)),
       ];
       auditThenPersist(res);
       if (format === "xlsx") sendFile(res, XLSX_TYPE, `firm-audit-${from}-${to}.xlsx`, writeXlsx([{ name: "审计记录", header: head, rows, widths: [16, 20, 16, 28, 34, 14, 60, 8] }]));
@@ -8533,9 +9084,9 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (method === "GET" && p === "/v1/me/usage") {
       const uid = uidOfAccount(a);
       const agg = book.member(t.tid, uid, q.period_from, q.period_to);
-      const ml = memberLimitOf(ctx, uid);
-      const denom = ml.limit ?? seatQuotaUnits(ctx.plan);
-      const u = usedIn(unit, agg);
+      const ml = memberLimitOf(ctx, uid, q);
+      const denom = ml.limit ?? seatUnits(ctx);
+      const u = Math.max(0, usedIn(unit, agg) - refundedIn(t.billing, unit, q.period_key, uid));
       const view = quotaView(q, ctx, { detail: false, uid, sid: null, memberName: () => null });
       const pb = periodBounds(ctx.plan.period, now());
       const models = [...book.memberModels(t.tid, uid, q.period_from, q.period_to)];
@@ -8795,7 +9346,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if ("quota_limit" in b) {
         const v = b.quota_limit;
         if (v !== null && !(typeof v === "number" && Number.isFinite(v) && v > 0 && (unit === "cny" || Number.isSafeInteger(v)))) throw new CpError(400, "quota_limit_invalid", unit === "tokens" ? "个人上限须为正整数 token，或不设（null）" : "个人上限须为正数（元），或不设（null）");
-        if (v !== null && (unit === "cny" ? Math.round((v as number) * 1_000_000) : (v as number)) > tot.total) throw new CpError(400, "quota_limit_too_large", `个人上限不能超过本所本期总额度（${unitOut(unit, tot.total)}${unit === "tokens" ? " tokens" : " 元"}）`);
+        if (v !== null && (unit === "cny" ? Math.round((v as number) * 1_000_000) : (v as number)) > tot.hard) throw new CpError(400, "quota_limit_too_large", `个人上限不能超过本所本期总额度（${unitOut(unit, tot.hard)}${unit === "tokens" ? " tokens" : " 元"}）`);
       }
       if ("device_limit" in b && b.device_limit !== null && !(Number.isSafeInteger(b.device_limit) && (b.device_limit as number) >= 1 && (b.device_limit as number) <= MAX_DEVICES_PER_ACCOUNT)) throw new CpError(400, "device_limit_invalid", `设备数须为 1–${MAX_DEVICES_PER_ACCOUNT}，或按套餐（null）`);
       // 第 72 批（A3 R1）：团队侧电脑上限不得超过套餐（更多台数由运营按合同调）
@@ -8868,6 +9419,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const b = parseJson(raw);
       if (!("monthly_cap_pct" in b)) throw new CpError(400, "cap_invalid", "缺少月度上限（不设上限请传 null）");
       mark("quota.cap_set", null);
+      // V55 D5：合同约定超出继续用的，放开“到 100% 就停”会产生费用：要复核
+      if (ctx.contract?.overage === "settle" && q.cap_pct !== null && (b.monthly_cap_pct === null || Number(b.monthly_cap_pct) > q.cap_pct)) requireFreshReauth(me.s);
       // 与设备签名的 PUT /v1/quota/cap 写同一字段
       quotaSetCap(q, ctx, b.monthly_cap_pct, `account:${a.aid}`);
       const c = auditCtx.get(res);
@@ -8879,6 +9432,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (!/^\d{4}-\d{2}$/.test(month)) throw new CpError(400, "period_invalid", "period 须为 YYYY-MM");
       // 本所账单：席位费、加量费、应收、用量价值；不含成本与毛利
       const { cost_cny: _c, margin_cny: _m, ...bill } = billRow(t, month);
+      // V55 D5：按合同结算的团队不给内部金额口径（04 §11.4：只写百分比与合同约定的价格）
+      if (contractOfMonth(t.billing, month)) return send(res, 200, { period: month, ...bill, value_cny: null, est_value_cny: null, unpriced_est_value_cny: null, unpriced_est_cost_cny: undefined, est_cost_cny: undefined });
       return send(res, 200, { period: month, ...bill });
     }
     throw new CpError(404, "not_found", "没有这条路由");
@@ -9053,7 +9608,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       const versions: Record<string, number> = Object.fromEntries(sorted.slice(0, 20));
       const rest = sorted.slice(20).reduce((n, [, c]) => n + c, 0);
       if (rest) versions.other = (versions.other ?? 0) + rest;
-      return { quota: { ...quotaCounts }, client_versions: versions };
+      return { quota: { ...quotaCounts }, client_versions: versions, directory_conflicts: [...tenants.values()].reduce((n, t) => n + (t.governance?.directory_conflicts?.length ?? 0), 0) };
     }
   }
 }

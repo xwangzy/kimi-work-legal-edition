@@ -279,3 +279,33 @@ test("复核 RB16A-11/12：包本体是符号链接时下载得 404（不跟随�
     api4.close();
   }
 });
+
+test("设置页的“已上传的诊断包”：本机只看得到、删得掉自己传的；别的电脑、别家一律 404；律所关了上传后仍可查、可删；都记访问审计", async () => {
+  const mine = cred("t_ok", "dev_list");
+  const t = (await (await ticket(mine)).json()) as any;
+  const body = pkg("dev_list");
+  assert.equal((await upload(t.ticket, t.upload_token, body, { cred: mine })).status, 200);
+  const list = (c: string) => fetch(`${base}/v1/support/packages`, { headers: { authorization: `Bearer ${c}` } });
+  const del = (c: string, id = t.ticket) => fetch(`${base}/v1/support/packages/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${c}` } });
+  const items = ((await (await list(mine)).json()) as any).packages;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].ticket, t.ticket);
+  assert.ok(!JSON.stringify(items).includes("dev_list"));
+  for (const c of [cred("t_ok", "dev_other"), cred("t_b", "dev_list")]) {
+    assert.deepEqual(((await (await list(c)).json()) as any).packages, []);
+    const r = await del(c);
+    assert.deepEqual([r.status, ((await r.json()) as any).error], [404, "ticket_unknown"]);
+  }
+  assert.equal((await list(cred("t_ok", "dev_list", ["gateway"]))).status, 401);
+  allowed.delete("t_ok");
+  try {
+    assert.equal(((await (await list(mine)).json()) as any).packages.length, 1);
+    assert.equal((await del(mine)).status, 200);
+  } finally {
+    allowed.add("t_ok");
+  }
+  assert.equal((await del(mine)).status, 404, "重放：已经删了");
+  assert.deepEqual(((await (await list(mine)).json()) as any).packages, []);
+  assert.equal((await ops(`/v1/support/ops/packages/${t.ticket}`)).status, 404, "运营那边也取不到了");
+  assert.ok(access.some((r) => r.ticket === t.ticket && /delete/.test(r.action) && r.result === "ok"));
+});

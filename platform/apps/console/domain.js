@@ -47,6 +47,7 @@ export const PERM_LABEL = {
   "settings.manage": "管理设置",
   "registration.read": "查看注册管理",
   "registration.manage": "管理注册",
+  "billing.manage": "管理合同与结算单",
   // 第 75 批：以下三项只在诊断包 / 中继服务的签名运营名册里用（控制台会话调不到），列出来是为了“系统管理员 = 全部权限”时有中文名
   "support.read": "看诊断包",
   "support.delete": "删诊断包",
@@ -61,9 +62,9 @@ const READS = ["tenant.read", "account.read", "usage.read", "billing.read", "rou
 export const ALL_PERMS = Object.keys(PERM_LABEL).sort();
 export const PLATFORM_ROLES = [
   { id: "sysadmin", label: "系统管理员", all: true, description: "平台运营管理的全部功能（含今后新增的管理功能）；敏感操作要复核并留审计；看不到律师的事项与文书", perms: ALL_PERMS },
-  { id: "operator", label: "客户运营", description: "开通与管理客户、额度、套餐与价目、注册邀请码、账号、电脑", perms: ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "plan.manage", "price.manage", "registration.manage", "account.manage", "account.support", "device.revoke", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "registration.read"] },
+  { id: "operator", label: "客户运营", description: "开通与管理客户、额度、套餐与价目、合同与结算单、注册邀请码、账号、电脑", perms: ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "plan.manage", "price.manage", "registration.manage", "account.manage", "account.support", "device.revoke", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "registration.read", "billing.manage"] },
   { id: "issuer", label: "开通专员", description: "签发开通码（与客户运营互斥）", perms: ["activation.issue", "tenant.read", "account.read"] },
-  { id: "finance", label: "财务", description: "查看客户、用量与账单", perms: ["tenant.read", "usage.read", "billing.read"] },
+  { id: "finance", label: "财务", description: "录合同、出结算单、登记开票与收款；看客户、用量与账单", perms: ["tenant.read", "usage.read", "billing.read", "billing.manage"] },
   { id: "support", label: "客服", description: "账号客服（解锁、重置码）、看注册记录与只读", perms: ["account.support", "tenant.read", "account.read", "usage.read", "registration.read"] },
   { id: "viewer", label: "只读", description: "看客户、用户、用量、计费、路由、系统与注册记录，不能改；不含人员与权限", perms: READS },
 ];
@@ -138,7 +139,7 @@ export const PROVIDER_STATE = {
   disabled: ["已停用", "neutral"],
   unknown: ["未上报", "neutral"],
 };
-export const ALERT_KIND = { threshold: "跨过阈值", cap: "到上限", exhausted: "额度用完", anomaly: "用量异常", route_down: "上游不可用", device_flag: "设备异常", usage_missing: "上游未给用量", new_device: "新电脑登录" };
+export const ALERT_KIND = { threshold: "跨过阈值", cap: "到上限", exhausted: "额度用完", anomaly: "用量异常", route_down: "上游不可用", device_flag: "设备异常", usage_missing: "上游未给用量", new_device: "新电脑登录", refund_pending: "返还待核对", upstream_price: "上游价格变动", directory_conflict: "设备目录对不上" };
 export const ALERT_LEVEL = { info: ["提示", "info"], warn: ["注意", "warn"], critical: ["严重", "danger"] };
 export const OUTCOME = { ok: ["成功", "ok"], client_gone: ["客户端断开", "warn"], upstream_error: ["上游出错", "danger"], timeout: ["超时", "danger"], blocked: ["已拦截", "neutral"] };
 /** 用量来源。第 62 批起 estimated 行不计费、不扣额度，待与上游账单对账（契约 contract-b62-pricing §3、§6） */

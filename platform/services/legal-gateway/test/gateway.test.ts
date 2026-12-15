@@ -263,3 +263,45 @@ test("第 44 批真实验收的缺陷：流式只留尾部时，截断点落在�
   assert.deepEqual(extractUsage(cut), { input: 48261, output: 596, cached: 24576, reasoning: 0 });
   assert.deepEqual(extractUsage(`data:{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1}}\r\ndata:[DONE]\r\n`), { input: 5, output: 1, cached: 0, reasoning: 0 });
 });
+
+test("V55：不配并发上限时每所缺省 10；第 11 个先排队，有空位就接着做；一直没有空位回可重试的 429，额度退还、不发往上游", async () => {
+  const { privateKey, publicKey } = devSeatKeyPair();
+  const keys = new Map([["k1", publicKey]]);
+  const token = issueSeatToken({ tid: "tm", uid: "u1", sid: "s-tm", dev: "d1", kid: "k1" }, privateKey);
+  const provider = new MockProvider();
+  const budgets = new Map([["tm", 10_000_000]]);
+  let release!: () => void;
+  const orig = provider.chat.bind(provider);
+  let inflight = 0;
+  const server = createLegalGateway({ keys, revokedDevices: new Set(), provider, routes: DEFAULT_ROUTES, meter: { append: () => undefined } as never, budgets, queueTimeoutMs: 300 });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const chat = () => fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-kwl-anon-matter": "anon-1", "x-kwl-data-level": "L2" }, body: JSON.stringify({ model: "legal/k3", messages: [{ role: "user", content: "你好" }] }) });
+  const until = async (n: number) => {
+    for (let i = 0; i < 200 && inflight < n; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(inflight, n);
+  };
+  try {
+    const hold = new Promise<void>((r) => (release = r));
+    provider.chat = async (b) => {
+      inflight += 1;
+      await hold;
+      return orig(b);
+    };
+    const first = Array.from({ length: 10 }, chat);
+    await until(10);
+    const before = budgets.get("tm");
+    const late = await chat();
+    assert.equal(late.status, 429, "客户端把 429 当限流退避重试，不算失败");
+    assert.equal(((await late.json()) as { error: { code: string } }).error.code, "tenant_queue_timeout");
+    assert.equal(inflight, 10, "没有发往上游");
+    assert.equal(budgets.get("tm"), before, "排队没轮到的不占额度");
+    const queued = chat();
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    assert.deepEqual((await Promise.all([...first, queued])).map((r) => r.status), Array(11).fill(200));
+  } finally {
+    release();
+    server.close();
+  }
+});

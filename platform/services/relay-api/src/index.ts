@@ -271,7 +271,7 @@ export interface RelayApiOptions {
    * 吊销集与律所策略（share_relay）；生产形态必须提供。
    * 第 74 批（D-315）：另读离开团队的成员（departedMember，订阅不新鲜时为 false）与订阅新鲜度（fresh）——只用于开放“接手控制”；没有实现即不开放。
    */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "shareRelayAllowed" | "departedMember" | "fresh" | "governanceKnown" | "teamTenant" | "firmRoot" | "feedDevice" | "deviceListed" | "deleteConfirmation" | "memberChainRequired"> & { refresh?: () => Promise<void> };
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "shareRelayAllowed" | "departedMember" | "fresh" | "governanceKnown" | "teamTenant" | "firmRoot" | "feedDevice" | "deviceListed" | "deleteConfirmation" | "memberChainRequired" | "isolatedMatter"> & { refresh?: () => Promise<void> };
   /** 测试与开发形态：不经订阅、直接认定律所允许（生产禁用）。 */
   allowAllTenants?: boolean;
   tenantMaxBytes?: number;
@@ -529,7 +529,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     claimedAt(mid: string): string | null;
   } | null;
   /** 第 74 批（C-5）：指标——每个租户存了多少字节（只有租户编号与字节数，不带事项编号）与每租户上限。 */
-  metrics(): { tenant_max_bytes: number; tenants: { tid: string; bytes: number }[]; /** V55：没有成员链、按旧规则收下的登记数。 */ legacy_writes: number; /** 按链拒收的次数（按原因代码）。 */ chain_denied: Record<string, number>; /** 有链的事项数。 */ chains: number };
+  metrics(): { tenant_max_bytes: number; tenants: { tid: string; bytes: number }[]; /** V55：没有成员链、按旧规则收下的登记数。 */ legacy_writes: number; /** 按链拒收的次数（按原因代码）。 */ chain_denied: Record<string, number>; /** 有链的事项数。 */ chains: number; };
   readonly instance: string;
 } {
   const now = o.now ?? Date.now;
@@ -1018,14 +1018,25 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   /** 追加一行登记日志并 fsync（appendLine；用例可注入写入失败）。 */
   const appendJournal = (t: TenantState, line: Buffer): void => appendLine(t, journalOf(t), line, o.journalWrite);
 
+  /**
+   * V55 04 §6.5：这个事项设了隔离、他不在名单里。收紧类，订阅不新鲜照拦。
+   * 已确认的撤销：有成员链时，提出人须当过这个事项的负责人才算数（控制面只能听申报）；没有链的按控制面说的算。
+   */
+  const shutOut = (t: TenantState, mid: string, uid: string): boolean => {
+    const x = o.feed?.isolatedMatter?.(t.tid, mid);
+    if (!x || x.allowed.has(uid)) return false;
+    const ch = t.chains.get(mid);
+    return !(x.released_by && (!ch || everOwners(chainView(t, ch)).has(x.released_by)));
+  };
   const isReader = (t: TenantState, mid: string, dev: string) => !!t.matters.get(mid)?.readers.has(dev);
   /**
    * 能不能取：是读者，且没有离开团队、链上也没有被移出（V55：移出之后、负责人的电脑还没轮换密钥这一段，读者名单里还有他，按链先拦）。
    * 链上从没有过他的读者照旧能取——链可能落后，不因此把在册的人关在外面。
    */
-  const readGate = (t: TenantState, mid: string, c: { dev: string; uid: string }): "ok" | "not_reader" | "removed" | "departed" => {
+  const readGate = (t: TenantState, mid: string, c: { dev: string; uid: string }): "ok" | "not_reader" | "removed" | "departed" | "isolated" => {
     if (!isReader(t, mid, c.dev)) return "not_reader";
     if (o.feed?.departedMember?.(t.tid, c.uid)) return "departed";
+    if (shutOut(t, mid, c.uid)) return "isolated";
     const ch = t.chains.get(mid);
     const x = ch ? chainView(t, ch).members.get(c.uid) : undefined;
     return x && !x.role ? "removed" : "ok";
@@ -1035,6 +1046,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
     const g = readGate(t, mid, c);
     if (g === "removed") deny(403, "not_reader", { why: "removed" });
     if (g === "departed") deny(403, "not_matter_member", { why: "departed" });
+    if (g === "isolated") deny(403, "matter_isolated");
     if (g !== "ok") throw new HttpError(403, "not_reader");
   };
   /** 第 74 批（D-320）：负责人已删除的事项——读写一律 410（墓碑永久：不许旧客户端借登记把事项重新建起来）。 */
@@ -1062,6 +1074,7 @@ export function createRelayApi(o: RelayApiOptions): Server & {
   const chainRole = (t: TenantState, ch: ChainState, uid: string): string | null => (o.feed?.departedMember?.(t.tid, uid) ? null : (chainView(t, ch).members.get(uid)?.role ?? null));
   /** 写入前的核对：没有链照旧规则（律所要求必须有链时拒收）；有链须在册且可写，owner = true 时须是负责人。返回是否按链核过。 */
   const memberGate = (t: TenantState, mid: string, uid: string, owner = false): boolean => {
+    if (shutOut(t, mid, uid)) deny(403, "matter_isolated");
     const ch = t.chains.get(mid);
     if (!ch) {
       if (o.feed?.memberChainRequired?.(t.tid)) deny(409, "member_chain_required");
@@ -1261,6 +1274,8 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       // V55：有链的事项——移交人须是在册负责人，接收者在链上也须是在册负责人（否则他拿到控制后什么都做不了）
       if (memberGate(t, mid, c.uid, true) && chainRole(t, t.chains.get(mid)!, b.to) !== "owner") deny(409, "member_chain_behind", { heads: chainView(t, t.chains.get(mid)!).heads });
       if (b.to === m.controller) return send(res, 200, { ok: true, controller: m.controller });
+      // 不把控制交给隔离名单外的人（他读写都会被拦，事项就锁死了）
+      if (shutOut(t, mid, b.to)) deny(403, "matter_isolated");
       // 接收者须在该事项上登记过段、且他的某台设备当前仍是读者（第二轮复核：只看“登记过”会把控制权交给已被移出的成员，事项从此锁死）
       // 接收者须有一台当前是读者、且没有被吊销的设备（复核 S12A-11：只剩已吊销设备的负责人接手后，事项在中继上锁死）
       if (![...m.segs.values()].some((e) => e.uid === b.to && !t.gone.has(e.seq) && m.readers.has(e.dev) && !revoked(c.tid, e.dev))) throw new HttpError(409, "to_not_reader");
@@ -1484,6 +1499,11 @@ export function createRelayApi(o: RelayApiOptions): Server & {
       if (!matterIdOk(mid)) throw new HttpError(400, "matter_invalid");
       const t = tenantOf(c.tid);
       notDeleted(t, mid);
+      // 名单外的人：是本事项读者或在册成员的才告诉他“隔离”，其他人照旧只得到 not_reader（不借此探测哪些事项隔离着）
+      if (shutOut(t, mid, c.uid)) {
+        if (isReader(t, mid, c.dev) || ((x) => !!x && !!chainRole(t, x, c.uid))(t.chains.get(mid))) deny(403, "matter_isolated");
+        throw new HttpError(403, "not_reader");
+      }
       if (method === "GET") {
         const ch = t.chains.get(mid);
         const v = ch ? chainView(t, ch) : null;

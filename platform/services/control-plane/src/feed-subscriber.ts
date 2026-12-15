@@ -45,6 +45,7 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   private confirmations = new Map<string, ConfirmedMatterAction>();
   private aiBlocked = new Set<string>();
   private chainRequired = new Set<string>();
+  private isolated = new Map<string, { allowed: ReadonlySet<string>; released_by: string | null }>();
   private lastOkAt = 0;
   private lastFetch = 0;
   private inflight: Promise<void> | null = null;
@@ -117,6 +118,9 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   }
   aiBlockedMatter(tid: string, anon: string): boolean {
     return this.aiBlocked.has(`${tid}\u0000${anon}`);
+  }
+  isolatedMatter(tid: string, matterId: string): { allowed: ReadonlySet<string>; released_by: string | null } | null {
+    return this.isolated.get(`${tid}\u0000${matterId}`) ?? null;
   }
   memberChainRequired(tid: string): boolean {
     return this.chainRequired.has(tid);
@@ -228,6 +232,7 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
       for (const c of Array.isArray(b.matter_confirmations) ? b.matter_confirmations : []) if (c && typeof c.tid === "string" && isConfirmedMatterAction(c) && c.action === "delete") confirmations.set(`${c.tid}\u0000${c.matter_id}`, c);
       this.confirmations = confirmations;
       this.aiBlocked = new Set((Array.isArray(b.ai_blocked_matters) ? b.ai_blocked_matters : []).filter((x) => x && typeof x.tid === "string" && typeof x.anon === "string").map((x) => `${x.tid}\u0000${x.anon}`));
+      this.isolated = new Map((Array.isArray(b.isolated_matters) ? b.isolated_matters : []).filter((x) => x && typeof x.tid === "string" && typeof x.matter_id === "string" && Array.isArray(x.allowed)).map((x) => [`${x.tid}\u0000${x.matter_id}`, { allowed: new Set(x.allowed), released_by: typeof x.released_by === "string" ? x.released_by : null }]));
       this.chainRequired = new Set((Array.isArray(b.member_chain_required) ? b.member_chain_required : []).filter((x) => typeof x === "string"));
       this.supportUpload = supportUpload;
       this.shareRelay = shareRelay;

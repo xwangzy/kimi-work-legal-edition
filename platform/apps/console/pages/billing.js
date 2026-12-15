@@ -5,7 +5,8 @@
  */
 import * as api from "../api.js";
 import { can, ctx, customerName, editionTag, go, isNoAiPlan, needs, pageHead, tenantOptions } from "../domain.js";
-import { badge, bjMonth, btn, clear, confirmAction, dataTable, facts, fmt, fold, h, icon, load, marginBar, mono, monthShift, note, panel, selectEl, stat, toast } from "../ui.js";
+import { allContracts } from "./contracts.js";
+import { badge, bjMonth, btn, clear, confirmAction, dataTable, facts, fmt, fold, h, icon, load, marginBar, mono, monthShift, note, panel, selectEl, stat, tabBar, toast } from "../ui.js";
 
 const st = { period: bjMonth(), table: { sort: "revenue_cny", asc: false } };
 
@@ -26,8 +27,12 @@ export function render(page, r) {
       b.disabled = false;
     }
   }, { icon: icon("download") });
+  // V55 D5：有合同的客户按合同出结算单，另一页看
+  const tab = r.params.view === "contracts" ? "contracts" : "month";
+  const tabs = tabBar([{ id: "month", label: "月度账单" }, { id: "contracts", label: "合同与结算单" }], tab, (id) => (location.hash = id === "contracts" ? "#/ops/billing?view=contracts" : "#/ops/billing"));
   const box = h("div", { class: "stack" });
-  page.append(pageHead("计费", "北京时间自然月；金额以元计，保留两位小数", h("div", { class: "btn-row" }, sel, exportBtn)), box);
+  page.append(pageHead("计费", tab === "contracts" ? "按合同出结算单，登记开票与收款" : "北京时间自然月；金额以元计，保留两位小数", tab === "contracts" ? null : h("div", { class: "btn-row" }, sel, exportBtn)), tabs, box);
+  if (tab === "contracts") return void box.append(allContracts());
   // 评审 R10：个人版与客户页同一个显示名（人名 + 个人版），版本取客户列表缓存
   const reload = () => load(box, async () => (await Promise.all([api.get("/v1/ops/billing", { period: st.period }), tenantOptions().catch(() => null)]))[0], (d) => draw(box, d), "正在读取账单…");
   reload();
@@ -83,7 +88,7 @@ function draw(box, d) {
         ? { name: "合计", seat_fee_cny: fmt.cny(t.seat_fee_cny), boost_fee_cny: fmt.cny(t.boost_fee_cny), revenue_cny: fmt.cny(t.revenue_cny), value_cny: fmt.cny(t.value_cny), cost_cny: fmt.cny(t.cost_cny), margin_cny: fmt.cny(t.margin_cny), requests: fmt.int(t.requests), tokens: fmt.tokens(t.tokens) }
         : null,
     }), { flush: true, sub: `${rows.length} 家客户 · 点一行看这家客户的订阅与账单` }),
-    note("席位费 = 席位 × 席位单价；加量费 = 席位费 × 加量% × 系数；应收 = 二者之和；毛利 = 应收 − 模型成本。用量价值只作参考，不另收费；待对账与价目生效前的行不计入金额。"),
+    note("席位费 = 席位 × 席位单价；加量费 = 席位费 × 加量% × 系数；应收 = 二者之和；毛利 = 应收 − 模型成本。有合同的客户：席位费按合同年费折到每月，超出额度的部分另出结算单，不在这张表里。用量价值只作参考，不另收费；待对账与价目生效前的行不计入金额。"),
     migrationBox(),
   );
 }

@@ -8,7 +8,7 @@ import { ctx, go, isPersonalSpace, pageHead } from "../domain.js";
 import { badge, btn, clear, confirmAction, emptyBlock, fmt, h, load, mono, toast } from "../ui.js";
 
 const LEVEL = { info: ["通知", "neutral"], warn: ["留意", "warn"], critical: ["重要", "danger"] };
-const GOV = new Set(["risk_proposed", "risk_changed", "confirm_requested", "confirm_decided", "risk_missing"]);
+const GOV = new Set(["risk_proposed", "risk_changed", "confirm_requested", "confirm_decided", "risk_missing", "firm_change", "members_removed"]);
 
 /** “这不是我的电脑”：确认后立即停用那台电脑；返回是否已停用 */
 export async function denyDevice(deviceId, name) {

@@ -46,9 +46,10 @@ test("今后新增的管理功能自动归系统管理员：控制面源码里�
 test("其他角色不放大：与修复前逐项一致；职责分离（客户运营 ⟂ 开通专员）照旧", () => {
   const READS = ["tenant.read", "account.read", "usage.read", "billing.read", "route.read", "system.read", "registration.read"];
   const was: Record<string, string[]> = {
-    operator: ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "plan.manage", "price.manage", "registration.manage", "account.manage", "account.support", "device.revoke", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "registration.read"],
+    operator: ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "plan.manage", "price.manage", "registration.manage", "account.manage", "account.support", "device.revoke", "tenant.read", "account.read", "usage.read", "billing.read", "route.read", "registration.read", "billing.manage"],
     issuer: ["activation.issue", "tenant.read", "account.read"],
-    finance: ["tenant.read", "usage.read", "billing.read"],
+    // V55 D5：财务新增一项“管理合同与结算单”（录合同、出结算单、登记开票与收款）；其余不变
+    finance: ["tenant.read", "usage.read", "billing.read", "billing.manage"],
     support: ["account.support", "tenant.read", "account.read", "usage.read", "registration.read"],
     viewer: READS,
   };

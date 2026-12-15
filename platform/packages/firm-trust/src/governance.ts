@@ -17,7 +17,7 @@ const uidOk = (x: unknown): x is string => typeof x === "string" && UID_RE.test(
 
 export const GOVERNANCE_TTL_MS = 7 * 24 * 3600_000;
 
-export const CONFIRM_ACTIONS = ["delete", "release_hold"] as const;
+export const CONFIRM_ACTIONS = ["delete", "release_hold", "release_isolation"] as const;
 export type ConfirmAction = (typeof CONFIRM_ACTIONS)[number];
 export const CONFIRM_REASONS = ["early", "due", "other"] as const;
 export type ConfirmReason = (typeof CONFIRM_REASONS)[number];
@@ -78,6 +78,50 @@ export interface KnowledgeApprover {
   ended_at: string | null;
 }
 
+/**
+ * 律所开关（V55 04 §9.3 第 8 项）。`on` 一律表示**收紧**：
+ * - team_matters_only：本所成员新建事项一律为团队事项，不能建个人事项；
+ * - no_shared_folder_sync：团队事项不经共享文件夹同步，收到那样来的同步段一律拒收。
+ * 打开即时生效；关掉是放宽，须另一人确认——没有确认人、或确认人就是提出人的“关”不算数，按仍然打开处理（firmSwitchOn）。
+ */
+export const FIRM_SWITCHES = ["team_matters_only", "no_shared_folder_sync"] as const;
+export type FirmSwitchKey = (typeof FIRM_SWITCHES)[number];
+export interface FirmSwitch {
+  on: boolean;
+  at: string;
+  by: string;
+  confirmed_by: string | null;
+}
+
+/**
+ * 事项隔离（V55 04 §6.5）：只有名单里的人可以接触这个团队事项，由它产生的写法、要点、方法不能提交到团队或本所。
+ * 风控设；撤销要事项负责人提出、风控确认，两个人。负责人是不是真的，控制面只能听申报，所以撤销留在表里，由有成员链的电脑再核一遍
+ * （isolationOf）：提出人不是负责人的撤销不算数，照旧隔离。
+ */
+export interface MatterIsolation {
+  matter_id: string;
+  allowed: string[];
+  at: string;
+  by: string;
+  release: { requested_by: string; confirmed_by: string; at: string } | null;
+}
+/**
+ * 撤销隔离的申请（POST /v1/matter-confirmations，action = release_isolation）。走同一组接口，但与删除、解除保全分开存、分开列：
+ * 它不是放行凭证，不进治理文件的 confirmations，也没有 executed_at；确认那一刻直接写进 isolations[].release。
+ */
+export const RELEASE_ISOLATION = "release_isolation";
+export interface IsolationRelease extends Omit<MatterConfirmation, "action" | "executed_at"> {
+  action: typeof RELEASE_ISOLATION;
+}
+/** 关键期限允许一个人确认的事项类型（04 §3.6、§13 第 11b 项）：风控按类型放宽；上诉期、不服劳动仲裁裁决的起诉期限、申请撤销仲裁裁决的期限不受影响，始终两个人。 */
+export const DEADLINE_TYPES = ["litigation", "arbitration", "labor"] as const;
+export type DeadlineMatterType = (typeof DEADLINE_TYPES)[number];
+export interface SingleConfirm {
+  type: DeadlineMatterType;
+  at: string;
+  by: string;
+}
+
 export interface FirmGovernanceBody {
   v: 1;
   tid: string;
@@ -95,7 +139,58 @@ export interface FirmGovernanceBody {
   offboarded: { uid: string; at: string }[];
   /** 旧版控制面没有这一项：按“还没有指定”处理 */
   knowledge_approvers?: KnowledgeApprover[];
+  /** 旧版控制面没有这一项，或没有某个键：这个开关从没打开过。 */
+  firm_switches?: Partial<Record<FirmSwitchKey, FirmSwitch>>;
+  /** 关了外部检索的事项（匿名编号）。旧版控制面没有这一项：没有关过。 */
+  search_blocked?: string[];
+  /** 旧版控制面没有这两项：没有隔离的事项、没有放宽过。 */
+  isolations?: MatterIsolation[];
+  single_confirm?: SingleConfirm[];
+  /** 旧版控制面没有这一项：谁的都不许清。 */
+  erase_removed?: ErasePermit[];
 }
+/** 04 §9.3：成员被移出团队事项后，他电脑上的 AI 工作文件先封存；风控点了“允许清除”才有这一条。 */
+export interface ErasePermit {
+  matter_id: string;
+  uid: string;
+  /** 允许那一刻已上报的、他在这个事项上的全部移出事件（负责人与他本人的电脑各报一条，编号不同）。以后的移出不在里面，要重新允许。 */
+  events: string[];
+  /** 哪位风控允许的（不会是本人）。 */
+  by: string;
+  at: string;
+}
+
+const ANON_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const switchOk = (x: unknown): x is FirmSwitch => isObj(x) && typeof x.on === "boolean" && isoOk(x.at) && uidOk(x.by) && (x.confirmed_by === null || uidOk(x.confirmed_by)) && (x.on || (x.confirmed_by !== null && x.confirmed_by !== x.by));
+/** 律所开关此刻是不是打开（收紧）。治理文件过期照样算打开：收紧类不因断网失效。 */
+export function firmSwitchOn(body: Pick<FirmGovernanceBody, "firm_switches"> | null, key: FirmSwitchKey): boolean {
+  const x = body?.firm_switches?.[key];
+  return !!x && (x.on || !switchOk(x));
+}
+/** 这个事项（匿名编号）的外部检索是不是被关了。过期照拦。 */
+export const searchBlocked = (body: Pick<FirmGovernanceBody, "search_blocked"> | null, anon: string): boolean => !!body?.search_blocked?.includes(anon);
+
+const isolationOk = (x: unknown): x is MatterIsolation =>
+  isObj(x) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) && Array.isArray(x.allowed) && x.allowed.length >= 1 && x.allowed.length <= 500 && x.allowed.every(uidOk) && isoOk(x.at) && uidOk(x.by) &&
+  (x.release === null || (isObj(x.release) && uidOk(x.release.requested_by) && uidOk(x.release.confirmed_by) && x.release.requested_by !== x.release.confirmed_by && isoOk(x.release.at)));
+/**
+ * 这个事项此刻是不是隔离着：是的话返回名单。治理文件过期照样隔离（收紧类不因断网失效）。
+ * isOwner：本机成员链上谁是负责人；这台电脑没有这个事项的成员链时不传，按控制面说的算。
+ */
+export function isolationOf(body: Pick<FirmGovernanceBody, "isolations"> | null, matterId: string, isOwner?: (uid: string) => boolean): MatterIsolation | null {
+  const x = body?.isolations?.find((i) => i.matter_id === matterId);
+  if (!x) return null;
+  return x.release && (!isOwner || isOwner(x.release.requested_by)) ? null : x;
+}
+/** 这一类事项的普通关键期限是不是允许一个人确认。放宽类：治理文件过期就不算。 */
+export const singleConfirmAllowed = (body: Pick<FirmGovernanceBody, "single_confirm" | "expires_at"> | null, type: DeadlineMatterType, now = Date.now()): boolean => !!body && Date.parse(body.expires_at) > now && !!body.single_confirm?.some((r) => r.type === type);
+const erasePermitOk = (x: unknown): x is ErasePermit => isObj(x) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) && uidOk(x.uid) && Array.isArray(x.events) && x.events.length >= 1 && x.events.length <= 500 && x.events.every((e) => typeof e === "string" && HEX64.test(e)) && uidOk(x.by) && x.by !== x.uid && isoOk(x.at);
+/**
+ * 这一次移出（eventId）之后，他电脑上的 AI 工作文件是不是可以清除。放宽类：治理文件过期就不算。
+ * 按事件编号精确匹配：移出后又加回、再次移出的，不沿用上一次的允许。
+ */
+export const eraseAllowed = (body: Pick<FirmGovernanceBody, "erase_removed" | "expires_at"> | null, matterId: string, uid: string, eventId: string, now = Date.now()): boolean =>
+  !!body && Date.parse(body.expires_at) > now && !!body.erase_removed?.some((x) => x.matter_id === matterId && x.uid === uid && erasePermitOk(x) && x.events.includes(eventId));
 
 const confirmedOk = (x: unknown): x is ConfirmedMatterAction =>
   isObj(x) && typeof x.id === "string" && /^mcf_[A-Za-z0-9_-]{8,40}$/.test(x.id) && (CONFIRM_ACTIONS as readonly unknown[]).includes(x.action) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) &&
@@ -119,6 +214,12 @@ export function governanceProblem(x: unknown, tid: string): string | null {
   if (!Array.isArray(x.confirmations) || !x.confirmations.every(confirmedOk)) return "governance_confirmations_invalid";
   if (!Array.isArray(x.offboarded) || !x.offboarded.every((r) => isObj(r) && uidOk(r.uid) && isoOk(r.at))) return "governance_malformed";
   if (x.knowledge_approvers !== undefined && (!Array.isArray(x.knowledge_approvers) || x.knowledge_approvers.length > 500 || !x.knowledge_approvers.every((r) => isObj(r) && uidOk(r.uid) && typeof r.must === "boolean" && isoOk(r.at) && (r.ended_at === null || isoOk(r.ended_at))))) return "governance_knowledge_invalid";
+  // 不认识的开关键放过（以后新增的开关不该让旧客户端拒收整份文件）；认识的须格式正确，且“关”必须有另一个人确认
+  if (x.firm_switches !== undefined && (!isObj(x.firm_switches) || FIRM_SWITCHES.some((k) => (x.firm_switches as Record<string, unknown>)[k] !== undefined && !switchOk((x.firm_switches as Record<string, unknown>)[k])))) return "governance_switches_invalid";
+  if (x.search_blocked !== undefined && (!Array.isArray(x.search_blocked) || x.search_blocked.length > 20_000 || !x.search_blocked.every((a) => typeof a === "string" && ANON_RE.test(a)))) return "governance_search_blocked_invalid";
+  if (x.isolations !== undefined && (!Array.isArray(x.isolations) || x.isolations.length > 20_000 || !x.isolations.every(isolationOk) || new Set(x.isolations.map((i) => (i as MatterIsolation).matter_id)).size !== x.isolations.length)) return "governance_isolations_invalid";
+  if (x.single_confirm !== undefined && (!Array.isArray(x.single_confirm) || !x.single_confirm.every((r) => isObj(r) && typeof r.type === "string" && r.type.length <= 40 && uidOk(r.by) && isoOk(r.at)))) return "governance_single_confirm_invalid";
+  if (x.erase_removed !== undefined && (!Array.isArray(x.erase_removed) || x.erase_removed.length > 20_000 || !x.erase_removed.every(erasePermitOk))) return "governance_erase_removed_invalid";
   return null;
 }
 /** 某人在某一时刻是不是本所知识库的批准人（at 缺省为现在）。 */
@@ -157,6 +258,11 @@ export const NOTICE_KINDS = [
   "mfa_changed",
   "escrow_used",
   "relay_op",
+  "firm_change",
+  "quota",
+  "billing",
+  "late_events",
+  "directory_conflict",
 ] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export interface GovernanceNotice {
@@ -218,6 +324,90 @@ export function isLabelRecord(x: unknown): x is LabelRecord {
 }
 export function isRemovalEvent(x: unknown): x is RemovalEvent {
   return isObj(x) && onlyKeys(x, ["event_id", "matter_id", "removed", "at", "lamport", "remaining"]) && typeof x.event_id === "string" && HEX64.test(x.event_id) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) && uidOk(x.removed) && isoOk(x.at) && natural(x.lamport, 1e9) && natural(x.remaining, 100_000);
+}
+
+/**
+ * 待定的成员改动因为作者那台电脑后来进了目录而生效（律所电脑 → 控制面，POST /v1/late-events）。多台电脑会各报一次，按 event_id 去重。不含事项名称。
+ */
+export const LATE_EVENT_KINDS = ["member", "control", "root", "other"] as const;
+export interface LateEvent {
+  event_id: string;
+  matter_id: string;
+  kind: (typeof LATE_EVENT_KINDS)[number];
+  author_device: string;
+  author: string;
+  received_at: string;
+  effective_at: string;
+}
+const deviceIdOk = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(x);
+export function isLateEvent(x: unknown): x is LateEvent {
+  return isObj(x) && onlyKeys(x, ["event_id", "matter_id", "kind", "author_device", "author", "received_at", "effective_at"]) && typeof x.event_id === "string" && HEX64.test(x.event_id) && typeof x.matter_id === "string" && GOV_MATTER_ID_RE.test(x.matter_id) && (LATE_EVENT_KINDS as readonly unknown[]).includes(x.kind) && deviceIdOk(x.author_device) && uidOk(x.author) && isoOk(x.received_at) && isoOk(x.effective_at);
+}
+/** 同一版本的本所设备目录，本机与同事电脑算出的摘要不同（律所电脑 → 控制面，POST /v1/directory-conflicts）。 */
+export interface DirectoryConflict {
+  version: number;
+  mine: string;
+  theirs: string;
+  peer_device: string;
+  seen_at: string;
+}
+export function isDirectoryConflict(x: unknown): x is DirectoryConflict {
+  return isObj(x) && onlyKeys(x, ["version", "mine", "theirs", "peer_device", "seen_at"]) && natural(x.version, 1e9) && typeof x.mine === "string" && HEX64.test(x.mine) && typeof x.theirs === "string" && HEX64.test(x.theirs) && x.mine !== x.theirs && deviceIdOk(x.peer_device) && isoOk(x.seen_at);
+}
+
+// ─── 电脑上报的计数（律所电脑 → 控制面；不含事项编号、名称与内容） ───
+
+/**
+ * 每台电脑每天报一次：本人的个人事项有几个、有没有配置共享文件夹同步、见过几台目录里没有的电脑。
+ * 控制面只把个人事项合成全所一个数给律所看，不显示到人。
+ */
+export interface DeviceCounts {
+  personal_matters: number;
+  shared_folder_sync: boolean;
+  unlisted_devices: number;
+}
+export function isDeviceCounts(x: unknown): x is DeviceCounts {
+  return isObj(x) && onlyKeys(x, ["personal_matters", "shared_folder_sync", "unlisted_devices"]) && natural(x.personal_matters, 1_000_000) && typeof x.shared_folder_sync === "boolean" && natural(x.unlisted_devices, 100_000);
+}
+
+// ─── 删除本机密钥包裹的指令（信封 `kwl-key-wipe`；控制面 → 已停用或已移出成员的电脑） ───
+
+/**
+ * 成员被团队停用或移出后，他的电脑下次联网时取到：删掉本机存的**团队事项**密钥包裹（个人事项不动）。合作式：不联网就删不了。
+ * wipe = null：没有要删的（含重新启用后撤回）。只对信封里写明的那台电脑有效，5 分钟内有效，防止把旧指令拿来重放。
+ */
+export interface KeyWipeBody {
+  tid: string;
+  device_id: string;
+  uid: string;
+  issued_at: string;
+  wipe: { id: string; scope: "team_matters"; reason: "disabled" | "removed" | "left"; since: string } | null;
+}
+export const KEY_WIPE_TTL_MS = 5 * 60_000;
+export function keyWipeProblem(x: unknown, o: { tid: string; deviceId: string; now: number; skewMs?: number }): string | null {
+  if (!isObj(x) || x.tid !== o.tid || x.device_id !== o.deviceId || !uidOk(x.uid) || !isoOk(x.issued_at)) return "key_wipe_malformed";
+  const age = o.now - Date.parse(x.issued_at);
+  if (age > KEY_WIPE_TTL_MS || age < -(o.skewMs ?? KEY_WIPE_TTL_MS)) return "key_wipe_stale";
+  if (x.wipe === null) return null;
+  const w = x.wipe;
+  return isObj(w) && typeof w.id === "string" && /^kwp_[A-Za-z0-9_-]{16}$/.test(w.id) && w.scope === "team_matters" && ["disabled", "removed", "left"].includes(w.reason as string) && isoOk(w.since) ? null : "key_wipe_malformed";
+}
+
+// ─── 系统失败的用量返还（律所电脑 → 控制面，R-40） ───
+
+export const REFUND_REASONS = ["upstream_failed", "timed_out", "app_crashed", "other_system"] as const;
+export interface RefundRequest {
+  refund_id: string;
+  at: string;
+  reason: (typeof REFUND_REASONS)[number];
+  /** 这个任务发出过的请求编号（出站闸门给每次调用的编号），按先后。 */
+  request_ids: string[];
+}
+export function isRefundRequest(x: unknown): x is RefundRequest {
+  return (
+    isObj(x) && onlyKeys(x, ["refund_id", "at", "reason", "request_ids"]) && typeof x.refund_id === "string" && /^rfd_[0-9a-f]{32}$/.test(x.refund_id) && isoOk(x.at) && (REFUND_REASONS as readonly unknown[]).includes(x.reason) &&
+    Array.isArray(x.request_ids) && x.request_ids.length >= 1 && x.request_ids.length <= 500 && x.request_ids.every((r) => typeof r === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(r)) && new Set(x.request_ids).size === x.request_ids.length
+  );
 }
 
 // ─── 恢复份额的使用（律所电脑 → 控制面） ───

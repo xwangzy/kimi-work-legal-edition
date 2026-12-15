@@ -108,6 +108,7 @@ export interface GatewayOptions {
   budgets?: Map<string, number>;
   /** 额度来源（控制面额度账本租约 LeaseQuota）；给出即不用 budgets。 */
   quota?: QuotaSource;
+  /** 每个律所同时在做的模型请求数（缺省 DEFAULT_TENANT_CONCURRENCY）；超过的排队 queueTimeoutMs，仍没轮到回 429 tenant_queue_timeout，客户端按限流退避重试。 */
   tenantConcurrency?: number;
   queueTimeoutMs?: number;
   /**
@@ -150,6 +151,9 @@ class GwError extends Error {
     this.headers = headers;
   }
 }
+
+/** R-15：同类文书一次最多 5 份同时起草，缺省留出两批的余量。 */
+export const DEFAULT_TENANT_CONCURRENCY = 10;
 
 class TenantGate {
   private active = 0;
@@ -260,7 +264,7 @@ export function createLegalGateway(o: GatewayOptions): Server & { metrics(): Gat
   const gateFor = (tid: string) => {
     let g = gates.get(tid);
     if (!g) {
-      g = new TenantGate(o.tenantConcurrency ?? 4);
+      g = new TenantGate(o.tenantConcurrency ?? DEFAULT_TENANT_CONCURRENCY);
       gates.set(tid, g);
     }
     return g;

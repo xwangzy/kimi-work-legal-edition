@@ -4,15 +4,15 @@
  * 接口：GET /v1/firm/usage/summary?days=；GET /v1/firm/usage/records?from&to&aid&alias&cursor；/records.csv 同参数（契约 §3.3）。
  */
 import * as api from "../api.js";
-import { billingBadges, ctx, outcomeBadge, pageHead, sourceBadge } from "../domain.js";
-import { bjDay, bjMonth, btn, clear, dataTable, emptyBlock, errorBlock, field, fmt, h, hbars, icon, load, monthShift, loadingBlock, mono, panel, readForm, segmented, stat, tabBar, toast, trendChart } from "../ui.js";
+import { billingBadges, ctx, go, outcomeBadge, pageHead, sourceBadge } from "../domain.js";
+import { bjDay, bjMonth, btn, clear, confirmAction, dataTable, emptyBlock, errorBlock, field, fmt, h, hbars, icon, load, monthShift, loadingBlock, mono, panel, readForm, segmented, settingRow, stat, stateCell, tabBar, toast, trendChart } from "../ui.js";
 
 const st = { view: "summary", days: 30, from: `${bjDay().slice(0, 7)}-01`, to: bjDay(), aid: "", alias: "", members: [], models: [] };
 const tokensOf = (r) => (Number(r.tokens_in) || 0) + (Number(r.tokens_out) || 0);
 
 export function render(page, r) {
   // 视图跟着地址走：点侧栏“用量”（不带 ?view）总是回到汇总，刷新页面也停在同一视图
-  st.view = r.params.view === "records" ? "records" : "summary";
+  st.view = r.params.view === "records" ? "records" : r.params.view === "allocation" && r.section === "firm" ? "allocation" : "summary";
   const tabs = h("div");
   const box = h("div", { class: "stack" });
   // 第 72 批（D-306 第 5 条）：个人用户在“我的 · 用量”看同一页（#/me/usage）；团队管理员在“本所 · 用量”
@@ -20,12 +20,13 @@ export function render(page, r) {
   st.sec = sec;
   page.append(pageHead(sec === "me" ? "用量" : "团队用量", "逐请求只记用量，不含任何内容"), tabs, box);
   const draw = () => {
-    clear(tabs, tabBar([{ id: "summary", label: "汇总" }, { id: "records", label: "逐请求明细" }], st.view, (id) => {
-      const want = id === "records" ? `#/${sec}/usage?view=records` : `#/${sec}/usage`;
+    clear(tabs, tabBar([{ id: "summary", label: "汇总" }, { id: "records", label: "逐请求明细" }, ...(sec === "firm" ? [{ id: "allocation", label: "额度分配" }] : [])], st.view, (id) => {
+      const want = id !== "summary" ? `#/${sec}/usage?view=${id}` : `#/${sec}/usage`;
       if (location.hash === want) return;
       location.hash = want;
     }));
     if (st.view === "summary") summary(box);
+    else if (st.view === "allocation") allocation(box);
     else records(box);
   };
   draw();
@@ -192,4 +193,77 @@ function records(box) {
     fetchPage(false);
   });
   fetchPage(false);
+}
+
+/**
+ * V55 第 8 项与 D5：每人的上限与已用、成员之间临时调拨、用到 100% 停不停。百分比都以“一个席位的额度”为 100%。
+ * 接口：GET /v1/firm/quota/allocation；POST /v1/firm/quota/transfers[/{id}/revoke]；PUT /v1/firm/cap。
+ */
+function allocation(box) {
+  const reload = () => load(box, () => Promise.all([api.get("/v1/firm/quota/allocation"), api.get("/v1/firm/overview")]), ([d, o]) => draw(d, o), "正在读取额度分配…");
+  const admin = ctx.firmRole === "admin";
+  const pct = (v) => (v === null || v === undefined ? "不设" : `${fmt.num(v, 1)}%`);
+  const draw = (d, o) => {
+    const ms = d.members ?? [];
+    const cap = o.quota?.cap_pct ?? o.quota?.monthly_cap_pct ?? null;
+    const move = async (to) => {
+      // 没设上限的人不受个人额度限制，调给他没有意义
+      const from = ms.filter((m) => m.aid !== to.aid && m.limit_pct !== null).sort((a, b) => b.limit_pct - b.used_pct - (a.limit_pct - a.used_pct));
+      if (!from.length) return void toast("没有可以调出的成员：要先有设了上限的成员", "error");
+      const v = await confirmAction({
+        title: `调额度给${to.name}`,
+        fields: [
+          { name: "from_aid", label: "从谁那里调", type: "select", options: from.map((m) => [m.aid, `${m.name}（还剩 ${pct(Math.max(0, m.limit_pct - m.used_pct))}）`]), value: from[0].aid },
+          { name: "pct", label: "调多少（% 的每席额度）", type: "number", min: 5, max: 1000, step: 5, value: 20, required: true },
+        ],
+        consequences: ["立刻生效，只在本期有效，下一期自动恢复；", "两个人都会收到通知；还没用掉的随时可以撤销。"],
+        confirmLabel: "调拨",
+        run: (x) => api.post("/v1/firm/quota/transfers", { from_aid: x.from_aid, to_aid: to.aid, pct: x.pct }),
+      });
+      if (v) (toast("已调拨"), reload());
+    };
+    const revoke = async (t) => {
+      const v = await confirmAction({ title: "撤销这笔调拨", lead: h("p", {}, `${t.from_name}调给${t.to_name} ${t.pct}%`), consequences: ["立刻生效；对方已经用掉的不收回，但之后可能马上到上限。"], confirmLabel: "撤销", run: () => api.post(`/v1/firm/quota/transfers/${api.seg(t.id)}/revoke`) });
+      if (v) (toast("已撤销"), reload());
+    };
+    const setStop = async (stop) => {
+      if (stop === (cap === 100)) return;
+      const v = await confirmAction({
+        title: stop ? "用到 100% 就停" : "用完继续用，到期结算",
+        consequences: [stop ? "全团队用完本期额度后暂停调用 AI，下一期自动恢复；" : "全团队用完本期额度后照常能用，超出的部分按合同单价结算；", "立刻生效。"],
+        confirmLabel: "保存",
+        run: () => api.put("/v1/firm/cap", { monthly_cap_pct: stop ? 100 : null }),
+      });
+      if (v) toast("已保存");
+      reload();
+    };
+    clear(
+      box,
+      d.overage
+        ? panel("额度用完后", h("div", { class: "settings wide-desc" }, d.overage === "stop" ? settingRow("用到 100% 就停", "按合同约定，全团队用完本期额度后暂停调用 AI。") : settingRow("全团队用完本期额度后", cap !== null && cap !== 100 ? `现在设了 ${cap}% 的月度上限，到上限就停；在“团队概览”里改。` : "合同约定超出后可以继续用，按份结算。也可以设成用到 100% 就停。", cap !== null && cap !== 100 ? btn("去团队概览", () => go("firm/overview"), { size: "sm" }) : segmented([{ id: "go", label: "继续用" }, { id: "stop", label: "到 100% 就停" }], cap === 100 ? "stop" : "go", (v) => (admin ? setStop(v === "stop") : toast("只有团队管理员能改", "error")), "额度用完后"))))
+        : null,
+      panel(
+        "每人额度",
+        dataTable({
+          rows: ms,
+          state: { sort: "used_pct", asc: false },
+          stickyFirst: true,
+          empty: "还没有成员",
+          columns: [
+            { key: "name", label: "成员", render: (m) => h("b", {}, m.name) },
+            { key: "used_pct", label: "本期已用", num: true, render: (m) => (m.used_pct === 0 && m.used_ratio > 0 ? "<0.1%" : pct(m.used_pct)) },
+            { key: "limit_pct", label: "上限", num: true, value: (m) => m.limit_pct ?? Infinity, render: (m) => h("span", { title: m.own_limit ? "单独设置的上限" : d.default_multiple ? `合同约定：每席额度的 ${d.default_multiple} 倍` : undefined }, pct(m.limit_pct)) },
+            { key: "transfer_pct", label: "调入 / 调出", num: true, render: (m) => (m.transfer_pct ? `${m.transfer_pct > 0 ? "+" : ""}${fmt.num(m.transfer_pct, 1)}%` : "—") },
+            { key: "hit_days", label: "到上限的日子", value: (m) => m.hit_days.length, render: (m) => (m.hit_days.length ? h("div", { class: "cell-2" }, stateCell(`${m.hit_days.length} 天`, "warn"), h("small", {}, m.hit_days.map((x) => x.slice(5)).join("、"))) : h("span", { class: "muted" }, "没有")) },
+            { key: "_act", label: "", sortable: false, class: "act", render: (m) => (admin && m.limit_pct !== null ? btn("调给他…", () => move(m), { size: "sm" }) : null) },
+          ],
+        }),
+        { flush: true, sub: "100% = 一个席位一期的额度；单独改上限在“成员”里" },
+      ),
+      (d.transfers ?? []).length
+        ? panel("本期调拨", dataTable({ rows: d.transfers, empty: "", columns: [{ key: "at", label: "时间", render: (t) => fmt.full(t.at) }, { key: "from_name", label: "从" }, { key: "to_name", label: "到" }, { key: "pct", label: "多少", num: true, render: (t) => `${t.pct}%` }, { key: "by_name", label: "操作人" }, { key: "_act", label: "", sortable: false, class: "act", render: (t) => (t.revoked_at ? h("small", { class: "muted" }, `${t.revoked_by_name}已撤销`) : admin ? btn("撤销…", () => revoke(t), { size: "sm" }) : null) }] }), { flush: true })
+        : null,
+    );
+  };
+  reload();
 }

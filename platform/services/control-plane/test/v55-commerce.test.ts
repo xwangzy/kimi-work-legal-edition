@@ -1,0 +1,277 @@
+/**
+ * V55 D5（合同、结算单、失败返还）与第 8 项的额度调拨、看板、操作记录：真实控制面、真实会话与设备签名；价格、客户与成员全部虚构。
+ */
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { err, world, type Team } from "./v55-world.ts";
+import { devStaffOf } from "./staff-fixture.ts";
+import { dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
+import { dayOf, type UsageRow } from "../src/usage-ledger.ts";
+
+const memStore = () => ({ data: null as string | null, load() { return this.data; }, save(j: string) { this.data = j; } });
+const store = memStore();
+let x: Awaited<ReturnType<typeof world>>;
+let A: Team;
+let B: Team;
+const S: Record<string, string> = {};
+const TERMS = { no: "HT-演示-001", signed_on: null, seats: 10, seat_price_year_cny: 1200, next_year_seat_price_cny: null, settle: "quarter", overage: "settle", overage_per_10pct_cny: 7, member_multiple: 3, upstream_threshold_pct: 10, note: null };
+const day = (n = 0) => dayOf(x.now() + n * 86_400_000);
+const T = (t: Team) => `/v1/ops/tenants/${t.tid}`;
+let seq = 0;
+/** 往用量账本里记一次调用（网关回报之后的样子）。 */
+const use = (t: Team, uid: string, tokens: number, o: Partial<UsageRow> = {}): UsageRow => {
+  const at = o.at ?? new Date(x.now()).toISOString();
+  const r: UsageRow = { v: 1, request_id: `req_${++seq}`, client_request_id: `crq_${seq}`, upstream_request_id: null, at, started_at: null, day: dayOf(Date.parse(at)), tid: t.tid, aid: null, uid, sid: null, dev: null, alias: "legal/k3", provider: "p", upstream_model: "m", stream: false, qa: false, anon: "anon_0123456789abcdef", status: 200, outcome: "ok", usage: { input: tokens, output: 0, cached: 0 }, usage_source: "upstream", unit: "tokens", charge: tokens, value_micro: 0, cost_micro: 0, price_version: 1, latency_ms: 1, attempts: [], finish_reason: "stop", ...o } as UsageRow;
+  x.usageBook.append([r]);
+  return r;
+};
+const refund = (ids: string[], o: Record<string, unknown> = {}) => ({ refund_id: `rfd_${randomBytes(16).toString("hex")}`, at: new Date(x.now()).toISOString(), reason: "upstream_failed", request_ids: ids, ...o });
+
+before(async () => {
+  x = await world({ stateStore: store as never, devStaff: devStaffOf({ op_9001: ["sysadmin"], op_9004: ["viewer"], op_9005: ["finance"] }) });
+  A = await x.team("甲律师事务所", [["p", "林合伙", "partner"], ["l", "陈律师", "lawyer"], ["m", "王律师", "lawyer"]]);
+  B = await x.team("乙律师事务所", [["l", "赵律师", "lawyer"]]);
+  S.ops = await x.staff("op_9001");
+  S.admin = await x.web(A.admin.email);
+  S.partner = await x.web(A.m.p!.email);
+  S.lawyer = await x.web(A.m.l!.email);
+  S.badmin = await x.web(B.admin.email);
+  for (const t of [A, B]) assert.equal((await x.as(S.ops!, "POST", `${T(t)}/plan`, { plan: "standard", seats: 10 })).status, 200);
+});
+after(async () => x.stop());
+
+const C = (o: Partial<ContractRecord> = {}): ContractRecord => ({ ...(validateTerms({ ...TERMS, start: "2026-01-01", end: "2027-12-31" }) as ContractRecord), id: "ctr_1", created_at: "", created_by: "", updated_at: "", updated_by: "", bases: [{ from: "2026-01-01T00:00:00Z", model: "m", index: 1000, price_version: 1, at: "", by: "", note: null }], seat_adds: [], ...o });
+const U = (month: string, pct: number, boost = 0): MonthUse => ({ month, used: pct * 1000, total: 100_000 + boost * 1000, seat_units: 10_000, boost_pct: boost, seats: 10 });
+
+test("规则：条款校验；季度内互抵、净超出向上取整；加购另列；合同约定停用的不出超出费", () => {
+  for (const bad of [{ seats: 2 }, { seat_price_year_cny: 0 }, { seat_price_year_cny: 1.234 }, { end: "2025-01-01" }, { start: "2026-02-30" }, { overage_per_10pct_cny: null }, { settle: "week" }, { hack: 1 }, { end: "2040-01-01" }])
+    assert.throws(() => validateTerms({ ...TERMS, start: "2026-01-01", end: "2026-12-31", ...bad }), JSON.stringify(bad));
+  const c = C();
+  assert.deepEqual(settleGroups(c, () => true).slice(0, 2), [["2026-01", "2026-02", "2026-03"], ["2026-04", "2026-05", "2026-06"]]);
+  // 一份 = 一席一月额度的 10% = 1,000：1 月超 20,000（20 份），2 月剩 15,500（抵 15.5 份），3 月持平 → 4.5 份，取 5 份
+  const o = overageOf(c, [U("2026-01", 120), U("2026-02", 84.5), U("2026-03", 100)]);
+  assert.deepEqual([o.net_packs, o.amount_cny], [5, 35]);
+  assert.equal(overageOf(c, [U("2026-01", 60), U("2026-02", 70), U("2026-03", 100)]).amount_cny, 0);
+  const boosted = overageOf(c, [U("2026-01", 120, 20)]);
+  assert.deepEqual(boosted.lines.map((l) => [l.qty, l.amount_cny]), [[20, 140]], "加购 20% × 10 席 = 20 份，额度同步变大、没有超出");
+  assert.equal(overageOf({ ...c, overage: "stop" }, [U("2026-01", 120)]).amount_cny, 0);
+  assert.deepEqual(suggestSeats([U("2026-01", 140), U("2026-02", 150)]), { months: ["2026-01", "2026-02"], seats: 4 });
+  assert.equal(suggestSeats([U("2026-01", 140), U("2026-02", 129)]), null);
+});
+
+test("规则：席位年费、加席位补差、用量结算各出一份；出过的不再列；作废后能重出；金额不一致不能登记收款", () => {
+  const b = { ...emptyBilling(), contracts: [C({ seats: 12, seat_adds: [{ id: "a1", on: "2026-07-02", from: 10, to: 12, by: "x" }] })] };
+  const due = dueItems(b, "2026-07-05", (m) => U(m, 101));
+  assert.deepEqual(due.map((d) => [d.kind, d.amount_cny]), [["overage", 21], ["overage", 21], ["seats", 12000], ["seat_add", 1203.29]]);
+  const s = issueStatement(b, due[0]!, "op", "2026-07-05T00:00:00Z");
+  assert.ok(!dueItems(b, "2026-07-05", (m) => U(m, 101)).some((d) => d.key === s.key));
+  assert.throws(() => statementAct(b, s.id, "payment", { on: "2026-07-05", amount_cny: 20 }, "op", "", "2026-07-05"), /不一致/);
+  assert.throws(() => statementAct(b, s.id, "invoice", { no: "1", on: "2026-07-06" }, "op", "", "2026-07-05"), /不能晚于今天/);
+  statementAct(b, s.id, "void", { reason: "录错" }, "op", "2026-07-05T00:00:00Z", "2026-07-05");
+  assert.equal(statementStatus(s), "void");
+  assert.ok(dueItems(b, "2026-07-05", (m) => U(m, 101)).some((d) => d.key === s.key), "作废的可以重出");
+});
+
+test("规则：上游调价——金额套餐没到调整日由我方补足、只补不减；超过约定比例才算；换基准后系数回到 1", () => {
+  const c = C();
+  const t = Date.parse("2026-06-01T00:00:00Z");
+  assert.equal(upstreamFactor(c, "cny", 1300, t), 1.3);
+  assert.equal(upstreamFactor(c, "cny", 800, t), 1, "降价不减额度");
+  assert.deepEqual([upstreamChange(c, 1100, t).over, upstreamChange(c, 1101, t).over, upstreamChange(c, 800, t).pct], [false, true, -20]);
+  c.bases.push({ ...c.bases[0]!, from: "2026-07-01T00:00:00Z", index: 1300 });
+  assert.equal(upstreamFactor(c, "cny", 1300, Date.parse("2026-07-02T00:00:00Z")), 1);
+  assert.equal(Math.round(upstreamFactor(c, "tokens", 1300, Date.parse("2026-07-02T00:00:00Z")) * 1000) / 1000, 0.769);
+  assert.equal(upstreamFactor(c, "cny", null, t), 1, "价目不全不动");
+});
+
+test("没有合同的团队：额度、账单与以前一样；合同接口写明没有合同", async () => {
+  const b = await x.as(S.badmin!, "GET", "/v1/firm/billing");
+  assert.equal(b.status, 200, b.text);
+  assert.ok(!("contract" in b.json) && "value_cny" in b.json);
+  const c = await x.as(S.badmin!, "GET", "/v1/firm/contract");
+  assert.deepEqual([c.status, c.json.contract, c.json.statements, c.json.refunds], [200, null, [], []]);
+});
+
+test("合同：运营录入 → 席位费与上季用量各出一份 → 开票、收款；律所看得到金额与明细、看不到成本；两边都有审计", async () => {
+  const put = await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "new", terms: { ...TERMS, start: day(-130), end: day(300) } });
+  assert.equal(put.status, 200, put.text);
+  assert.equal(put.json.contract.seats, 10);
+  // 第一个结算季里超出：每席额度 5,000 万 × 10 席 = 5 亿；那个月用了 6 亿
+  const m0 = day(-130).slice(0, 7);
+  use(A, A.m.l!.uid, 600_000_000, { at: `${m0}-28T04:00:00.000Z` });
+  const v = (await x.as(S.ops!, "GET", `${T(A)}/contract`)).json;
+  const kinds = v.due.map((d: any) => d.kind);
+  assert.ok(kinds.includes("seats") && kinds.includes("overage"), JSON.stringify(kinds));
+  const seats = v.due.find((d: any) => d.kind === "seats");
+  assert.equal(seats.lines[0].qty, 10);
+  const st = await x.as(S.ops!, "POST", `${T(A)}/statements`, { ref: seats.ref });
+  assert.equal(st.status, 200, st.text);
+  const id = st.json.statement.id;
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(A)}/statements`, { ref: seats.ref })), [409, "statement_not_due"], "重放：同一份不能出两次");
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(B)}/statements/${id}/invoice`, { no: "1", on: day() })), [404, "statement_unknown"], "拿别家的结算单编号不行");
+  assert.equal((await x.as(S.ops!, "POST", `${T(A)}/statements/${id}/invoice`, { no: "00000001", on: day() })).status, 200);
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(A)}/statements/${id}/invoice`, { no: "00000002", on: day() })), [409, "statement_invoiced"]);
+  const pay = await x.as(S.ops!, "POST", `${T(A)}/statements/${id}/payment`, { amount_cny: st.json.statement.amount_cny, on: day() });
+  assert.equal(pay.json.statement.status, "paid", pay.text);
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(A)}/statements/${id}/void`, { reason: "x" })), [409, "statement_paid"]);
+  // 已出过单：起日与单价不能再改；加席位出补差
+  assert.deepEqual(err(await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "update", id: put.json.contract.id, terms: { seat_price_year_cny: 1 } })), [409, "contract_billed"]);
+  const more = await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "update", id: put.json.contract.id, terms: { seats: 12 } });
+  assert.ok(more.json.due.some((d: any) => d.kind === "seat_add" && d.lines[0].qty === 2), more.text);
+  const firm = (await x.as(S.admin!, "GET", "/v1/firm/contract")).json;
+  assert.equal(firm.statements[0].status, "paid");
+  assert.doesNotMatch(JSON.stringify(firm), /cost|issued_by|index|price_version|value_micro/);
+  const bill = (await x.as(S.admin!, "GET", "/v1/firm/billing")).json;
+  assert.deepEqual([bill.contract, bill.value_cny, "est_cost_cny" in bill], ["HT-演示-001", null, false]);
+  const acts = x.audit(A.tid).map((r) => r.action);
+  for (const a of ["contract.put", "statement.issue", "statement.invoice", "statement.payment"]) assert.ok(acts.includes(a), a);
+  assert.ok((await x.notices(A.admin)).some((n) => n.kind === "billing"), "管理员收到新结算单的通知");
+});
+
+test("明细导出：有超出的结算单含各月、按成员、按匿名事项；Excel 与 CSV 都能下；作废的律所下不到", async () => {
+  const v = (await x.as(S.ops!, "GET", `${T(A)}/contract`)).json;
+  const st = await x.as(S.ops!, "POST", `${T(A)}/statements`, { ref: v.due.find((d: any) => d.kind === "overage").ref });
+  assert.equal(st.status, 200, st.text);
+  assert.ok(st.json.statement.months.length >= 1);
+  const id = st.json.statement.id;
+  const c = await x.as(S.partner!, "GET", `/v1/firm/statements/${id}/export?format=csv`);
+  assert.equal(c.status, 200, c.text);
+  for (const w of ["按成员", "陈律师", "anon_0123456789abcdef", "各月用量"]) assert.ok(c.text.includes(w), w);
+  const xl = await x.as(S.partner!, "GET", `/v1/firm/statements/${id}/export`);
+  assert.match(xl.headers.get("content-type")!, /spreadsheetml/);
+  assert.deepEqual(err(await x.as(S.lawyer!, "GET", `/v1/firm/statements/${id}/export`)).slice(0, 1), [403], "普通律师不能下");
+  assert.deepEqual(err(await x.as(S.badmin!, "GET", `/v1/firm/statements/${id}/export`)), [404, "statement_unknown"], "别家下不到");
+  assert.equal((await x.as(S.ops!, "POST", `${T(A)}/statements/${id}/void`, { reason: "重新核对" })).status, 200);
+  assert.deepEqual(err(await x.as(S.partner!, "GET", `/v1/firm/statements/${id}/export`)), [404, "statement_unknown"]);
+  const all = await x.as(S.ops!, "GET", "/v1/ops/statements.csv");
+  assert.match(all.text, /HT-演示-001/);
+  assert.equal((await x.as(S.ops!, "GET", "/v1/ops/contracts")).json.rows.find((r: any) => r.tid === A.tid).contract.no, "HT-演示-001");
+});
+
+test("越权：律所会话、只读的平台人员都不能录合同、出单；个人工作室不能录；没复核的运营会话被要求复核", async () => {
+  assert.ok((await x.as(S.admin!, "PUT", `${T(A)}/contract`, { mode: "new", terms: TERMS })).status >= 401);
+  assert.ok((await x.as(S.admin!, "GET", `${T(A)}/contract`)).status >= 401);
+  const solo = await x.solo("孙律师", "孙律师工作室");
+  assert.deepEqual(err(await x.as(S.ops!, "PUT", `${T({ tid: solo.tid } as Team)}/contract`, { mode: "new", terms: { ...TERMS, no: "HT-演示-009", start: day(), end: day(100) } })), [409, "contract_team_only"]);
+  assert.deepEqual(err(await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "new", terms: { ...TERMS, no: "HT-演示-002", start: day(), end: day(90) } })), [409, "contract_overlap"]);
+  const viewer = await x.staff("op_9004");
+  assert.equal((await x.as(viewer, "GET", `${T(A)}/contract`)).status, 200);
+  assert.equal((await x.as(viewer, "PUT", `${T(A)}/contract`, { mode: "renew", terms: TERMS })).status, 403);
+  assert.equal((await x.as(viewer, "POST", `${T(A)}/statements`, { ref: "x" })).status, 403);
+  const fin = await x.staff("op_9005");
+  assert.equal((await x.as(fin, "POST", `${T(A)}/statements`, { ref: "x" })).status, 409, "财务能出单（这份不存在）");
+  x.w.skew += 20 * 60_000;
+  assert.deepEqual(err(await x.as(fin, "POST", `${T(A)}/statements`, { ref: "x" })), [401, "reauth_required"], "复核过期");
+  S.ops = await x.staff("op_9001");
+  S.admin = await x.web(A.admin.email);
+});
+
+test("失败返还：云端按自己的账本核对；成功完成的转人工；重报幂等；别人的、别家的、返还过的都不认", async () => {
+  const l = A.m.l!;
+  const ok1 = use(A, l.uid, 1000);
+  const bad1 = use(A, l.uid, 500, { outcome: "upstream_error", status: 502 });
+  const ask = refund([ok1.client_request_id!, bad1.client_request_id!]);
+  const r = await l.dev.call("POST", "/v1/usage/refunds", ask);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.refund.status, "done");
+  assert.equal((await l.dev.call("POST", "/v1/usage/refunds", ask)).json.duplicate, true);
+  assert.deepEqual(err(await l.dev.call("POST", "/v1/usage/refunds", refund([ok1.request_id]))), [409, "refund_nothing"], "换个编号重报：返还过的不再返还");
+  assert.deepEqual(err(await A.m.m!.dev.call("POST", "/v1/usage/refunds", refund([bad1.request_id]))), [404, "refund_rows_unknown"], "不能替别人报");
+  assert.deepEqual(err(await B.m.l!.dev.call("POST", "/v1/usage/refunds", refund([bad1.request_id]))), [404, "refund_rows_unknown"], "别家报不到");
+  const fine = use(A, l.uid, 2000);
+  const p = await l.dev.call("POST", "/v1/usage/refunds", refund([fine.request_id]));
+  assert.equal(p.json.refund.status, "pending", "账本里最后一次是成功的：不自动返还");
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(B)}/refunds/${p.json.refund.id}/approve`, {})), [404, "refund_unknown"]);
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(A)}/refunds/${p.json.refund.id}/reject`, {})), [400, "reason_required"]);
+  assert.equal((await x.as(S.ops!, "POST", `${T(A)}/refunds/${p.json.refund.id}/approve`, {})).status, 200);
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(A)}/refunds/${p.json.refund.id}/approve`, {})), [409, "refund_closed"], "重放不再返一次");
+  // 超过每席额度 10% 的大额：即使看得到失败，也转人工
+  const big = use(A, l.uid, 6_000_000, { outcome: "timeout", status: 504 });
+  assert.equal((await l.dev.call("POST", "/v1/usage/refunds", refund([big.request_id]))).json.refund.why, "auto_limit");
+  assert.ok((await l.dev.call("GET", "/v1/usage/refunds")).json.refunds.length === 3);
+  const firm = (await x.as(S.partner!, "GET", "/v1/firm/contract")).json;
+  assert.equal(firm.refunds.length, 3, "团队能查到返还");
+});
+
+test("额度调拨：两边上限即时变化、可撤销、双方收到通知、有审计；越权、跨租户、调给自己、调过头、重放撤销都拒绝", async () => {
+  const al = async () => (await x.as(S.partner!, "GET", "/v1/firm/quota/allocation")).json;
+  const row = async (aid: string) => (await al()).members.find((m: any) => m.aid === aid);
+  const [l, m] = [A.m.l!, A.m.m!];
+  assert.equal((await row(m.aid)).limit_pct, 300, "合同约定的缺省上限：每席额度的 3 倍");
+  const body = { from_aid: l.aid, to_aid: m.aid, pct: 50 };
+  assert.deepEqual(err(await x.as(S.partner!, "POST", "/v1/firm/quota/transfers", body)), [403, "firm_role_required"]);
+  assert.ok((await x.as(S.lawyer!, "GET", "/v1/firm/quota/allocation")).status === 403);
+  assert.deepEqual(err(await x.as(S.admin!, "POST", "/v1/firm/quota/transfers", { ...body, to_aid: B.m.l!.aid })).slice(0, 1), [404], "不能调给别家的人");
+  assert.deepEqual(err(await x.as(S.admin!, "POST", "/v1/firm/quota/transfers", { ...body, to_aid: l.aid })), [400, "transfer_self"]);
+  assert.deepEqual(err(await x.as(S.admin!, "POST", "/v1/firm/quota/transfers", { ...body, pct: 900 })), [409, "transfer_not_enough"]);
+  const r = await x.as(S.admin!, "POST", "/v1/firm/quota/transfers", body);
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([(await row(l.aid)).limit_pct, (await row(m.aid)).limit_pct], [250, 350]);
+  assert.ok((await x.notices(m)).some((n) => n.kind === "quota" && /陈律师调给王律师/.test(n.title)));
+  assert.deepEqual(err(await x.as(S.badmin!, "POST", `/v1/firm/quota/transfers/${r.json.transfer.id}/revoke`, {})), [404, "transfer_unknown"]);
+  assert.equal((await x.as(S.admin!, "POST", `/v1/firm/quota/transfers/${r.json.transfer.id}/revoke`, {})).status, 200);
+  assert.deepEqual(err(await x.as(S.admin!, "POST", `/v1/firm/quota/transfers/${r.json.transfer.id}/revoke`, {})), [409, "transfer_revoked"]);
+  assert.equal((await row(m.aid)).limit_pct, 300);
+  const acts = x.audit(A.tid).map((r2) => r2.action);
+  assert.ok(acts.includes("quota.transfer") && acts.includes("quota.transfer_revoke"));
+});
+
+test("看板：只有全所合计；没有电脑报过时给 null 不给 0；普通律师、风控看不到；别家的数不混进来", async () => {
+  const d = (await x.as(S.partner!, "GET", "/v1/firm/dashboard")).json;
+  assert.equal(d.totals, null);
+  assert.equal(d.members.active, 4);
+  // 两台电脑各报几次；别家也报，不混进来
+  const at = new Date(x.now() - 60_000).toISOString();
+  const evs = (n: number) => [
+    ...Array.from({ length: n }, () => ({ id: randomBytes(16).toString("base64url"), type: "task.started", at, matter_first: false })),
+    { id: randomBytes(16).toString("base64url"), type: "deliverable.approved", at },
+  ];
+  for (const [t, dev, n] of [[A, A.m.l!.dev, 2], [A, A.m.m!.dev, 1], [B, B.m.l!.dev, 5]] as const) {
+    const r = await dev.call("POST", "/v1/devices/activity", { tid: t.tid, events: evs(n) });
+    assert.equal(r.status, 200, r.text);
+  }
+  const d2 = (await x.as(S.partner!, "GET", "/v1/firm/dashboard")).json;
+  assert.deepEqual([d2.totals.started, d2.totals.approved], [3, 2]);
+  assert.equal(d2.weeks.at(-1).started, 3);
+  assert.doesNotMatch(JSON.stringify(d), /陈律师|usr_/, "不给到人");
+  assert.deepEqual(err(await x.as(S.lawyer!, "GET", "/v1/firm/dashboard")).slice(0, 1), [403]);
+});
+
+test("操作记录：从新到旧分页、按类筛选、写姓名不写事项名；只看得到本所的", async () => {
+  const p1 = (await x.as(S.partner!, "GET", "/v1/firm/audit/records")).json;
+  assert.ok(p1.records.length > 0 && p1.records.every((r: any, i: number, a: any[]) => !i || a[i - 1].seq > r.seq));
+  const b = (await x.as(S.partner!, "GET", "/v1/firm/audit/records?group=billing")).json;
+  assert.ok(b.records.length >= 5 && b.records.every((r: any) => /^(quota|contract|statement|refund|license|usage)\./.test(r.action)));
+  assert.ok(b.records.some((r: any) => r.who === "中软平台人员"));
+  if (p1.next) assert.ok((await x.as(S.partner!, "GET", `/v1/firm/audit/records?before=${p1.next}`)).json.records.every((r: any) => r.seq < p1.records.at(-1).seq));
+  assert.deepEqual(err(await x.as(S.lawyer!, "GET", "/v1/firm/audit/records")).slice(0, 1), [403]);
+  assert.ok(!(await x.as(S.badmin!, "GET", "/v1/firm/audit/records")).text.includes("陈律师"));
+});
+
+test("重启读回：合同、结算单、返还、调拨都在；去掉本批新增字段的旧状态照常启动、行为不变", async () => {
+  const was = (await x.as(S.ops!, "GET", `${T(A)}/contract`)).json;
+  await x.restart();
+  const ops = await x.staff("op_9001");
+  const now2 = (await x.as(ops, "GET", `${T(A)}/contract`)).json;
+  assert.deepEqual([now2.contract.no, now2.statements.length, now2.refunds.length], [was.contract.no, was.statements.length, was.refunds.length]);
+  const admin = await x.web(A.admin.email);
+  assert.equal((await x.as(admin, "GET", "/v1/firm/quota/allocation")).json.transfers.length, 1);
+  // 旧版本写下的状态：没有 billing、没有新的治理字段
+  const st = JSON.parse(store.data!);
+  const strip = (o: any): void => {
+    if (!o || typeof o !== "object") return;
+    for (const k of ["billing", "transfers", "limit_hits", "switches", "search_block", "changes", "knowledge_approvers", "device_counts", "key_wipes", "isolations", "isolation_releases", "single_confirm"]) if (k !== "billing" || (o.billing && "contracts" in o.billing)) delete o[k];
+    for (const v of Object.values(o)) strip(v);
+  };
+  strip(st);
+  store.data = JSON.stringify(st);
+  await x.restart();
+  const a2 = await x.web(A.admin.email);
+  const g = await x.as(a2, "GET", "/v1/firm/governance");
+  assert.equal(g.status, 200, g.text);
+  assert.deepEqual([g.json.changes, g.json.isolations, g.json.search_blocked], [[], [], []]);
+  const c = await x.as(a2, "GET", "/v1/firm/contract");
+  assert.equal(c.json.contract, null);
+  assert.equal((await x.as(a2, "GET", "/v1/firm/billing")).status, 200);
+});

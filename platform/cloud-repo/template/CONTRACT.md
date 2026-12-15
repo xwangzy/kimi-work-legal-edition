@@ -36,6 +36,8 @@ V55 起（均为设备签名；`/v1/meta` 的 features 有对应能力才调）�
 /v1/join-requests/{id}/check     /v1/devices/{id}/receipt        /v1/firm-records/{office|labels}
 /v1/audit/heads                  /v1/member-removals             /v1/anon-matters/{id}/ai-block
 /v1/escrow-uses
+/v1/late-events                  /v1/directory-conflicts         /v1/firm-records/device-counts
+/v1/device/key-wipe[/done]       /v1/usage/refunds               /v1/anon-matters/{id}/search-block
 ```
 请求头只放行 `x-kwl-tenant`、`x-kwl-device`、`x-kwl-ts`、`x-kwl-nonce`、`x-kwl-sig`（设备签名，时钟偏差 5 分钟）与 `x-kwl-session`（账号会话）。请求体至多 256 KiB，应答至多 8 MiB。
 
@@ -50,12 +52,15 @@ V55 起（均为设备签名；`/v1/meta` 的 features 有对应能力才调）�
 | 账号会话 | `kws1.ses_<16>.<43 位 base64url>` | 控制面签发（只存摘要）；桌面端放 `x-kwl-session`，网页放 `Authorization: Bearer` |
 | 席位令牌 | `zst1.<载荷>.<Ed25519 签名>`，含 `aud` | 签名服务签发；网关/检索/分发离线验签（公钥 = release.json `seat_keys`） |
 | 支持/通知/中继专用凭据 | 同上，`aud` 分别为 support/notify/relay | 同上 |
-| 签名信封类型 | `kwl-quota-view`、`kwl-license`、`kwl-device-directory`、`kwl-device-revoked`、`kwl-firm-policy`、`kwl-firm-policy-current`、`kwl-firm-connector`、`kwl-firm-connectors`、`kwl-tenant-salt`、`kwl-cp-audit-page`、`kwl-firm-governance`、`kwl-audit-heads`（V55）、`kwl-invite-mac/1` | 签名服务用控制面文档签名私钥签；客户端用 release.json `control_plane_keys` 验 |
+| 签名信封类型 | `kwl-quota-view`、`kwl-license`、`kwl-device-directory`、`kwl-device-revoked`、`kwl-firm-policy`、`kwl-firm-policy-current`、`kwl-firm-connector`、`kwl-firm-connectors`、`kwl-tenant-salt`、`kwl-cp-audit-page`、`kwl-firm-governance`、`kwl-audit-heads`、`kwl-key-wipe`（V55）、`kwl-invite-mac/1` | 签名服务用控制面文档签名私钥签；客户端用 release.json `control_plane_keys` 验 |
 | 入组与批准字节格式 | `joinProofBytes`、`joinMacBytes`、`approvalMacBytes`、`firmBundleBytes`、`joinCheckCode` | `packages/firm-trust/src/onboarding.ts`，任何改动两端同时发 |
 
 **V55 用途标签**：模型请求头 `x-kwl-purpose-tag`（设备钥签名，格式与封闭清单在 `packages/firm-trust/src/purposes.ts`）。网关缺省过渡：没有标签的旧客户端照收并计数；清单外的用途 403 `purpose_not_allowed`，签名或内容对不上 403 `purpose_tag_invalid`。
 **V55 中继成员链**：`POST|GET /v1/relay/matters/{mid}/chain`。交过链的团队事项，只有链上现任且可写的成员能写（403 `not_matter_member` / `matter_role_readonly` / `matter_owner_required`）；没交过链的照旧规则（旧客户端不受影响）。删除团队事项要先有风控确认（409 `delete_confirmation_required`）。有链之后已移出的人读也拒（403 `not_reader`），离开团队的人 403 `not_matter_member`。首次交链可分批：应答 `established:false` 表示还在收，没有生效。
 **V55 服务间接口**（中继 → 控制面，服务凭据，同一地址）：`POST /v1/relay-ops/authorize`（运营动手前逐次核对，问不到不做）、`POST /v1/feed/relay-events`（删除执行后报告，落盘重试）。须先升级控制面再升级中继。
+**V55 隔离**：治理文件 `isolations` 里名单外的成员，共享中继一律 403 `matter_isolated`（服务间订阅 `isolated_matters`，不新鲜照拦）。撤销走 `POST /v1/matter-confirmations` 的 `release_isolation`，中继按成员链核提出人当过负责人。
+**V55 移出与清除**：治理文件 `erase_removed`（`{matter_id, uid, events, by, at}`）列出风控允许清除的；客户端按这次移出的 `event_id` 精确匹配，治理文件过期即不算。
+**V55 支持服务**：`GET /v1/support/packages`、`DELETE /v1/support/packages/{工单号}`（席位凭据，只认本机传的）。
 **V55 通用办公**：附件不收图片（400 `office_attachment_image`）；团队要按人开通（领租约 403 `office_not_allowed`）。
 
 ## 4. 错误体与错误码

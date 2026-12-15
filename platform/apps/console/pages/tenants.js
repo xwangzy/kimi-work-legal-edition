@@ -21,6 +21,7 @@
  * 接口：GET /v1/ops/customers、GET /v1/ops/tenants、POST /v1/ops/tenants、GET /v1/ops/tenants/{tid}（hidden、join_requests、activation_codes）、
  *       GET …/{tid}/audit、…/invites、GET /v1/ops/accounts?tid、GET /v1/ops/people、GET /v1/ops/alerts，以及各写操作（权限与复核沿用控制面 RBAC）。
  */
+import { contractPanel } from "./contracts.js";
 import * as api from "../api.js";
 import {
   accountBadge, alertList, can, canSupport, ctx, customerName, customerUseCell, daysAgoText, departedAt, deviceState, deviceTable, EDITION, editionOf, editionTag, factsOf, go, handoverCell, handoverOf, kindOf, lastUseCell, personUseBadge, personUseRank, qaOnlyTag, sinceEvents, sinceLedger, USE_DEF,
@@ -600,18 +601,25 @@ async function changePlan(t, reload, d) {
   });
   if (r) (toast("已更新套餐与席位"), reload());
 }
-async function boost(t, reload, pct) {
+/** 有合同的客户：加量按合同单价计，一份 = 一个席位一个月额度的 10%；没有合同回 null */
+const contractBoostFee = (t, bill, pct) => (bill?.contract ? (pct / 10) * (Number(t.seats) || 1) * Number(bill.boost_pack_cny ?? 0) : null);
+async function boost(t, reload, pct, bill = null) {
+  // 从列表进来时手里没有账单：先问一下有没有合同，加量费才不会写错
+  if (!bill && editionOf(t) !== "personal" && can("billing.read")) {
+    const c = (await api.get(`${api.T(t.tid)}/contract`).catch(() => null))?.contract;
+    if (c) bill = { contract: c.no, boost_pack_cny: c.overage_per_10pct_cny };
+  }
   const { plans } = await planOptions();
   const p = plans.find((x) => x.id === t.plan?.id);
   // 加量费 = 席位费 × 加量% × 套餐系数；本期可用额度 + 总额度 × 加量%（按金额计额度且有权限看金额时写出）
   const seatFee = p?.seat_price_cny ? Number(p.seat_price_cny) * (Number(t.seats) || 1) : null;
   const factor = Number(p?.boost_price_factor ?? 1) || 1;
-  const priceOf = (x) => [seatFee !== null ? `加量费 ${fmt.cny((seatFee * x * factor) / 100)}` : null, t.unit === "cny" && Number.isFinite(Number(t.total)) ? `本期额度 +${fmt.cny((Number(t.total) * x) / 100)}` : null].filter(Boolean).join(" · ") || undefined;
+  const priceOf = (x) => [contractBoostFee(t, bill, x) !== null ? `加量费 ${fmt.cny(contractBoostFee(t, bill, x))}` : seatFee !== null ? `加量费 ${fmt.cny((seatFee * x * factor) / 100)}` : null, t.unit === "cny" && Number.isFinite(Number(t.total)) ? `本期额度 +${fmt.cny((Number(t.total) * x) / 100)}` : null].filter(Boolean).join(" · ") || undefined;
   const r = await confirmAction({
     title: pct ? `加量 ${pct}%` : "加量",
-    lead: h("p", {}, `${t.name ?? t.tid} 本期已加量 ${t.boost_pct ? `+${t.boost_pct}%` : "0"}。加量按本期总额度的百分比计，${seatFee !== null ? "费用计入本期账单。" : isTrialPlan(t.plan) ? "试用期不计费。" : "套餐席位单价未设，加量费按 0 计。"}`),
+    lead: h("p", {}, `${t.name ?? t.tid} 本期已加量 ${t.boost_pct ? `+${t.boost_pct}%` : "0"}。加量按本期总额度的百分比计，${bill?.contract ? "费用按合同单价计入结算单。" : seatFee !== null ? "费用计入本期账单。" : isTrialPlan(t.plan) ? "试用期不计费。" : "套餐席位单价未设，加量费按 0 计。"}`),
     fields: pct ? [] : [{ name: "pct", label: "加量", type: "radio", options: [25, 50, 100].map((x) => [String(x), `+${x}%`, priceOf(x)]), value: "25" }],
-    consequences: [pct && priceOf(pct) ? `${priceOf(pct)}；` : "本期可用额度随之增加；", "加量费计入本期账单，下期自动失效。"],
+    consequences: [pct && priceOf(pct) ? `${priceOf(pct)}；` : "本期可用额度随之增加；", bill?.contract ? "加量费列进本结算期的结算单；加出来的额度下期自动失效。" : "加量费计入本期账单，下期自动失效。"],
     confirmLabel: "加量",
     run: (v) => api.post(`${api.T(t.tid)}/boost`, { pct: pct ?? Number(v.pct) }),
   });
@@ -1337,14 +1345,14 @@ const stat = (label, value, sub, o = {}) => h("div", { class: ["stat", o.tone &&
 /** ③ 额度与登录控制：加量、月度上限、要求账号登录（设置行：左说明、右控件） */
 function controlsPanel(t, reload, d = {}) {
   const T = api.T(t.tid);
-  const boostRow = h("div", { class: "btn-row" }, [25, 50, 100].map((p) => btn(`+${p}%`, () => boost(t, reload, p), { size: "sm", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })));
+  const boostRow = h("div", { class: "btn-row" }, [25, 50, 100].map((p) => btn(`+${p}%`, () => boost(t, reload, p, d.bill), { size: "sm", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })));
   // 带上价格：席位费 × 加量% × 套餐系数；本期额度 + 总额度 × 加量%
   planOptions().then(({ plans }) => {
     const pl = plans.find((x) => x.id === t.plan?.id);
     const seatFee = pl?.seat_price_cny ? Number(pl.seat_price_cny) * (Number(t.seats) || 1) : null;
     const factor = Number(pl?.boost_price_factor ?? 1) || 1;
-    const extra = (p) => [t.unit === "cny" && Number.isFinite(Number(t.total)) ? `额度 +${fmt.cny((Number(t.total) * p) / 100, 0)}` : null, seatFee !== null ? `费用 ${fmt.cny((seatFee * p * factor) / 100)}` : null].filter(Boolean).join(" · ");
-    clear(boostRow, [25, 50, 100].map((p) => btn(`+${p}%${extra(p) ? `（${extra(p)}）` : ""}`, () => boost(t, reload, p), { size: "sm", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })), seatFee === null ? h("span", { class: "muted small" }, isTrialPlan(t.plan) ? "试用期加量不收费" : "席位单价未设，加量费按 0 计") : null);
+    const extra = (p) => [t.unit === "cny" && Number.isFinite(Number(t.total)) ? `额度 +${fmt.cny((Number(t.total) * p) / 100, 0)}` : null, contractBoostFee(t, d.bill, p) !== null ? `费用 ${fmt.cny(contractBoostFee(t, d.bill, p))}` : seatFee !== null ? `费用 ${fmt.cny((seatFee * p * factor) / 100)}` : null].filter(Boolean).join(" · ");
+    clear(boostRow, [25, 50, 100].map((p) => btn(`+${p}%${extra(p) ? `（${extra(p)}）` : ""}`, () => boost(t, reload, p, d.bill), { size: "sm", disabled: !can("quota.manage") || t.status === "terminated", title: needs("quota.manage") })), d.bill?.contract ? h("span", { class: "muted small" }, "按合同单价，计入结算单") : seatFee === null ? h("span", { class: "muted small" }, isTrialPlan(t.plan) ? "试用期加量不收费" : "席位单价未设，加量费按 0 计") : null);
   });
   const setCap = async () => {
     const r = await confirmAction({
@@ -1586,6 +1594,8 @@ function paneSubscription(pane, d, reload) {
     pane,
     subscriptionPanel(t, d, reload),
     activationPanel(t, d, reload),
+    // V55 D5：合同、结算单、失败返还（个人版不按合同结算）
+    editionOf(t) !== "personal" && can("billing.read") ? contractPanel(t.tid, reload) : null,
     billPanel(d),
     // 已终止的客户不再发放额度：不出额度控制与终止按钮，只写一句怎么恢复
     t.status === "terminated" ? note("订阅已终止：不再发放额度，全部电脑不能再用 AI；要恢复须重新开通。") : controlsPanel(t, reload, d),
@@ -1733,6 +1743,9 @@ export const ACTION_LABEL = {
   "matter.confirm_reject": "不同意删除事项 / 解除保全",
   "matter.confirm_withdraw": "撤回删除事项 / 解除保全的申请",
   "matter.escrow_used": "用恢复份额打开了事项",
+  "matter.late_events": "后登记的电脑之前写的成员改动生效",
+  "device.directory_conflict": "报告设备目录对不上",
+  "matter.erase_allow": "允许清除被移出成员电脑上的 AI 工作文件",
   "matter.delete_executed": "事项已按确认删除",
   "firm.relay_op_request": "申请中软重置副本 / 撤销删除",
   "firm.relay_op_approve": "确认中软重置副本 / 撤销删除",
@@ -1750,6 +1763,38 @@ export const ACTION_LABEL = {
   "firm.audit_export": "导出审计记录",
   "firm.usage_export": "导出月度用量",
   "team.member_offboard": "离职停用",
+  "firm.switch": "改律所开关",
+  "isolation.set": "给事项设隔离",
+  "isolation.change": "改隔离名单",
+  "isolation.allow": "加进隔离名单",
+  "isolation.disallow": "移出隔离名单",
+  "isolation.release_request": "申请撤销隔离",
+  "isolation.release_approve": "确认撤销隔离",
+  "isolation.release_reject": "不同意撤销隔离",
+  "isolation.release_withdraw": "撤回撤销隔离的申请",
+  "deadline.single_confirm": "改关键期限的确认人数",
+  "deadline.single_allow": "关键期限改为一人确认",
+  "deadline.single_revoke": "关键期限恢复两人确认",
+  "matter.search_block": "关闭 / 恢复事项的外部检索",
+  "knowledge.approver_propose": "提名知识库批准人",
+  "knowledge.approver_must": "改批准人的“必须”权限",
+  "knowledge.approver_end": "停任知识库批准人",
+  "firm.change_approve": "确认放宽或提名",
+  "firm.change_reject": "不同意放宽或提名",
+  "firm.change_withdraw": "撤回放宽或提名",
+  "device.key_wipe_done": "已删除本机的团队事项密钥",
+  "quota.transfer": "调拨成员额度",
+  "quota.transfer_revoke": "撤销额度调拨",
+  "quota.refund_request": "申请返还失败任务的用量",
+  "refund.approve": "返还失败任务的用量",
+  "refund.reject": "不返还失败任务的用量",
+  "contract.put": "录入或修改合同",
+  "contract.upstream_adjust": "登记每席额度调整",
+  "statement.issue": "出结算单",
+  "statement.invoice": "登记开票",
+  "statement.payment": "登记收款",
+  "statement.void": "作废结算单",
+  "statement.export": "导出结算单",
 };
 const LOG_KINDS = [
   ["", "全部", () => true],

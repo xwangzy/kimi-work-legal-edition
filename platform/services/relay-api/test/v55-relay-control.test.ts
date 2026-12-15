@@ -22,6 +22,7 @@ let relay: ReturnType<typeof createRelayApi>;
 let base = "";
 let tA = "";
 let tR = "";
+let relayFeed: GatewayFeedSubscriber;
 const OPS = devOpsRoster([{ id: "op_0001", perms: ["relay.reset", "tenant.purge"] }], { issuedAt: Date.now() });
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const until = async (f: () => Promise<boolean>) => {
@@ -41,7 +42,7 @@ before(async () => {
   const feed = new GatewayFeedSubscriber({ url: `${x.base}/v1/feed/gateway`, serviceSecret: SECRET, keys: publicKeyMap(x.cp.publicKeys.envelope), minRefreshMs: 0 });
   await feed.refresh();
   // 律所策略另有用例；这里只让它放行
-  const open = Object.create(feed, { shareRelayAllowed: { value: () => true } }) as GatewayFeedSubscriber;
+  const open = (relayFeed = Object.create(feed, { shareRelayAllowed: { value: () => true } }) as GatewayFeedSubscriber);
   relay = createRelayApi({
     dir: mkdtempSync(join(tmpdir(), "kwl-v55ctl-")),
     keys: publicKeyMap(x.cp.publicKeys.seatFor("relay")),
@@ -61,9 +62,13 @@ after(async () => {
   await x.stop();
 });
 
+const tokens = new Map<string, { at: number; t: { status: number; json: any; text: string } }>();
 const call = async (m: Member, method: string, path: string, body?: unknown) => {
-  const t = await m.dev.call("POST", "/v1/relay-token", {}, { session: m.session });
+  // 凭据每小时限量：取过的在用例里接着用（10 分钟内）
+  const had = tokens.get(m.uid);
+  const t = had && x.now() - had.at < 600_000 ? had.t : await m.dev.call("POST", "/v1/relay-token", {}, { session: m.session });
   assert.equal(t.status, 200, t.text);
+  if (t !== had?.t) tokens.set(m.uid, { at: x.now(), t });
   const bin = Buffer.isBuffer(body);
   const r = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${t.json.token}`, ...(body !== undefined && !bin ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: bin ? new Uint8Array(body as Buffer) : JSON.stringify(body) } : {}) });
   return { status: r.status, json: (await r.json().catch(() => null)) as any };
@@ -129,4 +134,62 @@ test("两端合测：控制面还是旧版（没有这个接口）或凭据不�
     assert.deepEqual(await c.authorize({ op: "matter_reset", op_id: "0".repeat(64), tid: T.tid, matter_id: `mat_${randomUUID()}`, operator: "op_0001", not_by: [] }), { ok: false, status: 503, code: "control_plane_unavailable" });
     assert.equal(await c.report([{ kind: "matter_deleted", tid: T.tid, matter_id: `mat_${randomUUID()}`, at: new Date().toISOString(), by: T.m.l!.uid, confirmation_id: "mcf_0000000000000001" }]), false);
   }
+});
+
+test("两端合测（隔离）：名单外的成员拉段、取块、推段、交链都是 403 matter_isolated；订阅不新鲜也照拦；负责人提出、风控确认撤销后恢复；别的事项不受影响", async () => {
+  const dev = (m: Member): Dev => ({ id: m.dev.cert.deviceId, uid: m.uid, cert: m.dev.cert, priv: m.dev.priv });
+  const [l, p] = [T.m.l!, T.m.p!];
+  const [lead, other] = [dev(l), dev(p)];
+  const make = async () => {
+    const mid = `mat_${randomUUID()}`;
+    const ch = firm(T.tid).chain(mid);
+    const g = ch.genesis(lead);
+    ch.member(lead, other.uid, "editor", [g]);
+    const buf = randomBytes(64);
+    assert.equal((await call(l, "PUT", `/v1/relay/matters/${mid}/chunks/${sha(buf)}`, buf)).status, 200);
+    const seg = { segment_id: `seg_${lead.id}_${x.now().toString(36)}_${randomBytes(4).toString("hex")}`, sha256: sha(buf), size: 64, chunks: [sha(buf)], blob_chunks: [], epoch: 1, readers: [lead.id, other.id] };
+    const r = await call(l, "POST", `/v1/relay/matters/${mid}/segments`, seg);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const est = await call(l, "POST", `/v1/relay/matters/${mid}/chain`, { rows: ch.rows });
+    assert.equal(est.json.established, true, JSON.stringify(est.json));
+    return { mid, ch, buf };
+  };
+  const [a, b] = [await make(), await make()];
+  const R = (mid: string) => `/v1/relay/matters/${mid}`;
+  const state = async () => {
+    const buf = randomBytes(64);
+    const tries = [await call(p, "GET", `${R(a.mid)}/segments/0`), await call(p, "GET", `${R(a.mid)}/chunks/${sha(a.buf)}`), await call(p, "PUT", `${R(a.mid)}/chunks/${sha(buf)}`, buf), await call(p, "POST", `${R(a.mid)}/chain`, { rows: a.ch.rows })];
+    return tries.map((r) => (r.status === 200 ? "200" : `${r.status} ${r.json?.error}`));
+  };
+  assert.deepEqual(await state(), ["200", "200", "200", "200"], "隔离之前都能用");
+  tR = await x.web(T.m.r!.email);
+  assert.equal((await x.as(tR, "PUT", "/v1/firm/isolations", { items: [{ matter_id: a.mid, allowed: [l.uid] }] })).status, 200);
+  await relayFeed.refresh();
+  const shut = Array(4).fill("403 matter_isolated");
+  assert.deepEqual(await state(), shut);
+  assert.equal((await call(l, "GET", `${R(a.mid)}/segments/0`)).status, 200, "名单里的照常");
+  assert.equal((await call(p, "GET", `${R(b.mid)}/segments/0`)).status, 200, "别的事项照常");
+  const ch = await call(p, "GET", "/v1/relay/changes/0");
+  if (ch.status === 200) assert.ok(!JSON.stringify(ch.json).includes(a.mid) && JSON.stringify(ch.json).includes(b.mid), "取新段时也不给");
+  // 订阅过期：其余放宽类一律失效，隔离照拦
+  const real = relayFeed.refresh;
+  Object.defineProperty(relayFeed, "fresh", { value: () => false, configurable: true });
+  relayFeed.refresh = async () => undefined;
+  assert.deepEqual((await state())[0], "403 matter_isolated");
+  delete (relayFeed as any).fresh;
+  relayFeed.refresh = real;
+  // 撤销
+  const ask = await l.dev.call("POST", "/v1/matter-confirmations", { action: "release_isolation", matter_id: a.mid, owners: [l.uid], reason: "other" });
+  assert.equal(ask.status, 200, ask.text);
+  await relayFeed.refresh();
+  assert.deepEqual(await state(), shut, "只提出不算撤销");
+  assert.equal((await T.m.r!.dev.call("POST", `/v1/matter-confirmations/${ask.json.confirmation.id}/confirm`, { checked: true })).status, 200);
+  await relayFeed.refresh();
+  assert.deepEqual(await state(), ["200", "200", "200", "200"]);
+  // 重新设；由不是负责人的人提出的撤销：有成员链时不算数
+  assert.equal((await x.as(await x.web(T.m.r!.email), "PUT", "/v1/firm/isolations", { items: [{ matter_id: a.mid, allowed: [l.uid] }] })).status, 200);
+  const fake = await p.dev.call("POST", "/v1/matter-confirmations", { action: "release_isolation", matter_id: a.mid, owners: [p.uid], reason: "other" });
+  assert.equal((await T.m.r!.dev.call("POST", `/v1/matter-confirmations/${fake.json.confirmation.id}/confirm`, { checked: true })).status, 200);
+  await relayFeed.refresh();
+  assert.deepEqual(await state(), shut, "自称负责人：云端按成员链核对");
 });

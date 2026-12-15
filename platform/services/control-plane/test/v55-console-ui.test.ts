@@ -180,3 +180,61 @@ test("审计动作中文名：控制台与导出用的是同一份；本批新�
   const seen = new Set<string>((await x.as(token.admin!, "GET", "/v1/firm/audit?limit=200")).json?.entries?.map((e: { action: string }) => e.action) ?? []);
   for (const k of seen) assert.ok(AUDIT_ACTION_TEXT[k], `审计动作 ${k} 没有中文名`);
 });
+
+test("批量导入隔离名单：一行一个，中英文逗号都认；成员账号可写姓名、登录邮箱或成员编号；格式不对指明第几行", async () => {
+  const { parseIsolationLines } = await mod("apps/console/pages/firm-governance.js");
+  const people = [{ uid: "usr_a_1", name: "陈律师" }, { uid: "usr_a_2", name: "王律师" }, { uid: "usr_a_3", name: "王律师" }];
+  const m = `mat_${randomUUID()}`;
+  const m2 = `mat_${randomUUID()}`;
+  assert.deepEqual(parseIsolationLines(`${m}，陈律师, w@v55.example\n\n${m2},usr_a_2`, people), { items: [{ matter_id: m, allowed: ["usr_a_1", "w@v55.example"] }, { matter_id: m2, allowed: ["usr_a_2"] }], problems: [] });
+  for (const [bad, n] of [[`${m},陈律师\nmat_1,陈律师`, 2], [`${m}`, 1], [`${m},王律师`, 1], [`${m},查无此人`, 1]] as const) assert.match(parseIsolationLines(bad, people).problems.join(), new RegExp(`^第 ${n} 行`));
+});
+
+test("治理页新增各页签：谁看得到什么、按钮给谁；期限说明照原文", async () => {
+  const tA = await x.web(T.admin.email);
+  const tP = await x.web(T.m.p!.email);
+  const tR = await x.web(T.m.r!.email);
+  const l = T.m.l!;
+  const m = `mat_${randomUUID()}`;
+  assert.equal((await x.as(tR, "PUT", "/v1/firm/isolations", { items: [{ matter_id: m, allowed: [l.uid] }] })).status, 200);
+  const iso = await show(tR, "firm/governance", { tab: "isolation" });
+  assert.match(iso.textContent, new RegExp(`${m.slice(-8)}[\\s\\S]*沈质控`));
+  assert.ok(buttons(iso).some((b) => /批量导入/.test(b)) && buttons(iso).some((b) => /改名单/.test(b)), buttons(iso).join("|"));
+  assert.ok(!buttons(await show(tA, "firm/governance", { tab: "isolation" })).some((b) => /批量导入|改名单/.test(b)), "管理员只能看");
+  assert.equal((await l.dev.call("POST", "/v1/matter-confirmations", { action: "release_isolation", matter_id: m, owners: [l.uid], reason: "other" })).status, 200);
+  const c = await show(tR, "firm/governance");
+  assert.match(c.textContent, /撤销隔离/);
+  const set = await show(tR, "firm/governance", { tab: "settings" });
+  assert.ok(set.textContent.includes("勾选后，这类事项的普通关键期限一个人确认即可。上诉期、不服劳动仲裁裁决的起诉期限和申请撤销仲裁裁决的期限始终要两个人。"));
+  for (const w of ["诉讼", "仲裁", "劳动"]) assert.ok(set.textContent.includes(w), w);
+  // 放宽待确认：提出人只能撤回，合伙人能确认
+  assert.equal((await x.as(tA, "PUT", "/v1/firm/switches/team_matters_only", { on: true })).status, 200);
+  assert.equal((await x.as(tA, "PUT", "/v1/firm/switches/team_matters_only", { on: false })).json.applied, false);
+  assert.ok(buttons(await show(tA, "firm/governance")).includes("撤回"));
+  assert.ok(buttons(await show(tP, "firm/governance")).some((b) => b.startsWith("确认")));
+  const kb = await show(tA, "firm/governance", { tab: "knowledge" });
+  assert.ok(buttons(kb).some((b) => /批准人/.test(b)), buttons(kb).join("|"));
+  const rec = await show(tP, "firm/governance", { tab: "records" });
+  assert.match(rec.textContent, /沈质控/);
+});
+
+test("团队概览、额度分配、团队账单与运营合同页：没合同与有合同两种都渲染得出；律所页不出现成本", async () => {
+  const tA = await x.web(T.admin.email);
+  const tP = await x.web(T.m.p!.email);
+  assert.match((await show(tP, "firm/overview")).textContent, /近 28 天/);
+  await show(tP, "firm/usage", { view: "allocation" });
+  await show(tA, "firm/billing");
+  const op = await x.staff("op_9001");
+  const d = (n: number) => new Date(x.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const terms = { no: "HT-演示-101", signed_on: null, start: d(-40), end: d(320), seats: 10, seat_price_year_cny: 1200, next_year_seat_price_cny: null, settle: "month", overage: "settle", overage_per_10pct_cny: 7, member_multiple: 3, upstream_threshold_pct: 10, note: "内部备注不给律所看" };
+  assert.equal((await x.as(op, "PUT", `/v1/ops/tenants/${T.tid}/contract`, { mode: "new", terms })).status, 200);
+  const due = (await x.as(op, "GET", `/v1/ops/tenants/${T.tid}/contract`)).json.due;
+  assert.equal((await x.as(op, "POST", `/v1/ops/tenants/${T.tid}/statements`, { ref: due.find((y: any) => y.kind === "seats").ref })).status, 200);
+  const b = await show(tA, "firm/billing");
+  assert.match(b.textContent, /HT-演示-101/);
+  assert.match(b.textContent, /待开票/);
+  assert.doesNotMatch(b.textContent, /成本|毛利|内部备注/);
+  assert.ok(buttons(b).some((t) => /Excel/.test(t)) && buttons(b).some((t) => /CSV/.test(t)), buttons(b).join("|"));
+  assert.match((await show(op, "ops/billing", { view: "contracts" })).textContent, /HT-演示-101/);
+  assert.match((await show(tP, "firm/usage", { view: "allocation" })).textContent, /陈律师/);
+});

@@ -55,6 +55,21 @@ export interface QuotaHistoryRow {
   seats?: number;
   seat_price_cny?: number | null;
   boost_price_factor?: number;
+  /** V55 D5：这一期结束时的内部单位口径（合同结算用）：已用（含迁移前、已扣返还）、合计额度、每席额度。旧行没有。 */
+  units?: { used: number; total: number; seat: number };
+}
+
+/** V55 第 8 项：成员之间调拨本期额度。units = 调拨那一刻定下的内部单位，之后不随套餐变；撤销后不再算。跨期清空。 */
+export interface QuotaTransfer {
+  id: string;
+  from: string;
+  to: string;
+  pct: number;
+  units: number;
+  at: string;
+  by: string;
+  revoked_at: string | null;
+  revoked_by: string | null;
 }
 
 export interface QuotaState {
@@ -81,6 +96,10 @@ export interface QuotaState {
    * 律师看到的是“未暂停、却一直取不到回答”。约束放宽（改上限、加量、跨期、在途释放）后余量够那次请求了，暂停自动消失。
    */
   last_denied?: { by: "cap" | "allowance" | "burst"; need: number; at: string } | null;
+  /** V55 第 8 项：本期的成员间调拨（旧版本原样读回、写回、不使用）。 */
+  transfers?: QuotaTransfer[];
+  /** V55 D5：谁在哪一天撞过个人上限（至多 1,000 条，跨期保留）。 */
+  limit_hits?: { uid: string; day: string }[];
 }
 
 export class QuotaError extends Error {
@@ -121,7 +140,23 @@ export interface QuotaCtx {
   t: number;
   /** 成员（uid）的个人上限（内部单位；null = 不单设）。 */
   memberLimit: (uid: string) => number | null;
+  /** V55 D5：有生效合同时才有。没有 = 以前的行为。 */
+  contract?: {
+    /** settle：合计用完照常用、到期结算；stop：用到 100% 就停。 */
+    overage: "settle" | "stop";
+    /** 没单设上限的成员：每席额度的几倍。 */
+    member_multiple: number;
+    /** 上游调价对每席额度的系数（contracts.ts upstreamFactor）。 */
+    factor: number;
+  } | null;
+  /** V55 D5：本期已返还的用量（内部单位；uid 缺省 = 全所）。 */
+  refunded?: (period: string, uid?: string) => number;
+  /** 某一时刻生效的合同口径：跨期记历史时按旧期最后一刻算（合同可能恰好在月底到期）。 */
+  contractAt?: (t: number) => QuotaCtx["contract"];
 }
+
+/** 每席额度（内部单位；含上游调价系数）。 */
+export const seatUnits = (ctx: QuotaCtx): number => Math.round(seatQuotaUnits(ctx.plan) * (ctx.contract?.factor ?? 1));
 
 export function emptyQuota(plan: PlanSpec, t: number): QuotaState {
   const b = periodBounds(plan.period, t);
@@ -150,15 +185,19 @@ export function migrateQuota(raw: unknown, plan: PlanSpec, t: number): QuotaStat
 
 /** 本期加量的单位（按套餐额度的百分比）。 */
 function allowanceOf(ctx: QuotaCtx): number {
-  return ctx.allowance_override !== null ? ctx.allowance_override : ctx.seats * seatQuotaUnits(ctx.plan);
+  return ctx.allowance_override !== null ? ctx.allowance_override : ctx.seats * seatUnits(ctx);
 }
 
-export function totalsOf(q: QuotaState, ctx: QuotaCtx): { allowance: number; boost: number; total: number; cap: number | null; boost_pct: number } {
+/**
+ * hard = 到这里才真停：合同约定超出继续用的，是合计额度 × 每人倍数（每个人都有自己的上限，合计也不该超过这个数——防止失控）；其余 = 合计额度。
+ */
+export function totalsOf(q: QuotaState, ctx: QuotaCtx): { allowance: number; boost: number; total: number; hard: number; cap: number | null; boost_pct: number } {
   const allowance = allowanceOf(ctx);
   const boost_pct = q.boosts.reduce((s, b) => s + b.pct, 0);
   const boost = Math.ceil((allowance * boost_pct) / 100);
   const total = allowance + boost;
-  return { allowance, boost, total, cap: q.cap_pct === null ? null : Math.floor((total * q.cap_pct) / 100), boost_pct };
+  const hard = ctx.contract?.overage === "settle" ? total * Math.max(1, ctx.contract.member_multiple) : total;
+  return { allowance, boost, total, hard, cap: q.cap_pct === null ? null : Math.floor((total * q.cap_pct) / 100), boost_pct };
 }
 
 /**
@@ -176,18 +215,20 @@ export function ensurePeriod(q: QuotaState, ctx: QuotaCtx): void {
   const b = periodBounds(ctx.plan.period, ctx.t);
   if (b.key === q.period_key) return;
   const old = ctx.book.tenant(ctx.tid, q.period_from, q.period_to);
+  if (ctx.contractAt) ctx = { ...ctx, contract: ctx.contractAt(Date.parse(`${q.period_to}T23:59:59+08:00`)) ?? null };
   const tot = totalsOf(q, ctx).total;
   const unit = ctx.plan.quota_unit;
   const legacyUnits = legacyUnitsOf(q, tot);
-  const used = usedIn(unit, old) + legacyUnits;
+  const used = Math.max(0, usedIn(unit, old) + legacyUnits - (ctx.refunded?.(q.period_key) ?? 0));
   const billing = { boost_pct: q.boosts.reduce((s2, x) => s2 + x.pct, 0), plan_id: ctx.plan.id, plan_label: ctx.plan.label, seats: ctx.seats, seat_price_cny: ctx.plan.seat_price_cny, boost_price_factor: ctx.plan.boost_price_factor };
-  q.history = [...q.history, { period: q.period_key, used_ratio: ratio(used, tot), legacy: legacyUnits > 0, unit, used: unitOut(unit, Math.round(used)), total: unitOut(unit, tot), ...billing }].slice(-12);
+  q.history = [...q.history, { period: q.period_key, used_ratio: ratio(used, tot), legacy: legacyUnits > 0, unit, used: unitOut(unit, Math.round(used)), total: unitOut(unit, tot), ...billing, ...(ctx.contract ? { units: { used: Math.round(used), total: tot, seat: seatUnits(ctx) } } : {}) }].slice(-12);
   q.period_key = b.key;
   q.period_from = b.fromDay;
   q.period_to = b.toDay;
   q.boosts = [];
   q.alerts_sent = [];
   q.last_denied = null;
+  if (q.transfers) q.transfers = [];
   if (q.legacy && q.legacy.period_key !== b.key) q.legacy = null;
 }
 
@@ -200,8 +241,9 @@ export function legacyUnitsOf(q: QuotaState, total: number): number {
 /** 本期已用（内部单位）：账本 + 迁移前的已用。 */
 export function usedOf(q: QuotaState, ctx: QuotaCtx, uid?: string): number {
   const unit = ctx.plan.quota_unit;
-  if (uid !== undefined) return usedIn(unit, ctx.book.member(ctx.tid, uid, q.period_from, q.period_to)) + (q.legacy && q.legacy.period_key === q.period_key ? (q.legacy.members?.[uid] ?? 0) : 0);
-  return usedIn(unit, ctx.book.tenant(ctx.tid, q.period_from, q.period_to)) + legacyUnitsOf(q, totalsOf(q, ctx).total);
+  const back = ctx.refunded?.(q.period_key, uid) ?? 0;
+  if (uid !== undefined) return Math.max(0, usedIn(unit, ctx.book.member(ctx.tid, uid, q.period_from, q.period_to)) + (q.legacy && q.legacy.period_key === q.period_key ? (q.legacy.members?.[uid] ?? 0) : 0) - back);
+  return Math.max(0, usedIn(unit, ctx.book.tenant(ctx.tid, q.period_from, q.period_to)) + legacyUnitsOf(q, totalsOf(q, ctx).total) - back);
 }
 
 export function windowUsed(ctx: QuotaCtx, uid: string | null): number {
@@ -228,11 +270,17 @@ export function sweepLeases(q: QuotaState, t: number): void {
   }
 }
 
-/** 个人上限（内部单位）：账号个人上限 > 套餐“每席位额度对个人生效”；都没有 = null。 */
-export function memberLimitOf(ctx: QuotaCtx, uid: string | null): { limit: number | null; source: "account_limit" | "seat_quota" } {
+/** 本期调拨给这位成员的净额（内部单位；转出为负）。 */
+export const transferNet = (q: QuotaState, uid: string): number => (q.transfers ?? []).reduce((s, x) => (x.revoked_at ? s : s + (x.to === uid ? x.units : 0) - (x.from === uid ? x.units : 0)), 0);
+/**
+ * 个人上限（内部单位）：账号个人上限 > 合同的缺省倍数 > 套餐“每席位额度对个人生效”；都没有 = null。有上限的再加减本期调拨（给 q 才算）。
+ * 合同的缺省倍数对外也标 account_limit：旧客户端按“个人上限”显示，不会写成“仅作参考、不限制”。
+ */
+export function memberLimitOf(ctx: QuotaCtx, uid: string | null, q?: QuotaState): { limit: number | null; source: "account_limit" | "seat_quota"; base: number | null } {
   const own = uid ? ctx.memberLimit(uid) : null;
-  if (own !== null) return { limit: own, source: "account_limit" };
-  return { limit: ctx.plan.enforce_seat_quota ? seatQuotaUnits(ctx.plan) : null, source: "seat_quota" };
+  const base = own !== null ? own : ctx.contract ? Math.round(seatUnits(ctx) * ctx.contract.member_multiple) : ctx.plan.enforce_seat_quota ? seatUnits(ctx) : null;
+  const net = q && uid && base !== null ? transferNet(q, uid) : 0;
+  return { limit: base === null ? null : Math.max(0, base + net), source: own !== null || ctx.contract ? "account_limit" : "seat_quota", base };
 }
 
 export type LimitedBy = "cap" | "allowance" | "burst" | "seat";
@@ -243,10 +291,10 @@ export function availability(q: QuotaState, ctx: QuotaCtx, sid: string, uid: str
   const tot = totalsOf(q, ctx);
   const used = usedOf(q, ctx);
   const out = outstanding(q);
-  const parts: Record<LimitedBy, number> = { allowance: tot.total - used - out, cap: Number.POSITIVE_INFINITY, burst: Number.POSITIVE_INFINITY, seat: Number.POSITIVE_INFINITY };
+  const parts: Record<LimitedBy, number> = { allowance: tot.hard - used - out, cap: Number.POSITIVE_INFINITY, burst: Number.POSITIVE_INFINITY, seat: Number.POSITIVE_INFINITY };
   if (tot.cap !== null) parts.cap = tot.cap - used - out;
   if (ctx.plan.burst) parts.burst = Math.floor((tot.total * ctx.plan.burst.pct) / 100) - windowUsed(ctx, null) - out;
-  const ml = memberLimitOf(ctx, uid);
+  const ml = memberLimitOf(ctx, uid, q);
   if (ml.limit !== null && uid) parts.seat = ml.limit - usedOf(q, ctx, uid) - outstanding(q, sid);
   let by: LimitedBy = "allowance";
   for (const k of ["cap", "burst", "seat"] as const) if (parts[k] < parts[by]) by = k;
@@ -343,14 +391,14 @@ export function pausedOf(q: QuotaState, ctx: QuotaCtx): LimitedBy | null {
   const tot = totalsOf(q, ctx);
   const used = usedOf(q, ctx);
   if (tot.cap !== null && used >= tot.cap) return "cap";
-  if (used >= tot.total) return "allowance";
+  if (used >= tot.hard) return "allowance";
   if (ctx.plan.burst && windowUsed(ctx, null) >= Math.floor((tot.total * ctx.plan.burst.pct) / 100)) return "burst";
   // 余量已不够最近被拒的那次请求：如实写暂停（见 QuotaState.last_denied）
   const d = q.last_denied;
   // 只在被拒后 10 分钟内有效：客户端会按视图里的“已暂停”先行拦下新任务（launch-check），一次异常大的请求被拒不能把全所一直拦在外面
   if (d && q.period_key === periodBounds(ctx.plan.period, ctx.t).key && ctx.t - Date.parse(d.at) < LAST_DENIED_TTL_MS) {
     const out = outstanding(q);
-    const left = d.by === "cap" ? (tot.cap ?? Number.POSITIVE_INFINITY) - used - out : d.by === "allowance" ? tot.total - used - out : ctx.plan.burst ? Math.floor((tot.total * ctx.plan.burst.pct) / 100) - windowUsed(ctx, null) - out : Number.POSITIVE_INFINITY;
+    const left = d.by === "cap" ? (tot.cap ?? Number.POSITIVE_INFINITY) - used - out : d.by === "allowance" ? tot.hard - used - out : ctx.plan.burst ? Math.floor((tot.total * ctx.plan.burst.pct) / 100) - windowUsed(ctx, null) - out : Number.POSITIVE_INFINITY;
     if (left < d.need) return d.by;
   }
   return null;
@@ -383,9 +431,9 @@ export function quotaView(q: QuotaState, ctx: QuotaCtx, o: { detail: boolean; ui
   let own = null as null | Record<string, unknown>;
   if (o.uid) {
     const agg = ctx.book.member(ctx.tid, o.uid, q.period_from, q.period_to);
-    const ml = memberLimitOf(ctx, o.uid);
-    const denom = ml.limit ?? seatQuotaUnits(ctx.plan);
-    const u = usedIn(unit, agg) + (q.legacy && q.legacy.period_key === q.period_key ? (q.legacy.members?.[o.uid] ?? 0) : 0);
+    const ml = memberLimitOf(ctx, o.uid, q);
+    const denom = ml.limit ?? seatUnits(ctx);
+    const u = usedOf(q, ctx, o.uid);
     own = { used_ratio: ratio(u, denom), denominator: ml.limit !== null ? ml.source : "seat_quota", enforced: ml.limit !== null, used: unitOut(unit, u), total: unitOut(unit, denom), requests: agg.requests, tokens: agg.tokens_in + agg.tokens_out, value_cny: agg.unpriced && !agg.value_micro ? null : Math.round(agg.value_micro / 100) / 10_000, estimated_rows: agg.estimated };
   }
   const models = [...ctx.book.group("model", ctx.tid, q.period_from, q.period_to)].map(([alias, a]) => ({ alias, used: unitOut(unit, usedIn(unit, a)), share: ratio(usedIn(unit, a), Math.max(1, usedIn(unit, ctx.book.tenant(ctx.tid, q.period_from, q.period_to)))), requests: a.requests })).sort((x, y) => y.share - x.share);
@@ -408,6 +456,8 @@ export function quotaView(q: QuotaState, ctx: QuotaCtx, o: { detail: boolean; ui
       denominator: ctx.allowance_override !== null ? "custom_allowance" : "plan_seat_quota",
       // 第 74 批（D-329）：本期没有任何 AI 额度（离所工作室的“无 AI 额度”套餐、或定制额度为 0）——界面写“没有 AI 额度：要用 AI 请购买套餐”，不写“已用完”
       ...(tot.allowance <= 0 ? { no_allowance: true } : {}),
+      // V55 D5：合同约定超出继续用（且律所没有自设 100% 就停）——用到 100% 以后照常用、到期结算
+      ...(ctx.contract ? { overage: ctx.contract.overage === "settle" && (tot.cap === null || tot.cap > tot.total) ? ("settle" as const) : ("stop" as const) } : {}),
     },
     burst,
     own,
@@ -418,7 +468,7 @@ export function quotaView(q: QuotaState, ctx: QuotaCtx, o: { detail: boolean; ui
           by_member: [...ctx.book.group("member", ctx.tid, q.period_from, q.period_to)]
             .map(([k, a]) => {
               const uid = k.split("\u0000")[1] || null;
-              const u = usedIn(unit, a) + (uid && q.legacy && q.legacy.period_key === q.period_key ? (q.legacy.members?.[uid] ?? 0) : 0);
+              const u = uid ? usedOf(q, ctx, uid) : usedIn(unit, a);
               return { uid, name: uid ? o.memberName(uid) : null, used: unitOut(unit, u), used_ratio_of_firm: ratio(u, tot.total), requests: a.requests };
             })
             .sort((x, y) => y.used_ratio_of_firm - x.used_ratio_of_firm),
@@ -427,4 +477,46 @@ export function quotaView(q: QuotaState, ctx: QuotaCtx, o: { detail: boolean; ui
         }
       : {}),
   };
+}
+
+/** V55 D5：记一次“撞到个人上限”（每人每天一条）。返回是不是今天第一次。 */
+export function noteLimitHit(q: QuotaState, uid: string, day: string): boolean {
+  const l = (q.limit_hits ??= []);
+  if (l.some((x) => x.uid === uid && x.day === day)) return false;
+  l.push({ uid, day });
+  if (l.length > 1000) l.splice(0, l.length - 1000);
+  return true;
+}
+
+/**
+ * V55 第 8 项：把一位成员本期的额度调一部分给另一位，即时生效、本期有效、可以撤销。pct = 每席额度的百分之几。
+ * 只在两边都有个人上限时有意义：大家共用团队额度、没有个人上限的，不用调拨。转出方剩下的不够就不给调（不会让他立刻用不了）。
+ */
+export function transferQuota(q: QuotaState, ctx: QuotaCtx, o: { from: string; to: string; pct: unknown; by: string }): QuotaTransfer {
+  ensurePeriod(q, ctx);
+  if (!(Number.isSafeInteger(o.pct) && (o.pct as number) >= 5 && (o.pct as number) <= 1000)) throw new QuotaError(400, "transfer_pct_invalid", "调拨量须为每席额度的 5%–1000%（整数）");
+  if (o.from === o.to) throw new QuotaError(400, "transfer_self", "转出和转入不能是同一个人");
+  const a = memberLimitOf(ctx, o.from, q);
+  const b = memberLimitOf(ctx, o.to, q);
+  if (a.limit === null || b.limit === null) throw new QuotaError(409, "transfer_needs_limits", "没有个人上限的成员直接用团队的合计额度，不用调拨：请先在“成员”里给两人设上限");
+  const units = Math.round((seatUnits(ctx) * (o.pct as number)) / 100);
+  const left = a.limit - usedOf(q, ctx, o.from);
+  if (units > left) throw new QuotaError(409, "transfer_not_enough", `转出方本期剩下的不够：至多可调 ${Math.max(0, Math.floor((left / seatUnits(ctx)) * 100))}%`);
+  const x: QuotaTransfer = { id: `qtr_${randomBytes(12).toString("base64url")}`, from: o.from, to: o.to, pct: o.pct as number, units, at: new Date(ctx.t).toISOString(), by: o.by, revoked_at: null, revoked_by: null };
+  q.transfers = [...(q.transfers ?? []), x];
+  if (q.transfers.length > 500) throw new QuotaError(429, "transfers_full", "本期调拨太多");
+  // 转出方手里按原上限领的租约收回，下一次请求按新上限重新领
+  revokeLeases(q, ctx.t, o.from);
+  return x;
+}
+export function revokeTransfer(q: QuotaState, ctx: QuotaCtx, id: string, by: string): QuotaTransfer {
+  ensurePeriod(q, ctx);
+  const x = (q.transfers ?? []).find((y) => y.id === id);
+  if (!x) throw new QuotaError(404, "transfer_unknown", "本期没有这笔调拨（上一期的到期已自动失效）");
+  if (x.revoked_at) throw new QuotaError(409, "transfer_revoked", "这笔调拨已经撤销");
+  // 收回之后转入方不能变成“已超上限很多”还在用：照样撤，他已用掉的不追，剩下的即时收回
+  x.revoked_at = new Date(ctx.t).toISOString();
+  x.revoked_by = by;
+  revokeLeases(q, ctx.t, x.to);
+  return x;
 }

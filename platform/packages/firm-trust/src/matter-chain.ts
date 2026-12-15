@@ -544,7 +544,7 @@ export function matterRoleAt(view: MatterChainView, heads: readonly string[], us
 }
 
 /** 链上出现过的全部负责人（任何时候当过；用来核对“现任控制成员是不是这条链上的人”）。 */
-export function everOwners(view: MatterChainView): Set<string> {
+export function everOwners(view: { valid: readonly { p: MatterChainView["valid"][number]["p"] }[] }): Set<string> {
   const out = new Set<string>();
   for (const e of view.valid) {
     if (isRootKind(e.p.kind)) for (const m of e.p.body.members as { user: string; role: string; removed?: boolean }[]) if (m.role === "owner" && m.removed !== true) out.add(m.user);

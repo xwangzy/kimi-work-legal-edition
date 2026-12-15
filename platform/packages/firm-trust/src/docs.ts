@@ -68,6 +68,24 @@ export interface DirectoryBody {
 
 export const DIRECTORY_MAX_TTL_MS = 30 * 24 * 3600 * 1000;
 
+/**
+ * 目录摘要（V55 第 8 项：同步段头带目录版本与摘要，同所的电脑彼此比对）。只取决定“密钥包给谁”的内容：每台电脑的归属、角色、两把公钥、
+ * 签发方与吊销名单；不含签发与到期时刻（同一版本每次签发都变）。同一版本在任何一台电脑上算出来都该一样——不一样，说明有人收到了另一份目录。
+ */
+export function directoryDigest(b: Pick<DirectoryBody, "tid" | "version" | "devices" | "revoked_devices">): string {
+  const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+  const devices = b.devices.map((d) => [d.deviceId, d.memberId, d.role, d.signPublicKeyPem.trim(), d.encPublicKeyPem.trim(), d.issuer ?? "firm_root"]).sort((x, y) => cmp(x.join("\u0000"), y.join("\u0000")));
+  const revoked = [...new Set(b.revoked_devices.map((r) => r.device_id))].sort(cmp);
+  return createHash("sha256").update(`kwl-directory-digest/1\n${canonicalJson({ tid: b.tid, version: b.version, devices, revoked })}`).digest("hex");
+}
+/** 同步段登记时带的目录版本与摘要。 */
+export interface DirectoryStamp {
+  version: number;
+  digest: string;
+}
+export const isDirectoryStamp = (x: unknown): x is DirectoryStamp =>
+  !!x && typeof x === "object" && Object.keys(x).every((k) => k === "version" || k === "digest") && Number.isSafeInteger((x as DirectoryStamp).version) && (x as DirectoryStamp).version >= 0 && typeof (x as DirectoryStamp).digest === "string" && /^[0-9a-f]{64}$/.test((x as DirectoryStamp).digest);
+
 // ─── 第 74 批（D-313）：离开团队的成员 ───
 
 export const DEPARTED_REASONS = ["removed", "left", "disabled"] as const;
@@ -195,6 +213,11 @@ export interface GatewayFeedBody {
   matter_confirmations?: ({ tid: string } & ConfirmedMatterAction)[];
   ai_blocked_matters?: { tid: string; anon: string }[];
   member_chain_required?: string[];
+  /**
+   * 设了隔离的团队事项（V55 04 §6.5）：只有 allowed 里的成员能在中继上读写。旧服务忽略；收紧类，订阅不新鲜照拦。
+   * released_by：已确认撤销的提出人；中继上有成员链、而他从没当过负责人的，撤销不算数。
+   */
+  isolated_matters?: { tid: string; matter_id: string; allowed: string[]; released_by: string | null }[];
 }
 
 export interface FeedDevice {
@@ -242,6 +265,8 @@ export interface GatewayFeedView {
   /** 标了“不使用 AI”（收紧类：订阅不新鲜照拦）。 */
   aiBlockedMatter?(tid: string, anon: string): boolean;
   memberChainRequired?(tid: string): boolean;
+  /** 设了隔离的团队事项（收紧类：订阅不新鲜照拦）；没设过 = null。 */
+  isolatedMatter?(tid: string, matterId: string): { allowed: ReadonlySet<string>; released_by: string | null } | null;
   /** 第 74 批：订阅此刻是否新鲜（最近一次成功取得在 maxStaleMs 之内；没有实现 = 不新鲜）。 */
   fresh?(): boolean;
   /** 按需刷新（单飞、限频）：遇到未知事项或级别不符时调用一次。 */

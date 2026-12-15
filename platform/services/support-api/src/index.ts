@@ -325,6 +325,30 @@ export function createSupportApi(o: SupportApiOptions): Server & { sweep(): Prom
       }
     }
 
+    // ─── V55 第 8 项：本机看自己传过哪些诊断包、自己删掉。只认这台电脑传的；关了上传以后照样能看、能删 ───
+    if (method === "GET" && raw === "/v1/support/packages") {
+      const c = seat(req);
+      const dev = devHash(c.dev);
+      const list: { ticket: string; uploaded_at: string; bytes: number | null; content_sha256: string | null; expires_at: string }[] = [];
+      for (const f of readdirSync(o.dir)) {
+        const m = /^(SUP-[0-9A-Z-]+)\.json$/.exec(f);
+        const meta = m ? readMeta(m[1]!) : null;
+        if (meta?.uploaded_at && meta.tid === c.tid && meta.dev === dev) list.push({ ticket: meta.ticket, uploaded_at: meta.uploaded_at, bytes: meta.bytes, content_sha256: meta.content_sha256, expires_at: meta.expires_at });
+      }
+      return send(res, 200, { packages: list.sort((x, y) => (x.uploaded_at < y.uploaded_at ? 1 : -1)), retention_days: 7 });
+    }
+    if (method === "DELETE" && up) {
+      const c = seat(req);
+      const meta = readMeta(up[1]!);
+      const mine = !!meta?.uploaded_at && meta.tid === c.tid && meta.dev === devHash(c.dev);
+      // 别家、别的电脑的与不存在的同一个回答；先记访问审计再删，记不进去就不删
+      access({ at: iso(), action: "delete", ticket: up[1]!, operator: null, tid: c.tid, dev: devHash(c.dev), bytes: mine ? meta!.bytes : null, result: mine ? "ok" : "not_found" });
+      if (!mine) return send(res, 404, { error: "ticket_unknown" });
+      await blobs.delete(binKey(meta!.ticket));
+      rmSync(metaPath(meta!.ticket), { force: true });
+      return send(res, 200, { ok: true });
+    }
+
     // ─── 运营：列出、下载、删除（每次访问都记访问审计） ───
     if (method === "GET" && raw === "/v1/support/ops/packages") {
       const { who, key, rv } = opsAuth(req, raw, "support.read");

@@ -44,7 +44,18 @@ export interface FirmPolicyBody {
    * off 或没有 = 律师按事项自己开。敏感事项任何时候都不自动读。**可选字段**：不涉及数据去向（读不读都走同一条路由），不算放宽。
    */
   material_read_ahead?: "off" | "on";
+  /**
+   * 系统听写（V55 恢复第 9 项）：on = 律师可以在自己电脑上打开听写按钮，语音由操作系统处理、不经本产品的出站闸门（有的系统会发给系统厂商）。
+   * **可选字段**：没有 = 不提供；允许即放宽（须管理员设备签名）。
+   */
+  dictation?: "off" | "on";
+  /** 签发后另存到律所文件夹时，建议怎么分文件夹（V55 恢复第 8 项）。只是建议，律师在自己电脑上可以改；不涉及数据去向，不算放宽。 */
+  archive_layout?: ArchiveLayout;
 }
+
+/** 每个事项一个文件夹 / 事项下再按年月 / 年份下再按事项 / 不分。 */
+export const ARCHIVE_LAYOUTS = ["matter", "matter_month", "year_matter", "flat"] as const;
+export type ArchiveLayout = (typeof ARCHIVE_LAYOUTS)[number];
 
 export function strictestTemplate(): FirmPolicyBody {
   return { max_mode: "default", auto_preauthorizations: [], fetch_allowlist_extra: [], l3a_standard_model: "deny" };
@@ -57,7 +68,7 @@ export const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 const POLICY_FIELDS = ["max_mode", "auto_preauthorizations", "fetch_allowlist_extra", "l3a_standard_model"] as const;
 /** 可选字段（没有即按最严处理；不在 POLICY_FIELDS 的“必须齐全”之列）。 */
-const OPTIONAL_POLICY_FIELDS = ["support_upload", "share_relay", "material_read_ahead"] as const;
+const OPTIONAL_POLICY_FIELDS = ["support_upload", "share_relay", "material_read_ahead", "dictation", "archive_layout"] as const;
 export const DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 type Check<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -82,6 +93,8 @@ export function validatePolicyBody(x: unknown): Check<FirmPolicyBody> {
   if ("support_upload" in b && b.support_upload !== "deny" && b.support_upload !== "allow") return { ok: false, reason: "support_upload_invalid" };
   if ("share_relay" in b && b.share_relay !== "deny" && b.share_relay !== "allow") return { ok: false, reason: "share_relay_invalid" };
   if ("material_read_ahead" in b && b.material_read_ahead !== "off" && b.material_read_ahead !== "on") return { ok: false, reason: "material_read_ahead_invalid" };
+  if ("dictation" in b && b.dictation !== "off" && b.dictation !== "on") return { ok: false, reason: "dictation_invalid" };
+  if ("archive_layout" in b && !(ARCHIVE_LAYOUTS as readonly unknown[]).includes(b.archive_layout)) return { ok: false, reason: "archive_layout_invalid" };
   return {
     ok: true,
     value: {
@@ -93,6 +106,8 @@ export function validatePolicyBody(x: unknown): Check<FirmPolicyBody> {
       ...("support_upload" in b ? { support_upload: b.support_upload as "deny" | "allow" } : {}),
       ...("share_relay" in b ? { share_relay: b.share_relay as "deny" | "allow" } : {}),
       ...("material_read_ahead" in b ? { material_read_ahead: b.material_read_ahead as "off" | "on" } : {}),
+      ...("dictation" in b ? { dictation: b.dictation as "off" | "on" } : {}),
+      ...("archive_layout" in b ? { archive_layout: b.archive_layout as ArchiveLayout } : {}),
     },
   };
 }
@@ -110,6 +125,8 @@ export function stricterBody(a: FirmPolicyBody, b: FirmPolicyBody): FirmPolicyBo
     ...(a.support_upload === "allow" && b.support_upload === "allow" ? { support_upload: "allow" as const } : {}),
     ...(a.share_relay === "allow" && b.share_relay === "allow" ? { share_relay: "allow" as const } : {}),
     ...(a.material_read_ahead === "on" && b.material_read_ahead === "on" ? { material_read_ahead: "on" as const } : {}),
+    ...(a.dictation === "on" && b.dictation === "on" ? { dictation: "on" as const } : {}),
+    ...(a.archive_layout ?? b.archive_layout ? { archive_layout: (a.archive_layout ?? b.archive_layout)! } : {}),
   };
 }
 
@@ -141,6 +158,7 @@ export function policyRelaxations(body: FirmPolicyBody): string[] {
   if (body.l3a_standard_model === "allow") r.push("l3a_standard_model:allow");
   if (body.support_upload === "allow") r.push("support_upload:allow");
   if (body.share_relay === "allow") r.push("share_relay:allow");
+  if (body.dictation === "on") r.push("dictation:on");
   return r;
 }
 
@@ -274,7 +292,7 @@ export function evaluatePolicy(candidate: unknown, ctx: PolicyContext): PolicyVe
  */
 export function isUnrecognizedFormat(detail: string): boolean {
   // 枚举类取值认不出（含第 9 批的 support_upload、第 11 批的 share_relay；复核 S9B-06）：按“更新的格式”回退最严，不沿用可能更宽的旧策略
-  return /^(unknown_(doc_)?field|doc_format_unsupported|max_mode_invalid|auto_preauthorizations_invalid|l3a_standard_model_invalid|support_upload_invalid|share_relay_invalid)/.test(detail);
+  return /^(unknown_(doc_)?field|doc_format_unsupported|max_mode_invalid|auto_preauthorizations_invalid|l3a_standard_model_invalid|support_upload_invalid|share_relay_invalid|dictation_invalid)/.test(detail);
 }
 
 /**

@@ -18,7 +18,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { TLSSocket } from "node:tls";
 import {
   auditHeadsProblem,
-  governanceProblem,
+  governanceProblem, keyWipeProblem,
   isConfirmedMatterAction,
   openEnvelope,
   sealEnvelope,
@@ -26,6 +26,7 @@ import {
   validateLicense,
   validatePolicyDoc,
   type FirmGovernanceBody,
+  GOV_MATTER_ID_RE,
 } from "@zr-legal/firm-trust";
 import { issueSeatToken, verifySeatToken } from "@zr-legal/seat-token";
 import { DEVICE_ID_PATTERN, issueDeviceCertificate, verifyDeviceCertificate } from "@zr-legal/keys";
@@ -153,6 +154,7 @@ export function checkEnvelopeBody(kind: EnvelopeKind, body: unknown, reqNow: num
       if (body.firm_roots !== undefined && (!Array.isArray(body.firm_roots) || !body.firm_roots.every((d) => isObj(d) && tidOk(d) && typeof d.pem === "string" && !/PRIVATE/.test(d.pem)))) return "feed_malformed";
       if (body.devices !== undefined && (!Array.isArray(body.devices) || !body.devices.every((d) => isObj(d) && tidOk(d) && typeof d.device_id === "string" && DEVICE_ID_PATTERN.test(d.device_id) && typeof d.uid === "string" && typeof d.sign_pub === "string" && !/PRIVATE/.test(d.sign_pub)))) return "feed_malformed";
       if (body.ai_blocked_matters !== undefined && (!Array.isArray(body.ai_blocked_matters) || !body.ai_blocked_matters.every((d) => isObj(d) && tidOk(d) && typeof d.anon === "string"))) return "feed_malformed";
+      if (body.isolated_matters !== undefined && (!Array.isArray(body.isolated_matters) || !body.isolated_matters.every((d) => isObj(d) && tidOk(d) && typeof d.matter_id === "string" && GOV_MATTER_ID_RE.test(d.matter_id) && Array.isArray(d.allowed) && d.allowed.length > 0 && d.allowed.every((u) => typeof u === "string") && (d.released_by === null || typeof d.released_by === "string")))) return "feed_malformed";
       if (body.matter_confirmations !== undefined && (!Array.isArray(body.matter_confirmations) || !body.matter_confirmations.every((d) => isObj(d) && tidOk(d) && isConfirmedMatterAction(d) && d.confirmed_by !== d.requested_by && !d.owners.includes(d.confirmed_by)))) return "feed_confirmation_invalid";
       return null;
     }
@@ -200,6 +202,11 @@ export function checkEnvelopeBody(kind: EnvelopeKind, body: unknown, reqNow: num
       if (g.confirmations.some((c) => c.confirmed_by === c.requested_by || c.owners.includes(c.confirmed_by))) return "governance_confirmations_invalid";
       if (g.risk.some((r) => r.uid === r.appointed_by || r.uid === r.confirmed_by || r.appointed_by === r.confirmed_by)) return "governance_risk_invalid";
       return null;
+    }
+    // V55 第 8 项：只许针对信封里写明的一台电脑、只许删团队事项的密钥包裹
+    case "kwl-key-wipe": {
+      if (!isObj(body) || !tidOk(body) || typeof body.device_id !== "string" || !DEVICE_ID_PATTERN.test(body.device_id) || !near(body.issued_at)) return "key_wipe_malformed";
+      return keyWipeProblem(body, { tid: String(body.tid), deviceId: body.device_id, now: reqNow, skewMs });
     }
     case "kwl-audit-heads": {
       if (!isObj(body) || !tidOk(body) || !near(body.issued_at) || auditHeadsProblem(body.heads) !== null) return "audit_heads_malformed";

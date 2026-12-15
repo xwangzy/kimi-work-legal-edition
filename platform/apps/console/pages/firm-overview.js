@@ -5,7 +5,7 @@
  */
 import * as api from "../api.js";
 import { alertList, ctx, go, pageHead, roleText, seatNote, tenantBadge } from "../domain.js";
-import { badge, btn, clear, clientOnlyList, confirmAction, facts, fmt, h, icon, load, metaLine, panel, periodBars, quotaCard, stat, toast } from "../ui.js";
+import { badge, btn, clear, clientOnlyList, confirmAction, dataTable, facts, fmt, h, icon, load, metaLine, note, panel, periodBars, quotaCard, stat, toast } from "../ui.js";
 
 export const CLIENT_ONLY = [
   ["确认新电脑", "核对校验码后确认（含要接收团队共享事项的电脑）"],
@@ -108,12 +108,13 @@ function draw(head, box, d, reload) {
         "div",
         { class: "kpis kpis-2" },
         stat("成员", memVal, memSub),
-        stat("席位", `已用 ${fmt.int(seats.used)} / 共 ${fmt.int(seats.total)}`, seatSub, { title: "席位：能用 AI 的名额" }),
+        stat("席位", `${fmt.int(seats.used)} / ${fmt.int(seats.total)}`, seatSub, { title: "席位：能用 AI 的名额；已用 / 共有" }),
         stat("电脑", devVal, devSub),
         // 评审（K14 第 2 条）：待处理 = 待批准登录 + 待确认共享，数字大于 0 时写去哪儿处理
         todoStat,
       ),
     ),
+    dashboard(),
     ((cards) => h("div", { class: cards.length === 3 ? "grid-3" : "grid-2" }, cards))([
       (d.alerts ?? []).length ? panel("告警", alertList(d.alerts ?? [], { compact: true }), { sub: "团队未确认的告警" }) : null,
       panel(
@@ -133,4 +134,52 @@ function draw(head, box, d, reload) {
     ].filter(Boolean)),
     panel("在管理员电脑上完成", h("div", { class: "stack-sm" }, h("p", { class: "muted small" }, "下面这些只能在管理员电脑的“设置 → 团队”里完成；网页能查看状态。"), clientOnlyList(CLIENT_ONLY), pending > 0 ? btn(`查看待批准的 ${pending} 个申请`, () => go("firm/members"), { size: "sm" }) : null)),
   );
+}
+
+/** V55 第 8 项：管理员看板——任务、签发、对外版导出只有全所合计（律所电脑上报的次数），不到人、不含内容 */
+function dashboard() {
+  const box = h("div");
+  const change = (a, b) => (b === null || b === undefined ? "前 28 天没有数据" : `前 28 天 ${fmt.int(b)}`);
+  load(box, () => api.get("/v1/firm/dashboard"), (d) => {
+    const t = d.totals;
+    const b = d.before;
+    const p = d.pending ?? {};
+    const waiting = (p.risk ?? 0) + (p.confirmations ?? 0) + (p.changes ?? 0) + (p.relay_ops ?? 0) + (p.releases ?? 0);
+    const none = d.stats_off ? "使用统计已关闭" : "还没有电脑报过";
+    const weeks = (d.weeks ?? []).filter((w) => w.done !== null);
+    box.append(
+      panel(
+        "近 28 天",
+        h(
+          "div",
+          { class: "stack-sm" },
+          h(
+            "div",
+            { class: "kpis" },
+            stat("完成的任务", t ? fmt.int(t.done) : "—", t ? change(t.done, b?.done) : none, { title: "全团队合计；发起后正常做完的" }),
+            stat("签发的文书", t ? fmt.int(t.approved) : "—", t ? change(t.approved, b?.approved) : none),
+            stat("导出的对外版", t ? fmt.int(t.exported) : "—", t ? change(t.exported, b?.exported) : none),
+            stat("在用成员", `${fmt.int(d.members?.in_use)} / ${fmt.int(d.members?.active)}`, "近 30 天用过的 / 全部成员"),
+            stat("等人确认", fmt.int(waiting), waiting ? "去“风控与审计”处理" : "没有待办", { tone: waiting ? "warn" : undefined, onClick: waiting ? () => go("firm/governance") : undefined }),
+          ),
+          weeks.length
+            ? dataTable({
+                rows: weeks,
+                empty: "",
+                columns: [
+                  { key: "from", label: "按周", render: (w) => `${w.from.slice(5)} 至 ${w.to.slice(5)}` },
+                  { key: "started", label: "发起", num: true },
+                  { key: "done", label: "完成", num: true },
+                  { key: "approved", label: "签发", num: true },
+                  { key: "exported", label: "导出对外版", num: true },
+                ],
+              })
+            : null,
+          note(d.stats_off ? "使用统计已关闭，所以没有任务、签发和导出的次数；可在“风控与审计 → 设置”里打开。" : `次数由成员电脑上报，只有全团队合计。${((c) => (c && c.personal_matters !== null ? `本所成员另有 ${fmt.int(c.personal_matters)} 个个人事项（${fmt.int(c.reported_members)} 名成员报过）。` : ""))(d.personal_matters)}`),
+        ),
+        { sub: "只有次数，看不到事项与内容" },
+      ),
+    );
+  }, "正在读取…");
+  return box;
 }
