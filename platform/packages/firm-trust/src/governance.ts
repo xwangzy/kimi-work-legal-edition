@@ -67,6 +67,17 @@ export interface MatterConfirmation {
   executed_at?: string;
 }
 
+/**
+ * 本所知识库（共用的办案要点与方法）的批准人，由律所配置（V55 04 §6.2）：须是执业律师，管账号的信息人员不批准内容；
+ * 标为“必须”的只有 must 的人（管理合伙人或其指定的合伙人）能定。停任的留在表里带 ended_at——他在任时批准过的仍然算数。
+ */
+export interface KnowledgeApprover {
+  uid: string;
+  must: boolean;
+  at: string;
+  ended_at: string | null;
+}
+
 export interface FirmGovernanceBody {
   v: 1;
   tid: string;
@@ -82,6 +93,8 @@ export interface FirmGovernanceBody {
   office: { enabled: boolean; members: string[] | null };
   confirmations: ConfirmedMatterAction[];
   offboarded: { uid: string; at: string }[];
+  /** 旧版控制面没有这一项：按“还没有指定”处理 */
+  knowledge_approvers?: KnowledgeApprover[];
 }
 
 const confirmedOk = (x: unknown): x is ConfirmedMatterAction =>
@@ -105,7 +118,13 @@ export function governanceProblem(x: unknown, tid: string): string | null {
   if (!isObj(of) || typeof of.enabled !== "boolean" || !(of.members === null || (Array.isArray(of.members) && of.members.every(uidOk)))) return "governance_office_invalid";
   if (!Array.isArray(x.confirmations) || !x.confirmations.every(confirmedOk)) return "governance_confirmations_invalid";
   if (!Array.isArray(x.offboarded) || !x.offboarded.every((r) => isObj(r) && uidOk(r.uid) && isoOk(r.at))) return "governance_malformed";
+  if (x.knowledge_approvers !== undefined && (!Array.isArray(x.knowledge_approvers) || x.knowledge_approvers.length > 500 || !x.knowledge_approvers.every((r) => isObj(r) && uidOk(r.uid) && typeof r.must === "boolean" && isoOk(r.at) && (r.ended_at === null || isoOk(r.ended_at))))) return "governance_knowledge_invalid";
   return null;
+}
+/** 某人在某一时刻是不是本所知识库的批准人（at 缺省为现在）。 */
+export function knowledgeApproverAt(body: Pick<FirmGovernanceBody, "knowledge_approvers"> | null, uid: string, at = Date.now()): { must: boolean } | null {
+  const on = (body?.knowledge_approvers ?? []).filter((r) => r.uid === uid && Date.parse(r.at) <= at + 600_000 && (r.ended_at === null || Date.parse(r.ended_at) > at));
+  return on.length ? { must: on.some((r) => r.must) } : null;
 }
 export function validateGovernance(x: unknown, tid: string): { ok: true; value: FirmGovernanceBody } | { ok: false; reason: string } {
   const p = governanceProblem(x, tid);

@@ -347,6 +347,8 @@ function restReason(date: string): string {
 
 interface OneRun {
   deadline: string;
+  /** 顺延之前的名义末日（只有按日、月、年计算的有） */
+  nominal?: string;
   steps: string[];
   years: Set<number>;
 }
@@ -400,7 +402,7 @@ function runCivil(start: string, unit: Exclude<DeadlineUnit, "workday">, n: numb
     if (dayStatus(d).kind === "adjusted_workday") steps.push(`${wd(d)}是调休上班日（${dayStatus(d).name}），不是法定休假日，不再顺延`);
   }
   steps.push(`期间届满日：${wd(d)}，当日二十四时截止；有业务时间的，以停止业务活动的时间为截止时间（民法典第二百零三条第二款）`);
-  return { deadline: d, steps, years };
+  return { deadline: d, nominal, steps, years };
 }
 
 function runWorkday(start: string, n: number): OneRun {
@@ -494,7 +496,7 @@ function calcProcedural(p: CalcDeadlineParams): CalcDeadlineResult {
     };
   }
   const r = calcPlain({ start: p.start, period: spec.period, rule: "civil" });
-  let renewal: string | null | undefined;
+  if (type === "preservation_expiry") return preservationExpiry(spec, type, r, notes);
   const steps = [`期间类型：${spec.label}；起算事实：${spec.start_means}；依据：${spec.basis.map((b) => `《${b.law}》${b.article}`).join("、")}`, ...r.steps];
   let alt: { label: string; deadline: string | null; basis: DeadlineRuleRef[] } | undefined;
   if (spec.alt) {
@@ -503,21 +505,47 @@ function calcProcedural(p: CalcDeadlineParams): CalcDeadlineResult {
     steps.push(`［${spec.alt.label}，${spec.alt.basis.map((b) => `《${b.law}》${b.article}`).join("、")}］`, ...a.steps.map((x) => `［工作日口径］${x}`));
     if (a.deadline && r.deadline) steps.push(`两种口径：日历日 ${r.deadline}（保守控制日）；工作日 ${a.deadline}`);
   }
-  if (type === "preservation_expiry") {
-    // 法院“自某日至某日”的写法含首尾两日，按“开始当日不计入”推出的届满日可能晚一日：取早一日的口径，续行截止日再往前七日
-    const expiry = r.deadline ? addDays(r.deadline, -1) : null;
-    renewal = expiry ? addDays(expiry, -7) : null;
-    if (expiry) steps.push(`按法院“自起始日至届满日”含首尾的写法，届满日稳妥取 ${expiry}（${wd(expiry)}）；续行申请最迟 ${renewal}（届满七日前，财产保全规定第十八条）`);
-    notes.push("届满日以法院裁定或通知书载明的为准；载明的与这里推算的不同，用 type=preservation_renewal 按载明的届满日重算续行截止日");
-  }
   return {
     ...r,
     ...(alt ? { alt_deadline: alt } : {}),
     procedural: { type, label: spec.label, start_means: spec.start_means, basis: spec.basis, notes },
-    ...(renewal !== undefined ? { renewal_deadline: renewal } : {}),
     steps,
     rules: [...spec.basis, ...r.rules],
     warnings: [...r.warnings, ...notes],
+  };
+}
+
+/**
+ * 保全期限与续行截止日。查封、冻结的期限是固定的一段时间，不是当事人办事的“期间”：届满日落在节假日也照样届满，不顺延
+ * （V55 期限测试集查出：此前从顺延后的日期倒推，届满日在长假里时续行截止日晚了几天）。
+ * 届满日的起算没有统一写法——法院载明“自某日至某日”时含首尾，这里取早一日的稳妥口径，以文书载明的为准。
+ */
+function preservationExpiry(spec: ProceduralPeriodSpec, type: ProceduralPeriodType, r: CalcDeadlineResult, notes: string[]): CalcDeadlineResult {
+  const end = (start: string): string => addDays(runCivil(start, spec.period.unit, spec.period.n).nominal!, -1);
+  const day = r.start_precision === "day";
+  const expiry = day ? end(r.start) : null;
+  const renewal = expiry ? addDays(expiry, -7) : null;
+  const [y, m] = r.start.split("-").map(Number) as [number, number];
+  const range = day ? null : { earliest: end(ymd(y, m, 1)), latest: end(ymd(y, m, daysInMonth(y, m))) };
+  if (renewal && isRestDay(renewal)) notes.push(`最迟日 ${renewal} 是休息日：“届满七日前”是向前数的期限，不顺延，应在此前最后一个工作日提交`);
+  notes.push("届满日以法院裁定或通知书载明的为准；载明的与这里推算的不同，用 type=preservation_renewal 按载明的届满日重算续行截止日");
+  return {
+    ...r,
+    deadline: expiry,
+    range,
+    procedural: { type, label: spec.label, start_means: spec.start_means, basis: spec.basis, notes },
+    renewal_deadline: renewal,
+    steps: [
+      `期间类型：${spec.label}；起算事实：${spec.start_means}；依据：${spec.basis.map((b) => `《${b.law}》${b.article}`).join("、")}`,
+      ...(expiry
+        ? [
+            `按法院“自起始日至届满日”含首尾的写法，自 ${wd(r.start)}起，届满日稳妥取 ${wd(expiry)}；查封、冻结的期限届满日遇休息日不顺延`,
+            `续行申请最迟 ${wd(renewal!)}（届满七日前，财产保全规定第十八条）`,
+          ]
+        : [`起算事实只到月（${r.start}）：届满日区间 ${range!.earliest} 至 ${range!.latest}（遇休息日不顺延）`]),
+    ],
+    rules: [...spec.basis],
+    warnings: [...r.warnings.filter((x) => !/^届满日 |届满日只能给区间/.test(x)), ...(day ? [] : ["起算事实只到月，续行截止日算不出确定日期：须查明保全措施实施的具体日期后重算"]), ...notes],
   };
 }
 

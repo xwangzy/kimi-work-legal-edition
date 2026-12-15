@@ -39,7 +39,7 @@ interface DocType {
 export const SERVED_DOCS: readonly DocType[] = [
   { key: "complaint", label: "起诉状副本 / 应诉通知书（一审）", match: /应诉通知书|民事起诉状|起诉状副本/, periods: [{ type: "defense_first_instance", confirm: "default" }, { type: "defense_first_instance", confirm: "default", proc: "jurisdiction", name: "管辖异议（答辩期内提出）" }] },
   { key: "judgment", label: "一审判决书", match: /民事判决书/, periods: [{ type: "appeal_judgment", confirm: "strict" }] },
-  { key: "ruling_appealable", label: "可上诉的裁定（不予受理、管辖异议、驳回起诉）", match: /(?=[\s\S]*民事裁定书)(?=[\s\S]*(?:不予受理|管辖权?异议|驳回[^。]{0,20}起诉))/, periods: [{ type: "appeal_ruling", confirm: "strict" }] },
+  { key: "ruling_appealable", label: "可上诉的裁定（不予受理、管辖异议、驳回起诉）", match: /(?=[\s\S]*民事裁定书)(?=[\s\S]*(?:不予受理|管辖权?异议|管辖权?[^。]{0,12}异议|驳回[^。]{0,20}起诉))/, periods: [{ type: "appeal_ruling", confirm: "strict" }] },
   { key: "ruling_preservation", label: "保全、先予执行裁定", match: /(?=[\s\S]*裁定书)(?=[\s\S]*(?:保全|先予执行))/, periods: [{ type: "preservation_reconsideration", confirm: "default" }] },
   { key: "appeal", label: "上诉状副本", match: /民事上诉状|上诉状副本/, periods: [{ type: "defense_appeal", confirm: "default" }] },
   { key: "labor_application", label: "劳动仲裁申请书副本 / 应诉通知", match: /(?=[\s\S]*劳动)(?=[\s\S]*仲裁(?:申请书|应诉通知|委员会[\s\S]{0,80}应诉))/, periods: [{ type: "labor_arbitration_defense", confirm: "default" }] },

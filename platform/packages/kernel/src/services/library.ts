@@ -6,9 +6,12 @@
  * - 个人的条目本人提交 → 批准人（知识库的负责人或批准人）批准后全体成员可用。批准人不能批准自己提交的。
  * - 每次提交是一个版本；批准较早的一版就是回滚；停用后不再用到新任务，用过它的文书查得到。
  * - “必须”的只有批准人能定；依据是“个人判断”“某地法院做法”的不能定为必须，也不能进本所库。
+ * - 本所的：批准人是律所在管理端指定的执业律师（签名的治理文件里），不是谁建库谁批准；“必须”只有管理合伙人或其指定的合伙人能定。
  * - 30 天没人处理的提交自动失效。
  */
 import { DomainError, newId, validation } from "@zr-legal/domain";
+import { knowledgeApproverAt } from "@zr-legal/firm-trust";
+import { governanceBody } from "./firm-governance.ts";
 import { assertGeneral, inScope, learnedOf, type LearnedDeps, type PickedItem, type RunContext, type Scope } from "./learned.ts";
 import { SIGN_ROLES } from "./review-flow.ts";
 import { listRecords, writeRecord, type WorkRecord } from "./work-records.ts";
@@ -43,6 +46,8 @@ export interface LibraryView {
   scope: "team" | "firm";
   my_role: string | null;
   can_approve: boolean;
+  /** 能不能定为“必须” */
+  can_must: boolean;
   entries: LibraryEntry[];
 }
 
@@ -70,7 +75,11 @@ export function entriesOf(d: LearnedDeps, matterId: string, now = Date.now()): L
     by.set(r.subject_id, e);
   }
   const out: LibraryEntry[] = [];
+  // 本所的库只认律所指定的批准人在任时作的决定
+  const gov = libraryMeta(d, matterId)?.scope === "firm" ? governanceBody(d.db, d.tenantId) : undefined;
+  const asApprover = (r: WorkRecord): { must: boolean } | null => (gov === undefined ? { must: true } : knowledgeApproverAt(gov, r.author, Date.parse(r.at)));
   for (const [entry_id, e] of by) {
+    e.decs = e.decs.filter((x) => asApprover(x) !== null);
     if (e.subs.length === 0) continue;
     const versions = e.subs.map((s): LibraryVersion => {
       // 自己批准自己提交的不算数：改过的客户端写出来的也不认
@@ -91,7 +100,7 @@ export function entriesOf(d: LearnedDeps, matterId: string, now = Date.now()): L
     const valid = e.decs.filter((x) => x.body.action === "retire" || (x.body.action === "approve" && versions.some((v) => v.submission === x.body.submission && v.by !== x.author)));
     const last = valid.at(-1);
     const current = last && last.body.action === "approve" ? versions.find((v) => v.submission === last.body.submission)! : null;
-    out.push({ entry_id, type: e.type, current, must: !!current && last!.body.must === true, retired: last?.body.action === "retire", versions });
+    out.push({ entry_id, type: e.type, current, must: !!current && last!.body.must === true && asApprover(last!)?.must === true, retired: last?.body.action === "retire", versions });
   }
   return out;
 }
@@ -100,7 +109,23 @@ export function libraryView(d: LearnedDeps, matterId: string, userId: string): L
   const meta = libraryMeta(d, matterId);
   if (!meta) throw new DomainError("not_found", "找不到这个知识库", 404);
   const role = d.db.get<{ r: string }>(`SELECT matter_role AS r FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, userId])?.r ?? null;
-  return { matter_id: matterId, ...meta, my_role: role, can_approve: role !== null && SIGN_ROLES.has(role), entries: entriesOf(d, matterId) };
+  // 两个条件都要：库里的角色是批准人（成员链按它核记录），本所的库还要在律所指定的名单里
+  const a = role === null || !SIGN_ROLES.has(role) ? null : meta.scope === "firm" ? firmApprover(d, userId) : { must: true };
+  return { matter_id: matterId, ...meta, my_role: role, can_approve: a !== null, can_must: a?.must === true, entries: entriesOf(d, matterId) };
+}
+
+/** 此刻能不能批准本所的：治理文件过期就不放行（停任可能还没收到）。 */
+export function firmApprover(d: Pick<LearnedDeps, "db" | "tenantId">, userId: string): { must: boolean } | null {
+  const g = governanceBody(d.db, d.tenantId);
+  return g && Date.parse(g.expires_at) > Date.now() ? knowledgeApproverAt(g, userId) : null;
+}
+/** 建本所库的人须是批准人：否则建出来没有人能批准。 */
+export function assertFirmLibrary(d: Pick<LearnedDeps, "db" | "tenantId">, userId: string): void {
+  if (firmApprover(d, userId)) return;
+  const any = (governanceBody(d.db, d.tenantId)?.knowledge_approvers ?? []).some((x) => x.ended_at === null);
+  throw any
+    ? new DomainError("forbidden", "本所的知识库由律所指定的批准人来建。你可以建团队的知识库", 403, { reason: "not_knowledge_approver" })
+    : new DomainError("conflict", "本所还没有指定知识库的批准人。请管理员在管理端指定，须是执业律师", 409, { reason: "no_knowledge_approver" });
 }
 
 /** 不能进团队、本所的来源：高保密与当事人限制的事项。 */
@@ -140,7 +165,7 @@ export function submitToLibrary(d: LearnedDeps, userId: string, matterId: string
 
 export function decideEntry(d: LearnedDeps, userId: string, matterId: string, p: { entry_id?: unknown; submission?: unknown; action?: unknown; must?: unknown; note?: unknown }): void {
   const v = libraryView(d, matterId, userId);
-  if (!v.can_approve) throw new DomainError("forbidden", "只有知识库的负责人或批准人能处理", 403);
+  if (!v.can_approve) throw new DomainError("forbidden", v.scope === "firm" ? "本所的知识库由律所指定的批准人处理" : "只有知识库的负责人或批准人能处理", 403);
   const e = v.entries.find((x) => x.entry_id === p.entry_id);
   if (!e) throw new DomainError("not_found", "找不到这一条", 404);
   const action = p.action === "approve" || p.action === "reject" || p.action === "retire" ? p.action : null;
@@ -150,6 +175,9 @@ export function decideEntry(d: LearnedDeps, userId: string, matterId: string, p:
   if (action !== "retire" && ver.by === userId) throw new DomainError("forbidden", "自己提交的要由另一位批准人处理", 403, { reason: "self_approve" });
   if (action === "approve" && ver.status === "expired") throw new DomainError("conflict", "这次提交已超过 30 天，请提交人重新提交", 409);
   const must = action === "approve" && p.must === true;
+  // 现在是“必须”的，换版与停用同样要有权定“必须”的人来办：不能借批准新版本把它降下来
+  if (e.must && action !== "reject" && !v.can_must) throw new DomainError("forbidden", "这一条现在是“必须”，换新版本或停用要由管理合伙人或其指定的合伙人处理", 403, { reason: "not_must_approver" });
+  if (must && !v.can_must) throw new DomainError("forbidden", "本所的“必须”要由管理合伙人或其指定的合伙人来定", 403, { reason: "not_must_approver" });
   if (must && e.type === "point" && ["judgment", "court"].includes(ver.content.basis_type)) throw validation("依据是“个人判断”或“某地法院的做法”的要点不能设为必须");
   const note = typeof p.note === "string" ? p.note.trim().slice(0, 500) : "";
   if (action === "reject" && !note) throw validation("退回请写一句原因");

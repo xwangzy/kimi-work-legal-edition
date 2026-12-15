@@ -269,3 +269,44 @@ test("甲、丙同时从第一版各改一段：各自都看得到两版；丙�
     assert.equal(of("丙的补充").author_id, BING);
   }
 });
+
+test("本所知识库：只有律所指定的批准人能建和批；“必须”只有管理合伙人一档能定；停任前批的仍算数，没被指定过的人批了不算", { timeout: 300_000 }, async () => {
+  const setGov = (list: unknown[] | null): void => {
+    const day = 86_400_000;
+    const tid = yi.kernel.identity.tenantId;
+    const body = { v: 1, tid, version: 5_000_000 + Math.floor(performance.now()), issued_at: new Date(Date.now() - 1000).toISOString(), expires_at: new Date(Date.now() + 7 * day).toISOString(), team: true, usage_stats: "off", retention_default_days: null, member_chain: "transition", risk: [], governance_recipients: [], office: { enabled: false, members: null }, confirmations: [], offboarded: [], ...(list ? { knowledge_approvers: list } : {}) };
+    for (const k of [jia, yi, bing]) k.kernel.db.run(`INSERT INTO firm_governance (tenant_id, version, body_json, accepted_at) VALUES (?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET version = excluded.version, body_json = excluded.body_json`, [tid, body.version, JSON.stringify(body), body.issued_at]);
+  };
+  const t0 = new Date(Date.now() - 60_000).toISOString();
+  setGov(null);
+  await assert.rejects(yi.inv("library.create", { name: "本所规定", scope: "firm" }), /还没有指定知识库的批准人/);
+  setGov([{ uid: YI, must: false, at: t0, ended_at: null }, { uid: BING, must: true, at: t0, ended_at: null }]);
+  await assert.rejects(jia.inv("library.create", { name: "本所规定", scope: "firm" }), /由律所指定的批准人来建/);
+  const L = (await yi.inv("library.create", { name: "本所规定", scope: "firm" })).matter_id;
+  await yi.inv("matters.members.add", { matter_id: L, user_id: JIA, matter_role: "issuer" });
+  await yi.inv("matters.members.add", { matter_id: L, user_id: BING, matter_role: "issuer" });
+  await sync();
+  const { item } = await jia.inv("learned.save_point", { text: "答辩状里承认对方主张的，逐项写明承认到哪一部分。", basis_type: "client", source_matter_id: null });
+  const s = await jia.inv("library.submit", { matter_id: L, item_id: item.item_id });
+  await sync();
+  // 事项角色高不等于能批：甲是签发人，但不在本所指定的名单里
+  const view = (k: any): Promise<any> => k.inv("library.get", { matter_id: L });
+  assert.equal((await view(jia)).can_approve, false);
+  jia.kernel.db.tx(() => writeRecord(depsOf(jia), { matterId: L, kind: "library.decide", subjectId: s.entry_id, author: JIA, body: { action: "approve", submission: s.submission, must: true, note: null } }));
+  const entry = async (k: any): Promise<any> => (await view(k)).entries.find((e: any) => e.entry_id === s.entry_id);
+  assert.equal((await entry(jia)).current, null, "直接写库的批准不算");
+  assert.deepEqual([(await view(yi)).can_approve, (await view(yi)).can_must], [true, false]);
+  await assert.rejects(yi.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "approve", must: true }), /管理合伙人/);
+  await yi.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "approve" });
+  assert.equal((await entry(yi)).must, false);
+  await sync();
+  await bing.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action: "approve", must: true });
+  await sync();
+  for (const k of [jia, yi, bing]) assert.equal((await entry(k)).must, true);
+  // 不能借停用或换版把“必须”降下来
+  await assert.rejects(yi.inv("library.decide", { matter_id: L, entry_id: s.entry_id, action: "retire" }), /现在是“必须”/);
+  // 停任：之前批的仍算数，之后不能再批
+  setGov([{ uid: YI, must: false, at: t0, ended_at: null }, { uid: BING, must: true, at: t0, ended_at: new Date().toISOString() }]);
+  assert.equal((await entry(jia)).must, true);
+  await assert.rejects(bing.inv("library.decide", { matter_id: L, entry_id: s.entry_id, action: "retire" }), /律所指定的批准人/);
+});

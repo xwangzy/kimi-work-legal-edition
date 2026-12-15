@@ -113,7 +113,7 @@ test("第 78 批“接着做”：超时的任务在原会话上续跑（不从�
     assert.ok(second.artifacts.some((a: any) => a.filename === "股权转让协议.docx"), "续跑那一轮交出了文书");
     // 已完成的任务不能“接着做”
     const est3 = await tk.inv("runs.estimate", { matter_id: matterId, scenario: "a1.agent_task", document_version_ids: [] });
-    await assert.rejects(tk.inv("runs.start", { matter_id: matterId, estimate_id: est3.estimate_id, idempotency_key: `b78-r2-${Date.now()}`, goal: "接着做", plan_first: false, followup_of: r2.run_id, resume: true }), /只有卡住、超时或中途失败的任务可以接着做/);
+    await assert.rejects(tk.inv("runs.start", { matter_id: matterId, estimate_id: est3.estimate_id, idempotency_key: `b78-r2-${Date.now()}`, goal: "接着做", plan_first: false, followup_of: r2.run_id, resume: true }), /只有停下的、卡住、超时或中途失败的任务可以接着做/);
   } finally {
     cloud.model.script = null;
   }

@@ -6,7 +6,7 @@ import type { Identity } from "../identity.ts";
 import { artOf, load, versionDiff, type ArtRow, type EditPair, type PageDeps } from "./doc-page.ts";
 import { docTypeOf } from "./delivery-checks.ts";
 import { assertGeneral, BASIS_TEXT, blocksWith, cleanScope, fromMatter, harvest, keepStyle, learnedOf, learnedPromptBlock, listLearned, matchesRule, METHOD_LIMITS, noteUses, saveMethod, savePoint, selectFor, setStatus, usedIn, type HarvestResult, type LearnedDeps, type LearnedItem, type MethodBody, type PickedItem, type RunContext } from "./learned.ts";
-import { decideEntry, entriesOf, libraryMethods, libraryPointsFor, libraryView, myLibraries, submitToLibrary } from "./library.ts";
+import { assertFirmLibrary, decideEntry, firmApprover, entriesOf, libraryMethods, libraryPointsFor, libraryView, myLibraries, submitToLibrary } from "./library.ts";
 import { activeInstructions } from "./matter-record.ts";
 import { SIGN_ROLES } from "./review-flow.ts";
 import { listRecords, writeRecord } from "./work-records.ts";
@@ -353,12 +353,13 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     // ── 知识库 ──
     "library.list": (_p, id) => {
       const deps = d.depsOf(id);
-      return { libraries: myLibraries(deps, id.userId).map((m) => named(libraryView(deps, m, id.userId), id)) };
+      return { libraries: myLibraries(deps, id.userId).map((m) => named(libraryView(deps, m, id.userId), id)), can_create_firm: firmApprover(deps, id.userId) !== null };
     },
     "library.create": async (p, id) => {
       const name = String(p?.name ?? "").trim().slice(0, 60);
       if (!name) throw validation("请给知识库起个名字");
       const scope = p?.scope === "firm" ? "firm" : "team";
+      if (scope === "firm") assertFirmLibrary(d.depsOf(id), id.userId);
       const mid = await d.createTeamMatter(`知识库 · ${name}`, id);
       const deps = d.depsOf(id);
       deps.db.tx(() => writeRecord(deps, { matterId: mid, kind: "library.meta", subjectId: mid, author: id.userId, body: { scope, name } }));
@@ -398,7 +399,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     const ids = new Set(v.entries.flatMap((e) => e.versions.flatMap((x) => [x.by, x.decided_by])).filter((x): x is string => !!x));
     // 谁能看见：现在的成员；谁能批准：负责人与批准人
     const rows = d.depsOf(id).db.all<{ u: string; r: string }>(`SELECT user_id AS u, matter_role AS r FROM matter_members WHERE matter_id = ? AND removed_at IS NULL ORDER BY added_at`, [v.matter_id]);
-    const members = rows.map((m) => ({ user_id: m.u, name: d.nameOf(m.u, id.tenantId) ?? "同事", role: m.r, can_approve: SIGN_ROLES.has(m.r) }));
+    const members = rows.map((m) => ({ user_id: m.u, name: d.nameOf(m.u, id.tenantId) ?? "同事", role: m.r, can_approve: SIGN_ROLES.has(m.r) && (v.scope !== "firm" || firmApprover(d.depsOf(id), m.u) !== null) }));
     return { ...v, members, me: id.userId, names: Object.fromEntries([...ids].map((u) => [u, d.nameOf(u, id.tenantId) ?? "同事"])) };
   };
   return {

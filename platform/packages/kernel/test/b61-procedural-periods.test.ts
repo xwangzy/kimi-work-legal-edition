@@ -56,6 +56,17 @@ test("保全：冻结存款按一年推算届满日并给续行截止（届满�
   assert.throws(() => calcDeadline({ start: "2026-03-10", type: "preservation_expiry" }), /asset/);
 });
 
+test("保全期限届满日落在长假里：查封期不因放假变长，续行截止日不往后推", () => {
+  // 冻结一年，含首尾届满 2026-10-02（国庆假期内）；此前从顺延后的 10-08 倒推，给出 09-30
+  const e = calcDeadline({ start: "2025-10-03", type: "preservation_expiry", asset: "deposit" });
+  assert.equal(e.deadline, "2026-10-02");
+  assert.equal(e.renewal_deadline, "2026-09-25");
+  assert.ok(e.warnings.some((w) => w.includes("2026-09-25 是休息日") && w.includes("不顺延")), e.warnings.join("\n"));
+  const m = calcDeadline({ start: "2025-10", type: "preservation_expiry", asset: "deposit" });
+  assert.equal(m.renewal_deadline, null);
+  assert.deepEqual(m.range, { earliest: "2026-09-30", latest: "2026-10-30" });
+});
+
 test("申请执行期间二年、再审六个月、诉前保全后三十日起诉", () => {
   assert.deepEqual(calcDeadline({ start: "2026-11-30", type: "enforcement_application" }).period, { unit: "year", n: 2 });
   assert.deepEqual(calcDeadline({ start: "2026-11-30", type: "retrial_application" }).period, { unit: "month", n: 6 });
