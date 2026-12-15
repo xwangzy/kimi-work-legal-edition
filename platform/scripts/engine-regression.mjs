@@ -5,7 +5,7 @@
  *   node scripts/engine-regression.mjs [--only security,functional] [--out <报告.json>] [--list]
  *
  * - 只收“走到真实引擎、或直接依赖引擎行为”的用例文件；新加这类用例文件要登记到下面的表里（用例 v55-engine-license.test.ts 核对文件都在、没有重复）。
- * - 跳过的用例算“没有覆盖到”，不算过：例如上游源码不在本机时漂移报警会跳过，报告会写明，退出码 3。
+ * - 跳过的用例算“没有覆盖到”，不算过（退出码 3）；上游源码不在本机（third_party/kimi-code）直接判失败。
  * - 不调真实模型（上游是脚本化的桩）。真实模型的四条工作流另用 `scripts/upstream-acceptance.mjs`；
  *   方法触发与法律准确性另用 `eval/triggers`、`eval/accept`。升级的完整步骤见 docs/引擎升级跟随与回归.md。
  */
@@ -49,7 +49,7 @@ export function engineLock() {
 }
 
 // 从用例进程里起时不继承它的上下文，否则子进程不出汇总
-const { NODE_TEST_CONTEXT: _ctx, ...cleanEnv } = process.env;
+const { NODE_TEST_CONTEXT: _ctx, ...cleanEnv } = { ...process.env, KWL_REQUIRE_FORK: "1" };
 
 function run(suite) {
   const missing = suite.files.filter((f) => !existsSync(join(ROOT, f)));

@@ -200,7 +200,13 @@ test("出网面（D-58）：Electron 主进程只有自动更新（updater.cjs�
     .filter((n) => n.endsWith(".cjs") && !n.includes(".bundle."))
     .filter((n) => NET_MAIN.test(stripComments(readFileSync(join(dir, n), "utf8"))))
     .sort();
-  assert.deepEqual(hits, ["updater.cjs"], `主进程出网位置：${hits.join("、")}`);
+  // V55 G0⑤ escrow-link.cjs：恢复份额工具窗口连本机内核，只许连由连接码派生的本机套接字或命名管道，不许出现主机与端口
+  assert.deepEqual(hits, ["escrow-link.cjs", "updater.cjs"], `主进程出网位置：${hits.join("、")}`);
+  const link = stripComments(readFileSync(join(dir, "escrow-link.cjs"), "utf8"));
+  assert.deepEqual([...link.matchAll(/\bconnect\s*\([^;]*;/g)].map((m) => m[0]), ["connect(addressOf(code));"]);
+  assert.match(link, /const \{ connect \} = require\("node:net"\);/);
+  assert.equal([...link.matchAll(/require\(/g)].length, 5);
+  assert.ok(!/\b(host|port)\b/.test(link) && /\\\\\.\\\\pipe/.test(link) && /join\(tmpdir\(\)/.test(link));
   const up = readFileSync(join(dir, "updater.cjs"), "utf8");
   for (const must of ["setCertificateVerifyProc", "tlsPinMatch", "verifyReleaseManifest", "checkDownloaded", "allowDowngrade = false", "u.host === host"]) assert.ok(up.includes(must), `updater.cjs 缺少 ${must}`);
 });

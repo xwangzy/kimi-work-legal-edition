@@ -286,6 +286,7 @@ test("审计导出与每日链头：管理员、合伙人、风控可导出；�
   void verifyBytes;
   const csv = Buffer.from((await call(risk.k, "governance.audit_export", { format: "csv", from: "2020-01-01", to: "2099-01-01" })).data_base64, "base64").toString("utf8");
   assert.ok(csv.startsWith("﻿\"来源\""));
+  assert.match(csv, /"收到新电脑的登记".*"device\.directory_added"/);
 
   const svc = (await import("../src/services/firm-governance.ts")).FirmGovernanceService;
   const { db, identity } = owner.k;

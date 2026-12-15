@@ -2,6 +2,7 @@
  * 本所治理的界面接口（V55 G0⑥⑦⑧、G1a、G1c）：治理概况与风控、通知、本人名下新电脑的确认、目录里没有的电脑、
  * 删除与解除保全的第二人确认、审计导出。判断都在内核；界面只显示。
  */
+import { auditLabel } from "./audit-labels.ts";
 import { createHash } from "node:crypto";
 import { DomainError, FaultCode, notFound, validation } from "@zr-legal/domain";
 import { canonicalJson } from "@zr-legal/keys";
@@ -336,7 +337,7 @@ export function createFirmGovernanceApi(d: FirmGovernanceApiDeps): Record<string
       if (p?.format === "csv") {
         // 表格软件会把 = + - @ 开头的单元格当公式：前面加一个单引号
         const cell = (v: unknown) => `"${String(v ?? "").replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""')}"`;
-        const rows = [["来源", "时刻（UTC）", "操作人编号", "操作人", "动作", "对象类别", "对象编号", "结果", "序号", "摘要"], ...local.map((r) => ["本机", r.created_at, r.actor_id, r.actor_id === "control_plane" ? "中软服务" : name(String(r.actor_id), id), r.action, r.object_kind, r.object_id, "", r.seq, r.event_hash]), ...cloud.map((r) => ["中软服务", r.at, r.actor_id, String(r.actor_id).startsWith("usr_") ? name(String(r.actor_id), id) : "", r.action, "", r.target, r.result, r.seq, r.hash])];
+        const rows = [["来源", "时刻（UTC）", "操作人编号", "操作人", "动作", "对象类别", "对象编号", "结果", "序号", "摘要", "动作代号"], ...local.map((r) => ["本机", r.created_at, r.actor_id, r.actor_id === "control_plane" ? "中软服务" : name(String(r.actor_id), id), auditLabel(String(r.action)), r.object_kind, r.object_id, "", r.seq, r.event_hash, r.action]), ...cloud.map((r) => ["中软服务", r.at, r.actor_id, String(r.actor_id).startsWith("usr_") ? name(String(r.actor_id), id) : "", auditLabel(String(r.action)), "", r.target, r.result, r.seq, r.hash, r.action])];
         bytes = Buffer.from(`﻿${rows.map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`, "utf8");
       } else {
         const body = {
