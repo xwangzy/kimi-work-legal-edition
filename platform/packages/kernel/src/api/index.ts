@@ -1119,6 +1119,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     tokenize: (mid, texts) => (tokens ? tokens.tokenizeAll(mid, [...texts]).map((r) => r.text) : [...texts]),
     chat: (id, mid, kind, messages, note, signal) => shortChat(id, mid, kind, messages, note, signal),
     modelBlock: (mid) => modelBlockReason(db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid])),
+    skillVersion: (sid) => (deps.skills?.ok ? (deps.skills.skills.find((x) => x.id === sid)?.version ?? null) : null),
     audit: (id, action, objectId, detail) => audit(db, id, action, "learned", objectId, detail === undefined ? undefined : sha256Hex(detail), keyctx),
   });
   const api: Record<string, Handler> = {
@@ -4410,7 +4411,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       return {
         ok: true,
         content_sha256: sk.contentSha256,
-        skills: sk.skills.map((x) => ({ id: x.id, title: x.title, description: x.description, version: x.version, tier: x.tier, lines: x.lines })),
+        skills: sk.skills.map((x) => ({ id: x.id, title: x.title, description: x.description, version: x.version, tier: x.tier, lines: x.lines, not_for: x.not_for ?? [], origin: x.origin ?? null, license: x.license ?? null })),
       };
     },
 

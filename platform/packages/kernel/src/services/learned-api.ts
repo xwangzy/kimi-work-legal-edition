@@ -1,11 +1,12 @@
 /**
  * “学到的东西”与知识库的接口（V55 B3、C3、R-29、R-31；06 §7）。
  */
+import { assertAi, type AiBlock } from "./ai-block.ts";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
 import { artOf, load, versionDiff, type ArtRow, type EditPair, type PageDeps } from "./doc-page.ts";
 import { docTypeOf } from "./delivery-checks.ts";
-import { assertGeneral, BASIS_TEXT, blocksWith, cleanScope, fromMatter, harvest, keepStyle, learnedOf, learnedPromptBlock, listLearned, matchesRule, METHOD_LIMITS, noteUses, saveMethod, savePoint, selectFor, setStatus, usedIn, type HarvestResult, type LearnedDeps, type LearnedItem, type MethodBody, type PickedItem, type RunContext } from "./learned.ts";
+import { assertGeneral, baseMoved, BASIS_TEXT, blocksWith, cleanScope, fromMatter, harvest, keepStyle, learnedOf, learnedPromptBlock, listLearned, matchesRule, METHOD_LIMITS, noteUses, saveMethod, savePoint, selectFor, setStatus, usedIn, type HarvestResult, type LearnedDeps, type LearnedItem, type MethodBody, type PickedItem, type RunContext } from "./learned.ts";
 import { assertFirmLibrary, decideEntry, firmApprover, entriesOf, libraryMethods, libraryPointsFor, libraryView, myLibraries, submitToLibrary } from "./library.ts";
 import { activeInstructions } from "./matter-record.ts";
 import { SIGN_ROLES } from "./review-flow.ts";
@@ -22,13 +23,14 @@ export interface LearnedApiDeps {
   requireArtifact: (id: string, who: Identity) => any;
   nameOf: (userId: string, tenantId: string) => string | null;
   skillTitle: (id: string) => string | null;
+  skillVersion: (id: string) => string | null;
   /** 建团队事项（知识库用它装成员与密钥） */
   createTeamMatter: (title: string, who: Identity) => Promise<string>;
   /** 律师在这次任务里的作答与退回意见（代号形态） */
   answersOf: (runId: string) => string[];
   tokenize: (matterId: string, texts: readonly string[]) => string[];
   chat: (who: Identity, matterId: string, kind: "method" | "point", messages: { role: "system" | "user"; content: string }[], note: string, signal: AbortSignal) => Promise<{ content: string }>;
-  modelBlock: (matterId: string) => string | null;
+  aiBlock: (matterId: string) => AiBlock | null;
   audit: (id: Identity, action: string, objectId: string, detail?: string) => void;
 }
 
@@ -79,7 +81,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       // none 没有来源事项 / ok / gone 来源事项已删除 / left 本人已不在来源事项里
       source_state: state,
       source_names: state === "gone" ? [] : sourceNames(id, it),
-      ...(it.kind === "method" && it.body.base_skill ? { base_title: d.skillTitle(it.body.base_skill) } : {}),
+      ...(it.kind === "method" && it.body.base_skill ? { base_title: d.skillTitle(it.body.base_skill), base_moved: baseMoved(it.body, d.skillVersion) } : {}),
     };
   };
   /** 同一个修改版本：本人在这份稿子上保存出来的那一版。 */
@@ -210,7 +212,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const scope = cleanScope({ side: m.stance, ...(p?.doc_type ? { doc_types: [p.doc_type] } : {}) });
       let text = raw;
       let rewritten = false;
-      if (!d.modelBlock(m.matter_id)) {
+      if (!d.aiBlock(m.matter_id)) {
         try {
           const r = await d.chat(id, m.matter_id, "point", [{ role: "system", content: POINT_SYSTEM }, { role: "user", content: d.tokenize(m.matter_id, [raw])[0]! }], "把一条经验改写成一般说法（姓名、证件、账户等已换成代号）", AbortSignal.timeout(60_000));
           const t = r.content.trim();
@@ -228,8 +230,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     "learned.draft_method": async (p, id) => {
       const run = d.requireRun(String(p?.run_id ?? ""), id);
       if (!["succeeded", "partial"].includes(run.status)) throw validation("任务做完之后才能存成方法");
-      const block = d.modelBlock(run.matter_id);
-      if (block) throw new DomainError("forbidden", `${block}，不能用 AI 整理。可以自己写步骤`, 403);
+      assertAi(d.aiBlock(run.matter_id), "AI 现在不能整理，可以自己写步骤", "forbidden", 403);
       const deps = d.depsOf(id);
       const page = d.pageDeps(id);
       const snap = JSON.parse(run.input_snapshot ?? "{}");
@@ -267,7 +268,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     "learned.save_method": (p, id) => {
       const deps = d.depsOf(id);
       const src = p?.source_matter_id ? d.requireMatterAccess(String(p.source_matter_id), id).matter_id : null;
-      const item = deps.db.tx(() => saveMethod(deps, id.userId, p, src));
+      const item = deps.db.tx(() => saveMethod(deps, id.userId, p, src, d.skillVersion));
       d.audit(id, "learned.method_saved", item);
       return { item: view(learnedOf(deps, id.userId, item), id) };
     },
@@ -276,7 +277,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const deps = d.depsOf(id);
       return {
         mine: listLearned(deps, id.userId, { kind: "method", statuses: ["active", "paused"] }).map((x) => view(x, id)),
-        shared: libraryMethods(deps, id.userId).map((m) => ({ ...m, base_title: m.body.base_skill ? d.skillTitle(m.body.base_skill) : null })),
+        shared: libraryMethods(deps, id.userId).map((m) => ({ ...m, base_title: m.body.base_skill ? d.skillTitle(m.body.base_skill) : null, base_moved: baseMoved(m.body, d.skillVersion) })),
       };
     },
     /** 开始任务前：会用哪几条、哪几条要先问本人。 */
@@ -391,7 +392,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const deps = d.depsOf(id);
       const m = libraryMethods(deps, id.userId).find((x) => x.item_id === p?.entry_id);
       if (!m) throw new DomainError("not_found", "找不到这个方法", 404);
-      const item = deps.db.tx(() => saveMethod(deps, id.userId, { ...m.body, scope: m.scope, title: `${m.body.title}（我的）`.slice(0, METHOD_LIMITS.title) }, null));
+      const item = deps.db.tx(() => saveMethod(deps, id.userId, { ...m.body, scope: m.scope, title: `${m.body.title}（我的）`.slice(0, METHOD_LIMITS.title) }, null, d.skillVersion));
       return { item: view(learnedOf(deps, id.userId, item), id) };
     },
   };

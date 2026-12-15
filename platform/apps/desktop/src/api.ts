@@ -1442,7 +1442,7 @@ export const api = {
     invoke<{ run: any; artifacts: any[]; inflight?: { model: number; search: number; fetch: number }; unresolved_operations?: UnresolvedOperation[]; waiting_ahead?: number }>("runs.get", { run_id: runId }),
   /** 方法模板（Kimi Code Skills）：已验签、会在任务中提供给 Agent 的方法模板。 */
   listSkills: () =>
-    invoke<{ ok: boolean; reason?: string; skills: { id: string; title: string; description: string; version: string; tier: string; lines: string[] }[] }>("skills.list", {}),
+    invoke<{ ok: boolean; reason?: string; skills: { id: string; title: string; description: string; version: string; tier: string; lines: string[]; not_for: string[]; origin: string | null; license: string | null }[] }>("skills.list", {}),
   /** 人工对账：逐项确认结果不明的操作是否已生效（applied / not_applied）。 */
   reconcileOperation: (runId: string, toolOperationId: string, resolution: "applied" | "not_applied") =>
     invoke<{ remaining_unresolved: number; run_status: string }>("runs.reconcile", { run_id: runId, tool_operation_id: toolOperationId, resolution }),

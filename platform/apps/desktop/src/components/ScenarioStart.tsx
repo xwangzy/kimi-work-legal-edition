@@ -48,6 +48,7 @@ import { NeedsLine } from "./NeedsLine.tsx";
 import { LearnedForRun } from "./LearnedForRun.tsx";
 import { PaceLine } from "./PaceLine.tsx";
 import { casework } from "../api-casework.ts";
+import { methodFacts, type MethodFacts } from "../lib/method-facts.ts";
 import "../styles-start.css";
 
 interface Props {
@@ -1123,6 +1124,15 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
  */
 function HowItWorks({ card, gets, hasPrefs, isAgent }: { card: ScenarioCard; gets: string[]; hasPrefs: boolean; isAgent: boolean }) {
   const [open, setOpen] = useState(false);
+  const [facts, setFacts] = useState<MethodFacts | null>(null);
+  useEffect(() => {
+    if (!open || facts || !card.skill) return;
+    let live = true;
+    void api.listSkills().then((r) => live && setFacts(r.skills.find((s) => s.id === card.skill) ?? null)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [open, facts, card.skill]);
   const ref = useDismiss<HTMLSpanElement>(open, () => setOpen(false));
   return (
     <span className="ss-how-wrap" ref={ref}>
@@ -1147,6 +1157,8 @@ function HowItWorks({ card, gets, hasPrefs, isAgent }: { card: ScenarioCard; get
               </ol>
             </>
           )}
+          {facts && facts.not_for.length > 0 && <p className="ss-pop-note">不适用：{facts.not_for.join("、")}</p>}
+          {facts && <p className="ss-pop-note">{methodFacts(facts)}</p>}
           <p className="ss-pop-note">
             结果都是草稿，需要你复核后使用。{isAgent ? "处理中需要联网或用到当事人信息时，会先问你。" : ""}
             {hasPrefs ? "按你的写作偏好写（设置 · 文书与写作里可改）。" : ""}

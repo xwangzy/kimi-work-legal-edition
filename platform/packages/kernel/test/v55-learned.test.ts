@@ -11,7 +11,7 @@ import { makeKernel, waitRun, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { blockWith, newMatter, putArtifact } from "./v55-helpers.ts";
 import { parseMethod } from "../src/services/learned-api.ts";
-import { FORMAT_RULES, phraseSwaps, wordingOf } from "../src/services/learned.ts";
+import { baseMoved, FORMAT_RULES, phraseSwaps, wordingOf } from "../src/services/learned.ts";
 
 const SLUG = "v55-learned";
 const who = { tenant: `ten_${SLUG}`, user: `usr_${SLUG}_test-lawyer` };
@@ -206,4 +206,15 @@ test("任务存成我的方法：只整理成草稿，案情带着标出来，�
 test("清除本人数据：写法、要点、方法一起清", async () => {
   await k.inv("members.offboard_clear_personal", {});
   assert.deepEqual(await list(), []);
+});
+
+test("自己的方法记着底版是哪一版：底版升级后提示核对，没有底版或旧数据不提示", async () => {
+  const { skills } = await k.inv("skills.list");
+  const v = skills.find((x: any) => x.id === "defense-draft").version;
+  const { item } = await k.inv("learned.save_method", { title: "简易答辩", base_skill: "defense-draft", steps: ["先列程序问题，再逐项回应"] });
+  assert.equal(item.body.base_version, v);
+  assert.equal(item.base_moved, null);
+  assert.deepEqual(baseMoved(item.body, () => "9.9.9"), { from: v, to: "9.9.9" });
+  assert.equal(baseMoved({ base_skill: "defense-draft" }, () => "9.9.9"), null);
+  assert.equal(baseMoved({ base_skill: null, base_version: null }, () => "9.9.9"), null);
 });

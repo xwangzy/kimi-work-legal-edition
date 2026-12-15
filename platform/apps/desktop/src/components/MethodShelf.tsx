@@ -10,6 +10,9 @@ import { UsedList } from "../pages/Learned.tsx";
 
 export type MethodSource = "mine" | "team" | "firm";
 
+/** 底版升级了：任务用的就是新底版，步骤合不合适由人看。 */
+const movedText = (t: string | null | undefined, v: { from: string; to: string }): string => `底版〈${t ?? "内置方法"}〉已从 ${v.from} 版更新到 ${v.to} 版，新任务按新的做。看一遍步骤还合不合适，`;
+
 function Steps({ m, baseTitle, from }: { m: MethodBody; baseTitle?: string | null; from?: string }) {
   return (
     <div className="lk-detail">
@@ -91,6 +94,7 @@ export function MethodShelf({ source }: { source: MethodSource }) {
                       {m.body.purpose && <p>{m.body.purpose}</p>}
                       <p className="lk-meta">{[`${m.body.steps.length} 步`, m.base_title ? `以〈${m.base_title}〉为底` : "没有用内置方法", m.body.version > 1 ? `改过 ${m.body.version - 1} 次` : "", m.uses > 0 ? `用过 ${m.uses} 次` : "", m.status === "paused" ? "已停用" : "", `${ago(m.updated_at)}保存`].filter(Boolean).join(" · ")}</p>
                       {c.tone === "bad" && <p className="lk-warn">{c.text}</p>}
+                      {m.base_moved && <p className="lk-hint">{movedText(m.base_title, m.base_moved)}在“改”里保存一次就不再提示。</p>}
                     </div>
                     <div className="lk-act">
                       {m.status === "active" && <button type="button" className="btn-ghost btn-sm" onClick={() => nav(methodStart(m.item_id))}>开始</button>}
@@ -120,6 +124,7 @@ export function MethodShelf({ source }: { source: MethodSource }) {
                   <p className="lk-text">{m.body.title} <span className="pill pill-blue">{m.library.scope === "firm" ? "本所" : "团队"}</span></p>
                   {m.body.purpose && <p>{m.body.purpose}</p>}
                   <p className="lk-meta">{[`来自知识库〈${m.library.name}〉`, `${m.body.steps.length} 步`, m.base_title ? `以〈${m.base_title}〉为底` : "没有用内置方法"].join(" · ")}</p>
+                  {m.base_moved && <p className="lk-hint">{movedText(m.base_title, m.base_moved)}需要调整的由提交人改好再交一版。</p>}
                 </div>
                 <div className="lk-act">
                   <button type="button" className="btn-ghost btn-sm" onClick={() => nav(methodStart(m.item_id))}>开始</button>

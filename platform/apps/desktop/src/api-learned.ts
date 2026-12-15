@@ -48,6 +48,8 @@ export interface MethodItem extends ItemBase {
   tier: null;
   body: MethodBody & { version: number };
   base_title?: string | null;
+  /** 底版在存下之后升级过 */
+  base_moved?: { from: string; to: string } | null;
 }
 export type LearnedItem = StyleItem | PointItem | MethodItem;
 
@@ -102,6 +104,7 @@ export interface SharedMethod {
   version: string;
   must: boolean;
   base_title: string | null;
+  base_moved?: { from: string; to: string } | null;
 }
 export interface MethodDraft extends MethodBody {
   from_run_id: string | null;

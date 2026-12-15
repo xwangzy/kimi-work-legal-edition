@@ -35,6 +35,8 @@ export interface MethodBody {
   purpose: string;
   /** 以哪个内置方法为底（方法编号）；null 为从头写的 */
   base_skill: string | null;
+  /** 存下或上次改的时候，底版是哪一版；内置方法随安装包升级后据此提示核对。旧数据没有这一项 */
+  base_version?: string | null;
   steps: { text: string; from: string }[];
   checks: string[];
   from_run_id: string | null;
@@ -342,7 +344,12 @@ export function keepStyle(d: LearnedDeps, userId: string, itemId: string, scope?
 // ── 我的方法 ───────────────────────────────────────────────
 
 export const METHOD_LIMITS = { title: 30, purpose: 200, steps: 12, step: 400, checks: 10 } as const;
-export function saveMethod(d: LearnedDeps, userId: string, p: any, sourceMatterId: string | null): string {
+/** 底版（内置方法）在存下之后升级过：从哪一版到哪一版（03 §4.3，由人决定要不要调整步骤）。任务一律用现在这一版底版。 */
+export function baseMoved(b: Pick<MethodBody, "base_skill" | "base_version">, versionOf: (skill: string) => string | null): { from: string; to: string } | null {
+  const now = b.base_skill && b.base_version ? versionOf(b.base_skill) : null;
+  return now && now !== b.base_version ? { from: b.base_version!, to: now } : null;
+}
+export function saveMethod(d: LearnedDeps, userId: string, p: any, sourceMatterId: string | null, baseVersion: (skill: string) => string | null = () => null): string {
   const L = METHOD_LIMITS;
   const title = str(p?.title, L.title);
   if (!title) throw validation("请给方法起个名字");
@@ -355,7 +362,7 @@ export function saveMethod(d: LearnedDeps, userId: string, p: any, sourceMatterI
   const purpose = str(p?.purpose, L.purpose);
   const old = p?.item_id ? learnedOf(d, userId, String(p.item_id)) : null;
   if (old && old.kind !== "method") throw validation("这一条不是方法");
-  const body: MethodBody = { title, purpose, base_skill: str(p?.base_skill, 48) || null, steps, checks, from_run_id: old ? old.body.from_run_id : str(p?.from_run_id, 80) || null, version: old ? old.body.version + 1 : 1 };
+  const body: MethodBody = { title, purpose, base_skill: str(p?.base_skill, 48) || null, base_version: p?.base_skill ? baseVersion(str(p.base_skill, 48)) : null, steps, checks, from_run_id: old ? old.body.from_run_id : str(p?.from_run_id, 80) || null, version: old ? old.body.version + 1 : 1 };
   assertGeneral(d, userId, [title, purpose, ...steps.map((s: any) => s.text), ...checks].join("\n"), "方法");
   return put(d, userId, { ...(old ? { item_id: old.item_id } : {}), kind: "method", status: "active", body, scope: cleanScope(p?.scope), source_matter_id: old ? old.source_matter_id : sourceMatterId });
 }
