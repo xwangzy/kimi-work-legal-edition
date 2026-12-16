@@ -48,7 +48,27 @@ const DAY = "(20\\d{2})[年.\\-/](\\d{1,2})[月.\\-/](\\d{1,2})";
 const VERSION = /(20\d{2})\s*(?:年)?\s*版?[》）)]?[^。；]{0,3}(?:员工手册)|员工手册》?\s*[（(]?\s*(20\d{2})/g;
 const versionsIn = (t: string): string[] => [...new Set([...t.matchAll(VERSION)].map((m) => m[1] ?? m[2]!))];
 
-export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = []): CrossIssue[] {
+/** 法院、仲裁委给的案号：只从应诉、受理、传票一类材料里取。 */
+const CASE_NO = /[（(〔]20\d{2}[）)〕][^\s，。；、（）()]{2,16}?字?第?\d+号|[一-龥]{2,10}仲[一-龥]{0,3}[（(〔]20\d{2}[）)〕][^\s，。；、]{1,8}?\d+号/;
+const bare = (t: string): string => t.replace(/[\s（）()〔〕]/g, "");
+const caseNoOf = (ms: readonly { filename: string; content: string }[]): string | null => {
+  const all = [...new Set(ms.filter((m) => /应诉|受理|传票|举证通知|开庭通知/.test(m.filename)).map((m) => CASE_NO.exec(m.content)?.[0]).filter((x): x is string => !!x))];
+  return all.length === 1 ? all[0]! : null;
+};
+const RANGE = /(\d+(?:\.\d+)?)\s*[%％]?\s*(?:～|~|-|—|至)\s*(\d+(?:\.\d+)?)\s*[%％]/;
+/** 合同里“……造成的，不属于质保范围”一类约定，连同同一段里写明的允许范围。 */
+function exclusionsOf(ms: readonly { filename: string; content: string }[]): { filename: string; quote: string; range: RegExp }[] {
+  return ms.filter((m) => /合同|协议/.test(m.filename)).flatMap((m) =>
+    m.content.split(/\n+/).flatMap((line) => {
+      const q = /[^。；]*不属于[^。；]{2,10}范围[^。；]*/.exec(line)?.[0]?.trim();
+      const r = q ? RANGE.exec(line) : null;
+      const n = (x: string): string => x.replace(".", "\\.");
+      return q && r ? [{ filename: m.filename, quote: q.slice(0, 80), range: new RegExp(`(?<![\\d.])${n(r[1]!)}\\s*[%％]?\\s*(?:～|~|-|—|至)\\s*${n(r[2]!)}\\s*[%％]`) }] : [];
+    }),
+  );
+}
+
+export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = [], materials: readonly { filename: string; content: string }[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   const push = (key: string, d: AmountDoc, at: { where: string; text: string }, problem: string, fix: string, judge: boolean, mark?: string): void =>
     void out.push({ key: `${key}|${d.filename}`, filename: d.filename, where: at.where, text: at.text.trim().slice(0, 100), problem, fix, must: true, regress: true, ...(judge ? { judge: true } : {}), ...(mark ? { mark } : {}) });
@@ -93,6 +113,15 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
         if (claim && !out.some((x) => x.key === `they-admit|${d.filename}`))
           push("they-admit", d, { where: p.where, text: s }, `这一句写的是对方认可，可这件事本来就是对方的主张（“${claim.slice(0, 40)}”）：多半是把主语写反了，应当是我方认可。`, "照律师对这一项定的回应写清是谁认可：我方认可的，主语写我方；律师没有定认可的，改成按律师定的回应写。", true, s.slice(0, 24));
       }
+    const no = caseNoOf(materials);
+    if (no && ps.length >= 4 && !bare(`${d.title ?? ""}${all}${(d.rows ?? []).flatMap((r) => r.cells).join("")}`).includes(bare(no)))
+      push("case-no", d, { where: "首部", text: ps.slice(0, 6).map((p) => p.text).join("").slice(0, 80) }, `通篇没有案号，应诉材料里写着“${no}”：法院、仲裁委收到后对不上案子。`, `在首部案由那一句写明案号“${no}”。`, false);
+    for (const x of exclusionsOf(materials)) {
+      const at = ps.find((p) => x.range.test(p.text) && /超出|不符合|高于|低于/.test(p.text));
+      if (!at || /不属于[^。；]{0,10}范围/.test(all)) continue;
+      push("exclusion-unused", d, at, `这里写了对方超出约定的使用条件，却没写后果：《${x.filename.slice(0, 40)}》约定“${x.quote}”。只说超标、不说不属于质保范围，这条抗辩等于没说完。`, "补一句：依合同哪一条，因此造成的故障不在质保范围之内，我方到场处理不等于承认设备有缺陷；条号按合同原文写。材料只够说明一次超标的，只对那一次说。", true);
+      break;
+    }
     // 同一件事先认没付、又说在付
     const unpaid = ps.find((p) => UNPAID.test(p.text));
     const pays = unpaid && ps.find((p) => PAYS.test(p.text));
@@ -132,6 +161,20 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       if (inNotice.length > 0 && relied.length > 0 && !warned)
         push("notice-basis-shift", list ?? d, { where: "风险", text: `通知援引 ${inNotice.join("、")} 版，答辩依据 ${relied.join("、")} 版` }, `解除通知援引的是 ${inNotice.join("、")} 版手册，答辩书依据的是 ${relied.join("、")} 版，核对清单没有提醒：对方会说这是解除之后才换上的依据。`, "核对清单加一条风险：通知援引的是哪一版哪几条、答辩改用哪一版、通知里有没有同时援引劳动合同（有的可作衔接）、对方会怎么说、我方怎么答、最坏的结果。不写进答辩书。", true);
     }
+    // 靠对方正在质疑的那一版制度的条款立论，解除依据又用另一版：清单要写明这条不被采纳时怎么办
+    const doubted = [...new Set(theirClaims.filter((c) => /手册|制度/.test(c) && /民主程序|公示|未经|无效/.test(c)).flatMap(versionsIn))];
+    for (const v of doubted) {
+      const cite = new RegExp(`(?:员工手册[》]?\\s*[（(]\\s*${v}\\s*年?版?[）)]》?|${v}\\s*年?版[^。；，]{0,8}手册》?)[^。；，]{0,4}第\\s*(\\d+(?:\\.\\d+)*)\\s*条`);
+      const at = ps.find((p) => cite.test(p.text) && !/(?:不依赖|不以|即使|退一步|无论)[^。；]{0,30}$/.test(p.text.slice(0, cite.exec(p.text)!.index).slice(-40)));
+      if (!at || versionsIn(all).filter((x) => x !== v).length === 0 || !list) continue;
+      const clause = cite.exec(at.text)![1]!;
+      const told = cellsOf(list).some((c) => c.text.includes(clause) && /不(?:被|能|予)?(?:采纳|适用|约束|认可)|兜底|退路|不依赖|同样/.test(c.text));
+      if (told) continue;
+      push("rule-version-split", d, at, `这里靠 ${v} 版手册第 ${clause} 条立论，可对方正说这一版对其没有约束力，我方解除依据用的又是另一版：仲裁员会问到底适用哪一版。核对清单没有提醒。`, `正文补一句不依赖这一条也成立的理由（例如公司事前已明确不同意并要求出勤，只照材料写）；核对清单加一条：第 ${clause} 条只见于 ${v} 版，这一版不被采纳时这一段还剩什么依据、要补什么证据。律师在争点页定的解除依据不改。`, true);
+      break;
+    }
+    if (list && (list.rows ?? []).length >= 2 && /仲裁/.test(typedName(d) + all.slice(0, 600)) && !/一裁终局|终局裁决/.test(all + docs.flatMap(cellsOf).map((c) => c.text).join("\n")))
+      push("final-award", list, { where: "程序", text: list.filename }, "没有一处提到一裁终局：小额的劳动报酬、经济补偿、赔偿金类请求可能裁决即生效，用人单位不能再起诉，只能申请撤销。公司要在裁决前就知道。", "核对清单加一条：照劳动争议调解仲裁法第四十七条至第四十九条（取原文核验），按各项请求金额与当地月最低工资标准十二个月的金额比，写明哪几项可能终局；最低工资标准材料里没有的写待核，不猜数；写明用人单位申请撤销的期限与法定理由。", true);
     const selfProof = catalog?.rows?.find((r) => { const t = r.cells.map((c) => String(c ?? "")).join("；"); return /(?:总经理|管理层|经理)(?:办公会|会议)|董事会/.test(t) && /手册|制度|审议/.test(t) && !/职工(?:代表)?大会|工会|全体职工/.test(t); });
     if (catalog && selfProof && theirClaims.some((c) => /民主程序/.test(c)))
       push("catalog-self-proof", catalog, { where: selfProof.where, text: selfProof.cells.map((c) => String(c ?? "")).join("；") }, "对方主张制度没有经过民主程序，我方证据目录却要提交只经过管理层审议的材料：交上去正好替对方证明。", "从证据目录删掉这一项并顺排编号，写进核对清单：这份材料只能证明管理层审议过，提交与否由律师定。律师已明确要提交的不改。", true);

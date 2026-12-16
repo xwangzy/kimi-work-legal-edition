@@ -8,6 +8,7 @@
  *
  * 本文件只放纯函数：选哪些方法复核、取文书文字、原件与清洁稿的段落差异、拼复核提示、解析复核意见、拼交回原会话的修改指示。
  */
+import { fillBlanks } from "./review-misread.ts";
 import { compareDocx, docxListLabels, extractParagraphs, paragraphCells, readCreatedXlsx, readZipEntries, readZipText, xlsxToText } from "@zr-legal/docx-engine";
 import type { Lawdb } from "@zr-legal/lawdb";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
@@ -797,7 +798,7 @@ export function reviewMessages(p: {
     "不写交付件的优点，不泛泛而谈；法条不确定的写“需核验”，不要编造法条或案例；需要客户决定的商业条件写“需客户决定”，不要替客户定。",
     "",
     "=== 事项材料 ===",
-    ...p.materials.map((m) => `【材料：${m.filename}】\n${cut(m.text, perMaterial)}`),
+    ...p.materials.map((m) => `【材料：${m.filename}】\n${cut(fillBlanks(m.text), perMaterial)}`),
     "",
     ...(p.inventory && p.inventory.length > 0
       ? ["", `=== 本任务已交出的文件 ===\n${p.inventory.map((f) => `- ${f}`).join("\n")}\n（下面名为“修订后全文”的文字由系统把修订稿接受全部修改得到，供你复核，不是另一份交付件；清洁稿与发给对方的版本由律师在成果页处理完修改并签发后导出，本任务不出，不要把“没有清洁稿”列为问题。不要因为下面没贴某份文件的全文就认为它没有交出）`]
@@ -1093,7 +1094,8 @@ export function introducedConflictSection(lines: readonly string[]): string {
 }
 
 /** 给律师看的复核意见（Markdown，代号形态；下载时还原真名）。 */
-export function reviewNote(title: string, findings: readonly ReviewFinding[], reviewText: string, handedBack: boolean | "suggestions_only" = findings.length > 0, followUpRound = 0, dropped: readonly string[] = []): string {
+export function reviewNote(title: string, findings: readonly ReviewFinding[], reviewText: string, handedBack: boolean | "suggestions_only" = findings.length > 0, followUpRound = 0, dropped: readonly string[] = [], misread: readonly string[] = []): string {
+  const misreadPart = misread.length > 0 ? `\n另有 ${misread.length} 条意见读错了材料里的表，没有交回修改：\n\n${misread.map((t) => `- ${t.replace(/\n/g, " ")}`).join("\n")}\n` : "";
   // 只有真的交回修改时才写“已交回逐条处理”（V16 第 41 批真实回归：意见没认出来、修改轮被跳过，抬头仍写“已交回”）
   // 只有建议、没有必须改（D-223）：不自动修改，写明由律师决定是否采纳
   const after =
@@ -1107,9 +1109,9 @@ export function reviewNote(title: string, findings: readonly ReviewFinding[], re
   // 追问后重出的版本（V18 第 43 批续四）：写明复核的是第几次追问后的那一版——既让律师分得清，也避免与上一轮内容相同的复核意见按内容去重后只挂在上一轮任务下
   const round = followUpRound > 0 ? `本次复核的是第 ${followUpRound} 次追问后重新交出的版本。` : "";
   const head = `# 独立复核意见：${title}\n\n${round}复核方式：由系统另起一次模型调用，不带起草过程的上下文，只看委托原话、事项材料与交付件；${after}复核意见同样是 AI 草稿，须律师判断。\n\n`;
-  if (findings.length === 0) return `${head}${reviewText.trim() || "未发现实质问题。"}\n`;
+  if (findings.length === 0) return `${head}${(misread.length > 0 ? "" : reviewText.trim()) || "未发现实质问题。"}\n${misreadPart}`;
   const rows = findings.map((f) => `| ${f.no} | ${esc(f.where)} | ${esc(f.problem)} | ${esc(f.basis)} | ${esc(f.fix)} | ${REVIEW_LEVEL_LABEL[findingLevel(f)]} |`);
-  return `${head}| 序号 | 位置 | 问题 | 依据 | 改法 | 性质 |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n${dropped.length > 0 ? `\n还有 ${dropped.length} 条这次放不下、没有交回修改，请律师看一下：\n\n${dropped.map((t) => `- ${t.replace(/\n/g, " ")}`).join("\n")}\n` : ""}`;
+  return `${head}| 序号 | 位置 | 问题 | 依据 | 改法 | 性质 |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n${dropped.length > 0 ? `\n还有 ${dropped.length} 条这次放不下、没有交回修改，请律师看一下：\n\n${dropped.map((t) => `- ${t.replace(/\n/g, " ")}`).join("\n")}\n` : ""}${misreadPart}`;
 }
 
 const esc = (s: string) => s.replace(/\|/g, "／").replace(/\n/g, " ");

@@ -49,7 +49,7 @@ if (!dirs.length) throw new Error("用法：node eval/replay-cross-exam.mjs <成
 const CONTRACTS = ["服务期自2027年1月1日起至2027年12月31日止。"];
 const CLAIMS = ["设备投入使用后产能持续不足，存在质量问题，要求减价。"];
 // 劳动仲裁一组的对方主张与解除通知（虚构材料里的原话），供“主语写反”“依据换了版本”几条对照
-const LABOR_CLAIMS = ["申请人的年休假申请已由部门负责人在系统中点击同意。", "该手册未经民主程序制定，也未向申请人公示。"];
+const LABOR_CLAIMS = ["申请人的年休假申请已由部门负责人在系统中点击同意。", "《员工手册（2023版）》未经民主程序制定，也未向申请人公示。"];
 const LABOR_NOTICE = ["你的行为违反《员工手册（2023版）》第5.3条第（6）项、第（11）项及《劳动合同》第五条，公司决定解除劳动合同。"];
 const rules = new Map();
 let sets = 0, files = 0, pleadings = 0;

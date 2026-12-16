@@ -105,3 +105,29 @@ test("标题编号倒了：先（一）后“一、”", () => {
   assert.deepEqual(keys([at("一、答辩请求", "二、事实与理由", "（一）履行经过", "（二）维修", "三、结论")]), []);
   assert.deepEqual(keys([at("（一）履行经过", "（二）维修")]), []);
 });
+
+test("首部漏案号；合同写明不属于质保范围的约定没用上", () => {
+  const ms = [
+    { filename: "09-应诉通知书.docx", content: "本院已受理，案号（2026）测0402民初88号。" },
+    { filename: "01-设备买卖合同.docx", content: "5.4 买方应使用合格原纸（含水率8%～14%）。因原纸不合格造成的故障，不属于质保范围，卖方可提供有偿维修。" },
+  ];
+  const gap = (...t: string[]) => checkAnswerGaps([doc("民事答辩状.docx", ...t)], [], [], ms).map((x) => x.key.split("|")[0]);
+  const over = "次日到场实测原纸含水率16.5%，超出合同约定的8%～14%范围。";
+  assert.deepEqual(gap("答辩人：甲公司。", "因买卖合同纠纷一案，提出答辩。", over, "请求驳回。"), ["case-no", "exclusion-unused"]);
+  assert.deepEqual(gap("答辩人：甲公司。", "因（2026）测0402民初88号买卖合同纠纷一案，提出答辩。", over, "依合同第5.4条，该故障不属于质保范围。"), []);
+  assert.deepEqual(gap("答辩人：甲公司。", "因(2026)测0402民初88号一案，提出答辩。", "验收时原纸含水率12.6%，符合8%～14%的约定。", "请求驳回。"), []);
+  // 应诉材料里有两个不同案号的，不猜
+  assert.deepEqual(checkAnswerGaps([doc("民事答辩状.docx", "甲", "乙", "丙", "丁")], [], [], [ms[0]!, { filename: "传票.docx", content: "（2026）测0402民初99号" }]), []);
+});
+
+test("立论的条款出自对方质疑的那一版；劳动仲裁全套没提一裁终局", () => {
+  const f = "劳动仲裁答辩书.docx";
+  const claims = ["《员工手册（2023版）》未经民主程序制定。"];
+  const body = doc(f, "《员工手册（2023版）》第4.7条规定年休假须经两级审批。", "答辩人依《员工手册（2021版）》第5.3条解除劳动合同合法。", "通知书于9月4日发出，即解除劳动合同通知。");
+  const list = (...t: string[]) => sheet("提交前核对清单.xlsx", ...t.map((x, i): [string, string] => [String(i + 1), x]));
+  const only = (docs: AmountDoc[]) => keys(docs, claims).filter((k) => /rule-version|final-award/.test(k ?? ""));
+  assert.deepEqual(only([body, list("核对考勤", "核对工资台账")]), ["rule-version-split", "final-award"]);
+  assert.deepEqual(only([body, list("第4.7条只见于2023版，这一版不被采纳时，改靠人力资源部事前否决的邮件", "年休假一项可能一裁终局，公司只能申请撤销")]), []);
+  // 只用一版制度的，没有“两版打架”
+  assert.deepEqual(only([doc(f, "《员工手册（2023版）》第4.7条规定年休假须经两级审批。", "解除劳动合同合法，已发解除劳动合同通知。"), list("一裁终局：待核")]), []);
+});

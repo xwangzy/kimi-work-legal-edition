@@ -9,6 +9,7 @@
  * - 预算：入队预留、成功结算、失败/取消释放；
  * - 恢复：步骤检查点 + 幂等（事件 seq 唯一约束 INSERT OR IGNORE），崩溃后从最后检查点继续。
  */
+import { dropMisread } from "../services/review-misread.ts";
 import { learnedPromptBlock } from "../services/learned.ts";
 import { PACE_FAST_LINE } from "../services/intent.ts";
 import type { LearnedSnapshot } from "../services/learned-api.ts";
@@ -2515,7 +2516,7 @@ async function runReviewStage(
   const amountSources = (): string[] => [p.goalSent, ...p.snapshot.map((m) => m.text), ...mergeAnswerLines(ledgerAnswers(db, chain), chain.flatMap((rid) => agentClient.answered?.(rid) ?? [])), ...calcResultTexts(chain)];
 
   // ① 复核（检查点：重试时不重复调用模型）
-  const review = await ctx.step("independent_review", async (): Promise<{ ok: boolean; text: string; findings: ReviewFinding[]; amountKeys?: string[]; docKeys?: string[]; dropped?: string[]; error?: string }> => {
+  const review = await ctx.step("independent_review", async (): Promise<{ ok: boolean; text: string; findings: ReviewFinding[]; amountKeys?: string[]; docKeys?: string[]; dropped?: string[]; misread?: string[]; error?: string }> => {
     assertNotCancelled(db, runId);
     const docTexts = tok([...targets.docs.map((d) => d.text), ...targets.diff, targets.reply, ...targets.inventory]);
     const docs = targets.docs.map((d, i) => ({ filename: tok([d.filename])[0]!, text: docTexts[i]! }));
@@ -2585,7 +2586,8 @@ async function runReviewStage(
         recordToolOperation(db, runId, attemptId, "model", "review", { route: reviewRoute }, "succeeded");
         // “未发现实质问题”由 parseFindings 判断：复核人写“1. …｜必须改”又在末尾写“其余未发现实质问题”的，意见照样认出
         // 复核意见推翻律师已确认论点所依据的文件（第 65 批，D-290）：降为“建议改”、交律师决定，修改轮不自动执行
-        const parsed = againstConfirmedOutline(db, runId, downgradeMarked(parseFindings(text)));
+        const { kept, misread } = dropMisread(parseFindings(text), p.snapshot);
+        const parsed = againstConfirmedOutline(db, runId, downgradeMarked(kept));
         // 整单金额勾稽（D-229）：写出来的算式逐条复算、文书里的金额要在最新计算表或材料里有出处——机器核对出的不一致并入意见、列为必须改
         const amountIssues = runAmountIssues(ctx.deps, runId, run.matter_id, amountSources());
         const machine = machineFindings(amountIssues, parsed.reduce((n, f) => Math.max(n, f.no), 0) + 1, { orphanMust: p.snapshot.every((m) => m.text.trim().length > 0) });
@@ -2607,7 +2609,7 @@ async function runReviewStage(
           items: reviewItems(findings),
         });
         // 复核时机器核对出的全部条目（第 58 批）：回看时在最新版上重跑，修改轮新带进来的算式不等由此认出
-        return { ok: true, text, findings, amountKeys: amountIssues.filter((i) => i.kind !== "equation" || told.has(issueKey(i))).map(issueKey), docKeys: docIssues.filter((i) => !untold(i)).map((i) => i.key), ...(dropped.length > 0 ? { dropped: dropped.map((f) => `${f.where}：${f.problem}`.slice(0, 200)) } : {}) };
+        return { ok: true, text, findings, amountKeys: amountIssues.filter((i) => i.kind !== "equation" || told.has(issueKey(i))).map(issueKey), docKeys: docIssues.filter((i) => !untold(i)).map((i) => i.key), ...(dropped.length > 0 ? { dropped: dropped.map((f) => `${f.where}：${f.problem}`.slice(0, 200)) } : {}), ...(misread.length > 0 ? { misread } : {}) };
       } catch (e) {
         recordToolOperation(db, runId, attemptId, "model", "review", { route: reviewRoute }, "failed");
         const error = String((e as Error)?.message ?? e).slice(0, 200);
@@ -2647,7 +2649,7 @@ async function runReviewStage(
 
   // ② 复核意见登记为内部成果（代号形态，下载时还原）
   await ctx.step("independent_review_note", async () => {
-    const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, suggestionsOnly ? "suggestions_only" : review.findings.length > 0 && sidOk, chain.length - 1, review.dropped), "utf8");
+    const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, suggestionsOnly ? "suggestions_only" : review.findings.length > 0 && sidOk, chain.length - 1, review.dropped, review.misread), "utf8");
     const stored = ctx.deps.blobs.put(buf, run.matter_id);
     db.tx(() =>
       registerArtifact(ctx, run, runId, attemptId, {
@@ -2847,7 +2849,7 @@ async function runReviewStage(
           ...extra,
         });
         // 回看结论接在《独立复核意见》后面，登记为同名文件的新版本（代号形态，下载时还原）
-        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1, review.dropped) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
+        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1, review.dropped, review.misread) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
         const stored = ctx.deps.blobs.put(buf, run.matter_id);
         db.tx(() =>
           registerArtifact(ctx, run, runId, attemptId, {
