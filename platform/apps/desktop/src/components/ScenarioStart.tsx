@@ -18,7 +18,7 @@ import { notifyDataChanged } from "../lib/events.ts";
 import { nav } from "../App.tsx";
 import type { ScenarioCard } from "../lib/scenarios.ts";
 import type { ScenarioField } from "../lib/scenarios.ts";
-import { briefFilename, briefGoalLine, buildGoal, canStartPartial, caseGap, materialScopeText, preselectDocs, docArgsFor, fieldRedirect, getsPlain, guessContractType, LINE_LABELS, lineMismatchText, missingMaterialsText, primaryOutputOf, deliverableSubtitle, materialsShort, sideOptionFor, skillArgsOf, stanceChipText, splitIssues, startPanelBrief, startPanelInitial, wordDocGap } from "../lib/scenarios.ts";
+import { briefFilename, briefGoalLine, buildGoal, canStartPartial, caseGap, materialScopeText, preselectDocs, relatedUnpicked, docArgsFor, fieldRedirect, getsPlain, guessContractType, LINE_LABELS, lineMismatchText, missingMaterialsText, primaryOutputOf, deliverableSubtitle, materialsShort, sideOptionFor, skillArgsOf, stanceChipText, splitIssues, startPanelBrief, startPanelInitial, wordDocGap } from "../lib/scenarios.ts";
 import { localDay } from "../lib/recovery-reminder.ts";
 import { cardForm, compareSlots, consentFirst, extraPlaceholder, helpOnlyRestatesDefault, isCalcCard, materialsHint, provisionalSendLine, sectionOrder, sectionTitle, selectDefaultPlaceholder, sendLine, stanceMismatchText } from "../lib/card-layout.ts";
 import { agentLabelFor, agentsLine, PARTIES_PREFIX, partiesDigest, withPartiesDoc } from "../lib/parties.ts";
@@ -175,6 +175,8 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
   const canPartial = canStartPartial(card) && needDocs > 0;
   // 示例事项不能存审查要点（复核 Q5-03）：从范本整理的任务在示例上不开始，免得跑完才在最后一步失败
   const sampleBlocked = !!matter?.is_sample && card.skill === "review-rules-draft";
+  // 勾了一部分、同事项里还有这类任务通常要看的没勾（N-8）：提醒一句，勾不勾由律师定
+  const related = relatedUnpicked(card, documents, docIds);
   // 修改文书只认 Word 原件（V16 A4）：没有勾上 .docx 时不能开始，并写明原因
   const wordGap = docsReady ? wordDocGap(card, documents, docIds) : null;
   // 本事项已有的事实（第 55 批：原来只为“争点与证据分析”查确认数；现在 AI 任务都查——开工前就告诉律师助手手里有什么，
@@ -756,6 +758,12 @@ export function ScenarioStart({ card, matter, matters, onMatterChange, onNewMatt
                         </button>
                       )}
                     </div>
+                  )}
+                  {related.length > 0 && (
+                    <p className="ss-pf-msg" role="status">
+                      没勾、可能用得上：{related.slice(0, 3).map((d) => d.filename).join("、")}{related.length > 3 ? ` 等 ${related.length} 份` : ""}。没勾的助手不会读。{" "}
+                      <button type="button" className="btn-link" onClick={() => setDocIds((ids) => [...ids, ...related.map((d) => d.document_version_id).filter((x) => !ids.includes(x))])}>一并勾上</button>
+                    </p>
                   )}
                   {documents.length > 0 && (
                     <div className="ss-doclist">

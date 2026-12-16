@@ -120,3 +120,14 @@ test("开始面板预选：按意见修改、审合同只勾最近导入的一�
   assert.deepEqual(preselectDocs(card("doc-revise"), [{ document_version_id: "t", filename: "意见.txt" }]), []);
   assert.deepEqual(preselectDocs(card("contract-review"), [{ document_version_id: "t", filename: "合同.txt" }]), ["t"]);
 });
+
+test("开始前提醒没勾的相关材料（N-8）：只列不替勾；一份都没勾、旧版本、无关材料不提醒", async () => {
+  const { relatedUnpicked } = await import("../src/lib/scenarios.ts");
+  const d = (id: string, filename: string, supersedes: string | null = null) => ({ document_version_id: id, filename, supersedes });
+  const all = [d("a", "目标公司营业执照.pdf"), d("b", "增资协议_v2.docx", "c"), d("c", "增资协议_v1.docx"), d("e", "条款清单.docx"), d("f", "会议照片.jpg")];
+  const names = (skill: string, picked: string[]) => relatedUnpicked({ skill }, all, picked).map((x) => x.document_version_id);
+  assert.deepEqual(names("due-diligence", ["a"]), ["b", "e"]);
+  assert.deepEqual(names("due-diligence", ["a", "b", "e"]), []);
+  assert.deepEqual(names("due-diligence", []), []);
+  assert.deepEqual(names("client-advice", ["a"]), []);
+});

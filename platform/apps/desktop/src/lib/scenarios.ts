@@ -1860,6 +1860,28 @@ export function preselectDocs(card: Pick<ScenarioCard, "minMaterials" | "scenari
   return docs.map((d) => d.document_version_id);
 }
 
+/** 各方法通常离不开的材料，按文件名认（V55 N-8：尽调没勾上同事项的增资协议与条款清单，报告只能写“本次未读取”，建议落不到条款号）。 */
+const RELATED_DOCS: Record<string, RegExp> = {
+  "due-diligence": /增资|投资(?:协议|意向|条款)|股权转让|股东(?:协议|名册)|条款清单|审计|财务|章程/,
+  "appeal-draft": /判决|裁定|笔录|鉴定|上诉/,
+  "defense-draft": /起诉状|应诉|举证通知|传票|证据/,
+  "cross-exam-opinion": /证据|举证|笔录/,
+  "agency-statement": /判决|笔录|起诉状|答辩|证据|质证/,
+  "labor-arbitration-draft": /仲裁申请|受理|解除|劳动合同|手册|考勤|工资/,
+  "enforcement-application": /判决|调解书|裁定|裁决|生效|还款/,
+  "contract-review": /补充协议|附件|主合同|框架协议|报价/,
+};
+/**
+ * 勾了一部分材料、同事项里还有这类任务通常用得上的没勾：列出来让律师决定，不替律师勾（勾选就是边界，D-183）。
+ * 一份都没勾 = 可读全部，不提醒；旧版本不提醒。纯函数。
+ */
+export function relatedUnpicked<T extends { document_version_id: string; filename: string; supersedes?: string | null }>(card: Pick<ScenarioCard, "skill">, all: readonly T[], picked: readonly string[]): T[] {
+  const re = card.skill ? RELATED_DOCS[card.skill] : undefined;
+  if (!re || picked.length === 0) return [];
+  const old = new Set(all.map((d) => d.supersedes).filter((x): x is string => typeof x === "string" && x.length > 0));
+  return all.filter((d) => !picked.includes(d.document_version_id) && !old.has(d.document_version_id) && re.test(d.filename));
+}
+
 /**
  * 只能在 Word 原件上做的方法（V16 A4：按你的意见修改文书）还缺 Word 文书时的一句话；不缺或不是这类方法时返回 null。
  * 事项里没有 .docx 时请律师先添加；有但没勾时请勾选。纯函数。
