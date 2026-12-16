@@ -201,7 +201,7 @@ export function qaFailureText(message: string, route?: string | null, names?: { 
   // 第 47 批：所选模型本身用不了（未定价 503、没有路由或已停用 400、套餐不含 403、这个别名没有可用上游 503）——说清是“这个模型”的事，
   // 不说成额度用完或连不上；选的不是 K3 时建议换 K3
   // 第 66 批：建议换成缺省模型（目录的缺省，显示名随云端），不再写死 K3
-  if (code === "price_unconfigured" || code === "model_not_routed" || code === "model_disabled" || code === "model_not_allowed" || code === "upstream_unavailable") {
+  if (code === "price_unconfigured" || code === "model_not_routed" || code === "model_disabled" || code === "model_not_allowed" || code === "upstream_unavailable" || code === "upstream_400" || code === "upstream_404") {
     const labelOf = (a: string) => names?.labelOf?.(a) ?? qaRouteLabel(a);
     const label = route ? labelOf(route) : null;
     const defAlias = names?.defaultAlias ?? DEFAULT_MODEL;

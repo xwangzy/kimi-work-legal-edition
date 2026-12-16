@@ -2906,6 +2906,9 @@ export function systemFailureOf(status: string, reason: string | null): "upstrea
   return status === "failed" && reason && (reason.startsWith(AI_BUSY) || reason.startsWith(AI_UNREACHABLE)) ? "upstream_failed" : null;
 }
 
+/** 模型本身用不了（不是网络、额度或登录的事）：上游拒收、没有路由、已停用、套餐不含。 */
+export const MODEL_UNUSABLE_RE = /^(?:upstream_40[04]|model_not_routed|model_disabled|model_not_allowed)$/;
+
 /**
  * 任务失败时给律师看的一句话（第 28 批模型不可用演练：原来写“Agent 任务未成功：host_reported_failure”）。
  * 第 46 批（主文 §5-2）：不再把原始错误拼进括号——原文留在任务事件 agent.outcome 的 error 字段里（诊断信息可导出），这里只给原因与办法；
@@ -2941,6 +2944,8 @@ export function agentFailureText(reason: string | null, error: string | null): s
   if (has("data_level_not_allowed") || has("data_level_mismatch") || has("l3a_not_permitted")) return "这个事项的数据级别不允许经中软标准端点推理（或律所未放开敏感事项）：请按事项的数据级别改用律所私有端点，或请律所管理员调整律所策略";
   if (has("account_disabled", /账号已停用/)) return "你的账号已被停用，任务没有完成：请联系律所管理员或中软客服；已完成且可验证的部分保留";
   if (has("client_outdated", /客户端版本过旧/)) return "客户端版本过旧，任务没有完成：请升级到最新版本后点“重新运行”；已完成且可验证的部分保留";
+  // 模型本身用不了（V55 真实回归：上游对标准档型号一律回 400，律师只看到“任务没有完成”）——重新运行多半还是这样，说清换哪条路
+  if (MODEL_UNUSABLE_RE.test(code ?? "")) return "AI 服务没有接受这次请求，多半是所选模型暂时用不了，任务没有完成：请换一个模型重新发起；没有别的模型可选时请联系律所管理员或中软客服。已完成且可验证的部分保留";
   // 限流（第 29 批 429 演练）：服务是通的，只是请求太多——说“繁忙”，不说“连不上”
   if (/\b429\b|rate.?limit|queue_timeout|排队超时/i.test(err)) return `${AI_BUSY}；已完成且可验证的部分保留，可以过几分钟点“重新运行”`;
   if (/通道不可达|不可达|ECONNREFUSED|ECONNRESET|ETIMEDOUT|\b50[234]\b|provider/i.test(err)) return `${AI_UNREACHABLE}；已完成且可验证的部分保留，可以稍后点“重新运行”`;

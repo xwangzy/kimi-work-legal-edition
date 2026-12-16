@@ -132,6 +132,9 @@ test("任务失败文案：429、5xx、兜底不再拼原始错误；网关 401 
   assert.match(down, /^AI 服务暂时连不上，任务没有完成/);
   assert.doesNotMatch(down, /502|通道/);
   assert.equal(agentFailureText("host_reported_failure", null), "任务没有完成；可以点“重新运行”。仍不行请在 设置 → 备份与安全 导出诊断信息交给客服");
+  // V55：上游对所选型号一律回 400——说清换模型，不只说“没有完成”
+  assert.match(agentFailureText("host_reported_failure", "400 模型服务返回 400 [kwl:upstream_400]"), /^AI 服务没有接受这次请求.*请换一个模型重新发起/);
+  assert.match(agentFailureText(null, "400 没有路由 [kwl:model_not_routed]"), /请换一个模型重新发起/);
   assert.doesNotMatch(agentFailureText(null, "TypeError: Cannot read properties of undefined"), /TypeError/);
   assert.match(agentFailureText(null, "材料里没有找到合同正文"), /^任务没有完成：材料里没有找到合同正文/, "宿主给的中文说明照写");
   // 401：登录失效 / 没有授权（闸门 503 seat_unavailable 同样）
@@ -217,6 +220,7 @@ test("问答取不到回答：额度、登录类按闸门附上的代码说人�
   assert.match(qaFailureText("401 登录已失效，请重新登录 [kwl:seat_session_inactive]"), /^登录已失效或这台电脑暂时没有取得 AI 使用授权/);
   assert.equal(qaFailureText("模型通道不可达 [kwl:x_y]"), "模型通道不可达");
   assert.equal(qaFailureText("超时"), "超时");
+  assert.match(qaFailureText("400 模型服务返回 400 [kwl:upstream_400]", "legal/k2.6"), /这个模型暂不可用.*请换/);
   // 停用演练（第 46 批真实验收）：原来显示“模型通道错误 402：账号已停用”
   assert.equal(qaFailureText("模型通道错误 402：账号已停用 [kwl:account_disabled]"), "你的账号已被停用，这次没有取得回答：请联系律所管理员或中软客服");
   assert.equal(qaFailureText("模型通道错误 503：服务维护中"), "服务维护中", "去掉“模型通道错误 4xx/5xx：”前缀");
