@@ -66,13 +66,40 @@ export function checkOutlineBasis(docs: readonly AmountDoc[], confirmed: readonl
   ];
 }
 
+/** 确认过的论点所挂的约定事实，约定的后果（“视为严重违反……”）有没有写进正文（V55 真实任务 m25：合同写明“视为严重违反劳动纪律，公司可以解除”，答辩书只写“违反劳动合同第五条，解除具有依据”）。 */
+export function checkAgreedEffect(docs: readonly AmountDoc[], facts: readonly { claim: string; statement: string }[]): CrossIssue[] {
+  const main = docs.filter((d) => d.kind === "docx" && !/核对清单|说明|复核意见|摘要/.test(d.filename));
+  if (main.length === 0) return [];
+  const text = main.flatMap((d) => (d.paragraphs ?? []).map((p) => p.text)).join("").replace(/\s+/g, "");
+  if (text.length < 400) return [];
+  const missing = new Map<string, string>();
+  for (const f of facts) {
+    if (!/约定|载明|条款/.test(f.statement)) continue;
+    for (const m of f.statement.matchAll(/(?<!不|不得)视为([^，。；、”"]{4,16})/g)) if (!text.includes(`视为${m[1]!.slice(0, 6)}`) && !text.includes(m[1]!)) missing.set(m[1]!, f.statement);
+  }
+  if (missing.size === 0) return [];
+  const d = main[0]!;
+  return [
+    {
+      key: `agreed-effect|${d.filename}`,
+      filename: d.filename,
+      where: "全文",
+      text: [...missing.keys()].join("；").slice(0, 120),
+      problem: `律师确认的论点用到了这几项约定，约定写明的后果正文没有写：${[...missing.values()].slice(0, 3).map((s) => `“${s.slice(0, 90)}”`).join("；")}。`,
+      fix: "在用到这项约定的那一段，把约定的义务与后果按合同原文引出来（注明条号），再说事实符合哪一句；这项约定对我方不利、或者正文根本没用这项约定的，不补。",
+      must: false,
+      judge: true,
+    },
+  ];
+}
+
 export function runOutlineBasisIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
   const row = deps.db.get<{ items: string; decisions: string | null }>(
     `SELECT items, decisions FROM argument_outlines WHERE run_id = ? AND matter_id = ? AND status = 'confirmed' ORDER BY seq DESC LIMIT 1`,
     [runId, matterId],
   );
   if (!row) return [];
-  const items = JSON.parse(row.items) as { arg_id: string; claim: string; basis?: { law?: string; article?: number; article_text?: string | null }[] }[];
+  const items = JSON.parse(row.items) as { arg_id: string; claim: string; basis?: { law?: string; article?: number; article_text?: string | null; elements?: { facts?: { statement?: string }[] }[] }[]; facts?: { statement?: string }[] }[];
   const decisions = new Map((JSON.parse(row.decisions ?? "[]") as { arg_id: string; keep?: boolean; claim?: string | null; basis_keep?: number[] | null }[]).map((d) => [d.arg_id, d]));
   const confirmed = items.flatMap((x) => {
     const d = decisions.get(x.arg_id);
@@ -80,5 +107,11 @@ export function runOutlineBasisIssues(deps: { db: KernelDb; blobs: BlobStore }, 
     const keep = d?.basis_keep ? new Set(d.basis_keep) : null;
     return (x.basis ?? []).filter((b, i) => b.law && Number.isInteger(b.article) && (!keep || keep.has(i))).map((b) => ({ claim: d?.claim || x.claim, law: b.law!, article: b.article!, ...(b.article_text ? { text: b.article_text } : {}) }));
   });
-  return checkOutlineBasis(latestAmountDocs(deps, runId, matterId), confirmed);
+  const agreed = items.flatMap((x) => {
+    const d = decisions.get(x.arg_id);
+    if (d?.keep === false) return [];
+    return [...(x.facts ?? []), ...(x.basis ?? []).flatMap((b) => (b.elements ?? []).flatMap((e) => e.facts ?? []))].filter((f) => f.statement).map((f) => ({ claim: d?.claim || x.claim, statement: f.statement! }));
+  });
+  const docs = latestAmountDocs(deps, runId, matterId);
+  return [...checkOutlineBasis(docs, confirmed), ...checkAgreedEffect(docs, agreed)];
 }

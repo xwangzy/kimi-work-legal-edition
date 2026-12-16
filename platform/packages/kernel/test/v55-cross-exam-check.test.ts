@@ -289,3 +289,14 @@ test("一次交回的意见有上限：复核人的必须改先留，系统判�
   const { reviewNote } = await import("../src/services/independent-review.ts");
   assert.match(reviewNote("答辩状", findings, "", true, 0, dropped.map((x) => x.where)), /还有 5 条这次放不下/);
 });
+
+test("确认过的论点用到的约定，约定写明的后果没进正文要提示；写了、没用到、太短的文书不提示（真实任务 m25）", async () => {
+  const { checkAgreedEffect } = await import("../src/services/outline-basis-check.ts");
+  const fact = { claim: "上传源代码构成严重违反劳动纪律", statement: "劳动合同约定未经书面同意不得将源代码上传至公司以外网络存储空间，违反该约定视为严重违反劳动纪律，公司可以解除合同。" };
+  const body = (t: string) => [{ filename: "劳动仲裁答辩书.docx", kind: "docx" as const, ...blocksOfSections([{ heading: "一", paragraphs: [t, "答辩人的意见如下。".repeat(60)] }]) }];
+  const n = (t: string, f = [fact]) => checkAgreedEffect(body(t), f).length;
+  assert.equal(n("未经书面同意上传源代码亦违反劳动合同第五条，答辩人据此解除劳动合同具有依据。"), 1);
+  assert.equal(n("劳动合同第5.2条约定，违反前款约定的，视为严重违反劳动纪律，甲方可以解除本合同。"), 0);
+  assert.equal(n("未经书面同意上传源代码。", [{ claim: "x", statement: "劳动合同约定月工资24,000元。" }]), 0);
+  assert.equal(checkAgreedEffect(body("未经书面同意上传源代码。"), [fact])[0]!.judge, true);
+});
