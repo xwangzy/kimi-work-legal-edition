@@ -27,14 +27,15 @@ type Msg = { role?: string; tool_call_id?: string; content?: unknown };
 const BAD = "第一段违约金：810,000×0.0005×22＝9,910 元。";
 const GOOD = "第一段违约金：810,000×0.0005×22＝8,910 元。";
 const MIXED = "第一段违约金：810,000×0.0005×22＝8,910 元，对应的 evidence，见收款记录。";
-type Mode = "late" | "never" | "mixed";
+type Mode = "late" | "never" | "mixed" | "down";
 
 function script(marker: string, mode: Mode, asks: string[]) {
   return (body: Record<string, unknown>) => {
     const ms = (Array.isArray(body.messages) ? body.messages : []) as Msg[];
     const sys = ms.filter((m) => m.role === "system").map((m) => String(m.content ?? "")).join("\n");
-    if (sys.includes("现在独立复核")) return { content: "未发现实质问题。" };
+    if (sys.includes("现在独立复核")) return { content: mode === "down" ? "【1】违约金测算说明·一、测算｜没有写明违约金起算日的事实依据｜收款记录｜补一句起算日依据｜必须改" : "未发现实质问题。" };
     const users = ms.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content ?? ""));
+    if (mode === "down" && (users[0] ?? "").includes("你标为“必须改”的意见")) return { content: "" }; // 回看一直没有答复
     if (!(users[0] ?? "").includes(marker)) return null;
     const done = (id: string) => ms.some((m) => m.role === "tool" && m.tool_call_id === id);
     const cur = [...users].reverse().find((u) => /【独立复核】|【补改】/.test(u)) ?? "";
@@ -44,7 +45,7 @@ function script(marker: string, mode: Mode, asks: string[]) {
     const id = /成果编号 (artv_[0-9a-f-]+)/.exec(cur)?.[1];
     const patchUp = cur.includes("【补改】");
     const edit = (cid: string, anchor: string, text: string) => (done(cid) ? null : { toolCalls: [{ id: cid, name: "mcp__legal__docx_edit_draft", args: { artifact_version_id: id, patches: [{ anchor, proposed_text: text }] } }] });
-    const call = mode === "late" && patchUp ? edit("e2", BAD, GOOD) : mode === "mixed" ? (patchUp ? edit("e2", MIXED, GOOD) : edit("e1", BAD, MIXED)) : null;
+    const call = (mode === "late" || mode === "down") && patchUp ? edit("e2", BAD, GOOD) : mode === "mixed" ? (patchUp ? edit("e2", MIXED, GOOD) : edit("e1", BAD, MIXED)) : null;
     return call ?? { content: `独立复核处理情况：\n1｜${patchUp ? "补改已处理" : "已改"}` };
   };
 }
@@ -71,6 +72,22 @@ test("修改轮漏改：只把没落实的一条交回补改，改到了任务�
   assert.equal(of("review.fix_started").length, 2);
   assert.equal(of("review.fix_started")[1].patch_up, true);
   assert.match(note, /1 \| 已落实/);
+});
+
+test("回看时 AI 服务没有答复：程序自己查得出的照样交回补改；没核对成的照实写，不当成已落实（第 28 轮真实任务）", { timeout: 150_000 }, async () => {
+  const { d, asks, note, of } = await run("V55DOWN", "down");
+  assert.equal(d.run.status, "succeeded", JSON.stringify(of("review.followup")));
+  assert.equal(asks.length, 2, "算错的一条交回了补改");
+  assert.match(asks[1]!, /【补改】/);
+  assert.doesNotMatch(asks[1]!, /起算日/, "没核对成的不算没落实，不交回去改");
+  const [first, second] = of("review.followup");
+  assert.deepEqual([first.failed, first.open, first.unknown], [true, [2], [1]]);
+  assert.deepEqual([second.failed, second.open, second.unknown], [undefined, [], [1]]);
+  assert.match(JSON.stringify(of("run.succeeded")), /第 1 条的处理结果没有核对出来/);
+  assert.match(note, /2 \| 已落实/);
+  const art = tk.kernel.db.get<{ id: string }>(`SELECT artifact_version_id AS id FROM artifact_versions WHERE run_id = ? AND filename LIKE '%.docx' ORDER BY version DESC LIMIT 1`, [d.run.run_id])!.id;
+  const reqs = (await tk.inv("drafts.open", { artifact_version_id: art })).requests.filter((x: any) => /起算日/.test(x.text)).map((x: any) => x.text).join("\n");
+  assert.match(reqs, /没能回看/);
 });
 
 test("修改轮新带进来夹杂的英文：系统核出来，交回补改；改好后任务成功", { timeout: 150_000 }, async () => {

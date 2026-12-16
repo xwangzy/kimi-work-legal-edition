@@ -44,7 +44,7 @@ test("审合同（review）交了修订稿：修订稿不作复核全文，正�
 
 test("复核与回看遇上游暂时性故障（502、流中断、连接失败）：最多试 4 次，间隔 15、30、60 秒；限流照旧 6 次；其他错误照旧只重试一次", async () => {
   const { reviewRetryWait } = await import("../src/executor/executor.ts");
-  for (const e of ["模型通道 502（upstream_error_released）", "terminated", "fetch failed", "upstream_stream_error", "read ECONNRESET"])
+  for (const e of ["模型通道 502（upstream_error_released）", "模型通道 500（模型服务返回 500；交编排层有界退避，不切换端点）", "terminated", "fetch failed", "upstream_stream_error", "read ECONNRESET"])
     assert.deepEqual([1, 2, 3, 4].map((n) => reviewRetryWait(e, n, 15_000)), [15_000, 30_000, 60_000, null], e);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => reviewRetryWait("模型通道 429（[kwl:upstream_429]）", n, 15_000)), [15_000, 30_000, 60_000, 60_000, 60_000, null]);
   assert.deepEqual([1, 2].map((n) => reviewRetryWait("bad request", n, 15_000)), [15_000, null]);

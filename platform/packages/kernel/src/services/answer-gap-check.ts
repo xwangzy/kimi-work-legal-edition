@@ -70,6 +70,10 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       const w = DUP.exec(dup.text)![0];
       push("dup-word", d, dup, `“${w}”写重了。`, `删掉多写的一遍，读一下整句通不通。`, false, w);
     }
+    // 标题编号倒了：先排（一）（二），后面又冒出“一、”——读的人分不清谁在谁下面
+    const heads = [...new Map((d.paragraphs ?? []).map((p) => [p.where.replace(/\s*第\s*\d+\s*段.*$/, ""), p])).entries()].filter(([h]) => /^(?:（[一二三四五六七八九十]+）|[一二三四五六七八九十]+、)/.test(h));
+    const flip = /^（/.test(heads[0]?.[0] ?? "") ? heads.find(([h]) => /^一、/.test(h)) : undefined;
+    if (flip) push("heading-flip", d, { where: flip[0], text: flip[0] }, `前面的标题按（一）（二）排，到“${flip[0].slice(0, 24)}”又从“一、”排起：“一、”应当比“（一）”高一级，现在倒了过来。`, "同一级标题用同一种编号接着往下排；确实是上下级的，上级用“一、”，下级用“（一）”。只改编号，不改正文；正文里引到编号的一并改。", false);
     // 文书自带的证据目录是表，补的一项却是表外一段：不论这一节的标题有没有写“目录”
     const inTable = (d.rows ?? []).filter((r) => r.cells.some((c) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})$/.test(String(c ?? "").trim())));
     const loose = inTable.length >= 2 ? (d.paragraphs ?? []).find((p) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})\s*[：:]/.test(p.text.trim()) && !/目录/.test(p.where) && !ON_THEIRS.test(`${p.where}；${p.text}`)) : undefined;

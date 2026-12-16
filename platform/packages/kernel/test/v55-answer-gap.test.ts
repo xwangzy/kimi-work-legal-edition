@@ -98,3 +98,10 @@ test("第 27 轮查出的五处：词写重、先认没付又说在付、自己�
   assert.deepEqual(keys([a, sheet("证据目录.xlsx", ["15", "微信记录", "证明安排在家准备演示的内容及其是否包含上传的同意。"])]), ["catalog-purpose-open"]);
   assert.deepEqual(keys([a, sheet("证据目录.xlsx", ["15", "微信记录", "证明部门负责人仅安排在家准备演示。"])]), []);
 });
+
+test("标题编号倒了：先（一）后“一、”", () => {
+  const at = (...hs: string[]): AmountDoc => ({ kind: "docx", filename: "民事答辩状.docx", paragraphs: hs.map((h) => ({ where: `${h} 第 1 段`, text: "不予认可。" })) });
+  assert.deepEqual(keys([at("答辩意见", "（一）履行经过", "（二）维修", "一、关于第一项请求", "二、关于第二项请求")]), ["heading-flip"]);
+  assert.deepEqual(keys([at("一、答辩请求", "二、事实与理由", "（一）履行经过", "（二）维修", "三、结论")]), []);
+  assert.deepEqual(keys([at("（一）履行经过", "（二）维修")]), []);
+});

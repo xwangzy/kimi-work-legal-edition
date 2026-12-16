@@ -2072,11 +2072,11 @@ const REVIEW_ATTEMPTS = 2;
 const REVIEW_RATE_LIMIT_ATTEMPTS = 6;
 const RATE_LIMITED_RE = /\b429\b|upstream_429|rate.?limit|限流/i;
 /**
- * 上游暂时性故障（网关 502/503/504、流中断、连接失败）的重试次数（第 76 批 L 真实回归：03:01 上游中断约 20 秒，复核与回看都只等 15 秒试 2 次，
+ * 上游暂时性故障（网关 500/502/503/504、流中断、连接失败；500 是 V55 第 28 轮真实任务补的：只等 15 秒试 2 次，回看没做成）的重试次数（第 76 批 L 真实回归：03:01 上游中断约 20 秒，复核与回看都只等 15 秒试 2 次，
  * m25-L-1 的独立复核被跳过、L-cr4 的回看没做成）：最多试 4 次，间隔 15、30、60 秒（合计约 1 分 45 秒）。
  */
 const REVIEW_TRANSIENT_ATTEMPTS = 4;
-const TRANSIENT_RE = /\b50[234]\b|upstream_(?:error|stream)|terminated|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|fetch failed|socket hang up|other side closed/i;
+const TRANSIENT_RE = /\b50[0234]\b|upstream_(?:error|stream)|terminated|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|fetch failed|socket hang up|other side closed/i;
 /** 第 attempt 次失败之后是否再试、等多久（毫秒）；不再试返回 null。纯函数。 */
 export function reviewRetryWait(error: string, attempt: number, baseMs: number = REVIEW_RETRY_WAIT_MS): number | null {
   const limited = RATE_LIMITED_RE.test(error);
@@ -2860,6 +2860,14 @@ async function runReviewStage(
         );
         return items;
       };
+      // 模型没答上来时：程序自己查得出的几条照样算数（还在的交回补改），只有交给模型回看的记“没核对成”
+      const giveUp = (error: string, extra: Record<string, unknown> = {}) => {
+        const now: FollowUpItem[] = [...modelMust.map((f) => ({ no: f.no, verdict: "unknown" as const, note: "AI 服务没有答复，没有核对成" })), ...machineItems];
+        const items = [...(prior ?? []).filter((i) => !now.some((x) => x.no === i.no)), ...now].sort((a, b) => a.no - b.no);
+        const of = (v: string): number[] => items.filter((i) => i.verdict === v).map((i) => i.no);
+        appendEvent(ctx.deps, runId, attemptId, S.followUp, "review.followup", { must, failed: true, error, open: of("open"), unknown: of("unknown"), ...extra });
+        return { ok: false, items, error, fresh, fresh_findings: freshFindings, introduced };
+      };
       if (modelMust.length === 0) return { ok: true, items: finish([], { seconds: 0 }), fresh, fresh_findings: freshFindings, introduced };
       const messages = followUpMessages({ findings: modelMust, handling, docs, hints: quoteHints(modelMust, docs), laws: reviewLawLines(ctx.deps.lawdb, lawRefs, p.ctxM.asOf), asOf: p.ctxM.asOf, today: localToday() });
       const limit = followUpLimitMs(reviewEffortOf(ctx.deps), ctx.deps.reviewLimitMs ?? REVIEW_LIMIT_MS);
@@ -2869,8 +2877,7 @@ async function runReviewStage(
         followRoute = kernelRouteOf(ctx.deps, runId, attemptId, "review_followup");
       } catch (e) {
         if (!isModelGone(e)) throw e;
-        appendEvent(ctx.deps, runId, attemptId, S.followUp, "review.followup", { must, failed: true, error: MODEL_GONE_TEXT, reason: "model_unavailable" });
-        return { ok: false, items: [], error: MODEL_GONE_TEXT };
+        return giveUp(MODEL_GONE_TEXT, { reason: "model_unavailable" });
       }
       for (let attempt = 1; ; attempt++) {
         const ac = new AbortController();
@@ -2911,8 +2918,7 @@ async function runReviewStage(
             await new Promise((r) => setTimeout(r, wait));
             continue;
           }
-          appendEvent(ctx.deps, runId, attemptId, S.followUp, "review.followup", { must, failed: true, error });
-          return { ok: false, items: [], error };
+          return giveUp(error);
         } finally {
           clearTimeout(timer);
         }
@@ -2921,7 +2927,7 @@ async function runReviewStage(
     let fu = await runFollowUp(firstMust, review.findings, null);
     // ⑤ 补改一次（V55）：回看仍没落实的、修改时新带进来的不一致，交回原会话只改这几处，再核一遍。只补一次：还不成的如实留给律师。
     // 请求之间的冲突（introduced）不在其内——哪一项该留是律师的事，系统不替改
-    const left = fu.ok ? [...firstMust.filter((f) => fu.items.some((i) => i.no === f.no && i.verdict === "open")).map((f) => withFollowUpNote(f, fu.items)), ...(fu.fresh_findings ?? [])] : [];
+    const left = [...firstMust.filter((f) => fu.items.some((i) => i.no === f.no && i.verdict === "open")).map((f) => withFollowUpNote(f, fu.items)), ...(fu.fresh_findings ?? [])];
     if (left.length > 0) {
       const again = await runFix(left, true);
       if (again.status !== "start_failed") {
@@ -2929,7 +2935,13 @@ async function runReviewStage(
         if (second.ok) fu = second;
       }
     }
-    if (!fu.ok) {
+    const open = fu.items.filter((i) => i.verdict === "open").map((i) => i.no);
+    const unknown = fu.items.filter((i) => i.verdict === "unknown").map((i) => i.no);
+    const fresh = fu.fresh ?? [];
+    const introduced = fu.introduced ?? [];
+    const uncheckedNote = `独立复核标为必须改的意见里，第 ${unknown.join("、")} 条的处理结果没有核对出来：请对照《独立复核意见》与最终答复的“独立复核处理情况”核对`;
+    const known = open.length > 0 || fresh.length > 0 || introduced.length > 0;
+    if (!fu.ok && !known) {
       // 回看没做成：不降级（复核与修改都做了），但如实提示；修改轮一个字没改的沿用原来的提示
       return {
         remaining: [
@@ -2940,12 +2952,8 @@ async function runReviewStage(
         partial: false,
       };
     }
-    const open = fu.items.filter((i) => i.verdict === "open").map((i) => i.no);
-    const unknown = fu.items.filter((i) => i.verdict === "unknown").map((i) => i.no);
-    const fresh = fu.fresh ?? [];
-    const introduced = fu.introduced ?? [];
     // “必须改”没有落到文件里、或修改轮新带进来算式不等、或改出了相反的请求前提：成果里留着已知问题，不记成功
-    if (open.length > 0 || fresh.length > 0 || introduced.length > 0) {
+    if (known) {
       // 最终答复与回看结论对齐（第 57 批全量验收，庭审提纲一单）：起草方在答复里写“已改……均能定位”，回看核对最新版文件后判第 1 条未落实，
       // 律师在同一页看到“已改”和“未落实”两种相反说法。在最终答复最前面加一段系统核对结论（登记为同名答复的新版本），以它为准
       await ctx.step("independent_review_reply_note", async () => {
@@ -2966,13 +2974,14 @@ async function runReviewStage(
       return {
         remaining: [
           ...(open.length > 0 ? [`独立复核标为必须改的意见里，第 ${open.join("、")} 条没有落实到最新版文件：详见《独立复核意见》末尾的“回看”一节，处理后再使用`] : []),
+          ...(unknown.length > 0 ? [uncheckedNote] : []),
           ...(fresh.length > 0 ? [`修改轮之后系统重新核对，发现 ${fresh.length} 处修改带进来的不一致（算式、期限或文件之间）：${fresh.slice(0, 3).join("；")}`] : []),
           ...(introduced.length > 0 ? [`修改引入冲突 ${introduced.length} 处（交你判断，系统没有改动文字）：${introduced.slice(0, 3).join("；")}`] : []),
         ],
         partial: true,
       };
     }
-    if (unknown.length > 0) return { remaining: [`独立复核标为必须改的意见里，第 ${unknown.join("、")} 条的处理结果没有核对出来：请对照《独立复核意见》与最终答复的“独立复核处理情况”核对`], partial: false };
+    if (unknown.length > 0) return { remaining: [uncheckedNote], partial: false };
     return none;
   }
   // 复核提出了意见而修改没做完：已知问题未处理，记部分完成并写明（文书是复核前或处理到一半的版本）

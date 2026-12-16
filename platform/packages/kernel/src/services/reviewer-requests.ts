@@ -45,7 +45,8 @@ export function recordReviewerRequests(deps: PageDeps, run: { run_id: string; ma
   const items = (ev("review.completed")?.items ?? []) as ReviewItemLite[];
   if (items.length === 0) return 0;
   const fu = ev("review.followup");
-  const left = new Set<number>([...(fu?.open ?? []), ...(fu?.unknown ?? [])]);
+  const left = new Set<number>(fu?.open ?? []);
+  const unchecked = new Set<number>(fu?.unknown ?? []);
   const arts = deps.db.all<ArtRow>(`SELECT * FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND filename LIKE '%.docx' AND ${LIVE_ARTIFACT} ORDER BY version DESC`, [run.run_id, run.matter_id]);
   // 同一份文件只看最新版
   const latest = [...new Map(arts.map((a) => [a.lineage ?? a.filename, a] as const).reverse()).values()];
@@ -72,7 +73,7 @@ export function recordReviewerRequests(deps: PageDeps, run: { run_id: string; ma
     const hit = order.map((d) => ({ d, at: find(d) })).find((x) => x.at) ?? { d: order[0]!, at: null };
     // 只说表格、不说文书的意见留在《独立复核意见》里，不硬挂到文书上
     if (!hit.at && /\.xlsx|计算表|对照表|清单/.test(i.where) && !where.includes(hit.d.name)) continue;
-    const state = i.level === "must" && fu && !fu.failed ? (left.has(i.no) ? "\n修改后系统回看：没有看到落实" : "\n修改后系统回看：已落实，请核对") : "";
+    const state = i.level === "must" && fu ? (left.has(i.no) ? "\n修改后系统回看：没有看到落实" : unchecked.has(i.no) || (fu.failed && !fu.unknown) ? "\n修改后系统没能回看，改没改到请对照文书看" : "\n修改后系统回看：已落实，请核对") : "";
     const text = `${real(i.problem)}${i.fix ? `\n建议：${real(i.fix).replace(/^(改法|建议|修改建议)[：:]\s*/, "")}` : ""}${state}`;
     if (existing.has(text)) continue;
     existing.add(text);
