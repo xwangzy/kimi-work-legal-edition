@@ -664,6 +664,39 @@ export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { 
   ];
 }
 
+/**
+ * 诉请本金没写怎么来的（真实复验 m14：代理词只写“尾款30%即228,000元”，全文没有总价与已付款，对应的两份证据也没用上）。
+ * 材料里有“总价 X、已付 Y”且 X−Y 正好是文书主张的数，而正文缺 X 或 Y 的才报。
+ */
+export function checkPrincipal(docs: readonly AmountDoc[], materials: readonly string[]): CrossIssue[] {
+  const d = docs.find((x) => x.kind === "docx" && /代理词|起诉状|仲裁申请书/.test(x.filename));
+  if (!d) return [];
+  const all = materials.join("\n");
+  const nums = (re: RegExp): number[] => [...new Set([...all.matchAll(re)].map((m) => Number(m[1]!.replace(/,/g, ""))))].filter((n) => n >= 1000);
+  const totals = nums(/(?:合同)?(?:总价款?|总金额|价款(?:合计|总计))[^。；\n\d]{0,10}(\d[\d,]*(?:\.\d+)?)\s*元/g);
+  const paids = nums(/(?:已(?:支)?付(?:款)?|收(?:到)?款|合计)[^。；\n\d]{0,10}(\d[\d,]*(?:\.\d+)?)\s*元/g);
+  const body = (d.paragraphs ?? []).map((x) => x.text).join("\n").replace(/,/g, "");
+  const has = (n: number): boolean => new RegExp(`(?<![\\d.])${n}(?:\\.0+)?\\s*元`).test(body);
+  for (const t of totals)
+    for (const y of paids) {
+      const rest = Math.round((t - y) * 100) / 100;
+      if (y >= t || rest < 1000 || !has(rest) || (has(t) && has(y))) continue;
+      return [
+        {
+          key: `principal|${d.filename}`,
+          filename: d.filename,
+          where: "本金",
+          text: `${rest}元`,
+          problem: `正文主张 ${rest} 元，没有写它是怎么来的：材料里总价 ${t} 元、已付 ${y} 元，正文缺了${[has(t) ? "" : "总价", has(y) ? "" : "已付款"].filter(Boolean).join("和")}。`,
+          fix: `写一句“总价 ${t} 元－已付 ${y} 元＝${rest} 元”，各自挂上证据编号（合同、收款凭证），对方对这两份证据没有异议的一并写明。`,
+          must: true,
+          judge: true,
+        },
+      ];
+    }
+  return [];
+}
+
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
   const docs = latestAmountDocs(deps, runId, matterId);
   const theirs = deps.db.all<{ p: string }>(`SELECT payload AS p FROM work_records WHERE matter_id = ? AND kind = 'issue.set'`, [matterId]).flatMap((r) => {
@@ -691,7 +724,7 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         )
         .map((r) => r.content)
     : [];
-  const own = docs.some((d) => /质证意见/.test(d.filename))
+  const own = docs.some((d) => /质证意见|代理词|起诉状|仲裁申请书/.test(d.filename))
     ? deps.db.all<{ filename: string; content: string }>(
         `SELECT d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
           WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
@@ -699,5 +732,5 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
       )
     : [];
   const excerpts = own.filter((m) => /摘录/.test(m.filename) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
-  return [...checkCrossExam(docs, theirEvidence, excerpts), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
+  return [...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
 }

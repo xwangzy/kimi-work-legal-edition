@@ -1,7 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable, leftoverWording } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
@@ -331,4 +331,13 @@ test("确认过的论点用到的约定，约定写明的后果没进正文要�
   assert.equal(n("劳动合同第5.2条约定，违反前款约定的，视为严重违反劳动纪律，甲方可以解除本合同。"), 0);
   assert.equal(n("未经书面同意上传源代码。", [{ claim: "x", statement: "劳动合同约定月工资24,000元。" }]), 0);
   assert.equal(checkAgreedEffect(body("未经书面同意上传源代码。"), [fact])[0]!.judge, true);
+});
+
+test("诉请本金没写怎么来的：材料里总价减已付正好是主张的数，正文缺其一才报（真实复验 m14）", () => {
+  const mats = ["原告与被告签订合同，总价760,000元。被告已付532,000元，尚欠尾款。"];
+  const at = (t: string) => checkPrincipal([{ filename: "代理词.docx", kind: "docx", ...blocksOfSections([{ heading: "一", paragraphs: [t] }]) } as AmountDoc], mats);
+  assert.match(at("被告应支付尾款30%即228,000元。")[0]!.problem, /总价 760000 元、已付 532000 元.*缺了总价和已付款/);
+  assert.match(at("合同总价760,000元，被告应支付尾款228,000元。")[0]!.problem, /缺了已付款/);
+  assert.deepEqual(at("合同总价760,000元，被告已付532,000.00元，尚欠228,000.00元。"), []);
+  assert.deepEqual(at("被告应支付违约金60,762元。"), []);
 });

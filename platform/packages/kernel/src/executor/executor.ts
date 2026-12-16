@@ -17,7 +17,7 @@ import { localToday } from "../services/local-date.ts";
 import { prefsPromptLine } from "../services/writing-prefs.ts";
 import { matterFactsLine } from "../services/matter-facts.ts";
 import { sourceDocumentTexts } from "../services/source-learning.ts";
-import { BRIEF_EVENT, BRIEF_LIMIT_MS, BRIEF_MAX_TOKENS, BRIEF_SKILLS, briefMessages, startBrief } from "../services/argument-brief.ts";
+import { BRIEF_EVENT, BRIEF_LIMIT_MS, BRIEF_MAX_TOKENS, BRIEF_SKILLS, briefMessages, readBrief, startBrief } from "../services/argument-brief.ts";
 import { confirmedView, latestOutline, outlineOpenItems, outlineState } from "../services/argument-outlines.ts";
 import { downgradeAgainstConfirmed, downgradeMarked } from "../services/review-vs-outline.ts";
 import { DomainError, RUN_TRANSITIONS, RunStatus, canTransitionRun, isTerminalRun, newId, sha256Hex } from "@zr-legal/domain";
@@ -2520,7 +2520,9 @@ async function runReviewStage(
     const answers = mergeAnswerLines(ledgerAnswers(db, chain), chain.flatMap((rid) => agentClient.answered?.(rid) ?? []));
     // 文书引用的法条：本机法规库查原文一并交给复核人（复核人查不了法规库，凭记忆判条号会判错）
     const laws = reviewLawLines(ctx.deps.lawdb, lawRefsIn(docs.map((d) => d.text)), p.ctxM.asOf);
-    const messages = reviewMessages({ kind: picked.kind, stance: stanceSent, jurisdiction: jurisdictionSent, asOf: p.ctxM.asOf, today: localToday(), goal: p.goalSent, materials: p.snapshot, docs, diff, inventory, reply, answers, laws, ...(decidedSent ? { decided: decidedSent } : {}), materialNotes: materialRepealedReviewLines(p.snapshot.map((m) => m.text), p.ctxM.asOf) });
+    let argNotes: string | undefined; // 追问：说理参考在最初那一次
+    for (const rid of chain) argNotes ??= (await readBrief(db, rid, 0)).argument_notes;
+    const messages = reviewMessages({ kind: picked.kind, stance: stanceSent, jurisdiction: jurisdictionSent, asOf: p.ctxM.asOf, today: localToday(), goal: p.goalSent, materials: p.snapshot, docs, diff, inventory, reply, answers, laws, ...(decidedSent ? { decided: decidedSent } : {}), ...((picked.kind === "pleading" || picked.kind === "exam") && argNotes ? { argumentNotes: argNotes } : {}), materialNotes: materialRepealedReviewLines(p.snapshot.map((m) => m.text), p.ctxM.asOf) });
     // 本次复核用的推理强度：高强度一次跑了很久后被上游断开（第 58 批真实复测：劳动仲裁答辩书三份交付件一起复核，两次都在 10 分钟整被断开，
     // 复核没做成、任务记部分完成）——重试改用低强度，宁可推理浅一些也要做完复核（reviewEffortDowngrade）
     let effortNow = reviewEffortOf(ctx.deps);

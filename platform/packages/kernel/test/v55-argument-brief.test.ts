@@ -7,6 +7,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { importBytes, makeKernel, waitRun, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
+import { reviewMessages } from "../src/services/independent-review.ts";
 import { BRIEF_EVENT, briefMessages, readBrief, startBrief } from "../src/services/argument-brief.ts";
 
 let tk: TestKernel;
@@ -92,4 +93,12 @@ test("还没想好：先回“没写好”，想好后再读就有；同一任�
 test("材料超长按份数均分并写明没给全", () => {
   const u = briefMessages({ stance: "被告", jurisdiction: "内地", asOf: "2026-11-09", goal: "质证", materials: [{ filename: "甲", text: "字".repeat(80_000) }, { filename: "乙", text: "短" }] })[1]!.content;
   assert.match(u, /以下 30000 字未提供，不要推断/);
+});
+
+test("复核人拿到说理参考：对照哪条有力的理由没用上、哪条不该写的写进了正文；没有的不出现这一节", () => {
+  const base = { kind: "pleading" as const, stance: "原告", jurisdiction: "内地", asOf: "2026-09-16", goal: "起草代理词", materials: [], docs: [{ filename: "代理词.docx", text: "正文" }] };
+  const u = reviewMessages({ ...base, argumentNotes: NOTES })[1]!.content;
+  assert.match(u, /【说理参考】[\s\S]*两个数不可比/);
+  assert.match(u, /没有用上的理由/);
+  assert.doesNotMatch(reviewMessages(base)[1]!.content, /【说理参考】/);
 });
