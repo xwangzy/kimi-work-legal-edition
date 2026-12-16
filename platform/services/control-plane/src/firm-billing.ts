@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { isRefundRequest, type RefundRequest } from "@zr-legal/firm-trust";
 import { PlanError, type PlanSpec } from "./billing.ts";
-import { baseAt, contractOfMonth, contractOn, dueItems, emptyBilling, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, overageOf, refundedIn, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundUnits, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, validateTerms, type BillingState, type ContractRecord, type DueItem, type MonthUse, type RefundRecord, type Statement } from "./contracts.ts";
+import { addYears, baseAt, contractOfMonth, contractOn, dueItems, emptyBilling, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, overageOf, refundedIn, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundUnits, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, validateTerms, type BillingState, type ContractRecord, type DueItem, type MonthUse, type RefundRecord, type Statement } from "./contracts.ts";
 import { ratio, seatUnits, type QuotaCtx, type QuotaState } from "./quota.ts";
 import { dayOf, usedIn, type UsageBook, type UsageRow } from "./usage-ledger.ts";
 import type { TenantRecord } from "./server.ts";
@@ -52,9 +52,10 @@ export function createFirmBilling(d: FirmBillingDeps) {
     // 合同此刻可能已到期：额度口径仍按那个月生效的合同算
     const at = Math.min(d.now(), Date.parse(`${lastDayOfMonth(month)}T23:59:59+08:00`));
     const c2: QuotaCtx = { ...ctx, contract: ctx.contractAt?.(at) ?? ctx.contract ?? null };
-    const boost = cur ? q.boosts.reduce((s, x) => s + x.pct, 0) : 0;
+    // 合同当月到期的，期末那一刻没有合同口径的额度记录，但加量是真加过的：照记录算
+    const boost = cur ? q.boosts.reduce((s, x) => s + x.pct, 0) : (h?.boost_pct ?? 0);
     const base = c2.allowance_override !== null ? c2.allowance_override : c2.seats * seatUnits(c2);
-    return { month, used, total: base + Math.ceil((base * boost) / 100), seat_units: seatUnits(c2), boost_pct: boost, seats: t.seats, ...(cur ? {} : { estimated: true as const }) };
+    return { month, used, total: base + Math.ceil((base * boost) / 100), seat_units: seatUnits(c2), boost_pct: boost, seats: h?.seats ?? t.seats, ...(cur ? {} : { estimated: true as const }) };
   };
   const due = (t: TenantRecord): DueItem[] => (t.billing?.contracts.length ? dueItems(t.billing, today(), (m) => monthUse(t, m)) : []);
 
@@ -154,11 +155,15 @@ export function createFirmBilling(d: FirmBillingDeps) {
       const v = validateTerms(raw.terms, prev as never);
       const billed = b.statements.some((s) => s.contract_id === c.id && !s.void);
       if (billed && (v.start !== c.start || v.settle !== c.settle || v.seat_price_year_cny !== c.seat_price_year_cny)) fail(409, "contract_billed", "已经按这份合同出过结算单：起日、结算周期、席位单价不能再改。确有错误的，先作废结算单");
+      // 年费按整年或到期日折算过：改到期日会让已出的单子对不上
+      if (billed && v.end !== c.end) fail(409, "contract_billed", "已经按这份合同出过结算单：止日不能再改。要延长的，到期后录入续签的合同；确有错误的，先作废结算单");
+      if (v.next_year_seat_price_cny !== c.next_year_seat_price_cny && b.statements.some((s) => s.contract_id === c.id && !s.void && s.kind !== "overage" && s.from >= addYears(c.start, 1))) fail(409, "contract_billed", "第二年的席位费已经出过结算单：第二年单价不能再改。确有错误的，先作废结算单");
       if (b.contracts.some((x) => x.id !== c.id && v.start <= x.end && v.end >= x.start)) fail(409, "contract_overlap", "起止日与另一份合同重叠");
       if (b.contracts.some((x) => x.id !== c.id && x.no === v.no)) fail(409, "contract_no_taken", "这个合同编号已经用过");
       const added = v.seats - c.seats;
       if (added < 0 && billed) fail(409, "contract_seats_decrease", "合同期内只能加席位：减少席位请在续签时改");
       // 已出过席位费的，加出来的席位另出补差；没出过的直接按新席位数出
+      if (added !== 0 && !billed) c.seat_adds = [];
       if (added > 0 && billed && c.start <= today()) c.seat_adds.push({ id: randomBytes(6).toString("hex"), on: today(), from: c.seats, to: v.seats, by });
       Object.assign(c, v, { updated_at: at, updated_by: by });
       d.bump();
@@ -185,6 +190,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
 
     issue(t: TenantRecord, ref: unknown, by: string): Statement {
       const item = (due(t).find((x) => x.key === ref) ?? fail(409, "statement_not_due", "这份结算单已经出过，或还不到出单的时候：请刷新")) as DueItem;
+      if (item.lines.some((l) => l.price_cny === null)) fail(409, "contract_boost_price_missing", "这一期加过量，但合同没有写加量单价：请先在合同里补上，再出单");
       const s = issueStatement(st(t), item, by, iso());
       d.notify(t, "admins", { kind: "billing", level: "info", title: `有一份新的结算单：${s.title}`, text: s.amount_cny === 0 ? "本周期没有超出，金额为 0，不用付款。明细见“团队账单”。" : `金额 ${s.amount_cny} 元，明细见“团队账单”。` });
       return s;

@@ -257,6 +257,15 @@ export interface DueItem {
   months: StatementMonth[];
   amount_cny: number;
 }
+/** 第 y 年（从 0 起）每席的年费；第二年起有约定的按约定。 */
+export const seatPriceOfYear = (c: ContractTerms, y: number): number => (y === 0 ? c.seat_price_year_cny : (c.next_year_seat_price_cny ?? c.seat_price_year_cny));
+/** 某个自然月落在合同的第几年（从 0 起；按月末那天算，到期当月按到期日算）。 */
+export const contractYearOf = (c: ContractTerms, month: string): number => {
+  const day = ((e) => (e < c.end ? e : c.end))(lastDayOfMonth(month));
+  let y = 0;
+  while (addYears(c.start, y + 1) <= day) y++;
+  return y;
+};
 const overPacks = (m: MonthUse): number => (m.seat_units > 0 ? (m.used - m.total) / (m.seat_units / 10) : 0);
 
 /** 结算周期：合同起始月起，按季 = 每 3 个自然月一组，按月 = 每月一组；最后一组可以不满。 */
@@ -269,19 +278,22 @@ export function settleGroups(c: ContractTerms, owns: (month: string) => boolean)
 }
 /** 一组月份的加量结算：季度内互抵，净超出向上取整到份；另加本组内登记的加购。 */
 export function overageOf(c: ContractTerms, uses: readonly MonthUse[]): { lines: StatementLine[]; months: StatementMonth[]; amount_cny: number; net_packs: number } {
-  const p = c.overage_per_10pct_cny ?? 0;
+  // 合同没写加量单价（约定用完就停的）：加购的份数照列、单价空着，不当 0 元——补上单价之前不能出单
+  const p = c.overage_per_10pct_cny;
+  const cost = (n: number): number => r2(n * (p ?? 0));
   const months = uses.map((m) => ({ month: m.month, used_ratio: m.total > 0 ? Math.round((m.used / m.total) * 10_000) / 10_000 : null, over_packs: Math.round(overPacks(m) * 100) / 100, boost_pct: m.boost_pct, ...(m.estimated ? { estimated: true as const } : {}) }));
   const raw = uses.reduce((s, m) => s + overPacks(m), 0);
   // 万分之一以内的尾差不进位
   const net = c.overage === "settle" ? Math.max(0, Math.ceil(raw - 1e-4)) : 0;
   const lines: StatementLine[] = [];
-  if (net > 0) lines.push({ what: "超出额度", qty: net, unit: "份（一份 = 一个席位一个月额度的 10%）", price_cny: p, amount_cny: r2(net * p) });
-  for (const m of uses) if (m.boost_pct > 0) lines.push({ what: `${m.month} 加购额度 ${m.boost_pct}%`, qty: r2((m.boost_pct / 10) * m.seats), unit: "份", price_cny: p, amount_cny: r2((m.boost_pct / 10) * m.seats * p) });
+  if (net > 0) lines.push({ what: "超出额度", qty: net, unit: "份（一份 = 一个席位一个月额度的 10%）", price_cny: p, amount_cny: cost(net) });
+  for (const m of uses) if (m.boost_pct > 0) lines.push({ what: `${m.month} 加购额度 ${m.boost_pct}%`, qty: r2((m.boost_pct / 10) * m.seats), unit: "份", price_cny: p, amount_cny: cost((m.boost_pct / 10) * m.seats) });
   return { lines, months, amount_cny: r2(lines.reduce((s, l) => s + l.amount_cny, 0)), net_packs: net };
 }
 /** 现在能出、还没出的结算单。作废的不算出过（可以重出）。 */
 export function dueItems(b: BillingState, today: string, useOf: (month: string) => MonthUse): DueItem[] {
-  const issued = new Set(b.statements.filter((s) => !s.void).map((s) => s.key));
+  const live = b.statements.filter((s) => !s.void);
+  const issued = new Set(live.map((s) => s.key));
   const out: DueItem[] = [];
   for (const c of b.contracts) {
     const head = { contract_id: c.id, contract_no: c.no };
@@ -291,16 +303,18 @@ export function dueItems(b: BillingState, today: string, useOf: (month: string) 
       const to = ((e) => (e < c.end ? e : c.end))(addDays(addYears(c.start, y + 1), -1));
       const days = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
       const full = (Date.parse(addYears(c.start, y + 1)) - Date.parse(from)) / 86_400_000;
-      const p = y === 0 ? c.seat_price_year_cny : (c.next_year_seat_price_cny ?? c.seat_price_year_cny);
-      // 这一年开始时的席位：之后加的席位各自出补差
-      const seats = c.seat_adds.filter((a) => a.on > from).reduce((s, a) => s - (a.to - a.from), c.seats);
+      const p = seatPriceOfYear(c, y);
+      // 这一年开始时的席位：之后加的席位各自出补差。已出过年费的，以那份单子上的席位为准——出单当天（包括起算日、周年日）再加的也要补
+      const billed = live.find((s) => s.key === `${c.id}:seats:${y + 1}`)?.lines[0]?.qty ?? null;
+      const addKey = (a: { id: string }): string => `${c.id}:add:${a.id}:${y + 1}`;
+      const seats = c.seat_adds.filter((a) => a.on > from || issued.has(addKey(a))).reduce((s, a) => s - (a.to - a.from), c.seats);
       const part = days >= full ? 1 : days / full;
       const line: StatementLine = { what: `第 ${y + 1} 年席位费${part < 1 ? `（${days} 天）` : ""}`, qty: seats, unit: "席", price_cny: r2(p * part), amount_cny: r2(seats * p * part) };
       out.push({ key: `${c.id}:seats:${y + 1}`, kind: "seats", ...head, title: `${c.no} 第 ${y + 1} 年席位费`, from, to, lines: [line], months: [], amount_cny: line.amount_cny });
-      for (const a of c.seat_adds.filter((x) => x.on > from && x.on <= to && x.on <= today)) {
+      for (const a of c.seat_adds.filter((x) => (x.on > from || (x.on === from && billed !== null && x.to > billed)) && x.on <= to && x.on <= today)) {
         const left = (Date.parse(to) - Date.parse(a.on)) / 86_400_000 + 1;
         const l: StatementLine = { what: `新增 ${a.to - a.from} 席（${a.on} 起，${left} 天）`, qty: a.to - a.from, unit: "席", price_cny: r2((p * left) / full), amount_cny: r2(((a.to - a.from) * p * left) / full) };
-        out.push({ key: `${c.id}:add:${a.id}:${y + 1}`, kind: "seat_add", ...head, title: `${c.no} 新增席位费`, from: a.on, to, lines: [l], months: [], amount_cny: l.amount_cny });
+        out.push({ key: addKey(a), kind: "seat_add", ...head, title: `${c.no} 新增席位费`, from: a.on, to, lines: [l], months: [], amount_cny: l.amount_cny });
       }
     }
     for (const g of settleGroups(c, (m) => contractOfMonth(b, m)?.id === c.id)) {

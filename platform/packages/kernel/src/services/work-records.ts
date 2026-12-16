@@ -156,7 +156,7 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
     roles: WRITE_ROLES,
     check: (b) => (typeof b.ok !== "boolean" ? "ok" : !optStr(b.why, 300) || !(b.partial === undefined || typeof b.partial === "boolean") ? "fields" : Array.isArray(b.fields) && b.fields.length <= 160 && b.fields.every((f: any) => str(f?.key, 20) && str(f?.value, 8000) && optStr(f?.quote, 8000)) ? null : "fields"),
   },
-  "batch.edit": { roles: WRITE_ROLES, check: (b) => (!str(b.key, 60) ? "key" : !oneOf(b.action, ["set", "keep", "skip", "drop", "clear"]) ? "action" : !optStr(b.value, 8000) || !optStr(b.was, 8000) ? "fields" : b.action === "set" && !str(b.value, 8000) ? "value" : null) },
+  "batch.edit": { roles: WRITE_ROLES, check: (b) => (!str(b.key, 60) ? "key" : !oneOf(b.action, ["set", "keep", "skip", "drop", "clear"]) ? "action" : !optStr(b.value, 8000) || !optStr(b.was, 8000) || !optStr(b.whom, 2000) ? "fields" : b.action === "set" && !str(b.value, 8000) ? "value" : null) },
   // 这一份核对好了：state 是当时那一组值的摘要，之后值变了就不再算数
   "batch.check": { roles: WRITE_ROLES, check: (b) => (str(b.state, 64, 0) ? null : "state") },
   "batch.made": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) ? "artifact" : str(b.state, 64) ? null : "state") },

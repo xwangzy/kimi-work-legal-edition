@@ -24,6 +24,8 @@ export interface FieldEdit {
   was: string | null;
   by: string;
   at: string;
+  /** 这一处说的是哪一名当事人、哪一笔款（改的那一刻 AI 读到的名字 / 名目与数额；律师自己加的为空串）。重读之后次序变了，照它对到人，不照位置。 */
+  whom?: string | null;
 }
 
 /**
@@ -264,6 +266,8 @@ export interface RowNote {
   text: string;
   state: "open" | "kept";
   by: string | null;
+  /** 只因为日子往前走了才出现或消失的提醒：不影响“核对好了” */
+  timed?: true;
   /** 一键处理：加一名被执行人 */
   add: { key: string; value: string } | null;
 }
@@ -310,10 +314,62 @@ export interface RowInput {
   today: string;
 }
 
+/** AI 读到的这一名当事人 / 这一笔款是谁；没读到（律师自己加的）= 空串。 */
+export function whomOf(fields: readonly RawField[], g: string): string {
+  const v = (k: string): string => flatten(fields.find((f) => f.key === k)?.value ?? "");
+  return g[0] === "m" ? (v(`${g}.label`) || v(`${g}.amount`) ? `${v(`${g}.label`)}|${v(`${g}.amount`)}` : "") : v(`${g}.name`);
+}
+const sameWhom = (kind: string, a: string, b: string): boolean => {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (kind === "m") return a.split("|").some((x, i) => x !== "" && x === b.split("|")[i]);
+  // 重读时改正了一个认错的字，还是同一个人
+  return [...a].length === [...b].length && [...a].length >= 3 && [...a].filter((c, i) => c !== [...b][i]).length === 1;
+};
+/** 重读之后把律师改过的各处对回原来那一名当事人、那一笔款；对不上的单列出来，不照位置硬套到别人头上。 */
+function rebind(fields: readonly RawField[], edits: readonly FieldEdit[]): { edits: FieldEdit[]; lost: FieldEdit[] } {
+  const now = [...new Set(fields.flatMap((f) => groupOfKey(f.key) ?? []))].map((g) => ({ g, whom: whomOf(fields, g) }));
+  const taken = new Set([...now.map((x) => x.g), ...edits.flatMap((e) => groupOfKey(e.key) ?? [])]);
+  const moved = new Map<string, string | null>();
+  const to = (g: string, whom: string): string | null => {
+    const own = now.find((x) => x.g === g);
+    if (whom === "") {
+      // 律师自己加的：位置被重读出来的别人占了，往后挪；重读出来的正是他加的这一个，合在一起
+      if (!own?.whom) return g;
+      const said = edits.findLast((e) => e.whom === "" && e.key === `${g}.${g[0] === "m" ? "amount" : "name"}`)?.value ?? "";
+      const hit = now.find((x) => x.g[0] === g[0] && sameWhom(g[0]!, x.whom, g[0] === "m" ? `|${flatten(said)}` : flatten(said)));
+      if (hit) return hit.g;
+      for (let n = 1; n <= 20; n++) if (!taken.has(`${g[0]}${n}`)) return taken.add(`${g[0]}${n}`), `${g[0]}${n}`;
+      return null;
+    }
+    const names = [whom, ...(g[0] === "m" ? [] : edits.filter((e) => e.whom === whom && e.key === `${g}.name` && e.value).map((e) => flatten(e.value!)))];
+    if (own && names.some((n) => sameWhom(g[0]!, n, own.whom))) return g;
+    return now.find((x) => x.g[0] === g[0] && names.includes(x.whom))?.g ?? now.find((x) => x.g[0] === g[0] && names.some((n) => sameWhom(g[0]!, n, x.whom)))?.g ?? null;
+  };
+  const out: FieldEdit[] = [];
+  const lost = new Map<string, FieldEdit>();
+  for (const e of edits) {
+    const g = groupOfKey(e.key);
+    if (!g || e.whom === undefined || e.whom === null) {
+      out.push(e);
+      continue;
+    }
+    const k = `${g}|${e.whom}`;
+    if (!moved.has(k)) moved.set(k, to(g, e.whom));
+    const at = moved.get(k)!;
+    if (at) out.push({ ...e, key: at + e.key.slice(g.length) });
+    else if (e.action === "set") lost.set(`${k}|${e.key}`, e);
+    else if (e.action === "clear") lost.delete(`${k}|${e.key}`);
+    else if (e.action === "drop") for (const x of [...lost.keys()]) if (x.startsWith(`${k}|`)) lost.delete(x);
+  }
+  return { edits: out, lost: [...lost.values()] };
+}
+
 export function checkRow(src: Source, p: RowInput): RowCheck {
   const raw = new Map(p.fields.filter((f) => partsOfKey(f.key)).map((f) => [f.key, f]));
   const last = new Map<string, FieldEdit>();
-  for (const e of p.edits) last.set(e.key, e);
+  const bound = rebind(p.fields, p.edits);
+  for (const e of bound.edits) last.set(e.key, e);
   const dropped = (g: string): boolean => last.get(g)?.action === "drop";
   // 有哪几名当事人、哪几笔款：读到的加律师加的，去掉律师删的
   const groups = new Set<string>(["a1", "r1"]);
@@ -464,6 +520,10 @@ export function checkRow(src: Source, p: RowInput): RowCheck {
     const kept = e?.action === "keep" && e.was === text;
     notes.push({ key, text, state: kept ? "kept" : "open", by: kept ? e.by : null, add });
   };
+  for (const e of bound.lost) {
+    const who = e.key[0] === "m" ? e.whom!.split("|")[0] : e.whom;
+    note(`n:lost:${e.key}`, `你给“${who}”填过的${labelOfKey(e.key).replace(/^.*?的/, "")}“${cutText(shownOf(e.key, e.value!) ?? "", 60)}”没有用上：重新读之后原件里没有对到${e.key[0] === "m" ? "这一笔" : "这一名"}，请核对`);
+  }
   const orders = flatten(val("orders") ?? "");
   // 抄错了的那一笔已经在金额上标了（并给出原件的数额），这里不再说一遍“没有列”
   const have = new Set([...cents.map((x) => x.c), ...monies.map((g) => parseMoney(by.get(`${g}.amount`)!.suggest ?? ""))].filter((c): c is number => c !== null));
@@ -503,12 +563,13 @@ export function checkRow(src: Source, p: RowInput): RowCheck {
   if (issued && effective && effective < issued) note("n:order", "生效日期早于文书日期，请核对");
   if (paid !== null && total !== null && paid > total) note("n:over", "对方已履行的数额比判决的合计还多，请核对");
 
+  for (const n of notes) if (n.key === "n:late" || n.key === "n:early") n.timed = true;
   const open = fields.filter((f) => OPEN_STATES.has(f.state)).length + notes.filter((n) => n.state === "open").length;
   return {
     fields,
     notes,
     open,
-    facts: JSON.stringify([fields.map((f) => [f.key, f.state === "skipped" ? null : f.value, OPEN_STATES.has(f.state)]), notes.map((n) => [n.key, n.state])]),
+    facts: JSON.stringify([fields.map((f) => [f.key, f.state === "skipped" ? null : f.value, OPEN_STATES.has(f.state)]), notes.filter((n) => !n.timed).map((n) => [n.key, n.state])]),
     total_cents: total,
     rest_cents: total === null ? null : total - (paid ?? 0),
     apply_by,

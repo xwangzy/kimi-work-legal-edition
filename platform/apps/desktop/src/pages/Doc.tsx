@@ -32,6 +32,8 @@ import { isSendEnter } from "../lib/send-key.ts";
 
 /** 离开时合成的新版本：从别处用旧地址回来时，打开的是新的那一版。从“版本”里特意打开旧版的除外。 */
 const moved = new Map<string, string>();
+/** 没存上、人已经离开那份稿子的段（按版本编号、段落键） */
+const unsaved = new Map<string, Map<string, { text: string; base: string; lost: boolean }>>();
 /** 跳到新版本后要说的那一句。 */
 let carry: string | null = null;
 /** 跳到新版本后要问的：这次改的措辞以后都这样吗（06 §7：措辞须本人点了才算）。 */
@@ -128,6 +130,11 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
   const unfail = useCallback((key: string) => {
     if (!failed.current.delete(key)) return;
     setFailures((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== key)));
+  }, []);
+  /** 离开、换稿时还没存上的段：留着，回到这份稿子时摆回原处。 */
+  const stash = useCallback((p: Page | null) => {
+    const left = [...failed.current].flatMap((key) => ((it) => (it ? [[key, { ...it, lost: lost.current.has(key) }] as const] : []))(pending.current.get(key)));
+    if (p && left.length > 0) unsaved.set(p.artifact_version_id, new Map(left));
   }, []);
   const saveOne = useCallback(
     async (key: string): Promise<void> => {
@@ -267,6 +274,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
         const p = await docApi.open(id);
         if (!live) return;
         if (pageRef.current && pageRef.current.matter_id !== p.matter_id) pageRef.current = null;
+        stash(prev);
         reopen.current = false;
         records.current = -1;
         pending.current.clear();
@@ -279,6 +287,20 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
         setFresh(null);
         setPeers(p.editing.map((e) => ({ ...e, name: p.names[e.user_id] ?? "同事" })));
         put(p);
+        for (const v of p.versions) {
+          const k = unsaved.get(v.artifact_version_id);
+          if (!k) continue;
+          unsaved.delete(v.artifact_version_id);
+          for (const [key, it] of k) {
+            if (!p.blocks.some((b) => b.key === key)) {
+              say(`上次有一段没有存上，这一版里已经没有那一段了。你写的是：${it.text}`, { bad: true });
+              continue;
+            }
+            pending.current.set(key, { text: it.text, base: it.base });
+            if (it.lost) lost.current.add(key);
+            fail(key, "上次没有存上：你写的还在这里，改一下会再存一次。");
+          }
+        }
         // 换了一份稿子（不是同一份的另一版）：从头看起，上一份选中的、打了一半的意见不带过来
         if (prev && !p.versions.some((v) => v.artifact_version_id === prev.artifact_version_id)) {
           batch.current = null;
@@ -323,7 +345,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     shown.current = true;
     return () => {
       shown.current = false;
-      if (pageRef.current) void commit();
+      if (pageRef.current) void commit().finally(() => stash(pageRef.current));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

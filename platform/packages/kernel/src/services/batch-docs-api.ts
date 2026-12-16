@@ -6,7 +6,7 @@ import { DomainError, validation } from "@zr-legal/domain";
 import { assertAi, type AiBlock } from "./ai-block.ts";
 import type { Identity } from "../identity.ts";
 import { BATCH_MAX, batchSubject, getBatch, listBatches, makeOne, rowsOf, saveBatch, type BatchDeps, type BatchHead, type BatchPool, type RowFull, type Who } from "./batch-docs.ts";
-import { FILL_EMPTY_KEYS, groupOfKey, labelOfKey, normalizeInput, partsOfKey } from "./batch-fields.ts";
+import { FILL_EMPTY_KEYS, groupOfKey, labelOfKey, normalizeInput, partsOfKey, whomOf } from "./batch-fields.ts";
 import { writeRecord } from "./work-records.ts";
 
 type Handler = (p: any, id: Identity) => unknown;
@@ -142,7 +142,8 @@ export function createBatchApi(a: BatchApiDeps): Record<string, Handler> {
       const { batch, f } = rowOf(d, who.matterId, p);
       const docId = f.row.document_version_id;
       const field = f.check.fields.find((x) => x.key === key);
-      const put = (body: Record<string, unknown>): void => d.db.tx(() => edit(d, who, batch.batch_id, docId, { value: null, was: null, ...body }));
+      const put = (body: Record<string, unknown>): void => d.db.tx(() => edit(d, who, batch.batch_id, docId, { value: null, was: null, ...whom(body.key as string), ...body }));
+      const whom = (k: string): { whom?: string } => ((g) => (g ? { whom: whomOf(f.raw, g) } : {}))(groupOfKey(k));
       if (action === "set") {
         if (!partsOfKey(key)) throw validation("没有这一项");
         const n = normalizeInput(key, String(p?.value ?? ""));
@@ -178,8 +179,8 @@ export function createBatchApi(a: BatchApiDeps): Record<string, Handler> {
         const label = key === "m" ? normalizeInput(`m${no}.label`, String(p?.label ?? "")) : null;
         if (label && "error" in label) throw validation("这笔款叫什么还没有填", { key });
         d.db.tx(() => {
-          if (label && "value" in label) edit(d, who, batch.batch_id, docId, { key: `m${no}.label`, action: "set", value: label.value, was: null });
-          edit(d, who, batch.batch_id, docId, { key: `${key}${no}.${main}`, action: "set", value: n.value, was: null });
+          if (label && "value" in label) edit(d, who, batch.batch_id, docId, { key: `m${no}.label`, action: "set", value: label.value, was: null, whom: "" });
+          edit(d, who, batch.batch_id, docId, { key: `${key}${no}.${main}`, action: "set", value: n.value, was: null, whom: "" });
         });
       } else throw validation("不认识的处理方式");
       return view(who.matterId, id, batch.batch_id);

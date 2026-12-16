@@ -20,7 +20,7 @@ import { cleanOfficeReply, describeOfficeRequest, OFFICE_ATTACH_EXT, OFFICE_IMAG
 import { errFields, slog } from "@zr-legal/safe-log";
 import type { KernelDb } from "../db.ts";
 import { parseDocument } from "./parser.ts";
-import { listEntries, readEntryText } from "./zip.ts";
+import { listEntries, readEntry, readEntryText } from "./zip.ts";
 
 export type OfficeJobStatus = "queued" | "running" | "ready" | "failed" | "closed";
 
@@ -179,6 +179,37 @@ export function ooxmlSideText(buf: Buffer): string {
     out.push(xml.replace(/<\/(?:[a-z0-9]+:)?(?:p|si|comment|title|creator|subject|keywords|description)>/gi, "\n").replace(/<(?:[a-z0-9]+:)?(?:br|tab|cr)\b[^>]*>/g, " ").replace(/<\/(?:[a-z0-9]+:)?(?:t|r|rPr|pPr|text|instrText|delText)>|<(?:[a-z0-9]+:)?(?:t|r|rPr|text|instrText|delText)(?:\s[^>]*)?>/g, "").replace(/<[^>]*>/g, "\n"));
   }
   return out.join("\n").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&").replace(/\n{2,}/g, "\n");
+}
+
+const OFFICE_IMG = /\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|webp|svg)$/i;
+/** 不带当事人信息、可以跳过的非文字部件：打印机设置、嵌入字体。 */
+const OFFICE_HARMLESS = /(?:^|\/)(?:printerSettings\/[^/]+\.bin|fonts\/[^/]+\.(?:odttf|fntdata|ttf))$/i;
+/**
+ * 一份 Word、Excel、PPT 里能核对的全部文字，连同嵌在里面的 Office 文件。图片与缩略图数出来由人看；
+ * 别的嵌入对象（旧式 OLE、网页片段、音视频）本机读不了，整份不收——不能一边读不到一边写“本机已核对”。
+ */
+export function officeFileText(name: string, bytes: Buffer, depth = 0): { text: string; images: number } {
+  const ext = name.toLowerCase().split(".").pop()!;
+  const out = [ext === "pptx" ? pptxText(bytes) : parseDocument(name, "", bytes).text, ooxmlSideText(bytes)];
+  let images = 0;
+  for (const e of listEntries(bytes)) {
+    if (e.name.endsWith("/") || /\.(?:xml|rels|vml)$/i.test(e.name) || OFFICE_HARMLESS.test(e.name)) {
+      if (/\.vml$/i.test(e.name)) out.push((readEntryText(bytes, e.name) ?? "").replace(/<[^>]*>/g, "\n"));
+      continue;
+    }
+    if (OFFICE_IMG.test(e.name)) {
+      images++;
+      continue;
+    }
+    if (/\.(?:docx|xlsx|pptx)$/i.test(e.name) && depth < 3) {
+      const r = officeFileText(e.name, readEntry(e), depth + 1);
+      out.push(r.text);
+      images += r.images;
+      continue;
+    }
+    throw new DomainError("office_attachment", `“${name}”里嵌着别的对象（${e.name.split("/").pop()!.slice(0, 40)}），里面写了什么这台电脑核对不了，没有附上。请在原文件里删掉它，或换成图片、表格后再附`, 422, { reason: "embedded" });
+  }
+  return { text: out.join("\n"), images };
 }
 
 const TITLE_MAX = 40;
@@ -370,9 +401,8 @@ export class OfficeJobs {
         // 一页也认不出：等于整份没核对，按图片对待
         if (!text.trim()) throw new DomainError("office_attachment", `“${name}”里一个字也没认出来，里面有没有当事人信息核对不了，没有附上`, 422, { reason: "no_text" });
       } else {
-        text = ext === "pptx" ? pptxText(bytes) : parseDocument(name, "", bytes).text;
-        if (ext === "docx" || ext === "pptx" || ext === "xlsx") text += `\n${ooxmlSideText(bytes)}`;
-        if (ext === "docx" || ext === "pptx" || ext === "xlsx") unchecked.images = listEntries(bytes).filter((e) => /(?:^|\/)media\/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|webp)$/i.test(e.name)).length;
+        if (ext === "docx" || ext === "pptx" || ext === "xlsx") ({ text, images: unchecked.images } = officeFileText(name, bytes));
+        else text = parseDocument(name, "", bytes).text;
       }
     } catch (e) {
       if (e instanceof DomainError) throw e;

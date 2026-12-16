@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { err, world, type Team } from "./v55-world.ts";
 import { devStaffOf } from "./staff-fixture.ts";
-import { dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
+import { contractYearOf, seatPriceOfYear, dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
 import { dayOf, type UsageRow } from "../src/usage-ledger.ts";
 
 const memStore = () => ({ data: null as string | null, load() { return this.data; }, save(j: string) { this.data = j; } });
@@ -73,6 +73,27 @@ test("规则：席位年费、加席位补差、用量结算各出一份；出�
   assert.ok(dueItems(b, "2026-07-05", (m) => U(m, 101)).some((d) => d.key === s.key), "作废的可以重出");
 });
 
+test("规则：出单当天再加的席位照样补差；重出年费时已补差的不重复收；第二年按约定单价", () => {
+  const c = C({ seats: 20, next_year_seat_price_cny: 1000, seat_adds: [{ id: "a1", on: "2026-01-01", from: 10, to: 20, by: "x" }] });
+  const b = { ...emptyBilling(), contracts: [c] };
+  const money = (day: string) => dueItems(b, day, (m) => U(m, 50)).filter((d) => d.kind !== "overage").map((d) => [d.key, d.lines[0]!.qty, d.amount_cny]);
+  // 先按 10 席出过单：当天加的 10 席单独补差
+  const first = { ...dueItems({ ...b, contracts: [{ ...c, seats: 10, seat_adds: [] }] }, "2026-01-01", (m) => U(m, 50))[0]! };
+  const s = issueStatement(b, first, "op", "2026-01-01T00:00:00Z");
+  assert.deepEqual(money("2026-01-01"), [["ctr_1:add:a1:1", 10, 12000]]);
+  const add = issueStatement(b, dueItems(b, "2026-01-01", (m) => U(m, 50))[0]!, "op", "2026-01-01T00:00:00Z");
+  assert.deepEqual(money("2026-01-01"), []);
+  // 年费单作废重出：补差那份还有效，重出的仍是 10 席
+  statementAct(b, s.id, "void", { reason: "录错" }, "op", "", "2026-01-02");
+  assert.deepEqual(money("2026-01-02"), [["ctr_1:seats:1", 10, 12000]]);
+  statementAct(b, add.id, "void", { reason: "录错" }, "op", "", "2026-01-02");
+  assert.deepEqual(money("2026-01-02"), [["ctr_1:seats:1", 20, 24000]], "都作废了，一份单子出全");
+  assert.deepEqual(money("2027-01-01").at(-1), ["ctr_1:seats:2", 20, 20000]);
+  assert.deepEqual(["2026-01", "2026-12", "2027-01", "2027-12"].map((m) => seatPriceOfYear(c, contractYearOf(c, m))), [1200, 1200, 1000, 1000]);
+  // 没写加量单价又加过量的：份数照列、单价空着
+  assert.deepEqual(overageOf({ ...c, overage: "stop", overage_per_10pct_cny: null }, [U("2026-01", 50, 20)]).lines.map((l) => [l.qty, l.price_cny]), [[20, null]]);
+});
+
 test("规则：上游调价——金额套餐没到调整日由我方补足、只补不减；超过约定比例才算；换基准后系数回到 1", () => {
   const c = C();
   const t = Date.parse("2026-06-01T00:00:00Z");
@@ -117,6 +138,7 @@ test("合同：运营录入 → 席位费与上季用量各出一份 → 开票�
   assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(A)}/statements/${id}/void`, { reason: "x" })), [409, "statement_paid"]);
   // 已出过单：起日与单价不能再改；加席位出补差
   assert.deepEqual(err(await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "update", id: put.json.contract.id, terms: { seat_price_year_cny: 1 } })), [409, "contract_billed"]);
+  assert.deepEqual(err(await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "update", id: put.json.contract.id, terms: { end: day(330) } })), [409, "contract_billed"], "年费按到期日折算过：止日也不能改");
   const more = await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "update", id: put.json.contract.id, terms: { seats: 12 } });
   assert.ok(more.json.due.some((d: any) => d.kind === "seat_add" && d.lines[0].qty === 2), more.text);
   const firm = (await x.as(S.admin!, "GET", "/v1/firm/contract")).json;
@@ -254,6 +276,28 @@ test("操作记录：从新到旧分页、按类筛选、写姓名不写事项�
   if (p1.next) assert.ok((await x.as(S.partner!, "GET", `/v1/firm/audit/records?before=${p1.next}`)).json.records.every((r: any) => r.seq < p1.records.at(-1).seq));
   assert.deepEqual(err(await x.as(S.lawyer!, "GET", "/v1/firm/audit/records")).slice(0, 1), [403]);
   assert.ok(!(await x.as(S.badmin!, "GET", "/v1/firm/audit/records")).text.includes("陈律师"));
+});
+
+test("约定用完就停、没写加量单价的合同：不能加量；未来生效的合同能改；没出过单时改席位不留补差记录", async () => {
+  const D = await x.team("丁律师事务所", [["l", "钱律师", "lawyer"]]);
+  assert.equal((await x.as(S.ops!, "POST", `${T(D)}/plan`, { plan: "standard", seats: 10 })).status, 200);
+  const one = await x.as(S.ops!, "PUT", `${T(D)}/contract`, { mode: "new", terms: { ...TERMS, no: "HT-演示-丁1", overage: "stop", overage_per_10pct_cny: null, start: day(-3), end: day(20) } });
+  assert.equal(one.status, 200, one.text);
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(D)}/boost`, { pct: 25 })), [409, "contract_boost_price_missing"]);
+  assert.equal((await x.as(S.ops!, "PUT", `${T(D)}/contract`, { mode: "update", id: one.json.contract.id, terms: { overage_per_10pct_cny: 7 } })).status, 200);
+  assert.equal((await x.as(S.ops!, "POST", `${T(D)}/boost`, { pct: 25 })).status, 200);
+  // 出单 → 加席（留补差）→ 作废 → 减席：不再剩负数的单子
+  const ref = (await x.as(S.ops!, "GET", `${T(D)}/contract`)).json.due.find((d: any) => d.kind === "seats").ref;
+  const st = (await x.as(S.ops!, "POST", `${T(D)}/statements`, { ref })).json.statement;
+  const put = (terms: object, id = one.json.contract.id) => x.as(S.ops!, "PUT", `${T(D)}/contract`, { mode: "update", id, terms });
+  assert.ok((await put({ seats: 50 })).json.due.some((d: any) => d.kind === "seat_add"));
+  assert.equal((await x.as(S.ops!, "POST", `${T(D)}/statements/${st.id}/void`, { reason: "席位录错" })).status, 200);
+  const due = (await put({ seats: 12 })).json.due.filter((d: any) => d.kind !== "overage");
+  assert.deepEqual(due.map((d: any) => [d.kind, d.lines[0].qty]), [["seats", 12]]);
+  const next = await x.as(S.ops!, "PUT", `${T(D)}/contract`, { mode: "renew", terms: { ...TERMS, no: "HT-演示-丁2", start: day(21), end: day(300) } });
+  assert.equal(next.status, 200, next.text);
+  const v = (await x.as(S.ops!, "GET", `${T(D)}/contract`)).json.contracts.find((c: any) => c.no === "HT-演示-丁2");
+  assert.equal((await put({ seats: 15 }, v.id)).status, 200);
 });
 
 test("重启读回：合同、结算单、返还、调拨都在；去掉本批新增字段的旧状态照常启动、行为不变", async () => {

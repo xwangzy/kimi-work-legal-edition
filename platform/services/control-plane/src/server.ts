@@ -76,7 +76,7 @@ import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, 
 import { AUDIT_ACTION_TEXT } from "./audit-labels.ts";
 import { beginEnroll, checkSecondFactor, factorView, finishEnroll, MFA_PENDING_MS, MFA_SESSION_TRIES, otpauthUri, renewRecovery, type FactorHolder, type MfaKeys } from "./totp.ts";
 import { createGovernance, publicConfirmation, type FirmChange, type GovernanceState, type RelayOpRequest } from "./governance.ts";
-import { baseAt, contractOfMonth, contractOn, priceIndex, refundedIn, upstreamFactor, type BillingState, type Statement } from "./contracts.ts";
+import { baseAt, contractOfMonth, contractOn, contractYearOf, seatPriceOfYear, priceIndex, refundedIn, upstreamFactor, type BillingState, type Statement } from "./contracts.ts";
 import { createFirmBilling } from "./firm-billing.ts";
 import { parseRecords, RecordsBook } from "./records.ts";
 import { writeXlsx } from "./xlsx.ts";
@@ -1595,7 +1595,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }
     },
     boostQuota(tid, pct) {
-      const { q, ctx } = qOf(tenantOf(tid));
+      const t0 = tenantOf(tid);
+      const ctr = contractOn(t0.billing, dayOf(now()));
+      if (ctr && ctr.overage_per_10pct_cny === null) throw new CpError(409, "contract_boost_price_missing", "这家律所的合同没有写加量单价：请先在合同里补上，再加量");
+      const { q, ctx } = qOf(t0);
       return quotaBoost(q, ctx, pct, opsActor.id === "ops" ? null : opsActor.id);
     },
     setPlan(tid, { plan, seats }) {
@@ -3831,8 +3834,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // V55 D5：有合同的月份按合同折算（年费 ÷ 12 × 席位 + 加购份数 × 单价）；超出部分按结算周期另出结算单，不摊到月
     const ctr = contractOfMonth(t.billing, month);
     const byContract = ctr
-      ? ((seatFee: number, boostFee: number, cost: number | null) => ({ contract: ctr.no, boost_pack_cny: ctr.overage_per_10pct_cny ?? null, seat_price_cny: Math.round((ctr.seat_price_year_cny / 12) * 100) / 100, seat_fee_cny: seatFee, boost_fee_cny: boostFee, revenue_cny: Math.round((seatFee + boostFee) * 100) / 100, margin_cny: cost === null ? null : Math.round((seatFee + boostFee - cost) * 100) / 100 }))(
-          Math.round((ctr.seat_price_year_cny / 12) * billSeats * 100) / 100,
+      ? ((seatFee: number, boostFee: number, cost: number | null) => ({ contract: ctr.no, boost_pack_cny: ctr.overage_per_10pct_cny ?? null, seat_price_cny: Math.round((seatPriceOfYear(ctr, contractYearOf(ctr, month)) / 12) * 100) / 100, seat_fee_cny: seatFee, boost_fee_cny: boostFee, revenue_cny: Math.round((seatFee + boostFee) * 100) / 100, margin_cny: cost === null ? null : Math.round((seatFee + boostFee - cost) * 100) / 100 }))(
+          Math.round((seatPriceOfYear(ctr, contractYearOf(ctr, month)) / 12) * billSeats * 100) / 100,
           Math.round((boost / 10) * billSeats * (ctr.overage_per_10pct_cny ?? 0) * 100) / 100,
           agg.requests > 0 && agg.uncosted > 0 && agg.cost_micro === 0 ? null : microToCny(agg.cost_micro),
         )

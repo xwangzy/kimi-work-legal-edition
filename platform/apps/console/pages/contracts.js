@@ -49,17 +49,17 @@ function draw(box, tid, d, reload, refresh) {
     const r = await confirmAction(o);
     if (r) (toast(msg), after());
   };
-  const edit = (mode) => {
+  const edit = (mode, target = c) => {
     const last = (d.contracts ?? [])[0];
-    const v = mode === "update" ? c : mode === "renew" ? { ...last, no: "", signed_on: "", start: last ? nextDay(last.end) : "", end: "" } : {};
+    const v = mode === "update" ? target : mode === "renew" ? { ...last, no: "", signed_on: "", start: last ? nextDay(last.end) : "", end: "" } : {};
     return act({
       title: mode === "update" ? "修改合同" : mode === "renew" ? "录入续签的合同" : "录入合同",
       wide: true,
       fields: termFields(v ?? {}, d.seats?.opened),
       validate: (x) => (x.overage === "settle" && !(x.overage_per_10pct_cny > 0) ? { field: "overage_per_10pct_cny", message: "超出继续用的合同，须填加量单价" } : null),
-      consequences: ["只记录合同，不改已开通的席位：席位数不一致时请在上面的“订阅”里同步调整；", mode === "update" ? "加席位会多出一份按剩余天数算的补差结算单；" : "从起日开始按合同算额度与结算；", "会记进客户自己的操作记录。"],
+      consequences: ["只记录合同，不改已开通的席位：席位数不一致时请在上面的“订阅”里同步调整；", mode === "update" ? "出过席位费之后加席位，会多出一份按剩余天数算的补差结算单；", "出过结算单后，起止日、结算周期和席位单价不能再改；" : "从起日开始按合同算额度与结算；", "会记进客户自己的操作记录。"],
       confirmLabel: "保存",
-      run: (x) => api.put(`${T}/contract`, { mode, ...(mode === "update" ? { id: c.id } : {}), terms: termsOf(x) }),
+      run: (x) => api.put(`${T}/contract`, { mode, ...(mode === "update" ? { id: target.id } : {}), terms: termsOf(x) }),
     }, "已保存", refresh);
   };
   const issue = (x) =>
@@ -107,6 +107,7 @@ function draw(box, tid, d, reload, refresh) {
             ])
           : null,
         d.progress ? h("p", { class: "muted small" }, progressText(d.progress, c)) : null,
+        ...(d.contracts ?? []).filter((x) => x.start > today()).map((x) => h("div", { class: "banner info soft" }, icon("info"), h("span", { class: "spacer" }, `合同 ${x.no} 从 ${x.start} 起生效，到 ${x.end}，${x.seats} 席。`), btn("修改…", () => edit("update", x), gated({ size: "sm" })))),
         (d.contracts ?? []).length > 1 ? fold("全部合同", `${d.contracts.length} 份`, h("ul", { class: "plain-list" }, d.contracts.map((x) => h("li", {}, `${x.no} · ${x.start} 至 ${x.end} · ${x.seats} 席`)))) : null,
       ),
       { sub: c ? undefined : "席位、额度与结算按合同走", actions: h("span", { class: "btn-row" }, c ? btn("修改…", () => edit("update"), gated({ size: "sm" })) : null, (d.contracts ?? []).length ? btn("续签…", () => edit("renew"), gated({ size: "sm" })) : btn("录入合同…", () => edit("new"), gated({ size: "sm", icon: icon("plus") }))) },
@@ -116,6 +117,8 @@ function draw(box, tid, d, reload, refresh) {
     pending.length || (d.refunds ?? []).length ? panel("失败返还", refundsTable(d.refunds, decide), { flush: true, sub: pending.length ? `${pending.length} 笔待核对` : "系统原因失败的任务，用掉的额度自动返还" }) : null,
   );
 }
+/** 北京时间的今天 */
+const today = () => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 const nextDay = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 export const progressText = (p, c) => {
   const used = (p.used ?? []).map((m) => `${m.month} 用了 ${m.used_ratio === null ? "—" : fmt.pct(m.used_ratio)}`).join("，");

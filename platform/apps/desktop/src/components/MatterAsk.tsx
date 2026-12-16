@@ -285,6 +285,8 @@ export function MatterAsk(p: {
               aria-label="在这个事项里说一句话"
               placeholder={askPlaceholder(follow ? { ...(ctx as AskContext), follow } : ctx, fresh)}
               disabled={stopped}
+              // 正在准备的是发出的那句话：这时改字不会算进去，先锁住
+              readOnly={busy || matching}
               onChange={(e) => {
                 setText(e.target.value);
                 setPlain(null);
@@ -296,7 +298,7 @@ export function MatterAsk(p: {
               }}
             />
             <div className="ask-acts">
-              <DictateButton target={box} disabled={stopped} />
+              <DictateButton target={box} disabled={stopped || busy || matching} />
               {!stopped && <LengthPick compact keep={!fresh && !!follow} value={length} onChange={setLength} />}
               <button type="button" className="btn-primary btn-sm" disabled={!text.trim() || busy || matching || stopped || !!live} title={live ? "上一件事做完再说下一件" : undefined} onClick={() => void send()}>
                 <BusyLabel busy={busy || matching} busyText="稍等…">

@@ -58,3 +58,27 @@ test("字号派生：集团有限公司、新材料、医疗器械、地级市�
   assert.deepEqual(findIdentifiers("证件 110101 19900307 1234 备注", [], {}).map((h) => h.category), ["id_number"]);
   assert.equal(findIdentifiers("编号 110101 12345678 1234", [], {}).filter((h) => h.category === "id_number").length, 0);
 });
+
+test("嵌在里面的 Office 文件一并核对；本机读不了的嵌入对象整份不收；图片数出来由人看", async () => {
+  const part = (files: [string, Buffer][]): Buffer => {
+    const e = readZipEntries(createDocx("工作总结", [{ heading: "一、概况", paragraphs: ["本季度工作按计划推进。"] }]));
+    for (const [n, d] of files) e.set(n, d);
+    return writeZip([...e].map(([name, data]) => ({ name, data })));
+  };
+  const dir = mkdtempSync(join(tmpdir(), "kwl-v55-office-"));
+  const db = new KernelDb(join(dir, "l.db"));
+  db.migrate();
+  const jobs = new OfficeJobs({ db, gate: { call: async () => ({ status: 500, json: {} }) }, parties: (t) => (t.includes(NAME) ? [{ matter_id: "m", title: "虚构事项" }] : []), pollMs: 3_600_000 });
+  const stage = async (bytes: Buffer): Promise<any> => {
+    writeFileSync(join(dir, "f"), bytes);
+    return jobs.stage({ path: join(dir, "f"), filename: "总结.docx" }, "t", "u").then((r) => r.unchecked, (e: DomainError) => `${e.code}:${(e.detail as any)?.reason ?? ""}`);
+  };
+  const inner = (t: string): Buffer => createDocx("附表", [{ heading: "一", paragraphs: [t] }]);
+  assert.match(await stage(part([["word/embeddings/附表.docx", inner(`客户：${NAME}`)]])), /^office_blocked/);
+  assert.match(await stage(part([["word/embeddings/附表.docx", part([["word/embeddings/再一层.docx", inner(NAME)]])]])), /^office_blocked/);
+  assert.equal(await stage(part([["word/embeddings/oleObject1.bin", Buffer.from(NAME)]])), "office_attachment:embedded");
+  assert.equal(await stage(part([["word/afchunk1.html", Buffer.from(NAME)]])), "office_attachment:embedded");
+  assert.deepEqual(await stage(part([["word/embeddings/附表.docx", inner("数字汇总")], ["word/media/image1.png", Buffer.from("x")], ["docProps/thumbnail.jpeg", Buffer.from("x")], ["word/printerSettings/printerSettings1.bin", Buffer.from("x")]])), { images: 2, pages: 0 });
+  jobs.stop();
+  db.close();
+});

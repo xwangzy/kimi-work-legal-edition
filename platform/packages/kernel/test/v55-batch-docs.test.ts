@@ -456,3 +456,36 @@ test("主文抄漏了一句：标成和原件不同，并给出原件那一段�
   assert.equal(f.state, "differ");
   assert.match(f.suggest!, /加倍支付迟延履行期间/);
 });
+
+test("重读之后当事人换了次序：律师改过的号码、住址跟着人走；对不上人的列出来核对，不套到别人头上", () => {
+  const src = "云州市青石区人民法院\n民事判决书\n（2026）虚0102民初31号\n原告：柏青禾。\n被告：欧阳明远，住乙区二路2号。\n被告：江浸月，住丙区三路3号。\n判决如下：\n被告欧阳明远、江浸月支付货款120000元。\n2026年3月5日";
+  const N = (...r: string[]): RawField[] => [F("a1.name", "柏青禾", null), ...r.map((n, i) => F(`r${i + 1}.name`, n, null))];
+  const ed = (key: string, action: string, value: string | null, whom: string) => ({ key, action, value, was: null, by: "u", at: "t", whom });
+  const val = (r: any, key: string) => r.fields.find((f: any) => f.key === key)?.value ?? null;
+  const edits = [ed("r2.address", "set", "丁区四路4号", "江浸月")];
+  assert.equal(val(row(src, N("欧阳明远", "江浸月"), edits), "r2.address"), "丁区四路4号");
+  const after = row(src, N("江浸月", "欧阳明远"), edits);
+  assert.deepEqual([val(after, "r1.address"), val(after, "r2.address")], ["丁区四路4号", null]);
+  // 去掉的那一名也跟着人走
+  const drop = row(src, N("江浸月", "欧阳明远"), [ed("r2", "drop", null, "江浸月")]);
+  assert.deepEqual(drop.fields.filter((f: any) => /^r\d\.name$/.test(f.key)).map((f: any) => f.value), ["欧阳明远"]);
+  // 重读之后没有这个人：不照用，列出来
+  const gone = row(src, N("欧阳明远"), edits);
+  assert.equal(val(gone, "r1.address"), null);
+  assert.ok(gone.notes.some((n: any) => n.key === "n:lost:r2.address" && n.text.includes("江浸月") && n.text.includes("丁区四路4号")), JSON.stringify(gone.notes));
+  // 改正了一个认错的字，还是同一个人
+  assert.equal(val(row(src, N("欧阳明远", "江浸月"), [ed("r2.address", "set", "丁区四路4号", "江侵月")]), "r2.address"), "丁区四路4号");
+  // 律师自己加的第二名，重读读出了另一个人：各占一位
+  const mine = row(src, N("欧阳明远", "江浸月"), [ed("r2.name", "set", "沈听澜", "")]);
+  assert.deepEqual(mine.fields.filter((f: any) => /^r\d\.name$/.test(f.key)).map((f: any) => f.value), ["欧阳明远", "江浸月", "沈听澜"]);
+});
+test("日子往前走只多出提醒，不推翻已经核对过的内容", () => {
+  const s = SHEETS[0]!.text;
+  const at = (effective: string, today: string) => checkRow(sourceOf(s), { fields: takeFields(extract(s), (t) => t), edits: [{ key: "effective_on", action: "set", value: effective, was: null, by: "u", at: "t" }], today });
+  const [a, b] = [at("2026-12-10", "2026-12-12"), at("2026-12-10", "2027-06-01")];
+  assert.ok(a.notes.some((n) => n.key === "n:early") && !b.notes.some((n) => n.key === "n:early"));
+  assert.equal(a.facts, b.facts);
+  const late = at("2026-12-10", "2030-01-01");
+  assert.ok(late.notes.some((n) => n.key === "n:late" && n.timed));
+  assert.equal(late.facts, a.facts);
+});

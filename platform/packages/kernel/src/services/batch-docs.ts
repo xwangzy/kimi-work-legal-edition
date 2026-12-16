@@ -292,6 +292,8 @@ export interface RowFull {
   check: RowCheck;
   source: Source;
   state_key: string;
+  /** AI 最近一次读出来的各项（原样） */
+  raw: RawField[];
 }
 export function rowsOf(d: BatchDeps, matterId: string, batch: BatchHead, reading: readonly string[], today = localToday()): RowFull[] {
   const recs = new Map<string, WorkRecord[]>();
@@ -306,13 +308,14 @@ export function rowsOf(d: BatchDeps, matterId: string, batch: BatchHead, reading
     const last = (kind: string): WorkRecord | undefined => mine.findLast((r) => r.kind === kind);
     const good = mine.findLast((r) => r.kind === "batch.read" && r.body.ok);
     const read = last("batch.read");
-    const edits: FieldEdit[] = mine.filter((r) => r.kind === "batch.edit").map((r) => ({ key: r.body.key, action: r.body.action, value: r.body.value ?? null, was: r.body.was ?? null, by: r.author, at: r.at }));
+    const edits: FieldEdit[] = mine.filter((r) => r.kind === "batch.edit").map((r) => ({ key: r.body.key, action: r.body.action, value: r.body.value ?? null, was: r.body.was ?? null, by: r.author, at: r.at, whom: r.body.whom ?? null }));
     const gone = !doc || doc.gone;
     const source = sourceOf(gone ? "" : (materialTextOf(d.db, matterId, docId) ?? ""));
     const check = checkRow(source, { fields: gone ? [] : ((good?.body.fields ?? []) as RawField[]), edits: gone ? [] : edits, unsure: gone ? [] : unsureSpans(d, docId), today });
     const state_key = sha(check.facts);
     const ok = last("batch.check");
-    const checked = check.open === 0 && ok?.body.state === state_key ? { by: ok.author, at: ok.at } : null;
+    // 核对之后才因为日子到了冒出来的提醒，照样显示，但不推翻已经核对过的
+    const checked = check.open - check.notes.filter((n) => n.timed && n.state === "open").length === 0 && ok?.body.state === state_key ? { by: ok.author, at: ok.at } : null;
     const made = last("batch.made");
     const versions = made ? versionsOf(d, matterId, batch.batch_id, docId) : [];
     const latest = versions.at(-1);
@@ -341,7 +344,7 @@ export function rowsOf(d: BatchDeps, matterId: string, batch: BatchHead, reading
       rest_cents: check.rest_cents,
       apply_by: check.apply_by,
     };
-    return { row, check, source, state_key };
+    return { row, check, source, state_key, raw: gone ? [] : ((good?.body.fields ?? []) as RawField[]) };
   });
 }
 

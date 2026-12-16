@@ -609,6 +609,7 @@ async function boost(t, reload, pct, bill = null) {
     const c = (await api.get(`${api.T(t.tid)}/contract`).catch(() => null))?.contract;
     if (c) bill = { contract: c.no, boost_pack_cny: c.overage_per_10pct_cny };
   }
+  if (bill?.contract && (bill.boost_pack_cny === null || bill.boost_pack_cny === undefined)) return void toast("合同没有写加量单价：请先在合同里补上，再加量", "error");
   const { plans } = await planOptions();
   const p = plans.find((x) => x.id === t.plan?.id);
   // 加量费 = 席位费 × 加量% × 套餐系数；本期可用额度 + 总额度 × 加量%（按金额计额度且有权限看金额时写出）

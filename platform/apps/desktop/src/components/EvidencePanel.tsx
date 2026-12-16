@@ -3,7 +3,7 @@
  * AI 读材料时填的标“AI 列的”，保存过就是律师自己的。没有“四项都认可”这样的一次全选。
  */
 import { aiStopped } from "../lib/ai-block.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { analysis, type Cross, type CrossChoice, type EvidenceRow, type Party } from "../api-analysis.ts";
 import { ATTR_LABEL, CROSS_KEYS, CROSS_LABEL, crossLine, inFilter, needsCross, PARTY_LABEL, purposeText, type EvidenceFilter } from "../lib/analysis-page.ts";
 import { notifyDataChanged } from "../lib/events.ts";
@@ -106,16 +106,28 @@ function Row({ e, desk, open, onToggle }: { e: EvidenceRow; desk: Desk; open: bo
           </button>
         </div>
       </div>
-      {open && <Detail key={`${id}:${e.ai}`} e={e} desk={desk} onDone={onToggle} />}
+      {open && <Detail key={id} e={e} desk={desk} onDone={onToggle} />}
     </li>
   );
 }
 
 const opts = (m: Record<string, string>): { value: string; label: string }[] => Object.entries(m).map(([value, label]) => ({ value, label: value === "unknown" ? "没定" : label }));
 
+const draftOf = (e: EvidenceRow) => ({ party: e.party, listed: e.listed, purpose: e.purpose ?? "", original: e.original, nature: e.nature, link: e.link, form: e.form ?? "", cross: e.cross });
+type Draft = ReturnType<typeof draftOf>;
+
 function Detail({ e, desk, onDone }: { e: EvidenceRow; desk: Desk; onDone: () => void }) {
   const { locked, busy, matterId } = desk;
-  const [d, setD] = useState({ party: e.party, listed: e.listed, purpose: e.purpose ?? "", original: e.original, nature: e.nature, link: e.link, form: e.form ?? "", cross: e.cross });
+  const [d, setD] = useState<Draft>(() => draftOf(e));
+  // 填到一半 AI 读完了、同事改了别的：我动过的留着，没动过的跟着换
+  const was = useRef(JSON.stringify(draftOf(e)));
+  const latest = JSON.stringify(draftOf(e));
+  useEffect(() => {
+    if (was.current === latest) return;
+    const [old, next] = [JSON.parse(was.current), JSON.parse(latest)] as [Draft, Draft];
+    was.current = latest;
+    setD((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, JSON.stringify(v) === JSON.stringify(old[k as keyof Draft]) ? next[k as keyof Draft] : v])) as unknown as Draft);
+  }, [latest]);
   const [allPts, setAllPts] = useState(false);
   const setCross = (k: keyof Cross, v: Partial<Cross[keyof Cross]>): void => setD((x) => ({ ...x, listed: true, cross: { ...x.cross, [k]: { ...x.cross[k], ...v } } }));
   const g = e.digest;

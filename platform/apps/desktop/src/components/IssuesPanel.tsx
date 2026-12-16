@@ -311,6 +311,8 @@ export function IssuesPanel(p: {
       }
       const cur = opponent.find((i) => i.issue_id === active);
       if (!cur || locked || e.repeat) return;
+      // 已经定过的，按数字键不改：要改先点“改”
+      if (decided(cur) && editing !== cur.issue_id) return;
       e.preventDefault();
       if (k.kind === "advice") takeAdvice(cur);
       else choose(cur, k.choice);
