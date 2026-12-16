@@ -2736,7 +2736,7 @@ async function runReviewStage(
       // 期限复算与跨交付件核对（D-285、D-287）同样由内核在最新版上重跑；修改轮新带进来的必须改项列进系统核对结论
       const docNow = runDocIssues(ctx.deps, runId, run.matter_id);
       for (const i of docNow) stillThere.add(i.key);
-      const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && !review.docKeys!.includes(i.key)), 1).map((f) => `${f.where}：${f.problem}`);
+      const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && !i.judge && !review.docKeys!.includes(i.key)), 1).map((f) => `${f.where}：${f.problem}`);
       // 修改轮新引入的算式不等（第 58 批，V31 企业催告函：修改轮把违约金基数原额改成 0，回看只核对上一轮报过的几条，没发现）：
       // 复核时没有、最新版里出现的，列进系统核对结论（旧检查点没有 amountKeys 的不比）
       const freshIssues = review.amountKeys === undefined ? [] : newIssuesSince(review.amountKeys, current).filter((i) => i.kind === "equation");

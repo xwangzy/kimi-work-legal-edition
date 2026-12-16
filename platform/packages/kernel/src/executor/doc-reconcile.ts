@@ -28,7 +28,12 @@ export interface DocIssue {
   problem: string;
   fix: string;
   must: boolean;
+  /** 见 CrossIssue.judge */
+  judge?: boolean;
 }
+
+/** 查漏提示的依据栏：不是复算出来的错误，材料不支持时可以不改。 */
+const HINT_BASIS = "系统查漏提示（成稿里没有找到；是否适用以材料为准，不适用的写明理由）";
 
 /** 一次并入复核意见的期限与跨交付件核对条数上限（与金额勾稽的 8 条分开计；复核意见总数上限 15 条）。 */
 export const DOC_FINDINGS_MAX = 4;
@@ -48,17 +53,18 @@ export function runDocIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: st
 }
 
 /** 写成复核意见（接在金额勾稽之后编号）：必须改的排前面。纯函数。 */
-export function docFindings(issues: readonly DocIssue[], startNo: number): (ReviewFinding & { machine_key: string })[] {
+export function docFindings(issues: readonly DocIssue[], startNo: number): (ReviewFinding & { machine_key?: string })[] {
   const ordered = [...issues].sort((a, b) => Number(b.must) - Number(a.must));
   return ordered.slice(0, DOC_FINDINGS_MAX).map((i, k) => ({
     no: startNo + k,
     where: `《${i.filename || "交付件"}》${i.where}`,
     problem: i.problem,
-    basis: MACHINE_BASIS,
+    basis: i.judge ? HINT_BASIS : MACHINE_BASIS,
     fix: i.fix,
     must: i.must,
     level: i.must ? ("must" as const) : ("recheck" as const),
-    machine_key: i.key,
+    // 查漏提示不带核对标识：回看由复核人对照文件与不改的理由判断（V55 m13：材料载明对方微信及时反映过，助手不照改是对的，却被判“未落实”）
+    ...(i.judge ? {} : { machine_key: i.key }),
   }));
 }
 

@@ -71,3 +71,12 @@ test("答辩状里把对方的主张写成自己的主张要报；主语写对�
   assert.equal(n("答辩人关于管辖的主张不能成立。"), 0);
   assert.equal(n("答辩人拒不处理的主张与事实不符。", "核对清单.docx"), 0);
 });
+
+test("查漏提示写成复核意见时不带机器核对标识：回看由复核人核不改的理由；写错的硬伤仍由系统重跑", async () => {
+  const { docFindings } = await import("../src/executor/doc-reconcile.ts");
+  const { isMachineFinding } = await import("../src/executor/amount-reconcile.ts");
+  const hint = checkCrossExam([doc([V, { heading: "证据7《关于设备质量问题的函》", paragraphs: ["证明目的：不能证明设备不符合约定。"] }])]);
+  const hard = checkWhoseClaim([{ filename: "民事答辩状.docx", kind: "docx", ...blocksOfSections([{ heading: "一", paragraphs: ["答辩人拒不处理的主张与事实不符。"] }]) }]);
+  const f = docFindings([...hint, ...hard], 3);
+  assert.deepEqual(f.map((x) => [x.no, x.must, isMachineFinding(x), x.machine_key !== undefined]), [[3, true, false, false], [4, true, true, true]]);
+});
