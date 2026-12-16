@@ -184,7 +184,7 @@ export interface ExternalView {
   names: Names;
   /** 能不能选择末页不带那一行看得见的标识（标识日志可用时才能） */
   label_optional?: boolean;
-  exports?: { at: string; by: string; form: "clean" | "redline"; filename: string; version: number }[];
+  exports?: { at: string; by: string; form: "clean" | "redline"; filename: string; version: number; parties_note?: string | null }[];
 }
 export type ExternalForm = "clean" | "redline";
 
@@ -385,10 +385,10 @@ export const casework = {
   settleRequest: (artifactVersionId: string, p: { request_id: string; status: "done" | "declined"; note?: string }) => invoke<unknown>("requests.set_status", { artifact_version_id: artifactVersionId, ...p }),
 
   external: (artifactVersionId: string) => invoke<ExternalView>("external.view", { artifact_version_id: artifactVersionId }),
-  previewExternal: (artifactVersionId: string, form: ExternalForm, baseline: string | null, visibleLabel = true) =>
-    invoke<{ filename: string; unmarked: string[]; stats: Record<string, number> | null; data_base64: string; html?: string; properties?: { name: string; value: string }[] }>("external.preview", { artifact_version_id: artifactVersionId, form, visible_label: visibleLabel, ...(form === "redline" && baseline ? { baseline } : {}) }),
-  exportExternal: (artifactVersionId: string, form: ExternalForm, baseline: string | null, filename: string, visibleLabel = true) =>
-    saveVia<{ filename: string; sha256: string; unmarked: string[]; saved?: boolean; data_base64?: string }>("external.export", { artifact_version_id: artifactVersionId, form, visible_label: visibleLabel, ...(form === "redline" && baseline ? { baseline } : {}) }, filename, DOCX),
+  previewExternal: (artifactVersionId: string, form: ExternalForm, baseline: string | null, visibleLabel = true, partiesNote: string | null = null) =>
+    invoke<{ filename: string; unmarked: string[]; stats: Record<string, number> | null; data_base64: string; html?: string; properties?: { name: string; value: string }[] }>("external.preview", { artifact_version_id: artifactVersionId, form, visible_label: visibleLabel, ...(partiesNote ? { parties_note: partiesNote } : {}), ...(form === "redline" && baseline ? { baseline } : {}) }),
+  exportExternal: (artifactVersionId: string, form: ExternalForm, baseline: string | null, filename: string, visibleLabel = true, partiesNote: string | null = null) =>
+    saveVia<{ filename: string; sha256: string; unmarked: string[]; saved?: boolean; data_base64?: string }>("external.export", { artifact_version_id: artifactVersionId, form, visible_label: visibleLabel, ...(partiesNote ? { parties_note: partiesNote } : {}), ...(form === "redline" && baseline ? { baseline } : {}) }, filename, DOCX),
 
   board: (matterId: string) => invoke<BoardView>("deadlines.board", { matter_id: matterId }),
   deadlineOptions: () => invoke<DeadlineOptions>("deadlines.options", {}),

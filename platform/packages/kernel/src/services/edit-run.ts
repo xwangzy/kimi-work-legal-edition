@@ -202,17 +202,19 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
       state.request_id = id;
       state.blocks = req.blocks;
       save();
-      const r = await runOne(deps, art, userId, state, req, messages, { since, ac, deep, touched, evidence }).catch((e) => ({ changed: false, note: failText(e, ac) }));
+      // 这条意见已经写进正文的处数：中途停下、报错时也要说得出改了几处
+      const made = { n: 0 };
+      const r: { changed: boolean; note: string; partial?: boolean } = await runOne(deps, art, userId, state, req, messages, { since, ac, deep, touched, evidence, made }).catch((e) => ({ changed: made.n > 0, partial: true, note: failText(e, ac, made.n) }));
       done.push({ id, ...r });
       // 正文写出来了，同一任务的附件还写着“未定”：在这条的结果里提醒（附件不自动改）
-      if (r.changed && req.category === "decided" && state.queue.length === 0) {
+      if (r.changed && !r.partial && req.category === "decided" && state.queue.length === 0) {
         const stale = staleAttachments(deps, art);
         if (stale.length > 0) r.note = `${r.note.slice(0, 300)} 附件${stale.map((f) => `《${f.replace(/\.(docx|xlsx)$/i, "")}》`).join("")}里还写着回应方式未定，一起给出前请同步改。`;
       }
       state.done++;
       if (r.changed) state.changed++;
       save();
-      deps.db.tx(() => setRequestStatus(deps, art.matter_id, id, userId, r.changed ? "done" : "open", { note: r.note }));
+      deps.db.tx(() => setRequestStatus(deps, art.matter_id, id, userId, r.changed && !r.partial ? "done" : "open", { note: r.note }));
     }
     if (!ac.signal.aborted && touched.size > 0) await reviewTouched(deps, art, userId, state, touched, evidence, ac).catch((e) => deps.onError?.(e));
   } finally {
@@ -225,7 +227,11 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
   }
 }
 
-const failText = (e: unknown, ac: AbortController): string => (ac.signal.aborted ? "已停止，这条意见没有改" : `没有改成：${String((e as Error)?.message ?? e).slice(0, 160)}`);
+const failText = (e: unknown, ac: AbortController, made: number): string => {
+  const why = ac.signal.aborted ? "已停止" : `没有改完：${String((e as Error)?.message ?? e).slice(0, 160)}`;
+  if (made > 0) return `${why}。停下前改了 ${made} 处，已经在稿子里等你处理；这条意见其余的部分没有改`;
+  return ac.signal.aborted ? "已停止，这条意见没有改" : why.replace("没有改完", "没有改成");
+};
 
 const pid = (i: number): string => `P${i + 1}`;
 
@@ -271,7 +277,7 @@ async function runOne(
   state: EditRunState,
   req: RequestView,
   messages: any[],
-  o: { since: number; ac: AbortController; deep: boolean; touched: Map<string, string>; evidence: string[] },
+  o: { since: number; ac: AbortController; deep: boolean; touched: Map<string, string>; evidence: string[]; made: { n: number } },
 ): Promise<{ changed: boolean; note: string }> {
   const mid = art.matter_id;
   const tok = (xs: readonly string[]): string[] => deps.tokenize(mid, xs);
@@ -307,7 +313,6 @@ async function runOne(
   const route = deps.route(art.tenant_id, userId);
   const efforts = deps.broker.resolveRoute(route).allowedEfforts;
   const want = o.deep || decided ? "high" : "low";
-  let changed = 0;
   let suggested = 0;
   let final = "";
   for (let round = 0; round < ROUNDS_MAX; round++) {
@@ -338,7 +343,7 @@ async function runOne(
     }
   }
   final = plainBlockRefs(final, start.projection.blocks);
-  return { changed: changed > 0, note: (final || (changed > 0 ? `改了 ${changed} 处` : "没有改动")).slice(0, 480) + (suggested > 0 ? `（另有 ${suggested} 条建议，没有动正文）` : "") };
+  return { changed: o.made.n > 0, note: (final || (o.made.n > 0 ? `改了 ${o.made.n} 处` : "没有改动")).slice(0, 480) + (suggested > 0 ? `（另有 ${suggested} 条建议，没有动正文）` : "") };
 
   function step(name: string, raw: string): string {
     let a: any;
@@ -392,7 +397,7 @@ async function runOne(
       if (e instanceof DomainError && ["pending_change", "not_plain_text", "stale_change", "validation"].includes(e.code)) return `没有改成：${e.message}`;
       throw e;
     }
-    changed++;
+    o.made.n++;
     o.touched.set(key, op === "insert_after" ? lines.join("\n") : op === "delete" ? "" : text!);
     o.evidence.push(req.text);
     return "已写入，律师会逐处确认。";

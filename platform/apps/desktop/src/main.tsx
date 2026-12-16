@@ -23,6 +23,7 @@ import "./styles-density.css";
 import { applyWindowChrome } from "./lib/window-chrome.ts";
 import { applyIconStroke } from "./lib/icon-stroke.ts";
 import { windowBridge } from "./api.ts";
+import { startUnsavedGuard } from "./lib/unsaved-guard.ts";
 import { applyUiTheme, applyUiZoom, readUiTheme, readUiZoom } from "./lib/ui-prefs.ts";
 
 // 设置 → 通用 → 字号与外观：首次渲染前应用，避免闪动
@@ -33,6 +34,7 @@ applyWindowChrome(windowBridge());
 // 第 72 批：图标线宽按设备像素比对齐到整数物理像素（Windows 125% / 150% 缩放下不再发虚）
 applyIconStroke();
 
+startUnsavedGuard();
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />

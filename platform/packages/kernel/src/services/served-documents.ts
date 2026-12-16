@@ -87,6 +87,13 @@ const cnDate = (t: string): string | null => {
   return m ? `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}` : null;
 };
 
+const OWN_FILING: Readonly<Record<string, RegExp>> = { complaint: /(?:^|\n)\s*(?:原\s*告|起诉人)[^：:\n]{0,16}[：:]?\s*([^\n]{0,60})/, appeal: /(?:^|\n)\s*上诉人[^：:\n]{0,16}[：:]?\s*([^\n]{0,60})/, labor_application: /(?:^|\n)\s*申请人[^：:\n]{0,16}[：:]?\s*([^\n]{0,60})/ };
+/** 首部写着我方是起诉、上诉、申请的那一方：这是我方自己交出去的文书，不是收到的。 */
+export function isOwnFiling(docType: string, text: string, ours: readonly string[]): boolean {
+  const who = OWN_FILING[docType]?.exec(text.slice(0, 2000))?.[1] ?? "";
+  return ours.some((n) => n.length >= 2 && who.includes(n));
+}
+
 /** 认送达文书；认不出返回 null。 */
 export function guessServed(filename: string, text: string): ServedGuess | null {
   const head = `${filename}\n${text.slice(0, 1200)}`.replace(/[ \t　]+/g, "");

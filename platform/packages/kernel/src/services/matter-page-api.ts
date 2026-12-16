@@ -57,6 +57,14 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     if (write) d.requireMatterWriter(a.matter_id, id);
     return a;
   };
+  /** 首部称谓与登记的地位对不上时照导出的理由：只有能签发的律师能写。 */
+  const partiesNote = (p: any, a: ArtRow, id: Identity): string | null => {
+    const note = text(p?.parties_note, 200);
+    if (note === null) return null;
+    d.requireIssuer(a.matter_id, id);
+    if ([...note].length < 4) throw new DomainError("validation", "理由至少写 4 个字", 422);
+    return note;
+  };
   const names = (id: Identity, ids: Iterable<string | null | undefined>): Record<string, string> => Object.fromEntries([...new Set([...ids].filter((x): x is string => !!x))].map((u) => [u, u === id.userId ? (d.nameOf(u, id.tenantId) ?? "你") : (d.nameOf(u, id.tenantId) ?? "同事")]));
   const issuesOut = (mid: string, id: Identity): Record<string, unknown> => {
     const deps = d.depsOf(id);
@@ -326,7 +334,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     "external.preview": (p, id) => {
       const a = art(p, id);
       d.assertExportAllowed(a);
-      const r = buildExternal(d.depsOf(id), a, id.userId, { form: p?.form === "redline" ? "redline" : "clean", baseline: p?.baseline ? String(p.baseline) : null, visibleLabel: p?.visible_label !== false });
+      const r = buildExternal(d.depsOf(id), a, id.userId, { form: p?.form === "redline" ? "redline" : "clean", baseline: p?.baseline ? String(p.baseline) : null, visibleLabel: p?.visible_label !== false, partiesNote: partiesNote(p, a, id) });
       return { filename: r.filename, unmarked: r.unmarked, stats: r.stats, html: renderDocxHtml(r.bytes).html, properties: propertiesOf(r.bytes), data_base64: r.bytes.toString("base64") };
     },
     "external.export": (p, id) => {
@@ -335,12 +343,13 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
       const deps = d.depsOf(id);
       const form = p?.form === "redline" ? "redline" : "clean";
       const visibleLabel = p?.visible_label !== false;
-      const r = buildExternal(deps, a, id.userId, { form, baseline: p?.baseline ? String(p.baseline) : null, visibleLabel });
+      const note = partiesNote(p, a, id);
+      const r = buildExternal(deps, a, id.userId, { form, baseline: p?.baseline ? String(p.baseline) : null, visibleLabel, partiesNote: note });
       const digest = sha(r.bytes);
       // 不带可见标识的：先把标识日志排进上报队列再写文件——中途断电宁可多一条日志，不能少一条
       if (!visibleLabel) deps.labelLog!({ sha256: digest, size: r.bytes.byteLength });
       const saved = p?.save_path ? d.saveTo(String(p.save_path), r.bytes) : null;
-      deps.db.tx(() => recordExport(deps, a, id.userId, { sha256: digest, form, filename: saved?.name ?? r.filename, baseline: r.baseline, visibleLabel }));
+      deps.db.tx(() => recordExport(deps, a, id.userId, { sha256: digest, form, filename: saved?.name ?? r.filename, baseline: r.baseline, visibleLabel, partiesNote: note }));
       d.audit(id, "artifact.exported_external", a.artifact_version_id, digest);
       return { filename: saved?.name ?? r.filename, sha256: digest, unmarked: r.unmarked, ...(saved ? { saved: true } : { data_base64: r.bytes.toString("base64") }) };
     },

@@ -36,6 +36,8 @@ export function ExternalExportPage({ artifactId }: { artifactId: string }) {
   const [seen, setSeen] = useState<Seen | null>(null);
   const [exported, setExported] = useState(false);
   const [label, setLabel] = useState(true);
+  /** 首部称谓与登记的地位对不上、写法其实没错时的理由；null = 没有打开 */
+  const [partiesNote, setPartiesNote] = useState<string | null>(null);
   const [outside, setOutside] = useState<number | null>(null);
 
   const load = useCallback(() => {
@@ -80,7 +82,12 @@ export function ExternalExportPage({ artifactId }: { artifactId: string }) {
   const noBase = form === "redline" && view.baselines.length === 0;
   // 标识日志用不了的时候，末页那一行只能带着
   const withLabel = label || !view.label_optional;
-  const ready = !view.blocked && !noAuthor && !noBase;
+  // 只差“当事人地位”这一项时，签发律师写明理由可以照样导出
+  const failed = view.checks.filter((c) => c.state === "fail");
+  const onlyParties = !!view.signed && failed.length === 1 && failed[0]!.key === "parties" && !!view.blocked?.startsWith(failed[0]!.label);
+  const noteText = onlyParties && partiesNote !== null && [...partiesNote.trim()].length >= 4 ? partiesNote.trim() : null;
+  const blocked = onlyParties && noteText ? null : view.blocked;
+  const ready = !blocked && !noAuthor && !noBase;
   const run = async (k: string, f: () => Promise<void>): Promise<void> => {
     setBusy(k);
     setErr(null);
@@ -95,12 +102,12 @@ export function ExternalExportPage({ artifactId }: { artifactId: string }) {
   };
   const preview = (): void =>
     void run("preview", async () => {
-      const r = await casework.previewExternal(artifactId, form, baseline, withLabel);
+      const r = await casework.previewExternal(artifactId, form, baseline, withLabel, noteText);
       setSeen({ filename: r.filename, html: r.html ?? "", properties: r.properties ?? [], unmarked: r.unmarked });
     });
   const doExport = (): void =>
     void run("export", async () => {
-      const r = await casework.exportExternal(artifactId, form, baseline, view.filename, withLabel);
+      const r = await casework.exportExternal(artifactId, form, baseline, view.filename, withLabel, noteText);
       if (!r) return;
       setSeen(null);
       setExported(true);
@@ -246,7 +253,20 @@ export function ExternalExportPage({ artifactId }: { artifactId: string }) {
                   return (
                     <li key={c.key} className={`check-${l.tone}`}>
                       <span className="check-mark" aria-hidden="true">{l.mark}</span>
-                      <span>{l.text}</span>
+                      <span>
+                        {l.text}
+                        {c.key === "parties" && onlyParties && view.can_sign && partiesNote === null && (
+                          <button type="button" className="btn-link" onClick={() => setPartiesNote("")}>
+                            写法没有错
+                          </button>
+                        )}
+                        {c.key === "parties" && onlyParties && partiesNote !== null && (
+                          <label className="field ex-parties-note">
+                            <span>写明理由后可以导出，理由随导出记录留下（至少 4 个字）</span>
+                            <input type="text" maxLength={200} autoFocus value={partiesNote} placeholder="例如：本案已进入二审，首部按二审地位写" onChange={(e) => setPartiesNote(e.target.value)} />
+                          </label>
+                        )}
+                      </span>
                     </li>
                   );
                 })}
@@ -309,7 +329,7 @@ export function ExternalExportPage({ artifactId }: { artifactId: string }) {
             </section>
 
             <div className="cw-foot">
-              {view.blocked && <span className="cw-need">{view.blocked}</span>}
+              {blocked && <span className="cw-need">{blocked}</span>}
               <span className="spacer" />
               <button type="button" className="btn-ghost" disabled={!!busy || !ready} onClick={preview}>
                 <BusyLabel busy={busy === "preview"} busyText="正在生成预览…">
@@ -333,7 +353,7 @@ export function ExternalExportPage({ artifactId }: { artifactId: string }) {
                 <li key={i} className="cw-item">
                   <p className="cw-text">{x.filename}</p>
                   <p className="cw-sub">
-                    第 {x.version} 版 · {x.form === "redline" ? "带修订痕迹" : "干净稿"} · {name(x.by)} {fmtTime(x.at)}
+                    第 {x.version} 版 · {x.form === "redline" ? "带修订痕迹" : "干净稿"} · {name(x.by)} {fmtTime(x.at)}{x.parties_note ? ` · 当事人地位照写的理由：${x.parties_note}` : ""}
                   </p>
                 </li>
               ))}

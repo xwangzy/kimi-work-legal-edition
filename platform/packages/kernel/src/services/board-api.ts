@@ -12,7 +12,7 @@ import { isRestDay } from "../tools/tools/cn-holidays.ts";
 import { askedOf, procDef } from "./issues.ts";
 import { listIssues } from "./matter-record.ts";
 import { WRITE_ROLES } from "./review-flow.ts";
-import { deriveDeadlines, guessServed, SERVED_DOCS, SERVED_HOW } from "./served-documents.ts";
+import { deriveDeadlines, guessServed, isOwnFiling, SERVED_DOCS, SERVED_HOW } from "./served-documents.ts";
 import { latestBySubject, listRecords, writeRecord } from "./work-records.ts";
 
 type Handler = (p: any, id: Identity) => unknown;
@@ -146,6 +146,7 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
       const mid = mat(p, id);
       const deps = d.depsOf(id);
       const done = new Set([...listServices(deps, mid).map((s) => s.document_version_id), ...listDeadlines(deps, mid).map((x) => x.document_version_id)]);
+      const ours = (deps.db.get<{ c: string | null }>(`SELECT client_name AS c FROM matters WHERE matter_id = ?`, [mid])?.c ?? "").split(/[、,，;；\n]/).map((x) => x.trim()).filter(Boolean);
       const docs = deps.db.all<{ document_version_id: string; filename: string }>(
         `SELECT dv.document_version_id, dv.filename FROM document_versions dv WHERE dv.matter_id = ? ORDER BY dv.created_at DESC LIMIT 200`,
         [mid],
@@ -154,8 +155,9 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
         items: docs
           .filter((x) => !done.has(x.document_version_id))
           .flatMap((x) => {
-            const g = guessServed(x.filename, deps.materialText(mid, x.document_version_id) ?? "");
-            return g ? [{ ...x, ...g }] : [];
+            const t = deps.materialText(mid, x.document_version_id) ?? "";
+            const g = guessServed(x.filename, t);
+            return g && !isOwnFiling(g.doc_type, t, ours) ? [{ ...x, ...g }] : [];
           })
           .slice(0, 20),
       };

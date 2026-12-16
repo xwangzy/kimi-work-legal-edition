@@ -345,6 +345,33 @@ const OPP_ROLE: Readonly<Record<string, readonly string[]>> = {
   被上诉人: ["上诉人", "被答辩人"],
   第三人: [],
 };
+/** 二审、反诉、不服仲裁起诉：称谓按这份文书所在的程序定，不按事项里登记的一审（仲裁）地位。返回 [我方可用的称谓, 对方可用的称谓]。 */
+function rolesIn(key: string, docType: DocType, filename: string, text: string): [readonly string[], readonly string[]] {
+  const appeal = /(?<!被)上诉人/.test(text) && /被上诉人/.test(text) && !key.includes("上诉");
+  if (/上诉状/.test(filename)) return [["上诉人"], ["被上诉人"]];
+  if (docType === "answer" && appeal) return [["答辩人", "被上诉人"], ["被答辩人", "上诉人"]];
+  if (docType === "answer" && /反诉/.test(filename) && !/反诉状/.test(filename)) return [["答辩人", "反诉被告"], ["被答辩人", "反诉原告"]];
+  if (docType === "complaint" && /起诉状/.test(filename) && key.includes("申请人")) return [["原告", "起诉人"], ["被告"]];
+  const keep = (r: readonly string[]): readonly string[] => (appeal ? r.filter((x) => !x.includes("上诉")) : r);
+  return [keep(OUR_ROLE[key]!), keep(OPP_ROLE[key]!)];
+}
+const ROLE_WORDS = "反诉原告|反诉被告|被上诉人|上诉人|被答辩人|答辩人|被执行人|申请执行人|被申请人|申请人|起诉人|原告|被告|第三人";
+/** 名字前面写着的称谓与括注。名字后面紧跟着分公司、分行的是另一个主体，不算。 */
+function roleHeads(text: string, name: string): { role: string; note: string }[] {
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(${ROLE_WORDS})(?:（([^）]{0,24})）)?\\s*[：:]?\\s*${n}(?![^，,、；;。：:（(\\s]{0,12}(?:分公司|分行|支行|分所|分店|营业部|办事处|子公司|分部))`, "g");
+  return [...text.matchAll(re)].map((m) => ({ role: m[1]!, note: m[2] ?? "" }));
+}
+/** 括注里的一审（本诉、仲裁）地位；反诉地位换算成本诉地位。没写的返回 null。 */
+function baseRole(note: string): "发起" | "应对" | null {
+  if (/反诉被告|被反诉人/.test(note)) return "发起";
+  if (/反诉原告|反诉人/.test(note)) return "应对";
+  if (/被告|被申请人/.test(note)) return "应对";
+  if (/原告|申请人/.test(note)) return "发起";
+  return null;
+}
+/** 括注说的那一方是不是事项里登记的我方；登记的就是二审地位、第三人的，括注核不了，当作一致。 */
+const sameSide = (base: "发起" | "应对", key: string): boolean => (key === "原告" || key === "申请人" ? base === "发起" : key === "被告" || key === "被申请人" ? base === "应对" : true);
 export const ourRolesOf = (stance: string): readonly string[] => Object.entries(OUR_ROLE).sort((a, b) => b[0].length - a[0].length).find(([k]) => stance.includes(k))?.[1] ?? [];
 
 /**
@@ -366,11 +393,18 @@ export function exportChecks(p: { docType: DocType; text: string; filename: stri
   if (!key || (ours.length === 0 && theirs.length === 0)) out.push({ key: "parties", label: "当事人名称与地位", state: "na", detail: "事项里没有填当事人或我方地位，没法核对，请自行核对首部" });
   else {
     const bad: string[] = [];
-    const roleName = (role: string, name: string): boolean => new RegExp(`(?<!被|反诉|${role === "申请人" || role === "答辩人" || role === "上诉人" ? "被" : "本诉"})${role}(?:（[^）]{0,12}）)?\\s*[：:]?\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(p.text);
-    const oursRoles = OUR_ROLE[key]!;
-    const oppRoles = OPP_ROLE[key]!;
-    for (const n of ours) for (const r of oppRoles) if (!oursRoles.includes(r) && roleName(r, n)) bad.push(`“${r}”后面写的是我方当事人“${n}”`);
-    for (const n of theirs) for (const r of oursRoles) if (!oppRoles.includes(r) && roleName(r, n)) bad.push(`“${r}”后面写的是对方当事人“${n}”`);
+    const [oursRoles, oppRoles] = rolesIn(key, p.docType, p.filename, p.text);
+    for (const [list, good, wrong, who] of [
+      [ours, oursRoles, oppRoles, "我方"],
+      [theirs, oppRoles, oursRoles, "对方"],
+    ] as const)
+      for (const n of list)
+        for (const h of roleHeads(p.text, n)) {
+          // 括注里写了原审、本诉、仲裁地位的，以括注为准：“上诉人（原审被告）”就是被告
+          const base = baseRole(h.note);
+          const ok = base ? sameSide(base, key) === (who === "我方") : good.includes(h.role) || !wrong.includes(h.role);
+          if (!ok) bad.push(`“${h.role}${h.note ? `（${h.note}）` : ""}”后面写的是${who}当事人“${n}”`);
+        }
     for (const n of ours) if (!p.text.includes(n)) bad.push(`稿中没有出现我方当事人“${n}”的全称`);
     out.push({ key: "parties", label: "当事人名称与地位", state: bad.length > 0 ? "fail" : "ok", detail: bad.length > 0 ? [...new Set(bad)].slice(0, 4).join("；") : null });
   }

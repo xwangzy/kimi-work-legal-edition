@@ -29,11 +29,14 @@ import { Select } from "../components/Select.tsx";
 import { acceptedText, ago, blocksLabel, diffSummary, editBlock, holesOf, isVisible, nextAfter, othersIn, pasteOps, pendingList, PASTE_MAX, rangeKeys, runBlocked, runningText, runResult, shareBlocks, sourcesOf, splitOps, syncText, trackRun, type DocTarget, type RunBatch, type SourceItem } from "../lib/doc-page.ts";
 import { restoredPlain, restoreTokens } from "../lib/tokens.ts";
 import { isSendEnter } from "../lib/send-key.ts";
+import { bindSaver, reportUnsaved } from "../lib/unsaved-guard.ts";
 
 /** 离开时合成的新版本：从别处用旧地址回来时，打开的是新的那一版。从“版本”里特意打开旧版的除外。 */
 const moved = new Map<string, string>();
 /** 没存上、人已经离开那份稿子的段（按版本编号、段落键） */
 const unsaved = new Map<string, Map<string, { text: string; base: string; lost: boolean }>>();
+/** 连续打字时最多攒这么久就存一次（不等停顿）。 */
+const MAX_HOLD_MS = 4_000;
 /** 跳到新版本后要说的那一句。 */
 let carry: string | null = null;
 /** 跳到新版本后要问的：这次改的措辞以后都这样吗（06 §7：措辞须本人点了才算）。 */
@@ -86,6 +89,8 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
   const pending = useRef(new Map<string, { text: string; base: string }>());
   const failed = useRef(new Set<string>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 这一口气从什么时候开始打的；存过就清 */
+  const since = useRef(0);
   const reopen = useRef(false);
   const caret: Mode["caret"] = useRef(null);
   const shown = useRef(true);
@@ -136,8 +141,18 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     const left = [...failed.current].flatMap((key) => ((it) => (it ? [[key, { ...it, lost: lost.current.has(key) }] as const] : []))(pending.current.get(key)));
     if (p && left.length > 0) unsaved.set(p.artifact_version_id, new Map(left));
   }, []);
+  /** 这一版之后的最新版如果是我自己存的、上面又没有同事的版本，就是它；否则 null。 */
+  const ownNext = useCallback(async (p: Page): Promise<Page | null> => {
+    const cur = await docApi.open(p.artifact_version_id).catch(() => null);
+    const at = cur?.versions.findIndex((v) => v.artifact_version_id === p.artifact_version_id) ?? -1;
+    if (!cur || at < 0) return null;
+    const newest = cur.versions.find((v) => v.artifact_version_id === cur.latest_artifact_version_id);
+    const later = cur.versions.filter((v) => v.created_at > cur.versions[at]!.created_at);
+    if (!newest || newest.artifact_version_id === p.artifact_version_id || later.some((v) => v.by !== cur.me)) return null;
+    return docApi.open(newest.artifact_version_id).catch(() => null);
+  }, []);
   const saveOne = useCallback(
-    async (key: string): Promise<void> => {
+    async (key: string, again = false): Promise<void> => {
       const it = pending.current.get(key);
       const p = pageRef.current;
       if (!it || !p) return;
@@ -155,7 +170,18 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
       } catch (e) {
         const c = codeOf(e);
         if (unreachable(e)) lost.current.add(key);
-        if (c.reason !== "rev") return fail(key, c.code === "stale_baseline" ? "没有存上：同事刚保存了新版本。看页面上方的提示，先合并再改。" : `没有存上：${c.message}`);
+        if (c.code === "stale_baseline" && !again) {
+          const to = await ownNext(p);
+          if (to) {
+            // 新版本是我自己空闲时自动存的：转到新版本，把这几个字带过去
+            put(to);
+            moved.set(p.artifact_version_id, to.artifact_version_id);
+            replaceHash(`/doc/${to.artifact_version_id}`);
+            if (to.blocks.find((x) => x.key === key)?.text === it.base) return saveOne(key, true);
+            return fail(key, "没有存上：这一段刚刚被改过。你写的还在这里，可以复制后对照着再改。");
+          }
+        }
+        if (c.reason !== "rev") return fail(key, c.code === "stale_baseline" ? "没有存上：已经有更新的版本。看页面上方的提示，先合并再改。" : `没有存上：${c.message}`);
         // 另一个窗口或 AI 刚写过：取最新的，这一段没被别人动过就接着存
         try {
           const now = await docApi.open(p.artifact_version_id);
@@ -173,13 +199,14 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
       unfail(key);
       put(got);
     },
-    [fail, put, unfail],
+    [fail, ownNext, put, unfail],
   );
   const flush = useCallback(
     (): Promise<void> =>
       serial(async () => {
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
+        since.current = 0;
         const here = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".doc-b")?.dataset.key;
         for (const [key, it] of [...pending.current]) {
           if (failed.current.has(key)) continue;
@@ -194,6 +221,21 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
   );
   const flushRef = useRef(flush);
   flushRef.current = flush;
+
+  /** 关窗、退出之前：光标先离开正文（整段清空的也算定了），没连上才没存上的再试一次，然后报还剩几段。 */
+  const unsavedNow = useCallback((): number => [...unsaved.values()].reduce((n, m) => n + m.size, 0) + pending.current.size, []);
+  useEffect(() => reportUnsaved(unsavedNow()), [saving, failures, unsavedNow]);
+  useEffect(
+    () =>
+      bindSaver(async () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        for (const k of lost.current) unfail(k);
+        lost.current.clear();
+        await flushRef.current();
+        return unsavedNow();
+      }),
+    [unfail, unsavedNow],
+  );
 
   const fresher = useCallback(async (id: string): Promise<Page> => {
     const p = await docApi.open(id);
@@ -345,7 +387,10 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
     shown.current = true;
     return () => {
       shown.current = false;
-      if (pageRef.current) void commit().finally(() => stash(pageRef.current));
+      if (pageRef.current) void commit().finally(() => {
+        stash(pageRef.current);
+        reportUnsaved([...unsaved.values()].reduce((n, m) => n + m.size, 0));
+      });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -419,7 +464,13 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
   useEffect(() => {
     if (!page) return;
     const t = setInterval(() => void step(), running ? 2000 : 5000);
-    return () => clearInterval(t);
+    // 切走再回来：马上看一眼有没有变（空闲 10 分钟会自动存成新版本），不等下一拍
+    const back = (): void => void (!document.hidden && step());
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", back);
+    };
   }, [page?.artifact_version_id, running !== null, step]);
   useEffect(() => {
     if (!page?.team) return;
@@ -573,7 +624,8 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
       setHint((h) => (h?.key === key ? null : h));
       setSaving("wait");
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flushRef.current(), 1000);
+      since.current ||= Date.now();
+      timer.current = setTimeout(() => void flushRef.current(), Math.max(0, Math.min(1000, since.current + MAX_HOLD_MS - Date.now())));
     },
     left: () => setTimeout(() => void flushRef.current(), 0),
     hasPending: (key) => pending.current.has(key),

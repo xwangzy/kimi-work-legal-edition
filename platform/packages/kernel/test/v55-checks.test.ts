@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { admissionWords, docTypeOf, exportChecks, externalFilename, limitationWarning, quantitiesOf, runDeliveryChecks, scopeQuantitiesOf, type CheckBlock } from "../src/services/delivery-checks.ts";
 import { applyMarksToSections, claimantSide, placeholderOf, PROCEDURAL, procDef, trackOf } from "../src/services/issues.ts";
 import type { IssueView } from "../src/services/matter-record.ts";
+import { isOwnFiling } from "../src/services/served-documents.ts";
 
 const issue = (order: number, o: Partial<IssueView> = {}): IssueView => ({ issue_id: `i${order}`, type: "opponent", order, text: `主张${order}`, proc_key: null, quote: null, document_version_id: null, last_point: null, reason: null, ai: true, advice: null, evidence: [], track: null, told_by: null, author: "u", at: "", choice: "undecided", scope: null, decision_reason: null, decided_by: null, decided_at: null, ...o });
 const block = (key: string, text: string, issues: string[] | null = null, inferred = false): CheckBlock => ({ key, no: 1, kind: "para", text, section: "答辩意见", issues, inferred });
@@ -123,6 +124,44 @@ test("导出检查：代号、当事人与地位、占位；非诉文书写不�
   assert.equal(externalFilename("采购合同-草稿.docx", "2026-12-18"), "采购合同-20261218.docx");
   assert.deepEqual(["民事答辩状.docx", "仲裁答辩书.docx", "提交前核对清单-答辩状.xlsx", "代理词.docx", "采购合同.docx"].map(docTypeOf), ["answer", "answer", "other", "statement", "other"]);
   assert.deepEqual(["答辩意见书.docx", "代理意见书.docx", "质证意见书.docx", "合同审查意见书.docx", "法律意见书.docx"].map(docTypeOf), ["answer", "statement", "cross_exam", "other", "other"]);
+});
+
+test("导出检查：二审、反诉、不服仲裁起诉按文书所在的程序核对地位；分公司不当成本公司", () => {
+  const A = "江南甲贸易有限公司";
+  const B = "海东乙设备有限公司";
+  const st = (stance: string, filename: string, text: string, counterparty = B) => exportChecks({ docType: docTypeOf(filename), filename, stance, client: A, counterparty, text })[1]!.state;
+  // 写法正确的都放行
+  for (const [stance, f, t] of [
+    ["被告", "民事上诉状.docx", `上诉人（原审被告）：${A}\n被上诉人（原审原告）：${B}`],
+    ["被告", "民事上诉状.docx", `上诉人：${A}\n被上诉人：${B}`],
+    ["原告", "二审答辩状.docx", `答辩人（原审原告、被上诉人）：${A}\n被答辩人（原审被告、上诉人）：${B}`],
+    ["原告", "二审答辩状.docx", `答辩人（被上诉人）：${A}\n被答辩人（上诉人）：${B}`],
+    ["原告", "反诉答辩状.docx", `答辩人（本诉原告、反诉被告）：${A}\n被答辩人（本诉被告、反诉原告）：${B}`],
+    ["被申请人", "民事起诉状.docx", `原告（仲裁被申请人）：${A}\n被告（仲裁申请人）：${B}`],
+    ["原告", "民事起诉状.docx", `原告：${A}\n被告：${B}`],
+  ] as const)
+    assert.equal(st(stance, f, t), "ok", `${stance} ${f}`);
+  assert.equal(st("被告", "民事答辩状.docx", `答辩人（被告）：${A}\n被答辩人（原告）：${A}上海分公司`, `${A}上海分公司`), "ok");
+  // 真写反的照样拦
+  for (const [stance, f, t] of [
+    ["被告", "民事上诉状.docx", `上诉人（原审原告）：${A}\n被上诉人（原审被告）：${B}`],
+    ["被告", "民事上诉状.docx", `上诉人：${B}\n被上诉人：${A}`],
+    ["原告", "二审答辩状.docx", `答辩人（原审被告）：${A}\n被答辩人（原审原告）：${B}`],
+    ["原告", "反诉答辩状.docx", `答辩人（反诉原告）：${A}\n被答辩人（反诉被告）：${B}`],
+    ["被申请人", "民事起诉状.docx", `原告：${B}\n被告：${A}`],
+    ["原告", "民事起诉状.docx", `原告：${B}\n被告：${A}`],
+  ] as const)
+    assert.equal(st(stance, f, t), "fail", `${stance} ${f} 写反`);
+});
+
+test("我方自己的起诉状、上诉状、仲裁申请书不当成收到的文书", () => {
+  const A = "江南甲贸易有限公司";
+  assert.equal(isOwnFiling("complaint", `民事起诉状\n原告：${A}，住所地某市\n被告：海东乙设备有限公司`, [A]), true);
+  assert.equal(isOwnFiling("complaint", `民事起诉状\n原告：海东乙设备有限公司\n被告：${A}`, [A]), false);
+  assert.equal(isOwnFiling("appeal", `民事上诉状\n上诉人（原审被告）：${A}`, [A]), true);
+  assert.equal(isOwnFiling("appeal", `民事上诉状\n上诉人：乙某\n被上诉人（原审被告）：${A}`, [A]), false);
+  assert.equal(isOwnFiling("labor_application", `仲裁申请书\n申请人：王某乙\n被申请人：${A}`, [A]), false);
+  assert.equal(isOwnFiling("judgment", `民事判决书\n原告：${A}`, [A]), false);
 });
 
 test("质证意见：哪份证据缺哪一项", () => {

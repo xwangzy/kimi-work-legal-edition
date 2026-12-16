@@ -191,6 +191,30 @@ test("停止任务：在途请求中止，意见留在未处理，工作副本�
   }
 });
 
+test("停止任务：已经改了几处才停下的，写明改了几处，意见仍未处理", async () => {
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "t5b" });
+  const p = await open(A);
+  const b = blockWith(p, "未举证");
+  const no = `P${p.blocks.findIndex((x: any) => x.key === b.key) + 1}`;
+  const r = (await k.inv("requests.add", { artifact_version_id: A, blocks: [b.key], text: "改" })).request_id;
+  const orig = (ModelBroker.prototype as any).chat;
+  let round = 0;
+  (ModelBroker.prototype as any).chat = async (args: any) => {
+    if (round++ === 0) return call("replace_paragraph", { block: no, text: "原告对此没有举证，应承担不利后果。", reason: "说清后果" });
+    return new Promise((_r, rej) => args.signal.addEventListener("abort", () => rej(new Error("aborted"))));
+  };
+  try {
+    await k.inv("requests.run", { artifact_version_id: A, request_ids: [r] });
+    while (round < 2) await new Promise((x) => setTimeout(x, 10));
+    await k.inv("requests.stop", { artifact_version_id: A });
+    const v = await settle(A);
+    assert.equal(v.requests[0].status, "open");
+    assert.match(v.requests[0].note, /已停止。停下前改了 1 处/);
+  } finally {
+    (ModelBroker.prototype as any).chat = orig;
+  }
+});
+
 test("四项依据没齐的事项不能让 AI 改，直接改字照常", async () => {
   const m2 = (await k.inv("matters.create", { title: "依据未齐（虚构）", stance: "被告" })).matter.matter_id;
   const A = putArtifact(k, m2, answerDocx(), { ...who, lineage: "t6" });

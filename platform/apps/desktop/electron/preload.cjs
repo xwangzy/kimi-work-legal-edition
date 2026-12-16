@@ -38,6 +38,17 @@ contextBridge.exposeInMainWorld("zrKernel", {
   openEscrowTool: (o) => ipcRenderer.invoke("kwl:escrow-tool", o ?? {}),
   /** 系统听写（V55 恢复第 9 项）：只请系统对着当前光标开始听写；本应用不取麦克风、不收语音。 */
   startDictation: () => ipcRenderer.invoke("kwl:start-dictation"),
+  /** 没存的段数；主进程在关窗、退出、装更新前叫界面先存（见 unsaved-guard.cjs）。 */
+  reportUnsaved: (n) => ipcRenderer.send("kwl:unsaved", Number.isInteger(n) ? n : 0),
+  onSaveNow: (cb) => {
+    const listener = (_e, token) =>
+      void Promise.resolve()
+        .then(cb)
+        .then((left) => ipcRenderer.send("kwl:saved", token, left))
+        .catch(() => {});
+    ipcRenderer.on("kwl:save-now", listener);
+    return () => ipcRenderer.removeListener("kwl:save-now", listener);
+  },
   /** 自动更新（W7）：状态与“重启并安装”（只在更新已下载并通过发布签名核验后可用）。 */
   updateStatus: () => ipcRenderer.invoke("kwl:update-status"),
   installUpdate: () => ipcRenderer.invoke("kwl:update-install"),

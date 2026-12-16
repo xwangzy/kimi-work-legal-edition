@@ -18,6 +18,7 @@ const { createUrlPolicy } = require("./url-policy.cjs");
 const authBrowser = require("./auth-browser.cjs");
 const { APP_INDEX_URL, handleAppProtocol, registerAppScheme } = require("./app-protocol.cjs");
 const { createEscrowTool, rendererEscrowBlocked } = require("./escrow-window.cjs");
+const { createUnsavedGuard } = require("./unsaved-guard.cjs");
 const { resolveBundledRuntime, verifyRuntimeDigests, gateClosure } = require("./runtime-paths.cjs");
 const { adoptDbKey, loadOrCreateDbKey, purgeOldDumps } = require("./secret-store.cjs");
 const { quarantineUnreadable, unsealFailedCauses } = require("./unreadable-data.cjs");
@@ -967,6 +968,9 @@ function appWindows() {
   return BrowserWindow.getAllWindows().filter((w) => !escrowTool.isToolWindow(w));
 }
 
+// 关窗、退出、装更新前先把没存的字存掉
+const unsavedGuard = createUnsavedGuard({ ipcMain, dialog, windows: appWindows, fromAppMainFrame });
+
 function wireIpc() {
   ipcMain.handle("kwl:escrow-tool", async (e, o) => {
     if (!fromAppMainFrame(e)) return { ok: false };
@@ -1210,6 +1214,7 @@ ipcMain.handle("kwl:update-install", async (e) => {
   const recent = await kernelCall("runs.list_recent", { limit: 20 });
   // 内核没有应答（正在备份、正在启动）按“忙”处理，不放行安装（复核 R2B-04：原先超时返回 null 即绕过了这项检查）
   if (!recent || !Array.isArray(recent.runs) || recent.runs.some((r) => LIVE_RUN_STATUSES.has(r.status))) return { ok: false, reason: "busy" };
+  if (unsavedGuard.any() && !(await unsavedGuard.settle())) return { ok: false, reason: "unsaved" };
   restart.quitting = true;
   appExiting = true;
   // 先有序关闭内核及其子进程、再拉起安装程序（复核 B4-R11）：electron-updater 先拉起安装程序、后退出应用，
@@ -1362,6 +1367,7 @@ function createWindow() {
   win.on("focus", () => win.flashFrame(false));
   // 主窗口关了，恢复份额工具不单独留着（份额还在本机，下次接着做）
   win.on("closed", () => escrowTool.close());
+  unsavedGuard.attach(win);
   // 试用构建：窗口标题始终带“（试用版）”（界面会改写标题以显示待处理数）
   const trial = trialConfig();
   if (trial) {
@@ -1568,7 +1574,12 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (unsavedGuard.any()) {
+    event.preventDefault();
+    void unsavedGuard.settle().then((ok) => ok && app.quit());
+    return;
+  }
   restart.quitting = true;
   appExiting = true;
   if (restart.timer) clearTimeout(restart.timer);

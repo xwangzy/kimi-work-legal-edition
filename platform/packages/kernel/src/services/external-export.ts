@@ -51,7 +51,7 @@ export interface ExportView {
   author: string | null;
   comments_removed: number;
   /** 这份文书各版导出过的对外版，最近的在前 */
-  exports: { at: string; by: string; form: "clean" | "redline"; filename: string; version: number }[];
+  exports: { at: string; by: string; form: "clean" | "redline"; filename: string; version: number; parties_note: string | null }[];
 }
 
 const isLatest = (deps: SignoffDeps, art: ArtRow): boolean => {
@@ -65,7 +65,10 @@ function signedOf(deps: SignoffDeps, art: ArtRow): { by: string; at: string } | 
   return a ? { by: a.approver_id, at: a.created_at } : null;
 }
 
-export function exportView(deps: ExportDeps, art: ArtRow, userId: string): ExportView {
+/** 地位核对是拿事项里登记的地位和首部比，程序比这里认得的多：签发律师写一句理由可以放行，随导出记录留下。另两项不能放行。 */
+const passable = (c: ExportCheck, note: string | null): boolean => c.key === "parties" && note !== null;
+
+export function exportView(deps: ExportDeps, art: ArtRow, userId: string, partiesNote: string | null = null): ExportView {
   if (!/\.docx$/i.test(art.filename)) throw new DomainError("unsupported_file", "对外版只支持 Word 文书；表格请导出内部版", 422);
   const docType = docTypeOf(art.filename);
   const doc = docOf(deps, art);
@@ -83,7 +86,7 @@ export function exportView(deps: ExportDeps, art: ArtRow, userId: string): Expor
   for (const r of listRecords(deps, art.matter_id, ["export.external"])) {
     if (ord(r.subject_id) <= 0) continue;
     exported.set(r.subject_id, r.at);
-    exports.unshift({ at: r.at, by: r.author, form: r.body.form === "redline" ? "redline" : "clean", filename: String(r.body.filename ?? ""), version: ord(r.subject_id) });
+    exports.unshift({ at: r.at, by: r.author, parties_note: typeof r.body.parties_note === "string" ? r.body.parties_note : null, form: r.body.form === "redline" ? "redline" : "clean", filename: String(r.body.filename ?? ""), version: ord(r.subject_id) });
   }
   const at = ord(art.artifact_version_id);
   const baselines: Baseline[] = versions
@@ -92,7 +95,7 @@ export function exportView(deps: ExportDeps, art: ArtRow, userId: string): Expor
     .reverse();
   const signed = signedOf(deps, art);
   const unsaved = draftOf(deps, art.artifact_version_id, userId) !== null;
-  const bad = checks.find((c) => c.state === "fail");
+  const bad = checks.find((c) => c.state === "fail" && !passable(c, partiesNote));
   const l = load(deps, art, userId);
   return {
     artifact_version_id: art.artifact_version_id,
@@ -117,8 +120,8 @@ export function exportView(deps: ExportDeps, art: ArtRow, userId: string): Expor
 }
 
 /** 生成将要交给对方的那个文件（预览与导出同一份字节）。 */
-export function buildExternal(deps: ExportDeps, art: ArtRow, userId: string, o: { form: "clean" | "redline"; baseline?: string | null; visibleLabel?: boolean }): { filename: string; bytes: Buffer; unmarked: string[]; stats: Record<string, number> | null; baseline: string | null } {
-  const v = exportView(deps, art, userId);
+export function buildExternal(deps: ExportDeps, art: ArtRow, userId: string, o: { form: "clean" | "redline"; baseline?: string | null; visibleLabel?: boolean; partiesNote?: string | null }): { filename: string; bytes: Buffer; unmarked: string[]; stats: Record<string, number> | null; baseline: string | null } {
+  const v = exportView(deps, art, userId, o.partiesNote ?? null);
   if (v.blocked) throw new DomainError("conflict", v.blocked, 409, { reason: "external_blocked" });
   const visible = o.visibleLabel !== false;
   if (!visible && !deps.labelLog) throw new DomainError("conflict", "现在连不上标识日志，对外版只能带末页那一行标识", 409, { reason: "label_log_unavailable" });
@@ -173,8 +176,8 @@ export function propertiesOf(docx: Buffer): { name: string; value: string }[] {
   return out;
 }
 
-export function recordExport(deps: ExportDeps, art: ArtRow, userId: string, r: { sha256: string; form: "clean" | "redline"; filename: string; baseline: string | null; visibleLabel: boolean }): void {
-  writeRecord(deps, { matterId: art.matter_id, kind: "export.external", subjectId: art.artifact_version_id, author: userId, body: { sha256: r.sha256, form: r.form, filename: r.filename, ...(r.visibleLabel ? {} : { visible_label: false }), ...(r.baseline ? { baseline: r.baseline } : {}) } });
+export function recordExport(deps: ExportDeps, art: ArtRow, userId: string, r: { sha256: string; form: "clean" | "redline"; filename: string; baseline: string | null; visibleLabel: boolean; partiesNote?: string | null }): void {
+  writeRecord(deps, { matterId: art.matter_id, kind: "export.external", subjectId: art.artifact_version_id, author: userId, body: { sha256: r.sha256, form: r.form, filename: r.filename, ...(r.visibleLabel ? {} : { visible_label: false }), ...(r.partiesNote ? { parties_note: r.partiesNote } : {}), ...(r.baseline ? { baseline: r.baseline } : {}) } });
 }
 
 /** 这一版有没有从导出页出过对外版（登记“已发出”用）。 */

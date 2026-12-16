@@ -7,10 +7,11 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type Matter, type PendingCheck, type TodoList } from "../api.ts";
 import { casework } from "../api-casework.ts";
 import { nav } from "../App.tsx";
-import { SCENARIO_LABELS } from "../lib/labels.ts";
+import { SCENARIO_LABELS, stanceLabel } from "../lib/labels.ts";
 import { ALL_STAGES, eventDateProblem, STAGE_LABELS, stagesFor, type Stage } from "../lib/matter-stage.ts";
 import { derivedTodoText } from "../lib/todos.ts";
 import { notifyDataChanged } from "../lib/events.ts";
+import { STANCE_OPTIONS } from "./NewMatter.tsx";
 import { Select } from "./Select.tsx";
 import { agentLabelFor, agentsLine, partiesDigest } from "../lib/parties.ts";
 import { PartiesDialog, usePartiesInfo, type PartiesDocRow } from "./PartiesInfo.tsx";
@@ -19,6 +20,7 @@ export function StageStrip({ matter, readOnly, onChanged }: { matter: Matter; re
   const [editing, setEditing] = useState(false);
   const [eventDate, setEventDate] = useState(matter.event_date ?? "");
   const [region, setRegion] = useState(matter.region ?? "");
+  const [stance, setStance] = useState(matter.stance);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const stages = stagesFor(matter.stance, matter.stage);
@@ -74,6 +76,9 @@ export function StageStrip({ matter, readOnly, onChanged }: { matter: Matter; re
       {!editing ? (
         <div className="stage-facts">
           <span>
+            我方地位 <b>{stanceLabel(matter.stance)}</b>
+          </span>
+          <span>
             事件时点 <b>{matter.event_date || "未填"}</b>
           </span>
           <span>
@@ -81,13 +86,17 @@ export function StageStrip({ matter, readOnly, onChanged }: { matter: Matter; re
           </span>
           {!readOnly && (
             <button className="btn-link" onClick={() => setEditing(true)}>
-              {matter.event_date || matter.region ? "修改" : "填写"}
+              修改
             </button>
           )}
           {!matter.event_date && !readOnly && <span className="muted">填了以后，签发前按事件发生时的版本核对引用</span>}
         </div>
       ) : (
         <div className="stage-facts stage-edit">
+          <label>
+            我方地位
+            <Select aria-label="我方地位" value={stance} placeholder="选择我方地位" onChange={setStance} options={STANCE_OPTIONS} />
+          </label>
           <label>
             事件时点
             <input value={eventDate} onChange={(e) => setEventDate(e.target.value)} placeholder="2023-05 或 2023-05-06" aria-label="事件时点" size={14} />
@@ -96,13 +105,14 @@ export function StageStrip({ matter, readOnly, onChanged }: { matter: Matter; re
             地域
             <input value={region} onChange={(e) => setRegion(e.target.value)} placeholder="如 上海市" aria-label="地域" size={10} maxLength={20} />
           </label>
-          <button className="btn-ghost btn-sm" disabled={busy || !!problem} onClick={() => void save({ event_date: eventDate.trim() || null, region: region.trim() || null }).then((ok) => ok && setEditing(false))}>
+          <button className="btn-ghost btn-sm" disabled={busy || !!problem} onClick={() => void save({ event_date: eventDate.trim() || null, region: region.trim() || null, ...(stance !== matter.stance ? { stance } : {}) }).then((ok) => ok && setEditing(false))}>
             保存
           </button>
-          <button className="btn-link" onClick={() => { setEditing(false); setEventDate(matter.event_date ?? ""); setRegion(matter.region ?? ""); setErr(""); }}>
+          <button className="btn-link" onClick={() => { setEditing(false); setStance(matter.stance); setEventDate(matter.event_date ?? ""); setRegion(matter.region ?? ""); setErr(""); }}>
             取消
           </button>
           {problem && <span className="muted">{problem}</span>}
+          {!problem && stance !== matter.stance && <span className="muted">以后起草、期限推算和导出前的核对都按新的地位来；已经写好的稿子不会跟着改</span>}
         </div>
       )}
       {err && <div className="banner banner-red">{err}</div>}

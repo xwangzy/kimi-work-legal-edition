@@ -253,6 +253,22 @@ test("对外版：干净稿没有批注、修订和内部标记，带标识；�
   else assert.equal(new Set(projectDocx(Buffer.from(red.data_base64, "base64")).blocks.flatMap((b) => b.changes.map((c) => c.author))).size, 1);
 });
 
+test("对外版：首部地位和登记的对不上时，签发律师写明理由可以导出，理由随导出记录留下；代号残留不能这样放行", { timeout: 60_000 }, async () => {
+  await k.inv("matters.update", { matter_id: M, patch: { stance: "原告" } });
+  try {
+    assert.match((await k.inv("external.view", { artifact_version_id: A })).blocked, /当事人名称与地位/);
+    await assert.rejects(k.inv("external.export", { artifact_version_id: A, form: "clean" }), /当事人名称与地位/);
+    await assert.rejects(k.inv("external.export", { artifact_version_id: A, form: "clean", parties_note: "行" }), /至少写 4 个字/);
+    const note = "本案已移送其他程序，首部按文书写明的地位";
+    const r = await k.inv("external.export", { artifact_version_id: A, form: "clean", parties_note: note });
+    const log = (await k.inv("external.view", { artifact_version_id: A })).exports[0];
+    assert.deepEqual([log.filename, log.parties_note], [r.filename, note]);
+  } finally {
+    await k.inv("matters.update", { matter_id: M, patch: { stance: "被告" } });
+  }
+  assert.equal((await k.inv("external.view", { artifact_version_id: A })).blocked, null);
+});
+
 test("导出一页：争点清单排成内部稿 Word，决定与依据都在；空清单不给导出", { timeout: 60_000 }, async () => {
   const r = await k.inv("issues.sheet", { matter_id: M });
   const art = k.kernel.db.get<any>(`SELECT audience, status, storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [r.artifact_version_id]);

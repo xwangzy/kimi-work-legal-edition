@@ -162,7 +162,7 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   "batch.check": { roles: WRITE_ROLES, check: (b) => (str(b.state, 64, 0) ? null : "state") },
   "batch.made": { roles: WRITE_ROLES, check: (b) => (!str(b.artifact_version_id, 80) ? "artifact" : str(b.state, 64) ? null : "state") },
   // ── 对外版导出：记下基准与两种形态，供“与上次导出的对外版比较”
-  "export.external": { roles: WRITE_ROLES, check: (b) => (!str(b.sha256, 64) || !oneOf(b.form, ["clean", "redline"]) || !str(b.filename, 300) || !optStr(b.baseline, 80) ? "fields" : null) },
+  "export.external": { roles: WRITE_ROLES, check: (b) => (!str(b.sha256, 64) || !oneOf(b.form, ["clean", "redline"]) || !str(b.filename, 300) || !optStr(b.baseline, 80) || !optStr(b.parties_note, 300) ? "fields" : null) },
 };
 
 export const WORK_KINDS: readonly string[] = Object.keys(KINDS);
