@@ -54,3 +54,7 @@ export function buildAnswers(questions: readonly Q[], d: AnswerDraft): Record<st
 export function optionLabelText(label: string): string {
   return label.replace(/\s*[（(]\s*recommended\s*[)）]\s*$/i, "（推荐）");
 }
+
+/** 这道题要律师先去争点页定（题面或选项里提到争点页）。 */
+export const asksIssuesPage = (q: { question: string; options: readonly { label: string; description?: string | null }[] }): boolean =>
+  [q.question, ...q.options.flatMap((o) => [o.label, o.description ?? ""])].some((x) => x.includes("争点页"));

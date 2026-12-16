@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownNextId } from "../src/lib/own-next.ts";
+import { asksIssuesPage } from "../src/lib/question-answers.ts";
 
 const v = (...by: string[]) => by.map((b, i) => ({ artifact_version_id: `v${i + 1}`, by: b }));
 
@@ -18,4 +19,11 @@ test("已经是最新版、或清单里没有：不跟", () => {
   assert.equal(ownNextId(v("me"), "v1", "v1", "me"), null);
   assert.equal(ownNextId(v("me", "me"), "v9", "v2", "me"), null);
   assert.equal(ownNextId(v("me", "me"), "v1", "v9", "me"), null);
+});
+
+test("提问里让律师先去争点页定的，认得出来（卡片上给直达入口）", () => {
+  const q = (question: string, label = "继续") => ({ question, options: [{ label, description: null }] });
+  assert.equal(asksIssuesPage(q("请先在争点页将对方第1—7项均设为“否认”")), true);
+  assert.equal(asksIssuesPage(q("怎么处理？", "已在争点页完成")), true);
+  assert.equal(asksIssuesPage(q("是否申请鉴定？")), false);
 });

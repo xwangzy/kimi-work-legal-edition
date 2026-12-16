@@ -15,6 +15,7 @@ import { visibleMaterials } from "../lib/material-folder.ts";
 import { api, onKernelEvent, type MaterialImportResult, type ApprovalCard, type QuestionCard, type RunEvent, type RunMode, type RunProgress, type SendSummaryView, type UnresolvedOperation } from "../api.ts";
 import { SendSummary } from "../components/SendSummary.tsx";
 import { nav } from "../App.tsx";
+import { issuesPath } from "../lib/signoff-page.ts";
 import { ApprovalCardView, QuestionCardView } from "../components/Cards.tsx";
 import { DataFlowCard, reasonLabel } from "../components/DataFlow.tsx";
 import { Icon } from "../components/Icons.tsx";
@@ -1362,6 +1363,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                     tokenMap={tokenMap}
                     busy={busy}
                     onAnswer={(ans) => void answer(c.card, ans)}
+                    issuesHref={issuesPath(matterId)}
                     {...(outlineQ && outlineQ.others > 0 && c.card.question_id === outlineQ.question_id ? { outlineLock: { qid: outlineQ.qid, confirm: outlineQ.confirm, confirmed: !outline && outlineConfirmed } } : {})}
                   />
                 ),

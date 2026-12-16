@@ -15,7 +15,7 @@ import { Markdown, tokens as renderTokens } from "./Markdown.tsx";
 import { Icon } from "./Icons.tsx";
 import { sendView } from "../lib/query-diff.ts";
 import { splitPlan } from "../lib/plan-sections.ts";
-import { buildAnswers, isAnswered, optionLabelText, pickOption, typeOther, unansweredCount, type AnswerDraft } from "../lib/question-answers.ts";
+import { asksIssuesPage, buildAnswers, isAnswered, optionLabelText, pickOption, typeOther, unansweredCount, type AnswerDraft } from "../lib/question-answers.ts";
 
 /** 卡片标题（动词短语，律师语言）。 */
 export const KIND_TITLES: Record<ApprovalCard["kind"], string> = {
@@ -218,7 +218,7 @@ function autoGrow(el: HTMLTextAreaElement | null) {
   el.style.overflowY = el.scrollHeight > line * 4 + pad ? "auto" : "hidden";
 }
 
-export function QuestionCardView({ card, tokenMap, busy, onAnswer, outlineLock }: {
+export function QuestionCardView({ card, tokenMap, busy, onAnswer, outlineLock, issuesHref }: {
   card: QuestionCard;
   tokenMap?: Map<string, string | null>;
   busy?: boolean;
@@ -228,6 +228,8 @@ export function QuestionCardView({ card, tokenMap, busy, onAnswer, outlineLock }
    * 文书工具却拒绝出文书），确认后自动选上；“先不起草”照常可选。
    */
   outlineLock?: { qid: string; confirm: string; confirmed: boolean };
+  /** 本事项的争点页。提问里让律师先去争点页定的，给一个直达的入口；回来后接着在这里答。 */
+  issuesHref?: string;
 }) {
   // 选项与“其他”互斥（复核 B4-B16：此前“其他”有文字时静默覆盖已选项，界面上两者同时呈选中）
   const [draft, setDraft] = useState<AnswerDraft>({ sel: {}, other: {} });
@@ -264,6 +266,11 @@ export function QuestionCardView({ card, tokenMap, busy, onAnswer, outlineLock }
           {/* 只有一个问题时标题已写明，不再重复 */}
           {q.header && card.questions.length > 1 && <div className="q-header">{renderTokens(q.header, tokenMap)}</div>}
           <div className="q-text" id={`${idBase}-${q.id}`}>{renderTokens(q.question, tokenMap)}</div>
+          {issuesHref && asksIssuesPage(q) && (
+            <div className="muted">
+              争点页上可以多选几项一起定为否认。<a className="btn-link" href={`#${issuesHref}`}>去争点页</a>
+            </div>
+          )}
           <div className="q-options" role={q.multi_select ? "group" : "radiogroup"} aria-labelledby={`${idBase}-${q.id}`}>
             {q.options.map((o) => {
               const on = (sel[q.id] ?? []).includes(o.id);

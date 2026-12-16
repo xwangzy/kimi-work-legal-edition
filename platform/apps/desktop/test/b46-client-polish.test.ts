@@ -63,6 +63,7 @@ test("上手进度来自内核 guide.progress（按“我在其中的事项”�
 test("试用版：账号、用量、用户卡、关于不写“开发形态”", () => {
   assert.equal(userCardText({ name: "试用律师", firm: null, edition: "trial" }, { title: "本机运行", note: "" }).firm, "试用版");
   assert.equal(userCardText({ name: "我", firm: null }, { title: "本机运行", note: "" }).firm, "开发形态", "真正的开发形态照旧");
+  assert.equal(userCardText({ name: "我", firm: null, edition: "release" }, { title: "本机运行", note: "" }).firm, null, "正式包还没取到律所名时不写“开发形态”");
   assert.match(src("components/AccountPanel.tsx"), /st\.edition === "trial" \? "试用版：不需要登录账号。"/);
   assert.match(src("pages/Connections.tsx"), /st\?\.edition === "trial" \? "试用版"/);
   assert.match(readFileSync(join(import.meta.dirname, "../electron/trial-mode.cjs"), "utf8"), /ZR_TRIAL_BUILD: "1"/);
