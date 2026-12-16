@@ -747,15 +747,22 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
   useEffect(() => {
     if (!outlineId) return setOpenIssues(null);
     let live = true;
-    void casework.issues(matterId).then(
-      (v) => {
-        const c = countOpponent(v.issues);
-        const line = undecidedLine(c);
-        if (live) setOpenIssues(line ? { line, most: mostlyUndecided(c) } : null);
-      },
-      () => live && setOpenIssues(null),
-    );
-    return () => void (live = false);
+    const read = () =>
+      void casework.issues(matterId).then(
+        (v) => {
+          const c = countOpponent(v.issues);
+          const line = undecidedLine(c);
+          if (live) setOpenIssues(line ? { line, most: mostlyUndecided(c) } : null);
+        },
+        () => live && setOpenIssues(null),
+      );
+    read();
+    // 在另一个窗口定完再切回来，这里的“还有几项没定”要跟着变
+    window.addEventListener("focus", read);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", read);
+    };
   }, [outlineId, matterId]);
   const confirmOutline = async (decisions: Parameters<typeof api.decideOutline>[2], note: string, confirmFacts: boolean) => {
     if (!outline) return;
