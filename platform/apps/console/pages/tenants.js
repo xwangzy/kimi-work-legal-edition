@@ -1327,7 +1327,7 @@ function billPanel(d) {
           ? stat("本期应收", "试用免费", "试用套餐不收费")
           : unpriced
             ? stat("本期应收", "未定价", h("span", {}, unpricedText(b.plan ?? t.plan), " · ", h("button", { type: "button", class: "link small", onclick: () => go("plans") }, "去套餐设置")))
-            : stat("本期应收", fmt.cny(b.revenue_cny), `席位费 ${fmt.cny(b.seat_fee_cny)} + 加量费 ${fmt.cny(b.boost_fee_cny)}`),
+            : stat("本期应收", fmt.cny(b.revenue_cny), `席位费 ${fmt.cny(b.seat_fee_cny)}${b.contract_days < b.month_days ? `（合同内 ${b.contract_days} / ${b.month_days} 天）` : ""} + 加量费 ${fmt.cny(b.boost_fee_cny)}`),
         stat("用量价值", fmt.cny(b.value_cny), "售价 × 实测用量"),
         stat("模型成本", fmt.cny(b.cost_cny), "成本价 × 实测用量"),
         stat("毛利", fmt.cny(b.margin_cny), "应收 − 模型成本", { tone: Number(b.margin_cny) < 0 ? "danger" : undefined }),

@@ -310,6 +310,13 @@ export interface DueItem {
 }
 /** 第 y 年（从 0 起）每席的年费；第二年起有约定的按约定。 */
 export const seatPriceOfYear = (c: ContractTerms, y: number): number => (y === 0 ? c.seat_price_year_cny : (c.next_year_seat_price_cny ?? c.seat_price_year_cny));
+/** 这个自然月里有几天在合同期内、全月几天（月中起、到期或提前终止的月份，席位费按天折算）。 */
+export const contractDaysIn = (c: Pick<ContractTerms, "start" | "end">, month: string): { days: number; total: number } => {
+  const last = lastDayOfMonth(month);
+  const from = c.start > `${month}-01` ? c.start : `${month}-01`;
+  const to = c.end < last ? c.end : last;
+  return { days: Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1), total: Number(last.slice(8)) };
+};
 /** 某个自然月落在合同的第几年（从 0 起；按月末那天算，到期当月按到期日算）。 */
 export const contractYearOf = (c: ContractTerms, month: string): number => {
   const day = ((e) => (e < c.end ? e : c.end))(lastDayOfMonth(month));

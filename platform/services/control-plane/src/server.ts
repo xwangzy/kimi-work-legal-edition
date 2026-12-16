@@ -37,7 +37,7 @@ import { RecordsBook } from "./records.ts";
 import { RegError, SMS_FAIL, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions, maskPhone, migrateSms, newSmsCode, normalizePhone, openText, smsCreds, smsDeliveryUnknown, smsLoginAvailable, smsMode, smsProject, submailSendCode } from "./sms.ts";
 import { RegistrationBook, type SmsCodeRecord, SmsStatsBook } from "./registration.ts";
 import { RoutingError, type RoutingState, amountOf, billedOf, bootstrapRouting, currentPrices, deleteModel, deleteProvider, migratePricingToModels, migrateRouting, modelMetaOf, moneyOf, priceTableOf, reserveRates, resolvePrice, routingView, upsertModel, upsertProvider } from "./routing.ts";
-import { type Statement, baseAt, contractOfMonth, contractAtClose, contractOn, contractYearOf, owedOf, priceIndex, receivedOf, refundedIn, seatPriceOfYear, upstreamFactor } from "./contracts.ts";
+import { type Statement, baseAt, contractOfMonth, contractAtClose, contractDaysIn, contractOn, contractYearOf, owedOf, priceIndex, receivedOf, refundedIn, seatPriceOfYear, upstreamFactor } from "./contracts.ts";
 import { adminDeviceCount, rootHolding } from "./ops-customers.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createFirmBilling } from "./firm-billing.ts";
@@ -3172,14 +3172,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const cur = periodBounds("month", now()).key === month;
     const h = cur ? undefined : q.history.find((x) => x.period === month && x.seats !== undefined);
     const boost = cur ? q.boosts.reduce((s2, x) => s2 + x.pct, 0) : (h?.boost_pct ?? 0);
+    // 服务在这个月之前就到期（含合同提前终止）：不再有席位费，不计进应收合计
+    const lapsed = cur && !!t.subscription_until && t.subscription_until.slice(0, 10) < `${month}-01`;
     const billPlan: PlanSpec = h ? { ...plan, id: h.plan_id ?? plan.id, label: h.plan_label ?? plan.label, seat_price_cny: h.seat_price_cny ?? null, boost_price_factor: h.boost_price_factor ?? plan.boost_price_factor } : plan;
-    const billSeats = h?.seats ?? t.seats;
+    const billSeats = lapsed ? 0 : (h?.seats ?? t.seats);
     const basis = cur ? "current" : h ? "period_end" : "current_estimate";
     // V55 D5：有合同的月份按合同折算（年费 ÷ 12 × 席位 + 加购份数 × 单价）；超出部分按结算周期另出结算单，不摊到月
     const ctr = contractOfMonth(t.billing, month);
+    // 月中起、到期或提前终止的月份按合同内的天数折算：终止后整月照收，会和“应退”对不上
+    const span = ctr ? contractDaysIn(ctr, month) : null;
     const byContract = ctr
-      ? ((seatFee: number, boostFee: number, cost: number | null) => ({ contract: ctr.no, boost_pack_cny: ctr.overage_per_10pct_cny ?? null, seat_price_cny: Math.round((seatPriceOfYear(ctr, contractYearOf(ctr, month)) / 12) * 100) / 100, seat_fee_cny: seatFee, boost_fee_cny: boostFee, revenue_cny: Math.round((seatFee + boostFee) * 100) / 100, margin_cny: cost === null ? null : Math.round((seatFee + boostFee - cost) * 100) / 100 }))(
-          Math.round((seatPriceOfYear(ctr, contractYearOf(ctr, month)) / 12) * billSeats * 100) / 100,
+      ? ((seatFee: number, boostFee: number, cost: number | null) => ({ contract: ctr.no, contract_days: span!.days, month_days: span!.total, boost_pack_cny: ctr.overage_per_10pct_cny ?? null, seat_price_cny: Math.round((seatPriceOfYear(ctr, contractYearOf(ctr, month)) / 12) * 100) / 100, seat_fee_cny: seatFee, boost_fee_cny: boostFee, revenue_cny: Math.round((seatFee + boostFee) * 100) / 100, margin_cny: cost === null ? null : Math.round((seatFee + boostFee - cost) * 100) / 100 }))(
+          Math.round((seatPriceOfYear(ctr, contractYearOf(ctr, month)) / 12) * billSeats * (span!.days / span!.total) * 100) / 100,
           Math.round((boost / 10) * billSeats * (ctr.overage_per_10pct_cny ?? 0) * 100) / 100,
           agg.requests > 0 && agg.uncosted > 0 && agg.cost_micro === 0 ? null : microToCny(agg.cost_micro),
         )
