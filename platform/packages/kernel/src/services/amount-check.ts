@@ -360,6 +360,38 @@ export function allNumbers(text: string, into: Set<number>): void {
     if (m[2]) into.add(cents(n * 10000));
   }
 }
+/**
+ * 材料表格里某一列连续几行之和也算有出处（V55 m25：“十三个月应发合计 451,086.21 元除以 12”是对方算错的证据，
+ * 各月数就在工资表里，却被报成“找不到出处”，修改轮把这句最有力的证明删了）。每列至少三行连续的数；表太长的不算。
+ */
+function columnRunSums(text: string, into: Set<number>): void {
+  let table: (number | null)[][] = [];
+  const flush = (): void => {
+    const rows = table;
+    table = [];
+    if (rows.length < 3 || rows.length > 120) return;
+    const width = Math.min(30, Math.max(...rows.map((r) => r.length)));
+    for (let c = 0; c < width; c++) {
+      for (let i = 0; i < rows.length; i++) {
+        let sum = 0;
+        for (let j = i; j < rows.length; j++) {
+          const v = rows[j]![c];
+          if (v === null || v === undefined) break;
+          sum += v;
+          if (j - i >= 2) into.add(cents(sum));
+        }
+      }
+    }
+  };
+  for (const line of text.split("\n")) {
+    if (!line.includes("\t")) {
+      flush();
+      continue;
+    }
+    table.push(line.split("\t").map((x) => (/^\s*-?\d[\d,]*(?:\.\d+)?\s*元?\s*$/.test(x) ? parseNum(normalize(x).replace(/元/g, "").trim()) : null)));
+  }
+  flush();
+}
 function cellNumbers(v: unknown, into: Set<number>): void {
   if (typeof v === "number") {
     if (Number.isFinite(v)) into.add(cents(v)), into.add(cents(Number(v.toFixed(2))));
@@ -486,7 +518,7 @@ function runOrphans(input: AmountCheckInput, eqByDoc: Map<AmountDoc, EqOutcome>)
     for (const p of x.paragraphs ?? []) allNumbers(p.text, known), sheetNums.push(...numbersInOrder(p.text));
     for (const r of x.rows ?? []) for (const c of [...r.cells, ...(r.columns ?? [])]) cellNumbers(c, known), sheetNums.push(...(typeof c === "number" ? [c] : numbersInOrder(String(c ?? ""))));
   }
-  for (const s of input.sources ?? []) allNumbers(s, known);
+  for (const s of input.sources ?? []) allNumbers(s, known), columnRunSums(s, known);
   for (const doc of input.docs) {
     if (doc.kind !== "docx") continue;
     const eq = eqByDoc.get(doc) ?? runEquations(doc);

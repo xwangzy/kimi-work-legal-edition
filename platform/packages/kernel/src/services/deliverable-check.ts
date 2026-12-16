@@ -279,6 +279,26 @@ const ARTICLE_HEADING_RE = /^\s*第\s*([0-9]{1,3}|[一二三四五六七八九�
 const CLAUSE_RE = /^\s*([0-9]{1,3})\.([0-9]{1,3})(?![.\d])/;
 
 const CN_DIGITS = "一二三四五六七八九十";
+const REQUEST_HEAD_RE = /^(?:[一二三四五六七八九十]+、|[（(][一二三四五六七八九十]+[）)]|\d+[.、．])?\s*(?:变更后的|增加的)?(?:答辩|诉讼|仲裁|反诉|反|上诉|再审|执行|保全)?(?:请求|请求事项|申请事项)\s*$/;
+const NUMBERED_RE = /^\s*(?:〖回应[^〗]*〗)?\s*(?:\d{1,2}\s*[.、．)）]|[一二三四五六七八九十]{1,3}\s*、|[（(](?:\d{1,2}|[一二三四五六七八九十]{1,3})[）)]|[①-⑳]|第[一二三四五六七八九十\d]+项)/;
+/**
+ * 请求事项逐项编号（V55 m25：五项答辩请求五个版本都没有序号，仲裁员没法说“第几项”）：请求一节有两项以上、一项都没写序号的，由内核补“1. ”“2. ”。
+ * 以冒号结尾的引导句不编；已有任何一项写了序号的不动。段首的〖回应 N〗标记留在最前面。没有改动时返回原数组。纯函数。
+ */
+export function numberRequests<T extends { heading?: unknown; paragraphs?: unknown }>(sections: readonly T[]): T[] {
+  let changed = false;
+  const out = sections.map((s) => {
+    if (typeof s.heading !== "string" || !REQUEST_HEAD_RE.test(s.heading.trim()) || !Array.isArray(s.paragraphs)) return s;
+    const isItem = (t: unknown): t is string => typeof t === "string" && t.trim() !== "" && !/[：:]\s*$/.test(t);
+    const items = s.paragraphs.filter(isItem);
+    if (items.length < 2 || items.some((t) => NUMBERED_RE.test(t))) return s;
+    changed = true;
+    let n = 0;
+    return { ...s, paragraphs: s.paragraphs.map((t) => (isItem(t) ? t.replace(/^\s*(〖回应[^〗]*〗)?\s*/, (_m, mark: string | undefined) => `${mark ?? ""}${++n}. `) : t)) };
+  });
+  return changed ? out : (sections as T[]);
+}
+
 /** “一、”“十二、”这类中文序号的值（1～99）；不是返回 null。纯函数。 */
 function cnOrdinal(s: string): number | null {
   const m = /^\s*([一二三四五六七八九十]{1,3})、/.exec(s);

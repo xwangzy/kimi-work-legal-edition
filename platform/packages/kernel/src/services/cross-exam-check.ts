@@ -551,7 +551,9 @@ export function checkMixedNames(docs: readonly AmountDoc[]): CrossIssue[] {
     const full = (d.paragraphs ?? []).map((p) => p.text).join("\n");
     // 共同被告、多名原告，或同一案里还有反诉：两种叫法指的可能是两个人，统一会把别人的行为写成我方的
     if (/反诉/.test(d.filename + full) || /(?:原告|被告|(?:被)?申请人|第三人)\s*(?:[一二三四五六七八九]|\d|甲|乙|丙)|共同(?:原告|被告)|其他被告|另一被告/.test(full)) continue;
-    const ps = (d.paragraphs ?? []).map((p) => ({ where: p.where, text: ownWords(p.text) })).filter((p) => p.text.length >= 20);
+    // 小标题也算一段（V55 m25：正文通篇“被答辩人”，各级小标题写的是“申请人”）：位置写的就是小标题本身
+    const heads = [...new Set((d.paragraphs ?? []).map((p) => p.where.replace(/\s*第 \d+ 段$/, "")))].filter((h) => h.length >= 12 && !/证据目录/.test(h)).map((h) => ({ where: `小标题“${h.slice(0, 24)}…”`, text: ownWords(h) }));
+    const ps = [...(d.paragraphs ?? []).map((p) => ({ where: p.where, text: ownWords(p.text) })).filter((p) => p.text.length >= 20), ...heads];
     for (const [name, other] of NAME_PAIRS) {
       const own = new RegExp(name === "答辩人" ? "(?<!被)答辩人" : name);
       const a = ps.filter((p) => own.test(p.text));
