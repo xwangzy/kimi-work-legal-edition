@@ -231,3 +231,10 @@ test("“母公司口径”“上市公司口径”是尽调、年报的正常�
   assert.equal(n("上述数据按上市公司口径披露。"), 0);
   assert.equal(n("赔偿金按公司口径计算为369,189.72元。"), 1);
 });
+
+test("V55：依据栏写“本所工作底线”、意见书写“必查项”要报；“建议底线”不报", () => {
+  const hit = (t: string) => checkDeliverable("解除程序核对清单", [{ heading: "清单", paragraphs: [t] }]).issues.filter((i) => i.kind === "internal_term").length;
+  assert.equal(hit("劳动合同法第4、43条；本所工作底线"), 1);
+  assert.equal(hit("违约金、解除和争议解决必查项的结论分别见问题8、11。"), 1);
+  assert.equal(hit("建议底线（待客户决定）：预付款不超过合同总价20%。"), 0);
+});
