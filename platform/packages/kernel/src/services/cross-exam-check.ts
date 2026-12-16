@@ -11,6 +11,7 @@
  *
  * 只给线索，不替律师下结论：各项都写明“材料支持才写”。纯函数；宁可漏报不误报。
  */
+import { checkInternalExhibits, checkLawyerBans, readBans } from "./lawyer-ban-check.ts";
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
 import type { KernelDb } from "../db.ts";
@@ -841,5 +842,5 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
   });
   // 律师定了承认（或部分承认）的那几项：对方原话、承认的范围、确认过的论点与事实，供核对正文有没有多认
   const admitted = admittedTexts(deps.db, matterId);
-  return [...checkOwnRecord(docs, [theirWords, ...decided].join("\n"), read), ...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkOwnWords(docs, repealing), ...checkAfterItself(docs), ...checkAnswerGaps(docs, theirs, notices, read, decided, admitted), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
+  return [...checkOwnRecord(docs, [theirWords, ...decided].join("\n"), read), ...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkOwnWords(docs, repealing), ...checkAfterItself(docs), ...checkAnswerGaps(docs, theirs, notices, read, decided, admitted), ...checkLawyerBans(docs, readBans(deps.db, matterId), theirWords), ...checkInternalExhibits(docs, read), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
 }

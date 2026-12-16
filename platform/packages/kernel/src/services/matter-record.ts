@@ -2,6 +2,7 @@
  * 事项记录摘要（V55 §5.1、§4.2）：争点与决定、本案指示、采用的依据——由 work_records 折叠出当前值，
  * 给起草任务、修改任务、签发检查共用一份，不各自再拼一遍。
  */
+import { bansBlock, readBans } from "./lawyer-ban-check.ts";
 import type { KernelDb } from "../db.ts";
 import type { FlowDeps } from "./review-flow.ts";
 import { listRecords, latestBySubject, type IssueType } from "./work-records.ts";
@@ -102,6 +103,7 @@ export function matterBrief(deps: FlowDeps, matterId: string): string {
   return [
     ...(m.client_name ? [`我方当事人：${m.client_name}`] : []),
     ...(m.counterparty ? [`对方当事人：${m.counterparty}`] : []),
+    ...((b) => (b ? [b] : []))(bansBlock(readBans(deps.db, matterId))),
     `我方立场：${m.stance}；法域：${m.jurisdiction}${m.stage ? `；程序阶段：${m.stage}` : ""}${m.region ? `；管辖地：${m.region}` : ""}`,
     ...sec("我方主张", of("ours")),
     ...sec("对方主张与回应方式", of("opponent")),
@@ -128,7 +130,8 @@ export function recordBlock(deps: FlowDeps, matterId: string): string {
     ...sec("法庭归纳的争议焦点", focusLines(deps, matterId, issues)),
     ...sec("此前已采用的依据（用之前仍要核验现行效力）", activeAuthorities(deps, matterId).slice(0, 40).map((x, i) => `${i + 1}. ${x.name}`)),
   ];
-  return body.length > 0 ? `【事项记录（此前任务与律师在争点页定下的；与材料不一致时以律师的决定为准。“理由”是律师的说明，不是证据记载：写进文书时不括注证据编号或笔录，需要证据支持的到材料里另找）】\n${body.join("\n")}\n` : "";
+  const bans = bansBlock(readBans(deps.db, matterId));
+  return body.length > 0 ? `${bans ? `${bans}\n` : ""}【事项记录（此前任务与律师在争点页定下的；与材料不一致时以律师的决定为准。“理由”是律师的说明，不是证据记载：写进文书时不括注证据编号或笔录，需要证据支持的到材料里另找）】\n${body.join("\n")}\n` : "";
 }
 
 /** 每一项我方、对方争点归到哪几个法庭焦点；焦点被删掉的不再算。 */

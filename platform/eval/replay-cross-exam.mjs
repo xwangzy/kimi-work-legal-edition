@@ -9,6 +9,7 @@ const X = await import(join(PLATFORM, "packages/kernel/src/services/cross-exam-c
 const { checkReviewOpinion } = await import(join(PLATFORM, "packages/kernel/src/services/review-opinion-check.ts"));
 const { checkFilingForm } = await import(join(PLATFORM, "packages/kernel/src/services/filing-form-check.ts"));
 const { checkAnswerGaps } = await import(join(PLATFORM, "packages/kernel/src/services/answer-gap-check.ts"));
+const B = await import(join(PLATFORM, "packages/kernel/src/services/lawyer-ban-check.ts"));
 const { checkUnseenClaims } = await import(join(PLATFORM, "packages/kernel/src/services/unseen-claim-check.ts"));
 const { blocksOfSections, blocksOfSheets } = await import(join(PLATFORM, "packages/kernel/src/services/amount-check.ts"));
 const { sectionsOfDocx } = await import(join(PLATFORM, "packages/kernel/src/tools/tools/edit-draft.ts"));
@@ -44,6 +45,12 @@ function readExported(buf) {
 const args = process.argv.slice(2);
 const list = args.includes("--list");
 const dirs = args.filter((a) => !a.startsWith("--"));
+// --dec=<争点决定.json>：律师在争点页写的范围（{"13": ["partial", "……"]}），供“律师写明不写的”几条对照；--materials=<材料文本目录>：每份材料一个 .txt
+const opt = (k) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+const BANS = opt("dec") ? B.bansIn(Object.entries(JSON.parse(readFileSync(opt("dec"), "utf8"))).map(([k, v]) => ({ at: `第 ${k} 项`, text: Array.isArray(v) ? v.slice(1).filter(Boolean).join("；") : "" }))) : [];
+const MATERIALS = opt("materials") ? readdirSync(opt("materials")).filter((f) => f.endsWith(".txt")).map((f) => ({ filename: f, content: readFileSync(join(opt("materials"), f), "utf8") })) : [];
+const THEIRS = MATERIALS.filter((m) => /申请书|起诉状/.test(m.filename)).map((m) => m.content).join("\n");
+if (BANS.length) console.error(B.bansBlock(BANS));
 if (!dirs.length) throw new Error("用法：node eval/replay-cross-exam.mjs <成果目录> [<成果目录>…] [--list]");
 // 合同原文里写死起止日期的那一句（材料是虚构的，只为让“改了起算点、原条款没改”这条规则有东西可比）
 const CONTRACTS = ["服务期自2027年1月1日起至2027年12月31日止。"];
@@ -74,7 +81,7 @@ for (const R of dirs)
     }
     if (!docs.length) continue;
     sets++; files += docs.length; pleadings += docs.filter((x) => x.kind === "docx" && /质证意见|答辩|代理|起诉|申请书/.test(x.filename)).length;
-    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS), ...checkFilingForm(docs), ...checkAnswerGaps(docs, /m25/.test(tag) ? LABOR_CLAIMS : [], /m25/.test(tag) ? LABOR_NOTICE : [], [], /m25/.test(tag) ? LABOR_OURS : /m07/.test(tag) ? SALES_OURS : []), ...checkUnseenClaims(docs, [])];
+    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS), ...checkFilingForm(docs), ...checkAnswerGaps(docs, /m25/.test(tag) ? LABOR_CLAIMS : [], /m25/.test(tag) ? LABOR_NOTICE : [], [], /m25/.test(tag) ? LABOR_OURS : /m07/.test(tag) ? SALES_OURS : []), ...checkUnseenClaims(docs, []), ...B.checkLawyerBans(docs, BANS, THEIRS), ...B.checkInternalExhibits(docs, MATERIALS)];
     for (const h of hits) {
       const id = h.key.split("|")[0];
       const r = rules.get(id) ?? { judge: !!h.judge, sets: new Set(), hits: [] };
