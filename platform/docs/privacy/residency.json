@@ -1337,7 +1337,7 @@
       ],
       "reason": "引擎会话、事件日志与计划文件（KWE1）"
     },
-    "packages/kernel/src/api/index.ts": {
+    "packages/kernel/src/api/handlers/account.ts": {
       "apis": [
         "writeFileSync"
       ],
