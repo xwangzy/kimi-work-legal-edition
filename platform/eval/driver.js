@@ -65,7 +65,11 @@ window.kwl = (() => {
   async function start(card, matterId, o = {}) {
     location.hash = '#/start/' + card + '/' + matterId; await sleep(1200);
     const dlg = await until(() => document.querySelector('[role=dialog]'));
-    await until(() => dlg.querySelectorAll('input[type=checkbox][aria-label]').length >= (o.minDocs ?? o.docs?.length ?? 0), 15000);
+    // 材料多时只显示前几份，先展开再数
+    await until(() => {
+      const more = [...dlg.querySelectorAll('button')].find((b) => /展开其余/.test(b.textContent)); if (more) more.click();
+      return dlg.querySelectorAll('input[type=checkbox][aria-label]').length >= (o.minDocs ?? o.docs?.length ?? 0);
+    }, 15000);
     if (o.parties) await fillParties(dlg, o.parties);
     const docBoxes = () => [...dlg.querySelectorAll('.ss-docs input[type=checkbox][aria-label]')];
     if (o.docs) {
