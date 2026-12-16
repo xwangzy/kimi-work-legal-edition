@@ -191,3 +191,10 @@ test("V10 真实走查 V3：对外意见书里讲“本文怎么写”的写作�
   const hits = r.issues.filter((i) => i.kind === "internal_term").map((i) => i.where);
   assert.deepEqual(hits, ["七、问题三第 1 段", "七、问题三第 2 段", "七、问题三第 3 段"], JSON.stringify(r.issues));
 });
+
+test("V55：分几次写入剩下的“本部分重点为……”导语报出；正文里正常说到“本部分”的不报", () => {
+  const hit = (t: string) => checkDeliverable("合同审查意见书", [{ heading: "一、逐条意见", paragraphs: [t] }]).issues.filter((i) => i.kind === "internal_term").map((i) => i.text);
+  assert.equal(hit("本部分重点为付款违约、服务水平、知识产权及会员数据处理。").length, 1);
+  assert.equal(hit("本部分为保密、责任限制、解除、不可抗力、争议解决及通知。").length, 1);
+  assert.deepEqual(hit("甲方逾期支付本部分费用的，按日承担违约金。"), []);
+});
