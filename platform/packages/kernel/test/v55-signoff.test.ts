@@ -367,6 +367,43 @@ test("按已定的写出来：一段占位几项——分次加的段按写的�
   assert.match(asked.find((x) => /第 1 项“[^\n]*前面那一节已经完整回应过/.test(x)) ?? "", /一两句/);
 });
 
+test("按已定的写出来：挨着的几段都只是认可，合成一段；中间有否认的、写明范围的不合", { timeout: 60_000 }, async () => {
+  const mid = await newMatter(k);
+  await importText(k.inv, mid, "起诉状.txt", COMPLAINT);
+  const doc = k.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? LIMIT 1`, [mid])!.d;
+  const ag = await agentFor(mid, "decided-merge");
+  const q = "被告尚欠原告货款800000元至今未付";
+  await ag.call("issues.submit", { doc_kind: "民事答辩状", opponent: ["签订合同", "交付设备", "已经付款", "质量不符", "收到函件"].map((claim) => ({ claim, document_version_id: doc, quote: q, advice: "deny" })) });
+  const made = await ag.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "一、关于事实", paragraphs: [1, 2, 3, 4, 5].map((i) => `〖回应 ${i}〗。`) }] });
+  const opp = (await k.inv("issues.list", { matter_id: mid })).issues.filter((i: any) => i.type === "opponent");
+  for (const i of opp) await k.inv("issues.decide", { matter_id: mid, issue_id: i.issue_id, choice: i.order === 4 ? "deny" : "admit" });
+  const asked: string[] = [];
+  const orig = ModelBroker.prototype.chat;
+  let n = 0;
+  (ModelBroker.prototype as any).chat = async function (a: any) {
+    if (/独立复核的律师/.test(a.messages[0].content)) return { content: "无", toolCalls: [] };
+    const ask = a.messages.at(-1).content as string;
+    if (a.messages.at(-1).role !== "user") return { content: "好了", toolCalls: [] };
+    asked.push(ask);
+    const use = (name: string, args: unknown) => ({ id: `m${++n}`, type: "function", function: { name, arguments: JSON.stringify({ reason: "按已定", ...(args as object) }) } });
+    const ps = /律师点名的段落：([P\d、]+)/.exec(ask)![1]!.split("、");
+    const items = [...ask.matchAll(/^第 (\d+) 项“/gm)].map((m) => Number(m[1]));
+    return { content: null, toolCalls: [use("replace_paragraph", { block: ps[0], text: `第${items.join("和")}项合写一段。`, items }), ...ps.slice(1).map((b) => use("delete_paragraph", { block: b }))] };
+  };
+  try {
+    assert.equal((await k.inv("drafts.write_decided", { artifact_version_id: made.artifact_version_id })).count, 5);
+    await until(async () => (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).running === null);
+  } finally {
+    ModelBroker.prototype.chat = orig;
+  }
+  assert.deepEqual(asked.map((x) => [...x.matchAll(/^第 (\d+) 项“/gm)].map((m) => Number(m[1]))), [[1, 2, 3], [4], [5]]);
+  assert.match(asked[0]!, /这 3 段占位都是认可的事实，合成一段写/);
+  const latest = (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).latest_artifact_version_id;
+  const text = (await k.inv("drafts.open", { artifact_version_id: latest })).blocks.map((b: any) => b.text).join("\n");
+  assert.match(text, /第1和2和3项合写一段。\n+第4项合写一段。\n第5项合写一段。/, "删掉的两段是待律师接受的修改，接受前留空行");
+  assert.doesNotMatch(text, /【第/);
+});
+
 test("对方文书移除之后：签发页不再算它的段落，不留一个没地方处理的拦截", async () => {
   const mid = await newMatter(k);
   await importText(k.inv, mid, "起诉状.txt", "民事起诉状\n被告尚欠原告货款至今未付。\n被告已经签收全部设备。");

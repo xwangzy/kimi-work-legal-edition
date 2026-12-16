@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { createStyledDocx, renderDocxHtml } from "@zr-legal/docx-engine";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
-import { addRequest, commitDraft, setDraftRefs, settleOwn, artOf, type ArtRow } from "./doc-page.ts";
+import { addRequest, commitDraft, load, setDraftRefs, settleOwn, artOf, type ArtRow } from "./doc-page.ts";
 import { enqueueEdits, type EditRunDeps } from "./edit-run.ts";
 import { buildExternal, exportView, propertiesOf, recordExport, type ExportDeps } from "./external-export.ts";
 import { dropParts, listParts, partsDocx, type DraftParts } from "./draft-parts.ts";
@@ -294,12 +294,24 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
       if (todo.length === 0) throw new DomainError("conflict", "没有已定而没写进稿子的项", 409);
       // 同一项在两节都有占位的（事实一节、请求一节）：第一处写全，后面只写与那一节有关的一层
       const seen = new Set<string>();
+      const spots = [...new Map(todo.map((f) => [f.block!, f])).values()].map((f) => ({ block: f.block!, mine: [...new Set(todo.filter((x) => x.block === f.block).flatMap((x) => issues.filter((i) => i.issue_id === x.issue_id)))] }));
+      // 挨着的几段都只是认可（没有范围、没有理由）：签约、付款、交货这类事实合成一段，不写成一项一句“属实，予以认可”
+      const keys = load(deps, a, id.userId).keys;
+      const plain = (x: (typeof spots)[number]): boolean => x.mine.length > 0 && x.mine.every((i) => i.choice === "admit" && !i.scope && !i.decision_reason);
+      const jobs: { blocks: string[]; mine: typeof issues; merge: boolean }[] = [];
+      for (const x of spots) {
+        const last = jobs.at(-1);
+        if (last?.merge && plain(x) && keys.indexOf(x.block) === keys.indexOf(last.blocks.at(-1)!) + 1) {
+          last.blocks.push(x.block);
+          last.mine.push(...x.mine.filter((i) => !last.mine.includes(i)));
+        } else jobs.push({ blocks: [x.block], mine: [...x.mine], merge: plain(x) });
+      }
       const ids = deps.db.tx(() =>
-        [...new Map(todo.map((f) => [f.block!, f])).values()].map((f) => {
-          const mine = [...new Set(todo.filter((x) => x.block === f.block).flatMap((x) => issues.filter((i) => i.issue_id === x.issue_id)))];
+        jobs.map(({ blocks, mine }) => {
           const say = mine.map((i) => `第 ${i.order} 项“${i.text}”：律师定为${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；理由：${i.decision_reason}` : ""}${seen.has(i.issue_id) ? "。这一项前面那一节已经完整回应过：这里用一两句只写它与本节这项请求的关系，不再重复态度、事实与举证责任" : ""}`).join("\n");
           for (const i of mine) seen.add(i.issue_id);
-          return addRequest(deps, a, { userId: id.userId, blocks: [f.block!], text: `把这一段的占位换成正文，按律师已定的回应方式写：\n${say}`, category: "decided" }).subject_id;
+          const head = blocks.length > 1 ? `这 ${blocks.length} 段占位都是认可的事实，合成一段写：第一段用 replace_paragraph 换成合并后的文字（items 填全部项），其余几段用 delete_paragraph 删掉。按律师已定的回应方式写：` : "把这一段的占位换成正文，按律师已定的回应方式写：";
+          return addRequest(deps, a, { userId: id.userId, blocks, text: `${head}\n${say}`, category: "decided" }).subject_id;
         }),
       );
       return { running: enqueueEdits(deps, a, id.userId, ids), count: todo.length };
