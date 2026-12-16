@@ -189,3 +189,27 @@ test("系统失败的用量返还：用过的请求按账本核实后返还；�
   owner.k.db.run(`INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, version, audience, status, filename, sha256, storage_uri, created_by) VALUES ('artv_refund', ?, ?, ?, 'agent_report', 1, 'internal', 'draft', 'x.docx', 'x', 'x', ?)`, [tid, mid, kept.run, owner.uid]);
   assert.equal(queueRefund(owner.k.db, tid, kept.run, 1, "upstream_failed"), false);
 });
+
+test("期限单人确认：风控放宽后随治理文件到各台电脑，登记人自己确认即算；上诉期照样要第二人；改回即恢复", { timeout: 600_000 }, async () => {
+  const mid = await shared("期限放宽的事项（虚构）");
+  const yesterday = new Date(Date.now() + 8 * 3600_000 - 86_400_000).toISOString().slice(0, 10);
+  for (const doc_type of ["complaint", "judgment"]) await call(owner.k, "services.set", { matter_id: mid, doc_type, served_on: yesterday, served_to: "当事人本人", served_how: "邮寄送达" });
+  const state = async (m: Member) => {
+    const b = await call(m.k, "deadlines.board", { matter_id: mid });
+    const of = (k: string) => b.deadlines.find((d: any) => d.rule_kind === k)?.confirm_state;
+    return [b.relaxed, of("defense_first_instance"), of("appeal_judgment")];
+  };
+  assert.deepEqual(await state(owner), [[], "pending", "pending"]);
+  const set = async (types: string[]) => {
+    t.tenant.governance.single_confirm = types.map((type) => ({ type, at: new Date().toISOString(), by: risk.uid })) as any;
+    await t.cloud.feed.refresh();
+    await t.syncAll(owner, mate, risk);
+  };
+  await set(["litigation"]);
+  const [relaxed, defense, appeal] = await state(owner);
+  assert.deepEqual(relaxed, ["litigation"]);
+  assert.notEqual(defense, "pending");
+  assert.equal(appeal, "pending", "上诉期是丧权期限，不能单人");
+  await set([]);
+  assert.deepEqual(await state(owner), [[], "pending", "pending"]);
+});
