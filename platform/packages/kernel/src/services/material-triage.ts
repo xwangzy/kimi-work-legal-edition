@@ -24,6 +24,8 @@ export type MaterialKind =
   | "policy"
   | "corporate"
   | "evidence_list"
+  | "transcript"
+  | "court_notice"
   | "application"
   | "other";
 
@@ -44,6 +46,8 @@ export const MATERIAL_KIND_LABELS: Record<MaterialKind, string> = {
   policy: "规章制度",
   corporate: "公司决议或章程",
   evidence_list: "证据目录",
+  transcript: "笔录",
+  court_notice: "法院、仲裁机构通知",
   application: "申请书",
   other: "其他",
 };
@@ -65,6 +69,10 @@ export interface MaterialTriage {
  * 上诉状曾被认成一审判决书、劳动争议起诉状被认成仲裁裁决书）。同一类里先认更具体的（劳动仲裁申请书先于仲裁申请书、补充协议先于合同）。
  */
 const KIND_RULES: [MaterialKind, RegExp][] = [
+  // V55 走查：庭审笔录开头写“宣读起诉状”，被认成起诉状
+  ["transcript", /(庭审|开庭|审理|调查|询问|谈话|质证|听证|勘验)笔\s*录/],
+  // 法院通知的正文都会提到起诉状副本；证据目录里逐条列的不算
+  ["court_notice", /^(?!证据[目清]|[（(]?\d+[）).、．])[^\n，。；]{0,24}?(举证通知书|应诉通知书|受理(案件)?通知书|参加诉讼通知书|开庭通知|出庭通知|答辩通知书|传\s*票)/m],
   ["labor_application", /劳动(人事)?争议仲裁申请书|劳动仲裁申请书/],
   ["arbitration_application", /仲裁申请书/],
   ["appeal", /上\s*诉\s*状/],

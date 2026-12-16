@@ -73,7 +73,7 @@ export function recordReviewerRequests(deps: PageDeps, run: { run_id: string; ma
     // 只说表格、不说文书的意见留在《独立复核意见》里，不硬挂到文书上
     if (!hit.at && /\.xlsx|计算表|对照表|清单/.test(i.where) && !where.includes(hit.d.name)) continue;
     const state = i.level === "must" && fu && !fu.failed ? (left.has(i.no) ? "（修改后系统回看：没有看到落实）" : "（修改后系统回看：已落实，请核对）") : "";
-    const text = `${real(i.problem)}${i.fix ? `　建议：${real(i.fix)}` : ""}${state}`;
+    const text = `${real(i.problem)}${i.fix ? `　建议：${real(i.fix).replace(/^(改法|建议|修改建议)[：:]\s*/, "")}` : ""}${state}`;
     if (existing.has(text)) continue;
     existing.add(text);
     addRequest(deps, hit.d.art, { userId: run.created_by, blocks: hit.at ? [hit.at.key] : [], text, quote: hit.at?.quote ?? null, source: "reviewer", raisedBy: null, raisedName: "独立复核", category: categoryOf(i) });

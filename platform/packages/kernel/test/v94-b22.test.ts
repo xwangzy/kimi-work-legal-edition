@@ -240,6 +240,8 @@ test("材料初判：文书类型、合同类型、篇幅；证据里提到“�
   assert.equal(t("起诉状.docx", "民事起诉状\n原告：张三\n被告：某公司\n诉讼请求：\n原告不服北京市朝阳区劳动人事争议仲裁委员会京朝劳人仲字[2025]第1号仲裁裁决书，现起诉。").kind, "complaint");
   assert.equal(t("答辩状.docx", "民事答辩状\n答辩人：某公司\n答辩人就原告诉答辩人一案，针对起诉状及（2024）京01民终5号民事判决书...").kind, "defense");
   assert.equal(t("强制执行申请书.pdf", "强制执行申请书\n申请执行人：甲\n被执行人：乙\n申请执行依据：（2025）京0105民初1号民事调解书").kind, "application");
+  // V55：庭审笔录开头写着“宣读起诉状”，法院通知里写着“起诉状副本”，都不是起诉状
+  assert.deepEqual([t("03-庭审笔录（2026-09-15）.docx", "庭审笔录\n案号：（2026）\n审判员：请原告宣读起诉状").kind, t("扫描件.pdf", "某某人民法院\n举证通知书\n现送达起诉状副本").kind], ["transcript", "court_notice"]);
   assert.deepEqual([t("证据目录.pdf", "证据目录\n证据一：采购合同\n证据二：发票").kind, t("材料.pdf", "证据一：采购合同\n证据二：发票").kind], ["evidence_list", "other"]);
   assert.equal(triageText("a.txt", "", 25_000, 12).size, "long");
   assert.equal(triageText("a.txt", "", 800, null).size, "short");

@@ -94,7 +94,7 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
       closed: (m?.lifecycle ?? "active") !== "active",
       versions: all.map((x, i) => {
         const man = parseManifest({ manifest: x.manifest });
-        return { artifact_version_id: x.artifact_version_id, version: i + 1, by: x.created_by, at: x.created_at, baseline_id: x.baseline_id, status: x.status, unadopted: over.has(x.artifact_version_id), how: typeof man.saved_by === "string" ? man.saved_by : null, imported: man.draft?.imported?.filename ?? null, chars: lens[i]?.chars ?? null, delta: lens[i]?.delta ?? null, length: lens[i]?.check ?? null };
+        return { artifact_version_id: x.artifact_version_id, version: i + 1, by: x.created_by, at: x.created_at, baseline_id: x.baseline_id, status: x.status, unadopted: over.has(x.artifact_version_id), how: typeof man.saved_by === "string" ? man.saved_by : null, /** 任务里由助手写出来的（不是谁在文书页改出来的） */ ai: typeof man.saved_by !== "string" && artOf(deps, x.artifact_version_id)?.run_id != null, imported: man.draft?.imported?.filename ?? null, chars: lens[i]?.chars ?? null, delta: lens[i]?.delta ?? null, length: lens[i]?.check ?? null };
       }),
       /** 这一稿的字数、比上一版的差、定过的篇幅 */
       length,

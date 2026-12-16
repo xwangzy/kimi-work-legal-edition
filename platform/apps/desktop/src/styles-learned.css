@@ -18,7 +18,7 @@
 .lk-undo-act { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; }
 
 .lk-sec { margin-top: var(--sp-5); }
-.lk-sec > .lk-hint { margin-top: var(--sp-1); }
+.lk-sec > .lk-hint { margin: var(--sp-1) 0 var(--sp-2); }
 .lk-sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: 32px; }
 .lk-count { margin-left: var(--sp-2); color: var(--text-secondary); font-size: var(--fs-caption); font-weight: var(--fw-regular); }
 .lk-tier { margin: var(--sp-4) 0 0; font-size: var(--fs-body); font-weight: var(--fw-medium); color: var(--text-primary); }

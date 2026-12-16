@@ -21,7 +21,7 @@
 .mf-why { color: var(--text-secondary); }
 
 /* 材料内搜索 */
-.ms-box { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); padding: 0 var(--sp-2); border: 1px solid var(--border-default); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--text-secondary); max-width: 520px; }
+.ms-box { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); padding: 0 var(--sp-2); border: 1px solid var(--border-default); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--text-secondary); max-width: 520px; }
 .ms-box:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px var(--focus-glow); }
 .ms-input { flex: 1; min-width: 0; border: 0; padding: 7px 0; background: transparent; color: var(--text-primary); font-size: var(--fs-body); outline: none; }
 .ms-input:focus-visible { box-shadow: none; }

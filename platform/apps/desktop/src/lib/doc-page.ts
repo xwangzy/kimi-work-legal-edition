@@ -295,9 +295,11 @@ export function secondsText(since: string, now = Date.now()): string {
 export function runningText(r: DocRunning, now = Date.now()): string {
   return `正在按意见修改… 已 ${secondsText(r.started_at, now)}${r.queue.length > 0 ? `，后面还排着 ${r.queue.length} 条` : ""}`;
 }
-export const HOW: Readonly<Record<string, string>> = { "draft.ai_edit": "AI 按意见改", "draft.choose": "选定了一版", "draft.merge": "合并了两版", "word.import": "从 Word 导入" };
+export const HOW: Readonly<Record<string, string>> = { "draft.ai_edit": "让 AI 按意见改", "draft.choose": "选定了一版", "draft.merge": "合并了两版", "word.import": "从 Word 导入" };
 export function versionNote(v: DocVersion, names: Record<string, string>, me: string): string {
-  const who = v.by === me ? "我" : (names[v.by] ?? "同事");
+  const person = v.by === me ? "我" : (names[v.by] ?? "同事");
+  // 任务里写出来的版本是 AI 写的，不能记成发起人写的
+  const who = v.ai ? `AI 写的（${person}发起）` : person;
   const how = v.imported ? `导入《${v.imported}》` : v.how ? HOW[v.how] : undefined;
   return [who, ago(v.at), how, v.status === "approved" ? "已签发" : v.status === "issued" ? "已发出" : null, v.unadopted ? "未采用" : null].filter(Boolean).join(" · ");
 }

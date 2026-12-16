@@ -91,6 +91,7 @@ export interface DocVersion {
   status: string;
   unadopted: boolean;
   how: string | null;
+  ai?: boolean;
   imported: string | null;
   /** 正文字数（不是 Word 数不出来时为 null）、比上一版的差、定过的篇幅核对 */
   chars: number | null;

@@ -5,7 +5,7 @@
 
 /* ── 三句要点 ── */
 .dfm-points { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); }
-.dfm-points li { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-3); row-gap: 2px; align-items: center; }
+.dfm-points li { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-3); row-gap: 2px; align-items: center; align-content: start; }
 .dfm-points b { font-size: var(--fs-md); font-weight: var(--fw-strong); color: var(--text-primary); }
 .dfm-points li > span:last-child { grid-column: 2; font-size: var(--fs-caption); line-height: 1.6; color: var(--text-label); }
 .dfm-point-ico { grid-row: 1 / span 2; align-self: start; width: 36px; height: 36px; border-radius: var(--r-md); display: grid; place-items: center; background: var(--bg-muted); color: var(--text-label); }
