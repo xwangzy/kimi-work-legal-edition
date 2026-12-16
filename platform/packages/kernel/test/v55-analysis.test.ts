@@ -329,3 +329,22 @@ test("读到一半事项被删除：读完也不再留下任何记录", { timeou
   assert.equal(n(), after);
   cloud.model.script = null;
 });
+
+test("律师写明不写的：进任务首条消息的最前面；改了决定、删了争点就跟着变", { timeout: 60_000 }, async () => {
+  const { readBans } = await import("../src/services/lawyer-ban-check.ts");
+  const M = await newMatter(k, { client_name: "柏青禾", counterparty: "石桥重工有限公司" });
+  const id = async (text: string): Promise<string> => { await k.inv("issues.set", { matter_id: M, type: "opponent", text }); return (await k.inv("issues.list", { matter_id: M })).issues.find((x: any) => x.text === text).issue_id; };
+  const a = await id("一次减员近二十人"), b = await id("请求代通知金");
+  await k.inv("issues.decide", { matter_id: M, issue_id: a, choice: "partial", scope: "逐人协商，不构成裁员。答辩书不写具体人数，等我核实口径后再定。" });
+  await k.inv("issues.decide", { matter_id: M, issue_id: b, choice: "deny", scope: "已经付过了" });
+  const db = k.kernel.db;
+  assert.deepEqual(readBans(db, M).map((x) => [x.at, x.text]), [["一次减员近二十人", "答辩书不写具体人数，等我核实口径后再定"]]);
+  const brief = recordBlock((k.kernel as any).workDeps(db.get<any>(`SELECT tenant_id AS t FROM matters WHERE matter_id = ?`, [M])!.t), M);
+  assert.ok(brief.startsWith("【律师写明不进对外文书的】"), "排在最前");
+  assert.ok(brief.indexOf("不写具体人数") < brief.indexOf("【事项记录"));
+  await k.inv("issues.decide", { matter_id: M, issue_id: a, choice: "partial", scope: "认可减员九人" });
+  assert.equal(readBans(db, M).length, 0, "律师改定之后不再禁止");
+  await k.inv("issues.decide", { matter_id: M, issue_id: b, choice: "deny", scope: "是否足额不表态" });
+  await k.inv("issues.remove", { matter_id: M, issue_id: b });
+  assert.equal(readBans(db, M).length, 0, "删掉的争点不再算");
+});
