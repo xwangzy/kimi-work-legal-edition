@@ -238,3 +238,27 @@ test("团队概览、额度分配、团队账单与运营合同页：没合同�
   assert.match((await show(op, "ops/billing", { view: "contracts" })).textContent, /HT-演示-101/);
   assert.match((await show(tP, "firm/usage", { view: "allocation" })).textContent, /陈律师/);
 });
+
+test("接连弹两个框：前一个关闭的事件晚到，不会把后一个也关掉；只显示一次的码同样要等人点“我已记下”", async () => {
+  const ui = await mod("apps/console/ui.js");
+  const modal = (globalThis as any).document.querySelector("#modal");
+  const submit = async () => {
+    for (const f of modal.querySelector("form").listeners?.submit ?? []) await f({ preventDefault() {} });
+  };
+  let second: unknown = "没关";
+  let third: unknown = "没关";
+  const flow = (async () => {
+    await ui.confirmAction({ title: "一", confirmLabel: "下一步" });
+    second = await ui.confirmAction({ title: "二", confirmLabel: "登记" });
+    third = await ui.showSecret({ title: "三", secret: "X" });
+  })();
+  await submit();
+  await settle();
+  assert.deepEqual([second, modal.open], ["没关", true], "第二个框还在等人");
+  await submit();
+  await settle();
+  assert.deepEqual([second, third, modal.open], [{}, "没关", true]);
+  modal.close();
+  await flow;
+  assert.equal(third, true);
+});

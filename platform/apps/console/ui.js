@@ -758,7 +758,8 @@ export function confirmAction(o) {
     });
     d.className = ["modal", o.wide && "wide"].filter(Boolean).join(" ");
     clear(d, form);
-    d.onclose = () => finish(null);
+    // close 事件晚一个任务才到：接连弹两个框时，前一个的 close 会落到这里——框还开着就不是关的这一个
+    d.onclose = () => d.open || finish(null);
     d.oncancel = (ev) => {
       if (cancel.disabled) ev.preventDefault();
     };
@@ -787,7 +788,7 @@ export function showSecret(o) {
         h("div", { class: "modal-actions" }, h("button", { type: "button", class: "btn primary", onclick: close }, "我已记下")),
       ),
     );
-    d.onclose = () => resolve(true);
+    d.onclose = () => d.open || resolve(true);
     d.oncancel = null;
     d.showModal();
   });

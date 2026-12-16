@@ -181,8 +181,11 @@ export class FakeEl extends FakeNode {
   showModal() {
     this.open = true;
   }
+  /** 与浏览器一样：close 事件晚一个任务才派发（接连弹两个框的缺陷就出在这里） */
   close() {
+    if (!this.open) return;
     this.open = false;
+    setTimeout(() => (this as any).onclose?.(), 0);
   }
 }
 const body = new FakeEl("body");
