@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
+import { checkReviewOpinion } from "../src/services/review-opinion-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable, leftoverWording } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, blocksOfSheets, type AmountDoc } from "../src/services/amount-check.ts";
@@ -369,9 +370,34 @@ test("正文说我方提交了某份材料，证据目录里却没有的报；�
 });
 
 test("规则登记表和代码对得上：每个规则编号都登记了，登记了的代码里都有", () => {
-  const src = readFileSync(new URL("../src/services/cross-exam-check.ts", import.meta.url), "utf8");
+  const src = ["cross-exam-check.ts", "review-opinion-check.ts"].map((f) => readFileSync(new URL(`../src/services/${f}`, import.meta.url), "utf8")).join("\n");
   const ids = new Set([...src.matchAll(/key: `([a-z][a-z-]+)[|`]/g), ...src.matchAll(/"((?:xexam|labor)-[a-z-]+)"/g)].map((m) => m[1]!));
   const listed = new Set([...readFileSync(new URL("../src/services/cross-exam-check.rules.md", import.meta.url), "utf8").matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]!));
   assert.deepEqual([...ids].filter((x) => !listed.has(x)), [], "代码里有、没登记");
   assert.deepEqual([...listed].filter((x) => !ids.has(x)), [], "登记了、代码里没有");
+});
+
+test("审查意见书：决定事项与逐条意见的底线是两个数、改了服务期起算而第 3.1 条没改，都交复核判断", () => {
+  const contract = "3.1 服务期自2027年1月1日起至2027年12月31日止。\n4.3 甲方应于本合同签订之日起10日内预付50%。";
+  const doc = (floor: string, decide: string, extra: string[] = []): AmountDoc[] => [
+    {
+      filename: "审查意见书（内部稿）-平台服务合同.docx",
+      kind: "docx",
+      // 与真实解析一致：标题在 where 里，段落里只有正文
+      paragraphs: [
+        ["问题6：付款过于前置", "原文：“甲方应于本合同签订之日起10日内预付50%。”"],
+        ["问题6：付款过于前置", "首选修改：服务期及经常性费用自最终验收合格之日起算，按月后付。"],
+        ["问题6：付款过于前置", `建议底线（待客户决定）：预付款不超过合同总价20%，${floor}费用与最终验收挂钩。`],
+        ...extra.map((t) => ["问题3：服务期写死", t]),
+        ["五、需客户决定事项", `付款（问题6）：首选按月后付；如接受预付，不超过20%，并保留${decide}与验收挂钩。`],
+      ].map(([head, text], i) => ({ where: `${head} 第 ${i + 1} 段`, text: text! })),
+    } as AmountDoc,
+  ];
+  const keys = (d: AmountDoc[]) => checkReviewOpinion(d, [contract]).map((x) => x.key);
+  assert.deepEqual(keys(doc("至少40%", "至少20%")), ["review-floor|6|20", "review-start|服务期|2027年1月1日"]);
+  assert.ok(checkReviewOpinion(doc("至少40%", "至少20%"), [contract]).every((x) => x.judge));
+  // 数对得上、第 3.1 条也出了意见的不报
+  assert.deepEqual(keys(doc("至少40%", "至少40%", ["原文：“服务期自2027年1月1日起至2027年12月31日止。”", "首选修改：服务期自最终验收合格之日起算，为期十二个月。"])), []);
+  // 没有改起算点的不报
+  assert.deepEqual(checkReviewOpinion(doc("至少40%", "至少40%"), ["租赁期限自2027年1月1日起至2027年12月31日止。"]), []);
 });
