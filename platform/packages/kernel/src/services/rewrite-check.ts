@@ -30,12 +30,12 @@ export function heldIn(a: string, b: string): number {
 }
 
 /** before 里有、after 里哪一段都找不到大半的句子。 */
-export function lostSentences(before: readonly string[], after: readonly string[]): { lost: string[]; total: number } {
+export function lostSentences(before: readonly string[], after: readonly string[], keep = 0.6): { lost: string[]; total: number } {
   const all = sentencesOf(before);
   const segs = after.filter((p) => flat(p).length >= 6).map(grams);
   const lost = all.filter((s) => {
     const g = grams(s);
-    return !segs.some((b) => [...g].filter((x) => b.has(x)).length >= g.size * 0.6);
+    return !segs.some((b) => [...g].filter((x) => b.has(x)).length >= g.size * keep);
   });
   return { lost, total: all.length };
 }

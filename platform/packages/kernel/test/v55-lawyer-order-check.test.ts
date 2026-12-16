@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { type CloudV0, startCloudV0 } from "./cloud-v0.ts";
 import { type TestKernel, importBytes, makeKernel, waitRun } from "./helpers.ts";
-import { ORDER_UNANSWERED, orderCheckMessages, orderIssues, orderRecheckMessages, orderSection, parseOrderCheck, parseOrderRecheck } from "../src/services/lawyer-order-check.ts";
+import { ORDER_UNANSWERED, orderCheckMessages, orderIssues, orderRecheckMessages, orderSection, parseOrderCheck, parseOrderRecheck, listCheckMessages, listOrders, parseListCheck } from "../src/services/lawyer-order-check.ts";
+import { addedCheckMessages, addedSentences, parseAddedCheck } from "../src/services/added-check.ts";
 import { lostSentences, tooMuchLost } from "../src/services/rewrite-check.ts";
 
 const ORDERS = [{ at: "处罚过重", text: "对方只引了第十二条第一款，第二款规定作虚假申报的按手册处理。再讲采购岗位对诚信的要求高。" }, { at: "公司知情", text: "截图我方没看到，保留质证意见。书面材料都填“无”。" }];
@@ -66,7 +67,10 @@ after(async () => {
 const ASK = "对方只引了第十二条第一款，第二款规定按员工手册处理";
 const KEEP = Array.from({ length: 10 }, (_, i) => `${["供货", "验收", "付款", "开票", "运输", "安装", "保修", "培训", "备件", "结算"][i]}环节的${["约定", "记录", "凭证", "时间", "地点", "人员", "标准", "数量", "价格", "责任"][i]}均有双方${["盖章", "签字", "邮件", "单据", "照片", "录像", "清单", "台账", "报告", "回执"][i]}为凭，${["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"][i]}方已经核对无误。`);
 
-async function run(marker: string, fix: (made: string) => { name: string; args: any } | null) {
+/** 修改时新写的句子单独核：这一次怎么答（null＝服务没有答复）。 */
+let addedSays: (u: string) => string | null = () => "无";
+let addedAsked = 0;
+async function run(marker: string, fix: (made: string, nth: number) => { name: string; args: any } | null) {
   const { matter } = await tk.inv("matters.create", { title: `交代核对 ${marker}`, stance: "用人单位", basis: { engagement: "confirmed", personal_info: "confirmed", sensitive: "not_applicable", subprocessor: "confirmed" }, basis_source: "engagement_terms", basis_ref: "委托合同第 9 条", model_endpoint: "standard" });
   const M = matter.matter_id;
   const doc = await importBytes(tk.inv, M, "来函.txt", Buffer.from("对方称处罚过重。", "utf8"), "text/plain");
@@ -81,6 +85,12 @@ async function run(marker: string, fix: (made: string) => { name: string; args: 
     const has = u.split("=== 对外文书正文")[1]?.includes("第二款规定按员工手册处理");
     if (sys.includes("你把这些交代拆成一条一条")) return { content: has ? `1｜${ASK}｜写到了｜第二款规定按员工手册处理｜无` : `1｜${ASK}｜没写｜无｜补在处罚过重一段` };
     if (sys.includes("下面是律师要求正文写到的清单")) return { content: has ? "1｜写到了｜第二款规定按员工手册处理｜无" : "1｜没写｜无｜仍没有写第二款" };
+    if (sys.includes("这一轮新写进去或改动过的句子")) {
+      addedAsked++;
+      const said = addedSays(u);
+      if (said === null) throw new Error("上游不可用");
+      return { content: said };
+    }
     if (sys.includes("逐条到要交给对方和裁判机构的文书里找越线的句子")) return { content: "无" };
     if (sys.includes("逐条核对你标为“必须改”的意见")) return { content: "【1】已落实｜已改" };
     if (sys.includes("现在独立复核")) return { content: "未发现实质问题" };
@@ -92,7 +102,8 @@ async function run(marker: string, fix: (made: string) => { name: string; args: 
     fixes.push(users.at(-1)!);
     const id = `e${users.length}`;
     const done = ms.find((m) => m.role === "tool" && m.tool_call_id === id);
-    const call = fix(/artv_[0-9a-f-]+/.exec(JSON.stringify(made.content ?? ""))?.[0] ?? "");
+    const ids = ms.filter((m) => m.role === "tool").flatMap((m) => JSON.stringify(m.content ?? "").match(/artv_[0-9a-f-]+/g)?.slice(0, 1) ?? []);
+    const call = fix(ids.at(-1) ?? "", fixes.length);
     if (!done && call) return { toolCalls: [{ id, ...call }] };
     if (done) results.push(JSON.stringify(done.content));
     return { content: "已处理。\n\n独立复核处理情况：\n1｜已改" };
@@ -148,4 +159,52 @@ test("律师点名要写的录像、病历，正文一个字没提：标了“�
   const again = parseOrderRecheck("1｜写到了｜申请人在签字笔录中承认打了两拳｜无", [r], bad).items[0]!;
   assert.equal(again.met, false);
   assert.equal(parseOrderCheck(line, order, doc("监控录像显示经过。申请人在签字笔录中承认打了两拳，门诊病历载明伤情。")).items[0]!.met, true);
+});
+
+const HARM = "加班工资基数应按解除前十二个月平均工资审查。";
+test("修改时新写的一句与上下文相抵：单独核出来、交回补改，拿掉以后通过", { timeout: 180_000 }, async () => {
+  addedAsked = 0;
+  addedSays = (u) => (u.includes(HARM) ? `2｜${HARM}｜与合同约定的基数相抵｜删掉` : "无");
+  let nth = 0;
+  const x = await run("ADD-A", (id) => (++nth === 1 ? edit(id, "处罚与行为相当。", `对方只引了第十二条第一款，第二款规定按员工手册处理。${HARM}处罚与行为相当。`) : edit(id, HARM, "")));
+  addedSays = () => "无";
+  assert.equal(addedAsked, 1, "补改之后不再重问");
+  assert.ok(x.fixes.some((f) => f.includes("修改时新写的这一句有问题")), "交回补改");
+  assert.equal(x.status, "succeeded");
+  assert.match(x.note, /修改时新写的这一句有问题/);
+  assert.deepEqual(x.of("review.followup").at(-1).open, []);
+});
+
+test("新写的句子没核成：不拦任务，写明请律师自己看", { timeout: 180_000 }, async () => {
+  addedSays = () => null;
+  const x = await run("ADD-B", (id) => edit(id, "处罚与行为相当。", "对方只引了第十二条第一款，第二款规定按员工手册处理。处罚与行为相当。"));
+  addedSays = () => "无";
+  assert.equal(x.status, "succeeded");
+  assert.match(x.note, /新写进正文的 1 句，AI 服务没有答复/);
+});
+
+test("只看新写的句子；原来就有的、最新版里找不到的不采信", () => {
+  const was = ["加班工资以基本工资5,000元为计算基数。申请人每天工作八小时，没有延长。"];
+  const now = ["加班工资基数应按解除前十二个月平均工资审查；加班工资以基本工资5,000元为计算基数。申请人每天工作八小时，没有延长。"];
+  const added = addedSentences(was, now).map((text) => ({ filename: "劳动仲裁答辩书.docx", text }));
+  assert.deepEqual(added.map((a) => a.text), ["加班工资基数应按解除前十二个月平均工资审查；"]);
+  const docs = [{ filename: "劳动仲裁答辩书.docx", text: now[0]! }];
+  assert.equal(parseAddedCheck("1｜加班工资基数应按解除前十二个月平均工资审查｜与后半句相抵｜删掉", added, docs).length, 1);
+  assert.equal(parseAddedCheck("1｜申请人每天工作八小时，没有延长｜不利｜删掉", added, docs).length, 0);
+  assert.equal(parseAddedCheck("无", added, docs).length, 0);
+  assert.equal(addedCheckMessages({ added, docs: [{ filename: "提交前核对清单.xlsx", text: "x" }], orders: [], stance: "" }), null);
+});
+
+test("律师点名要在清单里提示的事：按句取出，没写全的合成一条；引的原句找不到不算写到", () => {
+  const asks = listOrders([{ at: "返还医疗费", text: "不同意退。扣款方式上有没有问题，你们在给我的清单里提示。" }, { at: null, text: "语气平实。发函经过放清单里提醒客户。" }]);
+  assert.deepEqual(asks.map((a) => a.asked), ["扣款方式上有没有问题，你们在给我的清单里提示", "发函经过放清单里提醒客户"]);
+  const docs = [{ filename: "提交前核对清单.xlsx", text: "扣款没有书面同意。发函日期与落款不一致，不得倒签。" }, { filename: "劳动仲裁答辩书.docx", text: "x" }];
+  assert.ok(listCheckMessages({ asks, docs })![1]!.content.includes("提交前核对清单"));
+  const out = parseListCheck("1｜没写全｜扣款没有书面同意｜补 20% 上限\n2｜写到了｜发函日期与落款不一致，不得倒签｜无", asks, docs);
+  assert.equal(out.length, 1);
+  assert.match(out[0]!.problem, /有 1 件没写到/);
+  assert.match(out[0]!.fix, /20%/);
+  assert.equal(parseListCheck("1｜写到了｜清单里没有的一句话在这里｜无\n2｜写到了｜发函日期与落款不一致，不得倒签｜无", asks, docs).length, 1);
+  assert.throws(() => parseListCheck("都写到了", asks, docs));
+  assert.equal(listCheckMessages({ asks, docs: [docs[1]!] }), null);
 });

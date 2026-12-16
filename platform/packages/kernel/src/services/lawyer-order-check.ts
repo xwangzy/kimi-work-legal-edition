@@ -39,6 +39,7 @@ const bare = (t: string): string => t.trim().replace(/^[“"'‘]+|[”"'’]+$/
 
 const JUDGE = [
   "怎么判：意思到了就算写到，措辞不必相同；但具体内容不能少——律师点了条款号、日期、数额、人员、渠道，或者把理由分了几层的，少了会让裁判的人少听到一个理由、一个事实或一处保留，就是“没写全”；理由、事实都在，只差一个重复说明的数字、一句套话（“由仲裁庭核定”“不是对方说的几天”）或措辞更重一点，算“写到了”。只是沾边、只有结论没有律师要的那个理由的，是“没写全”。正文是对方主张的转述、不是我方说的，不算写到。",
+  "先看这句话说的是哪一笔钱、哪一项请求，再去讲那件事的段落里找：律师可能把讲赔偿金的话写在了加班工资那一项下面。补进去会与同一段别的话相抵的（一句说按平均工资、一句说按合同约定），不列“没写”，按“冲突”另起一行。",
   "正文原句：从文书里一字不差抄一段，10～80 字；写不出原句的，就是没写到。证据目录、核对清单里写了而正文没写的，不算写到。",
 ];
 
@@ -182,7 +183,7 @@ export function orderIssues(verdicts: readonly OrderVerdict[], orders: readonly 
       where: at ? `正文回应“${at.slice(0, 40)}”的部分` : "正文",
       text: list[0]!.asked.slice(0, 100),
       problem: `律师交代正文要写、最新版里没有写到或没写全的 ${list.length} 处：${list.slice(0, 6).map((v) => `“${v.asked.slice(0, 80)}”`).join("；")}`,
-      fix: `${list.slice(0, 6).map((v) => v.gap).filter(Boolean).join("；").slice(0, 500)}（在回应这一项的那一段里逐处补上，用 docx.edit_draft，不整份重出；只写律师交代里有的内容。与律师写明不写的相抵的，不补，在答复里写明请律师定）`,
+      fix: `${list.slice(0, 6).map((v) => v.gap).filter(Boolean).join("；").slice(0, 500)}（先看这句话说的是哪一笔钱、哪件事，补进讲那件事的段落，补完读上下两句有没有相抵，相抵的不补、在答复里请律师定；逐处补上，用 docx.edit_draft，不整份重出；只写律师交代里有的内容。与律师写明不写的相抵的，不补，在答复里写明请律师定）`,
       must: true,
       regress: true,
     };
@@ -190,6 +191,72 @@ export function orderIssues(verdicts: readonly OrderVerdict[], orders: readonly 
 }
 
 /** 律师两处交代对不上：不替律师选，列出来请律师定。 */
+/** 律师点名要在清单里提示、写清楚的事：按句取出来，连同那一项的完整交代。 */
+const LIST_ORDER = /(?:清单|提示)[^。；]{0,10}(?:里|中|上|我|客户)|提醒(?:我|客户)|给(?:我|客户)的清单/;
+export function listOrders(orders: readonly LawyerOrder[]): { asked: string; at: string | null; whole: string }[] {
+  const out: { asked: string; at: string | null; whole: string }[] = [];
+  for (const o of orders)
+    for (const s of o.text.split(/(?<=[。；\n])/).map((x) => x.trim().replace(/[。；]$/, "")).filter(Boolean))
+      if (LIST_ORDER.test(s) && !out.some((x) => x.asked === s)) out.push({ asked: s.slice(0, 200), at: o.at, whole: o.text.slice(0, 500) });
+  return out.slice(0, 12);
+}
+const CHECKLIST = /(?<!证据)清单|待办|提示/;
+const isList = (f: string): boolean => CHECKLIST.test(f) && !/证据|复核意见|草稿-/.test(f);
+
+export function listCheckMessages(p: { asks: ReturnType<typeof listOrders>; docs: readonly Doc[] }): Msg[] | null {
+  const docs = p.docs.filter((d) => isList(d.filename));
+  if (p.asks.length === 0 || docs.length === 0) return null;
+  return [
+    {
+      role: "system",
+      content: [
+        "你是本所的复核律师，只做一件事：律师点名要写进清单的几件事，逐条到清单里找写清楚没有。",
+        "怎么判：律师问“有没有问题”的，清单要给出结论、依据和后果，只列成“待核实”算没写全；法律对比例、期限、程序有规定的（例如从工资里扣款的比例上限、办理手续的期限），要写出来并按本案的数算一遍。律师让“写清楚怎么处理”的，要写明现在能做什么、不能做什么、庭上被问到怎么如实回答。",
+        "输出：每条一行，用竖线隔开四栏——序号｜写到了 或 没写全 或 没写｜清单里的原句（一字不差抄 10～80 字，没有的填“无”）｜差什么、补哪几句（写到了填“无”）。只输出这些行。",
+      ].join("\n"),
+    },
+    {
+      role: "user",
+      content: ["=== 律师点名要写进清单的 ===", ...p.asks.map((a, i) => `${i + 1}. ${a.asked}${a.whole.length > a.asked.length + 4 ? `（这一项的完整交代：${a.at ? `${a.at.slice(0, 80)} → ` : ""}${a.whole}）` : ""}`), "", "=== 清单（最新版） ===", ...docs.map((d) => `--- 《${d.filename}》 ---\n${d.text.slice(0, 40_000)}`)].join("\n"),
+    },
+  ];
+}
+
+export const LIST_MISSING = "list-missing|all";
+export function parseListCheck(text: string, asks: ReturnType<typeof listOrders>, docs: readonly Doc[]): CrossIssue[] {
+  const lists = docs.filter((d) => isList(d.filename));
+  if (!lists[0]) return [];
+  const open: { asked: string; gap: string }[] = [];
+  const seen = new Set<number>();
+  for (const line of text.split(/\n+/)) {
+    const c = line.split(/[｜|]/).map((x) => x.trim()).filter((x, i, l) => !(x === "" && (i === 0 || i === l.length - 1)));
+    const at = c.findIndex((x) => STATE.test(x));
+    const no = Number(/\d+/.exec(c[0] ?? "")?.[0] ?? 0);
+    const ask = asks[no - 1];
+    if (at < 1 || !ask || seen.has(no)) continue;
+    seen.add(no);
+    const q = flat(bare(c[at + 1] ?? ""));
+    const done = DONE.test(c[at]!);
+    if (done && q.length >= 6 && lists.some((d) => flat(d.text).includes(q) || d.text.split(/\n+/).some((p) => heldIn(q, p) >= 0.85))) continue;
+    open.push({ asked: ask.asked, gap: done ? "标了“写到了”，但清单里找不到它引的那一句" : bare(c[at + 2] ?? "").slice(0, 300) || "写出结论、依据和后果" });
+  }
+  if (seen.size === 0) throw new Error("没有逐条回答");
+  if (open.length === 0) return [];
+  // 几件事合成一条：都是改同一份清单
+  return [
+    {
+      key: LIST_MISSING,
+      filename: lists[0].filename,
+      where: "律师点名要写的事",
+      text: open[0]!.asked.slice(0, 100),
+      problem: `律师点名要在清单里写清楚的，有 ${open.length} 件没写到或没写全：${open.slice(0, 5).map((x) => `“${x.asked.slice(0, 70)}”`).join("；")}`,
+      fix: `${open.slice(0, 5).map((x) => x.gap).join("；").slice(0, 900)}（写进给律师的清单，不写进对外文书）`,
+      must: true,
+      regress: true,
+    },
+  ];
+}
+
 export const orderClashIssues = (clashes: readonly { a: string; b: string; now: string }[]): CrossIssue[] =>
   clashes.map((c, i) => ({
     key: `order-clash|${i + 1}`,

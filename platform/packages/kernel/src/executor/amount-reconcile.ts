@@ -108,4 +108,5 @@ export const BAN_BASIS = "专门对照律师写明的限制核对（越不越线
 /** 律师要求写的话逐条对照（D-472）。 */
 export const ORDER_BASIS = "逐条对照律师在争点页与本案指示里的交代（写没写到由 AI 判断；引的正文原句由程序核对）";
 /** 由内核重跑判断是否落实的，不交模型回看。 */
-export const isMachineFinding = (f: Pick<ReviewFinding, "basis">): boolean => f.basis === MACHINE_BASIS || f.basis === BAN_BASIS || f.basis === ORDER_BASIS;
+export const ADDED_BASIS = "修改时新写进去的句子单独核一遍（有没有问题由 AI 判断；是不是新写的、还在不在由程序核对）";
+export const isMachineFinding = (f: Pick<ReviewFinding, "basis">): boolean => f.basis === MACHINE_BASIS || f.basis === BAN_BASIS || f.basis === ORDER_BASIS || f.basis === ADDED_BASIS;

@@ -48,7 +48,7 @@ import { runLineage } from "../services/artifact-lineage.ts";
 import { unfinishedDraft } from "../services/draft-parts.ts";
 import { LIVE_ARTIFACT, reviveSuperseded, supersedeEarlierAttempts } from "../services/attempt-supersede.ts";
 import { isMachineFinding, issueKey, machineFindings, newIssuesSince, runAmountIssues } from "./amount-reconcile.ts";
-import { type DocIssue, docFindings, introducedConflictLine, introducedConflicts, lostInFix, mergeFindings, runDocIssues } from "./doc-reconcile.ts";
+import { type DocIssue, docFindings, introducedConflictLine, introducedConflicts, addedInFix, lostInFix, mergeFindings, runDocIssues } from "./doc-reconcile.ts";
 import { scrubLocalPaths } from "../services/reply-local-paths.ts";
 import { materialRepealedPromptLine, materialRepealedReviewLines } from "../services/material-repealed.ts";
 import { onDemandMaterialsOf } from "../services/material-reads.ts";
@@ -60,7 +60,8 @@ import { needsOf, needsPromptLine } from "../services/skill-needs.ts";
 import { WRITE_BACK_ASK, WRITE_BACK_LINE } from "../services/write-back.ts";
 export { followUpChain, ledgerAnswers };
 import { banCheckMessages, bansBlock, downgradeAgainstBans, parseBanCheck, readBans, readOrders } from "../services/lawyer-ban-check.ts";
-import { ORDER_UNANSWERED, orderCheckMessages, orderClashIssues, orderIssues, orderRecheckMessages, orderSection, parseOrderCheck, parseOrderRecheck, type LawyerOrder, type OrderItem, type OrderVerdict } from "../services/lawyer-order-check.ts";
+import { addedCheckMessages, addedStill, parseAddedCheck, pulledOut } from "../services/added-check.ts";
+import { LIST_MISSING, listCheckMessages, listOrders, parseListCheck, ORDER_UNANSWERED, orderCheckMessages, orderClashIssues, orderIssues, orderRecheckMessages, orderSection, parseOrderCheck, parseOrderRecheck, type LawyerOrder, type OrderItem, type OrderVerdict } from "../services/lawyer-order-check.ts";
 import { docxParagraphs, lostSection } from "../services/rewrite-check.ts";
 import { AGAINST_LAWYER, REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, patchUpPrompt, withFollowUpNote, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, introducedConflictSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
@@ -2619,6 +2620,18 @@ async function runReviewStage(
     }
   };
 
+  // 律师点名要在清单里写清楚的事（D-476）：逐条对清单，和核正文一样
+  const checkLists = async (docs: readonly { filename: string; text: string }[], nth: string): Promise<{ issues: DocIssue[]; failed: boolean }> => {
+    const asks = listOrders(ordersSent());
+    const messages = listCheckMessages({ asks, docs });
+    if (!messages) return { issues: [], failed: false };
+    try {
+      return { issues: parseListCheck(await askSmall(messages, "list_check", nth, "律师点名要写进清单的事：只含律师的交代与内部清单（代号形态）"), asks, docs), failed: false };
+    } catch {
+      return { failed: true, issues: [{ key: "list-unchecked", filename: "", where: "核对清单", text: "", problem: `律师点名要写进清单的 ${asks.length} 件事，这一次没有逐条核成。`, fix: "请自己对照一遍清单。", must: false }] };
+    }
+  };
+
   // ① 复核（检查点：重试时不重复调用模型）
   const review = await ctx.step("independent_review", async (): Promise<{ ok: boolean; text: string; findings: ReviewFinding[]; amountKeys?: string[]; docKeys?: string[]; orderItems?: OrderVerdict[]; dropped?: string[]; misread?: string[]; error?: string }> => {
     assertNotCancelled(db, runId);
@@ -2647,6 +2660,7 @@ async function runReviewStage(
     let effortNow = reviewEffortOf(ctx.deps);
     const banned = checkBans(docs, "1");
     const ordered = checkOrders(docs, null, "1");
+    const listed = checkLists(docs, "1");
     // 第 66 批：独立复核跟随任务所选模型（推理强度只在它支持时带）；第 72 批：所选模型已不可用时不改用 K3，复核明确记“没有做成”并说明原因
     let reviewRoute: string;
     try {
@@ -2699,7 +2713,7 @@ async function runReviewStage(
         const machine = machineFindings(amountIssues, parsed.reduce((n, f) => Math.max(n, f.no), 0) + 1, { orphanMust: p.snapshot.every((m) => m.text.trim().length > 0) });
         // 整单期限复算与跨交付件核对（第 65 批，D-285、D-287）：同一层并入，编号接在金额勾稽之后
         const orderRun = await ordered;
-        const docIssues = [...(await banned).issues, ...orderRun.issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
+        const docIssues = [...(await banned).issues, ...orderRun.issues, ...(await listed).issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
         // 律师交代没写到的单独占名额：一项交代一条，不与文件核对的八条抢位置
         const startNo = [...parsed, ...machine].reduce((n, f) => Math.max(n, f.no), 0) + 1;
         const orderFound = docFindings(orderRun.issues, startNo);
@@ -2929,8 +2943,29 @@ async function runReviewStage(
       // 期限复算与跨交付件核对（D-285、D-287）同样由内核在最新版上重跑；修改轮新带进来的必须改项列进系统核对结论
       const nth = prior ? "3" : "2";
       const items = review.orderItems ?? [];
-      const [bansNow, ordersNow] = await Promise.all([checkBans(docs, nth), items.length > 0 ? checkOrders(docs, items, nth) : Promise.resolve({ issues: [] as DocIssue[], verdicts: [] as OrderVerdict[], failed: false })]);
-      const docNow = [...bansNow.issues, ...ordersNow.issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
+      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' AND json_extract(payload, '$.patch_up') IS NULL ORDER BY event_id DESC LIMIT 1`, [runId])?.created_at;
+      // 这一轮新写进正文的句子（D-476）：第一次回看时单独过一遍；补改之后只看指出过的那几句还在不在
+      const checkAdded = async (): Promise<{ issues: DocIssue[]; unchecked: number }> => {
+        const rows = prior || !fixFrom ? [] : addedInFix(ctx.deps, runId, run.matter_id, fixFrom);
+        if (rows.length === 0) return { issues: [], unchecked: 0 };
+        const said = tok(rows.map((r) => r.text));
+        const added = rows.map((r, i) => ({ filename: r.filename, text: said[i]! }));
+        const messages = addedCheckMessages({ added, docs, orders: ordersSent(), stance: stanceSent });
+        if (!messages) return { issues: [], unchecked: 0 };
+        try {
+          return { issues: parseAddedCheck(await askSmall(messages, "added_check", nth, "修改时新写进正文的句子：只含律师的交代与对外文书（代号形态）"), added, docs), unchecked: 0 };
+        } catch {
+          return { issues: [], unchecked: rows.length };
+        }
+      };
+      const [bansNow, ordersRaw, listsNow, addedNow] = await Promise.all([checkBans(docs, nth), items.length > 0 ? checkOrders(docs, items, nth) : Promise.resolve({ issues: [] as DocIssue[], verdicts: [] as OrderVerdict[], failed: false }), checkLists(docs, nth), checkAdded()]);
+      // 律师的话补进去与上下文相抵、又按意见拿掉了的：不再当成“没写到”来回改，写明请律师定
+      const flagged = [...known].filter((k) => k.startsWith("added-bad|"));
+      const pulled = flagged.filter((k) => !addedStill(k, docs));
+      const verdicts = ordersRaw.verdicts.map((v) => (!v.met && pulledOut(v.asked, pulled) ? { ...v, gap: "补进去与上下文相抵，已经拿掉，请你定怎么写" } : v));
+      const ordersNow = pulled.length === 0 ? ordersRaw : { ...ordersRaw, verdicts, issues: ordersRaw.failed ? ordersRaw.issues : orderIssues(verdicts.filter((v) => v.gap !== ORDER_UNANSWERED && !pulledOut(v.asked, pulled)), ordersSent(), docs) };
+      const docNow = [...bansNow.issues, ...ordersNow.issues, ...listsNow.issues, ...addedNow.issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
+      for (const k of flagged) if (addedStill(k, docs)) stillThere.add(k);
       for (const i of docNow) stillThere.add(i.key);
       const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && (!i.judge || i.regress) && !known.has(i.key) && !review.docKeys!.includes(i.key)), nextNo);
       // 修改轮新引入的算式不等（第 58 批，V31 企业催告函：修改轮把违约金基数原额改成 0，回看只核对上一轮报过的几条，没发现）：
@@ -2940,16 +2975,15 @@ async function runReviewStage(
       const fresh = freshFindings.map((f) => `${f.where}：${f.problem}`);
       // 第 76 批 L-3：修改轮改出的相反前提——修改前后两版各跑诉讼请求并用 / 择一规则（D-286），修改后才出现的列为“修改引入冲突”，交律师判断、不改文字
       // 补改之后仍与第一次修改之前的版本比：第一次修改引入、补改没有消掉的冲突还要报
-      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' AND json_extract(payload, '$.patch_up') IS NULL ORDER BY event_id DESC LIMIT 1`, [runId])?.created_at;
       const introduced = fixFrom ? introducedConflicts(ctx.deps, runId, run.matter_id, fixFrom).map(introducedConflictLine) : [];
       // 复核没点名、改稿时却不见了的句子（D-472）：列给律师，不自动加回去
       const lostNow = fixFrom ? lostInFix(ctx.deps, runId, run.matter_id, fixFrom, findings.map((f) => [f.where, f.problem, f.fix].join("\n"))) : [];
       const machineItems: FollowUpItem[] = mustList.filter(isMachineFinding).map((f) => {
         // 这一次没核成的，不能当成已落实
         const key = f.machine_key ?? "";
-        if ((bansNow.failed && key.startsWith("ban-said|")) || (ordersNow.failed && key.startsWith("order-missing|"))) return { no: f.no, verdict: "unknown" as const, note: "AI 服务没有答复，没有核对成" };
+        if ((bansNow.failed && key.startsWith("ban-said|")) || (ordersNow.failed && key.startsWith("order-missing|")) || (listsNow.failed && key === LIST_MISSING)) return { no: f.no, verdict: "unknown" as const, note: "AI 服务没有答复，没有核对成" };
         const open = stillThere.has(key);
-        const said = open && key.startsWith("order-missing|") ? docNow.find((i) => i.key === key) : undefined;
+        const said = open && /^(?:order|list)-missing\|/.test(key) ? docNow.find((i) => i.key === key) : undefined;
         if (said) return { no: f.no, verdict: "open" as const, note: `${said.problem}。${said.fix.split("（在回应")[0]}`.slice(0, 600) };
         return { no: f.no, verdict: open ? ("open" as const) : ("done" as const), note: open ? "系统重新核对：这处不一致还在最新版文件里" : "系统重新核对：最新版文件里已经一致" };
       });
@@ -2969,7 +3003,7 @@ async function runReviewStage(
           ...extra,
         });
         // 回看结论接在《独立复核意见》后面，登记为同名文件的新版本（代号形态，下载时还原）
-        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1, review.dropped, review.misread) + followUpSection(items) + orderSection(ordersNow.verdicts, ordersNow.failed ? (review.orderItems ?? []).length : 0, readOrders(db, run.matter_id).length) + lostSection(lostNow) + introducedConflictSection(introduced), "utf8");
+        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1, review.dropped, review.misread) + followUpSection(items) + orderSection(ordersNow.verdicts, ordersNow.failed ? (review.orderItems ?? []).length : 0, readOrders(db, run.matter_id).length) + (addedNow.unchecked > 0 ? `\n\n## 修改时新写的句子没有核对成\n\n这一轮新写进正文的 ${addedNow.unchecked} 句，AI 服务没有答复，没有单独核过有没有与上下文相抵、对我方有没有害处。请自己看一遍。\n` : "") + lostSection(lostNow) + introducedConflictSection(introduced), "utf8");
         const stored = ctx.deps.blobs.put(buf, run.matter_id);
         db.tx(() =>
           registerArtifact(ctx, run, runId, attemptId, {

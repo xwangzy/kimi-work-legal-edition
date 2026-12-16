@@ -27,6 +27,10 @@ const textOf = (f) => {
   const buf = readFileSync(join(dir, f));
   if (f.endsWith(".docx")) { const b = blocksOfSections(sectionsOfDocx(buf).sections); return [...b.paragraphs.map((p) => p.text), ...(b.rows ?? []).map((r) => r.cells.join("；"))].join("\n"); }
   const z = readZipEntries(buf);
+  const un = (t) => t.replace(/<[^>]*>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+  const shared = [...(z.get("xl/sharedStrings.xml")?.toString("utf8") ?? "").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => un(m[1]));
+  if (shared.length > 0)
+    return [...z.keys()].filter((k) => /worksheets\/sheet/.test(k)).flatMap((k) => [...z.get(k).toString("utf8").matchAll(/<row[\s\S]*?<\/row>/g)].map((r) => [...r[0].matchAll(/<c ([^>]*)>([\s\S]*?)<\/c>/g)].map((c) => (/t="s"/.test(c[1]) ? shared[+un(c[2])] : un(c[2]))).join("；"))).join("\n");
   return [...z.keys()].filter((k) => /worksheets\/sheet/.test(k)).map((k) => z.get(k).toString("utf8").replace(/<\/row>/g, "\n").replace(/<[^>]*>/g, " ")).join("\n");
 };
 const docs = pick(Number(opt("version") ?? 99));
@@ -62,6 +66,23 @@ if (args.includes("--orders")) {
     console.log(`再核：写到 ${again.items.filter((x) => x.met).length}/${again.items.length}，没答 ${again.unanswered}`);
     show(O.orderIssues(again.items, orders, later));
   }
+  process.exit(0);
+}
+// --added=<版本>：那一版（--version）比 <版本> 新写的句子；--lists：律师点名要写进清单的事（D-476）
+if (opt("added")) {
+  const A = await import(join(PLATFORM, "packages/kernel/src/services/added-check.ts"));
+  const was = new Map(pick(Number(opt("added"))).map((d) => [d.filename, d.text.split("\n")]));
+  const added = docs.filter((d) => B.MAIN_OUTBOUND(d.filename) && was.has(d.filename)).flatMap((d) => A.addedSentences(was.get(d.filename), d.text.split("\n")).map((text) => ({ filename: d.filename, text })));
+  console.log(`新写 ${added.length} 句`);
+  const m = A.addedCheckMessages({ added, docs, orders, stance: "用人单位" });
+  if (m) show(A.parseAddedCheck(await ask(m), added, docs));
+  process.exit(0);
+}
+if (args.includes("--lists")) {
+  const asks = O.listOrders(orders);
+  console.log(asks.map((a, i) => `${i + 1}. ${a.asked}`).join("\n"));
+  const m = O.listCheckMessages({ asks, docs });
+  if (m) show(O.parseListCheck(await ask(m), asks, docs));
   process.exit(0);
 }
 const messages = B.banCheckMessages({ bans, docs, materials, orders });

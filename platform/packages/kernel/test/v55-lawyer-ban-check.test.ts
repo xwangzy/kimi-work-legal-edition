@@ -136,3 +136,11 @@ test("答辩书认可给付、清单没先问客户同不同意：必改；问�
   assert.equal(run("公司同意支付未休年休假工资14,406.84元。", "认可支付14,406.84元：是否同意？最晚11月18日答复"), 0);
   assert.equal(run("请求驳回申请人的全部仲裁请求。", "核对原件"), 0);
 });
+
+test("对方要求返还工资扣款、清单没提两成上限：交复核看；正文引“起诉前补正”却没说已经补正：交复核看", () => {
+  const run = (para: string, row: string, claims: string[]) => checkAnswerGaps([word("劳动仲裁答辩书.docx", para), sheet("提交前核对清单.xlsx", [["1", "扣款", row]])], claims).map((x) => [x.key.split("|")[0], x.judge]);
+  assert.deepEqual(run("不同意返还。", "没有书面同意扣款", ["公司应返还从工资中扣除的1,860元医疗费"]), [["deduct-cap", true]]);
+  assert.deepEqual(run("不同意返还。", "当月工资 20% 为1,236.59元，实际扣了1,860元", ["公司应返还从工资中扣除的1,860元医疗费"]), []);
+  assert.deepEqual(run("关于工会程序，司法解释第四十七条规定了起诉前补正的情形。", "x", []), [["union-cure-hint", true]]);
+  assert.deepEqual(run("公司工会已于2026年9月22日出具书面意见，程序在起诉前已经补正。", "x", []), []);
+});

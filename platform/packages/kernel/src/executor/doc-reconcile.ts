@@ -26,7 +26,9 @@ import { runOutlineBasisIssues } from "../services/outline-basis-check.ts";
 import { checkStatuteQuotes } from "../services/statute-quote-check.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
 import { docxParagraphs, heldIn, lostSentences } from "../services/rewrite-check.ts";
-import { BAN_BASIS, latestAmountDocs, MACHINE_BASIS, ORDER_BASIS } from "./amount-reconcile.ts";
+import { type Added, addedSentences } from "../services/added-check.ts";
+import { MAIN_OUTBOUND } from "../services/lawyer-ban-check.ts";
+import { ADDED_BASIS, BAN_BASIS, latestAmountDocs, MACHINE_BASIS, ORDER_BASIS } from "./amount-reconcile.ts";
 
 export interface DocIssue {
   key: string;
@@ -106,7 +108,7 @@ export function docFindings(issues: readonly DocIssue[], startNo: number): Revie
     no: startNo + k,
     where: `《${i.filename || "交付件"}》${i.where}`,
     problem: i.problem,
-    basis: i.judge ? HINT_BASIS : /^ban-(?:said|unchecked)/.test(i.key) ? BAN_BASIS : i.key.startsWith("order-") ? ORDER_BASIS : MACHINE_BASIS,
+    basis: i.judge ? HINT_BASIS : /^ban-(?:said|unchecked)/.test(i.key) ? BAN_BASIS : /^(?:order|list)-/.test(i.key) ? ORDER_BASIS : i.key.startsWith("added-") ? ADDED_BASIS : MACHINE_BASIS,
     fix: i.fix,
     must: i.must,
     level: i.must ? ("must" as const) : ("recheck" as const),
@@ -147,6 +149,21 @@ export interface IntroducedConflict {
  * 修改轮前后的两版逐句比（D-472）：修改前有、最新版找不到、复核意见又没有点名的句子。findingTexts 是各条意见的全文。
  * 出错返回空（不因核对本身的缺陷拦住交付）。
  */
+/** 这一轮修改新写进对外正文的句子（与修改开始之前的最高版本比）。 */
+export function addedInFix(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string, since: string): Added[] {
+  try {
+    const rows = deps.db.all<{ filename: string; storage_uri: string; created_at: string }>(
+      `SELECT filename, storage_uri, created_at FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND kind = 'agent_report' AND lower(filename) LIKE '%.docx' AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
+      [runId, matterId],
+    );
+    const was = new Map(rows.filter((r) => r.created_at < since).map((r) => [r.filename, r.storage_uri]));
+    const now = new Map(rows.map((r) => [r.filename, r.storage_uri]));
+    return [...was].filter(([f, uri]) => MAIN_OUTBOUND(f) && now.get(f) !== uri).flatMap(([filename, uri]) => addedSentences(docxParagraphs(deps.blobs.read(uri)), docxParagraphs(deps.blobs.read(now.get(filename)!))).map((text) => ({ filename, text })));
+  } catch {
+    return [];
+  }
+}
+
 export function lostInFix(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string, since: string, findingTexts: readonly string[]): { filename: string; lost: string[]; total: number }[] {
   try {
     const rows = deps.db.all<{ filename: string; storage_uri: string; created_at: string }>(
