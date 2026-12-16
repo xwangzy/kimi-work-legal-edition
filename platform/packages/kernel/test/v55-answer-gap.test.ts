@@ -28,6 +28,7 @@ test("“此致”并进前一段、证据写在目录表外：必改；单独�
   const good = { ...doc("民事答辩状.docx", "送达情况见证据2。", "此致", "某某人民法院"), ...table } as unknown as AmountDoc;
   assert.deepEqual(keys([bad]), ["closing-glued", "catalog-row-outside"]);
   assert.deepEqual(keys([good]), []);
+  assert.ok(keys([{ ...doc("民事答辩状.docx", "证据8：送达回证；证明目的：答辩期起算日。"), ...table } as unknown as AmountDoc]).includes("catalog-row-outside"), "我方证据写了证明目的，仍是漏在表外");
   // 对原告证据的意见也按“证据1：”起头：不是漏在表外的我方证据
   const theirs = { ...doc("民事答辩状.docx", "证据1：采购合同，真实性、合法性认可，不能证明答辩人逾期。", "此致"), ...table } as unknown as AmountDoc;
   const section = { filename: "代理词.docx", kind: "docx", paragraphs: [{ where: "二、对原告证据的意见 第 1 段", text: "证据3：检测报告，单方委托形成。" }], ...table } as unknown as AmountDoc;

@@ -46,7 +46,7 @@ function draw(box, raw) {
       "div",
       { class: "kpis" },
       noAi ? stat("本月费用", "¥0", "无 AI 额度：不收费") : trial ? stat("本月费用", "¥0", "试用期免费") : unpriced ? stat("本月费用", "¥0", "本月暂不收费（套餐尚未定价）") : stat("本月费用", fmt.cny(d.revenue_cny), personal ? `套餐费 ${fmt.cny(d.seat_fee_cny)} + 加量费 ${fmt.cny(d.boost_fee_cny)}` : d.contract ? "合同年费折到每月，实际按结算单付" : `席位费 ${fmt.cny(d.seat_fee_cny)} + 加量费 ${fmt.cny(d.boost_fee_cny)}`),
-      unpriced ? null : stat(personal ? "套餐费" : "席位费", fmt.cny(d.seat_fee_cny), personal ? "个人版" : `${fmt.int(d.seats)} 席 × ${fmt.cny(d.seat_price_cny)}`),
+      unpriced ? null : stat(personal ? "套餐费" : "席位费", fmt.cny(d.seat_fee_cny), personal ? "个人版" : `${d.contract_days < d.month_days ? `合同内 ${d.contract_days} / ${d.month_days} 天，` : ""}${fmt.int(d.seats)} 席 × ${fmt.cny(d.seat_price_cny)}`),
       stat("加量", d.boost_pct ? `+${d.boost_pct}%` : "无", noAi ? "无 AI 额度：不能加量" : trial ? "试用期加量不收费" : unpriced ? "套餐尚未定价：加量暂不收费" : d.boost_pct ? `加量费 ${fmt.cny(d.boost_fee_cny)}` : "本月没有加量"),
       stat("AI 调用", `${fmt.int(d.requests)} 次`, tokens ? h("span", { title: tokens }, d.contract ? "额度内不另收费" : ["按价目折合 ", fmt.cny(d.value_cny), "，不另收费"]) : "不另收费"),
     ),

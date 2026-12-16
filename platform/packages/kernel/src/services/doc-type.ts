@@ -34,20 +34,26 @@ export const plainOutput = (o: string): string => o.replace(/（[^）]*）/g, ""
 /** 标题行能不能当类型用：短、以文书名收尾（“关于……的质证意见”“民事答辩状”），正文里的一句话不算。 */
 export function typeFromTitle(title: string | null | undefined): string | null {
   const t = (title ?? "").replace(/[\s　*#《》]/g, "").replace(/[（(][^）)]*[）)]$/, "");
-  if (!t || t.length > 40 || /[。；，,;：:]/.test(t)) return null;
+  if (!t || t.length > 40 || /[。；，,;]/.test(t) || /^案由/.test(t)) return null;
   const m = new RegExp(`(?:${DOC_WORD.source})$`).exec(t);
   return m ? t : null;
+}
+
+/** 诉讼与仲裁文书的正文标题：同时出现案名（“甲与乙买卖合同”）、附件提示（“附证据目录”）时，以它为准。 */
+const PLEADING = /(?:答辩(?:状|书|意见)|起诉状|反诉状|上诉状|申请书|异议书|代理(?:词|意见)|质证意见)$/;
+/** 开头几行里哪一行是标题：与文件名写明的文书名一致的优先，其次诉讼文书，再其次写明的文书名。 */
+export function titleOf(lines: readonly string[], filename = ""): string | null {
+  const ts = lines.map(typeFromTitle).filter((t): t is string => t !== null);
+  const own = caseless(filename).match(new RegExp(SURE.source, "g")) ?? [];
+  return ts.find((t) => own.some((w) => t.endsWith(w))) ?? ts.find((t) => PLEADING.test(t)) ?? ts.find((t) => SURE.test(t)) ?? ts[0] ?? null;
 }
 
 /** 材料的类型名：文件名 + 开头几行里的标题（客户常把起诉状存成“扫描件1”）。 */
 export function typedMaterial<T extends { filename: string; content: string }>(m: T): T & TypedDoc {
   if (nameTells(m.filename)) return m;
-  for (const line of m.content.slice(0, 400).split("\n").slice(0, 6)) {
-    const t = typeFromTitle(line);
-    // 文件名有泛词的（“设备买卖合同”），只有标题写明是另一种文书才改认
-    if (t && (SURE.test(t) || !nameHints(m.filename))) return { ...m, docType: t };
-  }
-  return m;
+  const t = titleOf(m.content.slice(0, 400).split("\n").slice(0, 6));
+  // 文件名有泛词的（“设备买卖合同”），只有标题写明是另一种文书才改认
+  return t && (SURE.test(t) || !nameHints(m.filename)) ? { ...m, docType: t } : m;
 }
 
 /** 文件名写着一种文书、Word 自己的标题写着另一种（“对起诉状的回应_终稿”标题是“民事答辩状”）：以标题为准。返回标题。 */
@@ -95,8 +101,9 @@ export function primaryOfRun(db: KernelDb, runId: string | null): string | null 
  * 返回可以交给 docTypeOf 的名字。
  */
 export function docNameOf(db: KernelDb, art: { filename: string; run_id: string | null; matter_id: string }, heads: readonly string[]): string {
-  const title = heads.filter((t) => t.trim()).slice(0, 3).find((t) => typeFromTitle(t)) ?? "";
-  if (nameTells(art.filename)) return titleOverrides(art.filename, title) ? `${typeFromTitle(title)}.docx` : art.filename;
+  const title = titleOf(heads.filter((t) => t.trim()).slice(0, 3), art.filename) ?? "";
+  // 文件名后面常带“_客户汇报版”“_按提纲修改”，里面也有文书名：标题写明了就只看标题
+  if (nameTells(art.filename)) return SURE.test(title) ? `${title}.docx` : art.filename;
   const others = art.run_id
     ? db.all<{ f: string }>(`SELECT DISTINCT filename AS f FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND filename <> ? AND LOWER(filename) LIKE '%.docx' AND ${LIVE_ARTIFACT}`, [art.run_id, art.matter_id, art.filename]).map((x) => ({ filename: x.f, kind: "docx" as const }))
     : [];

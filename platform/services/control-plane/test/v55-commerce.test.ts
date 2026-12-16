@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { err, world, type Team } from "./v55-world.ts";
 import { devStaffOf } from "./staff-fixture.ts";
-import { contractDaysIn, waivedInvoices, addCreditNote, addRefund, cancelContract, contractAtClose, creditLeft, invoiceStale, undoEndEntry, undoStatementEntry, endContract, owedOf, payableOf, previewEnd, refundLeft, undoEnd, contractYearOf, seatPriceOfYear, dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
+import { contractDaysIn, seatFeeOfMonth, waivedInvoices, addCreditNote, addRefund, cancelContract, contractAtClose, creditLeft, invoiceStale, undoEndEntry, undoStatementEntry, endContract, owedOf, payableOf, previewEnd, refundLeft, undoEnd, contractYearOf, seatPriceOfYear, dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
 import { createFirmBilling } from "../src/firm-billing.ts";
 import { ensurePeriod, seatUnits } from "../src/quota.ts";
 import { dayOf, type UsageRow } from "../src/usage-ledger.ts";
@@ -572,4 +572,12 @@ test("重启读回：合同、结算单、返还、调拨都在；去掉本批�
 test("月中起、月中止的月份：席位费按合同内的天数折算，不整月照收", () => {
   const c = { start: "2026-03-11", end: "2026-12-06" };
   assert.deepEqual([contractDaysIn(c, "2026-03"), contractDaysIn(c, "2026-06"), contractDaysIn(c, "2026-12"), contractDaysIn(c, "2027-01").days], [{ days: 21, total: 31 }, { days: 30, total: 30 }, { days: 6, total: 31 }, 0]);
+});
+
+test("月中续签的那个月：两份合同各按自己的天数和单价折算后相加，不少算", () => {
+  const b = { ...emptyBilling(), contracts: [C({ start: "2026-01-01", end: "2026-12-19" }), C({ id: "ctr_2", start: "2026-12-20", end: "2027-12-19" })] };
+  assert.deepEqual(seatFeeOfMonth(b, "2026-12", 10), { fee_cny: 1000, days: 31, total: 31 });
+  assert.deepEqual(seatFeeOfMonth(b, "2027-12", 10), { fee_cny: 612.9, days: 19, total: 31 });
+  b.contracts[1]!.seat_price_year_cny = 2400;
+  assert.equal(seatFeeOfMonth(b, "2026-12", 10).fee_cny, 1387.1);
 });

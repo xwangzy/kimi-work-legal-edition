@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { assignDocTypes, plainOutput, typedMaterial, typedName, typeFromTitle } from "../src/services/doc-type.ts";
+import { assignDocTypes, docNameOf, plainOutput, titleOf, typedMaterial, typedName, typeFromTitle } from "../src/services/doc-type.ts";
 import { checkFilingForm } from "../src/services/filing-form-check.ts";
 import type { AmountDoc } from "../src/services/amount-check.ts";
 
@@ -57,6 +57,12 @@ test("文件名写着另一种文书、Word 自己的标题是答辩状：以标
   assert.equal(one("甲案_终稿.docx", "代理意见"), "甲案_终稿.docx 代理意见");
   // “案由：买卖合同”不是标题
   assert.equal(typeFromTitle("案由：买卖合同"), null);
+  assert.equal(typedName(typedMaterial({ filename: "扫描件1.pdf", content: "附件一：民事起诉状\n原告：甲公司" })), "扫描件1.pdf 附件一：民事起诉状");
+  for (const f of ["民事答辩状_客户汇报版.docx", "民事答辩状_按提纲修改.docx"]) assert.equal(docNameOf(null as never, { filename: f, run_id: null, matter_id: "m" }, ["附证据目录", "民事答辩状"]), "民事答辩状.docx", f);
+  // 标题前后另有一行也像文书名的：取与文件名一致的，其次诉讼文书
+  assert.equal(titleOf(["附证据目录", "民事答辩状"], "民事答辩状.docx"), "民事答辩状");
+  assert.equal(titleOf(["甲公司与乙公司买卖合同", "民事答辩状"], "甲案_终稿.docx"), "民事答辩状");
+  assert.equal(titleOf(["民事答辩状", "提交前核对清单"], "提交前核对清单.docx"), "提交前核对清单");
 });
 
 test("反向对照：同一段文字，文件名叫“民事答辩状”和叫“甲案-终稿”，查出的问题一样", () => {

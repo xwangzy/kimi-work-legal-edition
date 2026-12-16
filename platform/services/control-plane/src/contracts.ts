@@ -317,6 +317,17 @@ export const contractDaysIn = (c: Pick<ContractTerms, "start" | "end">, month: s
   const to = c.end < last ? c.end : last;
   return { days: Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1), total: Number(last.slice(8)) };
 };
+/** 这个自然月的席位费（元）：月中续签、终止的，几份合同各按自己的天数折算后相加；空档的日子不计。 */
+export const seatFeeOfMonth = (b: BillingState | undefined, month: string, seats: number): { fee_cny: number; days: number; total: number } => {
+  let fee = 0;
+  let days = 0;
+  for (const c of b?.contracts ?? []) {
+    const d = contractDaysIn(c, month);
+    fee += (seatPriceOfYear(c, contractYearOf(c, month)) / 12) * seats * (d.days / d.total);
+    days += d.days;
+  }
+  return { fee_cny: r2(fee), days, total: Number(lastDayOfMonth(month).slice(8)) };
+};
 /** 某个自然月落在合同的第几年（从 0 起；按月末那天算，到期当月按到期日算）。 */
 export const contractYearOf = (c: ContractTerms, month: string): number => {
   const day = ((e) => (e < c.end ? e : c.end))(lastDayOfMonth(month));
