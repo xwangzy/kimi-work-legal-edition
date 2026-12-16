@@ -52,7 +52,8 @@ test("独立复核：函件与汇报有各自的复核清单", () => {
 
 test("独立复核覆盖面：律师函按函件；补上代理词、质证意见、保全与执行申请、制度审查、劳动应对方案、尽调报告、进展汇报", () => {
   assert.equal(REVIEW_KIND_OF_SKILL["demand-letter"], "letter");
-  for (const s of ["agency-statement", "cross-exam-opinion", "preservation-application", "enforcement-application"]) assert.equal(REVIEW_KIND_OF_SKILL[s], "pleading", s);
+  for (const s of ["agency-statement", "preservation-application", "enforcement-application"]) assert.equal(REVIEW_KIND_OF_SKILL[s], "pleading", s);
+  assert.equal(REVIEW_KIND_OF_SKILL["cross-exam-opinion"], "exam");
   for (const s of ["policy-review", "labor-dispute", "due-diligence"]) assert.equal(REVIEW_KIND_OF_SKILL[s], "opinion", s);
   assert.equal(REVIEW_KIND_OF_SKILL["case-report"], "report");
   // 原有的不变

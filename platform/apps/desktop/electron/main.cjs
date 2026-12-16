@@ -777,6 +777,7 @@ async function startKernel() {
     if (msg && (msg.type === "run.updated" || msg.type === "run.settled" || msg.type === "kernel.event")) {
       for (const win of appWindows()) win.webContents.send("kwl:event", msg);
       notifyWaiting(msg);
+      if (msg.type === "run.updated" || msg.type === "run.settled") keepAwakeForRuns();
     }
     // 第 78 批：专业数据库连接状态变了（只转发数据源，界面据此重读状态；原先不在白名单里，连上后卡片一直停在“等待授权”），
     // 第 77 批检索任务状态变了（只转发事项、任务编号与状态；原先同样不在白名单里，检索任务列表不会自己刷新）
@@ -1176,6 +1177,31 @@ app.on("web-contents-created", (_e, contents) => {
 ipcMain.handle("kwl:update-status", (e) => (fromAppMainFrame(e) ? { enabled: Boolean(updateState.handle && updateState.handle.enabled), ...updateState.last } : null));
 /** 进行中的任务状态（与内核 liveAgentRunOf 同口径）：有这类任务时不安装更新（复核 B4-B17 主进程一侧）。 */
 const LIVE_RUN_STATUSES = new Set(["created", "validating", "queued", "running", "waiting_input", "waiting_approval", "waiting_device", "budget_paused", "recovering", "reconciling"]);
+/**
+ * 任务在跑时不让系统因为没人操作而休眠（V55 真实任务：电脑睡着 25 分钟，任务停在原地，醒来才接着做）。
+ * 只挡空闲休眠，不挡合盖、不挡关屏；在等律师回答、没有任务在跑时立即放开。内核没有应答时保持现状，下一次状态变化再核。
+ */
+const WORKING_RUN_STATUSES = new Set(["created", "validating", "queued", "running", "recovering", "reconciling"]);
+let awakeId = null;
+let awakeTimer = null;
+/** 状态广播可能连着来好几条：合并到 1 秒后核一次。 */
+function keepAwakeForRuns() {
+  awakeTimer ??= setTimeout(() => {
+    awakeTimer = null;
+    void syncAwake();
+  }, 1000);
+}
+async function syncAwake() {
+  const { powerSaveBlocker } = require("electron");
+  const recent = await kernelCall("runs.list_recent", { limit: 20 });
+  if (!recent || !Array.isArray(recent.runs)) return;
+  const busy = !appExiting && recent.runs.some((r) => WORKING_RUN_STATUSES.has(r.status));
+  if (busy && awakeId === null) awakeId = powerSaveBlocker.start("prevent-app-suspension");
+  else if (!busy && awakeId !== null) {
+    powerSaveBlocker.stop(awakeId);
+    awakeId = null;
+  }
+}
 ipcMain.handle("kwl:update-install", async (e) => {
   if (!fromAppMainFrame(e) || !updateState.handle || !updateState.handle.enabled || updateState.last.state !== "ready") return { ok: false };
   // 界面在有任务时不显示重启按钮；主进程再核一次（界面状态可能过时）——有进行中的任务即不安装，退出时再自动安装

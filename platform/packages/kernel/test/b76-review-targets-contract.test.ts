@@ -50,3 +50,21 @@ test("复核与回看遇上游暂时性故障（502、流中断、连接失败�
   assert.deepEqual([1, 2].map((n) => reviewRetryWait("bad request", n, 15_000)), [15_000, null]);
   assert.equal(reviewRetryWait("回看超过时限没有完成", 1, 15_000), 15_000, "超时类沿用原规则（复核主调用超时另由调用方不重试）");
 });
+
+test("V55 m07：方法里的主交付物写作“民事答辩状（草稿）.docx”，成果叫“民事答辩状.docx”——仍认作主文书，排在先生成的管辖权异议申请书之前", async () => {
+  const { matter } = await tk.inv("matters.create", { title: "主文书", stance: "被告", consent_status: "agreed" });
+  const live = liveTaskIdentity(tk, matter.matter_id, "rt");
+  let n = 0;
+  const put = (filename: string, at: string) => {
+    const b = tk.kernel.blobs.put(createDocx(filename, [{ heading: "一", paragraphs: [`《${filename}》正文`] }], { mark: false }));
+    tk.kernel.db.run(
+      `INSERT INTO artifact_versions (artifact_version_id, tenant_id, matter_id, run_id, kind, audience, version, filename, sha256, storage_uri, status, created_by, created_at) VALUES (?, ?, ?, ?, 'agent_report', 'internal', ?, ?, ?, ?, 'draft', ?, ?)`,
+      [`artv_${filename}`, live.tid, matter.matter_id, live.rid, (n += 1), filename, b.sha256, b.storage_uri, live.uid, at],
+    );
+  };
+  put("管辖权异议申请书.docx", "2026-12-16T00:00:01.000Z");
+  put("民事答辩状.docx", "2026-12-16T00:00:02.000Z");
+  const r = reviewTargets({ db: tk.kernel.db, blobs: tk.kernel.blobs }, live.rid, matter.matter_id, "pleading", "民事答辩状（草稿）.docx")!;
+  assert.equal(r.title, "民事答辩状");
+  assert.equal(r.docs[0]!.filename, "民事答辩状.docx");
+});

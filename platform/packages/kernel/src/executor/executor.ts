@@ -2202,7 +2202,8 @@ export function reviewTargets(deps: Pick<ExecutorDeps, "db" | "blobs">, runId: s
   const pages = [...latestPage.values()];
   if (picked.length === 0 && tables.length === 0) return null;
   // 主次：方法定的主交付物 → 正文（以表格为主的方法表格在前）→ 附件；同一档按生成先后
-  const stem = (primary ?? "").replace(/\.(docx|xlsx)$/i, "").replace(/[《》]/g, "").trim();
+  // 方法前言里的名字带“（草稿）”，成果文件名不带（V55 m07：答辩状从没认成主文书，复核意见挂在先生成的《管辖权异议申请书》名下）
+  const stem = (primary ?? "").replace(/\.(docx|xlsx)$/i, "").replace(/（[^）]*）$/, "").replace(/[《》]/g, "").trim();
   const rank = (filename: string, isTable: boolean): number => {
     if (stem && filename.includes(stem)) return 0;
     if (ATTACHMENT_NAME.test(filename.replace(/\.(docx|xlsx)$/i, ""))) return 3;

@@ -1,7 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
@@ -143,4 +143,25 @@ test("第四轮 m07：修改轮补进去的段落换了称谓、把同一串日�
   assert.equal(t.length, 1);
   assert.match(t[0]!.problem, /2025年11月3日、2025年11月20日、17天/);
   assert.deepEqual(checkTwiceTold([ans(told, "3号机已于2025年11月3日验收合格，合同第5.4条约定原纸不合格造成的故障不属于质保范围；2025年11月20日的卡纸正是原纸含水率超标所致，减价请求没有事实与合同依据，应予驳回。")]), []);
+});
+
+test("第四轮 m13 复评：文件本身与所载内容不分、替对方写出很短的间隔、引出对方没交的不利原话、报告自限声明没用上；写对了的不报", () => {
+  const list = "证据4：检测报告载明“本报告仅对委托方提供的样品及现场条件负责”。\n证据6：截图内容为2026-05-08“老板说3号机还是不稳定”。";
+  const k = (...g: { heading: string; paragraphs: string[] }[]) => checkCrossExam([doc(g)], [list]).map((i) => i.key.split("|")[0]);
+  const paper = (truth: string) => ({ heading: "证据5《委托加工合同》、加工费发票及付款凭证", paragraphs: [truth] });
+  assert.deepEqual(k(paper("真实性：对原告实际履行外协加工并形成损失的真实性不予认可。")), ["xexam-blanket"]);
+  assert.deepEqual(k(paper("真实性：对合同、发票的形式真实性无异议，对实际履行及损失不予认可。")), []);
+  assert.deepEqual(k(paper("真实性：不予认可。合同上的印章与公司名称不一致，且为复印件。")), [], "写明了具体疑点的不报");
+  const chat = (t: string) => ({ heading: "证据6《微信聊天记录截图》", paragraphs: ["真实性：对截图所列对话不持异议。", t] });
+  assert.deepEqual(k(chat("证明目的：2026年5月8日一条为笼统转述。对方首次反映距2025年11月3日验收17日，只能证明售后沟通。")), ["xexam-early"]);
+  assert.deepEqual(k(chat("证明目的：2026年5月8日一条为笼统转述。减价要求距验收254日才首次提出，其间照常付款。")), []);
+  assert.deepEqual(k(chat("证明目的：2026年5月8日“老板说3号机还是不稳定”为笼统转述；“等彻底弄好再付尾款”应一并审查。")), ["xexam-leak"]);
+  assert.deepEqual(k(chat("证明目的：2026年5月8日“老板说3号机还是不稳定”为笼统转述；对方同期说过“年底资金紧”。")), [], "对我方有利的引语可以引");
+  const rep = (t: string) => ({ heading: "证据4《检测报告》", paragraphs: ["真实性：对形式真实性无异议，对检测结论不予认可。", t] });
+  assert.deepEqual(k(rep("证明目的：检测仅40分钟，不能证明不符合约定。")), ["xexam-selflimit"]);
+  assert.deepEqual(k(rep("证明目的：报告载明“仅对委托方提供的样品及现场条件负责”，不能推及整机。")), []);
+  const ans = (t: string): AmountDoc => ({ filename: "民事答辩状.docx", kind: "docx", ...blocksOfSections([{ heading: "三、检测", paragraphs: [t] }]) });
+  assert.equal(checkSelfLimit([ans("原告的单方检测结论不能证明3号机不符合约定。")], [list]).length, 1);
+  assert.equal(checkSelfLimit([ans("原告的检测报告仅对委托方提供的样品负责，不能证明3号机不符合约定。")], [list]).length, 0);
+  assert.equal(checkSelfLimit([ans("原告的单方检测结论不能证明3号机不符合约定。")], ["没有检测报告"]).length, 0);
 });

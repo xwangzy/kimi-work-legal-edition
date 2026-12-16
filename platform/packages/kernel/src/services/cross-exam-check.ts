@@ -32,6 +32,13 @@ const DOUBT = /存有疑点|存在疑点|真实性存疑/;
 /** 替对方说话：对方的函件可能是它第一次书面提异议，正文却写“不能认定为首次异议”“此前早已多次提出”。 */
 const FOR_THEM = /(?:不能|不宜|不应|不得|并非|不是)[^。；，]{0,10}首次[^。；，]{0,8}异议|此前[^。；]{0,12}(?:已经?|早已)[^。；]{0,10}(?:多次)?(?:报修|提出[^。；]{0,4}异议|反映)/;
 
+/** 文件类证据：真实性要分文件本身与所载内容。 */
+const PAPER = /合同|协议|发票|凭证|回单|函|签收|通知书/;
+const FORM_STANCE = /形式(?:上的?)?(?:的)?真实|本身[^。；]{0,20}(?:无异议|不持异议|没有异议|予以认可|真实性)|(?:签章|印章|签字|签名|页码|编号|日期)[^。；]{0,16}(?:不一致|不符|缺失|存疑|无法辨认|不同)|复印件|(?:无异议|不持异议)/;
+/** 聊天里对我方不利的话：对方催修、拒付、抱怨，或我方承认没修好、缺货。 */
+const ADVERSE = /不稳定|没(?:有)?(?:修|弄|搞)?好|(?:修|弄|搞)好(?:了)?再|再付|又(?:坏|卡|停)|老(?:是|卡)|不行|缺货|没货|退(?:货|钱)|赔|耽误|停产/;
+const SELF_LIMIT = /(?:仅|只)对[^。；\n]{0,40}负责|(?:仅|只)(?:反映|代表|适用于)[^。；\n]{0,40}(?:样品|送检|现场|当时|当日)[^。；\n]{0,10}/;
+
 const isoDate = (t: string): string[] => [...t.matchAll(/(\d{4})\s*(?:年|-|\/|\.)\s*(\d{1,2})\s*(?:月|-|\/|\.)\s*(\d{1,2})/g)].map((m) => `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}`);
 
 /** 对方证据摘录里逐条引出的聊天：日期加引号里的话。 */
@@ -81,7 +88,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
           where: g.where,
           text: name(g.head),
           problem: `“${name(g.head)}”这一组没有提对方是什么时候才书面提出异议的。质量争议里，验收到首次书面异议隔了多久，是这类函件最直接的破绽。`,
-          fix: "从材料里取三个日期：验收日、对方首次反映问题的日期（微信、电话也算）、首次书面提出异议或减价要求的日期，把后两个距验收各多久如实写出来。确属迟延的，据此主张对方迟延提出异议（约定了检验期、异议期的按约定；看不到约定的按合理期限，民法典第六百二十一条取原文核验后再引）。对方此前用微信等及时反映过的，不主张异议迟延，改写可以成立的一面：减价、更换要求是在验收后多久、历次维修修复之后才提出的，中间对方照常付款或承诺付款。看不到合同全文不是不写的理由。",
+          fix: "从材料里取三个日期：验收日、对方首次反映问题的日期（微信、电话也算）、首次书面提出异议或减价要求的日期。确属迟延的，写出相隔多久，主张对方迟延提出异议（约定了检验期、异议期的按约定；看不到约定的按合理期限，民法典第六百二十一条取原文核验后再引）。对方此前很快就用微信等反映过的，正文不写那个短的间隔（等于替对方证明它提得及时，写进“提交前核对”），改写可以成立的一面并落到结论：减价、更换要求是在验收后多久才第一次提出的，其间对方照常付款或承诺付款，没有提过减价。看不到合同全文不是不写的理由。",
           must: true,
           judge: true,
         });
@@ -113,7 +120,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         "xexam-stance",
         noStance[0]!,
         `${noStance.map((g) => /^证据\s*[\d一二三四五六七八九十]+/.exec(g.head)?.[0] ?? name(g.head)).join("、")}的真实性一段只写了疑点和“应当核对”，没有说认不认。质证首先要表态，法庭才好记入笔录。`,
-        "每一组第一句就表态：“真实性不予认可”或“对真实性无异议”“对形式真实性无异议，对所载内容不予认可”，随后写理由；对方单方形成、来源或拍摄对象无法辨认的，写不予认可。表态与律师在争点页的决定一致。",
+        "每一组第一句就表态，分清文件本身与所载内容：文件本身没有具体疑点的（函件、合同、发票、付款凭证、报告），写“对形式真实性无异议，对所载内容不予认可”；来源、拍摄对象无法辨认，或签章、页码、日期对不上的，写“真实性不予认可”并写明疑点；我方也留存的写“无异议”。表态与律师在争点页的决定一致。",
       );
     const chat = groups.find((g) => /聊天|微信|短信/.test(g.head));
     const unanswered = chat ? quotedChats(theirEvidence).filter((c) => !isoDate(chat.text).includes(c.date) && !c.quotes.some((q) => chat.text.includes(q.slice(0, 8)))) : [];
@@ -125,6 +132,48 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         "逐条回应：这句话说的是哪一次、当时是什么原因、之后怎么处理的，它能证明什么、证明不了什么；同一天我方留存的完整记录里还有对我方不利的话（例如对方说修好再付款、我方说过低于约定的数值）的，正文不引，写进“提交前核对”请律师决定。",
       );
 
+    const theirs = theirEvidence.join("\n");
+    const squash = (t: string): string => t.replace(/[\s，。；：、！？,.;:!?]/g, "");
+    for (const g of groups) {
+      const truth = g.text.split("\n").find((t) => /^真实性/.test(t)) ?? "";
+      // 把“要证明的事实”当成“文件真不真”来否认：函件、合同、发票本身认不认，一句没说
+      if (PAPER.test(g.head) && !/检测|鉴定|照片|聊天|微信/.test(g.head) && /不予?认可|不认可/.test(truth) && !FORM_STANCE.test(truth))
+        hint(
+          "xexam-blanket",
+          g,
+          `“${name(g.head)}”的真实性一段笼统写了不予认可，没有说文件本身认不认。把“所载内容不属实”写成“文件不真实”，对方拿出原件或签收记录就能当庭反驳，还会连带影响其他几组意见的可信度。`,
+          "分两层写：文件本身（签章、发票、付款回单、邮寄签收）没有具体疑点的，写“对形式真实性无异议”；再写“对所载的某某内容不予认可”，理由放在证明目的里讲一次，真实性一段不重复。我方有没有收到这份函件，以材料为准，材料没写的列进“提交前核对”，正文不写否认收到。后面还要用这份文件的日期说理的，更不能否认文件本身。",
+        );
+      const early = g.text.split(/(?<=[。；])/).find((t) => {
+        const m = /距[^。；]{0,20}验收[^。；]{0,10}?(\d{1,2})\s*[日天]/.exec(t);
+        return m !== null && Number(m[1]) <= 30 && !/(?:超过|已过|超出|逾期|之后|迟延)/.test(t.slice(m.index, m.index + 40));
+      });
+      if (early)
+        hint(
+          "xexam-early",
+          g,
+          `“${early.trim().slice(0, 60)}”写出了对方在验收后很短时间内就反映过问题，等于替对方证明它提得及时。`,
+          "正文删去这个间隔（事实本身是对方自己的举证事项），写进“提交前核对”提醒律师对方会这样主张；正文只写首次要求减价、更换距验收多久，以及其间对方照常付款。",
+        );
+      const leak = theirs && /聊天|微信|短信/.test(g.head) ? [...g.text.matchAll(/“([^”]{5,60})”/g)].map((m) => m[1]!).filter((q) => ADVERSE.test(q) && !squash(theirs).includes(squash(q).slice(0, 8))) : [];
+      if (leak.length > 0)
+        hint(
+          "xexam-leak",
+          g,
+          `正文引了对方没有提交的话：${leak.slice(0, 3).map((q) => `“${q}”`).join("、")}。对方的摘录里没有这几句，又对我方不利，等于我方主动递上去。`,
+          "从正文删去，写进“提交前核对”，注明日期与原话，提醒律师：提交完整聊天记录时会同时带出这几句。对方摘录里有的那几句照常正面回应。",
+        );
+    }
+    const limit = theirs.split(/(?<=[。；\n])/).find((t) => SELF_LIMIT.test(t));
+    const report = groups.find((g) => /检测|鉴定|评估|审计/.test(g.head));
+    if (limit && report && !SELF_LIMIT.test(report.text))
+      hint(
+        "xexam-selflimit",
+        report,
+        `对方的报告自己写了“${SELF_LIMIT.exec(limit)![0].slice(0, 50)}”，正文没有用上。`,
+        "在证明目的里引出这句原话：报告自己把结论限定在送检的样品和当时的现场条件，不能推及整台设备的交付质量或其他时段。",
+      );
+
     const again = groups.filter((g) => RESERVE.test(g.text));
     if (lead.some((t) => RESERVE.test(t)) && again.length >= 3)
       out.push({
@@ -133,7 +182,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         where: again[0]!.where,
         text: again.map((g) => name(g.head)).join("；").slice(0, 80),
         problem: `开头已经统一保留了核对原件的权利，又在 ${again.length} 组证据里各写了一遍（${again.map((g) => /^证据\s*[\d一二三四五六七八九十]+/.exec(g.head)?.[0] ?? "").join("、")}），每组的表态都被冲淡。`,
-        fix: "保留语只留开头那一句。各组直接表态：我方留存了同一文件、能比对的写“真实性无异议”；对方单方形成、有具体疑点的写“真实性不予认可”并写出疑点；只有影响结论的那一组才点明原件缺什么。",
+        fix: "保留语只留开头那一句。各组直接表态：我方留存了同一文件、能比对的写“真实性无异议”；对方单方形成的函件、合同、发票、报告，文件本身没有具体疑点的写“对形式真实性无异议，对所载内容不予认可”，不要因为删了保留语就改成一概不予认可；文件本身有具体疑点的才写“真实性不予认可”并写出疑点；只有影响结论的那一组才点明原件缺什么。",
         must: true,
           judge: true,
       });
@@ -297,6 +346,28 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
   return out;
 }
 
+/** 答辩状、代理词驳对方的检测报告，却没用报告自己写的限定（V55 m07：“仅对委托方提供的样品及现场条件负责”全套文件都没提）。 */
+export function checkSelfLimit(docs: readonly AmountDoc[], theirEvidence: readonly string[]): CrossIssue[] {
+  const limit = theirEvidence.join("\n").split(/(?<=[。；\n])/).find((t) => SELF_LIMIT.test(t));
+  if (!limit) return [];
+  return docs.flatMap((d) => {
+    if (d.kind !== "docx" || !PLEADING.test(d.filename)) return [];
+    const ps = d.paragraphs ?? [];
+    const at = ps.find((p) => /检测|鉴定/.test(p.text) && /不能(?:成立|证明|作为|单独)|不予?认可|不足以/.test(p.text));
+    if (!at || ps.some((p) => SELF_LIMIT.test(p.text))) return [];
+    return [{
+      key: `self-limit|${d.filename}`,
+      filename: d.filename,
+      where: at.where,
+      text: at.text.trim().slice(0, 80),
+      problem: `正文在驳对方的检测报告，却没有用上报告自己写的限定：“${SELF_LIMIT.exec(limit)![0].slice(0, 50)}”。`,
+      fix: "确认是对方提交的报告后，在驳检测结论的那一段引出原句：结论只及于送检的样品和当时的现场条件，不能推及整台设备的交付质量或其他时段；采用的标准不是双方约定标准的，一并点明。",
+      must: true,
+      judge: true,
+    }];
+  });
+}
+
 const NAME_PAIRS: readonly (readonly [string, RegExp])[] = [
   ["被答辩人", /(?<![一二原]审|反诉|本诉)(?:原告|(?<!被)申请人)(?!(?:的)?证据\d)/],
   ["答辩人", /(?<![一二原]审|反诉|本诉)(?:被告|被申请人)/],
@@ -371,8 +442,8 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
     const b = (JSON.parse(r.p) as { body: { type?: string; text?: string } }).body;
     return b.type === "opponent" && b.text ? [b.text] : [];
   });
-  // 对方的证据清单与摘录：只在出了质证意见时才读
-  const theirEvidence = docs.some((d) => /质证意见/.test(d.filename))
+  // 对方的证据清单与摘录：只在出了质证意见、答辩状、代理词时才读
+  const theirEvidence = docs.some((d) => /质证意见/.test(d.filename) || PLEADING.test(d.filename))
     ? deps.db
         .all<{ content: string }>(
           `SELECT pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
@@ -382,5 +453,5 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         )
         .map((r) => r.content)
     : [];
-  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
+  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
 }
