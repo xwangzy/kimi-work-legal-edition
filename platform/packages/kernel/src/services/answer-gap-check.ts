@@ -113,6 +113,16 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     const p = cellsOf(d).find((x) => /(?<![原规法守准细通总分否])则[。；]|(?:并且|以及|或者|因为|由于|如果)[。；]/.test(x.text));
     if (p) push("half-sentence", d, p, "这里有半句话（停在“则”“以及”“因为”这类词上），多半是改稿时删词删断的。", "把这句话补完整，或者整句删掉；补的内容只用材料里有的。", false);
   }
+  // 第十一张独立出题的新案（D-480）：前面不认对方主张的解除日，后面同意重开证明时却把它写成解除日期
+  for (const d of answers) {
+    const ps = d.paragraphs ?? [];
+    const day = String.raw`(?:\d{4}年)?(\d{1,2})月(\d{1,2})日`;
+    const of = (re: RegExp): { p: (typeof ps)[number]; on: string }[] => ps.flatMap((p) => [...p.text.matchAll(re)].filter((m) => !/(?:申请人|原告|对方)(?:所)?(?:主张|称|认为)[^，。；]{0,12}$|不(?:予)?认可[^，。；]{0,20}$/.test(p.text.slice(0, m.index))).map((m) => ({ p, on: `${Number(m[1])}月${Number(m[2])}日` })));
+    const ours = [...of(new RegExp(`(?:答辩人|被申请人|公司)主张的(?:解除日(?:期)?(?:为|是))?${day}`, "g")), ...of(new RegExp(`最后工作日(?:为|是)${day}`, "g"))];
+    const cert = [...of(new RegExp(`${day}(?:的|这一)?(?:解除|终止)(?:日期|日|时间)`, "g")), ...of(new RegExp(`(?:解除|终止)(?:日期|日|时间)(?:为|是|写为|记载为|写明为)${day}`, "g"))];
+    const bad = ours.length > 0 ? cert.find((c) => !ours.some((o) => o.on === c.on)) : undefined;
+    if (bad && /证明|载明|写明|记载|出具/.test(bad.p.text)) push("end-date-clash", d, bad.p, `同一份文书里解除日说了两个：前面我方说的是${ours[0]!.on}，这里写成${bad.on}。如果对方争的正是哪一天解除、因什么解除，这一处等于替对方认了。`, `照律师亲手写的那个日期统一；律师没写过的，证明只写“按实际解除日期记载”，不写具体哪天，并在答复里请律师定。核对清单里起草证明的那一条一并改。`, false);
+  }
   // 对方要求返还从工资里扣的钱：扣款有每月两成的上限，清单不提等于律师开庭才知道
   const deducted = theirClaims.some((c) => /返还[^。；]{0,30}(?:扣|罚款|垫付)|(?:工资|薪)[^。；]{0,12}(?:扣除|扣款|扣发|扣了)/.test(c));
   if (deducted && lists.length > 0 && !lists.some((d) => cellsOf(d).some((c) => /20\s*[%％]|百分之二十|两成|最低工资/.test(c.text) && /扣/.test(c.text))))

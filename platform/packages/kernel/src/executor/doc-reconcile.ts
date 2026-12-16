@@ -25,7 +25,7 @@ import type { ReviewFinding } from "../services/independent-review.ts";
 import { runOutlineBasisIssues } from "../services/outline-basis-check.ts";
 import { checkStatuteQuotes } from "../services/statute-quote-check.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
-import { docxParagraphs, heldIn, lostSentences } from "../services/rewrite-check.ts";
+import { type ChangedFigure, changedFigures, docxParagraphs, heldIn, lostSentences } from "../services/rewrite-check.ts";
 import { type Added, addedSentences } from "../services/added-check.ts";
 import { MAIN_OUTBOUND } from "../services/lawyer-ban-check.ts";
 import { ADDED_BASIS, BAN_BASIS, EXHIBIT_BASIS, latestAmountDocs, MACHINE_BASIS, ORDER_BASIS } from "./amount-reconcile.ts";
@@ -159,6 +159,21 @@ export function addedInFix(deps: { db: KernelDb; blobs: BlobStore }, runId: stri
     const was = new Map(rows.filter((r) => r.created_at < since).map((r) => [r.filename, r.storage_uri]));
     const now = new Map(rows.map((r) => [r.filename, r.storage_uri]));
     return [...was].filter(([f, uri]) => MAIN_OUTBOUND(f) && now.get(f) !== uri).flatMap(([filename, uri]) => addedSentences(docxParagraphs(deps.blobs.read(uri)), docxParagraphs(deps.blobs.read(now.get(filename)!))).map((text) => ({ filename, text })));
+  } catch {
+    return [];
+  }
+}
+
+/** 这一轮修改把对外正文里的哪些日期、金额换成了别的（与修改开始之前的最高版本比）。 */
+export function changedInFix(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string, since: string): { filename: string; changed: ChangedFigure[] }[] {
+  try {
+    const rows = deps.db.all<{ filename: string; storage_uri: string; created_at: string }>(
+      `SELECT filename, storage_uri, created_at FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND kind = 'agent_report' AND lower(filename) LIKE '%.docx' AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
+      [runId, matterId],
+    );
+    const was = new Map(rows.filter((r) => r.created_at < since).map((r) => [r.filename, r.storage_uri]));
+    const now = new Map(rows.map((r) => [r.filename, r.storage_uri]));
+    return [...was].filter(([f, uri]) => MAIN_OUTBOUND(f) && now.get(f) !== uri).map(([filename, uri]) => ({ filename, changed: changedFigures(docxParagraphs(deps.blobs.read(uri)), docxParagraphs(deps.blobs.read(now.get(filename)!))) })).filter((x) => x.changed.length > 0);
   } catch {
     return [];
   }

@@ -82,5 +82,9 @@ export function parseAddedCheck(text: string, added: readonly Added[], docs: rea
   return out;
 }
 
+/** 复核点名要删的原话里就有律师的这条交代：一轮叫删、下一轮叫补只会来回改（第十、十一张新案各出现一次）。 */
+export const toldToDrop = (asked: string, findings: readonly { problem: string; fix: string; must: boolean }[]): boolean =>
+  findings.some((f) => f.must && /删(?:除|掉|去)|去掉|撤回/.test(f.fix) && [...f.problem.matchAll(/“([^”]{6,200})”/g)].some((m) => heldIn(asked, m[1]!) >= 0.6));
+
 /** 律师的这条交代，是不是刚因为与上下文相抵被拿掉的那一句。 */
 export const pulledOut = (asked: string, keys: readonly string[]): boolean => keys.some((k) => heldIn(asked, k.slice("added-bad|".length)) >= 0.5 || heldIn(k.slice("added-bad|".length), asked) >= 0.6);

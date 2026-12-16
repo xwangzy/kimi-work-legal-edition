@@ -24,7 +24,7 @@ export interface LawyerBan {
 }
 
 const BAN =
-  /不(?:要|得|能|应|主动)?写|不要?主动|不评价|不加形容|只(?:陈述|写到|写|说|认到|讲)(?!明)|仅(?:陈述|写|说)(?!明)|(?:放到|放在|列进|写进|留在)[^，。；]{0,8}(?:提示|清单)|不要(?:说|提|断言|引用|替|拿|展开|评价|主张|重复|否认)|(?:再|后)质证|不得[^，。；]{0,10}(?:引用|提到|出现)|(?:正文|答辩书|文书|这里)[^，。；]{0,6}不提|不引(?!起|发|致)|不(?:再)?(?:主张|展开)|(?:正文|答辩书)里?不争|不说|不(?:就|对)[^，。；]{0,30}(?:表态|认可)|不(?:予)?表态|不作[^，。；]{0,8}(?:表述|表态|否认|断言|认可)|不进(?:正文|答辩|文书|对外)|不(?:引用|作证据)|另行提示|单独(?:列|提示|告诉)|核(?:实|对)[^，。；]{0,12}(?:再定|之前|前(?:不|先))|(?:仍|还|尚)在核(?:对|实|查)|只供[^，。；]{0,8}(?:研究|参考|内部)/;
+  /不(?:要|得|能|应|主动)?写|不要?主动|不评价|不加形容|只(?:陈述|写到|写|说|认到|讲)(?!明)|仅(?:陈述|写|说)(?!明)|(?:放到|放在|列进|写进|留在)[^，。；]{0,8}(?:提示|清单)|不要(?:说|提|断言|引用|替|拿|展开|评价|主张|重复|否认)|(?:再|后)质证|不得[^，。；]{0,10}(?:引用|提到|出现)|(?:正文|答辩书|文书|这里)[^，。；]{0,6}不提|不引(?!起|发|致)|不(?:再)?(?:主张|展开)|(?:正文|答辩书)里?不争|不说|不(?:就|对)[^，。；]{0,30}(?:表态|认可)|不(?:予)?表态|不作[^，。；]{0,8}(?:表述|表态|否认|断言|认可)|不进(?:正文|答辩|文书|对外)|不(?:引用|作证据)|另行提示|单独(?:列|提示|告诉)|核(?:实|对)[^，。；]{0,12}(?:再定|之前|前(?:不|先))|(?:仍|还|尚)在核(?:对|实|查)|只供[^，。；]{0,8}(?:研究|参考|内部)|不确认也不否认|质证时/;
 
 /** 从律师写的范围、理由、本案指示里取出“不写”的那几句。 */
 export function bansIn(rows: readonly { at: string | null; text: string }[]): LawyerBan[] {
@@ -224,6 +224,38 @@ export function downgradeAgainstOrders(findings: readonly ReviewFinding[], order
     const hits = quotes.map((q) => figures(q).find((n) => told.includes(n)));
     if (quotes.length === 0 || hits.some((h) => !h) || quotes.some((q) => /[×xX*＊]|赔偿金(?:应)?(?:为|是|计)/.test(q))) return f;
     return { ...f, must: false, level: "should" as const, problem: `${label}${f.problem}`, fix: `${f.fix}（${[...new Set(hits)].slice(0, 3).map((h) => `“${h}”`).join("、")}是律师在争点页点名让写的数：系统不按这条删，由律师决定）` };
+  });
+}
+
+/** 一段话里的日期（归到月日）、金额、个月数。 */
+export function keyFigures(text: string): string[] {
+  const t = text.replace(/(\d)[,，](?=\d{3})/g, "$1");
+  const out = [
+    ...[...t.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => `${Number(m[1])}月${Number(m[2])}日`),
+    ...[...t.matchAll(/(?<![\d.])(\d{2,}(?:\.\d+)?)\s*元/g)].map((m) => `${Number(m[1])}元`),
+    ...[...t.matchAll(/(?<![\d.])(\d{1,2}(?:\.\d+)?)\s*个月/g)].map((m) => `${Number(m[1])}个月`),
+  ];
+  return [...new Set(out)];
+}
+const SWAP_TO = /(?:改为|改成|改作|更正为|调整为|统一为|替换为|改写为)[^。；]{0,60}/g;
+
+/**
+ * 复核要把一个日期或金额换成另一个，被换掉的那个却是律师亲手写的（V55，D-480）：不自动执行，请律师定。
+ * 第十一张独立出题的新案：律师写“公司主张解除日是9月2日”，论点页里产品自己写的一长段夹着“实际解除日期按8月24日记载”，确认提纲时一起点了；
+ * 复核拿后者当依据，把三版都写对的 9 月 2 日列为“必须改”，改成了对方主张的那一天，回看还判“已落实”。
+ * 依据是材料原文的照改（律师也会记错，材料说了算由复核举证）；依据是论点、提纲，或没有举出材料的，以律师写的为准。
+ */
+export function downgradeFigureSwap(findings: readonly ReviewFinding[], orders: readonly { at: string | null; text: string }[], label: string): ReviewFinding[] {
+  const told = new Set(keyFigures(orders.map((o) => o.text).join("\n")));
+  return findings.map((f) => {
+    if (!f.must || f.machine_key) return f;
+    const to = keyFigures([...f.fix.matchAll(SWAP_TO)].map((m) => m[0]).join("\n"));
+    if (to.length === 0) return f;
+    const unit = (x: string): string => x.replace(/[\d.]/g, "");
+    const was = keyFigures(`${f.where}\n${f.problem}`).filter((x) => !to.includes(x) && told.has(x) && to.some((y) => unit(y) === unit(x)));
+    const cited = /《[^》]+》[^。；]{0,30}(?:载|写|记|第)|\d{2}-[^，。；]{2,40}(?:载|写|记)|原句|材料(?:载|写|原文)/.test(f.basis);
+    if (was.length === 0 || (cited && !/论点|提纲/.test(f.basis))) return f;
+    return { ...f, must: false, level: "should" as const, problem: `${label}${f.problem}`, fix: `${f.fix}（“${was[0]}”是律师亲手写的，这条意见要换成“${to.find((y) => unit(y) === unit(was[0]!))}”：论点提纲里点过的确认不能推翻律师自己写的话，系统不按这条改，由律师决定）` };
   });
 }
 
