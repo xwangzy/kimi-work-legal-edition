@@ -365,6 +365,8 @@ test("正文说我方提交了某份材料，证据目录里却没有的报；�
   assert.deepEqual(checkClaimedEvidence([ans(T)]), []);
   assert.deepEqual(checkClaimedEvidence([ans("答辩人提交流程、考勤及工资明细证明工资结算依据。"), cat]), []);
   assert.deepEqual(checkClaimedEvidence([ans("申请人提交的录音、照片及聊天记录均无原件。"), cat]), []);
+  // 以后才交的，不是已经交了（第 5 轮真实成果里的误报）
+  assert.deepEqual(checkClaimedEvidence([ans("答辩人将依法另行提交情况说明及处理材料。"), cat]), []);
   // 换了叫法的是同一份
   const bank: AmountDoc = { filename: "证据目录.xlsx", kind: "xlsx", ...blocksOfSheets([{ name: "证据目录", rows: [["编号", "名称"], ["证据一", "银行电子回单"], ["证据二", "打卡明细及考勤表"]] }]) };
   assert.deepEqual(checkClaimedEvidence([ans("答辩人提交付款凭证、考勤记录证明已足额支付。"), bank]), []);

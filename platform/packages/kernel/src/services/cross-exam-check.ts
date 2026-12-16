@@ -570,7 +570,8 @@ export function checkClaimedEvidence(docs: readonly AmountDoc[]): CrossIssue[] {
     if (d.kind !== "docx" || !ours) return [];
     for (const p of d.paragraphs ?? []) {
       const m = CLAIMED.exec(p.text);
-      if (!m || !ours.test(m[0])) continue;
+      // “将依法另行提交说明”说的是以后，不是已经提交了
+      if (!m || !ours.test(m[0]) || /(?:将|拟|可|待)[^，。；]{0,6}提交/.test(m[0])) continue;
       const items = m[1]!.split(/以及|[、和及与]/).map((x) => x.replace(/^(?:了|相关|有关|上述|该)/, "").trim());
       if (items.length < 2) continue;
       const missing = items.filter((x) => /^[\u4e00-\u9fa5]{2,12}$/.test(x) && !SAME_PAPER.some((g) => g.test(x) && g.test(listed)) && !listed.includes(x.slice(0, 2)));
