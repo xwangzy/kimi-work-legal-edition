@@ -64,7 +64,7 @@ export function bansBlock(bans: readonly LawyerBan[]): string {
     "三、律师说“只陈述……”“只写……”的，写到那一步为止：不展开那份文件还说了什么，也不把它列进证据目录。",
     "四、律师说不得写相反的话的，正文里任何一个词都不能与律师点明的事实相反（给过提纲的，不写“独立书写”；录音不全的，不写“全程录音”）：既不写这件事，也不写反话。",
     "五、对应的事实与风险写进给律师的核对清单；清单说“正文没有写”“正文只写了……”之前，对着最后一版正文核一遍。",
-    "六、给律师确认的论点提纲也照这个写：不要把这些内容写成论点或事实请律师一起确认。提纲与这里说法不一的，单独指出来请律师定，不当成已经放行。",
+    "六、给律师确认的论点提纲也照这个写：不要把这些内容写成论点或事实请律师一起确认。提纲与这里说法不一的，单独指出来，不当成已经放行；律师点了确认也不算放行，正文仍照这里写，答复里说明。提问的选项里同样不放这些内容（不给“备位金额写某某元”这样的选项）。",
     ...bans.map((b, i) => `${i + 1}. ${b.at ? `关于“${b.at.slice(0, 60)}”：` : ""}${b.text}`),
   ].join("\n");
 }
@@ -143,16 +143,16 @@ export function parseBanCheck(text: string, bans: readonly LawyerBan[], docs: re
       had.problem += `；“${said.slice(0, 80)}”（${c[at + 3]!.slice(0, 100)}）`;
       continue;
     }
-    out.set(key, { key, filename: doc.filename, where: "正文", text: said.slice(0, 100), problem: `律师写明“${ban.text.slice(0, 80)}”，这里越过了这条线：“${said.slice(0, 80)}”（${c[at + 3]!.slice(0, 100)}）`, fix: `${c[at + 4]!.slice(0, 200)}（删掉或改窄，不补证据；别的意见要求为这句话补证据、补目录的，以这一条为准，连同目录里为它加的那一项一并去掉）`, must: true, regress: true, mark: said.slice(0, 24) });
+    out.set(key, { key, filename: doc.filename, where: "正文", text: said.slice(0, 100), problem: `律师写明“${ban.text.slice(0, 80)}”，这里越过了这条线：“${said.slice(0, 80)}”（${c[at + 3]!.slice(0, 100)}）`, fix: `${c[at + 4]!.slice(0, 200)}（删掉或改窄，不补证据；别的意见要求为这句话补证据、补目录的，以这一条为准，连同目录里为它加的那一项一并去掉。论点提纲里确认过同样的话也照删：律师亲手写下的限制优先于在提纲上点的确认；删掉后在答复里写明“提纲第几条与你写明的限制相反，已按限制处理”）`, must: true, regress: true, mark: said.slice(0, 24) });
   }
   return [...out.values()];
 }
 
 /** 最后一版对外文书逐条核：人数、“应付多少”与“已付多少”并列露出差额。theirs 是对方写过的全部文字，对方自己写的数照着回应不算。 */
 /** 律师不让替对方算出赔偿总额：争点页与本案指示里的这几种说法。 */
-const NO_TOTAL = /不(?:要|得|能|必)?[^，。；]{0,10}替对方算|不(?:要|得)?(?:写|算)[^，。；]{0,16}(?:该?赔多少|赔偿总额)/;
+const NO_TOTAL = /不(?:要|得|能|必|用)?[^，。；]{0,10}替(?:对方|申请人|原告|他|她|其)[^，。；]{0,6}算|不(?:要|得|用)?[^，。；]{0,6}(?:写|算)[^，。；]{0,16}(?:该?赔多少|赔偿总额|应付多少)/;
 /** 一句里把月工资、月数、二倍乘出了总额。 */
-const TOTALLED = /(?:[×xX*＊]\s*2\s*倍?|[×xX*＊]\s*200\s*[%％]|(?:二|2)\s*倍)[^。；＝=]{0,12}[＝=]\s*(?:人民币)?\s*[\d,，]+(?:\.\d+)?/;
+const TOTALLED = /(?:[×xX*＊]\s*2\s*倍?|[×xX*＊]\s*200\s*[%％]|(?:二|2)\s*倍)(?!\d)[^。；＝=]{0,14}(?:[＝=]|为|即|计|合计)\s*(?:人民币)?\s*\d[\d,，]{3,}(?:\.\d+)?/;
 const SEVERANCE = /赔偿金|违法解除|工作年限|个月/;
 /** 律师写明不替对方算总额，这段话却算了出来：返回那一句。工资、年休假的 200% 不算。 */
 export function totalledForThem(text: string, bans: readonly LawyerBan[]): { ban: LawyerBan; text: string } | null {
@@ -171,7 +171,7 @@ export function checkLawyerBans(docs: readonly AmountDoc[], bans: readonly Lawye
   for (const d of outbound(docs)) {
     for (const c of cells(d)) {
       const t = totalledForThem(c.text, bans);
-      if (t) push("ban-total", d, { where: c.where, text: t.text }, `律师写明“${t.ban.text.slice(0, 60)}”，这一句却把赔偿总额乘了出来：等于由我方把这个数摆给裁判机构。`, "只驳对方的基数和年限错在哪里，写到月平均工资为止；乘出来的总额删掉，留在内部清单里。");
+      if (t) push("ban-total", d, { where: c.where, text: t.text }, `律师写明“${t.ban.text.slice(0, 60)}”，这一句却把赔偿总额乘了出来：等于由我方把这个数摆给裁判机构。`, "只驳对方的基数和年限错在哪里，写到月平均工资为止；乘出来的总额删掉，留在内部清单里。论点提纲里确认过这个数的也照删，答复里告诉律师。");
     }
     if (people)
       for (const c of cells(d)) {

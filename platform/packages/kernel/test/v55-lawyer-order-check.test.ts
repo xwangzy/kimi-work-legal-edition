@@ -136,3 +136,16 @@ test("改稿时顺手删掉一句：复核没点名的，列给律师", { timeou
   assert.equal(x.status, "succeeded");
   assert.match(x.note, /改稿时不见了[\s\S]*培训环节的数量/);
 });
+
+test("律师点名要写的录像、病历，正文一个字没提：标了“写到了”也算没写", () => {
+  const order = [{ at: null, text: "经过以录像、他本人签字的笔录和病历为准。" }];
+  const doc = (text: string) => [{ filename: "劳动仲裁答辩书.docx", text }];
+  const bad = doc("申请人在签字笔录中承认打了两拳，门诊病历载明伤情。");
+  const line = "1｜经过以录像、他本人签字的笔录和病历为准｜写到了｜申请人在签字笔录中承认打了两拳｜无";
+  const r = parseOrderCheck(line, order, bad).items[0]!;
+  assert.equal(r.met, false);
+  assert.match(r.gap, /没有提到录像/);
+  const again = parseOrderRecheck("1｜写到了｜申请人在签字笔录中承认打了两拳｜无", [r], bad).items[0]!;
+  assert.equal(again.met, false);
+  assert.equal(parseOrderCheck(line, order, doc("监控录像显示经过。申请人在签字笔录中承认打了两拳，门诊病历载明伤情。")).items[0]!.met, true);
+});

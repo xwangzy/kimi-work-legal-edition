@@ -105,6 +105,20 @@ function quoted(said: string, docs: readonly Doc[]): boolean {
   return docs.some((d) => MAIN_OUTBOUND(d.filename) && (flat(d.text).includes(q) || d.text.split(/\n+/).some((p) => heldIn(q, p) >= 0.85)));
 }
 
+/** 律师点名要写的依据（录像、笔录、病历……），整份正文一个字没提：标了“写到了”也不算（第 39 轮新案：通篇没提录像，第一遍却判成写到了）。 */
+const PROOF: readonly [RegExp, RegExp][] = [
+  [/录像|监控|视频/, /录像|监控|视频/],
+  [/笔录|谈话记录/, /笔录|谈话记录/],
+  [/病历|诊断/, /病历|诊断/],
+  [/证人/, /证人|证言/],
+  [/票据|发票|收据/, /票据|发票|收据/],
+  [/邮件/, /邮件/],
+];
+function unnamed(asked: string, docs: readonly Doc[]): string {
+  const all = docs.filter((d) => MAIN_OUTBOUND(d.filename)).map((d) => d.text).join("\n");
+  return PROOF.filter(([a, b]) => a.test(asked) && !b.test(all)).map(([a]) => a.exec(asked)![0]).join("、");
+}
+
 const DONE = /^(?:已)?写到了?$/;
 const STATE = /^(?:(?:已)?写到了?|没写全|没写|未写全|未写)$/;
 const gapOf = (state: string, gap: string): string => (DONE.test(state) ? "标了“写到了”，但正文里找不到它引的那一句" : /^无?$/.test(bare(gap)) ? "正文没有写" : gap.slice(0, 220));
@@ -129,8 +143,9 @@ export function parseOrderCheck(text: string, orders: readonly LawyerOrder[], do
     if (!src || flat(asked).length < 4 || items.length >= ITEMS_MAX) continue;
     if (!flat(src.text).includes(flat(asked)) && heldIn(asked, src.text) < 0.85) continue;
     if (items.some((x) => flat(x.asked) === flat(asked))) continue;
-    const met = DONE.test(c[at]!) && quoted(c[at + 1]!, docs);
-    items.push({ order, asked, met, gap: met ? "" : gapOf(c[at]!, c[at + 2] ?? "") });
+    const no = unnamed(asked, docs);
+    const met = !no && DONE.test(c[at]!) && quoted(c[at + 1]!, docs);
+    items.push({ order, asked, met, gap: met ? "" : no ? `正文没有提到${no}` : gapOf(c[at]!, c[at + 2] ?? "") });
   }
   return { items, clashes };
 }
@@ -145,8 +160,9 @@ export function parseOrderRecheck(text: string, items: readonly OrderItem[], doc
     const no = Number(/\d+/.exec(c[0]!)?.[0] ?? 0);
     const it = items[no - 1];
     if (!it || got.has(no)) continue;
-    const met = DONE.test(c[at]!) && quoted(c[at + 1] ?? "", docs);
-    got.set(no, { ...it, met, gap: met ? "" : gapOf(c[at]!, c[at + 2] ?? "") });
+    const miss = unnamed(it.asked, docs);
+    const met = !miss && DONE.test(c[at]!) && quoted(c[at + 1] ?? "", docs);
+    got.set(no, { ...it, met, gap: met ? "" : miss ? `正文没有提到${miss}` : gapOf(c[at]!, c[at + 2] ?? "") });
   }
   return { items: items.map((it, i) => got.get(i + 1) ?? { ...it, met: false, gap: ORDER_UNANSWERED }), unanswered: items.length - got.size };
 }

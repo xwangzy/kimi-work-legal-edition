@@ -119,6 +119,10 @@ test("律师写明不替对方算总额：乘出来的必改；只驳基数、�
   assert.equal(checkLawyerBans([{ ...sum, filename: "提交前核对清单.docx" } as AmountDoc], no, "").length, 0);
   assert.equal(checkLawyerBans([word("劳动仲裁答辩书.docx", "月平均工资为214,647.13÷12＝17,887.26元。未休年休假工资17,408.33÷21.75×9×200%＝14,406.84元。")], no, "").length, 0);
   assert.ok(totalledForThem("按6个月工资的二倍计算＝214,647.12元", no));
+  const him = bansIn([{ at: "月平均工资10,450.80元", text: "点明口径错在哪里就行，不要替他重算一个赔偿总额。" }]);
+  assert.ok(totalledForThem("赔偿金应按9,319.17元×8个月×2计算，为149,106.72元。", him));
+  assert.equal(totalledForThem("申请人工作年限折为8个月工资，月平均工资为9,319.17元。", him), null);
+  assert.equal(totalledForThem("2026年10月30日解除，工作2026天，为违法解除争议。", him), null);
 });
 
 test("“不要拿来抗辩”“正文不提”“不引”“等看到原件再质证”都算限制", () => {
