@@ -31,6 +31,8 @@ const THEY_ADMIT = /^(?:申请人|被答辩人|原告|被上诉人)(?:对此)?(?
 const CITES_108 = /(?:民事诉讼法〉?》?的解释|民诉法解释|民事诉讼法解释)》?[^。；]{0,10}第一百零八条/;
 const BURDEN = /(?:承担|负有|负)[^。；]{0,12}举证(?:证明)?(?:的)?责任|由[^。；]{0,12}举证证明/;
 const STANDARD = /高度可能|真伪不明|证明标准|确信/;
+/** 说的是对方的证据（质证、三性意见），不是漏在表外的我方证据。 */
+const ON_THEIRS = /(?:对方|原告|被告|申请人|被答辩人|被上诉人|上诉人)[^。；]{0,6}证据|质证|真实性|合法性|关联性|证明目的|不能证明|三性/;
 const CLOSING_GLUED = /[。；]\s*此致\s*$/;
 const CAL_DAYS = /(?:十|10)\s*(?:个)?(?:日|天)?[^。；，]{0,6}(?:自然日|日历日|日历天)|(?:自然日|日历日)[^。；，]{0,6}(?:十|10)\s*(?:日|天)/;
 const VERSION = /(20\d{2})\s*(?:年)?\s*版?[》）)]?[^。；]{0,3}(?:员工手册)|员工手册》?\s*[（(]?\s*(20\d{2})/g;
@@ -55,8 +57,8 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     }
     // 文书自带的证据目录是表，补的一项却是表外一段：不论这一节的标题有没有写“目录”
     const inTable = (d.rows ?? []).filter((r) => r.cells.some((c) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})$/.test(String(c ?? "").trim())));
-    const loose = inTable.length >= 2 ? (d.paragraphs ?? []).find((p) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})\s*[：:]/.test(p.text.trim()) && !/目录/.test(p.where)) : undefined;
-    if (loose) push("catalog-row-outside", d, loose, "证据目录是一张表，这一项却写成了表外面的一段，法院按表登记时会漏掉它。", "删掉这一段，把它作为一行加进证据目录的表里，按编号排好；“此致”等落款保持单独成段。", false);
+    const loose = inTable.length >= 2 ? (d.paragraphs ?? []).find((p) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})\s*[：:]/.test(p.text.trim()) && !/目录/.test(p.where) && !ON_THEIRS.test(`${p.where}；${p.text}`)) : undefined;
+    if (loose) push("catalog-row-outside", d, loose, "证据目录是一张表，这一项却写成了表外面的一段，法院按表登记时会漏掉它。", "删掉这一段，把它作为一行加进证据目录的表里，按编号排好；“此致”等落款保持单独成段。这一段若是在说对方的证据，不动它。", true);
   }
 
   for (const d of answers) {
@@ -96,6 +98,8 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
   // 仲裁答辩的十日按工作日算（办案规则第八十条）：只写自然日、没并列工作日的
   if (answers.some((d) => /仲裁/.test(typedName(d)) || /仲裁委员会/.test((d.paragraphs ?? []).map((p) => p.text).join(""))))
     for (const d of docs) {
+      // 同一份里另有一行写了工作日届满日的，这一行就是并列的保守控制日
+      if (cellsOf(d).some((c) => /答辩/.test(c.text) && /工作日/.test(c.text))) continue;
       const at = cellsOf(d).find((c) => /答辩/.test(c.text) && CAL_DAYS.test(c.text) && !/工作日/.test(c.text));
       if (at) push("answer-days", d, at, "仲裁答辩期的十日写成按自然日计算。劳动人事争议仲裁办案规则第八十条写明十日指工作日，依据写反了；自然日算出来的那天只能作为更早的控制日。", "用 calc.deadline（type = labor_arbitration_defense）算出工作日口径的届满日，写明依据；自然日算出的日期并列写成“保守控制日”，说明两个日子的关系。别处写到答辩期的一并改齐。", false);
     }

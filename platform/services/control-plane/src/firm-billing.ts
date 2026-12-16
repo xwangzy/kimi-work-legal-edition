@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { isRefundRequest, type RefundRequest } from "@zr-legal/firm-trust";
 import { PlanError, type PlanSpec } from "./billing.ts";
-import { addCreditNote, addRefund, cancelContract, creditLeft, invoiceStale, type Undone, undoEndEntry, undoStatementEntry, addYears, baseAt, type BillingState, contractOfMonth, contractOn, type ContractRecord, type DueItem, dueItems, emptyBilling, endContract, type EndPreview, isDay, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, type MonthUse, overageOf, owedOf, payableOf, previewEnd, receivedOf, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundedIn, refundLeft, type RefundRecord, refundUnits, settleGroups, type Statement, statementAct, statementStatus, suggestSeats, undoEnd, upstreamChange, validateTerms } from "./contracts.ts";
+import { addCreditNote, addRefund, cancelContract, creditLeft, waivedInvoices, invoiceStale, type Undone, undoEndEntry, undoStatementEntry, addYears, baseAt, type BillingState, contractOfMonth, contractOn, type ContractRecord, type DueItem, dueItems, emptyBilling, endContract, type EndPreview, isDay, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, type MonthUse, overageOf, owedOf, payableOf, previewEnd, receivedOf, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundedIn, refundLeft, type RefundRecord, refundUnits, settleGroups, type Statement, statementAct, statementStatus, suggestSeats, undoEnd, upstreamChange, validateTerms } from "./contracts.ts";
 import { ratio, seatUnits, type QuotaCtx, type QuotaState } from "./quota.ts";
 import { dayOf, usedIn, type UsageBook, type UsageRow } from "./usage-ledger.ts";
 import type { TenantRecord } from "./server.ts";
@@ -106,7 +106,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
         progress: c ? progress(t, c) : null,
         suggest_seats: c ? suggestion(t, c) : null,
         seats: { contract: c?.seats ?? null, opened: t.seats },
-        contracts: [...b.contracts].sort((x, y) => (x.start < y.start ? 1 : -1)).map((x) => ({ ...x, can_cancel: !x.ended && x.start.slice(0, 7) >= today().slice(0, 7) && !b.statements.some((s) => s.contract_id === x.id && !s.void), ...(x.ended ? { refund_left_cny: refundLeft(x.ended), credit_left_cny: creditLeft(x.ended), invoiced: b.statements.some((s) => s.contract_id === x.id && !s.void && s.invoice) } : {}) })),
+        contracts: [...b.contracts].sort((x, y) => (x.start < y.start ? 1 : -1)).map((x) => ({ ...x, can_cancel: !x.ended && x.start.slice(0, 7) >= today().slice(0, 7) && !b.statements.some((s) => s.contract_id === x.id && !s.void), ...(x.ended ? { refund_left_cny: refundLeft(x.ended), credit_left_cny: creditLeft(x.ended, waivedInvoices(b, x)), waived_cny: waivedInvoices(b, x), invoiced: b.statements.some((s) => s.contract_id === x.id && !s.void && s.invoice) } : {}) })),
         cancelled: (b.cancelled ?? []).map((x) => ({ no: x.no, start: x.start, end: x.end, seats: x.seats, ...x.cancelled })),
         due: due(t).map(({ key, ...x }) => ({ ref: key, ...x })),
         statements: b.statements.map((s) => statementOut(t, s)),
@@ -209,7 +209,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
 
     addCreditNote(t: TenantRecord, raw: Record<string, unknown>, by: string): ContractRecord {
       const c = byId(t, raw.id);
-      addCreditNote(c, raw, by, iso(), today());
+      addCreditNote(c, raw, by, iso(), today(), waivedInvoices(st(t), byId(t, raw.id)));
       return c;
     },
     /** 撤掉登记错的一笔退款或红字发票。登记退款时通知过律所，撤掉也通知。 */

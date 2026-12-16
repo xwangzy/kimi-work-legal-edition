@@ -847,6 +847,8 @@ export function createOpsRoutes(cp: CpContext) {
     if (method === "GET" && rest === "contract") return { perm: "billing.read", action: "tenant.contract", tid: at, target: none, run: () => ({ ok: true, ...cp.firmBilling.opsView(cp.tenantOf(tid)) }) };
     const firmAudit = (who: StaffWho, action: string, target: string | null, detail?: Record<string, number>) => cp.audit({ tid, actor: { kind: "ops", id: who.operator }, action, target, result: "ok", ...(detail ? { detail } : {}) });
     const fen = (cny: number): number => Math.round(cny * 100);
+    /** 这个登记编号已经记过（网络重发）：只记一笔钱，操作记录也只写一条。 */
+    const repeated = (t: ReturnType<typeof cp.tenantOf>, rid: unknown): boolean => typeof rid === "string" && ((t.billing?.statements ?? []).some((s) => s.received?.some((e) => e.id === rid)) || (t.billing?.contracts ?? []).some((c) => [...(c.ended?.refunds ?? []), ...(c.ended?.credit_notes ?? [])].some((e) => e.id === rid)));
     if (method === "PUT" && rest === "contract")
       return {
         perm: "billing.manage",
@@ -912,8 +914,9 @@ export function createOpsRoutes(cp: CpContext) {
         target: none,
         run: (b, who) => {
           const t = cp.tenantOf(tid);
+          const again = repeated(t, b.request_id);
           const c = cp.firmBilling.addRefund(t, b, who.operator);
-          firmAudit(who, "contract.refund", c.id, { amount_fen: fen(c.ended!.refunds.find((x) => x.id === b.request_id)!.amount_cny) });
+          if (!again) firmAudit(who, "contract.refund", c.id, { amount_fen: fen(c.ended!.refunds.find((x) => x.id === b.request_id)!.amount_cny) });
           return { ok: true, ...cp.firmBilling.opsView(t) };
         },
       };
@@ -926,8 +929,9 @@ export function createOpsRoutes(cp: CpContext) {
         target: none,
         run: (b, who) => {
           const t = cp.tenantOf(tid);
+          const again = repeated(t, b.request_id);
           const c = cp.firmBilling.addCreditNote(t, b, who.operator);
-          firmAudit(who, "contract.credit_note", c.id, { amount_fen: fen(c.ended!.credit_notes!.find((x) => x.id === b.request_id)!.amount_cny) });
+          if (!again) firmAudit(who, "contract.credit_note", c.id, { amount_fen: fen(c.ended!.credit_notes!.find((x) => x.id === b.request_id)!.amount_cny) });
           return { ok: true, ...cp.firmBilling.opsView(t) };
         },
       };
@@ -998,9 +1002,10 @@ export function createOpsRoutes(cp: CpContext) {
             firmAudit(who, "statement.undo", statement.id, { amount_fen: fen(undone.entry.amount_cny as number) });
             return { ok: true, statement: cp.firmBilling.statementOut(t, statement) };
           }
+          const again = stq[2] === "payment" && repeated(t, b.request_id);
           const x = cp.firmBilling.act(t, stq[1]!, stq[2] as "invoice" | "payment" | "void", b, who.operator);
           // 操作记录写这一次动的钱：分次收款写这一笔，开票与作废写现在的应收
-          firmAudit(who, `statement.${stq[2]}`, x.id, { amount_fen: fen(stq[2] === "payment" ? x.received!.find((e) => e.id === b.request_id)!.amount_cny : payableOf(x)) });
+          if (!again) firmAudit(who, `statement.${stq[2]}`, x.id, { amount_fen: fen(stq[2] === "payment" ? x.received!.find((e) => e.id === b.request_id)!.amount_cny : payableOf(x)) });
           return { ok: true, statement: cp.firmBilling.statementOut(t, x) };
         },
       };

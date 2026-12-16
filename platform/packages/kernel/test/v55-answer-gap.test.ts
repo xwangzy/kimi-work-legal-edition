@@ -28,6 +28,10 @@ test("“此致”并进前一段、证据写在目录表外：必改；单独�
   const good = { ...doc("民事答辩状.docx", "送达情况见证据2。", "此致", "某某人民法院"), ...table } as unknown as AmountDoc;
   assert.deepEqual(keys([bad]), ["closing-glued", "catalog-row-outside"]);
   assert.deepEqual(keys([good]), []);
+  // 对原告证据的意见也按“证据1：”起头：不是漏在表外的我方证据
+  const theirs = { ...doc("民事答辩状.docx", "证据1：采购合同，真实性、合法性认可，不能证明答辩人逾期。", "此致"), ...table } as unknown as AmountDoc;
+  const section = { filename: "代理词.docx", kind: "docx", paragraphs: [{ where: "二、对原告证据的意见 第 1 段", text: "证据3：检测报告，单方委托形成。" }], ...table } as unknown as AmountDoc;
+  assert.deepEqual([keys([theirs]), keys([section])], [[], []]);
 });
 
 test("交了证据目录、正文没有一处编号：交复核；写了编号的、没有目录的不报", () => {
@@ -59,6 +63,7 @@ test("仲裁答辩的十日写成自然日：必改；并列了工作日的、�
   const a = doc("劳动仲裁答辩书.docx", "驳回全部仲裁请求。");
   assert.deepEqual(keys([a, sheet("提交前核对清单.xlsx", ["1", "提交答辩书", "按十日自然日计算，11月9日届满"])]), ["answer-days"]);
   assert.deepEqual(keys([a, sheet("提交前核对清单.xlsx", ["1", "提交答辩书", "十个工作日，11月13日届满；按十日自然日算为11月9日，作保守控制日"])]), []);
+  assert.deepEqual(keys([a, sheet("提交前核对清单.xlsx", ["1", "提交答辩书，十个工作日，11月13日届满"], ["2", "答辩的保守控制日：按自然日10日算，11月9日"])]), [], "分两行写的");
   assert.deepEqual(keys([doc("民事答辩状.docx", "驳回。"), sheet("提交前核对清单.xlsx", ["1", "提交答辩状", "按十日自然日计算"])]), []);
 });
 

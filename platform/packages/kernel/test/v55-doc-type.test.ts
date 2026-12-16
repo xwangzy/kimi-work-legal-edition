@@ -48,6 +48,17 @@ test("客户把起诉状存成“扫描件1”：按开头几行的标题认；�
   assert.equal(typedName(typedMaterial({ filename: "设备买卖合同.docx", content: "设备买卖合同\n甲方：" })), "设备买卖合同.docx");
 });
 
+test("文件名写着另一种文书、Word 自己的标题是答辩状：以标题为准；附表、清单、本来就对得上的不改", () => {
+  const one = (filename: string, title: string) => typedName(assignDocTypes([{ filename, kind: "docx" as const, title }], null)[0]!);
+  for (const f of ["对起诉状的回应_终稿.docx", "甲案意见书_终稿.docx", "甲案_附证据清单_终稿.docx", "民事答辩状-附证据目录.docx"]) assert.equal(one(f, "民事答辩状"), "民事答辩状", f);
+  assert.equal(one("民事答辩状（草稿）.docx", "民事答辩状"), "民事答辩状（草稿）.docx");
+  assert.equal(one("提交前核对清单.docx", "提交前核对清单"), "提交前核对清单.docx");
+  assert.equal(one("甲案意见书.docx", "甲公司与乙公司"), "甲案意见书.docx");
+  assert.equal(one("甲案_终稿.docx", "代理意见"), "甲案_终稿.docx 代理意见");
+  // “案由：买卖合同”不是标题
+  assert.equal(typeFromTitle("案由：买卖合同"), null);
+});
+
 test("反向对照：同一段文字，文件名叫“民事答辩状”和叫“甲案-终稿”，查出的问题一样", () => {
   const text = "双方于某年签订合同。答辩人按期交货。原告已经验收。原告此后正常使用。原告从未提出异议。双方另有往来。答辩人多次催款。综上，答辩人不同意原告的主张。";
   const named: AmountDoc = { filename: "民事答辩状.docx", kind: "docx", title: "民事答辩状", paragraphs: para(text), rows: [] };

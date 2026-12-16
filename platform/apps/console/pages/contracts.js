@@ -90,6 +90,7 @@ function draw(box, tid, d, reload, refresh) {
           ? dataTable({ rows: p.rows, empty: "", columns: [{ key: "title", label: "席位费", sortable: false }, { key: "days", label: "实际天数", num: true, sortable: false, render: (r) => `${r.days} / ${r.total_days}` }, { key: "earned_cny", label: "按天数应收", num: true, sortable: false, render: (r) => fmt.cny(r.earned_cny) }, { key: "received_cny", label: "已收", num: true, sortable: false, render: (r) => fmt.cny(r.received_cny) }] })
           : h("p", { class: "muted" }, "还没有出过跨到那天之后的席位费。"),
         p.owed_cny > 0 ? h("p", {}, `按实际天数，客户还应付 ${fmt.cny(p.owed_cny)}。`) : null,
+        p.straddle?.length ? h("p", { class: "tone-text-warn" }, `${p.straddle.map((x) => `${x.no}（${x.title}，${fmt.cny(x.amount_cny)}）`).join("、")} 的结算期跨过这一天，里面可能有终止日之后的用量：${p.straddle.some((x) => x.paid) ? "已收过款的请先核对" : "请先作废，终止后按新的止日重出"}。`) : null,
         later.length ? h("p", { class: "tone-text-warn" }, `已录的后续合同（${later.map((x) => `${x.no}，${x.start} 起`).join("；")}）不会跟着终止：不再续的，请另外作废。`) : null,
       ),
       fields: [
@@ -119,7 +120,7 @@ function draw(box, tid, d, reload, refresh) {
     const key = entryKey();
     return act({
       title: "登记红字发票",
-      lead: h("p", {}, `合同 ${x.no}，应退的部分还有 ${fmt.cny(x.credit_left_cny)} 没有冲红。`),
+      lead: h("p", {}, `合同 ${x.no}，还有 ${fmt.cny(x.credit_left_cny)} 没有冲红${x.waived_cny > 0 ? `（含开了票、谈妥不收的 ${fmt.cny(x.waived_cny)}）` : ""}。`),
       fields: [{ name: "no", label: "红字发票号码", type: "text", maxlength: 60, required: true }, { name: "amount_cny", label: "金额（元，写正数）", type: "number", min: 0, max: x.credit_left_cny, step: "0.01", value: x.credit_left_cny, required: true }, { name: "on", label: "开票日期", type: "date", value: bjDay(), required: true }],
       consequences: ["这里只是登记，不会开票；登错了可以撤掉重登。"],
       confirmLabel: "登记",
@@ -149,7 +150,7 @@ function draw(box, tid, d, reload, refresh) {
     }, "已作废", refresh);
   const endedBar = (x) =>
     h("div", { class: `banner ${x.refund_left_cny > 0 ? "warn" : "info"} soft` }, icon(x.refund_left_cny > 0 ? "alert" : "info"),
-      h("span", { class: "spacer" }, `合同 ${x.no} ${x.ended.on >= today() ? "将于" : "已于"} ${x.ended.on} 提前终止（原到 ${x.ended.original_end}）：${x.ended.reason}。${x.ended.refund_due_cny > 0 ? `应退 ${fmt.cny(x.ended.refund_due_cny)}，${x.refund_left_cny > 0 ? `还有 ${fmt.cny(x.refund_left_cny)} 没退` : "已退完"}。` : "没有应退的。"}${x.ended.refund_due_cny > 0 && x.invoiced ? (x.credit_left_cny > 0 ? `红字发票还差 ${fmt.cny(x.credit_left_cny)}。` : "红字发票已开齐。") : ""}`),
+      h("span", { class: "spacer" }, `合同 ${x.no} ${x.ended.on >= today() ? "将于" : "已于"} ${x.ended.on} 提前终止（原到 ${x.ended.original_end}）：${x.ended.reason}。${x.ended.refund_due_cny > 0 ? `应退 ${fmt.cny(x.ended.refund_due_cny)}，${x.refund_left_cny > 0 ? `还有 ${fmt.cny(x.refund_left_cny)} 没退` : "已退完"}。` : "没有应退的。"}${x.ended.refund_due_cny + (x.waived_cny ?? 0) > 0 && x.invoiced ? (x.credit_left_cny > 0 ? `红字发票还差 ${fmt.cny(x.credit_left_cny)}。` : "红字发票已开齐。") : ""}`),
       x.refund_left_cny > 0 ? btn("登记退款…", () => refund(x), gated({ size: "sm" })) : null,
       x.invoiced && x.credit_left_cny > 0 ? btn("登记红字发票…", () => creditNote(x), gated({ size: "sm" })) : null,
       x.ended.refunds.length || x.ended.credit_notes?.length ? btn("更正…", () => correct(x), gated({ size: "sm" })) : null,

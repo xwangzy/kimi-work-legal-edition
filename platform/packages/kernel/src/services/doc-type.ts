@@ -9,7 +9,7 @@ import { LIVE_ARTIFACT } from "./attempt-supersede.ts";
 
 /** 能认出类型的文书名（对外文书、内部文书、附件）。 */
 const DOC_WORD =
-  /答辩(?:状|书|意见)|起诉状|反诉状|上诉状|申请书|异议书|代理词|质证意见|律师函|催告函|告知函|意见书|审查意见|备忘录|证据(?:目录|清单)|核对清单|核对表|待办清单|明细|测算|对照表|台账|纪要|汇报|报告|提纲|说明|决议|通知|协议|合同|承诺书|复核意见|摘要|应对方案|风险评估|审阅表|清单/;
+  /答辩(?:状|书|意见)|起诉状|反诉状|上诉状|申请书|异议书|代理(?:词|意见)|质证意见|律师函|催告函|告知函|意见书|审查意见|备忘录|证据(?:目录|清单)|核对清单|核对表|待办清单|明细|测算|对照表|台账|纪要|汇报|报告|提纲|说明|决议|通知|协议|合同|承诺书|复核意见|摘要|应对方案|风险评估|审阅表|清单/;
 
 /** 写在文件名里就能定下类型的文书名；其余（合同、协议、通知、说明……）只是泛词。 */
 const SURE =
@@ -24,6 +24,8 @@ export interface TypedDoc {
   filename: string;
   /** 文件名认不出类型时补上的类型名（来自标题或任务登记）。 */
   docType?: string;
+  /** 标题写明的是另一种文书：只按标题认，不看文件名。 */
+  byTitle?: boolean;
 }
 
 /** 去掉“（草稿）”“（附件）”与扩展名，只留文书名。 */
@@ -32,7 +34,7 @@ export const plainOutput = (o: string): string => o.replace(/（[^）]*）/g, ""
 /** 标题行能不能当类型用：短、以文书名收尾（“关于……的质证意见”“民事答辩状”），正文里的一句话不算。 */
 export function typeFromTitle(title: string | null | undefined): string | null {
   const t = (title ?? "").replace(/[\s　*#《》]/g, "").replace(/[（(][^）)]*[）)]$/, "");
-  if (!t || t.length > 40 || /[。；，,;]/.test(t)) return null;
+  if (!t || t.length > 40 || /[。；，,;：:]/.test(t)) return null;
   const m = new RegExp(`(?:${DOC_WORD.source})$`).exec(t);
   return m ? t : null;
 }
@@ -48,9 +50,20 @@ export function typedMaterial<T extends { filename: string; content: string }>(m
   return m;
 }
 
+/** 文件名写着一种文书、Word 自己的标题写着另一种（“对起诉状的回应_终稿”标题是“民事答辩状”）：以标题为准。返回标题。 */
+export function titleOverrides(filename: string, title: string | null | undefined): string | null {
+  const t = typeFromTitle(title);
+  const tail = t && new RegExp(`(?:${SURE.source})$`).exec(t)?.[0];
+  if (!t || !tail) return null;
+  const inName = caseless(filename).replace(/\.[a-z0-9]+$/i, "").match(new RegExp(SURE.source, "g")) ?? [];
+  return inName.length > 0 && inName.some((w) => !t.includes(w)) ? t : null;
+}
+
 /** 给本次任务的成果补上类型：标题认得出的用标题；只剩一份 Word 认不出、任务又登记了主交付物的，就是那一份。 */
 export function assignDocTypes<T extends { filename: string; kind: "docx" | "xlsx"; title?: string }>(docs: readonly T[], primary: string | null): (T & TypedDoc)[] {
   const named = docs.map((d): T & TypedDoc => {
+    const other = d.kind === "docx" ? titleOverrides(d.filename, d.title) : null;
+    if (other) return { ...d, docType: other, byTitle: true };
     if (nameTells(d.filename)) return d;
     const t = typeFromTitle(d.title);
     return t && (SURE.test(t) || !nameHints(d.filename)) ? { ...d, docType: t } : d;
@@ -64,7 +77,7 @@ export function assignDocTypes<T extends { filename: string; kind: "docx" | "xls
 }
 
 /** 认类型用的名字：文件名后面接上补认的类型。 */
-export const typedName = (d: TypedDoc): string => (d.docType ? `${d.filename} ${d.docType}` : d.filename);
+export const typedName = (d: TypedDoc): string => (d.docType ? (d.byTitle ? d.docType : `${d.filename} ${d.docType}`) : d.filename);
 
 /** 任务登记的主交付物（方法声明的那一份）；读不出的返回 null。 */
 export function primaryOfRun(db: KernelDb, runId: string | null): string | null {
@@ -82,8 +95,8 @@ export function primaryOfRun(db: KernelDb, runId: string | null): string | null 
  * 返回可以交给 docTypeOf 的名字。
  */
 export function docNameOf(db: KernelDb, art: { filename: string; run_id: string | null; matter_id: string }, heads: readonly string[]): string {
-  if (nameTells(art.filename)) return art.filename;
   const title = heads.filter((t) => t.trim()).slice(0, 3).find((t) => typeFromTitle(t)) ?? "";
+  if (nameTells(art.filename)) return titleOverrides(art.filename, title) ? `${typeFromTitle(title)}.docx` : art.filename;
   const others = art.run_id
     ? db.all<{ f: string }>(`SELECT DISTINCT filename AS f FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND filename <> ? AND LOWER(filename) LIKE '%.docx' AND ${LIVE_ARTIFACT}`, [art.run_id, art.matter_id, art.filename]).map((x) => ({ filename: x.f, kind: "docx" as const }))
     : [];

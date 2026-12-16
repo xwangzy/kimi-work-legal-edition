@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { err, world, type Team } from "./v55-world.ts";
 import { devStaffOf } from "./staff-fixture.ts";
-import { contractDaysIn, addCreditNote, addRefund, cancelContract, contractAtClose, creditLeft, invoiceStale, undoEndEntry, undoStatementEntry, endContract, owedOf, payableOf, previewEnd, refundLeft, undoEnd, contractYearOf, seatPriceOfYear, dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
+import { contractDaysIn, waivedInvoices, addCreditNote, addRefund, cancelContract, contractAtClose, creditLeft, invoiceStale, undoEndEntry, undoStatementEntry, endContract, owedOf, payableOf, previewEnd, refundLeft, undoEnd, contractYearOf, seatPriceOfYear, dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
 import { createFirmBilling } from "../src/firm-billing.ts";
 import { ensurePeriod, seatUnits } from "../src/quota.ts";
 import { dayOf, type UsageRow } from "../src/usage-ledger.ts";
@@ -205,6 +205,45 @@ test("规则：退款与红字发票都能登记、能撤掉；撤干净了才�
   assert.equal(c.end, "2026-12-31");
 });
 
+test("规则：终止后照例出了末期用量单，再发现收款登错：作废那份用量单就能撤回终止、改正、重来", () => {
+  const c = C({ end: "2026-12-31" });
+  const b = { ...emptyBilling(), contracts: [c] };
+  const s = issueStatement(b, dueItems(b, "2026-01-02", (m) => U(m, 50)).find((d) => d.kind === "seats")!, "op", "2026-01-02T00:00:00Z");
+  const k = rid();
+  statementAct(b, s.id, "payment", { request_id: k, on: "2026-01-03", amount_cny: 12000 }, "op", "2026-01-03T00:00:00Z", "2026-01-03");
+  endContract(b, c, { on: "2026-03-14", reason: "x", refund_cny: 9600 }, "op", "2026-03-14T00:00:00Z", "2026-03-14");
+  const use = issueStatement(b, dueItems(b, "2026-04-02", (m) => U(m, 150)).find((d) => d.kind === "overage")!, "op", "2026-04-02T00:00:00Z");
+  const payUse = rid();
+  statementAct(b, use.id, "payment", { request_id: payUse, on: "2026-04-03", amount_cny: use.amount_cny }, "op", "2026-04-03T00:00:00Z", "2026-04-03");
+  assert.throws(() => undoStatementEntry(b, s.id, { entry: k, reason: "登错客户" }, "op", ""), /先撤回终止/);
+  assert.throws(() => undoEnd(b, c, "op", ""), new RegExp(`${use.no}.*先撤掉那笔收款`));
+  undoStatementEntry(b, use.id, { entry: payUse, reason: "x" }, "op", "");
+  assert.throws(() => undoEnd(b, c, "op", ""), new RegExp(`${use.no}.*先作废它`));
+  statementAct(b, use.id, "void", { reason: "终止要改" }, "op", "2026-04-04T00:00:00Z", "2026-04-04");
+  undoEnd(b, c, "op", "2026-04-04T00:00:00Z");
+  undoStatementEntry(b, s.id, { entry: k, reason: "登错客户" }, "op", "2026-04-04T00:00:00Z");
+  assert.deepEqual([c.end, owedOf(s)], ["2026-12-31", 12000]);
+});
+
+test("规则：终止前收的用量单登错，不用动终止；开了票谈妥不收的，原票要能登记冲红；结算期跨过终止日的用量单先提示", () => {
+  const c = C({ end: "2026-12-31" });
+  const b = { ...emptyBilling(), contracts: [c] };
+  const due = dueItems(b, "2026-04-02", (m) => U(m, 150));
+  const s = issueStatement(b, due.find((d) => d.kind === "seats")!, "op", "2026-01-02T00:00:00Z");
+  const use = issueStatement(b, due.find((d) => d.kind === "overage")!, "op", "2026-04-02T00:00:00Z");
+  statementAct(b, s.id, "invoice", { no: "FP1", on: "2026-01-03" }, "op", "2026-01-03T00:00:00Z", "2026-01-03");
+  const k = rid();
+  statementAct(b, use.id, "payment", { request_id: k, on: "2026-04-03", amount_cny: use.amount_cny }, "op", "2026-04-03T00:00:00Z", "2026-04-03");
+  assert.deepEqual(previewEnd(b, c, "2026-02-20").straddle, [{ no: use.no, title: use.title, amount_cny: use.amount_cny, paid: true }]);
+  assert.deepEqual([previewEnd(b, c, "2026-03-31").straddle, previewEnd(b, c, "2026-05-01").straddle], [[], []]);
+  endContract(b, c, { on: "2026-05-01", reason: "x", refund_cny: 0, payable: [{ statement_id: s.id, amount_cny: 0 }] }, "op", "2026-05-01T00:00:00Z", "2026-05-01");
+  undoStatementEntry(b, use.id, { entry: k, reason: "登错" }, "op", "");
+  const waived = waivedInvoices(b, c);
+  assert.deepEqual([waived, creditLeft(c.ended!, waived)], [12000, 12000]);
+  addCreditNote(c, { request_id: rid(), no: "HZ1", on: "2026-05-02", amount_cny: 12000 }, "op", "", "2026-05-02", waived);
+  assert.equal(creditLeft(c.ended!, waived), 0);
+});
+
 test("规则：不再续的合同没出过单可以作废；出过单、已履行过的不行；终止日在已结用量之前的先作废那份用量单", () => {
   const c = C({ end: "2026-12-31" });
   const next = C({ id: "ctr_2", no: "HT-演示-002", start: "2027-01-01", end: "2027-12-31" });
@@ -339,6 +378,9 @@ test("提前终止：登记后合同止日与服务到期日一起改、律所�
   const p1 = await x.as(S.ops!, "POST", `${T(A)}/statements/${sid}/payment`, { request_id: key, amount_cny: 12.34, on: day() });
   assert.equal(p1.json.statement.status, "partial", p1.text);
   assert.equal(x.audit(A.tid).filter((r) => r.action === "statement.payment").at(-1)!.detail!.amount_fen, 1234);
+  const notes = x.audit(A.tid).filter((r) => r.action === "statement.payment").length;
+  assert.equal((await x.as(S.ops!, "POST", `${T(A)}/statements/${sid}/payment`, { request_id: key, amount_cny: 12.34, on: day() })).status, 200);
+  assert.equal(x.audit(A.tid).filter((r) => r.action === "statement.payment").length, notes, "重发的不再记一条操作记录");
   assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(B)}/statements/${sid}/undo`, { entry: key, reason: "x" })), [404, "statement_unknown"]);
   const back = await x.as(S.ops!, "POST", `${T(A)}/statements/${sid}/undo`, { entry: key, reason: "内部更正原因" });
   assert.deepEqual([back.json.statement.status, back.json.statement.received_cny], ["issued", 0], back.text);
