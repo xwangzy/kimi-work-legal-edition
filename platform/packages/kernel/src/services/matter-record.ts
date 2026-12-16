@@ -128,7 +128,7 @@ export function recordBlock(deps: FlowDeps, matterId: string): string {
     ...sec("法庭归纳的争议焦点", focusLines(deps, matterId, issues)),
     ...sec("此前已采用的依据（用之前仍要核验现行效力）", activeAuthorities(deps, matterId).slice(0, 40).map((x, i) => `${i + 1}. ${x.name}`)),
   ];
-  return body.length > 0 ? `【事项记录（此前任务与律师在争点页定下的；与材料不一致时以律师的决定为准）】\n${body.join("\n")}\n` : "";
+  return body.length > 0 ? `【事项记录（此前任务与律师在争点页定下的；与材料不一致时以律师的决定为准。“理由”是律师的说明，不是证据记载：写进文书时不括注证据编号或笔录，需要证据支持的到材料里另找）】\n${body.join("\n")}\n` : "";
 }
 
 /** 每一项我方、对方争点归到哪几个法庭焦点；焦点被删掉的不再算。 */

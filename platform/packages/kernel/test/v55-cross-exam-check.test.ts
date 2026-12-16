@@ -1,7 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkLateNotice } from "../src/services/cross-exam-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
 
 const doc = (sections: { heading: string; paragraphs: string[] }[]): AmountDoc => ({ filename: "质证意见.docx", kind: "docx", ...blocksOfSections(sections) });
@@ -36,4 +36,17 @@ test("只看质证意见；标题没有用标题样式、自成一段的也认�
   const plain = doc([{ heading: "", paragraphs: ["质证意见", "证据1 设备验收单", "真实性：无异议，验收合格。", "证据2 关于质量问题的函", "证明目的：不能证明设备不符合约定。"] }]);
   assert.deepEqual(kinds(plain), ["xexam-late"]);
   assert.deepEqual(checkCrossExam([{ ...plain, filename: "答辩状.docx" }]), []);
+});
+
+test("答辩状、代理词：写了验收合格与对方书面异议日期却没点明相隔多久的报；点明了、对方没提质量、不是诉讼文书的不报", () => {
+  const at = (filename: string, ...paragraphs: string[]): AmountDoc => ({ filename, kind: "docx", ...blocksOfSections([{ heading: "一、设备已验收合格", paragraphs }]) });
+  const claims = ["设备投入使用后产能持续不足，存在质量问题。"];
+  const V1 = "2024年8月15日双方签署验收单，确认验收合格。";
+  const N = "对被告于2025年5月12日书面通知原告设备产能问题这一事实无异议。";
+  assert.deepEqual(checkLateNotice([at("代理词.docx", V1, N)], claims).map((i) => [i.key, i.must]), [["late-notice|代理词.docx", true]]);
+  assert.equal(checkLateNotice([at("民事答辩状.docx", V1, "首次以书面函件提出，为其2026年7月15日《关于设备质量问题的函》。")], claims).length, 1);
+  for (const ok of ["该函在验收合格九个月后才提出。", "此时距验收已时隔近九个月。", "被告怠于提出异议。", "已超过约定的异议期间。"]) assert.deepEqual(checkLateNotice([at("代理词.docx", V1, N, ok)], claims), []);
+  assert.deepEqual(checkLateNotice([at("代理词.docx", V1, N)], ["律师费不应由被告承担。"]), []);
+  assert.deepEqual(checkLateNotice([at("提交前核对.docx", V1, N)], claims), []);
+  assert.deepEqual(checkLateNotice([at("代理词.docx", V1, "被告逾期付款，原告多次催告。")], claims), []);
 });

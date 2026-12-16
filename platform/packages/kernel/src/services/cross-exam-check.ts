@@ -5,7 +5,9 @@
  * - 保留语：开头已统一保留核对原件的权利，各组证据又逐组再写一遍——削弱每一组的表态；
  * - 对法庭说“文本尚未提供”：没有附给我们看的材料，不等于对方没有提交。没写是谁没提供的，多半是把内部的材料缺口写进了对外正文。
  *
- * 只给线索，不替律师下结论：三项都写明“材料支持才写”。纯函数；宁可漏报不误报。
+ * - 答辩状、代理词：写了验收合格与对方书面异议的日期，没点明相隔多久（m14 连续两轮）。
+ *
+ * 只给线索，不替律师下结论：各项都写明“材料支持才写”。纯函数；宁可漏报不误报。
  */
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
@@ -90,6 +92,44 @@ export function checkCrossExam(docs: readonly AmountDoc[]): CrossIssue[] {
   return out;
 }
 
+const PLEADING = /答辩(?:状|书|意见)|代理(?:词|意见)/;
+const THEIR_QUALITY = /质量|减价|减少价款|产能|故障|瑕疵|缺陷|不符合(?:合同)?约定/;
+const THEIR_NOTICE = /书面[^。；]{0,12}(?:通知|异议|提出|要求|函)|《[^》]{0,30}函》/;
+const SAID_LATE =
+  /(?:迟延|延迟|怠于|逾期|未(?:能)?及时)[^。；]{0,10}(?:异议|提出|通知)|(?:超过|已过|超出)[^。；]{0,16}(?:检验|异议|质保|合理)期|(?:[\d一二三四五六七八九十两]+)个?(?:多)?(?:月|日|天|年)[^。；]{0,12}(?:才|方|始|后)[^。；]{0,12}(?:提出|异议|书面|发函|通知)|相隔|时隔|六百二十[一二]条/;
+
+/**
+ * 答辩状、代理词里同一个破绽（V55 m14 连续两轮、m07）：写了验收合格，也写了对方哪天书面提出，就是不点出相隔多久。
+ * 只在对方主张里确有质量、减价一类时查（我方是提质量异议的一方时不适用）。
+ */
+export function checkLateNotice(docs: readonly AmountDoc[], theirClaims: readonly string[]): CrossIssue[] {
+  if (!theirClaims.some((c) => THEIR_QUALITY.test(c))) return [];
+  const out: CrossIssue[] = [];
+  for (const d of docs) {
+    if (d.kind !== "docx" || !PLEADING.test(d.filename)) continue;
+    const ps = d.paragraphs ?? [];
+    const all = ps.map((p) => p.text).join("\n");
+    if (!/验收[^。；]{0,12}合格/.test(all) || SAID_LATE.test(all)) continue;
+    const at = ps.find((p) => THEIR_NOTICE.test(p.text) && /\d{4}年\d{1,2}月\d{1,2}日/.test(p.text));
+    if (!at) continue;
+    out.push({
+      key: `late-notice|${d.filename}`,
+      filename: d.filename,
+      where: at.where,
+      text: at.text.trim().slice(0, 80),
+      problem: "写了验收合格，也写了对方书面提出质量问题的日期，却没有点明两者相隔多久。迟延提出异议是质量争议里我方最直接的一条理由，只写日期法官未必会去算。",
+      fix: "写明从验收到首次书面提出相隔多久，并据此主张对方迟延提出异议：约定了检验期、异议期的按约定，看不到约定的按合理期限（民法典第六百二十一条，取原文核验后再引）。我方在庭上或函件里已经说过的，延续同一说法。律师在争点页承认对方此前口头、微信提过的，如实并存，不否认。材料显示对方及时提出的，不写，并在最终答复说明。",
+      must: true,
+    });
+  }
+  return out;
+}
+
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
-  return checkCrossExam(latestAmountDocs(deps, runId, matterId));
+  const docs = latestAmountDocs(deps, runId, matterId);
+  const theirs = deps.db.all<{ p: string }>(`SELECT payload AS p FROM work_records WHERE matter_id = ? AND kind = 'issue.set'`, [matterId]).flatMap((r) => {
+    const b = (JSON.parse(r.p) as { body: { type?: string; text?: string } }).body;
+    return b.type === "opponent" && b.text ? [b.text] : [];
+  });
+  return [...checkCrossExam(docs), ...checkLateNotice(docs, theirs)];
 }
