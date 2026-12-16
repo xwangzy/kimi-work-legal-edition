@@ -9,7 +9,8 @@
  * - 答辩状从头到尾没写请求怎么判（m07：逐项反驳写完就是“此致”）；
  * - 文书里的证据目录是表，补的一项写成了表外的一段（m07：修改轮加的证据5排在证据1前面）。
  * - “发生效力的风险较高”：漏了“不”，简要结论和正文正好相反（m48：意见书第一张表，复核也没看出来）。
- * - 对外文书引了只给我方律师看的内部说明（m25 第 22 轮：答辩书四次写“根据《人事部情况说明》，部门负责人虽口头承认……”，那份说明抬头就是“致：公司法务部／外聘律师”）。
+ * - 对外文书引了只给我方律师看的内部说明（m25 第 22 轮：答辩书四次写“根据《人事部情况说明》，部门负责人虽口头承认……”，那份说明抬头就是“致：公司法务部／外聘律师”）；
+ * - 管辖权异议把“卖方住所地”说成原告住所地，而卖方就是被告（m07 第 23 轮）。
  *
  * 纯函数；表格与目录三条由程序直接认定，其余交复核人判断。
  */
@@ -54,7 +55,8 @@ export function checkInternalCited(docs: readonly AmountDoc[], materials: readon
       const head = bare((m.content.split("\n").find((l) => l.trim()) ?? "").replace(/[（(].*$/, ""));
       return [stem, head].filter((x) => x.length >= 4 && x.length <= 40);
     });
-  if (inner.length === 0) return [];
+  // 系统存当事人信息用的材料名（D-224），不是案卷里的文件
+  inner.push("当事人信息材料", "当事人信息表");
   return docs
     .filter((d) => d.kind === "docx" && FILING.test(d.filename) && !INTERNAL.test(d.filename))
     .flatMap((d) => {
@@ -66,8 +68,45 @@ export function checkInternalCited(docs: readonly AmountDoc[], materials: readon
               filename: d.filename,
               where: at.where,
               text: at.text.slice(0, 120),
-              problem: "对外文书点名引了一份写给法务、律师的内部说明：对方和仲裁员（法官）会要求提交它，里面对我方不利的内容也一起交出去。",
+              problem: "对外文书点名引了一份只在我方内部用的材料（写给法务、律师的说明，或系统里填的当事人信息）：对方和仲裁员（法官）会要求提交它，里面对我方不利的内容也一起交出去。",
               fix: "删掉这份说明的名称和“根据……”的说法。要用的事实改引能提交的证据（原始记录、邮件、单据）；只有内部说明能证明的，不写进正文，列进核对清单，说明要补什么证据。",
+              must: true,
+              regress: true,
+            },
+          ]
+        : [];
+    });
+}
+
+const ROLES = "卖方|买方|出卖人|买受人|出租人|承租人|承揽人|定作人|出借人|借款人|委托人|受托人|发包人|承包人";
+/**
+ * 管辖权异议把连接点说反（m07 第 23 轮）：卖方就是被告，却写“卖方住所地即……原告住所地”。递交法院的文书，独立复核也没看出来。
+ * 只在文书自己写明了“申请人系合同卖方”这类对应关系时才判。
+ */
+export function checkJurisdictionSide(docs: readonly AmountDoc[]): CrossIssue[] {
+  return docs
+    .filter((d) => d.kind === "docx" && /管辖/.test(d.filename) && !INTERNAL.test(d.filename))
+    .flatMap((d) => {
+      const all = (d.paragraphs ?? []).map((p) => p.text).join("\n");
+      // 申请人在本案（一审）里是哪一方；提管辖异议的缺省是被告
+      const us = /(?<!被)申请人[（(][^）)]*原告/.test(all) ? "原告" : "被告";
+      const them = us === "被告" ? "原告" : "被告";
+      const role = (who: string): string | null => new RegExp(`(?:^|[^被])${who}[^。；，]{0,6}(?:系|是|为|作为)[^。；，]{0,12}?(${ROLES})`, "m").exec(all)?.[1] ?? null;
+      const ours = role("申请人");
+      if (!ours) return [];
+      const at = sentences(d).find((s) => {
+        const m = new RegExp(`(${ROLES})住所地[^。；，]{0,4}(?:即|就是|为|系|属于)[^。；，]{0,20}?(原告|被告)住所地`).exec(s.text);
+        return m !== null && (m[1] === ours) === (m[2] === them);
+      });
+      return at
+        ? [
+            {
+              key: `jurisdiction-side|${d.filename}`,
+              filename: d.filename,
+              where: at.where,
+              text: at.text.slice(0, 120),
+              problem: `把约定管辖的连接点说反了：申请人是${ours}，也就是本案${us}，“${ours}住所地”对应的是${us}住所地，不是${them}住所地。`,
+              fix: `改成“${ours}住所地即本案${us}住所地”，或直接写申请人的住所地址；转述民事诉讼法第三十五条时把用得上的“被告住所地”写出来，不只写“原告住所地”。`,
               must: true,
               regress: true,
             },

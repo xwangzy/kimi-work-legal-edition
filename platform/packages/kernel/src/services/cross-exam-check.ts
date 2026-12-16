@@ -17,7 +17,7 @@ import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
 import { latestAmountDocs } from "../executor/amount-reconcile.ts";
 import { checkReviewOpinion } from "./review-opinion-check.ts";
-import { checkFilingForm, checkInternalCited } from "./filing-form-check.ts";
+import { checkFilingForm, checkInternalCited, checkJurisdictionSide } from "./filing-form-check.ts";
 import { checkUnseenClaims } from "./unseen-claim-check.ts";
 
 const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s《（(：:、.．]|[^\d一二三四五六七八九十])/;
@@ -628,6 +628,8 @@ export function checkMixedNames(docs: readonly AmountDoc[]): CrossIssue[] {
         fix: `先看这几段说的是不是“${name}”本人：是的，统一写“${name}”；说的是另一方、另一名当事人的，不改。首部的身份说明、引用对方文书的原话不用改。`,
         must: true,
         judge: true,
+        // 初稿一致、修改轮补进去的段落又用了另一种叫法（第 23 轮）：也交回补改
+        regress: true,
       });
     }
   }
@@ -805,5 +807,5 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
   const ids = snap ? (JSON.parse(snap) as { document_version_ids?: unknown }).document_version_ids : null;
   const picked = Array.isArray(ids) && ids.length > 0 ? new Set(ids.map(String)) : null;
   const excerpts = own.filter((m) => /摘录/.test(m.filename) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
-  return [...checkInternalCited(docs, read), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
+  return [...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
 }

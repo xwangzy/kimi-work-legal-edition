@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
-import { checkFilingForm, checkInternalCited } from "../src/services/filing-form-check.ts";
+import { checkFilingForm, checkInternalCited, checkJurisdictionSide } from "../src/services/filing-form-check.ts";
 import { checkUnseenClaims } from "../src/services/unseen-claim-check.ts";
 import { checkReviewOpinion } from "../src/services/review-opinion-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
@@ -463,7 +463,19 @@ test("对外文书引了写给法务、律师的内部说明：报；引证据�
   assert.deepEqual(keys(doc("劳动仲裁答辩书.docx", said)), ["internal-cited"]);
   assert.deepEqual(keys(doc("劳动仲裁答辩书.docx", "审批记录显示人力资源部驳回（证据十一）。")), []);
   assert.deepEqual(keys(doc("提交前核对清单.docx", said)), []);
+  assert.deepEqual(keys(doc("民事答辩状.docx", "住所为某市（被告证据1第7.1条、当事人信息材料）。"), []), ["internal-cited"]);
   assert.deepEqual(keys(doc("民事答辩状.docx", "原告提交的《检测报告》未载明含水率。"), [{ filename: "检测报告.docx", content: "检测报告\n致：某公司\n" }]), []);
+});
+
+test("管辖权异议把约定的连接点说成对方住所地：报；说对的、没写明谁是卖方的不报", () => {
+  const doc = (...t: string[]): AmountDoc => ({ filename: "管辖权异议申请书.docx", kind: "docx", paragraphs: t.map((text, i) => ({ where: `事实与理由 第 ${i + 1} 段`, text })), rows: [] }) as AmountDoc;
+  const keys = (d: AmountDoc) => checkJurisdictionSide([d]).map((x) => x.key.split("|")[0]);
+  const head = ["申请人（本案被告）：甲机械有限公司。", "被申请人（本案原告）：乙包装有限公司。", "申请人系合同卖方，住所为苏州市。"];
+  assert.deepEqual(keys(doc(...head, "协议所选卖方住所地即买方提起诉讼时的原告住所地，与争议有实际联系。")), ["jurisdiction-side"]);
+  assert.deepEqual(keys(doc(...head, "协议所选买方住所地即本案被告住所地。")), ["jurisdiction-side"]);
+  assert.deepEqual(keys(doc(...head, "协议所选卖方住所地即本案被告住所地，与争议有实际联系。")), []);
+  assert.deepEqual(keys(doc(...head, "买方住所地即本案原告住所地，双方没有约定。")), []);
+  assert.deepEqual(keys(doc(...head.slice(0, 2), "协议所选卖方住所地即原告住所地。")), []);
 });
 
 test("“发生担保效力的风险较高”漏了“不”：正文、表格里都报；写对的不报", () => {
