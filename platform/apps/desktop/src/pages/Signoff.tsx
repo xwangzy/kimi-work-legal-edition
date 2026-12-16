@@ -442,7 +442,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
           </p>
         )}
         {!live && flash}
-        {!latest && <div className="banner banner-orange">这不是最新的一版，只能看。请打开最新的一版签发。</div>}
+        {!latest && <div className="banner banner-orange">这不是最新的一版，只能看。请打开最新的一版签发。{data.latest_artifact_version_id && <button type="button" className="btn-link" onClick={() => nav(`/signoff/${encodeURIComponent(data.latest_artifact_version_id)}`)}>打开最新的一版</button>}</div>}
         {signed && (
           <div className="banner banner-green">
             {flow?.approved_by ? `${personName(flow.approved_by)}已签发（${fmtWhen(flow.approved_at ?? "")}）` : data.approved_by ? `${data.approved_by.name ?? "你"}已签发（${fmtWhen(data.approved_by.at ?? "")}）` : "已签发"}。要发给对方或客户的，从“导出对外版”导出；之后再改会生成新的一版，要重新签发。

@@ -279,7 +279,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
     const report = groups.find((g) => /检测|鉴定|评估|审计/.test(g.head));
     // 通篇没说该谁举证：质证最基本的一句（同一轮：只写“请原告提交完整订单”，没有写举证责任，也没有请法庭责令）
     const loss = groups.find((g) => /发票|付款|加工|损失|费用|外协/.test(g.head));
-    if (loss && groups.length >= 3 && !/举证(?:证明)?(?:的)?责任|负有举证|应当举证|应(?:当)?承担举证/.test(groups.map((g) => g.text).join("")))
+    if (loss && groups.length >= 3 && !BURDEN.test((d.paragraphs ?? []).map((p) => p.text).join("\n")))
       hint(
         "xexam-burden",
         loss,
@@ -393,6 +393,10 @@ const OWN_DEFECT = /(?:对于|至于|关于)?未经(?:依法|民主程序)[^。�
 const UNION = /工会/;
 const VERSION_RE = /(?:手册|制度|办法|规定|守则)》?\s*[（(]?\s*(20\d{2})\s*(?:年|版|修订)/g;
 /** 引制度里的程序或处分规则，却没写是哪一版（“员工手册所载请假程序要求……”）。 */
+/** 说了该谁举证：写在总结段、写成“仍应就……举证”的都算（回放 52 套真实成果时误报过两处）。 */
+const BURDEN = /举证(?:证明)?(?:的)?责任|负有举证|应(?:当)?承担举证|应(?:当)?(?:就|对)?[^。；\n]{0,60}举证/;
+/** 这一句说的是法律、司法解释里的“规章制度”，或者上文刚写过版本、这里写“该版手册”：不是引制度没写版本。 */
+const RULE_FROM_LAW = /《[^》]*(?:法|解释|条例)(?:[（(][^）)]*[）)])?》|该版|上述\s*20\d{2}/;
 const RULE_NO_VERSION = /(?:员工手册|规章制度|考勤制度|请假制度)(?!》?\s*[（(]?\s*20\d{2})[^。；]{0,20}(?:要求|规定|载明|约定|所载|明确)/;
 const UNION_RULE = /第四十七条|起诉前[^。；]{0,10}补正/;
 
@@ -424,9 +428,9 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
     const ps = d.paragraphs ?? [];
     const all = ps.map((p) => p.text).join("\n");
     if (!/旷工|解除劳动合同/.test(all)) continue;
-    const hit = (re: RegExp): { where: string; text: string } | null => {
+    const hit = (re: RegExp, not?: RegExp): { where: string; text: string } | null => {
       for (const p of ps) {
-        const t = p.text.split(/(?<=[。；])/).find((x) => re.test(x));
+        const t = p.text.split(/(?<=[。；])/).find((x) => re.test(x) && !not?.test(x));
         if (t) return { where: p.where, text: t.trim() };
       }
       return null;
@@ -445,7 +449,7 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
     // 制度有两版以上：正文引了规则却没写哪一版（m25：只见于 2023 版的双重审批规则，挂成 2021 版的证据，律师确认的事实里也没写版本）
     const versions = [...new Set([...all.matchAll(VERSION_RE)].map((m) => m[1]!))].sort();
     if (versions.length >= 2) {
-      const bare = hit(RULE_NO_VERSION);
+      const bare = hit(RULE_NO_VERSION, RULE_FROM_LAW);
       if (bare)
         push(
           "labor-rule-version",

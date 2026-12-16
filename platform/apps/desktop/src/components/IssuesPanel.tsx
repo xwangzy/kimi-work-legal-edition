@@ -533,6 +533,21 @@ export function IssuesPanel(p: {
   const start = (): void => nav(`/start/defense/${matterId}`);
   const pickedRows = opponent.filter((i) => picked.has(i.issue_id) && groupable(i));
 
+  const oursSec = (
+    <div className="cw-sec">
+      <div className="section-title-row">
+        <h2 className="section-title h-sub">我方可以打的点</h2>
+        {ours.length === 0 && <span className="muted">还没有列出</span>}
+      </div>
+      {ours.length > 0 && <ul className="cw-list">{shownOurs.map(rowOf)}</ul>}
+      {ours.length > shownOurs.length && (
+        <button type="button" className="btn-link" onClick={() => setAllOurs(true)}>
+          还有 {ours.length - shownOurs.length} 条 ▾
+        </button>
+      )}
+      {addRow("ours", "我来加一条", "我方可以打的点")}
+    </div>
+  );
   return (
     <section className="cw" ref={root} aria-label="争点">
       <div className="cw-head">
@@ -665,10 +680,17 @@ export function IssuesPanel(p: {
 
       {procedural.length > 0 && (
         <div className="cw-sec">
-          <h2 className="section-title h-sub">程序性事项</h2>
+          <div className="cw-sec-head">
+            <h2 className="section-title h-sub">程序性事项</h2>
+            {frontProc.length === 0 && (
+              <button type="button" className="btn-link" onClick={() => setAllProc(true)}>
+                {procedural.length} 项，都没有到期日 ▾
+              </button>
+            )}
+          </div>
           {frontProc.length > 0 && <p className="cw-lead">有期限，过期不能再提。待定不妨碍先写；快到最后时点还没定的，首页每天提醒。</p>}
           {frontProc.length > 0 && <ul className="cw-list">{frontProc.map(rowOf)}</ul>}
-          {procedural.length > frontProc.length && (
+          {frontProc.length > 0 && procedural.length > frontProc.length && (
             <button type="button" className="btn-link" onClick={() => setAllProc(true)}>
               还有 {procedural.length - frontProc.length} 项 ▾
             </button>
@@ -699,22 +721,7 @@ export function IssuesPanel(p: {
           );
         })}
 
-      {!empty && !focusView && (
-        <div className="cw-sec">
-          <div className="section-title-row">
-            <h2 className="section-title h-sub">我方可以打的点</h2>
-            {ours.length === 0 && <span className="muted">还没有列出</span>}
-          </div>
-          {ours.length > 0 && <ul className="cw-list">{shownOurs.map(rowOf)}</ul>}
-          {ours.length > shownOurs.length && (
-            <button type="button" className="btn-link" onClick={() => setAllOurs(true)}>
-              还有 {ours.length - shownOurs.length} 条 ▾
-            </button>
-          )}
-          {addRow("ours", "我来加一条", "我方可以打的点")}
-        </div>
-      )}
-
+      {!empty && !focusView && ours.length > 0 && oursSec}
       {!empty && !focusView && (
         <div className="cw-sec">
           <div className="cw-sec-head">
@@ -780,6 +787,9 @@ export function IssuesPanel(p: {
           </div>
         </div>
       )}
+
+      {/* 我方还没有列出时放在对方主张后面：首屏先看到要回应的 */}
+      {!empty && !focusView && ours.length === 0 && oursSec}
 
       {!empty && !locked && (
         <div className="cw-foot">

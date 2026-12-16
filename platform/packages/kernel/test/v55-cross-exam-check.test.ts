@@ -109,6 +109,9 @@ test("第四轮 m25：两版制度引了规则没写哪一版、旧版被废止�
   const base = ["申请人连续三日旷工。解除通知援引《员工手册（2023版）》第5.3条，同一事实符合《员工手册（2021版）》第5.3条。"];
   const k = (d: AmountDoc) => checkLaborAnswer([d], []).map((i) => i.key.split("|")[0]);
   assert.deepEqual(k(ans(...base, "员工手册所载请假程序要求经部门负责人和人力资源部审批。")), ["labor-rule-version", "labor-repeal"]);
+  // 回放 52 套真实成果时的误报：引的是法条里的“规章制度”，或者写了“该版手册”
+  assert.deepEqual(k(ans(...base, "《中华人民共和国劳动法》第二十五条第（二）项对严重违反用人单位规章制度的情形，亦规定用人单位可以解除。")), ["labor-repeal"]);
+  assert.deepEqual(k(ans(...base, "申请人已阅知该版员工手册并同意遵守其规定。")), ["labor-repeal"]);
   assert.deepEqual(k(ans(...base, "《员工手册（2023版）》第4.7条规定请假须经两级审批。申请人既主张新版不能约束双方，其中废止旧版的条款同样不能约束。")), []);
   assert.deepEqual(k(ans("申请人连续三日旷工，违反《员工手册（2021版）》。", "员工手册规定请假须经审批。")), [], "只有一版的不报");
   assert.deepEqual(k(ans("申请人连续三日旷工。", "申请人主张年休假工资。答辩人对2025年6天及2026年本案请求范围内的1天不持异议。")), ["labor-leave"]);
