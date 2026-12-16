@@ -384,6 +384,10 @@ export function reocrResultText(filename: string, r: { quality_flags: readonly s
   return `《${filename}》已重新识别${r.pages_with_issues > 0 ? `：${flags || `${r.pages_with_issues} 页需核对原件`}` : "，未见识别不清的页"}。之后发起的任务用新识别的文字；已完成的任务不受影响。`;
 }
 
+/** 使用统计报了什么：数据去向页与任务的数据去向共用这一段（事实见 kernel services/activity-outbox.ts、控制面 activity.ts）。 */
+export const ACTIVITY_STATS_TEXT =
+  "每次任务开始、结束和成果签发、导出的时刻（只到分钟）与次数，按成员和电脑记，发给中软的平台运营，用于服务跟进与产品改进，保存 13 个月；不含事项名称、文件和对话内容";
+
 export function parseFlagsText(flags: readonly string[]): string {
   const notes: string[] = [];
   let unknown = false;

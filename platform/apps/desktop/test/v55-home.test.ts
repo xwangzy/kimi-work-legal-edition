@@ -12,7 +12,7 @@ const now = Date.parse("2026-12-15T10:00:00Z");
 const draft = { artifact_version_id: "av1", matter_id: "m", matter_title: "甲诉乙", filename: "答辩状（草稿）.docx", kind: "draft", version: 2, created_at: "2026-12-15T09:40:00Z", ai: 5, others: 0, requests: [{ by: "u2", name: "周时雨", by_name: "周时雨", n: 3 }], fresh: false, opened: true, saved_by: "u2", saved_by_name: "周时雨" };
 
 test("一份稿子一行：AI 改动、同事意见并在一起；新完成写多久前；打开过未处理完的变浅", () => {
-  assert.equal(draftText(draft, now), "AI 改了 5 处待你看 · 周时雨提了 3 条意见 · 20 分钟前");
+  assert.equal(draftText(draft, now), "20 分钟前 · AI 改了 5 处待你看 · 周时雨提了 3 条意见");
   assert.equal(draftText({ ...draft, ai: 0, requests: [], fresh: true, saved_by_name: null }, now), "新完成 · 20 分钟前");
   const [g] = inboxGroups({ today: "2026-12-15", drafts: [draft], decide: [], dates: [] }, {}, now);
   assert.equal(g!.rows[0]!.text, "答辩状 第 2 版");

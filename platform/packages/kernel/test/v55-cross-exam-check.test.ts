@@ -1,6 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable, leftoverWording } from "../src/services/deliverable-check.ts";
@@ -361,4 +362,16 @@ test("正文说我方提交了某份材料，证据目录里却没有的报；�
   assert.deepEqual(checkClaimedEvidence([ans(T)]), []);
   assert.deepEqual(checkClaimedEvidence([ans("答辩人提交流程、考勤及工资明细证明工资结算依据。"), cat]), []);
   assert.deepEqual(checkClaimedEvidence([ans("申请人提交的录音、照片及聊天记录均无原件。"), cat]), []);
+  // 换了叫法的是同一份
+  const bank: AmountDoc = { filename: "证据目录.xlsx", kind: "xlsx", ...blocksOfSheets([{ name: "证据目录", rows: [["编号", "名称"], ["证据一", "银行电子回单"], ["证据二", "打卡明细及考勤表"]] }]) };
+  assert.deepEqual(checkClaimedEvidence([ans("答辩人提交付款凭证、考勤记录证明已足额支付。"), bank]), []);
+  assert.equal(checkClaimedEvidence([ans("答辩人提交付款凭证、考核结果证明已足额支付。"), bank]).length, 1);
+});
+
+test("规则登记表和代码对得上：每个规则编号都登记了，登记了的代码里都有", () => {
+  const src = readFileSync(new URL("../src/services/cross-exam-check.ts", import.meta.url), "utf8");
+  const ids = new Set([...src.matchAll(/key: `([a-z][a-z-]+)[|`]/g), ...src.matchAll(/"((?:xexam|labor)-[a-z-]+)"/g)].map((m) => m[1]!));
+  const listed = new Set([...readFileSync(new URL("../src/services/cross-exam-check.rules.md", import.meta.url), "utf8").matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]!));
+  assert.deepEqual([...ids].filter((x) => !listed.has(x)), [], "代码里有、没登记");
+  assert.deepEqual([...listed].filter((x) => !ids.has(x)), [], "登记了、代码里没有");
 });

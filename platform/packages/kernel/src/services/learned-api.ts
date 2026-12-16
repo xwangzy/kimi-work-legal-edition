@@ -399,7 +399,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const deps = d.depsOf(id);
       const m = libraryMethods(deps, id.userId).find((x) => x.item_id === p?.entry_id);
       if (!m) throw new DomainError("not_found", "找不到这个方法", 404);
-      const item = deps.db.tx(() => saveMethod(deps, id.userId, { ...m.body, scope: m.scope, title: `${m.body.title}（我的）`.slice(0, METHOD_LIMITS.title) }, null, d.skillVersion));
+      const item = deps.db.tx(() => saveMethod(deps, id.userId, { ...m.body, scope: m.scope, title: `${m.body.title}（我的）`.slice(0, METHOD_LIMITS.title) }, m.source, d.skillVersion));
       return { item: view(learnedOf(deps, id.userId, item), id) };
     },
   };

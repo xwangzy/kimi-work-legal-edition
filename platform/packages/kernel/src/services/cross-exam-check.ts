@@ -550,6 +550,8 @@ export function checkSelfLimit(docs: readonly AmountDoc[], theirEvidence: readon
 }
 
 const CLAIMED = /(?:答辩人|被告|原告|申请人|被申请人|我方|上诉人|被上诉人)[^，。；]{0,6}(?<!未|没有|不)(?:已|现|一并|另行|当庭)?提交(?:了|的)?([^，。；]{4,60}?)(?=证明|予以证明|为证|，|。|；|$)/;
+/** 同一份材料的常见叫法：正文写“付款凭证”、目录写“银行电子回单”，是同一份。 */
+const SAME_PAPER: readonly RegExp[] = [/付款凭证|转账记录|转账凭证|打款|回单|银行流水|银行明细|支付凭证|收款凭证/, /送货单|签收单|交货单|收货单|交付凭证|物流单/, /微信记录|聊天记录|微信聊天/, /考勤表|考勤记录|打卡记录/, /工资表|工资条|工资明细|工资单|薪资/, /催告函|催款函|律师函|通知函/, /发票|税票/, /营业执照|工商登记|主体信息/];
 const CATALOG = /证据(?:目录|清单)/;
 
 /**
@@ -568,15 +570,15 @@ export function checkClaimedEvidence(docs: readonly AmountDoc[]): CrossIssue[] {
       if (!m || !ours.test(m[0])) continue;
       const items = m[1]!.split(/以及|[、和及与]/).map((x) => x.replace(/^(?:了|相关|有关|上述|该)/, "").trim());
       if (items.length < 2) continue;
-      const missing = items.filter((x) => /^[\u4e00-\u9fa5]{2,12}$/.test(x) && !listed.includes(x.slice(0, 2)));
+      const missing = items.filter((x) => /^[\u4e00-\u9fa5]{2,12}$/.test(x) && !SAME_PAPER.some((g) => g.test(x) && g.test(listed)) && !listed.includes(x.slice(0, 2)));
       if (missing.length === 0) continue;
       return [{
         key: `claimed-evidence|${d.filename}`,
         filename: d.filename,
         where: p.where,
         text: m[0].slice(0, 80),
-        problem: `正文写我方提交了“${missing.join("”“")}”，同一次出的证据目录里找不到。对方和裁判者会按目录逐份要，拿不出来就是失信。`,
-        fix: "材料里有这份文件的，在证据目录里单列一项并注明编号；没有的，正文删去这一项，改从已有的材料说起（例如工资明细记载的数），并在核对清单里写明还缺什么、向谁要。",
+        problem: `正文写我方提交了“${missing.join("”“")}”，同一次出的证据目录里没有同名的。先看是不是换了个叫法；真的没有，对方和裁判者按目录要的时候就拿不出来。`,
+        fix: "目录里是同一份、只是叫法不同的，正文改用目录里的名称；材料里有、目录漏列的，在目录里单列一项并注明编号；没有的，正文删去这一项，改从已有的材料说起（例如工资明细记载的数），并在核对清单里写明还缺什么、向谁要。",
         must: true,
         judge: true,
       }];

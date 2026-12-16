@@ -21,7 +21,7 @@ import { notifyDataChanged } from "../lib/events.ts";
 import { api, recovery as recoveryApi, updates, type AiAuthorization, type Capabilities, type ConnectionDiagnosis, type ContentCheckResult, type ContentStatus, type ControlPlaneStatus, type PolicyDraft } from "../api.ts";
 import { CONTENT_CHECK_FAILED, CONTENT_PANEL_NOTE, contentCheckLine, contentSourceLine, contentStaleLine } from "../lib/content-labels.ts";
 import { nav, OPEN_GUIDE, type SettingsTab } from "../App.tsx";
-import { displayVersion, fmtDate, fmtTime, groupDigits, RESEARCH_SOURCE_LABEL } from "../lib/labels.ts";
+import { ACTIVITY_STATS_TEXT, displayVersion, fmtDate, fmtTime, groupDigits, RESEARCH_SOURCE_LABEL } from "../lib/labels.ts";
 import { deviceSafetyTile } from "../lib/device-status.ts";
 import { applyUiTheme, applyUiZoom, readUiTheme, readUiZoom, UI_THEME_OPTIONS, UI_ZOOM_OPTIONS } from "../lib/ui-prefs.ts";
 import { RecallEvalPanel } from "./RecallEval.tsx";
@@ -347,8 +347,10 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
   const inTeam = ws.kind === "team";
   // 第 78 批（12-09 走查）：去向说明补上专业数据库与通用办公——授权条款已把它们列为次处理者，这一页原先只画了“这台电脑 → 中软 → Kimi 模型”
   const [platformDbs, setPlatformDbs] = useState<string[]>([]);
+  // 使用统计随中软账号同步发出；没连中软账号的工作区不发
+  const [viaCloud, setViaCloud] = useState(false);
   useEffect(() => {
-    api.quotaStatus().then((q) => setPlatformDbs(q.mode === "control_plane" ? (q.research?.sources ?? []) : [])).catch(() => setPlatformDbs([]));
+    api.quotaStatus().then((q) => { setViaCloud(q.mode === "control_plane"); setPlatformDbs(q.mode === "control_plane" ? (q.research?.sources ?? []) : []); }).catch(() => setPlatformDbs([]));
   }, []);
   useEffect(() => {
     api.exampleRequest().then(setExample).catch(() => setExample(null));
@@ -401,6 +403,7 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
         { label: "只转发，不保存", tone: "pass", items: [{ text: "发给 AI 的任务内容与问答的问题", note: "已把姓名、证件号等换成代号" }, ...(gate?.search_configured ? [{ text: "联网检索的查询", note: "默认去掉当事人名称，转发给检索服务" }] : [])] },
         // 原句保留（第 44 批口径：用量单位就是 token，如实写出中软看得到的字段）
         { label: "保存（不含内容）", tone: "meta", items: [{ text: "账号与用量记录", note: "你的登录邮箱、姓名和登记的电脑，以及每次 AI 调用的用量（请求编号、模型、token 数、金额）；看不到内容" }, { text: "匿名事项编号、调用记录与律所规则" }] },
+        { label: "待书面确认", tone: "warn", items: [{ text: "中软 MaaS 平台（向 Kimi 发起模型调用）是否留存内容、留多久" }] },
       ],
     },
     {
@@ -410,7 +413,7 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
       sub: "月之暗面",
       groups: [
         { label: "处理", tone: "plain", items: [{ text: "换成代号后的任务内容与问题", note: "生成回答后返回这台电脑" }] },
-        { label: "书面确认", tone: "warn", items: [{ text: "与月之暗面“不用于训练、不保留”的书面确认：待签署" }, { text: "中软 MaaS 平台（向 Kimi 发起模型调用）是否留存内容、留多久：待书面确认" }, { text: "通用办公与平台数据库用到的托管智能体在哪里处理、是否出境：待书面确认。涉外或不许出境的材料，请先不要用这两项" }] },
+        { label: "书面确认", tone: "warn", items: [{ text: "与月之暗面“不用于训练、不保留”的书面确认：待签署" }, { text: "通用办公与平台数据库用到的托管智能体在哪里处理、是否出境：待书面确认。涉外或不许出境的材料，请先不要用这两项" }] },
       ],
     },
   ];
@@ -427,7 +430,7 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
     ...(relayStored ? [{ name: "团队事项的加密副本", line: `中软打不开，只看得到大小、时间和哪几台电脑参与；负责人删除事项后 7 天内清除，备份里的旧副本再过 14 天内清除${relayOn ? "" : "；本所已关闭这一项，已存的仍在"}` }] : []),
     // 第 10 批 S9：期限提醒交中软通知服务——中软只保存提醒时间与接收设备，内容加密
     ...(gate?.notify_configured ? [{ name: "电脑关机时的期限提醒", line: "中软只保存响铃时间和接收电脑，提醒内容加密；响过 7 天后删除" }] : []),
-    ...(inTeam ? [{ name: "使用统计", line: "只报按天的次数（发起任务、签发、导出对外版等），不含事项名称与内容；管理员只看得到全所合计，可以在控制台关闭" }] : []),
+    ...(!viaCloud ? [] : [{ name: "使用统计", line: `${ACTIVITY_STATS_TEXT}${inTeam ? "；本所管理员只看得到全所合计，可以在控制台整体关闭" : ""}` }]),
     { name: "导出对外版时不带末页标识", line: "中软留一条记录：成员编号、电脑编号、时间、文件大小与文件的校验值；不含文件名、事项和正文，保存 400 天" },
     ...(readDictation() ? [{ name: "听写", line: DICTATION_NOTE }] : []),
     { name: "登录短信", line: "用手机号登录时，中软经短信服务商向这个号码发验证码" },
@@ -864,13 +867,13 @@ function AccountTab({ ws }: { ws: WorkspaceState }) {
           </SettingRow>
         )}
         {cp && cp.mode === "control_plane" && <AccountSection firm={firm?.firm?.name ?? null} />}
-        {cp && cp.mode !== "control_plane" && (
-          <section className="card">
-            <h2 className="section-title">账号</h2>
-            <p className="muted">这个工作区没有连接中软账号：事项、材料和设置都只在这台电脑上，没有要登录或退出的账号。</p>
-          </section>
-        )}
       </section>
+      )}
+      {cp && cp.mode !== "control_plane" && (
+        <section className="panel device-section" aria-labelledby="sec-noaccount">
+          <h2 className="section-h h-section" id="sec-noaccount">{firm ? "登录" : "账号"}</h2>
+          <p className="muted">这个工作区没有连接中软账号：事项、材料和设置都只在这台电脑上，没有要登录或退出的账号。</p>
+        </section>
       )}
     </div>
   );

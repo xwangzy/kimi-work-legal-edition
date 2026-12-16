@@ -1596,6 +1596,7 @@ table.data.visibility-table th:first-child, table.data.visibility-table td:first
 .mat-table td.mat-name { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
 /* 读取列（第 79 批 D-406）：解析说明（扫描页、识别不清页）换行小字写在“已读取”下，“重新识别”另起一行 */
 .mat-table col.c-read { width: 148px; }
+.mat-read-note > span { display: block; }
 .mat-read-note { display: block; white-space: normal; font-size: var(--fs-xs); line-height: 1.45; color: var(--text-secondary); }
 .mat-table td .mat-reocr { padding: 0; margin-top: 2px; }
 .wb-keys-k { display: inline-flex; align-items: center; gap: 4px; }

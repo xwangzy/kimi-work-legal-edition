@@ -313,7 +313,7 @@ function OfficeNotice({ onOk, onCancel }: { onOk: () => void; onCancel: () => vo
       <ul className="ai-notice-points">
         <li><span className="ai-notice-ico" aria-hidden="true"><Icon.eye /></span><span><b>原样发出，不换成代号</b>你写的要求和附的文件会原样经中软云端发给月之暗面托管的办公智能体，姓名、证件号不会替换。</span></li>
         <li><span className="ai-notice-ico" aria-hidden="true"><Icon.shield /></span><span><b>本机只拦得住认得的</b>发出前会核对你事项里的当事人和证件号、电话等；别的委托人、同事事项里的名字，以及文件里的图片，核对不了。</span></li>
-        <li><span className="ai-notice-ico" aria-hidden="true"><Icon.clock /></span><span><b>对方留多久，还没有书面答复</b>云端会话在你结束任务或闲置 2 小时后删除；月之暗面一侧的留存，我们还没有拿到书面确认。</span></li>
+        <li><span className="ai-notice-ico" aria-hidden="true"><Icon.clock /></span><span><b>对方留多久，还没有书面答复</b>云端会话在你结束任务或闲置 2 小时后删除；月之暗面一侧的留存、在哪里处理、是否出境，我们还没有拿到书面确认。涉外或不许出境的材料，请先不要用。</span></li>
       </ul>
       <div className="modal-actions">
         <button className="btn-ghost" onClick={onCancel}>先不用</button>

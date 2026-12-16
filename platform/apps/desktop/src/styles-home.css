@@ -18,7 +18,7 @@
 .hi-due { flex: none; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .hi-row.over .hi-due, .hi-row.over .hi-sub { color: var(--status-danger-text); }
 .hi-matter { flex: 0 1 auto; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-label); }
-.hi-text { flex: 0 0 auto; max-width: 46%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hi-text { flex: 0 0 auto; max-width: 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hi-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-caption); color: var(--text-secondary); }
 .hi-more { font-size: var(--fs-caption); }
 .hi-empty { margin: 0 0 var(--sp-4); font-size: var(--fs-body); color: var(--text-secondary); }

@@ -225,7 +225,7 @@ function DeskBar(p: { desk: Desk; reading: boolean; since: number | null; onStop
           ) : (
             <Select aria-label="案件类型" className="an-sel" disabled={busy} value={c.case_type ?? ""} placeholder="还没定" options={Object.entries(view.case_types).map(([value, label]) => ({ value, label }))} onChange={(v) => void run(() => analysis.setCase(matterId, { case_type: v }))} />
           )}
-          {!locked && !c.case_type && c.guess && (
+          {!locked && desk.dispute && !c.case_type && c.guess && (
             <button type="button" className="btn-link" disabled={busy} onClick={() => void run(() => analysis.setCase(matterId, { case_type: c.guess }))}>
               看名称像{view.case_types[c.guess]}，就定它
             </button>

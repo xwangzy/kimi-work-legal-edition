@@ -78,8 +78,11 @@ before(async () => {
       setWindowTheme: () => {},
       updateStatus: async () => null,
       rendererNet: async () => ({ blocked: 0 }),
-      reportUnsaved: () => {},
-      onSaveNow: () => () => {},
+      reportUnsaved: (n: number) => void (w.__unsaved = n),
+      onSaveNow: (cb: () => Promise<number>) => {
+        w.__saveNow = cb;
+        return () => {};
+      },
       invoke: async (m: string, p: unknown) => {
         const r = await w.__kernel(m, p);
         if (!r.ok) throw Object.assign(new Error(r.error.message), { code: r.error.code });
@@ -159,6 +162,18 @@ test("首页 → 稿子 → 签发 → 导出：律师看到的字与点了之�
     await open(`/signoff/${A}`);
     await page.getByRole("button", { name: "打开最新的一版" }).click();
     await page.waitForURL(new RegExp(`#/signoff/${B}`));
+  });
+
+  await t.test("打了字马上关窗：主进程叫“存一下”，返回时没有没存上的，字已经在本机", async () => {
+    const C = putArtifact(k, M, answerDocx(), { tenant: k.kernel.identity.tenantId, user: k.kernel.identity.userId, filename: "民事答辩状（补充）.docx", lineage: "save-now" });
+    await open(`/doc/${C}`);
+    const para = page.getByText("违约金按日万分之五计算", { exact: false }).first();
+    await para.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("此处是关窗前打的字。");
+    assert.equal(await page.evaluate(() => (window as any).__saveNow()), 0);
+    const view = await k.inv("drafts.open", { artifact_version_id: C });
+    assert.match(JSON.stringify(view), /此处是关窗前打的字/);
   });
 
   await t.test("审合同事项：风险页不催着列对方主张；诉讼事项照常给“去列争点”", async () => {

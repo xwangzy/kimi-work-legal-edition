@@ -779,7 +779,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
                               const t = parseFlagsText(d.quality_flags ?? []);
                               const i = t.indexOf("：");
                               const short = ocrShortNote(d.quality_flags ?? []);
-                              return i < 0 ? t : (<span title={t}>{t.slice(0, i)}<span className="mat-read-note">{short || t.slice(i + 1)}</span></span>);
+                              return i < 0 ? t : (<span title={t}>{t.slice(0, i)}<span className="mat-read-note">{(short || t.slice(i + 1)).split("；").map((x) => <span key={x}>{x}</span>)}</span></span>);
                             })()}
                             {!locked && !matter.is_sample && canReocr(d.quality_flags ?? []) && (
                               <button

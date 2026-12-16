@@ -226,12 +226,12 @@ export function libraryPointsFor(d: LearnedDeps, userId: string, c: RunContext, 
 }
 
 /** 我能用的方法：自己的，加上各知识库批准过的。 */
-export function libraryMethods(d: LearnedDeps, userId: string): { item_id: string; body: any; scope: Scope; library: { matter_id: string; name: string; scope: string }; version: string; must: boolean }[] {
+export function libraryMethods(d: LearnedDeps, userId: string): { item_id: string; body: any; scope: Scope; library: { matter_id: string; name: string; scope: string }; version: string; must: boolean; source: string | null }[] {
   return myLibraries(d, userId).flatMap((mid) => {
     const meta = libraryMeta(d, mid);
     if (!meta) return [];
     return entriesOf(d, mid, userId)
       .filter((e) => e.type === "method" && e.current)
-      .map((e) => ({ item_id: e.entry_id, body: e.current!.content, scope: e.current!.scope, library: { matter_id: mid, ...meta }, version: e.current!.submission, must: e.must }));
+      .map((e) => ({ item_id: e.entry_id, body: e.current!.content, scope: e.current!.scope, library: { matter_id: mid, ...meta }, version: e.current!.submission, must: e.must, source: e.current!.source }));
   });
 }

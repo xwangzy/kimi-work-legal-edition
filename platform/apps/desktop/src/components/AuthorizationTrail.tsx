@@ -11,6 +11,9 @@ import "../styles-authz.css";
 
 const TONE: Record<string, string> = { valid: "dot-ok", needs_ref: "dot-warn", reconfirm: "dot-warn", pending: "dot-off", local_only: "dot-off" };
 
+/** 把中软两段服务合写成“不保存内容”的旧说明版本（D-446）。 */
+const SAID_NOT_KEPT: ReadonlySet<string> = new Set(["sp-2026-11", "sp-2026-12"]);
+
 export function AuthorizationTrail({ matter, onReconfirm }: { matter: Matter; /** 事项页：待重新确认 / 待补记出处时这一行改成可点的“去重新确认 →”（上面的橙色胶囊已说了状态，不再说第二遍）。 */ onReconfirm?: () => void }) {
   const [open, setOpen] = useState(false);
   const status = authorizationStatus(matter);
@@ -37,6 +40,9 @@ export function AuthorizationTrail({ matter, onReconfirm }: { matter: Matter; /*
           <span className={`dot ${TONE[status.key] ?? "dot-off"}`} aria-hidden="true" />
           <span>{line}</span>
         </span>
+      )}
+      {open && status.key === "valid" && SAID_NOT_KEPT.has(matter.basis_notice_version ?? "") && (
+        <p className="muted authz-trail-fix">记录这条授权时，给客户看的说明写的是中软“不保存内容”。现已更正：中软的模型平台是否留存内容，还在取得书面确认。授权继续有效，是否告知客户由你决定。</p>
       )}
       {open && history.length > 0 && (
         <ol className="authz-trail-history" aria-label="客户授权的记录">
