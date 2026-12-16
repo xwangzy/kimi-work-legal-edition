@@ -51,6 +51,8 @@ test("第 33 批：Markdown 转 Word 时“此致”同样与下一行同页；�
   for (const salute of ["此致", "此 致", "此致："]) {
     const xml = docXml(createStyledDocx(markdownToBlocks(`# 律师函\n\n请于七日内付款。\n\n${salute}\n\n安徽鼎硕包装制品有限公司\n\n某某律师事务所（盖章）`)));
     assert.match(paraOf(xml, salute), /<w:keepNext\/>/, salute);
-    assert.doesNotMatch(paraOf(xml, "安徽鼎硕包装制品有限公司"), /keepNext/);
+    // V55 m14：受文机关与下面的落款也同页，落款整块不单独落到下一页；落款最后一行不再往下带
+    assert.match(paraOf(xml, "安徽鼎硕包装制品有限公司"), /keepNext/);
+    assert.doesNotMatch(paraOf(xml, "某某律师事务所（盖章）"), /keepNext/);
   }
 });

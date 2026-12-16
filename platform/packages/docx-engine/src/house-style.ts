@@ -685,6 +685,8 @@ const SIGNATURE_LINE =
 
 /** 以单位名义发的函（V55 真实任务：企业催告函落款“某某有限公司 / 法务部 / 日期”，只有日期右对齐）：日期上方的单位、部门行。 */
 const ORG_SIGN_LINE = /^(?:[^，。；,;：:、]{2,36}(?:公司|集团|中心|合伙企业|合作社|研究院|分行|支行|协会|学院|医院|厂|店)(?:[（(](?:盖章|公章)[)）])?|[^，。；,;：:、]{2,12}(?:部|部门|办公室))$/;
+/** 日期上方、以“（签名）：____”结尾的一行，前面怎么称呼都算（V55 m14：“原告某某公司之诉讼代理人（签名）：____”没认出，和日期分到了两页）。 */
+const PAREN_SIGN_LINE = /^[^。；！？]{2,36}[（(](?:签名|签字|盖章|签章|签名或者?盖章|签字或者?盖章)[)）]\s*[:：]?[\s_＿—-]*$/;
 /** 附页表上方的表名，写成了正文一行（“被告证据目录：”）。 */
 const ANNEX_TITLE_LINE = /^.{0,16}(?:目录|清单|明细表?|一览表|对照表|计算表)[:：]?$/;
 
@@ -754,7 +756,8 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
     const above = k > 0 && out[k - 1]!.kind === "p" ? (out[k - 1] as { runs: { text: string }[] }).runs.map((r) => r.text).join("").trim() : "";
     // 单位、部门行只在下面已经认出日期或署名时才算落款；“此致”下面那一行是受文单位，不算
     const org = aligned > 0 && ORG_SIGN_LINE.test(text) && !/^(?:此\s*致|致)[，,：:]?$/.test(above);
-    if (text.length > 40 || !(SIGNATURE_LINE.test(text) || org)) break;
+    const signed = SIGNATURE_LINE.test(text) || (aligned > 0 && PAREN_SIGN_LINE.test(text));
+    if (text.replace(/[\s_＿]+$/, "").length > 40 || !(signed || org)) break;
     // 落款各行与下一行同页，最后一行除外（第 35 批 R3：律所、经办律师、日期三行跨页拆开）
     out[k] = { kind: "right", text, ...(n > 0 ? { keepNext: true } : {}) };
     aligned += 1;
@@ -775,7 +778,10 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
       const next = out[k + 1]!;
       if (next.kind === "p" && !next.sign) {
         const t = next.runs.map((r) => r.text).join("").trim();
-        if (t.length > 0 && t.length <= 40 && !/[。；]/.test(t) && !SIGNATURE_LINE.test(t)) out[k + 1] = { ...next, flush: true };
+        if (t.length > 0 && t.length <= 40 && !/[。；]/.test(t) && !SIGNATURE_LINE.test(t)) {
+          // 受文机关与下面的落款也同页：落款整块不单独落到下一页
+          out[k + 1] = { ...next, flush: true, ...(out[k + 2]?.kind === "right" ? { keepNext: true } : {}) };
+        }
       }
     }
   }

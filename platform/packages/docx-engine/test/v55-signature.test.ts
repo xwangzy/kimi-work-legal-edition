@@ -30,3 +30,11 @@ test("附页的表后面还有说明文字、附页不止一个：落款照样�
   const pages = out.filter((b) => (b as { pageBreakBefore?: boolean }).pageBreakBefore === true).map((b) => ("text" in b ? b.text : ""));
   assert.deepEqual(pages, ["证据目录", "违约金计算表"]);
 });
+
+test("“某某公司之诉讼代理人（签名）：____”认得出，和日期、受文机关同页", () => {
+  const out = alignSignature([p("综上，请求支持原告的诉讼请求。"), p("此致"), p("某某市某某区人民法院"), p("原告某某精密机械有限公司之诉讼代理人（签名）：________"), p("日期：____年____月____日")]);
+  assert.deepEqual(shape(out).slice(3), ["right:原告某某精密机械有限公司之诉讼代理人（签名）：________", "right:日期：____年____月____日"]);
+  assert.deepEqual(out.map((b) => (b as { keepNext?: boolean }).keepNext === true), [false, true, true, true, false]);
+  // 正文里提到签名的一句话不算
+  assert.equal(alignSignature([p("请在本页确认后由经办人签名（签名）并寄回。"), p("2026年11月9日")])[0]!.kind, "p");
+});
