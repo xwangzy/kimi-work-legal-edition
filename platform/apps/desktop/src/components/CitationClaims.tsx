@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { api } from "../api.ts";
-import { citeLayers, citeTone, claimsSummary, markOf, sortClaims, type ArtifactCitations, type CitationItem } from "../lib/citation-review.ts";
+import { citeLayers, citeTone, claimsSummary, markOf, sortClaims, verbatimCitation, type ArtifactCitations, type CitationItem } from "../lib/citation-review.ts";
 import { tokens } from "./Markdown.tsx";
 
 const TONE_TEXT = { red: "不通过", gray: "没法核对", orange: "支持待判", confirmed: "律师已确认", ack: "律师已知悉" } as const;
@@ -41,10 +41,34 @@ export function CitationClaims({ artifactVersionId, citations, tokenMap, readOnl
       setBusy(null);
     }
   };
+  const copied = readOnly ? [] : items.filter((i) => i.key && !i.decision && verbatimCitation(i));
+  const decideCopied = async () => {
+    setBusy("*");
+    setErr("");
+    let last: ArtifactCitations | null = null;
+    try {
+      for (const i of copied) last = (await api.decideCitation(artifactVersionId, i.key!, "supported")).citations;
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      if (last) onChanged?.(last);
+      setBusy(null);
+    }
+  };
   return (
     <div className="claims" aria-label="论断与依据">
       <div className="claims-summary">{claimsSummary(items)}</div>
       {err && <div className="banner banner-red">{err}</div>}
+      {copied.length > 1 && (
+        <div className="banner banner-gray claims-copied">
+          <span>
+            其中 {copied.length} 处只是复述条文，逐字比对与原文一致（{copied.map((i) => markOf(order.get(i) ?? 0)).join(" ")}）。
+          </span>
+          <button className="btn-ghost btn-sm" disabled={busy !== null} onClick={() => void decideCopied()}>
+            看过了，一起确认支持
+          </button>
+        </div>
+      )}
       {sortClaims(items).map((i) => {
         const tone = citeTone(i);
         const l = citeLayers(i);

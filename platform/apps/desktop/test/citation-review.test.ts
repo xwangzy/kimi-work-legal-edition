@@ -117,3 +117,17 @@ test("预览角标（C-03）：Markdown 与隔离框架都按“第几次出现�
   const review = ["pages/Review.tsx", "components/SignChecks.tsx"].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
   assert.ok(review.includes("<CitationClaims") && review.includes("{ cites }"));
 });
+
+test("V55：只有逐字复述条文的引用才能一起确认；带了论断、改了数、引两条以上的都要逐条看", async () => {
+  const { verbatimCitation } = await import("../src/lib/citation-review.ts");
+  const at = "当事人应当按照约定全面履行自己的义务。当事人应当遵循诚信原则，根据合同的性质、目的和交易习惯履行通知、协助、保密等义务。";
+  const v = (claim: string, o = {}) => verbatimCitation({ raw: "x", kind: "ok", reason: null, claim, article_text: at, ...o });
+  assert.equal(v("《中华人民共和国民法典》第五百零九条第一款规定，当事人应当按照约定全面履行自己的义务。"), true);
+  for (const c of [
+    "《中华人民共和国民法典》第五百零九条第一款规定，当事人应当按照约定履行自己的义务，逾期三十日的可以解除。",
+    "被告迟延付款，违反《中华人民共和国民法典》第五百零九条规定，当事人应当按照约定全面履行自己的义务。",
+    "《中华人民共和国民法典》第五百零九条第一款规定，当事人应当按照约定全面履行自己的义务，故被告应付清货款。",
+    "违反《中华人民共和国民法典》第五百零九条的要求。",
+  ]) assert.equal(v(c), false, c);
+  assert.equal(v("《中华人民共和国民法典》第五百零九条第一款规定，当事人应当按照约定全面履行自己的义务。", { timing: "事件时点要核" }), false);
+});

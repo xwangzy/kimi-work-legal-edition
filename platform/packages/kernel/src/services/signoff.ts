@@ -283,7 +283,8 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
     }
   })();
   const unchecked_amounts = uncheckedAmounts({ blocks: doc.blocks, rows: rows ?? [], calc: calcCentsOf(deps.db, art.matter_id), sources: sourceCents(deps.db, art.matter_id, issues) });
-  return { ...base, refs_known: refsKnown, checked, confirm, blockers, unseen, unchecked_amounts, other_open_requests: requests.filter((r) => (r.status === "open" || r.status === "pending_adoption") && !(r.source === "reviewer" && REVIEWER_MUST.has(r.category ?? ""))).length, compared: comparedToLastSigned(deps, art, doc) };
+  // 没有对方主张要回应的稿子（上诉状、催告函……），不提“没有记下在回应哪一项”
+  return { ...base, refs_known: refsKnown || !issues.some((i) => i.type === "opponent"), checked, confirm, blockers, unseen, unchecked_amounts, other_open_requests: requests.filter((r) => (r.status === "open" || r.status === "pending_adoption") && !(r.source === "reviewer" && REVIEWER_MUST.has(r.category ?? ""))).length, compared: comparedToLastSigned(deps, art, doc) };
 }
 
 /** 和上次签发的版本比：改了哪几段。 */

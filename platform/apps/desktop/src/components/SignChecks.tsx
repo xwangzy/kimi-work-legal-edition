@@ -87,10 +87,13 @@ export function SignChecks({ data, s, pending, canSign, interactive, tokenMap, o
               )}
               {cneeds.counts.cases > 0 && (
                 <div className="banner banner-orange">
-                  这些案号系统离线核对不了，请逐个在裁判文书网等官方来源核对：
+                  {cneeds.cases.length > 0 && cneeds.cases.every((c) => c.source) ? "这些案号在本事项的材料里有，请对着那份文书核对：" : "这些案号系统离线核对不了；材料里没有的，请在裁判文书网等官方来源逐个核对："}
                   <ul>
-                    {cneeds.cases.slice(0, 20).map((c, i) => (
-                      <li key={i}>{c.raw}</li>
+                    {[...new Map(cneeds.cases.map((c) => [c.raw, c])).values()].slice(0, 20).map((c) => (
+                      <li key={c.raw}>
+                        {c.raw}
+                        {c.source ? <span className="muted">：见《{c.source}》</span> : null}
+                      </li>
                     ))}
                   </ul>
                   {cneeds.counts.cases - runCases > Math.min(20, cneeds.cases.length) && <div className="muted">另有 {cneeds.counts.cases - runCases - Math.min(20, cneeds.cases.length)} 个，见成果原文。</div>}

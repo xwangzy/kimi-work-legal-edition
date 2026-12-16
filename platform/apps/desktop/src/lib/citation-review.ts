@@ -6,6 +6,8 @@ export interface CitationItem {
   raw: string;
   kind: "wrong" | "case" | "outside" | "ok";
   reason: string | null;
+  /** 案号出自本事项的哪份材料；材料里没有为 null。 */
+  source?: string | null;
   partial?: boolean;
   /** 按事件时点或地域须核对的一句话（v9.4 S-08）。 */
   timing?: string;
@@ -16,6 +18,23 @@ export interface CitationItem {
   effective?: string | null;
   article_text?: string | null;
   decision?: "supported" | "unsupported" | "acknowledged" | null;
+}
+
+const bare = (s: string): string => s.replace(/(?:中华人民共和国|本法|该法|《[^》]{1,40}》|[\s，。；：、“”"‘’（）()〈〉《》])/g, "");
+/**
+ * 这句话是不是只在复述条文（V55 走查：一份上诉状 13 处引用，多数是照抄条文，逐条点要点十几次）：
+ * “规定”之后的每一小段都能在条文原文里逐字找到，且没有别的论断。判定只用来让律师一次确认这几条，不代替确认。
+ */
+export function verbatimCitation(i: CitationItem): boolean {
+  if (i.kind !== "ok" || !i.claim || !i.article_text || i.timing || i.claim.endsWith("…")) return false;
+  const at = i.claim.search(/规定(?:的是)?[，：,:“]/);
+  if (at < 0) return false;
+  // 前半句只能是法规名与条款号；还写了别的（“因此对方应当……”）就不是复述
+  const head = bare(i.claim.slice(0, at)).replace(/(?:最高人民法院关于|若干问题的解释|若干规定|规定|解释|根据|依据|按照|依照|分别|明确|第[一二三四五六七八九十百千零]+[条款项]|之[一二三四五六七八九十]|和|及|与)/g, "");
+  if (head.length > 4) return false;
+  const body = bare(i.article_text);
+  const parts = i.claim.slice(at).replace(/^规定(?:的是)?/, "").split(/[，。；：、]/).map(bare).filter((x) => x.length > 0);
+  return parts.length > 0 && parts.join("").length >= 8 && parts.every((x) => body.includes(x));
 }
 
 export interface ArtifactCitations {
