@@ -1906,7 +1906,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     api["onboarding.check"] = () => onboarding.check();
     api["onboarding.reset"] = () => onboarding.reset();
     // 第 66 批（V40，D-292）：个人账号新电脑自动登记被风控暂停后，用短信验证码确认再登记
-    api["onboarding.device_confirm"] = (p) => onboarding.deviceConfirm((p ?? {}) as { phone?: unknown; sms_code?: unknown });
+    api["onboarding.device_confirm"] = (p) => onboarding.deviceConfirm((p ?? {}) as { phone?: unknown; sms_code?: unknown; on_device?: unknown });
     // 第 68 批（V42，D-295）：电脑数已满时就地移除一台再继续
     api["onboarding.unbind_device"] = (p) => onboarding.unbindForLogin((p ?? {}) as { device_id?: unknown });
     // 第 71 批（V45，D-298）：同时登录已满时就地让一台退出登录（可逆）再继续；等批准期间改用另一个账号（放弃那个申请）

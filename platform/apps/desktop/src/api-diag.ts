@@ -6,6 +6,8 @@ export interface PendingDevice {
   device_id: string;
   name: string | null;
   platform: string | null;
+  /** 两台电脑上显示的同一个 6 位数；旧云端没有 */
+  code?: string | null;
   requested_at: string;
 }
 export type NewDeviceConfirm = { supported: false } | { supported: true; on: boolean; pending: PendingDevice[] };

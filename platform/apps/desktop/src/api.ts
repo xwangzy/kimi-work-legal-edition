@@ -2052,6 +2052,8 @@ export const onboarding = {
   confirmJoin: () => invoke<{ ok: true; cleared: boolean }>("onboarding.confirm_join"),
   reset: () => invoke<any>("onboarding.reset"),
   /** 第 66 批（V40）：个人账号新电脑自动登记被风控暂停后，用账号绑定手机号的短信验证码（account.smsSend(phone, "login")）确认再登记。 */
+  /** V55：已在别的电脑上点了“是我”，回到这台继续。 */
+  deviceConfirmed: () => invoke<any>("onboarding.device_confirm", { on_device: true }),
   deviceConfirm: (phone: string, smsCode: string) => invoke<any>("onboarding.device_confirm", { phone, sms_code: smsCode }),
   /** 第 68 批（V42）：电脑数已满时，用刚完成的登录就地移除这个账号的一台旧电脑，再继续登记这台电脑（结果同登录）。 */
   unbindDevice: (deviceId: string) => invoke<any>("onboarding.unbind_device", { device_id: deviceId }),

@@ -315,6 +315,8 @@ export function accountErrorText(code: string, fallback?: string): string {
     // 第 66 批（V40，D-292）：个人账号新电脑自动登记的几种失败
     case "device_enroll_hold":
       return "短时间内有多台新电脑登录这个账号，为安全起见已暂停自动登记：请用账号绑定的手机号接收验证码确认是本人";
+    case "confirm_on_device_required":
+      return "这个账号打开了“新电脑先确认”：请在已登录的电脑上操作；电脑都不能用了请联系客服核验身份";
     case "session_not_fresh":
       return "登录已超过 10 分钟：请重新登录后再登记这台电脑";
     case "device_auto_unavailable":

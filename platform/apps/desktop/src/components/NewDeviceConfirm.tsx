@@ -41,6 +41,11 @@ export function NewDeviceConfirm({ onChanged }: { onChanged: () => void }) {
         <div key={d.device_id} className="ndc-row">
           <span>
             {d.name ?? platformLabel(d.platform)} · {fmtTime(d.requested_at)} 想登录
+            {d.code && (
+              <>
+                ，核对码 <b>{d.code}</b>
+              </>
+            )}
           </span>
           <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void act(() => newDeviceApi.decide(d.device_id, true), "已放行。")}>
             是我

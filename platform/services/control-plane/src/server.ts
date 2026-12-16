@@ -2772,6 +2772,28 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     nets.add(net);
     return nets.size >= 3 ? "multi_region" : null;
   };
+  const liveNewDeviceRequests = (a: AccountRecord) => (a.new_device_requests ?? []).filter((x) => now() - Date.parse(x.at) < AUTO_ENROLL_FRESH_MS);
+  /**
+   * V55 恢复第 8 项：本人打开了“新电脑先在已登录的电脑上确认”——没确认过的设备密钥一律不签证书。按公钥摘要认，换一副密钥就是另一次请求；
+   * 两边各显示同一个 6 位核对码，免得点错别人的请求。短信验证码不能绕过（要防的正是密码、号码落到别人手里）；
+   * 电脑都不在了的，由客服核验身份后关掉这个开关。
+   */
+  const newDeviceGate = (a: AccountRecord, deviceId: string, signPub: string, platform: string | null, net: string): void => {
+    if (!a.new_device_confirm) return;
+    const key = createHash("sha256").update(signPub).digest("hex");
+    const rows = liveNewDeviceRequests(a);
+    let r = rows.find((x) => x.key_sha === key);
+    if (r?.state === "allowed" && r.device_id === deviceId) return;
+    if (!r || r.device_id !== deviceId) {
+      if (rows.length >= 5) throw new CpError(429, "rate_limited", "等待确认的新电脑太多：请 10 分钟后再试");
+      r = { id: newId("ndr"), key_sha: key, code: String(Number.parseInt(key.slice(0, 12), 16) % 1_000_000).padStart(6, "0"), device_id: deviceId, platform, net, at: iso(), state: "pending" };
+      a.new_device_requests = [r, ...rows.filter((x) => x.key_sha !== key)];
+      addAlert({ kind: "device_flag", level: "warn", tid: a.tid, aid: a.aid, provider: null, pct: null, message: `${emailOf(a) ?? a.name} 的账号有一台新电脑想登录（网段 ${net}），等本人在已登录的电脑上确认` });
+      persistNow();
+    }
+    if (r.state === "denied") throw new CpError(403, "device_enroll_hold", "这次登录在已登录的电脑上被点了“不是我”，没有放行。如果是点错了，请返回重新登录", { reason: "denied_on_device", sms_available: false, phone_masked: null });
+    throw new CpError(403, "device_enroll_hold", "这个账号打开了“新电脑先确认”：请在已登录的那台电脑上打开“设置 → 账号”，核对下面的核对码后点“是我”，再回到这里继续", { reason: "confirm_on_device", sms_available: false, phone_masked: null, confirm_code: r.code });
+  };
   const accountDevices = (a: AccountRecord): DeviceRecord[] => [...(tenants.get(a.tid)?.devices.values() ?? [])].filter((d) => d.cert.memberId === uidOfAccount(a));
   const liveSessionsOf = (aid: string) => [...sessions.values()].filter((x) => x.aid === aid && sessionLive(x, now()));
   /** 第 72 批（验收 Q-1）：会话最近活动 = 内存里的最近核对与持久的 last_seen_at 取最近者。 */
@@ -3890,6 +3912,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       member_slug: a.member_slug,
       created_at: a.created_at,
       created_via: a.created_via,
+      new_device_confirm: !!a.new_device_confirm,
       // 第 62 批：手机号只给打码；凭哪个注册邀请码注册
       phone: phoneOfPerson(a)?.masked ?? null,
       invite_id: a.invite_id ?? null,
@@ -4900,6 +4923,15 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           if (others.length) throw new CpError(409, "team_admin_available", `这个团队还有别的管理员（${others.map((y) => y.name).join("、")}）：请由他们在“成员”里重置`);
           accountAudit(a0, "account.mfa_reset", who);
           return { ok: true, sessions_revoked: resetMemberMfa(a0, "中软客服"), account: accountRow(a0) };
+        }, "account.support"), danger: true };
+      // V55 恢复第 8 项：本人的电脑都丢了、坏了——客服核验身份后关掉“新电脑先确认”（复核 + 审计）
+      if (sub === "reset-new-device-confirm")
+        return { ...w("account.new_device_confirm_reset", (a, _b, who) => {
+          if (!a.new_device_confirm) throw new CpError(409, "new_device_confirm_off", "他没有打开这一项");
+          delete a.new_device_confirm;
+          delete a.new_device_requests;
+          accountAudit(a, "account.new_device_confirm_reset", who);
+          return { ok: true, account: accountRow(a) };
         }, "account.support"), danger: true };
       if (sub === "sessions/revoke")
         return w("account.sessions_revoke", (a, _b, who) => {
@@ -6831,6 +6863,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         throw new CpError(409, "device_limit", "这个账号同时登录的电脑已达上限，请选一台退出登录", deviceLimit);
       };
       checkRoom();
+      // 换了签名密钥的恢复等同一台新电脑：打开了“新电脑先确认”的同样要点
+      if (existing.cert.signPublicKeyPem !== signPub) newDeviceGate(a, deviceId, signPub, clientInfo(b.client).platform, coarseNet(sourceOf(req)));
       if (enrollingAccounts.has(a.aid)) throw new CpError(409, "enroll_in_progress", "这个账号正在登记或恢复电脑，请稍后重试");
       const at = now();
       const previousCert = existing.cert;
@@ -6901,6 +6935,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         throw new CpError(409, "device_limit", room === "registered" ? `这个账号登记过的电脑已达 ${registeredCapOf(a)} 台：请先移除一台不再使用的电脑` : `这个账号同时登录的电脑已达上限（${deviceLimitOf(a)} 台）：请选一台退出登录`, { device_limit: deviceLimitOf(a), limit_kind: room, devices: deviceSummaries(a, accountDevices(a).filter((d) => !d.revoked_at)) });
       };
       full();
+      newDeviceGate(a, deviceId, signPub, clientInfo(b.client).platform, net);
       if (enrollingAccounts.has(a.aid)) throw new CpError(409, "enroll_in_progress", "这个账号正在登记另一台电脑，请稍后重试");
       const ca = accountCa()!;
       const at = now();
@@ -6927,6 +6962,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       if (tenantOf(a.tid) !== t || !autoEnrollReady(t)) throw new CpError(409, "device_auto_unavailable", "这个账号的新电脑需要律所管理员批准（多人律所，或云端还没开通自动登记）：请重新登录按提示申请");
       full();
       if (t.devices.has(deviceId) || t.preRevoked.has(deviceId) || nextDeviceId(t, a, PERSONAL_DEVICE_NUMBER_MAX) !== deviceId || !sessionLive(s, now())) throw new CpError(409, "device_id_mismatch", "设备编号已变化：请重新登录后再试");
+      newDeviceGate(a, deviceId, signPub, clientInfo(b.client).platform, net); // 等签名期间可能刚点了“不是我”，或刚打开这个开关
+      if (a.new_device_requests) a.new_device_requests = liveNewDeviceRequests(a).filter((x) => x.device_id !== deviceId);
       // 这家律所认的账号设备签发钥（首次自动登记时记下；之后 /v1/devices/register 按它验 account_ca 证书）
       if (!t.account_device_ca) t.account_device_ca = { kid: ca.kid, public_key_pem: ca.public_key_pem, since: iso(at) };
       const c = clientInfo(b.client);
@@ -6976,9 +7013,43 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       auditCtx.set(res, { entry: { tid: a.tid, actor: { kind: "account", id: a.aid }, action: "device.signout", target: d.cert.deviceId }, written: false });
       return send(res, 200, { ok: true, device_id: d.cert.deviceId, signed_out: n });
     }
+    // ─── V55 恢复第 8 项：新电脑登录先在已登录的电脑上确认（个人工作室，缺省关）。看、改、点都要这台已登记电脑的设备签名 ───
+    const nd = /^\/v1\/auth\/new-device-confirm(?:\/(ndr_[A-Za-z0-9_-]{1,64}))?$/.exec(p);
+    if (nd) {
+      const t = tenantOf(a.tid);
+      if (!personalAuto(t)) throw new CpError(409, "personal_only", "只有个人工作室有这一项：团队的新电脑由管理员确认");
+      const dev = s.kind === "desktop" && s.device_id !== null ? await optionalDevice(req, path, raw) : null;
+      if (!dev || dev.cert.deviceId !== s.device_id) throw new CpError(403, "confirm_on_device_required", "请在已登录的电脑上操作");
+      if (method === "GET" && !nd[1]) return sendRaw(res, 200, { ok: true, on: !!a.new_device_confirm, pending: liveNewDeviceRequests(a).filter((x) => x.state === "pending").map((x) => ({ device_id: x.id, name: null, platform: x.platform, net: x.net, code: x.code, requested_at: x.at })) });
+      const b = parseJson(raw);
+      const note = (action: string, target: string) => auditCtx.set(res, { entry: { tid: a.tid, actor: { kind: "account", id: a.aid }, action, target }, written: false });
+      if (method === "PUT" && !nd[1]) {
+        if (typeof b.on !== "boolean") throw new CpError(400, "on_invalid", "要说明是打开还是关掉");
+        if (b.on) a.new_device_confirm ??= { on_at: iso() };
+        else {
+          delete a.new_device_confirm;
+          delete a.new_device_requests;
+        }
+        persistNow();
+        note(b.on ? "account.new_device_confirm_on" : "account.new_device_confirm_off", a.aid);
+        return send(res, 200, { ok: true, on: b.on });
+      }
+      if (method === "POST" && nd[1]) {
+        if (typeof b.allow !== "boolean") throw new CpError(400, "allow_invalid", "要说明是不是本人");
+        const r = liveNewDeviceRequests(a).find((x) => x.id === nd[1]);
+        if (!r || r.state !== "pending") throw new CpError(404, "request_gone", "这次请求已经过期或处理过了");
+        r.state = b.allow ? "allowed" : "denied";
+        persistNow();
+        note(b.allow ? "account.new_device_allowed" : "account.new_device_denied", r.device_id);
+        return send(res, 200, { ok: true });
+      }
+      throw new CpError(404, "not_found", "没有这条路由");
+    }
     const du = /^\/v1\/auth\/devices\/([A-Za-z0-9_-]{1,128})\/unbind$/.exec(p);
     if (method === "POST" && du) {
       const b = parseJson(raw);
+      // 打开了“新电脑先确认”的：只能在已登录的电脑上移除，否则拿到密码的人可以先把电脑都移掉
+      if (a.new_device_confirm && !(s.kind === "desktop" && s.device_id !== null && (await optionalDevice(req, path, raw))?.cert.deviceId === s.device_id)) throw new CpError(403, "confirm_on_device_required", "这个账号打开了“新电脑先确认”：请在已登录的电脑上移除，或联系客服核验身份");
       // 第 68 批（V42，D-295）：电脑数已满时在新电脑的登录页就地移除一台——这次登录刚完成（10 分钟内）、会话还没绑任何电脑（就是那台新电脑），
       // 等同于刚刚重新核对过身份（密码或短信验证码），不再要求再输一次密码（只用验证码登录的账号可能根本没有密码）；其余情况照旧要密码
       // 安全复核 C-2：只在“电脑数已满”的那次登录里、凭一次性票据、只移一台；不给密码又没有票据 → 要密码（不计密码错误次数）
@@ -7026,7 +7097,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     // 第 74 批（v1.9.0，D-313）：features 追加 departed_members（签名设备目录与网关订阅带离开团队的成员）
     if (method === "GET" && p === "/v1/meta") {
       const pol = registrationPolicy();
-      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["member_chain", "purpose_tag", "console_mfa", "firm_governance", "risk_role", "matter_confirmations", "executed_confirmations", "escrow_uses", "device_receipts", "join_check", "usage_stats_switch", "firm_records", "device_counts", "firm_switches", "search_block", "knowledge_approvers", "key_wipe", "isolations", "single_confirm", "erase_removed", "late_events", "directory_conflicts", "usage_refunds", "support_packages", "audit_heads", "offboard", "office_members", "ai_block", "label_log", "removal_reports", "usage_matters", "sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll"] : []), ...(deviceRecoveryCa() ? ["device_credential_recovery"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
+      return sendRaw(res, 200, { api: "kwl-cp/2", min_client_version: clients.min_version, registration: catalog.settings.registration, registration_policy: pol, sms_available: pol.sms_available, features: ["member_chain", "purpose_tag", "console_mfa", "firm_governance", "risk_role", "matter_confirmations", "executed_confirmations", "escrow_uses", "device_receipts", "join_check", "usage_stats_switch", "firm_records", "device_counts", "firm_switches", "search_block", "knowledge_approvers", "key_wipe", "isolations", "single_confirm", "erase_removed", "late_events", "directory_conflicts", "usage_refunds", "support_packages", "audit_heads", "offboard", "office_members", "ai_block", "label_log", "removal_reports", "usage_matters", "sms_send", "phone_register", "phone_reset", "registration_invites", "phone_login", "phone_bind", "account_switch", "device_limit_unbind", "device_name", "usage_request_ids", "device_signout", ...(accountCa() ? ["device_auto_enroll", "new_device_confirm"] : []), ...(deviceRecoveryCa() ? ["device_credential_recovery"] : []), "workspaces", "team_invites", ...(accountCa() ? ["team_member_auto_enroll", "device_share_confirm"] : []), "onboarding_state", "onboarding_steps", "catalog_epoch", "team_roster", "member_handover", "team_exit_studio", "departed_members"], account_switch: true, ...(accountCa() ? { account_device_ca: { kid: accountCa()!.kid } } : {}) });
     }
     if (p.startsWith("/v1/me/") || p.startsWith("/v1/firm/") || p === "/v1/workspace/upgrade" || p.startsWith("/v1/team/") || p.startsWith("/v1/teams/")) return memberRoute(req, res, method, path, p, url, raw);
 

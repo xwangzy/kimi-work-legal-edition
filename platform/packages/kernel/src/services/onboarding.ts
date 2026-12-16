@@ -151,7 +151,7 @@ async function cpPost(
   body: unknown,
   method: "POST" | "GET" = "POST",
   headers: Record<string, string> = {},
-): Promise<{ ok: true; json: Record<string, any> } | { ok: false; code: string; message?: string; min_version?: string; retry_after_s?: number; hold?: { reason: string; sms_available: boolean; phone_masked: string | null }; devices?: unknown[]; device_limit?: number; limit_kind?: "signed_in" | "registered" }> {
+): Promise<{ ok: true; json: Record<string, any> } | { ok: false; code: string; message?: string; min_version?: string; retry_after_s?: number; hold?: { reason: string; sms_available: boolean; phone_masked: string | null; confirm_code: string | null }; devices?: unknown[]; device_limit?: number; limit_kind?: "signed_in" | "registered" }> {
   const r = await relay({ method, path, headers, body: method === "GET" ? "" : JSON.stringify(body) });
   // 证书类、安装包配置类的代码原样保留（cp_tls_*、cp_upstream_*），其余通道错误并成 cp_unreachable
   if (!r.ok) return { ok: false, code: r.reason.startsWith("cp_") && !cloudFailureText(r.reason) ? "cp_unreachable" : r.reason };
@@ -173,7 +173,7 @@ async function cpPost(
       ...(Number.isSafeInteger(json?.error?.retry_after_s) && json.error.retry_after_s > 0 && json.error.retry_after_s <= 86_400 ? { retry_after_s: json.error.retry_after_s } : {}),
       // 第 66 批（V40，D-292）：新电脑自动登记被风控暂停时的原因与能否用短信确认
       ...(json?.error?.code === "device_enroll_hold"
-        ? { hold: { reason: String(json.error.reason ?? ""), sms_available: json.error.sms_available === true, phone_masked: typeof json.error.phone_masked === "string" && json.error.phone_masked.length <= 20 ? json.error.phone_masked : null } }
+        ? { hold: { reason: String(json.error.reason ?? ""), sms_available: json.error.sms_available === true, phone_masked: typeof json.error.phone_masked === "string" && json.error.phone_masked.length <= 20 ? json.error.phone_masked : null, confirm_code: /^\d{6}$/.test(String(json.error.confirm_code ?? "")) ? String(json.error.confirm_code) : null } }
         : {}),
       // 第 68 批（V42，D-295）：登记新电脑时电脑数已满，云端给出已登记的电脑
       ...(json?.error?.code === "device_limit" && Array.isArray(json.error.devices) ? { devices: (json.error.devices as unknown[]).slice(0, 20) } : {}),
@@ -911,7 +911,9 @@ export class OnboardingService {
           hold_reason: r.hold.reason,
           sms_available: r.hold.sms_available,
           phone_masked: r.hold.phone_masked,
-          message: r.hold.sms_available ? (r.message ?? onboardingStateText("device_enroll_hold")) : "短时间内有多台新电脑登录这个账号，为安全起见已暂停自动登记。账号没有绑定手机号（或短信暂不可用）：请先在已登录的电脑上移除不认识的电脑并修改密码，24 小时后再试，或联系客服",
+          // V55：要在已登录的电脑上点“是我”——两边核对同一个核对码，点过之后在这里继续（沿用同一副设备密钥）
+          confirm_code: r.hold.confirm_code,
+          message: r.hold.reason === "confirm_on_device" || r.hold.reason === "denied_on_device" ? (r.message ?? onboardingStateText("device_enroll_hold")) : r.hold.sms_available ? (r.message ?? onboardingStateText("device_enroll_hold")) : "短时间内有多台新电脑登录这个账号，为安全起见已暂停自动登记。账号没有绑定手机号（或短信暂不可用）：请先在已登录的电脑上移除不认识的电脑并修改密码，24 小时后再试，或联系客服",
         };
       // 第 72 批：enroll_in_progress（重试几次仍在登记）也给人话，不再落到泛化的 cpErrorText
       const known = ["session_not_fresh", "device_auto_unavailable", "sms_phone_mismatch", "sms_code_invalid", "sms_code_expired", "sms_code_attempts", "enroll_in_progress"];
@@ -952,7 +954,12 @@ export class OnboardingService {
   }
 
   /** 第 66 批：新电脑自动登记被风控暂停后，用账号绑定手机号收到的验证码（/v1/auth/sms/send purpose = login）确认是本人，再登记一次。 */
-  async deviceConfirm(p: { phone?: unknown; sms_code?: unknown }): Promise<Record<string, unknown>> {
+  async deviceConfirm(p: { phone?: unknown; sms_code?: unknown; on_device?: unknown }): Promise<Record<string, unknown>> {
+    // V55：已在别的电脑上点了“是我”，再登记一次
+    if (p.on_device === true) {
+      if (!this.autoPending) throw new DomainError("conflict", "这次登录已结束：请重新登录", 409);
+      return this.autoEnroll(null);
+    }
     const phone = typeof p.phone === "string" ? p.phone.replace(/\s+/g, "") : "";
     const code = typeof p.sms_code === "string" ? p.sms_code.replace(/\s+/g, "") : "";
     if (!/^1\d{10}$/.test(phone)) throw new DomainError("validation", "请填写账号绑定的 11 位手机号", 400);

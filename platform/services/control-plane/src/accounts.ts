@@ -96,6 +96,21 @@ export interface AccountRecord {
    */
   second_factor?: SecondFactor | null;
   second_factor_pending?: PendingFactor | null;
+  /** V55 恢复第 8 项：新电脑登录要在已登录的电脑上点“是我”（个人工作室，缺省没有这个字段 = 关）。 */
+  new_device_confirm?: { on_at: string };
+  /** 正在等本人确认的新电脑（只存公钥摘要、核对码、平台与时刻；10 分钟作废）。 */
+  new_device_requests?: NewDeviceRequest[];
+}
+
+export interface NewDeviceRequest {
+  id: string;
+  key_sha: string;
+  code: string;
+  device_id: string;
+  platform: string | null;
+  net: string;
+  at: string;
+  state: "pending" | "allowed" | "denied";
 }
 
 /** 第 74 批（D-316）：交接计数（POST /v1/me/offboarding）。 */

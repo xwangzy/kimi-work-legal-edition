@@ -244,7 +244,7 @@ function Frame({ children, foot, wide = false }: { children: React.ReactNode; fo
 type View = "login" | "register" | "forgot" | "code" | "restore";
 type Blocked = { message: string; devices: AccountDevice[]; canUnbind?: boolean; canSignout?: boolean; limit?: number | null; limitKind?: "signed_in" | "registered" | null; who?: string | null; thisDevice?: string | null };
 /** 第 66 批：个人账号新电脑自动登记被风控暂停（要短信验证码确认是本人；没绑手机号或短信不可用时只说明原因）。 */
-type SmsHold = { message: string; sms_available: boolean; phone_masked: string | null };
+type SmsHold = { message: string; sms_available: boolean; phone_masked: string | null; reason: string | null; code: string | null };
 
 /** 登录 / 注册之后按中软的答复走下一步（创始开通、入组等待、不能继续）。 */
 function authOutcome(onPending: (s: Status) => void, setDone: (t: string) => void, setBlocked: (b: Blocked) => void, stuck: (t: string) => void, setHold?: (h: SmsHold) => void) {
@@ -258,7 +258,7 @@ function authOutcome(onPending: (s: Status) => void, setDone: (t: string) => voi
     } else if (r?.next === "wait") {
       onPending({ mode: "member_pending", firm: r.firm, member: r.member ?? { name: r.account?.name ?? null, role: r.account?.role ?? "" }, check_code: r.check_code, requested_at: new Date().toISOString(), ...(r.via_account ? { via_account: true } : {}) });
     } else if (r?.next === "sms_confirm" && setHold) {
-      setHold({ message: String(r.message ?? "为安全起见已暂停自动登记这台电脑：请用账号绑定的手机号接收验证码确认是本人"), sms_available: r.sms_available === true, phone_masked: typeof r.phone_masked === "string" ? r.phone_masked : null });
+      setHold({ message: String(r.message ?? "为安全起见已暂停自动登记这台电脑：请用账号绑定的手机号接收验证码确认是本人"), sms_available: r.sms_available === true, phone_masked: typeof r.phone_masked === "string" ? r.phone_masked : null, reason: typeof r.hold_reason === "string" ? r.hold_reason : null, code: typeof r.confirm_code === "string" ? r.confirm_code : null });
     } else if (r?.next === "blocked") {
       setBlocked({ message: String(r.message ?? "这台电脑暂时不能用这个账号继续，请联系客服"), devices: Array.isArray(r.devices) ? r.devices : [], canUnbind: r.can_unbind === true, canSignout: r.can_signout === true, limit: typeof r.device_limit === "number" ? r.device_limit : null, limitKind: r.limit_kind === "registered" || r.limit_kind === "signed_in" ? r.limit_kind : null, thisDevice: thisDeviceOf(r), who: accountWho({ name: typeof r.account?.name === "string" ? r.account.name : null, phone: typeof r.account?.phone === "string" ? r.account.phone : null, email: typeof r.account?.email === "string" ? r.account.email : null }) });
     } else if (r?.next === "switch") {
@@ -913,6 +913,40 @@ function AutoEnrollConfirm({ hold, onBack, onResult }: { hold: SmsHold; onBack: 
           </button>
         </>
       ) : null}
+      {hold.reason === "confirm_on_device" && (
+        <>
+          {hold.code && (
+            <>
+              <p className="muted">核对码</p>
+              <p className="activate-checkcode">{hold.code}</p>
+            </>
+          )}
+          {err && (
+            <p className="activate-error" role="alert">
+              {err}
+            </p>
+          )}
+          <button
+            type="button"
+            className="btn-primary activate-submit"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              setErr("");
+              onboarding
+                .deviceConfirmed()
+                .then((r) => {
+                  if (r?.next === "sms_confirm" && r.hold_reason === "confirm_on_device") setErr("还没有收到确认：请先在已登录的电脑上点“是我”");
+                  else onResult(r);
+                })
+                .catch((e) => setErr((e as Error).message || "没有确认成功，请稍后重试"))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {busy ? "正在核对…" : "已点“是我”，继续"}
+          </button>
+        </>
+      )}
       <button type="button" className="btn-link" onClick={onBack}>
         返回登录
       </button>

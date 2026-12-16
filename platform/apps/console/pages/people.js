@@ -259,6 +259,12 @@ function draw(head, body, d, accs, reload, params) {
     const r = await confirmAction({ title: `重置${p.name ?? ""}的两步验证`, danger: true, lead: h("p", {}, [p.name, p.phone_masked ?? a.email, adminWs.tenant_name].filter(Boolean).join(" · ")), consequences: ["先按核验流程确认是本人要求的；", "他的网页登录全部退出，下次登录要重新绑定手机，旧恢复码作废；", "团队的管理员会收到通知，操作记入审计。"], confirmLabel: "重置", run: () => api.post(`/v1/ops/accounts/${api.seg(adminWs.aid)}/reset-mfa`) });
     if (r) (toast("已重置两步验证"), reload());
   };
+  // V55：本人打开了“新电脑先确认”、已登录的电脑却都不在了——核验身份后替他关掉
+  const ndWs = ws.find((w) => w.new_device_confirm);
+  const resetNd = async () => {
+    const r = await confirmAction({ title: `关掉${p.name ?? ""}的“新电脑先确认”`, danger: true, lead: h("p", {}, [p.name, p.phone_masked ?? a.email].filter(Boolean).join(" · ")), consequences: ["先按核验流程确认是本人要求的，并确认他已登录的电脑都不能用了；", "关掉之后，凭账号就能在新电脑上登录；", "他可以自己再打开，操作记入审计。"], confirmLabel: "关掉", run: () => api.post(`/v1/ops/accounts/${api.seg(ndWs.aid)}/reset-new-device-confirm`) });
+    if (r) (toast("已关掉"), reload());
+  };
   const primary = locked
     ? btn("解锁…", () => enable(a, true), { kind: "primary", disabled: !canSupport(), title: canSupport() ? undefined : needs("account.support") })
     : btn(a.has_password === false ? "生成设置码…" : "生成重置码…", resetCode, { kind: "primary", disabled: !canSupport(), title: canSupport() ? undefined : needs("account.support") });
@@ -270,7 +276,7 @@ function draw(head, body, d, accs, reload, params) {
       pageHead(
         h("span", { class: "title-row" }, p.name || a.email || "用户", locked ? badge("已锁定", "warn") : null, ws.length && ws.every((w) => w.status === "disabled") ? badge("已停用", "neutral") : null),
         metaLine(p.phone_masked ?? "未绑定手机号", a.email, `${ws.length} 个工作空间`, `${CREATED_VIA[a.created_via] ?? "注册"}于 ${fmt.date(a.created_at)}`),
-        h("div", { class: "btn-row" }, primary, btn("全部退出登录…", signoutAll, { disabled: !canSupport() || !sessions.length, title: !canSupport() ? needs("account.support") : !sessions.length ? "没有登录会话" : undefined }), rowMenu([{ label: "复制用户编号", onClick: () => navigator.clipboard?.writeText(a.aid).then(() => toast("已复制"), () => toast(a.aid, "info")) }, adminWs && a.mfa_enrolled ? { label: "重置两步验证…", onClick: resetMfa, disabled: !canSupport(), title: canSupport() ? "团队里还有别的管理员时，应由他们重置" : needs("account.support") } : null], { label: "更多", aria: "更多操作" })),
+        h("div", { class: "btn-row" }, primary, btn("全部退出登录…", signoutAll, { disabled: !canSupport() || !sessions.length, title: !canSupport() ? needs("account.support") : !sessions.length ? "没有登录会话" : undefined }), rowMenu([{ label: "复制用户编号", onClick: () => navigator.clipboard?.writeText(a.aid).then(() => toast("已复制"), () => toast(a.aid, "info")) }, adminWs && a.mfa_enrolled ? { label: "重置两步验证…", onClick: resetMfa, disabled: !canSupport(), title: canSupport() ? "团队里还有别的管理员时，应由他们重置" : needs("account.support") } : null, ndWs ? { label: "关掉“新电脑先确认”…", onClick: resetNd, disabled: !canSupport(), title: canSupport() ? undefined : needs("account.support") } : null], { label: "更多", aria: "更多操作" })),
       ),
       // 第 74 批（A9 §4.4）：四个关键数——能不能登录在第一格
       h(
