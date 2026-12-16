@@ -147,7 +147,8 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
   }
   // 已废止的旧办法，对方又没引：正文点它的名，等于替对方把医疗补助费的出处找出来（第十三张新案）
   for (const d of answers) {
-    const p = (d.paragraphs ?? []).find((x) => /违反和解除劳动合同的经济补偿办法/.test(x.text));
+    // 2008 年以前的工龄仍可能按当时的办法分段算，这种引用不拦
+    const p = (d.paragraphs ?? []).find((x) => /违反和解除劳动合同的经济补偿办法/.test(x.text) && !/2008\s*年|分段/.test(x.text));
     if (p && !theirClaims.some((c) => /经济补偿办法/.test(c)) && !materials.some((m) => /申请书/.test(m.filename) && /经济补偿办法/.test(m.content)))
       push("repealed-for-them", d, p, "正文点名引了《违反和解除劳动合同的经济补偿办法》：这份文件 2017 年已经废止，对方申请书里也没有引。写出来等于替对方指出请求的来源。", "整句删掉，只说对方的请求没有写明依据；这份文件讲了什么、为什么不能再用，写进核对清单。", false);
   }

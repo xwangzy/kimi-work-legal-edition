@@ -304,5 +304,6 @@ test("算钱的口径：认了补发工资没计入平均、2025 年后还用旧
   assert.deepEqual(keys([doc(f, end), list("公司汇总表用的是旧数，2025年起季度标准工时为496小时。")], [], [table]), []);
   const comp = "该项请求见《违反和解除劳动合同的经济补偿办法》第六条。";
   assert.deepEqual(keys([doc(f, end, comp)]), ["repealed-for-them"]);
+  assert.deepEqual(keys([doc(f, end, "2008年1月1日以前的工作年限，按当时有效的《违反和解除劳动合同的经济补偿办法》计算。")]), []);
   assert.deepEqual(keys([doc(f, end, comp)], ["依据《违反和解除劳动合同的经济补偿办法》第六条支付医疗补助费"]), []);
 });
