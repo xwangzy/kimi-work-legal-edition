@@ -105,6 +105,8 @@ test("同步全链路：导出/摄取/冲突/跳过/告警/撤权拒收", { time
   // 双版本都保留（本地 v1 + 入段 max+1）
   const arts = kA.kernel.db.all(`SELECT artifact_version_id, kind, version FROM artifact_versions WHERE matter_id = ? AND kind = 's1_opinion' ORDER BY version`, [matter.matter_id]) as any[];
   assert.deepEqual(arts.map((a) => a.version), [1, 2], "并发两版本都保留");
+  const order = (k: TestKernel) => (k.kernel.db.all(`SELECT artifact_version_id FROM artifact_versions WHERE matter_id = ? AND kind = 's1_opinion' ORDER BY version`, [matter.matter_id]) as any[]).map((x) => x.artifact_version_id);
+  assert.deepEqual(order(kA), order(kB), "两台电脑上是同一个顺序");
   assert.ok(kA.kernel.db.get(`SELECT 1 AS x FROM sync_conflicts WHERE matter_id = ? AND resolved = 0`, [matter.matter_id]), "冲突旗标落库");
   assert.ok(kA.kernel.db.get(`SELECT 1 AS x FROM audit_events WHERE action = 'conflict.detected' AND object_id = ?`, [matter.matter_id]), "conflict.detected 审计事件");
   // A 读到 B 产出的成果（经同步块 + A 的密钥）

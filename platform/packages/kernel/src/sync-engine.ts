@@ -878,6 +878,33 @@ export function withoutDeviceLocal(table: string, row: Record<string, unknown>):
   return out;
 }
 
+/**
+ * 同一组成果在每台电脑上排成同一个顺序（V55 真实多人走查：两位同事同时从第 1 版各改一份，自己的电脑上都把自己那份叫“第 2 版”，
+ * 电话里说“看第 2 版”说的是两份东西）。顺序只看各台都有的内容：先有上一版才有下一版，其余按产生时刻、再按编号；
+ * 只重排已有的版本号，不新增、不改内容。本机独有（没交给同事看的）的版本仍会占一个号，这一点各台不会一样。
+ */
+export function alignArtifactOrder(db: KernelDb, g: { matter_id: string; kind: string; audience: string }): void {
+  type R = { artifact_version_id: string; version: number; created_at: string; baseline_id: string | null };
+  const rows = db.all<R>(`SELECT artifact_version_id, version, created_at, baseline_id FROM artifact_versions WHERE matter_id = ? AND kind = ? AND audience = ? ORDER BY version`, [g.matter_id, g.kind, g.audience]);
+  const by = new Map(rows.map((x) => [x.artifact_version_id, x]));
+  const at = new Map<string, number>();
+  const timeOf = (x: R, seen: Set<string>): number => {
+    const done = at.get(x.artifact_version_id);
+    if (done !== undefined) return done;
+    if (seen.has(x.artifact_version_id)) return 0;
+    seen.add(x.artifact_version_id);
+    const parent = x.baseline_id ? by.get(x.baseline_id) : undefined;
+    const t = Math.max(Date.parse(x.created_at.includes("T") ? x.created_at : `${x.created_at.replace(" ", "T")}Z`) || 0, parent ? timeOf(parent, seen) + 1 : 0);
+    at.set(x.artifact_version_id, t);
+    return t;
+  };
+  for (const x of rows) timeOf(x, new Set());
+  const want = [...rows].sort((a, b) => at.get(a.artifact_version_id)! - at.get(b.artifact_version_id)! || (a.artifact_version_id < b.artifact_version_id ? -1 : 1));
+  const moved = want.map((x, i) => ({ id: x.artifact_version_id, from: x.version, to: rows[i]!.version })).filter((m) => m.from !== m.to);
+  for (const m of moved) db.run(`UPDATE artifact_versions SET version = ? WHERE artifact_version_id = ?`, [-m.to, m.id]);
+  for (const m of moved) db.run(`UPDATE artifact_versions SET version = ? WHERE artifact_version_id = ?`, [m.to, m.id]);
+}
+
 function applyArtifact(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportResult["conflicts"]; warnings: string[]; matterId: string; segDeviceId: string; bodyRows: SyncRow[]; bootstrap: boolean }): boolean {
   const { db } = deps;
   const row = r.row as any;
@@ -895,6 +922,7 @@ function applyArtifact(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportR
     stampOrigin(db, "artifact_versions", String(row.artifact_version_id), r.src_device, r.src_lamport);
     // 第 76 批 R4-07：同事电脑在本机移除（或隔离）之后才发来的成果——所用材料本机已隔离的，补标与移除当时相同的待处置项
     markRunSourcesQuarantined(db, row.run_id);
+    alignArtifactOrder(db, row);
     return true;
   }
   // 并发冲突（§7.1：同一成果的并发修改保留两个版本 + 旗标 + conflict.detected 审计）
@@ -903,6 +931,7 @@ function applyArtifact(deps: SyncDeps, r: SyncRow, ctx: { conflicts: SyncImportR
   db.run(`INSERT INTO artifact_versions (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, cols.map((c) => (c === "version" ? maxV + 1 : row[c])));
   stampOrigin(db, "artifact_versions", String(row.artifact_version_id), r.src_device, r.src_lamport);
   markRunSourcesQuarantined(db, row.run_id);
+  alignArtifactOrder(db, row);
   const conflictId = `conf_${randomUUID()}`;
   const detail = JSON.stringify({ artifact_version_id: row.artifact_version_id, concurrent_with: holder.artifact_version_id, kind: row.kind, audience: row.audience, kept_version: maxV + 1 });
   db.run(`INSERT INTO sync_conflicts (conflict_id, matter_id, kind, detail) VALUES (?,?,?,?)`, [conflictId, ctx.matterId, "concurrent_artifact_versions", detail]);

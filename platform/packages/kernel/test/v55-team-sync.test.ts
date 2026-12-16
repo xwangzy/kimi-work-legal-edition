@@ -259,6 +259,11 @@ test("甲、丙同时从第一版各改一段：各自都看得到两版；丙�
   const b1 = await change(bing, "万分之五", "（丙的补充）");
   await sync();
   for (const k of [jia, bing, yi]) assert.deepEqual((await k.inv("drafts.open", { artifact_version_id: b1 })).concurrent.map((x: any) => x.artifact_version_id).sort(), [a1, b1].sort());
+  // 电话里说“看第 2 版”，各台说的是同一份：甲先存的是第 2 版，丙后存的是第 3 版（真实多人走查：原来各自的电脑都把自己那份叫第 2 版）
+  for (const k of [jia, bing, yi, ding]) {
+    const no = new Map((await k.inv("drafts.open", { artifact_version_id: b1 })).concurrent.map((x: any) => [x.artifact_version_id, x.version]));
+    assert.deepEqual([no.get(a1), no.get(b1)], [2, 3]);
+  }
   const df = await bing.inv("versions.diff", { artifact_version_id: a1 });
   assert.deepEqual(df.changes.map((x: any) => [x.kind, x.after.endsWith("（甲的补充）")]), [["changed", true]]);
   const v = await bing.inv("versions.merge_preview", { artifact_version_id: b1 });

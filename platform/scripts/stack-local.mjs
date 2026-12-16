@@ -48,6 +48,8 @@ if (!arg("dir")) {
 const basePort = Number(arg("base-port", "18400"));
 const P = { signer: basePort, cp: basePort + 1, gw: basePort + 2, console: basePort + 3, search: basePort + 4, relay: basePort + 6 };
 const upstream = arg("upstream", "https://maas.jointpilot.com/v1");
+const { secondHopRow } = await import("../packages/firm-trust/src/purposes.ts");
+const searchUpstream = secondHopRow("search", new URL(upstream).hostname) ? upstream : "http://127.0.0.1:9/v1";
 const model = arg("model", "kimi-k3.1-pro");
 // 第 72 批（D-299）：K2.6 指真实的 kimi-k2.6（原先与 K3 同指 --model，问答里切 K2.6 实际仍是 K3.1 Pro）
 const modelK26 = arg("model-k26", "kimi-k2.6");
@@ -158,7 +160,8 @@ const cfgs = {
     routing: { feed: true, key_file: sec("routing-key.pem"), allow_hosts: [new URL(upstream).hostname] },
     upstream_header_timeout_ms: 180_000,
   },
-  // 法律检索（联网检索，经同一上游的 /tools/search；中软 MaaS 是否提供此接口见验收报告）
+  // 法律检索：只有登记给检索的主机才能接（V55 S1 第二跳，cloud-serve 对表外主机拒绝启动）。上游不在表里（如中软 MaaS）时指到本机一个没有服务的端口：
+  // 检索照常起、如实报不可用，也不把这把上游密钥发给别家
   search: {
     role: "search",
     listen: loop(P.search),
@@ -167,7 +170,7 @@ const cfgs = {
     control_plane: { url: `${scheme}://127.0.0.1:${P.cp}`, keys_file: pub("cp-public-keys.json") },
     seat_keys_file: pub("seat-public-keys.json"),
     data_dir: join(dir, "data", "search"),
-    upstream: { base_url: upstream, api_key_file: "/dev/fd/3" },
+    upstream: { base_url: searchUpstream, api_key_file: "/dev/fd/3" },
     ...(arg("research-agent") ? { research: { agent_id: arg("research-agent"), environment_id: arg("research-env", ""), api_key_file: "/dev/fd/4", ...(arg("office-agent") ? { office_agent_id: arg("office-agent") } : {}) } } : {}),
   },
   // 共享中继（团队共享事项的密文同步；按订阅里的律所策略 share_relay 核对）：与生产同口径——用控制面那张证书、只信中继受众的席位公钥
