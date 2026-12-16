@@ -8,7 +8,7 @@
  * - 导入的修改不进“我的写法”：修订作者是文件自称的，对方回稿可能混进来。
  * - 两人各改出一版时，用同一套比对把另一版的改动叠到选定的版本上，作为同事的待处理修改；改的不是同一段就不用逐段选。
  */
-import { alignItems, applyImport, commentKey, docSimilarity, docxAllPartsText, planImport, projectDocx, readBaseline, type ConflictChoice, type DocProjection, type ImportedComment, type LookItem, type MergeInput, type MergePlan } from "@zr-legal/docx-engine";
+import { alignItems, applyImport, commentKey, docSimilarity, docxAllPartsText, planImport, projectDocx, readBaseline, restoreStyleIds, type ConflictChoice, type DocProjection, type ImportedComment, type LookItem, type MergeInput, type MergePlan } from "@zr-legal/docx-engine";
 import { DomainError, newId } from "@zr-legal/domain";
 import { addRequest, artOf, authorsOf, blockKeysOf, commitDraft, concurrentVersions, draftOf, isAiAuthor, learnHumanText, lineageVersions, listRequests, originalBytes, registerVersion, setRequestStatus, type ArtRow, type DraftInfo, type PageDeps } from "./doc-page.ts";
 import { releaseHeld } from "./work-records.ts";
@@ -178,7 +178,7 @@ function inputOf(deps: ImportDeps, r: ImportRow, cur: ArtRow, n: { main: string;
   const same = base.artifact_version_id === cur.artifact_version_id;
   const bk = blockKeysOf(deps, base).keys;
   const at = new Map(bk.map((k, i) => [k, i]));
-  return { base: originalBytes(deps, base), incoming: deps.blobs.read(r.storage_uri), current: originalBytes(deps, cur), same, author: n.main, authors: n.map, ...(same ? {} : { currentToBase: blockKeysOf(deps, cur).keys.map((k) => at.get(k) ?? null) }) };
+  return { base: originalBytes(deps, base), incoming: restoreStyleIds(deps.blobs.read(r.storage_uri), originalBytes(deps, base)), current: originalBytes(deps, cur), same, author: n.main, authors: n.map, ...(same ? {} : { currentToBase: blockKeysOf(deps, cur).keys.map((k) => at.get(k) ?? null) }) };
 }
 
 const ordinal = (deps: PageDeps, art: ArtRow, id: string): number => lineageVersions(deps, art).findIndex((v) => v.artifact_version_id === id) + 1;

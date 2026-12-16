@@ -104,8 +104,9 @@ function rFonts(eastAsia: string): string {
 /** 本产品的 styles.xml（Normal 为缺省段落样式）。 */
 function ourStylesXml(style: HouseStyle): string {
   const f = fonts(style);
+  // 用内置名字的不标“自定义”：标了，Word 一存盘就当成重名，改叫“标题1”“标题 11”，导航窗格和样式库也认不出（V55 真 Word 往返）
   const st = (id: string, name: string, ppr: string, rpr: string, extra = "") =>
-    `<w:style w:type="paragraph" w:customStyle="1" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/><w:next w:val="${IDS.body}"/><w:qFormat/>${extra}<w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
+    `<w:style w:type="paragraph"${name.startsWith("Kwl ") ? ` w:customStyle="1"` : ""} w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/><w:next w:val="${IDS.body}"/><w:qFormat/>${extra}<w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr>${rFonts(f.body)}<w:sz w:val="${f.size}"/><w:szCs w:val="${f.size}"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>${f.line}</w:pPr></w:pPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:jc w:val="both"/></w:pPr></w:style>

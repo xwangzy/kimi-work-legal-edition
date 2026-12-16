@@ -18,3 +18,4 @@ export * from "./marks.ts";
 export * from "./align.ts";
 export * from "./redline.ts";
 export * from "./merge.ts";
+export { restoreStyleIds } from "./style-ids.ts";
