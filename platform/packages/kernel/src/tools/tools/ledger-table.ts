@@ -299,6 +299,8 @@ export function calcLedgerTool(ctx: InvokeCtx, p: CalcLedgerToolParams) {
     scenarios: results,
     how_to_use:
       "文书、表格、答复里用到这些金额的，逐字照抄上面的数（含 summary），不要自己再加减乘除；口径或事实变了，改参数重新调用本工具。" +
+      // V55 真实任务（答辩状的反诉测算）：只按最后剩下的 31 万元算，付清之前欠 81 万、51 万的两段没算，表里却写“已付款已体现在余额中”
+      (scenarios.some((x) => !(x.payments ?? []).length && x.debts.some((d) => (d.kind ?? "principal") === "principal" && (d.rate ?? x.rate))) ? "有口径没有登记任何付款：如果 amount_yuan 填的是部分付款之后剩下的余额，付款之前欠得更多的那几段就少算了——材料里有付款记录的，改成填原始金额并逐笔写 payments 重新调用；确实没有付过款的不用管。" : "") +
       (results.some((r) => r.pending_dates) ? "有日期待核的口径已按最早、最晚各算了一个并列（pending_dates）：两端的结果都写进答复并说明哪个日期待核实，不要只取其中一段。" : "") +
       (results.some((r) => r.penalty_check) ? "penalty_check 是合同编通则解释第六十五条的调减参照：exceeds 为 true 时写明被调减的风险与参照值，是“一般可以认定”的参照、不是结论；needs 非空表示没有损失数据，照它向律师说明还需要哪些证据，不要自己编损失数额（律师给了数额或计算标准后，填 penalty_check 重新调用）。" : ""),
   };

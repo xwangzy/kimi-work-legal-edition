@@ -57,7 +57,7 @@ function draw(box, tid, d, reload, refresh) {
       wide: true,
       fields: termFields(v ?? {}, d.seats?.opened),
       validate: (x) => (x.overage === "settle" && !(x.overage_per_10pct_cny > 0) ? { field: "overage_per_10pct_cny", message: "超出继续用的合同，须填加量单价" } : null),
-      consequences: ["只记录合同，不改已开通的席位：席位数不一致时请在上面的“订阅”里同步调整；", mode === "update" ? "出过席位费之后加席位，会多出一份按剩余天数算的补差结算单；", "出过结算单后，起止日、结算周期和席位单价不能再改；" : "从起日开始按合同算额度与结算；", "会记进客户自己的操作记录。"],
+      consequences: ["只记录合同，不改已开通的席位：席位数不一致时请在上面的“订阅”里同步调整；", mode === "update" ? "出过席位费之后加席位，会多出一份按剩余天数算的补差结算单；出过结算单后，起止日、结算周期和席位单价不能再改；" : "从起日开始按合同算额度与结算；", "会记进客户自己的操作记录。"],
       confirmLabel: "保存",
       run: (x) => api.put(`${T}/contract`, { mode, ...(mode === "update" ? { id: target.id } : {}), terms: termsOf(x) }),
     }, "已保存", refresh);

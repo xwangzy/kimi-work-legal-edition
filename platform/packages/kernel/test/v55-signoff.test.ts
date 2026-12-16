@@ -271,6 +271,8 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   const ag = await agentFor(mid, "decided");
   await ag.call("issues.submit", { doc_kind: "民事答辩状", opponent: [{ claim: "被告尚欠货款800000元", document_version_id: doc, quote: "被告尚欠原告货款800000元至今未付", advice: "deny", reason: "部分退货" }] });
   const made = await ag.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "一、关于欠款", paragraphs: ["〖回应 1〗不认可。"] }] });
+  // 同一任务的附件还写着“未定”：正文写出来之后要在结果里提醒
+  await ag.call("xlsx.render_table", { title: "答辩要点与证据对照表", sheets: [{ name: "对照", columns: ["序号", "说明"], rows: [["1", "回应方式尚未决定"]] }] });
   const item = (id: string, claim: string) => ({ arg_id: id, claim, basis: [{ law: "中华人民共和国民法典", article: "第五百零九条", note: "按约履行", check: "ok", matched: true, article_text: null }], facts: [{ statement: `${claim}的事实`, confirmed: true }], counter: "只给律师看的风险" });
   k.kernel.db.run(`INSERT INTO argument_outlines (outline_id, tenant_id, matter_id, run_id, seq, doc_kind, title, items, status, decisions) VALUES ('ol_decided', ?, ?, ?, 1, '答辩状', '提纲', ?, 'confirmed', ?)`, [
     k.kernel.identity.tenantId, mid, ag.live.rid, JSON.stringify([item("a1", "退回的十台应当扣减"), item("a2", "律师去掉的论点")]), JSON.stringify([{ arg_id: "a1", keep: true }, { arg_id: "a2", keep: false }]),
@@ -300,5 +302,7 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   const latest = (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).latest_artifact_version_id;
   const text = (await k.inv("drafts.open", { artifact_version_id: latest })).blocks.map((b: any) => b.text).join("\n");
   assert.match(text, /与事实不符：退回的十台/);
+  const notes = k.kernel.db.all<{ payload: string }>(`SELECT payload FROM work_records WHERE matter_id = ?`, [mid]).map((r) => r.payload).join("\n");
+  assert.match(notes, /附件《答辩要点与证据对照表》里还写着回应方式未定/);
   assert.doesNotMatch(text, /【第 1 项/);
 });

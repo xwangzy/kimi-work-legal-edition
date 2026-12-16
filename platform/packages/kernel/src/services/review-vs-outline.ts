@@ -10,7 +10,7 @@
  * 意见先要求补足论证（“补足……；不能补强的，再改依据”）的仍为必须改，但修改轮只补足、不换依据（第 65 批 m25-r3 复核原文）。
  * 条号写错、引文不符、金额算错这类意见不受影响（不是在推翻依据的取舍）。纯函数。
  */
-import type { ReviewFinding } from "./independent-review.ts";
+import { AGAINST_LAWYER, type ReviewFinding } from "./independent-review.ts";
 
 export interface ConfirmedArgumentText {
   claim: string;
@@ -98,4 +98,11 @@ export function downgradeAgainstConfirmed(findings: readonly ReviewFinding[], ar
   let next = out.reduce((n, x) => Math.max(n, x.no), 0);
   for (const x of extra) out.push({ ...x, no: ++next });
   return { findings: out, downgraded };
+}
+
+/**
+ * 复核人自己标明“与律师的决定冲突”的意见：一律降为建议、交律师决定，修改轮不自动执行（V55 第二轮真实复验：劳动仲裁答辩书）。纯函数。
+ */
+export function downgradeMarked(findings: readonly ReviewFinding[]): ReviewFinding[] {
+  return findings.map((f) => (f.must && !f.machine_key && `${f.where}${f.problem}`.includes(AGAINST_LAWYER) ? { ...f, must: false, level: "should" as const, fix: `${f.fix}（系统不自动按这条意见修改。律师认可的，在任务页勾选这条后按意见修改）` } : f));
 }

@@ -41,6 +41,9 @@ async function startRun(marker: string) {
     model_endpoint: "standard",
   });
   const doc = await importBytes(tk.inv, matter.matter_id, "交易条款清单.txt", Buffer.from("设备：压装设备一台。价款：人民币120万元，验收合格后10日内一次付清。", "utf8"), "text/plain");
+  // V55：律师在争点页定下的，复核与修改轮都要看得到
+  const { issue_id } = await tk.inv("issues.set", { matter_id: matter.matter_id, type: "opponent", text: "卖方称验收前须付清全款" });
+  await tk.inv("issues.decide", { matter_id: matter.matter_id, issue_id, choice: "deny" });
   const est = await tk.inv("runs.estimate", { matter_id: matter.matter_id, scenario: "a1.agent_task", document_version_ids: [doc.document_version_id] });
   return tk.inv("runs.start", { matter_id: matter.matter_id, estimate_id: est.estimate_id, idempotency_key: `b38-${marker}-${Date.now()}`, goal: `${marker} 起草设备买卖合同，价款120万元`, skill: "contract-draft", document_version_ids: [doc.document_version_id], mode: "default", plan_first: false });
 }
@@ -90,6 +93,8 @@ test("交出文书后独立复核：复核调用不带起草上下文，意见�
     assert.deepEqual(rm.map((m) => m.role), ["system", "user"]);
     const u = String(rm[1]!.content);
     assert.match(u, /委托原话[\s\S]*B38REV/);
+    assert.match(u, /【律师已经定下的】[\s\S]*验收前须付清全款 —— 律师的决定：否认/);
+    assert.match(seen.fixUser.at(-1) ?? "", /律师已经定下的（争点页的决定[\s\S]*验收前须付清全款/);
     assert.match(u, /待复核交付件[\s\S]*价款为人民币100万元/);
     assert.equal(/mcp__legal__|tool_call/.test(u), false, "复核提示里没有起草过程的工具调用");
     // V13 W2 真实走查：没给文件清单与最终答复时，复核人误报“没交修订稿”“其他问题没列给律师”

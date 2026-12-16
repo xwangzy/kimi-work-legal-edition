@@ -18,7 +18,7 @@ import { prefsPromptLine } from "../services/writing-prefs.ts";
 import { matterFactsLine } from "../services/matter-facts.ts";
 import { sourceDocumentTexts } from "../services/source-learning.ts";
 import { confirmedView, latestOutline, outlineOpenItems, outlineState } from "../services/argument-outlines.ts";
-import { downgradeAgainstConfirmed } from "../services/review-vs-outline.ts";
+import { downgradeAgainstConfirmed, downgradeMarked } from "../services/review-vs-outline.ts";
 import { DomainError, RUN_TRANSITIONS, RunStatus, canTransitionRun, isTerminalRun, newId, sha256Hex } from "@zr-legal/domain";
 import { replaceDirectIdentifiers } from "@zr-legal/pseudonym";
 import { nicknameLegend, relationLegend } from "@zr-legal/tokenizer";
@@ -2433,7 +2433,9 @@ async function runReviewStage(
   // - 委托原话（goalSent）与材料快照（snapshot）在助手开工前已照常识别（runAgentTask），律师的回答与退回计划的意见在 runs.answer / runs.decide 收到时已照常识别；
   // - 事项口径里的立场、法域是律师填的，在这里照常识别；
   // - 修改文书任务的原件（页眉页脚不在材料快照里）在这里照常识别一遍，原件里的姓名进代号表，清洁稿里的同一个名字才换得掉
-  const learned = tz ? tz.tokenizeAll(run.matter_id, [p.ctxM.stance, p.ctxM.jurisdiction, ...targets.sources]).map((r) => r.text) : [replaceDirectIdentifiers(p.ctxM.stance).text, replaceDirectIdentifiers(p.ctxM.jurisdiction).text];
+  // - 律师已经定下的内容（争点页的决定、确认过的论点）：律师写的字，同样照常识别
+  const decidedRaw = decidedText(ctx.deps, runId, run);
+  const learned = tz ? tz.tokenizeAll(run.matter_id, [p.ctxM.stance, p.ctxM.jurisdiction, decidedRaw, ...targets.sources]).map((r) => r.text) : [p.ctxM.stance, p.ctxM.jurisdiction, decidedRaw].map((t) => replaceDirectIdentifiers(t).text);
   // 安全评审 H2：找不到原件的修订稿、清洁稿、修改对照表——这几份不走“只换已知名单”：整段（连同文件名）先完整识别、写回代号表，
   // 下面再按已知名单替换时其中的姓名一定已是代号；记一条事件（只记份数），不静默
   if (targets.unlearned.length > 0) {
@@ -2443,6 +2445,7 @@ async function runReviewStage(
   }
   const stanceSent = learned[0] ?? p.ctxM.stance;
   const jurisdictionSent = learned[1] ?? p.ctxM.jurisdiction;
+  const decidedSent = learned[2] ?? "";
 
   // 金额勾稽时可作为数字出处的文字：委托原话、材料快照、律师在任务中的回答（都是代号形态，数字不受影响）
   // 第 58 批：确定性计算工具（诉讼费、单段利息、劳动补偿）返回的数也算出处，免得把工具算出的正确金额报成“找不到出处”
@@ -2463,7 +2466,7 @@ async function runReviewStage(
     const answers = mergeAnswerLines(ledgerAnswers(db, chain), chain.flatMap((rid) => agentClient.answered?.(rid) ?? []));
     // 文书引用的法条：本机法规库查原文一并交给复核人（复核人查不了法规库，凭记忆判条号会判错）
     const laws = reviewLawLines(ctx.deps.lawdb, lawRefsIn(docs.map((d) => d.text)), p.ctxM.asOf);
-    const messages = reviewMessages({ kind: picked.kind, stance: stanceSent, jurisdiction: jurisdictionSent, asOf: p.ctxM.asOf, today: localToday(), goal: p.goalSent, materials: p.snapshot, docs, diff, inventory, reply, answers, laws, materialNotes: materialRepealedReviewLines(p.snapshot.map((m) => m.text), p.ctxM.asOf) });
+    const messages = reviewMessages({ kind: picked.kind, stance: stanceSent, jurisdiction: jurisdictionSent, asOf: p.ctxM.asOf, today: localToday(), goal: p.goalSent, materials: p.snapshot, docs, diff, inventory, reply, answers, laws, ...(decidedSent ? { decided: decidedSent } : {}), materialNotes: materialRepealedReviewLines(p.snapshot.map((m) => m.text), p.ctxM.asOf) });
     // 本次复核用的推理强度：高强度一次跑了很久后被上游断开（第 58 批真实复测：劳动仲裁答辩书三份交付件一起复核，两次都在 10 分钟整被断开，
     // 复核没做成、任务记部分完成）——重试改用低强度，宁可推理浅一些也要做完复核（reviewEffortDowngrade）
     let effortNow = reviewEffortOf(ctx.deps);
@@ -2512,7 +2515,7 @@ async function runReviewStage(
         recordToolOperation(db, runId, attemptId, "model", "review", { route: reviewRoute }, "succeeded");
         // “未发现实质问题”由 parseFindings 判断：复核人写“1. …｜必须改”又在末尾写“其余未发现实质问题”的，意见照样认出
         // 复核意见推翻律师已确认论点所依据的文件（第 65 批，D-290）：降为“建议改”、交律师决定，修改轮不自动执行
-        const parsed = againstConfirmedOutline(db, runId, parseFindings(text));
+        const parsed = againstConfirmedOutline(db, runId, downgradeMarked(parseFindings(text)));
         // 整单金额勾稽（D-229）：写出来的算式逐条复算、文书里的金额要在最新计算表或材料里有出处——机器核对出的不一致并入意见、列为必须改
         const amountIssues = runAmountIssues(ctx.deps, runId, run.matter_id, amountSources());
         const machine = machineFindings(amountIssues, parsed.reduce((n, f) => Math.max(n, f.no), 0) + 1, { orphanMust: p.snapshot.every((m) => m.text.trim().length > 0) });
@@ -2612,7 +2615,7 @@ async function runReviewStage(
     // 复核意见里涉及的法条（含“改为第二十五条”这种只写条号的）同样查库附原文，助手不必再查就能判断意见是否成立
     const findingTexts = review.findings.length > 0 ? review.findings.map((f) => [f.where, f.problem, f.basis, f.fix].join(" ")) : [review.text];
     const laws = reviewLawLines(ctx.deps.lawdb, lawRefsIn(findingTexts, { followBare: true }), p.ctxM.asOf);
-    const goal = tok([fixPrompt(picked.kind, review.findings, review.text, limit ?? undefined, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id), openCardsText(db, run.matter_id, runId).split("\n").filter(Boolean).length)])[0]!;
+    const goal = tok([fixPrompt(picked.kind, review.findings, review.text, limit ?? undefined, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id), openCardsText(db, run.matter_id, runId).split("\n").filter(Boolean).length, decidedSent)])[0]!;
     // 这段提示经助手宿主的会话出站：登记为内核担保的文字，闸门对逐字出现的这一段只换已知名单（复核意见里引用的“曾根据”不再被认成新姓名）
     ctx.deps.vouchKnownOnly?.(runId, goal);
     let taskId: string;
@@ -3054,6 +3057,19 @@ async function ensureFactsTimeline(ctx: Ctx, run: RunRow, runId: string, attempt
  * 到工作时限时本任务已交出的文书或表格（第 35 批真实走查 N1）：方法有主交付物的，须主交付物已登记；没有的，登记了任一 Word 文书或 Excel 表即可。
  * 都没有返回 null（照常记超时）。返回给律师的说明写清“文书已交出、收尾没完成”；limitMs 是本次运行实际下发的工作时限。纯查询。
  */
+/** 律师已经定下的：争点页的决定与法庭焦点、已采用的依据（事项记录），本任务确认过的论点与所挂事实。没有内容返回空串。 */
+function decidedText(deps: ExecutorDeps, runId: string, run: RunRow): string {
+  let record = "";
+  try {
+    record = deps.recordBlock?.(run) ?? "";
+  } catch {}
+  const o = latestOutline(deps.db, runId);
+  const args = o?.status === "confirmed" ? confirmedView(o).map((a, i) => [`${i + 1}. ${a.claim}`, ...a.facts.map((f) => `   事实：${f.statement}`)].join("\n")) : [];
+  // 律师对本案的指示（发起时的快照，与起草时看到的一致）
+  const told = (inputSnapshot(run)?.learned as LearnedSnapshot | undefined)?.instructions ?? [];
+  return [record.trim(), told.length > 0 ? `律师对本案的指示：\n${told.map((t, i) => `${i + 1}. ${t}`).join("\n")}` : "", args.length > 0 ? `律师在本任务确认过的论点：\n${args.join("\n")}` : ""].filter(Boolean).join("\n");
+}
+
 /** 复核意见与律师已确认的论点对照（D-290）：本任务没有确认过的提纲时原样返回；对照本身出错也原样返回。 */
 export function againstConfirmedOutline(db: KernelDb, runId: string, findings: ReviewFinding[]): ReviewFinding[] {
   try {

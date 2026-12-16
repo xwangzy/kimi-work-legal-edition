@@ -1,0 +1,23 @@
+/** V55 真实任务：表名写成正文一行时落款照样右对齐；企业名义的函，单位、部门行随日期右对齐；受文单位不右对齐。 */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { alignSignature, type DocBlock } from "../src/house-style.ts";
+
+const p = (t: string): DocBlock => ({ kind: "p", runs: [{ text: t }] }) as DocBlock;
+const shape = (b: DocBlock[]) => b.map((x) => `${x.kind}:${"text" in x ? x.text : "runs" in x ? x.runs.map((r) => r.text).join("") : ""}`);
+
+test("答辩状：落款 + 附 + “被告证据目录：”一行 + 表", () => {
+  const out = alignSignature([p("此致"), p("某某人民法院"), p("答辩人：甲有限公司（盖章）"), p("法定代表人或授权代理人（签名）："), p("年　　月　　日"), p("附：答辩状副本1份；证据目录及证据1套。"), p("被告证据目录："), { kind: "table", rows: [[[{ text: "编号" }]]] } as DocBlock]);
+  assert.deepEqual(shape(out).slice(2, 7), ["right:答辩人：甲有限公司（盖章）", "right:法定代表人或授权代理人（签名）：", "right:年　　月　　日", "p:附：答辩状副本1份；证据目录及证据1套。", "h1:被告证据目录"]);
+  assert.equal((out[6] as { pageBreakBefore?: boolean }).pageBreakBefore, true);
+});
+
+test("企业催告函：单位、部门、日期都右对齐；联系方式不动", () => {
+  const out = alignSignature([p("联系邮箱：a@example.com"), p("甲精密制造有限公司"), p("法务部"), p("2026年11月9日")]);
+  assert.deepEqual(shape(out), ["p:联系邮箱：a@example.com", "right:甲精密制造有限公司", "right:法务部", "right:2026年11月9日"]);
+});
+
+test("“此致”下面的单位是受文方，不当作落款", () => {
+  const out = alignSignature([p("此致"), p("乙有限公司"), p("2026年11月9日")]);
+  assert.equal(out[1]!.kind, "p");
+});

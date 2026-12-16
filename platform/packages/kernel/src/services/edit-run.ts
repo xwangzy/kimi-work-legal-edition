@@ -17,6 +17,8 @@ import { extractCitations } from "../tools/tools/citations.ts";
 import { applyMarks, PLACEHOLDER_RE } from "./issues.ts";
 import { listIssues } from "./matter-record.ts";
 import { writeRecord } from "./work-records.ts";
+import { reportText, workbookText } from "./independent-review.ts";
+import { LIVE_ARTIFACT } from "./attempt-supersede.ts";
 import { confirmedView, latestOutline } from "./argument-outlines.ts";
 import { countText, lengthLine, versionLength, type LengthTarget } from "./text-length.ts";
 
@@ -97,6 +99,9 @@ export const DECIDED_RULE = [
   "· 紧接着写我方理由：事实与证据编号、计算口径和算式、依据的条文。从【律师确认过的论点与依据】和文书里已有的写法取，不够的先用 search_materials 查原文；条文只用这里列出的或文书里已有的；",
   "· 承认或部分承认的，接着写它为什么不影响我方对这项请求的结论——论点里有的才写，没有的不编；",
   "· 同一节里别的段已经写过的理由不重复，写它没说到的；本案材料里对我方不利、律师没有决定要说的事实，不要主动写进来，在最后的答复里提醒律师；",
+  // V55 第二轮真实复验（代理词）：律师在争点页写的理由“检测时的设备状态不明”被注成“出处：庭审笔录，原告质证阶段”，笔录里没有这句话
+  "· 律师写的理由是主张，不是材料：照写可以，不给它注出处；句末注明某份材料的，那份材料的原文里必须真的有这个内容（拿不准先用 search_materials 查），查不到的不注，并在最后的答复里说明“这一点没有查到材料依据”；",
+  "· 每一段单独读得通：不写“前述”“上述”去指后面段落或别的段落才出现的条件，直接把条件写出来；",
   "· 确实找不到任何理由可写的，照写态度，并在最后的答复里说明缺什么。",
 ].join("\n");
 
@@ -199,6 +204,11 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
       save();
       const r = await runOne(deps, art, userId, state, req, messages, { since, ac, deep, touched, evidence }).catch((e) => ({ changed: false, note: failText(e, ac) }));
       done.push({ id, ...r });
+      // 正文写出来了，同一任务的附件还写着“未定”：在这条的结果里提醒（附件不自动改）
+      if (r.changed && req.category === "decided" && state.queue.length === 0) {
+        const stale = staleAttachments(deps, art);
+        if (stale.length > 0) r.note = `${r.note.slice(0, 300)} 附件${stale.map((f) => `《${f.replace(/\.(docx|xlsx)$/i, "")}》`).join("")}里还写着回应方式未定，一起给出前请同步改。`;
+      }
       state.done++;
       if (r.changed) state.changed++;
       save();
@@ -218,6 +228,36 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
 const failText = (e: unknown, ac: AbortController): string => (ac.signal.aborted ? "已停止，这条意见没有改" : `没有改成：${String((e as Error)?.message ?? e).slice(0, 160)}`);
 
 const pid = (i: number): string => `P${i + 1}`;
+
+/** 修改理由、答复里的段落编号（P5）是给模型用的，律师看不懂：换成那一段开头的几个字。纯函数。 */
+export function plainBlockRefs(text: string, blocks: readonly { text: string }[]): string {
+  return text.replace(/\[?(?<![A-Za-z0-9])P(\d{1,4})(?![A-Za-z0-9])\]?/g, (_m, n: string) => {
+    const t = blocks[Number(n) - 1]?.text.trim() ?? "";
+    return t ? `“${t.length > 10 ? `${t.slice(0, 10)}……` : t}”一段` : "另一段";
+  });
+}
+
+/** 同一任务交出的附件里还写着“回应方式未定”一类的话：正文写出来之后要提醒律师同步改。只看 Word 与 Excel 的最新一版。 */
+const STALE_STATE = /回应方式[^。；\n]{0,12}(?:未|待)|尚未(?:逐项)?(?:决定|确定)|不要移除占位|【第\s*\d+\s*项：[^】]{0,30}待/;
+function staleAttachments(deps: PageDeps, art: ArtRow): string[] {
+  if (!art.run_id) return [];
+  const rows = deps.db.all<{ artifact_version_id: string; filename: string; storage_uri: string }>(
+    `SELECT artifact_version_id, filename, storage_uri FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND ${LIVE_ARTIFACT} AND (filename LIKE '%.docx' OR filename LIKE '%.xlsx') ORDER BY created_at, version`,
+    [art.run_id, art.matter_id],
+  );
+  const latest = new Map(rows.map((r) => [r.filename, r]));
+  latest.delete(art.filename);
+  const out: string[] = [];
+  for (const r of latest.values()) {
+    try {
+      const buf = deps.blobs.read(r.storage_uri);
+      if (STALE_STATE.test(/\.xlsx$/i.test(r.filename) ? workbookText(buf) : reportText(buf))) out.push(r.filename);
+    } catch {
+      // 读不出的附件不影响正文已经写好的结果
+    }
+  }
+  return out;
+}
 
 /** 正文按段编号列出；空段不列。 */
 function listing(texts: readonly { text: string; label?: string | null }[]): string {
@@ -297,6 +337,7 @@ async function runOne(
       messages.push({ role: "tool", tool_call_id: c.id, content: out });
     }
   }
+  final = plainBlockRefs(final, start.projection.blocks);
   return { changed: changed > 0, note: (final || (changed > 0 ? `改了 ${changed} 处` : "没有改动")).slice(0, 480) + (suggested > 0 ? `（另有 ${suggested} 条建议，没有动正文）` : "") };
 
   function step(name: string, raw: string): string {
@@ -315,7 +356,7 @@ async function runOne(
     const m = /^P?(\d+)$/i.exec(String(a.block ?? "").trim());
     const key = m ? keys[Number(m[1]) - 1] : undefined;
     if (!key) return "没有这个段落编号。请用正文里 [P数字] 的编号。";
-    const reason = real(String(a.reason ?? "")).slice(0, 600);
+    const reason = plainBlockRefs(real(String(a.reason ?? "")), start.projection.blocks).slice(0, 600);
     const text = typeof a.text === "string" ? real(a.text) : null;
     const op: "replace" | "insert_after" | "delete" | null = name === "replace_paragraph" ? "replace" : name === "insert_after" ? "insert_after" : name === "delete_paragraph" ? "delete" : name === "suggest_change" ? (text ? "replace" : "delete") : null;
     if (!op) return "没有这个工具。";
@@ -360,7 +401,7 @@ async function runOne(
 
 const REVIEW_SYSTEM = [
   "你是一位独立复核的律师，没有参与起草。下面是一份法律文书里刚被改过的几段，以及改动里找不到出处的内容。",
-  "只核对这几处：数额、日期、编号在给你的原文里有没有依据；法条名称、条号与条文内容和文中的用法是否对得上；有没有替己方承认不利事实。",
+  "只核对这几处：数额、日期、编号在给你的原文里有没有依据；法条名称、条号与条文内容和文中的用法是否对得上；有没有替己方承认不利事实；句末注明出自某份材料的，给你的原文里有没有这个内容，没有的指出来。",
   "每个问题写一行，格式：[P数字] 问题。没有问题就只写“无”。不要复述原文，不要提润色意见。",
 ].join("\n");
 
