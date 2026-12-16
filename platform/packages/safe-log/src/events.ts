@@ -230,6 +230,9 @@ export const EVENTS = {
   MAIN_RUNTIME_PROBLEM: { level: "error", fields: { count: "int", stage: ["startup", "background"] } },
   // 第 64 批：随包运行时摘要核对完成（scope：gate = 出站闸门闭包先核完即放行闸门；all = 全部文件）；ms 自主进程开始核对算起
   MAIN_RUNTIME_VERIFIED: { level: "info", fields: { scope: ["gate", "all"], files: "int", ms: "ms" } },
+  /** 恢复份额工具（V55 G0⑤）：窗口没打开、哪一步没做成；不记原因文字。 */
+  MAIN_ESCROW_WINDOW_FAILED: { level: "error", fields: ERR },
+  MAIN_ESCROW_STEP_FAILED: { level: "warn", fields: { op: "ident" } },
   MAIN_SMOKE_FAILED: { level: "error", fields: { reason: "ident" } },
   MAIN_SAVE_FAILED: { level: "warn", fields: { ...ERR } },
   // v9.4 第 21 批：用系统默认程序打开刚保存的成果失败

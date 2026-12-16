@@ -49,7 +49,7 @@ function toolFile(pathname, exists) {
   return pathname === "/tokens.css" && !exists(f) ? path.join(__dirname, "../../../packages/design-tokens/src/tokens.css") : f;
 }
 
-function createEscrowTool({ electron, parent, exiting = () => false, log = () => undefined }) {
+function createEscrowTool({ electron, parent, exiting = () => false, onStepFailed = () => undefined }) {
   const { BrowserWindow, dialog, ipcMain, session } = electron;
   const fs = require("node:fs");
   let win = null;
@@ -132,7 +132,7 @@ function createEscrowTool({ electron, parent, exiting = () => false, log = () =>
       return { ok: true, result };
     } catch (err) {
       // 只记是哪一步，不记原因文字（原因里没有份额，但也没有必要留在日志里）
-      log("MAIN_ESCROW_STEP_FAILED", { op: String(op).slice(0, 20) });
+      onStepFailed(String(op).slice(0, 20));
       return { ok: false, message: err.message, reason: err.detail?.reason ?? null, shares: err.detail?.shares ?? null, gone: err.gone === true };
     }
   });

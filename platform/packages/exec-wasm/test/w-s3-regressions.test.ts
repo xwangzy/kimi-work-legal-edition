@@ -125,7 +125,7 @@ describe("审查 S3-03 / S3-04：写入临界区、比较—替换与别名", ()
 
   test("S3-03 两条命令同时结束并修改同一已有文件：一份落盘 + 一份冲突副本，不静默丢失；后提交者退出码 75", async () => {
     wf(join(fx.work, "same.txt"), "BASE\n");
-    const [pa, pb] = await Promise.all([sh(fx, "sleep 0.5; echo A >> same.txt"), sh(fx, "sleep 0.5; echo B >> same.txt")]);
+    const [pa, pb] = await Promise.all([sh(fx, "sleep 1.5; echo A >> same.txt"), sh(fx, "sleep 1.5; echo B >> same.txt")]);
     const [ra, rb] = await Promise.all([collect(pa), collect(pb)]);
     const copies = copiesOf(fx.work, "same");
     assert.equal(copies.length, 1, `应有且只有一份冲突副本（${copies.join("、")}）`);
@@ -135,7 +135,7 @@ describe("审查 S3-03 / S3-04：写入临界区、比较—替换与别名", ()
   });
 
   test("S3-03 两条命令同时新建同名文件：一份落盘 + 一份冲突副本（新建用独占创建，不覆盖）", async () => {
-    const [pa, pb] = await Promise.all([sh(fx, "sleep 0.5; echo A > brand.csv"), sh(fx, "sleep 0.5; echo B > brand.csv")]);
+    const [pa, pb] = await Promise.all([sh(fx, "sleep 1.5; echo A > brand.csv"), sh(fx, "sleep 1.5; echo B > brand.csv")]);
     const [ra, rb] = await Promise.all([collect(pa), collect(pb)]);
     const copies = copiesOf(fx.work, "brand");
     assert.equal(copies.length, 1);

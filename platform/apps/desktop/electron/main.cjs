@@ -959,7 +959,7 @@ function whenKernel(timeoutMs) {
 const fileHandles = createHandleStore();
 
 /** 恢复份额工具（V55 G0⑤）：独立窗口、独立会话与独立 IPC 通道，份额不经主界面（escrow-window.cjs）。 */
-const escrowTool = createEscrowTool({ electron: require("electron"), parent: () => appWindows()[0] ?? null, exiting: () => appExiting, log: (code, fields) => slog.event(code, fields) });
+const escrowTool = createEscrowTool({ electron: require("electron"), parent: () => appWindows()[0] ?? null, exiting: () => appExiting, onStepFailed: (op) => slog.event("MAIN_ESCROW_STEP_FAILED", { op }) });
 /** 主界面的窗口（不含恢复份额工具窗口）。 */
 function appWindows() {
   return BrowserWindow.getAllWindows().filter((w) => !escrowTool.isToolWindow(w));
