@@ -500,6 +500,7 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
       const lt = [...(list.paragraphs ?? []).map((p) => p.text), ...(list.rows ?? []).map((r) => r.cells.map((c) => String(c ?? "")).join("；"))].join("\n");
       const gaps: string[] = [];
       if (/(?:负责人|主管|经理|上级)[^。；]{0,30}(?:同意|批准)/.test(all) && !/旷工[^。；\n]{0,40}(?:不成立|不被认定|不予认定|难以认定|可能不|风险|不能成立)|(?:不成立|不被认定|不予认定)[^。；\n]{0,20}旷工/.test(lt)) gaps.push("部门负责人已同意休假，旷工可能不被认定：届时要付的赔偿金、要退的扣款各是多少（各口径算出的数都列上）");
+      if (/(?:病假|请假)[^。；]{0,60}(?:驳回|未获批准|不予批准|未予批准)|(?:驳回|未批准|不予批准)[^。；]{0,12}(?:病假|请假)/.test(all) && !/旷工[^。；\n]{0,40}(?:不成立|不被认定|不予认定|难以认定|可能不|不能成立)|(?:不成立|不被认定|不予认定)[^。；\n]{0,20}旷工/.test(lt)) gaps.push("请过假、交了证明，是公司驳回的：旷工可能不被认定。届时要付的赔偿金、要补发的工资各是多少；劳动者当时说过的身体情况、公司有没有要求补交证明，照材料写出来");
       if (leaveClaim(all) && !/旷工[^。\n]{0,80}(?:余|剩|未休)[^。\n]{0,20}\d+(?:\.\d+)?\s*天/.test(lt) && !/(?:余|剩|未休)[^。\n]{0,20}\d+(?:\.\d+)?\s*天[^。\n]{0,80}旷工/.test(lt)) gaps.push("坚持旷工的，当年未休年休假实际余几天，与对方主张的天数差在哪里");
       if (gaps.length > 0)
         out.push({
@@ -778,10 +779,13 @@ export function admittedTexts(db: KernelDb, matterId: string): string[] {
     const b = (JSON.parse(r.p) as { body: { text?: string; choice?: string; scope?: string | null; reason?: string | null } }).body;
     if (r.k === "issue.set") text.set(r.s, b.text ?? "");
     else if (r.k === "issue.remove") out.delete(r.s);
-    else out.set(r.s, b.choice === "admit" ? `${text.get(r.s) ?? ""}\n${b.reason ?? ""}` : `${b.scope ?? ""}\n${b.reason ?? ""}`);
+    else out.set(r.s, b.choice === "admit" ? `${text.get(r.s) ?? ""}\n${admitPart(b.reason ?? "")}` : admitPart(`${b.scope ?? ""}\n${b.reason ?? ""}`));
   }
   return [...out.values()].map((x) => x.trim()).filter(Boolean);
 }
+
+/** 律师写的范围与理由里，“不就……作认可”“不认可……”“即使……”说的是没认的那一半：留着比，正文真认了这件事反而会放行。 */
+export const admitPart = (t: string): string => t.split(/[；。，\n]|但/).filter((x) => !/不就|不对|不认可|不承认|不作|不予|未认可|^\s*(?:即使|即便|也不)/.test(x)).join("\n");
 
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
   const docs = latestAmountDocs(deps, runId, matterId);

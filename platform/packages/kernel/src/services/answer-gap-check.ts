@@ -26,6 +26,15 @@ const grams = (t: string): Set<string> => {
   for (const run of t.match(/[一-龥]{2,}/g) ?? []) for (let i = 0; i + 2 <= run.length; i++) out.add(run.slice(i, i + 2));
   return out;
 };
+/** 比“说的是不是同一件事”时把数字也算进去：“2024年未休5天”靠字对不上，靠数对得上。 */
+const tokens = (t: string): Set<string> => new Set([...grams(t), ...(t.match(/\d+(?:\.\d+)?/g) ?? [])]);
+const CN = "零一二三四五六七八九十";
+/** 通知（驳回）之后又连续缺勤 N 天。 */
+const AFTER_NOTICE = /(?:通知|催告|驳回|要求)[^。；]{0,20}(?:连续|仍)[^。；]{0,10}?(\d{1,2}|[二三四五六七八九十])\s*(?:个)?(?:工作日|日|天)/;
+const CALLED_BACK = /(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})日[^。；，]{0,12}(?:通知|催告|要求)[^。；]{0,14}(?:返岗|到岗|上班|出勤)/;
+const ABSENT_SPAN = /(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})日(?:至|到|—|－|-|～)(?:(\d{1,2})月)?(\d{1,2})日[^。；]{0,20}(?:未打卡|未到岗|不到岗|缺勤|未出勤|旷工)/;
+/** 解除理由里的一件件事：通知没写、答辩书转述时却写进“以……为由”的。同义的说法放在同一组。 */
+const REASON_FACTS = [/电话通知|通知[^。；，]{0,6}返岗|仍不到岗|拒不返岗|要求[^。；，]{0,6}返岗/, /催告/, /警告/, /约谈|谈话/, /多次|屡次|屡教不改/, /经济损失|重大损害|重大损失/, /泄露|外泄|泄密/, /伪造|虚假/, /不服从|拒不执行/];
 const cellsOf = (d: AmountDoc): { where: string; text: string }[] => [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
 
 /** 句首是对方、后面跟“认可、确认、承认”。“被申请人认可”“申请人认可已收到”（对方的自认）另行排除。 */
@@ -81,7 +90,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
   const answers = outbound.filter((d) => ANSWER.test(typedName(d)));
   const list = docs.find((d) => CHECKLIST.test(typedName(d)));
   // 证据目录单独成一份表，或者附在文书正文后面
-  const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d))) ?? answers.find((d) => (d.rows ?? []).length >= 4 && (d.rows ?? []).some((r) => r.cells.some((c) => /证明|证据/.test(String(c ?? "")))));
+  const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d))) ?? docs.find((d) => d.kind === "docx" && /证据(?:目录|清单)/.test(typedName(d)) && (d.rows ?? []).length > 0) ?? answers.find((d) => (d.rows ?? []).length >= 4 && (d.rows ?? []).some((r) => r.cells.some((c) => /证明|证据/.test(String(c ?? "")))));
 
   const missing = (catalog?.rows ?? []).filter((r) => r.cells.some((c) => NOT_IN_HAND.test(String(c ?? ""))));
   if (catalog && missing.length > 0)
@@ -143,11 +152,41 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       const loose = ps.flatMap((p) => sentences(p.text).flatMap((s) => {
         const m = WE_ADMIT.exec(s);
         if (!m || /元|请求|金额/.test(m[1]!)) return [];
-        const want = grams(m[1]!.split(/但|不认可|，不/)[0]!);
-        return want.size >= 4 && !admitted.some((a) => { const g = grams(a); return [...want].filter((w) => g.has(w)).length >= want.size * 0.3; }) ? [{ where: p.where, text: s }] : [];
+        const want = tokens(m[1]!.split(/但|不认可|，不/)[0]!);
+        return want.size >= 4 && !admitted.some((a) => { const g = tokens(a); return [...want].filter((w) => g.has(w)).length >= want.size * 0.3; }) ? [{ where: p.where, text: s }] : [];
       }));
       if (loose.length > 0)
         push("own-admit-undecided", d, loose[0]!, `正文替我方认可了律师没有定过的事：${loose.slice(0, 4).map((x) => `“${x.text.slice(0, 50)}”`).join("、")}。写进对外文书就是自认，很难收回。`, "逐句对【律师已经定下的】：确实定了承认的不动；没定的，改成不表态的写法（“即使……，也不等于……”）或者删掉，这件事写进核对清单请律师定。补正手续没办完的，也不写成“正在办理”“将依法办理”。", true, loose[0]!.text.slice(0, 24));
+    }
+    // “经通知后连续 3 日不到岗”：拿同一份里写的通知日、缺勤日一算，不够 3 日
+    const run = ps.flatMap((p) => sentences(p.text).map((t) => ({ where: p.where, text: t }))).find((x) => AFTER_NOTICE.test(x.text) && /不到岗|未到岗|缺勤|旷工|未出勤/.test(x.text));
+    const back0 = CALLED_BACK.exec(all);
+    const span = ABSENT_SPAN.exec(all);
+    if (run && back0 && span) {
+      const raw = AFTER_NOTICE.exec(run.text)![1]!;
+      const n = /\d/.test(raw) ? Number(raw) : CN.indexOf(raw);
+      const at = Date.UTC(2000, Number(back0[2]) - 1, Number(back0[3]));
+      const from = Date.UTC(2000, Number(span[2]) - 1, Number(span[3]));
+      const to = Date.UTC(2000, Number(span[4] ?? span[2]) - 1, Number(span[5]));
+      const left = Math.round((to - Math.max(at, from)) / 86_400_000) + 1;
+      if (at > from && at <= to && left < n)
+        push("after-notice-days", d, run, `这一句说通知之后连续 ${n} 日不到岗，可同一份文书写的是 ${Number(back0[2])} 月 ${Number(back0[3])} 日才通知，缺勤到 ${Number(span[4] ?? span[2])} 月 ${Number(span[5])} 日为止：通知当天也算上，最多 ${left} 日。解除靠的就是“连续 ${n} 日”，对方拿我方自己写的日期就能推翻。`, `写成“${Number(span[2])}月${Number(span[3])}日至${Number(span[5])}日连续${n}日未到岗”，通知返岗单独写成其间的一件事，不写成 ${n} 日的起点。核对清单里同样的说法一并改。`, false, run.text.slice(0, 24));
+    }
+    // 转述解除通知的理由：通知里没有的事，不能写进“以……为由”
+    if (notices.length > 0) {
+      const said = notices.join("\n");
+      const told = ps.flatMap((p) => sentences(p.text).map((t) => ({ where: p.where, text: t }))).flatMap((x) => {
+        const m = /(?:公司|答辩人|被申请人|通知书?》?)(?:[^。；]{0,24})以([^。；]{6,240}?)为由[^。；]{0,80}解除/.exec(x.text);
+        const extra = m && !/主张|诉称|认为/.test(x.text.slice(0, m.index)) ? REASON_FACTS.flatMap((f) => (f.test(m[1]!) && !f.test(said) ? [f.exec(m[1]!)![0]] : [])) : [];
+        return extra.length > 0 ? [{ ...x, extra }] : [];
+      })[0];
+      if (told)
+        push("notice-reason-added", d, told, `转述解除理由时写进了“${told.extra.join("”“")}”，解除通知书里没有这一条。仲裁审的是通知当时写明的理由，通知书就在证据里，一对就知道不一致。`, "“以……为由”里只照解除通知书的原话写；通知之外的事实（打过电话、约谈过）另起一句写成经过，不说成解除理由。", false, told.text.slice(0, 24));
+    }
+    // 引司法解释“用人单位负举证责任”来支持自己：等于提醒仲裁员去看我方缺的那份证据
+    if (!out.some((x) => x.key === `own-burden|${d.filename}`)) {
+      const cited = ps.flatMap((p) => sentences(p.text).map((t) => ({ where: p.where, text: t }))).find((x) => /用人单位(?:应当?|依法)?(?:承担|负有?)(?:相应)?(?:的)?举证(?:证明)?(?:的)?责任/.test(x.text) && !PROVED.test(x.text) && !/申请人[^。；]{0,30}(?:主张|认为|援引)/.test(x.text));
+      if (cited) push("employer-burden-quoted", d, cited, "答辩书自己引了“用人单位负举证责任”这条规则：这一项我方证据不齐的，等于把对方该说的话先说了。", "我方证据已经齐的，改成“已提交某某证据（证据 N）证明……”；还没齐的，删掉这条规则，只写我方有据可查的事实，缺什么证据、补不上会怎样写进核对清单。", true, cited.text.slice(0, 24));
     }
     const no = caseNoOf(materials);
     if (no && ps.length >= 4 && !bare(`${d.title ?? ""}${all}${(d.rows ?? []).flatMap((r) => r.cells).join("")}`).includes(bare(no)))
@@ -169,7 +208,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       break;
     }
     // “还没到期”的抗辩：开庭前就到期的，到庭上就不成立了
-    const hearing = list && cellsOf(list).filter((c) => /开庭/.test(c.text)).map((c) => ymd(new RegExp(`开庭[^。；]{0,12}?${DAY}|${DAY}[^。；]{0,12}?开庭`).exec(c.text)?.filter((x) => x !== undefined) as RegExpMatchArray | null)).filter((x): x is string => !!x).sort().at(-1);
+    const hearing = list && cellsOf(list).filter((c) => /开庭/.test(c.text)).map((c) => ymd(new RegExp(`开庭[^。]{0,12}?${DAY}|${DAY}[^。；]{0,12}?开庭`).exec(c.text)?.filter((x) => x !== undefined) as RegExpMatchArray | null)).filter((x): x is string => !!x).sort().at(-1);
     if (hearing)
       for (const p of ps) {
         const s = /(?:尚未|未)(?:届至|届|到)(?:履行|支付|付款)?(?:期|日)|未届期/.test(p.text) ? ymd(new RegExp(`${DAY}日?前(?:支付|给付|付清|发放)`).exec(p.text)) : null;
@@ -223,10 +262,10 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       push("addback-split", list, back, "正文的赔偿金基数把旷工扣款加回来当应得工资，别处又说这笔扣款扣得对，两种说法前提相反；清单也没有另列同一口径下不加回的数。", "律师定的数不改。清单加一条：同一口径下不加回扣款是多少、两个数各自的前提（扣款该不该退），由律师定用哪一个；正文补一句“即使该扣款应予返还”作为加回的前提。", true);
     const ONLY_MANAGERS = /(?:总经理|管理层|经理)(?:办公会|会议)/;
     const told = materials.some((m) => /手册|制度/.test(m.filename) && ONLY_MANAGERS.test(m.content));
-    const compare = told ? catalog?.rows?.find((r) => /(?:手册|制度)[^；]*(?:版本|条款|新旧)(?:比对|对照|差异)|(?:版本(?:比对|对照|差异)|修订(?:说明|对照))[^；]*(?:手册|制度)/.test(r.cells.map((c) => String(c ?? "")).join("，"))) : undefined;
+    const compare = told ? catalog?.rows?.find((r) => /(?:手册|制度)[^；]*(?:(?:版本|条款|新旧)(?:比对|对照|差异)|修订(?:说明|对照|记录))|(?:版本(?:比对|对照|差异)|修订(?:说明|对照|记录))[^；]*(?:手册|制度)/.test(r.cells.map((c) => String(c ?? "")).join("，"))) : undefined;
     const selfProof = compare ?? catalog?.rows?.find((r) => { const t = r.cells.map((c) => String(c ?? "")).join("；"); return /(?:总经理|管理层|经理)(?:办公会|会议)|董事会/.test(t) && /手册|制度|审议/.test(t) && !/职工(?:代表)?大会|工会|全体职工/.test(t); });
     if (catalog && selfProof && theirClaims.some((c) => /民主程序/.test(c)))
-      push("catalog-self-proof", catalog, { where: selfProof.where, text: selfProof.cells.map((c) => String(c ?? "")).join("；") }, "对方主张制度没有经过民主程序，我方证据目录却要提交载明“只经管理层审议”的材料（版本比对、修订说明常写着这一句）：交上去正好替对方证明。", "从证据目录删掉这一项并顺排编号，写进核对清单：这份材料只能证明管理层审议过，提交与否由律师定。律师已明确要提交的不改。", true);
+      push("catalog-self-proof", catalog, { where: selfProof.where, text: selfProof.cells.map((c) => String(c ?? "")).join("；") }, "对方主张制度没有经过民主程序，我方证据目录却要提交载明“只经管理层审议”的材料（版本比对、修订说明常写着这一句）：交上去正好替对方证明。", "从证据目录删掉这一项并顺排编号，写进核对清单：这份材料只能证明管理层审议过，提交与否由律师定；整本手册里也带着这一条的，一并写明交出去对方会怎么用。律师已明确要提交的不改。", true);
   }
 
   // 仲裁答辩的十日按工作日算（办案规则第八十条）：只写自然日、没并列工作日的

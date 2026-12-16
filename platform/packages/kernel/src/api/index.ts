@@ -2028,7 +2028,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           .flatMap((h) => materialSnippets(db, h.document_version_id, q).map((snippet) => ({ filename: h.filename, snippet })))
           .slice(0, 12);
       },
-      docIssues: (runId, mid) => runDocIssues({ db, blobs: deps.blobs }, runId, mid),
+      docIssues: (runId, mid) => runDocIssues({ db, blobs: deps.blobs, lawdb }, runId, mid),
       lawText: (texts, mid) => reviewLawLines(lawdb, lawRefsIn(texts), asOfOf(mid)),
       matterRow: (mid) => db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid]),
       route: (t, u) => {

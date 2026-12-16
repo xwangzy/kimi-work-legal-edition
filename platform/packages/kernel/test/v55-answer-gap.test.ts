@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AmountDoc } from "../src/services/amount-check.ts";
 import { checkAnswerGaps } from "../src/services/answer-gap-check.ts";
+import { admitPart, checkLaborAnswer } from "../src/services/cross-exam-check.ts";
 import { checkOwnRecord } from "../src/services/own-record-check.ts";
 
 const doc = (filename: string, ...t: string[]): AmountDoc => ({ filename, kind: "docx", paragraphs: t.map((text, i) => ({ where: `第 ${i + 1} 段`, text })), rows: [] }) as AmountDoc;
@@ -196,4 +197,70 @@ test("律师交代起草人的“不就……作认可”抄进正文 → 必改
   assert.equal(run("对申请人提出的未通知工会主张，公司不就是否通知作认可。").length, 1);
   assert.equal(run("公司不就制定程序作认可。")[0]!.judge, undefined);
   assert.equal(run("对超出部分不予认可，该核算不构成对违法解除的认可。").length, 0);
+});
+
+test("“经通知后连续 3 日不到岗”：正文自己写的通知日在中间，不够 3 日 → 必改；起止日写清、通知在缺勤前的不报", () => {
+  const run = (...t: string[]) => checkAnswerGaps([doc("劳动仲裁答辩书.docx", ...t)], []).filter((x) => x.key.startsWith("after-notice-days"));
+  const facts = "公司并于9月9日电话通知申请人返岗。申请人9月8日至10日连续3日未打卡到岗，9月11日返岗。";
+  const r = run(facts, "申请人在病假申请被驳回并经通知返岗后连续3日不到岗，符合第7.1款的情形。");
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.judge, undefined);
+  assert.match(r[0]!.problem, /最多 2 日/);
+  assert.equal(run(facts, "申请人9月8日至10日连续3日未到岗，符合第7.1款的情形。").length, 0);
+  assert.equal(run("公司于9月7日电话通知申请人返岗。申请人9月8日至10日未到岗。", "申请人经通知返岗后连续3日不到岗。").length, 0);
+});
+
+test("转述解除理由时写进通知书没有的事 → 必改；照原话写、另起一句写经过的不报", () => {
+  const notice = "你于9月8日、9日、10日连续3日未到岗，所提交的病假申请因未提供二级以上医院诊断证明，未获批准，按旷工处理。";
+  const run = (s: string) => checkAnswerGaps([doc("劳动仲裁答辩书.docx", s)], [], [notice]).filter((x) => x.key.startsWith("notice-reason-added"));
+  assert.equal(run("公司于9月15日以申请人病假申请被驳回、经电话通知返岗仍不到岗而连续3日缺勤为由，依据员工手册通知申请人解除劳动合同。").length, 1);
+  assert.equal(run("公司于9月15日以申请人连续3日未到岗、病假申请未获批准并按旷工处理为由，通知申请人解除劳动合同。").length, 0);
+  assert.equal(run("其间公司曾电话通知申请人返岗。公司以申请人连续3日未到岗为由解除劳动合同。").length, 0);
+});
+
+test("证据目录单列“手册修订记录”，材料里写的是只经办公会审议 → 交复核判断；材料没有这一句的不报", () => {
+  const run = (content: string) =>
+    checkAnswerGaps(
+      [doc("劳动仲裁答辩书.docx", "答辩人以严重违反规章制度为由解除劳动合同，解除合法。"), sheet("证据目录.xlsx", ["证据八", "《员工手册（2022年修订版）》修订记录", "证明公示施行时间"])],
+      ["员工手册未经民主程序制定"],
+      [],
+      [{ filename: "02-员工手册摘录.docx", content }],
+    ).filter((x) => x.key.startsWith("catalog-self-proof"));
+  assert.equal(run("本手册经2022年3月28日公司总经理办公会审议通过。").length, 1);
+  assert.equal(run("本手册经职工代表大会讨论通过。").length, 0);
+});
+
+test("自己引“用人单位负举证责任” → 交复核判断；说已经提交证据的、转述对方说法的不报", () => {
+  const run = (s: string) => checkAnswerGaps([doc("劳动仲裁答辩书.docx", s)], []).filter((x) => /burden/.test(x.key));
+  assert.deepEqual(run("第四十四条规定，因减少劳动报酬发生的争议，用人单位负举证责任。").map((x) => [x.key.split("|")[0], x.judge]), [["employer-burden-quoted", true]]);
+  assert.equal(run("关于用人单位应承担的举证责任，公司已提交考核记录（证据五）。").length, 0);
+});
+
+test("认可比对认数字：律师写“2024年未休5天”，正文写“2024年未休年休假5天、2025年未休10天”不算没定过", () => {
+  const run = (admitted: string[]) => checkAnswerGaps([doc("劳动仲裁答辩书.docx", "公司认可申请人2024年未休年休假5天、2025年未休10天。")], [], [], [], [], admitted).filter((x) => x.key.startsWith("own-admit"));
+  assert.equal(run(["认可2024年未休5天、2025年未休10天"]).length, 0);
+  assert.equal(run(["认可收到应诉通知书"]).length, 1);
+});
+
+test("清单是表格、开庭与日期分在两格，也取得到开庭日；证据目录是 Word 时正文没写编号也报", () => {
+  const d = doc("劳动仲裁答辩书.docx", "10月补偿应于2026年11月15日前支付，尚未届支付期。", ...Array.from({ length: 8 }, (_, i) => `第${i}段事实。`));
+  const list = sheet("提交前核对清单.xlsx", ["开庭", "2026-12-03 14:00", "第六仲裁庭"], ["补偿", "按期支付"]);
+  const cat = { ...doc("证据目录.docx", "目录"), rows: ["一", "二", "三", "四"].map((n, i) => ({ where: `第 ${i + 1} 行`, cells: [`证据${n}`, "合同", "证明约定"] })) } as unknown as AmountDoc;
+  const k = keys([d, list, cat]);
+  assert.ok(k.includes("due-before-hearing"), k.join(","));
+  assert.ok(k.includes("evidence-uncited"), k.join(","));
+});
+
+test("律师写的“不就……作认可”“即使……”不算定过认可", () => {
+  assert.equal(admitPart("不就部门负责人是否安排作认可；即使安排过在家准备演示，也不等于同意上传代码"), "");
+  assert.equal(admitPart("认可提交过病假申请；不认可证明符合手册").trim(), "认可提交过病假申请");
+});
+
+test("请了病假、交了证明被公司驳回：清单没写旷工可能不成立 → 交复核判断；写了的不报", () => {
+  const d = doc("劳动仲裁答辩书.docx", "人力资源部以证明并非二级以上医院出具为由驳回病假申请，申请人连续3日旷工，构成严重违纪。解除劳动合同合法。");
+  const run = (t: string) => checkLaborAnswer([d, sheet("提交前核对清单.xlsx", ["风险", t])], [], []).filter((x) => x.key.startsWith("labor-weak"));
+  const r = run("补交期是解除合法性的风险点");
+  assert.equal(r.length, 1);
+  assert.match(r[0]!.problem, /公司驳回/);
+  assert.equal(run("旷工可能不被认定，届时赔偿金168,000元").length, 0);
 });
