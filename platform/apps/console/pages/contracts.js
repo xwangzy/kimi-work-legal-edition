@@ -2,7 +2,7 @@
  * 合同与结算单（V55 D5）。两处用：客户详情“订阅与账单”里的一家客户（contractPanel），运营“计费”页里的全部客户（allContracts）。
  * 没有支付通道：只出结算单、登记已开票与已收款。价格只来自录入的合同。
  * 提前终止：先看到那天按实际天数该收该退多少，再登记；退款在线下办，办完逐笔登记。
- * 接口：GET/PUT /v1/ops/tenants/{tid}/contract、GET …/contract/end-preview、POST …/contract/end|end-undo|refund、POST …/contract/upstream、…/statements、…/statements/{id}/invoice|payment|void、GET …/statements/{id}/export、
+ * 接口：GET/PUT /v1/ops/tenants/{tid}/contract、GET …/contract/end-preview、POST …/contract/end|end-undo|refund|credit-note|entry-undo|cancel、POST …/contract/upstream、…/statements、…/statements/{id}/invoice|payment|void|undo、GET …/statements/{id}/export、
  *       POST …/refunds/{id}/approve|reject；GET /v1/ops/contracts、/v1/ops/statements(.csv)。
  */
 import * as api from "../api.js";
@@ -15,6 +15,8 @@ export const REFUND_REASON = { upstream_failed: "模型服务出错", timed_out:
 const SETTLE = { month: "按月", quarter: "按季" };
 const OVER = { settle: "继续用，到期结算", stop: "用到 100% 就停" };
 const M = "billing.manage";
+/** 一次登记的编号：对话框打开时生成，重发（网络断了再点）用同一个，云端只记一笔。 */
+const entryKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const gated = (o = {}) => ({ ...o, disabled: o.disabled || !can(M), title: needs(M) ?? o.title });
 
 const termFields = (v, seats) => [
@@ -44,7 +46,7 @@ export function contractPanel(tid, refresh) {
 
 /** refresh = 整页重读：改了合同，本期账单与加量单价也跟着变 */
 function draw(box, tid, d, reload, refresh) {
-  const c = d.contract;
+  const c = d.contract ? { ...d.contract, ...d.contracts.find((x) => x.id === d.contract.id) } : null;
   const T = api.T(tid);
   const act = async (o, msg, after = reload) => {
     const r = await confirmAction(o);
@@ -66,13 +68,16 @@ function draw(box, tid, d, reload, refresh) {
   const end = async () => {
     const pick = await confirmAction({
       title: `提前终止合同 ${c.no}`,
-      fields: [{ name: "on", label: "最后一天（含当日）", type: "date", required: true, value: today(), min: today() }],
-      consequences: ["下一步先看到那天该收该退多少，再登记。"],
+      fields: [{ name: "on", label: "最后一天（含当日）", type: "date", required: true, value: today(), min: c.start }],
+      consequences: ["谈妥在前、登记在后的，可以写已经过去的日子；", "下一步先看到那天该收该退多少，再登记。"],
       confirmLabel: "下一步",
       run: async (v) => ({ p: await api.get(`${T}/contract/end-preview`, { id: c.id, on: v.on }), on: v.on }),
     });
     if (!pick) return;
     const { p, on } = pick;
+    // 没收齐的：应收缺省按实际天数，双方另谈了一个数的改成谈的数
+    const open = p.rows.filter((r) => r.received_cny < r.amount_cny);
+    const later = (d.contracts ?? []).filter((x) => x.start > c.end);
     const canStop = can("tenant.terminate");
     await act({
       title: `登记终止：${on} 为最后一天`,
@@ -84,33 +89,71 @@ function draw(box, tid, d, reload, refresh) {
         p.rows.length
           ? dataTable({ rows: p.rows, empty: "", columns: [{ key: "title", label: "席位费", sortable: false }, { key: "days", label: "实际天数", num: true, sortable: false, render: (r) => `${r.days} / ${r.total_days}` }, { key: "earned_cny", label: "按天数应收", num: true, sortable: false, render: (r) => fmt.cny(r.earned_cny) }, { key: "received_cny", label: "已收", num: true, sortable: false, render: (r) => fmt.cny(r.received_cny) }] })
           : h("p", { class: "muted" }, "还没有出过跨到那天之后的席位费。"),
-        p.owed_cny > 0 ? h("p", {}, `按实际天数，客户还应付 ${fmt.cny(p.owed_cny)}：登记后对应结算单的应收改成这个数。`) : null,
+        p.owed_cny > 0 ? h("p", {}, `按实际天数，客户还应付 ${fmt.cny(p.owed_cny)}。`) : null,
+        later.length ? h("p", { class: "tone-text-warn" }, `已录的后续合同（${later.map((x) => `${x.no}，${x.start} 起`).join("；")}）不会跟着终止：不再续的，请另外作废。`) : null,
       ),
       fields: [
         { name: "refund_cny", label: "应退（元）", type: "number", min: 0, max: p.received_cny, step: "0.01", required: true, value: p.refund_cny, hint: "按实际天数算好的；合同另有约定的改成约定的数，不退填 0" },
+        ...open.map((r, i) => ({ name: `pay_${i}`, label: `${r.title}：改为应收（元）`, type: "number", min: r.received_cny, max: r.amount_cny, step: "0.01", required: true, value: Math.max(r.earned_cny, r.received_cny), hint: "按实际天数算好的；双方另外谈妥的改成谈妥的数" })),
         { name: "reason", label: "原因（客户看不到）", type: "text", maxlength: 200, required: true },
-        { name: "stop_service", label: "到那天停止服务", type: "checkbox", value: canStop, disabled: !canStop, hint: canStop ? "全部席位次日起不能再用 AI" : "要有“终止订阅”的权限" },
+        { name: "stop_service", label: "到那天停止服务", type: "checkbox", value: canStop, disabled: !canStop, hint: canStop ? (on < today() ? "终止日已过：全部席位马上不能再用 AI" : "全部席位次日起不能再用 AI") : "要有“终止订阅”的权限" },
       ],
-      consequences: ["客户的管理员和合伙人会收到通知；", "最后一个结算期的用量在终止日之后出单；", "客户电脑上的案卷与成果不受影响；", "没退款、没再出单之前可以撤回。"],
+      consequences: ["客户的管理员和合伙人会收到通知；", "最后一个结算期的用量在终止日之后出单；", "客户电脑上的案卷与成果不受影响；", "还没退款、没开红字发票、没再出单之前可以撤回。"],
       confirmLabel: "登记终止",
-      run: (v) => api.post(`${T}/contract/end`, { id: c.id, on, refund_cny: v.refund_cny, reason: v.reason, stop_service: !!v.stop_service }),
+      run: (v) => api.post(`${T}/contract/end`, { id: c.id, on, refund_cny: v.refund_cny, payable: open.map((r, i) => ({ statement_id: r.statement_id, amount_cny: v[`pay_${i}`] })), reason: v.reason, stop_service: !!v.stop_service }),
     }, "已登记终止", refresh);
   };
   const undo = (x) => act({ title: `撤回合同 ${x.no} 的终止`, lead: h("p", {}, `止日改回 ${x.ended.original_end}${x.ended.service_until_was ? "，服务也恢复到原来的日期" : ""}。`), consequences: ["客户会收到通知。"], confirmLabel: "撤回", run: () => api.post(`${T}/contract/end-undo`, { id: x.id }) }, "已撤回", refresh);
-  const refund = (x) =>
-    act({
+  const refund = (x) => {
+    const key = entryKey();
+    return act({
       title: "登记已退款",
       lead: h("p", {}, `合同 ${x.no}，还有 ${fmt.cny(x.refund_left_cny)} 没退。`),
       fields: [{ name: "amount_cny", label: "实退（元）", type: "number", min: 0, max: x.refund_left_cny, step: "0.01", value: x.refund_left_cny, required: true }, { name: "on", label: "退款日期", type: "date", value: bjDay(), required: true }],
-      consequences: ["这里只是登记，不会退钱；登记后不能改。"],
+      consequences: ["这里只是登记，不会退钱；登错了可以撤掉重登。", "客户的管理员和合伙人会收到通知。"],
       confirmLabel: "登记",
-      run: (v) => api.post(`${T}/contract/refund`, { id: x.id, ...v }),
+      run: (v) => api.post(`${T}/contract/refund`, { id: x.id, request_id: key, ...v }),
     }, "已登记");
+  };
+  const creditNote = (x) => {
+    const key = entryKey();
+    return act({
+      title: "登记红字发票",
+      lead: h("p", {}, `合同 ${x.no}，应退的部分还有 ${fmt.cny(x.credit_left_cny)} 没有冲红。`),
+      fields: [{ name: "no", label: "红字发票号码", type: "text", maxlength: 60, required: true }, { name: "amount_cny", label: "金额（元，写正数）", type: "number", min: 0, max: x.credit_left_cny, step: "0.01", value: x.credit_left_cny, required: true }, { name: "on", label: "开票日期", type: "date", value: bjDay(), required: true }],
+      consequences: ["这里只是登记，不会开票；登错了可以撤掉重登。"],
+      confirmLabel: "登记",
+      run: (v) => api.post(`${T}/contract/credit-note`, { id: x.id, request_id: key, ...v }),
+    }, "已登记");
+  };
+  const correct = (x) =>
+    act({
+      title: "更正登记",
+      fields: [
+        { name: "entry", label: "撤掉哪一笔", type: "select", options: [...x.ended.refunds.map((e) => [e.id, `退款 ${fmt.cny(e.amount_cny)}（${e.on}）`]), ...(x.ended.credit_notes ?? []).map((e) => [e.id, `红字发票 ${e.no}，${fmt.cny(e.amount_cny)}（${e.on}）`])] },
+        { name: "reason", label: "原因", type: "text", maxlength: 200, required: true },
+      ],
+      consequences: ["撤掉后按正确的重新登记；原来那笔和原因都留底。", "撤掉退款的，客户会收到更正通知。"],
+      confirmLabel: "撤掉",
+      run: (v) => api.post(`${T}/contract/entry-undo`, { id: x.id, ...v }),
+    }, "已撤掉");
+  const cancel = (x) =>
+    act({
+      title: `作废合同 ${x.no}`,
+      danger: true,
+      lead: h("p", {}, `${x.start} 至 ${x.end}，${x.seats} 席，还没有出过结算单。`),
+      fields: [{ name: "reason", label: "原因", type: "text", maxlength: 200, required: true }],
+      consequences: [x.start > today() ? "到了起日也不会生效、不出结算单；" : "现在起不再按这份合同算额度与结算；", "留底，不能恢复；要用的重新录入。"],
+      confirmLabel: "作废",
+      run: (v) => api.post(`${T}/contract/cancel`, { id: x.id, reason: v.reason }),
+    }, "已作废", refresh);
   const endedBar = (x) =>
     h("div", { class: `banner ${x.refund_left_cny > 0 ? "warn" : "info"} soft` }, icon(x.refund_left_cny > 0 ? "alert" : "info"),
-      h("span", { class: "spacer" }, `合同 ${x.no} ${x.ended.on >= today() ? "将于" : "已于"} ${x.ended.on} 提前终止（原到 ${x.ended.original_end}）：${x.ended.reason}。${x.ended.refund_due_cny > 0 ? `应退 ${fmt.cny(x.ended.refund_due_cny)}，${x.refund_left_cny > 0 ? `还有 ${fmt.cny(x.refund_left_cny)} 没退` : "已退完"}。` : "没有应退的。"}`),
+      h("span", { class: "spacer" }, `合同 ${x.no} ${x.ended.on >= today() ? "将于" : "已于"} ${x.ended.on} 提前终止（原到 ${x.ended.original_end}）：${x.ended.reason}。${x.ended.refund_due_cny > 0 ? `应退 ${fmt.cny(x.ended.refund_due_cny)}，${x.refund_left_cny > 0 ? `还有 ${fmt.cny(x.refund_left_cny)} 没退` : "已退完"}。` : "没有应退的。"}${x.ended.refund_due_cny > 0 && x.invoiced ? (x.credit_left_cny > 0 ? `红字发票还差 ${fmt.cny(x.credit_left_cny)}。` : "红字发票已开齐。") : ""}`),
       x.refund_left_cny > 0 ? btn("登记退款…", () => refund(x), gated({ size: "sm" })) : null,
-      !x.ended.refunds.length ? btn("撤回…", () => undo(x), gated({ size: "sm" })) : null);
+      x.invoiced && x.credit_left_cny > 0 ? btn("登记红字发票…", () => creditNote(x), gated({ size: "sm" })) : null,
+      x.ended.refunds.length || x.ended.credit_notes?.length ? btn("更正…", () => correct(x), gated({ size: "sm" })) : null,
+      !x.ended.refunds.length && !x.ended.credit_notes?.length ? btn("撤回…", () => undo(x), gated({ size: "sm" })) : null);
   const issue = (x) =>
     act({
       title: `出结算单：${x.title}`,
@@ -157,10 +200,10 @@ function draw(box, tid, d, reload, refresh) {
             ])
           : null,
         d.progress ? h("p", { class: "muted small" }, progressText(d.progress, c)) : null,
-        ...(d.contracts ?? []).filter((x) => x.start > today()).map((x) => h("div", { class: "banner info soft" }, icon("info"), h("span", { class: "spacer" }, `合同 ${x.no} 从 ${x.start} 起生效，到 ${x.end}，${x.seats} 席。`), btn("修改…", () => edit("update", x), gated({ size: "sm" })))),
-        (d.contracts ?? []).length > 1 ? fold("全部合同", `${d.contracts.length} 份`, h("ul", { class: "plain-list" }, d.contracts.map((x) => h("li", {}, `${x.no} · ${x.start} 至 ${x.end} · ${x.seats} 席`)))) : null,
+        ...(d.contracts ?? []).filter((x) => x.start > today()).map((x) => h("div", { class: "banner info soft" }, icon("info"), h("span", { class: "spacer" }, `合同 ${x.no} 从 ${x.start} 起生效，到 ${x.end}，${x.seats} 席。`), btn("修改…", () => edit("update", x), gated({ size: "sm" })), x.can_cancel ? btn("作废…", () => cancel(x), gated({ size: "sm" })) : null)),
+        (d.contracts ?? []).length + (d.cancelled ?? []).length > 1 ? fold("全部合同", `${d.contracts.length} 份${d.cancelled?.length ? `，另作废 ${d.cancelled.length} 份` : ""}`, h("ul", { class: "plain-list" }, d.contracts.map((x) => h("li", {}, `${x.no} · ${x.start} 至 ${x.end} · ${x.seats} 席`)), (d.cancelled ?? []).map((x) => h("li", { class: "muted" }, `${x.no} · ${x.start} 至 ${x.end} · 已作废：${x.reason}`)))) : null,
       ),
-      { sub: c ? undefined : "席位、额度与结算按合同走", actions: h("span", { class: "btn-row" }, c && !c.ended ? btn("修改…", () => edit("update"), gated({ size: "sm" })) : null, c && !c.ended && c.end > today() ? btn("提前终止…", end, gated({ size: "sm" })) : null, (d.contracts ?? []).length ? btn("续签…", () => edit("renew"), gated({ size: "sm" })) : btn("录入合同…", () => edit("new"), gated({ size: "sm", icon: icon("plus") }))) },
+      { sub: c ? undefined : "席位、额度与结算按合同走", actions: h("span", { class: "btn-row" }, c && !c.ended ? btn("修改…", () => edit("update"), gated({ size: "sm" })) : null, c && !c.ended && c.end > today() ? btn("提前终止…", end, gated({ size: "sm" })) : null, c?.can_cancel ? btn("作废…", () => cancel(c), gated({ size: "sm" })) : null, (d.contracts ?? []).length ? btn("续签…", () => edit("renew"), gated({ size: "sm" })) : btn("录入合同…", () => edit("new"), gated({ size: "sm", icon: icon("plus") }))) },
     ),
     (d.due ?? []).length ? panel("待出的结算单", dataTable({ rows: d.due, empty: "", columns: [{ key: "title", label: "项目" }, { key: "from", label: "期间", render: (x) => `${x.from} 至 ${x.to}` }, { key: "amount_cny", label: "金额", num: true, render: (x) => fmt.cny(x.amount_cny) }, { key: "_act", label: "", sortable: false, class: "act", render: (x) => btn("出单…", () => issue(x), gated({ size: "sm", kind: "primary" })) }] }), { flush: true }) : null,
     (d.statements ?? []).length ? panel("结算单", statementsTable(d.statements, reload), { flush: true }) : null,
@@ -196,8 +239,9 @@ export function refundsTable(rows, decide) {
 function statementsTable(rows, reload, withTenant) {
   const path = (s) => `${api.T(s.tid)}/statements/${api.seg(s.id)}`;
   const act = async (s, what) => {
+    const key = entryKey();
     const r = await confirmAction({
-      title: { invoice: "登记已开票", payment: "登记已收款", void: "作废结算单" }[what],
+      title: { invoice: "登记已开票", payment: "登记已收款", void: "作废结算单", undo: "更正登记" }[what],
       danger: what === "void",
       lead: h("p", {}, `${s.no}，${s.title}，${fmt.cny(s.payable_cny)}${s.received_cny > 0 ? `，已收 ${fmt.cny(s.received_cny)}` : ""}`),
       fields:
@@ -205,12 +249,12 @@ function statementsTable(rows, reload, withTenant) {
           ? [{ name: "no", label: "发票号码", type: "text", maxlength: 60, required: true }, { name: "on", label: "开票日期", type: "date", value: bjDay(), required: true }]
           : what === "payment"
             ? [{ name: "amount_cny", label: "实收（元）", type: "number", min: 0, max: s.owed_cny, step: "0.01", value: s.owed_cny, required: true, hint: "分次到账的逐笔登记" }, { name: "on", label: "到账日期", type: "date", value: bjDay(), required: true }]
-            : [{ name: "reason", label: "原因", type: "text", maxlength: 200, required: true }],
-      consequences: [what === "void" ? "客户不再看到这份结算单；可以重新出一份。" : "这里只是登记，不会开票或扣款；登记后不能改。"],
-      confirmLabel: { invoice: "登记", payment: "登记", void: "作废" }[what],
-      run: (v) => api.post(`${path(s)}/${what}`, v),
+            : [what === "undo" ? { name: "entry", label: "撤掉哪一笔", type: "select", options: [...(s.received ?? []).map((e) => [e.id, `收款 ${fmt.cny(e.amount_cny)}（${e.on} 到账）`]), ...(s.invoice ? [["invoice", `发票 ${s.invoice.no}（${s.invoice.on}）`]] : [])] } : null, { name: "reason", label: "原因", type: "text", maxlength: 200, required: true }].filter(Boolean),
+      consequences: { void: ["客户不再看到这份结算单；可以重新出一份。"], undo: ["撤掉后按正确的重新登记；原来那笔和原因都留底。"] }[what] ?? ["这里只是登记，不会开票或扣款；登错了可以撤掉重登。"],
+      confirmLabel: { invoice: "登记", payment: "登记", void: "作废", undo: "撤掉" }[what],
+      run: (v) => api.post(`${path(s)}/${what}`, what === "payment" ? { ...v, request_id: key } : v),
     });
-    if (r) (toast("已登记"), reload());
+    if (r) (toast(what === "undo" ? "已撤掉" : "已登记"), reload());
   };
   const save = async (ev, s) => {
     const b = ev.currentTarget;
@@ -243,9 +287,10 @@ function statementsTable(rows, reload, withTenant) {
           h(
             "span",
             { class: "btn-row nowrap" },
-            ((!s.invoice && s.status !== "void" && s.status !== "none_due") || (s.invoice && s.adjusted && s.invoice.at < s.adjusted.at)) ? btn(s.invoice ? "重开票…" : "开票…", () => act(s, "invoice"), gated({ size: "sm" })) : null,
+            ((!s.invoice && s.status !== "void" && s.status !== "none_due") || s.invoice_stale) ? btn(s.invoice ? "重开票…" : "开票…", () => act(s, "invoice"), gated({ size: "sm" })) : null,
             s.owed_cny > 0 ? btn("收款…", () => act(s, "payment"), gated({ size: "sm" })) : null,
             s.status !== "void" && !s.received_cny ? btn("作废…", () => act(s, "void"), gated({ size: "sm" })) : null,
+            s.status !== "void" && (s.invoice || s.received?.length) ? btn("更正…", () => act(s, "undo"), gated({ size: "sm" })) : null,
             btn("明细", (ev) => save(ev, s), { size: "sm", icon: icon("download") }),
           ),
       },

@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { isRefundRequest, type RefundRequest } from "@zr-legal/firm-trust";
 import { PlanError, type PlanSpec } from "./billing.ts";
-import { addRefund, addYears, baseAt, type BillingState, contractOfMonth, contractOn, type ContractRecord, type DueItem, dueItems, emptyBilling, endContract, type EndPreview, isDay, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, type MonthUse, overageOf, owedOf, payableOf, previewEnd, receivedOf, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundedIn, refundLeft, type RefundRecord, refundUnits, settleGroups, type Statement, statementAct, statementStatus, suggestSeats, undoEnd, upstreamChange, validateTerms } from "./contracts.ts";
+import { addCreditNote, addRefund, cancelContract, creditLeft, invoiceStale, type Undone, undoEndEntry, undoStatementEntry, addYears, baseAt, type BillingState, contractOfMonth, contractOn, type ContractRecord, type DueItem, dueItems, emptyBilling, endContract, type EndPreview, isDay, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, type MonthUse, overageOf, owedOf, payableOf, previewEnd, receivedOf, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundedIn, refundLeft, type RefundRecord, refundUnits, settleGroups, type Statement, statementAct, statementStatus, suggestSeats, undoEnd, upstreamChange, validateTerms } from "./contracts.ts";
 import { ratio, seatUnits, type QuotaCtx, type QuotaState } from "./quota.ts";
 import { dayOf, usedIn, type UsageBook, type UsageRow } from "./usage-ledger.ts";
 import type { TenantRecord } from "./server.ts";
@@ -49,7 +49,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
     const cur = q.period_key === month;
     const used = Math.max(0, usedIn(unit, d.book.tenant(t.tid, `${month}-01`, lastDayOfMonth(month))) - refundedIn(t.billing, unit, month));
     if (h?.units && h.unit === unit) return { month, used, total: h.units.total, seat_units: h.units.seat, boost_pct: h.boost_pct ?? 0, seats: h.seats ?? t.seats };
-    // 合同此刻可能已到期：额度口径仍按那个月生效的合同算
+    // 合同此刻可能已到期、也可能在月中就结束了：额度口径仍按那个月生效的合同算（contractAt 会退到它的最后一天）
     const at = Math.min(d.now(), Date.parse(`${lastDayOfMonth(month)}T23:59:59+08:00`));
     const c2: QuotaCtx = { ...ctx, contract: ctx.contractAt?.(at) ?? ctx.contract ?? null };
     // 合同当月到期的，期末那一刻没有合同口径的额度记录，但加量是真加过的：照记录算
@@ -65,7 +65,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
     const ch = upstreamChange(c, now0.index, d.now());
     return { base: base ? { model: base.model, price_version: base.price_version, from: base.from } : null, price_version: now0.version, change_pct: ch.pct, threshold_pct: c.upstream_threshold_pct, needs_adjust: ch.over, scheduled: ch.scheduled ? { from: ch.scheduled.from, note: ch.scheduled.note } : null, history: c.bases.slice(1).map((b) => ({ from: b.from, at: b.at, note: b.note })) };
   };
-  const money = (s: Statement) => ({ status: statementStatus(s), payable_cny: payableOf(s), received_cny: receivedOf(s), owed_cny: owedOf(s) });
+  const money = (s: Statement) => ({ status: statementStatus(s), payable_cny: payableOf(s), received_cny: receivedOf(s), owed_cny: owedOf(s), invoice_stale: invoiceStale(s) });
   const byId = (t: TenantRecord, id: unknown): ContractRecord => (st(t).contracts.find((x) => x.id === id) ?? fail(404, "contract_unknown", "没有这份合同")) as ContractRecord;
   const statementOut = (t: TenantRecord, s: Statement) => ({ ...s, ...money(s), key: undefined, tid: t.tid, tenant_name: t.name ?? t.tid.slice(4) });
   /** 现在这一结算周期走到哪了。 */
@@ -106,7 +106,8 @@ export function createFirmBilling(d: FirmBillingDeps) {
         progress: c ? progress(t, c) : null,
         suggest_seats: c ? suggestion(t, c) : null,
         seats: { contract: c?.seats ?? null, opened: t.seats },
-        contracts: [...b.contracts].sort((x, y) => (x.start < y.start ? 1 : -1)).map((x) => (x.ended ? { ...x, refund_left_cny: refundLeft(x.ended) } : x)),
+        contracts: [...b.contracts].sort((x, y) => (x.start < y.start ? 1 : -1)).map((x) => ({ ...x, can_cancel: !x.ended && x.start.slice(0, 7) >= today().slice(0, 7) && !b.statements.some((s) => s.contract_id === x.id && !s.void), ...(x.ended ? { refund_left_cny: refundLeft(x.ended), credit_left_cny: creditLeft(x.ended), invoiced: b.statements.some((s) => s.contract_id === x.id && !s.void && s.invoice) } : {}) })),
+        cancelled: (b.cancelled ?? []).map((x) => ({ no: x.no, start: x.start, end: x.end, seats: x.seats, ...x.cancelled })),
         due: due(t).map(({ key, ...x }) => ({ ref: key, ...x })),
         statements: b.statements.map((s) => statementOut(t, s)),
         refunds: b.refunds.slice(0, 200).map((r) => refundOut(t, r)),
@@ -126,8 +127,9 @@ export function createFirmBilling(d: FirmBillingDeps) {
         progress: c ? progress(t, c) : null,
         suggest_seats: c ? suggestion(t, c) : null,
         statements: b.statements.filter((s) => !s.void).map((s) => {
-          const { issued_by: _b, invoice, payment, void: _v, key: _k, contract_id: _c, received: _r, adjusted: _a, ...x } = s;
-          return { ...x, ...money(s), invoice: invoice ? { no: invoice.no, on: invoice.on } : null, payment: payment ? { on: payment.on, amount_cny: payment.amount_cny } : null };
+          const { issued_by: _b, invoice, payment, void: _v, key: _k, contract_id: _c, received: _r, adjusted: _a, undone: _u, ...x } = s;
+          const { invoice_stale: _s, ...m } = money(s);
+          return { ...x, ...m, invoice: invoice ? { no: invoice.no, on: invoice.on } : null, payment: payment ? { on: payment.on, amount_cny: payment.amount_cny } : null };
         }),
         refunds: b.refunds.slice(0, 200).map((r) => refundOut(t, r)),
       };
@@ -181,7 +183,8 @@ export function createFirmBilling(d: FirmBillingDeps) {
       return previewEnd(st(t), c, on as string);
     },
     endContract(t: TenantRecord, raw: Record<string, unknown>, by: string): ContractRecord {
-      const c = endContract(st(t), byId(t, raw.id), raw, by, iso(), today());
+      const target = byId(t, raw.id);
+      const c = endContract(st(t), target, raw, by, iso(), today());
       const e = c.ended!;
       d.bump();
       d.notify(t, "admins", { kind: "billing", level: "warn", title: `合同 ${c.no} 到 ${e.on} 提前终止`, text: `${e.refund_due_cny > 0 ? `应退 ${e.refund_due_cny} 元，退款后会在“团队账单”里登记。` : "没有应退的费用。"}${raw.stop_service === false ? "" : `${e.on} 之后不能再用 AI；`}电脑上的案卷与成果不受影响，可以照常打开和导出。` });
@@ -196,9 +199,31 @@ export function createFirmBilling(d: FirmBillingDeps) {
     },
     addRefund(t: TenantRecord, raw: Record<string, unknown>, by: string): ContractRecord {
       const c = byId(t, raw.id);
+      const had = c.ended?.refunds.length ?? 0;
       addRefund(c, raw, by, iso(), today());
       const left = refundLeft(c.ended!);
+      if (c.ended!.refunds.length === had) return c;
       d.notify(t, "admins", { kind: "billing", level: "info", title: `合同 ${c.no} 退款 ${raw.amount_cny} 元`, text: left > 0 ? `还有 ${left} 元没有退。` : "应退的已经退完。" });
+      return c;
+    },
+
+    addCreditNote(t: TenantRecord, raw: Record<string, unknown>, by: string): ContractRecord {
+      const c = byId(t, raw.id);
+      addCreditNote(c, raw, by, iso(), today());
+      return c;
+    },
+    /** 撤掉登记错的一笔退款或红字发票。登记退款时通知过律所，撤掉也通知。 */
+    undoEndEntry(t: TenantRecord, raw: Record<string, unknown>, by: string): { contract: ContractRecord; undone: Undone } {
+      const c = byId(t, raw.id);
+      const undone = undoEndEntry(c, raw, by, iso());
+      if (undone.what === "refund") d.notify(t, "admins", { kind: "billing", level: "info", title: `合同 ${c.no} 的一笔退款登记有误，已更正`, text: `撤掉的是 ${undone.entry.on} 登记的 ${undone.entry.amount_cny} 元，还有 ${refundLeft(c.ended!)} 元没有退。` });
+      return { contract: c, undone };
+    },
+    /** 作废录错的、或不再续的合同（没出过单）。 */
+    cancelContract(t: TenantRecord, raw: Record<string, unknown>, by: string): ContractRecord {
+      const target = byId(t, raw.id);
+      const c = cancelContract(st(t), target, raw, by, iso(), today());
+      d.bump();
       return c;
     },
 
@@ -228,6 +253,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
       return s;
     },
     act: (t: TenantRecord, id: string, what: "invoice" | "payment" | "void", raw: Record<string, unknown>, by: string): Statement => statementAct(st(t), id, what, raw, by, iso(), today()),
+    undoEntry: (t: TenantRecord, id: string, raw: Record<string, unknown>, by: string) => undoStatementEntry(st(t), id, raw, by, iso()),
     statementOut,
 
     /** 律所电脑报来：一个任务因系统原因失败，请返还它用掉的额度。云端自己核对账本，不以客户端说的为准。 */

@@ -1801,10 +1801,14 @@ export const ACTION_LABEL = {
   "contract.end": "登记合同提前终止",
   "contract.end_undo": "撤回合同提前终止",
   "contract.refund": "登记退款",
+  "contract.credit_note": "登记红字发票",
+  "contract.entry_undo": "撤掉登记错的退款或红字发票",
+  "contract.cancel": "作废合同",
   "statement.issue": "出结算单",
   "statement.invoice": "登记开票",
   "statement.payment": "登记收款",
   "statement.void": "作废结算单",
+  "statement.undo": "撤掉登记错的收款或开票",
   "statement.export": "导出结算单",
 };
 const LOG_KINDS = [

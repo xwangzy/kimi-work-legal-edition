@@ -61,13 +61,32 @@ export interface ContractRecord extends ContractTerms {
   /** 提前终止：end 已改成终止日，原止日留在这里。 */
   ended?: ContractEnd;
 }
+/** 登记错了撤掉的一笔收款、退款、发票：原样留底，连同谁撤的、为什么。 */
+export interface Undone {
+  what: "payment" | "refund" | "invoice" | "credit_note";
+  entry: Record<string, unknown>;
+  at: string;
+  by: string;
+  reason: string;
+}
+/** 一笔钱的登记。id 由登记的人那一边生成：同一次登记重发（网络断了再点）只记一笔。 */
+export interface MoneyEntry {
+  id: string;
+  on: string;
+  amount_cny: number;
+  at: string;
+  by: string;
+}
 export interface ContractEnd {
   on: string;
   original_end: string;
   reason: string;
   /** 约定退给客户多少（0 = 不退）。 */
   refund_due_cny: number;
-  refunds: { on: string; amount_cny: number; at: string; by: string }[];
+  refunds: MoneyEntry[];
+  /** 为退款开出的红字发票（客户已收齐、原发票已开的，退多少冲多少）。 */
+  credit_notes?: (MoneyEntry & { no: string })[];
+  undone?: Undone[];
   /** 登记终止时一并把服务截到终止日的，原来到哪天（撤回时还原）。 */
   service_until_was: string | null;
   at: string;
@@ -105,12 +124,13 @@ export interface Statement {
   amount_cny: number;
   issued_at: string;
   issued_by: string;
-  /** replaces = 提前终止改了应收之后重开的，原来那张的号码。 */
-  invoice: { no: string; on: string; at: string; by: string; replaces?: string } | null;
+  /** replaces = 应收改了之后重开的，原来那张的号码；amount_cny = 按多少钱开的。 */
+  invoice: { no: string; on: string; at: string; by: string; amount_cny: number; replaces?: string } | null;
   /** 收齐时写：on = 最后一笔到账日，amount_cny = 合计。 */
   payment: { on: string; amount_cny: number; at: string; by: string } | null;
-  /** 分次到账的每一笔（一次收齐的也记一笔；旧记录没有）。 */
-  received?: { on: string; amount_cny: number; at: string; by: string }[];
+  /** 分次到账的每一笔（一次收齐的也记一笔）。 */
+  received?: MoneyEntry[];
+  undone?: Undone[];
   /** 合同提前终止、没收齐的：应收改成按实际天数算的数。 */
   adjusted?: { amount_cny: number; at: string };
   void: { at: string; by: string; reason: string } | null;
@@ -139,6 +159,8 @@ export interface BillingState {
   statements: Statement[];
   refunds: RefundRecord[];
   seq: number;
+  /** 录错或不再续的合同：还没出过单就作废的，留底。 */
+  cancelled?: (ContractRecord & { cancelled: { at: string; by: string; reason: string } })[];
 }
 export const emptyBilling = (): BillingState => ({ contracts: [], statements: [], refunds: [], seq: 0 });
 
@@ -154,6 +176,8 @@ const text = (x: unknown, max: number): string | null => {
   if (typeof x !== "string" || x.trim().length > max || /[\u0000-\u001f\u007f‪-‮⁦-⁩]/.test(x)) return bad("text_invalid", `文字至多 ${max} 个字，不能有换行与控制字符`);
   return x.trim() || null;
 };
+const entryId = (x: unknown): string => (typeof x === "string" && /^[A-Za-z0-9-]{8,64}$/.test(x) ? x : bad("request_id_required", "缺少本次登记的编号：请刷新页面再试"));
+const why = (x: unknown, message: string): string => text(x, 200) ?? bad("reason_required", message);
 const r2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 /** 加 n 年（2 月 29 日落到不存在的年份时取 2 月 28 日）。 */
@@ -213,6 +237,13 @@ export function validateTerms(raw: unknown, prev?: ContractTerms): ContractTerms
 
 /** 某一天生效的合同（起止日都含当日）；没有 = null。 */
 export const contractOn = (b: BillingState | undefined, day: string): ContractRecord | null => b?.contracts.find((c) => c.start <= day && day <= c.end) ?? null;
+/** 一期结束时按哪份合同算额度：那天有生效的就用它；月中到期或终止的，用当月最后生效的那份（按它最后一天的口径）。 */
+export const contractAtClose = (b: BillingState | undefined, day: string): { contract: ContractRecord; day: string } | null => {
+  const on = contractOn(b, day);
+  if (on) return { contract: on, day };
+  const c = contractOfMonth(b, day.slice(0, 7));
+  return c && c.end < day ? { contract: c, day: c.end } : null;
+};
 /** 某个自然月归哪份合同：月内任何一天在合同期里即归它；两份都沾边的归起日更晚的（续签后的新合同）。 */
 export const contractOfMonth = (b: BillingState | undefined, month: string): ContractRecord | null => {
   const last = lastDayOfMonth(month);
@@ -359,6 +390,8 @@ export const receivedOf = (s: Statement): number => (s.received?.length ? r2(s.r
 export const owedOf = (s: Statement): number => (s.void || s.payment ? 0 : r2(Math.max(0, payableOf(s) - receivedOf(s))));
 /** 金额为 0 的不用开票收款。 */
 export const statementStatus = (s: Statement): StatementStatus => (s.void ? "void" : s.payment ? "paid" : payableOf(s) === 0 ? "none_due" : receivedOf(s) > 0 ? "partial" : s.invoice ? "invoiced" : "issued");
+/** 发票金额与现在的应收对不上（提前终止改了应收，或撤回了终止）：要重开。 */
+export const invoiceStale = (s: Statement): boolean => !s.void && !!s.invoice && payableOf(s) > 0 && s.invoice.amount_cny !== payableOf(s);
 export function statementAct(b: BillingState, id: string, what: "invoice" | "payment" | "void", raw: Record<string, unknown>, by: string, at: string, today: string): Statement {
   const s = b.statements.find((x) => x.id === id) ?? bad("statement_unknown", "没有这份结算单", 404);
   const x = s as Statement;
@@ -372,18 +405,42 @@ export function statementAct(b: BillingState, id: string, what: "invoice" | "pay
   if (!isDay(raw.on) || raw.on > today) bad("date_invalid", what === "invoice" ? "请填开票日期（不能晚于今天）" : "请填收款日期（不能晚于今天）");
   if (what === "invoice") {
     const old = x.invoice;
-    if (old && !(x.adjusted && old.at < x.adjusted.at)) bad("statement_invoiced", "已登记过开票", 409);
-    x.invoice = { ...(old ? { replaces: old.no } : {}), no: text(raw.no, 60) ?? bad("invoice_no_required", "请填发票号码"), on: raw.on as string, at, by };
+    if (old && !invoiceStale(x)) bad("statement_invoiced", "已登记过开票：号码或日期登错的，先撤掉再登记", 409);
+    x.invoice = { ...(old ? { replaces: old.no } : {}), no: text(raw.no, 60) ?? bad("invoice_no_required", "请填发票号码"), on: raw.on as string, at, by, amount_cny: payableOf(x) };
   } else {
+    const eid = entryId(raw.request_id);
+    if (x.received?.some((e) => e.id === eid)) return x;
     if (x.payment) bad("statement_paid", "已登记过收款", 409);
     if (!price(raw.amount_cny) || raw.amount_cny <= 0) bad("amount_invalid", "请填实收金额（元，至多两位小数）");
     const left = owedOf(x);
     const got = r2(raw.amount_cny as number);
     if (got > left) bad("amount_mismatch", `实收超过还没收的 ${left} 元：请核对；金额确有变化的，作废后重出`, 409);
-    (x.received ??= []).push({ on: raw.on as string, amount_cny: got, at, by });
+    (x.received ??= []).push({ id: eid, on: raw.on as string, amount_cny: got, at, by });
     if (got === left) x.payment = { on: raw.on as string, amount_cny: receivedOf(x), at, by };
   }
   return x;
+}
+/** 撤掉登记错的一笔收款或开票：留底写原因；收款撤掉后这份单子回到没收齐。 */
+export function undoStatementEntry(b: BillingState, id: string, raw: Record<string, unknown>, by: string, at: string): { statement: Statement; undone: Undone } {
+  const s = (b.statements.find((x) => x.id === id) ?? bad("statement_unknown", "没有这份结算单", 404)) as Statement;
+  if (s.void) bad("statement_void", "这份结算单已作废", 409);
+  const reason = why(raw.reason, "请写撤掉的原因");
+  let u: Undone;
+  if (raw.entry === "invoice") {
+    if (!s.invoice) bad("entry_unknown", "这份结算单没有登记过开票", 404);
+    u = { what: "invoice", entry: { ...s.invoice }, at, by, reason };
+    s.invoice = null;
+  } else {
+    const e = (s.received?.find((x) => x.id === raw.entry) ?? bad("entry_unknown", "没有这一笔收款", 404)) as MoneyEntry;
+    // 终止时应退多少是按那时的已收算的：先撤回终止，再动之前的收款
+    const ended = b.contracts.find((c) => c.id === s.contract_id)?.ended;
+    if (ended && e.at <= ended.at) bad("contract_ended", "这份合同已登记提前终止，应退金额是按这笔收款算的：请先撤回终止，再撤这笔", 409);
+    u = { what: "payment", entry: { ...e }, at, by, reason };
+    s.received = s.received!.filter((x) => x !== e);
+    s.payment = null;
+  }
+  (s.undone ??= []).push(u);
+  return { statement: s, undone: u };
 }
 
 // ─── 提前终止 ───
@@ -418,17 +475,32 @@ export function previewEnd(b: BillingState, c: ContractRecord, on: string): EndP
  */
 export function endContract(b: BillingState, c: ContractRecord, raw: Record<string, unknown>, by: string, at: string, today: string): ContractRecord {
   if (c.ended) bad("contract_ended", "这份合同已经登记过终止", 409);
-  if (!isDay(raw.on) || raw.on < today || raw.on < c.start || raw.on >= c.end) bad("date_invalid", `终止日（最后一天）须在今天到 ${c.end} 的前一天之间；没有生效过的合同，请直接修改`);
+  if (c.start > today) bad("contract_not_started", "这份合同还没有生效：不再履行的，直接作废", 409);
+  // 谈妥在前、登记在后是常事：可以写已经过去的日子
+  if (!isDay(raw.on) || raw.on < c.start || raw.on >= c.end) bad("date_invalid", `终止日（最后一天）须在 ${c.start} 到 ${c.end} 的前一天之间`);
   const on = raw.on as string;
+  const late = b.statements.find((s) => s.contract_id === c.id && !s.void && s.kind === "overage" && s.from > on);
+  if (late) bad("contract_billed", `${late.no}（${late.title}）结的是终止日之后的用量：请先作废它，或把终止日往后写`, 409);
   const reason = text(raw.reason, 200) ?? bad("reason_required", "请写终止的原因");
   const p = previewEnd(b, c, on);
   if (!price(raw.refund_cny)) bad("amount_invalid", "请填应退金额（元，至多两位小数；不退填 0）");
   const refund = r2(raw.refund_cny as number);
   if (refund > p.received_cny) bad("amount_mismatch", `应退不能超过已收的 ${p.received_cny} 元`, 409);
+  // 没收齐的单子：双方另谈了一个数的按谈的数（不低于已收、不高于原额），没谈的按实际天数
+  const agreed = new Map<string, number>();
+  if (raw.payable !== undefined) {
+    if (!Array.isArray(raw.payable)) bad("amount_invalid", "约定应收不合法");
+    for (const x of raw.payable as { statement_id?: unknown; amount_cny?: unknown }[]) {
+      const row = p.rows.find((y) => y.statement_id === x?.statement_id && !b.statements.find((s) => s.id === y.statement_id)!.payment);
+      if (!row) bad("statement_unknown", "约定应收只能写在跨过终止日、还没收齐的结算单上", 409);
+      if (!price(x.amount_cny) || x.amount_cny < row!.received_cny || x.amount_cny > row!.amount_cny) bad("amount_invalid", `${row!.no} 的约定应收须在已收的 ${row!.received_cny} 元到原来的 ${row!.amount_cny} 元之间`);
+      agreed.set(row!.statement_id, r2(x.amount_cny as number));
+    }
+  }
   for (const row of p.rows) {
     const s = b.statements.find((x) => x.id === row.statement_id)!;
     if (s.payment) continue;
-    s.adjusted = { amount_cny: Math.max(row.earned_cny, row.received_cny), at };
+    s.adjusted = { amount_cny: agreed.get(row.statement_id) ?? Math.max(row.earned_cny, row.received_cny), at };
     const last = s.received?.at(-1);
     if (last && s.adjusted.amount_cny === row.received_cny) s.payment = { on: last.on, amount_cny: row.received_cny, at, by };
   }
@@ -441,7 +513,8 @@ export function undoEnd(b: BillingState, c: ContractRecord, by: string, at: stri
   const e = c.ended ?? bad("contract_not_ended", "这份合同没有登记过终止", 409);
   const x = e as ContractEnd;
   const mine = b.statements.filter((s) => s.contract_id === c.id);
-  if (x.refunds.length) bad("contract_end_fixed", "已经登记过退款，不能撤回终止", 409);
+  if (x.refunds.length) bad("contract_end_fixed", "已经登记过退款，不能撤回终止：登记错的，先撤掉那笔退款", 409);
+  if (x.credit_notes?.length) bad("contract_end_fixed", "已经登记过红字发票，不能撤回终止：登记错的，先撤掉那张", 409);
   if (mine.some((s) => s.issued_at > x.at || (s.void?.at ?? "") > x.at || (s.received ?? []).some((r) => r.at > x.at))) bad("contract_end_fixed", "登记终止之后又出过单、作废过或收过款，不能撤回终止", 409);
   if (b.contracts.some((o) => o.id !== c.id && o.start <= x.original_end && o.end >= c.start)) bad("contract_overlap", "终止之后已经录了新的合同，撤回会重叠：请先改新合同的起日", 409);
   for (const s of mine)
@@ -458,13 +531,50 @@ export function addRefund(c: ContractRecord, raw: Record<string, unknown>, by: s
   const e = (c.ended ?? bad("contract_not_ended", "这份合同没有登记过终止", 409)) as ContractEnd;
   if (!isDay(raw.on) || raw.on > today) bad("date_invalid", "请填退款日期（不能晚于今天）");
   if (!price(raw.amount_cny) || raw.amount_cny <= 0) bad("amount_invalid", "请填退款金额（元，至多两位小数）");
+  const id = entryId(raw.request_id);
+  if (e.refunds.some((x) => x.id === id)) return e;
   const left = refundLeft(e);
   const n = r2(raw.amount_cny as number);
   if (n > left) bad("amount_mismatch", `超过还没退的 ${left} 元`, 409);
-  e.refunds.push({ on: raw.on as string, amount_cny: n, at, by });
+  e.refunds.push({ id, on: raw.on as string, amount_cny: n, at, by });
   return e;
 }
+/** 为退款开的红字发票：退多少冲多少，合计不超过应退数。 */
+export function addCreditNote(c: ContractRecord, raw: Record<string, unknown>, by: string, at: string, today: string): ContractEnd {
+  const e = (c.ended ?? bad("contract_not_ended", "这份合同没有登记过终止", 409)) as ContractEnd;
+  const id = entryId(raw.request_id);
+  if (e.credit_notes?.some((x) => x.id === id)) return e;
+  if (!isDay(raw.on) || raw.on > today) bad("date_invalid", "请填红字发票的开票日期（不能晚于今天）");
+  if (!price(raw.amount_cny) || raw.amount_cny <= 0) bad("amount_invalid", "请填红字发票金额（元，写正数，至多两位小数）");
+  const n = r2(raw.amount_cny as number);
+  if (n > creditLeft(e)) bad("amount_mismatch", `超过还没冲的 ${creditLeft(e)} 元`, 409);
+  (e.credit_notes ??= []).push({ id, no: text(raw.no, 60) ?? bad("invoice_no_required", "请填红字发票号码"), on: raw.on as string, amount_cny: n, at, by });
+  return e;
+}
+/** 撤掉登记错的一笔退款或一张红字发票。 */
+export function undoEndEntry(c: ContractRecord, raw: Record<string, unknown>, by: string, at: string): Undone {
+  const e = (c.ended ?? bad("contract_not_ended", "这份合同没有登记过终止", 409)) as ContractEnd;
+  const reason = why(raw.reason, "请写撤掉的原因");
+  const what: Undone["what"] = e.refunds.some((x) => x.id === raw.entry) ? "refund" : e.credit_notes?.some((x) => x.id === raw.entry) ? "credit_note" : bad("entry_unknown", "没有这一笔登记", 404);
+  const list: MoneyEntry[] = what === "refund" ? e.refunds : e.credit_notes!;
+  const at0 = list.findIndex((x) => x.id === raw.entry);
+  const u: Undone = { what, entry: { ...list[at0]! }, at, by, reason };
+  list.splice(at0, 1);
+  (e.undone ??= []).push(u);
+  return u;
+}
+/** 作废一份录错的、或不再续的合同：没出过单，且没生效或刚在本月生效（还没有按它结过任何一个月）。 */
+export function cancelContract(b: BillingState, c: ContractRecord, raw: Record<string, unknown>, by: string, at: string, today: string): ContractRecord {
+  if (c.ended) bad("contract_ended", "这份合同已登记提前终止", 409);
+  if (b.statements.some((s) => s.contract_id === c.id && !s.void)) bad("contract_billed", "已经按这份合同出过结算单：请先作废结算单，或登记提前终止", 409);
+  if (c.start.slice(0, 7) < today.slice(0, 7)) bad("contract_started", "这份合同已经履行过，不能作废：请登记提前终止", 409);
+  const reason = why(raw.reason, "请写作废的原因");
+  b.contracts = b.contracts.filter((x) => x !== c);
+  (b.cancelled ??= []).push({ ...c, cancelled: { at, by, reason } });
+  return c;
+}
 export const refundLeft = (e: ContractEnd): number => r2(e.refund_due_cny - e.refunds.reduce((n, x) => n + x.amount_cny, 0));
+export const creditLeft = (e: ContractEnd): number => r2(e.refund_due_cny - (e.credit_notes ?? []).reduce((n, x) => n + x.amount_cny, 0));
 
 /** 连续两个月超出合计额度 30% 以上：建议加几席（按这两个月里较少的那次超出算，宁少勿多）。 */
 export function suggestSeats(uses: readonly MonthUse[]): { months: string[]; seats: number } | null {

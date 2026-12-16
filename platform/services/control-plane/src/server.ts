@@ -37,7 +37,7 @@ import { RecordsBook } from "./records.ts";
 import { RegError, SMS_FAIL, type SmsFailCode, type SmsPurpose, type SmsSettings, type SubmailOptions, maskPhone, migrateSms, newSmsCode, normalizePhone, openText, smsCreds, smsDeliveryUnknown, smsLoginAvailable, smsMode, smsProject, submailSendCode } from "./sms.ts";
 import { RegistrationBook, type SmsCodeRecord, SmsStatsBook } from "./registration.ts";
 import { RoutingError, type RoutingState, amountOf, billedOf, bootstrapRouting, currentPrices, deleteModel, deleteProvider, migratePricingToModels, migrateRouting, modelMetaOf, moneyOf, priceTableOf, reserveRates, resolvePrice, routingView, upsertModel, upsertProvider } from "./routing.ts";
-import { type Statement, baseAt, contractOfMonth, contractOn, contractYearOf, owedOf, priceIndex, receivedOf, refundedIn, seatPriceOfYear, upstreamFactor } from "./contracts.ts";
+import { type Statement, baseAt, contractOfMonth, contractAtClose, contractOn, contractYearOf, owedOf, priceIndex, receivedOf, refundedIn, seatPriceOfYear, upstreamFactor } from "./contracts.ts";
 import { adminDeviceCount, rootHolding } from "./ops-customers.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createFirmBilling } from "./firm-billing.ts";
@@ -499,7 +499,10 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       ...(t.billing
         ? {
             contract: contractCtx(t, plan, now()) ?? null,
-            contractAt: (at: number) => contractCtx(t, plan, at) ?? null,
+            contractAt: (at: number) => {
+              const x = contractAtClose(t.billing, dayOf(at));
+              return x ? contractCtx(t, plan, Math.min(at, Date.parse(`${x.day}T23:59:59+08:00`))) : null;
+            },
             refunded: (period: string, uid?: string) => refundedIn(t.billing, plan.quota_unit, period, uid),
           }
         : {}),
@@ -3191,7 +3194,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       {
         name: "结算单",
         header: ["项目", "数量", "单位", "单价（元）", "金额（元）"],
-        rows: [...x.lines.map((l) => [l.what, l.qty, l.unit, l.price_cny, l.amount_cny]), ["合计", null, null, null, x.amount_cny], ["结算单号", x.no, null, null, null], ["合同编号", x.contract_no, null, null, null], ["期间", `${x.from} 至 ${x.to}`, null, null, null], ["开票", x.invoice ? `${x.invoice.no}（${x.invoice.on}）` : "未开票", null, null, null], ...(x.adjusted ? [["合同提前终止，按实际天数应收", null, null, null, x.adjusted.amount_cny]] : []), ["收款", x.payment ? `${x.payment.on} 收 ${x.payment.amount_cny} 元` : receivedOf(x) > 0 ? `已收 ${receivedOf(x)} 元，还差 ${owedOf(x)} 元` : "未收款", null, null, null], ...(x.void ? [["状态", "已作废", null, null, null]] : [])],
+        rows: [...x.lines.map((l) => [l.what, l.qty, l.unit, l.price_cny, l.amount_cny]), ["合计", null, null, null, x.amount_cny], ["结算单号", x.no, null, null, null], ["合同编号", x.contract_no, null, null, null], ["期间", `${x.from} 至 ${x.to}`, null, null, null], ["开票", x.invoice ? `${x.invoice.no}（${x.invoice.on}）` : "未开票", null, null, null], ...(x.adjusted ? [["合同提前终止后的应收", null, null, null, x.adjusted.amount_cny]] : []), ["收款", x.payment ? `${x.payment.on} 收 ${x.payment.amount_cny} 元` : receivedOf(x) > 0 ? `已收 ${receivedOf(x)} 元，还差 ${owedOf(x)} 元` : "未收款", null, null, null], ...(x.void ? [["状态", "已作废", null, null, null]] : [])],
         widths: [34, 18, 36, 14, 14],
       },
     ];

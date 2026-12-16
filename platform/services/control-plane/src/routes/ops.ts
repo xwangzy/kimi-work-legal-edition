@@ -8,7 +8,7 @@ import { EDITION_LABEL, editionOf as customerEdition, customerNeeds, unseatedOf 
 import { type PriceTable, RoutingError, type RoutingState, currentPrices, pricingView, requestProbe, routingView, setPrices, setPricing, unpricedAliasesIn, validatePrices } from "../routing.ts";
 import { type ResearchSource } from "@zr-legal/research-contract";
 import { SEMVER_RE, isStaffId } from "../staff.ts";
-import { STATEMENT_STATUSES, refundLeft } from "../contracts.ts";
+import { STATEMENT_STATUSES, payableOf, refundLeft } from "../contracts.ts";
 import { activationCohorts, dayStr, registrationCohorts } from "../activity.ts";
 import { isBuiltinPlan, periodBounds, validatePlan, validateSettings } from "../billing.ts";
 import { normalizePhone } from "../sms.ts";
@@ -846,6 +846,7 @@ export function createOpsRoutes(cp: CpContext) {
     // ─── V55 D5：一家客户的合同、结算单、返还。写操作都是危险操作（要复核），并记进客户自己的操作记录 ───
     if (method === "GET" && rest === "contract") return { perm: "billing.read", action: "tenant.contract", tid: at, target: none, run: () => ({ ok: true, ...cp.firmBilling.opsView(cp.tenantOf(tid)) }) };
     const firmAudit = (who: StaffWho, action: string, target: string | null, detail?: Record<string, number>) => cp.audit({ tid, actor: { kind: "ops", id: who.operator }, action, target, result: "ok", ...(detail ? { detail } : {}) });
+    const fen = (cny: number): number => Math.round(cny * 100);
     if (method === "PUT" && rest === "contract")
       return {
         perm: "billing.manage",
@@ -912,7 +913,47 @@ export function createOpsRoutes(cp: CpContext) {
         run: (b, who) => {
           const t = cp.tenantOf(tid);
           const c = cp.firmBilling.addRefund(t, b, who.operator);
-          firmAudit(who, "contract.refund", c.id, { amount_fen: Math.round(c.ended!.refunds.at(-1)!.amount_cny * 100) });
+          firmAudit(who, "contract.refund", c.id, { amount_fen: fen(c.ended!.refunds.find((x) => x.id === b.request_id)!.amount_cny) });
+          return { ok: true, ...cp.firmBilling.opsView(t) };
+        },
+      };
+    // 为退款开的红字发票；登记错的退款与红字发票可以撤掉（留底、写原因）
+    if (method === "POST" && rest === "contract/credit-note")
+      return {
+        perm: "billing.manage",
+        action: "contract.credit_note",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = cp.tenantOf(tid);
+          const c = cp.firmBilling.addCreditNote(t, b, who.operator);
+          firmAudit(who, "contract.credit_note", c.id, { amount_fen: fen(c.ended!.credit_notes!.find((x) => x.id === b.request_id)!.amount_cny) });
+          return { ok: true, ...cp.firmBilling.opsView(t) };
+        },
+      };
+    if (method === "POST" && rest === "contract/entry-undo")
+      return {
+        perm: "billing.manage",
+        action: "contract.entry_undo",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = cp.tenantOf(tid);
+          const x = cp.firmBilling.undoEndEntry(t, b, who.operator);
+          firmAudit(who, "contract.entry_undo", x.contract.id, { amount_fen: fen(x.undone.entry.amount_cny as number) });
+          return { ok: true, ...cp.firmBilling.opsView(t) };
+        },
+      };
+    // 作废录错的、或不再续的合同：没出过单才行
+    if (method === "POST" && rest === "contract/cancel")
+      return {
+        perm: "billing.manage",
+        action: "contract.cancel",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = cp.tenantOf(tid);
+          firmAudit(who, "contract.cancel", cp.firmBilling.cancelContract(t, b, who.operator).id);
           return { ok: true, ...cp.firmBilling.opsView(t) };
         },
       };
@@ -941,7 +982,7 @@ export function createOpsRoutes(cp: CpContext) {
           return { ok: true, statement: cp.firmBilling.statementOut(t, x) };
         },
       };
-    const stq = /^statements\/(stm_[A-Za-z0-9_-]{16})\/(invoice|payment|void|export)$/.exec(rest);
+    const stq = /^statements\/(stm_[A-Za-z0-9_-]{16})\/(invoice|payment|void|undo|export)$/.exec(rest);
     if (stq && method === "GET" && stq[2] === "export")
       return { perm: "billing.read", action: "statement.export", tid: at, target: () => stq[1]!, run: () => ({ __file: ((t) => cp.statementFile(t, cp.statementOf(t, stq[1]!, true), qs.get("format") ?? "xlsx"))(cp.tenantOf(tid)) }) };
     if (stq && method === "POST" && stq[2] !== "export")
@@ -952,8 +993,14 @@ export function createOpsRoutes(cp: CpContext) {
         target: () => stq[1]!,
         run: (b, who) => {
           const t = cp.tenantOf(tid);
+          if (stq[2] === "undo") {
+            const { statement, undone } = cp.firmBilling.undoEntry(t, stq[1]!, b, who.operator);
+            firmAudit(who, "statement.undo", statement.id, { amount_fen: fen(undone.entry.amount_cny as number) });
+            return { ok: true, statement: cp.firmBilling.statementOut(t, statement) };
+          }
           const x = cp.firmBilling.act(t, stq[1]!, stq[2] as "invoice" | "payment" | "void", b, who.operator);
-          firmAudit(who, `statement.${stq[2]}`, x.id, { amount_fen: Math.round(x.amount_cny * 100) });
+          // 操作记录写这一次动的钱：分次收款写这一笔，开票与作废写现在的应收
+          firmAudit(who, `statement.${stq[2]}`, x.id, { amount_fen: fen(stq[2] === "payment" ? x.received!.find((e) => e.id === b.request_id)!.amount_cny : payableOf(x)) });
           return { ok: true, statement: cp.firmBilling.statementOut(t, x) };
         },
       };
