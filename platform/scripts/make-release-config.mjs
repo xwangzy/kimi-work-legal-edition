@@ -27,6 +27,7 @@
  *   "endpoint_deployment": "demo-ip", "endpoint_profile_kid": "ep-1",     // 与上一项同给
  *   "cp_public_keys_file": "/secure/kwl-prod/public/cp-public-keys.json",
  *   "seat_public_keys_file": "/secure/kwl-prod/public/seat-public-keys.json",
+ *   "model_cache_ttl": "1h",                                              // 可选：主对话前缀缓存 1h（缺省）或 5m
  *   "test_build": false                                                   // 内部测试包才写 true（正式发布门禁见 package-desktop.mjs）
  * }
  */
@@ -80,6 +81,10 @@ if (release.update_base) {
 if (spec.dist_channel) release.dist_channel = spec.dist_channel;
 if (spec.content_keys) release.content_keys = spec.content_keys;
 if (spec.test_build === true) release.test_build = true;
+if (spec.model_cache_ttl !== undefined) {
+  if (!["1h", "5m"].includes(spec.model_cache_ttl)) fail('model_cache_ttl 只能是 "1h" 或 "5m"');
+  release.model_cache_ttl = spec.model_cache_ttl;
+}
 // 签名的云端地址配置（偏离 D-213）：给了验签公钥才启用（scripts/endpoint-profile.mjs --gen-key 生成；私钥离线保管）
 if (spec.endpoint_profile_key_file !== undefined) {
   if (typeof spec.endpoint_deployment !== "string") fail("给了 endpoint_profile_key_file 就要写 endpoint_deployment（部署标识，小写字母数字与连字符）");

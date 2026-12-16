@@ -1,4 +1,4 @@
-/** V55 恢复第 10 项：配置成 1 小时档时，只有正文任务的主对话带 1 小时；按意见修改的小任务不带；缺省谁都不带。 */
+/** V55 恢复第 10 项：缺省正文任务的主对话带 1 小时，按意见修改的小任务不带；配成 5m 时谁都不带。 */
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-cache-ttl-secret-0123456789abc";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { startCloudV0 } from "./cloud-v0.ts";
 import { blockWith, newMatter, putArtifact, until } from "./v55-helpers.ts";
 import { ledgerOfCalls } from "../src/services/run-ledger.ts";
 
-for (const [slug, env, want] of [["v55-ttl-1h", "1h", "1h"], ["v55-ttl-off", "", undefined]] as const) {
+for (const [slug, env, want] of [["v55-ttl-1h", "", "1h"], ["v55-ttl-off", "5m", undefined]] as const) {
   test(`缓存时长配置 ${env || "缺省"}`, { timeout: 180_000 }, async () => {
     const who = { tenant: `ten_${slug}`, user: `usr_${slug}_test-lawyer` };
     const cloud = await startCloudV0({ tenant: who.tenant });

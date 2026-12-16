@@ -9,8 +9,8 @@ import { MATERIAL_READ_TOOL } from "../tools/result-summary.ts";
 
 /** 缺省缓存时长：两次请求（上一次结束到这一次开始）隔得比它久，前缀要重新写。 */
 export const CACHE_TTL_MS = 5 * 60_000;
-/** 正文任务的主对话买 1 小时档（V55 恢复第 10 项）：缺省不买——写入价翻倍，账本上“过期重写”够多时才划算。 */
-export const mainCacheTtlOf = (env: Readonly<Record<string, string | undefined>>): "1h" | undefined => (env.ZR_MODEL_CACHE_TTL === "1h" ? "1h" : undefined);
+/** 正文任务的主对话缺省用 1 小时档（V55 恢复第 10 项，D-413）：律师看稿、答问常隔十几分钟，5 分钟档要整段重写；1 小时档写入单价更高，要控成本时配 5m。 */
+export const mainCacheTtlOf = (env: Readonly<Record<string, string | undefined>>): "1h" | undefined => (env.ZR_MODEL_CACHE_TTL === "5m" ? undefined : "1h");
 const HOUR_MS = 60 * 60_000;
 /** 命中不到上一次输入的一半，就算前缀重写了。 */
 const REWRITE_BELOW = 0.5;

@@ -61,6 +61,9 @@ V55 起（均为设备签名；`/v1/meta` 的 features 有对应能力才调）�
 **V55 服务间接口**（中继 → 控制面，服务凭据，同一地址）：`POST /v1/relay-ops/authorize`（运营动手前逐次核对，问不到不做）、`POST /v1/feed/relay-events`（删除执行后报告，落盘重试）。须先升级控制面再升级中继。
 **V55 隔离**：治理文件 `isolations` 里名单外的成员，共享中继一律 403 `matter_isolated`（服务间订阅 `isolated_matters`，不新鲜照拦）。撤销走 `POST /v1/matter-confirmations` 的 `release_isolation`，中继按成员链核提出人当过负责人。
 **V55 移出与清除**：治理文件 `erase_removed`（`{matter_id, uid, events, by, at}`）列出风控允许清除的；客户端按这次移出的 `event_id` 精确匹配，治理文件过期即不算。
+**V55 恢复份额状态**：`POST /v1/escrow-custody` 体 `{ state: "pending"|"settled", at: ISO 时间, proof }`，`proof` 是律所根对 `custodyBytes(state, at)`（`packages/firm-trust`）的签名；须管理员电脑且持有律所根（403 `firm_root_required`），`at` 不晚于服务器时间 10 分钟，早于已收到的状态时回 `{ ok, stale: true }`、不改。治理文件 `escrow_custody` 带下去后，未交给保管人之前本所各电脑都不建团队事项。
+**V55 电脑收到确认**：`POST /v1/devices/{id}/receipt` 与网页 `POST /v1/me/devices/{id}/receipt` 体 `{ answer: "mine"|"not_mine" }`。`not_mine` 会撤销那台电脑。403：`receipt_older_device`（登记得更晚的电脑不能否认先来的）；409：`receipt_same_device`。本人开了“新电脑先确认”的，网页上不能答 `not_mine`（只能在已登录的电脑上做）。
+**V55 设备换钥**：`kwl-gateway-feed.devices[]` 里换下来的旧签名钥带 `old: true` 与 `old_at`（换下时间）；中继验历史成员链时，旧钥只对 `old_at` 之前的签名有效。没有 `old_at` 的旧订阅按现行钥处理。
 **V55 支持服务**：`GET /v1/support/packages`、`DELETE /v1/support/packages/{工单号}`（席位凭据，只认本机传的）。
 **V55 通用办公**：附件不收图片（400 `office_attachment_image`）；团队要按人开通（领租约 403 `office_not_allowed`）。
 

@@ -192,7 +192,7 @@ export interface GateAuthorizerDeps {
   knownOnlyTexts?(runId: string): readonly string[];
   /** 这个任务是不是按“快一点”做、所选模型又支持调强度（V55 §4.1）。 */
   fastPace?(runId: string): boolean;
-  /** 正文任务的主对话买 1 小时的前缀缓存（ZR_MODEL_CACHE_TTL=1h；缺省 5 分钟）。 */
+  /** 正文任务的主对话用 1 小时的前缀缓存（缺省；ZR_MODEL_CACHE_TTL=5m 调回 5 分钟）。复核、按意见修改等小任务一律 5 分钟。 */
   mainCacheTtl?: "1h" | undefined;
   /** 第 74 批 FX4：本机设备编号——只放行这台电脑发起的任务的出站（同事电脑上发起的任务拒绝，foreign_run）。 */
   selfDevice?: string | undefined;

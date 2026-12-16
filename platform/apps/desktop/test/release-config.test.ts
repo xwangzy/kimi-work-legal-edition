@@ -203,3 +203,12 @@ test("共享中继（第 11 批 S11）：relay_base 须 https + 两把钉住；�
   assert.equal(packaged.ZR_FIRM_SHARE_RELAY, undefined);
   assert.equal(packaged.ZR_RELAY_SYNC_MS, undefined);
 });
+
+test("主对话缓存时长：不写就是缺省 1 小时；写 5m 才下发；别的值报错", () => {
+  assert.equal(loadReleaseConfig(write("ttl0.json", {})).env.ZR_MODEL_CACHE_TTL, undefined);
+  assert.equal(loadReleaseConfig(write("ttl1.json", { model_cache_ttl: "1h" })).env.ZR_MODEL_CACHE_TTL, undefined);
+  const five = loadReleaseConfig(write("ttl2.json", { model_cache_ttl: "5m" }));
+  assert.equal(five.env.ZR_MODEL_CACHE_TTL, "5m");
+  assert.equal(packagedKernelEnv({}, five).ZR_MODEL_CACHE_TTL, "5m");
+  assert.match(loadReleaseConfig(write("ttl3.json", { model_cache_ttl: "2h" })).problems.join(), /model_cache_ttl/);
+});
