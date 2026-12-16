@@ -8,6 +8,7 @@ import { PLATFORM } from "./lib.mjs";
 const X = await import(join(PLATFORM, "packages/kernel/src/services/cross-exam-check.ts"));
 const { checkReviewOpinion } = await import(join(PLATFORM, "packages/kernel/src/services/review-opinion-check.ts"));
 const { checkFilingForm } = await import(join(PLATFORM, "packages/kernel/src/services/filing-form-check.ts"));
+const { checkAnswerGaps } = await import(join(PLATFORM, "packages/kernel/src/services/answer-gap-check.ts"));
 const { checkUnseenClaims } = await import(join(PLATFORM, "packages/kernel/src/services/unseen-claim-check.ts"));
 const { blocksOfSections, blocksOfSheets } = await import(join(PLATFORM, "packages/kernel/src/services/amount-check.ts"));
 const { sectionsOfDocx } = await import(join(PLATFORM, "packages/kernel/src/tools/tools/edit-draft.ts"));
@@ -47,6 +48,9 @@ if (!dirs.length) throw new Error("用法：node eval/replay-cross-exam.mjs <成
 // 合同原文里写死起止日期的那一句（材料是虚构的，只为让“改了起算点、原条款没改”这条规则有东西可比）
 const CONTRACTS = ["服务期自2027年1月1日起至2027年12月31日止。"];
 const CLAIMS = ["设备投入使用后产能持续不足，存在质量问题，要求减价。"];
+// 劳动仲裁一组的对方主张与解除通知（虚构材料里的原话），供“主语写反”“依据换了版本”几条对照
+const LABOR_CLAIMS = ["申请人的年休假申请已由部门负责人在系统中点击同意。", "该手册未经民主程序制定，也未向申请人公示。"];
+const LABOR_NOTICE = ["你的行为违反《员工手册（2023版）》第5.3条第（6）项、第（11）项及《劳动合同》第五条，公司决定解除劳动合同。"];
 const rules = new Map();
 let sets = 0, files = 0, pleadings = 0;
 for (const R of dirs)
@@ -68,7 +72,7 @@ for (const R of dirs)
     }
     if (!docs.length) continue;
     sets++; files += docs.length; pleadings += docs.filter((x) => x.kind === "docx" && /质证意见|答辩|代理|起诉|申请书/.test(x.filename)).length;
-    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS), ...checkFilingForm(docs), ...checkUnseenClaims(docs, [])];
+    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS), ...checkFilingForm(docs), ...checkAnswerGaps(docs, /m25/.test(tag) ? LABOR_CLAIMS : [], /m25/.test(tag) ? LABOR_NOTICE : []), ...checkUnseenClaims(docs, [])];
     for (const h of hits) {
       const id = h.key.split("|")[0];
       const r = rules.get(id) ?? { judge: !!h.judge, sets: new Set(), hits: [] };

@@ -1862,14 +1862,14 @@ export function preselectDocs(card: Pick<ScenarioCard, "minMaterials" | "scenari
 
 /** 各方法通常离不开的材料，按文件名认（V55 N-8：尽调没勾上同事项的增资协议与条款清单，报告只能写“本次未读取”，建议落不到条款号）。 */
 const RELATED_DOCS: Record<string, RegExp> = {
-  "due-diligence": /增资|投资(?:协议|意向|条款)|股权转让|股东(?:协议|名册)|条款清单|审计|财务|章程/,
+  "due-diligence": /增资|投资(?:协议|意向|条款)|股权|股东|条款清单|审计|财务|章程|重大(?:合同|诉讼)|(?:采购|销售|借款|担保|租赁|许可)(?:合同|协议)|关联(?:交易|方)|知识产权|专利|商标|劳动|员工|诉讼|处罚|尽调清单|资料清单/,
   "appeal-draft": /判决|裁定|笔录|鉴定|上诉/,
   "defense-draft": /起诉状|应诉|举证通知|传票|证据/,
   "cross-exam-opinion": /证据|举证|笔录/,
   "agency-statement": /判决|笔录|起诉状|答辩|证据|质证/,
   "labor-arbitration-draft": /仲裁申请|受理|解除|劳动合同|手册|考勤|工资/,
   "enforcement-application": /判决|调解书|裁定|裁决|生效|还款/,
-  "contract-review": /补充协议|附件|主合同|框架协议|报价/,
+  "contract-review": /补充协议|附件|主合同|框架协议|报价|技术(?:协议|要求|规格)|订单|工作说明|\bSOW\b|验收标准|保密协议|往来邮件|谈判/i,
 };
 /**
  * 勾了一部分材料、同事项里还有这类任务通常用得上的没勾：列出来让律师决定，不替律师勾（勾选就是边界，D-183）。

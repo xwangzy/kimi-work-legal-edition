@@ -1,0 +1,71 @@
+/** 答辩类文书收尾的几处漏写、写反（V55 第 26 轮真实复验查出来的）：每条都有真实原句与不该报的反例。 */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AmountDoc } from "../src/services/amount-check.ts";
+import { checkAnswerGaps } from "../src/services/answer-gap-check.ts";
+import { checkOwnRecord } from "../src/services/own-record-check.ts";
+
+const doc = (filename: string, ...t: string[]): AmountDoc => ({ filename, kind: "docx", paragraphs: t.map((text, i) => ({ where: `第 ${i + 1} 段`, text })), rows: [] }) as AmountDoc;
+const sheet = (filename: string, ...rows: string[][]): AmountDoc => ({ filename, kind: "xlsx", paragraphs: [], rows: rows.map((cells, i) => ({ where: `第 ${i + 1} 行`, cells, columns: [] })) }) as unknown as AmountDoc;
+const keys = (docs: AmountDoc[], theirs: string[] = [], notices: string[] = []) => checkAnswerGaps(docs, theirs, notices).map((x) => x.key.split("|")[0]);
+const CLAIM = "申请人的年休假申请已由部门负责人在系统中点击同意。";
+
+test("主语写反：对方的主张写成“申请人认可”；对方真的自认、我方认可的不报", () => {
+  const f = "劳动仲裁答辩书.docx";
+  assert.deepEqual(keys([doc(f, "申请人认可部门负责人在系统中点击同意，但单一环节意见不等于已完成审批。")], [CLAIM]), ["they-admit"]);
+  assert.deepEqual(keys([doc(f, "被申请人认可部门负责人在系统中点击同意。", "申请人认可已收到2021版员工手册并签字确认。")], [CLAIM]), []);
+});
+
+test("第一百零八条说的是证明标准：拿来说由谁举证的必改；与第九十条并引、讲高度可能性的不报", () => {
+  const law = "《最高人民法院关于适用〈中华人民共和国民事诉讼法〉的解释》";
+  assert.deepEqual(keys([doc("民事答辩状.docx", `依照${law}第一百零八条，被答辩人应对其主张的违约事实承担举证证明责任。`)]), ["burden-article"]);
+  assert.deepEqual(keys([doc("民事答辩状.docx", `依照${law}第九十条、第一百零八条，被答辩人应承担举证证明责任。`, `依照${law}第一百零八条，其证据没有达到高度可能性，应承担举证证明责任不能完成的后果。`, "依照《中华人民共和国民法典》第一百零八条，承担举证证明责任。")]), []);
+});
+
+test("“此致”并进前一段、证据写在目录表外：必改；单独成段的不报", () => {
+  const table = { rows: [["证据1", "合同", "x"], ["证据2", "送货单", "y"]].map((cells, i) => ({ where: `第 ${i + 1} 行`, cells })) };
+  const bad = { ...doc("民事答辩状.docx", "证据8：送达回证，证明答辩期起算事实。此致", "某某人民法院"), ...table } as unknown as AmountDoc;
+  const good = { ...doc("民事答辩状.docx", "送达情况见证据2。", "此致", "某某人民法院"), ...table } as unknown as AmountDoc;
+  assert.deepEqual(keys([bad]), ["closing-glued", "catalog-row-outside"]);
+  assert.deepEqual(keys([good]), []);
+});
+
+test("交了证据目录、正文没有一处编号：交复核；写了编号的、没有目录的不报", () => {
+  const body = Array.from({ length: 9 }, (_, i) => `第${i + 1}点，答辩人已经按约履行。`);
+  const cat = sheet("证据目录.xlsx", ["1", "合同"], ["2", "送货单"], ["3", "验收单"], ["4", "记录"]);
+  assert.deepEqual(keys([doc("民事答辩状.docx", ...body), cat]), ["evidence-uncited"]);
+  assert.deepEqual(keys([doc("民事答辩状.docx", ...body, "详见（证据2）。"), cat]), []);
+  assert.deepEqual(keys([doc("民事答辩状.docx", ...body)]), []);
+});
+
+test("解除通知：全文没提、依据换了版本没提醒律师，各报一条；写了通知、清单提醒过的不报", () => {
+  const notice = ["你违反《员工手册（2023版）》第5.3条第（6）项及《劳动合同》第五条，公司决定解除劳动合同。"];
+  const main = "2021版《员工手册》第5.3条是本次解除劳动合同的依据，解除合法。";
+  const list = (t: string) => sheet("提交前核对清单.xlsx", ["1", t]);
+  assert.deepEqual(keys([doc("劳动仲裁答辩书.docx", main), list("核对考勤原件")], [], notice), ["notice-untold", "notice-basis-shift"]);
+  assert.deepEqual(keys([doc("劳动仲裁答辩书.docx", main, "解除劳动合同通知书于2026年9月4日发出，次日签收，援引了劳动合同第五条。"), list("解除通知没有援引2021版，对方会说依据是事后更换的")], [], notice), []);
+  assert.deepEqual(keys([doc("民事答辩状.docx", "双方已协商解除合同。")], [], notice), [], "不是劳动争议的不查");
+});
+
+test("只经管理层审议的材料：对方说没经民主程序时，不该列进证据目录；同一项写了职工大会的不报", () => {
+  const a = doc("劳动仲裁答辩书.docx", "解除劳动合同合法，解除通知已送达。");
+  const claim = ["该手册未经民主程序制定。"];
+  assert.deepEqual(keys([a, sheet("证据目录.xlsx", ["10", "2023版《员工手册》、总经理办公会审议材料"])], claim), ["catalog-self-proof"]);
+  assert.deepEqual(keys([a, sheet("证据目录.xlsx", ["10", "2021版《员工手册》、总经理办公会审议材料、职工大会记录"])], claim), []);
+  assert.deepEqual(keys([a, sheet("证据目录.xlsx", ["10", "2023版《员工手册》、总经理办公会审议材料"])]), []);
+});
+
+test("仲裁答辩的十日写成自然日：必改；并列了工作日的、民事案件的不报", () => {
+  const a = doc("劳动仲裁答辩书.docx", "驳回全部仲裁请求。");
+  assert.deepEqual(keys([a, sheet("提交前核对清单.xlsx", ["1", "提交答辩书", "按十日自然日计算，11月9日届满"])]), ["answer-days"]);
+  assert.deepEqual(keys([a, sheet("提交前核对清单.xlsx", ["1", "提交答辩书", "十个工作日，11月13日届满；按十日自然日算为11月9日，作保守控制日"])]), []);
+  assert.deepEqual(keys([doc("民事答辩状.docx", "驳回。"), sheet("提交前核对清单.xlsx", ["1", "提交答辩状", "按十日自然日计算"])]), []);
+});
+
+test("引我方聊天原话带出没写单位的数（“产能17.5”）：照样报；达到约定的、对方材料里有的、百分比与日期不报", () => {
+  const mats = [{ filename: "01-买卖合同.docx", content: "单机连续运行产能不低于18箱/分钟。" }, { filename: "07-微信聊天摘录.txt", content: "我方：产能17.5，你们原纸还是偏湿" }];
+  const own = (t: string, theirs = "") => checkOwnRecord([doc("民事答辩状.docx", t)], theirs, mats).map((x) => `${x.key.split("|")[0]}:${x.mark}`);
+  assert.deepEqual(own("应结合同次沟通中答辩人关于“产能17.5，你们原纸还是偏湿”的回复审查。"), ["own-below:产能17.5"]);
+  assert.deepEqual(own("应结合答辩人关于“产能17.5”的回复审查。", "截图：产能17.5"), []);
+  assert.deepEqual(own("调整后产能18.3，运行正常；产能10%的波动属正常；产能17日恢复。"), []);
+});

@@ -1,6 +1,6 @@
 # 核对规则登记
 
-`cross-exam-check.ts`、`review-opinion-check.ts`、`unseen-claim-check.ts`、`filing-form-check.ts` 里的每条规则都要在这里登记一行；用例 `v55-cross-exam-check` 会比对，漏登、多登都不过。
+`cross-exam-check.ts`、`review-opinion-check.ts`、`unseen-claim-check.ts`、`filing-form-check.ts`、`answer-gap-check.ts` 里的每条规则都要在这里登记一行；用例 `v55-cross-exam-check` 会比对，漏登、多登都不过。
 “必改”由程序直接列为必须处理；“交复核判断”只把原句与理由交给独立复核，由它决定算不算问题。
 在真实成果上命中多少、有没有误报，见 `research/2026-12-15-V55-实施与验收/07-核对规则登记.md`；重跑：`node eval/replay-cross-exam.mjs <成果目录> --list`。
 
@@ -66,3 +66,12 @@
 | `own-below` | 正文主动写了低于约定的数，对方材料里没有 | 答辩状、答辩书、代理词 | 交复核判断 |
 | `own-fail` | 正文主动写“没彻底修好”，对方材料里没有 | 答辩状、答辩书、代理词 | 交复核判断 |
 | `own-excerpt` | 手里只有摘录，却称为完整的沟通过程 | 证据目录、答辩状、代理词 | 交复核判断 |
+| `they-admit` | “申请人认可……”，可那件事本来就是对方的主张：主语写反 | 答辩状、答辩书 | 交复核判断 |
+| `burden-article` | 用民诉法解释第一百零八条（证明标准）说由谁举证 | 各类诉讼文书 | 必改 |
+| `closing-glued` | “此致”与前一段并成一段 | 各类诉讼文书 | 必改 |
+| `catalog-row-outside` | 文书自带的证据目录是表，有一项写在表外（标题没写“目录”时） | 各类诉讼文书 | 必改 |
+| `evidence-uncited` | 另交了证据目录，正文没有一处证据编号 | 答辩状、答辩书 | 交复核判断 |
+| `notice-untold` | 论证解除合法，没写解除通知何时发、写了什么依据 | 劳动仲裁答辩书 | 交复核判断 |
+| `notice-basis-shift` | 答辩依据的制度版本，解除通知没有援引，也没提醒律师 | 劳动仲裁答辩书的核对清单 | 交复核判断 |
+| `catalog-self-proof` | 对方说没经民主程序，我方证据目录列了只经管理层审议的材料 | 劳动仲裁答辩书的证据目录 | 交复核判断 |
+| `answer-days` | 仲裁答辩期的十日按自然日算，没写工作日 | 劳动仲裁答辩的全部成果 | 必改 |

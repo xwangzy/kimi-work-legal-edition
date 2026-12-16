@@ -379,7 +379,7 @@ test("规则登记表和代码对得上：每个规则编号都登记了，登�
   const files = ["cross-exam-check.ts", ...[...entry.matchAll(/^import \{ check[^}]*\} from "\.\/([a-z-]+-check\.ts)"/gm)].map((m) => m[1]!)];
   assert.ok(files.length >= 5, files.join("、"));
   const src = files.map((f) => readFileSync(new URL(`../src/services/${f}`, import.meta.url), "utf8")).join("\n");
-  const ids = new Set([...src.matchAll(/key: `([a-z][a-z-]+)[|`]/g), ...src.matchAll(/"((?:xexam|labor|own)-[a-z-]+)"/g)].map((m) => m[1]!));
+  const ids = new Set([...src.matchAll(/key: `([a-z][a-z-]+)[|`]/g), ...src.matchAll(/"((?:xexam|labor|own)-[a-z-]+)"/g), ...src.matchAll(/\bpush\(\s*"([a-z][a-z-]+)"/g)].map((m) => m[1]!));
   const listed = new Set([...readFileSync(new URL("../src/services/cross-exam-check.rules.md", import.meta.url), "utf8").matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]!));
   assert.deepEqual([...ids].filter((x) => !listed.has(x)), [], "代码里有、没登记");
   assert.deepEqual([...listed].filter((x) => !ids.has(x)), [], "登记了、代码里没有");

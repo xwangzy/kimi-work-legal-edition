@@ -81,6 +81,13 @@ export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, mater
   const floor = new Map<string, number>();
   for (const m of materials)
     for (const x of m.content.matchAll(new RegExp(`(?:不低于|不少于|不小于|≥)\\s*(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) floor.set(`${x[2]}/${x[3]}`, Math.min(floor.get(`${x[2]}/${x[3]}`) ?? Infinity, Number(x[1])));
+  // 聊天里说的数常常不带单位（“产能17.5”）：按约定那一句里的指标名认
+  const named = new Map<string, { n: number; unit: string }>();
+  for (const m of materials)
+    for (const x of m.content.matchAll(new RegExp(`([一-龥]{2})(?:应|须|应当)?(?:不低于|不少于|不小于|≥)\\s*(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) {
+      const was = named.get(x[1]!);
+      if (!was || Number(x[2]) < was.n) named.set(x[1]!, { n: Number(x[2]), unit: `${x[3]}/${x[4]}` });
+    }
   for (const d of files) {
     const say = (key: string, id: string, p: { where: string }, text: string, problem: string, fix: string, mark?: string): void => {
       if (!out.some((x) => x.key === `${key}|${d.filename}|${id}`)) out.push({ key: `${key}|${d.filename}|${id}`, filename: d.filename, where: p.where, text: text.trim().slice(0, 120), problem, fix, must: true, judge: true, regress: true, ...(mark ? { mark } : {}) });
@@ -119,6 +126,13 @@ export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, mater
           if (f === undefined || Number(x[1]) >= f || /(?:不低于|不少于|不小于|≥|约定)\s*$/.test(before) || REPORTED.test(before) || new RegExp(`(?<![\\d.])${x[1]!.replace(".", "\\.")}\\s*${UNIT}`).test(theirs)) continue;
           say("own-below", x[1]!, p, s, `正文主动写了“${x[0]}”，低于约定的 ${f}${x[2]}/${x[3]}，对方的材料里没有这个数，等于替对方证明没有达标。`, "正文删去这个数，只写哪天到场、做了什么、当时记为已修复、对方签了字；这个数写进核对清单，注明出自哪份记录，提醒律师提交这份记录时会同时带出来，由律师决定怎么解释。律师已经明确要写的不改。", x[0]);
         }
+        for (const [name, f] of named)
+          for (const x of s.matchAll(new RegExp(`${name}(?:恢复至?|实测|平均|约|为|达|至|是|[：:]){0,3}\\s*(\\d+(?:\\.\\d+)?)(?![\\d.]|\\s*(?:[%％年月日个台号～~-]|${UNIT}))`, "g"))) {
+            const v = Number(x[1]);
+            // 数量级对不上的（“产能1”）不是在说这个指标
+            if (v >= f.n || v < f.n / 3 || REPORTED.test(s.slice(0, x.index)) || new RegExp(`${name}[^。；]{0,6}(?<![\\d.])${x[1]!.replace(".", "\\.")}(?![\\d.])`).test(theirs)) continue;
+            say("own-below", x[1]!, p, s, `正文写出了“${x[0]}”，低于约定的 ${f.n}${f.unit}，对方的材料里没有这个数，等于替对方证明没有达标。引的是我方自己的聊天原话，也一样。`, "正文删去这个数和带出它的那句原话，只写对我方有利、又有签字记录支持的部分；这句话写进核对清单，注明出自哪份记录，提醒律师对方手里可能有完整聊天。律师已经明确要写的不改。", x[0]);
+          }
         const fail = FAIL.exec(s);
         if (fail && !/[“‘][^”’]{0,20}$/.test(s.slice(0, fail.index)) && !REPORTED.test(s.slice(Math.max(0, fail.index - 40), fail.index)) && !/的主张|不予认可/.test(s.slice(fail.index, fail.index + 24)) && !theirs.includes(fail[0]))
           say("own-fail", fail[0], p, s, `“${fail[0]}”是我方自己写出来的，对方的材料里没有这句话。律师定的是只回应、不主动承认时，这句就是主动承认。`, "正文改成客观经过：哪天到场、做了什么、当场提出下一步怎么处理、哪天完成、完成后的实测值与签字人；“没修好”这句写进核对清单，注明出自我方哪份记录。律师已经明确要承认的不改。");
