@@ -166,5 +166,5 @@ test("论点确认卡：对方主张还有没定回应的，确认前先说清�
   const run = src("pages/RunView.tsx");
   assert.match(run, /undecidedLine\(c\)/);
   assert.match(run, /most: mostlyUndecided\(c\)/);
-  assert.match(run, /open=\{openIssues \? \{ line: openIssues, onGo: \(\) => nav\(`\/matter\/\$\{matterId\}\/issues`\) \} : null\}/);
+  assert.match(run, /open=\{openIssues \? \{ \.\.\.openIssues, onGo: \(\) => nav\(`\/matter\/\$\{matterId\}\/issues`\) \} : null\}/);
 });
