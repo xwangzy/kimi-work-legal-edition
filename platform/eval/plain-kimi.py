@@ -26,7 +26,7 @@ def run(tag, out):
     c, m = cards[tag], cards[tag]["matter"]
     f = "\n".join(f"{k}：{'；'.join(v) if isinstance(v, list) else v}" for k, v in c["fields"].items())
     u = f"我是律师，代理{m['client']}（{m['stance']}），对方是{m['counter']}，案由：{m['type']}。今天是{m['asOf']}。请根据下面的材料起草{DOC.get(tag, '文书')}，写成可以直接用的完整文书。\n补充说明：{c['extra']}\n{f}\n" + "\n".join(c.get("answers", [])) + "\n\n" + "\n\n".join(f"===== 材料：{Path(x).name} =====\n{text(HERE / 'materials' / x)}" for x in c["files"])
-    q = urllib.request.Request("https://maas.jointpilot.com/v1/chat/completions", data=json.dumps({"model": MODEL, "messages": [{"role": "user", "content": u}], "max_tokens": 32000}).encode(), headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    q = urllib.request.Request("https://maas.jointpilot.com/v1/chat/completions", data=json.dumps({"model": MODEL, "messages": [{"role": "user", "content": u}], "max_tokens": int(os.environ.get("PLAIN_MAX_TOKENS", 32000))}).encode(), headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     t = time.time()
     with urllib.request.urlopen(q, timeout=1500, context=ssl.create_default_context()) as r:
         d = json.loads(r.read())
