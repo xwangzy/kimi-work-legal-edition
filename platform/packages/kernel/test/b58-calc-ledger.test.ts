@@ -499,6 +499,11 @@ test("经本机端点：违约金基数、待核日期、调减参照一次调�
     assert.equal(qc?.ok ?? qc?.issues?.length === 0, true, JSON.stringify(qc).slice(0, 800));
     assert.equal(otBack[0]!.formulas?.L3, "MAX(0,J3-K3)");
     recompute(otBack);
+    // V55：证据目录的案号、提交人写在证据行上面的，挪到表尾；别的表不动
+    const cat = await call("xlsx.render_table", { title: "证据目录-测试", sheets: [{ name: "证据目录", columns: ["证据编号", "证据名称", "证明目的"], rows: [["案号", "测劳人仲字第1号", ""], ["提交人", "甲公司", ""], ["证据一", "劳动合同", "证明双方存在劳动关系"]] }, { name: "对照", columns: ["项目", "内容"], rows: [["案号", "测劳人仲字第1号"]] }] }, 5);
+    assert.equal(cat.result?.isError, false, JSON.stringify(cat).slice(0, 600));
+    const cr = tk.kernel.db.get<{ storage_uri: string }>(`SELECT storage_uri FROM artifact_versions WHERE artifact_version_id = ?`, [cat.result.structuredContent.artifact_version_id]);
+    assert.deepEqual(readCreatedXlsx(tk.kernel.blobs.read(cr!.storage_uri))![0]!.rows.map((r) => r[0]), ["证据编号", "证据一", "案号", "提交人"]);
     const bad = await call("xlsx.render_table", { title: "x", sheets: [], computed: [{ tool: "calc.labor", params: { kind: "unlawful" } }] }, 4);
     assert.equal(bad.result?.isError, true);
   } finally {

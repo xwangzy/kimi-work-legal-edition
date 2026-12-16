@@ -75,3 +75,26 @@ test("引我方聊天原话带出没写单位的数（“产能17.5”）：照�
   assert.deepEqual(own("应结合答辩人关于“产能17.5”的回复审查。", "截图：产能17.5"), []);
   assert.deepEqual(own("调整后产能18.3，运行正常；产能10%的波动属正常；产能17日恢复。"), []);
 });
+
+test("第 27 轮查出的五处：词写重、先认没付又说在付、自己写我方举证、开庭前就到期的“未到期”、证明目的写成“是否”", () => {
+  const f = "劳动仲裁答辩书.docx";
+  assert.deepEqual(keys([doc(f, "申请人任任视觉算法组高级算法工程师。")]), ["dup-word"]);
+  assert.deepEqual(keys([doc(f, "申请人担任任何职务均须遵守制度；前任任职期间另计；逐一一一核对。")]), []);
+
+  assert.deepEqual(keys([doc(f, "竞业限制补偿尚未支付属实。", "双方协议继续履行，答辩人依约按月支付补偿。")]), ["unpaid-vs-paying"]);
+  assert.deepEqual(keys([doc(f, "竞业限制补偿尚未支付属实。", "自11月起，答辩人将按约定支付。")]), []);
+  assert.deepEqual(keys([doc(f, "加班工资答辩人按月支付，有台账为证。")]), []);
+
+  assert.deepEqual(keys([doc(f, "答辩人就减少劳动报酬所依据的考勤及绩效考核事实承担相应举证责任。")]), ["own-burden"]);
+  assert.deepEqual(keys([doc(f, "申请人就加班事实承担举证责任。", "答辩人对委托过程不清楚，原告应就委托、检测过程承担举证责任。", "答辩人对考勤事实负有举证责任，现已提交考勤记录（证据七）。")]), []);
+
+  const list = (t: string) => sheet("提交前核对清单.xlsx", ["1", "开庭：2026年12月3日 9:30"], ["2", t]);
+  const body = doc(f, "10月补偿依约应于2026年11月15日前支付，截至2026年11月9日尚未届支付期。");
+  assert.deepEqual(keys([body, list("核对考勤")]), ["due-before-hearing"]);
+  assert.deepEqual(keys([body, list("10月补偿在开庭前已到期，到期即付")]), []);
+  assert.deepEqual(keys([doc(f, "该笔补偿应于2026年12月15日前支付，尚未届支付期。"), list("核对考勤")]), []);
+
+  const a = doc(f, "驳回全部仲裁请求。");
+  assert.deepEqual(keys([a, sheet("证据目录.xlsx", ["15", "微信记录", "证明安排在家准备演示的内容及其是否包含上传的同意。"])]), ["catalog-purpose-open"]);
+  assert.deepEqual(keys([a, sheet("证据目录.xlsx", ["15", "微信记录", "证明部门负责人仅安排在家准备演示。"])]), []);
+});

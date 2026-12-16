@@ -440,13 +440,17 @@ export function xlsxRenderTable(ctx: InvokeCtx, p: { title: string; sheets: { na
     if (cols.length === 0 || cols.length > MAX_COLS) throw new DomainError("validation", `第 ${si + 1} 个表的列数须为 1–${MAX_COLS}`, 422);
     const rows = Array.isArray(sh.rows) ? sh.rows : [];
     if (rows.length > MAX_ROWS) throw new DomainError("validation", `第 ${si + 1} 个表超过 ${MAX_ROWS} 行，请分表`, 422);
-    const body = rows.map((r, ri) =>
+    const cells0 = rows.map((r, ri) =>
       (Array.isArray(r) ? r : []).slice(0, cols.length).map((c, ci): string | number | null => {
         const n = normalizeCell(c);
         if (n.lost) lost.push(`第 ${si + 1} 个表第 ${ri + 1} 行“${cols[ci] ?? `第 ${ci + 1} 列`}”`);
         return n.value;
       }),
     );
+    // 证据目录的“案号”“提交人”写在证据行上面的，挪到表尾（目录的落款位置）：夹在表头和证据一之间，打印出来像两条证据
+    const isInfo = (r: (string | number | null)[]): boolean => /^(?:案号|案由|提交人|提交日期|当事人)$/.test(String(r[0] ?? "").trim()) && r.slice(2).every((c) => c === null || c === "");
+    const lead = /证据(?:目录|清单)/.test(`${p.title} ${sh.name}`) ? cells0.findIndex((r) => !isInfo(r)) : 0;
+    const body = lead > 0 ? [...cells0.slice(lead), ...cells0.slice(0, lead)] : cells0;
     // 表名去重（文档工程审查 E-03：同名工作表 Excel 打开要修复）
     const base = String(sh.name || `表${si + 1}`).replace(/[\\/?*[\]:]/g, "").slice(0, 31) || `表${si + 1}`;
     let name = base;

@@ -7,7 +7,9 @@
  * - 答辩期口径：仲裁答辩的十日按“自然日”算；
  * - 解除通知：全文没写通知何时发、援引了什么，改用另一版制度作依据又没提醒律师；
  * - 证据编号：交了证据目录，正文一处编号都没有；
- * - 自证其短：证据目录里列了只有管理层审议、没有民主程序的材料。
+ * - 自证其短：证据目录里列了只有管理层审议、没有民主程序的材料；
+ * - 第 27 轮又查出的：同一个词连写两遍；先说款还没付、又说按月在付；替对方写出我方的举证责任；拿“还没到期”抗辩，可开庭前就到期了；
+ *   证据目录的证明目的写成待查的“是否”。
  *
  * 纯函数。能由文字直接判定的列为必改，要看上下文的交复核人判断。
  */
@@ -35,6 +37,14 @@ const STANDARD = /高度可能|真伪不明|证明标准|确信/;
 const ON_THEIRS = /(?:对方|原告|被告|申请人|被答辩人|被上诉人|上诉人)[^。；]{0,6}证据|质证|真实性|合法性|关联性|证明目的[^。；]{0,8}(?:不|异议)|不能证明|三性/;
 const CLOSING_GLUED = /[。；]\s*此致\s*$/;
 const CAL_DAYS = /(?:十|10)\s*(?:个)?(?:日|天)?[^。；，]{0,6}(?:自然日|日历日|日历天)|(?:自然日|日历日)[^。；，]{0,6}(?:十|10)\s*(?:日|天)/;
+/** 同一个词连写两遍（“申请人任任视觉算法组”“答辩人答辩人”）。 */
+const DUP = /([一-龥]{2,6})\1|任任(?!何|意|务|职|期|命)/;
+const UNPAID = /(?:尚未|未曾|没有|未)(?:实际)?(?:支付|给付|发放)(?:的事实)?(?:一节)?属实|(?:认可|承认)[^。；]{0,20}(?:尚未|未)(?:支付|给付|发放)/;
+const PAYS = /答辩人(?:已|一直|均)?(?:依约|按约|按月|如约|依法)[^。；不未]{0,6}(?:支付|给付|发放)/;
+const OWN_BURDEN = /^(?:答辩人|被申请人|被告|我方)(?:就|对|对于)(?:(?!原告|申请人|对方|被答辩人|上诉人)[^。；]){2,50}(?:应当?|依法)?(?:承担|负有|负)(?:相应|主要)?(?:的)?举证(?:证明)?(?:的)?责任/;
+const PROVED = /已经?(?:举证|提交|提供|完成)/;
+const ymd = (m: RegExpMatchArray | null): string | null => (m ? `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}` : null);
+const DAY = "(20\\d{2})[年.\\-/](\\d{1,2})[月.\\-/](\\d{1,2})";
 const VERSION = /(20\d{2})\s*(?:年)?\s*版?[》）)]?[^。；]{0,3}(?:员工手册)|员工手册》?\s*[（(]?\s*(20\d{2})/g;
 const versionsIn = (t: string): string[] => [...new Set([...t.matchAll(VERSION)].map((m) => m[1] ?? m[2]!))];
 
@@ -55,6 +65,11 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       if (CLOSING_GLUED.test(p.text))
         push("closing-glued", d, { where: p.where, text: p.text.slice(-60) }, "“此致”和前一段并成了一段：补内容时写进了落款那一行。", "“此致”单独成段、顶格或缩进与原来一致；前面补的内容是一项证据的，加进证据目录的表里（编号、名称、证明目的各填各的列），不留在表外。", false, "此致");
     }
+    const dup = (d.paragraphs ?? []).find((p) => DUP.test(p.text));
+    if (dup) {
+      const w = DUP.exec(dup.text)![0];
+      push("dup-word", d, dup, `“${w}”写重了。`, `删掉多写的一遍，读一下整句通不通。`, false, w);
+    }
     // 文书自带的证据目录是表，补的一项却是表外一段：不论这一节的标题有没有写“目录”
     const inTable = (d.rows ?? []).filter((r) => r.cells.some((c) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})$/.test(String(c ?? "").trim())));
     const loose = inTable.length >= 2 ? (d.paragraphs ?? []).find((p) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})\s*[：:]/.test(p.text.trim()) && !/目录/.test(p.where) && !ON_THEIRS.test(`${p.where}；${p.text}`)) : undefined;
@@ -74,6 +89,29 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
         if (claim && !out.some((x) => x.key === `they-admit|${d.filename}`))
           push("they-admit", d, { where: p.where, text: s }, `这一句写的是对方认可，可这件事本来就是对方的主张（“${claim.slice(0, 40)}”）：多半是把主语写反了，应当是我方认可。`, "照律师对这一项定的回应写清是谁认可：我方认可的，主语写我方；律师没有定认可的，改成按律师定的回应写。", true, s.slice(0, 24));
       }
+    // 同一件事先认没付、又说在付
+    const unpaid = ps.find((p) => UNPAID.test(p.text));
+    const pays = unpaid && ps.find((p) => PAYS.test(p.text));
+    if (unpaid && pays) push("unpaid-vs-paying", d, pays, `前面写了“${(UNPAID.exec(unpaid.text) ?? [""])[0]}”，这里又写“${(PAYS.exec(pays.text) ?? [""])[0]}”：两句说的是同一笔钱的，对方会直接指为陈述不实。`, "说的是同一笔钱的：只照材料写已付到哪一期、哪一期没付；表示今后会付的，写成“自某期起将按约定支付”。说的是两笔不同的钱，写清各是哪一笔。", true, (PAYS.exec(pays.text) ?? [""])[0]);
+    for (const p of ps) {
+      const s = sentences(p.text).find((x) => OWN_BURDEN.test(x.replace(/^依照[^，]*，/, "")) && !PROVED.test(x));
+      if (!s) continue;
+      push("own-burden", d, { where: p.where, text: s }, "答辩书自己写明这件事由我方举证：等于替对方把举证负担摆上桌。", "删掉这句。证据已经有的，改成我方已举证证明了什么、见哪份证据；证据还没拿到的，写进核对清单，写明最晚哪天要拿到。", true, s.slice(0, 24));
+      break;
+    }
+    // “还没到期”的抗辩：开庭前就到期的，到庭上就不成立了
+    const hearing = list && cellsOf(list).filter((c) => /开庭/.test(c.text)).map((c) => ymd(new RegExp(`开庭[^。；]{0,12}?${DAY}|${DAY}[^。；]{0,12}?开庭`).exec(c.text)?.filter((x) => x !== undefined) as RegExpMatchArray | null)).filter((x): x is string => !!x).sort().at(-1);
+    if (hearing)
+      for (const p of ps) {
+        const s = /(?:尚未|未)(?:届|到)(?:履行|支付|付款)?期|未届期/.test(p.text) ? ymd(new RegExp(`${DAY}日?前(?:支付|给付|付清|发放)`).exec(p.text)) : null;
+        const told = s && cellsOf(list).some((c) => /开庭|庭审/.test(c.text) && /到期|届期|届满|届支付期|失效/.test(c.text) && /补偿|款/.test(c.text));
+        if (!s || s >= hearing || told) continue;
+        push("due-before-hearing", d, p, `拿“还没到支付期”作抗辩，可这笔钱 ${s} 到期，${hearing} 才开庭：到庭上这个理由就不成立了，核对清单没有提醒。`, "正文可以保留到提交日为止的说法；核对清单加一条：这笔钱哪天到期、到期前付不付、付了怎么在庭上说明、不付的后果。", true);
+        break;
+      }
+    // 证明目的写成待查事项
+    const open = catalog?.rows?.find((r) => r.cells.some((c) => /^证明[^。；]*(?:及其|以及|及)?是否/.test(String(c ?? "").trim())));
+    if (catalog && open) push("catalog-purpose-open", catalog, { where: open.where, text: open.cells.map((c) => String(c ?? "")).join("；") }, "证明目的里写着“是否……”：这是我方还没查清的事，不是这份证据要证明的事。", "证明目的只写这份证据能证明的事实；还没查清的、材料还没看到的，写进核对清单。这份证据内容还没见过的，不列进目录。", false);
     // 交了证据目录，正文却一处编号都没有
     if (catalog && (catalog.rows ?? []).length >= 4 && ps.length >= 8 && !/证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?!日)|目录第\s*[\d一二三四五六七八九十]+\s*项/.test(all))
       push("evidence-uncited", d, { where: ps[0]!.where, text: d.filename }, `另交了《${catalog.filename.slice(0, 40)}》，正文却没有一处写证据编号：仲裁员、法官要自己去对哪句话由哪份证据证明。`, "按证据目录的编号，在正文每处关键事实后面注（证据 N）；目录里有、正文用不上的不硬注。编号以目录为准，不另起一套。", true);
