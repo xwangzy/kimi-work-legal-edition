@@ -26,6 +26,8 @@ export interface Desk {
   locked: boolean;
   docs: readonly CaseDoc[];
   members: readonly CaseMember[] | null;
+  /** 诉讼、仲裁事项；审合同、尽调这类事项没有争点时不催着列对方主张 */
+  dispute: boolean;
   busy: boolean;
   /** 做一件事并换上返回的数据；成功返回结果，失败显示原因并返回 null */
   run: <T extends AnalysisView>(f: () => Promise<T>, done?: (r: T) => string | null) => Promise<T | null>;
@@ -42,6 +44,7 @@ export function AnalysisDesk(p: {
   tab: DeskTab;
   docs: readonly CaseDoc[];
   members: readonly CaseMember[] | null;
+  dispute: boolean;
   /** 结案、只看、已移出：只能看 */
   locked: boolean;
   /** 示例事项：事实照常可确认，其余只看 */
@@ -152,6 +155,7 @@ export function AnalysisDesk(p: {
     locked,
     docs: p.docs,
     members: p.members,
+    dispute: p.dispute,
     busy: busy || job !== null,
     run,
     arrange: () => long("arrange", () => analysis.arrange(matterId), (r) => `AI 整理完了：${r.arranged.elements + r.arranged.added} 条要件、${r.arranged.facts} 条事实的对方态度。都标着“AI 列的”，你定过的没有动。`),

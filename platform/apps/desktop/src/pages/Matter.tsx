@@ -27,7 +27,7 @@ import { BatchDocs } from "../components/BatchDocs.tsx";
 import { isDeskTab, type DeskTab } from "../lib/analysis-page.ts";
 import { decideMatterTab, matterTabOf, matterTabPath, type MatterTab } from "../lib/matter-tab.ts";
 import { peekMatterFocus } from "../lib/search.ts";
-import { sampleBannerText } from "../lib/scenarios.ts";
+import { matterLine, sampleBannerText } from "../lib/scenarios.ts";
 import { MatterBoard } from "./Boards.tsx";
 import { MatterDeliverables } from "./Deliverables.tsx";
 import { ResearchJobs } from "../components/ResearchJobs.tsx";
@@ -886,7 +886,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
             <MatterDeliverables matterId={matterId} />
           </>
         )}
-        {isDeskTab(tab) && <AnalysisDesk matterId={matterId} tab={tab} docs={docs} members={members?.members ?? null} locked={locked} sample={!!matter.is_sample} sub={wanted === tab ? (sub ?? null) : null} onTab={setTab} onSub={setSub} onOpenDoc={openPreview} onBasis={() => setBasisOpen(true)} />}
+        {isDeskTab(tab) && <AnalysisDesk matterId={matterId} tab={tab} dispute={(matterLine(matter) ?? "litigation") === "litigation"} docs={docs} members={members?.members ?? null} locked={locked} sample={!!matter.is_sample} sub={wanted === tab ? (sub ?? null) : null} onTab={setTab} onSub={setSub} onOpenDoc={openPreview} onBasis={() => setBasisOpen(true)} />}
         {tab === "deadlines" && <DeadlinesPanel matterId={matterId} docs={docs} locked={locked || !!matter.is_sample} sub={wanted === "deadlines" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} />}
         {tab === "batch" && <BatchDocs matterId={matterId} matterTitle={matter.title} sharedNote={sharedMaterialNote(teamShared)} docs={docs} locked={locked || !!matter.is_sample} sub={wanted === "batch" ? (sub ?? null) : null} onSub={setSub} onOpenDoc={openPreview} onBasis={() => setBasisOpen(true)} onImported={reload} />}
         {tab === "parties" && <PartiesPanel matterId={matterId} onChanged={reload} readOnly={locked} />}

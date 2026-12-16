@@ -117,7 +117,10 @@ export function triageText(filename: string, head: string, chars: number, pages:
   // 判决书：案号带“终”、或写明终审的是终审判决
   if (kind === "judgment_first" && /[(（〔]\d{4}[)）〕][^\s]{0,12}终\d+号|本判决为终审判决/.test(`${lines.join("\n")}\n${head}`)) kind = "judgment_final";
   const isContract = kind === "contract" || kind === "supplement";
-  const contract_type = isContract ? (CONTRACT_TYPES.find(([, re]) => re.test(title))?.[0] ?? null) : null;
+  // 先只看写着“合同、协议”的那几行：“甲方（采购方）：某某零售公司”这种当事人行会把技术服务合同认成买卖
+  const typeOf = (text: string): string | null => CONTRACT_TYPES.find(([, re]) => re.test(text))?.[0] ?? null;
+  const rest = title.split("\n").filter((l) => !/^[甲乙丙丁]方|^(?:委托|受托|采购|供应|买|卖|出租|承租|服务)(?:方|人)/.test(l));
+  const contract_type = isContract ? (typeOf(rest.filter((l) => /合同|协议|契约/.test(l)).join("\n")) ?? typeOf(rest.join("\n"))) : null;
   return { kind, label: MATERIAL_KIND_LABELS[kind], contract_type, chars, pages, size: chars < 3_000 ? "short" : chars < 20_000 ? "medium" : "long" };
 }
 

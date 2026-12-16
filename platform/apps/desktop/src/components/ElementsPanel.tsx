@@ -9,6 +9,7 @@ import { casework } from "../api-casework.ts";
 import { BURDEN_LABEL, byFocus, elementCount, elementTone, issueTag, packNote, sortIssues, STATE_HINT } from "../lib/analysis-page.ts";
 import { CHOICE_TEXT } from "../lib/issues-page.ts";
 import type { Desk } from "./AnalysisDesk.tsx";
+import { NoIssuesYet } from "./NoIssuesYet.tsx";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { Modal } from "./Modal.tsx";
 import { Select } from "./Select.tsx";
@@ -30,14 +31,7 @@ export function ElementsPanel({ desk, sub }: { desk: Desk; sub: string | null })
 
   if (issues.length === 0)
     return (
-      <div className="cw-empty an-empty">
-        <p>{locked ? "还没有争点。" : "还没有争点。先在“争点”里列出双方的主张，再回来看每一项要证明什么。"}</p>
-        {!locked && (
-          <button type="button" className="btn-primary" onClick={() => desk.go("issues")}>
-            去列争点
-          </button>
-        )}
-      </div>
+      <NoIssuesYet desk={desk} next="再回来看每一项要证明什么。" />
     );
 
   const seed = (employerIsUs?: boolean): void => {

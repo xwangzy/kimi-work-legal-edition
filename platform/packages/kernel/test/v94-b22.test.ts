@@ -225,6 +225,9 @@ test("材料初判：文书类型、合同类型、篇幅；证据里提到“�
   assert.deepEqual([t("采购合同.docx", "采购合同\n甲方：").kind, t("采购合同.docx", "").contract_type], ["contract", "买卖"]);
   assert.equal(t("补充协议（二）.docx", "").kind, "supplement");
   assert.equal(t("股权转让协议.docx", "").contract_type, "股权转让");
+  // V55 走查：当事人行里的“采购方”不决定合同类型
+  assert.equal(t("技术服务合同.docx", "技术服务合同\n甲方（采购方）：云岚零售有限公司\n乙方：青禾科技有限公司").contract_type, "服务 / 技术服务");
+  assert.equal(t("协议.docx", "协议\n设备购销\n甲方：云岚公司").contract_type, "买卖");
   assert.equal(t("增资协议.docx", "").contract_type, "投资协议（增资 / 股权收购）");
   assert.equal(t("材料1.pdf", "民事起诉状\n原告：").kind, "complaint");
   assert.equal(t("材料2.pdf", "上海市某区人民法院\n民事判决书\n（2025）沪0101民初123号").kind, "judgment_first");

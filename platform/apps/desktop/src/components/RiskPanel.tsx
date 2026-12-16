@@ -8,6 +8,7 @@ import { analysis, type DeskIssue, type RiskLevel, type RiskRow } from "../api-a
 import { issueTag, RISK_LEVELS, RISK_TONE, sortIssues } from "../lib/analysis-page.ts";
 import { fmtWhen } from "../lib/labels.ts";
 import type { Desk } from "./AnalysisDesk.tsx";
+import { NoIssuesYet } from "./NoIssuesYet.tsx";
 
 export function RiskPanel({ desk }: { desk: Desk }) {
   const { view, locked, busy } = desk;
@@ -15,14 +16,7 @@ export function RiskPanel({ desk }: { desk: Desk }) {
   const issues = sortIssues(view.issues);
   if (issues.length === 0)
     return (
-      <div className="cw-empty an-empty">
-        <p>{locked ? "还没有争点。" : "还没有争点。先在“争点”里列出双方的主张，再逐项写判断。"}</p>
-        {!locked && (
-          <button type="button" className="btn-primary" onClick={() => desk.go("issues")}>
-            去列争点
-          </button>
-        )}
-      </div>
+      <NoIssuesYet desk={desk} next="再逐项写判断。" />
     );
   const lack = aiStopped(view.ai_block) ? "现在不能用 AI" : view.elements.length === 0 ? "先在“要件与证明”里列出要件" : null;
   const of = (i: DeskIssue): RiskRow | undefined => view.risks.find((r) => r.issue_id === i.issue_id);

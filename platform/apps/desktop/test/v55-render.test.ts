@@ -1,7 +1,7 @@
 /**
  * 真内核 + 真浏览器的界面用例：把当前源码打成正式包，在无头浏览器里打开，经 window.zrKernel 接到测试内核（与安装包同一条通道），
  * 走首页 → 成果 → 修改 → 签发 → 导出。看的是律师屏幕上的字和点了之后去哪，不比对源码写法。
- * 找不到 Playwright 或浏览器时跳过并写明原因；CI 与本机装好后必跑。人名、公司名全部虚构。
+ * 找不到 Playwright 或浏览器时跳过并写明原因（现在的 CI 没有装，等于只在装了浏览器的电脑上跑）。人名、公司名全部虚构。
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -159,6 +159,15 @@ test("首页 → 稿子 → 签发 → 导出：律师看到的字与点了之�
     await open(`/signoff/${A}`);
     await page.getByRole("button", { name: "打开最新的一版" }).click();
     await page.waitForURL(new RegExp(`#/signoff/${B}`));
+  });
+
+  await t.test("审合同事项：风险页不催着列对方主张；诉讼事项照常给“去列争点”", async () => {
+    const C = await newMatter(k, { title: "会员平台服务合同审查（虚构）", stance: "委托方" });
+    await open(`/matter/${C}/risk`);
+    await seen(/适合诉讼和仲裁/);
+    await open(`/matter/${M}/risk`);
+    await seen(/先在“争点”里列出双方的主张/);
+    await seen("去列争点");
   });
 
   await t.test("地址里的页签不认识时回到材料页，不停在上一页", async () => {
