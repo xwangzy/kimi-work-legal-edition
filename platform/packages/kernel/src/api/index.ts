@@ -20,7 +20,7 @@ import { calcDeadline } from "../tools/tools/deadline.ts";
 import { localToday } from "../services/local-date.ts";
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from "node:crypto";
 import { errFields, slog } from "@zr-legal/safe-log";
-import { readFileSync, lstatSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, lstatSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { writeExportFile } from "../services/export-file.ts";
 import { createNewDeviceConfirmApi } from "../services/new-device-confirm.ts";
@@ -7877,6 +7877,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     }
     // V55 G0⑤：持有律所根的这台电脑上，恢复份额没有分发完（或恢复过电脑、还没接回托管公钥）之前不建团队事项
     if (deps.escrow?.gate && deps.controlPlane && !escrowSettled(db, id.tenantId, keyctx.keysDir)) throw escrowNotSettled();
+    // 同事的电脑：开通律所的那台报过“还没交给保管人”的，这里也不建
+    if (deps.escrow?.gate && deps.firmGov && governanceBody(db, id.tenantId)?.escrow_custody === "pending" && !existsSync(join(keyctx.keysDir, "firm-root.json"))) throw escrowNotSettled(false);
     if (dataLevelOf(level.confidentiality ?? "normal", level.consent_status ?? null) === "L3b") {
       throw teamFault("team_scope_unavailable", "客户要求不上云的事项不能设为团队共享：同事之间同步要经中软转送加密内容，与客户的要求不符", 409, { reason: "client_no_cloud" });
     }

@@ -141,6 +141,8 @@ export interface FirmGovernanceBody {
   knowledge_approvers?: KnowledgeApprover[];
   /** 旧版控制面没有这一项，或没有某个键：这个开关从没打开过。 */
   firm_switches?: Partial<Record<FirmSwitchKey, FirmSwitch>>;
+  /** 开通律所的那台电脑报来：恢复份额还没有交给保管人，本所任何电脑都不建团队事项。没有这一项 = 交好了，或还没有报过。 */
+  escrow_custody?: "pending";
   /** 关了外部检索的事项（匿名编号）。旧版控制面没有这一项：没有关过。 */
   search_blocked?: string[];
   /** 旧版控制面没有这两项：没有隔离的事项、没有放宽过。 */

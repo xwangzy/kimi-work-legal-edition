@@ -54,6 +54,14 @@ export function noteTrustReports(db: KernelDb, tenantId: string): void {
   }
 }
 
+/** 开通律所的电脑：恢复份额交好没有，变了才报一次（同事的电脑凭治理文件里的这一项决定能不能建团队事项）。 */
+export function noteEscrowCustody(db: KernelDb, tenantId: string, settled: boolean): void {
+  const state = settled ? "settled" : "pending";
+  const last = db.get<{ body_json: string }>(`SELECT body_json FROM cp_outbox WHERE tenant_id = ? AND kind = 'escrow_use' AND dedupe_key LIKE 'custody:%' ORDER BY created_at DESC, rowid DESC LIMIT 1`, [tenantId]);
+  if (last && (JSON.parse(last.body_json) as { state?: string }).state === state) return;
+  enqueueOutbox(db, tenantId, { kind: "escrow_use", ref: `custody:${state}:${Date.now()}`, path: "/v1/escrow-custody", body: { state } });
+}
+
 /**
  * 被移出的这一份副本是不是封存着：有风控负责人的团队，移出之后这台电脑上的副本只是打不开，不清除；风控允许之后才清。
  * 移出是负责人一个人能做的日常操作，不能让它顺带成为抹掉同事那份证据的办法。没有风控负责人的所没有人能允许，照旧报到中软之后清除。

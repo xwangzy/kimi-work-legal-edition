@@ -103,6 +103,8 @@ export const AUDIT_ACTION_TEXT: Readonly<Record<string, string>> = {
   "matter.confirm_reject": "不同意删除事项 / 解除保全",
   "matter.confirm_withdraw": "撤回删除事项 / 解除保全的申请",
   "matter.escrow_used": "用恢复份额打开了事项",
+  "firm.escrow_settled": "恢复份额已交给保管人",
+  "firm.escrow_pending": "恢复份额还没有交给保管人",
   "matter.late_events": "后登记的电脑之前写的成员改动生效",
   "device.directory_conflict": "报告设备目录对不上",
   "matter.erase_allow": "允许清除被移出成员电脑上的 AI 工作文件",

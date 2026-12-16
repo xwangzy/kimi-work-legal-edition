@@ -36,6 +36,7 @@ V55 起（均为设备签名；`/v1/meta` 的 features 有对应能力才调）�
 /v1/join-requests/{id}/check     /v1/devices/{id}/receipt        /v1/firm-records/{office|labels}
 /v1/audit/heads                  /v1/member-removals             /v1/anon-matters/{id}/ai-block
 /v1/escrow-uses
+/v1/escrow-custody
 /v1/late-events                  /v1/directory-conflicts         /v1/firm-records/device-counts
 /v1/device/key-wipe[/done]       /v1/usage/refunds               /v1/anon-matters/{id}/search-block
 ```

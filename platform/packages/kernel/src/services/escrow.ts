@@ -524,5 +524,5 @@ export class EscrowService {
 }
 
 /** 分发没做完时新建团队事项的拒绝。 */
-export const escrowNotSettled = (): DomainError =>
-  new DomainError(FaultCode.escrowNotReady, "还不能建团队事项：本所的恢复份额还没有分发给保管人。请先用“恢复份额工具”把 5 份分发出去（约 20 分钟，至少两人在场）；个人事项不受影响", 409, { reason: "escrow_not_distributed" });
+export const escrowNotSettled = (here = true): DomainError =>
+  new DomainError(FaultCode.escrowNotReady, `还不能建团队事项：本所的恢复份额还没有分发给保管人。${here ? "请先用“恢复份额工具”把 5 份分发出去（约 20 分钟，至少两人在场）" : "请找本所管理员，在开通律所的那台电脑上分发"}；个人事项不受影响`, 409, { reason: "escrow_not_distributed" });

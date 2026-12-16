@@ -110,6 +110,8 @@ export interface GovernanceState {
   /** 上一次提醒“没有风控”的时刻（按事项）。 */
   missing_noticed: Record<string, string>;
   escrow_uses: (EscrowUse & { uid: string; device_id: string; received_at: string })[];
+  /** 恢复份额交给保管人没有（开通律所的电脑报来）。没有 = 没报过，不拦。 */
+  escrow_custody?: { state: "pending" | "settled"; at: string; device_id: string };
   relay_ops: RelayOpRequest[];
   /** V55 第 8 项与 04 §6.2。 */
   switches: Partial<Record<FirmSwitchKey, FirmSwitch>>;
@@ -1004,6 +1006,7 @@ export function createGovernance(d: GovernanceDeps) {
       ...(g.isolations.length ? { isolations: g.isolations } : {}),
       ...(g.single_confirm.length ? { single_confirm: g.single_confirm } : {}),
       ...(g.erase_removed.length ? { erase_removed: g.erase_removed } : {}),
+      ...(team && g.escrow_custody?.state === "pending" ? { escrow_custody: "pending" as const } : {}),
       ...(Object.keys(g.search_block).length ? { search_blocked: Object.keys(g.search_block).sort() } : {}),
     };
   };

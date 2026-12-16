@@ -2363,6 +2363,20 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       send(res, 200, { ok: true, ...(u.duplicate ? { duplicate: true } : {}) });
       return true;
     }
+    // 恢复份额交给保管人没有：开通律所的电脑报来，没交好之前本所的电脑都不建团队事项
+    if (method === "POST" && p === "/v1/escrow-custody") {
+      requireDeviceMemberActive(t, dev);
+      requireRevoker(t, dev);
+      const state = parseJson(raw)?.state;
+      if (state !== "pending" && state !== "settled") throw new CpError(400, "record_invalid", "state 只能是 pending 或 settled");
+      const g = gov.edit(t);
+      if (g.escrow_custody?.state !== state) {
+        g.escrow_custody = { state, at: new Date(now()).toISOString(), device_id: dev.cert.deviceId };
+        audit({ tid: t.tid, actor: { kind: "device", id: dev.cert.deviceId }, action: state === "settled" ? "firm.escrow_settled" : "firm.escrow_pending", target: t.tid, result: "ok" });
+      }
+      send(res, 200, { ok: true });
+      return true;
+    }
     // 本机计数（每台电脑每天一次）：只有三个数，不含事项编号与名称
     if (method === "POST" && p === "/v1/firm-records/device-counts") {
       requireDeviceMemberActive(t, dev);

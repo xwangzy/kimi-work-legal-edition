@@ -103,7 +103,7 @@ const PATHS: readonly RegExp[] = [
   // V55 恢复第 8 项：没进目录的电脑写的成员改动后来生效了；两台电脑收到的设备目录不一样（只有编号、时刻、版本与摘要）
   /^\/v1\/late-events$/,
   /^\/v1\/directory-conflicts$/,
-  /^\/v1\/escrow-uses$/,
+  /^\/v1\/escrow-(?:uses|custody)$/,
   /^\/v1\/audit\/heads$/,
   /^\/v1\/firm-records\/(?:office|labels|device-counts)$/,
   // V55 恢复第 8 项：停用后删除本机团队事项密钥（取指令、回执）；系统失败的用量返还（只有请求编号与原因）；按事项关外部检索（匿名编号与一个开关）

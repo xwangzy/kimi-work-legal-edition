@@ -76,10 +76,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { ReviewNotices } from "./services/review-notices.ts";
 import { readRosterCache } from "./services/team-roster.ts";
 import { BUNDLED } from "./build-flags.ts";
-import { EscrowService } from "./services/escrow.ts";
+import { EscrowService, escrowSettled } from "./services/escrow.ts";
 import { createEscrowApi, rewrapForEscrow } from "./services/escrow-api.ts";
 import { confirmationAt, enqueueOutbox, FirmGovernanceService, governanceBody, outboxState, riskMembers } from "./services/firm-governance.ts";
-import { noteDailyCounts, noteTrustReports, queueRefund, removedCopySealed, runKeyWipe } from "./services/firm-duties.ts";
+import { noteDailyCounts, noteEscrowCustody, noteTrustReports, queueRefund, removedCopySealed, runKeyWipe } from "./services/firm-duties.ts";
 import { enqueueRemovals, everOwnersOf, ownersOf, relayRemovalOf, removalEventsOf, secondPersonNeeded } from "./services/firm-governance-api.ts";
 import { wrappableDevices } from "./device-directory.ts";
 import { gateRuntimePath, KernelGate } from "./egress/kernel-gate.ts";
@@ -987,6 +987,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       if (!governanceBody(db, identity.tenantId)?.team) return;
       noteDailyCounts(db, identity.tenantId, identity.userId);
       noteTrustReports(db, identity.tenantId);
+      if (escrowStrict && existsSync(join(keysDir, "firm-root.json"))) noteEscrowCustody(db, identity.tenantId, escrowSettled(db, identity.tenantId, keysDir));
     },
     onChanged: (body) => {
       // 关闭使用统计：不再采集，待发的也清掉
