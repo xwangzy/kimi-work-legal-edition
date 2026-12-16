@@ -127,6 +127,8 @@ test("“不知情”的建议：主张里有我方或双方的，一律不给",
   const { involvesUs } = await import("../src/services/issues.ts");
   for (const t of ["原被告系多年朋友", "原告于2025年1月9日要求被告限期办理登记，被告没有回复", "双方签订合同", "申请人向被申请人交付资料", "青禾公司签收了设备"]) assert.equal(involvesUs(t, "被告", "青禾公司"), true, t);
   for (const t of ["原告因此停产五天", "申请人多次前往信访部门反映", "被告人李某已被判刑"]) assert.equal(involvesUs(t, "被申请人", null), false, t);
+  assert.equal(involvesUs("申请人的直属主管曾口头告知其考核等级", "被申请人", null, "labor"), true);
+  assert.equal(involvesUs("申请人离职后没有找到新工作", "被申请人", null, "labor"), false);
   assert.equal(involvesUs("原告没有付款", "原告", null), true);
   assert.equal(involvesUs("被申请人停工", "申请人", null), false);
 });
