@@ -38,7 +38,7 @@
 .cw-no { flex: none; min-width: 1.6em; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.6; }
 .cw-procedural .cw-no:empty, .cw-ours .cw-no:empty, .cw-court .cw-no:empty { display: none; }
 .cw-body { flex: 1 1 auto; min-width: 0; }
-.cw-text { line-height: 1.6; overflow-wrap: anywhere; }
+.cw-text { line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 .cw-text .pill { margin-left: var(--sp-2); vertical-align: 1px; }
 .cw-item.done .cw-text { color: var(--text-label); }
 .cw-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-3); font-size: var(--fs-caption); color: var(--text-secondary); line-height: 1.7; overflow-wrap: anywhere; }
@@ -57,6 +57,7 @@
 .cw-evidence > .btn-link { justify-self: start; }
 .cw-ev-label { display: inline-block; margin-right: var(--sp-2); color: var(--text-secondary); }
 .cw-quote { display: block; font-size: var(--fs-caption); line-height: 1.7; color: var(--text-label); overflow-wrap: anywhere; }
+.cw-quote.clamp-2 { display: -webkit-box; }
 
 .cw-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); margin: var(--sp-3) 0; padding: var(--sp-3); border: 1px solid var(--border-default); border-radius: var(--r-sm); background: var(--bg-surface); }
 .cw-form input, .cw-form textarea { scroll-margin-block: 140px; }

@@ -150,7 +150,7 @@
 .doc-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: var(--text-secondary); font-size: var(--fs-meta); }
 .doc-card-head b { color: var(--text-primary); font-weight: var(--fw-strong); }
 .doc-card-head time { margin-left: auto; }
-.doc-card-text { margin: 2px 0 0; }
+.doc-card-text { margin: 2px 0 0; white-space: pre-line; }
 .doc-card-text b { font-weight: var(--fw-strong); }
 .doc-card-quote { margin: 2px 0 0; padding-left: var(--sp-2); border-left: 2px solid var(--border-default); color: var(--text-secondary); }
 .doc-card-sub { margin: 2px 0 0; color: var(--text-secondary); font-size: var(--fs-meta); line-height: 1.6; }

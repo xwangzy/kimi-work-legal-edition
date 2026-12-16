@@ -6,6 +6,22 @@ import { casework, type MatterRecordView } from "../api-casework.ts";
 import { fmtWhen } from "../lib/labels.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 
+/** 法条原文常有几百字：先露两行，点开看全。 */
+function Quote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 90;
+  return (
+    <>
+      <q className={`cw-quote${long && !open ? " clamp-2" : ""}`}>{text}</q>
+      {long && (
+        <button type="button" className="btn-link btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "收起" : "看全文"}
+        </button>
+      )}
+    </>
+  );
+}
+
 export function MatterRecord({ matterId, locked }: { matterId: string; locked: boolean }) {
   const [view, setView] = useState<MatterRecordView | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -68,7 +84,7 @@ export function MatterRecord({ matterId, locked }: { matterId: string; locked: b
             <div className="cw-line">
               <div className="cw-body">
                 <p className="cw-text">{r.name}</p>
-                {r.quote && <q className="cw-quote">{r.quote}</q>}
+                {r.quote && <Quote text={r.quote} />}
                 <p className="cw-sub">
                   依据{r.source ? ` · ${r.source}` : ""} · {r.author_name ?? "同事"} {fmtWhen(r.at)}
                   {!locked && (
