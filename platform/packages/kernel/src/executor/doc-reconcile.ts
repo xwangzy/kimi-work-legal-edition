@@ -25,7 +25,8 @@ import type { ReviewFinding } from "../services/independent-review.ts";
 import { runOutlineBasisIssues } from "../services/outline-basis-check.ts";
 import { checkStatuteQuotes } from "../services/statute-quote-check.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
-import { BAN_BASIS, latestAmountDocs, MACHINE_BASIS } from "./amount-reconcile.ts";
+import { docxParagraphs, heldIn, lostSentences } from "../services/rewrite-check.ts";
+import { BAN_BASIS, latestAmountDocs, MACHINE_BASIS, ORDER_BASIS } from "./amount-reconcile.ts";
 
 export interface DocIssue {
   key: string;
@@ -105,7 +106,7 @@ export function docFindings(issues: readonly DocIssue[], startNo: number): Revie
     no: startNo + k,
     where: `《${i.filename || "交付件"}》${i.where}`,
     problem: i.problem,
-    basis: i.judge ? HINT_BASIS : i.key.startsWith("ban-said|") ? BAN_BASIS : MACHINE_BASIS,
+    basis: i.judge ? HINT_BASIS : /^ban-(?:said|unchecked)/.test(i.key) ? BAN_BASIS : i.key.startsWith("order-") ? ORDER_BASIS : MACHINE_BASIS,
     fix: i.fix,
     must: i.must,
     level: i.must ? ("must" as const) : ("recheck" as const),
@@ -140,6 +141,34 @@ export interface IntroducedConflict {
   text: string;
   /** 为什么不能并用、怎么改（带法条）。 */
   fix: string;
+}
+
+/**
+ * 修改轮前后的两版逐句比（D-472）：修改前有、最新版找不到、复核意见又没有点名的句子。findingTexts 是各条意见的全文。
+ * 出错返回空（不因核对本身的缺陷拦住交付）。
+ */
+export function lostInFix(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string, since: string, findingTexts: readonly string[]): { filename: string; lost: string[]; total: number }[] {
+  try {
+    const rows = deps.db.all<{ filename: string; storage_uri: string; created_at: string }>(
+      `SELECT filename, storage_uri, created_at FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND kind = 'agent_report' AND lower(filename) LIKE '%.docx' AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
+      [runId, matterId],
+    );
+    const before = new Map<string, string>();
+    const after = new Map<string, string>();
+    for (const r of rows) {
+      if (r.created_at < since) before.set(r.filename, r.storage_uri);
+      after.set(r.filename, r.storage_uri);
+    }
+    return [...before].flatMap(([filename, uri]) => {
+      const now = after.get(filename)!;
+      if (now === uri) return [];
+      const r = lostSentences(docxParagraphs(deps.blobs.read(uri)), docxParagraphs(deps.blobs.read(now)));
+      const lost = r.lost.filter((s) => !findingTexts.some((t) => heldIn(s, t) >= 0.5));
+      return lost.length > 0 ? [{ filename, lost, total: r.total }] : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 /**

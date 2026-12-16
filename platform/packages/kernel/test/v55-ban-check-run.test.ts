@@ -35,6 +35,8 @@ async function run(marker: string, ban: (docs: string, nth: number) => string | 
       if (said === null) throw new Error("上游不可用");
       return { content: said };
     }
+    if (sys.includes("你把这些交代拆成一条一条")) return { content: "1｜只陈述已通知工会并收到回复｜写到了｜公司解除前已将理由通知工会并收到回复｜无" };
+    if (sys.includes("下面是律师要求正文写到的清单")) return { content: "1｜写到了｜公司解除前已将理由通知工会并收到回复｜无" };
     if (sys.includes("逐条核对你标为“必须改”的意见")) return { content: "【1】已落实｜已改" };
     if (sys.includes("现在独立复核")) return { content: "未发现实质问题" };
     if (!JSON.stringify(ms.find((m) => m.role === "user")?.content ?? "").includes(marker)) return null;

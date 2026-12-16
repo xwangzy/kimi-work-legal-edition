@@ -13,6 +13,7 @@
  *
  * 纯函数。能由文字直接判定的列为必改，要看上下文的交复核人判断。
  */
+import { cnNumber } from "./deadline-check.ts";
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
 import { CHECKLIST, typedName } from "./doc-type.ts";
@@ -93,6 +94,17 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
   const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d))) ?? docs.find((d) => d.kind === "docx" && /证据(?:目录|清单)/.test(typedName(d)) && (d.rows ?? []).length > 0) ?? answers.find((d) => (d.rows ?? []).length >= 4 && (d.rows ?? []).some((r) => r.cells.some((c) => /证明|证据/.test(String(c ?? "")))));
 
   const missing = (catalog?.rows ?? []).filter((r) => r.cells.some((c) => NOT_IN_HAND.test(String(c ?? ""))));
+  // 证据撤下、重排以后，清单或正文还按旧编号引：写着“证据十三”，目录只有十项
+  const listed = (catalog?.rows ?? []).map((r) => cnNumber((/^(?:证据)?\s*([一二三四五六七八九十]{1,3}|\d{1,3})$/.exec(String(r.cells[0] ?? "").trim()) ?? [])[1] ?? "")).filter((n): n is number => n !== null);
+  const last = listed.length >= 3 ? Math.max(...listed) : 0;
+  if (catalog && last > 0)
+    for (const d of docs) {
+      if (d === catalog || /复核意见/.test(d.filename)) continue;
+      const over = cellsOf(d)
+        .map((c) => ({ c, no: [...c.text.matchAll(/(?<!(?:申请人|原告|被告|对方|其|原)(?:提交的|的)?)证据\s*((?:(?:[一二三四五六七八九十]{1,3}|\d{1,2})(?!\d|年|月|日|份|项|套|张|页)[、，]?)+)/g)].flatMap((m) => m[1]!.split(/[、，]/)).map((x) => cnNumber(x) ?? 0).find((n) => n > last) }))
+        .find((x) => x.no);
+      if (over) push("exhibit-beyond", d, over.c, `这里写着“证据${over.no}”，可《${catalog.filename.slice(0, 40)}》只排到第 ${last} 项：要么目录撤过、重排过而这里还是旧编号，要么目录漏登了这一项。`, "对着最新的证据目录逐个核这份文件里的证据编号；编号旧了就改，目录漏登的补进目录；改完把同一行里别的编号也对一遍。", false);
+    }
   if (catalog && missing.length > 0)
     push("catalog-not-in-hand", catalog, { where: missing[0]!.where, text: missing[0]!.cells.map((c) => String(c ?? "")).join("；") }, `证据目录要交给对方和裁判机构，里面却有 ${missing.length} 行写着“${NOT_IN_HAND.exec(missing[0]!.cells.join("；"))![0]}”：等于告诉对方这份证据我方手里还没有。`, "这一栏留空，目录照常列证据名称和证明目的；缺什么、找谁取、最晚哪天，写进核对清单。", false);
 

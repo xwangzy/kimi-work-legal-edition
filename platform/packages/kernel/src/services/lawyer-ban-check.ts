@@ -74,6 +74,8 @@ const PEOPLE = /\d+\s*(?:名|人)(?!民|次|份|均)/;
 const PEOPLE_ABOUT = /离职|解除|裁|减员|减少|安置|在册|职工总数|员工总数/;
 const OUTBOUND = /答辩(?:状|书|意见)|代理(?:词|意见)|起诉状|上诉状|仲裁申请书|律师函|证据(?:目录|清单)|质证意见/;
 const INTERNAL = /(?<!证据)清单|复核意见|备忘|草稿-|复算|明细/;
+/** 对外文书的正文（证据目录、清单不算）。 */
+export const MAIN_OUTBOUND = (filename: string): boolean => OUTBOUND.test(filename) && !INTERNAL.test(filename) && !/证据(?:目录|清单)/.test(filename);
 const num = (t: string): number => Number(t.replace(/,/g, ""));
 const cells = (d: AmountDoc): { where: string; text: string }[] => [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
 const outbound = (docs: readonly AmountDoc[]): AmountDoc[] => docs.filter((d) => OUTBOUND.test(typedName(d)) && !INTERNAL.test(typedName(d)));
@@ -101,11 +103,8 @@ export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly
         "2. 律师说“只陈述……”“只写……”的：超出那一步的每一句。转述那份文件里对我方不利的内容、把那份文件列进证据目录，都算超出。",
         "3. 律师说不得写相反的话的：正文里与律师点明的事实（或后面所附内部说明里的事实）相反的词。例如给过提纲而写“独立书写”，录音不全而写“全程录音”，没有书面答复而写“已认真研究并答复”。",
         "4. 把律师交代起草人的话抄进了正文（“不就此表态”“仍在核对”）。",
-        "什么不算：同一条里律师让写的照写；只讲法律、对我方有利、既没有说出新的事实也没有转述不利内容的论证（“程序问题与解除理由应当分别审查”）；转述对方的主张随即否认；只用对方文书里已经写出的数；标题与法条原文。把握不大的不列。",
+        "什么不算：律师在同一条里、或者在【律师对各项主张的交代】别处让写的照写，哪怕与某条限制沾边（两处说法对不上，是律师要定的事，不在这里删）；只讲法律、对我方有利、既没有说出新的事实也没有转述不利内容的论证（“程序问题与解除理由应当分别审查”）；转述对方的主张随即否认；只用对方文书里已经写出的数；标题与法条原文。把握不大的不列。",
         "改法只有两种：删掉，或者改窄到律师允许的那一步。不能是补证据，不能把这件事改成承认。",
-        ...(p.orders?.length
-          ? ["另外做一件事：拿后面【律师对各项主张的交代】逐条看，律师明确要正文写出来的那句理由、立场或算法（“应当以解除前十二个月为准”“不认可理赔能否定失职”“不代表认可应付”），正文通篇有没有写到。意思到了就算写到，措辞不必相同；律师只是表态认可或不认可、没有要求写某句话的，不算漏。漏掉的另起一行：缺｜文件名｜律师要求写的原话（一字不差抄一段）｜正文现在是怎么写的（一句话）｜补在哪一段、补什么（一句话，不得触碰任何一条限制）。"]
-          : []),
         "输出：越线的每处一行，用竖线隔开五栏——限制的序号｜文件名｜越线的原句（一字不差抄一段，10～80 字）｜为什么越线（一句话）｜怎么改（一句话）。一处都没有，只输出：无。",
       ].join("\n"),
     },
@@ -125,20 +124,11 @@ export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly
 }
 
 /** 解析小核对的结论：限制序号、文件、原句三样都对得上的才算；同一条限制在同一份文件里的几处合成一条。 */
-export function parseBanCheck(text: string, bans: readonly LawyerBan[], docs: readonly { filename: string; text: string }[], orders: readonly { at: string | null; text: string }[] = []): CrossIssue[] {
+export function parseBanCheck(text: string, bans: readonly LawyerBan[], docs: readonly { filename: string; text: string }[]): CrossIssue[] {
   const flat = (t: string): string => t.replace(/[\s“”"'｜|]/g, "");
   const out = new Map<string, CrossIssue>();
   for (const line of text.split(/\n+/)) {
     const c = line.split(/[｜|]/).map((x) => x.trim());
-    const miss = c.findIndex((x) => /^缺$/.test(x));
-    if (miss >= 0 && c.length >= miss + 5) {
-      const asked = c[miss + 2]!.replace(/^[“"]|[”"]$/g, "");
-      const doc = docs.find((d) => OUTBOUND.test(d.filename) && !INTERNAL.test(d.filename) && !/证据/.test(d.filename));
-      const key = `order-missing|${flat(asked).slice(0, 20)}`;
-      if (doc && flat(asked).length >= 6 && orders.some((o) => flat(o.text).includes(flat(asked))) && out.size < 12)
-        out.set(key, { key, filename: doc.filename, where: "正文", text: asked.slice(0, 100), problem: `律师要求正文写“${asked.slice(0, 80)}”，通篇没有找到：${c[miss + 3]!.slice(0, 100)}`, fix: `${c[miss + 4]!.slice(0, 200)}（已经写到、只是措辞不同的，说明在哪一段，不重复写；与律师写明不写的相抵的，不补）`, must: true, judge: true });
-      continue;
-    }
     const at = c.findIndex((x) => /^(?:第\s*)?\d{1,2}\s*(?:条)?[.、]?$/.test(x));
     if (at < 0 || c.length < at + 5) continue;
     const no = Number(/\d+/.exec(c[at]!)![0]);

@@ -32,6 +32,7 @@ import { docxApplyRevisions, docxCompare, docxRenderReport, docxSanitize, normal
 import { dropParts, joinedSections, savePart, type PartNo, type PartSection } from "../services/draft-parts.ts";
 import { docxAmendRevision, docxRevise } from "./tools/revise.ts";
 import { docxEditDraft, sectionsOfDocx } from "./tools/edit-draft.ts";
+import { assertNotRewritten } from "../services/rewrite-check.ts";
 import { assertUndecidedMarked, issueMarks, issuesGet, materialsDigest, issuesSubmit, noteMarks, recordWriteBack, type WorkDeps } from "./tools/issues.ts";
 import { assertMaterialInScope, factsList, factsSubmit, materialsList, outlineGet, outlineSubmit, registerToolArtifact, rulesPropose, riskcardsList, riskcardsSubmit, tableFill, tableGet, xlsxEditCells, xlsxRenderTable } from "./tools/review.ts";
 import { assertOutlineSettled } from "../services/argument-outlines.ts";
@@ -817,13 +818,14 @@ export const TOOLS: readonly ToolDef[] = [
       if (scrubbed.removed > 0) p = { ...p, sections: scrubbed.sections };
       const facts = ctx.claims.rid && ctx.claims.mid ? factSectionFor(ctx, p) : null;
       if (facts?.section) p = { ...p, sections: [...p.sections, facts.section] };
+      if (rid && Array.isArray(p.sections)) assertNotRewritten({ db: ctx.db, blobs: ctx.blobs }, rid, fileTitle(p.title), p.sections);
       const r = docxRenderReport(ctx.blobs, p, ctx.claims.mid);
       const auto_cleaned = qualityScrubNote(scrubbed.removed);
       // 交付前检查（第 35 批）：工具用语与内部编号外露、夹杂英文、条款编号与互引、大小写金额、错误条号——随结果交回助手当场改正
       const quality_check = deliverableQualityFor(ctx, p, r.storage_uri);
       // 任务内调用（Agent 经本机端点）：登记为草稿成果，律师在执行态与交付件页可见
       if (!ctx.claims.rid) return { ...r, ...(quality_check ? { quality_check } : {}), ...(auto_cleaned ? { auto_cleaned } : {}) };
-      const title = String(p.title ?? "文书").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "文书";
+      const title = fileTitle(p.title);
       const textChars = sectionChars(p.sections);
       const reg = registerToolArtifact(ctx, { kind: "agent_report", filename: `${title}.docx`, sha256: r.sha256, storage_uri: r.storage_uri, manifest: { tool: "docx.render_report", sections: Array.isArray(p.sections) ? p.sections.length : 0, tables: Array.isArray(p.sections) ? p.sections.filter((s: any) => s?.table).length : 0, text_chars: textChars, ...(facts?.section ? { fact_section: "auto" } : {}) } });
       dropParts(ctx.db, ctx.claims.rid, String(p.title));
@@ -1595,6 +1597,9 @@ function deliverableQualityFor(ctx: InvokeCtx, p: { title?: unknown; sections?: 
     return null;
   }
 }
+
+/** 文书标题取作文件名：去掉文件系统不认的字符。 */
+const fileTitle = (t: unknown): string => String(t ?? "文书").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "文书";
 
 export function findTool(name: string): ToolDef | undefined {
   return TOOLS.find((t) => t.name === name);

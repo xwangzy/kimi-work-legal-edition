@@ -1,0 +1,137 @@
+/** 律师要求正文写的话逐条对照（D-472）：清单、再核、没写到交回补、补不上告诉律师；修改轮整份重写不收；丢了的句子列出来。 */
+process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-order-secret-0123456789abcdef";
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { type CloudV0, startCloudV0 } from "./cloud-v0.ts";
+import { type TestKernel, importBytes, makeKernel, waitRun } from "./helpers.ts";
+import { ORDER_UNANSWERED, orderCheckMessages, orderIssues, orderRecheckMessages, orderSection, parseOrderCheck, parseOrderRecheck } from "../src/services/lawyer-order-check.ts";
+import { lostSentences, tooMuchLost } from "../src/services/rewrite-check.ts";
+
+const ORDERS = [{ at: "处罚过重", text: "对方只引了第十二条第一款，第二款规定作虚假申报的按手册处理。再讲采购岗位对诚信的要求高。" }, { at: "公司知情", text: "截图我方没看到，保留质证意见。书面材料都填“无”。" }];
+const DOCS = [{ filename: "劳动仲裁答辩书.docx", text: "第二款规定作虚假申报的，按手册处理。\n申请人在两次书面申报中均填写无。" }, { filename: "证据目录.xlsx", text: "采购岗位对诚信的要求高" }];
+
+test("清单：律师原话里找得到的才收；说写到了而正文里没有那句的，算没写到；只看正文不看目录", () => {
+  const { items, clashes } = parseOrderCheck(
+    ["1｜对方只引了第十二条第一款｜没写｜无｜补在处罚过重一段", "1｜第二款规定作虚假申报的按手册处理｜写到了｜第二款规定作虚假申报的，按手册处理｜无", "1｜再讲采购岗位对诚信的要求高｜写到了｜采购岗位对诚信的要求高｜无", "2｜书面材料都填“无”｜写到了｜申请人在两次书面申报中均填写无｜无", "2｜律师没说过的一句话｜没写｜无｜补", "2｜书面材料都填“无”｜没写｜无｜重复的一行", "冲突｜截图我方没看到｜书面材料都填“无”｜没有写"].join("\n"),
+    ORDERS,
+    DOCS,
+  );
+  assert.deepEqual(items.map((i) => [i.order, i.met]), [[1, false], [1, true], [1, false], [2, true]]);
+  assert.match(items[2]!.gap, /找不到它引的那一句/);
+  assert.equal(clashes.length, 1);
+  const issues = orderIssues(items, ORDERS, DOCS);
+  assert.equal(issues.length, 1, "同一项交代的几条合成一条");
+  assert.ok(issues[0]!.must && !issues[0]!.judge && issues[0]!.key === "order-missing|1");
+  assert.match(issues[0]!.problem, /2 处/);
+});
+
+test("再核：用同一张清单；没答到的不当成写到了，也不当成没写到", () => {
+  const items = [{ order: 1, asked: "对方只引了第十二条第一款" }, { order: 1, asked: "第二款规定作虚假申报的按手册处理" }, { order: 2, asked: "保留质证意见" }];
+  const r = parseOrderRecheck("1｜没写｜无｜没写第一款\n2｜写到了｜第二款规定作虚假申报的，按手册处理｜无", items, DOCS);
+  assert.deepEqual(r.items.map((i) => i.met), [false, true, false]);
+  assert.equal(r.unanswered, 1);
+  assert.equal(r.items[2]!.gap, ORDER_UNANSWERED);
+  assert.match(orderSection(r.items, 0), /拆成 3 条，在最新版正文里找到对应原句的 1 条/);
+  assert.match(orderSection([], 3), /没有核对成/);
+});
+
+test("没有交代、没有对外正文：不发请求", () => {
+  assert.equal(orderCheckMessages({ orders: [], docs: DOCS }), null);
+  assert.equal(orderCheckMessages({ orders: ORDERS, docs: [DOCS[1]!] }), null);
+  assert.equal(orderRecheckMessages({ items: [], orders: ORDERS, docs: DOCS }), null);
+  assert.ok(!orderCheckMessages({ orders: ORDERS, docs: DOCS })![1]!.content.includes("证据目录.xlsx"));
+});
+
+test("逐句比：换个说法不算丢；丢得多才退回", () => {
+  const before = Array.from({ length: 20 }, (_, i) => `第${i + 1}项请求所依据的事实编号甲乙丙${i * 37 + 11}与合同约定的内容逐一对应。`);
+  assert.equal(lostSentences(before, before.map((s) => s.replace("逐一对应", "一一对应"))).lost.length, 0);
+  const few = lostSentences([...before, "上述意见不代表公司认可应付违法解除赔偿金。"], before);
+  assert.deepEqual(few.lost, ["上述意见不代表公司认可应付违法解除赔偿金。"]);
+  assert.equal(tooMuchLost(few), false);
+  assert.equal(tooMuchLost({ lost: before.slice(0, 8), total: 20 }), true);
+});
+
+let tk: TestKernel;
+let cloud: CloudV0;
+before(async () => {
+  cloud = await startCloudV0({ tenant: "ten_v55-order" });
+  tk = await makeKernel({ ...cloud.env, ZR_MODEL_PROVIDER: "upstream", ZR_KERNEL_TCP: "off", ZR_INDEPENDENT_REVIEW: "on", ZR_REVIEW_LIMIT_MS: "20000", ZR_REVIEW_FIX_LIMIT_MS: "20000", ZR_REVIEW_RETRY_WAIT_MS: "20" }, "v55-order");
+});
+after(async () => {
+  await tk.kernel.close();
+  await cloud.close();
+});
+
+const ASK = "对方只引了第十二条第一款，第二款规定按员工手册处理";
+const KEEP = Array.from({ length: 10 }, (_, i) => `${["供货", "验收", "付款", "开票", "运输", "安装", "保修", "培训", "备件", "结算"][i]}环节的${["约定", "记录", "凭证", "时间", "地点", "人员", "标准", "数量", "价格", "责任"][i]}均有双方${["盖章", "签字", "邮件", "单据", "照片", "录像", "清单", "台账", "报告", "回执"][i]}为凭，${["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"][i]}方已经核对无误。`);
+
+async function run(marker: string, fix: (made: string) => { name: string; args: any } | null) {
+  const { matter } = await tk.inv("matters.create", { title: `交代核对 ${marker}`, stance: "用人单位", basis: { engagement: "confirmed", personal_info: "confirmed", sensitive: "not_applicable", subprocessor: "confirmed" }, basis_source: "engagement_terms", basis_ref: "委托合同第 9 条", model_endpoint: "standard" });
+  const M = matter.matter_id;
+  const doc = await importBytes(tk.inv, M, "来函.txt", Buffer.from("对方称处罚过重。", "utf8"), "text/plain");
+  const { issue_id } = await tk.inv("issues.set", { matter_id: M, type: "opponent", text: "处罚过重" });
+  await tk.inv("issues.decide", { matter_id: M, issue_id, choice: "deny", reason: `正文要讲清：${ASK}。` });
+  const fixes: string[] = [];
+  const results: string[] = [];
+  cloud.model.script = (body: any) => {
+    const ms = body.messages as { role: string; content?: unknown; tool_call_id?: string }[];
+    const sys = ms.filter((m) => m.role === "system").map((m) => String(m.content ?? "")).join("\n");
+    const u = String(ms.at(-1)?.content ?? "");
+    const has = u.split("=== 对外文书正文")[1]?.includes("第二款规定按员工手册处理");
+    if (sys.includes("你把这些交代拆成一条一条")) return { content: has ? `1｜${ASK}｜写到了｜第二款规定按员工手册处理｜无` : `1｜${ASK}｜没写｜无｜补在处罚过重一段` };
+    if (sys.includes("下面是律师要求正文写到的清单")) return { content: has ? "1｜写到了｜第二款规定按员工手册处理｜无" : "1｜没写｜无｜仍没有写第二款" };
+    if (sys.includes("逐条到要交给对方和裁判机构的文书里找越线的句子")) return { content: "无" };
+    if (sys.includes("逐条核对你标为“必须改”的意见")) return { content: "【1】已落实｜已改" };
+    if (sys.includes("现在独立复核")) return { content: "未发现实质问题" };
+    if (!JSON.stringify(ms.find((m) => m.role === "user")?.content ?? "").includes(marker)) return null;
+    const users = ms.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content ?? ""));
+    const made = ms.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    if (!made) return { toolCalls: [{ id: "r1", name: "mcp__legal__docx_render_report", args: { title: "律师函", sections: [{ heading: "一、意见", paragraphs: ["处罚与行为相当。", ...KEEP] }] } }] };
+    if (!users.some((x) => x.includes("【独立复核】"))) return { content: "已起草《律师函》。" };
+    fixes.push(users.at(-1)!);
+    const id = `e${users.length}`;
+    const done = ms.find((m) => m.role === "tool" && m.tool_call_id === id);
+    const call = fix(/artv_[0-9a-f-]+/.exec(JSON.stringify(made.content ?? ""))?.[0] ?? "");
+    if (!done && call) return { toolCalls: [{ id, ...call }] };
+    if (done) results.push(JSON.stringify(done.content));
+    return { content: "已处理。\n\n独立复核处理情况：\n1｜已改" };
+  };
+  const est = await tk.inv("runs.estimate", { matter_id: M, scenario: "a1.agent_task", document_version_ids: [doc.document_version_id] });
+  const r = await tk.inv("runs.start", { matter_id: M, estimate_id: est.estimate_id, idempotency_key: `order-${marker}-${Date.now()}`, goal: `${marker} 起草律师函`, skill: "demand-letter", document_version_ids: [doc.document_version_id], mode: "default", plan_first: false });
+  await waitRun(tk.inv, r.run_id, 120_000);
+  const of = (type: string) => tk.kernel.db.all<any>(`SELECT payload FROM run_events WHERE run_id = ? AND type = ? ORDER BY event_id`, [r.run_id, type]).map((e) => JSON.parse(e.payload));
+  const note = tk.kernel.db.get<any>(`SELECT storage_uri FROM artifact_versions WHERE run_id = ? AND kind = 'a1_review_note' ORDER BY version DESC LIMIT 1`, [r.run_id]);
+  const { run: row } = await tk.inv("runs.get", { run_id: r.run_id });
+  return { fixes, results, of, status: row.status, note: note ? tk.kernel.blobs.read(note.storage_uri).toString("utf8") : "" };
+}
+const edit = (id: string, anchor: string, proposed_text: string) => ({ name: "mcp__legal__docx_edit_draft", args: { artifact_version_id: id, patches: [{ anchor, proposed_text }] } });
+
+test("漏写的一层：列为必须改、附上现稿全文，补上以后再核通过，结论写进复核意见", { timeout: 180_000 }, async () => {
+  const x = await run("ORD-A", (id) => edit(id, "处罚与行为相当。", "对方只引了第十二条第一款，第二款规定按员工手册处理。处罚与行为相当。"));
+  const done = x.of("review.completed")[0];
+  assert.equal(done.must, 1);
+  assert.match(done.items[0].problem, /律师交代正文要写/);
+  assert.ok(x.fixes[0]!.includes("【现稿全文】") && x.fixes[0]!.includes("培训环节的数量"), "会话压缩后也拿得到原文");
+  assert.equal(x.of("review.followup").at(-1).done, 1);
+  assert.equal(x.status, "succeeded");
+  assert.match(x.note, /拆成 1 条，在最新版正文里找到对应原句的 1 条/);
+});
+
+test("补了两次还没写到：任务记部分完成，写明是哪一句", { timeout: 180_000 }, async () => {
+  const x = await run("ORD-B", () => null);
+  assert.equal(x.status, "partial");
+  assert.deepEqual(x.of("review.followup").at(-1).open, [1]);
+  assert.match(x.note, /没有找到的：[\s\S]*第二款规定按员工手册处理/);
+});
+
+test("修改轮整份重写、丢了大半：工具不收，说明丢了哪些", { timeout: 180_000 }, async () => {
+  const x = await run("ORD-C", () => ({ name: "mcp__legal__docx_render_report", args: { title: "律师函", sections: [{ heading: "一、意见", paragraphs: ["对方只引了第十二条第一款，第二款规定按员工手册处理。"] }] } }));
+  assert.match(x.results[0]!, /不是重写/);
+  assert.equal(x.of("review.fix_outcome")[0].revised, 0);
+});
+
+test("改稿时顺手删掉一句：复核没点名的，列给律师", { timeout: 180_000 }, async () => {
+  const x = await run("ORD-D", (id) => ({ name: "mcp__legal__docx_edit_draft", args: { artifact_version_id: id, patches: [{ anchor: "处罚与行为相当。", proposed_text: "对方只引了第十二条第一款，第二款规定按员工手册处理。处罚与行为相当。" }, { anchor: KEEP[7], proposed_text: "" }] } }));
+  assert.equal(x.status, "succeeded");
+  assert.match(x.note, /改稿时不见了[\s\S]*培训环节的数量/);
+});

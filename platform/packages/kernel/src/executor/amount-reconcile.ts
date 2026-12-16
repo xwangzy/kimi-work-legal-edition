@@ -105,5 +105,7 @@ export function machineFindings(issues: readonly AmountIssue[], startNo: number,
 
 /** 专门对照律师限制的那一次核对（D-471）：越不越线是 AI 判断的，原句在文件里找得到是程序核过的——两层分开说，不冒充系统复算。 */
 export const BAN_BASIS = "专门对照律师写明的限制核对（越不越线由 AI 判断；引的原句已核实在文件里）";
+/** 律师要求写的话逐条对照（D-472）。 */
+export const ORDER_BASIS = "逐条对照律师在争点页与本案指示里的交代（写没写到由 AI 判断；引的正文原句由程序核对）";
 /** 由内核重跑判断是否落实的，不交模型回看。 */
-export const isMachineFinding = (f: Pick<ReviewFinding, "basis">): boolean => f.basis === MACHINE_BASIS || f.basis === BAN_BASIS;
+export const isMachineFinding = (f: Pick<ReviewFinding, "basis">): boolean => f.basis === MACHINE_BASIS || f.basis === BAN_BASIS || f.basis === ORDER_BASIS;

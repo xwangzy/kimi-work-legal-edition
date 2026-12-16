@@ -102,14 +102,10 @@ test("工会复函建议改作别的处分：进证据目录要提；只列通�
   assert.equal(run("关于拟解除劳动合同征求工会意见的函"), 0);
 });
 
-test("律师要求写的话没写到：原话在律师的交代里找得到才算，交复核判断；认可、不认可这类表态不列", () => {
-  const docs = [{ filename: "劳动仲裁答辩书.docx", text: "公司已赔付客户。" }, { filename: "证据目录.xlsx", text: "赔付协议" }];
-  const orders = [{ at: "保险已赔付", text: "不认可事后的保险理赔能否定失职行为造成了损害。是否投保不写进答辩书。" }];
-  const got = parseBanCheck("缺｜劳动仲裁答辩书.docx｜不认可事后的保险理赔能否定失职行为造成了损害｜只说与协议不符｜补在损失一段\n缺｜劳动仲裁答辩书.docx｜律师从没说过的一句话在这里｜无｜补", bans, docs, orders);
-  assert.equal(got.length, 1);
-  assert.ok(got[0]!.judge && got[0]!.must && !got[0]!.regress);
-  const [sys, user] = banCheckMessages({ bans, docs, materials: [], orders })!;
-  assert.match(sys!.content, /缺｜文件名/);
-  assert.match(user!.content, /律师对各项主张的交代/);
-  assert.doesNotMatch(banCheckMessages({ bans, docs, materials: [] })![0]!.content, /缺｜文件名/);
+test("核对清单引的证据编号超出目录：报出；引对方的证据、编号在内的不报", () => {
+  const catalog = sheet("证据目录.xlsx", [["1", "劳动合同", "证明关系"], ["2", "员工手册", "证明制度"], ["3", "谈话笔录", "证明承认"]]);
+  const run = (cell: string) => checkAnswerGaps([word("劳动仲裁答辩书.docx", "答辩人依法解除劳动合同，解除合法。"), catalog, sheet("提交前核对清单.xlsx", [["1", cell, "递交前"]])], [], [], []).filter((x) => x.key.startsWith("exhibit-beyond")).length;
+  assert.equal(run("证据二、三、十三原件"), 1);
+  assert.equal(run("证据二、三原件"), 0);
+  assert.equal(run("核对申请人证据12"), 0);
 });

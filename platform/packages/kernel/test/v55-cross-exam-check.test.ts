@@ -384,8 +384,9 @@ test("规则登记表和代码对得上：每个规则编号都登记了，登�
   assert.deepEqual([...ids].filter((x) => !listed.has(x)), [], "代码里有、没登记");
   assert.deepEqual([...listed].filter((x) => !ids.has(x)), [], "登记了、代码里没有");
   // 由模型判断的不进上表，写在表后的说明里：同样要两头对得上
-  const judged = new Set([...src.matchAll(/const key = `([a-z][a-z-]+)\|/g)].map((m) => m[1]!));
-  const noted = new Set([...readFileSync(new URL("../src/services/cross-exam-check.rules.md", import.meta.url), "utf8").split("由模型判断的核对")[1]!.matchAll(/（`([a-z-]+)`/g)].map((m) => m[1]!));
+  const orderSrc = readFileSync(new URL("../src/services/lawyer-order-check.ts", import.meta.url), "utf8");
+  const judged = new Set([...(src + orderSrc).matchAll(/const key = `([a-z][a-z-]+)\|/g)].map((m) => m[1]!));
+  const noted = new Set([...readFileSync(new URL("../src/services/cross-exam-check.rules.md", import.meta.url), "utf8").split("由模型判断的核对")[1]!.matchAll(/（`((?:ban|order)-[a-z-]+)`/g)].map((m) => m[1]!));
   assert.deepEqual([...judged].filter((x) => !listed.has(x)).sort(), [...noted].sort(), "模型判断的核对项与说明对不上");
 });
 
