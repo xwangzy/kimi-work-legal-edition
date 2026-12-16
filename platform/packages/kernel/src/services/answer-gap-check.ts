@@ -43,6 +43,8 @@ const DUP = /([一-龥]{2,6})\1|任任(?!何|意|务|职|期|命)/;
 const UNPAID = /(?:尚未|未曾|没有|未)(?:实际)?(?:支付|给付|发放)(?:的事实)?(?:一节)?属实|(?:认可|承认)[^。；]{0,20}(?:尚未|未)(?:支付|给付|发放)/;
 const PAYS = /答辩人(?:已|一直|均)?(?:依约|按约|按月|如约|依法)[^。；不未]{0,6}(?:支付|给付|发放)/;
 const OWN_BURDEN = /^(?:答辩人|被申请人|被告|我方|本公司|公司)(?:就|对|对于)(?:(?!原告|申请人|对方|被答辩人|上诉人)[^。；]){2,50}(?:应当?|依法)?(?:承担|负有|负)(?:相应|主要)?(?:的)?举证(?:证明)?(?:的)?责任/;
+/** 律师写给起草人的话（“不就……作认可”“不作认可”），照抄进正文等于告诉对方我方在回避。 */
+const STANCE_ECHO = /(?:不就|不对)[^。；，]{0,24}(?:作|作出|表示)认可|不作认可|不予表态|暂不表态/;
 /** 我方作出的认可；“不构成认可”“未认可”“认可书”不算。 */
 const WE_ADMIT = /(?:^|[，；])(?:对此，?)?(?:答辩人|被申请人|被告|本公司|公司|我方)(?:对此)?(?:予以)?(?:认可|承认|确认)(?![书函单])([^。；]{6,80})/;
 const PROVED = /已经?(?:举证|提交|提供|完成)/;
@@ -133,6 +135,9 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     const strayed = basis ? ps.flatMap((p) => sentences(p.text).map((s) => ({ where: p.where, text: s }))).find((x) => /(?:符合|构成|属于|违反|依据|落入)[^。；]{0,16}第\s*\d/.test(x.text) && /(?:符合|构成|违反|依据)[^。；]{0,10}20\d{2}/.test(x.text) && /严重|旷工|解除/.test(x.text) && !/通知|援引|载明|休假须|经部门负责人/.test(x.text) && versionsIn(x.text).some((v) => v !== basis)) : undefined;
     if (basis && strayed)
       push("basis-against-lawyer", d, strayed, `律师定的解除依据是 ${basis} 版，这一句却说符合另一版的规定。对方正在质疑那一版，写在前面等于把最弱的依据摆在最前。`, `这一句只写 ${basis} 版的条文；另一版只在转述解除通知、或者回应对方质疑时提到。`, false, strayed.text.slice(0, 24));
+    const echo = ps.flatMap((p) => sentences(p.text).map((s) => ({ where: p.where, text: s }))).find((x) => STANCE_ECHO.test(x.text));
+    if (echo)
+      push("stance-echo", d, echo, `“${STANCE_ECHO.exec(echo.text)![0].slice(0, 30)}”是律师交代起草人的话，抄进了要递交的文书：等于告诉对方和仲裁庭，这件事我方不肯说清。`, "删掉这半句。正文只写站得住的那一面（法律规则、已有证据证明的事实），或者写“即使……，也不等于……”；我方在回避什么只留在核对清单里。", false, echo.text.slice(0, 24));
     // 我方认可了什么，逐句对律师定的：没定过的，等于替当事人自认
     if (admitted.length > 0) {
       const loose = ps.flatMap((p) => sentences(p.text).flatMap((s) => {

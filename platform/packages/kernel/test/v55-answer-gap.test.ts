@@ -190,3 +190,10 @@ test("“尚未届至付款日”也算拿没到期作抗辩；主语写“公�
   assert.ok(k.includes("due-before-hearing"), k.join(","));
   assert.ok(k.includes("own-burden"), k.join(","));
 });
+
+test("律师交代起草人的“不就……作认可”抄进正文 → 必改；写“不予认可”“不构成认可”的不报", () => {
+  const run = (s: string) => checkAnswerGaps([doc("劳动仲裁答辩书.docx", s)], []).filter((x) => x.key.startsWith("stance-echo"));
+  assert.equal(run("对申请人提出的未通知工会主张，公司不就是否通知作认可。").length, 1);
+  assert.equal(run("公司不就制定程序作认可。")[0]!.judge, undefined);
+  assert.equal(run("对超出部分不予认可，该核算不构成对违法解除的认可。").length, 0);
+});
