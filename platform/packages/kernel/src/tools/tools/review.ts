@@ -402,6 +402,31 @@ function normalizeCell(c: unknown): { value: string | number | null; lost: boole
   return { value: String(typeof c === "object" ? JSON.stringify(c) : c).slice(0, MAX_CELL), lost: false };
 }
 
+/** 整格就是一个金额：“58,290.40元”“418,637.93”。没有千分位也没写“元”的（案号、天数、比例）不动。 */
+const YUAN_CELL = /^\s*[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*元\s*$/;
+const COMMA_CELL = /^\s*[-−]?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\s*$/;
+const cellYuan = (v: string): number => Number(v.replace(/[,\s元]/g, "").replace("−", "-"));
+
+/**
+ * 金额列存成数字（V55 m26：敞口表说是给律师“更新金额”用的，可“58,290.40元”全是文字，Excel 里既不能求和也不能重算）。
+ * 整列的非空格子都是“××元”或数字的：去掉“元”存成数字，表头没写单位的补“（元）”；列里混着“待核”“A元／B元”的整列不动。
+ * 表头已经写了“（元）”的，带千分位的文字逐格转成数字。
+ */
+export function amountsAsNumbers(cols: readonly string[], body: (string | number | null)[][]): string[] {
+  return cols.map((head, ci) => {
+    const cells = body.map((r) => r[ci] ?? null).filter((v) => v !== null && String(v).trim() !== "");
+    const texts = cells.filter((v): v is string => typeof v === "string");
+    const inYuan = /[（(]\s*(?:人民币)?元\s*[）)]/.test(head);
+    const whole = texts.length > 0 && texts.some((t) => YUAN_CELL.test(t)) && texts.every((t) => YUAN_CELL.test(t) || COMMA_CELL.test(t)) && (inYuan || texts.length === cells.length);
+    if (!whole && !inYuan) return head;
+    for (const r of body) {
+      const v = r[ci];
+      if (typeof v === "string" && (YUAN_CELL.test(v) || COMMA_CELL.test(v)) && Math.abs(cellYuan(v)) < 1e11) r[ci] = cellYuan(v);
+    }
+    return inYuan ? head : `${head}（元）`;
+  });
+}
+
 export function xlsxRenderTable(ctx: InvokeCtx, p: { title: string; sheets: { name: string; columns: string[]; rows: unknown[][] }[]; computed?: unknown }) {
   const sheets = Array.isArray(p.sheets) ? p.sheets : [];
   // 第 58 批：加班费计算表由内核按 calc.labor 的同一算法写入（带公式），排在模型写的表之后
@@ -427,7 +452,7 @@ export function xlsxRenderTable(ctx: InvokeCtx, p: { title: string; sheets: { na
     let name = base;
     for (let k = 2; usedNames.has(name.toLowerCase()); k++) name = `${base.slice(0, 31 - String(k).length - 2)}（${k}）`;
     usedNames.add(name.toLowerCase());
-    return { name, rows: [cols, ...body] };
+    return { name, rows: [amountsAsNumbers(cols, body), ...body] };
   });
   if (lost.length > 0) throw new DomainError("validation", `表格有误，未生成：${lost.slice(0, 8).join("、")}是超长的数字（身份证号、账号一类），按数字传已失真，请改成文字（加引号）后重新提交`, 422, { problems: lost });
   for (const sh of computed) {
@@ -642,6 +667,8 @@ export function xlsxEditCells(
     const header = sh.rows[0]!.map((c) => String(c ?? ""));
     let ci = header.indexOf(col);
     if (ci < 0) ci = header.findIndex((h) => h.trim() === col.trim());
+    // 金额列生成时表头补了“（元）”，按原来的列名也认
+    if (ci < 0) ci = header.findIndex((h) => h === `${col.trim()}（元）`);
     if (ci < 0) {
       rejected.push({ op: "edits", index, reason: `“${sh.name}”没有“${col}”这一列（列名逐字照抄表头）；该表的列：${header.map((h) => `“${h}”`).join("、")}` });
       return;
@@ -660,6 +687,7 @@ export function xlsxEditCells(
       return;
     }
     const v = normalizeCell(e?.value);
+    if (typeof v.value === "string" && /[（(]元[）)]/.test(header[ci]!) && (YUAN_CELL.test(v.value) || COMMA_CELL.test(v.value))) v.value = cellYuan(v.value);
     if (v.lost) {
       rejected.push({ op: "edits", index, reason: `新值${lostReason}` });
       return;
