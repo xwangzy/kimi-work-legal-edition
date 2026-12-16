@@ -155,3 +155,20 @@ test("清单换个叫法（“复核与提交清单”）照样查；证据清�
   const run = (name: string) => checkAnswerGaps([body, sheet(name, ["工会通知：立即书面通知"], ["核对台账"])], ["公司解除前未通知工会。"]).some((x) => x.key.startsWith("union-cost"));
   assert.deepEqual(["劳动仲裁答辩复核与提交清单（内部）.xlsx", "递交前待办清单.xlsx", "提交前核对清单.xlsx", "证据清单.xlsx", "问题清单.xlsx"].map(run), [true, true, true, false, false]);
 });
+
+test("对外证据目录写“原件待取得”＝告诉对方证据没到手；附在正文后的目录一样查，留空的不报", () => {
+  const run = (cell: string) => {
+    const d = doc("劳动仲裁答辩书.docx", "解除劳动合同合法，已送达解除劳动合同通知书。");
+    const rows = [["序号", "证据名称", "证明目的", "原件或复印件"], ["1", "劳动合同", "证明劳动关系", "复印件"], ["2", "考勤表", "证明未到岗", "复印件"], ["3", "人事邮件", "证明已通知", cell]].map((cells, i) => ({ where: `表格第 ${i + 1} 行`, cells }));
+    return checkAnswerGaps([{ ...d, rows }], []).filter((x) => x.key.startsWith("catalog-not-in-hand"));
+  };
+  assert.equal(run("原件待取得").length, 1);
+  assert.equal(run("").length, 0);
+});
+
+test("律师定了按 2021 版解除，正文写“符合 2023 版”→ 必改；只在转述通知时提到另一版的不报", () => {
+  const run = (s: string) => checkAnswerGaps([doc("劳动仲裁答辩书.docx", `申请人连续旷工，${s}`)], ["2023版手册未经民主程序。"], [], [], ["不就该版制定程序作认可；解除依据为2021版第5.3条与劳动合同第五条"]).filter((x) => x.key.startsWith("basis-against-lawyer"));
+  assert.equal(run("符合《员工手册（2023版）》第5.3条第（6）项累计旷工3日的情形。").length, 1);
+  assert.equal(run("符合《员工手册（2021版）》第5.3条第（5）项连续旷工3日的情形。").length, 0);
+  assert.equal(run("解除通知援引的《员工手册（2023版）》第5.3条与2021版同条一致。").length, 0);
+});

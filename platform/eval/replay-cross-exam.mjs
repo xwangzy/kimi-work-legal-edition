@@ -50,6 +50,8 @@ const CONTRACTS = ["服务期自2027年1月1日起至2027年12月31日止。"];
 const CLAIMS = ["设备投入使用后产能持续不足，存在质量问题，要求减价。"];
 // 劳动仲裁一组的对方主张与解除通知（虚构材料里的原话），供“主语写反”“依据换了版本”几条对照
 const LABOR_CLAIMS = ["申请人的年休假申请已由部门负责人在系统中点击同意。", "《员工手册（2023版）》未经民主程序制定，也未向申请人公示。", "公司解除前未通知工会。"];
+const LABOR_OURS = ["认可部门负责人在系统里点了同意；不认可已完成制度要求的审批", "认可部门负责人安排过在家准备演示；不认可该安排包含或同意把代码传到个人网盘", "认可已删除网盘文件；不认可未造成损失，也不认可删除改变违约性质", "不就该版制定程序作认可；解除依据为2021版第5.3条与劳动合同第五条"];
+const SALES_OURS = ["认可已收到905,000元；不认可系依约履行，验收款尚有310,000元未付", "认可原告单方委托检测；不认可检测过程与约定条件相符", "认可报告记载的数字；不认可以该数字证明设备不符合约定", "认可对方证据中有付款记录；不认可该支出由设备质量问题造成"];
 const LABOR_NOTICE = ["你的行为违反《员工手册（2023版）》第5.3条第（6）项、第（11）项及《劳动合同》第五条，公司决定解除劳动合同。"];
 const rules = new Map();
 let sets = 0, files = 0, pleadings = 0;
@@ -72,7 +74,7 @@ for (const R of dirs)
     }
     if (!docs.length) continue;
     sets++; files += docs.length; pleadings += docs.filter((x) => x.kind === "docx" && /质证意见|答辩|代理|起诉|申请书/.test(x.filename)).length;
-    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS), ...checkFilingForm(docs), ...checkAnswerGaps(docs, /m25/.test(tag) ? LABOR_CLAIMS : [], /m25/.test(tag) ? LABOR_NOTICE : []), ...checkUnseenClaims(docs, [])];
+    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS), ...checkFilingForm(docs), ...checkAnswerGaps(docs, /m25/.test(tag) ? LABOR_CLAIMS : [], /m25/.test(tag) ? LABOR_NOTICE : [], [], /m25/.test(tag) ? LABOR_OURS : /m07/.test(tag) ? SALES_OURS : []), ...checkUnseenClaims(docs, [])];
     for (const h of hits) {
       const id = h.key.split("|")[0];
       const r = rules.get(id) ?? { judge: !!h.judge, sets: new Set(), hits: [] };

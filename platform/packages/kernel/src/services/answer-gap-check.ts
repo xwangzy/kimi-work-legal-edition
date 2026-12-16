@@ -35,6 +35,7 @@ const BURDEN = /(?:承担|负有|负)[^。；]{0,12}举证(?:证明)?(?:的)?责
 const STANDARD = /高度可能|真伪不明|证明标准|确信/;
 /** 说的是对方的证据（质证、三性意见），不是漏在表外的我方证据。 */
 const ON_THEIRS = /(?:对方|原告|被告|申请人|被答辩人|被上诉人|上诉人)[^。；]{0,6}证据|质证|真实性|合法性|关联性|证明目的[^。；]{0,8}(?:不|异议)|不能证明|三性/;
+const NOT_IN_HAND = /原件待取得|待取得|尚未取得|取得后[^。；，]{0,6}|待补(?!偿)[^。；，]{0,4}|提交前补充|待提供/;
 const CLOSING_GLUED = /[。；]\s*此致\s*$/;
 const CAL_DAYS = /(?:十|10)\s*(?:个)?(?:日|天)?[^。；，]{0,6}(?:自然日|日历日|日历天)|(?:自然日|日历日)[^。；，]{0,6}(?:十|10)\s*(?:日|天)/;
 /** 同一个词连写两遍（“申请人任任视觉算法组”“答辩人答辩人”）。 */
@@ -75,7 +76,12 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
   const outbound = docs.filter((d) => d.kind === "docx" && OUTBOUND.test(typedName(d)) && !INTERNAL.test(typedName(d)));
   const answers = outbound.filter((d) => ANSWER.test(typedName(d)));
   const list = docs.find((d) => CHECKLIST.test(typedName(d)));
-  const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d)));
+  // 证据目录单独成一份表，或者附在文书正文后面
+  const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d))) ?? answers.find((d) => (d.rows ?? []).length >= 4 && (d.rows ?? []).some((r) => r.cells.some((c) => /证明|证据/.test(String(c ?? "")))));
+
+  const missing = (catalog?.rows ?? []).filter((r) => r.cells.some((c) => NOT_IN_HAND.test(String(c ?? ""))));
+  if (catalog && missing.length > 0)
+    push("catalog-not-in-hand", catalog, { where: missing[0]!.where, text: missing[0]!.cells.map((c) => String(c ?? "")).join("；") }, `证据目录要交给对方和裁判机构，里面却有 ${missing.length} 行写着“${NOT_IN_HAND.exec(missing[0]!.cells.join("；"))![0]}”：等于告诉对方这份证据我方手里还没有。`, "这一栏留空，目录照常列证据名称和证明目的；缺什么、找谁取、最晚哪天，写进核对清单。", false);
 
   for (const d of outbound) {
     for (const p of d.paragraphs ?? []) {
@@ -120,6 +126,11 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
         if (claim && !out.some((x) => x.key === `they-admit|${d.filename}`))
           push("they-admit", d, { where: p.where, text: s }, `这一句写的是对方认可，可这件事本来就是对方的主张（“${claim.slice(0, 40)}”）：多半是把主语写反了，应当是我方认可。`, "照律师对这一项定的回应写清是谁认可：我方认可的，主语写我方；律师没有定认可的，改成按律师定的回应写。", true, s.slice(0, 24));
       }
+    // 律师定了按哪一版制度解除，正文却写符合另一版
+    const basis = ours.flatMap((x) => [...x.matchAll(/解除依据[为是]?\s*《?[^。；，]{0,8}?(20\d{2})\s*年?版/g)].map((m) => m[1]!))[0];
+    const strayed = basis ? ps.flatMap((p) => sentences(p.text).map((s) => ({ where: p.where, text: s }))).find((x) => /(?:符合|构成|属于|违反|依据|落入)[^。；]{0,16}第\s*\d/.test(x.text) && /(?:符合|构成|违反|依据)[^。；]{0,10}20\d{2}/.test(x.text) && /严重|旷工|解除/.test(x.text) && !/通知|援引|载明|休假须|经部门负责人/.test(x.text) && versionsIn(x.text).some((v) => v !== basis)) : undefined;
+    if (basis && strayed)
+      push("basis-against-lawyer", d, strayed, `律师定的解除依据是 ${basis} 版，这一句却说符合另一版的规定。对方正在质疑那一版，写在前面等于把最弱的依据摆在最前。`, `这一句只写 ${basis} 版的条文；另一版只在转述解除通知、或者回应对方质疑时提到。`, false, strayed.text.slice(0, 24));
     const no = caseNoOf(materials);
     if (no && ps.length >= 4 && !bare(`${d.title ?? ""}${all}${(d.rows ?? []).flatMap((r) => r.cells).join("")}`).includes(bare(no)))
       push("case-no", d, { where: "首部", text: ps.slice(0, 6).map((p) => p.text).join("").slice(0, 80) }, `通篇没有案号，应诉材料里写着“${no}”：法院、仲裁委收到后对不上案子。`, `在首部案由那一句写明案号“${no}”。`, false);
@@ -194,7 +205,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       push("addback-split", list, back, "正文的赔偿金基数把旷工扣款加回来当应得工资，别处又说这笔扣款扣得对，两种说法前提相反；清单也没有另列同一口径下不加回的数。", "律师定的数不改。清单加一条：同一口径下不加回扣款是多少、两个数各自的前提（扣款该不该退），由律师定用哪一个；正文补一句“即使该扣款应予返还”作为加回的前提。", true);
     const ONLY_MANAGERS = /(?:总经理|管理层|经理)(?:办公会|会议)/;
     const told = materials.some((m) => /手册|制度/.test(m.filename) && ONLY_MANAGERS.test(m.content));
-    const compare = told ? catalog?.rows?.find((r) => /(?:手册|制度)[^；]*版本(?:比对|对照|差异)|(?:版本(?:比对|对照|差异)|修订(?:说明|对照))[^；]*(?:手册|制度)/.test(r.cells.map((c) => String(c ?? "")).join("，"))) : undefined;
+    const compare = told ? catalog?.rows?.find((r) => /(?:手册|制度)[^；]*(?:版本|条款|新旧)(?:比对|对照|差异)|(?:版本(?:比对|对照|差异)|修订(?:说明|对照))[^；]*(?:手册|制度)/.test(r.cells.map((c) => String(c ?? "")).join("，"))) : undefined;
     const selfProof = compare ?? catalog?.rows?.find((r) => { const t = r.cells.map((c) => String(c ?? "")).join("；"); return /(?:总经理|管理层|经理)(?:办公会|会议)|董事会/.test(t) && /手册|制度|审议/.test(t) && !/职工(?:代表)?大会|工会|全体职工/.test(t); });
     if (catalog && selfProof && theirClaims.some((c) => /民主程序/.test(c)))
       push("catalog-self-proof", catalog, { where: selfProof.where, text: selfProof.cells.map((c) => String(c ?? "")).join("；") }, "对方主张制度没有经过民主程序，我方证据目录却要提交载明“只经管理层审议”的材料（版本比对、修订说明常写着这一句）：交上去正好替对方证明。", "从证据目录删掉这一项并顺排编号，写进核对清单：这份材料只能证明管理层审议过，提交与否由律师定。律师已明确要提交的不改。", true);
