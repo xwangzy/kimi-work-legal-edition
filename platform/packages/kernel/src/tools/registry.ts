@@ -35,7 +35,7 @@ import { docxEditDraft, sectionsOfDocx } from "./tools/edit-draft.ts";
 import { assertUndecidedMarked, issueMarks, issuesGet, materialsDigest, issuesSubmit, noteMarks, recordWriteBack, type WorkDeps } from "./tools/issues.ts";
 import { assertMaterialInScope, factsList, factsSubmit, materialsList, outlineGet, outlineSubmit, registerToolArtifact, rulesPropose, riskcardsList, riskcardsSubmit, tableFill, tableGet, xlsxEditCells, xlsxRenderTable } from "./tools/review.ts";
 import { assertOutlineSettled } from "../services/argument-outlines.ts";
-import { checkDeliverable, factRefNos, isInternalDocument, qualityScrubNote, numberRequests, scrubQualitySections, type DeliverableCheck, type DeliverableSection } from "../services/deliverable-check.ts";
+import { checkDeliverable, factRefNos, isInternalDocument, qualityScrubNote, dropRepeatedTitle, numberRequests, scrubQualitySections, type DeliverableCheck, type DeliverableSection } from "../services/deliverable-check.ts";
 import { FACT_SHEET_NAME, factSection, factTableRows, unknownFactNote } from "../services/fact-refs.ts";
 import { sectionChars, shrinkCheck } from "../services/version-shrink.ts";
 import { lengthNote } from "./tools/length-note.ts";
@@ -807,7 +807,7 @@ export const TOOLS: readonly ToolDef[] = [
         }
         p = { ...p, sections: joinedSections(ctx.db, rid, given.title, part, given.sections) };
       }
-      if (Array.isArray(p.sections)) p = { ...p, sections: numberRequests(p.sections) };
+      if (Array.isArray(p.sections)) p = { ...p, sections: numberRequests(dropRepeatedTitle(String(p.title ?? ""), p.sections)) };
       const marks = issueMarks(ctx, p);
       if (marks) {
         assertUndecidedMarked(ctx, marks, String(p.title ?? ""));

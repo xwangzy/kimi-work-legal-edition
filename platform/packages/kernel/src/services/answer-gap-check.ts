@@ -68,7 +68,7 @@ function exclusionsOf(ms: readonly { filename: string; content: string }[]): { f
   );
 }
 
-export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = [], materials: readonly { filename: string; content: string }[] = []): CrossIssue[] {
+export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = [], materials: readonly { filename: string; content: string }[] = [], ours: readonly string[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   const push = (key: string, d: AmountDoc, at: { where: string; text: string }, problem: string, fix: string, judge: boolean, mark?: string): void =>
     void out.push({ key: `${key}|${d.filename}`, filename: d.filename, where: at.where, text: at.text.trim().slice(0, 100), problem, fix, must: true, regress: true, ...(judge ? { judge: true } : {}), ...(mark ? { mark } : {}) });
@@ -109,6 +109,13 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
         if (!m) continue;
         const want = grams(m[1]!);
         if (want.size < 4) continue;
+        // 律师在争点页写明“认可……”的那件事，正文写成对方认可：主语一定是反的
+        const mine = ours.flatMap((x) => x.split(/[；。\n]/)).find((x) => /^\s*认可/.test(x) && [...grams(x)].filter((g) => want.has(g)).length >= want.size * 0.6);
+        if (mine) {
+          if (!out.some((x) => x.key === `we-admit-flip|${d.filename}`))
+            push("we-admit-flip", d, { where: p.where, text: s }, `律师定的是我方“${mine.trim().slice(0, 40)}”，这一句却写成对方认可，主语反了。`, "主语改成我方（答辩人、被申请人），后面的“但……”照旧。", false, s.slice(0, 24));
+          continue;
+        }
         const claim = theirClaims.find((c) => [...grams(c)].filter((g) => want.has(g)).length >= want.size * 0.6);
         if (claim && !out.some((x) => x.key === `they-admit|${d.filename}`))
           push("they-admit", d, { where: p.where, text: s }, `这一句写的是对方认可，可这件事本来就是对方的主张（“${claim.slice(0, 40)}”）：多半是把主语写反了，应当是我方认可。`, "照律师对这一项定的回应写清是谁认可：我方认可的，主语写我方；律师没有定认可的，改成按律师定的回应写。", true, s.slice(0, 24));

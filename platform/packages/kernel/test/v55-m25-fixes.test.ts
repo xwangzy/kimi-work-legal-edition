@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkAmounts, type AmountDoc } from "../src/services/amount-check.ts";
-import { numberRequests } from "../src/services/deliverable-check.ts";
+import { dropRepeatedTitle, numberRequests } from "../src/services/deliverable-check.ts";
 import { checkMixedNames } from "../src/services/cross-exam-check.ts";
 
 const months = [32448.28, 34913.79, 32137.93, 34379.31];
@@ -40,4 +40,12 @@ test("正文通篇“被答辩人”、几级小标题写“申请人”：报�
   assert.equal(hit.length, 1);
   assert.match(hit[0]!.where, /小标题/);
   assert.equal(checkMixedNames(d("2. 被答辩人在请假未获审批后连续三日不到岗", "3. 被答辩人未经书面同意将源代码上传至个人网盘")).length, 0);
+});
+
+test("正文开头又写了一遍标题的去掉；第一段不是标题的、标题只是其中一部分的不动", () => {
+  const cut = (title: string, heading: string, ...paragraphs: string[]) => dropRepeatedTitle(title, [{ heading, paragraphs }, { heading: "一、", paragraphs: [title] }]);
+  assert.deepEqual(cut("劳动仲裁答辩书（草稿）", "", "劳动仲裁答辩书", "案号：甲")[0], { heading: "", paragraphs: ["案号：甲"] });
+  assert.deepEqual(cut("劳动仲裁答辩书", "劳动仲裁答辩书", "案号：甲")[0], { heading: "", paragraphs: ["案号：甲"] });
+  assert.deepEqual(cut("劳动仲裁答辩书", "", "关于劳动仲裁答辩书的说明")[0], { heading: "", paragraphs: ["关于劳动仲裁答辩书的说明"] });
+  assert.deepEqual(cut("劳动仲裁答辩书", "", "案号：甲")[1]!.paragraphs, ["劳动仲裁答辩书"], "后面的节不动");
 });

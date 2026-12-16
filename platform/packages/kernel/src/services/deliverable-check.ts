@@ -306,6 +306,22 @@ export function numberRequests<T extends { heading?: unknown; paragraphs?: unkno
   return changed ? out : (sections as T[]);
 }
 
+/**
+ * 文书标题另有版式打印，正文第一段又写一遍，印出来就是两个标题（第 29 轮劳动仲裁答辩书）：开头与标题相同的那一段、那个节标题去掉。
+ * 只看第一节；“（草稿）”这类括注不算差别。纯函数。
+ */
+export function dropRepeatedTitle<T extends { heading?: unknown; paragraphs?: unknown }>(title: string, sections: readonly T[]): T[] {
+  const bare = (t: unknown): string => (typeof t === "string" ? t.replace(/[（(](?:草稿|初稿|内部稿|待律师定稿)[^）)]*[）)]|[\s《》]/g, "") : "");
+  const name = bare(title);
+  const first = sections[0];
+  if (!name || !first) return sections as T[];
+  const ps = first.paragraphs;
+  const inBody = Array.isArray(ps) && bare(ps[0]) === name;
+  const inHead = bare(first.heading) === name;
+  if (!inBody && !inHead) return sections as T[];
+  return [{ ...first, ...(inHead ? { heading: "" } : {}), ...(inBody ? { paragraphs: (ps as unknown[]).slice(1) } : {}) }, ...sections.slice(1)];
+}
+
 /** “一、”“十二、”这类中文序号的值（1～99）；不是返回 null。纯函数。 */
 function cnOrdinal(s: string): number | null {
   const m = /^\s*([一二三四五六七八九十]{1,3})、/.exec(s);

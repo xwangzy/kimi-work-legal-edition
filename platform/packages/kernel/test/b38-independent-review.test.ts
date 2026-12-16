@@ -468,7 +468,7 @@ test("V16 第 41 批：复核人的约束——改法不代写对外正文、站
   assert.match(sys, /不替起草人写成段的对外正文，不写【待填】，不把材料里没有的事实写成已经发生/);
   assert.match(sys, /意见必须站在委托人一方[\s\S]*写成“风险提示”，不定为“必须改”/);
   assert.match(sys, /写出取自哪份材料的哪个数和算式[\s\S]*标“建议复算”，不定为“必须改”/);
-  assert.match(sys, /“必须改”只用于：与委托或材料明显不符、法律依据错误、金额或期限错误、遗漏委托事项、会直接损害委托人的表述；其余用“建议改”/);
+  assert.match(sys, /“必须改”只用于：与委托或材料明显不符、法律依据错误、金额或期限错误、遗漏委托事项、会直接损害委托人的表述、同一套交付件里两处说法打架（[^；]*；[^）]*）；其余用“建议改”/);
   // 各类别通用：起草、修订、函件同样带着
   for (const kind of ["draft", "revise", "letter", "report", "review", "opinion"] as const) assert.match(reviewMessages({ kind, stance: "x", jurisdiction: "x", asOf: "x", goal: "x", materials: [], docs: [] })[0]!.content, /意见必须站在委托人一方/);
   assert.equal(/尽量给可直接替换的文字/.test(m[1]!.content), false, "输出格式不再要求改法给可直接替换的文字");

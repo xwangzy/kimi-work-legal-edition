@@ -114,5 +114,22 @@ export function dropMisread(findings: readonly ReviewFinding[], materials: reado
   return { kept, misread };
 }
 
+const CONFLICT = /不一致|矛盾|冲突|打架|对不上|不统一|两种(?:口径|说法)/;
+/**
+ * 同一套成果里两处说法打架，复核人却只记“建议改”：建议不自动改，矛盾就留在成果里（第 28 轮尽调报告：条款表写诉讼共管按 100%，
+ * 同一节又写比例待客户决定，复核指出了、成果没改）。两处原句都能在成果里找到的，升为必须改。涉及律师决定的不动。
+ */
+export function raiseSelfConflict(findings: readonly ReviewFinding[], docs: readonly string[], lawyerMark: string): ReviewFinding[] {
+  const flat = docs.map((d) => d.replace(/\s/g, ""));
+  return findings.map((f) => {
+    if (f.must || (f.level && f.level !== "should") || !CONFLICT.test(f.problem) || `${f.where}${f.problem}`.includes(lawyerMark)) return f;
+    const quotes = new Set([...`${f.problem}${f.basis}`.matchAll(/“([^”]{8,160})”/g)].map((m) => m[1]!.replace(/\s|[。；，]$/g, "")));
+    const found = [...quotes].filter((q) => flat.some((d) => d.includes(q)));
+    // 同一句话的长短两种引法只算一处
+    const places = found.filter((q) => !found.some((o) => o !== q && o.includes(q)));
+    return places.length >= 2 ? { ...f, must: true, level: "must" as const } : f;
+  });
+}
+
 /** 给复核人看的表：空格子写成“—”，免得数错列。只动“[行N]”开头的行。 */
 export const fillBlanks = (text: string): string => text.replace(/^\[行\d+\]\t.*$/gm, (l) => l.replace(/\t(?=\t|$)/g, "\t—"));

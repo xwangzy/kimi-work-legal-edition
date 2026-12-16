@@ -1,7 +1,7 @@
 /** V55：复核人读错材料里的表，程序回表里核，不交回修改。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dropMisread, fillBlanks } from "../src/services/review-misread.ts";
+import { dropMisread, fillBlanks, raiseSelfConflict } from "../src/services/review-misread.ts";
 import { reviewNote, type ReviewFinding } from "../src/services/independent-review.ts";
 
 const TABLE = [
@@ -37,4 +37,15 @@ test("读对了的、说成果写错了的、说一段期间的、认不准哪�
 
 test("给复核人看的表：空格子写成“—”，别的文字不动", () => {
   assert.equal(fillBlanks("[行2]\t2026-03\t\t\t8\t\n正文\t\t不动"), "[行2]\t2026-03\t—\t—\t8\t—\n正文\t\t不动");
+});
+
+test("同一套成果两处打架、两处原句都在成果里的，升为必须改；只引得出一处、没说矛盾、涉及律师决定的不动", () => {
+  const docs = ["条款表：未解除担保、未还关联款或未决诉讼按对应敞口的100%设置。", "后文：诉讼共管比例待客户根据书面案件评估决定。"];
+  const s = (problem: string, basis = ""): ReviewFinding => ({ ...f(problem, basis), must: false, level: "should" });
+  const up = (x: ReviewFinding) => raiseSelfConflict([x], docs, "【与律师的决定冲突】")[0]!.must;
+  assert.equal(up(s("表格将未决诉讼统一规定为“按对应敞口的100%设置”，与同节“诉讼共管比例待客户根据书面案件评估决定”不一致")), true);
+  assert.equal(up(s("与“按对应敞口的100%设置”不一致", "表格原文为“未决诉讼按对应敞口的100%设置”")), false, "同一句引了两次");
+  assert.equal(up(s("与“材料里写的另一句完全不同的话”不一致", "“按对应敞口的100%设置”")), false);
+  assert.equal(up(s("建议把“按对应敞口的100%设置”改得更清楚", "“诉讼共管比例待客户根据书面案件评估决定”")), false);
+  assert.equal(up(s("【与律师的决定冲突】“按对应敞口的100%设置”与“诉讼共管比例待客户根据书面案件评估决定”不一致")), false);
 });
