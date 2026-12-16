@@ -73,6 +73,12 @@ const WHOLE = /(?:完整|全部|连续)(?:的)?(?:微信|聊天|沟通|往来|�
 /** 在转述、驳斥对方的话，不是我方自己说的。 */
 const REPORTED = /(?:原告|被告|对方|申请人|被答辩人|起诉状|该函|函件|报告)[^。；]{0,30}(?:主张|认为|称|所称|载|提出)|(?:主张|所称|所谓)[^。；]{0,12}$/;
 
+/**
+ * 数字低于约定、对方和律师都没写过，或我方自己写“没修好”：不交复核人判断，直接必改。
+ * 第 27 轮真实复验里，复核人把“律师确认过这件事属实”当成“律师要求写进正文”，17.5 因此留在成稿里。律师在争点页写过的数不算（由调用方并进 theirs）。
+ */
+const SURE_FIX = new Set(["own-below", "own-fail"]);
+
 export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, materials: readonly OwnText[]): CrossIssue[] {
   const out: CrossIssue[] = [];
   const files = docs.filter((d) => d.kind === "docx" && OUTBOUND.test(typedName(d)) && !INTERNAL.test(typedName(d)));
@@ -90,7 +96,7 @@ export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, mater
     }
   for (const d of files) {
     const say = (key: string, id: string, p: { where: string }, text: string, problem: string, fix: string, mark?: string): void => {
-      if (!out.some((x) => x.key === `${key}|${d.filename}|${id}`)) out.push({ key: `${key}|${d.filename}|${id}`, filename: d.filename, where: p.where, text: text.trim().slice(0, 120), problem, fix, must: true, judge: true, regress: true, ...(mark ? { mark } : {}) });
+      if (!out.some((x) => x.key === `${key}|${d.filename}|${id}`)) out.push({ key: `${key}|${d.filename}|${id}`, filename: d.filename, where: p.where, text: text.trim().slice(0, 120), problem, fix, must: true, ...(SURE_FIX.has(key) ? {} : { judge: true }), regress: true, ...(mark ? { mark } : {}) });
     };
     for (const p of d.paragraphs ?? [])
       for (const s of sentencesOf(p.text)) {

@@ -21,6 +21,7 @@ test("说不清楚、说与事实不符，我方材料里却有记录：报；�
 test("主动写低于约定的数、没彻底修好：报；对方材料里有的、转述对方的、达到约定的不报", () => {
   const d = doc("民事答辩状.docx", "4月15日恢复至17.5箱/分钟。", "6月22日临时处理，记录载明未彻底修复。");
   assert.deepEqual(keys([d]), ["own-below", "own-fail"]);
+  assert.ok(checkOwnRecord([d], "", [NOTE, SERVICE, CONTRACT]).every((x) => x.must && !x.judge), "不交复核人判断，直接必改");
   assert.deepEqual(keys([d], "产能只有17.5箱/分钟，一直未彻底修复"), []);
   assert.deepEqual(keys([doc("民事答辩状.docx", "原告称产能仅为12.6箱/分钟，且未彻底修复的主张不能成立。", "合同约定不低于18箱/分钟，验收时为18.1箱/分钟。")]), []);
 });
