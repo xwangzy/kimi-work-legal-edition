@@ -17,6 +17,9 @@ const KEEP_MS = 30 * 86_400_000;
 /** ledger.db.before-0134-20261216093000：哪一号迁移之前、什么时候留的。 */
 const COPY_RE = /^ledger\.db\.before-(\d{4})-(\d{14})$/;
 
+/** 复制到一半断电留下的：里面可能是整本账本。没有谁会接着用它，见到就删。 */
+const PART_RE = /^ledger\.db\.before-\d{4}-\d{14}\.part$/;
+
 export interface PreUpgradeCopy {
   file: string;
   /** 升级前已跑到的迁移号。 */
@@ -42,6 +45,13 @@ export function preUpgradeCopies(dbFile: string): PreUpgradeCopy[] {
 export function dropPreUpgradeCopies(dbFile: string, o: { all?: boolean; now?: number } = {}): number {
   const now = o.now ?? Date.now();
   let n = 0;
+  const dir = dirname(dbFile);
+  if (existsSync(dir))
+    for (const f of readdirSync(dir))
+      if (PART_RE.test(f)) {
+        rmSync(join(dir, f), { force: true });
+        n++;
+      }
   preUpgradeCopies(dbFile).forEach((c, i) => {
     if (o.all || i > 0 || now - Date.parse(c.at) > KEEP_MS) {
       rmSync(c.file, { force: true });

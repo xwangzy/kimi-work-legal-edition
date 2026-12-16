@@ -151,11 +151,15 @@ test("账号停用：批准人自动停任；他的电脑取得到删除密钥�
   assert.equal(keyWipeProblem(cmd, { tid: A.tid, deviceId: A.m.m!.dev.cert.deviceId, now: x.now() }), "key_wipe_malformed", "换一台电脑用不了");
   assert.equal(keyWipeProblem(cmd, { tid: A.tid, deviceId: A.m.l!.dev.cert.deviceId, now: x.now() + 6 * 60_000 }), "key_wipe_stale", "过期的不能重放");
   assert.deepEqual(err(await A.m.m!.dev.call("POST", "/v1/device/key-wipe/done", { id: cmd.wipe!.id, removed: 3 })), [409, "key_wipe_unknown"], "在用的人没有这条指令");
+  const wipes = async () => ok(await x.as(S.admin!, "GET", "/v1/firm/governance")).key_wipes;
+  assert.deepEqual((await wipes()).map((w: { device_id: string; at: string | null; removed: number | null }) => [w.device_id, w.at, w.removed]), [[A.m.l!.dev.cert.deviceId, null, null]], "还没回执的也列出来");
   ok(await A.m.l!.dev.call("POST", "/v1/device/key-wipe/done", { id: cmd.wipe!.id, removed: 3 }));
+  assert.ok((await wipes())[0].at);
   assert.equal(ok(await A.m.l!.dev.call("POST", "/v1/device/key-wipe/done", { id: cmd.wipe!.id, removed: 3 })).duplicate, true);
   assert.equal(ok(await x.as(S.admin!, "GET", "/v1/firm/governance")).key_wipes[0].removed, 3);
   ok(await x.as(S.admin!, "POST", `/v1/firm/members/${A.m.l!.aid}/enable`, {}));
   assert.equal(x.open<KeyWipeBody>((await A.m.l!.dev.call("GET", "/v1/device/key-wipe")).json, "kwl-key-wipe").wipe, null);
+  assert.deepEqual(await wipes(), [], "重新启用后不再列");
   assert.equal(knowledgeApproverAt(await gov(), A.m.l!.uid, x.now()), null);
   assert.equal(checkEnvelopeBody("kwl-key-wipe", { ...cmd, wipe: { ...cmd.wipe!, scope: "all" } }, Date.parse(cmd.issued_at)), "key_wipe_malformed", "签名服务不签别的范围");
   await login();

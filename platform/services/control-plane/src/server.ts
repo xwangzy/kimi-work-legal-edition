@@ -8672,7 +8672,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
         changes: g.changes.slice(0, 50).map((x) => changeView(t, x, uid)),
         knowledge: { approvers: g.knowledge_approvers.map((x) => ({ uid: x.uid, name: nameOfUid(t, x.uid), must: x.must, at: x.at, ended_at: x.ended_at, ended_why: x.ended_why ?? null, proposed_by_name: nameOfUid(t, x.proposed_by), confirmed_by_name: nameOfUid(t, x.confirmed_by), licensed_by_name: nameOfUid(t, x.licensed.by), licensed_at: x.licensed.at })).reverse() },
         counts: gov.countsOf(t),
-        key_wipes: Object.entries(g.key_wipes).slice(-50).reverse().map(([dev, x]) => ({ device_id: dev, name: t.devices.get(dev)?.name ?? null, member: ((c) => (c ? memberLabel(t, c.cert.memberId) : null))(t.devices.get(dev)), at: x.at, removed: x.removed })),
+        key_wipes: gov.keyWipesOf(t).map((x) => ({ device_id: x.device_id, name: t.devices.get(x.device_id)?.name ?? null, member: memberLabel(t, x.uid), since: x.since, at: x.done_at, removed: x.removed })),
         audit_head: t.audit_heads?.at(-1) ?? null,
       });
     }

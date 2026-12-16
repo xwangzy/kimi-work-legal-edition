@@ -830,6 +830,18 @@ export function createGovernance(d: GovernanceDeps) {
     if (!a || !gone || d.memberActive(a) || a.disabled_by !== "team") return null;
     return { id: `kwp_${sha256Hex(`${t.tid}\u0000${deviceId}\u0000${gone.at}`).slice(0, 16)}`, scope: "team_matters", reason: gone.reason, since: gone.at };
   };
+  /** 被团队停用、移出的人的每台电脑：删了没有、什么时候回执的。没有回执的（关机、断网、丢了）排在前面，按还没删对待。 */
+  const keyWipesOf = (t: TenantRecord): { device_id: string; uid: string; since: string; done_at: string | null; removed: number | null }[] => {
+    const done = view(t).key_wipes;
+    const out: { device_id: string; uid: string; since: string; done_at: string | null; removed: number | null }[] = [];
+    for (const [dev, rec] of t.devices) {
+      const w = keyWipeFor(t, rec.cert.memberId, dev);
+      if (!w) continue;
+      const r = done[dev]?.id === w.id ? done[dev]! : null;
+      out.push({ device_id: dev, uid: rec.cert.memberId, since: w.since, done_at: r?.at ?? null, removed: r?.removed ?? null });
+    }
+    return out.sort((a, b) => (a.done_at ? 1 : 0) - (b.done_at ? 1 : 0) || (a.since < b.since ? 1 : -1)).slice(0, 200);
+  };
   const keyWipeDone = (t: TenantRecord, uid: string, deviceId: string, b: Record<string, unknown>): { duplicate: boolean; removed: number } => {
     const w = keyWipeFor(t, uid, deviceId);
     if (!w || b.id !== w.id || !(Number.isSafeInteger(b.removed) && (b.removed as number) >= 0 && (b.removed as number) <= 1_000_000)) bad(409, "key_wipe_unknown", "没有这条指令，或它已撤回");
@@ -1098,6 +1110,7 @@ export function createGovernance(d: GovernanceDeps) {
     noteCounts,
     countsOf,
     keyWipeFor,
+    keyWipesOf,
     keyWipeDone,
     statsOff: (t: TenantRecord): boolean => !!t.governance?.usage_stats_off,
     officeFor: (t: TenantRecord, uid: string): boolean => d.officeEnabled(t) && ((m) => m === null || m.includes(uid))(view(t).office_members),

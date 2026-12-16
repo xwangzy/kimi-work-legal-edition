@@ -32,7 +32,7 @@ export function render(page, r) {
     const waiting = (d.proposals ?? []).filter((p) => p.status === "pending").length + [...(d.confirmations ?? []), ...(d.relay_ops ?? []), ...(d.changes ?? [])].filter((c) => c.status === "pending").length;
     clear(tabs, tabBar(TABS.map(([id, label]) => ({ id, label, count: id === "confirm" && waiting ? waiting : undefined })), tab, (id) => ((tab = id), draw(d))));
     clear(box);
-    if (tab === "confirm") box.append(riskPanel(d, reload), changePanel(d, reload), confirmPanel(d, reload), removalPanel(d, reload), relayOpPanel(d, reload), offboardPanel(d));
+    if (tab === "confirm") box.append(riskPanel(d, reload), changePanel(d, reload), confirmPanel(d, reload), removalPanel(d, reload), relayOpPanel(d, reload), wipePanel(d), offboardPanel(d));
     else if (tab === "settings") box.append(settingsPanel(d, reload), rulesPanel(d, reload), deadlinePanel(d, reload), searchPanel(d, reload));
     else if (tab === "isolation") box.append(isolationPanel(d, reload));
     else if (tab === "knowledge") box.append(knowledgePanel(d, reload));
@@ -213,6 +213,27 @@ function relayOpPanel(d, reload) {
       ],
     }),
     { flush: true, sub: "中软运营不能自己动团队事项的加密副本：要管理员提出、风控确认", actions: admin ? btn("提出申请", submit, { size: "sm", icon: icon("plus") }) : null },
+  );
+}
+
+/** 停用、移出的人的电脑：本机的团队事项密钥删了没有。没回执的按还没删对待。 */
+function wipePanel(d) {
+  const rows = d.key_wipes ?? [];
+  if (!rows.length) return "";
+  const waiting = rows.filter((x) => !x.at).length;
+  return panel(
+    "离职、移出成员的电脑",
+    dataTable({
+      rows,
+      empty: "",
+      columns: [
+        { key: "member", label: "谁" },
+        { key: "name", label: "电脑", render: (x) => x.name ?? mono(`…${x.device_id.slice(-8)}`, x.device_id) },
+        { key: "since", label: "停用于", render: (x) => fmt.full(x.since) },
+        { key: "at", label: "团队事项密钥", value: (x) => (x.at ? 1 : 0), render: (x) => (x.at ? h("div", { class: "cell-2" }, stateCell("已删除", "ok"), h("small", {}, fmt.full(x.at))) : stateCell("还没有回执", "warn")) },
+      ],
+    }),
+    { flush: true, sub: waiting ? `${waiting} 台还没有回执：电脑关机、没联网或已经丢失时收不到指令，按还没删对待，尽快收回电脑。已经拷到别处的文件删不到` : "都已回执。已经拷到别处的文件、自己做的备份删不到" },
   );
 }
 

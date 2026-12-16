@@ -108,8 +108,9 @@ test("停用成员：他的电脑下次联网删掉本机的团队事项密钥�
   assert.equal(mate.k.db.get(`SELECT 1 AS x FROM cp_outbox WHERE kind = 'key_wipe'`), undefined, "升级前的副本没删掉：不回执");
   rmSync(stuck, { recursive: true });
   writeFileSync(stuck, "x");
+  writeFileSync(`${stuck}.part`, "x");
   await call(mate.k, "control_plane.sync").catch(() => undefined);
-  assert.equal(existsSync(stuck), false, "升级前的副本一并删掉");
+  assert.equal(existsSync(stuck) || existsSync(`${stuck}.part`), false, "升级前的副本一并删掉，复制到一半的也删");
   assert.ok(keys(solo) > 0, "个人事项不动");
   const out = mate.k.db.get<{ body_json: string; sent_at: string | null; last_error: string | null }>(`SELECT body_json, sent_at, last_error FROM cp_outbox WHERE kind = 'key_wipe'`)!;
   assert.ok(out.sent_at, out.last_error ?? "没送出");

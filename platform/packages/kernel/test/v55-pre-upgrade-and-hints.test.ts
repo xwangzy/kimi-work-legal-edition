@@ -39,6 +39,19 @@ const read = (file: string): string | undefined => {
   }
 };
 
+test("复制到一半断电留下的半截副本：开机清理、删事项、删密钥时都删掉；别的文件不碰", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kwl-v55-part-"));
+  const file = join(dir, "ledger.db");
+  const part = `${file}.before-0100-20261201000000.part`;
+  const mine = join(dir, "ledger.db.before-律师自己的.part");
+  for (const o of [{}, { all: true }]) {
+    for (const f of [file, part, mine]) writeFileSync(f, "x");
+    dropPreUpgradeCopies(file, o);
+    assert.deepEqual([existsSync(part), existsSync(file), existsSync(mine)], [false, true, true]);
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("升级前自动留一份账本：内容完整、仍是密文；再开一次不重复留；删除事项时一并删掉", () => {
   const { dir, file, full } = oldLedger(3);
   const db = new KernelDb(file, { key: KEY });
