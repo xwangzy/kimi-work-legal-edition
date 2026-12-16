@@ -25,7 +25,7 @@ import type { ReviewFinding } from "../services/independent-review.ts";
 import { runOutlineBasisIssues } from "../services/outline-basis-check.ts";
 import { checkStatuteQuotes } from "../services/statute-quote-check.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
-import { latestAmountDocs, MACHINE_BASIS } from "./amount-reconcile.ts";
+import { BAN_BASIS, latestAmountDocs, MACHINE_BASIS } from "./amount-reconcile.ts";
 
 export interface DocIssue {
   key: string;
@@ -105,7 +105,7 @@ export function docFindings(issues: readonly DocIssue[], startNo: number): Revie
     no: startNo + k,
     where: `《${i.filename || "交付件"}》${i.where}`,
     problem: i.problem,
-    basis: i.judge ? HINT_BASIS : MACHINE_BASIS,
+    basis: i.judge ? HINT_BASIS : i.key.startsWith("ban-said|") ? BAN_BASIS : MACHINE_BASIS,
     fix: i.fix,
     must: i.must,
     level: i.must ? ("must" as const) : ("recheck" as const),

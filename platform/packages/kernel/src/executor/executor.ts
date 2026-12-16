@@ -59,7 +59,7 @@ import { lengthLine, type LengthTarget } from "../services/text-length.ts";
 import { needsOf, needsPromptLine } from "../services/skill-needs.ts";
 import { WRITE_BACK_ASK, WRITE_BACK_LINE } from "../services/write-back.ts";
 export { followUpChain, ledgerAnswers };
-import { banCheckMessages, bansBlock, downgradeAgainstBans, parseBanCheck, readBans } from "../services/lawyer-ban-check.ts";
+import { banCheckMessages, bansBlock, downgradeAgainstBans, parseBanCheck, readBans, readOrders } from "../services/lawyer-ban-check.ts";
 import { AGAINST_LAWYER, REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, patchUpPrompt, withFollowUpNote, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, introducedConflictSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
 import { noteTaskFinished, type ActivityContext } from "../services/activity-outbox.ts";
@@ -2524,7 +2524,11 @@ async function runReviewStage(
     if (raw.length === 0) return [];
     const t = tok(raw.flatMap((b) => [b.at ?? "", b.text, b.scope]));
     const bans = raw.map((b, i) => ({ at: b.at ? t[i * 3]! : null, text: t[i * 3 + 1]!, scope: t[i * 3 + 2]! }));
-    const messages = banCheckMessages({ bans, docs, materials: p.snapshot });
+    // 律师要求写的话只在复核那一次核：修改之后再提新的补写，会没完没了
+    const rawOrders = nth === "1" ? readOrders(db, run.matter_id) : [];
+    const ot = tok(rawOrders.flatMap((o) => [o.at ?? "", o.text]));
+    const orders = rawOrders.map((o, i) => ({ at: o.at ? ot[i * 2]! : null, text: ot[i * 2 + 1]! }));
+    const messages = banCheckMessages({ bans, docs, materials: p.snapshot, orders });
     if (!messages) return [];
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), BAN_CHECK_LIMIT_MS);
@@ -2553,7 +2557,7 @@ async function runReviewStage(
       await st.finalize().catch(() => undefined);
       if (ac.signal.aborted || !text.trim()) throw new Error(ac.signal.aborted ? "超过时限" : "模型输出为空");
       recordToolOperation(db, runId, attemptId, "model", "ban_check", { route, nth }, "succeeded");
-      return parseBanCheck(text, bans, docs);
+      return parseBanCheck(text, bans, docs, orders);
     } catch (e) {
       recordToolOperation(db, runId, attemptId, "model", "ban_check", { nth, error: String((e as Error)?.message ?? e).slice(0, 200) }, "failed");
       return [{ key: "ban-unchecked", filename: "", where: "全文", text: "", problem: `律师写明不写进对外文书的 ${raw.length} 条，这一次没有专门核成。`, fix: "发出之前请对照争点页自己过一遍：有没有写出来、有没有说反。", must: false }];

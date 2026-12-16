@@ -101,3 +101,15 @@ test("工会复函建议改作别的处分：进证据目录要提；只列通�
   assert.equal(run("征求工会意见的函及工会复函"), 1);
   assert.equal(run("关于拟解除劳动合同征求工会意见的函"), 0);
 });
+
+test("律师要求写的话没写到：原话在律师的交代里找得到才算，交复核判断；认可、不认可这类表态不列", () => {
+  const docs = [{ filename: "劳动仲裁答辩书.docx", text: "公司已赔付客户。" }, { filename: "证据目录.xlsx", text: "赔付协议" }];
+  const orders = [{ at: "保险已赔付", text: "不认可事后的保险理赔能否定失职行为造成了损害。是否投保不写进答辩书。" }];
+  const got = parseBanCheck("缺｜劳动仲裁答辩书.docx｜不认可事后的保险理赔能否定失职行为造成了损害｜只说与协议不符｜补在损失一段\n缺｜劳动仲裁答辩书.docx｜律师从没说过的一句话在这里｜无｜补", bans, docs, orders);
+  assert.equal(got.length, 1);
+  assert.ok(got[0]!.judge && got[0]!.must && !got[0]!.regress);
+  const [sys, user] = banCheckMessages({ bans, docs, materials: [], orders })!;
+  assert.match(sys!.content, /缺｜文件名/);
+  assert.match(user!.content, /律师对各项主张的交代/);
+  assert.doesNotMatch(banCheckMessages({ bans, docs, materials: [] })![0]!.content, /缺｜文件名/);
+});

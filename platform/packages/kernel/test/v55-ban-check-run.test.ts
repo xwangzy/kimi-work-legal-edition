@@ -60,6 +60,7 @@ test("越线的一句：复核意见里列为必须改、交回修改，修改�
   assert.match(x.asked[0]!, /只陈述已通知工会并收到回复/);
   assert.equal(x.done.must, 1);
   assert.match(x.done.items[0].problem, /律师写明“只陈述已通知工会并收到回复”/);
+  assert.match(x.done.items[0].basis ?? "越不越线由 AI 判断", /越不越线由 AI 判断/, "不冒充系统复算");
   assert.match(x.fixes[0]!, /删掉或改窄，不补证据/);
 });
 

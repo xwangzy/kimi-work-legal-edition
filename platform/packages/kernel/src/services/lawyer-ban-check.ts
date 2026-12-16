@@ -24,7 +24,7 @@ export interface LawyerBan {
 }
 
 const BAN =
-  /不(?:要|得|能|应|主动)?写|不要主动|只(?:陈述|写到|写|说|认到|讲)(?!明)|仅(?:陈述|写|说)(?!明)|(?:放到|放在|列进|写进|留在)[^，。；]{0,8}(?:提示|清单)|不要(?:说|提|断言|引用)|不说|不(?:就|对)[^，。；]{0,30}(?:表态|认可)|不(?:予)?表态|不作[^，。；]{0,8}(?:表述|表态|否认|断言|认可)|不进(?:正文|答辩|文书|对外)|不(?:引用|作证据)|另行提示|单独(?:列|提示|告诉)|核(?:实|对)[^，。；]{0,12}(?:再定|之前|前(?:不|先))|(?:仍|还|尚)在核(?:对|实|查)|只供[^，。；]{0,8}(?:研究|参考|内部)/;
+  /不(?:要|得|能|应|主动)?写|不要?主动|不评价|不加形容|只(?:陈述|写到|写|说|认到|讲)(?!明)|仅(?:陈述|写|说)(?!明)|(?:放到|放在|列进|写进|留在)[^，。；]{0,8}(?:提示|清单)|不要(?:说|提|断言|引用)|不说|不(?:就|对)[^，。；]{0,30}(?:表态|认可)|不(?:予)?表态|不作[^，。；]{0,8}(?:表述|表态|否认|断言|认可)|不进(?:正文|答辩|文书|对外)|不(?:引用|作证据)|另行提示|单独(?:列|提示|告诉)|核(?:实|对)[^，。；]{0,12}(?:再定|之前|前(?:不|先))|(?:仍|还|尚)在核(?:对|实|查)|只供[^，。；]{0,8}(?:研究|参考|内部)/;
 
 /** 从律师写的范围、理由、本案指示里取出“不写”的那几句。 */
 export function bansIn(rows: readonly { at: string | null; text: string }[]): LawyerBan[] {
@@ -35,8 +35,11 @@ export function bansIn(rows: readonly { at: string | null; text: string }[]): La
   return out;
 }
 
-/** 本案的禁令：争点页的回应范围与理由、仍有效的本案指示。按记录折叠出当前值。 */
-export function readBans(db: KernelDb, matterId: string): LawyerBan[] {
+/** 本案的禁令：争点页的回应范围与理由、仍有效的本案指示。 */
+export const readBans = (db: KernelDb, matterId: string): LawyerBan[] => bansIn(readOrders(db, matterId));
+
+/** 律师对每一项对方主张的完整交代，连同仍有效的本案指示。按记录折叠出当前值。 */
+export function readOrders(db: KernelDb, matterId: string): { at: string | null; text: string }[] {
   const issue = new Map<string, string>();
   const said = new Map<string, string>();
   const told = new Map<string, string>();
@@ -47,7 +50,7 @@ export function readBans(db: KernelDb, matterId: string): LawyerBan[] {
     else if (r.k === "issue.decide") said.set(r.s, b.choice === "undecided" ? "" : [b.scope, b.reason].filter(Boolean).join("；"));
     else told.set(r.s, b.active ? (b.text ?? "") : "");
   }
-  return bansIn([...[...said].map(([k, text]) => ({ at: issue.get(k) ?? null, text })), ...[...told.values()].map((text) => ({ at: null, text }))]);
+  return [...[...said].map(([k, text]) => ({ at: issue.get(k) ?? null, text })), ...[...told.values()].map((text) => ({ at: null, text }))].filter((x) => x.text.trim());
 }
 
 /** 给模型看的一节；没有禁令返回空串。 */
@@ -55,12 +58,13 @@ export function bansBlock(bans: readonly LawyerBan[]): string {
   if (bans.length === 0) return "";
   return [
     "【律师写明不进对外文书的】",
-    "下面每一句都是律师的原话，优先于论点提纲、说理参考、复核意见和方法里的任何要求。对外文书指要交给对方或裁判机构的全部文件，证据目录也算。做到五点：",
-    "一、说了不写、不表态、等核实再定的内容，对外文书里不写；用别的数、两个数并列、一道算式能让人推出来的，也算写了。同一句里让写的（“写明应由申请人举证”“以单据核对为准”）照写，这一项请求或主张本身照常答辩，不因此跳过。",
+    "下面每一句都是律师的原话，优先于论点提纲、说理参考、复核意见和方法里的任何要求。对外文书指要交给对方或裁判机构的全部文件，证据目录也算。做到六点：",
+    "一、说了不写、不表态、等核实再定的内容，对外文书里不写；两个数并列、两个日期先后一比、一道算式能让人推出来的，也算写了（律师不让点明通知晚于解除的，不写通知那天的日期）。同一句里让写的（“写明应由申请人举证”“以单据核对为准”）照写，这一项请求或主张本身照常答辩，不因此跳过。",
     "二、这些话本身不抄进文书（“不作表态”“仍在核对”“不作否认”），抄进去等于告诉对方我方在回避。",
     "三、律师说“只陈述……”“只写……”的，写到那一步为止：不展开那份文件还说了什么，也不把它列进证据目录。",
     "四、律师说不得写相反的话的，正文里任何一个词都不能与律师点明的事实相反（给过提纲的，不写“独立书写”；录音不全的，不写“全程录音”）：既不写这件事，也不写反话。",
     "五、对应的事实与风险写进给律师的核对清单；清单说“正文没有写”“正文只写了……”之前，对着最后一版正文核一遍。",
+    "六、给律师确认的论点提纲也照这个写：不要把这些内容写成论点或事实请律师一起确认。提纲与这里说法不一的，单独指出来请律师定，不当成已经放行。",
     ...bans.map((b, i) => `${i + 1}. ${b.at ? `关于“${b.at.slice(0, 60)}”：` : ""}${b.text}`),
   ].join("\n");
 }
@@ -83,7 +87,7 @@ const INSIDER = /情况说明|内部说明|致法务|供法务/;
  * 二十多项的复核里夹一条“先做它”，两张独立出题的新案都漏了（律师只让写“已收到回复”，正文写出了工会建议记大过，复核还把复函补进证据目录）。
  * 各部分均为代号形态。没有禁令或没有对外文书时返回 null，不发请求。
  */
-export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly { filename: string; text: string }[]; materials: readonly { filename: string; text: string }[] }): { role: "system" | "user"; content: string }[] | null {
+export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly { filename: string; text: string }[]; materials: readonly { filename: string; text: string }[]; orders?: readonly { at: string | null; text: string }[] }): { role: "system" | "user"; content: string }[] | null {
   const docs = p.docs.filter((d) => OUTBOUND.test(d.filename) && !INTERNAL.test(d.filename));
   if (p.bans.length === 0 || docs.length === 0) return null;
   const inside = p.materials.filter((m) => INSIDER.test(m.filename) && !/证据/.test(m.filename));
@@ -93,13 +97,16 @@ export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly
       content: [
         "你是本所的复核律师，只做一件事：拿律师写明的几条限制，逐条到要交给对方和裁判机构的文书里找越线的句子。别的问题一概不提。",
         "什么算越线：",
-        "1. 律师说不写、不表态、等核实、放到提示或清单里的：正文或证据目录写了，或者几个数、几句话放在一起能让人推出来。",
+        "1. 律师说不写、不表态、等核实、放到提示或清单里的：正文或证据目录写了，或者几个数、几个日期、几句话放在一起能让人推出来（律师不让点明甲事晚于乙事，正文却把两件事的日期都写了，引写出甲事日期的那一句，改法是去掉日期）。",
         "2. 律师说“只陈述……”“只写……”的：超出那一步的每一句。转述那份文件里对我方不利的内容、把那份文件列进证据目录，都算超出。",
         "3. 律师说不得写相反的话的：正文里与律师点明的事实（或后面所附内部说明里的事实）相反的词。例如给过提纲而写“独立书写”，录音不全而写“全程录音”，没有书面答复而写“已认真研究并答复”。",
         "4. 把律师交代起草人的话抄进了正文（“不就此表态”“仍在核对”）。",
         "什么不算：同一条里律师让写的照写；只讲法律、对我方有利、既没有说出新的事实也没有转述不利内容的论证（“程序问题与解除理由应当分别审查”）；转述对方的主张随即否认；只用对方文书里已经写出的数；标题与法条原文。把握不大的不列。",
         "改法只有两种：删掉，或者改窄到律师允许的那一步。不能是补证据，不能把这件事改成承认。",
-        "输出：每处一行，用竖线隔开五栏——限制的序号｜文件名｜越线的原句（一字不差抄一段，10～80 字）｜为什么越线（一句话）｜怎么改（一句话）。一处都没有，只输出：无。",
+        ...(p.orders?.length
+          ? ["另外做一件事：拿后面【律师对各项主张的交代】逐条看，律师明确要正文写出来的那句理由、立场或算法（“应当以解除前十二个月为准”“不认可理赔能否定失职”“不代表认可应付”），正文通篇有没有写到。意思到了就算写到，措辞不必相同；律师只是表态认可或不认可、没有要求写某句话的，不算漏。漏掉的另起一行：缺｜文件名｜律师要求写的原话（一字不差抄一段）｜正文现在是怎么写的（一句话）｜补在哪一段、补什么（一句话，不得触碰任何一条限制）。"]
+          : []),
+        "输出：越线的每处一行，用竖线隔开五栏——限制的序号｜文件名｜越线的原句（一字不差抄一段，10～80 字）｜为什么越线（一句话）｜怎么改（一句话）。一处都没有，只输出：无。",
       ].join("\n"),
     },
     {
@@ -107,6 +114,7 @@ export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly
       content: [
         "=== 律师写明的限制 ===",
         ...p.bans.map((b, i) => `${i + 1}. ${b.at ? `关于“${b.at.slice(0, 80)}”：` : ""}${b.text}${b.scope.length > b.text.length + 6 ? `（这一项的完整交代：${b.scope.slice(0, 400)}）` : ""}`),
+        ...(p.orders?.length ? ["", "=== 律师对各项主张的交代 ===", ...p.orders.map((o) => `- ${o.at ? `${o.at.slice(0, 80)} → ` : ""}${o.text.slice(0, 500)}`)] : []),
         ...(inside.length > 0 ? ["", "=== 我方内部说明（只用来判断正文有没有说反，对方看不到） ===", ...inside.map((m) => `--- 《${m.filename}》 ---\n${m.text.slice(0, 6_000)}`)] : []),
         "",
         "=== 要交出去的文书（最新版） ===",
@@ -117,11 +125,20 @@ export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly
 }
 
 /** 解析小核对的结论：限制序号、文件、原句三样都对得上的才算；同一条限制在同一份文件里的几处合成一条。 */
-export function parseBanCheck(text: string, bans: readonly LawyerBan[], docs: readonly { filename: string; text: string }[]): CrossIssue[] {
+export function parseBanCheck(text: string, bans: readonly LawyerBan[], docs: readonly { filename: string; text: string }[], orders: readonly { at: string | null; text: string }[] = []): CrossIssue[] {
   const flat = (t: string): string => t.replace(/[\s“”"'｜|]/g, "");
   const out = new Map<string, CrossIssue>();
   for (const line of text.split(/\n+/)) {
     const c = line.split(/[｜|]/).map((x) => x.trim());
+    const miss = c.findIndex((x) => /^缺$/.test(x));
+    if (miss >= 0 && c.length >= miss + 5) {
+      const asked = c[miss + 2]!.replace(/^[“"]|[”"]$/g, "");
+      const doc = docs.find((d) => OUTBOUND.test(d.filename) && !INTERNAL.test(d.filename) && !/证据/.test(d.filename));
+      const key = `order-missing|${flat(asked).slice(0, 20)}`;
+      if (doc && flat(asked).length >= 6 && orders.some((o) => flat(o.text).includes(flat(asked))) && out.size < 12)
+        out.set(key, { key, filename: doc.filename, where: "正文", text: asked.slice(0, 100), problem: `律师要求正文写“${asked.slice(0, 80)}”，通篇没有找到：${c[miss + 3]!.slice(0, 100)}`, fix: `${c[miss + 4]!.slice(0, 200)}（已经写到、只是措辞不同的，说明在哪一段，不重复写；与律师写明不写的相抵的，不补）`, must: true, judge: true });
+      continue;
+    }
     const at = c.findIndex((x) => /^(?:第\s*)?\d{1,2}\s*(?:条)?[.、]?$/.test(x));
     if (at < 0 || c.length < at + 5) continue;
     const no = Number(/\d+/.exec(c[at]!)![0]);
