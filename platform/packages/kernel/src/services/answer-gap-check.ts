@@ -106,7 +106,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     push("deduct-cap", lists[0]!, { where: "扣款方式", text: lists[0]!.filename }, "对方要求返还从工资里扣的钱，清单没有提扣款上限：因劳动者给单位造成损失而从工资里扣的，每月不得超过当月工资的 20%，扣后不低于当地最低工资（《工资支付暂行规定》第十六条）。", "在清单里按本案的数算一遍：当月应发多少、20% 是多少、实际扣了多少、有没有书面同意；写明超出部分的风险。该条是否适用于本案这笔款（罚款、垫付款）由律师定。只写清单，不写进答辩书。", true);
   // 没说已经补正，正文却引“起诉前补正”：等于告诉对方当时没有通知
   for (const d of answers) {
-    const p = (d.paragraphs ?? []).find((x) => /工会/.test(x.text) && /补正/.test(x.text) && !/已(?:经|于)?[^。；]{0,20}补正|(?:收到|出具|回复|复函|无异议)/.test(x.text));
+    const p = (d.paragraphs ?? []).find((x) => /工会/.test(x.text) && /补正/.test(x.text) && !/已(?:经|于)?[^。；]{0,20}补正|(?:收到|出具|回复|复函|无异议)/.test(x.text.replace(/起诉前[^。；]{0,16}补正[^。；，]{0,12}/g, "")));
     if (p) push("union-cure-hint", d, p, "正文没有说工会程序已经走完，却引了“起诉前补正”的规则：没漏通知的单位不会去引它，对方一看就知道当时没有通知。", "律师没有让写补正的，删掉这条规则，只说程序问题与解除的事实、依据分开审查；已经补正的，写清补正的日期与文件。清单里写明这句话的风险。", true);
   }
   // 证据撤下、重排以后，清单或正文还按旧编号引：写着“证据十三”，目录只有十项
@@ -118,7 +118,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       const over = cellsOf(d)
         .map((c) => ({ c, no: [...c.text.matchAll(/(?<!(?:申请人|原告|被告|对方|其|原)(?:提交的|的)?)证据\s*((?:(?:[一二三四五六七八九十]{1,3}|\d{1,2})(?!\d|年|月|日|份|项|套|张|页)[、，]?)+)/g)].flatMap((m) => m[1]!.split(/[、，]/)).map((x) => cnNumber(x) ?? 0).find((n) => n > last) }))
         .find((x) => x.no);
-      if (over) push("exhibit-beyond", d, over.c, `这里写着“证据${over.no}”，可《${catalog.filename.slice(0, 40)}》只排到第 ${last} 项：要么目录撤过、重排过而这里还是旧编号，要么目录漏登了这一项。`, "对着最新的证据目录逐个核这份文件里的证据编号；编号旧了就改，目录漏登的补进目录；改完把同一行里别的编号也对一遍。", false);
+      if (over) push("exhibit-beyond", d, over.c, `这里写着“证据${over.no}”，可《${catalog.filename.slice(0, 40)}》只排到第 ${last} 项：要么目录撤过、重排过而这里还是旧编号，要么目录漏登了这一项。`, "对着最新的证据目录逐个核这份文件里的证据编号；编号旧了就改，我方手里有、目录漏登的才补进目录；手里没有原件、或只对对方有用的，不为这个编号新增一项，更不在目录里写“待补”，把正文这处编号删掉；改完把同一行里别的编号也对一遍。", false);
     }
   if (catalog && missing.length > 0)
     push("catalog-not-in-hand", catalog, { where: missing[0]!.where, text: missing[0]!.cells.map((c) => String(c ?? "")).join("；") }, `证据目录要交给对方和裁判机构，里面却有 ${missing.length} 行写着“${NOT_IN_HAND.exec(missing[0]!.cells.join("；"))![0]}”：等于告诉对方这份证据我方手里还没有。`, "这一栏留空，目录照常列证据名称和证明目的；缺什么、找谁取、最晚哪天，写进核对清单。", false);
