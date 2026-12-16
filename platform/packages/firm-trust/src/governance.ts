@@ -165,6 +165,9 @@ export interface ErasePermit {
 const ANON_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const switchOk = (x: unknown): x is FirmSwitch => isObj(x) && typeof x.on === "boolean" && isoOk(x.at) && uidOk(x.by) && (x.confirmed_by === null || uidOk(x.confirmed_by)) && (x.on || (x.confirmed_by !== null && x.confirmed_by !== x.by));
 /** 律所开关此刻是不是打开（收紧）。治理文件过期照样算打开：收紧类不因断网失效。 */
+/** 恢复份额保管状态的签名原文：律所根签，控制面核（packages/kernel 的 noteEscrowCustody 写，control-plane 的 /v1/escrow-custody 核）。 */
+export const custodyBytes = (state: "pending" | "settled", at: string): Uint8Array => new TextEncoder().encode(`kwl-escrow-custody/1\n${state}\n${at}`);
+
 export function firmSwitchOn(body: Pick<FirmGovernanceBody, "firm_switches"> | null, key: FirmSwitchKey): boolean {
   const x = body?.firm_switches?.[key];
   return !!x && (x.on || !switchOk(x));

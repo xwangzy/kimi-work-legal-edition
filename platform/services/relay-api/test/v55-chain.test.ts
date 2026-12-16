@@ -47,6 +47,7 @@ async function world(o: { team?: boolean; noControl?: boolean; dir?: string; log
     firmRoot: (t: string) => (t === tid && st.team ? f.root.publicKeyPem : null),
     feedDevice: (t: string, d: string) => (t === tid && st.listed.has(d) ? { ...st.listed.get(d)!, revoked_at: st.revoked.get(d) ?? null } : null),
     deviceListed: (t: string, d: string, uid: string, pub: string) => t === tid && st.listed.get(d)?.uid === uid && st.listed.get(d)?.sign_pub === pub,
+    keyRetiredAt: (t: string, d: string) => (t === tid ? ((st as { retired?: Map<string, string> }).retired?.get(d) ?? null) : null),
     deleteConfirmation: (t: string, mid: string, now: number) => {
       const c = st.fresh && t === tid ? st.confirm.get(mid) : undefined;
       return c && Date.parse(c.expires_at) > now ? c : null;
@@ -562,4 +563,46 @@ test("V55：运营不能自己重置团队事项——先问控制面；被拒�
   const sm = newMid();
   await solo.seg(me, sm, [me]);
   assert.equal((await solo.ops(`/v1/relay/ops/tenants/${solo.tid}/matters/${sm}`)).status, 200);
+});
+
+test("安全审查 P1-1：降级后的前负责人塞不满这条链——每人不生效的事件只收 50 条，现任负责人照旧加得了人、移得出人", async () => {
+  const w = await world();
+  const [boss, lead, out] = [w.join("usr_boss"), w.join("usr_lead"), w.join("usr_out")];
+  const mid = newMid();
+  const ch = w.f.chain(mid);
+  const g = ch.genesis(boss);
+  const a = ch.member(boss, "usr_lead", "owner", [g]);
+  const b = ch.member(boss, "usr_out", "editor", [a]);
+  assert.equal((await w.seg(boss, mid, [lead, boss, out])).status, 200);
+  assert.equal((await w.push(boss, mid, ch.rows)).status, 200);
+  const down = ch.member(lead, "usr_boss", "editor", [b]);
+  assert.equal((await w.push(lead, mid, ch.rows)).status, 200);
+  // 攻击：从降级之前的位置签出大量并发的成员事件
+  const before = ch.rows.length;
+  for (let i = 0; i < 300; i++) ch.member(boss, `usr_x${i}`, "editor", [b]);
+  const flood = ch.rows.slice(before);
+  const r = await w.push(boss, mid, flood);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.stored, 50);
+  assert.ok(r.json.rejected.some((x: any) => x.why === "author_quota"));
+  assert.equal((await w.push(boss, mid, flood.slice(100))).json.stored, 0, "换一批再交也不多收");
+  // 负责人照旧
+  ch.rows.length = before;
+  ch.member(lead, "usr_out", null, [down]);
+  const ok = await w.push(lead, mid, ch.rows.slice(before));
+  assert.deepEqual([ok.status, ok.json.stored], [200, 1]);
+  assert.deepEqual(codeOf(await w.seg(out, mid, [out])), [403, "not_matter_member"]);
+});
+
+test("安全审查 P2-10：换过钥的电脑，旧钥签的新事件只在换钥后 30 天内收；建链时的历史不受限", async () => {
+  const { w, mid, ch, lead, heads } = await teamMatter();
+  const retired = new Map([[lead.id, new Date(clock - 40 * 86_400_000).toISOString()]]);
+  (w.st as { retired?: Map<string, string> }).retired = retired;
+  assert.equal((await w.push(lead, mid, ch.rows)).json.established, true, "首次建链：旧钥签的历史照收");
+  const before = ch.rows.length;
+  ch.member(lead, "usr_late", "editor", heads);
+  const r = await w.push(lead, mid, ch.rows.slice(before));
+  assert.deepEqual([r.json.stored, r.json.rejected[0].why], [0, "key_retired"]);
+  retired.set(lead.id, new Date(clock - 5 * 86_400_000).toISOString());
+  assert.equal((await w.push(lead, mid, ch.rows.slice(before))).json.stored, 1, "宽限期内照收");
 });

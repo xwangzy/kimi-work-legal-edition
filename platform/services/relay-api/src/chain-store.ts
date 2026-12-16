@@ -20,6 +20,11 @@ export const CHAIN_ROWS_MAX = 500;
  * 再多会把中继卡住。正常事项只有几十条。
  */
 export const CHAIN_EVENTS_MAX = 2000;
+/** 不再是负责人的作者，没生效的事件每人至多收这么多；现任负责人在上限之外另留的条数。 */
+export const CHAIN_IDLE_PER_AUTHOR = 50;
+export const CHAIN_OWNER_RESERVE = 200;
+/** 换过钥的电脑，旧钥签的事件在换钥后多久之内还收。 */
+export const OLD_KEY_GRACE_MS = 30 * 86_400_000;
 /** 分批首交：没有下一批即作废的时限，与每家律所暂存的字节上限。 */
 export const CHAIN_STAGING_TTL_MS = 10 * 60_000;
 export const CHAIN_STAGING_TENANT_BYTES = 2 * CHAIN_MAX_BYTES;

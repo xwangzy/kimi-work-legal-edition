@@ -17,6 +17,7 @@ import { extractCitations } from "../tools/tools/citations.ts";
 import { applyMarks, PLACEHOLDER_RE } from "./issues.ts";
 import { listIssues } from "./matter-record.ts";
 import { writeRecord } from "./work-records.ts";
+import { confirmedView, latestOutline } from "./argument-outlines.ts";
 import { countText, lengthLine, versionLength, type LengthTarget } from "./text-length.ts";
 
 export interface EditRunDeps extends PageDeps {
@@ -84,6 +85,27 @@ export function unsupportedFacts(next: string, sources: readonly string[]): stri
     .map((c) => c.raw)
     .filter((c) => !hay.includes(squash(c)));
   return [...new Set([...facts, ...cites])];
+}
+
+/**
+ * “按已定的写出来”（V55 真实任务：十五项都写了，承认也没越界，可每段只有一句“不认可……”，没有理由与证据，这样的答辩书交不出去）：
+ * 态度以律师的决定为准，理由从律师确认过的论点与本案材料里来。
+ */
+export const DECIDED_RULE = [
+  "这一段要写成能直接交出去的回应，不能只写一句态度：",
+  "· 先写态度：否认写“……与事实不符”；部分承认只认到写明的范围，其余写明不认可；承认只认这一项本身；不知情写我方不清楚、请对方举证。态度只照律师定的写，不加码也不打折；",
+  "· 紧接着写我方理由：事实与证据编号、计算口径和算式、依据的条文。从【律师确认过的论点与依据】和文书里已有的写法取，不够的先用 search_materials 查原文；条文只用这里列出的或文书里已有的；",
+  "· 承认或部分承认的，接着写它为什么不影响我方对这项请求的结论——论点里有的才写，没有的不编；",
+  "· 同一节里别的段已经写过的理由不重复，写它没说到的；本案材料里对我方不利、律师没有决定要说的事实，不要主动写进来，在最后的答复里提醒律师；",
+  "· 确实找不到任何理由可写的，照写态度，并在最后的答复里说明缺什么。",
+].join("\n");
+
+function outlineText(deps: Pick<PageDeps, "db">, runId: string | null): string {
+  const o = runId ? latestOutline(deps.db, runId) : null;
+  if (!o || o.status !== "confirmed") return "";
+  return confirmedView(o)
+    .map((a, i) => [`${i + 1}. ${a.claim}`, ...a.basis.map((b) => `   依据：${b.law}${b.article}${b.note ? `（${b.note}）` : ""}`), ...a.facts.map((f) => `   事实：${f.statement}`)].join("\n"))
+    .join("\n");
 }
 
 /** 在途任务（本进程）。重启后工作副本里残留的 running 由 recoverEditRuns 清掉。 */
@@ -225,14 +247,18 @@ async function runOne(
   // 篇幅：上限与现在的字数都由内核数好给模型，不让它自己估
   const lt = start.draft?.length_target ? (JSON.parse(start.draft.length_target) as LengthTarget) : null;
   const length = lt ? `${lengthLine(lt, versionLength(deps, art)).trim()}现在全文 ${start.projection.blocks.reduce((n, b) => n + countText(b.text), 0)} 字。` : "";
+  const decided = req.category === "decided";
   if (!whole && names.length === 0) return { changed: false, note: "这条意见对应的段落已经不在文书里了" };
   const ask = [
     whole ? "律师对整份文书提了意见（没有点名段落，由你判断改哪几段，改得越少越好）：" : `律师点名的段落：${names.join("、")}。意见：`,
     req.text,
+    ...(decided ? [DECIDED_RULE] : []),
     ...(length ? [length.trim()] : []),
     ...(req.quote ? [`意见针对的原文：“${req.quote}”`] : []),
   ].join("\n");
-  const [brief, askT] = tok([deps.brief(mid), ask]) as [string, string];
+  const points = decided && messages.length === 0 ? real(outlineText(deps, art.run_id)) : "";
+  if (points) o.evidence.push(points);
+  const [brief, askT] = tok([`${deps.brief(mid)}${points ? `\n\n【律师确认过的论点与依据】\n${points}` : ""}`, ask]) as [string, string];
   const [body, title] = deps.tokenize(mid, [list, art.filename], true) as [string, string];
   // 同一轮意见共用一段对话：正文在前、意见在后，前缀不变，缓存能命中；正文变了的重新附上被改段落的现文
   if (messages.length === 0) messages.push({ role: "system", content: EDIT_SYSTEM }, { role: "user", content: `【案件背景】\n${brief}\n\n【文书《${title}》】每行开头的 [P数字] 是段落编号。\n${body}\n\n${askT}` });
@@ -240,7 +266,7 @@ async function runOne(
   const matter = deps.matterRow(mid);
   const route = deps.route(art.tenant_id, userId);
   const efforts = deps.broker.resolveRoute(route).allowedEfforts;
-  const want = o.deep ? "high" : "low";
+  const want = o.deep || decided ? "high" : "low";
   let changed = 0;
   let suggested = 0;
   let final = "";

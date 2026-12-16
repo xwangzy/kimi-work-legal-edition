@@ -307,7 +307,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const it = learnedOf(deps, id.userId, String(p?.item_id ?? ""));
       if (it.kind !== "style" || !it.rule_key) return { origins: [] };
       const rows = deps.db.all<{ a: string; matter_id: string; title: string; n: number; at: string }>(
-        `SELECT s.artifact_version_id AS a, s.matter_id, m.title, s.n, s.at FROM learned_signals s JOIN matters m ON m.matter_id = s.matter_id AND m.lifecycle <> 'purged' JOIN matter_members mm ON mm.matter_id = s.matter_id AND mm.user_id = s.user_id AND mm.removed_at IS NULL
+        `SELECT s.artifact_version_id AS a, s.matter_id, m.title, s.n, s.at FROM learned_signals s JOIN matters m ON m.matter_id = s.matter_id AND m.lifecycle <> 'purged' JOIN open_matter_members mm ON mm.matter_id = s.matter_id AND mm.user_id = s.user_id
           WHERE s.tenant_id = ? AND s.user_id = ? AND s.rule_key = ? ORDER BY s.at DESC LIMIT 20`,
         [id.tenantId, id.userId, it.rule_key],
       );

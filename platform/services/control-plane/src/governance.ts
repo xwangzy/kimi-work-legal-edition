@@ -14,7 +14,12 @@ import type { TenantRecord } from "./server.ts";
 export const CONFIRM_PENDING_MS = 14 * 24 * 3600_000;
 export const CONFIRM_VALID_MS = 14 * 24 * 3600_000;
 export const RISK_PROPOSAL_MS = 72 * 3600_000;
-const NOTICE_KEEP = 500;
+/** 通知按种类各留这么多：一种刷屏挤不掉别的种类（“本人否认了这台电脑”不能被批量移出的提醒顶掉）。 */
+const NOTICE_KEEP_KIND = 150;
+/** 一台电脑一天最多能引出这么多条批量移出的通知、上报这么多条移出；全所移出记录涉及的事项总数上限。 */
+const REMOVAL_NOTICES_PER_DAY = 20;
+const REMOVALS_PER_DAY = 2000;
+const REMOVAL_MATTERS_MAX = 20_000;
 const NOTICE_KEEP_MS = 180 * 24 * 3600_000;
 const REMOVAL_KEEP_MS = 30 * 24 * 3600_000;
 const DAY = 24 * 3600_000;
@@ -203,7 +208,8 @@ export function createGovernance(d: GovernanceDeps) {
     const s = st(t);
     s.notices.unshift({ id: d.newId("ntc"), kind: n.kind, level: n.level, title: n.title, text: n.text, at: iso(), refs: n.refs ?? {}, to: list, read: {} });
     const floor = iso(d.now() - NOTICE_KEEP_MS);
-    s.notices = s.notices.filter((x) => x.at >= floor).slice(0, NOTICE_KEEP);
+    const seen = new Map<string, number>();
+    s.notices = s.notices.filter((x) => x.at >= floor && (seen.set(x.kind, (seen.get(x.kind) ?? 0) + 1).get(x.kind) ?? 0) <= NOTICE_KEEP_KIND);
   };
   /** 风控名单清理：离开、停用、成了管理员的移出名单并通知（重新启用不会自动恢复，要重新任命）。 */
   const syncRisk = (t: TenantRecord): void => {
@@ -338,9 +344,11 @@ export function createGovernance(d: GovernanceDeps) {
       }
       bad(409, "risk_role_missing", risk(t).length ? "本所的风控就是你或这个事项的负责人，不能确认：请管理员再任命一位风控" : "本所还没有风控：请管理员与合伙人先任命一位，再提出申请");
     }
-    const same = s.confirmations.find((c) => c.matter_id === matterId && c.action === action && !c.executed_at && (c.status === "pending" || (c.status === "confirmed" && !!c.decided_by && !own.includes(c.decided_by))));
+    // 负责人名单是申请人自己报的：别人先报的那份挡不住负责人另提一份，也不把两份名单并起来（并进去的风控就确认不了了）
+    const sameOwners = (c: MatterConfirmation): boolean => c.owners.length === own.length && c.owners.every((u) => own.includes(u));
+    const same = s.confirmations.find((c) => c.matter_id === matterId && c.action === action && !c.executed_at && (c.requested_by === by.uid || sameOwners(c)) && (c.status === "pending" || (c.status === "confirmed" && !!c.decided_by && !own.includes(c.decided_by))));
     if (same) {
-      same.owners = [...new Set([...same.owners, ...own])];
+      if (same.requested_by === by.uid) same.owners = [...new Set([...same.owners, ...own])];
       return { confirmation: same, duplicate: true };
     }
     const c: MatterConfirmation = { id: d.newId("mcf"), action, matter_id: matterId, owners: own, reason: b.reason as ConfirmReason, status: "pending", requested_by: by.uid, requested_at: iso(), requested_device: by.device, decided_by: null, decided_at: null, expires_at: iso(d.now() + CONFIRM_PENDING_MS) };
@@ -704,9 +712,10 @@ export function createGovernance(d: GovernanceDeps) {
       const one = changes.length === 1 ? changes[0]! : null;
       notify(t, [...withRole(t, "partner"), ...recipients(t)].filter((u) => u !== uid), {
         kind: "firm_change",
-        level: "info",
+        // 往已有的隔离里加人是放宽，且一个人就能做：写明加了谁，提到醒目
+        level: changes.some((x) => !x.created && x.added.length) ? "critical" : "info",
         title: one ? `${nameOf(t, uid)}${one.created ? "给一个事项设了隔离" : "改了一个事项的隔离名单"}` : `${nameOf(t, uid)}设了 ${changes.length} 个事项的隔离名单`,
-        text: one ? `事项 …${one.matter_id.slice(-8)}，名单 ${rows.find((x) => x.matter_id === one.matter_id)!.allowed.length} 人。名单外的人不能再看到和同步这个事项。` : "名单外的人不能再看到和同步这些事项。明细见“风控与审计 → 隔离”。",
+        text: one ? `事项 …${one.matter_id.slice(-8)}，名单 ${rows.find((x) => x.matter_id === one.matter_id)!.allowed.length} 人${!one.created && one.added.length ? `，这次新加了${one.added.map((u) => nameOf(t, u)).join("、")}，他们现在能看到这个事项` : ""}。名单外的人不能再看到和同步这个事项。` : "名单外的人不能再看到和同步这些事项。明细见“风控与审计 → 隔离”。",
         refs: one ? { matter_id: one.matter_id } : {},
       });
     }
@@ -825,6 +834,17 @@ export function createGovernance(d: GovernanceDeps) {
   };
 
   // ─── 批量移出 ───
+  const removalDays = new Map<string, { day: string; events: number; notices: number }>();
+  const removalQuota = (tid: string, dev: string): { day: string; events: number; notices: number } => {
+    const day = iso().slice(0, 10);
+    const k = `${tid}|${dev}`;
+    const x = removalDays.get(k);
+    if (x?.day === day) return x;
+    for (const [y, v] of removalDays) if (v.day !== day) removalDays.delete(y);
+    const n = { day, events: 0, notices: 0 };
+    removalDays.set(k, n);
+    return n;
+  };
   const reportRemovals = (t: TenantRecord, dev: string, body: unknown): { accepted: number; duplicate: number } => {
     requireTeam(t);
     const evs = (body as { events?: unknown } | null)?.events;
@@ -832,6 +852,9 @@ export function createGovernance(d: GovernanceDeps) {
     const list = evs as RemovalEvent[];
     if (list.some((e) => !d.accountOfMember(t.tid, e.removed))) bad(400, "member_unknown", "被移出的不是本所成员");
     const s = st(t);
+    const quota = removalQuota(t.tid, dev);
+    if (quota.events + list.length > REMOVALS_PER_DAY || (Object.keys(s.removals).length >= REMOVAL_MATTERS_MAX && list.some((e) => !s.removals[e.matter_id]))) bad(429, "removals_full", "这台电脑今天报得太多，请明天再试");
+    quota.events += list.length;
     let accepted = 0;
     const fresh = new Map<string, Set<string>>();
     for (const e of list) {
@@ -844,6 +867,12 @@ export function createGovernance(d: GovernanceDeps) {
     for (const [mid, ids] of fresh) {
       const a = removalAlert(s.removals[mid]!, ids);
       if (!a) continue;
+      quota.notices += 1;
+      if (quota.notices > REMOVAL_NOTICES_PER_DAY) continue;
+      if (quota.notices === REMOVAL_NOTICES_PER_DAY) {
+        notify(t, recipients(t), { kind: "members_removed", level: "critical", title: "一台电脑今天报来的批量移出太多，后面的不再逐条通知", text: `电脑${tailOf(dev)}今天已经引出 ${REMOVAL_NOTICES_PER_DAY} 条批量移出通知。全部记录仍在“风控与隔离”里；请核实是不是交接，不是的先停用这台电脑。`, refs: { device_id: dev } });
+        continue;
+      }
       notify(t, recipients(t), {
         kind: "members_removed",
         level: "critical",
@@ -860,7 +889,6 @@ export function createGovernance(d: GovernanceDeps) {
       if (keep.length) s.removals[mid] = keep;
       else if (!fresh.has(mid)) delete s.removals[mid];
     }
-    void dev;
     return { accepted, duplicate: list.length - accepted };
   };
 

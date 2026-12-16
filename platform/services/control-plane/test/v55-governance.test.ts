@@ -87,11 +87,11 @@ test("G0⑨ 删除与解除保全的第二人确认：没有能确认的风控�
   assert.deepEqual(err(await ask(T.m.l!, { action: "delete", matter_id: mid(), owners: [T.m.r!.uid], reason: "due" })), [409, "risk_role_missing"]);
   assert.deepEqual(err(await ask(T.m.l!, { action: "delete", matter_id: m, owners: [O.m.l!.uid], reason: "early" })), [400, "owner_unknown"]);
   assert.deepEqual(err(await ask(T.m.l!, { action: "wipe", matter_id: m, owners: [T.m.l!.uid], reason: "early" })), [400, "confirmation_invalid"]);
-  const r = await ask(T.m.l!, { action: "delete", matter_id: m, owners: [T.m.l!.uid], reason: "early" });
+  const r = await ask(T.m.l!, { action: "delete", matter_id: m, owners: [T.m.l!.uid, T.m.l2!.uid], reason: "early" });
   assert.equal(r.status, 200, r.text);
   const id = r.json.confirmation.id;
-  const again = await ask(T.m.l2!, { action: "delete", matter_id: m, owners: [T.m.l2!.uid], reason: "early" });
-  assert.deepEqual([again.json.confirmation.id, again.json.duplicate, again.json.confirmation.owners.length], [id, true, 2], "同一事项只有一份，负责人取并集");
+  const again = await ask(T.m.l2!, { action: "delete", matter_id: m, owners: [T.m.l2!.uid, T.m.l!.uid], reason: "early" });
+  assert.deepEqual([again.json.confirmation.id, again.json.duplicate, again.json.confirmation.owners.length], [id, true, 2], "同一事项、同一份负责人名单只有一份");
   const decide = (who: Member, what: string, body: unknown = { checked: true }) => who.dev.call("POST", `/v1/matter-confirmations/${id}/${what}`, body);
   assert.deepEqual(err(await decide(T.m.l!, "confirm")), [403, "confirm_self"]);
   assert.deepEqual(err(await decide(T.m.l2!, "confirm")), [403, "confirm_owner"]);

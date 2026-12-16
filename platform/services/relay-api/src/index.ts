@@ -74,7 +74,7 @@ import { join } from "node:path";
 import type { KeyObject } from "node:crypto";
 import { canonicalJson } from "@zr-legal/keys";
 import { checkDeleteStatement, checkEventRow, everOwners, WRITER_ROLES, type ChainAnchors, type ChainDevices, type ChainEventRow, type ConfirmedMatterAction, type GatewayFeedView, type RelayDeletedEvent, type RelayOp, type RelayOpAsk } from "@zr-legal/firm-trust";
-import { CHAIN_EVENTS_MAX, CHAIN_MAX_BYTES, CHAIN_ROWS_MAX, ChainStaging, chainPath, isPartialBatch, loadChains, put, rootCandidates, rootLine, rowLine, structurallySound, viewOf, type ChainState } from "./chain-store.ts";
+import { CHAIN_EVENTS_MAX, CHAIN_IDLE_PER_AUTHOR, CHAIN_OWNER_RESERVE, OLD_KEY_GRACE_MS, CHAIN_MAX_BYTES, CHAIN_ROWS_MAX, ChainStaging, chainPath, isPartialBatch, loadChains, put, rootCandidates, rootLine, rowLine, structurallySound, viewOf, type ChainState } from "./chain-store.ts";
 import { verifySeatToken, SeatTokenError, type SeatClaims } from "@zr-legal/seat-token";
 import { OpsAuthError, type OpsGuard, type OpsPermission } from "@zr-legal/ops-auth";
 
@@ -271,7 +271,7 @@ export interface RelayApiOptions {
    * 吊销集与律所策略（share_relay）；生产形态必须提供。
    * 第 74 批（D-315）：另读离开团队的成员（departedMember，订阅不新鲜时为 false）与订阅新鲜度（fresh）——只用于开放“接手控制”；没有实现即不开放。
    */
-  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "shareRelayAllowed" | "departedMember" | "fresh" | "governanceKnown" | "teamTenant" | "firmRoot" | "feedDevice" | "deviceListed" | "deleteConfirmation" | "memberChainRequired" | "isolatedMatter"> & { refresh?: () => Promise<void> };
+  feed?: Pick<GatewayFeedView, "revokedDevice" | "revokedSeat" | "staleDeviceCredential" | "shareRelayAllowed" | "departedMember" | "fresh" | "governanceKnown" | "teamTenant" | "firmRoot" | "feedDevice" | "deviceListed" | "keyRetiredAt" | "deleteConfirmation" | "memberChainRequired" | "isolatedMatter"> & { refresh?: () => Promise<void> };
   /** 测试与开发形态：不经订阅、直接认定律所允许（生产禁用）。 */
   allowAllTenants?: boolean;
   tenantMaxBytes?: number;
@@ -1543,10 +1543,34 @@ export function createRelayApi(o: RelayApiOptions): Server & {
         // 删除声明不进链（它随墓碑走）
         if (r.event.p.kind === "deleted") return void rejected.push({ event_id: r.event.id, why: "body" });
         if (events.has(r.event.id)) return;
+        // 已经建好的链只在换钥后的宽限期内收旧钥签的新事件（换钥前写、没来得及交的）；过后旧钥流出去也写不进来。首次建链要收全部历史，不受此限
+        if (ch) {
+          const cert = JSON.parse(row!.author_cert) as { deviceId: string; memberId: string; signPublicKeyPem: string };
+          const retired = o.feed?.keyRetiredAt?.(c.tid, cert.deviceId, cert.memberId, cert.signPublicKeyPem) ?? null;
+          if (retired !== null && !(now() - Date.parse(retired) <= OLD_KEY_GRACE_MS)) return void rejected.push({ event_id: r.event.id, why: "key_retired" });
+        }
         events.set(r.event.id, r.event);
         fresh.set(r.event.id, { event_id: r.event.id, payload: canonicalJson(r.event.p), sig: row!.sig, author_cert: row!.author_cert });
       });
-      if (events.size > CHAIN_EVENTS_MAX) throw new HttpError(413, "chain_too_large");
+      if (ch) {
+        // 已经不是负责人的人（降级、移出）还能签出“与降级并发、不生效”的事件：照存是为了吊销翻案，但每人只收这么多，
+        // 否则他一个人就能把这条链占满，之后负责人加不了人、也移不出人
+        const v = chainView(t, ch);
+        const idle = new Map<string, number>();
+        for (const e of ch.events) if (v.status.get(e.id)?.s !== "valid") idle.set(e.member, (idle.get(e.member) ?? 0) + 1);
+        for (const id of [...fresh.keys()]) {
+          const e = events.get(id)!;
+          if (chainRole(t, ch, e.member) === "owner") continue;
+          const n = (idle.get(e.member) ?? 0) + 1;
+          idle.set(e.member, n);
+          if (n <= CHAIN_IDLE_PER_AUTHOR) continue;
+          rejected.push({ event_id: id, why: "author_quota" });
+          events.delete(id);
+          fresh.delete(id);
+        }
+      }
+      // 现任负责人另留余量：链再满也移得出人
+      if (events.size > CHAIN_EVENTS_MAX + (ch && chainRole(t, ch, c.uid) === "owner" ? CHAIN_OWNER_RESERVE : 0)) throw new HttpError(413, "chain_too_large");
       const submittedRoots = rootCandidates(ch ? checked.flatMap((r) => (r.ok ? [r.event] : [])) : [...events.values()]);
       // 起点候选正常只有一两个：交一堆自编的起点来耗算力的不收
       if (submittedRoots.length > 16) deny(409, "chain_root_conflict");

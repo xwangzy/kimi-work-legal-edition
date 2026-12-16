@@ -1764,6 +1764,8 @@ export const ACTION_LABEL = {
   "firm.usage_stats": "使用统计（开 / 关）",
   "firm.retention": "改保留期缺省值",
   "firm.member_chain": "改事项成员核验",
+  "firm.escrow_pending": "恢复份额还没有交给保管人",
+  "firm.escrow_settled": "恢复份额已交给保管人",
   "firm.office_members": "改通用办公名单",
   "firm.audit_export": "导出审计记录",
   "firm.usage_export": "导出月度用量",

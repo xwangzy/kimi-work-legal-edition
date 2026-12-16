@@ -229,6 +229,8 @@ export interface FeedDevice {
   revoked_at?: string | null;
   /** 换钥之前用过的公钥：只用来核它当时签的历史，不再是这台电脑现在的钥。 */
   old?: true;
+  /** 换钥的时刻（有 old 才有）。 */
+  old_at?: string;
 }
 
 /** 网关与检索服务对控制面订阅的只读视图（订阅器在云端服务一侧实现：services/control-plane 的 GatewayFeedSubscriber）。 */
@@ -260,6 +262,8 @@ export interface GatewayFeedView {
   feedDevice?(tid: string, deviceId: string): FeedDevice | null;
   /** 这台设备、这名成员、这把签名公钥是否进过目录（含已吊销与换钥前的）。 */
   deviceListed?(tid: string, deviceId: string, uid: string, signPub: string): boolean;
+  /** 这把公钥换下来的时刻；现行的、查不到的 = null。 */
+  keyRetiredAt?(tid: string, deviceId: string, uid: string, signPub: string): string | null;
   /** 已确认、没过期的删除确认（放行类：订阅不新鲜即 null）。 */
   deleteConfirmation?(tid: string, matterId: string, now: number): ConfirmedMatterAction | null;
   /** 标了“不使用 AI”（收紧类：订阅不新鲜照拦）。 */

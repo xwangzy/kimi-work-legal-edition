@@ -311,7 +311,7 @@ export function cleanScope(v: any): Scope {
 export function assertGeneral(d: LearnedDeps, userId: string, text: string, what: string): void {
   let p = caseLikeProblem(text, []);
   if (!p) {
-    const mids = d.db.all<{ m: string }>(`SELECT mm.matter_id AS m FROM matter_members mm JOIN matters t ON t.matter_id = mm.matter_id WHERE mm.user_id = ? AND mm.removed_at IS NULL AND t.tenant_id = ? AND t.lifecycle <> 'purged'`, [userId, d.tenantId]);
+    const mids = d.db.all<{ m: string }>(`SELECT mm.matter_id AS m FROM open_matter_members mm JOIN matters t ON t.matter_id = mm.matter_id WHERE mm.user_id = ? AND t.tenant_id = ? AND t.lifecycle <> 'purged'`, [userId, d.tenantId]);
     for (const { m } of mids) {
       const hit = d.namesIn(m, text)[0];
       if (hit) {

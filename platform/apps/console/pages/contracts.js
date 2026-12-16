@@ -74,7 +74,7 @@ function draw(box, tid, d, reload, refresh) {
     act({
       title: what === "approve" ? "返还这笔用量" : "不返还",
       danger: what === "reject",
-      lead: h("p", {}, `${r.name}，${fmt.pct(r.share)}的每席额度，${r.requests} 次调用。${r.why === "no_failure_seen" ? "账本里最后一次调用是成功的。" : "本期自动返还已到上限。"}`),
+      lead: h("p", {}, `${r.name}，${fmt.pct(r.share)}的每席额度，${r.requests} 次调用。${r.why === "no_failure_seen" ? "账本里最后一次调用是成功的，或同一事项随后又做下去了。" : "本期自动返还已到上限。"}`),
       fields: [{ name: "note", label: what === "approve" ? "说明" : "原因", type: "text", maxlength: 200, required: what === "reject" }],
       consequences: ["结果会通知本人。"],
       confirmLabel: what === "approve" ? "返还" : "不返还",

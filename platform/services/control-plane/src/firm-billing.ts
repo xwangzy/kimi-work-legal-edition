@@ -213,7 +213,10 @@ export function createFirmBilling(d: FirmBillingDeps) {
       const { q, ctx } = d.qOf(t);
       const order = [...rows].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
       // 云端自己记下的证据：最后一次调用是系统原因失败，之后没有成功过
-      const seen = systemFailed(order.at(-1)!);
+      const last = order.at(-1)!;
+      // 电脑只报了一部分的：同一事项、同一用途之后又有成功的调用，说明任务接着做下去了，交人核
+      const wentOn = !!last.anon && d.book.scan(last.day, today(), (x) => x.tid === t.tid && x.uid === by.uid && x.anon === last.anon && x.purpose === last.purpose && x.at > last.at && x.at <= new Date(Date.parse(r.at)).toISOString() && x.outcome === "ok").length > 0;
+      const seen = systemFailed(last) && !wentOn;
       const tokens = paid.reduce((s, x) => s + (x.usage ? x.usage.input + x.usage.output : 0), 0);
       const value = paid.reduce((s, x) => s + (x.value_micro ?? 0), 0);
       const units = refundUnits({ tokens, value_micro: value }, ctx.plan.quota_unit);

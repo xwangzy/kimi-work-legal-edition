@@ -117,7 +117,8 @@ export function taskMetrics(d: MetricsDeps, who: { tenantId: string; userId: str
   const runs = db.all<{ run_id: string; matter_id: string; created_at: string; status: string; skill: string | null; title: string }>(
     `SELECT r.run_id, r.matter_id, r.created_at, r.status, json_extract(r.input_snapshot, '$.skill') AS skill, m.title FROM runs r JOIN matters m ON m.matter_id = r.matter_id
       WHERE r.tenant_id = ? AND r.created_by = ? AND r.created_at >= ? AND ${localRunSql("r")} AND r.idempotency_key NOT LIKE 'sample-%'
-        AND NOT EXISTS (SELECT 1 FROM sample_matters s WHERE s.matter_id = r.matter_id) ORDER BY r.created_at`,
+        AND NOT EXISTS (SELECT 1 FROM sample_matters s WHERE s.matter_id = r.matter_id)
+        AND EXISTS (SELECT 1 FROM open_matter_members mm WHERE mm.matter_id = r.matter_id AND mm.user_id = r.created_by) ORDER BY r.created_at`,
     [who.tenantId, who.userId, since, d.selfDevice],
   );
   const arts = new Map<string, ArtLite[]>();

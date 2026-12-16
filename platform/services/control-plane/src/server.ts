@@ -16,7 +16,7 @@
  * 只开最小集——开通租户（一律要求开通码）、发与作废开通码、续订、终止、加量、代设上限、吊销设备与席位、租户概要；
  * 写操作照常进律所可见的运营审计流水，执行者为**运营编号**（不再是笼统的 "ops"）；每个运营请求另记内部访问审计。
  */
-import { createHash, createHmac, createPublicKey, generateKeyPairSync, hkdfSync, randomBytes, timingSafeEqual, verify as cryptoVerify, type KeyObject } from "node:crypto";
+import { createHash, createHmac, createPublicKey, generateKeyPairSync, hkdfSync, randomBytes, randomInt, timingSafeEqual, verify as cryptoVerify, type KeyObject } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { StateStore } from "./state-store.ts";
@@ -89,6 +89,7 @@ import {
   claimSecretHash,
   expectedJoinDeviceId,
   firmBundleBytes,
+  custodyBytes,
   firmRootHeldBytes,
   joinProofBytes,
   type FirmBundle,
@@ -2367,11 +2368,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (method === "POST" && p === "/v1/escrow-custody") {
       requireDeviceMemberActive(t, dev);
       requireRevoker(t, dev);
-      const state = parseJson(raw)?.state;
-      if (state !== "pending" && state !== "settled") throw new CpError(400, "record_invalid", "state 只能是 pending 或 settled");
+      const b = parseJson(raw);
+      const state = b?.state;
+      const at = typeof b?.at === "string" ? Date.parse(b.at) : NaN;
+      if ((state !== "pending" && state !== "settled") || typeof b.proof !== "string" || !(at <= now() + 10 * 60_000) || new Date(at).toISOString() !== b.at) throw new CpError(400, "record_invalid", "上报内容不合法");
+      // 只认持有律所根的那台电脑（开通律所的电脑，或用恢复包接替它的）签出来的
+      if (!t.root_public_key_pem || !verifyBytes(t.root_public_key_pem, custodyBytes(state, b.at), b.proof)) throw new CpError(403, "firm_root_required", "只有开通律所的那台电脑能报这一项");
       const g = gov.edit(t);
-      if (g.escrow_custody?.state !== state) {
-        g.escrow_custody = { state, at: new Date(now()).toISOString(), device_id: dev.cert.deviceId };
+      // 乱序到达的旧状态不收
+      if (g.escrow_custody && at <= Date.parse(g.escrow_custody.at)) return send(res, 200, { ok: true, stale: true }), true;
+      if (g.escrow_custody?.state === state) g.escrow_custody.at = b.at;
+      else {
+        g.escrow_custody = { state, at: b.at, device_id: dev.cert.deviceId };
         audit({ tid: t.tid, actor: { kind: "device", id: dev.cert.deviceId }, action: state === "settled" ? "firm.escrow_settled" : "firm.escrow_pending", target: t.tid, result: "ok" });
       }
       send(res, 200, { ok: true });
@@ -2481,7 +2489,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       }
       if (t.root_public_key_pem) v55.firm_roots.push({ tid: t.tid, pem: t.root_public_key_pem });
       for (const d of t.devices.values()) v55.devices.push({ tid: t.tid, device_id: d.cert.deviceId, uid: d.cert.memberId, sign_pub: d.cert.signPublicKeyPem, issuer: certIssuerOf(d.cert), ...(d.revoked_at ? { revoked_at: d.revoked_at } : {}) });
-      for (const k of g.old_keys) v55.devices.push({ tid: t.tid, device_id: k.device_id, uid: k.uid, sign_pub: k.sign_pub, issuer: "firm_root", old: true });
+      for (const k of g.old_keys) v55.devices.push({ tid: t.tid, device_id: k.device_id, uid: k.uid, sign_pub: k.sign_pub, issuer: "firm_root", old: true, old_at: k.at });
       for (const anon of Object.keys(g.ai_block)) v55.ai_blocked_matters.push({ tid: t.tid, anon });
       for (const d of t.devices.values()) {
         if (d.revoked_at) revokedDevices.push({ tid: t.tid, device_id: d.cert.deviceId });
@@ -2800,7 +2808,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (r?.state === "allowed" && r.device_id === deviceId) return;
     if (!r || r.device_id !== deviceId) {
       if (rows.length >= 5) throw new CpError(429, "rate_limited", "等待确认的新电脑太多：请 10 分钟后再试");
-      r = { id: newId("ndr"), key_sha: key, code: String(Number.parseInt(key.slice(0, 12), 16) % 1_000_000).padStart(6, "0"), device_id: deviceId, platform, net, at: iso(), state: "pending" };
+      r = { id: newId("ndr"), key_sha: key, code: String(randomInt(1_000_000)).padStart(6, "0"), device_id: deviceId, platform, net, at: iso(), state: "pending" };
       a.new_device_requests = [r, ...rows.filter((x) => x.key_sha !== key)];
       addAlert({ kind: "device_flag", level: "warn", tid: a.tid, aid: a.aid, provider: null, pct: null, message: `${emailOf(a) ?? a.name} 的账号有一台新电脑想登录（网段 ${net}），等本人在已登录的电脑上确认` });
       persistNow();
@@ -3115,14 +3123,14 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (r === "mfa_verify") throw new CpError(403, "mfa_required", "请先输入手机上的动态码，完成登录");
   };
   /**
-   * 团队管理员的本所管理接口：网页要过第二因素；桌面会话要绑在一台在用的电脑上（写操作还要是律所根签的证书）——
-   * 客户端类型是请求方自己填的，否则只有密码的人自称“桌面登录”就绕过了两步验证。
+   * 团队管理员的本所管理接口：网页要过第二因素；桌面会话要绑在一台律所根签发的电脑上——
+   * 客户端类型是请求方自己填的，而账号签发的电脑缺省自动登记：否则只有密码的人自称“桌面登录”就能读到成员、隔离名单与操作记录。
    */
   const gateFirmAdmin = (s: SessionRecord, a: AccountRecord, write: boolean): void => {
     denyRestricted(memberRestriction(s, a));
     if (s.kind === "web" || !memberMfaNeeded(a)) return;
     const d = s.device_id ? tenants.get(a.tid)?.devices.get(s.device_id) : undefined;
-    if (!d || d.revoked_at || d.cert.memberId !== uidOfAccount(a) || (write && certIssuerOf(d.cert) !== "firm_root")) throw new CpError(403, "mfa_required", "请在网页控制台登录并完成两步验证后再操作");
+    if (!d || d.revoked_at || d.cert.memberId !== uidOfAccount(a) || certIssuerOf(d.cert) !== "firm_root") throw new CpError(403, "mfa_required", "请在网页控制台登录并完成两步验证后再操作");
   };
   const authResult = (a: AccountRecord, token: string, x: SessionRecord, onb: Onboarding) => {
     const restricted = memberRestriction(x, a);
@@ -8255,6 +8263,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     if (seatsTo !== t.seats) viaRoute(() => ops.setPlan(t.tid, { seats: seatsTo }));
     t.kind = "team";
     gov.edit(t).office_members = [];
+    // 团队加电脑走团队自己的批准：个人的“新电脑先确认”不再适用，留着会关不掉
+    for (const x of mine) delete x.new_device_confirm;
     t.personal = false;
     t.member_device_policy = "auto";
     t.name = name;
@@ -9199,6 +9209,8 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
     const mdr = /^\/v1\/me\/devices\/([A-Za-z0-9_-]{1,128})\/receipt$/.exec(p);
     if (method === "POST" && mdr) {
       const d = requireDeviceOf(t, a, mdr[1]!);
+      // 否认会移除这台电脑：打开了“新电脑先确认”的，与移除电脑同一条规矩，只能在已登录的电脑上做
+      if (a.new_device_confirm && parseJson(raw).answer === "not_mine" && !(me.s.kind === "desktop" && me.s.device_id !== null && (await optionalDevice(req, _path, raw))?.cert.deviceId === me.s.device_id)) throw new CpError(403, "confirm_on_device_required", "这个账号打开了“新电脑先确认”：请在已登录的电脑上操作");
       if (me.s.device_id === d.cert.deviceId) throw new CpError(409, "receipt_same_device", "不能在这台电脑上否认它自己：请在你的另一台电脑或网页上操作");
       const r = gov.receipt(t, uidOfAccount(a), `account:${a.aid}`, d.cert.deviceId, parseJson(raw).answer);
       if (r.first) auditCtx.set(res, { entry: { tid: t.tid, actor: { kind: "account", id: a.aid }, action: "device.receipt", target: d.cert.deviceId, detail: { not_mine: r.answer === "not_mine" ? 1 : 0 } }, written: false });

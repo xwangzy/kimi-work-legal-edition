@@ -146,6 +146,9 @@ test("绕不过：没绑电脑的会话、网页会话、没有设备签名的�
     assert.equal(await bare("POST", `/v1/auth/devices/${f.dev.cert.deviceId}/unbind`, s, { password: PW }), "confirm_on_device_required");
   }
   assert.equal(await bare("POST", `/v1/auth/devices/${f.dev.cert.deviceId}/unbind`, nc.session, {}), "confirm_on_device_required");
+  // 安全审查 P1-3：“这不是我的电脑”同样会移除电脑，只有密码的人也不能用它把本人锁在外面
+  for (const s of [web, nc.session]) assert.equal(await bare("POST", `/v1/me/devices/${f.dev.cert.deviceId}/receipt`, s, { answer: "not_mine" }), "confirm_on_device_required");
+  assert.equal(cp.ops.tenant(f.tid)!.devices.get(f.dev.cert.deviceId)!.revoked_at ?? null, null);
   // 让电脑退出登录（可逆）之后，新电脑仍要确认
   assert.equal((await post(`/v1/auth/devices/${f.dev.cert.deviceId}/signout`, {}, { "x-kwl-session": nc.session })).status, 200);
   const on = await get("/v1/auth/onboarding", { "x-kwl-session": nc.session });
@@ -169,6 +172,8 @@ test("别人的账号点不了我的请求；团队没有这一项；客服关�
   assert.equal(r.json.account.new_device_confirm, false);
   assert.equal((await nc.enroll()).status, 200);
   assert.equal((await ops("op_1", "POST", `/v1/ops/accounts/${aid}/reset-new-device-confirm`, {})).json.error.code, "new_device_confirm_off");
+  await b.dev.call("PUT", P, { on: true }, b.session);
   assert.equal((await post("/v1/workspace/upgrade", { name: "戊团队" }, { "x-kwl-session": b.session })).status, 200);
+  assert.equal(cp.ops.account("n5@example.cn")!.new_device_confirm ?? false, false, "升级为团队后不留着（留着就关不掉）");
   assert.equal((await b.dev.call("GET", P, undefined, b.session)).json.error.code, "personal_only");
 });

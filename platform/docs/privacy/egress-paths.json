@@ -70,7 +70,7 @@
         "^\\/v1\\/member-removals$",
         "^\\/v1\\/late-events$",
         "^\\/v1\\/directory-conflicts$",
-        "^\\/v1\\/escrow-uses$",
+        "^\\/v1\\/escrow-(?:uses|custody)$",
         "^\\/v1\\/audit\\/heads$",
         "^\\/v1\\/firm-records\\/(?:office|labels|device-counts)$",
         "^\\/v1\\/device\\/key-wipe(?:\\/done)?$",

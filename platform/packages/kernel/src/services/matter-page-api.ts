@@ -287,7 +287,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
         [...new Map(todo.map((f) => [f.block!, f])).values()].map((f) => {
           const mine = todo.filter((x) => x.block === f.block).flatMap((x) => issues.filter((i) => i.issue_id === x.issue_id));
           const say = mine.map((i) => `第 ${i.order} 项“${i.text}”：律师定为${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；理由：${i.decision_reason}` : ""}`).join("\n");
-          return addRequest(deps, a, { userId: id.userId, blocks: [f.block!], text: `把这一段的占位换成正文，按律师已定的回应方式写，只写定了的意思：\n${say}`, category: "decided" }).subject_id;
+          return addRequest(deps, a, { userId: id.userId, blocks: [f.block!], text: `把这一段的占位换成正文，按律师已定的回应方式写：\n${say}`, category: "decided" }).subject_id;
         }),
       );
       return { running: enqueueEdits(deps, a, id.userId, ids), count: todo.length };

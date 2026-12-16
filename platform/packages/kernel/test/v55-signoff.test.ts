@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { projectDocx, readAigc } from "@zr-legal/docx-engine";
 import { importText, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { mintTaskToken } from "../src/identity.ts";
-import { newMatter } from "./v55-helpers.ts";
+import { newMatter, until } from "./v55-helpers.ts";
+import { ModelBroker } from "@zr-legal/model-broker";
 import { recordReviewerRequests } from "../src/services/reviewer-requests.ts";
 
 let k: TestKernel;
@@ -261,4 +262,43 @@ test("导出一页：争点清单排成内部稿 Word，决定与依据都在；
   assert.match(t, /承认到：/);
   assert.match(t, /管辖异议/);
   await assert.rejects(k.inv("issues.sheet", { matter_id: await newMatter(k) }), /还是空的/);
+});
+
+test("按已定的写出来：把律师确认过的论点、事实与依据交给模型，要求写理由；去掉的论点与风险提示不带", { timeout: 60_000 }, async () => {
+  const mid = await newMatter(k, { client_name: "青禾设备有限公司", counterparty: "云岚贸易有限公司" });
+  await importText(k.inv, mid, "起诉状.txt", COMPLAINT);
+  const doc = k.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? LIMIT 1`, [mid])!.d;
+  const ag = await agentFor(mid, "decided");
+  await ag.call("issues.submit", { doc_kind: "民事答辩状", opponent: [{ claim: "被告尚欠货款800000元", document_version_id: doc, quote: "被告尚欠原告货款800000元至今未付", advice: "deny", reason: "部分退货" }] });
+  const made = await ag.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "一、关于欠款", paragraphs: ["〖回应 1〗不认可。"] }] });
+  const item = (id: string, claim: string) => ({ arg_id: id, claim, basis: [{ law: "中华人民共和国民法典", article: "第五百零九条", note: "按约履行", check: "ok", matched: true, article_text: null }], facts: [{ statement: `${claim}的事实`, confirmed: true }], counter: "只给律师看的风险" });
+  k.kernel.db.run(`INSERT INTO argument_outlines (outline_id, tenant_id, matter_id, run_id, seq, doc_kind, title, items, status, decisions) VALUES ('ol_decided', ?, ?, ?, 1, '答辩状', '提纲', ?, 'confirmed', ?)`, [
+    k.kernel.identity.tenantId, mid, ag.live.rid, JSON.stringify([item("a1", "退回的十台应当扣减"), item("a2", "律师去掉的论点")]), JSON.stringify([{ arg_id: "a1", keep: true }, { arg_id: "a2", keep: false }]),
+  ]);
+  const issue = (await k.inv("issues.list", { matter_id: mid })).issues.find((i: any) => i.type === "opponent");
+  await assert.rejects(k.inv("drafts.write_decided", { artifact_version_id: made.artifact_version_id }), /没有已定/);
+  await k.inv("issues.decide", { matter_id: mid, issue_id: issue.issue_id, choice: "deny" });
+  const sent: any[] = [];
+  const orig = ModelBroker.prototype.chat;
+  (ModelBroker.prototype as any).chat = async function (a: any) {
+    sent.push(a);
+    if (sent.length > 1) return { content: "好了", toolCalls: [] };
+    const at = /\[(P\d+)\][^\n]*第 1 项/.exec(a.messages[1].content)![1];
+    return { content: null, toolCalls: [{ id: "a", type: "function", function: { name: "replace_paragraph", arguments: JSON.stringify({ block: at, text: "原告所称尚欠货款与事实不符：退回的十台应当扣减。", reason: "按已定" }) } }] };
+  };
+  try {
+    assert.equal((await k.inv("drafts.write_decided", { artifact_version_id: made.artifact_version_id })).count, 1);
+    await until(async () => (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).running === null);
+  } finally {
+    ModelBroker.prototype.chat = orig;
+  }
+  const first = sent[0].messages[1].content as string;
+  assert.match(first, /【律师确认过的论点与依据】\n1\. 退回的十台应当扣减\n   依据：中华人民共和国民法典第五百零九条/);
+  assert.match(first, /律师定为否认/);
+  assert.match(first, /不能只写一句态度/);
+  assert.doesNotMatch(first, /律师去掉的论点|只给律师看的风险/);
+  const latest = (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).latest_artifact_version_id;
+  const text = (await k.inv("drafts.open", { artifact_version_id: latest })).blocks.map((b: any) => b.text).join("\n");
+  assert.match(text, /与事实不符：退回的十台/);
+  assert.doesNotMatch(text, /【第 1 项/);
 });

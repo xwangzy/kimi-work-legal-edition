@@ -41,7 +41,7 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   private teams: Set<string> | null = null;
   private roots = new Map<string, string>();
   private devs = new Map<string, FeedDevice>();
-  private devKeys = new Set<string>();
+  private devKeys = new Map<string, string | null>();
   private confirmations = new Map<string, ConfirmedMatterAction>();
   private aiBlocked = new Set<string>();
   private chainRequired = new Set<string>();
@@ -109,6 +109,9 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
   }
   deviceListed(tid: string, deviceId: string, uid: string, signPub: string): boolean {
     return this.devKeys.has([tid, deviceId, uid, signPub.trim()].join("\u0000"));
+  }
+  keyRetiredAt(tid: string, deviceId: string, uid: string, signPub: string): string | null {
+    return this.devKeys.get([tid, deviceId, uid, signPub.trim()].join("\u0000")) ?? null;
   }
   /** 放行类：订阅不新鲜即不给（控制面撤不回一张旧确认，也不能让断网的中继凭旧确认一直删）。 */
   deleteConfirmation(tid: string, matterId: string, now: number): ConfirmedMatterAction | null {
@@ -220,10 +223,12 @@ export class GatewayFeedSubscriber implements GatewayFeedView {
       this.teams = Array.isArray(b.team_tenants) ? new Set(b.team_tenants.filter((x) => typeof x === "string")) : null;
       this.roots = new Map((Array.isArray(b.firm_roots) ? b.firm_roots : []).filter((x) => x && typeof x.tid === "string" && typeof x.pem === "string").map((x) => [x.tid, x.pem]));
       const devs = new Map<string, FeedDevice>();
-      const devKeys = new Set<string>();
+      const devKeys = new Map<string, string | null>();
       for (const d of Array.isArray(b.devices) ? b.devices : []) {
         if (!d || typeof d.tid !== "string" || typeof d.device_id !== "string" || typeof d.uid !== "string" || typeof d.sign_pub !== "string") continue;
-        devKeys.add([d.tid, d.device_id, d.uid, d.sign_pub.trim()].join("\u0000"));
+        const key = [d.tid, d.device_id, d.uid, d.sign_pub.trim()].join("\u0000");
+        // 换下来又换回去的钥：有一条是现行的就算现行
+        if (!d.old || devKeys.get(key) !== null || !devKeys.has(key)) devKeys.set(key, d.old && typeof d.old_at === "string" ? d.old_at : null);
         if (!d.old) devs.set(`${d.tid}\u0000${d.device_id}`, d);
       }
       this.devs = devs;

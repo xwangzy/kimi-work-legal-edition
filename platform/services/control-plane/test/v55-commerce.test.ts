@@ -180,6 +180,13 @@ test("失败返还：云端按自己的账本核对；成功完成的转人工�
   assert.deepEqual(err(await A.m.m!.dev.call("POST", "/v1/usage/refunds", refund([bad1.request_id]))), [404, "refund_rows_unknown"], "不能替别人报");
   assert.deepEqual(err(await B.m.l!.dev.call("POST", "/v1/usage/refunds", refund([bad1.request_id]))), [404, "refund_rows_unknown"], "别家报不到");
   const fine = use(A, l.uid, 2000);
+  // 安全审查 P2-12：只报失败的那几次、不报之后在同一事项里又做成了的
+  const anon = "anon_00000000000000aa";
+  const part = use(A, l.uid, 300, { outcome: "upstream_error", status: 502, anon, purpose: "task", at: new Date(x.now() - 60_000).toISOString() });
+  use(A, l.uid, 300, { anon, purpose: "task", at: new Date(x.now() - 30_000).toISOString() });
+  const cut = await l.dev.call("POST", "/v1/usage/refunds", refund([part.request_id]));
+  assert.deepEqual([cut.json.refund.status, cut.json.refund.why], ["pending", "no_failure_seen"]);
+  assert.equal((await x.as(S.ops!, "POST", `${T(A)}/refunds/${cut.json.refund.id}/reject`, { note: "随后做完了" })).status, 200);
   const p = await l.dev.call("POST", "/v1/usage/refunds", refund([fine.request_id]));
   assert.equal(p.json.refund.status, "pending", "账本里最后一次是成功的：不自动返还");
   assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(B)}/refunds/${p.json.refund.id}/approve`, {})), [404, "refund_unknown"]);
@@ -189,9 +196,9 @@ test("失败返还：云端按自己的账本核对；成功完成的转人工�
   // 超过每席额度 10% 的大额：即使看得到失败，也转人工
   const big = use(A, l.uid, 6_000_000, { outcome: "timeout", status: 504 });
   assert.equal((await l.dev.call("POST", "/v1/usage/refunds", refund([big.request_id]))).json.refund.why, "auto_limit");
-  assert.ok((await l.dev.call("GET", "/v1/usage/refunds")).json.refunds.length === 3);
+  assert.ok((await l.dev.call("GET", "/v1/usage/refunds")).json.refunds.length === 4);
   const firm = (await x.as(S.partner!, "GET", "/v1/firm/contract")).json;
-  assert.equal(firm.refunds.length, 3, "团队能查到返还");
+  assert.equal(firm.refunds.length, 4, "团队能查到返还");
 });
 
 test("额度调拨：两边上限即时变化、可撤销、双方收到通知、有审计；越权、跨租户、调给自己、调过头、重放撤销都拒绝", async () => {
