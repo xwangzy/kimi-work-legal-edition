@@ -11,6 +11,7 @@
  * 事项与任务一律取自端点按任务记录派生的身份（claims.mid / claims.rid；local-server toolClaims），不采信参数里的事项。
  * 结果交回 Agent 前由本机端点按事项令牌化（local-server tokenizeToolResult）。
  */
+import { readBrief } from "../../services/argument-brief.ts";
 import { DomainError, sha256Hex } from "@zr-legal/domain";
 import { createXlsx, readCreatedXlsx, type SheetSpec } from "@zr-legal/docx-engine";
 import { slog } from "@zr-legal/safe-log";
@@ -306,13 +307,14 @@ export function checkRedLineSources(ctx: Pick<InvokeCtx, "db" | "tokens">, matte
 /** 比对用：去掉全部空白与条款编号后的换行差异（材料文字视图里一段可能断成几行）。 */
 const squash = (t: string): string => t.replace(/\s+/g, "");
 
-export function outlineGet(ctx: InvokeCtx) {
+export async function outlineGet(ctx: InvokeCtx) {
   const s = scopeOf(ctx);
   if (!s.runId) throw new DomainError("forbidden", "只有任务内的调用可以读取论点提纲", 403);
   const o = latestOutline(ctx.db, s.runId);
   if (!o) return { status: "none", note: "本任务还没有提交论点提纲：文书类任务请先用 outline.submit 提交" };
   if (o.status !== "confirmed") return { status: o.status, outline_id: o.outline_id, note: "律师还没确认：请用提问工具请律师在任务页确认后再读取；确认之前不要起草" };
   return {
+    ...(await readBrief(ctx.db, s.runId)),
     status: "confirmed",
     outline_id: o.outline_id,
     doc_kind: o.doc_kind,

@@ -18,7 +18,7 @@ import { runCrossExamIssues } from "../services/cross-exam-check.ts";
 import { runCrossIssues, runSelfConsistencyIssues } from "../services/cross-deliverable-check.ts";
 import { runDeadlineIssues } from "../services/deadline-check.ts";
 import { materialCaseIndex } from "../services/case-provenance.ts";
-import { claimsIssuesOfSections, leftoverWording } from "../services/deliverable-check.ts";
+import { claimsIssuesOfSections, leftoverWording, wagePeriodIssue } from "../services/deliverable-check.ts";
 import type { ReviewFinding } from "../services/independent-review.ts";
 import { runOutlineBasisIssues } from "../services/outline-basis-check.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
@@ -78,6 +78,12 @@ function runWordingIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: strin
     for (const i of leftoverWording(d.title || r.filename.replace(/\.docx$/i, ""), d.sections, inSources)) {
       out.push({ key: `wording|${r.filename}|${i.text.replace(/\s+/g, "").slice(0, 40)}`, filename: r.filename, ...i, must: true });
     }
+    const texts = d.sections.flatMap((x) => {
+      const where = `「${x.heading || "正文"}」`;
+      return [...(x.paragraphs ?? []).map((t) => ({ where, text: String(t) })), ...(x.table ? [(x.table.columns ?? []).join("｜"), ...(x.table.rows ?? []).map((row) => row.join("｜"))].map((t) => ({ where, text: t })) : [])];
+    });
+    const wage = wagePeriodIssue(texts);
+    if (wage) out.push({ key: `wage-period|${r.filename}`, filename: r.filename, ...wage, must: true });
   }
   return out;
 }

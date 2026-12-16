@@ -178,3 +178,14 @@ test("calc.labor wage_table：台账只抄一次，各口径只改“计入哪�
   // 年休假工资同样可以用台账（剔除加班费）
   assert.equal(calcAnnualLeave({ kind: "annual_leave", wage_table: { months, include: ["基本工资", "岗位津贴"] }, unused_days: 3 }).compensation_yuan, 6_620.7); // 24,000 ÷ 21.75 = 1,103.45；× 3 × 2
 });
+
+test("calc.labor annual_leave：工资期间不是离职前十二个月的写进提醒；给了离职日且期间对的不提醒（V55 m25）", () => {
+  const ym = (from: string, n: number) => Array.from({ length: n }, (_, i) => { const t = Number(from.slice(0, 4)) * 12 + Number(from.slice(5)) - 1 + i; return { month: `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`, items: { 基本工资: 20_000 } }; });
+  const run = (from: string, end?: string) => calcAnnualLeave({ kind: "annual_leave", wage_table: { months: ym(from, 12), include: ["基本工资"] }, unused_days: 3, ...(end ? { end_date: end } : {}) }).warnings.join("\n");
+  assert.match(run("2024-09", "2026-06-15"), /2024-09 至 2025-08，而劳动关系到 2026-06-15/);
+  assert.match(run("2024-09", "2026-06-15"), /按 2026-05 及之前的十二个月重算/);
+  assert.doesNotMatch(run("2025-06", "2026-06-15"), /十二个月重算|核对不了/);
+  assert.doesNotMatch(run("2025-07", "2026-06-30"), /十二个月重算|核对不了/);
+  assert.match(run("2025-06"), /没有给 end_date，系统核对不了/);
+  assert.throws(() => calcAnnualLeave({ kind: "annual_leave", avg_monthly_wage_yuan: 1, unused_days: 1, end_date: "6月" }), /end_date/);
+});

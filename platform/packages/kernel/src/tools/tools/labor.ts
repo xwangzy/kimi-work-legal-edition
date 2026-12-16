@@ -156,6 +156,8 @@ export function wageOf(p: { avg_monthly_wage_yuan?: number; monthly_wages_yuan?:
 
 export interface CalcAnnualLeaveParams {
   kind: "annual_leave";
+  /** 劳动关系最后一日（在职的写支付日）：核对月工资的期间是不是它之前的十二个月。 */
+  end_date?: string;
   avg_monthly_wage_yuan?: number;
   monthly_wages_yuan?: number[];
   wage_table?: WageTable;
@@ -182,6 +184,20 @@ export function calcAnnualLeave(p: CalcAnnualLeaveParams): CalcAnnualLeaveResult
   if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 60 || Math.abs(days * 2 - Math.round(days * 2)) > 1e-9) throw new DomainError("validation", "unused_days（应休未休天数）须在 0～60 之间，可带半天", 422);
   const multiple = p.leave_multiple ?? 2;
   if (multiple !== 2 && multiple !== 3) throw new DomainError("validation", "leave_multiple 须为 2（差额 200%，正常工资已发）或 3（300% 全额）", 422);
+  const warnings: string[] = [];
+  const WINDOW = "《企业职工带薪年休假实施办法》第十一条：月工资是单位支付未休年休假工资报酬“前12个月”剔除加班工资后的月平均，不足十二个月的按实际月份；不是未休那一年度的平均，也不是未休年度之前十二个月的平均";
+  if (p.end_date !== undefined && !valid(p.end_date)) throw new DomainError("validation", "end_date 须为 YYYY-MM-DD", 422);
+  const months = p.wage_table?.months.map((m) => m.month) ?? [];
+  if (months.length > 0 && months.every((m) => /^\d{4}-\d{2}$/.test(m))) {
+    const sorted = [...months].sort();
+    const last = sorted.at(-1)!;
+    if (p.end_date) {
+      const end = p.end_date.slice(0, 7);
+      const before = addMonths(`${end}-01`, -1).slice(0, 7);
+      // 最后一个月：离职当月（做满或有台账）或上一个月
+      if (last !== end && last !== before) warnings.push(`工资期间用的是 ${sorted[0]} 至 ${last}，而劳动关系到 ${p.end_date}：${WINDOW}。另按 ${before} 及之前的十二个月重算；确要按别的期间主张或作为对照的，在文书里写明期间与理由`);
+    } else warnings.push(`工资期间用的是 ${sorted[0]} 至 ${last}，没有给 end_date，系统核对不了：${WINDOW}`);
+  } else warnings.push(`没有给逐月台账，系统核对不了工资期间：${WINDOW}`);
   const daily = round2(w.wage / 21.75);
   const pay = round2(daily * days * multiple);
   return {
@@ -192,7 +208,7 @@ export function calcAnnualLeave(p: CalcAnnualLeaveParams): CalcAnnualLeaveResult
     total_yuan: pay,
     steps: [...w.steps, `日工资 = 月工资 ${w.wage} 元 ÷ 21.75 = ${daily} 元`, `未休年休假工资报酬 = ${daily} × ${days} 天 × ${multiple}00% = ${pay} 元${multiple === 2 ? "（正常工作期间的工资已发，另付 200%）" : "（按 300% 全额，含正常工作期间的工资）"}`],
     basis: ["《职工带薪年休假条例》第五条", "《企业职工带薪年休假实施办法》第十条、第十一条"],
-    warnings: ["月工资应是前十二个月剔除加班工资后的月平均工资：给的数含加班费的请剔除后重算", "应休未休天数的折算、跨年度安排与仲裁时效各地口径不一，请律师核对"],
+    warnings: [...warnings, "月工资要剔除加班工资：给的数含加班费的请剔除后重算；文书里写这个月均数时写明起止月份", "应休未休天数的折算、跨年度安排与仲裁时效各地口径不一，请律师核对"],
   };
 }
 

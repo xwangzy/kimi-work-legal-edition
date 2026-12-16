@@ -924,3 +924,20 @@ export function leftoverWording(title: string, sections: readonly DeliverableSec
       return word && !inSources(word) ? [{ where: i.where, text: i.text, problem: `正文里夹着英文“${word}”（“${i.text}”）`, fix: "改成对应的中文；确是专有名称的，写明是什么的名称", ...(/[A-Z]/.test(word) ? { judge: true } : {}) }] : [];
     });
 }
+
+/**
+ * 月均工资没写期间（V55 真实任务 m25）：答辩书与测算表写了月平均工资的数，从头到尾没有写是哪几个月的平均，
+ * 期间取错（按未休年度而不是按离职前十二个月）律师也看不出来。整份文书有一处写明起止月份就不报。
+ */
+const MONTH_RANGE = /\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?\s*(?:份)?\s*(?:至|到|—|–|-|～|~)\s*(?:\d{4}\s*年\s*)?\d{1,2}\s*月|\d{4}[-.\/]\d{1,2}\s*(?:至|到|—|–|～|~)\s*\d{4}[-.\/]\d{1,2}/;
+const MONTHLY_AVG = /(?:月(?:平)?均工资|月平均工资|平均月工资|平均工资)[^。；\n]{0,24}?\d[\d,]{3,}(?:\.\d{1,2})?\s*元/;
+export function wagePeriodIssue(texts: readonly { where: string; text: string }[]): { where: string; text: string; problem: string; fix: string } | null {
+  const hit = texts.find((t) => MONTHLY_AVG.test(t.text) && !/(?:当地|本市|社会|在岗|全市|全省|上年度职工)[^。；]{0,12}平均工资/.test(t.text));
+  if (!hit || texts.some((t) => (/工资|收入/.test(t.text) && MONTH_RANGE.test(t.text)) || /(?:解除|终止|离职|支付)[^。；]{0,6}前\s*(?:12|十二)\s*个月/.test(t.text))) return null;
+  return {
+    where: hit.where,
+    text: MONTHLY_AVG.exec(hit.text)![0],
+    problem: "写了月均工资的数，整份文件没有写明是哪几个月的平均",
+    fix: "写明起止月份并核对期间：经济补偿、赔偿金按解除或终止前十二个月，未休年休假工资按支付前（离职的为离职前）十二个月并剔除加班工资，不按未休的那一年度",
+  };
+}

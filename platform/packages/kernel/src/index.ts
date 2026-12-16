@@ -1198,6 +1198,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const redlineLimitMs = msEnv(env.ZR_REDLINE_LIMIT_MS);
   // 第 58 批（D-235）：独立复核与回看缺省高强度推理（第 57 批两卡对照：high 都抓到评分认定的头号问题，low 都漏了；每单多约 1.5～5.5 分钟、0.1～0.15 元）。
   // ZR_REVIEW_EFFORT=low 可调回低强度（例如额度紧张时）
+  const argumentBrief = independentReview && !/^(off|0|false)$/i.test(String(env.ZR_ARGUMENT_BRIEF ?? ""));
   const reviewEffort = env.ZR_REVIEW_EFFORT === "low" ? ("low" as const) : ("high" as const);
   // 第 77 批：本所开通了哪些专业数据库（用量视图缓存；过时 10 分钟在后台再取一次，本次照缓存）——写进任务提示词【专业数据库】一行
   const researchSources = (): readonly string[] | null => {
@@ -1213,7 +1214,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     if (!workDepsRef.fn) throw new DomainError("provider_unavailable", "内核还没有准备好，请稍后重试", 503);
     return workDepsRef.fn(tenantId);
   };
-  const workflowDeps = { recordBlock: (run: { matter_id: string; tenant_id: string }) => recordBlock(workDeps(run.tenant_id), run.matter_id), onReviewed: (run: { run_id: string; matter_id: string; created_by: string; tenant_id: string }) => void db.tx(() => recordReviewerRequests(workDeps(run.tenant_id), run)), db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentStallMs, agentWallMs, skillPrimaryOf, independentReview, researchSources, prodbSources: () => prodb.connectedSources(), reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
+  const workflowDeps = { recordBlock: (run: { matter_id: string; tenant_id: string }) => recordBlock(workDeps(run.tenant_id), run.matter_id), onReviewed: (run: { run_id: string; matter_id: string; created_by: string; tenant_id: string }) => void db.tx(() => recordReviewerRequests(workDeps(run.tenant_id), run)), db, blobs, selfDeviceId: device.deviceId, activity, broker, agentClient, lawdb, signer, tokens, agentWorkLimitMs, agentStallMs, agentWallMs, skillPrimaryOf, independentReview, argumentBrief, researchSources, prodbSources: () => prodb.connectedSources(), reviewLimitMs, reviewRetryWaitMs, reviewFixLimitMs, redlineLimitMs, reviewEffort, vouchKnownOnly: (rid: string, text: string) => gate.vouchKnownOnly(rid, text), onAgentFailure: (error: string | null) => onModelRejection(error), modelSpecOf: (id: string) => { const m = modelCatalog.find(id); return m ? { capabilities: [...m.capabilities], max_context: m.max_context, thinking: m.thinking } : null; } };
   queue.register("legalRun", createLegalWorkflow(workflowDeps));
 
   const ocrModelPaths = {

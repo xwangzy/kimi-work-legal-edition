@@ -22,10 +22,11 @@ export const READBACK_MODEL_FIELDS: Readonly<Record<string, ModelFieldRule>> = O
   // 律师确认事实时可以改写陈述（只存改后的一份）：确认过的按律师写的处理
   "facts.list": (k, p) => k === "party" || k === "quote" || (k === "statement" && p.lawyer_status !== "confirmed"),
   // 律师改写过的论点（lawyer_edited）与律师备注照常识别
-  "outline.get": (k, p) => k === "basis" || k === "facts" || k === "counter" || (k === "claim" && p.lawyer_edited !== true),
+  "outline.get": (k, p) => k === "basis" || k === "facts" || k === "counter" || k === "argument_notes" || (k === "claim" && p.lawyer_edited !== true),
   // 争点清单：助手列的主张原样读回；律师改过文字的（edited）、律师写的承认范围与理由、法庭焦点照常识别
   "issues.submit": (k, p) => k === "text" && p.edited !== true,
-  "issues.get": (k, p) => k === "text" && p.edited !== true,
+  // 说理参考（argument_notes）是模型从已换代号的材料里写的，与材料要点同一道理
+  "issues.get": (k, p) => (k === "text" && p.edited !== true) || k === "argument_notes",
   // 材料要点：要点与摘句是模型从已换代号的材料里写的，名字在读材料时已识别过
   "materials.digest": () => true,
   // 律师改过的格子（state=edited）是律师的值

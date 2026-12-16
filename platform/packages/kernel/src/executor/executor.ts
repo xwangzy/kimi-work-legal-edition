@@ -17,6 +17,7 @@ import { localToday } from "../services/local-date.ts";
 import { prefsPromptLine } from "../services/writing-prefs.ts";
 import { matterFactsLine } from "../services/matter-facts.ts";
 import { sourceDocumentTexts } from "../services/source-learning.ts";
+import { BRIEF_EVENT, BRIEF_LIMIT_MS, BRIEF_MAX_TOKENS, BRIEF_SKILLS, briefMessages, startBrief } from "../services/argument-brief.ts";
 import { confirmedView, latestOutline, outlineOpenItems, outlineState } from "../services/argument-outlines.ts";
 import { downgradeAgainstConfirmed, downgradeMarked } from "../services/review-vs-outline.ts";
 import { DomainError, RUN_TRANSITIONS, RunStatus, canTransitionRun, isTerminalRun, newId, sha256Hex } from "@zr-legal/domain";
@@ -89,7 +90,7 @@ export function isModelGone(err: unknown): boolean {
  * （tool_operations：model / route_unavailable，带所选别名与哪一步）并抛出律师话“所选模型已停用，请重新发起”。
  * 推理强度只在该模型支持时才带（effortIfSupported）。
  */
-export function kernelRouteOf(deps: Pick<ExecutorDeps, "db" | "broker">, runId: string, attemptId: string | null, step: "review_analysis" | "independent_review" | "review_followup"): string {
+export function kernelRouteOf(deps: Pick<ExecutorDeps, "db" | "broker">, runId: string, attemptId: string | null, step: "review_analysis" | "independent_review" | "review_followup" | "argument_brief"): string {
   const id = runModelId(deps.db, runId);
   try {
     deps.broker.resolveRoute(id);
@@ -102,6 +103,48 @@ export function kernelRouteOf(deps: Pick<ExecutorDeps, "db" | "broker">, runId: 
     }
     slog.event("EXECUTOR_MODEL_UNAVAILABLE", { step });
     throw new DomainError("conflict", `这一步没有完成：${MODEL_GONE_TEXT}`, 409, { reason: "model_unavailable", model: id, step, retryable: false });
+  }
+}
+
+/** 说理参考的那一次请求（services/argument-brief.ts）：与独立复核同一条出站路径、同一口径（各部分在调用前已是代号形态）。 */
+async function argumentBrief(deps: ExecutorDeps, run: RunRow, runId: string, attemptId: string, p: Parameters<typeof briefMessages>[0]): Promise<string> {
+  const route = kernelRouteOf(deps, runId, attemptId, "argument_brief");
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), BRIEF_LIMIT_MS);
+  const watch = setInterval(() => {
+    if (getRun(deps.db, runId).status === RunStatus.cancelled) ac.abort();
+  }, 2_000);
+  try {
+    const s = await deps.broker.chatStream({
+      matter: loadMatter(deps.db, run.matter_id),
+      task: { tid: run.tenant_id, uid: run.created_by, mid: run.matter_id, rid: runId, aid: attemptId },
+      route,
+      messages: briefMessages(p),
+      maxTokens: BRIEF_MAX_TOKENS,
+      clientIdempotencyId: `brief_${runId}_${attemptId}`,
+      signal: ac.signal,
+      knownOnly: true,
+      note: "起草前想说理：只含委托原话与材料快照（代号形态）",
+    });
+    let text = "";
+    for await (const chunk of s.chunks) {
+      if (ac.signal.aborted || chunk === "[DONE]") break;
+      try {
+        const c = JSON.parse(chunk)?.choices?.[0]?.delta?.content;
+        if (typeof c === "string") text += c;
+      } catch {
+        // 半截的数据块：跳过
+      }
+    }
+    await s.finalize().catch(() => undefined);
+    recordToolOperation(deps.db, runId, attemptId, "model", "argument_brief", { route }, ac.signal.aborted ? "failed" : "succeeded");
+    return ac.signal.aborted ? "" : text;
+  } catch (e) {
+    recordToolOperation(deps.db, runId, attemptId, "model", "argument_brief", { route }, "failed");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    clearInterval(watch);
   }
 }
 
@@ -132,6 +175,8 @@ export interface ExecutorDeps {
   broker: ModelBroker;
   agentClient: AgentClient;
   /** 第 66 批：任务所选模型的能力与上下文窗口（取自云端模型目录；随 startRun 下发给助手宿主生成引擎配置）。 */
+  /** 起草诉讼文书前先想说理（services/argument-brief.ts；index.ts 打开，ZR_ARGUMENT_BRIEF=off 关掉）。 */
+  argumentBrief?: boolean | undefined;
   modelSpecOf?: ((id: string) => { capabilities: string[]; max_context: number | null; thinking: "effort" | "toggle" | "none" } | null) | undefined;
   lawdb: Lawdb;
   /** 签名事件链（§5.2）：存在时 run_events 插入与签名见证同事务追加（OR IGNORE 去重时不签）。 */
@@ -1545,6 +1590,11 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
     appendEvent(ctx.deps, runId, attemptId, 40, "agent.task_started", { agent_task_id: id, attempt_id: attemptId });
     return id;
   })();
+  const briefSkill = typeof inputSnapshot(run)?.skill === "string" ? String(inputSnapshot(run).skill) : "";
+  // 立场、法域是律师填的原文：先换成代号再发（与独立复核同一口径）
+  const own = (t: string): string => (tz ? tz.tokenizeAll(run.matter_id, [t])[0]!.text : replaceDirectIdentifiers(t).text);
+  if (!continueSession && BRIEF_SKILLS.has(briefSkill) && ctx.deps.argumentBrief && inputSnapshot(run)?.pace !== "fast" && snapshot.some((m) => m.text.trim().length > 0))
+    startBrief(runId, () => argumentBrief(ctx.deps, run, runId, attemptId, { stance: own(ctxM.stance), jurisdiction: own(ctxM.jurisdiction), asOf: ctxM.asOf, goal: own(goal), materials: snapshot }), (text) => appendEvent(ctx.deps, runId, attemptId, 41, BRIEF_EVENT, { text }));
 
   // 轮询镜像事件（取消传播：发现权威状态为取消 → 立刻取消 agent 任务）。
   // 复审 N-06：轮询设总时限（任务时限 + 宽限）；任何非正常退出（异常、超时、取消）都先取消 Agent 任务，

@@ -6,7 +6,7 @@ when_to_use: 劳动仲裁应诉、代为申请劳动仲裁、用人单位拟解�
 arguments: [side, mode, situation, claim, received_on, hearing, reason, hired_on, left_on, leave_type, monthly_wage]
 kwl:
   id: labor-dispute
-  version: 1.6.4
+  version: 1.6.5
   lines: [企业法务, 诉讼仲裁]
   chain: labor
   tier: beta

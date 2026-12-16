@@ -2,6 +2,7 @@
  * 争点工具（V55 B2a）：issues.submit、issues.get，以及起草、逐处修改时段首〖回应 N〗标记的处理。
  * 记录以发起任务的律师的名义写、由本机设备签名——助手列的项都带 ai 标记，界面写“AI 列的”。
  */
+import { readBrief } from "../../services/argument-brief.ts";
 import { createHash } from "node:crypto";
 import { DomainError } from "@zr-legal/domain";
 import type { InvokeCtx } from "../registry.ts";
@@ -37,9 +38,10 @@ export function issuesSubmit(ctx: InvokeCtx, p: SubmitInput) {
   return deps.db.tx(() => submitIssues(d, { matterId, userId }, p));
 }
 
-export function issuesGet(ctx: InvokeCtx) {
+export async function issuesGet(ctx: InvokeCtx) {
   const { deps, matterId } = need(ctx);
-  return forAgent(deps, matterId);
+  const brief = await readBrief(ctx.db, ctx.claims.rid);
+  return { ...forAgent(deps, matterId), ...brief };
 }
 
 /** record.write_back：律师说过的话从委托说明、方法参数、各轮追问与作答里取（还原成真名后比对），不认材料里的话。 */
