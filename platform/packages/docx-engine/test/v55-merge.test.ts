@@ -182,3 +182,18 @@ test("批注标“已解决”不删除；相似度认得出修改稿", () => {
   assert.ok(docSimilarity(d, DOCS[12]!.bytes) < 0.3);
   assert.equal(JSON.stringify([...readZipEntries(stripInternalMark(markInternal("a.docx", d, { produceId: "p", baseline: "b" }).bytes)).values()].map(String)).includes(INTERNAL_MARK), false);
 });
+
+test("没开修订时改的格式：导出后没再改过的随文件保留；两边都改过、带不过来的要列出来", () => {
+  const base = DOCS[0]!.bytes;
+  const at = plain(base);
+  const bold = raw(base, (xml, ps) => {
+    const p = ps[at[3]!]!;
+    const px = xml.slice(p.xmlStart, p.xmlEnd).replace(/<w:r(\s[^>]*)?>(?:<w:rPr>[\s\S]*?<\/w:rPr>)?/, (m) => (m.includes("<w:rPr>") ? m.replace("<w:rPr>", "<w:rPr><w:i/>") : `${m}<w:rPr><w:i/></w:rPr>`));
+    return xml.slice(0, p.xmlStart) + px + xml.slice(p.xmlEnd);
+  });
+  const kindsOf = (current: Buffer, same: boolean, incoming = bold) => planImport({ base, incoming, current, same, author: LI }).look.map((l) => l.kind);
+  const cur = editBlockText(base, at[6]!, `${projectDocx(base).blocks[at[6]!]!.text}我后来补的。`, { author: "我" });
+  assert.ok(kindsOf(cur, false).includes("format_lost"));
+  assert.ok(!kindsOf(cur, false, base).includes("format_lost"), "没有改过格式的不提示");
+  assert.match(readZipEntries(applyImport({ base, incoming: bold, current: base, same: true, author: LI }, new Map()).docx).get("word/document.xml")!.toString("utf8"), /<w:i\/>/);
+});

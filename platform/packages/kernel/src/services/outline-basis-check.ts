@@ -15,7 +15,12 @@ export interface ConfirmedBasis {
   claim: string;
   law: string;
   article: number;
+  /** 条文原文（提交提纲时带回的） */
+  text?: string | undefined;
 }
+
+/** 只讲谁举证、怎么举证的条文：是用来自查的，写进文书多半替对方点明我方的负担（V55 m25：查漏提示逼着把解释（一）第四十二、四十四条硬塞进答辩书）。 */
+const BURDEN = /举证(?:证明)?责任|承担举证|提供证据(?:证明)?|负担证明/;
 
 const lawKey = (n: string): string => n.replace(/[《》〈〉\s]/g, "").replace(/中华人民共和国/g, "").replace(/[（(]\d{4}年?修[正订][）)]$/, "").replace(/[（(]/g, "(").replace(/[）)]/g, ")");
 const CN = "零一二三四五六七八九十百千";
@@ -36,6 +41,7 @@ export function checkOutlineBasis(docs: readonly AmountDoc[], confirmed: readonl
   if (cites.length === 0) return []; // 整份没有引法条（如只列事实的文书）：不是“漏了某一条”
   const seen = new Set<string>();
   const missing = confirmed.filter((b) => {
+    if (b.text && BURDEN.test(b.text)) return false;
     const k = `${lawKey(b.law)}#${b.article}`;
     if (seen.has(k)) return false;
     seen.add(k);
@@ -52,9 +58,9 @@ export function checkOutlineBasis(docs: readonly AmountDoc[], confirmed: readonl
       filename: d.filename,
       where: "全文",
       text: missing.map((m) => `${m.law}第${isCnArticle(m.article)}条`).join("；").slice(0, 120),
-      problem: `律师确认论点时留下的这几条依据，正文没有引到：${missing.slice(0, 6).map((m) => `《${m.law.replace(/^《|》$/g, "")}》第${isCnArticle(m.article)}条（用于“${m.claim.slice(0, 24)}…”）`).join("；")}${missing.length > 6 ? `；另有 ${missing.length - 6} 条` : ""}。`,
-      fix: "逐条看：能支撑正文那个论点的，补在那一段（条文取原文核验过再写）；写作时改用了更合适的条文、或者只是用来自查程序的，不补，写明理由，并在最终答复里告诉律师哪几条没用、为什么。",
-      must: true,
+      problem: `律师确认论点时留下的这几条依据，正文没有引到（写法可以不同，不引也可能是对的）：${missing.slice(0, 6).map((m) => `《${m.law.replace(/^《|》$/g, "")}》第${isCnArticle(m.article)}条（用于“${m.claim.slice(0, 24)}…”）`).join("；")}${missing.length > 6 ? `；另有 ${missing.length - 6} 条` : ""}。`,
+      fix: "逐条看：少了它论点就站不住的，补在那个论点的那一段（条文取原文核验过再写），并与前后文顺下来；只是用来自查、对我方不利、或正文已经用了更合适条文的，不补——不要为了“引到”另起一句。没用的在最终答复里一句话告诉律师。",
+      must: false,
       judge: true,
     },
   ];
@@ -66,13 +72,13 @@ export function runOutlineBasisIssues(deps: { db: KernelDb; blobs: BlobStore }, 
     [runId, matterId],
   );
   if (!row) return [];
-  const items = JSON.parse(row.items) as { arg_id: string; claim: string; basis?: { law?: string; article?: number }[] }[];
+  const items = JSON.parse(row.items) as { arg_id: string; claim: string; basis?: { law?: string; article?: number; article_text?: string | null }[] }[];
   const decisions = new Map((JSON.parse(row.decisions ?? "[]") as { arg_id: string; keep?: boolean; claim?: string | null; basis_keep?: number[] | null }[]).map((d) => [d.arg_id, d]));
   const confirmed = items.flatMap((x) => {
     const d = decisions.get(x.arg_id);
     if (d?.keep === false) return [];
     const keep = d?.basis_keep ? new Set(d.basis_keep) : null;
-    return (x.basis ?? []).filter((b, i) => b.law && Number.isInteger(b.article) && (!keep || keep.has(i))).map((b) => ({ claim: d?.claim || x.claim, law: b.law!, article: b.article! }));
+    return (x.basis ?? []).filter((b, i) => b.law && Number.isInteger(b.article) && (!keep || keep.has(i))).map((b) => ({ claim: d?.claim || x.claim, law: b.law!, article: b.article!, ...(b.article_text ? { text: b.article_text } : {}) }));
   });
   return checkOutlineBasis(latestAmountDocs(deps, runId, matterId), confirmed);
 }

@@ -468,7 +468,7 @@ function derivable(f: Found, pool: number[]): boolean {
   return false;
 }
 
-const ORPHAN_FIX = "这个金额在本任务最新的计算表和材料里都找不到出处：是旧数就改成计算表里的数；是新算出来的，把它补进计算表，或在文书里写出算式";
+const ORPHAN_FIX = "这个金额在本任务最新的计算表和材料里都找不到出处：是旧数就改成计算表里的数；是新算出来的，把它补进计算表或核对清单，写明怎么算的；算式不写进诉讼请求、答辩请求和论证正文";
 const MAX_ORPHANS_PER_DOC = 12;
 
 interface OrphanOutcome {
@@ -502,7 +502,8 @@ function runOrphans(input: AmountCheckInput, eqByDoc: Map<AmountDoc, EqOutcome>)
       if (known.has(k) || own.has(k) || covered.has(k) || cleared.has(k)) continue;
       // 同一行已有不成立的算式：那一行已经报了，不再逐格另报
       if (eq.badRows.has(f.where)) continue;
-      if (derivable(f, pool)) {
+      // “请求 5,000 元、认可 2,166.67 元，其余 2,833.33 元驳回”：与同段一个数相加等于材料里的数，读者一减就知道（V55 m25：为此把算式写进了答辩请求）
+      if (derivable(f, pool) || f.local.some((x) => x > 0 && known.has(k + cents(x)))) {
         cleared.add(k);
         groups.delete(k);
         continue;

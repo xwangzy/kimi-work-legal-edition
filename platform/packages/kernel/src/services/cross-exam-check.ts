@@ -22,7 +22,10 @@ const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合�
 const NOTICE = /(?:异议|催告|质量|减价|律师|工作)?(?:函|通知书?|投诉)/;
 const LATE = /距[^。；]{0,14}验收|验收[^。；]{0,14}(?:相隔|时隔|间隔)|迟延|延迟提出|逾期提出|怠于|(?:超过|已过|超出).{0,16}(?:检验|异议|质保|合理)|(?:近|约|逾|已|长达|相隔|间隔).{0,4}(?:[\d一二三四五六七八九十两]+)个?(?:月|日|天|年).{0,12}(?:才|方|始|后)|六百二十[一二]条/;
 const RESERVE = /保留[^。；]{0,24}权利|(?:应|须|待|以)[^。；]{0,10}(?:核对)?原件[^。；]{0,8}(?:核对|为准|后)|核对原件|(?:与|以)[^。；]{0,16}原件[^。；]{0,30}(?:核对|一致|印证|为准)|原件[^。；]{0,24}(?:一致|为准)/;
-const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附|上传|见到?)/;
+const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附|上传|见到?)|(?:未见|没有见到?|未附|未取得)(?:到)?[^。；，]{0,4}完整(?:的)?(?:合同|协议)?(?:文本|全文)/;
+/** 我方自己量出来、低于约定的数值；法条里买受人的例外（出卖人知道或应当知道不符合约定）。 */
+const BELOW = /(?:低于|未达到?|没有达到|不足|少于)[^。；，]{0,8}约定/;
+const SELLER_KNEW = /出卖人[^。；]{0,10}知道或(?:者)?应当知道/;
 const THEIRS = /原告|被告|对方|申请人|上诉人|第三人/;
 
 /** 真实性这一项有没有明确表态。只写“应核对”“存在疑点”，法庭不知道我方认不认。 */
@@ -156,6 +159,30 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
           "正文删去这个间隔（事实本身是对方自己的举证事项），写进“提交前核对”提醒律师对方会这样主张；正文只写首次要求减价、更换距验收多久，以及其间对方照常付款。",
         );
       const leak = theirs && /聊天|微信|短信/.test(g.head) ? [...g.text.matchAll(/“([^”]{5,60})”/g)].map((m) => m[1]!).filter((q) => ADVERSE.test(q) && !squash(theirs).includes(squash(q).slice(0, 8))) : [];
+      const below = theirs
+        ? g.text.split(/(?<=[。；])/).map((t) => {
+            const m = BELOW.exec(t);
+            if (!m) return null;
+            const near = t.slice(Math.max(0, m.index - 30), m.index + m[0].length + 4);
+            if (/(?:原告|被告|对方|申请人)[^。；]{0,12}(?:主张|认为|称|所称)/.test(t.slice(0, m.index))) return null;
+            return (near.match(/\d+(?:\.\d+)?(?=\s*(?:箱|件|%|％|毫米|mm|吨|台|个|次))/g) ?? []).some((n) => !theirs.includes(n)) ? near : null;
+          }).find(Boolean)
+        : undefined;
+      if (below)
+        hint(
+          "xexam-below",
+          g,
+          `“${below.trim().slice(0, 60)}”是对方材料里没有的数，又低于约定，写进质证意见可能被当作我方书面承认的不利事实。`,
+          "正文删去这个数，只写到场、调整、原因、修好后对方签字；这个数写进“提交前核对”和内部核对表，提醒律师提交这份记录时会同时带出来。",
+        );
+      const knew = g.text.split(/(?<=[。；])/).find((t) => SELLER_KNEW.test(t));
+      if (knew)
+        hint(
+          "xexam-exception",
+          g,
+          `“${knew.trim().slice(0, 60)}”引的是买方用来免除通知义务的例外，由我方主动写出来，等于提醒对方往这上面主张。`,
+          "正文只引对我方有用的那一款（约定检验期、合理期限内通知），下到“异议提出已迟延”的结论；这条例外和材料里对方可能用来证明“知道”的内容（验收单备注、出厂偏差）写进“提交前核对”。",
+        );
       if (leak.length > 0)
         hint(
           "xexam-leak",
@@ -190,7 +217,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
     for (const p of ps) {
       const s = p.text.split(/(?<=[。；])/).find((x) => {
         const m = NO_TEXT.exec(x);
-        return m && !THEIRS.test(x.slice(Math.max(0, m.index - 20), m.index + m[0].length));
+        return m && !/保留/.test(x) && !THEIRS.test(x.slice(Math.max(0, m.index - 20), m.index + m[0].length));
       });
       if (!s) continue;
       out.push({
@@ -281,7 +308,22 @@ const UNION_RULE = /第四十七条|起诉前[^。；]{0,10}补正/;
  * - 一面说制度已公示，一面写“对于未经依法制定并公示的版本”：自己认了瑕疵；
  * - 对方以没有通知工会主张赔偿金，正文只说“另行提交说明”，没有援引起诉前可以补正的规则。
  */
-export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readonly string[]): CrossIssue[] {
+const leaveClaim = (t: string): boolean => /未休(?:带薪)?年休假/.test(t);
+
+/** 解除通知里援引的依据（书名号里的制度、合同；不含法律法规）：只看“违反……第几条”“根据……第几条”的句子，去掉版本。 */
+export function noticeBases(text: string): string[] {
+  const out = new Set<string>();
+  for (const s of text.split(/(?<=[。；\n])/)) {
+    if (!/违反|依据|根据|按照/.test(s)) continue;
+    for (const m of s.matchAll(/《([^》]{2,40})》(?=[^《。；]{0,4}第)/g)) {
+      const n = m[1]!.replace(/[（(].*$/, "").trim();
+      if (!/法$|条例$|解释|(?:实施)?办法$/.test(n) && !/中华人民共和国/.test(n)) out.add(n);
+    }
+  }
+  return [...out];
+}
+
+export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
     if (d.kind !== "docx" || !/答辩(?:状|书|意见)/.test(d.filename)) continue;
@@ -325,6 +367,47 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
           "解除通知援引的是一版，答辩依据的是另一版，正文没有回应“旧版是不是已经被新版废止”。材料里新版写了“原版同时废止”的，对方必然会提。",
           "先查新版有没有废止旧版的条款。有的，正文正面写一句：对方既主张新版未经法定程序、不能约束双方，其中废止旧版的条款同样不能约束双方；即使新版有效，同一事实也符合它的规定——写明两版各自的条款，不写“我方新版有瑕疵”。核对清单写“正文已回应废止”的，要真有这一句。没有废止条款的，说明理由，不改。",
         );
+    }
+    // 解除通知当时就写明的依据，答辩书说到“通知援引了……”时只写了一部分（V55 m25：漏写通知同时援引了劳动合同，等于说合同依据是后来换上的）
+    const cited = [...new Set(notices.flatMap(noticeBases))];
+    const told = hit(/(?:解除)?通知(?:书)?[^。；]{0,12}(?:援引|依据|引用|载明的依据)[^。；]{0,40}(?:《|20\d{2}|合同)/);
+    if (told && cited.length >= 2) {
+      const around = ps.filter((p) => /通知/.test(p.text) && /援引|依据|引用/.test(p.text)).flatMap((p) => p.text.split(/(?<=[。；])/)).filter((t) => /通知[^。；]{0,30}(?:援引|依据|引用)/.test(t)).join("");
+      const lost = cited.filter((c) => !around.includes(c));
+      if (lost.length > 0 && lost.length < cited.length)
+        push(
+          "labor-notice-basis",
+          told,
+          `解除通知写明的依据有 ${cited.join("、")}，这里只说到一部分，漏了 ${lost.join("、")}。仲裁审的是解除当时的理由，漏写的那一项会被当成事后才换上的依据。`,
+          "照通知原文把援引的依据写全；答辩所依的某一项本来就写在通知里的，点明“通知当时已经援引”。核对清单里说“更换了依据”的，按同一事实改准。",
+        );
+    }
+    // 主张“没有批准、构成旷工”，却没写请假要经谁批的依据
+    const unapproved = hit(/(?:未获|未经|没有获得|没有批准|未批准|不同意)[^。；]{0,30}(?:批准|审批|休假|申请|出勤)/);
+    if (unapproved && ABSENT.test(all) && !ps.some((p) => p.text.split(/(?<=[。；])/).some((t) => /(?:请假|休假)/.test(t) && /审批|批准|同意|流程|程序/.test(t) && /第\s*[\d.一二三四五六七八九十百]+\s*条/.test(t) && /手册|制度|办法|规定|合同/.test(t) && !/职工带薪年休假|劳动合同法|劳动法》/.test(t))))
+      push(
+        "labor-leave-rule",
+        unapproved,
+        "正文说休假没有获得批准、所以是旷工，但没有写请假须经谁批准的依据。对方一问“哪条规定要人事部门批”，这条主线就没有支撑。",
+        "到各版制度、劳动合同、审批流程设置里找请假审批的规定。答辩所依那一版里有的，写明条款；只在另一版里有的，写成“申请人已知悉的请假流程”，并说明它不是处分依据；都没有的，改以人事部门在休假前已明确答复不同意、要求正常出勤来论证。找不到依据这件事写进核对清单的风险，不写进答辩书。",
+      );
+    const list = docs.find((x) => /核对清单/.test(x.filename));
+    if (list && ABSENT.test(all)) {
+      const lt = [...(list.paragraphs ?? []).map((p) => p.text), ...(list.rows ?? []).map((r) => r.cells.map((c) => String(c ?? "")).join("；"))].join("\n");
+      const gaps: string[] = [];
+      if (/(?:负责人|主管|经理|上级)[^。；]{0,30}(?:同意|批准)/.test(all) && !/旷工[^。；\n]{0,40}(?:不成立|不被认定|不予认定|难以认定|可能不|风险|不能成立)|(?:不成立|不被认定|不予认定)[^。；\n]{0,20}旷工/.test(lt)) gaps.push("部门负责人已同意休假，旷工可能不被认定：届时要付的赔偿金、要退的扣款各是多少（各口径算出的数都列上）");
+      if (leaveClaim(all) && !/旷工[^。\n]{0,80}(?:余|剩|未休)[^。\n]{0,20}\d+(?:\.\d+)?\s*天/.test(lt) && !/(?:余|剩|未休)[^。\n]{0,20}\d+(?:\.\d+)?\s*天[^。\n]{0,80}旷工/.test(lt)) gaps.push("坚持旷工的，当年未休年休假实际余几天，与对方主张的天数差在哪里");
+      if (gaps.length > 0)
+        out.push({
+          key: `labor-weak|${list.filename}`,
+          filename: list.filename,
+          where: "风险",
+          text: gaps.map((g) => g.slice(0, 24)).join("；"),
+          problem: `核对清单没有把我方最要紧的弱点告诉决策的人：${gaps.map((g, i) => `（${i + 1}）${g}`).join("；")}。`,
+          fix: "在核对清单的风险部分各写一条：材料里怎么写的、最坏的结果与金额、现在能做什么；同样的话在最终答复前三段说一句。不写进答辩书。",
+          must: true,
+          judge: true,
+        });
     }
     const own = hit(OWN_DEFECT);
     if (own)
@@ -453,5 +536,15 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         )
         .map((r) => r.content)
     : [];
-  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
+  const notices = docs.some((d) => /仲裁答辩/.test(d.filename))
+    ? deps.db
+        .all<{ content: string }>(
+          `SELECT pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
+            WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND d.filename LIKE '%解除%' AND d.filename LIKE '%通知%'
+              AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
+          [matterId],
+        )
+        .map((r) => r.content)
+    : [];
+  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
 }

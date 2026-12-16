@@ -40,7 +40,7 @@ export interface DocIssue {
 const HINT_BASIS = "系统查漏提示（成稿里没有找到；是否适用以材料为准，不适用的写明理由）";
 
 /** 一次并入复核意见的期限与跨交付件核对条数上限（与金额勾稽的 8 条分开计；复核意见总数上限 15 条）。 */
-export const DOC_FINDINGS_MAX = 6;
+export const DOC_FINDINGS_MAX = 8;
 
 /** 对本任务最新版成果做期限复算、跨交付件与同一文书内的口径核对；任一项出错只丢那一项（不因核对本身的缺陷拦住交付）。 */
 export function runDocIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): DocIssue[] {

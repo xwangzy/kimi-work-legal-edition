@@ -1,7 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
@@ -164,4 +164,37 @@ test("第四轮 m13 复评：文件本身与所载内容不分、替对方写出
   assert.equal(checkSelfLimit([ans("原告的单方检测结论不能证明3号机不符合约定。")], [list]).length, 1);
   assert.equal(checkSelfLimit([ans("原告的检测报告仅对委托方提供的样品负责，不能证明3号机不符合约定。")], [list]).length, 0);
   assert.equal(checkSelfLimit([ans("原告的单方检测结论不能证明3号机不符合约定。")], ["没有检测报告"]).length, 0);
+});
+
+test("质证：我方测出、低于约定而对方没提交的数；出卖人“知道”的例外；“未见完整文本”", () => {
+  const theirs = ["证据六：维修服务记录。2025年4月15日到场处理。"];
+  const of = (t: string) => doc([{ heading: "证据6《维修服务记录》", paragraphs: ["真实性：对形式真实性无异议。", t] }]);
+  const bad = of("证明目的：4月15日实测产能17.5箱/分钟，低于约定的18箱/分钟，经调整后恢复。依照规定，出卖人知道或者应当知道标的物不符合约定的除外。");
+  const keys = (d: any, t = theirs) => checkCrossExam([d], t).map((i) => i.key.split("|")[0]);
+  assert.ok(keys(bad).includes("xexam-below"));
+  assert.ok(keys(bad).includes("xexam-exception"));
+  assert.ok(!keys(bad, ["4月15日实测17.5箱/分钟，约定18箱/分钟"]).includes("xexam-below"), "对方自己提交的数要正面回应");
+  assert.ok(keys(of("证明目的：对本次未见完整文本的其余条款不作确认。")).includes("xexam-notext"));
+});
+
+test("仲裁答辩：通知当时写明的依据漏了一项、没有请假审批的依据、核对清单没写最要紧的弱点", () => {
+  const notice = "上述行为违反《员工手册（2023版）》第5.3条第（6）项及《劳动合同》第五条约定。根据《中华人民共和国劳动合同法》第三十九条第（二）项，决定解除。";
+  assert.deepEqual(noticeBases(notice), ["员工手册", "劳动合同"]);
+  const answer = (extra: string[]) => ({ filename: "劳动仲裁答辩书.docx", kind: "docx", paragraphs: ["部门负责人表示同意不等于完成审批，人力资源部没有批准该次休假申请，连续三天未到岗构成旷工。", "对未休年休假工资按申请人主张的天数计算。", ...extra].map((text, i) => ({ where: `第 ${i + 1} 段`, text })), rows: [] }) as any;
+  const list = (text: string) => ({ filename: "提交前核对清单.docx", kind: "docx", paragraphs: [{ where: "风险", text }], rows: [] }) as any;
+  const keys = (docs: any[]) => checkLaborAnswer(docs, [], [notice]).map((i) => i.key.split("|")[0]);
+  const bad = keys([answer(["解除通知虽援引《员工手册（2023版）》第5.3条，但事实相同。"]), list("期限：2026年11月9日。")]);
+  for (const k of ["labor-notice-basis", "labor-leave-rule", "labor-weak"]) assert.ok(bad.includes(k), k);
+  const good = keys([
+    answer(["解除通知援引《员工手册（2023版）》第5.3条及《劳动合同》第五条。", "依《员工手册（2021版）》第3.2条，请假须经人力资源部批准。"]),
+    list("部门负责人已同意，旷工可能不被认定，届时赔偿金为 369,189.72 元。坚持旷工的，2026 年未休年休假余 4 天，申请人只主张 1 天。"),
+  ]);
+  for (const k of ["labor-notice-basis", "labor-leave-rule", "labor-weak"]) assert.ok(!good.includes(k), k);
+});
+
+test("只讲谁举证的条文不提示“没引到”；其余的只请核、不是必须改", () => {
+  const d = doc([{ heading: "", paragraphs: ["依照《中华人民共和国劳动合同法》第三十九条，解除合法。"] }]);
+  assert.deepEqual(checkOutlineBasis([d], [{ claim: "加班费", law: "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）", article: 42, text: "劳动者主张加班费的，应当就加班事实的存在承担举证责任。" }]), []);
+  const [i] = checkOutlineBasis([d], [{ claim: "上传代码", law: "中华人民共和国劳动法", article: 25, text: "劳动者有下列情形之一的，用人单位可以解除劳动合同" }]);
+  assert.equal(i!.must, false);
 });

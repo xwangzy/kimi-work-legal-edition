@@ -226,6 +226,28 @@ function outsideTexts(docx: Buffer): Map<string, { text: string; tracked: boolea
   return out;
 }
 
+const EMPHASIS = ["w:b", "w:i", "w:u", "w:strike", "w:highlight"] as const;
+/** 一段里各种强调格式分别落在哪些字上。 */
+function emphasis(p: ReturnType<typeof mapParagraphs>[number]): string {
+  return EMPHASIS.map((tag) => {
+    const on = new RegExp(`<${tag}(?:\\s+(?![^>]*w:val="(?:0|false|off|none)")[^>]*)?/>`);
+    return norm(p.segments.filter((s) => s.kind === "text" && !s.deleted && !!s.rPr && on.test(s.rPr.replace(/<w:rPrChange\b[\s\S]*?<\/w:rPrChange>/, ""))).map((s) => s.text).join(""));
+  }).join("\u0001");
+}
+
+/** 文字没变、强调格式变了、又没有格式修订标记的段数。 */
+function quietFormats(base: Buffer, incoming: Buffer, toBase: readonly (number | null)[], A: DocProjection, N: DocProjection): number {
+  const body = (d: Buffer): string => readZipEntries(d).get("word/document.xml")?.toString("utf8") ?? "";
+  const [ax, bx] = [body(base), body(incoming)];
+  const [a, b] = [mapParagraphs(ax), mapParagraphs(bx)];
+  if (a.length !== A.blocks.length || b.length !== N.blocks.length) return 0;
+  return b.filter((p, n) => {
+    const k = toBase[n];
+    if (k === null || k === undefined || norm(A.blocks[k]!.text) !== norm(N.blocks[n]!.text)) return false;
+    return !/<w:rPrChange\b/.test(bx.slice(p.xmlStart, p.xmlEnd)) && emphasis(a[k]!) !== emphasis(p);
+  }).length;
+}
+
 function partDifferences(base: Buffer, incoming: Buffer): { where: string; before: string; after: string; tracked: boolean }[] {
   const a = outsideTexts(base);
   const b = outsideTexts(incoming);
@@ -396,7 +418,10 @@ function prepare(i: MergeInput): Prepared {
     return o && o.text === b.text && o.text.trim() && (o.label ?? "") !== (b.label ?? "") ? [{ n, from: o.label ?? "（无编号）", to: b.label ?? "（无编号）" }] : [];
   });
   if (numbered.length > 0) add({ kind: "numbering", block: place(numbered[0]!.n), where: `自动编号有 ${numbered.length} 段变了，从${pNo(N, numbered[0]!.n)}起`, before: numbered.slice(0, 6).map((x) => x.from).join("、"), after: numbered.slice(0, 6).map((x) => x.to).join("、") });
-  if (!i.same && N.format_changes > baseProj.format_changes) add({ kind: "format_lost", block: null, where: `格式调整 ${N.format_changes - baseProj.format_changes} 处`, before: "", after: "稿子在导出之后又改过，格式调整没有带过来，需要的请在 Word 里重新设", todo: true });
+  // 稿子在导出之后又改过的，按段叠加文字，格式带不过来：有修订标记的、没有标记的（真 Word 往返：没开修订时的加粗既没带过来也没提示）都要说
+  const quiet = i.same ? 0 : quietFormats(i.base, marked.docx, toBase, baseProj, N);
+  const lostFormats = i.same ? 0 : Math.max(0, N.format_changes - baseProj.format_changes) + quiet;
+  if (lostFormats > 0) add({ kind: "format_lost", block: null, where: `格式调整 ${lostFormats} 处`, before: "", after: "稿子在导出之后又改过，格式调整没有带过来，需要的请在 Word 里重新设", todo: true });
 
   // 批注
   const old = new Map<string, number>();
