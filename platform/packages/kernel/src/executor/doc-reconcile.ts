@@ -7,10 +7,12 @@
  *   第 61 批劳动仲裁答辩卡四次没通过，最后两次就是答辩书、证据目录、核对清单对《员工手册（2021版）》的口径相反。
  * - 同一文书内的口径（第 76 批 L-2 / L-6，同文件）：同一依据在同一份文书各处口径一致（一处当依据、另一处写“不作为依据”），
  *   证据目录里同一份文件编了两个号（须核）。跨交付件核对按设计跳过同一文件，V39 m25-r3、m25-r6 最后两轮的残留都在同一文件里。
+ * - 质证意见（V55，services/cross-exam-check.ts）：对方异议提得晚没有点明、保留语逐组重复、把内部的材料缺口写给法庭（必须改）。
  */
 import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
 import { LIVE_ARTIFACT } from "../services/attempt-supersede.ts";
+import { runCrossExamIssues } from "../services/cross-exam-check.ts";
 import { runCrossIssues, runSelfConsistencyIssues } from "../services/cross-deliverable-check.ts";
 import { runDeadlineIssues } from "../services/deadline-check.ts";
 import { claimsIssuesOfSections } from "../services/deliverable-check.ts";
@@ -35,7 +37,7 @@ export const DOC_FINDINGS_MAX = 4;
 export function runDocIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): DocIssue[] {
   const out: DocIssue[] = [];
   // 各项核对的 key 自带前缀（deadline|、deadline-basis|、role|、evid|、self|、evdup|……），与金额勾稽的 eq|、orphan| 不会撞
-  for (const f of [runDeadlineIssues, runCrossIssues, runSelfConsistencyIssues]) {
+  for (const f of [runDeadlineIssues, runCrossExamIssues, runCrossIssues, runSelfConsistencyIssues]) {
     try {
       for (const i of f(deps, runId, matterId) as DocIssue[]) out.push(i);
     } catch {

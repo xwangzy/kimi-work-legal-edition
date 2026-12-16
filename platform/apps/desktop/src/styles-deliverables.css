@@ -89,7 +89,7 @@
 .dl-page .dl-row-meta { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-xs); line-height: 18px; color: var(--text-secondary); white-space: nowrap; }
 .dl-meta-part { display: inline; }
 .dl-meta-part + .dl-meta-part::before { content: "·"; margin: 0 6px; }
-.dl-page .dl-when { min-width: 0; text-align: left; font-variant-numeric: tabular-nums; }
+.dl-page .dl-when { display: inline; min-width: 0; text-align: left; font-variant-numeric: tabular-nums; }
 .dl-page .dl-aud { color: var(--text-label); }
 .dl-page .dl-row-note { font-size: var(--fs-xs); color: var(--status-warning-text); }
 .dl-page .dl-row-state { justify-self: end; width: auto; padding-left: var(--sp-2); }

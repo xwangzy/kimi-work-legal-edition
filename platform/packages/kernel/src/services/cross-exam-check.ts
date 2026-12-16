@@ -1,0 +1,95 @@
+/**
+ * 质证意见的确定性核对（V55 真实复验 m13）：三轮成稿都漏了同一件事，写进方法、写进复核清单都没有拦住，所以由程序查。
+ *
+ * - 迟延异议：质量争议里，对方拿异议函、催告函当证据，而那一组意见只字不提“提得晚”。对方首次书面异议距验收多久，是买方质量主张最常见的破绽；
+ * - 保留语：开头已统一保留核对原件的权利，各组证据又逐组再写一遍——削弱每一组的表态；
+ * - 对法庭说“文本尚未提供”：没有附给我们看的材料，不等于对方没有提交。没写是谁没提供的，多半是把内部的材料缺口写进了对外正文。
+ *
+ * 只给线索，不替律师下结论：三项都写明“材料支持才写”。纯函数；宁可漏报不误报。
+ */
+import type { AmountDoc } from "./amount-check.ts";
+import type { CrossIssue } from "./cross-deliverable-check.ts";
+import type { KernelDb } from "../db.ts";
+import type { BlobStore } from "../blobs.ts";
+import { latestAmountDocs } from "../executor/amount-reconcile.ts";
+
+const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s《（(：:、.．]|[^\d一二三四五六七八九十])/;
+const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合同)?约定|质量标准/;
+const NOTICE = /(?:异议|催告|质量|减价|律师|工作)?(?:函|通知书?|投诉)/;
+const LATE = /迟延|延迟提出|逾期提出|怠于|(?:超过|已过|超出).{0,16}(?:检验|异议|质保|合理)|(?:近|约|逾|已|长达|相隔|间隔).{0,4}(?:[\d一二三四五六七八九十两]+)个?(?:月|日|天|年).{0,12}(?:才|方|始|后)|六百二十[一二]条/;
+const RESERVE = /保留[^。；]{0,24}权利|(?:应|须|待|以)[^。；]{0,10}(?:核对)?原件[^。；]{0,8}(?:核对|为准|后)|核对原件/;
+const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附|上传|见到?)/;
+const THEIRS = /原告|被告|对方|申请人|上诉人|第三人/;
+
+export function checkCrossExam(docs: readonly AmountDoc[]): CrossIssue[] {
+  const out: CrossIssue[] = [];
+  for (const d of docs) {
+    if (d.kind !== "docx" || !/质证意见/.test(d.filename)) continue;
+    const ps = (d.paragraphs ?? []).filter((p) => p.text.trim() !== "");
+    const groups: { head: string; where: string; text: string }[] = [];
+    const lead: string[] = [];
+    for (const p of ps) {
+      const t = p.text.trim();
+      // 标题在位置里（“证据1《…》 第 2 段”）；没有用标题样式的，标题自成一段
+      const sec = p.where.replace(/ 第 \d+ 段$/, "");
+      if (GROUP.test(sec)) {
+        if (groups.at(-1)?.head !== sec) groups.push({ head: sec, where: p.where, text: "" });
+        groups.at(-1)!.text += `${t}\n`;
+      } else if (GROUP.test(t) && t.length <= 120) groups.push({ head: t, where: p.where, text: "" });
+      else if (groups.length === 0) lead.push(t);
+      else if (!GROUP.test(groups.at(-1)!.where)) groups.at(-1)!.text += `${t}\n`;
+    }
+    if (groups.length === 0) continue;
+    const all = ps.map((p) => p.text).join("\n");
+    const name = (h: string): string => h.slice(0, 40);
+
+    if (QUALITY.test(all) && /验收/.test(all))
+      for (const g of groups) {
+        if (!NOTICE.test(g.head) || /检测|鉴定|报告/.test(g.head) || LATE.test(g.text)) continue;
+        out.push({
+          key: `xexam-late|${d.filename}|${name(g.head)}`,
+          filename: d.filename,
+          where: g.where,
+          text: name(g.head),
+          problem: `“${name(g.head)}”这一组没有提对方是什么时候才书面提出异议的。质量争议里，验收到首次书面异议隔了多久，是这类函件最直接的破绽。`,
+          fix: "从材料里取验收日与对方首次书面提出异议的日期，写明相隔多久；材料支持的，在证明目的里主张“恰能证明对方迟延提出异议”，约定了检验期、异议期的按约定，看不到约定的按合理期限（民法典第六百二十一条，取原文核验后再引）。看不到合同全文不是不写的理由，写“以双方合同约定为准”即可；此前对方口头、微信提过的，在最终答复里提醒律师。材料显示对方确实及时提出的，不写，并在最终答复说明。",
+          must: true,
+        });
+      }
+
+    const again = groups.filter((g) => RESERVE.test(g.text));
+    if (lead.some((t) => RESERVE.test(t)) && again.length >= 3)
+      out.push({
+        key: `xexam-reserve|${d.filename}`,
+        filename: d.filename,
+        where: again[0]!.where,
+        text: again.map((g) => name(g.head)).join("；").slice(0, 80),
+        problem: `开头已经统一保留了核对原件的权利，又在 ${again.length} 组证据里各写了一遍（${again.map((g) => /^证据\s*[\d一二三四五六七八九十]+/.exec(g.head)?.[0] ?? "").join("、")}），每组的表态都被冲淡。`,
+        fix: "保留语只留开头那一句。各组直接表态：我方留存了同一文件、能比对的写“真实性无异议”；对方单方形成、有具体疑点的写“真实性不予认可”并写出疑点；只有影响结论的那一组才点明原件缺什么。",
+        must: true,
+      });
+
+    for (const p of ps) {
+      const s = p.text.split(/(?<=[。；])/).find((x) => {
+        const m = NO_TEXT.exec(x);
+        return m && !THEIRS.test(x.slice(Math.max(0, m.index - 20), m.index + m[0].length));
+      });
+      if (!s) continue;
+      out.push({
+        key: `xexam-notext|${d.filename}|${s.slice(0, 24)}`,
+        filename: d.filename,
+        where: p.where,
+        text: s.trim().slice(0, 80),
+        problem: `对法庭写“${s.trim().slice(0, 60)}”，却没有写是谁没有提供。我们手上没有全文，不等于对方没有提交；我方本来就是合同当事人时，这句话当庭就会被反驳。`,
+        fix: "确实是对方没有提交的，写明“原告（被告）未提交……”；只是这次没有附给助手看的，从正文删去，改写进“提交前核对”，正文改成“以双方合同约定为准”。",
+        must: true,
+      });
+      break;
+    }
+  }
+  return out;
+}
+
+export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
+  return checkCrossExam(latestAmountDocs(deps, runId, matterId));
+}
