@@ -446,6 +446,8 @@ export function Sidebar({ route }: { route: Route }) {
                         </>
                       ) : null}
                       {runName(r)}
+                      {/* 几件事都叫“代理词”时，光看名字分不清是哪一件 */}
+                      {runs.some((x) => x.run_id !== r.run_id && x.matter_id !== r.matter_id && runName(x) === runName(r)) && <span className="muted"> · {r.matter_title}</span>}
                     </button>
                   );
                 })}
