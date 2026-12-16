@@ -515,3 +515,23 @@ test("先后写反：7月15日发的函，不能说是7月28日维修之后才�
   assert.deepEqual(checkAfterItself(doc("设备于2025年11月3日验收。原告首次书面提出减价要求系在验收合格8个月之后提出。")), []);
   assert.deepEqual(checkAfterItself(doc("被告于2026年7月28日更换链条。原告于2026年9月17日委托检测，系在2026年7月28日修复之后委托。")), []);
 });
+
+test("合同审查意见书：标“可谈判”却放进必争、“可换”却没写退到哪一步，各报一条；对得上的不报", () => {
+  const doc = (group: string, items: [string, string[]][]): AmountDoc[] => [
+    {
+      filename: "审查意见书（致客户）.docx",
+      kind: "docx",
+      paragraphs: [["二、总体意见", group] as const, ...items.flatMap(([head, ts]) => ts.map((t) => [head, t] as const))].map(([head, text], i) => ({ where: `${head} 第 ${i + 1} 段`, text })),
+    } as AmountDoc,
+  ];
+  const items: [string, string[]][] = [
+    ["问题1｜第2.1条｜建议修改｜一般", ["首选修改：列明清单。"]],
+    ["问题2｜第3.2条｜可谈判｜重大", ["首选修改：不自动续期。", "可退让：提前30日通知。"]],
+    ["问题3｜第4.1条｜必须修改｜重大", ["首选修改：设上限。"]],
+  ];
+  const keys = (g: string) => checkReviewOpinion(doc(g, items), []).map((x) => x.key);
+  assert.deepEqual(keys("谈判分组如下：必争为问题2—3；可换为问题1；可让为问题9。"), ["review-tier|2", "review-trade|1"]);
+  assert.deepEqual(keys("谈判分组如下：必争为问题3；可换为问题2；可让为问题1。"), []);
+  assert.deepEqual(keys("本轮必争的是会员数据。"), [], "没有列问题号的不猜");
+  assert.ok(checkReviewOpinion(doc("必争为问题2", items), []).every((x) => x.judge));
+});
