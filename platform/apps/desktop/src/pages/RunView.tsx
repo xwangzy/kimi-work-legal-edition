@@ -84,7 +84,8 @@ function summaryLines(text: string): string[] {
     .split(/\r?\n/)
     .filter((l) => !/^\s*\|/.test(l) && !/^\s*[-:| ]{3,}\s*$/.test(l))
     .map((l) => stripMarkdownInline(l.replace(/^\s*(#+\s*|[-*+]\s+|>\s*)/, "")).trim())
-    .filter((l) => l.length > 0);
+    // “最新成果：”这类只起引导作用的短行，后面跟的清单不在摘要里，单独留着像没写完
+    .filter((l) => l.length > 0 && !(l.length <= 16 && /[：:]$/.test(l)));
   // 第 71 批第二轮（区域 8）：摘要是模型答复的前几行——展示时把答复里第一个含金额的句子提到第一行（不改答复本身），数字与汉字间加空格；
   // 第 71 批：截到句末，不在“净...”这种关键数字前硬截
   return leadWithAmount(all).map((l) => summaryClip(spaceDigitsCjk(l)));

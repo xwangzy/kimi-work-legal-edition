@@ -82,7 +82,7 @@ export function shareBasisText(v: Pick<ShareBasisView, "basis" | "label" | "note
 /** “11 月 28 日 王律师记录”（记录人是设置它的负责人；没有姓名时只写日期）。纯函数。 */
 export function shareBasisRecorded(v: Pick<ShareBasisView, "recorded_at" | "recorded_by_name">): string {
   const when = monthDay(v.recorded_at);
-  return [when, v.recorded_by_name ? `${v.recorded_by_name}记录` : when ? "记录" : ""].filter(Boolean).join(" ");
+  return [when, v.recorded_by_name ? recordedBy(v.recorded_by_name) : when ? "记录" : ""].filter(Boolean).join(" ");
 }
 
 /**
@@ -110,4 +110,9 @@ export function shareBasisPrompt(
   return m.my_role === "owner"
     ? { text: "这个团队共享事项还没记录共享依据（为什么可以让同事看到全部材料与成果）。同步照常进行；补记一次即可，同事会看到依据与记录人。", canRecord: true }
     : { text: "负责人还没补记共享依据。同步照常进行；补记后你会在“数据去向记录”里看到依据与记录人。", canRecord: false };
+}
+
+/** “王主任记录”“Amy 记录”：名字以拉丁字母或数字结尾时与“记录”之间空一格。 */
+export function recordedBy(name: string): string {
+  return `${name}${/[A-Za-z0-9]$/.test(name) ? " " : ""}记录`;
 }

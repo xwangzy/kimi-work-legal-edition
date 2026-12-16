@@ -41,9 +41,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus-ring); }
 .logo-mark-k { fill: var(--brand-mark-fg); }
 .logo-mark-dot { fill: var(--brand-mark-dot); }
 /* 第 55 批：一行组合——标识 26px + 粗体字标“Kimi Work”（15px/700，收字距）+ 黑底小标“法律版”（图形，17px 高），与首页中央字标同一套写法 */
-.brand-lockup { display: inline-flex; align-items: center; gap: 9px; min-width: 0; color: var(--text-primary); }
+.brand-lockup { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--text-primary); }
 .brand-logo { width: 26px; height: 26px; }
-.brand-words { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.brand-words { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .brand-word { display: block; flex: none; height: 20px; width: auto; overflow: visible; }
 .brand-tag { display: block; flex: none; position: relative; top: -1px; }
 .brand-tag-bg { fill: var(--btn-primary); }

@@ -341,7 +341,8 @@ export function BackupTrack({ safe, onChanged }: { safe: { tone: "ok" | "warn" |
           </div>
           {plan.consequence && <p className="bk-status-why">{plan.consequence}</p>}
         </div>
-        {plan.action && (
+        {/* 同一步的按钮就在下面展开着，这里不再放一个一样的 */}
+        {plan.action && !(plan.action.kind === "create" && s1?.state === "now") && !(plan.action.kind === "verify" && s2?.state === "now") && !(plan.action.kind === "folder" && s3?.state === "now") && (
           <button className="btn-primary" disabled={busy || revoked} onClick={() => doAction(plan.action!.kind)}>
             {plan.action.label}
           </button>

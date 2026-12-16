@@ -1,6 +1,7 @@
 /**
  * 客户授权的纯函数（第 48 批，D-202；界面见 components/Consent.tsx）。可单测。
  */
+import { recordedBy } from "./share-basis.ts";
 import { reconfirmReason } from "./team-matters.ts";
 import type { MatterBasis } from "../api.ts";
 
@@ -128,7 +129,7 @@ export function authorizationRecordLine(m: { consent_status?: string; basis_comp
   const st = authorizationStatus(m);
   if (st.key !== "valid") return `客户授权：${st.label}`;
   const when = monthDay(m.basis_recorded_at);
-  const who = m.basis_recorded_by ? `${m.basis_recorded_by}记录` : when ? "记录" : "";
+  const who = m.basis_recorded_by ? `${recordedBy(m.basis_recorded_by)}` : when ? "记录" : "";
   // 第 74 批（D9 走查）：日期与记录人取自最近一次授权记录，出处同样以它为准（同事记录的授权，事项行在别的电脑上可能还是负责人那一版，原来写成“客户授权： · 某某记录”）
   const ref = m.basis_ref || m.authorization_history?.[0]?.basis_ref || "";
   // 早期事项“不需要单独授权”、没有出处也没有记录时原来只剩“客户授权：”——写状态，不留空
@@ -142,7 +143,7 @@ export function authorizationRecordLine(m: { consent_status?: string; basis_comp
  */
 export function authorizationLineWithRecorder(m: Parameters<typeof authorizationLine>[0] & { collab_scope?: string; basis_recorded_by?: string | null }): string {
   const line = authorizationLine(m);
-  return m.collab_scope === "team" && /^已取得/.test(line) && m.basis_recorded_by ? `${line} · ${m.basis_recorded_by}记录` : line;
+  return m.collab_scope === "team" && /^已取得/.test(line) && m.basis_recorded_by ? `${line} · ${recordedBy(m.basis_recorded_by)}` : line;
 }
 
 /**

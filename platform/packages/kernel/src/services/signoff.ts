@@ -169,7 +169,7 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
   // 本人改的（含按审查卡片逐张决定过的）不用再逐处点：保存成新的一版时并入正文
   const own = pend.filter((c) => originOfAuthor(c.change.author, authors, userId) === "self");
   const others = pend.filter((c) => !own.includes(c));
-  add("pending_changes", `还有 ${others.length} 处修改没有处理`, others.map((c) => ({ title: `${{ ai: "AI", member: "同事", self: "本人", external: "外部" }[originOfAuthor(c.change.author, authors, userId)]}的修改`, block: c.block, block_no: c.block ? (keyNo.get(c.block) ?? null) : null, issue_id: null })));
+  add("pending_changes", `还有 ${others.length} 处修改没有处理`, others.map((c) => ({ title: `${{ ai: "AI ", member: "同事", self: "本人", external: "外部" }[originOfAuthor(c.change.author, authors, userId)]}的修改`, block: c.block, block_no: c.block ? (keyNo.get(c.block) ?? null) : null, issue_id: null })));
   const vs = lineageVersions(deps, art);
   const forks = concurrentVersions(vs);
   if (forks.length > 0 && (vs.at(-1)?.artifact_version_id === art.artifact_version_id || forks.some((v) => v.artifact_version_id === art.artifact_version_id)))
