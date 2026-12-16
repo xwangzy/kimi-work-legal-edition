@@ -400,12 +400,12 @@ export const TOOLS: readonly ToolDef[] = [
     description:
       "确定性计算解除或终止劳动合同的经济补偿 N（kind=compensation，劳动合同法第四十七条）或违法解除赔偿金 2N（kind=unlawful，第八十七条、实施条例第二十五条），逐步写出年限、基数、三倍封顶与代通知金。start_date 写入职日（用工之日），end_date 写劳动关系的最后一日（含当日）。" +
       "月工资三种给法（只给一种）：①有工资台账的写 wage_table——months 把台账逐月各项目原样抄一次（month 如 2026-08，items 写“项目名: 金额”，扣款写负数），include 写本口径计入月工资的项目名；工资构成有争议（加班费、年终奖计不计入，扣款加不加回）时每个口径调用一次、只改 include，不要自己把数剔除或加回后再传；②只有逐月合计数的写 monthly_wages_yuan；③只有一个平均数的写 avg_monthly_wage_yuan。当地上年度职工月平均工资、最低工资由律师或材料给出，不要凭记忆填；没给时结果带 warnings。2008 年以前的工作年限按当时规定另算，不在结果里。" +
-      "未休年休假工资报酬用 kind=annual_leave：给月工资（剔除加班工资后的月平均，同上两种给法）与 unused_days（应休未休天数），leave_multiple 缺省 2（正常工资已发，另付 200%）、全额 300% 写 3；end_date 写劳动关系最后一日（在职的写支付日），系统据此核对工资期间是不是它之前的十二个月——各年度未休的天数都用这同一个期间，不按年度分别取平均；不需要 start_date。是否应当支付由律师判断，本工具只算数额；warnings 用自己的话向律师说明。" +
+      "未休年休假工资报酬用 kind=annual_leave：给月工资（剔除加班工资后的月平均，同上两种给法）与 unused_days（应休未休天数），leave_multiple 缺省 2（正常工资已发，另付 200%）、全额 300% 写 3；end_date 写劳动关系最后一日（在职的写支付日），不满一年的同时写 start_date；系统据此核对工资期间是不是它之前的十二个月、首尾是不是整月——各年度未休的天数都用这同一个期间，不按年度分别取平均；不需要 start_date。是否应当支付由律师判断，本工具只算数额；warnings 用自己的话向律师说明。" +
       "加班费与加班费差额用 kind=overtime（第 58 批）：months 逐月写 month（YYYY-MM）、base_yuan（当月加班费计算基数，口径在 base_basis 写明）、workday_hours（工作日延长工作时间）、restday_hours（休息日加班又不能安排补休的；已安排补休的不填）、holiday_hours（法定休假日）、paid_yuan（当月已付加班费）——小时数照考勤或台账原样逐月抄，不要自己合计；" +
       "divisor_days 缺省 21.75、hours_per_day 缺省 8，倍数缺省 150% / 200% / 300%（劳动法第四十四条，multiples 可改）。工具逐月算小时工资、各类加班费、应付、差额（已付超过应付的该月按 0 计）与合计。要成表的，把同一组参数放进 xlsx.render_table 的 computed（tool 写 calc.labor），表由内核写入并带公式，不要自己抄数。",
     sideEffect: "read",
     resource: "pure",
-    version: "3",
+    version: "4",
     inputSchema: {
       type: "object",
       additionalProperties: false,

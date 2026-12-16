@@ -278,3 +278,14 @@ test("工会复函要求先核实：单列进证据目录 → 交复核判断；
   assert.equal(run("通知工会函", ask).length, 0);
   assert.equal(run("通知工会函及工会复函", "没有意见。").length, 0);
 });
+
+test("残月当整月除、让对方交我方掌握的记录、删词删成半句：各报一条；写对的不报（D-479）", () => {
+  const f = "劳动仲裁答辩书.docx";
+  const keys = (...ps: string[]) => checkAnswerGaps([doc(f, "解除劳动合同合法，已送达解除劳动合同通知书。", ...ps)], []).map((x) => x.key.split("|")[0]!).filter((k) => ["partial-month", "ask-our-record", "half-sentence"].includes(k));
+  assert.deepEqual(keys("七个月应得工资合计85,253.56元，月平均工资为85,253.56元÷7＝12,179.08元；工作不满六个月，经济补偿按0.5个月工资计算。"), ["partial-month"]);
+  assert.deepEqual(keys("2026年5月至9月五个整月的应得工资合计72,040.00元÷5＝14,408.00元；工作不满六个月，经济补偿按0.5个月工资计算。"), []);
+  assert.deepEqual(keys("申请人应出示原始手机及完整门禁记录供核对。"), ["ask-our-record"]);
+  assert.deepEqual(keys("申请人应就其主张的加班事实举证；现有门禁记录只能反映进出仓时间。"), []);
+  assert.deepEqual(keys("由人事取得原件；没有则。"), ["half-sentence"]);
+  assert.deepEqual(keys("双方应遵守诚信原则。没有原件的，如实说明，否则。"), []);
+});

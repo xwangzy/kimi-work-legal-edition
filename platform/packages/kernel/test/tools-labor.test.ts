@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LEGAL_MCP_TOOLS } from "@zr-legal/domain";
-import { calcLabor, monthsOfWage, servicePeriod } from "../src/tools/tools/labor.ts";
+import { calcLabor, monthsOfWage, servicePeriod, calcAnnualLeave, isPartialMonth } from "../src/tools/tools/labor.ts";
 import { calcInterest, LPR_1Y, LPR_CHECKED_THROUGH } from "../src/tools/tools/calc.ts";
 import { findTool, legalToolLockProblems, validateParams } from "../src/tools/registry.ts";
 
@@ -93,3 +93,28 @@ test("工具登记：calc.labor 在法律工具名单与锁文件里；参数校
   assert.doesNotThrow(() => validateParams(t.inputSchema, { start_date: "2024-01-01", end_date: "2025-01-01", kind: "compensation", avg_monthly_wage_yuan: 1 }));
   assert.throws(() => validateParams(t.inputSchema, { start_date: "2024-01-01", end_date: "2025-01-01", kind: "bonus", avg_monthly_wage_yuan: 1 }));
 });
+
+test("月中入职、月中离职：没做满的月份不当整月除；都没做满的、只给平均数的写提醒；做满的不受影响（V55 第九张新案）", () => {
+  const row = (month: string, v: number) => ({ month, items: { 应发: v } });
+  const table = { months: [row("2026-04", 9_011.49), row("2026-05", 14_360), row("2026-06", 14_420), row("2026-07", 14_460), row("2026-08", 14_420), row("2026-09", 14_380), row("2026-10", 3_862.07)], include: ["应发"] };
+  const a = calcLabor({ start_date: "2026-04-13", end_date: "2026-10-10", kind: "unlawful", wage_table: table });
+  assert.equal(a.base_yuan, 14_408);
+  assert.equal(a.compensation_yuan, 14_408); // 0.5 × 14,408 × 2
+  assert.match(a.steps.join("\n"), /不计入没做满的月份：2026-04、2026-10/);
+  assert.match(a.warnings.join("\n"), /只取 2026-05 至 2026-09 的 5 个整月/);
+  // 中文写法的月份一样认
+  const cn = { months: table.months.map((m) => ({ ...m, month: m.month.replace(/(\d{4})-0?(\d+)/, "$1年$2月") })), include: ["应发"] };
+  assert.equal(calcLabor({ start_date: "2026-04-13", end_date: "2026-10-10", kind: "unlawful", wage_table: cn }).base_yuan, 14_408);
+  // 只隔周末或长假的算做满：2026-05-06（五一假后）入职、2026-10-30（周五）离职
+  assert.deepEqual([isPartialMonth("2026-05", { start: "2026-05-06" }), isPartialMonth("2026-10", { end: "2026-10-30" }), isPartialMonth("2026-04", { start: "2026-04-13" })], [false, false, true]);
+  // 老员工月中离职：当月不计，凑不满十二个整月的提醒补
+  const old = calcLabor({ start_date: "2020-01-01", end_date: "2026-10-10", kind: "compensation", wage_table: table });
+  assert.equal(old.base_yuan, round((9_011.49 + 14_360 + 14_420 + 14_460 + 14_420 + 14_380) / 6));
+  assert.match(old.warnings.join("\n"), /只有 6 个整月/);
+  // 一个整月都没有；只给平均数
+  assert.match(calcLabor({ start_date: "2026-04-13", end_date: "2026-04-24", kind: "unlawful", wage_table: { months: [row("2026-04", 5_000)], include: ["应发"] } }).warnings.join(), /都没有做满/);
+  assert.match(calcLabor({ start_date: "2026-04-13", end_date: "2026-10-10", kind: "unlawful", avg_monthly_wage_yuan: 12_179.08 }).warnings.join(), /首尾有没做满的月份/);
+  assert.doesNotMatch(calcLabor({ start_date: "2020-01-01", end_date: "2026-10-10", kind: "unlawful", avg_monthly_wage_yuan: 12_000 }).warnings.join(), /没做满/);
+  assert.equal(calcAnnualLeave({ kind: "annual_leave", start_date: "2026-04-13", end_date: "2026-10-10", wage_table: table, unused_days: 2 }).daily_wage_yuan, 662.44);
+});
+const round = (n: number): number => Math.round(n * 100) / 100;

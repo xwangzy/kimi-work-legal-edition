@@ -103,7 +103,39 @@ export interface WageTable {
  * 给了 monthly_wages_yuan 之后，各口径的逐月数字仍由模型手工调整——“剔除加班费并加回扣款”那一组把 8 月写成 27,310.34（应为 24,000），
  * 扣款被加回了两次，2N 多算 3,310.32 元，命中金额否决。同一份台账只抄一次，各口径只改 include，就不存在“调整后的数”。
  */
-export function wageFromTable(t: WageTable): { wage: number; total: number; steps: string[] } {
+/** 劳动关系的起止：首尾没做满的月份不能当整月除。 */
+export interface EmploymentSpan {
+  start?: string | undefined;
+  end?: string | undefined;
+}
+
+const MONTH = /^(\d{4})\D{1,2}(\d{1,2})(?:\D.*)?$/;
+const monthKey = (m: string): string | null => {
+  const x = MONTH.exec(m.trim());
+  return x ? `${x[1]}-${x[2]!.padStart(2, "0")}` : null;
+};
+/** 某月里，from 日之前（或 to 日之后）还有没有应上班的日子：只隔着周末与元旦、五一、国庆假期的算做满。 */
+function workdayBetween(month: string, fromDay: number, toDay: number): boolean {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  for (let d = fromDay; d <= toDay; d++) {
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if (wd === 0 || wd === 6 || (m === 1 && d === 1) || (m === 5 && d <= 5) || (m === 10 && d <= 7)) continue;
+    return true;
+  }
+  return false;
+}
+/** 台账里的这个月，劳动关系没有覆盖整月（月中入职或离职）。 */
+export function isPartialMonth(month: string, span: EmploymentSpan): boolean {
+  const k = monthKey(month);
+  if (!k) return false;
+  const [y, m] = k.split("-").map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (span.start && valid(span.start) && span.start.slice(0, 7) === k && workdayBetween(k, 1, Number(span.start.slice(8)) - 1)) return true;
+  return Boolean(span.end && valid(span.end) && span.end.slice(0, 7) === k && workdayBetween(k, Number(span.end.slice(8)) + 1, last));
+}
+const PARTIAL_NOTE = "《劳动合同法实施条例》第二十七条按“实际工作的月数”算平均，没做满的月份不是一个月";
+
+export function wageFromTable(t: WageTable, span: EmploymentSpan = {}): { wage: number; total: number; steps: string[]; warnings: string[] } {
   if (!t || !Array.isArray(t.months) || t.months.length === 0 || t.months.length > 12) throw new DomainError("validation", "wage_table.months 须为 1～12 个月的工资台账", 422);
   if (!Array.isArray(t.include) || t.include.length === 0) throw new DomainError("validation", "wage_table.include 须写明本口径计入月工资的项目名", 422);
   const known = new Set<string>();
@@ -121,27 +153,40 @@ export function wageFromTable(t: WageTable): { wage: number; total: number; step
   const unknown = t.include.filter((k) => !known.has(k));
   if (unknown.length > 0) throw new DomainError("validation", `wage_table.include 里的${unknown.map((k) => `“${k}”`).join("、")}不在台账项目里；台账项目有：${[...known].join("、")}`, 422);
   const include = new Set(t.include);
-  const cents = t.months.map((m) => Object.entries(m.items).reduce((n, [k, v]) => n + (include.has(k) ? Math.round(v * 100) : 0), 0));
+  // 第九张独立出题的新案（V55，D-479）：4 月 13 日入职、10 月 10 日离职，台账七行，直接除以七，把 14,408 元算成 12,179.08 元，写进了答辩书
+  const partial = t.months.filter((m) => isPartialMonth(m.month, span));
+  const used = partial.length < t.months.length ? t.months.filter((m) => !partial.includes(m)) : t.months;
+  const warnings: string[] = [];
+  if (partial.length > 0 && used.length < t.months.length) {
+    warnings.push(`${partial.map((m) => m.month).join("、")} 没有做满整月，没有计入平均（${PARTIAL_NOTE}）：文书里写平均工资时写明只取 ${used[0]!.month} 至 ${used.at(-1)!.month} 的 ${used.length} 个整月，不要写成用台账合计除以 ${t.months.length}；当地有按计薪天数折算的做法的，另算一个对照，请律师定`);
+    if (span.start && valid(span.start) && span.end && valid(span.end) && addMonths(span.start, 12) <= span.end && used.length < 12) warnings.push(`剔除没做满的月份以后只有 ${used.length} 个整月：把更早的月份补进台账，凑足离职前十二个整月再算`);
+  } else if (partial.length > 0) warnings.push(`台账里的月份都没有做满（${PARTIAL_NOTE}），这个平均数偏低：改用劳动合同约定的月工资，或者按计薪天数折算，请律师定`);
+  const cents = used.map((m) => Object.entries(m.items).reduce((n, [k, v]) => n + (include.has(k) ? Math.round(v * 100) : 0), 0));
   const sum = cents.reduce((a, b) => a + b, 0);
   if (sum < 0) throw new DomainError("validation", "wage_table：按 include 相加的工资合计为负数，请核对台账", 422);
   const total = round2(sum / 100);
-  const wage = round2(sum / 100 / t.months.length);
+  const wage = round2(sum / 100 / used.length);
   const excluded = [...known].filter((k) => !include.has(k));
   return {
     wage,
     total,
+    warnings,
     steps: [
       `工资口径：计入 ${t.include.join("、")}${excluded.length > 0 ? `；不计入 ${excluded.join("、")}` : ""}`,
-      `月平均工资 = ${t.months.length} 个月（${t.months[0]!.month} 至 ${t.months.at(-1)!.month}）按上述口径的合计 ${total} 元 ÷ ${t.months.length} = ${wage} 元`,
+      ...(used.length < t.months.length ? [`不计入没做满的月份：${partial.map((m) => m.month).join("、")}`] : []),
+      `月平均工资 = ${used.length} 个月（${used[0]!.month} 至 ${used.at(-1)!.month}）按上述口径的合计 ${total} 元 ÷ ${used.length} = ${wage} 元`,
     ],
   };
 }
 
-export function wageOf(p: { avg_monthly_wage_yuan?: number; monthly_wages_yuan?: number[]; wage_table?: WageTable }): { wage: number; steps: string[] } {
+export function wageOf(p: { avg_monthly_wage_yuan?: number; monthly_wages_yuan?: number[]; wage_table?: WageTable }, span: EmploymentSpan = {}): { wage: number; steps: string[]; warnings: string[] } {
   if (p.wage_table !== undefined) {
     if (p.avg_monthly_wage_yuan !== undefined || p.monthly_wages_yuan !== undefined) throw new DomainError("validation", "wage_table、monthly_wages_yuan、avg_monthly_wage_yuan 只给一个", 422);
-    return wageFromTable(p.wage_table);
+    return wageFromTable(p.wage_table, span);
   }
+  // 只给了数、没给月份的：工作不满十二个月又是月中进出的，提醒核对
+  const short = Boolean(span.start && span.end && valid(span.start) && valid(span.end) && span.end < addMonths(span.start, 12) && (isPartialMonth(span.start.slice(0, 7), span) || isPartialMonth(span.end.slice(0, 7), span)));
+  const warnings = short ? [`工作不满十二个月，首尾有没做满的月份：${PARTIAL_NOTE}。核对这个平均数是不是只用了整月；改用 wage_table 给逐月台账，由系统剔除没做满的月份`] : [];
   if (p.monthly_wages_yuan !== undefined) {
     if (p.avg_monthly_wage_yuan !== undefined) throw new DomainError("validation", "avg_monthly_wage_yuan 与 monthly_wages_yuan 只给一个：给了各月工资就由工具求平均", 422);
     const list = p.monthly_wages_yuan;
@@ -149,15 +194,17 @@ export function wageOf(p: { avg_monthly_wage_yuan?: number; monthly_wages_yuan?:
     const cents = list.map((v, i) => Math.round(money(v, `monthly_wages_yuan 第 ${i + 1} 个月`, true)! * 100));
     const sum = cents.reduce((a, b) => a + b, 0);
     const wage = round2(sum / 100 / list.length);
-    return { wage, steps: [`月平均工资 = ${list.length} 个月应得工资合计 ${round2(sum / 100)} 元 ÷ ${list.length} = ${wage} 元`] };
+    return { wage, steps: [`月平均工资 = ${list.length} 个月应得工资合计 ${round2(sum / 100)} 元 ÷ ${list.length} = ${wage} 元`], warnings };
   }
-  return { wage: money(p.avg_monthly_wage_yuan, "avg_monthly_wage_yuan（或 monthly_wages_yuan）", true)!, steps: [] };
+  return { wage: money(p.avg_monthly_wage_yuan, "avg_monthly_wage_yuan（或 monthly_wages_yuan）", true)!, steps: [], warnings };
 }
 
 export interface CalcAnnualLeaveParams {
   kind: "annual_leave";
   /** 劳动关系最后一日（在职的写支付日）：核对月工资的期间是不是它之前的十二个月。 */
   end_date?: string;
+  /** 入职日：月中入职、不满一年的，入职当月不当整月算。 */
+  start_date?: string;
   avg_monthly_wage_yuan?: number;
   monthly_wages_yuan?: number[];
   wage_table?: WageTable;
@@ -179,7 +226,7 @@ export interface CalcAnnualLeaveResult {
 
 /** 未休年休假工资报酬：日工资 = 月工资 ÷ 21.75（先取到分），再 × 未休天数 × 倍数——写出来的算式逐分可复算。 */
 export function calcAnnualLeave(p: CalcAnnualLeaveParams): CalcAnnualLeaveResult {
-  const w = wageOf(p);
+  const w = wageOf(p, { start: p.start_date, end: p.end_date });
   const days = p.unused_days;
   if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 60 || Math.abs(days * 2 - Math.round(days * 2)) > 1e-9) throw new DomainError("validation", "unused_days（应休未休天数）须在 0～60 之间，可带半天", 422);
   const multiple = p.leave_multiple ?? 2;
@@ -198,6 +245,8 @@ export function calcAnnualLeave(p: CalcAnnualLeaveParams): CalcAnnualLeaveResult
       if (last !== end && last !== before) warnings.push(`工资期间用的是 ${sorted[0]} 至 ${last}，而劳动关系到 ${p.end_date}：${WINDOW}。另按 ${before} 及之前的十二个月重算；确要按别的期间主张或作为对照的，在文书里写明期间与理由`);
     } else warnings.push(`工资期间用的是 ${sorted[0]} 至 ${last}，没有给 end_date，系统核对不了：${WINDOW}`);
   } else warnings.push(`没有给逐月台账，系统核对不了工资期间：${WINDOW}`);
+  warnings.push(...w.warnings);
+  if (!p.start_date && p.wage_table && p.wage_table.months.length < 12) warnings.push("台账不满十二个月又没有给入职日（start_date）：系统核对不了入职当月是不是整月，补上再算");
   const daily = round2(w.wage / 21.75);
   const pay = round2(daily * days * multiple);
   return {
@@ -216,13 +265,13 @@ export function calcLabor(p: CalcLaborParams): CalcLaborResult {
   if (!valid(p.start_date ?? "") || !valid(p.end_date ?? "")) throw new DomainError("validation", "start_date、end_date 须为 YYYY-MM-DD", 422);
   if (p.end_date <= p.start_date) throw new DomainError("validation", "解除或终止日须晚于入职日", 422);
   if (p.kind !== "compensation" && p.kind !== "unlawful") throw new DomainError("validation", "kind 须为 compensation（经济补偿）或 unlawful（违法解除赔偿金）", 422);
-  const w = wageOf(p);
+  const w = wageOf(p, { start: p.start_date, end: p.end_date });
   const wage = w.wage;
   const localAvg = money(p.local_avg_monthly_wage_yuan, "local_avg_monthly_wage_yuan");
   const minWage = money(p.local_min_wage_yuan, "local_min_wage_yuan");
   const lastMonth = money(p.last_month_wage_yuan, "last_month_wage_yuan");
   const steps: string[] = [...w.steps];
-  const warnings: string[] = [];
+  const warnings: string[] = [...w.warnings];
   const basis = ["《中华人民共和国劳动合同法》第四十七条"];
 
   // 1. 计算年限的起点

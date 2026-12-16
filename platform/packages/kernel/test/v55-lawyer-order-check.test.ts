@@ -234,7 +234,7 @@ test("修改轮往证据目录里列了案卷里没有的一份：核出来、�
 });
 
 test("只管体例与语气的交代不当成要写进正文的话去核", () => {
-  const orders = [{ at: null, text: "答辩书按请求逐项回应，语气平实，认的就干脆认。续订需要双方协商一致。" }];
-  const r = parseOrderCheck("1｜答辩书按请求逐项回应｜没写｜无｜没写\n1｜语气平实｜没写｜无｜没写\n1｜续订需要双方协商一致｜没写｜无｜没写", orders as never, [{ filename: "答辩书.docx", text: "正文" }]);
+  const orders = [{ at: null, text: "答辩书按请求逐项回应，语气平实，认的就干脆认。法条只引现行有效的，拿不准的不要写进正文。续订需要双方协商一致。" }];
+  const r = parseOrderCheck("1｜答辩书按请求逐项回应｜没写｜无｜没写\n1｜语气平实｜没写｜无｜没写\n1｜法条只引现行有效的，拿不准的不要写进正文｜没写｜无｜没写\n1｜续订需要双方协商一致｜没写｜无｜没写", orders as never, [{ filename: "答辩书.docx", text: "正文" }]);
   assert.deepEqual(r.items.map((x) => x.asked), ["续订需要双方协商一致"]);
 });
