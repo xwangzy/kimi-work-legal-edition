@@ -41,7 +41,7 @@ test("二次检测：代号内部、机构名、普通法律文书句子与名�
   assert.deepEqual(suspectedNames("no chinese here"), []);
 });
 
-test("表头写法并入规则识别：直接替换为代号，二次检测随之无需提名；起点不清的不替换（交给二次检测提示）", () => {
+test("表头写法并入规则识别：直接替换为代号，二次检测随之无需提名；起点不清、但后面紧跟性别或证件号的，按二次检测的高置信结果一并替换（V55）", () => {
   const t = tz();
   for (const raw of ["赵敏，女，1985年3月出生，汉族。", "宋骞，女，汉族。", "刘洋（身份证号110101199003071234）", "孙丽，电话13912345678。"]) {
     const out = t.tokenize(raw).text;
@@ -49,7 +49,7 @@ test("表头写法并入规则识别：直接替换为代号，二次检测随�
     assert.deepEqual(suspectedNames(out), [], out);
   }
   const unclear = t.tokenize("其中李明，男，1990年生。").text;
-  assert.equal(unclear.includes("李明"), true, "起点不清：规则不替换");
-  assert.equal(suspectedNames(unclear).length > 0, true, "但二次检测会提示");
+  assert.equal(unclear, unclear.replace("李明", ""), "高置信的疑似姓名不再只计数后照发");
+  assert.deepEqual(suspectedNames(unclear), []);
   assert.equal(t.tokenize("本公司（男装部）负责").text, "本公司（男装部）负责");
 });

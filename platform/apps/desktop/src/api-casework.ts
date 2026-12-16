@@ -131,6 +131,8 @@ export interface SignoffView {
   blockers: SignBlocker[];
   unseen: { key: string; title: string; no: number }[];
   other_open_requests: number;
+  /** 算出来、没有经过复算的数（只提示，不拦签发）；旧内核没有这一项 */
+  unchecked_amounts?: { text: string; amount: number; block: string | null; block_no: number | null; where: string | null }[];
   compared: { artifact_version_id: string; version: number; changed: { key: string; no: number | null; text: string }[] } | null;
   can_sign: boolean;
   /** 能不能改动（只看的成员、已结案的事项为否） */
@@ -365,7 +367,7 @@ export const casework = {
   setAuthority: (matterId: string, p: { id?: string; name?: string; quote?: string; source?: string; active?: boolean }) => invoke<MatterRecordView>("matter.authority", { matter_id: matterId, ...p }),
 
   issues: (matterId: string) => invoke<IssuesView>("issues.list", { matter_id: matterId }),
-  seedIssues: (matterId: string, track: "litigation" | "arbitration") => invoke<IssuesView>("issues.seed", { matter_id: matterId, track }),
+  seedIssues: (matterId: string, track: "litigation" | "arbitration" | "labor") => invoke<IssuesView>("issues.seed", { matter_id: matterId, track }),
   setIssue: (matterId: string, p: { issue_id?: string; type?: "ours" | "opponent" | "court"; text: string; choice?: string }) => invoke<IssuesView & { issue_id: string }>("issues.set", { matter_id: matterId, ...p }),
   removeIssue: (matterId: string, issueId: string) => invoke<IssuesView>("issues.remove", { matter_id: matterId, issue_id: issueId }),
   decide: (matterId: string, p: { issue_id?: string; issue_ids?: string[]; choice: string; scope?: string; reason?: string; told_by?: string }) => invoke<IssuesView>("issues.decide", { matter_id: matterId, ...p }),

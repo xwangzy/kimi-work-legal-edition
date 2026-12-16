@@ -36,6 +36,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
   const [sendNote, setSendNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [onlyChanged, setOnlyChanged] = useState(false);
+  const [showAmounts, setShowAmounts] = useState(false);
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
   const [typing, setTyping] = useState<{ item: string; kind: "return" | "reason" | "declined"; text: string } | null>(null);
   const [returning, setReturning] = useState(false);
@@ -487,6 +488,31 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
                 </button>
                 <span className="muted">意思是你没有打开过，不代表其余几节认真读过。</span>
               </p>
+            )}
+            {(view.unchecked_amounts?.length ?? 0) > 0 && (
+              <div>
+                <p>
+                  未复算：稿中有 {view.unchecked_amounts!.length} 个算出来的数，没有用计算工具算过，材料里也找不到，请自己核一遍。
+                  <button type="button" className="btn-link" aria-expanded={showAmounts} onClick={() => setShowAmounts((x) => !x)}>
+                    {showAmounts ? "收起" : "看是哪几个"}
+                  </button>
+                </p>
+                {showAmounts && (
+                  <div className="cw-evidence">
+                    {view.unchecked_amounts!.map((a) => (
+                      <p key={`${a.amount}`}>
+                        <span className="cw-ev-label">{a.block_no ? `第 ${a.block_no} 段` : (a.where ?? "稿中")}</span>
+                        {a.text}
+                        {a.block && (
+                          <button type="button" className="btn-link" onClick={() => nav(docPath(artifactId, a.block!))}>
+                            看稿子
+                          </button>
+                        )}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
             {view.other_open_requests > 0 && (
               <p>

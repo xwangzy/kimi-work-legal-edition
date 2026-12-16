@@ -26,6 +26,7 @@ import { findIdentifiers, foldWidth, normalizeValue, type Hit, type IdentifierOp
 
 export { idCardValid, luhnValid, findIdentifiers, foldWidth, normalizeValue, type IdentifierOptions } from "./patterns.ts";
 export { findNicknames, idHolderNames, nicknameSurname, recognizeNames, stillLooksLikeName } from "./names.ts";
+import { suspectedNames } from "./candidates.ts";
 export { suspectCounts, suspectedNames, type SuspectConfidence, type SuspectCue, type SuspectedName } from "./candidates.ts";
 export { deriveOrgAliases, extractDefinedAliases, foldText, foldWithMap, FOLD_VERSION, isGenericAlias, shapeFold, VariantMatcher } from "./variants.ts";
 
@@ -285,6 +286,9 @@ export class MatterTokenizer {
       for (const n of found) addSurname(surnames, nickAllowed, n);
       const names = found.filter((n) => nicknameSurname(n) === null);
       hits.push(...matchDictionary(text, names.map((value) => ({ value, category: "person" as const })), taken, "recognizer"));
+      // 3b) 二次检测判为高置信的（姓名后直接是性别、身份证号说明，或者证件号、电话、账号）直接换代号，不再只计数后照发（V55 K 测试 9N）
+      const high = suspectedNames(withTokens(foldWidth(text), hits, skip)).filter((x) => x.confidence === "high").map((x) => x.value);
+      if (high.length > 0) hits.push(...matchDictionary(text, high.map((value) => ({ value, category: "person" as const })), taken, "recognizer"));
     }
     // 4) 昵称与职务称呼（老王、小李、王总、李工、陈经理……）：只在姓氏属于已知自然人（词典、令牌表、本段识别）时识别；
     //    只替换已知名单时只认词典与令牌表里已有的写法本身（“王总”在表里才换），不按已知姓氏派生新写法
@@ -320,6 +324,18 @@ export class MatterTokenizer {
     const replaced = Object.values(counts).reduce((n, c) => n + (c ?? 0), 0);
     return { text: out, entries: [...used.values()], counts, replaced, spans };
   }
+}
+
+/** 已命中的标识符换成形似代号的占位（长度会变，只供二次检测看上下文；已有代号原样保留）。 */
+function withTokens(text: string, hits: readonly Hit[], skip: readonly { start: number; end: number }[]): string {
+  let out = "";
+  let at = 0;
+  for (const h of [...hits].sort((a, b) => a.start - b.start)) {
+    if (h.start < at || skip.some((k) => h.start < k.end && h.end > k.start)) continue;
+    out += `${text.slice(at, h.start)}〔${CATEGORY_LABEL[h.category]}·000000〕`;
+    at = h.end;
+  }
+  return out + text.slice(at);
 }
 
 /**

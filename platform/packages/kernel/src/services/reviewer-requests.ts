@@ -1,5 +1,5 @@
 /**
- * 独立复核的意见写成成果页上的意见（V55 B1a；04 §3.5 对外版门槛④）：事实、数额、引用三类签发前要逐条处置，其余只提示。
+ * 独立复核的意见写成成果页上的意见（V55 B1a；04 §3.5 对外版门槛④）：自认、事实、数额、引用四类签发前要逐条处置，其余只提示。
  * 复核与回看照旧在任务里做；这里只在任务收尾时把结论落到文书的段落上。回看“已落实”只作备注——仍须人点。
  */
 import { blockKeysOf, listRequests, addRequest, originalBytes, type ArtRow, type PageDeps } from "./doc-page.ts";
@@ -15,9 +15,18 @@ export interface ReviewItemLite {
   machine?: boolean;
 }
 
-/** 分类按字面判：拿不准的算“事实”，宁可多请人看一眼。级别为“建议改 / 风险提示”且不涉及三类的归“其他”。 */
-export function categoryOf(i: ReviewItemLite): "fact" | "amount" | "citation" | "other" {
+/** 先去掉“不认可”“没有明确否认”“无法确认”“对方已自认”这类说法，再看剩下的是不是在说我方自认。 */
+const NOT_OURS =
+  /不(?:予|能|得|应)?(?:认可|确认|承认)|(?:未|没有)(?:按[^，。；]{0,12})?(?:明确|直接|落实对?[^，。；]{0,20}的?)?(?:否认|认可|确认)|(?:无法|不能|能够|足以)(?:确认|核实)|(?:对方|原告|申请人|上诉人)(?:已|曾|当庭|在[^，。；]{0,16})?(?:自认|承认|认可)/g;
+const SELF_ADMISSION = /自认|承认|认可|既成事实|坐实|默认|(?:直接|被理解为|等于|替[^，。；]{0,6})确认|对[^，。；]{0,30}的确认|肯定(?:口吻|口径|语气|表述|陈述|性)|为前提|采用被否认|写成/;
+/** 这条意见说的是“没有承认词，但等于替我方自认”（V55 04 §3.4）。复核按要求以“自认：”起头；没照写的按说法认。 */
+export const isSelfAdmission = (problem: string): boolean => /^\s*自认\s*[：:]/.test(problem) || SELF_ADMISSION.test(problem.replace(NOT_OURS, ""));
+
+export type ReviewerCategory = "admission" | "fact" | "amount" | "citation" | "other";
+/** 分类按字面判：拿不准的算“事实”，宁可多请人看一眼。级别为“建议改 / 风险提示”且不涉及四类的归“其他”。 */
+export function categoryOf(i: ReviewItemLite): ReviewerCategory {
   const t = `${i.where}${i.problem}`;
+  if (i.level !== "risk" && isSelfAdmission(i.problem)) return "admission";
   if (/《[^》]{2,40}》第|第[一二三四五六七八九十百千零〇\d]+条|法条|条号|引用|援引|案号|判例|司法解释/.test(t)) return "citation";
   if (/金额|数额|合计|基数|利率|利息|违约金|复算|算式|计算|\d[\d,，.]*\s*(?:万|亿)?元|大写|小写|比例|税率/.test(t)) return "amount";
   if (/事实|材料|证据|原文|日期|时间|当事人|名称|签订|交付|付款|无出处|没有出处|不一致|矛盾/.test(t) || i.level === "must") return "fact";

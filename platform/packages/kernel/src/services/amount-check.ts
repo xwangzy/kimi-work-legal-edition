@@ -333,6 +333,9 @@ function runEquations(blocks: AmountBlocks): EqOutcome {
   return out;
 }
 
+/** 成立的算式里出现的数（分）。 */
+export const equationNumbers = (blocks: AmountBlocks): Set<number> => new Set(runEquations(blocks).okNums.map(cents));
+
 /** 算式复核：写出来的算式复算不成立的，逐条报出。 */
 export function equationIssues(blocks: AmountBlocks): EquationIssue[] {
   return runEquations(blocks).issues;
@@ -341,7 +344,7 @@ export function equationIssues(blocks: AmountBlocks): EquationIssue[] {
 // ───────────────────────── B. 跨成果金额对账 ─────────────────────────
 
 /** 文字里所有的数（出处集合用）：带“万 / 万元”的另存换算值。 */
-function allNumbers(text: string, into: Set<number>): void {
+export function allNumbers(text: string, into: Set<number>): void {
   const s = normalize(text);
   for (const m of s.matchAll(/(\d+(?:,\d+)*(?:\.\d+)?)(\s*万)?/g)) {
     const n = parseNum(m[1]!);
@@ -372,8 +375,10 @@ const NOT_MONEY_COL_RE = /率|比例|天数|日数|日期|期限|编号|序号|�
 /** 算出来的金额：≥1,000，且有非零角分或不是 100 的整数倍（整百整千的多是约定数，不是算的）。 */
 const isComputed = (n: number) => n >= 1000 && cents(n) % 10000 !== 0;
 
-interface Found {
+export interface Found {
   amount: number;
+  /** 在原文里的位置 */
+  at: number;
   where: string;
   text: string;
   /** 所在段落或表格行里出现的全部数（按出现顺序，元）：用来认“就地算出来的”金额。 */
@@ -381,7 +386,7 @@ interface Found {
 }
 
 /** 一段文字里按出现顺序的全部数（带“万 / 万元”的换算成元；百分比不收）。 */
-function numbersInOrder(text: string): number[] {
+export function numbersInOrder(text: string): number[] {
   const out: number[] = [];
   const s = normalize(text);
   for (const m of s.matchAll(/(\d+(?:,\d+)*(?:\.\d+)?)(\s*万元?)?(?![\d%‰])/g)) {
@@ -392,7 +397,7 @@ function numbersInOrder(text: string): number[] {
 }
 
 /** 文字里带“元 / 万元”的金额。 */
-function textAmounts(where: string, text: string, into: Found[], local?: number[]): void {
+export function textAmounts(where: string, text: string, into: Found[], local?: number[]): void {
   const s = normalize(text);
   const nums = local ?? numbersInOrder(text);
   for (const m of s.matchAll(/(\d+(?:,\d+)*(?:\.\d+)?)\s*(万元|元)/g)) {
@@ -407,7 +412,7 @@ function textAmounts(where: string, text: string, into: Found[], local?: number[
     if (/(?:案号|编号|证号|电话|手机|账号|卡号|号码)[:：\s]*$/.test(before)) continue;
     // 估算的数（“约 7,975 元”“3,000 元左右”）：本来就不是逐分算的，不追出处
     if (APPROX_BEFORE_RE.test(before) || APPROX_AFTER_RE.test(s.slice(at + m[0].length, at + m[0].length + 4)) || approxInClause(s, at)) continue;
-    into.push({ amount: n, where, text: clip(text.slice(Math.max(0, at - 16), at + m[0].length + 8).trim(), 60), local: nums });
+    into.push({ amount: n, at, where, text: clip(text.slice(Math.max(0, at - 16), at + m[0].length + 8).trim(), 60), local: nums });
   }
 }
 
@@ -420,7 +425,7 @@ function docAmounts(doc: AmountDoc): Found[] {
       const col = String(r.columns?.[j] ?? "");
       const a = typeof c === "string" ? cellAmount(c) : null;
       if (a && (a.unit || (MONEY_COL_RE.test(col) && !NOT_MONEY_COL_RE.test(col)))) {
-        found.push({ amount: a.n, where: r.where, text: clip(`${col ? `${col}：` : ""}${String(c).trim()}`, 60), local });
+        found.push({ amount: a.n, at: 0, where: r.where, text: clip(`${col ? `${col}：` : ""}${String(c).trim()}`, 60), local });
         return;
       }
       if (typeof c === "string" && !a) textAmounts(r.where, c, found, local);

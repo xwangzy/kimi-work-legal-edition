@@ -12,7 +12,7 @@ import { enqueueEdits, type EditRunDeps } from "./edit-run.ts";
 import { buildExternal, exportView, propertiesOf, recordExport, type ExportDeps } from "./external-export.ts";
 import { dropParts, listParts, partsDocx, type DraftParts } from "./draft-parts.ts";
 import { registerRunDraft } from "./run-draft.ts";
-import { applyMarksToSections, askedOf, decideIssue, procDef, seedProcedural, setIssue, WAIVE_REASONS, type Track } from "./issues.ts";
+import { applyMarksToSections, askedOf, decideIssue, procDef, seedProcedural, setIssue, TRACKS, WAIVE_REASONS, type Track } from "./issues.ts";
 import { issueSheet } from "./issue-sheet.ts";
 import { activeAuthorities, activeInstructions, CHOICE_LABEL, listIssues } from "./matter-record.ts";
 import { opponentView, seedOpponent, setOpponent, type OppDeps } from "./opponent-map.ts";
@@ -170,7 +170,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     "issues.seed": (p, id) => {
       const mid = matter(p, id, true);
       const deps = d.depsOf(id);
-      const track: Track = p?.track === "arbitration" ? "arbitration" : "litigation";
+      const track: Track = TRACKS.includes(p?.track) ? p.track : "litigation";
       deps.db.tx(() => seedProcedural(deps, mid, id.userId, track));
       return issuesOut(mid, id);
     },

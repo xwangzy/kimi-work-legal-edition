@@ -633,7 +633,10 @@ export function IssuesPanel(p: {
                 先列诉讼的程序性事项
               </button>
               <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run(() => casework.seedIssues(matterId, "arbitration"))}>
-                先列仲裁的程序性事项
+                先列商事仲裁的程序性事项
+              </button>
+              <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run(() => casework.seedIssues(matterId, "labor"))}>
+                先列劳动仲裁的程序性事项
               </button>
             </div>
           )}

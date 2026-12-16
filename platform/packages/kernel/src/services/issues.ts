@@ -12,7 +12,8 @@ import { listIssues, type IssueView } from "./matter-record.ts";
 import type { FlowDeps } from "./review-flow.ts";
 import { ISSUE_CHOICES, latestBySubject, listRecords, writeRecord, type IssueType } from "./work-records.ts";
 
-export type Track = "litigation" | "arbitration";
+export type Track = "litigation" | "arbitration" | "labor";
+export const TRACKS: readonly Track[] = ["litigation", "arbitration", "labor"];
 
 export interface ProcDef {
   key: string;
@@ -49,9 +50,19 @@ export const PROCEDURAL: Readonly<Record<Track, readonly ProcDef[]>> = {
     { key: "witness", title: "证人出庭申请", last: "仲裁庭指定的期限内", due: "doc", consequence: "逾期仲裁庭可以不准许", must: false, later: false },
     { key: "preservation", title: "保全", last: "随时", due: "none", consequence: "财产可能在裁决前转移", must: false, later: true },
   ],
+  // 劳动仲裁不以仲裁协议为前提，仲裁庭由仲裁委员会组成，没有“仲裁协议效力”“选定仲裁员”；管辖异议、反申请都在答辩期内（办案规则第十条、第三十六条）
+  labor: [
+    { key: "jurisdiction", title: "管辖异议", last: "答辩期满前（书面）", due: "calc", consequence: "逾期提出的，不影响仲裁程序进行", must: true, later: false },
+    { key: "limitation", title: "仲裁时效抗辩", last: "仲裁庭辩论终结前", due: "hearing", consequence: "仲裁委员会一般不主动适用时效；仲裁阶段不提，到诉讼阶段再提可能不被支持", must: true, later: true },
+    { key: "counterclaim", title: "反申请", last: "答辩期间", due: "calc", consequence: "答辩期满后提出的，应当另行申请仲裁", must: true, later: false },
+    { key: "add_party", title: "追加当事人、第三人", last: "开庭审理前", due: "none", consequence: "劳务派遣单位、用工单位或者有利害关系的第三人没有参加的，裁决难以约束他们", must: false, later: true },
+    { key: "appraisal", title: "鉴定申请", last: "仲裁委员会指定的举证期限内", due: "doc", consequence: "逾期不申请，致使待证事实无法查明的，承担举证不能的后果", must: false, later: false },
+    { key: "investigate", title: "调取证据申请", last: "举证期限届满前", due: "doc", consequence: "自己取不到的证据（考勤、社保、工资发放记录等）逾期申请可能不被准许", must: false, later: false },
+    { key: "witness", title: "证人出庭申请", last: "仲裁委员会指定的期限内", due: "doc", consequence: "逾期仲裁庭可以不准许", must: false, later: false },
+  ],
 };
 export const WAIVE_REASONS: readonly string[] = ["管辖没有问题", "时效未届满", "策略上不提", "已与客户确认"];
-export const procDef = (track: string | null, key: string | null): ProcDef | null => PROCEDURAL[track === "arbitration" ? "arbitration" : "litigation"].find((p) => p.key === key) ?? null;
+export const procDef = (track: string | null, key: string | null): ProcDef | null => PROCEDURAL[track === "arbitration" || track === "labor" ? track : "litigation"].find((p) => p.key === key) ?? null;
 
 export interface SubmitInput {
   doc_kind?: unknown;
@@ -72,8 +83,12 @@ export interface IssueSubmitDeps extends FlowDeps {
 
 /**
  * 按文书名称判程序。名称里有“仲裁”不等于在仲裁：不服仲裁裁决起诉的答辩状、申请撤销裁决、申请确认仲裁协议效力，都在法院。
+ * 劳动仲裁单独一类：名称只写“仲裁答辩书”时，看对方主张里有没有劳动争议才有的事项。
  */
-export const trackOf = (docKind: string): Track => (/仲裁/.test(docKind) && !/民事|行政|诉讼|起诉|上诉|法院|不服|撤销|确认仲裁协议|[一二]审|再审|仲裁前置/.test(docKind) ? "arbitration" : "litigation");
+export function trackOf(docKind: string, claims = ""): Track {
+  if (!/仲裁/.test(docKind) || /民事|行政|诉讼|起诉|上诉|法院|不服|撤销|确认仲裁协议|[一二]审|再审|仲裁前置/.test(docKind)) return "litigation";
+  return /劳动|人事争议|工伤/.test(docKind) || /劳动(?:合同|关系|报酬|争议|者)|用人单位|用工单位|加班费|双倍工资|二倍工资|竞业限制|工伤/.test(claims) ? "labor" : "arbitration";
+}
 
 /** 按程序把程序性事项列全（已有的不重复列）。 */
 export function seedProcedural(deps: FlowDeps, matterId: string, userId: string, track: Track): number {
@@ -95,7 +110,7 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
   const list = Array.isArray(input.opponent) ? (input.opponent as Record<string, unknown>[]) : [];
   if (list.length === 0) throw new DomainError("validation", "opponent 不能为空：把对方的诉讼请求与事实主张逐项列出", 422);
   if (list.length > 60) throw new DomainError("validation", "一次至多列 60 项；同一事实的几句话合成一项", 422);
-  const track = trackOf(s(input.doc_kind, 60));
+  const track = trackOf(s(input.doc_kind, 60), list.map((x) => s(x.claim, 400)).join("\n"));
   const notes: string[] = [];
   const cur = listIssues(deps, at.matterId).filter((i) => i.type === "opponent");
   const seen = new Map(cur.map((i) => [norm(i.text), i]));

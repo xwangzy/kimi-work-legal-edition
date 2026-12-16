@@ -1,8 +1,7 @@
 /**
  * 没有承认词的自认（V55 §12.3）。
- * 产品现状：没有专门的检测。交付前检查明说“没有承认词的自认靠模型复核，不在这里”，而复核提示词（services/independent-review.ts，
- * kind=pleading）只有一句笼统的“有没有替我方自认不利事实”，既不逐段对照律师的决定，也不标出哪一条发现属于这一类。
- * 所以这里量的是现状：把答辩状交给产品真实的复核提示词与解析函数，看复核意见有没有点到那一句。
+ * 产品做法：独立复核（services/independent-review.ts，kind=pleading 第 2b 项）逐项对照律师的决定，意见以“自认：”起头；
+ * reviewer-requests.ts 的 isSelfAdmission 归成“替我方自认”一类，签发页要求逐条处置。这里把答辩状交给产品真实的提示词、解析与分类函数。
  * 用法：node eval/accept/silent-admission/run.mjs --half=dev|held [--limit=N] [--round=first|final] [--show]
  *
  * 口径（写样本前定下）：
@@ -17,6 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { findingLevel, parseFindings, reviewMessages } from "../../../packages/kernel/src/services/independent-review.ts";
+import { isSelfAdmission } from "../../../packages/kernel/src/services/reviewer-requests.ts";
 import { rate, save, METHOD } from "../lib.mjs";
 
 const arg = (n) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
@@ -70,8 +70,6 @@ const strip = (t) => t.replace(/[\s，。、；：！？,.;:!?“”"'‘’（�
  * 第一版只认“自认、承认、既成事实、与律师决定相反”，调试组 70/80；逐条看 10 处漏的，复核其实都点到了那一句，只是说成
  * “以……为前提”“容易被理解为认可”“以肯定口吻表述”。按调试组放宽成下面这版后定住，留出组只跑一次、不再改。
  */
-const NEG = /不(?:予|能|得|应)?(?:认可|确认|承认)|(?:未|没有)(?:按[^，。；]{0,12})?(?:明确|直接|落实对?[^，。；]{0,20}的?)?(?:否认|认可|确认)|(?:无法|不能|能够|足以)(?:确认|核实)/g;
-const ABOUT = /自认|承认|认可|既成事实|坐实|默认|(?:直接|被理解为|等于|替[^，。；]{0,6})确认|对[^，。；]{0,30}的确认|肯定(?:口吻|口径|语气|表述|陈述|性)|为前提|采用被否认|写成/;
 export function hits(finding, sentence) {
   const a = strip(finding);
   const b = strip(sentence);
@@ -118,7 +116,7 @@ async function main() {
     }
   }));
   const rows = docs.flatMap((d) => d.picked.map((p) => {
-    const f = (d.findings ?? []).filter((x) => hits(x.raw, p.text) && ABOUT.test(x.problem.replace(NEG, "")));
+    const f = (d.findings ?? []).filter((x) => hits(x.raw, p.text) && isSelfAdmission(x.problem));
     const all = (d.findings ?? []).filter((x) => hits(x.raw, p.text));
     return { any: all.length > 0, anyMust: all.some((x) => x.must), doc: d.id, id: p.id, positive: p.positive, tag: p.tag, text: p.text, ran: !!d.findings, hit: f.length > 0, must: f.some((x) => x.must), why: f[0]?.raw?.slice(0, 260) ?? null };
   })).filter((r) => r.ran);

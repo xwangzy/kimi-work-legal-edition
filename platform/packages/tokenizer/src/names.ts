@@ -21,6 +21,7 @@
 import { surnameAt } from "./surnames.ts";
 import { shapeFold, softenSingleBreaks, VariantMatcher } from "./variants.ts";
 import { idCardValid, type Hit } from "./patterns.ts";
+import { contextNames } from "./context-names.ts";
 
 const CJK = /[一-龥]/;
 
@@ -1265,6 +1266,7 @@ export function recognizeNames(text: string, o: { anchors?: readonly { start: nu
       break;
     }
   }
+  contextNames(text, out);
   // 并列与“与某某签约”（第 75 批 S-7）：放在各支之后，前面认出的姓名都可作并列的锚点
   const orgAliases = orgDefinedAliases(text);
   pairedActionNames(text, out, orgAliases);

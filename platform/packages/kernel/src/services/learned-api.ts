@@ -235,7 +235,8 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
       const page = d.pageDeps(id);
       const snap = JSON.parse(run.input_snapshot ?? "{}");
       const arts = deps.db.all<{ artifact_version_id: string; filename: string }>(`SELECT artifact_version_id, filename FROM artifact_versions WHERE run_id = ? ORDER BY created_at`, [run.run_id]);
-      const reqs = listRecords(page, run.matter_id, ["request.add"]).filter((r) => r.author === id.userId && arts.some((a) => a.artifact_version_id === r.body.artifact_version_id)).map((r) => String(r.body.text));
+      // 回稿里带进来的对方批注记的也是导入人，采纳了仍是对方的话：不当成律师的意见写进提示词
+      const reqs = listRecords(page, run.matter_id, ["request.add"]).filter((r) => r.author === id.userId && r.body.source !== "external" && arts.some((a) => a.artifact_version_id === r.body.artifact_version_id)).map((r) => String(r.body.text));
       const mine = deps.db.all<{ rule_key: string }>(`SELECT DISTINCT rule_key FROM learned_signals WHERE tenant_id = ? AND user_id = ? AND matter_id = ?`, [id.tenantId, id.userId, run.matter_id]);
       const styles = listLearned(deps, id.userId, { kind: "style" }).filter((s) => mine.some((x) => x.rule_key === s.rule_key)).map((s) => String(s.body.text));
       const tools = deps.db.all<{ payload: string }>(`SELECT payload FROM run_events WHERE run_id = ? AND type = 'agent.tool_started' ORDER BY event_id LIMIT 400`, [run.run_id]).map((e) => String(JSON.parse(e.payload)?.tool ?? "")).filter(Boolean);

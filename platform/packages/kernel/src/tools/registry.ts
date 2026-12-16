@@ -4,6 +4,7 @@
  * “平台对工具 schema 校验严格”（§4.1）——inputSchema 一律 additionalProperties:false。
  * 外发、签发、删除类工具根本不在注册表内（§6.2）。
  */
+import { saveCalcResult } from "../services/unchecked-amounts.ts";
 import { calcAnnualLeave, calcLabor } from "./tools/labor.ts";
 import { calcOvertime } from "./tools/labor-overtime.ts";
 import { calcCourtFee } from "./tools/court-fee.ts";
@@ -1685,6 +1686,8 @@ function rememberCalcResult(name: string, ctx: InvokeCtx, out: unknown): void {
     if (list.length < 60) list.push(JSON.stringify(out).slice(0, 40_000));
     CALC_RESULTS.set(rid, list);
     if (CALC_RESULTS.size > 200) CALC_RESULTS.delete(CALC_RESULTS.keys().next().value!);
+    // V55：数值按事项留底，重启之后签发页仍能认出哪些数算过
+    if (typeof ctx.claims?.mid === "string") saveCalcResult(ctx.db, { matterId: ctx.claims.mid, runId: rid, tool: name }, out);
   } catch {
     // 结果序列化失败不影响工具本身
   }

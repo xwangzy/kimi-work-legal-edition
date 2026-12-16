@@ -1,7 +1,7 @@
 /**
  * 签发页（V55 06 §5.7，04 §3.5）：把签发前要看的东西分成两区。
  *
- * 一区是核对性的事：独立复核提出的事实、数额、引用三类意见，以及系统按承认词与数额拦下的句子。起草人先处置、留名，签发人看清单，可以改回“我要重看”。
+ * 一区是核对性的事：独立复核提出的自认、事实、数额、引用四类意见，以及系统按承认词与数额拦下的句子。起草人先处置、留名，签发人看清单，可以改回“我要重看”。
  * 二区是取舍：程序性事项提不提、承认哪几项、承认到哪里、答“不知情”的、带理由放行的、有没有与对方文书对照过。只有签发人本人逐条点过才算。
  *
  * 每一条都带 state（它当时是什么样的摘要）。决定、承认范围、稿中对应的句子任何一样变了，原来的确认自动失效，不需要谁记得去清。
@@ -14,11 +14,14 @@ import { docTypeOf, inScope, limitationWarning, LITIGATION_DOCS, ourRolesOf, run
 import { CHOICE_LABEL, listIssues, type IssueView } from "./matter-record.ts";
 import { PLACEHOLDER_RE, procDef } from "./issues.ts";
 import { opponentProgress } from "./opponent-map.ts";
+import { blocksOfSections } from "./amount-check.ts";
+import { calcCentsOf, sourceCents, uncheckedAmounts, type UncheckedAmount } from "./unchecked-amounts.ts";
+import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
 import { listRecords, writeRecord } from "./work-records.ts";
 
 const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 32);
-export const REVIEWER_MUST: ReadonlySet<string> = new Set(["fact", "amount", "citation"]);
-export const CATEGORY_LABEL: Readonly<Record<string, string>> = { fact: "事实", amount: "数额", citation: "引用", other: "其他" };
+export const REVIEWER_MUST: ReadonlySet<string> = new Set(["admission", "fact", "amount", "citation"]);
+export const CATEGORY_LABEL: Readonly<Record<string, string>> = { admission: "替我方自认", fact: "事实", amount: "数额", citation: "引用", other: "其他" };
 
 export interface QuoteLine {
   block: string;
@@ -89,6 +92,8 @@ export interface SignoffView {
   blockers: Blocker[];
   unseen: { key: string; title: string; no: number }[];
   other_open_requests: number;
+  /** 算出来、却没有经过复算的数：提示人自己核，不拦签发 */
+  unchecked_amounts: UncheckedAmount[];
   compared: { artifact_version_id: string; version: number; changed: { key: string; no: number | null; text: string }[] } | null;
 }
 
@@ -141,7 +146,7 @@ const plural = (b: Blocker["items"], n = 20): Blocker["items"] => b.slice(0, n);
 export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): SignoffView {
   const docType = docTypeOf(art.filename);
   const base = { applies: isDocx(art), doc_type: docType, litigation: LITIGATION_DOCS.has(docType), artifact_version_id: art.artifact_version_id, sha256: art.sha256 };
-  if (!isDocx(art)) return { ...base, refs_known: false, checked: [], confirm: [], blockers: [], unseen: [], other_open_requests: 0, compared: null };
+  if (!isDocx(art)) return { ...base, refs_known: false, checked: [], confirm: [], blockers: [], unseen: [], other_open_requests: 0, unchecked_amounts: [], compared: null };
   const doc = docOf(deps, art);
   const { findings, issues, refsKnown } = findingsOf(deps, art, doc);
   deps.onFindings?.(art, findings);
@@ -187,7 +192,7 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
     row({ item: f.item, state: sha(f.item), kind: f.kind as "admission" | "partial_number", title: `系统拦下 · ${f.kind === "admission" ? "承认类用词" : "数额比对"}：${f.title}`, quote: f.quote, block: f.block, block_no: f.block_no, inferred: f.inferred, done: ok ? { by: m.by, at: m.at, action: "false_positive", note: m.note } : null, request_id: null, block_issue: f.issue_id });
   }
   const rowItems = (xs: CheckedRow[]): Blocker["items"] => xs.map((x) => ({ title: x.title, block: x.block, block_no: x.block_no, issue_id: x.block_issue }));
-  add("reviewer_open", "独立复核提出的事实、数额、引用类意见还没有逐条处置", rowItems(checked.filter((c) => c.kind === "reviewer" && !c.done)));
+  add("reviewer_open", "独立复核提出的自认、事实、数额、引用类意见还没有逐条处置", rowItems(checked.filter((c) => c.kind === "reviewer" && !c.done)));
   add("check_open", "系统拦下的句子还没有处理：改稿，或标为误拦", rowItems(checked.filter((c) => c.kind !== "reviewer" && !c.done)));
 
   // ── 只能改稿或改决定的
@@ -269,7 +274,16 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
 
   // ── 按节看过（签发人本人）
   const unseen = sectionsOf(deps, art, doc.projection, doc.keys, userId).map((s, i) => ({ key: s.key, title: s.title || `第 ${i + 1} 节`, no: i + 1, seen: s.seen, from: s.from, to: s.to })).filter((s) => !s.seen && doc.projection.blocks.slice(s.from, s.to + 1).some((b) => b.text.trim())).map(({ key, title, no }) => ({ key, title, no }));
-  return { ...base, refs_known: refsKnown, checked, confirm, blockers, unseen, other_open_requests: requests.filter((r) => (r.status === "open" || r.status === "pending_adoption") && !(r.source === "reviewer" && REVIEWER_MUST.has(r.category ?? ""))).length, compared: comparedToLastSigned(deps, art, doc) };
+  // ── 未复算的数
+  const rows = ((): ReturnType<typeof blocksOfSections>["rows"] => {
+    try {
+      return blocksOfSections(sectionsOfDocx(doc.bytes).sections).rows;
+    } catch {
+      return []; // 读不成表格结构的（外部文件的复杂表格）只看段落
+    }
+  })();
+  const unchecked_amounts = uncheckedAmounts({ blocks: doc.blocks, rows: rows ?? [], calc: calcCentsOf(deps.db, art.matter_id), sources: sourceCents(deps.db, art.matter_id, issues) });
+  return { ...base, refs_known: refsKnown, checked, confirm, blockers, unseen, unchecked_amounts, other_open_requests: requests.filter((r) => (r.status === "open" || r.status === "pending_adoption") && !(r.source === "reviewer" && REVIEWER_MUST.has(r.category ?? ""))).length, compared: comparedToLastSigned(deps, art, doc) };
 }
 
 /** 和上次签发的版本比：改了哪几段。 */

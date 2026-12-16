@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { admissionWords, docTypeOf, exportChecks, externalFilename, limitationWarning, quantitiesOf, runDeliveryChecks, scopeQuantitiesOf, type CheckBlock } from "../src/services/delivery-checks.ts";
-import { applyMarksToSections, placeholderOf, trackOf } from "../src/services/issues.ts";
+import { applyMarksToSections, placeholderOf, PROCEDURAL, procDef, trackOf } from "../src/services/issues.ts";
 import type { IssueView } from "../src/services/matter-record.ts";
 
 const issue = (order: number, o: Partial<IssueView> = {}): IssueView => ({ issue_id: `i${order}`, type: "opponent", order, text: `主张${order}`, proc_key: null, quote: null, document_version_id: null, last_point: null, reason: null, ai: true, advice: null, evidence: [], track: null, told_by: null, author: "u", at: "", choice: "undecided", scope: null, decision_reason: null, decided_by: null, decided_at: null, ...o });
@@ -105,6 +105,20 @@ test("质证意见：哪份证据缺哪一项", () => {
 });
 
 test("按文书名称判程序：名称里带“仲裁”但在法院的，按诉讼列程序性事项", () => {
-  for (const t of ["仲裁答辩书", "劳动争议仲裁答辩书", "仲裁代理词"]) assert.equal(trackOf(t), "arbitration", t);
+  for (const t of ["仲裁答辩书", "仲裁代理词"]) assert.equal(trackOf(t), "arbitration", t);
+  for (const t of ["劳动争议仲裁答辩书", "劳动仲裁答辩书", "劳动人事争议仲裁答辩书", "仲裁答辩书（劳动争议）"]) assert.equal(trackOf(t), "labor", t);
+  // 名称看不出来的，看对方主张
+  assert.equal(trackOf("仲裁答辩书", "被申请人应支付未签书面劳动合同的双倍工资"), "labor");
+  assert.equal(trackOf("仲裁答辩书", "被申请人应支付货款及违约金"), "arbitration");
   for (const t of ["民事答辩状", "民事答辩状（不服劳动仲裁裁决）", "答辩意见（申请撤销仲裁裁决案）", "答辩意见（申请确认仲裁协议效力案）", "二审答辩状"]) assert.equal(trackOf(t), "litigation", t);
+});
+
+test("劳动仲裁的程序性事项：没有仲裁协议效力与选定仲裁员，管辖异议、反申请在答辩期内提且不能留到开庭前", () => {
+  const keys = PROCEDURAL.labor.map((p) => p.key);
+  assert.ok(!keys.includes("arbitrator") && !keys.includes("arb_validity"));
+  for (const k of ["jurisdiction", "counterclaim"]) {
+    assert.equal(procDef("labor", k)?.must, true, k);
+    assert.equal(procDef("labor", k)?.later, false, k);
+  }
+  assert.equal(procDef("labor", "counterclaim")?.title, "反申请");
 });
