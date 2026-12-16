@@ -198,3 +198,18 @@ test("V55：分几次写入剩下的“本部分重点为……”导语报出�
   assert.equal(hit("本部分为保密、责任限制、解除、不可抗力、争议解决及通知。").length, 1);
   assert.deepEqual(hit("甲方逾期支付本部分费用的，按日承担违约金。"), []);
 });
+
+test("V55：复算表的说法（“除以12复现”）进了文书要报；技术文书里的“故障复现”不报", () => {
+  const hit = (t: string) => checkDeliverable("劳动仲裁答辩书", [{ heading: "二、赔偿金", paragraphs: [t] }]).issues.filter((i) => i.kind === "internal_term").length;
+  assert.equal(hit("该37,590.52元可按十三个月应发工资合计451,086.21元除以12复现。"), 1);
+  assert.equal(hit("其算术本身一致，但基数不符合法定口径。"), 1);
+  assert.equal(hit("检测机构到场后该故障未能复现。"), 0);
+});
+
+test("V55：段首标记的编号（“答辩状回应15之后”“见回应12”）写进清单要报；“回应2项请求”不报", () => {
+  const hit = (t: string) => checkDeliverable("提交前核对清单", [{ heading: "清单", paragraphs: [t] }]).issues.filter((i) => i.kind === "internal_term").length;
+  assert.equal(hit("答辩状回应15之后补写违约金计算。"), 1);
+  assert.equal(hit("见回应12，需核对服务记录原件。"), 1);
+  assert.equal(hit("答辩状回应2项请求后，另附证据目录。"), 0);
+  assert.equal(hit("对方在回应2026年7月的函件时确认欠款。"), 0);
+});

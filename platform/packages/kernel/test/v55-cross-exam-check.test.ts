@@ -1,7 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkLateNotice } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim } from "../src/services/cross-exam-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
 
 const doc = (sections: { heading: string; paragraphs: string[] }[]): AmountDoc => ({ filename: "质证意见.docx", kind: "docx", ...blocksOfSections(sections) });
@@ -49,4 +49,25 @@ test("答辩状、代理词：写了验收合格与对方书面异议日期却�
   assert.deepEqual(checkLateNotice([at("代理词.docx", V1, N)], ["律师费不应由被告承担。"]), []);
   assert.deepEqual(checkLateNotice([at("提交前核对.docx", V1, N)], claims), []);
   assert.deepEqual(checkLateNotice([at("代理词.docx", V1, "被告逾期付款，原告多次催告。")], claims), []);
+});
+
+test("劳动仲裁答辩书：坚持旷工又认年假天数、自认制度未公示、工会一项没有规则回应的各报一条；改对了的不报", () => {
+  const at = (...paragraphs: string[]): AmountDoc => ({ filename: "劳动仲裁答辩书.docx", kind: "docx", ...blocksOfSections([{ heading: "答辩意见", paragraphs }]) });
+  const k = (d: AmountDoc, claims: string[] = []) => checkLaborAnswer([d], claims).map((i) => i.key.split("|")[0]);
+  const A = "申请人连续三日旷工，构成严重违纪，答辩人依法解除劳动合同。";
+  assert.deepEqual(k(at(A, "答辩人对申请人主张的2025年度未休年休假6天、2026年度未休年休假1天，以及计算方式无异议。")), ["labor-leave"]);
+  assert.deepEqual(k(at(A, "按申请人主张的天数计算，答辩人对未休年休假工资该项金额不另提异议。")), []);
+  assert.deepEqual(k(at("双方协商解除劳动合同。", "对未休年休假2天无异议。")), []);
+  assert.deepEqual(k(at(A, "对于未经依法制定并公示的版本及其中废止旧版的表述，亦不单独作为依据。")), ["labor-own-defect"]);
+  assert.deepEqual(k(at(A, "关于解除前的工会通知事项，答辩人将另行提交说明。"), ["解除前没有通知工会。"]), ["labor-union"]);
+  assert.deepEqual(k(at(A, "关于工会一项，依照劳动争议解释（一）第四十七条，用人单位在起诉前已经补正有关程序的，不支付赔偿金。"), ["解除前没有通知工会。"]), []);
+  assert.deepEqual(checkLaborAnswer([{ ...at(A, "对未休年休假1天无异议。"), filename: "提交前核对.docx" }], []), []);
+});
+
+test("答辩状里把对方的主张写成自己的主张要报；主语写对了的不报", () => {
+  const n = (t: string, filename = "民事答辩状.docx") => checkWhoseClaim([{ filename, kind: "docx", ...blocksOfSections([{ heading: "一", paragraphs: [t] }]) }]).length;
+  assert.equal(n("答辩人拒不处理的主张与事实不符。答辩人已于2026年7月28日免费更换主传动链条。"), 1);
+  assert.equal(n("被答辩人关于答辩人拒不处理的主张与事实不符。"), 0);
+  assert.equal(n("答辩人关于管辖的主张不能成立。"), 0);
+  assert.equal(n("答辩人拒不处理的主张与事实不符。", "核对清单.docx"), 0);
 });

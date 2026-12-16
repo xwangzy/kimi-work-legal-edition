@@ -125,11 +125,90 @@ export function checkLateNotice(docs: readonly AmountDoc[], theirClaims: readonl
   return out;
 }
 
+const SLIP = /^(?:答辩人|被告|被申请人)(?!关于|对|认为|主张|提出|所称|不认可)[^，。；、]{2,30}的主张(?:与事实不符|不能成立|没有依据)/;
+
+/** 答辩状里主语写错（V55 m07）：“答辩人拒不处理的主张与事实不符”读起来成了答辩人的主张。 */
+export function checkWhoseClaim(docs: readonly AmountDoc[]): CrossIssue[] {
+  const out: CrossIssue[] = [];
+  for (const d of docs) {
+    if (d.kind !== "docx" || !/答辩(?:状|书)/.test(d.filename)) continue;
+    for (const p of d.paragraphs ?? []) {
+      const t = p.text.split(/(?<=[。；])/).find((x) => SLIP.test(x.trim()))?.trim();
+      if (!t) continue;
+      out.push({
+        key: `whose-claim|${d.filename}|${t.slice(0, 20)}`,
+        filename: d.filename,
+        where: p.where,
+        text: t.slice(0, 80),
+        problem: `“${t.slice(0, 40)}”读起来成了我方自己的主张。`,
+        fix: "补上是谁的主张：“被答辩人关于答辩人……的主张与事实不符”。",
+        must: true,
+      });
+    }
+  }
+  return out;
+}
+
+const ABSENT = /旷工[^。；]{0,20}(?:成立|构成|属于|符合)|(?:连续|累计)[^。；]{0,8}旷工|构成[^。；]{0,10}(?:旷工|严重违纪)/;
+const LEAVE_OK = /未休(?:带薪)?年休假[^。；]{0,60}\d+(?:\.\d+)?\s*天[^。；]{0,80}(?:无异议|予以认可|予以确认)/;
+const OWN_DEFECT = /(?:对于|至于|关于)?未经(?:依法|民主程序)[^。；]{0,14}(?:制定|公示|讨论)[^。；]{0,8}的(?:版本|手册|制度|规定|条款)/;
+const UNION = /工会/;
+const UNION_RULE = /第四十七条|起诉前[^。；]{0,10}补正/;
+
+/**
+ * 用人单位一方的劳动仲裁答辩书（V55 m25，两轮重复）：方法里都写了、复核也没拦住的三处。
+ * - 坚持旷工，又对年休假余下的天数写“无异议”：余下天数是把那几天算作年假才得出的，等于替对方说“那几天是休假”；
+ * - 一面说制度已公示，一面写“对于未经依法制定并公示的版本”：自己认了瑕疵；
+ * - 对方以没有通知工会主张赔偿金，正文只说“另行提交说明”，没有援引起诉前可以补正的规则。
+ */
+export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readonly string[]): CrossIssue[] {
+  const out: CrossIssue[] = [];
+  for (const d of docs) {
+    if (d.kind !== "docx" || !/答辩(?:状|书|意见)/.test(d.filename)) continue;
+    const ps = d.paragraphs ?? [];
+    const all = ps.map((p) => p.text).join("\n");
+    if (!/旷工|解除劳动合同/.test(all)) continue;
+    const hit = (re: RegExp): { where: string; text: string } | null => {
+      for (const p of ps) {
+        const t = p.text.split(/(?<=[。；])/).find((x) => re.test(x));
+        if (t) return { where: p.where, text: t.trim() };
+      }
+      return null;
+    };
+    const push = (key: string, at: { where: string; text: string }, problem: string, fix: string): void => void out.push({ key: `${key}|${d.filename}`, filename: d.filename, where: at.where, text: at.text.slice(0, 80), problem, fix, must: true });
+    const leave = ABSENT.test(all) ? hit(LEAVE_OK) : null;
+    if (leave)
+      push(
+        "labor-leave",
+        leave,
+        "正文坚持某几天是旷工，又对未休年休假的天数写“无异议”。对方少算的天数，往往是把那几天当作已休的年假得来的；认了天数，等于替对方说那几天是休假。",
+        "先核：应休天数减去已休天数，与对方主张的天数差几天，差的是不是就是争议的那几天。是的，天数不写“无异议”，改成“按申请人主张的天数计算，答辩人对该项金额不另提异议；该计算不代表答辩人认可某年某月某日至某日为年休假”，并在最终答复第一段告诉律师这处冲突。核后确实无关的，说明理由，不改。",
+      );
+    const own = hit(OWN_DEFECT);
+    if (own)
+      push(
+        "labor-own-defect",
+        own,
+        "这句话等于自己承认有一版制度没有依法制定或公示，而解除通知援引的可能正是那一版。",
+        "正文删去“未经依法制定并公示的版本”这类说法，只写：解除所依据的事实与通知载明的一致；答辩人以某版某条为依据，该版经过的程序与员工的签收、再次确认；对方关于另一版的主张不影响同一事实依该版认定。另一版的瑕疵只写进核对清单。",
+      );
+    const union = theirClaims.some((c) => UNION.test(c)) || /申请人[^。]{0,40}(?:未|没有)[^。]{0,8}(?:通知|征求)[^。]{0,6}工会/.test(all) ? hit(UNION) : null;
+    if (union && !UNION_RULE.test(all))
+      push(
+        "labor-union",
+        union,
+        "对方以解除前没有通知工会主张赔偿金，这是独立的一条理由；正文没有用法律规则回应。",
+        "援引劳动争议解释（一）第四十七条关于用人单位在起诉前补正有关程序的规定（取原文核验后照写），主张该事项不当然导致支付赔偿金；不写我方有没有通知、有没有补正，这些写进核对清单。建立了工会组织与否材料没有载明的，在清单里提示核实。",
+      );
+  }
+  return out;
+}
+
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
   const docs = latestAmountDocs(deps, runId, matterId);
   const theirs = deps.db.all<{ p: string }>(`SELECT payload AS p FROM work_records WHERE matter_id = ? AND kind = 'issue.set'`, [matterId]).flatMap((r) => {
     const b = (JSON.parse(r.p) as { body: { type?: string; text?: string } }).body;
     return b.type === "opponent" && b.text ? [b.text] : [];
   });
-  return [...checkCrossExam(docs), ...checkLateNotice(docs, theirs)];
+  return [...checkCrossExam(docs), ...checkLateNotice(docs, theirs), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs)];
 }
