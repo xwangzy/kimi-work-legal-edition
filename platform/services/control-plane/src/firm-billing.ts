@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { isRefundRequest, type RefundRequest } from "@zr-legal/firm-trust";
 import { PlanError, type PlanSpec } from "./billing.ts";
-import { addYears, baseAt, contractOfMonth, contractOn, dueItems, emptyBilling, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, overageOf, refundedIn, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundUnits, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, validateTerms, type BillingState, type ContractRecord, type DueItem, type MonthUse, type RefundRecord, type Statement } from "./contracts.ts";
+import { addRefund, addYears, baseAt, type BillingState, contractOfMonth, contractOn, type ContractRecord, type DueItem, dueItems, emptyBilling, endContract, type EndPreview, isDay, issueStatement, lastDayOfMonth, MIN_CONTRACT_SEATS, monthsBetween, type MonthUse, overageOf, owedOf, payableOf, previewEnd, receivedOf, REFUND_AUTO_PCT, REFUND_WINDOW_DAYS, refundedIn, refundLeft, type RefundRecord, refundUnits, settleGroups, type Statement, statementAct, statementStatus, suggestSeats, undoEnd, upstreamChange, validateTerms } from "./contracts.ts";
 import { ratio, seatUnits, type QuotaCtx, type QuotaState } from "./quota.ts";
 import { dayOf, usedIn, type UsageBook, type UsageRow } from "./usage-ledger.ts";
 import type { TenantRecord } from "./server.ts";
@@ -65,7 +65,9 @@ export function createFirmBilling(d: FirmBillingDeps) {
     const ch = upstreamChange(c, now0.index, d.now());
     return { base: base ? { model: base.model, price_version: base.price_version, from: base.from } : null, price_version: now0.version, change_pct: ch.pct, threshold_pct: c.upstream_threshold_pct, needs_adjust: ch.over, scheduled: ch.scheduled ? { from: ch.scheduled.from, note: ch.scheduled.note } : null, history: c.bases.slice(1).map((b) => ({ from: b.from, at: b.at, note: b.note })) };
   };
-  const statementOut = (t: TenantRecord, s: Statement) => ({ ...s, status: statementStatus(s), key: undefined, tid: t.tid, tenant_name: t.name ?? t.tid.slice(4) });
+  const money = (s: Statement) => ({ status: statementStatus(s), payable_cny: payableOf(s), received_cny: receivedOf(s), owed_cny: owedOf(s) });
+  const byId = (t: TenantRecord, id: unknown): ContractRecord => (st(t).contracts.find((x) => x.id === id) ?? fail(404, "contract_unknown", "没有这份合同")) as ContractRecord;
+  const statementOut = (t: TenantRecord, s: Statement) => ({ ...s, ...money(s), key: undefined, tid: t.tid, tenant_name: t.name ?? t.tid.slice(4) });
   /** 现在这一结算周期走到哪了。 */
   const progress = (t: TenantRecord, c: ContractRecord) => {
     const month = today().slice(0, 7);
@@ -104,7 +106,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
         progress: c ? progress(t, c) : null,
         suggest_seats: c ? suggestion(t, c) : null,
         seats: { contract: c?.seats ?? null, opened: t.seats },
-        contracts: [...b.contracts].sort((x, y) => (x.start < y.start ? 1 : -1)),
+        contracts: [...b.contracts].sort((x, y) => (x.start < y.start ? 1 : -1)).map((x) => (x.ended ? { ...x, refund_left_cny: refundLeft(x.ended) } : x)),
         due: due(t).map(({ key, ...x }) => ({ ref: key, ...x })),
         statements: b.statements.map((s) => statementOut(t, s)),
         refunds: b.refunds.slice(0, 200).map((r) => refundOut(t, r)),
@@ -118,12 +120,14 @@ export function createFirmBilling(d: FirmBillingDeps) {
       const up = c ? upstreamView(t, c) : null;
       return {
         contract: c ? { no: c.no, start: c.start, end: c.end, seats: c.seats, seat_price_year_cny: c.seat_price_year_cny, next_year_seat_price_cny: c.next_year_seat_price_cny, settle: c.settle, overage: c.overage, overage_per_10pct_cny: c.overage_per_10pct_cny, member_multiple: c.member_multiple, upstream_threshold_pct: c.upstream_threshold_pct } : null,
+        // 提前终止的：何时到期、应退与已退。原因是内部记录，不给
+        ended: b.contracts.filter((x) => x.ended && (x.ended.on >= today() || refundLeft(x.ended) > 0 || d.now() - Date.parse(x.ended.on) < 120 * DAY)).map((x) => ({ no: x.no, on: x.ended!.on, refund_due_cny: x.ended!.refund_due_cny, refund_left_cny: refundLeft(x.ended!) })),
         next_adjust: up?.scheduled ?? null,
         progress: c ? progress(t, c) : null,
         suggest_seats: c ? suggestion(t, c) : null,
         statements: b.statements.filter((s) => !s.void).map((s) => {
-          const { issued_by: _b, invoice, payment, void: _v, key: _k, contract_id: _c, ...x } = s;
-          return { ...x, status: statementStatus(s), invoice: invoice ? { no: invoice.no, on: invoice.on } : null, payment: payment ? { on: payment.on, amount_cny: payment.amount_cny } : null };
+          const { issued_by: _b, invoice, payment, void: _v, key: _k, contract_id: _c, received: _r, adjusted: _a, ...x } = s;
+          return { ...x, ...money(s), invoice: invoice ? { no: invoice.no, on: invoice.on } : null, payment: payment ? { on: payment.on, amount_cny: payment.amount_cny } : null };
         }),
         refunds: b.refunds.slice(0, 200).map((r) => refundOut(t, r)),
       };
@@ -150,6 +154,7 @@ export function createFirmBilling(d: FirmBillingDeps) {
       if (mode !== "update") fail(400, "contract_mode_invalid", "mode 须为 new、update 或 renew");
       const c = (b.contracts.find((x) => x.id === raw.id) ?? fail(404, "contract_unknown", "没有这份合同")) as ContractRecord;
       if (c.end < today()) fail(409, "contract_ended", "合同已到期，不能再改：请录入续签的合同");
+      if (c.ended) fail(409, "contract_ended", "这份合同已登记提前终止，不能再改：登记有误的，先撤回终止");
       const prev: Record<string, unknown> = {};
       for (const k of ["no", "signed_on", "start", "end", "seats", "seat_price_year_cny", "next_year_seat_price_cny", "settle", "overage", "overage_per_10pct_cny", "member_multiple", "upstream_threshold_pct", "note"] as const) prev[k] = c[k];
       const v = validateTerms(raw.terms, prev as never);
@@ -168,6 +173,33 @@ export function createFirmBilling(d: FirmBillingDeps) {
       Object.assign(c, v, { updated_at: at, updated_by: by });
       d.bump();
       return { contract: c, seats_added: Math.max(0, added) };
+    },
+
+    previewEnd: (t: TenantRecord, id: unknown, on: unknown): EndPreview => {
+      const c = byId(t, id);
+      if (!isDay(on) || on < c.start) fail(400, "date_invalid", "请填终止日");
+      return previewEnd(st(t), c, on as string);
+    },
+    endContract(t: TenantRecord, raw: Record<string, unknown>, by: string): ContractRecord {
+      const c = endContract(st(t), byId(t, raw.id), raw, by, iso(), today());
+      const e = c.ended!;
+      d.bump();
+      d.notify(t, "admins", { kind: "billing", level: "warn", title: `合同 ${c.no} 到 ${e.on} 提前终止`, text: `${e.refund_due_cny > 0 ? `应退 ${e.refund_due_cny} 元，退款后会在“团队账单”里登记。` : "没有应退的费用。"}${raw.stop_service === false ? "" : `${e.on} 之后不能再用 AI；`}电脑上的案卷与成果不受影响，可以照常打开和导出。` });
+      return c;
+    },
+    undoEnd(t: TenantRecord, raw: Record<string, unknown>, by: string): { contract: ContractRecord; was: ReturnType<typeof undoEnd> } {
+      const c = byId(t, raw.id);
+      const was = undoEnd(st(t), c, by, iso());
+      d.bump();
+      d.notify(t, "admins", { kind: "billing", level: "info", title: `合同 ${c.no} 的提前终止已撤回`, text: `合同照原来的期限到 ${c.end}。` });
+      return { contract: c, was };
+    },
+    addRefund(t: TenantRecord, raw: Record<string, unknown>, by: string): ContractRecord {
+      const c = byId(t, raw.id);
+      addRefund(c, raw, by, iso(), today());
+      const left = refundLeft(c.ended!);
+      d.notify(t, "admins", { kind: "billing", level: "info", title: `合同 ${c.no} 退款 ${raw.amount_cny} 元`, text: left > 0 ? `还有 ${left} 元没有退。` : "应退的已经退完。" });
+      return c;
     },
 
     /** 登记上游调价：下一个计费周期（下月 1 日）起换成现在的价格作基准，并通知律所。 */

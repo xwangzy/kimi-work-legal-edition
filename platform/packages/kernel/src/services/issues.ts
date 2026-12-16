@@ -326,7 +326,9 @@ export function applyMarksToSections<T extends { paragraphs?: unknown }>(section
       r.blanked.forEach((n) => blanked.add(n));
       return [r.text];
     });
-    return { ...sec, paragraphs };
+    // 整节只回应前面已经留过占位的项：这一节也留一处，不然定完之后它是个空标题
+    const first = sec.paragraphs.find((t): t is string => typeof t === "string" && applyMarks(t, issues).blanked.length > 0);
+    return { ...sec, paragraphs: paragraphs.length === 0 && first && !rows ? [applyMarks(first, issues).text] : paragraphs };
   });
   const got = new Set(marked.flatMap((m) => m.issues));
   return { sections: out, marked, blanked: [...blanked].sort((a, b) => a - b), unknown: [...unknown], missing: issues.filter((i) => i.type === "opponent" && !got.has(i.issue_id)).map((i) => i.order) };

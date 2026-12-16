@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { err, world, type Team } from "./v55-world.ts";
 import { devStaffOf } from "./staff-fixture.ts";
-import { contractYearOf, seatPriceOfYear, dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
+import { addRefund, endContract, owedOf, payableOf, previewEnd, refundLeft, undoEnd, contractYearOf, seatPriceOfYear, dueItems, emptyBilling, issueStatement, overageOf, settleGroups, statementAct, statementStatus, suggestSeats, upstreamChange, upstreamFactor, validateTerms, type ContractRecord, type MonthUse } from "../src/contracts.ts";
 import { dayOf, type UsageRow } from "../src/usage-ledger.ts";
 
 const memStore = () => ({ data: null as string | null, load() { return this.data; }, save(j: string) { this.data = j; } });
@@ -66,7 +66,7 @@ test("规则：席位年费、加席位补差、用量结算各出一份；出�
   assert.deepEqual(due.map((d) => [d.kind, d.amount_cny]), [["overage", 21], ["overage", 21], ["seats", 12000], ["seat_add", 1203.29]]);
   const s = issueStatement(b, due[0]!, "op", "2026-07-05T00:00:00Z");
   assert.ok(!dueItems(b, "2026-07-05", (m) => U(m, 101)).some((d) => d.key === s.key));
-  assert.throws(() => statementAct(b, s.id, "payment", { on: "2026-07-05", amount_cny: 20 }, "op", "", "2026-07-05"), /不一致/);
+  assert.throws(() => statementAct(b, s.id, "payment", { on: "2026-07-05", amount_cny: 22 }, "op", "", "2026-07-05"), /超过还没收的 21 元/);
   assert.throws(() => statementAct(b, s.id, "invoice", { no: "1", on: "2026-07-06" }, "op", "", "2026-07-05"), /不能晚于今天/);
   statementAct(b, s.id, "void", { reason: "录错" }, "op", "2026-07-05T00:00:00Z", "2026-07-05");
   assert.equal(statementStatus(s), "void");
@@ -92,6 +92,62 @@ test("规则：出单当天再加的席位照样补差；重出年费时已补�
   assert.deepEqual(["2026-01", "2026-12", "2027-01", "2027-12"].map((m) => seatPriceOfYear(c, contractYearOf(c, m))), [1200, 1200, 1000, 1000]);
   // 没写加量单价又加过量的：份数照列、单价空着
   assert.deepEqual(overageOf({ ...c, overage: "stop", overage_per_10pct_cny: null }, [U("2026-01", 50, 20)]).lines.map((l) => [l.qty, l.price_cny]), [[20, null]]);
+});
+
+test("规则：分次收款——收了一部分不能作废、不能多收；收齐才算已收款", () => {
+  const b = { ...emptyBilling(), contracts: [C()] };
+  const s = issueStatement(b, dueItems(b, "2026-01-02", (m) => U(m, 50)).find((d) => d.kind === "seats")!, "op", "2026-01-02T00:00:00Z");
+  statementAct(b, s.id, "payment", { on: "2026-01-02", amount_cny: 5000 }, "op", "1", "2026-01-02");
+  assert.deepEqual([statementStatus(s), owedOf(s), s.payment], ["partial", 7000, null]);
+  assert.throws(() => statementAct(b, s.id, "payment", { on: "2026-01-02", amount_cny: 7000.01 }, "op", "2", "2026-01-02"), /还没收的 7000 元/);
+  assert.throws(() => statementAct(b, s.id, "void", { reason: "x" }, "op", "2", "2026-01-02"), /收过款/);
+  statementAct(b, s.id, "payment", { on: "2026-01-03", amount_cny: 7000 }, "op", "3", "2026-01-03");
+  assert.deepEqual([statementStatus(s), owedOf(s), s.payment?.amount_cny, s.payment?.on], ["paid", 0, 12000, "2026-01-03"]);
+  statementAct(b, s.id, "invoice", { no: "后补", on: "2026-01-04" }, "op", "4", "2026-01-04");
+  assert.equal(s.invoice?.no, "后补", "先收款、后补发票号");
+  const old = { ...s, received: undefined } as never;
+  assert.equal(owedOf(old), 0, "旧记录没有逐笔，照样算收齐");
+});
+
+test("规则：提前终止——已收按天算应退，没收的改应收，之后的席位费与用量按新止日出；可分次退、可撤回", () => {
+  const mk = () => {
+    const c = C({ end: "2026-12-31" });
+    const b = { ...emptyBilling(), contracts: [c] };
+    const s = issueStatement(b, dueItems(b, "2026-01-02", (m) => U(m, 50)).find((d) => d.kind === "seats")!, "op", "2026-01-02T00:00:00Z");
+    return { b, c, s };
+  };
+  const at = "2026-03-01T00:00:00Z";
+  // 已收齐：365 天用了 73 天，收 2,400、退 9,600
+  const p = mk();
+  statementAct(p.b, p.s.id, "payment", { on: "2026-01-03", amount_cny: 12000 }, "op", "2026-01-03T00:00:00Z", "2026-01-03");
+  const v = previewEnd(p.b, p.c, "2026-03-14");
+  assert.deepEqual([v.rows[0]!.days, v.rows[0]!.total_days, v.rows[0]!.earned_cny, v.refund_cny, v.owed_cny], [73, 365, 2400, 9600, 0]);
+  const bad: [Record<string, unknown>, RegExp][] = [[{ on: "2026-02-28", reason: "x", refund_cny: 0 }, /终止日/], [{ on: "2026-12-31", reason: "x", refund_cny: 0 }, /终止日/], [{ on: "2026-03-14", refund_cny: 0 }, /原因/], [{ on: "2026-03-14", reason: "x", refund_cny: 12000.01 }, /不能超过已收/]];
+  for (const [raw, re] of bad) assert.throws(() => endContract(p.b, p.c, raw, "op", at, "2026-03-01"), re);
+  assert.equal(p.c.end, "2026-12-31", "没通过的不改动");
+  endContract(p.b, p.c, { on: "2026-03-14", reason: "客户并所", refund_cny: 9600 }, "op", at, "2026-03-01");
+  assert.deepEqual([p.c.end, p.c.ended!.original_end, payableOf(p.s), statementStatus(p.s)], ["2026-03-14", "2026-12-31", 12000, "paid"], "收齐的单子不改");
+  const due = dueItems(p.b, "2027-03-01", (m) => U(m, 150));
+  assert.deepEqual(due.map((d) => [d.kind, d.to]), [["overage", "2026-03-31"]], "不再有后面的季度与第二年");
+  addRefund(p.c, { on: "2026-03-01", amount_cny: 5000 }, "op", at, "2026-03-01");
+  assert.throws(() => addRefund(p.c, { on: "2026-03-01", amount_cny: 4600.01 }, "op", at, "2026-03-01"), /还没退的 4600 元/);
+  assert.throws(() => undoEnd(p.b, p.c, "op", at), /已经登记过退款/);
+  addRefund(p.c, { on: "2026-03-01", amount_cny: 4600 }, "op", at, "2026-03-01");
+  assert.equal(refundLeft(p.c.ended!), 0);
+  // 没收的：应收改成按天数；撤回后还原
+  const q = mk();
+  endContract(q.b, q.c, { on: "2026-03-14", reason: "x", refund_cny: 0 }, "op", at, "2026-03-01");
+  assert.deepEqual([owedOf(q.s), statementStatus(q.s)], [2400, "issued"]);
+  undoEnd(q.b, q.c, "op", "2026-03-02T00:00:00Z");
+  assert.deepEqual([q.c.end, q.c.ended, owedOf(q.s)], ["2026-12-31", undefined, 12000]);
+  // 收了一部分、已够实际天数：就此结清，多的算应退
+  const r = mk();
+  statementAct(r.b, r.s.id, "payment", { on: "2026-01-03", amount_cny: 3000 }, "op", "2026-01-03T00:00:00Z", "2026-01-03");
+  assert.equal(previewEnd(r.b, r.c, "2026-03-14").refund_cny, 600);
+  endContract(r.b, r.c, { on: "2026-03-14", reason: "x", refund_cny: 600 }, "op", at, "2026-03-01");
+  assert.deepEqual([statementStatus(r.s), owedOf(r.s)], ["paid", 0]);
+  undoEnd(r.b, r.c, "op", "2026-03-02T00:00:00Z");
+  assert.deepEqual([statementStatus(r.s), owedOf(r.s)], ["partial", 9000]);
 });
 
 test("规则：上游调价——金额套餐没到调整日由我方补足、只补不减；超过约定比例才算；换基准后系数回到 1", () => {
@@ -149,6 +205,41 @@ test("合同：运营录入 → 席位费与上季用量各出一份 → 开票�
   const acts = x.audit(A.tid).map((r) => r.action);
   for (const a of ["contract.put", "statement.issue", "statement.invoice", "statement.payment"]) assert.ok(acts.includes(a), a);
   assert.ok((await x.notices(A.admin)).some((n) => n.kind === "billing"), "管理员收到新结算单的通知");
+});
+
+test("提前终止：登记后合同止日与服务到期日一起改、律所收到通知、退款登记；撤回都还原；没有终止权限的只能登记合同", async () => {
+  const v0 = (await x.as(S.ops!, "GET", `${T(A)}/contract`)).json;
+  x.cp.ops.renewLicense(A.tid, 400);
+  const until0 = x.cp.ops.tenant(A.tid)!.subscription_until;
+  const on = day(20);
+  const pv = await x.as(S.ops!, "GET", `${T(A)}/contract/end-preview?id=${v0.contract.id}&on=${on}`);
+  assert.equal(pv.status, 200, pv.text);
+  assert.ok(pv.json.refund_cny > 0);
+  assert.deepEqual(err(await x.as(S.ops!, "POST", `${T(B)}/contract/end`, { id: v0.contract.id, on, reason: "x", refund_cny: 0 })), [404, "contract_unknown"], "别家的合同不行");
+  const fin = await x.staff("op_9005");
+  assert.equal((await x.as(fin, "POST", `${T(A)}/contract/end`, { id: v0.contract.id, on, reason: "x", refund_cny: 0 })).status, 403, "财务没有终止订阅的权限");
+  assert.equal(x.cp.ops.tenant(A.tid)!.subscription_until, until0);
+  assert.equal((await x.as(S.ops!, "GET", `${T(A)}/contract`)).json.contract.end, v0.contract.end, "被拒的什么都没改");
+  const only = await x.as(fin, "POST", `${T(A)}/contract/end`, { id: v0.contract.id, on, reason: "只登记合同", refund_cny: 0, stop_service: false });
+  assert.deepEqual([only.status, x.cp.ops.tenant(A.tid)!.subscription_until], [200, until0], only.text);
+  assert.equal((await x.as(fin, "POST", `${T(A)}/contract/end-undo`, { id: v0.contract.id })).status, 200);
+  const e = await x.as(S.ops!, "POST", `${T(A)}/contract/end`, { id: v0.contract.id, on, reason: "内部原因不给客户看", refund_cny: pv.json.refund_cny });
+  assert.equal(e.status, 200, e.text);
+  assert.equal(e.json.contract.end, on);
+  assert.ok(Date.parse(until0) > Date.parse(`${on}T23:59:59+08:00`));
+  assert.equal(Date.parse(x.cp.ops.tenant(A.tid)!.subscription_until), Date.parse(`${on}T23:59:59+08:00`), "全部席位到那天为止");
+  assert.deepEqual(err(await x.as(S.ops!, "PUT", `${T(A)}/contract`, { mode: "update", id: v0.contract.id, terms: { seats: 20 } })), [409, "contract_ended"]);
+  const firm = (await x.as(S.admin!, "GET", "/v1/firm/contract")).json;
+  assert.deepEqual([firm.ended[0].on, firm.ended[0].refund_left_cny], [on, pv.json.refund_cny]);
+  assert.doesNotMatch(JSON.stringify(firm), /内部原因/);
+  const row = (await x.as(S.ops!, "GET", "/v1/ops/contracts")).json.rows.find((r: any) => r.tid === A.tid);
+  assert.equal(row.refund_left_cny, pv.json.refund_cny);
+  assert.ok((await x.notices(A.admin)).some((n) => /提前终止/.test(n.title)));
+  const u = await x.as(S.ops!, "POST", `${T(A)}/contract/end-undo`, { id: v0.contract.id });
+  assert.equal(u.status, 200, u.text);
+  assert.deepEqual([u.json.contract.end, x.cp.ops.tenant(A.tid)!.subscription_until], [v0.contract.end, until0]);
+  const acts = x.audit(A.tid).map((r) => r.action);
+  for (const a of ["contract.end", "contract.end_undo"]) assert.ok(acts.includes(a), a);
 });
 
 test("明细导出：有超出的结算单含各月、按成员、按匿名事项；Excel 与 CSV 都能下；作废的律所下不到", async () => {

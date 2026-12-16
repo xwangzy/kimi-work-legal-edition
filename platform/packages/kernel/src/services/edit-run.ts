@@ -56,11 +56,12 @@ const STEP_LIMIT_MS = 8 * 60_000;
 
 const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } });
 const P = { type: "string", description: "段落编号，例如 P12" };
+const ITEMS = { type: "array", items: { type: "integer" }, description: "这次写的是对方第几项主张（按已定的回应方式写的时候才填；一处写了几项就填几个数）" };
 const WHY = { type: "string", description: "一句话说明为什么这样改（给律师看）" };
 
 export const EDIT_TOOLS = [
-  fn("replace_paragraph", "把点名的一段换成新的完整文字。只改需要改的地方，其余文字逐字保留。", { block: P, text: { type: "string", description: "这一段修改后的完整文字" }, reason: WHY }, ["block", "text", "reason"]),
-  fn("insert_after", "在某一段后面加一段或几段。", { block: P, paragraphs: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20 }, reason: WHY }, ["block", "paragraphs", "reason"]),
+  fn("replace_paragraph", "把点名的一段换成新的完整文字。只改需要改的地方，其余文字逐字保留。", { block: P, text: { type: "string", description: "这一段修改后的完整文字" }, reason: WHY, items: ITEMS }, ["block", "text", "reason"]),
+  fn("insert_after", "在某一段后面加一段或几段。接在同一段后面分几次加的，按加的先后排。", { block: P, paragraphs: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20 }, reason: WHY, items: ITEMS }, ["block", "paragraphs", "reason"]),
   fn("delete_paragraph", "删去点名的一段。", { block: P, reason: WHY }, ["block", "reason"]),
   fn("suggest_change", "没被点名的段落需要跟着改时，只提建议，不动正文。", { block: P, text: { type: "string", description: "建议改成的完整文字；建议删除的留空" }, reason: WHY }, ["block", "reason"]),
   fn("search_materials", "在本案材料里找原文（按词查，多个词用空格隔开）。需要补事实、编号、日期、金额时先查，查不到就不要写。", { query: { type: "string" } }, ["query"]),
@@ -99,7 +100,9 @@ export const DECIDED_RULE = [
   "这一段要写成能直接交出去的回应，不能只写一句态度：",
   "· 先写态度：否认写“……与事实不符”，对方说的是法律主张或计算口径的（违约金过高、应当减价、费用应由谁负担），写“……不能成立”或“……没有依据”，不要写成与事实不符；部分承认只认到写明的范围，其余写明不认可；承认只认这一项本身；不知情写我方不清楚、请对方举证。态度只照律师定的写，不加码也不打折；",
   "· 紧接着写我方理由：事实与证据编号、计算口径和算式、依据的条文。从【律师确认过的论点与依据】和文书里已有的写法取，不够的先用 search_materials 查原文；条文只用这里列出的或文书里已有的；",
-  "· 承认或部分承认的，接着写它为什么不影响我方对这项请求的结论——论点里有的才写，没有的不编；",
+  "· 承认或部分承认的，接着写它为什么不影响我方对这项请求的结论——论点里有的才写，没有的不编；理由写具体的（例如反映过一次卡纸不等于一直有故障），不写“不影响答辩人对某几项诉讼请求的答辩结论”这类每段都能套的尾巴；单纯的签约、付款、交货事实，一句“属实，予以认可”就够，几项可以写在一段里；",
+  "· 每次调用工具都在 items 里填这一处写的是第几项；意见里列的每一项都要写到，写完对照一遍；",
+  "· 引对方提交的材料，写明是对方提交的哪一份（“被答辩人提交的《检测报告》”），对方有证据编号的写编号；",
   "· 同一节里别的段已经写过的理由不重复，写它没说到的；本案材料里对我方不利、律师没有决定要说的事实，不要主动写进来，在最后的答复里提醒律师；",
   // V55 第二轮真实复验（代理词）：律师在争点页写的理由“检测时的设备状态不明”被注成“出处：庭审笔录，原告质证阶段”，笔录里没有这句话
   "· 律师写的理由是主张，不是材料：照写可以，不给它注出处；句末注明某份材料的，那份材料的原文里必须真的有这个内容（拿不准先用 search_materials 查），查不到的不注，并在最后的答复里说明“这一点没有查到材料依据”；",
@@ -333,6 +336,12 @@ async function runOne(
   const want = o.deep || decided ? "high" : "low";
   let suggested = 0;
   let final = "";
+  // 接在同一段后面分几次加的：后一次接在前一次之后，不倒过来
+  const tail = new Map<string, string>();
+  // 要写的是哪几项、写到了哪几项：漏了的当场补一次（补不上的，写后复核会指出来）
+  const want2 = decided ? [...req.text.matchAll(/^第 (\d+) 项“/gm)].map((m) => Number(m[1])) : [];
+  const wrote = new Set<number>();
+  let asked = false;
   for (let round = 0; round < ROUNDS_MAX; round++) {
     const limit = AbortSignal.any([o.ac.signal, AbortSignal.timeout(STEP_LIMIT_MS)]);
     const r = await deps.broker.chat({
@@ -352,6 +361,12 @@ async function runOne(
     if (calls.length === 0) {
       final = real((r.content ?? "").trim());
       messages.push({ role: "assistant", content: r.content ?? "" });
+      const left = want2.filter((n) => !wrote.has(n));
+      if (left.length > 0 && wrote.size > 0 && !asked) {
+        asked = true;
+        messages.push({ role: "user", content: `第 ${left.join("、")} 项还没有写到：接在这一段后面补写（insert_after，items 填这几项）；已经写在刚才某一段里的，直接说明写在哪一句，不重复写。` });
+        continue;
+      }
       break;
     }
     messages.push({ role: "assistant", content: r.content ?? "", tool_calls: calls });
@@ -407,7 +422,9 @@ async function runOne(
     if (op !== "insert_after" && open.length > 0) return `第 ${open.join("、")} 项怎么回应律师还没定，这一段不能写。请在答复里提醒律师先定。`;
     const others = pendingChanges(now, userId).filter((p) => p.block === key && p.origin !== "ai" && p.origin !== "self");
     if (others.length > 0) return "这一段有别人还没处理的修改，不能动。请在答复里告诉律师先处理那处修改。";
-    const bop: BlockOp = op === "replace" ? { op, block: key, text: applyMarks(text!.replace(/\s*\n\s*/g, ""), issues).text, comment: reason } : op === "delete" ? { op, block: key, comment: reason } : { op, block: key, lines: lines.map((x: string) => applyMarks(x, issues).text), comment: reason };
+    const after = op === "insert_after" ? tail.get(key) : undefined;
+    const at = after && now.keys.includes(after) ? after : key;
+    const bop: BlockOp = op === "replace" ? { op, block: key, text: applyMarks(text!.replace(/\s*\n\s*/g, ""), issues).text, comment: reason } : op === "delete" ? { op, block: key, comment: reason } : { op, block: at, lines: lines.map((x: string) => applyMarks(x, issues).text), comment: reason };
     try {
       const w = deps.db.tx(() => applyOps(deps, { artifactVersionId: art.artifact_version_id, userId, rev: null, reopen: true, by: "ai", ops: [bop] }));
       if (w.noop) return "文字与原来相同，没有改动。";
@@ -416,7 +433,15 @@ async function runOne(
       throw e;
     }
     o.made.n++;
-    o.touched.set(key, op === "insert_after" ? lines.join("\n") : op === "delete" ? "" : text!);
+    if (Array.isArray(a.items)) for (const n of a.items) if (Number.isInteger(n)) wrote.add(n);
+    let mark = key;
+    if (op === "insert_after") {
+      const then = load(deps, art, userId).keys;
+      mark = then[then.indexOf(at) + lines.length] ?? key;
+      if (mark !== key) tail.set(key, mark);
+    }
+    // 加出来的段各记各的：记在原段上会把换掉占位的那一段盖掉，写后复核就看不到它
+    o.touched.set(mark, op === "insert_after" ? lines.join("\n") : op === "delete" ? "" : text!);
     o.evidence.push(req.text);
     return "已写入，律师会逐处确认。";
   }

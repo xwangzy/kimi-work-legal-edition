@@ -330,6 +330,43 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   assert.ok(asks.some(([, t]: string[]) => /没有写证据编号/.test(t!)), JSON.stringify(asks));
 });
 
+test("按已定的写出来：一段占位几项——分次加的段按写的顺序排，漏写的当场补，后一节只写与本节有关的一层", { timeout: 60_000 }, async () => {
+  const mid = await newMatter(k);
+  await importText(k.inv, mid, "起诉状.txt", COMPLAINT);
+  const doc = k.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? LIMIT 1`, [mid])!.d;
+  const ag = await agentFor(mid, "decided-many");
+  const q = "被告尚欠原告货款800000元至今未付";
+  await ag.call("issues.submit", { doc_kind: "民事答辩状", opponent: ["尚欠货款", "迟延付款", "已经交货"].map((claim) => ({ claim, document_version_id: doc, quote: q, advice: "deny" })) });
+  const made = await ag.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "一、关于事实", paragraphs: ["〖回应 1〗。〖回应 2〗。〖回应 3〗。"] }, { heading: "二、关于请求", paragraphs: ["〖回应 1〗。"] }] });
+  const opp = (await k.inv("issues.list", { matter_id: mid })).issues.filter((i: any) => i.type === "opponent");
+  for (const i of opp) await k.inv("issues.decide", { matter_id: mid, issue_id: i.issue_id, choice: "deny" });
+  const asked: string[] = [];
+  const orig = ModelBroker.prototype.chat;
+  let n = 0;
+  (ModelBroker.prototype as any).chat = async function (a: any) {
+    if (/独立复核的律师/.test(a.messages[0].content)) return { content: "无", toolCalls: [] };
+    const ask = a.messages.at(-1).content as string;
+    asked.push(ask);
+    const use = (name: string, args: unknown) => ({ id: `c${++n}`, type: "function", function: { name, arguments: JSON.stringify({ reason: "按已定", ...(args as object) }) } });
+    if (/还没有写到/.test(ask)) return { content: null, toolCalls: [use("insert_after", { block: /\[(P\d+)\][^\n]*第 1 项/.exec(a.messages[1].content)![1], paragraphs: ["丙：已经交货一节与事实不符。"], items: [3] })] };
+    const at = /\[(P\d+)\][^\n]*第 1 项[^\n]*$/m.exec(ask)?.[1];
+    if (!at) return { content: "好了", toolCalls: [] };
+    if (asked.filter((x) => /第 1 项“/.test(x)).length > 1) return { content: null, toolCalls: [use("replace_paragraph", { block: at, text: "戊：故该请求没有依据。", items: [1] })] };
+    return { content: null, toolCalls: [use("replace_paragraph", { block: at, text: "甲：尚欠货款一节与事实不符。", items: [1] }), use("insert_after", { block: at, paragraphs: ["乙一：迟延付款一节与事实不符。"], items: [2] }), use("insert_after", { block: at, paragraphs: ["乙二：双方一直按对账单付款。"], items: [2] })] };
+  };
+  try {
+    assert.equal((await k.inv("drafts.write_decided", { artifact_version_id: made.artifact_version_id })).count, 4);
+    await until(async () => (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).running === null);
+  } finally {
+    ModelBroker.prototype.chat = orig;
+  }
+  const latest = (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).latest_artifact_version_id;
+  const text = (await k.inv("drafts.open", { artifact_version_id: latest })).blocks.map((b: any) => b.text[0] + (b.text[1] ?? "")).join("|");
+  assert.match(text, /甲：\|乙一\|乙二\|丙：.*戊：/, text);
+  assert.equal(asked.filter((x) => /^第 3 项还没有写到/.test(x)).length, 1, "只补一次");
+  assert.match(asked.find((x) => /第 1 项“[^\n]*前面那一节已经完整回应过/.test(x)) ?? "", /一两句/);
+});
+
 test("对方文书移除之后：签发页不再算它的段落，不留一个没地方处理的拦截", async () => {
   const mid = await newMatter(k);
   await importText(k.inv, mid, "起诉状.txt", "民事起诉状\n被告尚欠原告货款至今未付。\n被告已经签收全部设备。");

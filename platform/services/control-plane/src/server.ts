@@ -76,7 +76,7 @@ import { compareVersion, isStaffId, REAUTH_MS, SEMVER_RE, STAFF_SESSION_ABS_MS, 
 import { AUDIT_ACTION_TEXT } from "./audit-labels.ts";
 import { beginEnroll, checkSecondFactor, factorView, finishEnroll, MFA_PENDING_MS, MFA_SESSION_TRIES, otpauthUri, renewRecovery, type FactorHolder, type MfaKeys } from "./totp.ts";
 import { createGovernance, publicConfirmation, type FirmChange, type GovernanceState, type RelayOpRequest } from "./governance.ts";
-import { baseAt, contractOfMonth, contractOn, contractYearOf, seatPriceOfYear, priceIndex, refundedIn, upstreamFactor, type BillingState, type Statement } from "./contracts.ts";
+import { baseAt, contractOfMonth, contractOn, contractYearOf, owedOf, seatPriceOfYear, priceIndex, receivedOf, refundedIn, refundLeft, STATEMENT_STATUSES, upstreamFactor, type BillingState, type Statement } from "./contracts.ts";
 import { createFirmBilling } from "./firm-billing.ts";
 import { parseRecords, RecordsBook } from "./records.ts";
 import { writeXlsx } from "./xlsx.ts";
@@ -3850,7 +3850,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       {
         name: "结算单",
         header: ["项目", "数量", "单位", "单价（元）", "金额（元）"],
-        rows: [...x.lines.map((l) => [l.what, l.qty, l.unit, l.price_cny, l.amount_cny]), ["合计", null, null, null, x.amount_cny], ["结算单号", x.no, null, null, null], ["合同编号", x.contract_no, null, null, null], ["期间", `${x.from} 至 ${x.to}`, null, null, null], ["开票", x.invoice ? `${x.invoice.no}（${x.invoice.on}）` : "未开票", null, null, null], ["收款", x.payment ? `${x.payment.on} 收 ${x.payment.amount_cny} 元` : "未收款", null, null, null], ...(x.void ? [["状态", "已作废", null, null, null]] : [])],
+        rows: [...x.lines.map((l) => [l.what, l.qty, l.unit, l.price_cny, l.amount_cny]), ["合计", null, null, null, x.amount_cny], ["结算单号", x.no, null, null, null], ["合同编号", x.contract_no, null, null, null], ["期间", `${x.from} 至 ${x.to}`, null, null, null], ["开票", x.invoice ? `${x.invoice.no}（${x.invoice.on}）` : "未开票", null, null, null], ...(x.adjusted ? [["合同提前终止，按实际天数应收", null, null, null, x.adjusted.amount_cny]] : []), ["收款", x.payment ? `${x.payment.on} 收 ${x.payment.amount_cny} 元` : receivedOf(x) > 0 ? `已收 ${receivedOf(x)} 元，还差 ${owedOf(x)} 元` : "未收款", null, null, null], ...(x.void ? [["状态", "已作废", null, null, null]] : [])],
         widths: [34, 18, 36, 14, 14],
       },
     ];
@@ -5216,17 +5216,18 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       return read("billing.contracts", () => {
         const rows = [...tenants.values()].filter((t) => t.billing && (t.billing.contracts.length || t.billing.refunds.length)).map((t) => {
           const v = firmBilling.opsView(t);
-          const open = v.statements.filter((x) => x.status === "issued" || x.status === "invoiced");
-          return { tid: t.tid, name: t.name ?? t.tid.slice(4), contract: v.contract ? { no: v.contract.no, start: v.contract.start, end: v.contract.end, seats: v.contract.seats, settle: v.contract.settle, overage: v.contract.overage } : null, seats_opened: t.seats, due: v.due.map((x) => ({ ref: x.ref, kind: x.kind, title: x.title, amount_cny: x.amount_cny })), open: open.length, open_cny: Math.round(open.reduce((n, x) => n + x.amount_cny, 0) * 100) / 100, upstream_pct: firmBilling.upstreamPending(t), pending_refunds: firmBilling.pendingRefunds(t), suggest_seats: v.suggest_seats?.seats ?? null };
+          const open = v.statements.filter((x) => x.owed_cny > 0);
+          const ended = v.contracts.filter((x) => x.ended && refundLeft(x.ended) > 0);
+          return { tid: t.tid, name: t.name ?? t.tid.slice(4), contract: v.contract ? { no: v.contract.no, start: v.contract.start, end: v.contract.end, seats: v.contract.seats, settle: v.contract.settle, overage: v.contract.overage } : null, seats_opened: t.seats, due: v.due.map((x) => ({ ref: x.ref, kind: x.kind, title: x.title, amount_cny: x.amount_cny })), open: open.length, open_cny: Math.round(open.reduce((n, x) => n + x.owed_cny, 0) * 100) / 100, refund_left_cny: Math.round(ended.reduce((n, x) => n + refundLeft(x.ended!), 0) * 100) / 100, seats_after_contract: !v.contract && v.contracts.length > 0 && !v.contracts.some((x) => x.start > dayOf(now())) && tenantStatus(t) === "active" ? t.seats : null, upstream_pct: firmBilling.upstreamPending(t), pending_refunds: firmBilling.pendingRefunds(t), suggest_seats: v.suggest_seats?.seats ?? null };
         });
         return { rows, without_contract: [...tenants.values()].filter((t) => kindOf(t) === "team" && !firmBilling.active(t)).length };
       }, "billing.read");
     if (method === "GET" && (p === "/v1/ops/statements" || p === "/v1/ops/statements.csv"))
       return read(p.endsWith(".csv") ? "billing.statements_export" : "billing.statements", () => {
         const status = qs.get("status");
-        if (status && !["issued", "invoiced", "paid", "void", "none_due"].includes(status)) throw new CpError(400, "status_invalid", "没有这种状态");
+        if (status && !(STATEMENT_STATUSES as readonly string[]).includes(status)) throw new CpError(400, "status_invalid", "没有这种状态");
         const rows = [...tenants.values()].flatMap((t) => firmBilling.state(t).statements.map((x) => firmBilling.statementOut(t, x))).filter((x) => !status || x.status === status).sort((x, y) => (x.issued_at < y.issued_at ? 1 : -1));
-        if (p.endsWith(".csv")) return { __csv: csv(["结算单号", "客户", "租户编号", "合同编号", "项目", "期间起", "期间止", "金额(元)", "状态", "出单日", "发票号", "开票日", "收款日", "实收(元)", "作废原因"], rows.map((x) => [x.no, x.tenant_name, x.tid, x.contract_no, x.title, x.from, x.to, x.amount_cny, { issued: "待开票", invoiced: "已开票", paid: "已收款", void: "已作废", none_due: "无需付款" }[x.status], dayOf(Date.parse(x.issued_at)), x.invoice?.no ?? "", x.invoice?.on ?? "", x.payment?.on ?? "", x.payment?.amount_cny ?? "", x.void?.reason ?? ""])), filename: `statements-${dayOf(now())}.csv` };
+        if (p.endsWith(".csv")) return { __csv: csv(["结算单号", "客户", "租户编号", "合同编号", "项目", "期间起", "期间止", "金额(元)", "状态", "出单日", "发票号", "开票日", "收款日", "实收(元)", "应收(元)", "作废原因"], rows.map((x) => [x.no, x.tenant_name, x.tid, x.contract_no, x.title, x.from, x.to, x.amount_cny, { issued: "待开票", invoiced: "已开票", partial: "收了一部分", paid: "已收款", void: "已作废", none_due: "无需付款" }[x.status], dayOf(Date.parse(x.issued_at)), x.invoice?.no ?? "", x.invoice?.on ?? "", x.payment?.on ?? x.received?.at(-1)?.on ?? "", x.received_cny || "", x.payable_cny, x.void?.reason ?? ""])), filename: `statements-${dayOf(now())}.csv` };
         return { rows: rows.slice(0, 1000), total: rows.length };
       }, "billing.read");
     // ─── 系统 ───
@@ -5450,6 +5451,62 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
           if (kindOf(t) !== "team") throw new CpError(409, "contract_team_only", "个人工作室不按合同结算：请先升级为团队");
           const x = firmBilling.putContract(t, b, who.operator);
           firmAudit(who, "contract.put", x.contract.id, { seats: x.contract.seats, seats_added: x.seats_added });
+          return { ok: true, ...firmBilling.opsView(t) };
+        },
+      };
+    if (method === "GET" && rest === "contract/end-preview") return { perm: "billing.read", action: "contract.end_preview", tid: at, target: none, run: () => ({ ok: true, ...firmBilling.previewEnd(tenantOf(tid), qs.get("id"), qs.get("on")), subscription_until: tenantOf(tid).subscription_until }) };
+    // 提前终止：合同止日改成终止日；缺省一并把服务截到那天（全部席位那天起不能用 AI），这一步另要“终止订阅”的权限
+    if (method === "POST" && rest === "contract/end")
+      return {
+        perm: "billing.manage",
+        action: "contract.end",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          const stop = b.stop_service !== false;
+          if (stop && !who.perms.includes("tenant.terminate")) throw new CpError(403, "forbidden", "停止服务须有“终止订阅”的权限：可以先只登记合同终止，再请有权限的同事处理");
+          const c = firmBilling.endContract(t, b, who.operator);
+          const until = `${c.ended!.on}T23:59:59+08:00`;
+          if (stop && Date.parse(t.subscription_until) > Date.parse(until)) {
+            c.ended!.service_until_was = t.subscription_until;
+            t.subscription_until = iso(Date.parse(until));
+            issueLicense(t);
+          }
+          firmAudit(who, "contract.end", c.id, { refund_fen: Math.round(c.ended!.refund_due_cny * 100), seats: c.seats });
+          return { ok: true, ...firmBilling.opsView(t) };
+        },
+      };
+    if (method === "POST" && rest === "contract/end-undo")
+      return {
+        perm: "billing.manage",
+        action: "contract.end_undo",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          const had = t.billing?.contracts.find((x) => x.id === b.id)?.ended?.service_until_was ?? null;
+          if (had && !who.perms.includes("tenant.terminate")) throw new CpError(403, "forbidden", "恢复服务须有“终止订阅”的权限");
+          const x = firmBilling.undoEnd(t, b, who.operator);
+          // 终止之后运营又续订或终止过的，以后来的为准，不覆盖
+          if (had && t.subscription_until === iso(Date.parse(`${x.was.on}T23:59:59+08:00`))) {
+            t.subscription_until = had;
+            issueLicense(t);
+          }
+          firmAudit(who, "contract.end_undo", x.contract.id);
+          return { ok: true, ...firmBilling.opsView(t) };
+        },
+      };
+    if (method === "POST" && rest === "contract/refund")
+      return {
+        perm: "billing.manage",
+        action: "contract.refund",
+        tid: at,
+        target: none,
+        run: (b, who) => {
+          const t = tenantOf(tid);
+          const c = firmBilling.addRefund(t, b, who.operator);
+          firmAudit(who, "contract.refund", c.id, { amount_fen: Math.round(c.ended!.refunds.at(-1)!.amount_cny * 100) });
           return { ok: true, ...firmBilling.opsView(t) };
         },
       };

@@ -292,10 +292,13 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
       const { findings, issues } = findingsOf(deps, a);
       const todo = findings.filter((f) => f.kind === "decided_not_written" && f.block);
       if (todo.length === 0) throw new DomainError("conflict", "没有已定而没写进稿子的项", 409);
+      // 同一项在两节都有占位的（事实一节、请求一节）：第一处写全，后面只写与那一节有关的一层
+      const seen = new Set<string>();
       const ids = deps.db.tx(() =>
         [...new Map(todo.map((f) => [f.block!, f])).values()].map((f) => {
-          const mine = todo.filter((x) => x.block === f.block).flatMap((x) => issues.filter((i) => i.issue_id === x.issue_id));
-          const say = mine.map((i) => `第 ${i.order} 项“${i.text}”：律师定为${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；理由：${i.decision_reason}` : ""}`).join("\n");
+          const mine = [...new Set(todo.filter((x) => x.block === f.block).flatMap((x) => issues.filter((i) => i.issue_id === x.issue_id)))];
+          const say = mine.map((i) => `第 ${i.order} 项“${i.text}”：律师定为${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；理由：${i.decision_reason}` : ""}${seen.has(i.issue_id) ? "。这一项前面那一节已经完整回应过：这里用一两句只写它与本节这项请求的关系，不再重复态度、事实与举证责任" : ""}`).join("\n");
+          for (const i of mine) seen.add(i.issue_id);
           return addRequest(deps, a, { userId: id.userId, blocks: [f.block!], text: `把这一段的占位换成正文，按律师已定的回应方式写：\n${say}`, category: "decided" }).subject_id;
         }),
       );

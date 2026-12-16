@@ -81,6 +81,7 @@ function contractBlocks(d) {
     }
   };
   return [
+    ...(d.ended ?? []).map((x) => h("div", { class: `banner ${x.refund_left_cny > 0 ? "warn" : "info"} soft` }, icon("info"), h("span", {}, `合同 ${x.no} 以 ${x.on} 为最后一天提前终止。${x.refund_due_cny > 0 ? `应退 ${fmt.cny(x.refund_due_cny)}，${x.refund_left_cny > 0 ? `还有 ${fmt.cny(x.refund_left_cny)} 没退` : "已经退完"}。` : ""}电脑上的案卷与成果不受影响。`))),
     c
       ? panel(
           "合同",
@@ -107,10 +108,10 @@ function contractBlocks(d) {
         state: { sort: "issued_at", asc: false },
         empty: "还没有结算单",
         columns: [
-          { key: "no", label: "编号", render: (s) => h("div", { class: "cell-2" }, h("b", {}, s.no), h("small", {}, s.title)) },
+          { key: "no", label: "编号", render: (s) => h("div", { class: "cell-2" }, h("b", {}, s.no), h("small", {}, s.title), s.months?.some((m) => m.estimated) ? h("small", { class: "tone-text-warn" }, "有月份没有留下当期记录，按现在的席位与套餐算：请先核对") : null) },
           { key: "issued_at", label: "出单", render: (s) => fmt.date(s.issued_at) },
-          { key: "amount_cny", label: "金额", num: true, render: (s) => fmt.cny(s.amount_cny) },
-          { key: "status", label: "状态", render: (s) => h("div", { class: "cell-2" }, stateCell(...(STATEMENT[s.status] ?? [s.status, "neutral"])), s.payment ? h("small", {}, `${s.payment.on} 到账`) : s.invoice ? h("small", {}, `发票 ${s.invoice.no}`) : null) },
+          { key: "amount_cny", label: "金额", num: true, render: (s) => fmt.cny(s.payable_cny) },
+          { key: "status", label: "状态", render: (s) => h("div", { class: "cell-2" }, stateCell(...(STATEMENT[s.status] ?? [s.status, "neutral"])), s.payment ? h("small", {}, `${s.payment.on} 到账`) : s.received_cny > 0 ? h("small", {}, `已收 ${fmt.cny(s.received_cny)}，还差 ${fmt.cny(s.owed_cny)}`) : s.invoice ? h("small", {}, `发票 ${s.invoice.no}`) : null) },
           { key: "_act", label: "", sortable: false, class: "act", render: (s) => h("span", { class: "btn-row nowrap" }, btn("Excel", (ev) => save(ev, s, "xlsx"), { size: "sm", icon: icon("download") }), btn("CSV", (ev) => save(ev, s, "csv"), { size: "sm" })) },
         ],
       }),
