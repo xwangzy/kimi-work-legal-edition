@@ -1,7 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
@@ -127,4 +127,20 @@ test("讲“答辩怎么写”的话进了答辩书要报；对仲裁庭说的�
   const hit = (t: string) => checkDeliverable("劳动仲裁答辩书", [{ heading: "一、加班费", paragraphs: [t] }]).issues.some((i) => /答辩怎么写/.test(i.fix));
   for (const t of ["公司已安排补休的时数不在其计算范围内，答辩亦不以此另作抗辩。", "答辩按剔除加班费的口径作备位计算。", "扣发3,310.34元，算术与工资台账一致。"]) assert.ok(hit(t), t);
   for (const t of ["即使认定解除违法，赔偿金也应按剔除加班费的月平均工资计算，为369,189.72元。", "答辩人的答辩意见与证据一致。"]) assert.ok(!hit(t), t);
+});
+
+test("第四轮 m07：修改轮补进去的段落换了称谓、把同一串日期又讲一遍，要报；首部身份说明、引号原话、只提一两个日期的不报", () => {
+  const ans = (...paragraphs: string[]): AmountDoc => ({ filename: "民事答辩状.docx", kind: "docx", ...blocksOfSections([{ heading: "一、答辩意见", paragraphs }]) });
+  const own = [1, 2, 3, 4].map((n) => `对被答辩人第${n}项主张的事实与理由，答辩人逐一回应如下，请求依法不予采信。`);
+  const names = (...extra: string[]) => checkMixedNames([ans(...own, ...extra)]);
+  const r = names("原告首次反映卡纸时已经超过合同约定的验收期限，其主张不能成立。", "原告未区分两类故障，减价比例没有依据，请求不应支持。");
+  assert.equal(r.length, 1);
+  assert.match(r[0]!.problem, /多数段落写“被答辩人”，这几段写“原告”/);
+  assert.deepEqual(names("被答辩人（一审原告）：嘉兴某某包装科技有限公司，住所地某某路某某号。", "起诉状写“原告多次催告，被告拒不处理”，与服务记录不符，不能采信。", "原告证据3的照片没有拍摄时间，也看不出拍的是哪一台设备。"), []);
+  assert.deepEqual(names("原告首次反映卡纸时已经超过合同约定的验收期限，其主张不能成立。"), [], "只有一段的不报");
+  const told = "3号机于2025年11月3日验收，对方首次反映卡纸为2025年11月20日，距验收17天；首次书面要求更换或减价为2026年7月15日，距验收254天，此期间双方仍有付款、付款安排和维修沟通，应当一并审查。";
+  const t = checkTwiceTold([ans(told, `关于减价请求：${told}因此减价没有依据。`)]);
+  assert.equal(t.length, 1);
+  assert.match(t[0]!.problem, /2025年11月3日、2025年11月20日、17天/);
+  assert.deepEqual(checkTwiceTold([ans(told, "3号机已于2025年11月3日验收合格，合同第5.4条约定原纸不合格造成的故障不属于质保范围；2025年11月20日的卡纸正是原纸含水率超标所致，减价请求没有事实与合同依据，应予驳回。")]), []);
 });

@@ -297,6 +297,74 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
   return out;
 }
 
+const NAME_PAIRS: readonly (readonly [string, RegExp])[] = [
+  ["被答辩人", /(?<![一二原]审|反诉|本诉)(?:原告|(?<!被)申请人)(?!(?:的)?证据\d)/],
+  ["答辩人", /(?<![一二原]审|反诉|本诉)(?:被告|被申请人)/],
+];
+
+/** 一句话去掉引号里的原话、书名号里的名称与括号里的身份说明，剩下的才是我们自己的叙述。 */
+const ownWords = (t: string): string => t.replace(/“[^”]*”|《[^》]*》|[（(][^）)]*[）)]/g, "");
+
+/**
+ * 同一份答辩状里对一方有两种叫法（V55 m07）：初稿通篇“被答辩人”，修改轮补进去的几段写成“原告”。读的人会以为是两个人。
+ * 首部的身份说明（括号里的“一审原告”）、引号里的原话、法条名称不算；少的那一种要出现在两段以上才报。
+ */
+export function checkMixedNames(docs: readonly AmountDoc[]): CrossIssue[] {
+  const out: CrossIssue[] = [];
+  for (const d of docs) {
+    if (d.kind !== "docx" || !/答辩(?:状|书)/.test(d.filename)) continue;
+    const ps = (d.paragraphs ?? []).map((p) => ({ where: p.where, text: ownWords(p.text) })).filter((p) => p.text.length >= 20);
+    for (const [name, other] of NAME_PAIRS) {
+      const own = new RegExp(name === "答辩人" ? "(?<!被)答辩人" : name);
+      const a = ps.filter((p) => own.test(p.text));
+      const b = ps.filter((p) => other.test(p.text));
+      if (a.length < 4 || b.length < 2 || b.length >= a.length) continue;
+      const word = other.exec(b[0]!.text)![0];
+      out.push({
+        key: `mixed-names|${d.filename}|${name}`,
+        filename: d.filename,
+        where: b.map((p) => p.where).slice(0, 6).join("、"),
+        text: b[0]!.text.trim().slice(0, 80),
+        problem: `同一方在这份文书里有两种叫法：多数段落写“${name}”，这几段写“${word}”。`,
+        fix: `统一写“${name}”；首部的身份说明、引用对方文书的原话不用改。`,
+        must: true,
+      });
+    }
+  }
+  return out;
+}
+
+const TIME_FACT = /\d{4}年\d{1,2}月\d{1,2}日|\d{1,4}\s*(?:天|日)(?![期常])/g;
+
+/**
+ * 同一串时间在两段里各讲一遍（V55 m07：验收、首次反映、书面函件三个日期与“17天、254天”在质量部分与请求部分整段重复）。
+ * 两段共有四个以上相同的日期、天数，且占较少一段的七成以上才报。事实陈述用过的日期在说理里提一两个是正常写法，不算。
+ */
+export function checkTwiceTold(docs: readonly AmountDoc[]): CrossIssue[] {
+  const out: CrossIssue[] = [];
+  for (const d of docs) {
+    if (d.kind !== "docx" || !PLEADING.test(d.filename)) continue;
+    const ps = (d.paragraphs ?? []).filter((p) => p.text.length >= 80).map((p) => ({ ...p, facts: new Set((p.text.match(TIME_FACT) ?? []).map((x) => x.replace(/\s+/g, ""))) }));
+    let best: { a: (typeof ps)[number]; b: (typeof ps)[number]; same: string[] } | null = null;
+    for (let i = 0; i < ps.length; i++)
+      for (let k = i + 1; k < ps.length; k++) {
+        const same = [...ps[i]!.facts].filter((x) => ps[k]!.facts.has(x));
+        if (same.length >= 4 && same.length >= 0.7 * Math.min(ps[i]!.facts.size, ps[k]!.facts.size) && same.length > (best?.same.length ?? 0)) best = { a: ps[i]!, b: ps[k]!, same };
+      }
+    if (!best) continue;
+    out.push({
+      key: `twice-told|${d.filename}`,
+      filename: d.filename,
+      where: `${best.a.where}、${best.b.where}`,
+      text: best.b.text.trim().slice(0, 80),
+      problem: `这两段把同一串时间各讲了一遍（${best.same.slice(0, 5).join("、")}）。`,
+      fix: "整理到最用得上的那一段讲一次，另一段只写结论，并指明“理由见前述第×部分”；两段里各自独有的内容都留下。",
+      must: true,
+    });
+  }
+  return out;
+}
+
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
   const docs = latestAmountDocs(deps, runId, matterId);
   const theirs = deps.db.all<{ p: string }>(`SELECT payload AS p FROM work_records WHERE matter_id = ? AND kind = 'issue.set'`, [matterId]).flatMap((r) => {
@@ -314,5 +382,5 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         )
         .map((r) => r.content)
     : [];
-  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs)];
+  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
 }
