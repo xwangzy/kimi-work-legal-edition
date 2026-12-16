@@ -186,7 +186,7 @@ test("工作准则第 10 条：系统标识不写给律师；质量说明行只�
 
 test("删除清单的说法对得上对象；数据去向说明保留根密钥的风险与缓解两句（复核 Q8-05、Q8-12）", () => {
   assert.match(read("../src/components/MatterLifecycle.tsx"), /redacted_signed_rows: "任务过程与数据去向记录里已清除内容的条目/);
-  assert.match(read("../src/pages/Connections.tsx"), /根密钥目前保存在各成员的电脑上；律所版将改为线下分片保管/);
+  assert.match(read("../src/pages/Connections.tsx"), /恢复团队事项用的私钥拆成 5 份，由本所指定的保管人分别保管，凑齐 3 份才能用；没有分发之前，它在开通本所的那台电脑上/);
 });
 
 test("执行页的成果名用本任务的名字补（取成果的接口不带任务名）", () => {

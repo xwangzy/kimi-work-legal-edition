@@ -88,7 +88,7 @@ test("导出页：没查过的写不适用、不打勾；和没发出去过的�
 test("末页那一行标识：标识日志用不了时不给去掉的选项，也不会漏传", () => {
   const p = src("pages/ExternalExport.tsx");
   assert.ok(p.includes("const withLabel = label || !view.label_optional"));
-  assert.equal(p.match(/, withLabel\)/g)?.length, 2, "预览与导出用同一个选择");
+  assert.equal(p.match(/, withLabel, noteText\)/g)?.length, 2, "预览与导出用同一个选择");
 });
 
 test("期限行：天数与颜色；算不出的写要人工确定；第二人一栏区分一致、没核对、不一致", () => {

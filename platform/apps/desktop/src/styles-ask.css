@@ -3,7 +3,7 @@
 /* ── 事项页底部的输入框：随内容滚动停在底边 ── */
 .main-wide.has-ask { display: flex; flex-direction: column; min-height: calc(100% + 48px); }
 /* 底部内边距与输入框的负边距对齐（矮窗口的 .main 内边距更小）；键盘走到的项不藏在输入框后面 */
-.main:has(> .main-wide.has-ask) { padding-bottom: 48px; scroll-padding-bottom: calc(var(--ask-dock-h) + 8px); }
+.main:has(> .main-wide.has-ask) { --main-pad-b: 48px; scroll-padding-bottom: calc(var(--ask-dock-h) + 8px); }
 .main-wide.has-ask > * { flex-shrink: 0; }
 /* 上手浮标：停在输入框上方、正文右边的空白里，不压能点的东西；抽屉开着时让位 */
 :root:has(.ask-dock) .coach { right: calc(10px + var(--scrollbar-size)); bottom: calc(var(--ask-dock-h) + 7px); }

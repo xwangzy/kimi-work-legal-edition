@@ -90,8 +90,8 @@ const closeAndPurge = async (k: { kernel: Kernel; inv: TestKernel["inv"] }, mid:
 test("纯函数：中软那一项的四种写法——已删除写明备份与访问日志的保留；由别人管理写姓名；没删成写会自动重试；律师层不讲中继、控制成员", () => {
   const del = relayCopyOf({ outcome: "deleted" });
   assert.equal(del.status, "deleted");
-  assert.match(del.note, /删除后 7 天内彻底清除；登记记录只留一条删除记录（随机事项编号、时刻、删除人与你签名的删除声明）/);
-  assert.match(del.note, /每日备份（保留最近 14 份）里的旧副本在彻底清除后随备份轮换 14 天内删除.*190 天/);
+  assert.match(del.note, /删除后 7 天内清除；登记记录只留一条删除记录（随机事项编号、时刻、删除人与你签名的删除声明）/);
+  assert.match(del.note, /每日备份（保留最近 14 份）里的旧副本再过 14 天内随备份轮换清除.*190 天/);
   assert.match(relayCopyOf({ outcome: "absent" }).note, /已留下删除记录（同事电脑上还没发出的改动不会再上传）/);
   assert.match(relayCopyOf({ outcome: "pending", error: "delete_cooldown" }).note, /接手满 7 天后中软上的加密副本才能删除，到时这台电脑会自动删除/);
   assert.deepEqual([relayCopyOf({ outcome: "absent" }).status, relayCopyOf({ outcome: "not_controller", name: "王律师" }).status, relayCopyOf({ outcome: "pending" }).status], ["deleted", "kept", "pending"]);
@@ -104,8 +104,8 @@ test("纯函数：中软那一项的四种写法——已删除写明备份与�
   assert.equal(LEGACY_TEAM_NOTICE_VERSION, "sp-2026-11-team");
   assert.doesNotMatch(JSON.stringify(AI_SUBPROCESSORS), /加密副本/);
   assert.doesNotMatch(SHARE_SYNC_SERVICE.role, /本机删除事项不会删除中软上的加密副本/);
-  assert.match(SHARE_SYNC_SERVICE.role, /负责人删除事项后 7 天内彻底清除/);
-  assert.match(dataFlowsFor("team", 2).find((f) => f.key === "zr_relay")!.text, /负责人删除事项后 7 天内彻底清除/);
+  assert.match(SHARE_SYNC_SERVICE.role, /负责人删除事项后 7 天内清除/);
+  assert.match(dataFlowsFor("team", 2).find((f) => f.key === "zr_relay")!.text, /负责人删除事项后 7 天内清除/);
 });
 
 test("负责人（控制成员）删除：先本机擦除、再删中软上的副本；回执补发为“已删除”且可验签；中继只留墓碑一行；同事停止同步、事项转只读、可删本机副本", { timeout: 300_000 }, async () => {

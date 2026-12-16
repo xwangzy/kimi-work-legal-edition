@@ -197,6 +197,9 @@ test("隔离：只有风控能设；整批校验并指明第几条；即时进�
   assert.ok(!(await x.notices(A.m.m!)).some((n) => /隔离/.test(n.title)), "只通知合伙人与风控");
   assert.equal(ok(await put(S.risk!, [{ matter_id: m1, allowed: a1 }])).changed, 0, "重放：没有变化");
   ok(await put(S.risk!, [{ matter_id: m1, allowed: [A.m.l!.uid, A.m.m!.uid] }]));
+  const all = [A.admin.uid, ...Object.values(A.m).map((m: any) => m.uid)];
+  assert.deepEqual(err(await put(S.risk!, [{ matter_id: m1, allowed: all }])), [409, "isolation_everyone"], "把全所加进去等于一个人撤销");
+  assert.deepEqual(isolationOf(await gov(), m1)!.allowed, [A.m.l!.uid, A.m.m!.uid]);
   const log = acts(A);
   assert.ok(log.includes(`isolation.set ${m1}`) && log.includes(`isolation.change ${m1}`) && log.includes(`isolation.allow ${m1}:${A.m.m!.uid}`) && log.includes(`isolation.disallow ${m1}:${A.m.p!.uid}`));
   assert.ok((await feed()).isolated_matters!.some((i) => i.tid === A.tid && i.matter_id === m1 && i.allowed.length === 2 && i.released_by === null));

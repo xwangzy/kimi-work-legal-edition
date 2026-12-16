@@ -15,7 +15,7 @@
 .stage-line { gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--bg-muted); flex-wrap: nowrap; }
 .stage-step { position: relative; border: 0; background: transparent; border-radius: var(--r-sm); height: 30px; padding: 0 var(--sp-4); font-size: var(--fs-caption); color: var(--text-secondary); white-space: nowrap; }
 .stage-step:hover:not(.on):not(:disabled) { background: transparent; color: var(--text-primary); }
-.stage-step.on { background: var(--bg-surface); color: var(--text-primary); font-weight: var(--fw-strong); box-shadow: var(--shadow-xs); border-color: transparent; }
+.stage-step.on { background: var(--bg-seg-on); color: var(--text-primary); font-weight: var(--fw-strong); box-shadow: var(--shadow-xs); border-color: transparent; }
 .stage-step:disabled { color: var(--text-secondary); }
 .stage-step:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .stage-line > :not(.stage-step) { margin-left: var(--sp-1); }
@@ -66,7 +66,7 @@
 .wb-doc-view.mat-view { display: inline-flex; gap: 2px; padding: 3px; margin: 0 0 var(--sp-3); border-radius: var(--r-md); background: var(--bg-muted); color: inherit; }
 .mat-view .wb-view-btn { height: 28px; padding: 0 var(--sp-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-secondary); font-size: var(--fs-caption); box-shadow: none; }
 .mat-view .wb-view-btn:hover { color: var(--text-primary); }
-.mat-view .wb-view-btn.active { background: var(--bg-surface); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
+.mat-view .wb-view-btn.active { background: var(--bg-seg-on); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
 .upload-zone { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0 2px; min-height: 48px; padding: var(--sp-2) var(--sp-4); margin-bottom: var(--sp-3); border-width: 1px; border-radius: var(--r-md); font-size: var(--fs-caption); line-height: 1.7; background: var(--bg-subtle); }
 .upload-zone .btn-link { font-size: inherit; }
 .mat-table th { font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-secondary); padding-top: var(--sp-2); padding-bottom: var(--sp-2); }

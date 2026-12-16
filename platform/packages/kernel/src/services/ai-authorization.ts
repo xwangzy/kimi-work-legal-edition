@@ -11,10 +11,12 @@
 
 /** AI 次处理者清单：随版本号一起告知客户；清单内容或角色变化时须换新版本号。团队共享事项与只有我的事项是同一份（第 74 批 D-323）。 */
 export const AI_SUBPROCESSORS = {
-  version: "sp-2026-12",
+  version: "sp-2026-12b",
   items: [
-    { name: "中软国际", role: "云端转发，不保存内容" },
-    { name: "月之暗面", role: "Kimi 模型推理" },
+    // 12-16 合规评审：两段服务分开写——法律网关不存正文是产品自己做到的；MaaS 平台的留存口径还没有书面确认，不能一起写成“不保存”
+    { name: "中软国际（法律网关）", role: "转发 AI 请求，不保存正文；保存账号、用量与调用记录" },
+    { name: "中软国际（MaaS 平台）", role: "向 Kimi 发起模型调用；是否留存内容、留多久，待书面确认" },
+    { name: "月之暗面", role: "Kimi 模型推理；不用于训练、不保留，待书面确认" },
     // 第 78 批（用户 12-08 指令：次处理者清单列入 KHA、天眼查、华宇元典）：只在律师逐次确认的专业数据库检索、通用办公任务里用到
     { name: "月之暗面（托管智能体 KHA）", role: "专业数据库检索与通用办公任务的托管执行环境；任务结束即删除会话与上传的文件" },
     { name: "天眼查", role: "企业工商、司法与经营风险数据；只收到律师确认的企业名称或统一社会信用代码" },
@@ -28,10 +30,12 @@ export const AI_SUBPROCESSORS = {
  * 重新确认就能继续用 AI；但它没有告知托管智能体与专业数据库——L2 以上事项发起专业数据库检索须按当前清单重新确认（externalNoticeCovered）。
  */
 export const PREVIOUS_NOTICE_VERSION = "sp-2026-11";
+/** 12-16 以前的当前清单：服务方一个不少，只是把 MaaS 平台并在“中软国际”一项里、没写留存待确认。按它记的授权继续有效；新记的按现在这份。 */
+export const MERGED_NOTICE_VERSION = "sp-2026-12";
 
 /** 专业数据库检索、通用办公（托管智能体与数据库服务方）要求的清单版本：只有当前清单告知了这些次处理者。纯函数。 */
 export function externalNoticeCovered(version: string | null | undefined): boolean {
-  return version === AI_SUBPROCESSORS.version;
+  return version === AI_SUBPROCESSORS.version || version === MERGED_NOTICE_VERSION;
 }
 
 /**
@@ -44,7 +48,7 @@ export function externalNoticeCovered(version: string | null | undefined): boole
 export const LEGACY_TEAM_NOTICE_VERSION = "sp-2026-11-team";
 
 /** 当前清单覆盖得了的已记录版本（当前版本本身，以及范围比它宽的旧版本）。 */
-const COVERED_NOTICE_VERSIONS: ReadonlySet<string> = new Set([AI_SUBPROCESSORS.version, PREVIOUS_NOTICE_VERSION, LEGACY_TEAM_NOTICE_VERSION]);
+const COVERED_NOTICE_VERSIONS: ReadonlySet<string> = new Set([AI_SUBPROCESSORS.version, MERGED_NOTICE_VERSION, PREVIOUS_NOTICE_VERSION, LEGACY_TEAM_NOTICE_VERSION]);
 
 /** 记录时的次处理者清单版本是否被当前清单覆盖（不必重新确认）。为空（未记版本）不算覆盖。纯函数。 */
 export function noticeCovered(version: string | null | undefined): boolean {
@@ -53,9 +57,9 @@ export function noticeCovered(version: string | null | undefined): boolean {
 
 /**
  * 同事之间同步的服务方（D-323）：选团队共享时就已发生（律所开通同事之间同步），不是 AI 次处理者、不受单个事项的 AI 授权约束。
- * 角色原话与开通“同事之间同步”的确认框一致（服务方打不开）；第 74 批（D-320）负责人删除团队共享事项时删除，D-330 起写“删除后 7 天内彻底清除”（中软按 7 天软删除）。
+ * 角色原话与开通“同事之间同步”的确认框一致（服务方打不开）；第 74 批（D-320）负责人删除团队共享事项时删除，D-330 起写“删除后 7 天内清除”（中软按 7 天软删除）。
  */
-export const SHARE_SYNC_SERVICE = { name: "中软国际", role: "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内彻底清除" } as const;
+export const SHARE_SYNC_SERVICE = { name: "中软国际", role: "同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内清除，备份里的旧副本再过 14 天内清除" } as const;
 
 export type CollabScopeLike = string | null | undefined;
 
@@ -86,7 +90,7 @@ export interface DataFlowEntry {
 
 /**
  * 事项的数据去向（P2-3）：只有我的事项——案卷只存这台电脑；团队共享事项——同事电脑上也有（经加密同步到事项成员的电脑）、
- * 中软作为同事之间同步的服务方保存加密副本（打不开；负责人删除事项后 7 天内彻底清除——第 74 批 D-320、D-323、D-330）。colleagues = 除本人外的在册事项成员数（不知道为 null）。纯函数。
+ * 中软作为同事之间同步的服务方保存加密副本（打不开；负责人删除事项后 7 天内清除——第 74 批 D-320、D-323、D-330）。colleagues = 除本人外的在册事项成员数（不知道为 null）。纯函数。
  */
 export function dataFlowsFor(scope: CollabScopeLike, colleagues: number | null = null, ai: { endpoint?: string | null; level?: string | null } | null = null): DataFlowEntry[] {
   const base: DataFlowEntry[] =
@@ -119,12 +123,12 @@ function aiForwardOf(ai: { endpoint?: string | null; level?: string | null } | n
       ? "用 AI 时：任务用到的内容发给律所自己的 AI（不经中软）"
       : ai.endpoint === "byok"
         ? "用 AI 时：任务用到的内容先把姓名、证件号、电话等换成代号，直接发给律所自己的 Kimi 账号（不经中软）"
-        : "用 AI 时：任务用到的内容先把姓名、证件号、电话等换成代号，经中软转发给 Kimi 模型（月之暗面）；中软不保存内容";
+        : "用 AI 时：任务用到的内容先把姓名、证件号、电话等换成代号，经中软转发给 Kimi 模型（月之暗面）；中软的转发服务不保存正文，模型平台是否留存待书面确认";
   return { key: "ai_forward", label: "AI", text, when: "on_ai_use" };
 }
 
 /** 律师本人“首次使用 AI 数据去向告知”的版本（user_ai_notice）。 */
-export const AI_NOTICE_VERSION = "notice-2026-12";
+export const AI_NOTICE_VERSION = "notice-2026-12b";
 
 /** 四项依据的记录方式（matters.basis_source）。confirmed 为第 48 批的旧值（律师确认 / 逐项记录），继续接受以兼容。 */
 export const BASIS_SOURCES = ["engagement_terms", "separate_consent", "confirmed"] as const;

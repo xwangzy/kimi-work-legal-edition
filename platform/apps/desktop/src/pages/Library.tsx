@@ -163,6 +163,7 @@ function Pending({ lib, entry, v, busy, onDecide }: { lib: LibraryView; entry: L
       {entry.type === "method" && v.content.purpose && <p>{v.content.purpose}</p>}
       <Content v={v} was={entry.current} />
       <p className="lk-meta">{lib.names[v.by] ?? "同事"} · {ago(v.at)}提交{v.note ? ` · 附言：${v.note}` : ""}</p>
+      {v.source === null && <p className="lk-warn">提交人没有写来源案件：产品没有核对过里面有没有当事人，请看仔细。</p>}
       {back ? (
         <div className="lk-back">
           <label className="field">

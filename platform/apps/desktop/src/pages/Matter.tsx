@@ -106,6 +106,8 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
       window.location.replace(`#/matter/${encodeURIComponent(matterId)}`);
     }
     const t = matterTabOf(wanted);
+    // 地址里的页签不认识（旧链接、手输）：回到材料页，不停在上一页让人以为打开的就是它
+    if (!t && wanted && wanted !== "basis") return setTabRaw("materials");
     if (!t) return;
     tabTouched.current = true;
     setTabRaw(t);

@@ -22,7 +22,7 @@ import { BASIS_KIND_LABELS, BASIS_REF_MAX, basisForChoice, type AuthRecord, type
 export { authorizationLine, basisAfterConfirm, basisForChoice, confirmNeeds, initialRecord, needsReconfirm, recordReady, type AuthChoice, type AuthRecord, type BasisKind, type BasisSource } from "../lib/authorization.ts";
 
 /** 次处理者清单读不到时（旧内核）的写法，与数据去向页口径一致。 */
-const FALLBACK_PROCESSORS: AiSubprocessors = { version: "", items: [{ name: "中软国际", role: "云端转发，不保存内容" }, { name: "月之暗面", role: "Kimi 模型推理" }] };
+const FALLBACK_PROCESSORS: AiSubprocessors = { version: "", items: [{ name: "中软国际", role: "云端转发" }, { name: "月之暗面", role: "Kimi 模型推理" }] };
 
 /**
  * 记录本案的客户授权（开始前确认、事项页“记录授权”共用）。

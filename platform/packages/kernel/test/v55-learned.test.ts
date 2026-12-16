@@ -122,7 +122,10 @@ test("措辞候选：以后都这样才生效；被本人改回两次自动暂�
 });
 
 test("要点与方法：带案情的不收；存下之后改过库的行不再出现", { timeout: 60_000 }, async () => {
-  for (const text of ["石桥重工有限公司的案子要先提管辖异议", "石桥重工的案子要先提管辖异议", "（2026）沪0105民初1234号的做法照用", "金额超过 1,200,000 元的先报合伙人"]) await assert.rejects(k.inv("learned.save_point", { text }), (e: any) => e.code === "validation", text);
+  for (const text of ["石桥重工有限公司的案子要先提管辖异议", "石桥重工的案子要先提管辖异议", "（2026）沪0105民初1234号的做法照用", "金额超过 1,200,000 元的先报合伙人"]) await assert.rejects(k.inv("learned.save_point", { text, no_source: true }), (e: any) => e.code === "validation" && e.detail?.reason !== "source_required", text);
+  // 不写来源要本人明说：来源决定以后核不核对成员、隔离与当事人
+  await assert.rejects(k.inv("learned.save_point", { text: "先核对保全期限。" }), (e: any) => e.detail?.reason === "source_required");
+  assert.equal((await k.inv("learned.save_point", { text: "先核对保全期限。", no_source: true })).item.source_state ?? "none", "none");
   const { item } = await k.inv("learned.save_point", { text: "买卖合同里对方主张质量异议的，先核对验收单有没有签字。", basis_type: "judgment", scope: { side: "被告" }, source_matter_id: M });
   assert.equal(item.status, "active");
   await assert.rejects(k.inv("learned.save_method", { title: "付款抗辩", steps: ["先看石桥重工的催款函"] }), (e: any) => e.code === "validation");

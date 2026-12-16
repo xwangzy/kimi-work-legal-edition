@@ -429,7 +429,8 @@ export function selectFor(d: LearnedDeps, userId: string, c: RunContext, confirm
     if (other && it.tier !== "format") {
       // 来源事项对本人隔离了：不用（04 §6.5 第 3 条）
       const wall = isolation(d.db, src);
-      if (wall && !wall.allowed.includes(userId)) continue;
+      // 目标事项里有名单外的人：同样不用，不给“这次用吗”的选择——不带名字的案情也是隔离要挡的（isolation.ts 第 3 条）
+      if (wall && [userId, ...target].some((u) => !wall.allowed.includes(u))) continue;
       const row = d.db.get<{ title: string; lifecycle: string }>(`SELECT title, lifecycle FROM matters WHERE matter_id = ?`, [src]);
       const gone = !row || row.lifecycle === "purged";
       if (!gone && d.namesIn(src, `${text}\n${it.body.basis ?? ""}`).length > 0) {

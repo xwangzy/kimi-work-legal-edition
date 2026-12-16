@@ -162,7 +162,7 @@ export function mergeRepeatSteps(steps: Step[], riskTotal?: number): Step[] {
   const out: Step[] = [];
   /** out 下标 → 合并前的标题与次数（只给计次的步骤）。 */
   const counted = new Map<number, { base: string; n: number }>();
-  const DRAFT = /^草稿已生成：(.*)（待复核）$/;
+  const DRAFT = /^草稿已生成：(.*)$/;
   for (const s of steps) {
     const prev = out[out.length - 1];
     // 连续生成多份草稿合成一行“生成 n 份草稿，待你复核”，名称放进说明（v9.4 U1 #12：原来 6 行逐份列出）
@@ -636,7 +636,7 @@ export function buildSteps(events: RunEvent[], skillTitles: Record<string, strin
         steps.push({ key: `${e.event_id}`, level: "detail", icon: "ok", title: "AI 分析完成", at });
         break;
       case "artifact.drafted":
-        steps.push({ key: `${e.event_id}`, icon: "ok", level: "lawyer", title: `草稿已生成：${p.kind === "a1_workspace_file" ? p.filename : ARTIFACT_LABELS[p.kind] ?? p.filename ?? "成果"}（待复核）`, at });
+        steps.push({ key: `${e.event_id}`, icon: "ok", level: "lawyer", title: `草稿已生成：${p.kind === "a1_workspace_file" ? p.filename : ARTIFACT_LABELS[p.kind] ?? p.filename ?? "成果"}`, at });
         break;
       case "agent.outcome":
         // 原因码转中文（复核 B4-B23：不直接显示英文原因码）

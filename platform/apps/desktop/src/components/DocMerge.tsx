@@ -83,9 +83,11 @@ export function DocMerge({ page, onClose, onDone }: { page: DocPage; onClose: ()
         {others && others.length > 0 && (
           <>
             <ul className="doc-facts">
-              <li>
-                只有{names}改过的 {auto} 段：会放进来，改动标成{names}的，回到稿子里逐处接受或拒绝。
-              </li>
+              {auto > 0 && (
+                <li>
+                  只有{names}改过的 {auto} 段：会放进来，改动标成{names}的，回到稿子里逐处接受或拒绝。
+                </li>
+              )}
               <li>只有我改过的段：保留我的。</li>
               {conflicts.length > 0 ? <li>同一段都改过的 {conflicts.length} 段：下面逐段选。</li> : <li>没有同一段都改过的，可以直接合并。</li>}
               {more > 0 && <li>另外还有 {more} 版没合：一次合一版，这一版合完会接着提示。</li>}

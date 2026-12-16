@@ -328,7 +328,7 @@ function exportPanel(d) {
     h(
       "div",
       { class: "stack-sm" },
-      h("p", {}, "包括：成员、电脑、设置的操作记录；每次通用办公发出和取回了哪些文件（文件名、大小、校验值）；对外版文件的标识日志。另附本所成员的个人事项数量，只有一个合计。都不含文件内容。"),
+      h("p", {}, "包括：成员、电脑、设置的操作记录；每次通用办公发出和取回了哪些文件（文件名、大小、校验值）；对外版文件的标识日志。另附本所成员的个人事项数量，只有一个合计。都不含文件内容。"), h("p", { class: "muted small" }, "不包括稿子里的修改、意见和带理由的放行：这些只在各位成员自己的电脑上，要在那台电脑的 Kimi Work 里导出审计记录。"),
       form,
       err,
       head ? note(`记录每天封存一次，最近一次 ${head.date}（共 ${fmt.int(head.seq)} 条）。成员电脑会自动保存每天的封存值；怀疑记录被改动时，导出“核对用”格式逐条核对。`) : note("记录每天封存一次；今天的记录会在明天封存。"),
@@ -610,7 +610,7 @@ function isolationPanel(d, reload) {
       fields: x ? undefined : [{ name: "matter_id", label: "事项编号", type: "text", required: true, hint: "mat_ 开头，向事项负责人要；只对团队事项有效" }],
       lead: boxes,
       validate: (f) => (!x && !MATTER_RE.test(String(f.matter_id ?? "")) ? { field: "matter_id", message: "请粘贴完整的事项编号（mat_ 开头）" } : !picked().length ? "名单至少要有 1 人，通常包括事项负责人" : null),
-      consequences: ["立刻生效：名单外的成员不能再看到和同步这个事项；", "由它整理的写法、要点和方法不能提交到团队或本所；", "要撤销，须事项负责人提出、风控确认。"],
+      consequences: ["立刻生效：名单外的成员不能再看到和同步这个事项；", ...(x ? ["往名单里加人也是立刻生效，你一个人就能做：会写明加了谁，通知全部合伙人并记进操作记录；不能把全所的人都加进来，那要走撤销；"] : []), "由它整理的写法、要点和方法不能提交到团队或本所；", "要撤销，须事项负责人提出、风控确认。"],
       confirmLabel: "保存",
       run: (f) => put([{ matter_id: x?.matter_id ?? String(f.matter_id).trim(), allowed: picked() }]),
     });

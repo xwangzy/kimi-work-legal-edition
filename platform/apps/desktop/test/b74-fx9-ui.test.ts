@@ -36,10 +36,10 @@ test("M2：律所根——只在团队 / 律所空间、持有律所根的电脑
   assert.equal(firmRootPromptDue("team", done), false, "导出过就不再弹");
   assert.equal(firmRootPromptDue("team", notHeld), false, "成员电脑没有律所根");
   assert.equal(firmRootRelevant("team", done), true, "设置 → 团队那一行导出后仍显示（已于 x 备份）");
-  assert.deepEqual(firmRootStatusLine(none), { text: "律所根未备份", tone: "warn" });
+  assert.deepEqual(firmRootStatusLine(none), { text: "恢复包还没导出", tone: "warn" });
   const ok = firmRootStatusLine(done);
   assert.equal(ok.tone, "ok");
-  assert.match(ok.text, /^律所根已于 .+ 备份$/);
+  assert.match(ok.text, /^恢复包已于 .+ 导出$/);
   assert.equal(FIRM_ROOT_LEAD, "律所根只在这台电脑上；这台电脑丢失或损坏，全所将无法续期规则、无法确认新电脑。");
   assert.equal(secondAdminHint(0), null);
   // 0.13.1（13b 问题 2）：不再笼统说“他的电脑还能续期”；各种情况见 b74-0131 用例
@@ -52,7 +52,7 @@ test("M2：律所根——只在团队 / 律所空间、持有律所根的电脑
   assert.doesNotMatch(src("components/FirmRootBackup.tsx"), /<Modal\b/, "不弹窗、不挡操作");
   assert.match(src("pages/Connections.tsx"), /<FirmRootBanner \/>/);
   assert.match(src("components/Sidebar.tsx"), /firmRootUnbacked,/);
-  assert.deepEqual(sidebarFoot({ gate: true, unresolved: 0, execOk: true, pendingJoins: 0, firmRootUnbacked: true }), { title: "律所根未备份", note: "到“设置 → 团队”导出恢复包", tone: "dot-warn", href: "/connections/team" });
+  assert.deepEqual(sidebarFoot({ gate: true, unresolved: 0, execOk: true, pendingJoins: 0, firmRootUnbacked: true }), { title: "恢复包还没导出", note: "到“设置 → 团队”导出恢复包", tone: "dot-warn", href: "/connections/team" });
   assert.equal(sidebarFoot({ gate: true, unresolved: 0, execOk: true, pendingJoins: 1, firmRootUnbacked: true }).title, "有 1 台电脑等你确认", "入组申请仍排在前面");
   const fr = src("components/FirmRootBackup.tsx");
   assert.match(fr, /稍后/);

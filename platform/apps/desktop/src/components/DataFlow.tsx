@@ -69,7 +69,7 @@ export function DataFlowCard({ runId, tokenMap, refreshKey }: { runId: string; t
       )}
       {/* 第 75 批（V49）：使用统计如实披露（内核 services/activity-outbox.ts；本批缺省开启，是否给律所管理员关闭开关待拍板） */}
       <p className="muted df-activity">
-        使用统计：任务开始、结束和成果确认、导出的时刻（只到分钟）与次数，发给平台运营，用于服务跟进与产品改进；不含任何事项、文件、对话内容。
+        使用统计（本所可以整体关闭，关闭后不发）：任务开始、结束和成果确认、导出的时刻（只到分钟）与次数，发给平台运营，用于服务跟进与产品改进；不含任何事项、文件、对话内容。
       </p>
       <button className="btn-link" onClick={() => setOpen(!open)}>{open ? "收起逐条记录" : "展开逐条记录"}</button>
       {open && records && (

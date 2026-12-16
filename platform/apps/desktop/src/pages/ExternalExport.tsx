@@ -313,14 +313,14 @@ export function ExternalExportPage({ artifactId }: { artifactId: string }) {
               <p>
                 不会带出去：内部批注{view.comments_removed > 0 ? `（${view.comments_removed} 条）` : ""}、意见、内部标记、文档属性里的内部信息。
               </p>
-              <p>会带出去：文件属性里有一条“由 AI 辅助生成”的标识。这是固定做法，不能关；清理文档属性的工具会去掉它。</p>
+              <p>会带出去：文件属性里有一条“由 AI 辅助生成”的标识。这是固定做法，不能关；清理文档属性的工具会去掉它，要不要清理请按贵所法务意见。</p>
               {view.label_optional ? (
                 <>
                   <label className="cw-check">
                     <input type="checkbox" checked={label} onChange={(e) => setLabel(e.target.checked)} />
                     末页带一行“本文件含人工智能生成内容”，对方看得到
                   </label>
-                  {!label && <p className="muted">不带的话，中软会留一条记录：导出的时间、文件大小和一段核对码，不含文件名、事项和正文。带不带请按贵所法务意见。</p>}
+                  {!label && <p className="muted">不带的话，中软会留一条记录：你的成员编号、这台电脑的编号、导出的时间、文件大小和文件的校验值，不含文件名、事项和正文。带不带请按贵所法务意见。</p>}
                 </>
               ) : (
                 <p>末页带一行“本文件含人工智能生成内容”，对方看得到。现在不能去掉。</p>

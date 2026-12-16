@@ -43,9 +43,9 @@ test("滚动条占宽：令牌缺省 0（macOS 覆盖式），Windows 10px 且�
   assert.equal(sb![2], winSize![1]);
   // 预留滚动条位置（scrollbar-gutter: stable）的容器：内边距或外边距里扣掉 --scrollbar-size
   const all = ["src/styles.css", "src/styles-settings.css", "src/styles-start.css", "src/styles-deliverables.css", "src/styles-window.css"].map(src).join("\n");
-  assert.match(all, /\.main \{ flex: 1; overflow: auto; padding: 36px calc\(48px - var\(--scrollbar-size\)\) 48px 48px;/);
+  assert.match(all, /\.main \{ --main-pad-b: 48px; flex: 1; overflow: auto; padding: 36px calc\(48px - var\(--scrollbar-size\)\) var\(--main-pad-b\) 48px;/);
   assert.match(all, /\.main\.main-home \{ padding: 0 calc\(var\(--sp-6\) - var\(--scrollbar-size\)\) 0 var\(--sp-6\);/);
-  assert.match(all, /\.main \{ padding: 24px calc\(20px - var\(--scrollbar-size\)\) 32px 20px; \}/, "窄窗口");
+  assert.match(all, /\.main \{ --main-pad-b: 32px; padding: 24px calc\(20px - var\(--scrollbar-size\)\) var\(--main-pad-b\) 20px; \}/, "窄窗口");
   assert.match(all, /\.main\.dlws-main\.is-ws \{[^}]*padding: 32px calc\(32px - var\(--scrollbar-size\)\) 24px 32px;/);
   assert.match(all, /\.modal-card > \.modal-body \{[^}]*scrollbar-gutter: stable; padding: 0 calc\(24px - var\(--scrollbar-size\)\) 0 24px;/);
   assert.match(all, /\.dl-ws \.dl-list \{[^}]*margin: 0 calc\(-1 \* var\(--sp-2\) - var\(--scrollbar-size\)\) 0 calc\(-1 \* var\(--sp-2\)\);[^}]*scrollbar-gutter: stable;/);

@@ -361,7 +361,7 @@ export function Sidebar({ route }: { route: Route }) {
                 <button key={it.key} className={`nav-item${active ? " active" : ""}`} onClick={() => nav(it.href)} title={it.label} data-tour={`nav-${it.key}`}>
                   <span className="nav-icon">{it.icon()}</span>
                   <span className="nav-label">{it.label}</span>
-                  {it.key === "deliverables" && pending > 0 && <span className="badge" aria-label={`${pending} 份待复核`}>{pending}</span>}
+                  {it.key === "deliverables" && pending > 0 && <span className="badge" aria-label={`${pending} 份等签发`}>{pending}</span>}
                   {it.key === "reminders" && unreadReminders > 0 && <span className="badge" aria-label={`${unreadReminders} 条未读提醒`}>{unreadReminders}</span>}
                 </button>
               );

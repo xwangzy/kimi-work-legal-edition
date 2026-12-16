@@ -35,6 +35,8 @@ const THEIRS = /原告|被告|对方|申请人|上诉人|第三人/;
 const STANCE = /无异议|不持异议|不予?认可|予以认可|予以确认|不予确认|有异议|提出异议|无法确认|(?:对|该|其)[^。；]{0,30}真实性[^。；]{0,6}认可/;
 const CLEAN = /(?:不持|无|没有)异议|予以认可|予以确认/;
 const DOUBT = /存有疑点|存在疑点|真实性存疑/;
+/** 只有在质疑真实性时才用得上的那一条：真实性已经写了无异议，又在证明目的里引它，前后相反。 */
+const DOUBT_ELSEWHERE = /存有疑点的(?:视听资料|电子数据)/;
 /** 替对方说话：对方的函件可能是它第一次书面提异议，正文却写“不能认定为首次异议”“此前早已多次提出”。 */
 const FOR_THEM = /(?:不能|不宜|不应|不得|并非|不是)[^。；，]{0,10}首次[^。；，]{0,8}异议|此前[^。；]{0,12}(?:已经?|早已)[^。；]{0,10}(?:多次)?(?:报修|提出[^。；]{0,4}异议|反映)/;
 
@@ -120,11 +122,11 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
     for (const g of groups) {
       const truth = g.text.split("\n").find((t) => /^真实性/.test(t));
       if (truth && !STANCE.test(truth)) noStance.push(g);
-      if (truth && CLEAN.test(truth) && DOUBT.test(truth))
+      if (truth && CLEAN.test(truth) && (DOUBT.test(truth) || DOUBT_ELSEWHERE.test(g.text)))
         hint(
           "xexam-both",
           g,
-          `“${name(g.head)}”的真实性一段，先说不持异议，又说存有疑点、不能单独作为根据，两句相反。我方自己也提交同类记录的，后一句还会被对方拿来用在我方证据上。`,
+          `“${name(g.head)}”先说对真实性不持异议，又说存有疑点、不能单独作为根据，两句相反。我方自己也提交同类记录的，后一句还会被对方拿来用在我方证据上。`,
           "二选一：我方留存的记录能印证这些对话的，写“对话内容的真实性无异议，但截图不完整”，删去“存有疑点”与相应条文，把火力放在漏掉的几条上；确有具体疑点的，写明是哪一条、疑在哪里，真实性不予认可。",
         );
       const forThem = NOTICE.test(g.head) ? g.text.split(/(?<=[。；，])/).find((t) => FOR_THEM.test(t)) : undefined;
@@ -543,6 +545,42 @@ export function checkSelfLimit(docs: readonly AmountDoc[], theirEvidence: readon
   });
 }
 
+const CLAIMED = /(?:答辩人|被告|原告|申请人|被申请人|我方|上诉人|被上诉人)[^，。；]{0,6}(?<!未|没有|不)(?:已|现|一并|另行|当庭)?提交(?:了|的)?([^，。；]{4,60}?)(?=证明|予以证明|为证|，|。|；|$)/;
+const CATALOG = /证据(?:目录|清单)/;
+
+/**
+ * 正文说我方“提交了某某”，同一次出的证据目录里却没有（V55 m25：公司手里没有考核材料，正文写“答辩人提交……考核结果”）。
+ * 只看并列列举的短名称，逐项拿开头两个字到目录全文里找；目录没有一起出的不查。
+ */
+export function checkClaimedEvidence(docs: readonly AmountDoc[]): CrossIssue[] {
+  const cats = docs.filter((d) => d.kind === "xlsx" && CATALOG.test(d.filename));
+  if (cats.length === 0) return [];
+  const listed = cats.map((d) => JSON.stringify(d.rows ?? [])).join("\n");
+  return docs.flatMap((d) => {
+    const ours = /仲裁答辩|答辩/.test(d.filename) ? /^(?:答辩人|被告|被申请人|我方|被上诉人)/ : /起诉|仲裁申请/.test(d.filename) ? /^(?:原告|申请人|我方|上诉人)/ : null;
+    if (d.kind !== "docx" || !ours) return [];
+    for (const p of d.paragraphs ?? []) {
+      const m = CLAIMED.exec(p.text);
+      if (!m || !ours.test(m[0])) continue;
+      const items = m[1]!.split(/以及|[、和及与]/).map((x) => x.replace(/^(?:了|相关|有关|上述|该)/, "").trim());
+      if (items.length < 2) continue;
+      const missing = items.filter((x) => /^[\u4e00-\u9fa5]{2,12}$/.test(x) && !listed.includes(x.slice(0, 2)));
+      if (missing.length === 0) continue;
+      return [{
+        key: `claimed-evidence|${d.filename}`,
+        filename: d.filename,
+        where: p.where,
+        text: m[0].slice(0, 80),
+        problem: `正文写我方提交了“${missing.join("”“")}”，同一次出的证据目录里找不到。对方和裁判者会按目录逐份要，拿不出来就是失信。`,
+        fix: "材料里有这份文件的，在证据目录里单列一项并注明编号；没有的，正文删去这一项，改从已有的材料说起（例如工资明细记载的数），并在核对清单里写明还缺什么、向谁要。",
+        must: true,
+        judge: true,
+      }];
+    }
+    return [];
+  });
+}
+
 const NAME_PAIRS: readonly (readonly [string, RegExp])[] = [
   ["被答辩人", /(?<![一二原]审|反诉|本诉)(?:原告|(?<!被)申请人)(?!(?:的)?证据\d)/],
   ["答辩人", /(?<![一二原]审|反诉|本诉)(?:被告|被申请人)/],
@@ -752,5 +790,5 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
       )
     : [];
   const excerpts = own.filter((m) => /摘录/.test(m.filename) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
-  return [...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
+  return [...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
 }

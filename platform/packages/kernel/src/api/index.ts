@@ -3496,7 +3496,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
       requireMatterWriter(db, art.matter_id, id);
       if (!isTeamMatter(db, art.matter_id)) throw validation("只有团队共享事项能改交给同事复核", { reason: "not_team" });
-      if (art.status !== "pending_review") throw new DomainError("conflict", "这份成果现在不是待复核：不能改交给别人", 409);
+      if (art.status !== "pending_review") throw new DomainError("conflict", "这份成果现在不在等签发：不能改交给别人", 409);
       const flow = deriveReviewFlow(chainDeps(id), art);
       if (flow.submitted_by !== id.userId && !issuerNow(art.matter_id, id)) throw forbidden("只有提交复核的人、负责人或可签发的同事能改交给别人");
       const assignee = reviewAssignee(art.matter_id, p?.assignee, id);
@@ -3512,7 +3512,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const art = requireArtifact(db, String(p?.artifact_version_id ?? ""), id);
       requireMatterWriter(db, art.matter_id, id);
       if (!isTeamMatter(db, art.matter_id)) throw validation("只有团队共享事项能撤回复核", { reason: "not_team" });
-      if (art.status !== "pending_review") throw new DomainError("conflict", "这份成果现在不是待复核：没有可撤回的提交", 409);
+      if (art.status !== "pending_review") throw new DomainError("conflict", "这份成果现在不在等签发：没有可撤回的提交", 409);
       const flow = deriveReviewFlow(chainDeps(id), art);
       if (flow.submitted_by !== id.userId && !issuerNow(art.matter_id, id)) throw forbidden("只有提交复核的人、负责人或可签发的同事能撤回");
       db.tx(() => {

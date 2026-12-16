@@ -81,7 +81,7 @@ export function receiptTitle(localCopy: boolean, title: string | null | undefine
  * 能不能恢复（一句）。ownerDeleted（同事删本机副本、负责人已删除这个事项）时不再说“负责人那边的事项照旧”（第 74 批修复 FX5，A·P2-5）。
  */
 export function receiptRestoreText(localCopy: boolean, ownerDeleted = false): string {
-  if (localCopy && ownerDeleted) return "这台电脑上删除的内容无法恢复；负责人已删除这个事项，中软上的加密副本也已删除（7 天内彻底清除）。";
+  if (localCopy && ownerDeleted) return "这台电脑上删除的内容无法恢复；负责人已删除这个事项，中软上的加密副本也已删除（7 天内清除，备份里的旧副本再过 14 天内清除）。";
   return localCopy
     ? "这台电脑上删除的内容无法恢复；负责人那边的事项照旧，需要时请负责人重新把你加进来。"
     : "这台电脑上删除的内容无法恢复；其余副本按上表各自的时间删除。";
@@ -125,11 +125,11 @@ export function receiptPlain(text: string): string {
 }
 
 /**
- * 第 74 批修复 FX5（真实端到端验收 A·P3-6）：中软上的加密副本已删除时，正文表下补一句“7 天内彻底清除”（原来只在展开的删除清单里）。
+ * 第 74 批修复 FX5（真实端到端验收 A·P3-6）：中软上的加密副本已删除时，正文表下补一句“7 天内清除”（原来只在展开的删除清单里）。
  * 没有这一项或没删成时为空串。纯函数。
  */
 export function receiptRelayNote(copies: readonly ReceiptCopy[]): string {
-  return copies.some((c) => /^中软共享中继/.test(c.where) && c.status === "deleted") ? "中软上的加密副本已删除，7 天内彻底清除。" : "";
+  return copies.some((c) => /^中软共享中继/.test(c.where) && c.status === "deleted") ? "中软上的加密副本已删除，7 天内清除，备份里的旧副本再过 14 天内清除。" : "";
 }
 
 /** 正文里的回执编号只写前 8 位（去掉 drc_ 前缀）；完整编号在“删除清单”与保存的删除证明里（11d）。纯函数。 */

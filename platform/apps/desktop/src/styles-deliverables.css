@@ -35,7 +35,7 @@
 .dl-flow-seg { display: inline-flex; align-items: center; }
 .dl-page .dl-flow-step { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; min-width: 0; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; box-shadow: none; color: var(--text-secondary); font-size: var(--fs-caption); white-space: nowrap; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
 .dl-page .dl-flow-step:hover { background: transparent; color: var(--text-primary); }
-.dl-page .dl-flow-step.on, .dl-page .dl-flow-step.on:hover { background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-xs); }
+.dl-page .dl-flow-step.on, .dl-page .dl-flow-step.on:hover { background: var(--bg-seg-on); color: var(--text-primary); box-shadow: var(--shadow-xs); }
 .dl-page .dl-flow-step:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .dl-page .dl-flow-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-caption); font-weight: var(--fw-regular); color: inherit; white-space: nowrap; }
 .dl-page .dl-flow-step.on .dl-flow-label { font-weight: var(--fw-medium); }

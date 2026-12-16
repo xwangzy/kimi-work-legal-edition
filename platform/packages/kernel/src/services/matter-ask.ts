@@ -46,6 +46,10 @@ const name = (f: string): string => f.replace(/\.[A-Za-z0-9]{1,8}$/, "");
 const dueLine = (r: BoardRow): string => `${r.name}：${r.due ?? "日期未定"}${r.basis ? `（${r.basis}）` : ""}`;
 
 /** 律师正在看的那一项。编号不是本事项的一律当没有，明确拒绝。 */
+/** 小标签按类分开数：和页面顶上“对方主张 11 项”对得上。 */
+const ISSUE_COUNT: readonly (readonly [string, string])[] = [["court", "项法庭焦点"], ["opponent", "项对方主张"], ["ours", "项我方论点"], ["procedural", "项程序性事项"]];
+const askIssuesLabel = (all: readonly { type: string }[]): string => ISSUE_COUNT.flatMap(([t, w]) => ((n) => (n > 0 ? [`${n} ${w}`] : []))(all.filter((i) => i.type === t).length)).join("、");
+
 export function viewingOf(d: MatterAskDeps, matterId: string, v: unknown, id: Identity): Viewing | null {
   if (v === undefined || v === null) return null;
   const { kind, id: raw } = v as { kind?: unknown; id?: unknown };
@@ -76,7 +80,7 @@ export function viewingOf(d: MatterAskDeps, matterId: string, v: unknown, id: Id
       const xs = all.filter((i) => i.type === t);
       return xs.length > 0 ? [`${h}：`, ...xs.slice(0, 30).map(issueLine)] : [];
     });
-    return { kind, id: null, label: `${all.length} 项争点`, text: `律师正在看本事项的争点：\n${lines.join("\n")}`.slice(0, 6000) };
+    return { kind, id: null, label: askIssuesLabel(all), text: `律师正在看本事项的争点：\n${lines.join("\n")}`.slice(0, 6000) };
   }
   // 还等本人独立填一遍的：日期不能从这里漏出去，否则那次核对就不独立了
   const rows = d.deadlines(matterId, id).filter((r) => !r.blind);

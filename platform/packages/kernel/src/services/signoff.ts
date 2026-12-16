@@ -141,7 +141,10 @@ export function findingsOf(deps: SignoffDeps, art: ArtRow, doc: Doc = docOf(deps
 }
 
 const isDocx = (art: ArtRow): boolean => /\.docx$/i.test(art.filename);
-const plural = (b: Blocker["items"], n = 20): Blocker["items"] => b.slice(0, n);
+/** 一处修改说成一句：删了什么、加了什么，各取前 16 个字。签发页靠它分清同一段里的几处。 */
+const brief = (t: string): string => ((x) => (x.length > 16 ? `${x.slice(0, 16).join("")}…` : x.join("")))([...t.replace(/\s+/g, " ").trim()]);
+export const changeBrief = (c: { before: string; after: string }): string => (c.before && c.after ? `“${brief(c.before)}”改成“${brief(c.after)}”` : c.after ? `加上“${brief(c.after)}”` : c.before ? `删掉“${brief(c.before)}”` : "格式");
+const plural = (b: Blocker["items"], n = 200): Blocker["items"] => b.slice(0, n);
 
 export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): SignoffView {
   const docType = docTypeOf(art.filename);
@@ -169,7 +172,7 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
   // 本人改的（含按审查卡片逐张决定过的）不用再逐处点：保存成新的一版时并入正文
   const own = pend.filter((c) => originOfAuthor(c.change.author, authors, userId) === "self");
   const others = pend.filter((c) => !own.includes(c));
-  add("pending_changes", `还有 ${others.length} 处修改没有处理`, others.map((c) => ({ title: `${{ ai: "AI ", member: "同事", self: "本人", external: "外部" }[originOfAuthor(c.change.author, authors, userId)]}的修改`, block: c.block, block_no: c.block ? (keyNo.get(c.block) ?? null) : null, issue_id: null })));
+  add("pending_changes", `还有 ${others.length} 处修改没有处理`, others.map((c) => ({ title: `${{ ai: "AI 的", member: "同事的", self: "本人的", external: "外部的" }[originOfAuthor(c.change.author, authors, userId)]}修改：${changeBrief(c.change)}`, block: c.block, block_no: c.block ? (keyNo.get(c.block) ?? null) : null, issue_id: null })));
   const vs = lineageVersions(deps, art);
   const forks = concurrentVersions(vs);
   if (forks.length > 0 && (vs.at(-1)?.artifact_version_id === art.artifact_version_id || forks.some((v) => v.artifact_version_id === art.artifact_version_id)))

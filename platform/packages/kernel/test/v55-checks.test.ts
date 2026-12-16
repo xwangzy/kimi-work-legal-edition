@@ -123,6 +123,7 @@ test("导出检查：代号、当事人与地位、占位；非诉文书写不�
   assert.equal(externalFilename("民事答辩状（修订稿·内部版）.docx", "2026-12-18"), "民事答辩状-20261218.docx");
   assert.equal(externalFilename("采购合同-草稿.docx", "2026-12-18"), "采购合同-20261218.docx");
   assert.deepEqual(["民事答辩状.docx", "仲裁答辩书.docx", "提交前核对清单-答辩状.xlsx", "代理词.docx", "采购合同.docx"].map(docTypeOf), ["answer", "answer", "other", "statement", "other"]);
+  assert.deepEqual(["民事答辩状及证据清单.docx", "答辩状（附证据清单）.docx", "民事起诉状、证据目录.docx", "证据清单-答辩状.docx", "反诉答辩状.docx"].map(docTypeOf), ["answer", "answer", "complaint", "other", "answer"]);
   assert.deepEqual(["答辩意见书.docx", "代理意见书.docx", "质证意见书.docx", "合同审查意见书.docx", "法律意见书.docx"].map(docTypeOf), ["answer", "statement", "cross_exam", "other", "other"]);
 });
 

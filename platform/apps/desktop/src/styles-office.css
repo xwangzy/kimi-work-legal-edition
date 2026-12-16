@@ -3,7 +3,7 @@
 .office-modes { display: inline-flex; gap: var(--sp-1); margin-top: var(--sp-4); padding: 3px; border-radius: var(--r-full); background: var(--bg-muted); }
 .office-mode { border: 0; background: transparent; border-radius: var(--r-full); padding: 5px var(--sp-4); font-size: var(--fs-body); color: var(--text-label); cursor: pointer; }
 .office-mode:hover { color: var(--text-primary); }
-.office-mode.on { background: var(--bg-surface); color: var(--text-strong); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
+.office-mode.on { background: var(--bg-seg-on); color: var(--text-strong); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
 .office-mode:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .office-composer textarea { min-height: 72px; }

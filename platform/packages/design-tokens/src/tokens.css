@@ -88,6 +88,10 @@
   --bg-elevated: var(--p-white);
   --bg-subtle: var(--p-gray-75);
   --bg-muted: var(--p-gray-100);
+  /* 分段控件里选中的那一段：浅色与面板同色，深色要比托底亮一档才看得出 */
+  --bg-seg-on: var(--bg-surface);
+  /* 主区底边内边距：贴底的操作条按它贴到窗口底；窄窗与紧凑密度下由 .main 改小 */
+  --main-pad-b: 48px;
   --bg-hover: var(--p-gray-150);
   --bg-hover-soft: var(--p-gray-25);
   --bg-active: var(--p-gray-200);
@@ -332,6 +336,7 @@
   --bg-elevated: #2b2927;
   --bg-subtle: #1e1d1c;
   --bg-muted: #252321;
+  --bg-seg-on: #3a3733;
   --bg-hover: #2c2a28;
   --bg-hover-soft: #242220;
   --bg-active: #36332f;

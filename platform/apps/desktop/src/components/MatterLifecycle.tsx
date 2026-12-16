@@ -188,7 +188,7 @@ export function MatterLifecyclePanel({ matter, onChanged, deletedTitle = null }:
         <div className="card lifecycle-card lifecycle-danger">
           <h3>删除本事项数据</h3>
           {!archived && <div className="banner banner-orange">删除前建议先“导出结案归档”，按律所档案制度保存。</div>}
-          <p>会删除这个事项在本机的全部内容（材料副本、代号对照、审查意见、事实、成果正文，以及记录里的文件名、任务目标与检索原文），删除后在这台电脑上无法恢复{matter.collab_scope === "team" ? "；中软上的加密副本 7 天内彻底清除" : ""}。</p>
+          <p>会删除这个事项在本机的全部内容（材料副本、代号对照、审查意见、事实、成果正文，以及记录里的文件名、任务目标与检索原文），删除后在这台电脑上无法恢复{matter.collab_scope === "team" ? "；中软上的加密副本 7 天内清除，备份里的旧副本再过 14 天内清除" : ""}。</p>
           <p className="muted">
             不会删除：挂载的原件（在你自己的文件夹里）。操作记录只保留“何时做过什么”（时间、去向、字数），不再含内容。
             已发给模型或检索服务的内容（均为代号化后的文字）无法撤回；团队事项在其他成员电脑上的副本须等对方上线后处理，删除证明会如实写明。

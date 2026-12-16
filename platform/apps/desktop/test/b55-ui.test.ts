@@ -151,11 +151,11 @@ test("入口还在：方法库页挂本所范本；开始面板任何时候都�
 
 test("签发页进度：草稿 → 待复核 → 已签发；退回单列；已签发是终点；未知状态全部未到", () => {
   const st = (s: string) => reviewSteps(s).map((x) => `${x.label}:${x.state}`);
-  assert.deepEqual(st("draft"), ["草稿:now", "待复核:todo", "已签发:todo"]);
-  assert.deepEqual(st("pending_review"), ["草稿:done", "待复核:now", "已签发:todo"]);
-  assert.deepEqual(st("approved"), ["草稿:done", "待复核:done", "已签发:done"]);
+  assert.deepEqual(st("draft"), ["草稿:now", "等签发:todo", "已签发:todo"]);
+  assert.deepEqual(st("pending_review"), ["草稿:done", "等签发:now", "已签发:todo"]);
+  assert.deepEqual(st("approved"), ["草稿:done", "等签发:done", "已签发:done"]);
   assert.deepEqual(st("rejected"), ["草稿:done", "已退回:now", "已签发:todo"]);
-  assert.deepEqual(st("superseded"), ["草稿:todo", "待复核:todo", "已签发:todo"]);
+  assert.deepEqual(st("superseded"), ["草稿:todo", "等签发:todo", "已签发:todo"]);
 });
 
 test("第二轮入口还在：事项列表是列表行；概览的最近 AI 记录分三段；材料工具栏并成一行；设置页签带限宽类名", () => {

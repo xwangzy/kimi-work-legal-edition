@@ -74,6 +74,6 @@ export function residencyPoint(space: ResidencySpace, where: "notice" | "page", 
 /** 数据去向页首第三条“中软留下什么”：团队空间里中软还保存团队共享事项的加密副本，“不保存内容”只说 AI 请求。纯函数。 */
 export function relayPoint(space: ResidencySpace): { title: string; body: string } {
   return space === "personal"
-    ? { title: "中转不留内容", body: "中软只转发，不保存内容；只记录账号与用量。" }
-    : { title: "AI 请求中转不留内容", body: "中软转发 AI 请求时不保存内容，只记录账号与用量。" };
+    ? { title: "中转不留正文", body: "中软的转发服务只转发，不保存正文，只记录账号与用量。后面的模型平台是否留存、在哪里处理，还在取得书面确认。" }
+    : { title: "AI 请求：中转不留正文", body: "中软的转发服务转发 AI 请求时不保存正文，只记录账号与用量。后面的模型平台是否留存、在哪里处理，还在取得书面确认。" };
 }

@@ -967,7 +967,7 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
 
   const title = page.filename.replace(/\.docx$/i, "");
   const signedNow = ["approved", "issued"].includes(page.status);
-  const state = [`第 ${page.version} 版`, lengthText(page.length, { short: true }), page.status === "approved" ? "已签发" : page.status === "issued" ? "已发出" : page.status === "pending_review" ? "待复核" : "草稿", !page.can_write ? null : saving === "wait" || saving === "saving" ? "保存中" : saving === "bad" ? "有一段没存上" : page.dirty ? "已保存，还没成为新版本" : "已保存", syncText({ team: page.team, held: page.held, blocked: !!relay?.blocked, pending: relay?.pending_upload ?? 0, at: relay?.push_last_ok_at ?? null })].filter(Boolean).join(" · ");
+  const state = [`第 ${page.version} 版`, lengthText(page.length, { short: true }), page.status === "approved" ? "已签发" : page.status === "issued" ? "已发出" : page.status === "pending_review" ? "等签发" : "草稿", !page.can_write ? null : saving === "wait" || saving === "saving" ? "保存中" : saving === "bad" ? "有一段没存上" : page.dirty ? "已保存，还没成为新版本" : "已保存", syncText({ team: page.team, held: page.held, blocked: !!relay?.blocked, pending: relay?.pending_upload ?? 0, at: relay?.push_last_ok_at ?? null })].filter(Boolean).join(" · ");
   const newest = page.versions.find((v) => v.artifact_version_id === page.latest_artifact_version_id);
   const old = !page.editable && newest && newest.artifact_version_id !== page.artifact_version_id;
   const nameOf = (u: string): string => (u === page.me ? "我" : (page.names[u] ?? "同事"));

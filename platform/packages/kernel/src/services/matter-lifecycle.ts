@@ -157,10 +157,10 @@ export interface DeletionReceipt {
 export const RELAY_COPY_WHERE = "中软共享中继（同步段与块的密文）";
 /**
  * 中软“已删除”的时限与不包括的两处（如实写进回执；运维手册 5.4 同口径）。第 74 批（D-330 第 3 条）：中软按 7 天软删除——
- * 删除即停止同步、谁都取不到，同步段与材料块删除后 7 天内彻底清除（期间只有中软运营能按律所要求撤销）。
+ * 删除即停止同步、谁都取不到，同步段与材料块删除后 7 天内清除（期间只有中软运营能按律所要求撤销）。
  */
-export const RELAY_DELETE_WINDOW = "删除后 7 天内彻底清除";
-const RELAY_DELETE_LIMITS = "中软的每日备份（保留最近 14 份）里的旧副本在彻底清除后随备份轮换 14 天内删除；中软访问日志里的随机事项编号保留 190 天";
+export const RELAY_DELETE_WINDOW = "删除后 7 天内清除";
+const RELAY_DELETE_LIMITS = "中软的每日备份（保留最近 14 份）里的旧副本再过 14 天内随备份轮换清除；中软访问日志里的随机事项编号保留 190 天";
 
 /**
  * 删除团队共享事项时中软上的副本怎么处理（matters.purge 按本机所知的中继控制成员给出）：
@@ -179,7 +179,7 @@ export function relayCopyOf(r: { outcome: "deleted"; already?: boolean } | { out
         note: `中软上本事项的同步段与材料块已删除，${RELAY_DELETE_WINDOW}；登记记录只留一条删除记录（随机事项编号、时刻、删除人与你签名的删除声明）；同事的电脑随之停止同步这个事项。${RELAY_DELETE_LIMITS}`,
       };
     case "absent":
-      return { where, status: "deleted", note: "中软上没有登记过本事项的内容，已留下删除记录（同事电脑上还没发出的改动不会再上传）；上传到一半、没有登记的密文块 7 天内彻底清除" };
+      return { where, status: "deleted", note: "中软上没有登记过本事项的内容，已留下删除记录（同事电脑上还没发出的改动不会再上传）；上传到一半、没有登记的密文块 7 天内清除" };
     case "not_controller":
       return {
         where,

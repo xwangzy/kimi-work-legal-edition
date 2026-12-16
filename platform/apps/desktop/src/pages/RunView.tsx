@@ -1201,7 +1201,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
               <>
               {/* 完成但草稿还没复核时，胶囊写下一步（v9.4 U1 §1.4：原来一律“已完成”，下面却是 6 份待复核） */}
               {status === "succeeded" && unreviewed > 0 ? (
-                <span className="pill pill-orange" title="任务已完成；成果都是草稿，等你复核">{unreviewed} 份待复核</span>
+                <span className="pill pill-orange" title="任务已完成；成果都是草稿，等你复核">{unreviewed} 份草稿待看</span>
               ) : (
                 // 运行中“执行中”与“AI 处理中”意思重复（V18 A1 #5）：有说明当前在做什么的徽标时只留徽标
                 (terminal || status.startsWith("waiting") || badges.length === 0) && <span className={`pill ${terminal ? (status === "succeeded" ? "pill-green" : "pill-gray") : status.startsWith("waiting") ? "pill-orange" : "pill-blue"}`}>{foreign && status.startsWith("waiting") ? `等${run?.on_my_other_device ? "你在另一台电脑上" : (typeof run?.by_name === "string" && run.by_name ? run.by_name : "同事")}确认` : RUN_STATUS_LABELS[status] ?? status}</span>

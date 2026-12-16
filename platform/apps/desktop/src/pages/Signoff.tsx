@@ -28,6 +28,8 @@ const jump = (id: string): void => {
 export function SignoffPage({ artifactId }: { artifactId: string }) {
   const [view, setView] = useState<SignoffView | null>(null);
   const [data, setData] = useState<any>(null);
+  /** 哪几项点过“还有几处”，全部列出 */
+  const [allOf, setAllOf] = useState<ReadonlySet<string>>(new Set());
   const [findings, setFindings] = useState<CheckFinding[]>([]);
   const [tokenMap, setTokenMap] = useState<Map<string, string | null>>(new Map());
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -543,7 +545,7 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
                         </p>
                         {each && b.items.length > 1 && (
                           <div className="cw-evidence">
-                            {b.items.slice(0, 8).map((x, j) => (
+                            {b.items.slice(0, allOf.has(b.code) ? undefined : 8).map((x, j) => (
                               <p key={j}>
                                 {x.title}
                                 {x.block_no ? `（第 ${x.block_no} 段）` : ""}
@@ -552,7 +554,14 @@ export function SignoffPage({ artifactId }: { artifactId: string }) {
                                 </button>
                               </p>
                             ))}
-                            {b.count > Math.min(8, b.items.length) && <p className="muted">还有 {b.count - Math.min(8, b.items.length)} 处。</p>}
+                            {!allOf.has(b.code) && b.items.length > 8 && (
+                              <p>
+                                <button type="button" className="btn-link" onClick={() => setAllOf(new Set([...allOf, b.code]))}>
+                                  还有 {b.count - 8} 处 ▾
+                                </button>
+                              </p>
+                            )}
+                            {(allOf.has(b.code) || b.items.length <= 8) && b.count > b.items.length && <p className="muted">还有 {b.count - b.items.length} 处，到稿子里看。</p>}
                           </div>
                         )}
                       </div>

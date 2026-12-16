@@ -88,7 +88,7 @@ test("客户授权逐案留痕（D-216）：依据类型 + 出处才可记录；
 
 test("成果页：复核流程条（草稿 → 待复核 → 已签发，退回只在有时出现）；缺省停在最该处理的一段", async () => {
   const { defaultFilter, visibleStages, REVIEW_STAGES } = await import("../src/lib/deliverables.ts");
-  assert.deepEqual(REVIEW_STAGES.map((s) => s.label), ["草稿", "待复核", "已签发", "已退回"]);
+  assert.deepEqual(REVIEW_STAGES.map((s) => s.label), ["草稿", "等签发", "已签发", "已退回"]);
   assert.deepEqual(visibleStages({ rejected: 0 }).map((s) => s.key), ["draft", "pending_review", "approved"]);
   assert.deepEqual(visibleStages({ rejected: 2 }).map((s) => s.key), ["draft", "pending_review", "approved", "rejected"]);
   assert.equal(defaultFilter({ pending_review: 1, draft: 5, rejected: 1 }), "pending_review", "只差签发的最急");

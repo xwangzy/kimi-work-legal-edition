@@ -121,6 +121,8 @@ export interface LibraryVersion {
   content: { text?: string; basis?: string | null; basis_type?: BasisType } & Partial<MethodBody>;
   scope: Scope;
   note: string | null;
+  /** 来源事项编号；null = 提交人说不来自任何在办案件 */
+  source?: string | null;
   by: string;
   at: string;
   status: "pending" | "approved" | "rejected" | "expired";
@@ -156,7 +158,7 @@ export const learnedApi = {
   pauseStyles: (paused: boolean) => invoke<{ changed: number }>("learned.pause_styles", { paused }),
   keepStyle: (item_id: string, onlyHere: boolean) => invoke<{ kept: "matter" | "always"; item?: LearnedItem }>("learned.keep_style", { item_id, ...(onlyHere ? { only_here: true } : {}) }),
   setStyleScope: (item_id: string, scope: Scope) => invoke<{ kept: "always" }>("learned.keep_style", { item_id, scope }),
-  savePoint: (p: { item_id?: string; text: string; basis: string; basis_type: BasisType; scope: Scope; source_matter_id?: string | null }) => invoke<{ item: PointItem }>("learned.save_point", p),
+  savePoint: (p: { item_id?: string; text: string; basis: string; basis_type: BasisType; scope: Scope; source_matter_id?: string | null; no_source?: boolean }) => invoke<{ item: PointItem }>("learned.save_point", p),
   draftPoint: (matter_id: string, text: string) => invoke<{ text: string; rewritten: boolean; scope: Scope; problem: string | null }>("learned.draft_point", { matter_id, text }),
   draftMethod: (run_id: string) => invoke<MethodDraft>("learned.draft_method", { run_id }),
   saveMethod: (p: MethodBody & { item_id?: string; scope: Scope; from_run_id?: string | null; source_matter_id?: string | null }) => invoke<{ item: MethodItem }>("learned.save_method", { ...p }),

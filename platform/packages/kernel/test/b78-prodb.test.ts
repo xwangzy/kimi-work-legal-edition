@@ -163,7 +163,8 @@ test("次处理者清单 sp-2026-12：旧清单 sp-2026-11 仍覆盖模型推理
   assert.equal(noticeCovered("sp-2026-12"), true);
   assert.equal(externalNoticeCovered("sp-2026-11"), false);
   assert.equal(externalNoticeCovered("sp-2026-11-team"), false);
-  assert.equal(externalNoticeCovered("sp-2026-12"), true);
+  assert.equal(externalNoticeCovered("sp-2026-12"), true, "只是把 MaaS 并在一项里，服务方一个不少");
+  assert.equal(noticeCovered("sp-2026-12b") && externalNoticeCovered("sp-2026-12b"), true);
 });
 
 test("开始前确认的可选说明：依据齐、L2 及以上、清单旧、有可用数据库才给；L3b/L4、新清单、没有数据库都不给", async () => {

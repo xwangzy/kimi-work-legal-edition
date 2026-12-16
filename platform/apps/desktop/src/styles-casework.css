@@ -71,7 +71,7 @@
 .cw input.cw-teller { width: 120px; padding: 2px 8px; margin: 0 var(--sp-1); font-size: var(--fs-caption); }
 .cw-group { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: var(--r-sm); }
 /* 主区底边有 48px 内边距：贴到窗口底，不让后面的内容从下面露出来 */
-.cw-foot { position: sticky; bottom: -48px; z-index: 2; display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-5); padding: var(--sp-3) 0; background: var(--bg-main); border-top: 1px solid var(--border-subtle); }
+.cw-foot { position: sticky; bottom: calc(-1 * var(--main-pad-b)); z-index: 2; display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-5); padding: var(--sp-3) 0; background: var(--bg-main); border-top: 1px solid var(--border-subtle); }
 .cw-foot .review-ack { margin: 0; align-items: center; }
 .cw-foot > .banner { flex: 1 1 100%; margin: 0; }
 .cw-foot .spacer, .cw-cmp-bar .spacer, .modal-actions .spacer { flex: 1 1 auto; }

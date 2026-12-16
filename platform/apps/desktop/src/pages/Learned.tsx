@@ -201,7 +201,7 @@ export function LearnedPage({ sub }: { sub?: string }) {
       <div className="main-wide lk-page">
         <h1 className="page-title">方法</h1>
         <KnowledgeTabs at="learned" />
-        <p className="lk-lead">你在稿子里亲手改的写法会记在这里，下次写的时候带上。接受 AI 的修改、从 Word 导回和贴进来的文字不算。只有你自己看得到，存在这台电脑上。</p>
+        <p className="lk-lead">你在稿子里亲手改的写法会记在这里，下次写的时候带上。接受 AI 的修改、从 Word 导回和贴进来的文字不算。清单存在这台电脑上，只有你自己看得到；用到时随任务发给 AI（姓名等先换成代号），团队事项的签发人看得到这一稿带了哪几条。</p>
         {undo && (
           <div className="banner banner-gray lk-undo" role="status">
             <div>

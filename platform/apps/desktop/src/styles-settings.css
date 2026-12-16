@@ -22,7 +22,7 @@
 .seg { border: 0; border-radius: var(--r-md); overflow: visible; padding: 3px; gap: 2px; background: var(--bg-muted); }
 .seg-btn { border: 0; border-right: 0; border-radius: var(--r-sm); background: transparent; height: 28px; padding: 0 var(--sp-3); color: var(--text-secondary); }
 .seg-btn:hover:not(.on):not(:disabled) { background: transparent; color: var(--text-primary); }
-.seg-btn.on { background: var(--bg-surface); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
+.seg-btn.on { background: var(--bg-seg-on); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
 .seg-btn.on:disabled { background: var(--bg-surface); color: var(--text-secondary); box-shadow: none; }
 .seg-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .seg-lg .seg-btn { height: 30px; }

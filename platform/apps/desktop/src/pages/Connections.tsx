@@ -28,6 +28,7 @@ import { RecallEvalPanel } from "./RecallEval.tsx";
 import { CpAuditPanel } from "./FirmUsage.tsx";
 import { PersonalUsage } from "./PersonalUsage.tsx";
 import { AccountSection } from "../components/AccountPanel.tsx";
+import { DICTATION_NOTE, readDictation } from "../lib/dictation.ts";
 import { SupportUpload } from "../components/SupportUpload.tsx";
 import { DiagPackages } from "../components/DiagPackages.tsx";
 import { TeamShare } from "../components/TeamShare.tsx";
@@ -409,7 +410,7 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
       sub: "月之暗面",
       groups: [
         { label: "处理", tone: "plain", items: [{ text: "换成代号后的任务内容与问题", note: "生成回答后返回这台电脑" }] },
-        { label: "书面确认", tone: "warn", items: [{ text: "与月之暗面“不用于训练、不保留”的书面确认：待签署" }] },
+        { label: "书面确认", tone: "warn", items: [{ text: "与月之暗面“不用于训练、不保留”的书面确认：待签署" }, { text: "中软 MaaS 平台（向 Kimi 发起模型调用）是否留存内容、留多久：待书面确认" }, { text: "通用办公与平台数据库用到的托管智能体在哪里处理、是否出境：待书面确认。涉外或不许出境的材料，请先不要用这两项" }] },
       ],
     },
   ];
@@ -422,10 +423,14 @@ function VisibilityTab({ gate, im, recovery, firm, syncOn }: { gate: any; im: an
     ...(im.length > 0 ? [{ name: "从聊天工具转文件", line: "文字与文件经所用的聊天平台（如企业微信）传递" }] : []),
     ...(syncOn ? [{ name: "团队共享", line: "经律所指定的共享文件夹同步（加密）" }] : []),
     ...(inTeam ? [{ name: "团队同事名单", line: TEAM_ROSTER_VISIBILITY_TEXT }] : []),
-    // 第 74 批（D-320 / D-330）：负责人删除团队共享事项后 7 天内彻底清除（原来写“保存到律所停止使用”）
-    ...(relayStored ? [{ name: "团队事项的加密副本", line: `中软打不开，只看得到大小、时间和哪几台电脑参与；负责人删除事项后 7 天内彻底清除${relayOn ? "" : "；本所已关闭这一项，已存的仍在"}` }] : []),
+    // 第 74 批（D-320 / D-330）：负责人删除团队共享事项后 7 天内清除（原来写“保存到律所停止使用”）
+    ...(relayStored ? [{ name: "团队事项的加密副本", line: `中软打不开，只看得到大小、时间和哪几台电脑参与；负责人删除事项后 7 天内清除，备份里的旧副本再过 14 天内清除${relayOn ? "" : "；本所已关闭这一项，已存的仍在"}` }] : []),
     // 第 10 批 S9：期限提醒交中软通知服务——中软只保存提醒时间与接收设备，内容加密
     ...(gate?.notify_configured ? [{ name: "电脑关机时的期限提醒", line: "中软只保存响铃时间和接收电脑，提醒内容加密；响过 7 天后删除" }] : []),
+    ...(inTeam ? [{ name: "使用统计", line: "只报按天的次数（发起任务、签发、导出对外版等），不含事项名称与内容；管理员只看得到全所合计，可以在控制台关闭" }] : []),
+    { name: "导出对外版时不带末页标识", line: "中软留一条记录：成员编号、电脑编号、时间、文件大小与文件的校验值；不含文件名、事项和正文，保存 400 天" },
+    ...(readDictation() ? [{ name: "听写", line: DICTATION_NOTE }] : []),
+    { name: "登录短信", line: "用手机号登录时，中软经短信服务商向这个号码发验证码" },
     ...(updatesOn ? [{ name: "检查更新", line: "中软保存访问记录（IP 与版本）" }] : []),
     // 复核 S8A-05：法规库与方法模板的在线更新也是一条出网（服务端看得到账号与设备）
     ...(contentOn ? [{ name: "法规库与方法模板更新", line: "中软保存下载记录（账号、设备、版本与时间；不含案件信息）" }] : []),
@@ -859,6 +864,12 @@ function AccountTab({ ws }: { ws: WorkspaceState }) {
           </SettingRow>
         )}
         {cp && cp.mode === "control_plane" && <AccountSection firm={firm?.firm?.name ?? null} />}
+        {cp && cp.mode !== "control_plane" && (
+          <section className="card">
+            <h2 className="section-title">账号</h2>
+            <p className="muted">这个工作区没有连接中软账号：事项、材料和设置都只在这台电脑上，没有要登录或退出的账号。</p>
+          </section>
+        )}
       </section>
       )}
     </div>
@@ -1394,7 +1405,7 @@ function DiagnosticsTab({ caps, gate, devices, unresolved, onReconciled, im, rec
         <ol className="plain-list">
           <li>案件数据在本机加密保存，解密密钥受 Windows 数据保护（DPAPI）保护、与你的 Windows 账户绑定；以同一账户运行的其他程序（包括恶意软件）技术上可以调用同一保护机制，使用域账户的律所，域管理员按 Windows 的设计也具备恢复能力。</li>
           <li>这台电脑的身份凭证与解密密钥目前由软件保存，尚未存放在电脑的安全芯片（TPM）中。</li>
-          <li>律所恢复所需的根密钥目前保存在各成员的电脑上；律所版将改为线下分片保管。</li>
+          <li>恢复团队事项用的私钥拆成 5 份，由本所指定的保管人分别保管，凑齐 3 份才能用；没有分发之前，它在开通本所的那台电脑上（见“设置 → 团队 → 恢复份额”）。</li>
           <li>删除事项会销毁本机密钥并删除数据；Windows 还原点、文件历史和备份软件中的旧副本不在删除范围内。</li>
           <li>建议开启 BitLocker，并使用本机（非漫游、非重定向）的用户目录。</li>
         </ol>
@@ -1865,7 +1876,7 @@ function PolicyDraftForm({ busy, base = null, onSubmit }: { busy: boolean; base?
               </label>
               {relay && (
                 <span className="sg-help">
-                  开启后，团队事项会加密后经中软在同事电脑之间同步（中软打不开）；负责人删除团队共享事项后，中软上的副本 7 天内彻底清除；关闭后已存的副本保留到律所停止使用。
+                  开启后，团队事项会加密后经中软在同事电脑之间同步（中软打不开）；负责人删除团队共享事项后，中软上的副本 7 天内清除，备份里的旧副本再过 14 天内清除（访问日志里的随机事项编号保留 190 天）；关闭后已存的副本保留到律所停止使用。
                 </span>
               )}
             </span>

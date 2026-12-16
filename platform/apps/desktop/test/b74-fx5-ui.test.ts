@@ -22,7 +22,7 @@ test("A·P1-2：首次用 AI 告知与数据去向页首按空间如实写——
   // 个人空间：原话不动
   assert.deepEqual(residencyPoint("personal", "notice"), { title: "案卷只在这台电脑", body: "原件、成果和代号对照表加密保存在本机。" });
   assert.deepEqual(residencyPoint("personal", "page"), { title: "案卷只在这台电脑", body: "原件、成果和代号对照表加密保存在本机，不上传到任何地方。" });
-  assert.deepEqual(relayPoint("personal"), { title: "中转不留内容", body: "中软只转发，不保存内容；只记录账号与用量。" });
+  assert.deepEqual(relayPoint("personal"), { title: "中转不留正文", body: "中软的转发服务只转发，不保存正文，只记录账号与用量。后面的模型平台是否留存、在哪里处理，还在取得书面确认。" });
   // 团队空间：不再说“不上传到任何地方”“案卷只在这台电脑”
   const n = residencyPoint("team", "notice");
   assert.equal(n.title, "只有我的事项只在这台电脑");
@@ -31,7 +31,7 @@ test("A·P1-2：首次用 AI 告知与数据去向页首按空间如实写——
   assert.match(p.body, /团队共享事项经中软加密同步到事项成员的电脑，中软只保存打不开的加密副本。$/);
   assert.match(residencyPoint("team", "page", "folder").body, /律所指定的共享文件夹/);
   for (const t of [n, p, relayPoint("team")]) assert.doesNotMatch(`${t.title}${t.body}`, /不上传到任何地方|^案卷只在这台电脑|中软只转发，不保存内容/);
-  assert.equal(relayPoint("team").title, "AI 请求中转不留内容");
+  assert.equal(relayPoint("team").title, "AI 请求：中转不留正文");
   // 接线：告知与页首都按工作空间取，不再写死
   const ai = code("components/AiNotice.tsx");
   assert.match(ai, /residencyPoint\(residencySpaceOf\(ws\.kind, ws\.issuer\), "notice"\)/);
@@ -86,7 +86,7 @@ test("A·P2-5 / P3-6：负责人已删除后，同事删本机副本的回执如
   assert.equal(receiptOwnerDeleted(ownerDeleted), true);
   const text = receiptRestoreText(true, true);
   assert.doesNotMatch(text, /照旧|重新把你加进来/);
-  assert.match(text, /负责人已删除这个事项，中软上的加密副本也已删除（7 天内彻底清除）/);
+  assert.match(text, /负责人已删除这个事项，中软上的加密副本也已删除（7 天内清除，备份里的旧副本再过 14 天内清除）/);
   // 此前签发的回执（负责人已删除时仍写“负责人与其他同事的电脑 保留”）：正文按说明如实改写，删除清单原话不动
   const old = [{ where: "负责人与其他同事的电脑", status: "kept", note: "负责人已删除这个事项；其他同事电脑上若还留着副本，由他们自己删除" }];
   assert.equal(receiptOwnerDeleted(old), true);
@@ -96,7 +96,7 @@ test("A·P2-5 / P3-6：负责人已删除后，同事删本机副本的回执如
   assert.equal(receiptOwnerDeleted(removed), false);
   assert.match(receiptRestoreText(true, false), /负责人那边的事项照旧/);
   // P3-6：中软副本已删时正文补一句；没删成或没有这一项时不补
-  assert.equal(receiptRelayNote(ownerDeleted), "中软上的加密副本已删除，7 天内彻底清除。");
+  assert.equal(receiptRelayNote(ownerDeleted), "中软上的加密副本已删除，7 天内清除，备份里的旧副本再过 14 天内清除。");
   assert.equal(receiptRelayNote([{ where: "中软共享中继（同步段与块的密文）", status: "pending", note: "" }]), "");
   assert.doesNotMatch(code("components/MatterLifecycle.tsx"), /删除后任何人都无法恢复/);
 });

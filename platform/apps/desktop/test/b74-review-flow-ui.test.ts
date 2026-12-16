@@ -79,8 +79,8 @@ test("流程条：甲提交 → 等丙复核 → 丙签发 → 已发送（丙�
   assert.deepEqual(labels(teamReviewSteps("draft", flow({ submitted_by: jia, returned_by: yi }), now)), ["甲律师提交:done", "乙律师退回:now", "签发:todo"]);
   assert.deepEqual(labels(teamReviewSteps("superseded", flow({ submitted_by: jia }), now)), ["草稿:todo", "复核:todo", "签发:todo"]);
   // 个人事项的三段照旧；已发送算走完签发
-  assert.deepEqual(labels(reviewSteps("issued")), ["草稿:done", "待复核:done", "已签发:done"]);
-  assert.equal(ARTIFACT_STATUS_LABELS.issued, "已发送");
+  assert.deepEqual(labels(reviewSteps("issued")), ["草稿:done", "等签发:done", "已签发:done"]);
+  assert.equal(ARTIFACT_STATUS_LABELS.issued, "已发出");
 });
 
 test("流程条下的一句话：交给你 / 已交给谁；退回意见原样写出；撤回；核对不通过的记录如实说没计入", () => {

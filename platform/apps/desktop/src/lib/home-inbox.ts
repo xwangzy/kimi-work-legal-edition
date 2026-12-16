@@ -38,6 +38,7 @@ export function draftText(d: InboxDraft, now = Date.now()): string {
   if (d.others > 0) parts.push(`${d.ai > 0 ? "另有" : "有"} ${d.others} 处修改待你看`);
   for (const r of d.requests) parts.push(`${r.by_name ?? "你"}提了 ${r.n} 条意见`);
   if (d.fresh) parts.push(d.saved_by_name ? `${d.saved_by_name}${agoText(d.created_at, now).replace(/^\d/, " $&")}保存了新版本` : `新完成 · ${agoText(d.created_at, now)}`);
+  if (!d.fresh) parts.push(agoText(d.created_at, now));
   return parts.join(" · ");
 }
 function decideRow(x: InboxDecide, today: string, now: number): InboxRow {

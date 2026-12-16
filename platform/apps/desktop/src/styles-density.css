@@ -12,7 +12,7 @@
   .home-center { padding-top: 6vh; padding-bottom: var(--sp-5); }
   .home-wordmark { margin-bottom: var(--sp-5); }
   .home-wordmark-svg { height: 44px; }
-  .main { padding-top: 28px; padding-bottom: 36px; }
+  .main { --main-pad-b: 36px; padding-top: 28px; }
   /* 第 76 批（U-1）：空白问答页示例与输入框之间、整组下方的留白收紧 */
   .chat-blank .chat-main { padding-bottom: 6vh; }
   .chat-blank .chat-messages { padding-bottom: var(--sp-4); }
@@ -25,7 +25,7 @@
   .home-wordmark-svg { height: 38px; }
   .home .composer textarea { min-height: 44px; }
   .top-notice { margin-top: var(--sp-2); }
-  .main { padding-top: 20px; padding-bottom: 28px; }
+  .main { --main-pad-b: 28px; padding-top: 20px; }
   .review-preview .sp-frame { min-height: 480px; }
   /* 第 75 批复评 P2-15：右下角上手浮标 / 新电脑提示浮在方法列表上——列表底部留出浮标的高度，滚到底时最后一行不被盖住 */
   .chat-blank .chat-main { padding-bottom: 3vh; }

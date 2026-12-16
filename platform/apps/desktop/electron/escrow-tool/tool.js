@@ -141,6 +141,7 @@ function holders() {
         h("li", {}, h("span", { class: "no" }, `第 ${i + 1} 份`), h("input", { type: "text", maxlength: 40, value: v, "aria-label": `第 ${i + 1} 份由谁保管`, placeholder: i === 0 ? "姓名，或保管处所" : "", oninput: (e) => { s.holders[i] = e.target.value; const p = holdersProblem(s.holders, s.st.threshold); document.getElementById("go").disabled = !!p; document.getElementById("why").textContent = s.holders.every((x) => x.trim()) ? (p ?? "") : ""; } }), h("span", {})),
       ),
     ),
+    h("p", {}, `${s.st.threshold} 份合起来也能打开设了隔离的事项：和某个案件有利益冲突的人，不要凑进同一组。保管人离开本所后，他手里的那份仍然有效，要重新分发。`),
     h("p", { id: "why", class: "muted" }, s.holders.every((x) => x.trim()) ? (problem ?? "") : ""),
     h("div", { class: "actions" }, h("button", { id: "go", type: "button", class: "primary", disabled: s.busy || !!problem, onclick: () => run(async () => { const r = await op("begin", { holders: s.holders, redistribute: s.redistribute }); s.redistribute = false; s.read = 0; await refresh(); go("distribute", r.note ? { text: r.note, tone: "warn" } : null); }) }, "下一步"), toHome()),
   );

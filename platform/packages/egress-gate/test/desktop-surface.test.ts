@@ -158,7 +158,7 @@ test("预加载脚本只暴露最小接口；渲染进程源码里只有 api.ts 
   // openAuth：第 78 批专业数据库授权页——主进程只放行北大法宝、威科先行的授权请求（auth-browser.cjs，下面另有行为用例）
   // openEscrowTool（V55 G0⑤）：只让主进程打开“恢复份额工具”窗口，份额内容只在那个窗口与主进程之间走，页面拿不到
   // startDictation（V55 恢复第 9 项）：等同系统菜单“开始听写”，本应用不取麦克风；只回有没有开始
-  assert.deepEqual(exposed.sort(), ["exportPdf", "fileHandleFor", "frameless", "installUpdate", "invoke", "onEvent", "openAuth", "openEscrowTool", "openSaved", "pickFiles", "pickFolder", "pickSave", "platform", "rendererNet", "restartKernel", "saveText", "setWindowTheme", "startDictation", "updateStatus"].sort());
+  assert.deepEqual(exposed.sort(), ["exportPdf", "fileHandleFor", "frameless", "installUpdate", "invoke", "onEvent", "onSaveNow", "openAuth", "openEscrowTool", "openSaved", "pickFiles", "pickFolder", "pickSave", "platform", "rendererNet", "reportUnsaved", "restartKernel", "saveText", "setWindowTheme", "startDictation", "updateStatus"].sort());
 });
 
 test("对外口径（第 02 篇 §12 禁用词；复核 S5-A03）：界面、确认卡、告知函与估价文字不出现绝对化承诺", () => {

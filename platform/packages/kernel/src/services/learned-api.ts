@@ -102,6 +102,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     if (targetMatter && it.source_matter_id !== targetMatter) {
       const wall = it.source_matter_id ? isolation(deps.db, it.source_matter_id) : null;
       if (wall && !wall.allowed.includes(id.userId)) throw validation("这个方法来自对你隔离的事项，不能再用");
+      if (wall && deps.db.all<{ u: string }>(`SELECT mm.user_id AS u FROM matter_members mm JOIN matters m ON m.matter_id = mm.matter_id WHERE mm.matter_id = ? AND mm.removed_at IS NULL AND m.collab_scope = 'team'`, [targetMatter]).some((r) => !wall.allowed.includes(r.u))) throw validation("这个方法来自设了隔离的事项，本事项里有名单外的同事，不能用");
       const hit = sourceNames(id, it)[0];
       if (hit) throw validation(`方法〈${it.body.title}〉里有来源案件的当事人（${hit}），请先改掉再用`);
     }
@@ -202,6 +203,8 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     "learned.save_point": (p, id) => {
       const deps = d.depsOf(id);
       const src = p?.source_matter_id ? d.requireMatterAccess(String(p.source_matter_id), id).matter_id : null;
+      // 来源决定了以后核不核对成员、隔离与当事人：不写来源的，须本人明确说不来自在办案件
+      if (!src && !p?.item_id && p?.no_source !== true) throw validation("请选这条要点来自哪个事项；不来自任何在办案件的，请勾选说明", { reason: "source_required" });
       const item = deps.db.tx(() => savePoint(deps, id.userId, p, src));
       d.audit(id, "learned.point_saved", item);
       return { item: view(learnedOf(deps, id.userId, item), id) };

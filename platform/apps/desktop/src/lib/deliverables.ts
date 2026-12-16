@@ -236,7 +236,7 @@ export type DeliverableFilter = "draft" | "pending_review" | "rejected" | "appro
 /** 流程条的各段（顺序即复核流程；退回只在有退回的文件时出现）。 */
 export const REVIEW_STAGES: readonly { key: Exclude<DeliverableFilter, "all">; label: string; note: string }[] = [
   { key: "draft", label: "草稿", note: "AI 生成，还没复核" },
-  { key: "pending_review", label: "待复核", note: "已提交，等签发" },
+  { key: "pending_review", label: "等签发", note: "已提交，等签发人看" },
   { key: "approved", label: "已签发", note: "可以对外" },
   { key: "rejected", label: "已退回", note: "要修改后再提交" },
 ];
@@ -306,7 +306,7 @@ export function nameParts(names: readonly string[]): Map<string, { head: string;
 }
 
 /**
- * 一份文件在复核流程里走到哪一步（第 55 批：签发页页首的进度）。草稿 → 待复核 → 已签发三步；
+ * 一份文件在复核流程里走到哪一步（第 55 批：签发页页首的进度）。草稿 → 等签发 → 已签发三步；
  * 被退回的显示成“草稿（已做）→ 已退回（当前）→ 已签发（未到）”；已有新版本的按它停下时的样子全部置灰。纯函数。
  */
 export function reviewSteps(input: string): { key: string; label: string; state: "done" | "now" | "todo" }[] {

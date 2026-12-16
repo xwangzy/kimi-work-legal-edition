@@ -693,6 +693,12 @@ export function createGovernance(d: GovernanceDeps) {
     });
     if (rows.reduce((n, r0) => n + r0.allowed.length, 0) > 5000) bad(400, "isolation_invalid", "一次填的人次太多（至多 5,000）：请分几次导入");
     const s = st(t);
+    // 往在用的隔离里加到“全所都在”等于一个人撤销隔离：要走撤销（负责人提出、风控确认）
+    const everyone = d.accountsOf(t).filter((a) => d.memberActive(a)).map((a) => d.uidOf(a));
+    for (const r0 of rows) {
+      const cur = s.isolations.find((x) => x.matter_id === r0.matter_id && !x.release);
+      if (cur && everyone.length > 1 && everyone.every((u) => r0.allowed.includes(u)) && r0.allowed.some((u) => !cur.allowed.includes(u))) bad(409, "isolation_everyone", "名单里已经是全所的人，等于撤销隔离：请由事项负责人申请撤销，再由风控确认");
+    }
     const changes: { matter_id: string; created: boolean; added: string[]; removed: string[] }[] = [];
     for (const r0 of rows) {
       const cur = s.isolations.find((x) => x.matter_id === r0.matter_id);
@@ -1047,7 +1053,9 @@ export function createGovernance(d: GovernanceDeps) {
       s.digest = dg;
       s.version += 1;
     }
-    return { ...c, version: s.version, issued_at: iso(), expires_at: iso(d.now() + GOVERNANCE_TTL_MS) };
+    // 只取一次时间：两次之间差 1 毫秒，有效期就超过上限，律所电脑会整份拒收
+    const at = d.now();
+    return { ...c, version: s.version, issued_at: iso(at), expires_at: iso(at + GOVERNANCE_TTL_MS) };
   };
 
   return {

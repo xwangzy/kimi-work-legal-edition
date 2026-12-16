@@ -131,7 +131,7 @@ export function firmRootNotice(c: FirmRootCover | null | undefined): string {
 
 /** 设置 → 团队那一行的状态。 */
 export function firmRootStatusLine(f: FirmRootStatus): { text: string; tone: "warn" | "ok" } {
-  return f.packaged_at ? { text: `律所根已于 ${fmtTime(f.packaged_at)} 备份`, tone: "ok" } : { text: "律所根未备份", tone: "warn" };
+  return f.packaged_at ? { text: `恢复包已于 ${fmtTime(f.packaged_at)} 导出`, tone: "ok" } : { text: "恢复包还没导出", tone: "warn" };
 }
 
 /**

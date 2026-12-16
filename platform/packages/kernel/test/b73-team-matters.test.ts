@@ -504,7 +504,7 @@ test("P2-3：团队共享事项的客户授权按同一份 AI 次处理者清单
     // 清单与去向（纯函数口径）：AI 次处理者不再写加密副本；同步服务方单列（第 74 批 D-323）
     assert.doesNotMatch(JSON.stringify(AI_SUBPROCESSORS), /加密副本/);
     // 第 74 批（D-320，Q-J；D-330）：负责人删除事项时删除中软上的副本，中软按 7 天软删除——“删除后 7 天内彻底清除”
-    assert.match(SHARE_SYNC_SERVICE.role, /^同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内彻底清除$/);
+    assert.match(SHARE_SYNC_SERVICE.role, /^同事之间同步的服务方：保存加密副本，打不开内容；负责人删除事项后 7 天内清除，备份里的旧副本再过 14 天内清除$/);
     assert.deepEqual(dataFlowsFor("personal").map((f) => f.text), ["案卷只存这台电脑"]);
     assert.deepEqual(dataFlowsFor("team", 2).map((f) => f.key), ["colleagues", "zr_relay"]);
     // 团队共享事项：记录时按团队清单版本；授权记录里落下范围与去向
@@ -518,7 +518,7 @@ test("P2-3：团队共享事项的客户授权按同一份 AI 次处理者清单
       ["zr_relay", "on_team_share"],
       ["ai_forward", "on_ai_use"],
     ]);
-    assert.match(gt.data_flows[2].text, /^用 AI 时：.*经中软转发给 Kimi 模型（月之暗面）；中软不保存内容$/);
+    assert.match(gt.data_flows[2].text, /^用 AI 时：.*经中软转发给 Kimi 模型（月之暗面）；中软的转发服务不保存正文，模型平台是否留存待书面确认$/);
     assert.equal(gt.data_flows[0].text, "经加密同步到之后加进来的同事电脑；他们电脑上也会有材料与成果", "还没加同事：不写“0 人”");
     assert.equal(gt.data_flows[0].count, 0);
     assert.equal(dataFlowsFor("team", 3)[0]!.count, 3);

@@ -182,7 +182,16 @@ test("知识库：提交 → 别人批准 → 成员发起任务时用得上 →
 test("来源事项成员不都在时：用到团队事项前逐次问本人，列出是谁；确认后记下", { timeout: 300_000 }, async () => {
   const P = (await jia.inv("matters.create", { title: "甲自己的案子（虚构）", stance: "被告" })).matter.matter_id;
   const { item } = await jia.inv("learned.save_point", { text: "违约金条款先看有没有约定计算基数。", source_matter_id: P });
-  const r = await jia.inv("learned.for_run", { matter_id: M, goal: "写答辩状" });
+  const ask = async () => jia.inv("learned.for_run", { matter_id: M, goal: "写答辩状" });
+  // 来源事项设了隔离、本事项里有名单外的同事：连问都不问，直接不带；自己的方法也一样
+  projectIsolations(jia.kernel.db, TID, { isolations: [{ matter_id: P, allowed: [JIA], at: new Date().toISOString(), by: DING, release: null }] } as any, () => []);
+  const walled = await ask();
+  assert.ok(![...walled.use, ...walled.ask].some((x: any) => x.item_id === item.item_id), "隔离事项的要点不带给名单外的人");
+  const { item: meth } = await jia.inv("learned.save_method", { title: "违约金核对", steps: ["先看有没有约定计算基数"], source_matter_id: P });
+  const est0 = await jia.inv("runs.estimate", { matter_id: M, scenario: "a1.agent_task", document_version_ids: [] });
+  await assert.rejects(jia.inv("runs.start", { matter_id: M, estimate_id: est0.estimate_id, idempotency_key: `v55wall-${Date.now()}`, goal: "写答辩状", plan_first: false, method_id: meth.item_id }), /名单外的同事/);
+  projectIsolations(jia.kernel.db, TID, { isolations: [] } as any, () => []);
+  const r = await ask();
   const a = r.ask.find((x: any) => x.item_id === item.item_id);
   assert.ok(a, "不自动用");
   assert.equal(a.members.length, 3);
@@ -296,7 +305,7 @@ test("本所知识库：只有律所指定的批准人能建和批；“必须�
   await yi.inv("matters.members.add", { matter_id: L, user_id: JIA, matter_role: "issuer" });
   await yi.inv("matters.members.add", { matter_id: L, user_id: BING, matter_role: "issuer" });
   await sync();
-  const { item } = await jia.inv("learned.save_point", { text: "答辩状里承认对方主张的，逐项写明承认到哪一部分。", basis_type: "client", source_matter_id: null });
+  const { item } = await jia.inv("learned.save_point", { text: "答辩状里承认对方主张的，逐项写明承认到哪一部分。", basis_type: "client", no_source: true });
   const s = await jia.inv("library.submit", { matter_id: L, item_id: item.item_id });
   await sync();
   // 事项角色高不等于能批：甲是签发人，但不在本所指定的名单里

@@ -23,7 +23,8 @@ export interface CheckBlock {
 
 export type DocType = "answer" | "complaint" | "statement" | "cross_exam" | "other";
 export function docTypeOf(filename: string): DocType {
-  const t = filename.replace(/\.[a-z]+$/i, "");
+  // “答辩状及证据清单”“答辩状（附证据清单）”按前面那份文书认
+  const t = filename.replace(/\.[a-z]+$/i, "").replace(/[（(](?:附|含|后附)[^）)]*[）)]/g, "").replace(/((?:答辩状|答辩书|起诉状|申请书|上诉状|代理词|(?:答辩|代理|质证)意见(?:书)?))(?:及|和|与|、|暨).*$/, "$1");
   // “答辩意见书”“代理意见书”“质证意见书”是诉讼文书；只有审查、法律、复核类的意见书不是
   if (/管辖权?异议|反诉状|清单|对照表|提纲|备忘录|汇报|(?:审查|法律|复核|咨询|论证|专家|尽调|律师)意见书|笔录|委托书|授权书/.test(t)) return "other";
   if (/答辩状|答辩书|答辩意见/.test(t)) return "answer";
@@ -77,6 +78,10 @@ export function admissionWords(sentence: string, ourRoles: readonly string[] = [
       if (/^(?:书|函|单|合同无效|(?:其|该|案涉)?(?:协议|条款|合同)(?:无效|未生效))/.test(after)) continue;
     }
     if (w === "属实" && IF_RE.test(before)) continue;
+    // “没有证据证明其主张属实”“未提供证据证实该说法”：说的是证不了，不是在承认
+    if (verb && /(?:没有|并无|无|缺乏|缺少|未|未能|不足以|不能|无法)[^，。；]{0,14}(?:证据|证明|证实|表明)[^，。；]{0,24}$/.test(before)) continue;
+    // “双方确认以银行流水为准”：约定按什么算，没有认下任何事实或数额
+    if (w === "确认" && /^(?:一律|均|统一)?(?:以|按)[^，。；\d]{1,20}为准/.test(after)) continue;
     if (verb && (theirsNear.test(before) || reported.test(before))) continue;
     if (!verb && (theirsNear.test(before) || theirsFar.test(before))) continue;
     // 引号里是对方的说法：原告主张“被告已予以确认”

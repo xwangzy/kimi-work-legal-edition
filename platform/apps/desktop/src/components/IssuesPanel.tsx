@@ -163,6 +163,7 @@ export function IssuesPanel(p: {
   const [grouping, setGrouping] = useState<"deny" | "unknown" | null>(null);
   const [teller, setTeller] = useState<string | null>(null);
   const [tellerDraft, setTellerDraft] = useState("");
+  const [telling, setTelling] = useState(false);
   const [asking, setAsking] = useState(false);
   const [askTo, setAskTo] = useState("");
   const [askNote, setAskNote] = useState("");
@@ -665,8 +666,8 @@ export function IssuesPanel(p: {
       {procedural.length > 0 && (
         <div className="cw-sec">
           <h2 className="section-title h-sub">程序性事项</h2>
-          <p className="cw-lead">有期限，过期不能再提。待定不妨碍先写；快到最后时点还没定的，首页每天提醒。</p>
-          <ul className="cw-list">{frontProc.map(rowOf)}</ul>
+          {frontProc.length > 0 && <p className="cw-lead">有期限，过期不能再提。待定不妨碍先写；快到最后时点还没定的，首页每天提醒。</p>}
+          {frontProc.length > 0 && <ul className="cw-list">{frontProc.map(rowOf)}</ul>}
           {procedural.length > frontProc.length && (
             <button type="button" className="btn-link" onClick={() => setAllProc(true)}>
               还有 {procedural.length - frontProc.length} 项 ▾
@@ -702,9 +703,9 @@ export function IssuesPanel(p: {
         <div className="cw-sec">
           <div className="section-title-row">
             <h2 className="section-title h-sub">我方可以打的点</h2>
+            {ours.length === 0 && <span className="muted">还没有列出</span>}
           </div>
-          {ours.length === 0 && <p className="muted">还没有列出。待定的点不会写进文书。</p>}
-          <ul className="cw-list">{shownOurs.map(rowOf)}</ul>
+          {ours.length > 0 && <ul className="cw-list">{shownOurs.map(rowOf)}</ul>}
           {ours.length > shownOurs.length && (
             <button type="button" className="btn-link" onClick={() => setAllOurs(true)}>
               还有 {ours.length - shownOurs.length} 条 ▾
@@ -736,11 +737,20 @@ export function IssuesPanel(p: {
                 </>
               ) : (
                 <>
-                  你点的就是你的决定。替别人录入的，先写明是谁决定的：
-                  <input type="text" className="cw-teller" aria-label="谁决定的" value={tellerDraft} maxLength={40} placeholder="例如：李律师" onChange={(e) => setTellerDraft(e.target.value)} />
+                  你点的就是你的决定。
+                  {!telling ? (
+                    <button type="button" className="btn-link" onClick={() => setTelling(true)}>
+                      替别人录入…
+                    </button>
+                  ) : (
+                    <>
+                  先写明是谁决定的：
+                  <input type="text" className="cw-teller" autoFocus aria-label="谁决定的" value={tellerDraft} maxLength={40} placeholder="例如：李律师" onChange={(e) => setTellerDraft(e.target.value)} />
                   <button type="button" className="btn-link" disabled={!tellerDraft.trim()} onClick={() => setTeller(tellerDraft.trim())}>
                     开始录入
                   </button>
+                    </>
+                  )}
                 </>
               )}
             </p>

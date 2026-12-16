@@ -67,6 +67,9 @@ export interface SourceMatter {
   title: string;
 }
 
+/** 来源事项那一栏的“不来自任何在办案件”。 */
+const NO_SOURCE = "none";
+
 export function PointEditor({ item, source, sources, onClose, onSaved }: { item?: PointItem; /** 从任务页、争点记下来的：来源事项已定 */ source?: SourceMatter; /** 在列表里新建时可选来源事项 */ sources?: SourceMatter[]; onClose: () => void; onSaved: (i: PointItem) => void }) {
   const [text, setText] = useState(item?.body.text ?? "");
   const [mine, setMine] = useState<string | null>(null);
@@ -74,7 +77,7 @@ export function PointEditor({ item, source, sources, onClose, onSaved }: { item?
   const [type, setType] = useState<BasisType>(item?.body.basis_type ?? "judgment");
   const [basis, setBasis] = useState(item?.body.basis ?? "");
   const [scope, setScope] = useState<Scope>(item?.scope ?? {});
-  const [from, setFrom] = useState(source?.matter_id ?? "");
+  const [from, setFrom] = useState(source?.matter_id ?? (sources && sources.length > 0 ? "" : NO_SOURCE));
   const [busy, setBusy] = useState<"draft" | "save" | null>(null);
   const [err, setErr] = useState("");
   const id = useId();
@@ -100,7 +103,7 @@ export function PointEditor({ item, source, sources, onClose, onSaved }: { item?
     setBusy("save");
     setErr("");
     try {
-      const r = await learnedApi.savePoint({ ...(item ? { item_id: item.item_id } : {}), text, basis, basis_type: type, scope, ...(!item && from ? { source_matter_id: from } : {}) });
+      const r = await learnedApi.savePoint({ ...(item ? { item_id: item.item_id } : {}), text, basis, basis_type: type, scope, ...(item ? {} : from === NO_SOURCE ? { no_source: true } : { source_matter_id: from }) });
       onSaved(r.item);
     } catch (e) {
       setErr(msgOf(e));
@@ -117,12 +120,13 @@ export function PointEditor({ item, source, sources, onClose, onSaved }: { item?
         <p className="lk-hint">会用在别的案件里：不写当事人、金额、日期和案号。</p>
         {!item && !source && sources && sources.length > 0 && (
           <label className="field">
-            <span>从哪个事项来的（可以不选）</span>
-            <Select aria-label="来源事项" value={from} options={[{ value: "", label: "没有来源事项" }, ...sources.map((m) => ({ value: m.matter_id, label: m.title }))]} onChange={setFrom} />
+            <span>从哪个事项来的</span>
+            <Select aria-label="来源事项" value={from} placeholder="选一个" options={[...sources.map((m) => ({ value: m.matter_id, label: m.title })), { value: NO_SOURCE, label: "不来自任何在办案件" }]} onChange={setFrom} />
+            {from === NO_SOURCE && <small className="lk-hint">选了这一项，以后就不再核对谁能看、里面有没有当事人。来自某个案件的请选那个案件。</small>}
           </label>
         )}
         {!item && source && <p className="lk-hint">来自〈{source.title}〉。用到有其他人的事项前，会先核对谁不在这个事项里。</p>}
-        {from && !item && (
+        {from && from !== NO_SOURCE && !item && (
           <div className="lk-row-actions">
             <button type="button" className="btn-ghost btn-sm" disabled={!!busy || text.trim().length < 4} aria-busy={busy === "draft"} onClick={() => void draft()}>
               <BusyLabel busy={busy === "draft"} busyText="正在改写…">让 AI 改成一般说法</BusyLabel>
@@ -149,7 +153,7 @@ export function PointEditor({ item, source, sources, onClose, onSaved }: { item?
         {err && <p className="lk-err" role="alert">{err}</p>}
         <div className="modal-actions">
           <button type="button" className="btn-ghost" disabled={!!busy} onClick={onClose}>取消</button>
-          <button type="button" className="btn-primary" disabled={!!busy || text.trim().length < 4} aria-busy={busy === "save"} onClick={() => void save()}>
+          <button type="button" className="btn-primary" disabled={!!busy || text.trim().length < 4 || (!item && !from)} aria-busy={busy === "save"} onClick={() => void save()}>
             <BusyLabel busy={busy === "save"} busyText="正在保存…">确认保存</BusyLabel>
           </button>
         </div>

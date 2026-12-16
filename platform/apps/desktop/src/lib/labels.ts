@@ -53,7 +53,7 @@ export const LEVEL_LABELS: Record<string, string> = {
 };
 
 /** 成果状态（交付件页、执行页版本记录同一份）。 */
-export const ARTIFACT_STATUS_LABELS: Record<string, string> = { draft: "草稿", pending_review: "待复核", approved: "已签发", issued: "已发送", rejected: "已退回", superseded: "已被替代" };
+export const ARTIFACT_STATUS_LABELS: Record<string, string> = { draft: "草稿", pending_review: "等签发", approved: "已签发", issued: "已发出", rejected: "已退回", superseded: "已被替代" };
 
 export const RUN_STATUS_LABELS: Record<string, string> = {
   created: "已创建",
@@ -345,8 +345,8 @@ export const PARSE_FLAG_TEXT: Record<string, string | ((n: string) => string)> =
   tables_flattened: "表格按文字读取",
   tables_as_rows: "表格按行读取（合并单元格可能错位）",
   list_numbers_rendered: "",
-  comments_revisions_ignored: "批注与修订没有读取",
-  comments_ignored: "批注没有读取",
+  comments_revisions_ignored: "文件里的批注与修订没有读取，请自行查看",
+  comments_ignored: "文件里的批注没有读取，请自行查看",
   tracked_changes_listed: "修订痕迹已逐处列在正文之后",
   xlsx_values_only: "只读了表格里的值，公式没有计算",
   xlsx_truncated: "表格太大，只读了前一部分",

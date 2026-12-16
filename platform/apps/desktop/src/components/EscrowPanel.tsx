@@ -113,6 +113,7 @@ export function EscrowPanel({ admin }: { admin: boolean }) {
         恢复份额{v && <span className={`pill ${v.tone === "ok" ? "pill-green" : "pill-orange"}`}>{v.state}</span>}
       </h2>
       <p className="trust-lead">负责人都打不开某个团队事项时，凑齐 {s?.threshold ?? 3} 位保管人的份额可以把它恢复。份额由本所自己保管，中软没有。</p>
+      <p className="trust-line">选保管人之前请留意：{s?.threshold ?? 3} 份合起来也能打开设了隔离的事项，和某个案件有利益冲突、被隔离的人不要凑进同一组保管；保管人离开本所后，他手里的那份仍然有效，要回到这里重新分发。</p>
       {!s ? (
         <p className="muted">{err || "正在读取…"}</p>
       ) : !manage ? (

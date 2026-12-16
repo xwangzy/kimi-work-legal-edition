@@ -104,7 +104,7 @@
 .mat-pop-body { mask-image: none; padding-bottom: 8px; }
 .mat-pop .role-pills { display: inline-flex; gap: 0; padding: 2px; border-radius: var(--r-sm); background: var(--bg-muted); }
 .mat-pop .mp-row .role-pill, .mat-pop .mp-row .role-pill:not(.on), .mat-pop .mp-row:hover .role-pill:not(.on), .mat-pop .mp-row:focus-within .role-pill:not(.on) { height: 22px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-secondary); font-size: var(--fs-xs); }
-.mat-pop .mp-row .role-pill.on { background: var(--bg-surface); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
+.mat-pop .mp-row .role-pill.on { background: var(--bg-seg-on); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
 .mat-pop .mp-row .role-pill:hover:not(.on) { color: var(--text-primary); }
 /* 第三轮（独立评审 R2-11）：材料弹层与输入框同宽，盖住下面推荐卡的图标（原来比下方卡片窄，左缘露出图标） */
 .mat-pop { left: 0; right: 0; }

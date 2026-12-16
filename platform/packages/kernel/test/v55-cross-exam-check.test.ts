@@ -1,10 +1,10 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
+import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable, leftoverWording } from "../src/services/deliverable-check.ts";
-import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
+import { blocksOfSections, blocksOfSheets, type AmountDoc } from "../src/services/amount-check.ts";
 
 const doc = (sections: { heading: string; paragraphs: string[] }[]): AmountDoc => ({ filename: "质证意见.docx", kind: "docx", ...blocksOfSections(sections) });
 const LEAD = { heading: "", paragraphs: ["我方保留核对原件后补充、变更质证意见的权利。"] };
@@ -32,6 +32,12 @@ test("对法庭写“文本尚未提供”：没写是谁没提供的报；写�
   assert.deepEqual(kinds(g("合同及技术协议完整文本尚未提供，仅凭证据1不能证明原告的主张。")), ["xexam-notext"]);
   assert.deepEqual(kinds(g("原告对该协议文本没有提交，我方无法核对。")), []);
   assert.deepEqual(kinds(g("原告仅提交摘录，合同全文未提供。")), []);
+});
+
+test("真实性写了无异议，证明目的里又引“存有疑点的电子数据”：报；真实性本就不认可的不报", () => {
+  const g = (truth: string) => doc([{ heading: "证据6《微信聊天记录截图》", paragraphs: [truth, "证明目的：不予认可。依据民事证据规定第九十条第四项，存有疑点的电子数据不能单独作为认定案件事实的根据。"] }]);
+  assert.deepEqual(kinds(g("真实性：对截图所载文字的真实性无异议，对截图的完整性不予认可。")), ["xexam-both"]);
+  assert.deepEqual(kinds(g("真实性：对真实性不予认可，截图没有账号信息。")), []);
 });
 
 test("只看质证意见；标题没有用标题样式、自成一段的也认得出", () => {
@@ -340,4 +346,16 @@ test("诉请本金没写怎么来的：材料里总价减已付正好是主张�
   assert.match(at("合同总价760,000元，被告应支付尾款228,000元。")[0]!.problem, /缺了已付款/);
   assert.deepEqual(at("合同总价760,000元，被告已付532,000.00元，尚欠228,000.00元。"), []);
   assert.deepEqual(at("被告应支付违约金60,762元。"), []);
+});
+
+test("正文说我方提交了某份材料，证据目录里却没有的报；都在目录里、没有一起出目录、说对方没提交的不报", () => {
+  const ans = (t: string): AmountDoc => ({ filename: "劳动仲裁答辩书.docx", kind: "docx", ...blocksOfSections([{ heading: "五、绩效工资", paragraphs: [t] }]) });
+  const cat: AmountDoc = { filename: "证据目录.xlsx", kind: "xlsx", ...blocksOfSheets([{ name: "证据目录", rows: [["编号", "名称"], ["证据一", "请假流程记录"], ["证据二", "考勤与工资明细"]] }]) };
+  const T = "答辩人提交流程、考勤、考核结果及工资明细证明工资结算依据。";
+  const r = checkClaimedEvidence([ans(T), cat]);
+  assert.deepEqual(r.map((i) => i.key), ["claimed-evidence|劳动仲裁答辩书.docx"]);
+  assert.match(r[0]!.problem, /“考核结果”/);
+  assert.deepEqual(checkClaimedEvidence([ans(T)]), []);
+  assert.deepEqual(checkClaimedEvidence([ans("答辩人提交流程、考勤及工资明细证明工资结算依据。"), cat]), []);
+  assert.deepEqual(checkClaimedEvidence([ans("申请人提交的录音、照片及聊天记录均无原件。"), cat]), []);
 });

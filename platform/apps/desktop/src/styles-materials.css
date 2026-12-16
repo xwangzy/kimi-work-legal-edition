@@ -49,7 +49,7 @@
 .facts-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--bg-muted); }
 .facts-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 var(--sp-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-secondary); font-size: var(--fs-caption); }
 .facts-tab:hover { color: var(--text-primary); }
-.facts-tab.on { background: var(--bg-surface); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
+.facts-tab.on { background: var(--bg-seg-on); color: var(--text-primary); font-weight: var(--fw-medium); box-shadow: var(--shadow-xs); }
 .facts-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .facts-tab-n { min-width: 18px; padding: 0 5px; border-radius: var(--r-full); background: var(--bg-surface); color: var(--text-label); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; line-height: 18px; text-align: center; }
 .facts-tab.on .facts-tab-n { background: var(--bg-muted); }
