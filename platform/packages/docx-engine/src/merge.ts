@@ -734,13 +734,15 @@ export function addComments(docx: Buffer, list: readonly { author: string; date:
  */
 export function resolveComments(docx: Buffer, keys: ReadonlySet<string>): Buffer {
   if (keys.size === 0) return docx;
-  const open = projectDocx(docx).comments.filter((c) => !c.resolved);
+  const all = projectDocx(docx).comments;
+  const open = all.filter((c) => !c.resolved);
   const loose = (k: string): string => k.split(".")[0]!;
   const ids = new Set(open.filter((c) => keys.has(commentKey(c))).map((c) => c.id));
   // 那句话后来改过、套住的文字对不上的：同一个人同一分钟写的同样的字只剩一条时认它，有几条就分不清是哪一条，都不标
   for (const key of keys) {
-    const same = open.filter((c) => loose(commentKey(c)) === loose(key));
-    if (same.length === 1) ids.add(same[0]!.id);
+    // 已解决的同类也算进条数：剩下唯一一条没处理的，不能认成已处理的那条
+    const same = all.filter((c) => loose(commentKey(c)) === loose(key));
+    if (same.length === 1 && !same[0]!.resolved) ids.add(same[0]!.id);
   }
   if (ids.size === 0) return docx;
   const files = readZipEntries(docx);

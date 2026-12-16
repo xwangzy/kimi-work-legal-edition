@@ -58,12 +58,33 @@ export function briefMessages(p: { stance: string; jurisdiction: string; asOf: s
   ];
 }
 
-/** 开始想（每个任务一次）。run 给出正文；存成任务事件，重启后仍读得到。失败不抛出。 */
+/** 存下正文。材料在想的这几分钟里被移除或隔离的不存（参考里会有那份材料的原话）。返回存了没有。 */
+export function saveBrief(db: KernelDb, runId: string, matterId: string, documentVersionIds: readonly string[], text: string): boolean {
+  for (const id of documentVersionIds) if (db.get(`SELECT 1 AS x FROM document_versions WHERE document_version_id = ? AND quarantined_at IS NOT NULL`, [id])) return false;
+  db.run(`INSERT INTO argument_briefs (run_id, matter_id, body, created_at) VALUES (?,?,?,?) ON CONFLICT (run_id) DO UPDATE SET body = excluded.body, created_at = excluded.created_at`, [runId, matterId, text, new Date().toISOString()]);
+  return true;
+}
+
+export function briefText(db: KernelDb, runId: string): string | null {
+  return db.get<{ body: string }>(`SELECT body FROM argument_briefs WHERE run_id = ?`, [runId])?.body || null;
+}
+
+/** 写长了只截前面的说理，最后“不要写进对外文件”那一节一定留着：丢了它，起草人就不知道哪些数不能写。 */
+export function clipBrief(t: string, max = BRIEF_MAX_CHARS): string {
+  const s = t.trim();
+  if (s.length <= max) return s;
+  const at = s.lastIndexOf("【不要写进对外文件");
+  const tail = at > 0 ? s.slice(at).slice(0, Math.floor(max / 2)) : "";
+  const cut = "\n【以下说理过长已略去】\n";
+  return `${s.slice(0, max - tail.length - cut.length)}${cut}${tail}`;
+}
+
+/** 开始想（每个任务一次；中断或失败后重来的，上一次没写完才重想）。run 给出正文；存成任务事件，重启后仍读得到。失败不抛出。 */
 export function startBrief(runId: string, run: () => Promise<string>, save: (text: string) => void): void {
   if (live.has(runId)) return;
   const p = run()
     .then((t) => {
-      const text = t.trim().slice(0, BRIEF_MAX_CHARS);
+      const text = clipBrief(t);
       if (text) save(text);
     })
     .catch(() => undefined)
@@ -80,15 +101,7 @@ export interface BriefView {
 /** 起草前读：已想好的直接给；还在想的最多等 waitMs。没有这一步的任务返回空对象。 */
 export async function readBrief(db: KernelDb, runId: string | undefined, waitMs = BRIEF_WAIT_MS): Promise<BriefView> {
   if (!runId) return {};
-  const got = (): string | null => {
-    const r = db.get<{ payload: string }>(`SELECT payload FROM run_events WHERE run_id = ? AND type = ? ORDER BY event_id DESC LIMIT 1`, [runId, BRIEF_EVENT]);
-    try {
-      const t = r ? (JSON.parse(r.payload) as { text?: unknown }).text : null;
-      return typeof t === "string" && t ? t : null;
-    } catch {
-      return null;
-    }
-  };
+  const got = (): string | null => briefText(db, runId);
   let text = got();
   const p = live.get(runId);
   if (!text && p) {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wagePeriodIssue } from "../src/services/deliverable-check.ts";
 
-const one = (...t: string[]) => wagePeriodIssue(t.map((text) => ({ where: "「二」", text })));
+const one = (...t: string[]) => wagePeriodIssue(["请求支付经济补偿。", ...t].map((text) => ({ where: "「二」", text })));
 
 test("月均工资写了数、整份没写起止月份：报出；写了期间、是当地平均工资、没有数的不报", () => {
   assert.match(one("申请人月平均工资为 30,458.33 元，日工资为 1,400.38 元。")!.problem, /哪几个月/);

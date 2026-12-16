@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { importBytes, makeKernel, waitRun, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { reviewMessages } from "../src/services/independent-review.ts";
-import { BRIEF_EVENT, briefMessages, readBrief, startBrief } from "../src/services/argument-brief.ts";
+import { quarantineRows } from "../src/services/material-removal.ts";
+import { BRIEF_EVENT, briefMessages, readBrief, saveBrief, startBrief } from "../src/services/argument-brief.ts";
 
 let tk: TestKernel;
 let cloud: CloudV0;
@@ -47,7 +48,7 @@ async function run(marker: string, skill: string | undefined, brief: string | nu
   const est = await tk.inv("runs.estimate", { matter_id: matter.matter_id, scenario: "a1.agent_task", document_version_ids: [doc.document_version_id], ...(skill ? { skill } : {}) });
   const r = await tk.inv("runs.start", { matter_id: matter.matter_id, estimate_id: est.estimate_id, idempotency_key: `${marker}-${Date.now()}`, goal: `${marker} 起草质证意见`, document_version_ids: [doc.document_version_id], ...(skill ? { skill } : {}) });
   const d = await waitRun(tk.inv, r.run_id, 120_000);
-  return { d, briefs, read, events: d.events.filter((e: any) => e.type === BRIEF_EVENT).map((e: any) => e.payload) };
+  return { d, matter, doc, briefs, read, events: d.events.filter((e: any) => e.type === BRIEF_EVENT).map((e: any) => e.payload) };
 }
 
 test("质证意见：开工时发一次、只发一次；材料里的姓名是代号；助手读争点时拿到正文与用法", { timeout: 150_000 }, async () => {
@@ -73,10 +74,10 @@ test("没做成（模型没给正文）当作没有；不是诉讼文书的任�
 });
 
 test("还没想好：先回“没写好”，想好后再读就有；同一任务不重复发起；失败不抛出", async () => {
-  const db = { rows: [] as string[], get: () => (db.rows.length > 0 ? { payload: db.rows.at(-1)! } : undefined) };
+  const db = { rows: [] as string[], get: () => (db.rows.length > 0 ? { body: db.rows.at(-1)! } : undefined) };
   let finish!: (t: string) => void;
   let calls = 0;
-  const go = () => startBrief("run_wait", () => { calls += 1; return new Promise<string>((r) => (finish = r)); }, (text) => void db.rows.push(JSON.stringify({ text })));
+  const go = () => startBrief("run_wait", () => { calls += 1; return new Promise<string>((r) => (finish = r)); }, (text) => void db.rows.push(text));
   go();
   go();
   assert.equal(calls, 1);
@@ -88,6 +89,21 @@ test("还没想好：先回“没写好”，想好后再读就有；同一任�
   startBrief("run_fail", () => Promise.reject(new Error("上游断开")), () => assert.fail("失败不该存"));
   assert.deepEqual(await readBrief(db as never, "run_fail", 1_000), {});
   assert.deepEqual(await readBrief(db as never, undefined), {});
+});
+
+test("材料移除或因涉密隔离：说理参考一并删掉，读事件、起草、复核都拿不到；正文从不进会同步的事件", { timeout: 200_000 }, async () => {
+  for (const how of ["remove", "secret"] as const) {
+    const a = await run(`V55BRIEF${how.toUpperCase()}`, "cross-exam-opinion", NOTES);
+    const rid = a.d.run.run_id as string;
+    assert.equal(a.events[0]?.text, NOTES, "移除之前界面读得到");
+    assert.doesNotMatch(tk.kernel.db.all<{ payload: string }>(`SELECT payload FROM run_events WHERE run_id = ? AND type = ?`, [rid, BRIEF_EVENT]).map((r) => r.payload).join(), /不可比/);
+    if (how === "remove") await tk.inv("materials.remove", { document_version_id: a.doc.document_version_id });
+    else quarantineRows(tk.kernel.db, { document_version_id: a.doc.document_version_id, matter_id: a.matter.matter_id, sha256: "" }, "state_secret_marking");
+    const after = (await tk.inv("runs.events", { run_id: rid, limit: 500 })).events.filter((e: any) => e.type === BRIEF_EVENT);
+    assert.deepEqual(after.map((e: any) => e.payload.text ?? null), [null]);
+    assert.deepEqual(await readBrief(tk.kernel.db, rid, 0), {});
+    assert.equal(saveBrief(tk.kernel.db, rid, a.matter.matter_id, [a.doc.document_version_id], "迟到的说理"), false, "隔离之后才想好的不存");
+  }
 });
 
 test("材料超长按份数均分并写明没给全", () => {

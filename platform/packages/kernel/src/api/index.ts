@@ -4,6 +4,7 @@
  * 所内节点都走这同一份方法表。签发已接入设备签名（§6.3）；审计事件入签名 hash 链（§6.4）；
  * 策略事件的签发人角色签名在同步阶段接入（当前经审计事件上链留痕）。
  */
+import { BRIEF_EVENT, briefText } from "../services/argument-brief.ts";
 import { accountMetaOf, GUIDE_STEP_KEYS, inviteCodeOf, kindOf, personOf, teamNameOf, validAid, workspaceItems, WORKSPACE_ROLES, type AccountMeta } from "../services/workspaces.ts";
 import { accountErrorText, accountFailure, controlPlaneErrorText, CP_RULE_REJECTIONS, isTransientCpCode, maskedPhoneOrNull, onboardingStateText, seatBlockReason } from "../account-session.ts";
 import { fetchRegistrationMeta, loginBody, smsPhoneInput, smsSendResult } from "../services/onboarding.ts";
@@ -3041,7 +3042,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           WHERE run_id = ? AND event_id > ?${foreign ? ` AND NOT EXISTS (SELECT 1 FROM signed_events s WHERE s.kind = 'run_event' AND s.ref_id = CAST(re.event_id AS TEXT))` : ""} ORDER BY event_id LIMIT ?`,
         [run.run_id, Number.isFinite(cursor) ? cursor : 0, limit],
       );
-      const events = rows.map((e: any) => ({ ...e, payload: parseJson(e.payload, {}) }));
+      // 说理参考的正文只在本机的表里（材料移除后就没有了），读的时候带上
+      const events = rows.map((e: any) => ({ ...e, payload: { ...parseJson(e.payload, {}), ...(e.type === BRIEF_EVENT ? { text: briefText(db, run.run_id) } : {}) } }));
       const nextCursor = events.length > 0 ? (events.at(-1) as any).event_id : cursor;
       return { events, next_cursor: nextCursor, run_status: run.status };
     },

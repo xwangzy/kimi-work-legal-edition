@@ -83,7 +83,7 @@ function runWordingIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: strin
       return [...(x.paragraphs ?? []).map((t) => ({ where, text: String(t) })), ...(x.table ? [(x.table.columns ?? []).join("｜"), ...(x.table.rows ?? []).map((row) => row.join("｜"))].map((t) => ({ where, text: t })) : [])];
     });
     const wage = wagePeriodIssue(texts);
-    if (wage) out.push({ key: `wage-period|${r.filename}`, filename: r.filename, ...wage, must: true });
+    if (wage) out.push({ key: `wage-period|${r.filename}`, filename: r.filename, ...wage, must: true, judge: true });
   }
   return out;
 }

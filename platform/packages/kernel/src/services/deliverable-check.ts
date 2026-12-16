@@ -280,18 +280,23 @@ const CLAUSE_RE = /^\s*([0-9]{1,3})\.([0-9]{1,3})(?![.\d])/;
 
 const CN_DIGITS = "一二三四五六七八九十";
 const REQUEST_HEAD_RE = /^(?:[一二三四五六七八九十]+、|[（(][一二三四五六七八九十]+[）)]|\d+[.、．])?\s*(?:变更后的|增加的)?(?:答辩|诉讼|仲裁|反诉|反|上诉|再审|执行|保全)?(?:请求|请求事项|申请事项)\s*$/;
-const NUMBERED_RE = /^\s*(?:〖回应[^〗]*〗)?\s*(?:\d{1,2}\s*[.、．)）]|[一二三四五六七八九十]{1,3}\s*、|[（(](?:\d{1,2}|[一二三四五六七八九十]{1,3})[）)]|[①-⑳]|第[一二三四五六七八九十\d]+项)/;
+/** 一项请求的样子：以动词开头、有受事。引导句、说明句、合计句都不是；有一段认不准就整节不编，宁可不编也不错位。 */
+const REQUEST_ITEM_RE = /^(?:请求|请|依法|恳请|申请|裁决|判令|判决|确认|撤销|变更|驳回|改判|准许|责令|由|对(?:被?申请人|被?答辩人|原告|被告|上诉人)[^。；]{0,12}第|冻结|查封|扣押|强制执行|认可|同意|不同意|支付|返还|赔偿)(?!如下|以下)/;
+const REQUEST_TAIL_RE = /(?:请求|事项)(?:如下|为)?\s*[。：:]?\s*$|^以上|^综上|^（|^\(/;
+const NUMBERED_RE = /^\s*(?:〖回应[^〗]*〗)?\s*(?:\d{1,2}\s*[.、．)）]|[一二三四五六七八九十]{1,3}\s*、|[（(](?:\d{1,2}|[一二三四五六七八九十]{1,3})[）)]|[①-⑳]|第[一二三四五六七八九十\d]+(?:项|[，、,]))/;
 /**
  * 请求事项逐项编号（V55 m25：五项答辩请求五个版本都没有序号，仲裁员没法说“第几项”）：请求一节有两项以上、一项都没写序号的，由内核补“1. ”“2. ”。
- * 以冒号结尾的引导句不编；已有任何一项写了序号的不动。段首的〖回应 N〗标记留在最前面。没有改动时返回原数组。纯函数。
+ * 引导句、说明句不编；已有任何一项写了序号的、有一段认不准是不是请求的，整节不动。段首的〖回应 N〗标记留在最前面。没有改动时返回原数组。纯函数。
  */
 export function numberRequests<T extends { heading?: unknown; paragraphs?: unknown }>(sections: readonly T[]): T[] {
   let changed = false;
   const out = sections.map((s) => {
     if (typeof s.heading !== "string" || !REQUEST_HEAD_RE.test(s.heading.trim()) || !Array.isArray(s.paragraphs)) return s;
-    const isItem = (t: unknown): t is string => typeof t === "string" && t.trim() !== "" && !/[：:]\s*$/.test(t);
+    const plain = (t: string): string => t.replace(/^\s*〖回应[^〗]*〗\s*/, "").trim();
+    const isItem = (t: unknown): t is string => typeof t === "string" && REQUEST_ITEM_RE.test(plain(t)) && !/[：:]\s*$/.test(t);
     const items = s.paragraphs.filter(isItem);
-    if (items.length < 2 || items.some((t) => NUMBERED_RE.test(t))) return s;
+    const rest = s.paragraphs.filter((t): t is string => typeof t === "string" && t.trim() !== "" && !isItem(t) && !/[：:]\s*$/.test(t));
+    if (items.length < 2 || s.paragraphs.some((t) => typeof t === "string" && NUMBERED_RE.test(t)) || rest.some((t) => !REQUEST_TAIL_RE.test(plain(t)))) return s;
     changed = true;
     let n = 0;
     return { ...s, paragraphs: s.paragraphs.map((t) => (isItem(t) ? t.replace(/^\s*(〖回应[^〗]*〗)?\s*/, (_m, mark: string | undefined) => `${mark ?? ""}${++n}. `) : t)) };
@@ -949,11 +954,18 @@ export function leftoverWording(title: string, sections: readonly DeliverableSec
  * 月均工资没写期间（V55 真实任务 m25）：答辩书与测算表写了月平均工资的数，从头到尾没有写是哪几个月的平均，
  * 期间取错（按未休年度而不是按离职前十二个月）律师也看不出来。整份文书有一处写明起止月份就不报。
  */
-const MONTH_RANGE = /\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?\s*(?:份)?\s*(?:至|到|—|–|-|～|~)\s*(?:\d{4}\s*年\s*)?\d{1,2}\s*月|\d{4}[-.\/]\d{1,2}\s*(?:至|到|—|–|～|~)\s*\d{4}[-.\/]\d{1,2}/;
+const MONTH_RANGE = /\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?\s*(?:起|份)?\s*(?:至|到|—|–|-|～|~)\s*(?:\d{4}\s*年\s*)?\d{1,2}\s*月|\d{4}\s*年\s*\d{1,2}\s*(?:至|到|—|–|-|～|~)\s*\d{1,2}\s*月|\d{4}[-.\/]\d{1,2}\s*(?:至|到|—|–|～|~)\s*\d{4}[-.\/]\d{1,2}/;
 const MONTHLY_AVG = /(?:月(?:平)?均工资|月平均工资|平均月工资|平均工资)[^。；\n]{0,24}?\d[\d,]{3,}(?:\.\d{1,2})?\s*元/;
+/** 社会平均工资、封顶基数：不是本人的工资，没有“哪十二个月”可写。 */
+const PUBLIC_WAGE = /(?:当地|本市|本省|本区|全市|全省|全国|社会|在岗|城镇|全口径|就业人员|职工|[省市]\s*\d{4}\s*年)[^。；]{0,16}平均工资|三倍|封顶/;
+/** 别人主张的数：没写期间是他的事。 */
+const CLAIMED_WAGE = /(?:对方|被?申请人|原告|被告|员工|劳动者|公司|单位)[^。；]{0,6}(?:主张|称|认为|自述|陈述)/;
+const LABOR_DOC = /经济补偿|赔偿金|未休年休假|加班工资|加班费|劳动合同|用人单位|日工资/;
 export function wagePeriodIssue(texts: readonly { where: string; text: string }[]): { where: string; text: string; problem: string; fix: string } | null {
-  const hit = texts.find((t) => MONTHLY_AVG.test(t.text) && !/(?:当地|本市|社会|在岗|全市|全省|上年度职工)[^。；]{0,12}平均工资/.test(t.text));
-  if (!hit || texts.some((t) => (/工资|收入/.test(t.text) && MONTH_RANGE.test(t.text)) || /(?:解除|终止|离职|支付)[^。；]{0,6}前\s*(?:12|十二)\s*个月/.test(t.text))) return null;
+  if (!texts.some((t) => LABOR_DOC.test(t.text)) || texts.some((t) => /误工(?:费|损失)|交通事故/.test(t.text))) return null;
+  // 按句看：同一段里对方主张一句、我方算出来一句
+  const hit = texts.flatMap((t) => t.text.split(/(?<=[。；\n])/).map((x) => ({ where: t.where, text: x }))).find((t) => MONTHLY_AVG.test(t.text) && !PUBLIC_WAGE.test(t.text) && !CLAIMED_WAGE.test(t.text));
+  if (!hit || texts.some((t) => (/工资|收入/.test(t.text) && MONTH_RANGE.test(t.text)) || /(?:解除|终止|离职|辞退|支付)[^。；]{0,8}?前的?\s*(?:12|十二)\s*个月/.test(t.text))) return null;
   return {
     where: hit.where,
     text: MONTHLY_AVG.exec(hit.text)![0],

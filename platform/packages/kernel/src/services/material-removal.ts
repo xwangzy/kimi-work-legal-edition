@@ -112,6 +112,7 @@ export function quarantineRows(
       const used = parseJson<any>(run.input_snapshot, {})?.document_version_ids;
       if (!Array.isArray(used) || !used.some((x: unknown) => ids.includes(String(x)))) continue;
       usedRuns.push(run.run_id);
+      db.run(`DELETE FROM argument_briefs WHERE run_id = ?`, [run.run_id]); // 说理参考里有材料原话
       for (const a of db.all<{ artifact_version_id: string; open_items: string }>(`SELECT artifact_version_id, open_items FROM artifact_versions WHERE run_id = ?`, [run.run_id])) {
         const items = parseJson<unknown[]>(a.open_items, []);
         items.push(quarantinedSourceItem(reason));

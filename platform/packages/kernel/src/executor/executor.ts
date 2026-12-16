@@ -17,7 +17,7 @@ import { localToday } from "../services/local-date.ts";
 import { prefsPromptLine } from "../services/writing-prefs.ts";
 import { matterFactsLine } from "../services/matter-facts.ts";
 import { sourceDocumentTexts } from "../services/source-learning.ts";
-import { BRIEF_EVENT, BRIEF_LIMIT_MS, BRIEF_MAX_TOKENS, BRIEF_SKILLS, briefMessages, readBrief, startBrief } from "../services/argument-brief.ts";
+import { BRIEF_EVENT, BRIEF_LIMIT_MS, BRIEF_MAX_TOKENS, BRIEF_SKILLS, briefMessages, briefText, saveBrief, startBrief } from "../services/argument-brief.ts";
 import { confirmedView, latestOutline, outlineOpenItems, outlineState } from "../services/argument-outlines.ts";
 import { downgradeAgainstConfirmed, downgradeMarked } from "../services/review-vs-outline.ts";
 import { DomainError, RUN_TRANSITIONS, RunStatus, canTransitionRun, isTerminalRun, newId, sha256Hex } from "@zr-legal/domain";
@@ -261,6 +261,12 @@ class RunCancelled extends Error {
 }
 
 type Ctx = WorkflowContext & { deps: ExecutorDeps };
+
+/** 任务用到的材料（发起时指定的加追问时补勾的都在 document_version_ids 里）。 */
+const runDocIds = (run: Parameters<typeof inputSnapshot>[0]): string[] => {
+  const ids = inputSnapshot(run)?.document_version_ids;
+  return Array.isArray(ids) ? ids.map(String) : [];
+};
 
 function inputSnapshot(run: RunRow): any {
   try {
@@ -1594,8 +1600,11 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   // 立场、法域是律师填的原文：先换成代号再发（与独立复核同一口径）
   const own = (t: string): string => (tz ? tz.tokenizeAll(run.matter_id, [t])[0]!.text : replaceDirectIdentifiers(t).text);
   // 中断后自动重来的：上一次已经想好的照用，不再花一次钱
-  if (!continueSession && !db.get(`SELECT 1 AS x FROM run_events WHERE run_id = ? AND type = ?`, [runId, BRIEF_EVENT]) && BRIEF_SKILLS.has(briefSkill) && ctx.deps.argumentBrief && inputSnapshot(run)?.pace !== "fast" && snapshot.some((m) => m.text.trim().length > 0))
-    startBrief(runId, () => argumentBrief(ctx.deps, run, runId, attemptId, { stance: own(ctxM.stance), jurisdiction: own(ctxM.jurisdiction), asOf: ctxM.asOf, goal: own(goal), materials: snapshot }), (text) => appendEvent(ctx.deps, runId, attemptId, 41, BRIEF_EVENT, { text }));
+  if (!continueSession && !briefText(db, runId) && BRIEF_SKILLS.has(briefSkill) && ctx.deps.argumentBrief && inputSnapshot(run)?.pace !== "fast" && snapshot.some((m) => m.text.trim().length > 0))
+    startBrief(runId, () => argumentBrief(ctx.deps, run, runId, attemptId, { stance: own(ctxM.stance), jurisdiction: own(ctxM.jurisdiction), asOf: ctxM.asOf, goal: own(goal), materials: snapshot }), (text) => {
+      // 正文只存本机的表；事件里只记有多长（事件会同步给同事、抹不掉）
+      if (saveBrief(db, runId, run.matter_id, runDocIds(run), text)) appendEvent(ctx.deps, runId, attemptId, 41, BRIEF_EVENT, { chars: text.length });
+    });
 
   // 轮询镜像事件（取消传播：发现权威状态为取消 → 立刻取消 agent 任务）。
   // 复审 N-06：轮询设总时限（任务时限 + 宽限）；任何非正常退出（异常、超时、取消）都先取消 Agent 任务，
@@ -2520,8 +2529,13 @@ async function runReviewStage(
     const answers = mergeAnswerLines(ledgerAnswers(db, chain), chain.flatMap((rid) => agentClient.answered?.(rid) ?? []));
     // 文书引用的法条：本机法规库查原文一并交给复核人（复核人查不了法规库，凭记忆判条号会判错）
     const laws = reviewLawLines(ctx.deps.lawdb, lawRefsIn(docs.map((d) => d.text)), p.ctxM.asOf);
-    let argNotes: string | undefined; // 追问：说理参考在最初那一次
-    for (const rid of chain) argNotes ??= (await readBrief(db, rid, 0)).argument_notes;
+    // 追问：说理参考在最初那一次；这次的材料变了，按旧材料想的参考就不拿来对照
+    let argNotes: string | undefined;
+    const docsNow = [...runDocIds(run)].sort().join();
+    for (const rid of chain) {
+      const r = db.get<Parameters<typeof runDocIds>[0]>(`SELECT input_snapshot FROM runs WHERE run_id = ?`, [rid]);
+      if (r && [...runDocIds(r)].sort().join() === docsNow) argNotes ??= briefText(db, rid) ?? undefined;
+    }
     const messages = reviewMessages({ kind: picked.kind, stance: stanceSent, jurisdiction: jurisdictionSent, asOf: p.ctxM.asOf, today: localToday(), goal: p.goalSent, materials: p.snapshot, docs, diff, inventory, reply, answers, laws, ...(decidedSent ? { decided: decidedSent } : {}), ...((picked.kind === "pleading" || picked.kind === "exam") && argNotes ? { argumentNotes: argNotes } : {}), materialNotes: materialRepealedReviewLines(p.snapshot.map((m) => m.text), p.ctxM.asOf) });
     // 本次复核用的推理强度：高强度一次跑了很久后被上游断开（第 58 批真实复测：劳动仲裁答辩书三份交付件一起复核，两次都在 10 分钟整被断开，
     // 复核没做成、任务记部分完成）——重试改用低强度，宁可推理浅一些也要做完复核（reviewEffortDowngrade）
@@ -2593,7 +2607,7 @@ async function runReviewStage(
           items: reviewItems(findings),
         });
         // 复核时机器核对出的全部条目（第 58 批）：回看时在最新版上重跑，修改轮新带进来的算式不等由此认出
-        return { ok: true, text, findings, amountKeys: amountIssues.map(issueKey), docKeys: docIssues.filter((i) => !untold(i)).map((i) => i.key), ...(dropped.length > 0 ? { dropped: dropped.map((f) => `${f.where}：${f.problem}`.slice(0, 200)) } : {}) };
+        return { ok: true, text, findings, amountKeys: amountIssues.filter((i) => i.kind !== "equation" || told.has(issueKey(i))).map(issueKey), docKeys: docIssues.filter((i) => !untold(i)).map((i) => i.key), ...(dropped.length > 0 ? { dropped: dropped.map((f) => `${f.where}：${f.problem}`.slice(0, 200)) } : {}) };
       } catch (e) {
         recordToolOperation(db, runId, attemptId, "model", "review", { route: reviewRoute }, "failed");
         const error = String((e as Error)?.message ?? e).slice(0, 200);

@@ -360,11 +360,18 @@ export function allNumbers(text: string, into: Set<number>): void {
     if (m[2]) into.add(cents(n * 10000));
   }
 }
+const CN = "零一二三四五六七八九";
+/** “十三”“十二”“24”→ 数。 */
+function monthsOf(t: string): number {
+  if (/^\d+$/.test(t)) return Number(t);
+  const [a, b] = t.includes("十") ? [t.split("十")[0]!, t.split("十")[1]!] : ["", t];
+  return (t.includes("十") ? (a ? CN.indexOf(a) : 1) * 10 : 0) + (b ? CN.indexOf(b) : 0);
+}
 /**
  * 材料表格里某一列连续几行之和也算有出处（V55 m25：“十三个月应发合计 451,086.21 元除以 12”是对方算错的证据，
  * 各月数就在工资表里，却被报成“找不到出处”，修改轮把这句最有力的证明删了）。每列至少三行连续的数；表太长的不算。
  */
-function columnRunSums(text: string, into: Set<number>): void {
+function columnRunSums(text: string, into: Map<number, Set<number>>): void {
   let table: (number | null)[][] = [];
   const flush = (): void => {
     const rows = table;
@@ -378,7 +385,7 @@ function columnRunSums(text: string, into: Set<number>): void {
           const v = rows[j]![c];
           if (v === null || v === undefined) break;
           sum += v;
-          if (j - i >= 2) into.add(cents(sum));
+          if (j - i >= 2) (into.get(cents(sum)) ?? into.set(cents(sum), new Set()).get(cents(sum))!).add(j - i + 1);
         }
       }
     }
@@ -518,7 +525,15 @@ function runOrphans(input: AmountCheckInput, eqByDoc: Map<AmountDoc, EqOutcome>)
     for (const p of x.paragraphs ?? []) allNumbers(p.text, known), sheetNums.push(...numbersInOrder(p.text));
     for (const r of x.rows ?? []) for (const c of [...r.cells, ...(r.columns ?? [])]) cellNumbers(c, known), sheetNums.push(...(typeof c === "number" ? [c] : numbersInOrder(String(c ?? ""))));
   }
-  for (const s of input.sources ?? []) allNumbers(s, known), columnRunSums(s, known);
+  const runs = new Map<number, Set<number>>();
+  for (const s of input.sources ?? []) allNumbers(s, known), columnRunSums(s, runs);
+  /** 写了“十二个月合计”而加的是十一行：少加了一个月，不算有出处。 */
+  const summed = (f: Found): boolean => {
+    const lens = runs.get(cents(f.amount));
+    if (!lens) return false;
+    const said = [...f.text.matchAll(/(\d{1,3}|[一二三四五六七八九十]{1,3})\s*个月/g)].map((m) => monthsOf(m[1]!));
+    return said.length === 0 || said.some((n) => lens.has(n));
+  };
   for (const doc of input.docs) {
     if (doc.kind !== "docx") continue;
     const eq = eqByDoc.get(doc) ?? runEquations(doc);
@@ -535,7 +550,7 @@ function runOrphans(input: AmountCheckInput, eqByDoc: Map<AmountDoc, EqOutcome>)
       // 同一行已有不成立的算式：那一行已经报了，不再逐格另报
       if (eq.badRows.has(f.where)) continue;
       // “请求 5,000 元、认可 2,166.67 元，其余 2,833.33 元驳回”：与同段一个数相加等于材料里的数，读者一减就知道（V55 m25：为此把算式写进了答辩请求）
-      if (derivable(f, pool) || f.local.some((x) => x > 0 && known.has(k + cents(x)))) {
+      if (summed(f) || derivable(f, pool) || f.local.some((x) => x > 0 && known.has(k + cents(x)))) {
         cleared.add(k);
         groups.delete(k);
         continue;

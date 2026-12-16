@@ -22,7 +22,7 @@ const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合�
 const NOTICE = /(?:异议|催告|质量|减价|律师|工作)?(?:函|通知书?|投诉)/;
 const LATE = /距[^。；]{0,14}验收|验收[^。；]{0,14}(?:相隔|时隔|间隔)|迟延|延迟提出|逾期提出|怠于|(?:超过|已过|超出).{0,16}(?:检验|异议|质保|合理)|(?:近|约|逾|已|长达|相隔|间隔).{0,4}(?:[\d一二三四五六七八九十两]+)个?(?:月|日|天|年).{0,12}(?:才|方|始|后)|六百二十[一二]条/;
 const RESERVE = /保留[^。；]{0,24}权利|(?:应|须|待|以)[^。；]{0,10}(?:核对)?原件[^。；]{0,8}(?:核对|为准|后)|核对原件|(?:与|以)[^。；]{0,16}原件[^。；]{0,30}(?:核对|一致|印证|为准)|原件[^。；]{0,24}(?:一致|为准)/;
-const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附(?!加|带|随|[^。；，]{0,8}(?:条件|期限))|上传|见到?)|(?:未见|没有见到?|未附(?!加|带|[^。；，]{0,8}(?:条件|期限))|未取得)(?:到)?[^。；，]{0,4}完整(?:的)?(?:合同|协议)?(?:文本|全文)/;
+const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)(?:的?(?:文本|全文|原文|内容))?[^。；，关于对就]{0,6}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附(?!加|带|随|[^。；，]{0,8}(?:条件|期限))|上传|见到?)(?![^。；，]{0,24}(?:约定|规定|依据|计算|方法|条款|标准|证据|关于|记载|载明))|(?:未见|没有见到?|未附(?!加|带|[^。；，]{0,8}(?:条件|期限))|未取得)(?:到)?[^。；，]{0,4}完整(?:的)?(?:合同|协议)?(?:文本|全文)/;
 /** 我方自己量出来、低于约定的数值；法条里买受人的例外（出卖人知道或应当知道不符合约定）。 */
 const BELOW = /(?:低于|未达到?|没有达到|不足|少于)[^。；，]{0,8}约定/;
 /** 报修到修好用了多少天（我方自己算出来的）。 */
@@ -46,7 +46,7 @@ const ADVERSE = /不稳定|没(?:有)?(?:修|弄|搞)?好|(?:修|弄|搞)好(?:�
 /** 该表态的没有表态：自己签过、收到没收到自己知道的文件，对法庭说“现不予确认”。 */
 const UNSURE = /(?:不予|暂不|现不|不作|难以|无法)(?:作出?)?确认/;
 /** 文件本身确有说得出的疑点时，“不予确认”站得住。 */
-const DEFECT = /(?:签章|印章|签字|签名|页码|编号|日期|金额)[^。；]{0,16}(?:不一致|不符|缺失|无法辨认|涂改)|我方(?:从未|没有|未曾?)(?:签署|签订|出具|收到)/;
+const DEFECT = /(?:签章|印章|签字|签名|页码|编号|日期|金额)[^。；]{0,16}(?:不一致|不符|缺失|无法辨认|涂改)|(?:我方|原告|被告|被?申请人|答辩人|委托人)[^。；，]{0,6}(?:从未|没有|未曾?)(?:签署|签订|出具|收到)/;
 /** 双方都签过的文件，自己手里应当有一份，却向对方或法院要。 */
 const ASK_OWN = /(?:请|要求|责令|申请)[^。；]{0,16}(?:原告|被告|对方|申请人|其)?[^。；]{0,6}(?:提交|提供|出示)[^。；]{0,8}(?:完整|全文|全部)[^。；]{0,8}(?:合同|协议)/;
 /** 我方自己写出“没修好”：对方材料里没有这句话时，是替对方作证。 */
@@ -182,7 +182,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         ? g.text.split(/(?<=[。；])/).map((t) => {
             const m = BELOW.exec(t);
             if (!m) return null;
-            if (/(?:不|未|并不|没有|并未)$/.test(t.slice(0, m.index))) return null; // “不低于 18 箱/分钟的约定”“达到不少于约定”
+            if (/(?:不|未|并不|没有|并未|不存在|并无|未见|并非)$/.test(t.slice(0, m.index))) return null; // “不低于 18 箱/分钟的约定”“达到不少于约定”
             const near = t.slice(Math.max(0, m.index - 30), m.index + m[0].length + 4);
             if (/(?:原告|被告|对方|申请人)[^。；]{0,12}(?:主张|认为|称|所称)/.test(t.slice(0, m.index))) return null;
             return (near.match(/\d+(?:\.\d+)?(?=\s*(?:箱|件|%|％|毫米|mm|吨|台|个|次))/g) ?? []).some((n) => !theirs.includes(n)) ? near : null;
@@ -203,7 +203,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
           `“${slow[0].trim().slice(0, 60)}”由我方写出了从报修到修好用了多少天，对方材料里没有这个数。`,
           "正文只写哪天报修、哪天到场、做了什么、哪天完成，不算天数；拖了多少天、合同约定几天修好，写进“提交前核对”。",
         );
-      const whole = excerpts.length > 0 ? WHOLE.exec(g.text) : null;
+      const whole = excerpts.length > 0 ? WHOLE.exec(g.text.replace(/(?:原告|被告|对方|申请人|责令|要求|请其?)[^。；]{0,20}(?:提交|提供|出示|导出)[^。；]{0,30}|(?:原告|被告|对方|申请人)[^。；]{0,12}(?:截图|未提交)[^。；]{0,30}/g, "")) : null;
       if (whole)
         hint(
           "xexam-excerpt",
@@ -253,7 +253,8 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
     const fail = theirs
       ? groups.flatMap((g) => g.text.split(/(?<=[。；])/).map((t) => ({ g, t }))).find(({ t }) => {
           const m = OWN_FAIL.exec(t);
-          return m !== null && !theirs.includes(m[0]) && !/(?:原告|被告|对方|申请人|起诉状|该函|函件|报告)[^。；]{0,24}(?:主张|认为|称|所称|载|提出|证明)|(?:不能|无法|不足以)[^。；]{0,10}(?:证明|说明|认定)/.test(t.slice(0, m.index));
+          // “所谓‘未解决’与服务单相反”：引号里的是在驳别人的话
+          return m !== null && !/(?:所谓)?[“‘][^”’]{0,20}$/.test(t.slice(0, m.index)) && !theirs.includes(m[0]) && !/(?:原告|被告|对方|申请人|起诉状|该函|函件|报告)[^。；]{0,24}(?:主张|认为|称|所称|载|提出|证明)|(?:不能|无法|不足以)[^。；]{0,10}(?:证明|说明|认定)/.test(t.slice(0, m.index));
         })
       : undefined;
     if (fail)
@@ -639,6 +640,7 @@ export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { 
   const theirs = materials.filter((m) => isTheirs(m.filename)).map((m) => m.content).join("\n");
   const said = inner.flatMap((x) => [...(x.paragraphs ?? []).map((p) => p.text), ...(x.rows ?? []).map((r) => r.cells.join("；"))]).join("\n");
   const has = (t: string, n: string): boolean => new RegExp(`(?<![\\d.])${n.replace(".", "\\.")}\\s*${UNIT}`).test(t);
+  const saidInverted = (n: string, thing: string, per: string): boolean => new RegExp(`每\\s*${per}[^。；\\n]{0,6}(?<![\\d.])${n.replace(".", "\\.")}\\s*${thing}`).test(said);
   const miss: string[] = [];
   for (const m of materials) {
     if (!OURS.test(m.filename) || isTheirs(m.filename)) continue;
@@ -646,7 +648,9 @@ export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { 
       for (const x of line.matchAll(new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) {
         const u = `${x[2]}/${x[3]}`;
         const f = floor.get(u);
-        if (f === undefined || Number(x[1]) >= f || /(?:不低于|不少于|不小于|≥|约定)\s*$/.test(line.slice(0, x.index)) || has(theirs, x[1]!) || has(said, x[1]!)) continue;
+        if (f === undefined || Number(x[1]) >= f || /(?:不低于|不少于|不小于|≥|约定)\s*$/.test(line.slice(0, x.index)) || has(theirs, x[1]!) || has(said, x[1]!) || saidInverted(x[1]!, x[2]!, x[3]!)) continue;
+        // 试机升速、剔除的次品数：不是这台设备的产能
+        if (/逐级|升速|调速|爬坡|空载|剔除|次品|废品|不合格\s*\d/.test(line.slice(Math.max(0, x.index! - 24), x.index! + x[0].length + 16))) continue;
         const at = isoDate(line)[0];
         miss.push(`《${m.filename.slice(0, 30)}》${at ? ` ${at}` : ""}“${line.slice(Math.max(0, x.index! - 8), x.index! + x[0].length)}”（约定不低于 ${f}${u}）`);
       }
@@ -662,6 +666,7 @@ export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { 
       problem: `我方自己的记录里有低于约定的数，没有提醒律师：${list.join("；")}。提交这份记录，对方当庭就会看到。`,
       fix: "在“提交前核对”逐条写明日期、原话、有没有对方签字，以及对方会怎样用；由律师决定这份记录交不交、怎么解释。正文不写这个数，也不把这份记录称作“完整记录”。",
       must: true,
+      judge: true,
     },
   ];
 }
@@ -678,11 +683,14 @@ export function checkPrincipal(docs: readonly AmountDoc[], materials: readonly s
   const totals = nums(/(?:合同)?(?:总价款?|总金额|价款(?:合计|总计))[^。；\n\d]{0,10}(\d[\d,]*(?:\.\d+)?)\s*元/g);
   const paids = nums(/(?:已(?:支)?付(?:款)?|收(?:到)?款|合计)[^。；\n\d]{0,10}(\d[\d,]*(?:\.\d+)?)\s*元/g);
   const body = (d.paragraphs ?? []).map((x) => x.text).join("\n").replace(/,/g, "");
-  const has = (n: number): boolean => new RegExp(`(?<![\\d.])${n}(?:\\.0+)?\\s*元`).test(body);
+  // 正文里出现过的金额（“76万元”算 760000）：先取出来再比，大对账单上不逐对开正则
+  const said = new Set([...body.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(万)?\s*元/g)].map((m) => Math.round(Number(m[1]) * (m[2] ? 10_000 : 1) * 100) / 100));
+  const has = (n: number): boolean => said.has(n);
+  const paidSet = new Set(paids);
   for (const t of totals)
-    for (const y of paids) {
-      const rest = Math.round((t - y) * 100) / 100;
-      if (y >= t || rest < 1000 || !has(rest) || (has(t) && has(y))) continue;
+    for (const rest of said) {
+      const y = Math.round((t - rest) * 100) / 100;
+      if (!paidSet.has(y) || y >= t || rest < 1000 || (has(t) && has(y))) continue;
       return [
         {
           key: `principal|${d.filename}`,

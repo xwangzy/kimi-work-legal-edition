@@ -1125,7 +1125,7 @@
       "id": 34,
       "data": "V55 案件工作记录与成果修改：争点与回应方式、主张对照、本案指示与采用的依据、送达与期限登记及第二人核对、意见与处理、签发确认、对外版导出记录、分析台的证据与要素；成果的工作副本、段落编号、Word 导回的待确认文件、外部来源版本的搁置标记；一次修改 / 一句话理解 / 映射等短任务的记录；本人在这台电脑上看过哪一节、哪一版",
       "memory": "内核；渲染进程（还原显示与编辑）",
-      "disk": "账本 work_records / doc_drafts / doc_block_keys / word_imports / held_artifacts / section_views / artifact_seen / short_tasks（SQLCipher；工作副本与导回文件的本体在块存储，按事项密钥加密；导回未确认的 24 小时后清掉）；删除事项时一并清除",
+      "disk": "账本 work_records / doc_drafts / doc_block_keys / word_imports / held_artifacts / section_views / artifact_seen / short_tasks / argument_briefs（SQLCipher；工作副本与导回文件的本体在块存储，按事项密钥加密；导回未确认的 24 小时后清掉）；删除事项时一并清除",
       "local_channels": "内核 ↔ 界面（preload）；主进程对话框（选 Word 文件、保存导出件，渲染进程只拿一次性句柄）",
       "network": "work_records 随团队事项的端到端加密同步发给事项成员，每条带作者设备签名；段落修改、映射经事项路由令牌化后发模型（见 #10）；其余各表不出本机",
       "form": [

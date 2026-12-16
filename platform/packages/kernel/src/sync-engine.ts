@@ -878,14 +878,24 @@ export function withoutDeviceLocal(table: string, row: Record<string, unknown>):
   return out;
 }
 
+/** 合并、取舍时一并处理掉的另一版：也是这一版的来处，一律排在它前面（那台电脑的钟快了，合并好的版本会被排到旧版后面）。 */
+const overOf = (manifest: string | null): string[] => {
+  try {
+    const over = (JSON.parse(manifest ?? "{}") as { draft?: { over?: unknown } }).draft?.over;
+    return Array.isArray(over) ? over.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+
 /**
  * 同一组成果在每台电脑上排成同一个顺序（V55 真实多人走查：两位同事同时从第 1 版各改一份，自己的电脑上都把自己那份叫“第 2 版”，
  * 电话里说“看第 2 版”说的是两份东西）。顺序只看各台都有的内容：先有上一版才有下一版，其余按产生时刻、再按编号；
  * 只重排已有的版本号，不新增、不改内容。本机独有（没交给同事看的）的版本仍会占一个号，这一点各台不会一样。
  */
 export function alignArtifactOrder(db: KernelDb, g: { matter_id: string; kind: string; audience: string }): void {
-  type R = { artifact_version_id: string; version: number; created_at: string; baseline_id: string | null };
-  const rows = db.all<R>(`SELECT artifact_version_id, version, created_at, baseline_id FROM artifact_versions WHERE matter_id = ? AND kind = ? AND audience = ? ORDER BY version`, [g.matter_id, g.kind, g.audience]);
+  type R = { artifact_version_id: string; version: number; created_at: string; baseline_id: string | null; manifest: string | null };
+  const rows = db.all<R>(`SELECT artifact_version_id, version, created_at, baseline_id, manifest FROM artifact_versions WHERE matter_id = ? AND kind = ? AND audience = ? ORDER BY version`, [g.matter_id, g.kind, g.audience]);
   const by = new Map(rows.map((x) => [x.artifact_version_id, x]));
   const at = new Map<string, number>();
   const timeOf = (x: R, seen: Set<string>): number => {
@@ -893,8 +903,8 @@ export function alignArtifactOrder(db: KernelDb, g: { matter_id: string; kind: s
     if (done !== undefined) return done;
     if (seen.has(x.artifact_version_id)) return 0;
     seen.add(x.artifact_version_id);
-    const parent = x.baseline_id ? by.get(x.baseline_id) : undefined;
-    const t = Math.max(Date.parse(x.created_at.includes("T") ? x.created_at : `${x.created_at.replace(" ", "T")}Z`) || 0, parent ? timeOf(parent, seen) + 1 : 0);
+    const parents = [...(x.baseline_id ? [x.baseline_id] : []), ...overOf(x.manifest)].flatMap((id) => by.get(id) ?? []);
+    const t = Math.max(Date.parse(x.created_at.includes("T") ? x.created_at : `${x.created_at.replace(" ", "T")}Z`) || 0, ...parents.map((p) => timeOf(p, seen) + 1));
     at.set(x.artifact_version_id, t);
     return t;
   };
