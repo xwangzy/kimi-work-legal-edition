@@ -8,6 +8,7 @@
  * - 证据目录里有、正文从没引过的证据；
  * - 答辩状从头到尾没写请求怎么判（m07：逐项反驳写完就是“此致”）；
  * - 文书里的证据目录是表，补的一项写成了表外的一段（m07：修改轮加的证据5排在证据1前面）。
+ * - “发生效力的风险较高”：漏了“不”，简要结论和正文正好相反（m48：意见书第一张表，复核也没看出来）。
  *
  * 纯函数；表格与目录三条由程序直接认定，其余交复核人判断。
  */
@@ -42,6 +43,25 @@ function citedNumbers(text: string): Set<number> {
 
 export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
   const out: CrossIssue[] = [];
+  // 生效、成立是好事，不会叫“风险”；写成这样多半漏了“不”。说给不想它生效的一方听的（“对我方发生效力的风险”）交复核判断
+  const REVERSED = /(?<!不|未|难以|无法|能否|是否)(?:发生|产生|具有)[^。；，、|]{0,10}效力的(?:法律)?(?:风险|隐患)(?:较|很|极)?[高大]?/;
+  for (const d of docs) {
+    if (d.kind !== "docx" || /复核意见/.test(d.filename)) continue;
+    const cells = [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
+    const hit = cells.find((c) => REVERSED.test(c.text));
+    if (hit)
+      out.push({
+        key: `effect-reversed|${d.filename}`,
+        filename: d.filename,
+        where: hit.where,
+        text: hit.text.slice(Math.max(0, hit.text.search(REVERSED) - 20), hit.text.search(REVERSED) + 40),
+        problem: "“发生效力的风险”：把合同发生效力说成了风险，很可能漏了“不”，结论和正文正好相反。",
+        fix: "对照正文对应一节的结论：正文认为多半不发生效力的，改成“不发生效力的风险较高”或“发生效力的可能性较小”；确实站在不希望它生效的一方说话的，写明是对谁的风险。",
+        must: true,
+        judge: true,
+        regress: true,
+      });
+  }
   const filings = docs.filter((d) => d.kind === "docx" && FILING.test(d.filename) && !INTERNAL.test(d.filename));
   for (const d of filings) {
     const at = sentences(d).find((s) => DISCLAIM.test(s.text) && !THEIRS.test(s.text));

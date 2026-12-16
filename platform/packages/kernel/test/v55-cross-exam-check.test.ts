@@ -454,3 +454,10 @@ test("答辩状没写请求怎么判、证据目录的一项掉在表外：报�
   assert.deepEqual(keys(doc([], ["证据5：《质量异议函》及签收记录。"])), ["answer-no-ask", "catalog-loose"]);
   assert.deepEqual(keys(doc(["综上，请求驳回原告的全部诉讼请求。"], ["以下证据均为拟提交证据。"])), []);
 });
+
+test("“发生担保效力的风险较高”漏了“不”：正文、表格里都报；写对的不报", () => {
+  const doc = (cell: string): AmountDoc => ({ filename: "法律意见书（草稿）.docx", kind: "docx", paragraphs: [{ where: "一、简要结论 第 1 段", text: "结论如下。" }], rows: [{ where: "一、简要结论 表格第 1 行", cells: ["合同效力", cell], columns: ["问题", "结论"] }] }) as AmountDoc;
+  const keys = (d: AmountDoc) => checkFilingForm([d]).map((x) => x.key.split("|")[0]);
+  assert.deepEqual(keys(doc("保证合同对甲公司发生担保效力的风险较高，直接要求全额保证责任的把握不大。")), ["effect-reversed"]);
+  for (const ok of ["保证合同对甲公司不发生担保效力的风险较高。", "发生担保效力的可能性较小。", "合同未产生约束效力的风险较高。"]) assert.deepEqual(keys(doc(ok)), [], ok);
+});
