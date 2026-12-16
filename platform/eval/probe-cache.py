@@ -1,6 +1,6 @@
 # V55 A3 六个探针（02 §4.6）：缓存在真实上游的行为。材料全是程序拼的虚构文字，不含任何案件信息。
 # 密钥只从钥匙串读进本进程内存，不打印、不落盘。用法：python3 -I eval/probe-cache.py <输出.json> [1 2 3 4 5]
-# 探针 6（引擎前缀的稳定性）要经真实内核与引擎，见 eval/probe-engine-prefix.mjs。
+# 探针 6（引擎前缀的稳定性）不在这里：看真实任务账本 usage_records 里每个任务首个请求的 tokens_cached_input。
 import concurrent.futures, json, random, ssl, subprocess, sys, time, urllib.error, urllib.request
 
 key = subprocess.run(["security", "find-generic-password", "-a", "kwl-demo", "-s", "kwl-demo-maas-key", "-w"], capture_output=True, text=True).stdout.strip()
