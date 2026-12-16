@@ -270,9 +270,9 @@ export function StatedForm(p: { matterId: string; board: BoardView; docs: readon
   );
 }
 
-export function StandingForm(p: { matterId: string; board: BoardView; opts: DeadlineOptions; edit?: DeadlineRow | undefined; onClose: () => void; onSaved: (b: BoardView, msg: string) => void }) {
+export function StandingForm(p: { matterId: string; board: BoardView; opts: DeadlineOptions; edit?: DeadlineRow | undefined; ruleKind?: string | undefined; start?: string | undefined; onClose: () => void; onSaved: (b: BoardView, msg: string) => void }) {
   const { edit, opts } = p;
-  const [v, setV] = useState({ rule_kind: edit?.rule_kind ?? "", start: edit?.start ?? "", start_basis: edit?.start_basis ?? "", remind: true });
+  const [v, setV] = useState({ rule_kind: edit?.rule_kind ?? p.ruleKind ?? "", start: edit?.start ?? p.start ?? "", start_basis: edit?.start_basis ?? "", remind: true });
   const [calc, setCalc] = useState<{ due: string | null; basis: string; steps: string[]; notes: string[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

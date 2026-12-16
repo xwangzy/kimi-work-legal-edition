@@ -12,7 +12,7 @@ import { projectDocx } from "@zr-legal/docx-engine";
 import { blockKeysOf, blockRefs, concurrentVersions, lineageVersions, listRequests, originalBytes, originOfAuthor, authorsOf, parseManifest, pendingChanges, sectionsOf, artOf, draftOf, type ArtRow, type PageDeps, type RequestView } from "./doc-page.ts";
 import { docTypeOf, inScope, limitationWarning, LITIGATION_DOCS, ourRolesOf, runDeliveryChecks, scopeQuantitiesOf, sentencesOf, type CheckBlock, type CheckFinding, type DocType } from "./delivery-checks.ts";
 import { CHOICE_LABEL, listIssues, type IssueView } from "./matter-record.ts";
-import { PLACEHOLDER_RE, procDef } from "./issues.ts";
+import { ownRecordsOfIssues, PLACEHOLDER_RE, procDef } from "./issues.ts";
 import { opponentProgress } from "./opponent-map.ts";
 import { blocksOfSections } from "./amount-check.ts";
 import { calcCentsOf, sourceCents, uncheckedAmounts, type UncheckedAmount } from "./unchecked-amounts.ts";
@@ -257,7 +257,10 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
       });
     }
     const unk = opp.filter((i) => i.choice === "unknown");
-    if (unk.length > 0) push({ item: "unknown", state: sha(unk.map((i) => [i.issue_id, i.text])), kind: "unknown", title: `不知情（${unk.length} 项）：第 ${unk.map((i) => i.order).join("、")} 项`, by: null, told_by: null, choice: "不知情，由对方举证", reason: null, scope: null, quotes: unk.map((i) => ({ block: "", no: null, section: `第 ${i.order} 项`, text: i.text, marked: false, off_scope: false })), issue_ids: unk.map((i) => i.issue_id) });
+    // 我方自己的材料写着同一天的这件事：签发人要看得到，再决定认不认这个“不知情”
+    const told = unk.length > 0 ? ownRecordsOfIssues(deps, art.matter_id, unk) : new Map<string, { filename: string; quote: string }>();
+    const toldOf = (i: IssueView): string => (told.has(i.issue_id) ? `（我方《${told.get(i.issue_id)!.filename}》写着：“${told.get(i.issue_id)!.quote}”，答不知情可能站不住）` : "");
+    if (unk.length > 0) push({ item: "unknown", state: sha(unk.map((i) => [i.issue_id, i.text, toldOf(i)])), kind: "unknown", title: `不知情（${unk.length} 项）：第 ${unk.map((i) => i.order).join("、")} 项${told.size > 0 ? `；其中 ${told.size} 项我方材料有记录` : ""}`, by: null, told_by: null, choice: "不知情，由对方举证", reason: null, scope: null, quotes: unk.map((i) => ({ block: "", no: null, section: `第 ${i.order} 项`, text: `${i.text}${toldOf(i)}`, marked: false, off_scope: false })), issue_ids: unk.map((i) => i.issue_id) });
   }
   // 带理由放行：没写理由的先拦着（起草人补），写了的由签发人确认
   const needReason = findings.filter((f) => f.release === "reason");

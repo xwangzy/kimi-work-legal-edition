@@ -10,14 +10,19 @@
 import type { KernelDb } from "../db.ts";
 import type { MatterStage } from "./matter-facts.ts";
 
-/** 开始面板的字段 → 登记成什么。served = 送达日（推出答辩期等），stated = 文书写明的日期。 */
-const DATE_ARGS: Record<string, { name: string; kind: "stated" | "served" }> = {
+type DateKind = "stated" | "served" | "standing";
+/** 开始面板的字段 → 登记成什么。served = 送达日（推出答辩期等），stated = 文书写明的日期，standing = 起算日（届满日由期限工具算）。 */
+export const DATE_ARGS: Readonly<Record<string, { name: string; kind: DateKind; rule_kind?: string }>> = {
   proof_deadline: { name: "举证期限", kind: "stated" },
   hearing_on: { name: "开庭", kind: "stated" },
   hearing: { name: "开庭", kind: "stated" },
   served_on: { name: "收到判决、裁定的日期", kind: "served" },
   received_on: { name: "收到诉状、申请书的日期", kind: "served" },
+  deadline: { name: "提交期限", kind: "stated" },
+  due_on: { name: "履行期最后一日（申请执行期间从这天起算）", kind: "standing", rule_kind: "enforcement_application" },
 };
+/** 开始面板里的日期，但不是期限、也不引出期限。新增日期字段时两边必须选一边（有用例比对）。 */
+export const NOT_DEADLINE_ARGS: ReadonlySet<string> = new Set(["hired_on", "left_on", "as_of", "effective_on", "meeting_on", "closing_date"]);
 
 export interface DateHint {
   /** 稳定编号：同一事项同一名称同一天只有一条（律师点过“不用”的按它记）。 */
@@ -26,7 +31,9 @@ export interface DateHint {
   matter_title: string;
   name: string;
   date: string;
-  kind: "stated" | "served";
+  kind: DateKind;
+  /** standing：登记成哪一类常设期限 */
+  rule_kind?: string;
   run_title: string;
 }
 
@@ -35,6 +42,8 @@ export interface RegisteredDates {
   deadlines: readonly { name: string; due: string | null }[];
   /** 已登记的送达日。 */
   served: readonly string[];
+  /** 已登记的常设期限：哪一类、从哪天起算。 */
+  standing?: readonly { rule_kind: string | null; start: string | null }[];
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,9 +62,9 @@ export function unregisteredDates(
       if (spec.kind === "stated" && date < today) continue;
       const reg = registered(r.matter_id);
       // 同一天已有一项同类的算登记过；举证期限改过日子的照样提醒，律师自己看哪个对
-      const has = spec.kind === "served" ? reg.served.includes(date) : reg.deadlines.some((d) => d.due === date && d.name.includes(spec.name.slice(0, 2)));
+      const has = spec.kind === "served" ? reg.served.includes(date) : spec.kind === "standing" ? (reg.standing ?? []).some((d) => d.rule_kind === spec.rule_kind && d.start === date) : reg.deadlines.some((d) => d.due === date && d.name.includes(spec.name.slice(0, 2)));
       const key = `${r.matter_id}|${spec.name}|${date}`;
-      if (!has && !out.has(key)) out.set(key, { key, matter_id: r.matter_id, matter_title: r.matter_title, name: spec.name, date, kind: spec.kind, run_title: r.title });
+      if (!has && !out.has(key)) out.set(key, { key, matter_id: r.matter_id, matter_title: r.matter_title, name: spec.name, date, kind: spec.kind, ...(spec.rule_kind ? { rule_kind: spec.rule_kind } : {}), run_title: r.title });
     }
   return [...out.values()].sort((a, b) => a.date.localeCompare(b.date));
 }

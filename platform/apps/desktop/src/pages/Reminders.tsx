@@ -11,6 +11,7 @@
  * - 已过期与看过的提醒仍收在页底。
  */
 import { useEffect, useState } from "react";
+import { dismissed } from "../lib/hint-dismiss.ts";
 import { casework, type InboxItem } from "../api-casework.ts";
 import { attention, attentionText, mergeAgenda, type AgendaDeadline } from "../lib/deadline-page.ts";
 import { onDataChanged } from "../lib/events.ts";
@@ -42,7 +43,8 @@ export function RemindersPage({ newForMatter }: { newForMatter?: string }) {
   const loadWork = () =>
     void casework
       .inbox(366)
-      .then((r) => (setWork(r.items), setWorkErr("")))
+      // 点过“不用”的不再列（与首页同一口径）
+      .then((r) => (setWork(r.items.filter((x) => x.kind !== "date" || !x.key || !dismissed(x.key))), setWorkErr("")))
       .catch((e) => setWorkErr((e as Error).message));
   useEffect(() => {
     loadWork();
@@ -148,6 +150,7 @@ export function RemindersPage({ newForMatter }: { newForMatter?: string }) {
   const entries = merged.rows as Entry[];
   const todo = attention(work ?? []);
   const todos = (work ?? []).filter((i) => i.kind === "todo");
+  const loose = todo.filter((i) => i.kind === "date").length;
   // 第 56 批：日程分组（已过期 / 本周 / 本月 / 以后），右栏两个小月历；点月历上的某天滚到那天并高亮
   const groups = agendaGroups(entries);
   const [focusDate, setFocusDate] = useState<string | null>(null);
@@ -181,6 +184,7 @@ export function RemindersPage({ newForMatter }: { newForMatter?: string }) {
             {data && (
               <p className="rm-sub">
                 <span>{agendaSummary(within7, next)}</span>
+                {loose > 0 && <span>另有 {loose} 个日期在任务里填过、还没登记，见下面“要你处理的”。</span>}
                 {unread.length > 0 && (
                   <span className="rm-sub-new">
                     <span className="rm-new-dot" aria-hidden="true" />

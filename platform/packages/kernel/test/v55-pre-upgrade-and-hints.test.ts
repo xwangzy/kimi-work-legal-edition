@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { KernelDb } from "../src/db.ts";
 import { dropPreUpgradeCopies, migrateWithCopy, preUpgradeCopies } from "../src/services/pre-upgrade.ts";
-import { stageHint, stageOfDocument, unregisteredDates } from "../src/services/matter-hints.ts";
+import { DATE_ARGS, NOT_DEADLINE_ARGS, stageHint, stageOfDocument, unregisteredDates } from "../src/services/matter-hints.ts";
 
 const REAL = fileURLToPath(new URL("../src/migrations/", import.meta.url));
 const KEY = "a".repeat(64);
@@ -155,6 +155,21 @@ test("任务里填过的日期：没登记的列出来，登记过的、已过�
   // 登记的是另一天：照样提醒，由律师看哪个对
   assert.equal(unregisteredDates(runs, () => ({ deadlines: [{ name: "开庭", due: "2026-12-10" }], served: ["2026-10-20"] }), "2026-11-01").length, 2);
   assert.deepEqual(unregisteredDates([run("坏数据", { hearing_on: "下周三" })], none, "2026-11-01"), []);
+});
+
+test("代理词的提交期限、强制执行的履行期最后一日也列；后一种登记成申请执行期间，起算日对上了就不再列", () => {
+  const run = (title: string, args: Record<string, unknown>) => ({ matter_id: "m1", matter_title: "甲诉乙", title, args });
+  const runs = [run("代理词", { deadline: "2026-11-20" }), run("强制执行", { due_on: "2026-05-01" })];
+  const got = unregisteredDates(runs, () => ({ deadlines: [], served: [] }), "2026-11-01");
+  assert.deepEqual(got.map((x) => [x.name.slice(0, 4), x.date, x.kind, x.rule_kind ?? null]), [["履行期最", "2026-05-01", "standing", "enforcement_application"], ["提交期限", "2026-11-20", "stated", null]]);
+  assert.equal(unregisteredDates(runs, () => ({ deadlines: [], served: [], standing: [{ rule_kind: "enforcement_application", start: "2026-05-01" }] }), "2026-11-01").length, 1);
+});
+
+test("开始面板的每个日期字段都归了类：是期限（或引出期限）的会提示登记，不是的写明不是", () => {
+  const src = readFileSync(new URL("../../../apps/desktop/src/lib/scenarios.ts", import.meta.url), "utf8");
+  const keys = [...new Set([...src.matchAll(/key: "([a-z_]+)"[^}]*kind: "date"/g)].map((m) => m[1]!))];
+  assert.ok(keys.length >= 12);
+  assert.deepEqual(keys.filter((x) => (x in DATE_ARGS) === NOT_DEADLINE_ARGS.has(x)), [], "新加的日期字段要在 matter-hints.ts 里选一边");
 });
 
 test("阶段提示：材料比登记的阶段靠后才提；合同事项、已经对上的不提", () => {

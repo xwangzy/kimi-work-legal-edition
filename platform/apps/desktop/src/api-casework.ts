@@ -43,6 +43,8 @@ export interface IssueRow {
   choices: string[];
   proc?: ProcDef | null;
   due?: { name: string; due: string | null } | null;
+  /** 对方主张的这件事，我方自己的材料有同一天的记录 */
+  own_record?: { document_version_id: string | null; filename: string; quote: string };
 }
 export interface IssuesView {
   issues: IssueRow[];
@@ -314,8 +316,9 @@ export interface DateHint {
   key: string;
   name: string;
   date: string;
-  /** stated = 文书写明的日期；served = 送达日 */
-  kind: "stated" | "served";
+  /** stated = 文书写明的日期；served = 送达日；standing = 起算日（届满日由程序算） */
+  kind: "stated" | "served" | "standing";
+  rule_kind?: string;
   run_title: string;
 }
 export interface StageHint {

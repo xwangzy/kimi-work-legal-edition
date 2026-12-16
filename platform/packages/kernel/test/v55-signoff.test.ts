@@ -326,7 +326,7 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   // 写出来的是实体回应，起草时的复核看到的还是占位：写完要再核对、再复核一遍，问题挂在稿子上
   assert.match(sent.at(-1).messages[0].content, /之前没有人复核过/);
   const asks = (await k.inv("drafts.open", { artifact_version_id: latest })).requests.map((r: any) => [r.source, r.text]);
-  assert.ok(asks.some(([s2, t]: string[]) => s2 === "reviewer" && /写给法务、律师的内部说明/.test(t!)), JSON.stringify(asks));
+  assert.ok(asks.some(([s2, t]: string[]) => s2 === "reviewer" && /只在我方内部用的材料/.test(t!)), JSON.stringify(asks));
   assert.ok(asks.some(([, t]: string[]) => /没有写证据编号/.test(t!)), JSON.stringify(asks));
 });
 
@@ -341,4 +341,29 @@ test("对方文书移除之后：签发页不再算它的段落，不留一个�
   assert.deepEqual(await n(), [2]);
   await k.inv("materials.remove", { document_version_id: d });
   assert.deepEqual(await n(), []);
+});
+
+test("争点页：我方材料有同一天的记录，不再建议答不知情，并把那句话摆出来；签发页也看得到", { timeout: 60_000 }, async () => {
+  const mid = await newMatter(k, { stance: "被申请人", client_name: "青禾设备有限公司" });
+  await importText(k.inv, mid, "06-劳动仲裁申请书.txt", "劳动仲裁申请书\n8月24日已删除网盘文件。\n9月3日在医院就诊。");
+  await importText(k.inv, mid, "07-人事部情况说明.txt", "8月24日信息安全部约谈，当场在录屏下删除网盘文件。");
+  const src = k.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? AND filename LIKE '06-%'`, [mid])!.d;
+  const ag = await agentFor(mid, "own");
+  await ag.call("issues.submit", {
+    doc_kind: "劳动仲裁答辩书",
+    opponent: [
+      { claim: "2026年8月24日已删除网盘文件", document_version_id: src, quote: "8月24日已删除网盘文件", advice: "unknown" },
+      { claim: "2026年9月3日在医院就诊", document_version_id: src, quote: "9月3日在医院就诊", advice: "unknown" },
+    ],
+  });
+  const opp = (await k.inv("issues.list", { matter_id: mid })).issues.filter((i: any) => i.type === "opponent");
+  assert.equal(opp[0].advice, null);
+  assert.match(opp[0].own_record.quote, /录屏下删除网盘文件/);
+  assert.equal(opp[1].advice, "unknown");
+  assert.equal(opp[1].own_record, undefined, "对方自己的文书不算我方记录");
+  await k.inv("issues.decide", { matter_id: mid, issue_id: opp[0].issue_id, choice: "unknown" });
+  const a = putArtifact(k, mid, answerDocx(), { tenant: k.kernel.identity.tenantId, user: k.kernel.identity.userId });
+  const u = (await k.inv("signoff.view", { artifact_version_id: a })).confirm.find((c: any) => c.kind === "unknown");
+  assert.match(u.title, /其中 1 项我方材料有记录/);
+  assert.match(u.quotes[0].text, /《07-人事部情况说明\.txt》写着/);
 });

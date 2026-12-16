@@ -12,7 +12,7 @@ import { enqueueEdits, type EditRunDeps } from "./edit-run.ts";
 import { buildExternal, exportView, propertiesOf, recordExport, type ExportDeps } from "./external-export.ts";
 import { dropParts, listParts, partsDocx, type DraftParts } from "./draft-parts.ts";
 import { registerRunDraft } from "./run-draft.ts";
-import { applyMarksToSections, askedOf, decideIssue, procDef, seedProcedural, setIssue, TRACKS, WAIVE_REASONS, type Track } from "./issues.ts";
+import { applyMarksToSections, askedOf, decideIssue, ownRecordsOfIssues, procDef, seedProcedural, setIssue, TRACKS, WAIVE_REASONS, type Track } from "./issues.ts";
 import { issueSheet } from "./issue-sheet.ts";
 import { activeAuthorities, activeInstructions, CHOICE_LABEL, listIssues } from "./matter-record.ts";
 import { opponentView, seedOpponent, setOpponent, type OppDeps } from "./opponent-map.ts";
@@ -71,6 +71,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
     const issues = listIssues(deps, mid);
     const asked = askedOf(deps, mid);
     const ds = d.procDue(mid, id);
+    const told = ownRecordsOfIssues(deps, mid, issues);
     const first = (re: RegExp): { name: string; due: string | null } | undefined => ds.find((x) => re.test(x.name));
     const dueOf = (track: string | null, key: string | null): { name: string; due: string | null } | null => {
       const def = procDef(track, key);
@@ -78,7 +79,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
       return ds.find((x) => x.proc_key === key) ?? (def.due === "hearing" ? first(/开庭/) : def.due === "doc" ? first(/举证/) : undefined) ?? null;
     };
     return {
-      issues: issues.map((i) => ({ ...i, choice_label: CHOICE_LABEL[i.choice] ?? null, choices: ISSUE_CHOICES[i.type].filter((c) => c !== "later" || i.type !== "procedural" || procDef(i.track, i.proc_key)?.later === true), ...(i.type === "procedural" ? { proc: procDef(i.track, i.proc_key), due: dueOf(i.track, i.proc_key) } : {}) })),
+      issues: issues.map((i) => ({ ...i, choice_label: CHOICE_LABEL[i.choice] ?? null, choices: ISSUE_CHOICES[i.type].filter((c) => c !== "later" || i.type !== "procedural" || procDef(i.track, i.proc_key)?.later === true), ...(i.type === "procedural" ? { proc: procDef(i.track, i.proc_key), due: dueOf(i.track, i.proc_key) } : {}), ...(told.has(i.issue_id) ? { own_record: told.get(i.issue_id) } : {}) })),
       asked,
       waive_reasons: WAIVE_REASONS,
       names: names(id, [...issues.flatMap((i) => [i.author, i.decided_by]), asked?.to, asked?.by]),

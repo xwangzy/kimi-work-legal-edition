@@ -178,7 +178,8 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
       const registered = (mid: string): RegisteredDates => {
         const was = seen.get(mid);
         if (was) return was;
-        const now = { deadlines: listDeadlines(deps, mid).map((x) => ({ name: x.name, due: x.due })), served: listServices(deps, mid).map((x) => x.served_on) };
+        const all = listDeadlines(deps, mid);
+        const now = { deadlines: all.map((x) => ({ name: x.name, due: x.due })), standing: all.filter((x) => x.category === "standing").map((x) => ({ rule_kind: x.rule_kind ?? null, start: x.start ?? null })), served: listServices(deps, mid).map((x) => x.served_on) };
         seen.set(mid, now);
         return now;
       };
@@ -353,7 +354,7 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
       // 任务里填过、期限总表里没有的日期（只有能改这件事项的人看得到，看得到也只是提示）
       for (const h of (api["dates.unregistered"]!({}, id) as { items: DateHint[] }).items)
         // 送达日是很久以前的不再在首页提（多半早已答辩、上诉过），事项页里仍列着
-        if ((h.kind === "stated" || h.date >= new Date(Date.parse(`${today}T00:00:00Z`) - 45 * 86_400_000).toISOString().slice(0, 10)) && members(deps, h.matter_id).some((m) => m.user_id === id.userId && WRITE_ROLES.has(m.matter_role)))
+        if ((h.kind !== "served" || h.date >= new Date(Date.parse(`${today}T00:00:00Z`) - 45 * 86_400_000).toISOString().slice(0, 10)) && members(deps, h.matter_id).some((m) => m.user_id === id.userId && WRITE_ROLES.has(m.matter_role)))
           items.push({ kind: "date", matter_id: h.matter_id, matter_title: h.matter_title, key: h.key, text: h.name, date: h.date, due: h.kind === "stated" ? h.date : null, overdue: false, sort: 1 });
       items.sort((a, b) => Number(a.sort) - Number(b.sort) || String(a.due ?? "").localeCompare(String(b.due ?? "")));
       return { today, items: items.map(({ sort: _s, ...x }) => x) };

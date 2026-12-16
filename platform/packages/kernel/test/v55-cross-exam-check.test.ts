@@ -374,8 +374,12 @@ test("正文说我方提交了某份材料，证据目录里却没有的报；�
 });
 
 test("规则登记表和代码对得上：每个规则编号都登记了，登记了的代码里都有", () => {
-  const src = ["cross-exam-check.ts", "review-opinion-check.ts", "unseen-claim-check.ts", "filing-form-check.ts"].map((f) => readFileSync(new URL(`../src/services/${f}`, import.meta.url), "utf8")).join("\n");
-  const ids = new Set([...src.matchAll(/key: `([a-z][a-z-]+)[|`]/g), ...src.matchAll(/"((?:xexam|labor)-[a-z-]+)"/g)].map((m) => m[1]!));
+  // 由 runCrossExamIssues 汇总的几个文件：看它引用了谁，不写死名单
+  const entry = readFileSync(new URL("../src/services/cross-exam-check.ts", import.meta.url), "utf8");
+  const files = ["cross-exam-check.ts", ...[...entry.matchAll(/^import \{ check[^}]*\} from "\.\/([a-z-]+-check\.ts)"/gm)].map((m) => m[1]!)];
+  assert.ok(files.length >= 5, files.join("、"));
+  const src = files.map((f) => readFileSync(new URL(`../src/services/${f}`, import.meta.url), "utf8")).join("\n");
+  const ids = new Set([...src.matchAll(/key: `([a-z][a-z-]+)[|`]/g), ...src.matchAll(/"((?:xexam|labor|own)-[a-z-]+)"/g)].map((m) => m[1]!));
   const listed = new Set([...readFileSync(new URL("../src/services/cross-exam-check.rules.md", import.meta.url), "utf8").matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]!));
   assert.deepEqual([...ids].filter((x) => !listed.has(x)), [], "代码里有、没登记");
   assert.deepEqual([...listed].filter((x) => !ids.has(x)), [], "登记了、代码里没有");

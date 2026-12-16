@@ -9,6 +9,7 @@
  */
 import { DomainError, newId } from "@zr-legal/domain";
 import { listIssues, type IssueView } from "./matter-record.ts";
+import { ownRecords, type OwnRecord } from "./own-record-check.ts";
 import type { FlowDeps } from "./review-flow.ts";
 import { ISSUE_CHOICES, latestBySubject, listRecords, writeRecord, type IssueType } from "./work-records.ts";
 
@@ -123,6 +124,13 @@ export function involvesUs(claim: string, stance: string, client: string | null,
   return defending ? /被告(?!人)|被申请人|被上诉人|答辩人/.test(claim) : /原告|申请|上诉|申诉/.test(stance) ? /原告|(?<!被)申请人|(?<!被)上诉人/.test(claim) : false;
 }
 
+/** 对方主张里的这件事，我方自己的材料有没有同一天的记录：issue_id → 哪份、哪句。有记录的答“不知情”站不住。 */
+export function ownRecordsOfIssues(deps: FlowDeps, matterId: string, issues: readonly IssueView[]): Map<string, OwnRecord> {
+  const opp = issues.filter((i) => i.type === "opponent");
+  const theirs = new Set(opp.flatMap((i) => (i.document_version_id ? [i.document_version_id] : [])));
+  return ownRecords(deps.db, matterId, opp.map((i) => ({ id: i.issue_id, text: i.text })), theirs);
+}
+
 /**
  * 助手列出对方主张（issues.submit）。同一句主张不重复列；已有项号不变、新的接在后面。律师改过的文字与已作的决定不动。
  * 返回每项的项号与状态，助手据此在起草时标〖回应 N〗。
@@ -147,6 +155,12 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
       const q = real(s(e.quote, 600)) || null;
       return [{ document_version_id: id, quote: q && t !== null && !norm(t).includes(norm(q)) ? null : q, note: real(s(e.note, 600)) || null }];
     });
+  const told = ownRecords(
+    deps.db,
+    at.matterId,
+    list.flatMap((x, k) => (x.advice === "unknown" ? [{ id: String(k), text: real(s(x.claim, 2000)) }] : [])),
+    new Set(list.flatMap((x) => (s(x.document_version_id, 80) ? [s(x.document_version_id, 80)] : []))),
+  );
   list.forEach((x, k) => {
     const text = real(s(x.claim, 2000));
     if (!text) throw new DomainError("validation", `第 ${k + 1} 项缺少 claim`, 422);
@@ -162,7 +176,7 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
     const evidence = evidenceOf(x.evidence);
     // 建议的两条排除规则：由标记决定去留，助手写了也不显示
     let advice: "deny" | "unknown" | null = x.advice === "deny" ? "deny" : x.advice === "unknown" ? "unknown" : null;
-    if (advice === "unknown" && (x.own_act === true || involvesUs(text, us?.stance ?? "", us?.client_name ?? null, track))) advice = null;
+    if (advice === "unknown" && (x.own_act === true || involvesUs(text, us?.stance ?? "", us?.client_name ?? null, track) || told.has(String(k)))) advice = null;
     if (advice === "deny" && x.proved_by_our_documents === true) advice = null;
     if (x.advice !== undefined && x.advice !== null && advice === null) notes.push(`第 ${k + 1} 项不给建议，标“需要律师定”`);
     const order = ++next;

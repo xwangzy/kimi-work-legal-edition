@@ -483,6 +483,11 @@ export function IssuesPanel(p: {
                 {decided(i) && <span className={`pill ${i.choice === "admit" || i.choice === "partial" ? "pill-orange" : "pill-gray"}`}>{CHOICE_TEXT[i.choice]}</span>}
               </p>
             )}
+            {i.own_record && (i.choice === "unknown" || !decided(i)) && (
+              <p className={i.choice === "unknown" ? "cw-need" : "cw-hint"}>
+                我方《{i.own_record.filename}》写着这件事：“{i.own_record.quote}”{i.choice === "unknown" ? "。答“不知情”可能站不住，请再看一眼。" : "。不宜答“不知情”。"}
+              </p>
+            )}
             <p className="cw-sub">
               {i.type === "opponent" && !decided(i) && <span className={i.advice ? "" : "cw-need"}>{i.advice ? `AI 建议：${CHOICE_TEXT[i.advice]}` : "需要你定"}</span>}
               {due && <span className={due.tone === "plain" ? "" : `cw-due-${due.tone}`}>{due.text}</span>}

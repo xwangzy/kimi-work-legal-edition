@@ -15,7 +15,7 @@ import type { CaseDoc } from "./IssuesPanel.tsx";
 import { ListSkeleton, LoadError } from "./Loading.tsx";
 import { Select } from "./Select.tsx";
 
-type Open = { kind: "service"; edit?: ServiceRow; from?: ServiceSuggestion; servedOn?: string } | { kind: "stated"; edit?: DeadlineRow; name?: string; due?: string } | { kind: "standing"; edit?: DeadlineRow } | { kind: "check"; id: string } | null;
+type Open = { kind: "service"; edit?: ServiceRow; from?: ServiceSuggestion; servedOn?: string } | { kind: "stated"; edit?: DeadlineRow; name?: string; due?: string } | { kind: "standing"; edit?: DeadlineRow; ruleKind?: string; start?: string } | { kind: "check"; id: string } | null;
 
 export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; locked: boolean; sub: string | null; onSub: (s: string | null) => void; onOpenDoc: (d: { document_version_id: string; filename: string }) => void }) {
   const { matterId, locked } = p;
@@ -249,7 +249,7 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
           {hints.slice(0, 5).map((h) => (
             <p key={h.key}>
               任务“{h.run_title}”里填了{h.name}：<b>{h.date}</b>，这里还没有登记。
-              <button type="button" className="btn-link" onClick={() => setOpen(h.kind === "served" ? { kind: "service", servedOn: h.date } : { kind: "stated", name: h.name, due: h.date })}>
+              <button type="button" className="btn-link" onClick={() => setOpen(h.kind === "served" ? { kind: "service", servedOn: h.date } : h.kind === "standing" ? { kind: "standing", ruleKind: h.rule_kind, start: h.date } : { kind: "stated", name: h.name, due: h.date })}>
                 登记
               </button>
               <button
@@ -479,7 +479,7 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
 
       {open?.kind === "service" && <ServiceForm matterId={matterId} board={board} opts={opts} docs={p.docs} edit={open.edit} from={open.from} servedOn={open.servedOn} onClose={close} onSaved={saved} onStated={(n) => setOpen({ kind: "stated", name: n })} />}
       {open?.kind === "stated" && <StatedForm matterId={matterId} board={board} docs={p.docs} edit={open.edit} name={open.name} due={open.due} onClose={close} onSaved={saved} />}
-      {open?.kind === "standing" && <StandingForm matterId={matterId} board={board} opts={opts} edit={open.edit} onClose={close} onSaved={saved} />}
+      {open?.kind === "standing" && <StandingForm matterId={matterId} board={board} opts={opts} edit={open.edit} ruleKind={open.ruleKind} start={open.start} onClose={close} onSaved={saved} />}
       {open?.kind === "check" && <BlindCheck matterId={matterId} serviceId={open.id} opts={opts} today={board.today} docs={p.docs} onClose={close} onDone={(b) => { setBoard(b); notifyDataChanged(); }} />}
     </section>
   );
