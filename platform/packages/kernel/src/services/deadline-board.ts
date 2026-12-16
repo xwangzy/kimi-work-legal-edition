@@ -5,6 +5,8 @@
  * - 第二人确认：第二人看到的只有送达凭证与两个空格，看不到第一人填的日期、类型和算出来的截止日；填完比对，不一致两边都报警。
  * - 登记一改，之前的确认就作废（确认指向的是那一条登记记录的编号）。
  * - 没有第二人确认的一直显示提示；只有一位能写的成员时没有第二人，提示常驻。
+ * - 由送达推出的日期每次都按现行的送达登记现算，不信期限那条记录里存的：两个人同时改（一个更正送达日、一个改负责人），
+ *   后写的会把旧日期带回来，比算错更危险。谁负责单独记一条，同理不碰日期。
  */
 import { DEADLINE_TYPES, type DeadlineMatterType } from "@zr-legal/firm-trust";
 import { createXlsx } from "@zr-legal/docx-engine";
@@ -54,8 +56,8 @@ export interface DeadlineView {
   author: string;
   at: string;
   status: "open" | "done" | "void";
-  /** 用现在的节假日表重算和登记的不一样：新算出来的日期 */
-  recalculated: string | null;
+  /** 登记那一刻算出来的日期和现在算的不一样（更正过送达、放假安排有变）：原来的日期。due 一律是现在算的 */
+  registered_due: string | null;
 }
 
 interface ServiceBody {
@@ -77,11 +79,13 @@ const KEYS = [["served_on", "送达日"], ["doc_type", "文书类型"], ["foreig
 export function listServices(deps: FlowDeps, matterId: string): ServiceView[] {
   const recs = listRecords(deps, matterId, ["service.set", "service.check"]);
   const sets = latestBySubject(recs.filter((r) => r.kind === "service.set") as WorkRecord<ServiceBody>[]);
+  const member = new Set(deps.db.all<{ u: string }>(`SELECT user_id AS u FROM matter_members WHERE matter_id = ? AND removed_at IS NULL`, [matterId]).map((x) => x.u));
   const out: ServiceView[] = [];
   for (const [id, r] of sets) {
     const b = r.body;
     if (!b.active) continue;
-    const checks = recs.filter((c) => c.kind === "service.check" && c.subject_id === id && c.body.checked_record === r.record_id && c.author !== r.author);
+    // 指定过第二人的，别人填的不算（总表上看得到日期，不是独立核对）；没有指定、或指定的人已经不在事项里的，谁先核都算
+    const checks = recs.filter((c) => (!b.checker || !member.has(b.checker) || c.author === b.checker) && c.kind === "service.check" && c.subject_id === id && c.body.checked_record === r.record_id && c.author !== r.author);
     const c = checks[checks.length - 1];
     const diff = c && !same(c.body, b) ? KEYS.filter(([k]) => (c.body[k] ?? null) !== (b[k] ?? null)).map(([, l]) => l) : [];
     out.push({ service_id: id, doc_type: b.doc_type, doc_label: servedDoc(b.doc_type)?.label ?? b.doc_type, served_on: b.served_on, foreign: b.foreign, simple: b.simple, institution: b.institution ?? null, served_to: b.served_to, served_how: b.served_how, document_version_id: b.document_version_id ?? null, case_no: b.case_no ?? null, checker: b.checker ?? null, author: r.author, at: r.at, record_id: r.record_id, check: { state: !c ? "none" : diff.length > 0 ? "mismatch" : "ok", by: c?.author ?? null, at: c?.at ?? null, diff } });
@@ -91,28 +95,49 @@ export function listServices(deps: FlowDeps, matterId: string): ServiceView[] {
 // 一致与否由各台电脑自己比，不信记录里写的 match
 const same = (a: Record<string, unknown>, b: ServiceBody): boolean => KEYS.every(([k]) => (a[k] ?? null) === ((b as unknown as Record<string, unknown>)[k] ?? null));
 
-function recalc(v: Pick<DeadlineView, "category" | "start" | "rule_kind" | "due">, svc: ServiceView | undefined): string | null {
+/** 按现行的送达登记、现行的放假安排重算。算不出来（规则库没有了这一类）返回 undefined：照登记的显示。 */
+function current(category: string, ruleKind: string | null, start: string | null, svc: ServiceView | undefined): { due: string | null; start: string | null; name?: string; basis?: string | null; note?: string | null } | null | undefined {
   try {
-    let due: string | null = null;
-    if (v.category === "service" && svc) due = deriveDeadlines(svc).find((x) => x.rule_kind === v.rule_kind)?.due ?? null;
-    else if (v.category === "standing" && v.start && v.rule_kind) due = computeStanding(v.rule_kind, v.start).due;
-    return due !== null && due !== v.due ? due : null;
+    if (category === "service" && svc && ruleKind) {
+      const n = deriveDeadlines(svc).find((x) => x.rule_kind === ruleKind);
+      return n ? { due: n.due, start: svc.served_on, name: n.name, basis: n.basis.slice(0, 1000) || null, note: n.notes.join("；").slice(0, 1000) || null } : null;
+    }
+    if (category === "standing" && start && ruleKind) return { due: computeStanding(ruleKind, start).due, start };
   } catch {
-    return null;
+    // 落到下面
   }
+  return undefined;
 }
 
 export function listDeadlines(deps: FlowDeps, matterId: string): DeadlineView[] {
-  const recs = listRecords(deps, matterId, ["deadline.set", "deadline.close"]);
+  const recs = listRecords(deps, matterId, ["deadline.set", "deadline.close", "deadline.owner"]);
   const closes = latestBySubject(recs.filter((r) => r.kind === "deadline.close"));
+  const owners = latestBySubject(recs.filter((r) => r.kind === "deadline.owner"));
   const svcs = new Map(listServices(deps, matterId).map((x) => [x.service_id, x]));
   const out: DeadlineView[] = [];
   for (const [id, r] of latestBySubject(recs.filter((x) => x.kind === "deadline.set"))) {
     const b = r.body;
     if (b.category === "service" && !svcs.has(b.service_id)) continue;
+    const now = current(b.category, b.rule_kind ?? null, b.start ?? null, b.service_id ? svcs.get(b.service_id) : undefined);
+    if (now === null) continue; // 送达登记更正成别的文书：这一项不再适用
     const c = closes.get(id);
-    const base = { category: b.category, start: b.start ?? null, rule_kind: b.rule_kind ?? null, due: b.due } as const;
-    out.push({ deadline_id: id, name: b.name, ...base, start_basis: b.start_basis ?? null, basis: b.basis ?? null, note: b.note ?? null, owner: b.owner ?? null, service_id: b.service_id ?? null, document_version_id: b.document_version_id ?? null, proc_key: b.proc_key ?? null, confirm: b.confirm, author: r.author, at: r.at, status: c ? c.body.status : "open", recalculated: recalc(base, b.service_id ? svcs.get(b.service_id) : undefined) });
+    const v = { name: b.name as string, due: (b.due ?? null) as string | null, start: (b.start ?? null) as string | null, basis: (b.basis ?? null) as string | null, note: (b.note ?? null) as string | null, ...now };
+    out.push({
+      deadline_id: id,
+      category: b.category,
+      rule_kind: b.rule_kind ?? null,
+      ...v,
+      start_basis: b.start_basis ?? null,
+      owner: (owners.has(id) ? owners.get(id)!.body.owner : b.owner) ?? null,
+      service_id: b.service_id ?? null,
+      document_version_id: b.document_version_id ?? null,
+      proc_key: b.proc_key ?? null,
+      confirm: b.confirm,
+      author: r.author,
+      at: r.at,
+      status: c ? c.body.status : "open",
+      registered_due: now && b.due && b.due !== now.due ? b.due : null,
+    });
   }
   return out.filter((d) => d.status !== "void").sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.name.localeCompare(b.name));
 }
@@ -135,6 +160,8 @@ function facts(p: Record<string, unknown>, today: string): Pick<ServiceBody, "do
 export interface BoardOpts {
   today: string;
   isMember: (userId: string) => boolean;
+  /** 能在本事项里写的成员：只看的人填不了第二人核对，指定了也等不到 */
+  canWrite: (userId: string) => boolean;
 }
 
 /** 登记或更正一次送达：推出的期限一并写下；更正后类型变了、不再适用的期限作废。 */
@@ -148,7 +175,7 @@ export function setService(deps: FlowDeps, matterId: string, userId: string, p: 
   if (!how || !SERVED_HOW.includes(how)) throw new DomainError("validation", "请选送达方式", 422);
   if (how === "公告送达") throw new DomainError("validation", "公告送达的期限不在计算范围内：请按公告载明的日期登记为“文书载明的期限”", 422, { reason: "public_notice" });
   const checker = s(p.checker, 80);
-  if (checker && (checker === userId || !o.isMember(checker))) throw new DomainError("validation", "第二人须是本事项的另一位成员", 422);
+  if (checker && (checker === userId || !o.canWrite(checker))) throw new DomainError("validation", "第二人须是本事项里另一位能编辑的成员（只看的成员填不了核对）", 422);
   const id = old?.service_id ?? newId("workItem");
   writeRecord(deps, { matterId, kind: "service.set", subjectId: id, author: userId, body: { ...f, served_to: to, served_how: how, document_version_id: s(p.document_version_id, 80), case_no: s(p.case_no, 100), checker, active: true } });
   const now = listDeadlines(deps, matterId).filter((d) => d.service_id === id);
@@ -194,6 +221,8 @@ export function checkService(deps: FlowDeps, matterId: string, serviceId: string
   const v = listServices(deps, matterId).find((x) => x.service_id === serviceId);
   if (!v) throw new DomainError("not_found", "找不到这次送达", 404);
   if (v.author === userId) throw new DomainError("conflict", "登记的人不能自己做第二人确认", 409);
+  // 指定了第二人的只收他的：别的成员在总表上看得到日期，填的不是独立核对
+  if (v.checker && v.checker !== userId && o.isMember(v.checker)) throw new DomainError("conflict", "这次送达指定了另一位同事核对，请由他来填", 409);
   if (v.check.by === userId && v.check.state !== "none") throw new DomainError("conflict", "你已经核对过这一次登记。登记更正后会再请你核对", 409);
   const f = facts(p, o.today);
   const ok = same(f as unknown as Record<string, unknown>, v as unknown as ServiceBody);
@@ -222,11 +251,13 @@ export function setDeadline(deps: FlowDeps, matterId: string, userId: string, p:
   const owner = p.owner === undefined ? (old?.owner ?? null) : s(p.owner, 80);
   if (owner && !o.isMember(owner)) throw new DomainError("validation", "负责人须是本事项的成员", 422);
   const id = old?.deadline_id ?? newId("workItem");
+  // 谁负责单独记一条：整条重写会把别人刚改的日期带回旧值
+  if (old && owner !== old.owner) writeRecord(deps, { matterId, kind: "deadline.owner", subjectId: id, author: userId, body: { owner } });
+  // 由送达推出的只能改负责人；日期随送达登记
+  const touched = ["name", "due", "start", "start_basis", "rule_kind", "note", "document_version_id", "proc_key"].some((k) => p[k] !== undefined);
+  if (old && (old.category === "service" || !touched)) return id;
   let body: Record<string, unknown>;
-  if (old?.category === "service") {
-    // 由送达推出的只能改负责人；日期随送达登记
-    body = { name: old.name, category: "service", due: old.due, start: old.start, rule_kind: old.rule_kind, basis: old.basis, note: old.note, owner, service_id: old.service_id, proc_key: old.proc_key, confirm: old.confirm };
-  } else if ((old?.category ?? p.category) === "standing") {
+  if ((old?.category ?? p.category) === "standing") {
     const kind = String(p.rule_kind ?? old?.rule_kind ?? "");
     const start = day(p.start ?? old?.start, "起算日");
     const sb = s(p.start_basis ?? old?.start_basis, 500);
@@ -282,7 +313,7 @@ export function board(deps: FlowDeps, matterId: string, userId: string, o: { wri
     const need = v && (d.confirm === "strict" ? true : d.confirm === "default" && !(o.team && o.relaxed?.(matterTypeOf(v.doc_type))));
     const confirm_state: ConfirmState = !need ? "n/a" : v!.check.state === "ok" ? "ok" : v!.check.state === "mismatch" ? "mismatch" : second ? "pending" : "alone";
     const hide = !!v && blind.has(v.service_id);
-    return { ...d, ...(hide ? { due: null, start: null, rule_kind: null, basis: null, note: null, recalculated: null, name: "等你独立核对后显示" } : {}), confirm_state, confirmed_by: v?.check.state === "ok" ? v.check.by : null, blind: hide };
+    return { ...d, ...(hide ? { due: null, start: null, rule_kind: null, basis: null, note: null, registered_due: null, name: "等你独立核对后显示" } : {}), confirm_state, confirmed_by: v?.check.state === "ok" ? v.check.by : null, blind: hide };
   });
   return {
     services: services.map((v) => ({ ...v, blind: blind.has(v.service_id), ...(blind.has(v.service_id) ? { doc_type: "", doc_label: "等你独立核对", served_on: "", served_to: "", served_how: "", case_no: null, institution: null } : {}) })),

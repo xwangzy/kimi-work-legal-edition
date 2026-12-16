@@ -97,3 +97,21 @@ test("前置条件：缺什么写一句，不拦；列过对方主张就不再�
   assert.equal(needsOf(k.kernel.db, M, ["opponent_claims"])[0]!.met, true);
   assert.ok(Array.isArray(miss));
 });
+
+test("只抄半句、把“不”漏掉的不收；律师改了口的新指示照存，不当成重复", { timeout: 60_000 }, async () => {
+  const mid = await newMatter(k);
+  const texts = async (): Promise<string[]> => (await k.inv("learned.for_run", { matter_id: mid, goal: "写代理词" })).instructions.map((x: any) => x.text);
+  const a = await agentFor(mid, "cut1", "写答辩状。不要承认对方已经交货，验收单不是我们签的。如果对方不同意调解，申请司法鉴定。对方的利息算法先不认。");
+  const r = JSON.stringify(await a.call({ ...NONE, instructions: [{ lawyer_words: "承认对方已经交货" }, { lawyer_words: "申请司法鉴定" }, { lawyer_words: "对方的利息算法" }] }));
+  assert.match(r, /只抄了半句/);
+  assert.deepEqual(await texts(), []);
+  await a.call({ ...NONE, instructions: [{ lawyer_words: "不要承认对方已经交货" }] });
+  assert.deepEqual(await texts(), ["不要承认对方已经交货"]);
+  // 改口：前一次“不申请”，这一次“申请”——新的要留下，并提醒两条可能相反
+  const m2 = await newMatter(k);
+  const t2 = async (): Promise<string[]> => (await k.inv("learned.for_run", { matter_id: m2, goal: "写代理词" })).instructions.map((x: any) => x.text);
+  await (await agentFor(m2, "cut2", "这次不申请司法鉴定")).call({ ...NONE, instructions: [{ lawyer_words: "这次不申请司法鉴定" }] });
+  const r2 = JSON.stringify(await (await agentFor(m2, "cut3", "申请司法鉴定")).call({ ...NONE, instructions: [{ lawyer_words: "申请司法鉴定" }] }));
+  assert.match(r2, /可能相反或重复/);
+  assert.deepEqual((await t2()).sort(), ["申请司法鉴定", "这次不申请司法鉴定"].sort());
+});

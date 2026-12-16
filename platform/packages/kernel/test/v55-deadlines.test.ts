@@ -89,7 +89,7 @@ test("第二人确认：看不到第一人填的；一致才算确认；不一�
   assert.match(r.confirm_text.pending, /未经第二人确认 · 请同时在本所期限登记中登记/);
   const deps = (k.kernel as any).workDeps("ten_deadline-firm");
   const me = k.kernel.identity.userId;
-  const o = { today: localToday(), isMember: () => true };
+  const o = { today: localToday(), isMember: () => true, canWrite: () => true };
   const w = { writers: [me, SECOND], team: true };
   // 第二人看到的
   const b = board(deps, mid, SECOND, w);

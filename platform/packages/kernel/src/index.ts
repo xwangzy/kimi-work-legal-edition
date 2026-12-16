@@ -1320,8 +1320,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   }
 
   // 期限提醒（第 10 批 S9）：本机到时即提醒；配置了通知服务与控制面时另交中软通知服务调度（只见触发时刻、设备编号与密文）
+  const realignReminders: { current: (() => void) | null } = { current: null };
   const reminders = new ReminderService({
     db,
+    realign: () => realignReminders.current?.(),
     tenantId: identity.tenantId,
     userId: identity.userId,
     deviceId: device.deviceId,
@@ -1390,6 +1392,12 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     deleteConfirmed: (mid, st) =>
       !needsSecondPerson("team") || !!confirmationAt(db, identity.tenantId, { matterId: mid, action: "delete", at: st.at, author: st.member, chainOwners: ownersOf({ db, keyctx, tenantId: identity.tenantId }, mid) }),
     onApplied: (n) => {
+      // 同事更正或撤销了送达：本机的期限提醒马上跟着改，不等下一轮巡检
+      try {
+        realignReminders.current?.();
+      } catch (e) {
+        slog.event("KERNEL_REMINDER_TICK_FAILED", errFields(e));
+      }
       broadcastRef.current?.({ type: "sync.applied", segments: n });
       void reviewNotices.check().catch((e) => slog.event("KERNEL_REVIEW_NOTICE_FAILED", errFields(e)));
       // 第 74 批（D-316）：收到同事的改动（可能是成员变更、同步管理移交）：30 秒后看一眼交接计数，变了才报
@@ -2339,6 +2347,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   let handoverTimer: NodeJS.Timeout | null = null;
   let handoverFirst: NodeJS.Timeout | null = null;
   let handoverSyncTimer: NodeJS.Timeout | null = null;
+  realignReminders.current = () => {
+    const r: unknown = api["deadlines.realign"]?.({}, identity);
+    if (r instanceof Promise) r.catch((e: unknown) => slog.event("KERNEL_REMINDER_TICK_FAILED", errFields(e)));
+  };
   if (controlPlane && !config.onboarding && env.ZR_HANDOVER_REPORT_MS !== "off") {
     const every = Math.max(60_000, Number(env.ZR_HANDOVER_REPORT_MS ?? 6 * 3600_000) || 6 * 3600_000);
     const run = (reason: string) => void Promise.resolve(api["members.handover_report"]?.({ reason }, identity)).catch(() => undefined);
@@ -2461,6 +2473,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       if (handoverFirst) clearTimeout(handoverFirst);
       if (handoverSyncTimer) clearTimeout(handoverSyncTimer);
       handoverAfterSync.current = null;
+      realignReminders.current = null;
       if (contentTimer) clearInterval(contentTimer);
       if (reminderTimer) clearInterval(reminderTimer);
       if (contentFirst) clearTimeout(contentFirst);

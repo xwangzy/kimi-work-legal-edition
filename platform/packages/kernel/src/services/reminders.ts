@@ -98,6 +98,8 @@ export interface ReminderServiceDeps {
   onDue: (count: number) => void;
   /** 签名审计（建立、改动、撤销）。 */
   audit: (action: string, reminderId: string, matterId: string) => void;
+  /** 每轮巡检先做：期限总表带出的提醒按现在的总表对一遍（同事更正、撤销了送达，这台电脑上的提醒要跟着变）。 */
+  realign?: () => void;
   now?: () => number;
 }
 
@@ -401,6 +403,11 @@ export class ReminderService {
   async #round(): Promise<RoundResult> {
     let local = 0;
     let cloud = 0;
+    try {
+      this.#d.realign?.();
+    } catch (e) {
+      slog.event("KERNEL_REMINDER_TICK_FAILED", errFields(e));
+    }
     try {
       local = this.fireLocal();
     } catch (e) {

@@ -95,6 +95,7 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
     check: (b) =>
       !str(b.name, 200) ? "name" : !oneOf(b.category, ["service", "stated", "standing"]) ? "category" : b.due !== null && !dateStr(b.due) ? "due" : !(b.start === undefined || b.start === null || dateStr(b.start)) ? "start" : !optStr(b.rule_kind, 80) || !optStr(b.basis, 1000) || !optStr(b.owner, 80) || !optStr(b.service_id, 80) || !optStr(b.document_version_id, 80) || !optStr(b.proc_key, 60) || !optStr(b.start_basis, 500) || !optStr(b.note, 1000) || !oneOf(b.confirm, ["strict", "default", "none"]) ? "fields" : null,
   },
+  "deadline.owner": { roles: WRITE_ROLES, check: (b) => (b.owner === null || str(b.owner, 80) ? null : "owner") },
   "deadline.close": { roles: WRITE_ROLES, check: (b) => (!oneOf(b.status, ["done", "void", "open"]) ? "status" : optStr(b.note, 500) ? null : "note") },
   // ── 待办指派（R-43）
   "todo.set": { roles: WRITE_ROLES, check: (b) => (!str(b.text, 500) ? "text" : b.due !== undefined && b.due !== null && !dateStr(b.due) ? "due" : !optStr(b.owner, 80) || !oneOf(b.status, ["open", "done", "void"]) ? "fields" : null) },
@@ -126,7 +127,7 @@ const KINDS: Readonly<Record<string, { roles: ReadonlySet<string>; check: Check 
   // 提交一版：subject = 条目编号；同一条目再次提交就是新版本
   "library.submit": {
     roles: WRITE_ROLES,
-    check: (b) => (!oneOf(b.type, ["point", "method"]) ? "type" : typeof b.content !== "object" || b.content === null || JSON.stringify(b.content).length > 64_000 ? "content" : typeof b.scope !== "object" || b.scope === null ? "scope" : !optStr(b.note, 500) || !optStr(b.base_version, 80) ? "fields" : null),
+    check: (b) => (!oneOf(b.type, ["point", "method"]) ? "type" : typeof b.content !== "object" || b.content === null || JSON.stringify(b.content).length > 64_000 ? "content" : typeof b.scope !== "object" || b.scope === null ? "scope" : !optStr(b.note, 500) || !optStr(b.base_version, 80) || !optStr(b.source, 80) ? "fields" : null),
   },
   // 批准、退回、停用、设为必须：只有知识库负责人与批准人
   "library.decide": { roles: SIGN_ROLES, check: (b) => (!oneOf(b.action, ["approve", "reject", "retire"]) ? "action" : !str(b.submission, 80) ? "submission" : typeof b.must !== "boolean" ? "must" : optStr(b.note, 500) ? null : "note") },

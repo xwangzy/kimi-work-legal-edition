@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { projectDocx, readAigc } from "@zr-legal/docx-engine";
 import { importText, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { mintTaskToken } from "../src/identity.ts";
-import { newMatter, until } from "./v55-helpers.ts";
+import { answerDocx, newMatter, putArtifact, until } from "./v55-helpers.ts";
 import { ModelBroker } from "@zr-legal/model-broker";
 import { recordReviewerRequests } from "../src/services/reviewer-requests.ts";
 
@@ -305,4 +305,17 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   const notes = k.kernel.db.all<{ payload: string }>(`SELECT payload FROM work_records WHERE matter_id = ?`, [mid]).map((r) => r.payload).join("\n");
   assert.match(notes, /附件《答辩要点与证据对照表》里还写着回应方式未定/);
   assert.doesNotMatch(text, /【第 1 项/);
+});
+
+test("对方文书移除之后：签发页不再算它的段落，不留一个没地方处理的拦截", async () => {
+  const mid = await newMatter(k);
+  await importText(k.inv, mid, "起诉状.txt", "民事起诉状\n被告尚欠原告货款至今未付。\n被告已经签收全部设备。");
+  const d = k.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ?`, [mid])!.d;
+  await k.inv("issues.set", { matter_id: mid, type: "opponent", text: "被告逾期付款" });
+  await k.inv("opponent.view", { matter_id: mid, document_version_id: d, start: true });
+  const a = putArtifact(k, mid, answerDocx(), { tenant: k.kernel.identity.tenantId, user: k.kernel.identity.userId });
+  const n = async () => (await k.inv("signoff.view", { artifact_version_id: a })).blockers.filter((b: any) => b.code === "unmapped").map((b: any) => b.count);
+  assert.deepEqual(await n(), [2]);
+  await k.inv("materials.remove", { document_version_id: d });
+  assert.deepEqual(await n(), []);
 });

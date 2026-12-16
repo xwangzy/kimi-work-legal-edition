@@ -6863,11 +6863,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
       const shareFiles: string[] = Array.isArray(p?.share_files) ? p.share_files.map(String) : [];
       let combined: { privateKeyPem: string };
       let shareNos: number[];
+      let shareHash: string | undefined;
       if (p?.from_collected === true) {
         if (!escrow) throw new DomainError("provider_unavailable", "恢复份额现在用不了，请重启应用后再试", 503);
         const t = escrow.takePrivateKey();
         combined = t;
         shareNos = t.shares;
+        shareHash = t.privateHash;
       } else {
         if (deps.escrow?.gate) throw validation("恢复份额请从外接介质直接读入，或逐行录入：不要拷贝到这台电脑上", { reason: "share_files_refused" });
         if (shareFiles.length === 0) throw validation("需要 share_files（恢复份额文件路径列表，3-of-5 至少 3 份）");
@@ -6884,7 +6886,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
         shareNos = shares.map((s) => s.x);
       }
       // 动用即留痕：托管私钥一重组出来就记，后面打没打开这个事项都算用过一次；同时通知风控与任命人（没有风控时全体合伙人）
-      const use = escrow?.recordUse({ matterId: matter.matter_id, deviceId: keyctx.device.deviceId, userId: id.userId, shares: shareNos, reason: ["device_lost", "member_left"].includes(p?.reason) ? p.reason : "other" }) ?? null;
+      const use = escrow?.recordUse({ matterId: matter.matter_id, deviceId: keyctx.device.deviceId, userId: id.userId, shares: shareNos, ...(shareHash === undefined ? {} : { privateHash: shareHash }), reason: ["device_lost", "member_left"].includes(p?.reason) ? p.reason : "other" }) ?? null;
       if (use) void deps.firmGov?.flush("escrow_use").catch(() => undefined);
       // 恢复取托管包裹的最高纪元（第二轮复核 S11A-23：本机可能没有任何包裹，不能按“本机持有的最高纪元”起算）；
       // 有成员链的事项取链上已声明的最高纪元（第四轮复核 S12B-50：不取链上不成立的那一纪元）

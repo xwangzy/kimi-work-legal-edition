@@ -27,11 +27,11 @@ before(async () => {
 after(async () => t?.close());
 
 const reason = (r: string) => (e: any) => (assert.equal(e?.detail?.reason, r, `${e?.code} ${e?.message}`), true);
-async function shared(title: string): Promise<string> {
-  const mid = (await call(owner.k, "matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: mate.uid, matter_role: "editor" }] })).matter.matter_id;
+async function shared(title: string, mate_ = mate): Promise<string> {
+  const mid = (await call(owner.k, "matters.create", { title, stance: "原告", consent_status: "not_required", collab_scope: "team", share_basis: TEAM_BASIS, members: [{ user_id: mate_.uid, matter_role: "editor" }] })).matter.matter_id;
   await importText((m, p) => call(owner.k, m, p), mid, "材料.txt", `${title}的材料`);
   await call(owner.k, "relay.sync");
-  await call(mate.k, "relay.sync");
+  await call(mate_.k, "relay.sync");
   return mid;
 }
 const sees = async (m: Member, mid: string) => (await call(m.k, "matters.list")).matters.some((x: any) => x.matter_id === mid);
@@ -191,7 +191,7 @@ test("系统失败的用量返还：用过的请求按账本核实后返还；�
 });
 
 test("期限单人确认：风控放宽后随治理文件到各台电脑，登记人自己确认即算；上诉期照样要第二人；改回即恢复", { timeout: 600_000 }, async () => {
-  const mid = await shared("期限放宽的事项（虚构）");
+  const mid = await shared("期限放宽的事项（虚构）", risk); // 丙在前面的用例里已停用
   const yesterday = new Date(Date.now() + 8 * 3600_000 - 86_400_000).toISOString().slice(0, 10);
   for (const doc_type of ["complaint", "judgment"]) await call(owner.k, "services.set", { matter_id: mid, doc_type, served_on: yesterday, served_to: "当事人本人", served_how: "邮寄送达" });
   const state = async (m: Member) => {
@@ -203,7 +203,7 @@ test("期限单人确认：风控放宽后随治理文件到各台电脑，登�
   const set = async (types: string[]) => {
     t.tenant.governance.single_confirm = types.map((type) => ({ type, at: new Date().toISOString(), by: risk.uid })) as any;
     await t.cloud.feed.refresh();
-    await t.syncAll(owner, mate, risk);
+    await t.syncAll(owner, risk);
   };
   await set(["litigation"]);
   const [relaxed, defense, appeal] = await state(owner);

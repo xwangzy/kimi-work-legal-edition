@@ -15,7 +15,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createHash, createPublicKey, randomBytes } from "node:crypto";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { b64urlDecode, combineFirmShares, combineRecoveryPrivateKey, decodeFirmShare, encodeFirmShare, generateRecoveryEscrow, shareFromText, shareToText, splitRecoveryPrivateKey } from "@zr-legal/keys";
+import { b64urlDecode, combineFirmShares, combineRecoveryPrivateKey, decodeFirmShare, encodeFirmShare, generateRecoveryEscrow, shareFromText, shareToText, recoveryPrivateHash, splitRecoveryPrivateKey } from "@zr-legal/keys";
 import { DomainError, FaultCode, notFound, validation } from "@zr-legal/domain";
 import type { KernelDb } from "../db.ts";
 import { readSecretFile, writeRecoveryShares } from "../devices.ts";
@@ -127,6 +127,25 @@ export class EscrowService {
   private local(): LocalShare[] {
     return localShareFiles(this.d.keysDir).map((f) => readSecretFile<LocalShare>(join(sharesDirOf(this.d.keysDir), f)));
   }
+  /** 本机的 5 份齐全、又确实对应正在使用的托管公钥。写到一半断电、或写完没来得及换公钥的都不算：留着没有用处，只会挡住重新分发。 */
+  private usable(): boolean {
+    try {
+      const l = this.local();
+      if (l.length !== SHARE_TOTAL) return false;
+      this.checkLocal(l);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** 以前那次分发的保管人名单留底：旧份额还能打开换钥之前的事项。 */
+  private archiveCustody(): void {
+    this.d.db.run(
+      `INSERT OR IGNORE INTO escrow_share_custody_old (tenant_id, private_hash, share_no, holder, exported_at)
+       SELECT c.tenant_id, r.private_hash, c.share_no, c.holder, c.exported_at FROM escrow_share_custody c JOIN escrow_distribution r ON r.tenant_id = c.tenant_id WHERE c.tenant_id = ? AND r.private_hash <> ''`,
+      [this.d.tenantId],
+    );
+  }
   private encode(s: LocalShare): Uint8Array {
     const y = b64urlDecode(s.y);
     const setId = createHash("sha256").update(s.privateKeyHash).digest().subarray(0, 4);
@@ -152,7 +171,7 @@ export class EscrowService {
       local_shares: local,
       settled: escrowSettled(db, this.d.tenantId, keysDir),
       // distribute 份额还在本机，要分发 / adopt 没有托管公钥，先接回或重新分发 / redistribute 有公钥、没有份额也没有分发记录（恢复过电脑）：确认份额在谁手里
-      needs: !holder ? null : local > 0 ? "distribute" : !firm.recoveryPublicKeyPem ? "adopt" : escrowSettled(db, this.d.tenantId, keysDir) ? null : "redistribute",
+      needs: !holder ? null : local > 0 && this.usable() ? "distribute" : !firm.recoveryPublicKeyPem ? "adopt" : escrowSettled(db, this.d.tenantId, keysDir) ? null : "redistribute",
       total: SHARE_TOTAL,
       threshold: SHARE_THRESHOLD,
       distribution: r ? { started_at: r.started_at, verified_at: r.verified_at, deleted_at: r.deleted_at, shares: this.custody().map(({ share_sha256: _s, ...c }) => c) } : null,
@@ -172,6 +191,10 @@ export class EscrowService {
     const most = Math.max(...holders.map((h) => holders.filter((x) => x === h).length));
     if (most >= SHARE_THRESHOLD) throw validation(`任意 ${SHARE_THRESHOLD} 份就能打开全部团队事项：同一个人不能保管 ${SHARE_THRESHOLD} 份或更多`, { reason: "holder_reaches_threshold" });
     let rewrapped: { done: number; skipped: number } | null = null;
+    if (p.redistribute === true && localShareFiles(keysDir).length > 0 && !this.usable()) {
+      rmSync(sharesDirOf(keysDir), { recursive: true, force: true });
+      this.d.audit("recovery.escrow_stale_local_discarded", tenantId);
+    }
     if (localShareFiles(keysDir).length === 0) {
       if (p.redistribute !== true)
         throw new DomainError("conflict", firm.recoveryPublicKeyPem ? "这台电脑上没有恢复份额：已经分发过，或这台电脑是恢复出来的。确认原来的份额找不齐了，再选“重新分发”" : "这台电脑还没有恢复托管公钥：请用原来的 3 份份额或同事电脑上的托管公钥接回，或选“重新分发”", 409, { reason: firm.recoveryPublicKeyPem ? "no_local_shares" : "escrow_key_missing" });
@@ -190,6 +213,7 @@ export class EscrowService {
     if (local.length !== SHARE_TOTAL) throw new DomainError("conflict", `这台电脑上应有 ${SHARE_TOTAL} 份恢复份额，实际 ${local.length} 份：不要继续，请选“重新分发”或联系客服`, 409, { reason: "local_shares_incomplete" });
     this.checkLocal(local);
     db.tx(() => {
+      this.archiveCustody();
       db.run(
         `INSERT INTO escrow_distribution (tenant_id, private_hash, recovery_pub_sha256, total, threshold, started_at) VALUES (?,?,?,?,?,?)
          ON CONFLICT(tenant_id) DO UPDATE SET private_hash = excluded.private_hash, recovery_pub_sha256 = excluded.recovery_pub_sha256, started_at = excluded.started_at, verified_at = NULL, deleted_at = NULL, receipt_json = NULL`,
@@ -453,7 +477,11 @@ export class EscrowService {
   adopt(p: { path?: unknown; text?: unknown; public_key_pem?: unknown; fingerprint?: unknown }): Record<string, unknown> {
     this.d.requireHolder();
     const { db, tenantId, firm, keysDir } = this.d;
-    if (localShareFiles(keysDir).length > 0) throw new DomainError("conflict", "这台电脑上还有没分发的份额：请先做分发", 409, { reason: "local_shares_present" });
+    if (localShareFiles(keysDir).length > 0) {
+      if (this.usable()) throw new DomainError("conflict", "这台电脑上还有没分发的份额：请先做分发", 409, { reason: "local_shares_present" });
+      rmSync(sharesDirOf(keysDir), { recursive: true, force: true });
+      this.d.audit("recovery.escrow_stale_local_discarded", tenantId);
+    }
     let pem: string;
     let how: string;
     if (typeof p.public_key_pem === "string" && p.public_key_pem) {
@@ -502,20 +530,29 @@ export class EscrowService {
     return { x, have: [...this.held.keys()].sort(), ready: this.held.size >= SHARE_THRESHOLD };
   }
   /** 取出已读入份额重组的托管私钥并立即清零；份数不够或合不出来抛错。 */
-  takePrivateKey(): { privateKeyPem: string; shares: number[] } {
+  takePrivateKey(): { privateKeyPem: string; shares: number[]; privateHash: string } {
     const shares = [...this.held.keys()].sort();
     if (shares.length < SHARE_THRESHOLD) throw validation(`恢复要 ${SHARE_THRESHOLD} 份份额，现在只有 ${shares.length} 份`, { reason: "shares_insufficient", have: shares.length });
     const privateKeyPem = this.reconstruct(shares[shares.length - 1]!);
     this.clear();
     if (!privateKeyPem) throw validation("这几份份额合不出托管钥匙", { reason: "combine_failed" });
-    return { privateKeyPem, shares };
+    return { privateKeyPem, shares, privateHash: recoveryPrivateHash(privateKeyPem) };
   }
   /** 每次使用都记：本机审计、使用记录，并通知风控与任命人（连不上先记下、联网补送）。 */
-  recordUse(o: { matterId: string; deviceId: string; userId: string; shares: number[]; reason: string }): { use_id: string; holders: string[] } {
+  recordUse(o: { matterId: string; deviceId: string; userId: string; shares: number[]; reason: string; privateHash?: string }): { use_id: string; holders: string[] } {
     const use_id = `esu_${randomBytes(16).toString("hex")}`;
     const at = this.iso();
+    // 重新分发过之后，旧份额照样打得开换钥之前的事项：按读入的是哪一次分发的份额找保管人，不能写成现在这一批人
+    const now = this.row()?.private_hash ?? "";
+    const old = o.privateHash !== undefined && o.privateHash !== now && now !== "";
     const cs = this.custody();
-    const holders = o.shares.map((n) => cs.find((c) => Number(c.share_no) === n)?.holder ?? `第 ${n} 份的保管人`);
+    const olds = old ? this.d.db.all<{ share_no: string; holder: string }>(`SELECT share_no, holder FROM escrow_share_custody_old WHERE tenant_id = ? AND private_hash = ? ORDER BY exported_at`, [this.d.tenantId, o.privateHash!]) : [];
+    const nameOf = (n: number): string => {
+      if (!old) return cs.find((c) => Number(c.share_no) === n)?.holder ?? `第 ${n} 份的保管人`;
+      const hs = [...new Set(olds.filter((c) => Number(c.share_no) === n).map((c) => c.holder))];
+      return hs.length > 0 ? `${hs.join("或")}（以前那次分发）` : `以前那次分发的第 ${n} 份的保管人`;
+    };
+    const holders = o.shares.map(nameOf);
     this.d.db.run(`INSERT INTO escrow_uses (use_id, tenant_id, matter_id, device_id, used_by, holders_json, reason, at) VALUES (?,?,?,?,?,?,?,?)`, [use_id, this.d.tenantId, o.matterId, o.deviceId, o.userId, JSON.stringify({ shares: o.shares, holders }), o.reason, at]);
     this.d.audit("recovery.escrow_used", o.matterId, { use_id, shares: o.shares, holders });
     this.d.notifyUse(use_id, { use_id, matter_id: o.matterId, at, shares: o.shares.map(String), reason: o.reason });

@@ -300,7 +300,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     "learned.used_in": (p, id) => {
       const deps = d.depsOf(id);
       const itemId = String(p?.item_id ?? "");
-      if (!myLibraries(deps, id.userId).some((mid) => entriesOf(deps, mid).some((e) => e.entry_id === itemId))) learnedOf(deps, id.userId, itemId);
+      if (!myLibraries(deps, id.userId).some((mid) => entriesOf(deps, mid, null).some((e) => e.entry_id === itemId))) learnedOf(deps, id.userId, itemId);
       return { used_in: usedIn(deps, id.userId, itemId) };
     },
     /** 一条写法从哪份文书的哪次修改来：只列本人还在的事项，附改前改后。 */

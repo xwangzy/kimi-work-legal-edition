@@ -11,7 +11,7 @@ import { makeKernel, waitRun, type TestKernel } from "./helpers.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { blockWith, newMatter, putArtifact } from "./v55-helpers.ts";
 import { parseMethod } from "../src/services/learned-api.ts";
-import { baseMoved, FORMAT_RULES, phraseSwaps, wordingOf } from "../src/services/learned.ts";
+import { baseMoved, FORMAT_RULES, inScope, phraseSwaps, wordingOf } from "../src/services/learned.ts";
 
 const SLUG = "v55-learned";
 const who = { tenant: `ten_${SLUG}`, user: `usr_${SLUG}_test-lawyer` };
@@ -217,4 +217,16 @@ test("自己的方法记着底版是哪一版：底版升级后提示核对，�
   assert.deepEqual(baseMoved(item.body, () => "9.9.9"), { from: v, to: "9.9.9" });
   assert.equal(baseMoved({ base_skill: "defense-draft" }, () => "9.9.9"), null);
   assert.equal(baseMoved({ base_skill: null, base_version: null }, () => "9.9.9"), null);
+});
+
+test("诉讼地位按词比：申请人的要点不给被申请人用；反义词、情态词不当成措辞学", () => {
+  const c = (stance: string) => ({ matter_id: "m", stance, case_type: "", text: "", doc_type: "other" }) as any;
+  for (const [a, b] of [["申请人", "被申请人"], ["上诉人", "被上诉人"], ["原告", "被告"], ["申请执行人", "被执行人"]] as const) {
+    assert.equal(inScope({ side: a }, c(b)), false, `${a} → ${b}`);
+    assert.equal(inScope({ side: b }, c(a)), false, `${b} → ${a}`);
+    assert.equal(inScope({ side: a }, c(a)), true);
+  }
+  assert.equal(inScope({ side: "申请人" }, c("申请人（劳动者）")), true);
+  assert.equal(inScope({ side: "申请人、被申请人" }, c("被申请人")), true);
+  for (const [b, a] of [["货物已经交付。", "货物尚未交付。"], ["该条款可以适用。", "该条款不得适用。"], ["双方应当对账。", "双方可以对账。"], ["原告可以主张该项费用。", "原告不得主张该项费用。"], ["本公司没有收到。", "本公司曾经收到。"]] as const) assert.deepEqual(wordingOf(b, a), [], b);
 });

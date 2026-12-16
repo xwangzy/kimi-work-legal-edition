@@ -35,6 +35,14 @@ export function splitRecoveryPrivateKey(
   return { shares: splitSecret(seed, total, threshold), privateKeyHash: sha256B64(seed) };
 }
 
+/** 托管私钥的核对值（与切份时写进每份的相同）：认得出份额属于哪一次分发。 */
+export function recoveryPrivateHash(privateKeyPem: string): string {
+  const seed = x25519PrivateSeed(privateKeyPem);
+  const h = sha256B64(seed);
+  seed.fill(0);
+  return h;
+}
+
 export type CombineRecoveryResult = { ok: true; privateKeyPem: string } | { ok: false; reason: string };
 
 /** 重组托管私钥：先插值出种子，再用 privateKeyHash 校验；不符返回 ok:false（不得静默返回错误密钥）。 */

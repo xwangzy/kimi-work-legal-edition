@@ -46,30 +46,69 @@ export interface WrittenBack {
 }
 
 const norm = (t: string): string => t.replace(/[\s，。、；：！？,.;:!?“”"'‘’（）()【】\[\]]/g, "");
+const END = /[，。；！？,;!?\n]/;
+const NEGATES = /不|别|勿|未|没|莫|非|无须|无需|免|除非/;
+const CONDITION = /^(?:如果|如|若|假如|假设|要是|除非|只有|万一)/;
+/**
+ * 这句话是不是律师完整说过的：须从分句开头抄到分句末尾。
+ * “不要承认对方已经交货”抄成“承认对方已经交货”、“申请鉴定的事先不办”抄成“申请鉴定”，单看都是原话，意思却反了——本案指示以后每个任务都带上，不能错。
+ */
+export function saidWhole(said: string, words: string): "yes" | "cut" | "no" {
+  const n = norm(words);
+  const raw = [...said];
+  // 归一化后的第 k 个字在原文的位置
+  const at: number[] = [];
+  raw.forEach((c, i) => norm(c) && at.push(i));
+  const flat = [...norm(said)].join("");
+  let found: "cut" | "no" = "no";
+  for (let k = flat.indexOf(n); k >= 0; k = flat.indexOf(n, k + 1)) {
+    const a = [...flat.slice(0, k)].length;
+    const b = a + [...n].length - 1;
+    let s = at[a]! - 1;
+    while (s >= 0 && !END.test(raw[s]!)) s--;
+    let e = at[b]! + 1;
+    while (e < raw.length && !END.test(raw[e]!)) e++;
+    const before = raw.slice(s + 1, at[a]!).join("");
+    const after = raw.slice(at[b]! + 1, e).join("");
+    // 同一句里的前一个分句是条件（“如果对方不同意，申请鉴定”）：只抄后半句，条件就丢了
+    const sentence = raw.slice(0, Math.max(0, s + 1)).join("").split(/[。；！？;!?\n]/).at(-1) ?? "";
+    const conditional = CONDITION.test(sentence.trim());
+    if (!NEGATES.test(before) && !NEGATES.test(after) && !conditional) return "yes";
+    found = "cut";
+  }
+  return found;
+}
 const cut = (v: unknown, n: number): string => [...String(v ?? "").replace(/\s+/g, " ").trim()].slice(0, n).join("");
 
 export function writeBack(d: FlowDeps, at: WriteBackAt, input: WriteBackInput): { saved: WrittenBack; notes: string[] } {
   for (const k of ["instructions", "authorities", "reasons", "facts"] as const) if (!Array.isArray(input[k])) throw new DomainError("validation", `${k} 必填：这次没有就写空数组 []`, 422);
-  const said = at.said.map(norm);
-  const words = (v: unknown): string | null => {
+  const words = (v: unknown): string | null | "cut" => {
     const t = cut(at.restore(String(v ?? "")), 500);
-    const n = norm(t);
-    return [...n].length >= 4 && said.some((s) => s.includes(n)) ? t : null;
+    if ([...norm(t)].length < 4) return null;
+    const r = at.said.map((x) => saidWhole(x, t));
+    return r.includes("yes") ? t : r.includes("cut") ? "cut" : null;
   };
+  const CUT = "只抄了半句，前后的“不”“如果”等没有抄进来，意思可能相反：请从这句话的开头抄到句末";
   const notes: string[] = [];
   const saved: WrittenBack = { instructions: [], authorities: [], reasons: [], facts: 0 };
 
   const have = new Map(activeInstructions(d, at.matterId).map((x) => [norm(x.text), x.id]));
   for (const [i, x] of input.instructions.slice(0, 20).entries()) {
     const t = words(x?.lawyer_words);
+    if (t === "cut") {
+      notes.push(`instructions 第 ${i + 1} 条没有保存：${CUT}`);
+      continue;
+    }
     if (!t) {
       notes.push(`instructions 第 ${i + 1} 条没有保存：lawyer_words 须逐字抄律师在这次任务里说过的话（委托说明、填写、追问或作答），不要概括，也不要抄材料`);
       continue;
     }
     const about = cut(at.restore(String(x?.about ?? "")), 40);
     const text = about ? `${about}：${t}` : t;
-    const old = [...have].find(([k]) => k === norm(text) || k.includes(norm(t)))?.[1];
-    if (old) continue; // 已经记过同一句
+    if ([...have.keys()].some((k) => k === norm(text) || k === norm(t) || k.endsWith(norm(`：${t}`)) && !NEGATES.test(k.slice(0, -norm(t).length)))) continue; // 已经记过同一句
+    // 互相包含又不相同的照存：律师改口（“这次不申请鉴定”→“申请鉴定”）不能当成重复丢掉
+    const near = activeInstructions(d, at.matterId).find((x) => norm(x.text).includes(norm(t)) || norm(t).includes(norm(x.text)));
+    if (near) notes.push(`instructions 第 ${i + 1} 条已保存，但与已有的本案指示“${near.text.slice(0, 60)}”可能相反或重复：在最终答复里提醒律师到“写法与要点”里留一条`);
     const id = newId("workItem");
     writeRecord(d, { matterId: at.matterId, kind: "instruction.set", subjectId: id, author: at.userId, body: { text, active: true, run_id: at.runId, ai: true } });
     have.set(norm(text), id);

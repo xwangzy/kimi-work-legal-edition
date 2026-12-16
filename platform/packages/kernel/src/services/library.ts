@@ -22,6 +22,8 @@ export const IS_LIBRARY_SQL = `EXISTS (SELECT 1 FROM work_records wl WHERE wl.ma
 
 export interface LibraryVersion {
   submission: string;
+  /** 来源事项：设了隔离的，名单外的人不用、不看 */
+  source: string | null;
   content: any;
   scope: Scope;
   note: string | null;
@@ -64,7 +66,8 @@ export function myLibraries(d: LearnedDeps, userId: string): string[] {
     .map((r) => r.m);
 }
 
-export function entriesOf(d: LearnedDeps, matterId: string, now = Date.now()): LibraryEntry[] {
+/** viewer：给谁看、给谁用；null = 只为核对版本，不做隔离过滤。 */
+export function entriesOf(d: LearnedDeps, matterId: string, viewer: string | null, now = Date.now()): LibraryEntry[] {
   const rs = listRecords(d, matterId, ["library.submit", "library.decide"]);
   const by = new Map<string, { type: "point" | "method"; subs: WorkRecord[]; decs: WorkRecord[] }>();
   for (const r of rs) {
@@ -90,6 +93,7 @@ export function entriesOf(d: LearnedDeps, matterId: string, now = Date.now()): L
         content: s.body.content,
         scope: s.body.scope ?? {},
         note: s.body.note ?? null,
+        source: s.body.source ?? null,
         by: s.author,
         at: s.at,
         status: dec ? (dec.body.action === "approve" ? "approved" : "rejected") : now - Date.parse(s.at) > SUBMIT_TTL_MS ? "expired" : "pending",
@@ -98,9 +102,15 @@ export function entriesOf(d: LearnedDeps, matterId: string, now = Date.now()): L
         decided_note: dec?.body.note ?? null,
       };
     });
-    const valid = e.decs.filter((x) => x.body.action === "retire" || (x.body.action === "approve" && versions.some((v) => v.submission === x.body.submission && v.by !== x.author)));
+    // 正在用的 = 最后一次停用之后、最近批准的一版；批准之后又被退回的那版不算（与上面每版的状态同一个口径）
+    const valid = e.decs.filter((x) => x.body.action === "retire" || (x.body.action === "approve" && versions.some((v) => v.submission === x.body.submission && v.status === "approved" && v.decided_at === x.at)));
     const last = valid.at(-1);
-    const current = last && last.body.action === "approve" ? versions.find((v) => v.submission === last.body.submission)! : null;
+    const hit = last && last.body.action === "approve" ? versions.find((v) => v.submission === last.body.submission)! : null;
+    // 来源事项后来设了隔离：名单外的人不再用，也不再看到内容（04 §6.5 第 3 条）
+    const wall = hit?.source ? isolation(d.db, hit.source) : null;
+    const walled = !!wall && viewer !== null && !wall.allowed.includes(viewer);
+    const current = walled ? null : hit;
+    if (walled) for (const v of versions) v.content = { title: "", text: "来自设了隔离的事项，你不在名单里，看不到内容" };
     out.push({ entry_id, type: e.type, current, must: !!current && last!.body.must === true && asApprover(last!)?.must === true, retired: last?.body.action === "retire", versions });
   }
   return out;
@@ -112,7 +122,7 @@ export function libraryView(d: LearnedDeps, matterId: string, userId: string): L
   const role = d.db.get<{ r: string }>(`SELECT matter_role AS r FROM matter_members WHERE matter_id = ? AND user_id = ? AND removed_at IS NULL`, [matterId, userId])?.r ?? null;
   // 两个条件都要：库里的角色是批准人（成员链按它核记录），本所的库还要在律所指定的名单里
   const a = role === null || !SIGN_ROLES.has(role) ? null : meta.scope === "firm" ? firmApprover(d, userId) : { must: true };
-  return { matter_id: matterId, ...meta, my_role: role, can_approve: a !== null, can_must: a?.must === true, entries: entriesOf(d, matterId) };
+  return { matter_id: matterId, ...meta, my_role: role, can_approve: a !== null, can_must: a?.must === true, entries: entriesOf(d, matterId, userId) };
 }
 
 /** 等这个人批准的提交（首页“待我决定”）：自己交的不算，每条只看最近一次提交。 */
@@ -173,8 +183,8 @@ export function submitToLibrary(d: LearnedDeps, userId: string, matterId: string
   const { client: _c, ...shareable } = it.scope;
   const steps = Array.isArray(content.steps) ? { steps: (content.steps as any[]).map((s) => ({ text: s.text, from: "" })) } : {};
   const entry_id = it.library_matter_id === matterId && it.library_item_id ? it.library_item_id : newId("workItem");
-  const prev = entriesOf(d, matterId).find((e) => e.entry_id === entry_id)?.current?.submission ?? null;
-  const r = writeRecord(d, { matterId, kind: "library.submit", subjectId: entry_id, author: userId, body: { type: it.kind, content: { ...content, ...steps }, scope: shareable, note: note?.slice(0, 500) ?? null, base_version: prev } });
+  const prev = entriesOf(d, matterId, null).find((e) => e.entry_id === entry_id)?.current?.submission ?? null;
+  const r = writeRecord(d, { matterId, kind: "library.submit", subjectId: entry_id, author: userId, body: { type: it.kind, content: { ...content, ...steps }, scope: shareable, note: note?.slice(0, 500) ?? null, base_version: prev, source: it.source_matter_id } });
   d.db.run(`UPDATE learned_items SET library_matter_id = ?, library_item_id = ? WHERE item_id = ?`, [matterId, entry_id, itemId]);
   return { entry_id, submission: r.record_id };
 }
@@ -206,7 +216,7 @@ export function libraryPointsFor(d: LearnedDeps, userId: string, c: RunContext, 
   for (const mid of myLibraries(d, userId)) {
     const meta = libraryMeta(d, mid);
     if (!meta) continue;
-    for (const e of entriesOf(d, mid)) {
+    for (const e of entriesOf(d, mid, userId)) {
       if (e.type !== "point" || !e.current || !inScope(e.current.scope, c)) continue;
       if (skip.includes(e.entry_id) && !e.must) continue;
       all.push({ must: e.must, firm: meta.scope === "firm", it: { item_id: e.entry_id, kind: "point", text: e.must ? `${e.current.content.text}（必须遵守）` : e.current.content.text, basis: e.current.content.basis ?? null, basis_type: e.current.content.basis_type, from_library: meta.scope === "firm" ? "本所规定" : meta.name } });
@@ -220,7 +230,7 @@ export function libraryMethods(d: LearnedDeps, userId: string): { item_id: strin
   return myLibraries(d, userId).flatMap((mid) => {
     const meta = libraryMeta(d, mid);
     if (!meta) return [];
-    return entriesOf(d, mid)
+    return entriesOf(d, mid, userId)
       .filter((e) => e.type === "method" && e.current)
       .map((e) => ({ item_id: e.entry_id, body: e.current!.content, scope: e.current!.scope, library: { matter_id: mid, ...meta }, version: e.current!.submission, must: e.must }));
   });

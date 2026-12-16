@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKernel, type Kernel } from "../src/index.ts";
+import { generateRecoveryEscrow, splitRecoveryPrivateKey } from "@zr-legal/keys";
+import { writeRecoveryShares } from "../src/devices.ts";
 import { EscrowService, parseShareText } from "../src/services/escrow.ts";
 import { toolAddress } from "../src/services/escrow-tool-host.ts";
 import { restoreFromBackup } from "../src/services/backup.ts";
@@ -390,4 +392,44 @@ test("命令行工具走完整个分发：参数里不收任何东西；连接�
   assert.match(r.out, /已恢复（使用编号 esu_/, r.out);
   for (const l of rows(1)) assert.ok(!r.out.includes(l), "录入不回显");
   await shut(k);
+});
+
+test("重新分发写完份额、换公钥之前断电：下次能接着重新分发，不会卡死；旧份额用了记旧的保管人", { timeout: 120_000 }, async () => {
+  const { k, dir, dbKey, keys, local } = await boot();
+  const usb = media();
+  const mid = await newMatter(k, "换钥之前的事项");
+  await settle(k, usb);
+  assert.equal(local(), 0);
+  // 中断点：盘上是一把没人用的新钥的份额，库里还是原来的公钥
+  const pair = generateRecoveryEscrow();
+  const half = splitRecoveryPrivateKey(pair.privateKeyPem, 5, 3);
+  writeRecoveryShares(keys, half.shares, half.privateKeyHash);
+  assert.equal((await call(k, "escrow.status")).needs, "redistribute", "不能还显示“去分发”");
+  await assert.rejects(call(k, "escrow.begin", { holders: HOLDERS }));
+  const NEW = ["戊合伙人", "己合伙人", "庚合伙人", "辛合伙人", "壬合伙人"];
+  // 换钥时另一台电脑负责的事项没有重包：留一份旧包裹，模拟它
+  const oldWrap = k.db.get<any>(`SELECT * FROM matter_keys WHERE matter_id = ? AND wrapped_for = 'recovery'`, [mid]);
+  assert.equal((await call(k, "escrow.begin", { holders: NEW, redistribute: true })).ok, true);
+  const usb2 = media();
+  for (let i = 0; i < 5; i++) await call(k, "escrow.export_share", { share_no: i + 1, holder: NEW[i], dir: usb2[i] });
+  for (const i of [0, 1, 2]) await call(k, "escrow.verify_share", { path: usb2[i] });
+  for (let i = 0; i < 5; i++) await call(k, "escrow.acknowledge", { share_no: i + 1, holder: NEW[i] });
+  await call(k, "escrow.finish", { os_backup: "none" });
+  k.db.run(`UPDATE matter_keys SET wrapped_key = ? WHERE matter_id = ? AND wrapped_for = 'recovery'`, [oldWrap.wrapped_key, mid]);
+  for (const i of [1, 2, 4]) await call(k, "escrow.collect", { path: usb[i] });
+  const r = await call(k, "escrow.restore", { matter_id: mid, reason: "other" });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.holders, [1, 2, 4].map((i) => `${HOLDERS[i]}（以前那次分发）`));
+  // 份额写到一半断电（只有两份）：同样能重来
+  await shut(k);
+  const again = await boot({ dir, dbKey });
+  const p2 = splitRecoveryPrivateKey(generateRecoveryEscrow().privateKeyPem, 5, 3);
+  writeRecoveryShares(keys, p2.shares.slice(0, 2), p2.privateKeyHash);
+  assert.equal((await call(again.k, "escrow.status")).needs, "redistribute");
+  assert.equal((await call(again.k, "escrow.begin", { holders: NEW, redistribute: true })).ok, true);
+  assert.equal(again.local(), 5);
+  // 份额齐全、对得上的：不因为选了“重新分发”就换钥
+  const fp = (await call(again.k, "escrow.status")).fingerprint;
+  await call(again.k, "escrow.begin", { holders: NEW, redistribute: true });
+  assert.equal((await call(again.k, "escrow.status")).fingerprint, fp);
 });

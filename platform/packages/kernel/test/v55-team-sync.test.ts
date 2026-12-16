@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LAWDB_FIXTURE, makeKernel, TEAM_BASIS, type TestKernel } from "./helpers.ts";
+import { importText, LAWDB_FIXTURE, makeKernel, TEAM_BASIS, type TestKernel } from "./helpers.ts";
 import { startCloudCp, type CloudCp } from "./cloud-cp.ts";
 import { createKernel } from "../src/index.ts";
 import { SoftwareSigner } from "@zr-legal/keys";
@@ -389,4 +389,90 @@ test("隔离：不在名单里的人整个事项都看不到、加不进来；�
   set(rel(YI));
   assert.equal((await yi.inv("matters.isolation", { matter_id: X })).isolation, null);
   await yi.inv("matters.members.add", { matter_id: X, user_id: DING, matter_role: "viewer" });
+});
+
+const plus = (n: number): string => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+
+test("期限：同事更正、撤销送达，登记人电脑上的提醒跟着变；同时改负责人不会把日期带回旧的", { timeout: 300_000 }, async () => {
+  const rem = (k: any): string[] => k.kernel.db.all(`SELECT due_date AS d FROM reminders WHERE matter_id = ? AND status = 'active'`, [M]).map((x: any) => x.d);
+  const dl = async (k: any) => (await k.inv("deadlines.board", { matter_id: M })).deadlines;
+  const J = { matter_id: M, doc_type: "judgment", served_to: "当事人本人", served_how: "直接送达" };
+  const r = await yi.inv("services.set", { ...J, served_on: plus(-1) });
+  await sync();
+  const before = (await dl(yi))[0];
+  assert.deepEqual(rem(yi), [before.due]);
+  await jia.inv("services.set", { ...J, service_id: r.service_id, served_on: plus(-8) });
+  await sync();
+  const moved = (await dl(yi))[0];
+  assert.ok(moved.due < before.due);
+  assert.deepEqual(rem(yi), [moved.due], "乙没有任何操作，提醒也要改");
+  await jia.inv("services.remove", { matter_id: M, service_id: r.service_id });
+  await sync();
+  assert.deepEqual([await dl(yi), rem(yi)], [[], []]);
+
+  // 乙更正送达日的同时，甲（还没收到）改了负责人
+  const r2 = await yi.inv("services.set", { ...J, served_on: plus(-1), checker: BING });
+  await sync();
+  await yi.inv("services.set", { ...J, service_id: r2.service_id, served_on: plus(-8), checker: BING });
+  await jia.inv("deadlines.save", { matter_id: M, deadline_id: r2.deadlines[0].deadline_id, owner: JIA });
+  await sync();
+  for (const k of [yi, jia]) {
+    const d = (await dl(k))[0];
+    assert.deepEqual([d.due, d.start, d.owner], [moved.due, plus(-8), JIA]);
+  }
+  // 指定了丙核对：甲看得到日期，填了不算；丙核过才算两人确认
+  await assert.rejects(jia.inv("services.check", { matter_id: M, service_id: r2.service_id, doc_type: "judgment", served_on: plus(-8) }), /指定了另一位/);
+  await bing.inv("services.check", { matter_id: M, service_id: r2.service_id, doc_type: "judgment", served_on: plus(-8) });
+  await sync();
+  assert.equal((await dl(yi))[0].confirm_state, "ok");
+  // 只看的人填不了核对，不能指定
+  await assert.rejects(yi.inv("services.set", { ...J, served_on: plus(-2), checker: DING }), /能编辑/);
+  await yi.inv("services.remove", { matter_id: M, service_id: r2.service_id });
+  await sync();
+});
+
+test("对方文书逐段对照：两个人各对一段，合在一起谁的都不丢；后到的初始建议不盖人定的", { timeout: 300_000 }, async () => {
+  await importText(yi.inv, M, "起诉状（对照）.txt", "民事起诉状\n被告尚欠原告货款至今未付清。\n被告已经签收全部设备无异议。\n被告应当承担本案全部费用。");
+  const iid = (await yi.inv("issues.set", { matter_id: M, type: "opponent", text: "被告逾期付款（对照用）" })).issue_id;
+  await sync();
+  const D = yi.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? ORDER BY rowid DESC LIMIT 1`, [M])!.d;
+  const at = { matter_id: M, document_version_id: D };
+  const v = await yi.inv("opponent.view", { ...at, start: true });
+  const ps = v.paras.filter((p: any) => p.open);
+  assert.equal(ps.length, 3);
+  const id = iid ?? v.issues.at(-1).issue_id;
+  // 丙还没收到乙的初始建议，自己也打开了一遍
+  await bing.inv("opponent.view", { ...at, start: true });
+  await yi.inv("opponent.set", { ...at, changes: [{ i: ps[0].i, hash: ps[0].hash, issues: [id] }] });
+  await bing.inv("opponent.set", { ...at, changes: [{ i: ps[1].i, hash: ps[1].hash, issues: [id] }] });
+  await sync();
+  for (const k of [yi, bing]) {
+    const w = await k.inv("opponent.view", at);
+    assert.equal(w.unmapped, 1);
+    assert.deepEqual([ps[0], ps[1]].map((p: any) => w.paras.find((x: any) => x.i === p.i)).map((p: any) => [p.issues.length, p.by]), [[1, YI], [1, BING]]);
+  }
+});
+
+test("知识库：批准之后又被退回的那一版不再用；来源事项后来设了隔离，名单外的人不再用、也看不到内容", { timeout: 300_000 }, async () => {
+  const L = (await yi.inv("library.create", { name: "退回用例库", scope: "team" })).matter_id;
+  await yi.inv("matters.members.add", { matter_id: L, user_id: JIA, matter_role: "editor" });
+  await yi.inv("matters.members.add", { matter_id: L, user_id: BING, matter_role: "editor" });
+  await sync();
+  const X = (await jia.inv("matters.create", { title: "后来隔离的案子（虚构）", stance: "被告" })).matter.matter_id;
+  const { item } = await jia.inv("learned.save_point", { text: "质保期内的通知要留书面记录。", basis_type: "client", source_matter_id: X });
+  const s = await jia.inv("library.submit", { matter_id: L, item_id: item.item_id });
+  await sync();
+  const used = async (k: any): Promise<number> => (await k.inv("learned.for_run", { matter_id: M, goal: "写答辩状" })).use.filter((x: any) => x.item_id === s.entry_id).length;
+  const decide = (action: string) => yi.inv("library.decide", { matter_id: L, entry_id: s.entry_id, submission: s.submission, action, ...(action === "reject" ? { note: "这一条不对，别再用" } : {}) });
+  await decide("approve");
+  assert.equal(await used(yi), 1);
+  await decide("reject");
+  assert.equal(await used(yi), 0, "退回之后不能还在用");
+  await decide("approve");
+  await sync();
+  assert.deepEqual([await used(jia), await used(bing)], [1, 1]);
+  for (const k of [yi, jia, bing] as any[]) projectIsolations(k.kernel.db, TID, { isolations: [{ matter_id: X, allowed: [JIA], at: new Date().toISOString(), by: DING, release: null }] } as any, () => []);
+  assert.deepEqual([await used(jia), await used(bing)], [1, 0]);
+  assert.doesNotMatch(JSON.stringify(await bing.inv("library.get", { matter_id: L })), /书面记录/);
+  for (const k of [yi, jia, bing] as any[]) projectIsolations(k.kernel.db, TID, { isolations: [] } as any, () => []);
 });

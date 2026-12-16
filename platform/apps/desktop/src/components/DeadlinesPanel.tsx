@@ -122,7 +122,7 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
             <p className="cw-text">{d.name}</p>
             <p className="cw-sub">
               {c.text && <span className={c.tone === "bad" ? "cw-due-red" : c.tone === "warn" ? "cw-need" : ""}>{c.text}</span>}
-              {d.recalculated && <span className="cw-need">按现在的放假安排重算是 {d.recalculated}，请核对后更正送达登记</span>}
+              {d.registered_due && <span className="cw-need">登记时算的是 {d.registered_due}，按现在的送达登记和放假安排改成了上面的日期，请核对</span>}
               {hasMore && (
                 <button type="button" className="btn-link" aria-expanded={isOpen} onClick={() => setMore((s) => { const n = new Set(s); if (isOpen) n.delete(d.deadline_id); else n.add(d.deadline_id); return n; })}>
                   怎么算的 {isOpen ? "▴" : "▾"}

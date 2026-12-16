@@ -76,8 +76,8 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
     return board(deps, mid, id.userId, { writers: ms.filter((m) => WRITE_ROLES.has(m.matter_role)).map((m) => m.user_id), team, relaxed: (t) => d.relaxed(id, t) });
   };
   const opts = (mid: string, id: Identity) => {
-    const ms = new Set(members(d.depsOf(id), mid).map((m) => m.user_id));
-    return { today: d.today(), isMember: (u: string) => ms.has(u) };
+    const ms = new Map(members(d.depsOf(id), mid).map((m) => [m.user_id, m.matter_role]));
+    return { today: d.today(), isMember: (u: string) => ms.has(u), canWrite: (u: string) => WRITE_ROLES.has(ms.get(u) ?? "") };
   };
   const out = (mid: string, id: Identity): Record<string, unknown> => {
     const deps = d.depsOf(id);
@@ -209,6 +209,21 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
       deps.db.tx(() => closeDeadline(deps, mid, id.userId, String(p?.deadline_id ?? ""), String(p?.status ?? ""), p?.note ?? null));
       sync(mid, id, [String(p?.deadline_id ?? "")]);
       return out(mid, id);
+    },
+    /** 总表带出的提醒按现在的总表对一遍：收到同事的改动后、每轮提醒巡检前由内核调（同事更正、撤销送达时本机没有动作，提醒不会自己跟着改）。 */
+    "deadlines.realign": (_p, id) => {
+      const deps = d.depsOf(id);
+      const by = new Map<string, string[]>();
+      for (const r of deps.db.all<{ m: string; x: string }>(`SELECT matter_id AS m, deadline_id AS x FROM reminders WHERE tenant_id = ? AND created_by = ? AND status = 'active' AND deadline_id IS NOT NULL`, [id.tenantId, id.userId])) by.set(r.m, [...(by.get(r.m) ?? []), r.x]);
+      for (const [mid, ids] of by) {
+        try {
+          d.requireMatterAccess(mid, id);
+        } catch {
+          continue; // 已经不是成员：提醒由成员变更那一套处理
+        }
+        sync(mid, id, ids);
+      }
+      return { matters: by.size };
     },
     /** 期限表（xlsx，供导入本所登记系统）与日历文件（ics，留在本机）。 */
     "deadlines.export": (p, id) => {

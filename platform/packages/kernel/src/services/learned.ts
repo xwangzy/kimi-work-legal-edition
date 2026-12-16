@@ -159,7 +159,7 @@ export const FORMAT_RULES: readonly FormatRule[] = [
 const OPPOSITE: Readonly<Record<string, string>> = { clause_digits: "clause_cn", clause_cn: "clause_digits", law_short: "law_full", law_full: "law_short", amount_thousands: "amount_plain", amount_plain: "amount_thousands" };
 
 /** 称谓、诉讼地位、承认与否、数额这些不是写法。 */
-const NOT_STYLE = /原告|被告|申请人|被申请人|上诉人|第三人|答辩人|甲方|乙方|承认|认可|无异议|属实|否认|违约|解除|撤销|无效|有效|连带|保证|不予|应予|驳回|支持|同意|拒绝|责任|义务|权利|赔偿|利息|\d|[一二三四五六七八九十百千万亿]+[元日月年条款项]/;
+const NOT_STYLE = /已|未|没有|并非|不得|不能|不可|不应|不必|必须|应当|应该|需要|无需|无须|禁止|允许|原告|被告|申请人|被申请人|上诉人|第三人|答辩人|甲方|乙方|承认|认可|无异议|属实|否认|违约|解除|撤销|无效|有效|连带|保证|不予|应予|驳回|支持|同意|拒绝|责任|义务|权利|赔偿|利息|\d|[一二三四五六七八九十百千万亿]+[元日月年条款项]/;
 
 const WORDS = new Intl.Segmenter("zh", { granularity: "word" });
 const wordsOf = (s: string): string[] => [...WORDS.segment(s)].map((x) => x.segment);
@@ -395,12 +395,18 @@ export interface Selection {
   blocked: { item_id: string; text: string }[];
 }
 
+/** 诉讼地位按词比：“申请人”含在“被申请人”里、“上诉人”含在“被上诉人”里，却是对立的两方，用错边比不用更坏。 */
+const sameSide = (a: string, b: string): boolean => {
+  const of = (t: string): string[] => t.split(/[、,，/\s（）()]+/).filter((x) => [...x].length >= 2);
+  const ys = of(b);
+  return of(a).some((x) => ys.some((y) => y === x || (y.replaceAll(`被${x}`, "").includes(x)) || x.replaceAll(`被${y}`, "").includes(y)));
+};
 const overlaps = (a: string, b: string): boolean => {
   const xs = a.split(/[、,，/\s]+/).filter((x) => [...x].length >= 2);
   return xs.length === 0 || xs.some((x) => b.includes(x));
 };
 export function inScope(s: Scope, c: RunContext): boolean {
-  if (s.side && c.stance && !overlaps(s.side, c.stance) && !overlaps(c.stance, s.side)) return false;
+  if (s.side && c.stance && !sameSide(s.side, c.stance)) return false;
   if (s.doc_types && s.doc_types.length > 0 && c.doc_type !== "other" && !s.doc_types.includes(c.doc_type)) return false;
   for (const k of ["case_type", "procedure", "stage", "region", "client"] as const) if (s[k] && !overlaps(s[k]!, c.text)) return false;
   return true;

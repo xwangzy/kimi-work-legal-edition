@@ -225,7 +225,7 @@ export interface DeadlineRow {
   author: string;
   at: string;
   status: "open" | "done" | "void";
-  recalculated: string | null;
+  registered_due: string | null;
   confirm_state: ConfirmState;
   confirmed_by: string | null;
   blind: boolean;
