@@ -13,6 +13,7 @@ import { askedOf, procDef } from "./issues.ts";
 import { listIssues } from "./matter-record.ts";
 import { WRITE_ROLES } from "./review-flow.ts";
 import { deriveDeadlines, guessServed, isOwnFiling, SERVED_DOCS, SERVED_HOW } from "./served-documents.ts";
+import { runsWithDates, stageHint, unregisteredDates, type DateHint, type RegisteredDates } from "./matter-hints.ts";
 import { latestBySubject, listRecords, writeRecord } from "./work-records.ts";
 
 type Handler = (p: any, id: Identity) => unknown;
@@ -131,7 +132,7 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
       )
       .map((r) => r.m);
 
-  return {
+  const api: Record<string, Handler> = {
     "deadlines.board": (p, id) => out(mat(p, id), id),
     /** 登记表单要的选项（文书类型、送达方式、机构、常设期限）。 */
     "deadlines.options": () => ({
@@ -161,6 +162,36 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
           })
           .slice(0, 20),
       };
+    },
+    /** 任务里填过、还没登记的日期；给事项编号只看这一件，不给看本人全部进行中的事项。只提示，登记由律师做。 */
+    "dates.unregistered": (p, id) => {
+      const deps = d.depsOf(id);
+      const mids = p?.matter_id
+        ? [mat(p, id)]
+        : deps.db
+            .all<{ m: string }>(
+              `SELECT t.matter_id AS m FROM matters t JOIN open_matter_members mm ON mm.matter_id = t.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL WHERE t.tenant_id = ? AND t.lifecycle = 'active'`,
+              [id.userId, id.tenantId],
+            )
+            .map((r) => r.m);
+      const seen = new Map<string, RegisteredDates>();
+      const registered = (mid: string): RegisteredDates => {
+        const was = seen.get(mid);
+        if (was) return was;
+        const now = { deadlines: listDeadlines(deps, mid).map((x) => ({ name: x.name, due: x.due })), served: listServices(deps, mid).map((x) => x.served_on) };
+        seen.set(mid, now);
+        return now;
+      };
+      return { items: unregisteredDates(runsWithDates(deps.db, mids), registered, d.today()).slice(0, 30) };
+    },
+    /** 材料显示案子已经走得比登记的阶段靠后：提示一句，改不改由律师点。 */
+    "matters.stageHint": (p, id) => {
+      const mid = mat(p, id);
+      const deps = d.depsOf(id);
+      const m = deps.db.get<{ stance: string | null; stage: string | null }>(`SELECT stance, stage FROM matters WHERE matter_id = ?`, [mid]);
+      if (!m) return { hint: null };
+      const docs = deps.db.all<{ document_version_id: string; filename: string }>(`SELECT document_version_id, filename FROM document_versions WHERE matter_id = ? AND quarantined_at IS NULL ORDER BY created_at DESC LIMIT 200`, [mid]);
+      return { hint: stageHint(m, docs.map((x) => ({ ...x, text: (deps.materialText(mid, x.document_version_id) ?? "").slice(0, 400) }))) };
     },
     /** 不写入，只算给律师看。 */
     "services.preview": (p, id) => {
@@ -319,8 +350,14 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
         const ask = askedOf(deps, mid);
         if (ask && ask.to === id.userId) items.push({ kind: "issues", ...at, from: d.nameOf(ask.by, id.tenantId) ?? "同事", text: ask.note, open: listIssues(deps, mid).filter((i) => i.type === "opponent" && i.choice === "undecided").length, due: null, sort: 0 });
       }
+      // 任务里填过、期限总表里没有的日期（只有能改这件事项的人看得到，看得到也只是提示）
+      for (const h of (api["dates.unregistered"]!({}, id) as { items: DateHint[] }).items)
+        // 送达日是很久以前的不再在首页提（多半早已答辩、上诉过），事项页里仍列着
+        if ((h.kind === "stated" || h.date >= new Date(Date.parse(`${today}T00:00:00Z`) - 45 * 86_400_000).toISOString().slice(0, 10)) && members(deps, h.matter_id).some((m) => m.user_id === id.userId && WRITE_ROLES.has(m.matter_role)))
+          items.push({ kind: "date", matter_id: h.matter_id, matter_title: h.matter_title, key: h.key, text: h.name, date: h.date, due: h.kind === "stated" ? h.date : null, overdue: false, sort: 1 });
       items.sort((a, b) => Number(a.sort) - Number(b.sort) || String(a.due ?? "").localeCompare(String(b.due ?? "")));
       return { today, items: items.map(({ sort: _s, ...x }) => x) };
     },
   };
+  return api;
 }

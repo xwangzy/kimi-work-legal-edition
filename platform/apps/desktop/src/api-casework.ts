@@ -310,8 +310,25 @@ export interface DeadlineInput {
   document_version_id?: string | null;
   remind?: boolean;
 }
+export interface DateHint {
+  key: string;
+  name: string;
+  date: string;
+  /** stated = 文书写明的日期；served = 送达日 */
+  kind: "stated" | "served";
+  run_title: string;
+}
+export interface StageHint {
+  stage: string;
+  filename: string;
+  document_version_id: string;
+  why: string;
+}
 export interface InboxItem {
-  kind: "check" | "mismatch" | "deadline" | "todo" | "issues" | "procedural";
+  /** date：任务里填过、期限总表里还没有的日期 */
+  kind: "check" | "mismatch" | "deadline" | "todo" | "issues" | "procedural" | "date";
+  key?: string;
+  date?: string;
   matter_id: string;
   matter_title: string;
   service_id?: string;
@@ -392,6 +409,10 @@ export const casework = {
 
   board: (matterId: string) => invoke<BoardView>("deadlines.board", { matter_id: matterId }),
   deadlineOptions: () => invoke<DeadlineOptions>("deadlines.options", {}),
+  /** 任务里填过、还没登记的日期；只提示，登记由律师做。 */
+  unregisteredDates: (matterId: string) => invoke<{ items: DateHint[] }>("dates.unregistered", { matter_id: matterId }),
+  /** 材料显示案子已经走得比登记的阶段靠后。 */
+  stageHint: (matterId: string) => invoke<{ hint: StageHint | null }>("matters.stageHint", { matter_id: matterId }),
   suggestServices: (matterId: string) => invoke<{ items: ServiceSuggestion[] }>("services.suggest", { matter_id: matterId }),
   previewService: (matterId: string, f: ServedFacts) => invoke<{ deadlines: DerivedDeadline[] }>("services.preview", { matter_id: matterId, ...f }),
   saveService: (matterId: string, p: ServiceInput) => invoke<BoardView & { service_id: string }>("services.set", { matter_id: matterId, ...p }),

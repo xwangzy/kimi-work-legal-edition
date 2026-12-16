@@ -1,6 +1,6 @@
 # 核对规则登记
 
-`cross-exam-check.ts` 与 `review-opinion-check.ts` 里的每条规则都要在这里登记一行；用例 `v55-cross-exam-check` 会比对，漏登、多登都不过。
+`cross-exam-check.ts`、`review-opinion-check.ts`、`unseen-claim-check.ts`、`filing-form-check.ts` 里的每条规则都要在这里登记一行；用例 `v55-cross-exam-check` 会比对，漏登、多登都不过。
 “必改”由程序直接列为必须处理；“交复核判断”只把原句与理由交给独立复核，由它决定算不算问题。
 在真实成果上命中多少、有没有误报，见 `research/2026-12-15-V55-实施与验收/07-核对规则登记.md`；重跑：`node eval/replay-cross-exam.mjs <成果目录> --list`。
 
@@ -46,3 +46,10 @@
 | `labor-weak` | 核对清单没写我方最要紧的弱点 | 劳动仲裁答辩书、核对清单 | 交复核判断 |
 | `review-floor` | 同一问题的底线，逐条意见与客户决定事项写了两个数 | 审查意见书 | 交复核判断 |
 | `review-start` | 改了期限从哪天起算，写死日期的那一条没出意见 | 审查意见书 | 交复核判断 |
+| `unseen-claim` | 没看过全文的文件，断言它“没有写”什么 | 质证意见 | 交复核判断 |
+| `disclaim` | 对外文书自己声明某条不作为依据 | 各类诉讼文书 | 交复核判断 |
+| `labor-article` | 以违纪解除，没把事实归到劳动合同法第三十九条第（二）项 | 劳动仲裁答辩书 | 交复核判断 |
+| `table-column` | 表格追加的行填错了列 | 随附 Excel | 必改 |
+| `table-seq` | 表格序号重复 | 随附 Excel | 必改 |
+| `evidence-unused` | 证据目录列了、正文没引过的证据 | 起诉状、答辩状、申请书；同时出了证据目录时 | 交复核判断 |
+| `noncompete-cost` | 说可以解除竞业限制，没写要多付三个月 | 劳动仲裁答辩书的核对清单 | 交复核判断 |

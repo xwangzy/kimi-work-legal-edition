@@ -53,7 +53,8 @@ const SKIP = [
   /(^|\/)w-tmp(\/|$)/,
   /\.tmp-[0-9a-z-]+$/,
   /\.part$/,
-  /^ledger\.db(-wal|-shm|\.tmp.*)?$/,
+  // 含升级前自动留的那一份（ledger.db.before-…）：只在本机，不进备份位置
+  /^ledger\.db(-wal|-shm|\.tmp.*|\.before-.*)?$/,
   /^\.log-salt$/,
   // V55 G0⑤：恢复托管份额不进备份——否则删了本机那份，同一台电脑还能从备份里把 5 份全部还原，删除回执就是不实的
   /^keys\/recovery-shares(\/|$)/,

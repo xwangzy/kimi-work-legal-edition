@@ -146,3 +146,28 @@ test("常设期限要写起算依据；载明期限只登记；放宽单人对�
   await k.inv("todos.set", { matter_id: mid, todo_id: td.todo_id, status: "done" });
   assert.ok(!(await k.inv("work.inbox", {})).items.some((i: any) => i.kind === "todo"));
 });
+
+test("任务里填过、没登记的日期：期限页与首页都提示，登记后消失；只看成员不在首页提示；阶段对不上提示一句，改了就没有", async () => {
+  const mid = await newMatter(k, { title: "日期与阶段提示（虚构）", stage: "pre_filing" });
+  const other = await newMatter(k, { title: "别的事项（虚构）" });
+  const run = (m: string, key: string, args: Record<string, unknown>): void =>
+    void k.kernel.db.run(`INSERT INTO runs (run_id, tenant_id, matter_id, scenario, workflow_version, status, idempotency_key, input_snapshot, created_by) VALUES (?,?,?,'a1.agent_task','1','succeeded',?,?,?)`, [`run_${key}`, "ten_deadline-firm", m, key, JSON.stringify({ title: "答辩状", skill_args: args }), k.kernel.identity.userId]);
+  run(mid, "hint-a", { received_on: plus(-3), hearing_on: plus(20), proof_deadline: plus(-1) });
+  run(other, "hint-b", { hearing_on: plus(9) });
+  const mine = async (): Promise<string[]> => (await k.inv("dates.unregistered", { matter_id: mid })).items.map((x: any) => `${x.name}|${x.date}`);
+  assert.deepEqual(await mine(), [`收到诉状、申请书的日期|${plus(-3)}`, `开庭|${plus(20)}`], "已过去的举证期限不提，别的事项不混进来");
+  const home = async (): Promise<any[]> => (await k.inv("work.inbox", {})).items.filter((x: any) => x.kind === "date" && x.matter_id === mid);
+  assert.equal((await home()).length, 2);
+  await k.inv("services.set", { matter_id: mid, doc_type: "complaint", served_on: plus(-3), served_to: "当事人本人", served_how: "直接送达" });
+  assert.deepEqual(await mine(), [`开庭|${plus(20)}`]);
+  k.kernel.db.run(`UPDATE matter_members SET matter_role = 'viewer' WHERE matter_id = ? AND user_id = ?`, [mid, k.kernel.identity.userId]);
+  assert.equal((await home()).length, 0, "只能看的人在首页不催");
+  k.kernel.db.run(`UPDATE matter_members SET matter_role = 'owner' WHERE matter_id = ? AND user_id = ?`, [mid, k.kernel.identity.userId]);
+
+  assert.equal((await k.inv("matters.stageHint", { matter_id: mid })).hint, null);
+  await importText(k.inv, mid, "庭审笔录.txt", "某某区人民法院 庭审笔录\n案号（2026）某民初9号");
+  const h = (await k.inv("matters.stageHint", { matter_id: mid })).hint;
+  assert.deepEqual([h.stage, h.filename], ["first_instance", "庭审笔录.txt"]);
+  k.kernel.db.run(`UPDATE matters SET stage = 'first_instance' WHERE matter_id = ?`, [mid]);
+  assert.equal((await k.inv("matters.stageHint", { matter_id: mid })).hint, null);
+});

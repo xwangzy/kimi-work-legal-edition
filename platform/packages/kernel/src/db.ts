@@ -37,15 +37,22 @@ export class KernelDb {
     this.db.pragma("secure_delete = ON");
   }
 
-  migrate(migrationsDir?: string): void {
+  /** 已跑过的与还没跑的迁移（按文件名排序）。 */
+  pendingMigrations(migrationsDir?: string): { dir: string; files: string[]; applied: string[]; pending: string[] } {
     // ESM 直跑（Node ≥ 26 类型剥离）取包内目录；CJS 制品（esbuild）取制品旁目录
     const here = typeof __dirname !== "undefined" ? __dirname : fileURLToPath(new URL(".", import.meta.url));
     const dir = migrationsDir ?? join(here, "migrations");
     this.db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at text NOT NULL)`);
-    const applied = new Set(this.all<{ name: string }>(`SELECT name FROM schema_migrations`, []).map((r) => r.name));
+    const applied = this.all<{ name: string }>(`SELECT name FROM schema_migrations ORDER BY name`, []).map((r) => r.name);
     const files = readdirSync(dir)
       .filter((f) => f.endsWith(".sql"))
       .sort();
+    return { dir, files, applied, pending: files.filter((f) => !applied.includes(f)) };
+  }
+
+  migrate(migrationsDir?: string): void {
+    const { dir, files, applied: done } = this.pendingMigrations(migrationsDir);
+    const applied = new Set(done);
     for (const f of files) {
       if (applied.has(f)) continue;
       const sql = readFileSync(join(dir, f), "utf8");

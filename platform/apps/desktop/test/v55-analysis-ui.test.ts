@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AnalysisView, Cross, FactAttr } from "../src/api-analysis.ts";
-import { byFocus, clientFacts, crossLine, DESK_TABS, elementCount, elementTone, purposeText, factsByIssue, failedRows, inFilter, isDeskTab, issueTag, packNote, readAheadHint, readLine, sortIssues, stanceLabel, STANCES, STATE_HINT } from "../src/lib/analysis-page.ts";
+import { byFocus, clientFacts, crossLine, DESK_TABS, deskTabs, elementCount, elementTone, purposeText, factsByIssue, failedRows, inFilter, isDeskTab, issueTag, packNote, readAheadHint, readLine, sortIssues, stanceLabel, STANCES, STATE_HINT } from "../src/lib/analysis-page.ts";
 import { factSourceText } from "../src/lib/facts.ts";
 import { matterTabOf, matterTabPath } from "../src/lib/matter-tab.ts";
 
@@ -18,6 +18,11 @@ const CASE: AnalysisView["case"] = { case_type: "sale", case_type_label: "买卖
 test("分析台五页各有地址；旧地址照常可用", () => {
   assert.deepEqual(DESK_TABS.map(([k]) => k), ["facts", "issues", "evidence", "elements", "risk"]);
   for (const [k] of DESK_TABS) assert.equal(matterTabOf(k), k);
+  // 合同、尽调事项只有事实一页；列过争点、或直接打开了某一页的照常
+  assert.deepEqual(deskTabs(false, 0, "facts").map(([k]) => k), ["facts"]);
+  assert.equal(deskTabs(false, 2, "facts").length, 5);
+  assert.equal(deskTabs(false, 0, "risk").length, 5);
+  assert.equal(deskTabs(true, 0, "facts").length, 5);
   assert.equal(matterTabPath("m", "evidence", "d1"), "/matter/m/evidence/d1");
   assert.ok(isDeskTab("risk") && !isDeskTab("materials"));
 });

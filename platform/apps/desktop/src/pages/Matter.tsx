@@ -7,6 +7,7 @@ import { api, matterMembers, teamMatters, type MatterMembersView, type EgressRec
 import { triageSuggestion, triageText } from "../lib/material-triage.ts";
 import { nav } from "../App.tsx";
 import { Composer, type ComposerValue } from "../components/Composer.tsx";
+import { StageHint } from "../components/StageHint.tsx";
 import { basisComplete, MatterHeader } from "../components/MatterHeader.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { WaitBlock } from "../components/Loading.tsx";
@@ -527,6 +528,7 @@ export function MatterPage({ matterId, tab: wanted, sub }: { matterId: string; t
                     .catch((e) => setMsg((e as Error).message)),
               })}
         />
+        {!locked && <StageHint matter={matter} onChanged={reload} />}
         {closed && (
           <div className="banner banner-orange matter-closed-banner">
             <span>本事项已结案（只读），保留至 {String(matter.retention_until ?? "").slice(0, 10)}{matter.legal_hold ? `；法律保全：${matter.legal_hold_reason ?? ""}` : ""}。</span>

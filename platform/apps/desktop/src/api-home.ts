@@ -38,7 +38,10 @@ export interface InboxDecide {
   overdue?: boolean;
 }
 export interface InboxDate {
-  kind: "check" | "mismatch" | "deadline" | "todo";
+  /** date：任务里填过、还没登记成期限的日期 */
+  kind: "check" | "mismatch" | "deadline" | "todo" | "date";
+  key?: string;
+  date?: string;
   matter_id: string;
   matter_title: string;
   service_id?: string;

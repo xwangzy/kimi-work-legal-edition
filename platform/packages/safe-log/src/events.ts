@@ -42,6 +42,8 @@ export const EVENTS = {
   KERNEL_CLOSED: { level: "info", fields: { "ms?": "ms" } },
   // 第 72 批（A1 §2.4 T1）：内核启动各阶段耗时（init_wait = 进程启动到 createKernel，含装载与等 kernel.init；其余为上一阶段结束起算）
   KERNEL_BOOT_PHASE: { level: "info", fields: { phase: ["init_wait", "db_open_migrate", "lawdb", "skills", "identity_device", "endpoints", "ready"], ms: "ms", onboarding: "bool" } },
+  /** 升级前自动留了一份账本（V55）；放不下时记 no_space，不拦升级。 */
+  KERNEL_PRE_UPGRADE_COPY: { level: "info", fields: { result: ["kept", "no_space"], bytes: "int" } },
   KERNEL_SKILLS_UNAVAILABLE: { level: "warn", fields: {} },
   KERNEL_RECOVERY_REJECTED: { level: "warn", fields: {} },
   /** 正式安装包里的开发内容签名公钥（复核 A-14 余项）：随包公钥是开发公钥即拒载；content_keys 里的开发公钥剔除并记把数。 */

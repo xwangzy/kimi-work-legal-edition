@@ -7,6 +7,8 @@ import type { MatterTab } from "./matter-tab.ts";
 
 export type DeskTab = "facts" | "issues" | "evidence" | "elements" | "risk";
 export const DESK_TABS: readonly [DeskTab, string][] = [["facts", "事实"], ["issues", "争点"], ["evidence", "证据与质证"], ["elements", "要件与证明"], ["risk", "风险"]];
+/** 非诉与企业法务的事项没有对方文书和争点页（06 §5），只留事实；真列过争点的照常全部显示。 */
+export const deskTabs = (dispute: boolean, issues: number, now: DeskTab): readonly [DeskTab, string][] => (dispute || issues > 0 || now !== "facts" ? DESK_TABS : DESK_TABS.slice(0, 1));
 export const isDeskTab = (t: MatterTab): t is DeskTab => DESK_TABS.some(([k]) => k === t);
 
 type Tone = "green" | "orange" | "red" | "gray";

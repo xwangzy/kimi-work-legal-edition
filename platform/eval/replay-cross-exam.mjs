@@ -7,9 +7,38 @@ import { PLATFORM } from "./lib.mjs";
 
 const X = await import(join(PLATFORM, "packages/kernel/src/services/cross-exam-check.ts"));
 const { checkReviewOpinion } = await import(join(PLATFORM, "packages/kernel/src/services/review-opinion-check.ts"));
+const { checkFilingForm } = await import(join(PLATFORM, "packages/kernel/src/services/filing-form-check.ts"));
+const { checkUnseenClaims } = await import(join(PLATFORM, "packages/kernel/src/services/unseen-claim-check.ts"));
 const { blocksOfSections, blocksOfSheets } = await import(join(PLATFORM, "packages/kernel/src/services/amount-check.ts"));
 const { sectionsOfDocx } = await import(join(PLATFORM, "packages/kernel/src/tools/tools/edit-draft.ts"));
 const { readCreatedXlsx } = await import(join(PLATFORM, "packages/docx-engine/src/xlsx.ts"));
+
+const { readZipEntries } = await import(join(PLATFORM, "packages/docx-engine/src/index.ts"));
+/**
+ * 导出的表格首行带“AI 辅助”标识，readCreatedXlsx 按设计不认（产品里核对的是没有标识的原件）。
+ * 这里按单元格把文字读出来、去掉那一行，否则表格类规则在回放里一条也测不到。
+ */
+function readExported(buf) {
+  const z = readZipEntries(buf);
+  const un = (t) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  const names = [...z.get("xl/workbook.xml").toString("utf8").matchAll(/<sheet name="([^"]*)"/g)].map((m) => un(m[1]));
+  return names.map((name, i) => {
+    const xml = z.get(`xl/worksheets/sheet${i + 1}.xml`).toString("utf8");
+    const rows = [...xml.matchAll(/<row r="\d+"[^>]*>([\s\S]*?)<\/row>/g)].map((r) => {
+      const out = [];
+      for (const c of r[1].matchAll(/<c r="([A-Z]+)\d+"[^>]*?(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const col = [...c[1]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+        while (out.length < col) out.push(null);
+        const t = [...(c[2] ?? "").matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((x) => un(x[1])).join("");
+        const v = /<v>([^<]*)<\/v>/.exec(c[2] ?? "")?.[1];
+        out.push(t || (v === undefined ? null : Number(v)));
+      }
+      return out;
+    });
+    if (/AI\s*辅助/.test(String(rows[0]?.[0] ?? ""))) rows.shift();
+    return { name, rows };
+  });
+}
 
 const args = process.argv.slice(2);
 const list = args.includes("--list");
@@ -34,12 +63,12 @@ for (const R of dirs)
       const buf = readFileSync(join(d, f));
       try {
         if (filename.endsWith(".docx")) docs.push({ filename, kind: "docx", ...blocksOfSections(sectionsOfDocx(buf).sections) });
-        else { const s = readCreatedXlsx(buf); if (s) docs.push({ filename, kind: "xlsx", ...blocksOfSheets(s) }); }
-      } catch { /* 读不出的不算 */ }
+        else { const s = readCreatedXlsx(buf) ?? readExported(buf); if (s) docs.push({ filename, kind: "xlsx", ...blocksOfSheets(s) }); }
+      } catch (e) { console.error(`读不出：${f}（${e.message}）`); }
     }
     if (!docs.length) continue;
     sets++; files += docs.length; pleadings += docs.filter((x) => x.kind === "docx" && /质证意见|答辩|代理|起诉|申请书/.test(x.filename)).length;
-    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS)];
+    const hits = [...X.checkCrossExam(docs), ...X.checkLateNotice(docs, /m13|m14|m07/.test(tag) ? CLAIMS : []), ...X.checkWhoseClaim(docs), ...X.checkClaimedEvidence(docs), ...X.checkMixedNames(docs), ...X.checkTwiceTold(docs), ...X.checkLaborAnswer(docs, []), ...checkReviewOpinion(docs, CONTRACTS), ...checkFilingForm(docs), ...checkUnseenClaims(docs, [])];
     for (const h of hits) {
       const id = h.key.split("|")[0];
       const r = rules.get(id) ?? { judge: !!h.judge, sets: new Set(), hits: [] };

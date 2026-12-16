@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { analysis, type AnalysisView } from "../api-analysis.ts";
 import { nav } from "../App.tsx";
 import { AiBlockLine } from "./AiBlockLine.tsx";
-import { DESK_TABS, failedRows, readAheadHint, readLine, READ_HINT, type DeskTab } from "../lib/analysis-page.ts";
+import { deskTabs, failedRows, readAheadHint, readLine, READ_HINT, type DeskTab } from "../lib/analysis-page.ts";
 import { notifyDataChanged, onDataChanged } from "../lib/events.ts";
 import { matterTabPath } from "../lib/matter-tab.ts";
 import { ElementsPanel } from "./ElementsPanel.tsx";
@@ -107,7 +107,7 @@ export function AnalysisDesk(p: {
     wasReading.current = reading;
   }, [reading]);
 
-  if (!view) return <>{navRow(tab, p.onTab)}{loadErr ? <LoadError what="分析台" message={loadErr} onRetry={() => void load()} /> : <ListSkeleton rows={5} label="正在读取分析台" />}</>;
+  if (!view) return <>{navRow(p.dispute, 0, tab, p.onTab)}{loadErr ? <LoadError what="分析台" message={loadErr} onRetry={() => void load()} /> : <ListSkeleton rows={5} label="正在读取分析台" />}</>;
 
   const run: Desk["run"] = async (f, done) => {
     setBusy(true);
@@ -168,7 +168,7 @@ export function AnalysisDesk(p: {
 
   return (
     <div className="an">
-      {navRow(tab, p.onTab)}
+      {navRow(p.dispute, view.issues.length, tab, p.onTab)}
       {tab !== "issues" && <DeskBar desk={desk} reading={reading} since={readSince} onStop={stop} onBasis={p.onBasis} />}
       {working && (
         <WaitBlock title={working.kind === "assess" ? "AI 正在按争点写初步判断…" : "AI 正在整理要件、证据与事实…"} hint="可以先去看别的页，写好会留在这里。" since={working.since}>
@@ -196,13 +196,18 @@ export function AnalysisDesk(p: {
   );
 }
 
-const navRow = (tab: DeskTab, onTab: (t: DeskTab) => void) => (
+const navRow = (dispute: boolean, issues: number, tab: DeskTab, onTab: (t: DeskTab) => void) => (
   <div className="facts-tabs an-nav" role="tablist" aria-label="分析台">
-    {DESK_TABS.map(([k, l]) => (
+    {deskTabs(dispute, issues, tab).map(([k, l]) => (
       <button key={k} type="button" role="tab" aria-selected={tab === k} className={`facts-tab${tab === k ? " on" : ""}`} onClick={() => onTab(k)}>
         {l}
       </button>
     ))}
+    {deskTabs(dispute, issues, tab).length === 1 && (
+      <button type="button" className="btn-link" onClick={() => onTab("issues")}>
+        有争议要处理，去列争点
+      </button>
+    )}
   </div>
 );
 

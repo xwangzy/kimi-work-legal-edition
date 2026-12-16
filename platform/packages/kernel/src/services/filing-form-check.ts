@@ -1,0 +1,132 @@
+/**
+ * 诉讼、仲裁文书与随附表格的几处形式与自损核对（V55 真实任务 m25 第 20 轮的五处毛病）：
+ *
+ * - 对外文书主动声明“本案亦不以……作为依据”“并非作为独立处分依据”：往往来自复核意见里的限定语，原样写进正文就是替对方划掉我方的一条理由；
+ * - 以严重违反制度、旷工解除，却没有一处说员工的行为符合劳动合同法第三十九条第（二）项——只在转述解除通知、引司法解释时提到过；
+ * - 给律师的清单说可以书面解除竞业限制，没写代价是额外三个月补偿；
+ * - 往已有表格追加的行填错了列（“页数”里写着“原件待补”）、序号又从头编；
+ * - 证据目录里有、正文从没引过的证据。
+ *
+ * 纯函数；表格两条由程序直接认定，其余交复核人判断。
+ */
+import type { AmountDoc } from "./amount-check.ts";
+import type { CrossIssue } from "./cross-deliverable-check.ts";
+
+const FILING = /答辩(?:状|书|意见)|代理词|代理意见|起诉状|上诉状|仲裁申请书|反(?:诉状|申请书)/;
+const INTERNAL = /清单|对照表|复核意见|备忘|草稿-|目录/;
+/** “本案亦不以2023版新增的处分条件作为依据”“仅用于证明……，并非作为独立处分依据”。 */
+const DISCLAIM = /(?:本案|答辩人|我方|被告|原告|公司|该流程|该制度|该条)?[^。；，]{0,10}(?:亦|也|并)?(?:不以(?!为)[^。；，]{2,40}(?:作为|为)[^。；，]{0,10}(?:依据|理由)|并?非(?:作为|以)[^。；，]{0,16}(?:处分|解除|独立|抗辩)[^。；，]{0,8}(?:依据|理由))/;
+/** 说对方“并非以……为依据”的不算。 */
+const THEIRS = /(?:原告|申请人|被答辩人|对方)[^。；，]{0,12}(?:不以|并非)/;
+const ART39 = /第三十九条第[（(]?二[）)]?项|第三十九条[^。；]{0,30}严重违反/;
+const NUM = /证据\s*([一二三四五六七八九十]{1,3}|\d{1,3})/g;
+
+const sentences = (d: AmountDoc): { where: string; text: string }[] => (d.paragraphs ?? []).flatMap((p) => p.text.split(/(?<=[。；])/).map((t) => ({ where: p.where, text: t.trim() })));
+const CN = "零一二三四五六七八九";
+const numOf = (s: string): number => {
+  if (/^\d+$/.test(s)) return Number(s);
+  const i = s.indexOf("十");
+  if (i < 0) return CN.indexOf(s);
+  return (i === 0 ? 1 : CN.indexOf(s[0]!)) * 10 + (i === s.length - 1 ? 0 : CN.indexOf(s[s.length - 1]!));
+};
+/** 正文引到的证据编号；“证据一至证据三”“证据1-3”算三份都引了。 */
+function citedNumbers(text: string): Set<number> {
+  const out = new Set([...text.matchAll(NUM)].map((m) => numOf(m[1]!)));
+  for (const m of text.matchAll(/证据\s*([一二三四五六七八九十]{1,3}|\d{1,3})\s*(?:至|到|—|-|～|~)\s*(?:证据)?\s*([一二三四五六七八九十]{1,3}|\d{1,3})/g)) for (let n = numOf(m[1]!); n <= numOf(m[2]!) && n < 200; n++) out.add(n);
+  // “证据一、二、三”
+  for (const m of text.matchAll(/证据\s*((?:[一二三四五六七八九十]{1,3}|\d{1,3})(?:\s*[、，和及]\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3}))+)(?![\d一-龥]{0,2}[日月年元])/g)) for (const x of m[1]!.split(/\s*[、，和及]\s*/)) out.add(numOf(x));
+  return out;
+}
+
+export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
+  const out: CrossIssue[] = [];
+  const filings = docs.filter((d) => d.kind === "docx" && FILING.test(d.filename) && !INTERNAL.test(d.filename));
+  for (const d of filings) {
+    const at = sentences(d).find((s) => DISCLAIM.test(s.text) && !THEIRS.test(s.text));
+    if (at)
+      out.push({
+        key: `disclaim|${d.filename}`,
+        filename: d.filename,
+        where: at.where,
+        text: DISCLAIM.exec(at.text)![0].slice(0, 80),
+        problem: "对外文书自己声明某一条不作为依据。对方没有要求我方放弃，这样写等于替对方划掉我方的一条理由（解除通知、催告函当时援引过它的，后果更重）。",
+        fix: "删掉这半句，只从正面写我方依据什么、它为什么成立；这一条的弱点写进核对清单。律师已经确认的论点不因此改变。",
+        must: true,
+        judge: true,
+        regress: true,
+      });
+    // 用人单位以严重违纪解除：要有一处把事实归到第三十九条第（二）项，不能只在转述通知、引司法解释时提到
+    if (/答辩/.test(d.filename)) {
+      const ss = sentences(d);
+      const firing = ss.find((s) => /旷工|严重违(?:反|纪)/.test(s.text));
+      const all = ss.map((s) => s.text).join("");
+      if (firing && /解除(?:劳动合同|通知)/.test(all) && /用人单位|劳动者/.test(all) && !ss.some((s) => ART39.test(s.text) && !/通知(?:书)?[^。；]{0,30}(?:载明|援引|依据|引用)|并依据|解释（一）|第四十七条/.test(s.text)))
+        out.push({
+          key: `labor-article|${d.filename}`,
+          filename: d.filename,
+          where: firing.where,
+          text: firing.text.slice(0, 80),
+          problem: "正文以严重违反制度、旷工为由主张解除合法，却没有一处把事实归到劳动合同法第三十九条第（二）项：只在转述解除通知或引司法解释时提到过。仲裁员要自己替我方补上这一步。",
+          fix: "在论证违反制度的那一段末尾补一句结论：该行为属于劳动合同法第三十九条第（二）项规定的严重违反用人单位规章制度的情形，答辩人有权解除（取原文核验后照写）；劳动合同约定与劳动法第二十五条作为并列依据，不代替它。",
+          must: true,
+          judge: true,
+        regress: true,
+        });
+    }
+  }
+
+  // ── 表格：追加的行填错列、序号重号
+  for (const d of docs) {
+    if (d.kind !== "xlsx") continue;
+    let sheet = "";
+    let last = 0;
+    const seen = new Set<string>();
+    for (const r of d.rows ?? []) {
+      const s = r.where.replace(/\s*第?\s*\d+\s*行.*$/, "");
+      if (s !== sheet) (sheet = s), (last = 0);
+      const cols = (r.columns ?? []).map((c) => String(c ?? "").trim());
+      const pages = cols.findIndex((c) => /^(?:页数|页码|份数)$/.test(c));
+      const pv = pages >= 0 ? String(r.cells[pages] ?? "").trim() : "";
+      if (pv && /原件|复印件|待取得/.test(pv) && !seen.has("col"))
+        seen.add("col"),
+          out.push({ key: `table-column|${d.filename}`, filename: d.filename, where: r.where, text: r.cells.map((c) => String(c ?? "")).join(" | ").slice(0, 80), problem: `“${cols[pages]}”一栏写的是“${pv.slice(0, 12)}”：这一行的内容填错了列。`, fix: "按表头重新对齐这一行（以及同一次追加的其他行）：页数写数字或留空，原件情况写进“原件或复印件”一栏。", must: true });
+      const no = cols.findIndex((c) => c === "序号");
+      const n = no >= 0 ? Number(r.cells[no]) : NaN;
+      if (!Number.isInteger(n) || n <= 0) continue;
+      if (n <= last && !seen.has("seq"))
+        seen.add("seq"),
+          out.push({ key: `table-seq|${d.filename}`, filename: d.filename, where: r.where, text: `序号 ${last} 之后又是 ${n}`, problem: "追加的行序号与前面重复，别处写“见第几项”时就对不上。", fix: "从头把序号重排成连续的；最终答复和其他表格里引用过的项号一并核对。", must: true });
+      last = Math.max(last, n);
+    }
+  }
+
+  // ── 目录里有、正文没引过的证据
+  const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(d.filename));
+  const main = filings.find((d) => !/代理/.test(d.filename));
+  if (catalog && main) {
+    const cited = citedNumbers((main.paragraphs ?? []).map((p) => p.text).join("\n"));
+    if (cited.size >= 3) {
+      const lost: string[] = [];
+      for (const r of catalog.rows ?? []) {
+        const cols = (r.columns ?? []).map((c) => String(c ?? "").trim());
+        const i = cols.findIndex((c) => /^(?:证据编号|编号|序号)$/.test(c));
+        const nm = cols.findIndex((c) => /^(?:证据名称|名称|证据材料)$/.test(c));
+        if (i < 0 || nm < 0) continue;
+        const m = /^(?:证据)?\s*([一二三四五六七八九十]{1,3}|\d{1,3})$/.exec(String(r.cells[i] ?? "").trim());
+        if (m && !cited.has(numOf(m[1]!))) lost.push(`${String(r.cells[i])}（${String(r.cells[nm] ?? "").slice(0, 24)}）`);
+      }
+      if (lost.length > 0)
+        out.push({ key: `evidence-unused|${catalog.filename}`, filename: catalog.filename, where: "证据目录", text: lost.join("、").slice(0, 160), problem: `目录列了、文书正文从没引过的证据：${lost.slice(0, 6).join("、")}。`, fix: "能证明正文某句事实的，在那一句后面注上编号；正文用不上的，从目录删掉并顺排编号。", must: true, judge: true });
+    }
+  }
+
+  // ── 解除竞业限制的代价
+  const list = docs.find((d) => /核对清单/.test(d.filename));
+  if (list && filings.some((d) => /答辩/.test(d.filename))) {
+    const rows = (list.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }));
+    const hit = rows.find((r) => /竞业/.test(r.text) && /(?:书面)?(?:解除|终止|放弃)[^。；]{0,10}(?:竞业|该义务|限制)|竞业[^。；]{0,16}(?:解除|终止|不再履行)/.test(r.text));
+    if (hit && !/三个月|3\s*个月/.test(rows.map((r) => r.text).join("")))
+      out.push({ key: `noncompete-cost|${list.filename}`, filename: list.filename, where: hit.where, text: hit.text.slice(0, 80), problem: "清单提到可以解除竞业限制，没有写代价：用人单位在限制期内解除的，劳动者可以另要三个月的竞业限制经济补偿。委托人没法据此决定留还是解。", fix: "用 law.get_article 取劳动争议解释（一）第三十九条核验后，写明条号与数额（月补偿 × 3，列出算式），和继续履行的总成本并排；只写进给律师的清单，不写进对外文书。", must: true, judge: true });
+  }
+  return out;
+}

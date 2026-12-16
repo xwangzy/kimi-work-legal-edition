@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
+import { checkFilingForm } from "../src/services/filing-form-check.ts";
+import { checkUnseenClaims } from "../src/services/unseen-claim-check.ts";
 import { checkReviewOpinion } from "../src/services/review-opinion-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable, leftoverWording } from "../src/services/deliverable-check.ts";
@@ -370,7 +372,7 @@ test("正文说我方提交了某份材料，证据目录里却没有的报；�
 });
 
 test("规则登记表和代码对得上：每个规则编号都登记了，登记了的代码里都有", () => {
-  const src = ["cross-exam-check.ts", "review-opinion-check.ts"].map((f) => readFileSync(new URL(`../src/services/${f}`, import.meta.url), "utf8")).join("\n");
+  const src = ["cross-exam-check.ts", "review-opinion-check.ts", "unseen-claim-check.ts", "filing-form-check.ts"].map((f) => readFileSync(new URL(`../src/services/${f}`, import.meta.url), "utf8")).join("\n");
   const ids = new Set([...src.matchAll(/key: `([a-z][a-z-]+)[|`]/g), ...src.matchAll(/"((?:xexam|labor)-[a-z-]+)"/g)].map((m) => m[1]!));
   const listed = new Set([...readFileSync(new URL("../src/services/cross-exam-check.rules.md", import.meta.url), "utf8").matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]!));
   assert.deepEqual([...ids].filter((x) => !listed.has(x)), [], "代码里有、没登记");
@@ -400,4 +402,40 @@ test("审查意见书：决定事项与逐条意见的底线是两个数、改�
   assert.deepEqual(keys(doc("至少40%", "至少40%", ["原文：“服务期自2027年1月1日起至2027年12月31日止。”", "首选修改：服务期自最终验收合格之日起算，为期十二个月。"])), []);
   // 没有改起算点的不报
   assert.deepEqual(checkReviewOpinion(doc("至少40%", "至少40%"), ["租赁期限自2027年1月1日起至2027年12月31日止。"]), []);
+});
+
+test("没看过全文的函，不能断言它没写计价依据；看过的、把话说窄的、说起诉状的不报", () => {
+  const doc = (line: string): AmountDoc[] => [{ filename: "质证意见（草稿）.docx", kind: "docx", paragraphs: [{ where: "证据7《关于RC-F860设备质量问题的函》及EMS签收记录 第 3 段", text: line }] } as AmountDoc];
+  const bad = "该函既未证明3号机交付时不符合约定，也未说明115,800元的计价基数、减价比例。";
+  const listed = { filename: "02-原告证据清单及证据摘录.docx", content: "证据7《关于RC-F860设备质量问题的函》：要求减价115,800元", selected: true };
+  const letter = { filename: "05-质量异议函（2026-07-15）.docx", content: "关于RC-F860设备质量问题的函", selected: true };
+  const [x] = checkUnseenClaims(doc(bad), [listed]);
+  assert.equal(x?.key, "unseen-claim|证据7");
+  assert.match(x!.problem, /没有它的全文/);
+  assert.ok(x!.judge);
+  assert.match(checkUnseenClaims(doc(bad), [listed, { ...letter, selected: false }])[0]!.problem, /没有勾进这次任务/);
+  assert.deepEqual(checkUnseenClaims(doc(bad), [listed, letter]), [], "看过全文的不管");
+  assert.deepEqual(checkUnseenClaims(doc("从原告提交的摘录看，该函未说明计价基数，以原件为准。"), [listed]), []);
+  assert.deepEqual(checkUnseenClaims(doc("起诉状未说明该金额的计算方法。"), [listed]), []);
+});
+
+test("对外文书的自损声明、没归到第三十九条、目录填错列与重号、没引过的证据、解除竞业限制的代价；改好了都不报", () => {
+  const para = (text: string) => ({ where: "答辩意见 第 1 段", text });
+  const answer = (...t: string[]): AmountDoc => ({ filename: "劳动仲裁答辩书.docx", kind: "docx", paragraphs: t.map(para) }) as AmountDoc;
+  const table = (filename: string, columns: string[], rows: string[][]): AmountDoc => ({ filename, kind: "xlsx", rows: rows.map((cells, i) => ({ where: `表 第 ${i + 2} 行`, cells, columns })) }) as AmountDoc;
+  const keys = (...d: AmountDoc[]) => checkFilingForm(d).map((x) => x.key.split("|")[0]);
+  const told = "通知依据劳动合同法第三十九条第（二）项解除劳动合同。用人单位应当在起诉前补正（证据一至证据三）。";
+  const C = ["证据编号", "证据名称", "页数", "原件或复印件"];
+  const bad = [
+    answer(told, "被答辩人连续旷工三日，严重违反制度。", "本案亦不以2023版新增的处分条件作为依据。"),
+    table("证据目录.xlsx", C, [["证据一", "劳动合同", "5", "原件"], ["证据二", "手册", "20", "原件"], ["证据三", "考勤", "2", "原件"], ["证据十三", "考核结果", "原件待补", ""]]),
+    table("提交前核对清单.xlsx", ["序号", "核对项"], [["1", "公司可以书面解除竞业限制"], ["2", "签章"], ["1", "重新编"], ["2", "追加"]]),
+  ];
+  assert.deepEqual(keys(...bad).sort(), ["disclaim", "evidence-unused", "labor-article", "noncompete-cost", "table-column", "table-seq"]);
+  const good = [
+    answer(told, "被答辩人连续旷工三日，属于劳动合同法第三十九条第（二）项规定的严重违反规章制度的情形（证据十三）。", "原告并非以合同约定作为依据。"),
+    table("证据目录.xlsx", C, [["证据一", "劳动合同", "5", "原件"], ["证据二", "手册", "20", "原件"], ["证据三", "考勤", "2", "原件"], ["证据十三", "考核结果", "", "待取得"]]),
+    table("提交前核对清单.xlsx", ["序号", "核对项"], [["1", "公司可以书面解除竞业限制：另付三个月补偿 7,500 元"], ["2", "签章"]]),
+  ];
+  assert.deepEqual(keys(...good), []);
 });

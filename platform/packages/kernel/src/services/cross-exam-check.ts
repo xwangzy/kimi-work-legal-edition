@@ -17,6 +17,8 @@ import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
 import { latestAmountDocs } from "../executor/amount-reconcile.ts";
 import { checkReviewOpinion } from "./review-opinion-check.ts";
+import { checkFilingForm } from "./filing-form-check.ts";
+import { checkUnseenClaims } from "./unseen-claim-check.ts";
 
 const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s《（(：:、.．]|[^\d一二三四五六七八九十])/;
 const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合同)?约定|质量标准/;
@@ -790,12 +792,16 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         .map((r) => r.content)
     : [];
   const own = docs.some((d) => /质证意见|代理词|起诉状|仲裁申请书|审查意见/.test(d.filename))
-    ? deps.db.all<{ filename: string; content: string }>(
-        `SELECT d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
+    ? deps.db.all<{ id: string; filename: string; content: string }>(
+        `SELECT d.document_version_id AS id, d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
           WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
         [matterId],
       )
     : [];
+  // 这次任务勾了哪些材料；一份都没勾 = 全部可读
+  const snap = deps.db.get<{ s: string | null }>(`SELECT input_snapshot AS s FROM runs WHERE run_id = ?`, [runId])?.s;
+  const ids = snap ? (JSON.parse(snap) as { document_version_ids?: unknown }).document_version_ids : null;
+  const picked = Array.isArray(ids) && ids.length > 0 ? new Set(ids.map(String)) : null;
   const excerpts = own.filter((m) => /摘录/.test(m.filename) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
-  return [...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content))];
+  return [...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
 }

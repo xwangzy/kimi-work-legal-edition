@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { signSyncWith, SoftwareSigner, verifyBytes, verifyDeviceCertificate, type DeviceCertificate } from "@zr-legal/keys";
 import { collectRecoveryContent, openRecoveryPackage, peekRecoveryPackage, sealRecoveryPackage } from "./services/recovery-package.ts";
+import { dropPreUpgradeCopies, migrateWithCopy, preUpgradeCopies } from "./services/pre-upgrade.ts";
 import { cleanupRestoreStaging, configureBackup, markPrunePending, readBackupState, RESTORED_MARKER, restoreFromBackup, runBackup, type BackupDeps } from "./services/backup.ts";
 import { ActivityOutbox, loadOrCreateActivityKey, noteTaskFinished, pruneActivity, runAttemptNo, type ActivityContext } from "./services/activity-outbox.ts";
 import { writeExportFile } from "./services/export-file.ts";
@@ -212,7 +213,10 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   slog.event("KERNEL_BOOT_PHASE", { phase: "init_wait", ms: bootSinceProc, onboarding: bootOnboarding });
 
   const db = new KernelDb(config.dbFile, { key: config.dbKey });
-  db.migrate();
+  // 有没跑过的迁移时先留一份升级前的账本；迁移失败即放回原样（services/pre-upgrade.ts）
+  const upgraded = migrateWithCopy(db, config.dbFile);
+  if (upgraded.copied || upgraded.skipped === "no_space") slog.event("KERNEL_PRE_UPGRADE_COPY", { result: upgraded.copied ? "kept" : "no_space", bytes: upgraded.copied?.bytes ?? 0 });
+  else dropPreUpgradeCopies(config.dbFile);
   bootPhase("db_open_migrate");
   const identity = resolveIdentity(db, config.firmSlug, config.userSlug);
   // 经开通码激活（第 13 批）：成员角色以开通码 / 邀请码为准；占位工作区已无用
@@ -2212,7 +2216,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       const st = readBackupState(backupDeps.stateFile);
       const { created: pk, verified: pv, latestVerified, recent } = packageStats();
       const staleDays = st.last_ok_at ? Math.floor((Date.now() - Date.parse(st.last_ok_at)) / 86400_000) : null;
-      return { configured: !!st.dir, last_ok_at: st.last_ok_at, last_error: st.last_error, stale_days: staleDays, running: backupProgress, files: st.last_files, bytes: st.last_bytes, packages_created: pk, packages_verified: pv, latest_package_verified: latestVerified, recent_packages: recent, revoked: revoked(), firm_root: firmRootBackup() };
+      return { configured: !!st.dir, last_ok_at: st.last_ok_at, last_error: st.last_error, stale_days: staleDays, running: backupProgress, files: st.last_files, bytes: st.last_bytes, packages_created: pk, packages_verified: pv, latest_package_verified: latestVerified, recent_packages: recent, revoked: revoked(), firm_root: firmRootBackup(), pre_upgrade_at: preUpgradeCopies(config.dbFile)[0]?.at ?? null };
     };
     api["backup.configure"] = (p) => {
       notRevoked();
@@ -2251,6 +2255,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       if (!purge) continue;
       api[name] = async (p, id) => {
         const r = await purge(p, id);
+        // 升级前留的那一份账本里还有这个事项的密钥包裹：一并删掉
+        dropPreUpgradeCopies(config.dbFile, { all: true });
         if (markPrunePending(backupDeps.stateFile) && !revoked()) {
           const inFlight = backupRun;
           if (inFlight) void inFlight.catch(() => {}).finally(backgroundBackup);

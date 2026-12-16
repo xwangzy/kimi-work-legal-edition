@@ -17,6 +17,7 @@ import { importResultText, visibleMaterials, type MaterialLike } from "../lib/ma
 import { pickMethod } from "../lib/pick-card.ts";
 import { homeInbox, type HomeInbox } from "../api-home.ts";
 import { inboxCount, starterCards } from "../lib/home-inbox.ts";
+import { dismissed } from "../lib/hint-dismiss.ts";
 import { HomeInboxPanel } from "../components/HomeInbox.tsx";
 import { TrustInbox, TrustQuiet, useTrustHome } from "../components/TrustInbox.tsx";
 import "../styles-home.css";
@@ -174,7 +175,8 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
   const loadInbox = useCallback(() => {
     homeInbox()
       .then((r) => {
-        setInbox(r);
+        // 点过“不用”的日期提示不再出现（与期限页同一份记录）
+        setInbox({ ...r, items: r.items.filter((x) => x.kind !== "date" || !x.key || !dismissed(x.key)) });
         setInboxFailed(false);
       })
       .catch(() => setInboxFailed(true));

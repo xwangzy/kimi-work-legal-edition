@@ -260,6 +260,11 @@ export function RecoveryBackup({ onChanged, footer }: { onChanged?: () => void; 
       </ol>
       <Running st={st} />
       <p className="muted recovery-tip">恢复包和恢复码要分开放：例如恢复包放 U 盘，恢复码打印后锁进柜子。第一次备份要复制全部案卷，可能较慢。</p>
+      {st?.pre_upgrade_at && (
+        <p className="muted">
+          {fmtTime(st.pre_upgrade_at)} 升级新版之前，自动留了一份当时的案卷数据，保存 30 天，只在这台电脑上。要退回旧版请联系中软支持。它防不了电脑损坏，备份照样要做。
+        </p>
+      )}
       {(st?.recent_packages?.length ?? 0) > 1 && (
         <p className="muted">
           以前生成的恢复包仍然有效（最近几次：{(st.recent_packages as string[]).map((t) => fmtTime(t)).join("、")}）。不用的那份请销毁；丢了请告诉所内 IT。
@@ -410,7 +415,12 @@ export function BackupTrack({ safe, onChanged }: { safe: { tone: "ok" | "warn" |
                 {s1.state === "done" ? "再生成一份" : "生成恢复包"}
               </button>
             </div>
-            {(st?.recent_packages?.length ?? 0) > 1 && (
+            {st?.pre_upgrade_at && (
+        <p className="muted">
+          {fmtTime(st.pre_upgrade_at)} 升级新版之前，自动留了一份当时的案卷数据，保存 30 天，只在这台电脑上。要退回旧版请联系中软支持。它防不了电脑损坏，备份照样要做。
+        </p>
+      )}
+      {(st?.recent_packages?.length ?? 0) > 1 && (
               <p className="bk-note">以前生成的恢复包仍然有效（最近几次：{(st.recent_packages as string[]).map((t) => fmtTime(t)).join("、")}）。不用的那份请销毁；丢了请告诉所内 IT。</p>
             )}
           </TrackStep>

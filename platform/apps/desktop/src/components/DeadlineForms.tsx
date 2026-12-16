@@ -80,10 +80,10 @@ function FactsFields(p: { f: ServedFacts; opts: DeadlineOptions; today: string; 
   );
 }
 
-export function ServiceForm(p: { matterId: string; board: BoardView; opts: DeadlineOptions; docs: readonly CaseDoc[]; edit?: ServiceRow | undefined; from?: ServiceSuggestion | undefined; onClose: () => void; onSaved: (b: BoardView, msg: string) => void; onStated: (name: string) => void }) {
+export function ServiceForm(p: { matterId: string; board: BoardView; opts: DeadlineOptions; docs: readonly CaseDoc[]; edit?: ServiceRow | undefined; from?: ServiceSuggestion | undefined; servedOn?: string | undefined; onClose: () => void; onSaved: (b: BoardView, msg: string) => void; onStated: (name: string) => void }) {
   const { board, opts, edit, from } = p;
   const people = checkerOptions(board);
-  const [f, setF] = useState<ServedFacts>({ doc_type: edit?.doc_type ?? from?.doc_type ?? "", served_on: edit?.served_on ?? "", foreign: edit?.foreign ?? false, simple: edit?.simple ?? false, institution: edit?.institution ?? null });
+  const [f, setF] = useState<ServedFacts>({ doc_type: edit?.doc_type ?? from?.doc_type ?? "", served_on: edit?.served_on ?? p.servedOn ?? "", foreign: edit?.foreign ?? false, simple: edit?.simple ?? false, institution: edit?.institution ?? null });
   const [rest, setRest] = useState({ served_to: edit?.served_to ?? "", served_how: edit?.served_how ?? "", case_no: edit?.case_no ?? from?.case_no ?? "", document_version_id: edit?.document_version_id ?? from?.document_version_id ?? "", checker: edit?.checker ?? people[0]?.value ?? "", remind: true });
   const [derived, setDerived] = useState<DerivedDeadline[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -201,9 +201,9 @@ export function ServiceForm(p: { matterId: string; board: BoardView; opts: Deadl
 }
 
 const STATED_NAMES = ["举证期限", "开庭", "答辩期限", "缴费期限"];
-export function StatedForm(p: { matterId: string; board: BoardView; docs: readonly CaseDoc[]; edit?: DeadlineRow | undefined; name?: string | undefined; onClose: () => void; onSaved: (b: BoardView, msg: string) => void }) {
+export function StatedForm(p: { matterId: string; board: BoardView; docs: readonly CaseDoc[]; edit?: DeadlineRow | undefined; name?: string | undefined; due?: string | undefined; onClose: () => void; onSaved: (b: BoardView, msg: string) => void }) {
   const { edit } = p;
-  const [v, setV] = useState({ name: edit?.name ?? p.name ?? "", due: edit?.due ?? "", note: edit?.note ?? "", document_version_id: edit?.document_version_id ?? "", remind: true });
+  const [v, setV] = useState({ name: edit?.name ?? p.name ?? "", due: edit?.due ?? p.due ?? "", note: edit?.note ?? "", document_version_id: edit?.document_version_id ?? "", remind: true });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const save = async (): Promise<void> => {

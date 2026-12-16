@@ -4,23 +4,25 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api.ts";
-import { casework, type BoardView, type DeadlineOptions, type DeadlineRow, type ServiceRow, type ServiceSuggestion } from "../api-casework.ts";
+import { casework, type BoardView, type DateHint, type DeadlineOptions, type DeadlineRow, type ServiceRow, type ServiceSuggestion } from "../api-casework.ts";
 import { nav } from "../App.tsx";
 import { checkLead, confirmCell, dueWords, mismatchText, serviceLine } from "../lib/deadline-page.ts";
 import { notifyDataChanged, onDataChanged } from "../lib/events.ts";
+import { dismiss, dismissed } from "../lib/hint-dismiss.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { BlindCheck, ServiceForm, StandingForm, StatedForm } from "./DeadlineForms.tsx";
 import type { CaseDoc } from "./IssuesPanel.tsx";
 import { ListSkeleton, LoadError } from "./Loading.tsx";
 import { Select } from "./Select.tsx";
 
-type Open = { kind: "service"; edit?: ServiceRow; from?: ServiceSuggestion } | { kind: "stated"; edit?: DeadlineRow; name?: string } | { kind: "standing"; edit?: DeadlineRow } | { kind: "check"; id: string } | null;
+type Open = { kind: "service"; edit?: ServiceRow; from?: ServiceSuggestion; servedOn?: string } | { kind: "stated"; edit?: DeadlineRow; name?: string; due?: string } | { kind: "standing"; edit?: DeadlineRow } | { kind: "check"; id: string } | null;
 
 export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; locked: boolean; sub: string | null; onSub: (s: string | null) => void; onOpenDoc: (d: { document_version_id: string; filename: string }) => void }) {
   const { matterId, locked } = p;
   const [board, setBoard] = useState<BoardView | null>(null);
   const [opts, setOpts] = useState<DeadlineOptions | null>(null);
   const [sugg, setSugg] = useState<ServiceSuggestion[]>([]);
+  const [hints, setHints] = useState<DateHint[]>([]);
   const [legacy, setLegacy] = useState<{ todo_id: string; title: string; due_date?: string | null }[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -31,7 +33,14 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
   const [todo, setTodo] = useState<{ text: string; owner: string; due: string } | null>(null);
   const [showDone, setShowDone] = useState(false);
 
+  const loadHints = useCallback(() => {
+    casework
+      .unregisteredDates(matterId)
+      .then((r) => setHints(r.items.filter((h) => !dismissed(h.key))))
+      .catch(() => setHints([]));
+  }, [matterId]);
   const load = useCallback(() => {
+    loadHints();
     Promise.all([casework.board(matterId), casework.deadlineOptions()])
       .then(([b, o]) => {
         setBoard(b);
@@ -47,7 +56,7 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
       .todos(matterId)
       .then((r) => setLegacy(r.open))
       .catch(() => setLegacy([]));
-  }, [matterId]);
+  }, [matterId, loadHints]);
   useEffect(load, [load]);
   useEffect(() => onDataChanged(load), [load]);
   useEffect(() => {
@@ -83,6 +92,7 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
     setNote(msg);
     close();
     notifyDataChanged();
+    loadHints();
     casework
       .suggestServices(matterId)
       .then((r) => setSugg(r.items))
@@ -234,6 +244,28 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
         {checkLead(board)}
         {board.double_entry}。
       </p>
+      {hints.length > 0 && !locked && (
+        <div className="cw-sugg">
+          {hints.slice(0, 5).map((h) => (
+            <p key={h.key}>
+              任务“{h.run_title}”里填了{h.name}：<b>{h.date}</b>，这里还没有登记。
+              <button type="button" className="btn-link" onClick={() => setOpen(h.kind === "served" ? { kind: "service", servedOn: h.date } : { kind: "stated", name: h.name, due: h.date })}>
+                登记
+              </button>
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => {
+                  dismiss(h.key);
+                  setHints((x) => x.filter((y) => y.key !== h.key));
+                }}
+              >
+                不用
+              </button>
+            </p>
+          ))}
+        </div>
+      )}
       {sugg.length > 0 && !locked && (
         <div className="cw-sugg">
           {sugg.slice(0, 4).map((s) => (
@@ -445,8 +477,8 @@ export function DeadlinesPanel(p: { matterId: string; docs: readonly CaseDoc[]; 
         </p>
       )}
 
-      {open?.kind === "service" && <ServiceForm matterId={matterId} board={board} opts={opts} docs={p.docs} edit={open.edit} from={open.from} onClose={close} onSaved={saved} onStated={(n) => setOpen({ kind: "stated", name: n })} />}
-      {open?.kind === "stated" && <StatedForm matterId={matterId} board={board} docs={p.docs} edit={open.edit} name={open.name} onClose={close} onSaved={saved} />}
+      {open?.kind === "service" && <ServiceForm matterId={matterId} board={board} opts={opts} docs={p.docs} edit={open.edit} from={open.from} servedOn={open.servedOn} onClose={close} onSaved={saved} onStated={(n) => setOpen({ kind: "stated", name: n })} />}
+      {open?.kind === "stated" && <StatedForm matterId={matterId} board={board} docs={p.docs} edit={open.edit} name={open.name} due={open.due} onClose={close} onSaved={saved} />}
       {open?.kind === "standing" && <StandingForm matterId={matterId} board={board} opts={opts} edit={open.edit} onClose={close} onSaved={saved} />}
       {open?.kind === "check" && <BlindCheck matterId={matterId} serviceId={open.id} opts={opts} today={board.today} docs={p.docs} onClose={close} onDone={(b) => { setBoard(b); notifyDataChanged(); }} />}
     </section>

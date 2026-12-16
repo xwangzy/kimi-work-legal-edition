@@ -29,7 +29,6 @@ import { ConnectionsPage } from "./pages/Connections.tsx";
 import { ChatPage } from "./pages/Chat.tsx";
 import { OfficePage, isOfficeMode } from "./pages/Office.tsx";
 import type { OfficeMode } from "./api.ts";
-import { NotOpenPage } from "./pages/NotOpen.tsx";
 import { RemindersPage } from "./pages/Reminders.tsx";
 import { ActivatePage, JoinFirmCheck } from "./pages/Activate.tsx";
 import { WelcomePage } from "./pages/Welcome.tsx";
@@ -121,7 +120,6 @@ export type Route =
   | { page: "learned"; sub?: string }
   | { page: "library"; libraryId?: string }
   | { page: "reminders"; newForMatter?: string }
-  | { page: "inbox" }
   | { page: "connections"; tab: SettingsTab }
   | { page: "chat"; conversationId?: string }
   | { page: "office"; mode?: OfficeMode; jobId?: string }
@@ -167,8 +165,6 @@ export function parseHash(hash: string): Route {
     case "reminders":
       // #/reminders/new/<事项>：打开设提醒表单并选好该事项（事项头“设提醒”）
       return a === "new" && b ? { page: "reminders", newForMatter: b } : { page: "reminders" };
-    case "inbox":
-      return { page: "inbox" };
     case "connections":
       // 旧链接兼容见 settingsTabOf（device → 备份与安全，sources / data → 数据去向，policy → 管理）
       return { page: "connections", tab: settingsTabOf(a) };
@@ -674,7 +670,5 @@ function Page({ route }: { route: Route }) {
       return <RemindersPage {...(route.newForMatter ? { newForMatter: route.newForMatter } : {})} />;
     case "welcome":
       return <WelcomePage />;
-    case "inbox":
-      return <NotOpenPage title="收件区" phase="" lines={["收件区即将推出：手机和工作群发来的文件先放这里，再归入事项。"]} />;
   }
 }

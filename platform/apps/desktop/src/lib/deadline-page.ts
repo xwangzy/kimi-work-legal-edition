@@ -86,7 +86,7 @@ export function mergeAgenda<E extends { key: string; due_date: string; reminder:
 const dayText = (d: string): string => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
 /** 页首“要你处理的”：核对、两人不一致、程序性事项到点未定；待办另列。 */
 export function attention(inbox: readonly InboxItem[]): InboxItem[] {
-  const rank: Record<string, number> = { mismatch: 0, check: 1, procedural: 2, issues: 3 };
+  const rank: Record<string, number> = { mismatch: 0, check: 1, procedural: 2, date: 3, issues: 4 };
   // 同一事项里到点未定的程序性事项并成一行：争点页上一次定完，不在总表里逐项重复
   const first = new Map<string, InboxItem>();
   const rows: InboxItem[] = [];
@@ -111,6 +111,7 @@ export function attentionText(i: InboxItem): { text: string; go: string; path: s
   const m = `/matter/${encodeURIComponent(i.matter_id)}`;
   if (i.kind === "check") return { text: `${i.from ?? "同事"}请你独立核对一次送达`, go: "去核对", path: `${m}/deadlines/${encodeURIComponent(i.service_id ?? "")}` };
   if (i.kind === "mismatch") return { text: `送达登记两人填的不一样${i.diff?.length ? `：${i.diff.join("、")}` : ""}`, go: "去处理", path: `${m}/deadlines` };
+  if (i.kind === "date") return { text: `任务里填过“${i.text ?? "日期"}”${i.date ? dayText(i.date) : ""}，还没登记成期限`, go: "去登记", path: `${m}/deadlines` };
   if (i.kind === "procedural") {
     const n = i.open ?? 1;
     const what = n > 1 ? `${i.text}${n > 3 ? "等" : ""} ${n} 项程序性事项` : (i.text ?? "程序性事项");

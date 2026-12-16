@@ -57,6 +57,7 @@ function dateRow(x: InboxDate, today: string): InboxRow {
   const base = { matter: x.matter_title, due: x.due, overdue: !!x.overdue, dim: x.kind === "deadline" && x.mine === false, to: `/matter/${x.matter_id}/deadlines` };
   if (x.kind === "check") return { ...base, key: `c${x.service_id}`, text: "请核对期限", sub: `${x.from ?? "同事"}请你做第二人核对`, to: `/matter/${x.matter_id}/deadlines/${x.service_id}` };
   if (x.kind === "mismatch") return { ...base, key: `m${x.service_id}`, text: `${x.text ?? "送达日"}两人填的不一致`, sub: x.diff ?? "", to: `/matter/${x.matter_id}/deadlines/${x.service_id}` };
+  if (x.kind === "date") return { ...base, key: `h${x.key}`, text: `${x.text ?? "日期"}还没登记成期限`, sub: `任务里填的是 ${x.date ?? ""}，点开登记后会提醒` };
   if (x.kind === "todo") return { ...base, key: `t${x.todo_id}`, text: x.text ?? "", sub: x.due ? leftText(x.due, today) : "" };
   return { ...base, key: `d${x.deadline_id}`, text: `${x.text ?? ""}${/届满|到期|开庭|日$/.test(x.text ?? "") ? "" : "届满"}`, sub: [x.due ? leftText(x.due, today) : "日期还没定", x.confirm_state === "ok" ? "已由两人确认" : x.confirm_state === "pending" ? "等第二人核对" : x.confirm_state === "mismatch" ? "两人填的不一致" : ""].filter(Boolean).join(" · ") };
 }
