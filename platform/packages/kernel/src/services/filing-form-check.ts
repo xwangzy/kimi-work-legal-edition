@@ -9,6 +9,7 @@
  * - 答辩状从头到尾没写请求怎么判（m07：逐项反驳写完就是“此致”）；
  * - 文书里的证据目录是表，补的一项写成了表外的一段（m07：修改轮加的证据5排在证据1前面）。
  * - “发生效力的风险较高”：漏了“不”，简要结论和正文正好相反（m48：意见书第一张表，复核也没看出来）。
+ * - 对外文书引了只给我方律师看的内部说明（m25 第 22 轮：答辩书四次写“根据《人事部情况说明》，部门负责人虽口头承认……”，那份说明抬头就是“致：公司法务部／外聘律师”）。
  *
  * 纯函数；表格与目录三条由程序直接认定，其余交复核人判断。
  */
@@ -39,6 +40,40 @@ function citedNumbers(text: string): Set<number> {
   // “证据一、二、三”
   for (const m of text.matchAll(/证据\s*((?:[一二三四五六七八九十]{1,3}|\d{1,3})(?:\s*[、，和及]\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3}))+)(?![\d一-龥]{0,2}[日月年元])/g)) for (const x of m[1]!.split(/\s*[、，和及]\s*/)) out.add(numOf(x));
   return out;
+}
+
+/** 抬头写给法务或我方律师的材料：内部说明，不是证据。 */
+const TO_COUNSEL = /致\s*[：:][^\n。]{0,24}(?:法务|律师|本所)/;
+const bare = (s: string): string => s.replace(/[\s《》（）()]/g, "");
+/** 对外文书点名引了抬头写给法务、律师的内部说明。 */
+export function checkInternalCited(docs: readonly AmountDoc[], materials: readonly { filename: string; content: string }[]): CrossIssue[] {
+  const inner = materials
+    .filter((m) => TO_COUNSEL.test(m.content.slice(0, 400)) && !/律师函|告知函|催告函|通知书/.test(m.filename))
+    .flatMap((m) => {
+      const stem = bare(m.filename.replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/^[\d０-９]+\s*[-_—、.．]\s*/, "").replace(/[（(].*$/, ""));
+      const head = bare((m.content.split("\n").find((l) => l.trim()) ?? "").replace(/[（(].*$/, ""));
+      return [stem, head].filter((x) => x.length >= 4 && x.length <= 40);
+    });
+  if (inner.length === 0) return [];
+  return docs
+    .filter((d) => d.kind === "docx" && FILING.test(d.filename) && !INTERNAL.test(d.filename))
+    .flatMap((d) => {
+      const at = sentences(d).find((s) => inner.some((t) => bare(s.text).includes(t)));
+      return at
+        ? [
+            {
+              key: `internal-cited|${d.filename}`,
+              filename: d.filename,
+              where: at.where,
+              text: at.text.slice(0, 120),
+              problem: "对外文书点名引了一份写给法务、律师的内部说明：对方和仲裁员（法官）会要求提交它，里面对我方不利的内容也一起交出去。",
+              fix: "删掉这份说明的名称和“根据……”的说法。要用的事实改引能提交的证据（原始记录、邮件、单据）；只有内部说明能证明的，不写进正文，列进核对清单，说明要补什么证据。",
+              must: true,
+              regress: true,
+            },
+          ]
+        : [];
+    });
 }
 
 export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {

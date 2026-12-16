@@ -13,6 +13,7 @@ import { materialIdsRead, materialsCheckOf } from "../services/material-reads.ts
 import { createMatterAskApi, viewingOf, type MatterAskDeps } from "../services/matter-ask.ts";
 import { artifactLength, lengthTargetOf } from "../services/text-length.ts";
 import { followUpChain, reviewLawLines } from "../executor/executor.ts";
+import { runDocIssues } from "../executor/doc-reconcile.ts";
 import { BUILTIN_MODEL_IDS, catalogProblemText, catalogReasonText, ModelCatalogService, type ModelScope } from "../services/model-catalog.ts";
 import { saveModelPref, selectedModelOf } from "../services/model-prefs.ts";
 import { launchCheck, QUOTA_VIEW_MAX_AGE_MS, type LaunchHint } from "../services/launch-check.ts";
@@ -8495,6 +8496,7 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           .flatMap((h) => materialSnippets(db, h.document_version_id, q).map((snippet) => ({ filename: h.filename, snippet })))
           .slice(0, 12);
       },
+      docIssues: (runId, mid) => runDocIssues({ db, blobs: deps.blobs }, runId, mid),
       lawText: (texts, mid) => reviewLawLines(lawdb, lawRefsIn(texts), asOfOf(mid)),
       matterRow: (mid) => db.get(`SELECT * FROM matters WHERE matter_id = ?`, [mid]),
       route: (t, u) => {

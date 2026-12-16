@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
-import { checkFilingForm } from "../src/services/filing-form-check.ts";
+import { checkFilingForm, checkInternalCited } from "../src/services/filing-form-check.ts";
 import { checkUnseenClaims } from "../src/services/unseen-claim-check.ts";
 import { checkReviewOpinion } from "../src/services/review-opinion-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
@@ -453,6 +453,17 @@ test("答辩状没写请求怎么判、证据目录的一项掉在表外：报�
   const keys = (d: AmountDoc) => checkFilingForm([d]).map((x) => x.key.split("|")[0]);
   assert.deepEqual(keys(doc([], ["证据5：《质量异议函》及签收记录。"])), ["answer-no-ask", "catalog-loose"]);
   assert.deepEqual(keys(doc(["综上，请求驳回原告的全部诉讼请求。"], ["以下证据均为拟提交证据。"])), []);
+});
+
+test("对外文书引了写给法务、律师的内部说明：报；引证据、清单里提到、抬头不是写给律师的不报", () => {
+  const inner = [{ filename: "07-人事部情况说明（2026-11-02）.docx", content: "人事部情况说明（虚构）\n致：公司法务部／外聘律师\n一、……" }];
+  const doc = (filename: string, text: string): AmountDoc => ({ filename, kind: "docx", paragraphs: [{ where: "二 第 1 段", text }], rows: [] }) as AmountDoc;
+  const said = "根据《人事部情况说明（2026年11月2日）》，部门负责人虽口头承认点过同意。";
+  const keys = (d: AmountDoc, m = inner) => checkInternalCited([d], m).map((x) => x.key.split("|")[0]);
+  assert.deepEqual(keys(doc("劳动仲裁答辩书.docx", said)), ["internal-cited"]);
+  assert.deepEqual(keys(doc("劳动仲裁答辩书.docx", "审批记录显示人力资源部驳回（证据十一）。")), []);
+  assert.deepEqual(keys(doc("提交前核对清单.docx", said)), []);
+  assert.deepEqual(keys(doc("民事答辩状.docx", "原告提交的《检测报告》未载明含水率。"), [{ filename: "检测报告.docx", content: "检测报告\n致：某公司\n" }]), []);
 });
 
 test("“发生担保效力的风险较高”漏了“不”：正文、表格里都报；写对的不报", () => {

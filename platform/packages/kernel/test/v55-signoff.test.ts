@@ -284,6 +284,7 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   const mid = await newMatter(k, { client_name: "青禾设备有限公司", counterparty: "云岚贸易有限公司" });
   await importText(k.inv, mid, "起诉状.txt", COMPLAINT);
   const doc = k.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? LIMIT 1`, [mid])!.d;
+  await importText(k.inv, mid, "07-仓库情况说明.txt", "仓库情况说明\n致：公司法务部、外聘律师\n十台退货当时没有办入库。");
   const ag = await agentFor(mid, "decided");
   await ag.call("issues.submit", { doc_kind: "民事答辩状", opponent: [{ claim: "被告尚欠货款800000元", document_version_id: doc, quote: "被告尚欠原告货款800000元至今未付", advice: "deny", reason: "部分退货" }] });
   const made = await ag.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "一、关于欠款", paragraphs: ["〖回应 1〗不认可。"] }] });
@@ -300,9 +301,10 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   const orig = ModelBroker.prototype.chat;
   (ModelBroker.prototype as any).chat = async function (a: any) {
     sent.push(a);
+    if (/独立复核的律师/.test(a.messages[0].content)) return { content: "[P2] 没有写证据编号。", toolCalls: [] };
     if (sent.length > 1) return { content: "好了", toolCalls: [] };
     const at = /\[(P\d+)\][^\n]*第 1 项/.exec(a.messages[1].content)![1];
-    return { content: null, toolCalls: [{ id: "a", type: "function", function: { name: "replace_paragraph", arguments: JSON.stringify({ block: at, text: "原告所称尚欠货款与事实不符：退回的十台应当扣减。", reason: "按已定" }) } }, { id: "b", type: "function", function: { name: "insert_after", arguments: JSON.stringify({ block: at, paragraphs: ["原告另称的利息没有依据。"], reason: "一段回应一件事" }) } }] };
+    return { content: null, toolCalls: [{ id: "a", type: "function", function: { name: "replace_paragraph", arguments: JSON.stringify({ block: at, text: "原告所称尚欠货款与事实不符：根据《仓库情况说明》，退回的十台应当扣减。", reason: "按已定" }) } }, { id: "b", type: "function", function: { name: "insert_after", arguments: JSON.stringify({ block: at, paragraphs: ["原告另称的利息没有依据。"], reason: "一段回应一件事" }) } }] };
   };
   try {
     assert.equal((await k.inv("drafts.write_decided", { artifact_version_id: made.artifact_version_id })).count, 1);
@@ -317,10 +319,15 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   assert.doesNotMatch(first, /律师去掉的论点|只给律师看的风险/);
   const latest = (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).latest_artifact_version_id;
   const text = (await k.inv("drafts.open", { artifact_version_id: latest })).blocks.map((b: any) => b.text).join("\n");
-  assert.match(text, /与事实不符：退回的十台[^\n]*\n[^\n]*原告另称的利息没有依据。/, "一段占位可以写成几段，顺序不乱");
+  assert.match(text, /与事实不符：[^\n]*退回的十台[^\n]*\n[^\n]*原告另称的利息没有依据。/, "一段占位可以写成几段，顺序不乱");
   const notes = k.kernel.db.all<{ payload: string }>(`SELECT payload FROM work_records WHERE matter_id = ?`, [mid]).map((r) => r.payload).join("\n");
   assert.match(notes, /附件《答辩要点与证据对照表》里还写着回应方式未定/);
   assert.doesNotMatch(text, /【第 1 项/);
+  // 写出来的是实体回应，起草时的复核看到的还是占位：写完要再核对、再复核一遍，问题挂在稿子上
+  assert.match(sent.at(-1).messages[0].content, /之前没有人复核过/);
+  const asks = (await k.inv("drafts.open", { artifact_version_id: latest })).requests.map((r: any) => [r.source, r.text]);
+  assert.ok(asks.some(([s2, t]: string[]) => s2 === "reviewer" && /写给法务、律师的内部说明/.test(t!)), JSON.stringify(asks));
+  assert.ok(asks.some(([, t]: string[]) => /没有写证据编号/.test(t!)), JSON.stringify(asks));
 });
 
 test("对方文书移除之后：签发页不再算它的段落，不留一个没地方处理的拦截", async () => {

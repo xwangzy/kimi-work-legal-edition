@@ -32,6 +32,8 @@ export interface EditRunDeps extends PageDeps {
   searchMaterials: (art: ArtRow, query: string) => { filename: string; snippet: string }[];
   /** 条文原文（针对性复核用） */
   lawText?: (texts: readonly string[], matterId: string) => string[];
+  /** 交付前的确定性核对（同一任务各份成果的最新版）：“按已定的写出来”之后重跑一遍 */
+  docIssues?: (runId: string, matterId: string) => { filename: string; where: string; text: string; problem: string; fix: string }[];
   matterRow: (matterId: string) => any;
   route: (tenantId: string, userId: string) => string;
   audit: (userId: string, action: string, objectId: string, detail: string) => void;
@@ -196,6 +198,7 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
   const done: { id: string; changed: boolean; note: string }[] = [];
   const touched = new Map<string, string>();
   const evidence: string[] = [];
+  let decided = false;
   try {
     while (state.queue.length > 0 && !ac.signal.aborted) {
       const id = state.queue.shift()!;
@@ -206,6 +209,7 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
       save();
       // 这条意见已经写进正文的处数：中途停下、报错时也要说得出改了几处
       const made = { n: 0 };
+      if (req.category === "decided") decided = true;
       const r: { changed: boolean; note: string; partial?: boolean } = await runOne(deps, art, userId, state, req, messages, { since, ac, deep, touched, evidence, made }).catch((e) => ({ changed: made.n > 0, partial: true, note: failText(e, ac, made.n) }));
       done.push({ id, ...r });
       // 正文写出来了，同一任务的附件还写着“未定”：在这条的结果里提醒（附件不自动改）
@@ -218,13 +222,23 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
       save();
       deps.db.tx(() => setRequestStatus(deps, art.matter_id, id, userId, r.changed && !r.partial ? "done" : "open", { note: r.note }));
     }
-    if (!ac.signal.aborted && touched.size > 0) await reviewTouched(deps, art, userId, state, touched, evidence, ac).catch((e) => deps.onError?.(e));
+    if (!ac.signal.aborted && touched.size > 0) await reviewTouched(deps, art, userId, state, touched, evidence, ac, decided).catch((e) => deps.onError?.(e));
   } finally {
     setRunning(deps, artId, userId, null);
     const d = draftOf(deps, artId, userId);
     // 律师这段时间也改过：留在编辑会话里，离开、保存或空闲时一起合成
     const mine = d ? Object.values((JSON.parse(d.touched) as { self?: Record<string, number> }).self ?? {}).some((t) => t >= since) : false;
-    if (d && !mine && touched.size > 0) deps.db.tx(() => commitDraft(deps, artId, userId, { tool: "draft.ai_edit" }));
+    if (d && !mine && touched.size > 0) {
+      const made = deps.db.tx(() => commitDraft(deps, artId, userId, { tool: "draft.ai_edit" }));
+      // 占位换成正文之后，起草时那一轮核对看到的还是占位稿：重跑一遍，查出的挂在对应段落上
+      if (decided && made) {
+        try {
+          raiseDocIssues(deps, made.art, userId);
+        } catch (e) {
+          deps.onError?.(e);
+        }
+      }
+    }
     else if (d && d.rev <= 1 && touched.size === 0) deps.db.tx(() => commitDraft(deps, artId, userId));
   }
 }
@@ -306,7 +320,9 @@ async function runOne(
   ].join("\n");
   const points = decided && messages.length === 0 ? real(outlineText(deps, art.run_id)) : "";
   if (points) o.evidence.push(points);
-  const [brief, askT] = tok([`${deps.brief(mid)}${points ? `\n\n【律师确认过的论点与依据】\n${points}` : ""}`, ask]) as [string, string];
+  const catalogue = decided && messages.length === 0 ? real(catalogueText(deps, art)) : "";
+  if (catalogue) o.evidence.push(`本案证据目录：\n${catalogue}`);
+  const [brief, askT] = tok([`${deps.brief(mid)}${points ? `\n\n【律师确认过的论点与依据】\n${points}` : ""}${catalogue ? `\n\n【本案证据目录】引证据时用这里的编号。\n${catalogue}` : ""}`, ask]) as [string, string];
   const [body, title] = deps.tokenize(mid, [list, art.filename], true) as [string, string];
   // 同一轮意见共用一段对话：正文在前、意见在后，前缀不变，缓存能命中；正文变了的重新附上被改段落的现文
   if (messages.length === 0) messages.push({ role: "system", content: EDIT_SYSTEM }, { role: "user", content: `【案件背景】\n${brief}\n\n【文书《${title}》】每行开头的 [P数字] 是段落编号。\n${body}\n\n${askT}` });
@@ -406,18 +422,64 @@ async function runOne(
   }
 }
 
+/** 一次挂到稿子上的核对意见条数上限。 */
+const ISSUES_MAX = 8;
+/** 把确定性核对查出的、属于这份稿子的问题逐条挂成意见；找得到原句的挂在那一段，找不到的对整份稿子说。 */
+function raiseDocIssues(deps: EditRunDeps, art: ArtRow, userId: string): void {
+  if (!art.run_id || !deps.docIssues) return;
+  const found = deps.docIssues(art.run_id, art.matter_id).filter((i) => i.filename === art.filename).slice(0, ISSUES_MAX);
+  if (found.length === 0) return;
+  const now = load(deps, art, userId);
+  const had = new Set(listRequests(deps, art).map((r) => r.text));
+  const flat = (t: string): string => t.replace(/\s/g, "");
+  deps.db.tx(() => {
+    for (const i of found) {
+      const head = flat(i.text).slice(0, 24);
+      const at = head.length >= 6 ? now.projection.blocks.findIndex((b) => flat(b.text).includes(head)) : -1;
+      const text = `${i.problem} 建议：${i.fix}`;
+      if (!had.has(text)) addRequest(deps, art, { userId, blocks: at >= 0 ? [now.keys[at]!] : [], text, source: "reviewer" });
+    }
+  });
+}
+
+/** 同一任务交出的证据目录（最新一版）：写回应时按它的编号引证据。 */
+function catalogueText(deps: PageDeps, art: ArtRow): string {
+  if (!art.run_id) return "";
+  const r = deps.db.get<{ filename: string; storage_uri: string }>(
+    `SELECT filename, storage_uri FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND ${LIVE_ARTIFACT} AND (filename LIKE '%证据目录%' OR filename LIKE '%证据清单%') AND (filename LIKE '%.docx' OR filename LIKE '%.xlsx') ORDER BY created_at DESC, version DESC LIMIT 1`,
+    [art.run_id, art.matter_id],
+  );
+  if (!r) return "";
+  try {
+    const buf = deps.blobs.read(r.storage_uri);
+    return [...(/\.xlsx$/i.test(r.filename) ? workbookText(buf) : reportText(buf))].slice(0, 6000).join("");
+  } catch {
+    return "";
+  }
+}
+
+/** 占位换成的实体回应，除了数字出处还要看的几件事。 */
+const REVIEW_DECIDED = [
+  "这几段是刚按律师定的回应方式写出来的实体回应，之前没有人复核过，另外逐段看：",
+  "· 有没有引用写给法务、律师的内部说明，或者替对方说了对我方不利、律师没有决定要说的话；",
+  "· 写“我方不清楚”“由对方举证”的，给你的材料里是不是有我方自己经手、在场或出具的记录已经说明了这件事——有的指出来，请律师改定回应方式；",
+  "· 态度和律师定的是不是一致，有没有只有态度没有理由；",
+  "· 该引证据的地方有没有写证据编号，编号和证据目录对不对得上；",
+  "· 前后两段有没有互相矛盾，或者把同一条理由说了两遍。",
+].join("\n");
+
 const REVIEW_SYSTEM = [
   "你是一位独立复核的律师，没有参与起草。下面是一份法律文书里刚被改过的几段，以及改动里找不到出处的内容。",
   "只核对这几处：数额、日期、编号在给你的原文里有没有依据；法条名称、条号与条文内容和文中的用法是否对得上；有没有替己方承认不利事实；句末注明出自某份材料的，给你的原文里有没有这个内容，没有的指出来。",
   "每个问题写一行，格式：[P数字] 问题。没有问题就只写“无”。不要复述原文，不要提润色意见。",
 ].join("\n");
 
-async function reviewTouched(deps: EditRunDeps, art: ArtRow, userId: string, state: EditRunState, touched: Map<string, string>, evidence: string[], ac: AbortController): Promise<void> {
+async function reviewTouched(deps: EditRunDeps, art: ArtRow, userId: string, state: EditRunState, touched: Map<string, string>, evidence: string[], ac: AbortController, decided = false): Promise<void> {
   const now = load(deps, art, userId);
   const base = now.projection.blocks.map((b) => b.base);
   const need = [...touched].flatMap(([key, text]) => {
     const missing = text ? unsupportedFacts(text, [...base, ...evidence]) : [];
-    return missing.length > 0 ? [{ key, text, missing }] : [];
+    return missing.length > 0 || (decided && text) ? [{ key, text, missing }] : [];
   });
   if (need.length === 0) return;
   const idx = (k: string): number => now.keys.indexOf(k);
@@ -425,7 +487,7 @@ async function reviewTouched(deps: EditRunDeps, art: ArtRow, userId: string, sta
   const user = deps.tokenize(art.matter_id, [
     [
       "【改过的段落】",
-      ...need.map((n) => `[${pid(idx(n.key))}] 改前：${now.projection.blocks[idx(n.key)]?.base ?? ""}\n改后：${n.text}\n找不到出处的内容：${n.missing.join("、")}`),
+      ...need.map((n) => `[${pid(idx(n.key))}] 改前：${now.projection.blocks[idx(n.key)]?.base ?? ""}\n改后：${n.text}${n.missing.length > 0 ? `\n找不到出处的内容：${n.missing.join("、")}` : ""}`),
       ...(laws.length > 0 ? ["【相关条文原文】", ...laws] : []),
       ...(evidence.length > 0 ? ["【查到的材料与律师的意见】", ...[...new Set(evidence)].slice(0, 40)] : []),
       "【全文】",
@@ -438,7 +500,7 @@ async function reviewTouched(deps: EditRunDeps, art: ArtRow, userId: string, sta
     matter: deps.matterRow(art.matter_id),
     task: { tid: art.tenant_id, uid: userId, mid: art.matter_id, rid: state.task_id },
     route,
-    messages: [{ role: "system", content: REVIEW_SYSTEM }, { role: "user", content: user }],
+    messages: [{ role: "system", content: decided ? `${REVIEW_SYSTEM}\n${REVIEW_DECIDED}` : REVIEW_SYSTEM }, { role: "user", content: user }],
     ...(efforts.includes("low") ? { effort: "low" as const } : {}),
     clientIdempotencyId: `${state.task_id}_review`,
     signal: AbortSignal.any([ac.signal, AbortSignal.timeout(STEP_LIMIT_MS)]),
