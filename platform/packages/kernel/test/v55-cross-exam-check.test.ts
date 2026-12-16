@@ -441,3 +441,16 @@ test("对外文书的自损声明、没归到第三十九条、目录填错列�
   ];
   assert.deepEqual(keys(...good), []);
 });
+
+test("答辩状没写请求怎么判、证据目录的一项掉在表外：报；写了结语、都在表里的不报", () => {
+  const doc = (tail: string[], loose: string[]): AmountDoc =>
+    ({
+      filename: "民事答辩状.docx",
+      kind: "docx",
+      paragraphs: [...Array.from({ length: 9 }, (_, i) => ({ where: `答辩意见 第 ${i + 1} 段`, text: "原告主张的质量问题没有证据证明。" })), ...tail.map((text) => ({ where: "结尾 第 1 段", text })), ...loose.map((text) => ({ where: "证据目录 第 1 段", text }))],
+      rows: [1, 2].map((n) => ({ where: `证据目录 表格第 ${n} 行`, cells: [`证据${n}`, "合同"], columns: ["编号", "证据名称"] })),
+    }) as AmountDoc;
+  const keys = (d: AmountDoc) => checkFilingForm([d]).map((x) => x.key.split("|")[0]);
+  assert.deepEqual(keys(doc([], ["证据5：《质量异议函》及签收记录。"])), ["answer-no-ask", "catalog-loose"]);
+  assert.deepEqual(keys(doc(["综上，请求驳回原告的全部诉讼请求。"], ["以下证据均为拟提交证据。"])), []);
+});

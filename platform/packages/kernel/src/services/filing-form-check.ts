@@ -5,9 +5,11 @@
  * - 以严重违反制度、旷工解除，却没有一处说员工的行为符合劳动合同法第三十九条第（二）项——只在转述解除通知、引司法解释时提到过；
  * - 给律师的清单说可以书面解除竞业限制，没写代价是额外三个月补偿；
  * - 往已有表格追加的行填错了列（“页数”里写着“原件待补”）、序号又从头编；
- * - 证据目录里有、正文从没引过的证据。
+ * - 证据目录里有、正文从没引过的证据；
+ * - 答辩状从头到尾没写请求怎么判（m07：逐项反驳写完就是“此致”）；
+ * - 文书里的证据目录是表，补的一项写成了表外的一段（m07：修改轮加的证据5排在证据1前面）。
  *
- * 纯函数；表格两条由程序直接认定，其余交复核人判断。
+ * 纯函数；表格与目录三条由程序直接认定，其余交复核人判断。
  */
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
@@ -53,6 +55,37 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
         fix: "删掉这半句，只从正面写我方依据什么、它为什么成立；这一条的弱点写进核对清单。律师已经确认的论点不因此改变。",
         must: true,
         judge: true,
+        regress: true,
+      });
+    if (/答辩(?:状|书)/.test(d.filename)) {
+      const ss = sentences(d);
+      const ask = /(?:请求|请|应当?|依法)[^。；]{0,40}(?:驳回|不予支持)|驳回[^。；]{0,30}(?:请求|申请|上诉)/;
+      if (ss.length >= 8 && !ss.some((s) => ask.test(s.text)))
+        out.push({
+          key: `answer-no-ask|${d.filename}`,
+          filename: d.filename,
+          where: ss[ss.length - 1]!.where,
+          text: d.filename,
+          problem: "答辩状逐项反驳了对方，却没有一处写请求法院（仲裁委）怎么判：没有“请求驳回原告的诉讼请求”这样的答辩请求或结语。",
+          fix: "在答辩意见之前写“答辩请求”，或在“此致”之前写结语：请求驳回对方的哪几项；律师定了部分认可的，写清认可到哪里、其余驳回。",
+          must: true,
+          judge: true,
+          regress: true,
+        });
+    }
+    // 文书里的证据目录是表，补的一项却写成了表外的一段
+    const EV = /^证据\s*([一二三四五六七八九十]{1,3}|\d{1,3})\s*[：:]/;
+    const inTable = (d.rows ?? []).filter((r) => /目录/.test(r.where) && r.cells.some((c) => /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})$/.test(String(c ?? "").trim())));
+    const loose = inTable.length >= 2 ? (d.paragraphs ?? []).find((p) => /目录/.test(p.where) && EV.test(p.text.trim())) : undefined;
+    if (loose)
+      out.push({
+        key: `catalog-loose|${d.filename}`,
+        filename: d.filename,
+        where: loose.where,
+        text: loose.text.slice(0, 80),
+        problem: "证据目录是一张表，这一项却写成了表外面的一段：编号顺序断开，法院按表登记时会漏掉它。",
+        fix: "删掉这一段，把它作为一行加进证据目录的表里（名称、来源、证明目的各填各的列），按编号排好。",
+        must: true,
         regress: true,
       });
     // 用人单位以严重违纪解除：要有一处把事实归到第三十九条第（二）项，不能只在转述通知、引司法解释时提到
