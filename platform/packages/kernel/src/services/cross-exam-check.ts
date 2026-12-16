@@ -596,6 +596,54 @@ export function theirsOnly<T extends { filename: string }>(files: readonly T[], 
   return files.filter((f) => !/我方|本方|己方|委托人|客户|答辩人/.test(f.filename.replace(/被答辩人/g, "")) && !(mine !== null && mine.test(f.filename)));
 }
 
+/**
+ * 我方拟作反证的记录里低于约定的数没有提醒律师（V55 真实复验 m13：服务记录写着“产能下降至约14箱/分钟”，有对方签字，正文、核对表、答复都没提）。
+ * 约定的下限从事项材料里“不低于 18箱/分钟”一类写法取；只比单位完全相同的数，对方材料里已有的数不在这里报（正文要正面回应）。
+ */
+export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { filename: string; content: string }[]): CrossIssue[] {
+  const d = docs.find((x) => x.kind === "docx" && /质证意见/.test(x.filename));
+  const inner = docs.filter((x) => x !== d && /质证|核对|清单|待办/.test(x.filename));
+  if (!d || inner.length === 0) return [];
+  const UNIT = "(箱|件|个|次|吨|米|毫米|mm|公斤|kg)\\s*[/／每]\\s*(分钟|分|小时|时|天|日|班)";
+  const floor = new Map<string, number>();
+  for (const m of materials)
+    for (const x of m.content.matchAll(new RegExp(`(?:不低于|不少于|不小于|≥)\\s*(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) {
+      const u = `${x[2]}/${x[3]}`;
+      floor.set(u, Math.min(floor.get(u) ?? Infinity, Number(x[1])));
+    }
+  if (floor.size === 0) return [];
+  const OURS = /服务|售后|维修|检修|聊天|微信|短信|运行|验收/;
+  const isTheirs = (f: string): boolean => /证据|起诉|答辩|异议|对方|原告|被告/.test(f);
+  const theirs = materials.filter((m) => isTheirs(m.filename)).map((m) => m.content).join("\n");
+  const said = inner.flatMap((x) => [...(x.paragraphs ?? []).map((p) => p.text), ...(x.rows ?? []).map((r) => r.cells.join("；"))]).join("\n");
+  const has = (t: string, n: string): boolean => new RegExp(`(?<![\\d.])${n.replace(".", "\\.")}\\s*${UNIT}`).test(t);
+  const miss: string[] = [];
+  for (const m of materials) {
+    if (!OURS.test(m.filename) || isTheirs(m.filename)) continue;
+    for (const line of m.content.split(/\n+/))
+      for (const x of line.matchAll(new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) {
+        const u = `${x[2]}/${x[3]}`;
+        const f = floor.get(u);
+        if (f === undefined || Number(x[1]) >= f || /(?:不低于|不少于|不小于|≥|约定)\s*$/.test(line.slice(0, x.index)) || has(theirs, x[1]!) || has(said, x[1]!)) continue;
+        const at = isoDate(line)[0];
+        miss.push(`《${m.filename.slice(0, 30)}》${at ? ` ${at}` : ""}“${line.slice(Math.max(0, x.index! - 8), x.index! + x[0].length)}”（约定不低于 ${f}${u}）`);
+      }
+  }
+  if (miss.length === 0) return [];
+  const list = [...new Set(miss)].slice(0, 5);
+  return [
+    {
+      key: `xexam-ownbelow|${inner[0]!.filename}`,
+      filename: inner[0]!.filename,
+      where: "提交前核对",
+      text: list[0]!,
+      problem: `我方自己的记录里有低于约定的数，没有提醒律师：${list.join("；")}。提交这份记录，对方当庭就会看到。`,
+      fix: "在“提交前核对”逐条写明日期、原话、有没有对方签字，以及对方会怎样用；由律师决定这份记录交不交、怎么解释。正文不写这个数，也不把这份记录称作“完整记录”。",
+      must: true,
+    },
+  ];
+}
+
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
   const docs = latestAmountDocs(deps, runId, matterId);
   const theirs = deps.db.all<{ p: string }>(`SELECT payload AS p FROM work_records WHERE matter_id = ? AND kind = 'issue.set'`, [matterId]).flatMap((r) => {
@@ -623,5 +671,12 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         )
         .map((r) => r.content)
     : [];
-  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
+  const own = docs.some((d) => /质证意见/.test(d.filename))
+    ? deps.db.all<{ filename: string; content: string }>(
+        `SELECT d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
+          WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
+        [matterId],
+      )
+    : [];
+  return [...checkCrossExam(docs, theirEvidence), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
 }

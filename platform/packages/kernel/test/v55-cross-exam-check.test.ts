@@ -1,7 +1,7 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
 import { checkDeliverable, leftoverWording } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
@@ -175,6 +175,26 @@ test("质证：我方测出、低于约定而对方没提交的数；出卖人�
   assert.ok(keys(bad).includes("xexam-exception"));
   assert.ok(!keys(bad, ["4月15日实测17.5箱/分钟，约定18箱/分钟"]).includes("xexam-below"), "对方自己提交的数要正面回应");
   assert.ok(keys(of("证明目的：对本次未见完整文本的其余条款不作确认。")).includes("xexam-notext"));
+});
+
+test("质证：我方记录里低于约定的数没提醒律师——列进核对表的、对方自己提交过的、达到约定的不报", () => {
+  const d = doc([V]);
+  const inner = (t: string): AmountDoc => ({ filename: "质证意见表.xlsx", kind: "xlsx", rows: [{ where: "提交前核对 第 2 行", cells: ["1", t] }] });
+  const mats = (theirs = "起诉状：合同约定产能不低于 18箱/分钟。") => [
+    { filename: "民事起诉状.docx", content: theirs },
+    { filename: "售后服务记录（3号机）.xlsx", content: "序号 | 日期 | 结果\n3 | 2026-02-25 | 已修复，产能18.2箱/分钟\n4 | 2026-04-13报修，04-14到场 | 产能下降至约14箱/分钟 | 恢复至17.5箱/分钟" },
+  ];
+  const run = (t: string, m = mats()) => checkOwnBelow([d, inner(t)], m).map((i) => i.problem).join("");
+  const p = run("核对原件");
+  assert.match(p, /约14箱\/分钟/);
+  assert.match(p, /2026-04-13/);
+  assert.match(p, /17\.5箱/);
+  assert.doesNotMatch(p, /18\.2/);
+  assert.doesNotMatch(run("服务记录载 17.5箱/分钟"), /恢复至17\.5/);
+  assert.equal(run("4月13日约14箱/分钟，后恢复至17.5箱/分钟，均有对方签字"), "");
+  assert.equal(run("核对原件", mats("约定不低于18箱/分钟，维修单载14箱/分钟、17.5箱/分钟")), "");
+  assert.equal(run("核对原件", mats("没有约定产能")), "");
+  assert.deepEqual(checkOwnBelow([d], mats()), [], "没有内部核对表时不报");
 });
 
 test("仲裁答辩：通知当时写明的依据漏了一项、没有请假审批的依据、核对清单没写最要紧的弱点", () => {
