@@ -339,7 +339,9 @@ export function submitRiskCards(deps: ReviewDeps, scope: ToolScope, input: { doc
   const docId = optStr(input.document_version_id, 80) ?? soleDocument(deps.db, scope);
   const view = docId ? documentView(deps, scope.matterId, docId) : null;
   const base = runSeqBase(deps.db, "risk_cards", scope.matterId, scope.runId);
-  if (base.count + cards.length > RISK_CARD_LIMITS.perRun) throw new DomainError("validation", `本任务风险卡已达上限 ${RISK_CARD_LIMITS.perRun}`, 422);
+  // replaces：更正本任务已提交、律师还没处理的某一张（独立复核之后改了意见书，工作台的卡要跟着改）；编号与位置不变，不占名额
+  const replacing = cards.filter((c: any) => c?.replaces !== undefined && c?.replaces !== null).length;
+  if (base.count + cards.length - replacing > RISK_CARD_LIMITS.perRun) throw new DomainError("validation", `本任务风险卡已达上限 ${RISK_CARD_LIMITS.perRun}`, 422);
   const out: { card_id: string; seq: number; anchor_status: string; basis_checks: string[]; duplicate_of?: string; updated?: string; searched_found?: string[]; no_anchor?: true }[] = [];
   let seqOffset = 0;
   let relatedMissing = 0;
@@ -352,6 +354,13 @@ export function submitRiskCards(deps: ReviewDeps, scope: ToolScope, input: { doc
       const anchor = str(kind === "missing" ? (c?.insert_after ?? c?.anchor_text) : c?.anchor_text, RISK_CARD_LIMITS.anchor);
       const issue = str(c?.issue, RISK_CARD_LIMITS.field);
       if ((!anchor && kind !== "missing") || !issue) throw new DomainError("validation", `第 ${i + 1} 张卡缺少 anchor_text 或 issue`, 422);
+      const old = c?.replaces === undefined || c?.replaces === null ? null : (deps.db.get<{ card_id: string; seq: number; status: string }>(`SELECT card_id, seq, status FROM risk_cards WHERE matter_id = ? AND run_id = ? AND seq = ?`, [scope.matterId, scope.runId, Number(c.replaces)]) ?? undefined);
+      if (old === undefined) throw new DomainError("validation", `第 ${i + 1} 张卡：replaces 写的 ${String(c.replaces)} 不是本任务已提交的卡，编号见 riskcards.list 的 seq（this_task_only: true）`, 422);
+      if (old) seqOffset--;
+      if (old && old.status !== "proposed") {
+        out.push({ card_id: old.card_id, seq: old.seq, anchor_status: "located", basis_checks: [], updated: "lawyer_decided_not_updated" });
+        return;
+      }
       const searchedTerms = strList(c?.searched_terms, 30, 60);
       const searchedDocs = strList(c?.searched_docs, 30, 200);
       if (kind === "missing" && searchedTerms.length === 0)
@@ -379,7 +388,7 @@ export function submitRiskCards(deps: ReviewDeps, scope: ToolScope, input: { doc
       const storedAnchor = loc.status === "located" || loc.status === "cross_paragraph" ? canonical : anchor;
       const suggestion = typeof c?.suggestion === "string" ? c.suggestion.slice(0, RISK_CARD_LIMITS.field) : null;
       // 跨任务去重（复核 C-B05）：同一合同上锚点、问题与建议都相同、且仍有效（未被不采纳）的卡不再新增，回报已有的卡
-      const dup = docId
+      const dup = docId && !old
         ? deps.db.get<{ card_id: string; seq: number; anchor_status: string }>(
             `SELECT card_id, seq, anchor_status FROM risk_cards WHERE matter_id = ? AND document_version_id = ? AND anchor_text = ? AND issue = ? AND COALESCE(suggestion, '') = ? AND status <> 'rejected' LIMIT 1`,
             [scope.matterId, docId, storedAnchor, issue, suggestion ?? ""],
@@ -412,13 +421,18 @@ export function submitRiskCards(deps: ReviewDeps, scope: ToolScope, input: { doc
       const basis = verifyBasis(deps, scope.matterId, c?.basis);
       const related = relatedQuotes(deps, scope, docId, c?.related, i);
       const searchedFound = kind === "missing" ? recheckMissing(deps, scope, docId, view?.view ?? null, searchedTerms) : [];
-      const id = newId("riskCard");
-      const seq = base.next + i + seqOffset;
+      const id = old?.card_id ?? newId("riskCard");
+      const seq = old?.seq ?? base.next + i + seqOffset;
       deps.db.run(
         `INSERT INTO risk_cards (card_id, tenant_id, matter_id, run_id, document_version_id, seq, clause_ref, anchor_text, anchor_quote, anchor_start, anchor_end, anchor_status,
            severity, category, issue, basis, suggestion, fallback, needs_client_decision, assumptions, nature, bottom_line,
            kind, rule_source, rule_ref, searched_terms, searched_docs, searched_found, related)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(card_id) DO UPDATE SET document_version_id = excluded.document_version_id, clause_ref = excluded.clause_ref, anchor_text = excluded.anchor_text, anchor_quote = excluded.anchor_quote,
+           anchor_start = excluded.anchor_start, anchor_end = excluded.anchor_end, anchor_status = excluded.anchor_status, severity = excluded.severity, category = excluded.category, issue = excluded.issue,
+           basis = excluded.basis, suggestion = excluded.suggestion, fallback = excluded.fallback, needs_client_decision = excluded.needs_client_decision, assumptions = excluded.assumptions,
+           nature = excluded.nature, bottom_line = excluded.bottom_line, kind = excluded.kind, rule_source = excluded.rule_source, rule_ref = excluded.rule_ref,
+           searched_terms = excluded.searched_terms, searched_docs = excluded.searched_docs, searched_found = excluded.searched_found, related = excluded.related`,
         [
           id,
           scope.tenantId,
@@ -452,7 +466,7 @@ export function submitRiskCards(deps: ReviewDeps, scope: ToolScope, input: { doc
         ],
       );
       relatedMissing += related.filter((r) => r.anchor_status === "not_found").length;
-      out.push({ card_id: id, seq, anchor_status: loc.status, basis_checks: basis.map((b) => b.check), ...(searchedFound.length > 0 ? { searched_found: searchedFound.map((f) => f.term) } : {}), ...(!anchor ? { no_anchor: true as const } : {}) });
+      out.push({ card_id: id, seq, ...(old ? { updated: "replaced" } : {}), anchor_status: loc.status, basis_checks: basis.map((b) => b.check), ...(searchedFound.length > 0 ? { searched_found: searchedFound.map((f) => f.term) } : {}), ...(!anchor ? { no_anchor: true as const } : {}) });
     });
   });
   // 没写插入位置的缺失卡本来就没有锚点，不算“引文找不到”（复核 Q2-07）
@@ -476,6 +490,12 @@ export function submitRiskCards(deps: ReviewDeps, scope: ToolScope, input: { doc
     cards: out,
     note: notes.length > 0 ? notes.join("；") : "已提交，律师将在审查工作台逐张决定是否采纳",
   };
+}
+
+/** 本任务提交、律师还没处理的卡，写成一段文字给独立复核回看（代号形态）。没有卡时为空。 */
+export function openCardsText(db: KernelDb, matterId: string, runId: string): string {
+  return db.all<{ seq: number; clause_ref: string | null; issue: string; suggestion: string | null; fallback: string | null }>(`SELECT seq, clause_ref, issue, suggestion, fallback FROM risk_cards WHERE matter_id = ? AND run_id = ? AND status = 'proposed' ORDER BY seq`, [matterId, runId])
+    .map((c) => `第 ${c.seq} 张｜${c.clause_ref ?? ""}｜问题：${c.issue}${c.suggestion ? `｜首选条文：${c.suggestion}` : ""}${c.fallback ? `｜可退让：${c.fallback}` : ""}`).join("\n");
 }
 
 export interface RiskCardRow {

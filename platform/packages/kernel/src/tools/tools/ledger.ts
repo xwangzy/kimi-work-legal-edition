@@ -63,7 +63,7 @@ export interface LedgerDebt {
   due_date_range?: LedgerDateRange;
   /** 起算日只知道区间（待核）。 */
   accrue_from_range?: LedgerDateRange;
-  /** 计至日（含当日）：如逾期交货的违约金计到实际交付的前一日；不给的计到暂计截止日。 */
+  /** 计至日（含当日）：如逾期交货的违约金主位计到实际交付日，备位计到前一日；不给的计到暂计截止日。 */
   accrue_to?: string;
   /** principal 按 rate 计得的是利息还是违约金；缺省取顶层 accrual，再缺省 interest。 */
   accrual?: LedgerAccrual;

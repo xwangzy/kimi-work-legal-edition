@@ -34,7 +34,7 @@ import { calcResultTexts, invokeTool } from "../tools/registry.ts";
 import { unwrittenRevisions } from "../tools/tools/revise.ts";
 import { buildS1Deliverables, type ToolIdentity } from "./deliverables.ts";
 import { buildS2Deliverables, extractFacts, fileDay, factSubmissions, persistAnchors } from "./casefile.ts";
-import { FACT_LIMITS, submitFacts } from "../services/review-cards.ts";
+import { FACT_LIMITS, openCardsText, submitFacts } from "../services/review-cards.ts";
 import { AI_REVISION_AUTHOR } from "../services/structured-patch.ts";
 import { buildTimeline, timelineFacts } from "../services/facts-timeline.ts";
 import { createDocx, createXlsx } from "@zr-legal/docx-engine";
@@ -2612,7 +2612,7 @@ async function runReviewStage(
     // 复核意见里涉及的法条（含“改为第二十五条”这种只写条号的）同样查库附原文，助手不必再查就能判断意见是否成立
     const findingTexts = review.findings.length > 0 ? review.findings.map((f) => [f.where, f.problem, f.basis, f.fix].join(" ")) : [review.text];
     const laws = reviewLawLines(ctx.deps.lawdb, lawRefsIn(findingTexts, { followBare: true }), p.ctxM.asOf);
-    const goal = tok([fixPrompt(picked.kind, review.findings, review.text, limit ?? undefined, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id))])[0]!;
+    const goal = tok([fixPrompt(picked.kind, review.findings, review.text, limit ?? undefined, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id), openCardsText(db, run.matter_id, runId).split("\n").filter(Boolean).length)])[0]!;
     // 这段提示经助手宿主的会话出站：登记为内核担保的文字，闸门对逐字出现的这一段只换已知名单（复核意见里引用的“曾根据”不再被认成新姓名）
     ctx.deps.vouchKnownOnly?.(runId, goal);
     let taskId: string;
@@ -2719,6 +2719,9 @@ async function runReviewStage(
       assertNotCancelled(db, runId);
       const latest = reviewTargets(ctx.deps, runId, run.matter_id, picked.kind, primary);
       if (!latest || latest.docs.length === 0) return { ok: false, items: [], error: "找不到最新版文件" };
+      // 风险卡也是律师要用的成果：意见书改了、卡片没改的，同样算没落实
+      const cards = openCardsText(db, run.matter_id, runId);
+      if (cards) latest.docs.push({ ...latest.docs[0]!, filename: "审查工作台的风险卡", text: cards });
       const texts = tok([...latest.docs.map((d) => d.text), latest.reply]);
       const docs = latest.docs.map((d, i) => ({ filename: tok([d.filename])[0]!, text: texts[i]! }));
       const handling = texts[latest.docs.length] ?? "";

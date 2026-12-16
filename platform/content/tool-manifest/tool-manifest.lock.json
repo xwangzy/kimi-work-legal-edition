@@ -74,6 +74,20 @@
       "schemaHash": "7cb5d7102bbf85da6e5b9a6d4ca9593222476a73588c0f3a68fb878324f191a0"
     },
     {
+      "name": "calc.ledger",
+      "version": "2",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "36a2317be35902ff68778c839157ceb4c02cc6b01fa11c4ba17460718d29cd2c"
+    },
+    {
       "name": "calc.deadline",
       "version": "3",
       "sideEffect": "read",
@@ -86,6 +100,76 @@
         "drafting"
       ],
       "schemaHash": "2e0bb8f316b8de568076246156c692ee98f7f17c7fa8f513a5eff679fbfef2e0"
+    },
+    {
+      "name": "calc.labor",
+      "version": "3",
+      "sideEffect": "read",
+      "resource": "pure",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "a8749f45082d6dbe0d84a985065838c58cef2952a95896d451b17df2873bc77d"
+    },
+    {
+      "name": "evidence.rules_check",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "pure",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "5a5b5f1781ef7b5702e53919f6ec606a008426d3874d2176cec52c3f14046adb"
+    },
+    {
+      "name": "calc.court_fee",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "pure",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "b4be6e2d82f5723926dc6fa0d46d1fb50697f95843bb9f5db9e2ba5150a81d5c"
+    },
+    {
+      "name": "calc.litigation_budget",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "pure",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "790c3f5f300e30ecd85f02fe1ac89745f7b65f0d74afd4d220251fc72924565c"
+    },
+    {
+      "name": "viz.case_board",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "613059f65eb39f28a2eee23a7c49f9899fa0bbe0b5e55a3d826e71eafbf0d621"
     },
     {
       "name": "redact.scan",
@@ -210,6 +294,20 @@
       "schemaHash": "277e74b5feecdac722bf7a9e2e071ebf634cfeb5acb38eaaaae7e0a20d0b1449"
     },
     {
+      "name": "materials.digest",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "matter_materials",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "5ec68182fa24d9c9b5e04c5c5e6c878e317f11803c7a7e42fa67e11351b652ec"
+    },
+    {
       "name": "materials.list",
       "version": "1",
       "sideEffect": "read",
@@ -225,7 +323,7 @@
     },
     {
       "name": "riskcards.submit",
-      "version": "4",
+      "version": "5",
       "sideEffect": "write_draft",
       "resource": "matter_work",
       "purposes": [
@@ -235,7 +333,7 @@
         "legal_research",
         "drafting"
       ],
-      "schemaHash": "49d0e7e4df50f8637f78c30c05f7a1f5db5dfda9540a489207ca93c98f87227d"
+      "schemaHash": "c6719e4a1a657fa901d1384ad89fe1c675c1565f345d2583dbca7f6daef7bdeb"
     },
     {
       "name": "riskcards.list",
@@ -250,6 +348,115 @@
         "drafting"
       ],
       "schemaHash": "0b6e3ad5077ad38623a96a2659ca323938f283c80219b7e99c705e80970c0160"
+    },
+    {
+      "name": "table.get",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "51fb3dab532def30f8f8c7731799ee5caeb8bf1ec67d3092afbd6a951c638a5f"
+    },
+    {
+      "name": "table.fill",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "d40cc43d884454680481e57c9c4b123cb1cc82da2b0d8f1f97c5f585c1e462d7"
+    },
+    {
+      "name": "outline.submit",
+      "version": "2",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "2b673bcaf38af5a210869b073dfd3b7fca5010c8d47d9f6bb6075e7b71fad25d"
+    },
+    {
+      "name": "issues.submit",
+      "version": "3",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "drafting",
+        "legal_research",
+        "case_file"
+      ],
+      "schemaHash": "dc47068289265f7e53e3599278b1530baa447bdbcd71bed22a08faf28aabd1ec"
+    },
+    {
+      "name": "issues.get",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "drafting",
+        "legal_research",
+        "case_file"
+      ],
+      "schemaHash": "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa"
+    },
+    {
+      "name": "record.write_back",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "drafting",
+        "legal_research",
+        "case_file"
+      ],
+      "schemaHash": "b241c97431bf4cd66486c48cc0220a36b09633c06d792ba918868fde8630459f"
+    },
+    {
+      "name": "rules.propose",
+      "version": "1",
+      "sideEffect": "write_draft",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "f766bf47c0e279fa9b0f5ec0b02ae38557bab5e32dae7c990cf9387dc55e9fb4"
+    },
+    {
+      "name": "outline.get",
+      "version": "1",
+      "sideEffect": "read",
+      "resource": "matter_work",
+      "purposes": [
+        "legal_analysis",
+        "contract_review",
+        "case_file",
+        "legal_research",
+        "drafting"
+      ],
+      "schemaHash": "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa"
     },
     {
       "name": "facts.submit",
@@ -308,160 +515,6 @@
       "schemaHash": "33fb849fe578595810c52bde94c59f0d890e4a2567dd1e4584361ef911934612"
     },
     {
-      "name": "outline.submit",
-      "version": "2",
-      "sideEffect": "write_draft",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "2b673bcaf38af5a210869b073dfd3b7fca5010c8d47d9f6bb6075e7b71fad25d"
-    },
-    {
-      "name": "outline.get",
-      "version": "1",
-      "sideEffect": "read",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa"
-    },
-    {
-      "name": "table.get",
-      "version": "1",
-      "sideEffect": "read",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "51fb3dab532def30f8f8c7731799ee5caeb8bf1ec67d3092afbd6a951c638a5f"
-    },
-    {
-      "name": "table.fill",
-      "version": "1",
-      "sideEffect": "write_draft",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "d40cc43d884454680481e57c9c4b123cb1cc82da2b0d8f1f97c5f585c1e462d7"
-    },
-    {
-      "name": "calc.labor",
-      "version": "3",
-      "sideEffect": "read",
-      "resource": "pure",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "a8749f45082d6dbe0d84a985065838c58cef2952a95896d451b17df2873bc77d"
-    },
-    {
-      "name": "calc.court_fee",
-      "version": "1",
-      "sideEffect": "read",
-      "resource": "pure",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "b4be6e2d82f5723926dc6fa0d46d1fb50697f95843bb9f5db9e2ba5150a81d5c"
-    },
-    {
-      "name": "rules.propose",
-      "version": "1",
-      "sideEffect": "write_draft",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "f766bf47c0e279fa9b0f5ec0b02ae38557bab5e32dae7c990cf9387dc55e9fb4"
-    },
-    {
-      "name": "calc.ledger",
-      "version": "1",
-      "sideEffect": "write_draft",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "36a2317be35902ff68778c839157ceb4c02cc6b01fa11c4ba17460718d29cd2c"
-    },
-    {
-      "name": "evidence.rules_check",
-      "version": "1",
-      "sideEffect": "read",
-      "resource": "pure",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "5a5b5f1781ef7b5702e53919f6ec606a008426d3874d2176cec52c3f14046adb"
-    },
-    {
-      "name": "calc.litigation_budget",
-      "version": "1",
-      "sideEffect": "read",
-      "resource": "pure",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "790c3f5f300e30ecd85f02fe1ac89745f7b65f0d74afd4d220251fc72924565c"
-    },
-    {
-      "name": "viz.case_board",
-      "version": "1",
-      "sideEffect": "write_draft",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "613059f65eb39f28a2eee23a7c49f9899fa0bbe0b5e55a3d826e71eafbf0d621"
-    },
-    {
       "name": "research.start",
       "version": "1",
       "sideEffect": "network",
@@ -516,59 +569,6 @@
         "drafting"
       ],
       "schemaHash": "0159c1bcf6aacc87c612fa027ffa3ba500151d819dee5e332b25d582459ac8b8"
-    },
-    {
-      "name": "issues.submit",
-      "version": "2",
-      "sideEffect": "write_draft",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "drafting",
-        "legal_research",
-        "case_file"
-      ],
-      "schemaHash": "dc47068289265f7e53e3599278b1530baa447bdbcd71bed22a08faf28aabd1ec"
-    },
-    {
-      "name": "issues.get",
-      "version": "1",
-      "sideEffect": "read",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "drafting",
-        "legal_research",
-        "case_file"
-      ],
-      "schemaHash": "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa"
-    },
-    {
-      "name": "record.write_back",
-      "version": "1",
-      "sideEffect": "write_draft",
-      "resource": "matter_work",
-      "purposes": [
-        "legal_analysis",
-        "drafting",
-        "legal_research",
-        "case_file"
-      ],
-      "schemaHash": "b241c97431bf4cd66486c48cc0220a36b09633c06d792ba918868fde8630459f"
-    },
-    {
-      "name": "materials.digest",
-      "version": "1",
-      "sideEffect": "read",
-      "resource": "matter_materials",
-      "purposes": [
-        "legal_analysis",
-        "contract_review",
-        "case_file",
-        "legal_research",
-        "drafting"
-      ],
-      "schemaHash": "5ec68182fa24d9c9b5e04c5c5e6c878e317f11803c7a7e42fa67e11351b652ec"
     }
   ]
 }

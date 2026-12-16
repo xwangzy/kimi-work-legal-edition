@@ -274,7 +274,7 @@ export const TOOLS: readonly ToolDef[] = [
     title: "债权台账（分段计息、还款抵充、汇总）",
     description:
       "一次算完一笔或几笔欠款到某日为止的全部金额：本金随每笔付款变动自动分段计息或计违约金，每笔付款按抵充顺序逐笔冲抵，给出本金余额、已冲与未付的利息、违约金、费用和未清偿合计；你只给事实与口径，不做任何加减乘除，也不用自己分段（每笔款项只在自己的基数或利率变化时分段）。每个口径的 premise 写这个口径成立的前提（一句话），表里汇总页会单列一行“口径前提”——表是工具算出来的，之后不能逐格改，前提要在调用时写全。" +
-      "scenarios 里每个口径独立计算（最多 4 个，有争议的口径各写一个并列）：as_of 暂计截止日（含当日，不要自己加一天）；debts 每笔款项写 label、amount_yuan，起算写 due_date（最后履行日，系统自次日起算）或 accrue_from（起算日，含当日）二选一，计到某日为止的写 accrue_to（含当日，如逾期交货计到实际交付的前一日）。" +
+      "scenarios 里每个口径独立计算（最多 4 个，有争议的口径各写一个并列）：as_of 暂计截止日（含当日，不要自己加一天）；debts 每笔款项写 label、amount_yuan，起算写 due_date（最后履行日，系统自次日起算）或 accrue_from（起算日，含当日）二选一，计到某日为止的写 accrue_to（含当日，如逾期交货的违约金主位计到实际交付日；对方可能主张交付当日不计的，另设一个口径计到前一日）。" +
       "kind：principal（缺省，本金；按 rate 计得的是利息还是违约金用 accrual 写明——逾期付款违约金写 accrual: penalty，借款利息、资金占用费写 interest，可在口径上统一写）；penalty 是违约金的计算基数（如逾期交付货物的价款、迟延履行部分的价款），amount_yuan 填实际基数，基数本身不计入欠款合计、不参与抵充，只计出违约金；" +
       "penalty_fixed 是数额已经确定的违约金；interest 是数额已经确定的利息；cost 是实现债权的费用或应由对方负担的诉讼费。cap_yuan 写在口径上是利息或违约金的总上限，写在某一笔上是这一笔的上限（各部分分别适用上限时逐笔写）。" +
       "payments 逐笔写 date、amount_yuan；付款日或起算日只知道区间的，改写 date_range / due_date_range / accrue_from_range { earliest, latest }，系统按最早、最晚各算一个口径并列，并标出哪几段依赖待核日期——不要因为一个日期不明就放弃其他确定的期间。" +
@@ -287,7 +287,7 @@ export const TOOLS: readonly ToolDef[] = [
       "返回各口径的 summary（一句话结论，可照抄进文书）、totals、segments、payments、penalty_check、pending_dates；文书和答复里用到的金额逐字照抄返回值。warnings 用自己的话向律师说明它影响哪个数。",
     sideEffect: "write_draft",
     resource: "matter_work",
-    version: "1",
+    version: "2",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1003,10 +1003,11 @@ export const TOOLS: readonly ToolDef[] = [
       "kind 分四类：risk 条款写了但不利（缺省）/ missing 该有的条款没有 / deviation 偏离本所或客户的审查规则 / consistency 定义、金额、日期、交叉引用前后不一致。" +
       "missing 卡：不写 anchor_text，改写 insert_after（逐字摘自建议插入位置之前那一段的原文，可省略）、suggestion（要补的条款全文），并在 searched_terms 列出查过的说法、searched_docs 列出查过的文件——内核会在材料里逐个复查，找得到的会标“可能误报”。" +
       "deviation 卡必须写 rule_ref（规则编号与要点）。rule_source 标明判断依据：law 法律强制 / firm_rule 本所或客户规则 / general 通用建议（没有规则时的意见，须律师判断）——不要把商业偏好写成法律强制。" +
-      "跨文件审查：同一事项有补充协议、附件、附函的，先读全，按各文件合起来的有效约定判断；卡片挂在本合同的条款上，related 附另一份文件的逐字原文（document_version_id、quote，relation：amends 变更或补充了本条 / conflicts 与本条不一致 / refers 本条援引的内容），内核在那份文件里定位。",
+      "跨文件审查：同一事项有补充协议、附件、附函的，先读全，按各文件合起来的有效约定判断；卡片挂在本合同的条款上，related 附另一份文件的逐字原文（document_version_id、quote，relation：amends 变更或补充了本条 / conflicts 与本条不一致 / refers 本条援引的内容），内核在那份文件里定位。" +
+      "更正本任务已提交的某一张：写 replaces（riskcards.list 返回的 seq）并把那张卡写全，原位替换；律师已处理的不会改。",
     sideEffect: "write_draft",
     resource: "matter_work",
-    version: "4",
+    version: "5",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1020,6 +1021,7 @@ export const TOOLS: readonly ToolDef[] = [
             additionalProperties: false,
             required: ["severity", "issue"],
             properties: {
+              replaces: { type: "integer", minimum: 1 },
               kind: { type: "string", enum: ["risk", "missing", "deviation", "consistency"] },
               clause_ref: { type: "string" },
               anchor_text: { type: "string" },
@@ -1196,11 +1198,11 @@ export const TOOLS: readonly ToolDef[] = [
     title: "列出对方的主张与程序性事项",
     description:
       "答辩状、仲裁答辩书、代理词、质证意见起草之前调用：把对方文书里的诉讼（仲裁）请求与事实主张逐项列出来，交律师在争点页逐项决定怎么回应（承认、否认、部分承认、不知情）。程序性事项（管辖异议、时效抗辩、反诉等）由系统按程序列全，不用你列；有需要律师留意的（例如合同里有仲裁条款、最后一次付款距起诉已满三年）写进 procedural_hints。我方可以打的点写进 ours：一条一句话的抗辩理由，reason 写为什么站得住，evidence 写所依据的材料与原句；主打还是备用由律师选。" +
-      "每一项写一句独立、完整的主张，不要把几个事实并成一项；quote 逐字抄对方文书原句。你可以在 advice 里建议“deny 否认”或“unknown 不知情”，不要建议承认——应当承认的事实不写 advice，由律师定。对方主张的是我方自己做过、没做过、在场或收到的事（签订、收货、付款、收函、没有回复、我方员工说过的话）时 own_act 写 true——材料里没有记载不等于我方不知情；我方提交的书证能证实这一事实时 proved_by_our_documents 写 true：这两种情形系统不显示相应建议。" +
+      "每一项写一句独立、完整的主张，不要把几个事实并成一项；事实里夹着评价的（“依约支付”“无故拖延”“恶意”），claim 只写事实本身（支付了多少、何时），评价另列一项——律师选“承认”时只认到事实；quote 逐字抄对方文书原句。你可以在 advice 里建议“deny 否认”或“unknown 不知情”，不要建议承认——应当承认的事实不写 advice，由律师定。对方主张的是我方自己做过、没做过、在场或收到的事（签订、收货、付款、收函、没有回复、我方员工说过的话）时 own_act 写 true——材料里没有记载不等于我方不知情；我方提交的书证能证实这一事实时 proved_by_our_documents 写 true：这两种情形系统不显示相应建议。" +
       "同一主张不会重复列，再次调用只补新的。返回每项的序号 no 与律师目前的决定；律师还没定的也可以先起草，那几段系统会留空。",
     sideEffect: "write_draft",
     resource: "matter_work",
-    version: "2",
+    version: "3",
     inputSchema: {
       type: "object",
       additionalProperties: false,
