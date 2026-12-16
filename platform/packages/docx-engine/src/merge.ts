@@ -193,7 +193,11 @@ function reauthorNew(docx: Buffer, base: DocProjection, o: { author: string; aut
   return { docx: pack(docx, files), authors: stats };
 }
 
-export const commentKey = (c: Pick<DocComment, "author" | "date" | "text">): string => sha256Hex(`${c.author}\u0001${c.date ?? ""}\u0001${norm(c.text)}`).slice(0, 24);
+/**
+ * 一条批注是谁写的哪一句：不看时间。Word 存盘把批注时间截到分钟（03:28:10.278Z → 03:28:00Z），按时间认的话，
+ * 稿子经 Word 存过一次，原有的批注就全被当成新写的（V55 真 Word 往返：AI 自己的 9 条批注要律师重新处理）。重名重文的按条数对。
+ */
+export const commentKey = (c: Pick<DocComment, "author" | "text">): string => sha256Hex(`${c.author}\u0001${norm(c.text)}`).slice(0, 24);
 
 /** 正文以外的文字，按种类各取一组段落（Word 重新保存会换部件名，所以不按部件名比）。 */
 function outsideTexts(docx: Buffer): Map<string, { text: string; tracked: boolean }[]> {

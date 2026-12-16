@@ -213,3 +213,21 @@ test("暂存的文件过一天没导入就清掉；标识一行不留在新版�
   const bytes = (k.kernel as any).blobs?.read?.(k.kernel.db.get(`SELECT storage_uri AS u FROM artifact_versions WHERE artifact_version_id = ?`, [r.artifact_version_id]).u);
   if (bytes) assert.equal([...readZipEntries(bytes).values()].some((x) => x.toString("utf8").includes("内部稿")), false);
 });
+
+test("原有批注经 Word 存过一次（时间截到分钟）仍认得：不当成新批注，也不算给改稿人；真正新写的才列出来", async () => {
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "w-comment-date" });
+  let f = await down(A);
+  f = edit(f, "显然与事实不符", (t) => t.replace("显然与", "与"), "Kimi Work 法律助手", "这一句语气过重，收一收");
+  const B = putArtifact(k, M, f, { ...who, lineage: "w-comment-date" });
+  let back = await down(B);
+  const files = readZipEntries(back);
+  const cut = files.get("word/comments.xml")!.toString("utf8").replace(/w:date="(\d{4}-\d\d-\d\dT\d\d:\d\d):[\d.]+Z"/g, 'w:date="$1:00Z"');
+  files.set("word/comments.xml", Buffer.from(cut, "utf8"));
+  back = writeZip([...files.entries()].map(([name, data]) => ({ name, data })));
+  const v = await k.inv("imports.open", { artifact_version_id: B, filename: "Word 存过.docx", data_base64: b64(back) });
+  assert.deepEqual(v.plan.comments, []);
+  assert.deepEqual(v.plan.authors, []);
+  const more = edit(back, "未举证", (t) => t.replace("未举证", "至今未举证"), "李某某", "补上时间");
+  const w = await k.inv("imports.open", { artifact_version_id: B, filename: "又改过.docx", data_base64: b64(more) });
+  assert.deepEqual(w.plan.comments.map((c: any) => c.text), ["补上时间"]);
+});
