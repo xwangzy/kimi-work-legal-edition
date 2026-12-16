@@ -24,6 +24,8 @@ const lockFile = join(here, "tool-manifest.lock.json");
 if (process.argv.includes("--regenerate")) {
   const { TOOLS, LEGAL_MCP_SERVER, LEGAL_TOOL_PURPOSES } = await import("../../packages/kernel/src/tools/registry.ts");
   const { schemaHash } = await import("@zr-legal/host-policy");
+  // 已登记工具的用途照旧（用途是人评审过的，不由代码里的缺省值覆盖——V55 曾因此把 docx.render_report 的四种用途写成一种）
+  const kept = new Map(JSON.parse(readFileSync(lockFile, "utf8")).tools.map((t) => [t.name, t.purposes]));
   const lock = {
     kind: "tool-manifest-lock",
     server: LEGAL_MCP_SERVER,
@@ -33,7 +35,7 @@ if (process.argv.includes("--regenerate")) {
       version: t.version,
       sideEffect: t.sideEffect,
       resource: t.resource,
-      purposes: [...LEGAL_TOOL_PURPOSES],
+      purposes: kept.get(t.name) ?? [...LEGAL_TOOL_PURPOSES],
       schemaHash: schemaHash(t.inputSchema),
     })),
   };

@@ -110,7 +110,7 @@ export function involvesUs(claim: string, stance: string, client: string | null,
   if (/双方|原、?被告|各方|彼此|共同/.test(claim)) return true;
   if (client && client.length >= 2 && claim.includes(client)) return true;
   // 劳动争议里我方是用人单位：劳动者的主管、同事、入离职、签署、考勤与工资，单位自己都知道
-  if (track === "labor" && /主管|领导|同事|同部门|考核|入职|在职|岗位|签署|签订|加班|考勤|工资|奖金|社会?保/.test(claim) && !/^(?:原告|申请人|上诉人)|劳动者/.test(stance)) return true;
+  if (track === "labor" && /主管|领导|同事|同部门|考核|入职|在职|岗位|签署|签订|加班|考勤|出勤|上班|请假|旷工|工资|奖金|社会?保/.test(claim) && !/^(?:原告|申请人|上诉人)|劳动者/.test(stance)) return true;
   const defending = /被告|被申请人|被上诉人|被申诉人|答辩/.test(stance);
   return defending ? /被告(?!人)|被申请人|被上诉人|答辩人/.test(claim) : /原告|申请|上诉|申诉/.test(stance) ? /原告|(?<!被)申请人|(?<!被)上诉人/.test(claim) : false;
 }

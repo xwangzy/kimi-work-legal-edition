@@ -109,6 +109,29 @@ export function questionAnswerLines(q: KapPendingQuestion | undefined, answers: 
   return out;
 }
 
+/**
+ * V55（04 §3.4 “承认类不预填”）：提问里意思是承认、认可对方主张的选项，去掉引擎的“(Recommended)”标记——
+ * 认不认是律师的执业判断，AI 只摆依据。真实任务里助手曾把“客观事实按书证认可”“两项部分认可”标成推荐。
+ * 只动标记，不动选项文字与编号（作答按编号回引擎）。纯函数，可单测。
+ */
+export function withoutAdmissionPick(q: KapPendingQuestion): KapPendingQuestion {
+  const MARK = /\s*[（(]\s*(?:recommended|推荐)\s*[)）]\s*$/i;
+  // “不认可 / 不予认可 / 不主动承认 / 可能构成自认”不算承认
+  const admits = (s: string) => /认可|承认|无异议/.test(s.replace(/(?:不|未|没有|拒绝|避免|暂不|不予|不主动|不作|不得|不构成)[^，。；、（(]{0,6}?(?:认可|承认)/g, ""));
+  if (!Array.isArray(q.questions)) return q;
+  return {
+    ...q,
+    questions: q.questions.map((it) => {
+      const o = it as { options?: unknown } | null;
+      if (!o || !Array.isArray(o.options)) return it;
+      return { ...o, options: o.options.map((x: { label?: unknown; description?: unknown }) => {
+        const label = String(x?.label ?? "");
+        return MARK.test(label) && admits(`${label.replace(MARK, "")}。${String(x?.description ?? "").split(/[；。]/)[0]}`) ? { ...x, label: label.replace(MARK, "") } : x;
+      }) };
+    }),
+  };
+}
+
 interface TaskState {
   taskId: string;
   runId: string;
@@ -409,7 +432,7 @@ export function createKapAgentClient(opts: KapAgentOptions): KapAgentClient {
         syncWaiting(task);
         return;
       case "run.question":
-        task.questions.set(String(e.payload.question_id), e.payload as KapPendingQuestion);
+        task.questions.set(String(e.payload.question_id), withoutAdmissionPick(e.payload as KapPendingQuestion));
         syncWaiting(task);
         return;
       case "run.question_answered":

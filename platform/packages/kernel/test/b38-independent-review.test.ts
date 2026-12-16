@@ -8,7 +8,7 @@ process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "b38-review-s
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { importBytes, makeKernel, waitRun, waitRunAnswering, type TestKernel } from "./helpers.ts";
-import { questionAnswerLines } from "../src/executor/kap-agent-client.ts";
+import { questionAnswerLines, withoutAdmissionPick } from "../src/executor/kap-agent-client.ts";
 import { ledgerAnswers, mergeAnswerLines } from "../src/executor/executor.ts";
 import { startCloudV0, type CloudV0 } from "./cloud-v0.ts";
 import { parseFindings, fixPrompt, reviewMessages, reviewNote } from "../src/services/independent-review.ts";
@@ -596,4 +596,13 @@ test("V14 第 39 批：修改轮说明写出时限与先后（先改必须改的
   assert.match(withLimit, /先改“必须改”的/);
   assert.match(withLimit, /附件（证据目录、核对清单）跟正文同步改/);
   assert.equal(/分钟，到时即停止/.test(fixPrompt("draft" as any, f, "")), false);
+});
+
+test("V55：提问里意思是承认、认可的选项不带“推荐”；不认可、只回应的照旧", () => {
+  const mk = (label: string, description = "") => ({ id: label, label: `${label} (Recommended)`, description });
+  const q = { question_id: "q", questions: [{ id: "a", options: [mk("客观事实按书证认可"), mk("两项部分认可", "第3项认可19,803元"), mk("如实承认并解释"), mk("按对账函处理", "对欠款数额无异议")] }, { id: "b", options: [mk("只回应，不主动提", "仅回应原告已经提出的主张，不主动扩写其他不利细节"), mk("五项请求均不予认可"), mk("先提管辖异议", "正文不作承认。")] }] } as any;
+  const out = withoutAdmissionPick(q).questions.map((x: any) => x.options.map((o: any) => /Recommended/.test(o.label)));
+  assert.deepEqual(out, [[false, false, false, false], [true, true, true]]);
+  assert.equal((withoutAdmissionPick(q).questions[0] as any).options[0].id, "客观事实按书证认可");
+  assert.equal((q.questions[0] as any).options[0].label, "客观事实按书证认可 (Recommended)", "不改原对象");
 });
