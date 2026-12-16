@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { admissionWords, docTypeOf, exportChecks, externalFilename, limitationWarning, quantitiesOf, runDeliveryChecks, scopeQuantitiesOf, type CheckBlock } from "../src/services/delivery-checks.ts";
-import { applyMarksToSections, placeholderOf, PROCEDURAL, procDef, trackOf } from "../src/services/issues.ts";
+import { applyMarksToSections, claimantSide, placeholderOf, PROCEDURAL, procDef, trackOf } from "../src/services/issues.ts";
 import type { IssueView } from "../src/services/matter-record.ts";
 
 const issue = (order: number, o: Partial<IssueView> = {}): IssueView => ({ issue_id: `i${order}`, type: "opponent", order, text: `主张${order}`, proc_key: null, quote: null, document_version_id: null, last_point: null, reason: null, ai: true, advice: null, evidence: [], track: null, told_by: null, author: "u", at: "", choice: "undecided", scope: null, decision_reason: null, decided_by: null, decided_at: null, ...o });
@@ -131,4 +131,10 @@ test("“不知情”的建议：主张里有我方或双方的，一律不给",
   assert.equal(involvesUs("申请人离职后没有找到新工作", "被申请人", null, "labor"), false);
   assert.equal(involvesUs("原告没有付款", "原告", null), true);
   assert.equal(involvesUs("被申请人停工", "申请人", null), false);
+});
+
+test("我方发起的程序不列只有被诉方才提得出的事项；反诉答辩、二审照列全", () => {
+  for (const s of ["原告", "一审原告", "申请人", "仲裁申请人"]) assert.equal(claimantSide(s, "代理词"), true, s);
+  for (const s of ["被告", "被申请人", "上诉人", "被上诉人", "原告（反诉被告）", "申请人（反请求被申请人）", ""]) assert.equal(claimantSide(s, "代理词"), false, s);
+  assert.equal(claimantSide("原告", "反诉答辩状"), false);
 });

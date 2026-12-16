@@ -90,12 +90,20 @@ export function trackOf(docKind: string, claims = ""): Track {
   return /劳动|人事争议|工伤/.test(docKind) || /劳动(?:合同|关系|报酬|争议|者)|用人单位|用工单位|加班费|双倍工资|二倍工资|竞业限制|工伤/.test(claims) ? "labor" : "arbitration";
 }
 
-/** 按程序把程序性事项列全（已有的不重复列）。 */
-export function seedProcedural(deps: FlowDeps, matterId: string, userId: string, track: Track): number {
+/** 只有被诉、被申请一方才提得出来的事项：我方是原告、申请人时列出来只会让律师白写“不提”的理由。 */
+const RESPONDENT_ONLY: ReadonlySet<string> = new Set(["jurisdiction", "arb_agreement", "arb_validity", "limitation", "counterclaim"]);
+/** 我方是不是发起程序的一方。写反诉、反请求的答辩时我方就是被诉一方；二审地位看不出一审谁告谁，照列全。 */
+export function claimantSide(stance: string, docKind = ""): boolean {
+  if (/反诉|反请求|反申请|被反诉/.test(stance + docKind) || /上诉|再审/.test(stance)) return false;
+  return /原告|(?<!被)申请人|(?<!被)申诉人/.test(stance) && !/被告|被申请人|被申诉人/.test(stance);
+}
+
+/** 按程序把程序性事项列全（已有的不重复列）。claimant：我方发起的程序，不列只有对方才提得出的。 */
+export function seedProcedural(deps: FlowDeps, matterId: string, userId: string, track: Track, claimant = false): number {
   const have = new Set(listIssues(deps, matterId).filter((i) => i.type === "procedural").map((i) => `${i.track}|${i.proc_key}`));
   let n = 0;
   PROCEDURAL[track].forEach((p, i) => {
-    if (have.has(`${track}|${p.key}`)) return;
+    if (have.has(`${track}|${p.key}`) || (claimant && RESPONDENT_ONLY.has(p.key))) return;
     writeRecord(deps, { matterId, kind: "issue.set", subjectId: newId("workItem"), author: userId, body: { type: "procedural", order: i + 1, text: p.title, proc_key: p.key, track, last_point: p.last, ai: true } });
     n++;
   });
@@ -173,7 +181,7 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
     if (evidence.length < asked || evidence.some((e) => e.document_version_id && !e.quote)) notes.push(`我方第 ${k + 1} 点有依据对不上材料原句，标给律师核对`);
     writeRecord(deps, { matterId: at.matterId, kind: "issue.set", subjectId: newId("workItem"), author: at.userId, body: { type: "ours", order: ++nth, text, reason: real(s(x.reason, 1000)) || null, evidence, ai: true } });
   });
-  seedProcedural(deps, at.matterId, at.userId, track);
+  seedProcedural(deps, at.matterId, at.userId, track, claimantSide(us?.stance ?? "", s(input.doc_kind, 60)));
   const hints = Array.isArray(input.procedural_hints) ? (input.procedural_hints as Record<string, unknown>[]) : [];
   if (hints.length > 0) {
     const procs = listIssues(deps, at.matterId).filter((i) => i.type === "procedural" && i.track === track);
