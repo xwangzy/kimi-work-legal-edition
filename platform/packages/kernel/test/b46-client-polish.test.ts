@@ -12,6 +12,7 @@ import { launchCheck, QUOTA_VIEW_MAX_AGE_MS, type LaunchQuotaView } from "../src
 import { chargedDisplay, estimateDisplay } from "../src/services/usage-display.ts";
 import { agentFailureText } from "../src/executor/executor.ts";
 import { ControlPlaneClient } from "../src/control-plane/client.ts";
+import { kernelApiSource } from "./api-source.ts";
 
 // “席位”是律所买的账号数，律师认得；“席位令牌”“控制面”这类才是研发用语
 const JARGON = /控制面|席位令牌|令牌|出站闸门|预占|budget_points|开发形态|\bseat_|\bquota_|\b[a-z]+_[a-z_]+\b/;
@@ -77,7 +78,7 @@ test("账号错误映射一处：待激活与正常模式同一套状态码与�
   assert.equal(accountFailure("cp_unreachable").fault, "provider_unavailable");
   assert.equal(accountFailure("auth_invalid").reason, "auth_invalid");
   // 两处调用都走 accountFailure，不再各写一份状态码映射
-  const api = readFileSync(join(import.meta.dirname, "../src/api/index.ts"), "utf8");
+  const api = kernelApiSource();
   const onb = readFileSync(join(import.meta.dirname, "../src/services/onboarding.ts"), "utf8");
   assert.match(api, /accountFailure\(code,/);
   assert.match(onb, /accountFailure\(r\.code,/);
@@ -94,7 +95,7 @@ test("登录后不能直接继续的状态：待激活与正常模式同一份�
   assert.match(onboardingStateText("ready"), /从备份恢复/);
   assert.doesNotMatch(onboardingStateText("ready"), /联系客服/, "ready 不再落到兜底文案");
   for (const s of ["device_limit", "needs_device_join", "waiting_founder", "needs_founder_setup", "device_mismatch"]) assert.doesNotMatch(onboardingStateText(s), /登录已失效/, s);
-  const api = readFileSync(join(import.meta.dirname, "../src/api/index.ts"), "utf8");
+  const api = kernelApiSource();
   assert.match(api, /onboardingStateText\(String\(onb\.state \?\? ""\), \{ admin: acc\.role === "admin" \}\)/, "正常模式 account.login 用同一份文案");
 });
 
@@ -106,7 +107,7 @@ test("非账号的控制面错误：按码映射人话，不认识的说“中�
   assert.match(controlPlaneErrorText("admin_required"), /律所管理员/);
   assert.equal(controlPlaneErrorText("client_outdated", { min_version: "2.0.1" }), "客户端版本过旧，请升级到 2.0.1 或以上");
   for (const c of ["no_seat", "rate_limited", "cap_invalid", "cp_unreachable", "device_auth_stale", "admin_required", "device_revoked", "license_expired", "client_outdated", "staff_client_forbidden", "x_y"]) assert.doesNotMatch(controlPlaneErrorText(c), JARGON, c);
-  const api = readFileSync(join(import.meta.dirname, "../src/api/index.ts"), "utf8");
+  const api = kernelApiSource();
   assert.doesNotMatch(api, /`控制面：\$\{/);
   assert.doesNotMatch(api, /throw validation\(`budget_points 超出/);
   assert.doesNotMatch(api, /未配置中软服务（开发形态没有账号登录）/);

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { SEAT_NONE_REASON, SEAT_PENDING_REASON, SEAT_REVOKED_REASON, seatBlockReason } from "../src/account-session.ts";
+import { kernelApiSource } from "./api-source.ts";
 
 test("no_seat → 还没有分到名额，请团队管理员分配（用满时先释放）；第 74 批 QB-5 起不说“登录已失效”", () => {
   const r = seatBlockReason("no_seat");
@@ -25,7 +26,7 @@ test("seat_revoked → 席位被收回；其余（网络、未同步）仍是“
 });
 
 test("估价与发起的阻断原因接上同步结果码（不是只看有没有席位令牌）", () => {
-  const src = readFileSync(new URL("../src/api/index.ts", import.meta.url), "utf8");
+  const src = kernelApiSource();
   // 第 74 批（SR3-P1-1）：另带记下的最低版本（团队工作空间的说法）
   assert.match(src, /seatBlockReason\(deps\.controlPlane\?\.lastSync\?\.steps\?\.seat \?\? null, deps\.controlPlane\?\.clientOutdated\(\) \?\? null\)/);
 });

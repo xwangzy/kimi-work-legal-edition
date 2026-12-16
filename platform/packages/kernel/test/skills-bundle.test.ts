@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { materializeSkillsBundle, skillQualityChecklist } from "../src/skills-bundle.ts";
+import { kernelApiSource } from "./api-source.ts";
 
 const platform = fileURLToPath(new URL("../../../", import.meta.url));
 const dist = join(platform, "content", "skills", "dist");
@@ -100,7 +101,7 @@ test("任务快照记下方法模板的标题、版本与模板包摘要（余�
   assert.deepEqual(skillSnapshot(bundle, "gone"), { skills_sha256: "ab".repeat(32) });
   assert.deepEqual(skillSnapshot({ ok: false, reason: "x" } as any, "contract-review"), {});
   assert.deepEqual(skillSnapshot(undefined, "contract-review"), {});
-  const api = (await import("node:fs")).readFileSync(new URL("../src/api/index.ts", import.meta.url), "utf8");
+  const api = kernelApiSource();
   // 第 29 批：场景卡可指定主交付物（primaryOutput），一并写进快照
   assert.match(api, /\.\.\.\(skill \? \{ skill, \.\.\.skillSnapshot\(deps\.skills, skill, primaryOutput\) \} : \{\}\)/, "runs.start 把快照写进 input_snapshot");
 });

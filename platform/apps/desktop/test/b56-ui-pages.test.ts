@@ -10,6 +10,7 @@ import { agendaGroups, bjToday, countPill, dayMarks, entryTitle, leafParts, mont
 import { auditFilter, auditResultShort, auditSentence, auditTime, auditWho, type AuditRowLike } from "../src/lib/firm-usage.ts";
 import { backupPlan } from "../src/lib/device-status.ts";
 import { supportChecks, supportSummary } from "../src/lib/support-status.ts";
+import { kernelApiSource } from "../../../packages/kernel/test/api-source.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
 // 2026-11-22 是周日；北京时间中午
@@ -203,7 +204,7 @@ test("操作记录页：列是 时间 | 谁 | 做了什么 | 结果；详情给 
   for (const s of ["时间", "谁", "做了什么", "结果", "操作代码", "对象编号", "设备编号", "序号", "取回最新", "导出全部", "重要改动", "全部"]) assert.ok(page.includes(s), s);
   assert.doesNotMatch(page, /auditActorLabel\(r\)|auditTargetLabel\(r\)/, "界面不再显示带编号的执行者 / 对象");
   // 内核：姓名与成员名册同源（displayNameOf），字段向后兼容地扩充
-  const kernel = readFileSync(fileURLToPath(new URL("../../../packages/kernel/src/api/index.ts", import.meta.url)), "utf8");
+  const kernel = kernelApiSource();
   const seg = kernel.slice(kernel.indexOf('"control_plane.audit": async'), kernel.indexOf('"control_plane.audit_export"'));
   assert.match(seg, /displayNameOf\(memberId, null\)/);
   assert.match(seg, /target_kind, target_is_me, target_ordinal/);

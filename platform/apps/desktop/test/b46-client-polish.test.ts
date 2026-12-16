@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { startHintActionLabel, startHintOf, startHintTarget } from "../src/lib/start-block.ts";
 import { GUIDE_STEPS } from "../src/lib/guide-steps.ts";
 import { userCardText } from "../src/lib/user-card.ts";
+import { kernelApiSource } from "../../../packages/kernel/test/api-source.ts";
 
 const SRC = join(import.meta.dirname, "..", "src");
 const src = (p: string) => readFileSync(join(SRC, p), "utf8");
@@ -52,7 +53,7 @@ test("上手进度来自内核 guide.progress（按“我在其中的事项”�
   assert.match(src("components/GuideCoach.tsx"), /api\s*\.guideProgress\(\)/);
   assert.doesNotMatch(src("components/GuideCoach.tsx"), /localStorage/, "本机存储经 App.tsx 的 safeStorage（登记过的文件）");
   assert.doesNotMatch(src("App.tsx"), /主进程与开发桥目前不转发这条广播/, "过时注释已改");
-  const kernel = readFileSync(join(import.meta.dirname, "../../../packages/kernel/src/api/index.ts"), "utf8");
+  const kernel = kernelApiSource();
   // 第 73 批：第 1 步按“我在其中的事项”算（含同事加进来的团队共享事项），另给自己建的数（created_by）
   assert.match(kernel, /"guide\.progress": \(_p, id\) => \{[\s\S]{0,600}JOIN open_matter_members mm ON mm\.matter_id = m\.matter_id AND mm\.user_id = \?[\s\S]{0,400}m\.created_by === id\.userId/);
   // 第 5 步说“左下角是账号、备份与设置”：一并框出设置入口

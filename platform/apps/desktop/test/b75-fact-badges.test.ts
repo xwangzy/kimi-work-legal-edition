@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FACT_BADGE, FACT_SUP_LABEL, factSupOf } from "../src/lib/safe-preview.ts";
 import { previewFactMarks } from "../src/lib/citation-review.ts";
+import { kernelApiSource } from "../../../packages/kernel/test/api-source.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const src = (f: string) => readFileSync(join(root, "src", f), "utf8");
@@ -96,9 +97,8 @@ test("上标样式：无边框、无底色、不浮动；不撑高行距；不�
 });
 
 test("上标不进正式文书：内核导出与 docx 引擎里没有上标文字，也不经过预览 HTML", () => {
-  const files = ["../../packages/docx-engine/src/index.ts", "../../packages/kernel/src/api/index.ts"];
-  for (const f of files) {
-    const s = readFileSync(join(root, f), "utf8");
+  const files: Record<string, string> = { "docx-engine": readFileSync(join(root, "../../packages/docx-engine/src/index.ts"), "utf8"), "kernel api": kernelApiSource() };
+  for (const [f, s] of Object.entries(files)) {
     assert.doesNotMatch(s, /已确认事实”|未确认事实”|kwl-fact-sup|buildPreviewDoc/, f);
   }
 });

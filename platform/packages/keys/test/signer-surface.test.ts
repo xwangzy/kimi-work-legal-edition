@@ -34,7 +34,7 @@ const PRIVATE_PEM_ALLOWED: Record<string, { count: number; why: string }> = {
   "packages/keys/src/device.ts": { count: 2, why: "生成设备密钥（DeviceKeys 字段定义）" },
   "packages/keys/src/signer.ts": { count: 1, why: "签名者实现（只在对象内持有 KeyObject）" },
   "packages/kernel/src/devices.ts": { count: 7, why: "密钥文件读写、暂存的设备恢复、拆出签名者（DeviceContext 不常驻签名私钥）" },
-  "packages/kernel/src/api/index.ts": { count: 8, why: "设备恢复包导出与导入（recovery.*，从密钥文件读取）" },
+  "packages/kernel/src/api/handlers/account.ts": { count: 8, why: "设备恢复包导出与导入（recovery.*，从密钥文件读取）" },
   "packages/kernel/src/services/recovery-package.ts": { count: 1, why: "整机恢复包（第 14 批）：从密钥文件读出设备私钥封入恢复码包裹的恢复包（只核对私钥存在）" },
   "packages/firm-trust/src/request-auth.ts": { count: 2, why: "测试与工具的私钥 PEM 入口（内核传签名者）" },
 };
@@ -45,7 +45,7 @@ const RAW_ED25519_ALLOWED: Record<string, string> = {
   "packages/firm-trust/src/envelope.ts": "控制面签名信封（控制面密钥，非设备密钥）",
   "packages/seat-token/src/index.ts": "席位令牌（控制面席位密钥）",
   "packages/kernel/src/control-plane/client.ts": "开通证明（律所根私钥，根保持 Ed25519，偏离 D-69）",
-  "services/control-plane/src/server.ts": "开通证明核验（律所根公钥）",
+  "services/control-plane/src/routes/device.ts": "开通证明核验（律所根公钥）",
   "apps/desktop/electron/update-verify.cjs": "发布清单签名（发布密钥）",
   "apps/desktop/electron/release-config.cjs": "签名的云端地址配置（发布方离线 Ed25519 密钥，keyTable 只收 Ed25519 公钥；偏离 D-213）",
 };

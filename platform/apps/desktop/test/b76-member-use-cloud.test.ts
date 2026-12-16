@@ -6,9 +6,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { controlPlaneSource } from "../../../services/control-plane/test/cp-source.ts";
 
 test("N-U11 跨两端：云端成员列表给出 in_use_30d 与 last_used_on", () => {
-  const cp = readFileSync(fileURLToPath(new URL("../../../services/control-plane/src/server.ts", import.meta.url)), "utf8");
+  const cp = controlPlaneSource();
   assert.match(cp, /return \{ in_use_30d: daysIn\(days, T - 29, T\) > 0, last_used_on: last === null \? null : dayStr\(last\) \};/);
   assert.match(cp, /\.\.\.firmMemberUse\(x\),/);
 });

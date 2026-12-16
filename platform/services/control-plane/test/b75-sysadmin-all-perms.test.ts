@@ -13,9 +13,10 @@ import { OPS_PERMISSIONS } from "@zr-legal/ops-auth";
 import { createControlPlane, devControlPlaneKeys, type ControlPlane, type CpOpsAccessRecord } from "../src/index.ts";
 import { ALL_PERMISSIONS, CP_EXTRA_PERMISSIONS, permsOf, ROLE_TABLE, rolesProblem, rolesView, sodOverride } from "../src/rbac.ts";
 import { call, devStaffOf, STAFF_PW, staffEmail, staffToken } from "./staff-fixture.ts";
+import { controlPlaneSource } from "./cp-source.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const serverSrc = readFileSync(join(root, "services/control-plane/src/server.ts"), "utf8");
+const serverSrc = controlPlaneSource();
 /** 修复前系统管理员缺的 8 个控制面写权限。 */
 const WAS_MISSING = ["tenant.manage", "tenant.terminate", "quota.manage", "quota.cap", "account.manage", "account.support", "device.revoke", "activation.issue"];
 

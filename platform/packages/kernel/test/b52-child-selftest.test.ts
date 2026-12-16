@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { LAWDB_FIXTURE, makeKernel } from "./helpers.ts";
 import { parseSelftestFailure, runChildSelftest, selftestPdf, PARSE_SELFTEST_TEXT } from "../src/services/child-selftest.ts";
 import { kapStartFailure } from "../src/executor/kap-agent-client.ts";
+import { kernelApiSource } from "./api-source.ts";
 
 const CODE = /^[a-z][a-z0-9_]{0,39}$/;
 const BAD_NODE = join(tmpdir(), "kwl-no-such-dir", process.platform === "win32" ? "node.exe" : "node");
@@ -114,7 +115,7 @@ test("只经主进程专用消息调用：electron-entry 处理 kernel.child_sel
   const src = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
   const entry = src("../src/electron-entry.ts");
   assert.match(entry, /type === "kernel\.child_selftest"[\s\S]{0,600}kernelRef\.childSelftest\(\)/);
-  assert.doesNotMatch(src("../src/api/index.ts"), /child_selftest|childSelftest/);
+  assert.doesNotMatch(kernelApiSource(), /child_selftest|childSelftest/);
   const main = src("../../../apps/desktop/electron/main.cjs");
   const at = (s: string) => main.indexOf(s);
   assert.ok(at('result.checks.runtime_digests = ') > 0 && at('type: "kernel.child_selftest"') > at('result.checks.runtime_digests = '), "摘要核验（runtime_verified 已发）之后再拉起子进程");

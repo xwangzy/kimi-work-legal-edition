@@ -26,9 +26,10 @@ import {
   type OnboardProgress,
 } from "../src/lib/onboarding.ts";
 import { guideSeenKey } from "../src/lib/guide-steps.ts";
+import { kernelApiSource } from "../../../packages/kernel/test/api-source.ts";
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/${p}`, import.meta.url)), "utf8");
-const kernel = () => readFileSync(fileURLToPath(new URL("../../../packages/kernel/src/api/index.ts", import.meta.url)), "utf8");
+const kernel = () => kernelApiSource();
 
 const P = (o: Partial<OnboardProgress> = {}): OnboardProgress => ({ own_matters: 0, materials: 0, runs: 0, deliverables: 0, method_runs: 0, delivered: 0, latest_matter_id: null, latest_run: null, ...o });
 const L = (o: Partial<LocalOnboarding> = {}): LocalOnboarding => ({ tourSeen: false, minimized: false, reopened: false, ...o });
