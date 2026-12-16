@@ -165,6 +165,13 @@ test("代理词的提交期限、强制执行的履行期最后一日也列；�
   assert.equal(unregisteredDates(runs, () => ({ deadlines: [], served: [], standing: [{ rule_kind: "enforcement_application", start: "2026-05-01" }] }), "2026-11-01").length, 1);
 });
 
+test("离职日期：劳动仲裁一年时效从这天起算，列出来；已经收到对方申请书的不列", () => {
+  const run = (title: string, args: Record<string, unknown>) => ({ matter_id: "m1", matter_title: "甲诉乙", title, args });
+  const none = () => ({ deadlines: [], served: [] });
+  assert.deepEqual(unregisteredDates([run("劳动仲裁申请书", { left_on: "2026-03-31", hired_on: "2021-03-01" })], none, "2026-11-01").map((x) => [x.date, x.kind, x.rule_kind]), [["2026-03-31", "standing", "labor_arbitration_limitation"]]);
+  assert.deepEqual(unregisteredDates([run("劳动仲裁答辩", { left_on: "2026-03-31", received_on: "2026-10-20" })], none, "2026-11-01").map((x) => x.kind), ["served"]);
+});
+
 test("开始面板的每个日期字段都归了类：是期限（或引出期限）的会提示登记，不是的写明不是", () => {
   const src = readFileSync(new URL("../../../apps/desktop/src/lib/scenarios.ts", import.meta.url), "utf8");
   const keys = [...new Set([...src.matchAll(/key: "([a-z_]+)"[^}]*kind: "date"/g)].map((m) => m[1]!))];

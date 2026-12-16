@@ -31,10 +31,21 @@ test("成果改了文件名：标题认得出用标题；只剩一份认不出�
   assert.equal(typedName(assignDocTypes([bare[0]!, { filename: "民事答辩状.docx", kind: "docx" as const, title: "" }], "民事答辩状（草稿）.docx")[0]!), "甲案-终稿.docx");
 });
 
+test("案名里的“合同纠纷”不算文书名：标题、任务登记的主交付物照样认", () => {
+  const f = "甲公司买卖合同纠纷案_终稿.docx";
+  assert.equal(typedName(assignDocTypes([{ filename: f, kind: "docx" as const, title: "民事答辩状" }], null)[0]!), `${f} 民事答辩状`);
+  assert.equal(typedName(assignDocTypes([{ filename: f, kind: "docx" as const, title: "" }], "民事答辩状（草稿）.docx")[0]!), `${f} 民事答辩状`);
+  // 真是合同稿的，不因为任务登记了审查意见就改认
+  assert.equal(typedName(assignDocTypes([{ filename: "增资协议（修订稿）.docx", kind: "docx" as const, title: "增资协议" }], "合同审查意见书.docx")[0]!), "增资协议（修订稿）.docx");
+});
+
 test("客户把起诉状存成“扫描件1”：按开头几行的标题认；文件名写明的不改", () => {
   assert.equal(typedName(typedMaterial({ filename: "扫描件1.pdf", content: "民事起诉状\n原告：甲公司\n" })), "扫描件1.pdf 民事起诉状");
   assert.equal(typedName(typedMaterial({ filename: "证据1.pdf", content: "甲公司与乙公司往来\n" })), "证据1.pdf");
-  assert.equal(typedName(typedMaterial({ filename: "我方说明.docx", content: "民事起诉状\n" })), "我方说明.docx");
+  assert.equal(typedName(typedMaterial({ filename: "02-证据清单.docx", content: "民事起诉状\n" })), "02-证据清单.docx");
+  // 泛词与案名不算写明
+  assert.equal(typedName(typedMaterial({ filename: "买卖合同纠纷-扫描件.pdf", content: "民事起诉状\n" })), "买卖合同纠纷-扫描件.pdf 民事起诉状");
+  assert.equal(typedName(typedMaterial({ filename: "设备买卖合同.docx", content: "设备买卖合同\n甲方：" })), "设备买卖合同.docx");
 });
 
 test("反向对照：同一段文字，文件名叫“民事答辩状”和叫“甲案-终稿”，查出的问题一样", () => {
@@ -50,4 +61,6 @@ test("反向对照：同一段文字，文件名叫“民事答辩状”和叫�
 test("守卫：确定性核对里认文书类型不再直接用 filename", () => {
   for (const f of ["cross-exam-check", "filing-form-check", "review-opinion-check", "unseen-claim-check", "own-record-check", "outline-basis-check"])
     assert.doesNotMatch(readFileSync(new URL(`../src/services/${f}.ts`, import.meta.url), "utf8"), /\.test\(\w+\.filename\)/, f);
+  // 签发页、对外导出按 docNameOf 认；只有不是 Word 的才直接看文件名
+  for (const f of ["signoff", "external-export"]) assert.equal((readFileSync(new URL(`../src/services/${f}.ts`, import.meta.url), "utf8").match(/docTypeOf\(art\.filename\)/g) ?? []).length, f === "signoff" ? 1 : 0, f);
 });

@@ -164,6 +164,13 @@ test("任务里填过、没登记的日期：期限页与首页都提示，登�
   assert.equal((await home()).length, 0, "只能看的人在首页不催");
   k.kernel.db.run(`UPDATE matter_members SET matter_role = 'owner' WHERE matter_id = ? AND user_id = ?`, [mid, k.kernel.identity.userId]);
 
+  // 旧送达日再多，也不把临近的开庭挤掉；早过了一年的离职日不在首页提
+  for (let i = 0; i < 35; i++) run(other, `hint-old-${i}`, { received_on: plus(-200 - i) });
+  run(mid, "hint-c", { hearing_on: plus(1) });
+  run(mid, "hint-d", { left_on: plus(-300) });
+  run(mid, "hint-e", { left_on: plus(-500) });
+  const dates = (await k.inv("work.inbox", {})).items.filter((x: any) => x.kind === "date" && [mid, other].includes(x.matter_id));
+  assert.deepEqual(dates.map((x: any) => x.date), [plus(1), plus(9), plus(20), plus(-300)], JSON.stringify(dates.map((x: any) => [x.text, x.date, x.due])));
   assert.equal((await k.inv("matters.stageHint", { matter_id: mid })).hint, null);
   await importText(k.inv, mid, "庭审笔录.txt", "某某区人民法院 庭审笔录\n案号（2026）某民初9号");
   const h = (await k.inv("matters.stageHint", { matter_id: mid })).hint;

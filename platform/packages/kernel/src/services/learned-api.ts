@@ -7,6 +7,7 @@ import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
 import { artOf, load, versionDiff, type ArtRow, type EditPair, type PageDeps } from "./doc-page.ts";
 import { docTypeOf } from "./delivery-checks.ts";
+import { docNameOf } from "./doc-type.ts";
 import { assertGeneral, baseMoved, BASIS_TEXT, blocksWith, cleanScope, fromMatter, harvest, keepStyle, learnedOf, learnedPromptBlock, listLearned, matchesRule, METHOD_LIMITS, noteUses, saveMethod, savePoint, selectFor, setStatus, usedIn, type HarvestResult, type LearnedDeps, type LearnedItem, type MethodBody, type PickedItem, type RunContext } from "./learned.ts";
 import { assertFirmLibrary, decideEntry, firmApprover, entriesOf, libraryMethods, libraryPointsFor, libraryView, myLibraries, submitToLibrary } from "./library.ts";
 import { activeInstructions } from "./matter-record.ts";
@@ -434,7 +435,7 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
         // 只学改助手写的稿子：没有任务来源的（外部回稿、律师自己的原件）不学
         if (!a || !a.run_id) return { learned: [], candidates: [], paused: [] };
         const m = deps.db.get<{ stance: string | null }>(`SELECT stance FROM matters WHERE matter_id = ?`, [a.matter_id]);
-        return harvest(deps, id.userId, { artifact_version_id: artId, matter_id: a.matter_id, filename: a.filename, stance: m?.stance ?? null }, pairs);
+        return harvest(deps, id.userId, { artifact_version_id: artId, matter_id: a.matter_id, filename: docNameOf(deps.db, a, []), stance: m?.stance ?? null }, pairs);
       },
     },
   };

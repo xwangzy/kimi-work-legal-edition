@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { DomainError } from "@zr-legal/domain";
 import { projectDocx } from "@zr-legal/docx-engine";
 import { blockKeysOf, blockRefs, concurrentVersions, lineageVersions, listRequests, originalBytes, originOfAuthor, authorsOf, parseManifest, pendingChanges, sectionsOf, artOf, draftOf, type ArtRow, type PageDeps, type RequestView } from "./doc-page.ts";
+import { docNameOf } from "./doc-type.ts";
 import { docTypeOf, inScope, limitationWarning, LITIGATION_DOCS, ourRolesOf, runDeliveryChecks, scopeQuantitiesOf, sentencesOf, type CheckBlock, type CheckFinding, type DocType } from "./delivery-checks.ts";
 import { CHOICE_LABEL, listIssues, type IssueView } from "./matter-record.ts";
 import { ownRecordsOfIssues, PLACEHOLDER_RE, procDef } from "./issues.ts";
@@ -133,8 +134,10 @@ function marksOf(deps: PageDeps, art: ArtRow, kind: "check.mark" | "signoff.conf
   return out;
 }
 
+const typeOfDoc = (deps: SignoffDeps, art: ArtRow, doc: Doc): DocType => docTypeOf(docNameOf(deps.db, art, doc.blocks.map((b) => b.text)));
+
 export function findingsOf(deps: SignoffDeps, art: ArtRow, doc: Doc = docOf(deps, art)): { findings: CheckFinding[]; issues: IssueView[]; docType: DocType; refsKnown: boolean } {
-  const docType = docTypeOf(art.filename);
+  const docType = typeOfDoc(deps, art, doc);
   const issues = listIssues(deps, art.matter_id);
   const refsKnown = blockRefs(deps, art.matter_id, art.artifact_version_id) !== null;
   return { findings: runDeliveryChecks({ docType, blocks: doc.blocks, issues, refsKnown, ourRoles: ourRolesOf(deps.matterFacts(art.matter_id).stance) }), issues, docType, refsKnown };
@@ -147,10 +150,10 @@ export const changeBrief = (c: { before: string; after: string }): string => (c.
 const plural = (b: Blocker["items"], n = 200): Blocker["items"] => b.slice(0, n);
 
 export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): SignoffView {
-  const docType = docTypeOf(art.filename);
+  const doc = isDocx(art) ? docOf(deps, art) : null;
+  const docType = doc ? typeOfDoc(deps, art, doc) : docTypeOf(art.filename);
   const base = { applies: isDocx(art), doc_type: docType, litigation: LITIGATION_DOCS.has(docType), artifact_version_id: art.artifact_version_id, sha256: art.sha256 };
-  if (!isDocx(art)) return { ...base, refs_known: false, checked: [], confirm: [], blockers: [], unseen: [], other_open_requests: 0, unchecked_amounts: [], compared: null };
-  const doc = docOf(deps, art);
+  if (!doc) return { ...base, refs_known: false, checked: [], confirm: [], blockers: [], unseen: [], other_open_requests: 0, unchecked_amounts: [], compared: null };
   const { findings, issues, refsKnown } = findingsOf(deps, art, doc);
   deps.onFindings?.(art, findings);
   const marks = marksOf(deps, art, "check.mark");

@@ -183,7 +183,7 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
         seen.set(mid, now);
         return now;
       };
-      return { items: unregisteredDates(runsWithDates(deps.db, mids), registered, d.today()).slice(0, 30) };
+      return { items: unregisteredDates(runsWithDates(deps.db, mids), registered, d.today()) };
     },
     /** 材料显示案子已经走得比登记的阶段靠后：提示一句，改不改由律师点。 */
     "matters.stageHint": (p, id) => {
@@ -352,11 +352,26 @@ export function createBoardApi(d: BoardApiDeps): Record<string, Handler> {
         if (ask && ask.to === id.userId) items.push({ kind: "issues", ...at, from: d.nameOf(ask.by, id.tenantId) ?? "同事", text: ask.note, open: listIssues(deps, mid).filter((i) => i.type === "opponent" && i.choice === "undecided").length, due: null, sort: 0 });
       }
       // 任务里填过、期限总表里没有的日期（只有能改这件事项的人看得到，看得到也只是提示）
-      for (const h of (api["dates.unregistered"]!({}, id) as { items: DateHint[] }).items)
-        // 送达日是很久以前的不再在首页提（多半早已答辩、上诉过），事项页里仍列着
-        if ((h.kind !== "served" || h.date >= new Date(Date.parse(`${today}T00:00:00Z`) - 45 * 86_400_000).toISOString().slice(0, 10)) && members(deps, h.matter_id).some((m) => m.user_id === id.userId && WRITE_ROLES.has(m.matter_role)))
-          items.push({ kind: "date", matter_id: h.matter_id, matter_title: h.matter_title, key: h.key, text: h.name, date: h.date, due: h.kind === "stated" ? h.date : null, overdue: false, sort: 1 });
-      items.sort((a, b) => Number(a.sort) - Number(b.sort) || String(a.due ?? "").localeCompare(String(b.due ?? "")));
+      // 先筛再列，不截断：截断过的清单会把临近的开庭挤掉，还会让“另有几项没登记”算少（V55 三项复评）
+      const writable = new Map<string, boolean>();
+      const canWrite = (mid: string): boolean => {
+        const was = writable.get(mid);
+        if (was !== undefined) return was;
+        const now = members(deps, mid).some((m) => m.user_id === id.userId && WRITE_ROLES.has(m.matter_role));
+        writable.set(mid, now);
+        return now;
+      };
+      const longAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 45 * 86_400_000).toISOString().slice(0, 10);
+      for (const h of (api["dates.unregistered"]!({}, id) as { items: DateHint[] }).items) {
+        // 送达日是很久以前的不再在首页提（多半早已答辩、上诉过）；起算日算出来已经届满的登记了也没用。两种在事项页里仍列着
+        if (h.kind === "served" && h.date < longAgo) continue;
+        const ends = h.kind === "standing" && h.rule_kind ? computeStanding(h.rule_kind, h.date).due : null;
+        if (ends !== null && ends < today) continue;
+        if (canWrite(h.matter_id)) items.push({ kind: "date", matter_id: h.matter_id, matter_title: h.matter_title, key: h.key, text: h.name, date: h.date, due: h.kind === "stated" ? h.date : ends, overdue: false, sort: 1 });
+      }
+      // 没有日子的送达提示排在有日子的后面
+      const when = (x: Record<string, any>): string => String(x.due ?? (x.kind === "date" ? "9999" : ""));
+      items.sort((a, b) => Number(a.sort) - Number(b.sort) || when(a).localeCompare(when(b)));
       return { today, items: items.map(({ sort: _s, ...x }) => x) };
     },
   };

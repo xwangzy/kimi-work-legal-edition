@@ -8,6 +8,7 @@
 import { createXlsx, type SheetSpec } from "@zr-legal/docx-engine";
 import { DomainError } from "@zr-legal/domain";
 import type { KernelDb } from "../db.ts";
+import { nameTells } from "./doc-type.ts";
 import { docTypeOf, LITIGATION_DOCS, type CheckFinding } from "./delivery-checks.ts";
 import type { RunLedger } from "./run-ledger.ts";
 import { localRunSql } from "./run-ownership.ts";
@@ -136,7 +137,7 @@ export function taskMetrics(d: MetricsDeps, who: { tenantId: string; userId: str
     if (own.length > 0 && fresh.length === 0) continue;
     const lineages = new Set(fresh.map(lineageKey));
     const main = fresh.find((a) => LITIGATION_DOCS.has(docTypeOf(a.filename))) ?? fresh[0];
-    tasks.push({ run, arts: all.filter((a) => lineages.has(lineageKey(a))), lineages, litigation: main ? LITIGATION_DOCS.has(docTypeOf(main.filename)) : LITIGATION_SKILLS.has(run.skill ?? "") });
+    tasks.push({ run, arts: all.filter((a) => lineages.has(lineageKey(a))), lineages, litigation: main && nameTells(main.filename) ? LITIGATION_DOCS.has(docTypeOf(main.filename)) : LITIGATION_SKILLS.has(run.skill ?? "") });
   }
   const endOf = (t: (typeof tasks)[number]): { exported: string | null; signed: string | null } => {
     const ids = t.arts.map((a) => a.artifact_version_id);

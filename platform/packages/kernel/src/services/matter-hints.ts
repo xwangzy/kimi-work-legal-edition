@@ -20,9 +20,10 @@ export const DATE_ARGS: Readonly<Record<string, { name: string; kind: DateKind; 
   received_on: { name: "收到诉状、申请书的日期", kind: "served" },
   deadline: { name: "提交期限", kind: "stated" },
   due_on: { name: "履行期最后一日（申请执行期间从这天起算）", kind: "standing", rule_kind: "enforcement_application" },
+  left_on: { name: "离职日期（劳动仲裁一年时效从这天起算）", kind: "standing", rule_kind: "labor_arbitration_limitation" },
 };
 /** 开始面板里的日期，但不是期限、也不引出期限。新增日期字段时两边必须选一边（有用例比对）。 */
-export const NOT_DEADLINE_ARGS: ReadonlySet<string> = new Set(["hired_on", "left_on", "as_of", "effective_on", "meeting_on", "closing_date"]);
+export const NOT_DEADLINE_ARGS: ReadonlySet<string> = new Set(["hired_on", "as_of", "effective_on", "meeting_on", "closing_date"]);
 
 export interface DateHint {
   /** 稳定编号：同一事项同一名称同一天只有一条（律师点过“不用”的按它记）。 */
@@ -59,6 +60,8 @@ export function unregisteredDates(
     for (const [arg, spec] of Object.entries(DATE_ARGS)) {
       const date = String(r.args[arg] ?? "").trim();
       if (!DATE.test(date)) continue;
+      // 已经收到对方的仲裁申请书：时效已经因申请中断，不再提离职日
+      if (arg === "left_on" && DATE.test(String(r.args.received_on ?? "").trim())) continue;
       if (spec.kind === "stated" && date < today) continue;
       const reg = registered(r.matter_id);
       // 同一天已有一项同类的算登记过；举证期限改过日子的照样提醒，律师自己看哪个对

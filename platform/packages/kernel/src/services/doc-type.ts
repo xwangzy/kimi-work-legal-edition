@@ -1,12 +1,24 @@
 /**
  * 一份文书是什么类型（V55 可维护性复评 D-460）：确定性核对原先只按文件名认，律师或 AI 把“民事答辩状”存成“锐川案_终稿”，
- * 整组规则就不查了。现在三处来源依次取：文件名里写明的 → 文书自己的标题 → 这次任务登记的主交付物（方法声明的那一份）。
+ * 整组规则就不查了。现在三处来源依次取：文件名里写明的文书名 → 文书自己的标题 → 这次任务登记的主交付物（方法声明的那一份）。
+ * “合同”“协议”“通知”这类泛词不算写明：案名里几乎都有（“锐川买卖合同纠纷案_终稿”），标题写着文书名的以标题为准。
  * 核对规则一律用 typedName(doc)，不直接看 filename；给律师看的、作标识用的仍是 filename。
  */
+import type { KernelDb } from "../db.ts";
+import { LIVE_ARTIFACT } from "./attempt-supersede.ts";
 
 /** 能认出类型的文书名（对外文书、内部文书、附件）。 */
 const DOC_WORD =
   /答辩(?:状|书|意见)|起诉状|反诉状|上诉状|申请书|异议书|代理词|质证意见|律师函|催告函|告知函|意见书|审查意见|备忘录|证据(?:目录|清单)|核对清单|核对表|待办清单|明细|测算|对照表|台账|纪要|汇报|报告|提纲|说明|决议|通知|协议|合同|承诺书|复核意见|摘要|应对方案|风险评估|审阅表|清单/;
+
+/** 写在文件名里就能定下类型的文书名；其余（合同、协议、通知、说明……）只是泛词。 */
+const SURE =
+  /答辩(?:状|书|意见)|起诉状|反诉状|上诉状|申请书|异议书|代理(?:词|意见)|质证意见|律师函|催告函|告知函|意见书|审查意见|备忘录|证据(?:目录|清单)|核对(?:清单|表)|待办清单|对照表|承诺书|复核意见|应对方案|风险评估/;
+/** 去掉案名里的“买卖合同纠纷”“合作协议一案”。 */
+const caseless = (f: string): string => f.replace(/(?:合同|协议)[^_\-\s，。]{0,6}?(?:纠纷|争议|之诉|一案)/g, "");
+/** 文件名自己写明了是什么文书。 */
+export const nameTells = (filename: string): boolean => SURE.test(caseless(filename));
+const nameHints = (filename: string): boolean => DOC_WORD.test(caseless(filename));
 
 export interface TypedDoc {
   filename: string;
@@ -27,10 +39,11 @@ export function typeFromTitle(title: string | null | undefined): string | null {
 
 /** 材料的类型名：文件名 + 开头几行里的标题（客户常把起诉状存成“扫描件1”）。 */
 export function typedMaterial<T extends { filename: string; content: string }>(m: T): T & TypedDoc {
-  if (DOC_WORD.test(m.filename)) return m;
+  if (nameTells(m.filename)) return m;
   for (const line of m.content.slice(0, 400).split("\n").slice(0, 6)) {
     const t = typeFromTitle(line);
-    if (t) return { ...m, docType: t };
+    // 文件名有泛词的（“设备买卖合同”），只有标题写明是另一种文书才改认
+    if (t && (SURE.test(t) || !nameHints(m.filename))) return { ...m, docType: t };
   }
   return m;
 }
@@ -38,17 +51,42 @@ export function typedMaterial<T extends { filename: string; content: string }>(m
 /** 给本次任务的成果补上类型：标题认得出的用标题；只剩一份 Word 认不出、任务又登记了主交付物的，就是那一份。 */
 export function assignDocTypes<T extends { filename: string; kind: "docx" | "xlsx"; title?: string }>(docs: readonly T[], primary: string | null): (T & TypedDoc)[] {
   const named = docs.map((d): T & TypedDoc => {
-    if (DOC_WORD.test(d.filename)) return d;
+    if (nameTells(d.filename)) return d;
     const t = typeFromTitle(d.title);
-    return t ? { ...d, docType: t } : d;
+    return t && (SURE.test(t) || !nameHints(d.filename)) ? { ...d, docType: t } : d;
   });
   const kind = primary && /\.docx/i.test(primary) ? "docx" : primary && /\.xlsx/i.test(primary) ? "xlsx" : null;
   if (!primary || !kind) return named;
   const type = plainOutput(primary);
-  const unknown = named.filter((d) => d.kind === kind && !d.docType && !DOC_WORD.test(d.filename));
+  const unknown = named.filter((d) => d.kind === kind && !d.docType && !nameHints(d.filename));
   const has = named.some((d) => d.kind === kind && typedName(d).includes(type));
   return unknown.length === 1 && !has ? named.map((d) => (d === unknown[0] ? { ...d, docType: type } : d)) : named;
 }
 
 /** 认类型用的名字：文件名后面接上补认的类型。 */
 export const typedName = (d: TypedDoc): string => (d.docType ? `${d.filename} ${d.docType}` : d.filename);
+
+/** 任务登记的主交付物（方法声明的那一份）；读不出的返回 null。 */
+export function primaryOfRun(db: KernelDb, runId: string | null): string | null {
+  if (!runId) return null;
+  try {
+    const p = (JSON.parse(db.get<{ s: string | null }>(`SELECT input_snapshot AS s FROM runs WHERE run_id = ?`, [runId])?.s ?? "{}") as { skill_primary_output?: unknown }).skill_primary_output;
+    return typeof p === "string" ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 一份 Word 成果按什么文书查（签发页、对外导出、学习的适用范围）：文件名写明的用文件名，否则看正文开头的标题，再看任务登记的主交付物。
+ * 返回可以交给 docTypeOf 的名字。
+ */
+export function docNameOf(db: KernelDb, art: { filename: string; run_id: string | null; matter_id: string }, heads: readonly string[]): string {
+  if (nameTells(art.filename)) return art.filename;
+  const title = heads.filter((t) => t.trim()).slice(0, 3).find((t) => typeFromTitle(t)) ?? "";
+  const others = art.run_id
+    ? db.all<{ f: string }>(`SELECT DISTINCT filename AS f FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND filename <> ? AND LOWER(filename) LIKE '%.docx' AND ${LIVE_ARTIFACT}`, [art.run_id, art.matter_id, art.filename]).map((x) => ({ filename: x.f, kind: "docx" as const }))
+    : [];
+  const me = assignDocTypes([{ filename: art.filename, kind: "docx" as const, title }, ...others], primaryOfRun(db, art.run_id))[0]!;
+  return me.docType ? `${me.docType}.docx` : art.filename;
+}

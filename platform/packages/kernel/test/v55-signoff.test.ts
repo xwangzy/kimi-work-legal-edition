@@ -4,7 +4,7 @@
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { projectDocx, readAigc } from "@zr-legal/docx-engine";
+import { createDocx, projectDocx, readAigc } from "@zr-legal/docx-engine";
 import { importText, liveTaskIdentity, makeKernel, type TestKernel } from "./helpers.ts";
 import { mintTaskToken } from "../src/identity.ts";
 import { answerDocx, newMatter, putArtifact, until } from "./v55-helpers.ts";
@@ -438,6 +438,23 @@ test("写出来的一段与原有的一段讲同一件事：两段一起点上�
   }
   assert.match(sent[0]!, /【律师已定的回应】\n第 1 项“[^”]+”：[^\n]*理由：按败诉方负担处理/);
   assert.match(sent[0]!, /这条是系统复核提出的，不是律师写的/);
+});
+
+test("改了文件名的答辩状：签发页、对外导出查出来的与原名一样", async () => {
+  const mid = await newMatter(k, { client_name: "青禾设备有限公司", counterparty: "云岚贸易有限公司" });
+  await k.inv("issues.set", { matter_id: mid, type: "opponent", text: "被告尚欠原告货款800000元" });
+  const bytes = createDocx("民事答辩状", [{ heading: "", paragraphs: ["答辩人（原告）：青禾设备有限公司", "被答辩人：云岚贸易有限公司"] }, { heading: "一、关于欠款", paragraphs: ["被告承认尚欠原告货款800000元。"] }]);
+  const look = async (filename: string) => {
+    const a = putArtifact(k, mid, bytes, { tenant: k.kernel.identity.tenantId, user: k.kernel.identity.userId, filename, lineage: filename });
+    const s = await k.inv("signoff.view", { artifact_version_id: a });
+    const x = await k.inv("external.view", { artifact_version_id: a });
+    return [s.doc_type, s.litigation, s.blockers.map((b: any) => `${b.code}${b.count}`), s.confirm.length, x.checks.map((c: any) => `${c.key}=${c.state}`)];
+  };
+  const named = await look("民事答辩状.docx");
+  assert.equal(named[0], "answer");
+  assert.ok((named[2] as string[]).length > 0);
+  assert.deepEqual(await look("青禾案_终稿.docx"), named);
+  assert.deepEqual(await look("青禾买卖合同纠纷案_终稿.docx"), named);
 });
 
 test("对方文书移除之后：签发页不再算它的段落，不留一个没地方处理的拦截", async () => {

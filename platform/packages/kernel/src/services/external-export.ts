@@ -8,6 +8,7 @@
 import { DomainError } from "@zr-legal/domain";
 import { projectDocx, readZipEntries, redlineBetween, sanitizeDocx, unescapeXml } from "@zr-legal/docx-engine";
 import { artOf, draftOf, lineageVersions, listRequests, listSuggestions, load, originOfAuthor, authorsOf, pendingChanges, type ArtRow, type ChangeOrigin } from "./doc-page.ts";
+import { docNameOf } from "./doc-type.ts";
 import { docTypeOf, exportChecks, externalFilename, LITIGATION_DOCS, type DocType, type ExportCheck } from "./delivery-checks.ts";
 import { listRecords, writeRecord } from "./work-records.ts";
 import { docOf, placeholderCount, type SignoffDeps } from "./signoff.ts";
@@ -70,8 +71,8 @@ const passable = (c: ExportCheck, note: string | null): boolean => c.key === "pa
 
 export function exportView(deps: ExportDeps, art: ArtRow, userId: string, partiesNote: string | null = null): ExportView {
   if (!/\.docx$/i.test(art.filename)) throw new DomainError("unsupported_file", "对外版只支持 Word 文书；表格请导出内部版", 422);
-  const docType = docTypeOf(art.filename);
   const doc = docOf(deps, art);
+  const docType = docTypeOf(docNameOf(deps.db, art, doc.projection.blocks.map((b) => b.text)));
   const authors = authorsOf(art, null);
   const pending: Record<ChangeOrigin, number> = { self: 0, member: 0, ai: 0, external: 0 };
   for (const c of pendingChanges({ art, draft: null, bytes: doc.bytes, projection: doc.projection, keys: doc.keys }, userId)) pending[originOfAuthor(c.change.author, authors, userId)]++;
