@@ -917,7 +917,7 @@ function AutoEnrollConfirm({ hold, onBack, onResult }: { hold: SmsHold; onBack: 
         <>
           {hold.code && (
             <>
-              <p className="muted">核对码</p>
+              <p className="muted">登录确认码</p>
               <p className="activate-checkcode">{hold.code}</p>
             </>
           )}

@@ -2775,7 +2775,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
   const liveNewDeviceRequests = (a: AccountRecord) => (a.new_device_requests ?? []).filter((x) => now() - Date.parse(x.at) < AUTO_ENROLL_FRESH_MS);
   /**
    * V55 恢复第 8 项：本人打开了“新电脑先在已登录的电脑上确认”——没确认过的设备密钥一律不签证书。按公钥摘要认，换一副密钥就是另一次请求；
-   * 两边各显示同一个 6 位核对码，免得点错别人的请求。短信验证码不能绕过（要防的正是密码、号码落到别人手里）；
+   * 两边各显示同一个 6 位登录确认码，免得点错别人的请求。短信验证码不能绕过（要防的正是密码、号码落到别人手里）；
    * 电脑都不在了的，由客服核验身份后关掉这个开关。
    */
   const newDeviceGate = (a: AccountRecord, deviceId: string, signPub: string, platform: string | null, net: string): void => {
@@ -2792,7 +2792,7 @@ export function createControlPlane(o: ControlPlaneOptions): ControlPlane {
       persistNow();
     }
     if (r.state === "denied") throw new CpError(403, "device_enroll_hold", "这次登录在已登录的电脑上被点了“不是我”，没有放行。如果是点错了，请返回重新登录", { reason: "denied_on_device", sms_available: false, phone_masked: null });
-    throw new CpError(403, "device_enroll_hold", "这个账号打开了“新电脑先确认”：请在已登录的那台电脑上打开“设置 → 账号”，核对下面的核对码后点“是我”，再回到这里继续", { reason: "confirm_on_device", sms_available: false, phone_masked: null, confirm_code: r.code });
+    throw new CpError(403, "device_enroll_hold", "这个账号打开了“新电脑先确认”：请在已登录的那台电脑上打开“设置 → 账号”，核对下面的登录确认码后点“是我”，再回到这里继续", { reason: "confirm_on_device", sms_available: false, phone_masked: null, confirm_code: r.code });
   };
   const accountDevices = (a: AccountRecord): DeviceRecord[] => [...(tenants.get(a.tid)?.devices.values() ?? [])].filter((d) => d.cert.memberId === uidOfAccount(a));
   const liveSessionsOf = (aid: string) => [...sessions.values()].filter((x) => x.aid === aid && sessionLive(x, now()));

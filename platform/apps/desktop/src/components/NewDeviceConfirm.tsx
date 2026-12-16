@@ -30,7 +30,7 @@ export function NewDeviceConfirm({ onChanged }: { onChanged: () => void }) {
     }
   };
   return (
-    <SettingRow label="新电脑登录" hint="打开后，你的账号在没用过的电脑上登录，要在这里点“是我”才进得去。">
+    <SettingRow label="新电脑登录" hint="打开后，你的账号在没用过的电脑上登录，要在这里核对登录确认码、点“是我”才进得去。">
       <div className="notify-switch">
         <span className="notify-switch-text">
           <b>先在已登录的电脑上确认</b>
@@ -43,7 +43,7 @@ export function NewDeviceConfirm({ onChanged }: { onChanged: () => void }) {
             {d.name ?? platformLabel(d.platform)} · {fmtTime(d.requested_at)} 想登录
             {d.code && (
               <>
-                ，核对码 <b>{d.code}</b>
+                ，登录确认码 <b>{d.code}</b>
               </>
             )}
           </span>

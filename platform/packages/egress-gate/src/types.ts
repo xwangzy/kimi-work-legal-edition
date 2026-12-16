@@ -46,6 +46,11 @@ export interface MatterEgressContext {
   knownOnlyTexts?: readonly string[];
   /** 律师选了“快一点”（V55 §4.1）：这个任务的模型请求一律用低推理强度；内核只在所选模型支持时给出。 */
   effort?: "low";
+  /**
+   * 前缀缓存买多久（V55 恢复第 10 项）：只有正文任务的主对话、且本机配置成 1 小时才给；复核、批量、预填、点段改的小任务一律不带
+   * （上游缺省 5 分钟）。两档缓存互不相通，所以同一会话自始至终只能是一档——这里按配置与用途定，不随请求变。
+   */
+  cacheTtl?: "1h";
   /** 审批策略指纹（与批准凭据的 pol 比对；无事项问答为空）。 */
   approvalPolicy?: string;
   tokenizer: {

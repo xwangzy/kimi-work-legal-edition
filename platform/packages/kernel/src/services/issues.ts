@@ -103,6 +103,17 @@ export function seedProcedural(deps: FlowDeps, matterId: string, userId: string,
 }
 
 /**
+ * 这句主张里有没有我方（或双方）：有的就是我方自己亲历的事，知不知情当事人心里清楚，不能建议答“不知情”。
+ * 不靠模型自报——真实模型跑分里 130 项有 5 项没标 own_act（对方发给我方的函、到我方看房、双方认识多久）。宁可多交律师定。
+ */
+export function involvesUs(claim: string, stance: string, client: string | null): boolean {
+  if (/双方|原、?被告|各方|彼此|共同/.test(claim)) return true;
+  if (client && client.length >= 2 && claim.includes(client)) return true;
+  const defending = /被告|被申请人|被上诉人|被申诉人|答辩/.test(stance);
+  return defending ? /被告(?!人)|被申请人|被上诉人|答辩人/.test(claim) : /原告|申请|上诉|申诉/.test(stance) ? /原告|(?<!被)申请人|(?<!被)上诉人/.test(claim) : false;
+}
+
+/**
  * 助手列出对方主张（issues.submit）。同一句主张不重复列；已有项号不变、新的接在后面。律师改过的文字与已作的决定不动。
  * 返回每项的项号与状态，助手据此在起草时标〖回应 N〗。
  */
@@ -112,6 +123,7 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
   if (list.length > 60) throw new DomainError("validation", "一次至多列 60 项；同一事实的几句话合成一项", 422);
   const track = trackOf(s(input.doc_kind, 60), list.map((x) => s(x.claim, 400)).join("\n"));
   const notes: string[] = [];
+  const us = deps.db.get<{ stance: string | null; client_name: string | null }>(`SELECT stance, client_name FROM matters WHERE matter_id = ?`, [at.matterId]);
   const cur = listIssues(deps, at.matterId).filter((i) => i.type === "opponent");
   const seen = new Map(cur.map((i) => [norm(i.text), i]));
   let next = cur.reduce((m, i) => Math.max(m, i.order), 0);
@@ -140,7 +152,7 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
     const evidence = evidenceOf(x.evidence);
     // 建议的两条排除规则：由标记决定去留，助手写了也不显示
     let advice: "deny" | "unknown" | null = x.advice === "deny" ? "deny" : x.advice === "unknown" ? "unknown" : null;
-    if (advice === "unknown" && x.own_act === true) advice = null;
+    if (advice === "unknown" && (x.own_act === true || involvesUs(text, us?.stance ?? "", us?.client_name ?? null))) advice = null;
     if (advice === "deny" && x.proved_by_our_documents === true) advice = null;
     if (x.advice !== undefined && x.advice !== null && advice === null) notes.push(`第 ${k + 1} 项不给建议，标“需要律师定”`);
     const order = ++next;

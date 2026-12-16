@@ -6,6 +6,7 @@
  * 事项密钥分发/恢复托管分持）+ 法律工具（内核内模块）+ 本机模型代理 + 出站闸门 +
  * 内核 API（§15.2）+ 本机端点（MCP / OpenAI 兼容，供 Agent 宿主）。
  */
+import { mainCacheTtlOf } from "./services/run-ledger.ts";
 import { excludeFromContentIndex } from "./services/not-indexed.ts";
 import { purgeWsKeys } from "./ws-keys.ts";
 import { zoneKeysFor } from "./ws-keys.ts";
@@ -475,6 +476,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
     preauth: (rid) => ({ searchGeneralized: runOptionsOf(db, rid, firmPolicy()).preauthorized.includes("search_generalized"), images: false }),
     governance,
     // V55 §4.1“快一点”：只在所选模型支持低强度时压低
+    mainCacheTtl: mainCacheTtlOf(config.env),
     fastPace: (rid) => {
       const r = db.get<{ model: string | null; pace: string | null }>(`SELECT model, json_extract(input_snapshot,'$.pace') AS pace FROM runs WHERE run_id = ?`, [rid]);
       return r?.pace === "fast" && (resolveRouteForGate(r.model ?? "legal/k3")?.allowedEfforts ?? []).includes("low");

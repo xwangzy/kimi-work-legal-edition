@@ -122,3 +122,11 @@ test("劳动仲裁的程序性事项：没有仲裁协议效力与选定仲裁�
   }
   assert.equal(procDef("labor", "counterclaim")?.title, "反申请");
 });
+
+test("“不知情”的建议：主张里有我方或双方的，一律不给", async () => {
+  const { involvesUs } = await import("../src/services/issues.ts");
+  for (const t of ["原被告系多年朋友", "原告于2025年1月9日要求被告限期办理登记，被告没有回复", "双方签订合同", "申请人向被申请人交付资料", "青禾公司签收了设备"]) assert.equal(involvesUs(t, "被告", "青禾公司"), true, t);
+  for (const t of ["原告因此停产五天", "申请人多次前往信访部门反映", "被告人李某已被判刑"]) assert.equal(involvesUs(t, "被申请人", null), false, t);
+  assert.equal(involvesUs("原告没有付款", "原告", null), true);
+  assert.equal(involvesUs("被申请人停工", "申请人", null), false);
+});

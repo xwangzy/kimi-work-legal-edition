@@ -3,7 +3,7 @@
  * 只对个人工作室；团队由管理员确认电脑，另有规则。
  *
  * 云端在 /v1/meta 的 features 里报出 new_device_confirm 才有这一项；旧云端一律回“没有这项能力”，界面不出现：
- *   GET  /v1/auth/new-device-confirm                      → { on, pending: [{ device_id（这次请求的编号）, name, platform, code（两边对得上的核对码）, requested_at }] }
+ *   GET  /v1/auth/new-device-confirm                      → { on, pending: [{ device_id（这次请求的编号）, name, platform, code（两边对得上的登录确认码）, requested_at }] }
  *   PUT  /v1/auth/new-device-confirm            { on }    → { on }
  *   POST /v1/auth/new-device-confirm/<请求编号>  { allow } → { ok }
  */

@@ -192,6 +192,8 @@ export interface GateAuthorizerDeps {
   knownOnlyTexts?(runId: string): readonly string[];
   /** 这个任务是不是按“快一点”做、所选模型又支持调强度（V55 §4.1）。 */
   fastPace?(runId: string): boolean;
+  /** 正文任务的主对话买 1 小时的前缀缓存（ZR_MODEL_CACHE_TTL=1h；缺省 5 分钟）。 */
+  mainCacheTtl?: "1h" | undefined;
   /** 第 74 批 FX4：本机设备编号——只放行这台电脑发起的任务的出站（同事电脑上发起的任务拒绝，foreign_run）。 */
   selfDevice?: string | undefined;
 }
@@ -295,6 +297,7 @@ export function createGateAuthorizer(d: GateAuthorizerDeps): (req: { token: stri
         ...(req.purpose === "model" && claims.scope.includes(GATE_KNOWN_ONLY_SCOPE) ? { knownOnly: true } : {}),
         // “快一点”只管助手自己的请求；内核发起的独立复核（known_only）强度不降
         ...(req.purpose === "model" && !req.light && !claims.scope.includes(GATE_KNOWN_ONLY_SCOPE) && d.fastPace?.(live.runId) ? { effort: "low" as const } : {}),
+        ...(d.mainCacheTtl && req.purpose === "model" && use === "task" ? { cacheTtl: d.mainCacheTtl } : {}),
         ...(() => {
           const texts = req.purpose === "model" && !req.light ? (d.knownOnlyTexts?.(live.runId) ?? []) : [];
           return texts.length > 0 ? { knownOnlyTexts: texts } : {};

@@ -574,7 +574,9 @@ export class EgressGateServer {
       const why = tr.check.reason ?? "upstream_tls_required";
       deny(503, why, withCode("模型通道的地址不是受保护的加密连接（或缺少内置的证书钉住），请求未发出", why), { media, model });
     }
-    const outBody = t.prepare(ctx.effort ? { ...report.body, reasoning_effort: ctx.effort } : report.body);
+    // 缓存时长只对按写入计费的 K3 系有意义；请求体里自带的同名字段本来就不放行，只认内核给的这一项
+    const ttl = ctx.cacheTtl && t.kind === "legal_gateway" && /(?:^|[/-])k3/.test(model ?? "") ? { prompt_cache_options: { ttl: ctx.cacheTtl } } : {};
+    const outBody = t.prepare({ ...report.body, ...(ctx.effort ? { reasoning_effort: ctx.effort } : {}), ...ttl });
     const body = JSON.stringify(outBody);
     const sentSha256 = sha256Of(body);
     if (media.length > 0) base.use = "task_media";

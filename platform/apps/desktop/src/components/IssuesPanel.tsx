@@ -552,7 +552,7 @@ export function IssuesPanel(p: {
                 casework
                   .issueSheet(matterId)
                   .then((r) => {
-                    setNote(`已生成《${r.filename}》，在“成果”里下载。这是内部资料，带回来的决定由你录入，并注明是谁决定的。`);
+                    setNote(`已生成《${r.filename}》，在“成果”里可以下载 Word 或导出 PDF。这是内部资料，带回来的决定由你录入，并注明是谁决定的。`);
                     notifyDataChanged();
                   })
                   .catch((e) => setErr(`没有生成：${(e as Error).message}`))

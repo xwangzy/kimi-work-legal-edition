@@ -38,7 +38,7 @@ test("新电脑二次确认：云端没报出能力、团队账号、断网都�
       personal: () => o.personal ?? true,
       account: async (m, p, b) => {
         calls.push([m, p, b]);
-        return m === "GET" ? { on: false, pending: [{ device_id: "dev_new", name: " 家里的电脑 ", platform: "win32", requested_at: "2026-12-16T01:00:00Z" }, { device_id: "../x", requested_at: "1" }] } : { on: b?.on === true, ok: true };
+        return m === "GET" ? { on: false, pending: [{ device_id: "dev_new", name: " 家里的电脑 ", platform: "win32", code: "042137", requested_at: "2026-12-16T01:00:00Z" }, { device_id: "../x", requested_at: "1" }] } : { on: b?.on === true, ok: true };
       },
       audit: (_i, a, o2) => void log.push(`${a}:${o2}`),
     });
@@ -49,7 +49,7 @@ test("新电脑二次确认：云端没报出能力、团队账号、断网都�
   }
   assert.deepEqual(calls, []);
   const a = mk({});
-  assert.deepEqual(await a["account.new_device_confirm"]!({}, id), { supported: true, on: false, pending: [{ device_id: "dev_new", name: "家里的电脑", platform: "win32", requested_at: "2026-12-16T01:00:00Z" }] });
+  assert.deepEqual(await a["account.new_device_confirm"]!({}, id), { supported: true, on: false, pending: [{ device_id: "dev_new", name: "家里的电脑", platform: "win32", code: "042137", requested_at: "2026-12-16T01:00:00Z" }] });
   assert.deepEqual(await a["account.set_new_device_confirm"]!({ on: true }, id), { on: true });
   await a["account.decide_new_device"]!({ device_id: "dev_new", allow: false }, id);
   await assert.rejects(() => a["account.decide_new_device"]!({ device_id: "../x", allow: true }, id), (e: any) => e.code === "validation");

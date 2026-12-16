@@ -98,7 +98,7 @@ export interface AccountRecord {
   second_factor_pending?: PendingFactor | null;
   /** V55 恢复第 8 项：新电脑登录要在已登录的电脑上点“是我”（个人工作室，缺省没有这个字段 = 关）。 */
   new_device_confirm?: { on_at: string };
-  /** 正在等本人确认的新电脑（只存公钥摘要、核对码、平台与时刻；10 分钟作废）。 */
+  /** 正在等本人确认的新电脑（只存公钥摘要、登录确认码、平台与时刻；10 分钟作废）。 */
   new_device_requests?: NewDeviceRequest[];
 }
 

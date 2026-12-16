@@ -9,6 +9,9 @@ import { MATERIAL_READ_TOOL } from "../tools/result-summary.ts";
 
 /** 缺省缓存时长：两次请求（上一次结束到这一次开始）隔得比它久，前缀要重新写。 */
 export const CACHE_TTL_MS = 5 * 60_000;
+/** 正文任务的主对话买 1 小时档（V55 恢复第 10 项）：缺省不买——写入价翻倍，账本上“过期重写”够多时才划算。 */
+export const mainCacheTtlOf = (env: Readonly<Record<string, string | undefined>>): "1h" | undefined => (env.ZR_MODEL_CACHE_TTL === "1h" ? "1h" : undefined);
+const HOUR_MS = 60 * 60_000;
 /** 命中不到上一次输入的一半，就算前缀重写了。 */
 const REWRITE_BELOW = 0.5;
 /** 回读原文按字数折算 token（中文法律文本约每 token 1.6 字）。 */
@@ -33,28 +36,28 @@ export interface RunLedger {
 
 interface Call { uncached: number; cached: number; output: number; end: number; start: number; use: string }
 
-export function ledgerOfCalls(calls: readonly Call[], reread: number | null): RunLedger {
+export function ledgerOfCalls(calls: readonly Call[], reread: number | null, mainTtl?: "1h"): RunLedger {
   const groups = new Map<string, Call[]>();
   for (const c of [...calls].sort((a, b) => a.start - b.start)) groups.set(c.use, [...(groups.get(c.use) ?? []), c]);
   let later = 0;
   let hit = 0;
   let expired = 0;
   let other = 0;
-  for (const g of groups.values())
+  for (const [use, g] of groups)
     for (let i = 1; i < g.length; i += 1) {
       const c = g[i]!;
       const prev = g[i - 1]!;
       const input = c.uncached + c.cached;
       later += input;
       hit += c.cached;
-      if (c.cached < (prev.uncached + prev.cached) * REWRITE_BELOW) c.start - prev.end > CACHE_TTL_MS ? (expired += 1) : (other += 1);
+      if (c.cached < (prev.uncached + prev.cached) * REWRITE_BELOW) c.start - prev.end > (mainTtl && use === "task" ? HOUR_MS : CACHE_TTL_MS) ? (expired += 1) : (other += 1);
     }
   const input = calls.reduce((n, c) => n + c.uncached + c.cached, 0);
   const output = calls.reduce((n, c) => n + c.output, 0);
   return { calls: calls.length, input, cached: calls.reduce((n, c) => n + c.cached, 0), output, hit_rate: later > 0 ? Math.round((hit / later) * 1000) / 1000 : null, expired_rewrites: expired, other_rewrites: other, output_share: input + output > 0 ? Math.round((output / (input + output)) * 1000) / 1000 : null, reread_tokens: reread };
 }
 
-export function runLedger(db: KernelDb, runId: string): RunLedger {
+export function runLedger(db: KernelDb, runId: string, mainTtl?: "1h"): RunLedger {
   const uses = new Map<string, string>();
   for (const e of db.all<{ request_id: string | null; note: string | null }>(`SELECT request_id, note FROM egress_records WHERE run_id = ? AND request_id IS NOT NULL`, [runId])) {
     try {
@@ -76,5 +79,5 @@ export function runLedger(db: KernelDb, runId: string): RunLedger {
     if (Number.isFinite(n)) chars = (chars ?? 0) + n;
   }
   const reads = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM tool_operations WHERE run_id = ? AND tool = ?`, [runId, MATERIAL_READ_TOOL])!.n;
-  return ledgerOfCalls(calls, chars !== null ? Math.round(chars / CHARS_PER_TOKEN) : reads === 0 ? 0 : null);
+  return ledgerOfCalls(calls, chars !== null ? Math.round(chars / CHARS_PER_TOKEN) : reads === 0 ? 0 : null, mainTtl);
 }

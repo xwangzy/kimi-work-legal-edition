@@ -33,6 +33,7 @@ import { checkUpstream, type CpRelayRequest, type CpRelayResult, type DistRelayR
 export interface KernelGateDeps {
   /** 这个任务按“快一点”做、且所选模型支持低推理强度（V55 §4.1）。 */
   fastPace?: (runId: string) => boolean;
+  mainCacheTtl?: "1h" | undefined;
   db: KernelDb;
   /**
    * 第 74 批：本机设备编号——清扫“未补全的预写”只清这台电脑写的去向记录（同事电脑上的经同步收到、补全在他那边，见 services/egress-origin.ts）。
@@ -476,6 +477,7 @@ export class KernelGate {
       exitMode: () => gov.exitMode(),
       ...(this.d.preauth ? { preauth: this.d.preauth } : {}),
       knownOnlyTexts: (rid) => this.vouched.get(rid) ?? [],
+      ...(this.d.mainCacheTtl ? { mainCacheTtl: this.d.mainCacheTtl } : {}),
       ...(this.d.fastPace ? { fastPace: this.d.fastPace } : {}),
       ...(this.d.deviceId ? { selfDevice: this.d.deviceId } : {}),
     });
