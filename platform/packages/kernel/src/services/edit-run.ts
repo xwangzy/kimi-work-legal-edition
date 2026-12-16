@@ -124,7 +124,7 @@ export const DECIDED_RULE = [
 const decidedText = (issues: readonly { type: string; order: number; text: string; choice: string; scope?: string | null; decision_reason?: string | null }[]): string =>
   issues
     .filter((i) => i.type === "opponent" && i.choice !== "undecided")
-    .map((i) => `第 ${i.order} 项“${i.text}”：${CHOICE_LABEL[i.choice as keyof typeof CHOICE_LABEL] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；理由：${i.decision_reason}` : ""}`)
+    .map((i) => `第 ${i.order} 项“${i.text}”：${CHOICE_LABEL[i.choice as keyof typeof CHOICE_LABEL] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；律师写明：${i.decision_reason}` : ""}`)
     .join("\n");
 
 function outlineText(deps: Pick<PageDeps, "db">, runId: string | null): string {

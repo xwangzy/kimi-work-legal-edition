@@ -9,7 +9,7 @@ import { analysis } from "../api-analysis.ts";
 import { nav } from "../App.tsx";
 import { byFocus, issueTag } from "../lib/analysis-page.ts";
 import { notifyDataChanged, onDataChanged } from "../lib/events.ts";
-import { ADMIT_HINT, adviceReady, CHOICE_TEXT, choiceButton, countLine, countOpponent, decided, decidedLine, GROUP_MAX, groupable, issueKey, NEEDS_TEXT, opponentDocs, OPPONENT_KEYS, orderProcedural, proceduralDue, proceduralFront, stepId, undecidedLine, UNKNOWN_HINT } from "../lib/issues-page.ts";
+import { ADMIT_HINT, adviceReady, canExplain, CHOICE_TEXT, choiceButton, countLine, countOpponent, decided, decidedLine, GROUP_MAX, groupable, issueKey, NEEDS_TEXT, opponentDocs, OPPONENT_KEYS, orderProcedural, proceduralDue, proceduralFront, stepId, undecidedLine, UNKNOWN_HINT } from "../lib/issues-page.ts";
 import { fmtWhen } from "../lib/labels.ts";
 import type { Desk } from "./AnalysisDesk.tsx";
 import { ConfirmButton } from "./ConfirmButton.tsx";
@@ -49,14 +49,16 @@ function ReasonForm(p: { issue: IssueRow; choice: string; presets: readonly stri
   useEffect(() => {
     box.current?.scrollIntoView({ block: "center" });
   }, []);
-  const ok = partial ? scope.trim().length > 0 : reason.trim().length > 0;
+  // 已经定了承认、否认、不知情，回头写一句：可以留空
+  const extra = !partial && canExplain({ ...p.issue, choice: p.choice });
+  const ok = extra || (partial ? scope : reason).trim().length > 0;
   return (
     <div ref={box} className="cw-form" role="group" aria-label={`${CHOICE_TEXT[p.choice]}：补一句`}>
       {p.choice === "waive" && p.issue.proc?.consequence && <p className="cw-consequence">不提的后果：{p.issue.proc.consequence}</p>}
       {partial && (
         <label className="field field-wide">
           <span>承认到哪里（金额、日期、数量写清楚；稿里超出这个范围会被拦下）</span>
-          <input type="text" autoFocus value={scope} maxLength={300} placeholder="例如：只承认尚欠货款 200 万元" onChange={(e) => setScope(e.target.value)} />
+          <textarea rows={2} autoFocus value={scope} maxLength={1000} placeholder="例如：只承认尚欠货款 200 万元" onChange={(e) => setScope(e.target.value)} />
         </label>
       )}
       {p.choice === "waive" && (
@@ -69,15 +71,19 @@ function ReasonForm(p: { issue: IssueRow; choice: string; presets: readonly stri
         </div>
       )}
       <label className="field field-wide">
-        <span>{partial ? "理由（可不写）" : p.choice === "waive" ? "理由（选一条，或自己写）" : "为什么不打（写一句）"}</span>
-        <input type="text" autoFocus={!partial && p.choice !== "waive"} value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+        <span>{extra ? "要讲清什么、哪些话不写进文书（可不写）" : partial ? "理由（可不写）" : p.choice === "waive" ? "理由（选一条，或自己写）" : "为什么不打（写一句）"}</span>
+        {extra || partial ? (
+          <textarea rows={extra ? 3 : 2} autoFocus={extra} value={reason} maxLength={1000} placeholder={extra ? "例如：只说没有证据，不评价对方的动机；金额怎么算不写进答辩书" : undefined} onChange={(e) => setReason(e.target.value)} />
+        ) : (
+          <input type="text" autoFocus={p.choice !== "waive"} value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} />
+        )}
       </label>
       <div className="cw-form-actions">
         <button type="button" className="btn-ghost btn-sm" onClick={p.onCancel}>
           取消
         </button>
-        <button type="button" className="btn-primary btn-sm" disabled={!ok || p.busy} onClick={() => p.onSave({ ...(partial ? { scope: scope.trim() } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}) })}>
-          定为{CHOICE_TEXT[p.choice]}
+        <button type="button" className="btn-primary btn-sm" disabled={!ok || p.busy} onClick={() => p.onSave({ ...(partial ? { scope: scope.trim() } : {}), reason: reason.trim() })}>
+          {extra ? "保存" : `定为${CHOICE_TEXT[p.choice]}`}
         </button>
       </div>
     </div>
@@ -493,6 +499,11 @@ export function IssuesPanel(p: {
               {due && <span className={due.tone === "plain" ? "" : `cw-due-${due.tone}`}>{due.text}</span>}
               {i.type === "procedural" && i.reason && <span className="cw-hint">{i.reason}</span>}
               {decided(i) && <span>{decidedLine(i, view.names, view.me)}</span>}
+              {canExplain(i) && !locked && form?.id !== i.issue_id && (
+                <button type="button" className="btn-link" onClick={() => setForm({ id: i.issue_id, choice: i.choice })}>
+                  {i.decision_reason ? "改写明的话" : "写明怎么答"}
+                </button>
+              )}
               {hasEv && (
                 <button
                   type="button"

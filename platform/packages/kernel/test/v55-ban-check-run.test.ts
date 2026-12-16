@@ -3,6 +3,7 @@ process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-ban-secr
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { type CloudV0, startCloudV0 } from "./cloud-v0.ts";
+import { readBans } from "../src/services/lawyer-ban-check.ts";
 import { type TestKernel, importBytes, makeKernel, waitRun } from "./helpers.ts";
 
 let tk: TestKernel;
@@ -70,4 +71,23 @@ test("没有核成：任务照常交付，复核意见里列一条请律师自�
   const x = await run("BAN-B", () => null);
   assert.equal(x.done.must, 0);
   assert.match(JSON.stringify(x.done.items), /这一次没有专门核成/);
+});
+
+test("选“否认”“承认”时写的说明也要留下、进入限制；态度不变、没带说明的不抹掉；太长的明说", async () => {
+  const { matter } = await tk.inv("matters.create", { title: "说明不丢", stance: "用人单位", basis: { engagement: "confirmed", personal_info: "confirmed", sensitive: "not_applicable", subprocessor: "confirmed" } });
+  const M = matter.matter_id;
+  const add = async (text: string): Promise<string> => (await tk.inv("issues.set", { matter_id: M, type: "opponent", text })).issue_id;
+  const get = async (id: string) => (await tk.inv("issues.list", { matter_id: M })).issues.find((i: any) => i.issue_id === id);
+  const deny = await add("支付违法解除赔偿金");
+  await tk.inv("issues.decide", { matter_id: M, issue_id: deny, choice: "deny", scope: "全部不认可。正文不要替对方算如果违法该赔多少。" });
+  assert.equal((await get(deny)).decision_reason, "全部不认可。正文不要替对方算如果违法该赔多少。");
+  assert.equal((await get(deny)).scope, null);
+  await tk.inv("issues.decide", { matter_id: M, issue_id: deny, choice: "deny" });
+  assert.match((await get(deny)).decision_reason, /替对方算/);
+  const admit = await add("返还扣款");
+  await tk.inv("issues.decide", { matter_id: M, issue_id: admit, choice: "admit", reason: "一句话带过，不引手册第四十三条。" });
+  assert.deepEqual(readBans(tk.kernel.db, M).map((b) => b.text), ["正文不要替对方算如果违法该赔多少", "一句话带过，不引手册第四十三条"]);
+  await tk.inv("issues.decide", { matter_id: M, issue_id: admit, choice: "admit", reason: "" });
+  assert.equal((await get(admit)).decision_reason, null);
+  await assert.rejects(tk.inv("issues.decide", { matter_id: M, issue_id: admit, choice: "admit", reason: "写".repeat(1001) }), /最多 1000 字/);
 });

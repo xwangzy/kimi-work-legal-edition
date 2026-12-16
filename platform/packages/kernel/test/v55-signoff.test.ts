@@ -436,7 +436,7 @@ test("写出来的一段与原有的一段讲同一件事：两段一起点上�
   } finally {
     ModelBroker.prototype.chat = orig;
   }
-  assert.match(sent[0]!, /【律师已定的回应】\n第 1 项“[^”]+”：[^\n]*理由：按败诉方负担处理/);
+  assert.match(sent[0]!, /【律师已定的回应】\n第 1 项“[^”]+”：[^\n]*律师写明：按败诉方负担处理/);
   assert.match(sent[0]!, /这条是系统复核提出的，不是律师写的/);
 });
 

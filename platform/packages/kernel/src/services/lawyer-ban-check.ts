@@ -24,7 +24,7 @@ export interface LawyerBan {
 }
 
 const BAN =
-  /不(?:要|得|能|应|主动)?写|不要?主动|不评价|不加形容|只(?:陈述|写到|写|说|认到|讲)(?!明)|仅(?:陈述|写|说)(?!明)|(?:放到|放在|列进|写进|留在)[^，。；]{0,8}(?:提示|清单)|不要(?:说|提|断言|引用)|不说|不(?:就|对)[^，。；]{0,30}(?:表态|认可)|不(?:予)?表态|不作[^，。；]{0,8}(?:表述|表态|否认|断言|认可)|不进(?:正文|答辩|文书|对外)|不(?:引用|作证据)|另行提示|单独(?:列|提示|告诉)|核(?:实|对)[^，。；]{0,12}(?:再定|之前|前(?:不|先))|(?:仍|还|尚)在核(?:对|实|查)|只供[^，。；]{0,8}(?:研究|参考|内部)/;
+  /不(?:要|得|能|应|主动)?写|不要?主动|不评价|不加形容|只(?:陈述|写到|写|说|认到|讲)(?!明)|仅(?:陈述|写|说)(?!明)|(?:放到|放在|列进|写进|留在)[^，。；]{0,8}(?:提示|清单)|不要(?:说|提|断言|引用|替|拿|展开|评价|主张|重复|否认)|(?:再|后)质证|不得[^，。；]{0,10}(?:引用|提到|出现)|(?:正文|答辩书|文书|这里)[^，。；]{0,6}不提|不引(?!起|发|致)|不(?:再)?(?:主张|展开)|(?:正文|答辩书)里?不争|不说|不(?:就|对)[^，。；]{0,30}(?:表态|认可)|不(?:予)?表态|不作[^，。；]{0,8}(?:表述|表态|否认|断言|认可)|不进(?:正文|答辩|文书|对外)|不(?:引用|作证据)|另行提示|单独(?:列|提示|告诉)|核(?:实|对)[^，。；]{0,12}(?:再定|之前|前(?:不|先))|(?:仍|还|尚)在核(?:对|实|查)|只供[^，。；]{0,8}(?:研究|参考|内部)/;
 
 /** 从律师写的范围、理由、本案指示里取出“不写”的那几句。 */
 export function bansIn(rows: readonly { at: string | null; text: string }[]): LawyerBan[] {
@@ -103,6 +103,7 @@ export function banCheckMessages(p: { bans: readonly LawyerBan[]; docs: readonly
         "2. 律师说“只陈述……”“只写……”的：超出那一步的每一句。转述那份文件里对我方不利的内容、把那份文件列进证据目录，都算超出。",
         "3. 律师说不得写相反的话的：正文里与律师点明的事实（或后面所附内部说明里的事实）相反的词。例如给过提纲而写“独立书写”，录音不全而写“全程录音”，没有书面答复而写“已认真研究并答复”。",
         "4. 把律师交代起草人的话抄进了正文（“不就此表态”“仍在核对”）。",
+        "5. 律师说“不要否认”“看到原件再质证”“没有核实”的事，正文当成确实发生过来写（“部门经理此前的口头回复”）：既不否认也不坐实，改成“申请人所称的……即便属实，也……”。",
         "什么不算：律师在同一条里、或者在【律师对各项主张的交代】别处让写的照写，哪怕与某条限制沾边（两处说法对不上，是律师要定的事，不在这里删）；只讲法律、对我方有利、既没有说出新的事实也没有转述不利内容的论证（“程序问题与解除理由应当分别审查”）；转述对方的主张随即否认；只用对方文书里已经写出的数；标题与法条原文。把握不大的不列。",
         "改法只有两种：删掉，或者改窄到律师允许的那一步。不能是补证据，不能把这件事改成承认。",
         "输出：越线的每处一行，用竖线隔开五栏——限制的序号｜文件名｜越线的原句（一字不差抄一段，10～80 字）｜为什么越线（一句话）｜怎么改（一句话）。一处都没有，只输出：无。",
@@ -148,6 +149,18 @@ export function parseBanCheck(text: string, bans: readonly LawyerBan[], docs: re
 }
 
 /** 最后一版对外文书逐条核：人数、“应付多少”与“已付多少”并列露出差额。theirs 是对方写过的全部文字，对方自己写的数照着回应不算。 */
+/** 律师不让替对方算出赔偿总额：争点页与本案指示里的这几种说法。 */
+const NO_TOTAL = /不(?:要|得|能|必)?[^，。；]{0,10}替对方算|不(?:要|得)?(?:写|算)[^，。；]{0,16}(?:该?赔多少|赔偿总额)/;
+/** 一句里把月工资、月数、二倍乘出了总额。 */
+const TOTALLED = /(?:[×xX*＊]\s*2\s*倍?|[×xX*＊]\s*200\s*[%％]|(?:二|2)\s*倍)[^。；＝=]{0,12}[＝=]\s*(?:人民币)?\s*[\d,，]+(?:\.\d+)?/;
+const SEVERANCE = /赔偿金|违法解除|工作年限|个月/;
+/** 律师写明不替对方算总额，这段话却算了出来：返回那一句。工资、年休假的 200% 不算。 */
+export function totalledForThem(text: string, bans: readonly LawyerBan[]): { ban: LawyerBan; text: string } | null {
+  const ban = bans.find((b) => NO_TOTAL.test(b.text));
+  const hit = ban && sentences(text).find((x) => TOTALLED.test(x) && SEVERANCE.test(x) && !/年休假|加班/.test(x));
+  return ban && hit ? { ban, text: hit } : null;
+}
+
 export function checkLawyerBans(docs: readonly AmountDoc[], bans: readonly LawyerBan[], theirs: string): CrossIssue[] {
   const out: CrossIssue[] = [];
   const push = (key: string, d: AmountDoc, at: { where: string; text: string }, problem: string, fix: string): void => {
@@ -156,6 +169,10 @@ export function checkLawyerBans(docs: readonly AmountDoc[], bans: readonly Lawye
   const people = bans.find((b) => PEOPLE_BAN.test(b.text));
   const gap = bans.find((b) => /足额|差额|少付|少算/.test(b.text));
   for (const d of outbound(docs)) {
+    for (const c of cells(d)) {
+      const t = totalledForThem(c.text, bans);
+      if (t) push("ban-total", d, { where: c.where, text: t.text }, `律师写明“${t.ban.text.slice(0, 60)}”，这一句却把赔偿总额乘了出来：等于由我方把这个数摆给裁判机构。`, "只驳对方的基数和年限错在哪里，写到月平均工资为止；乘出来的总额删掉，留在内部清单里。");
+    }
     if (people)
       for (const c of cells(d)) {
         const s = sentences(c.text).find((x) => PEOPLE_ABOUT.test(x) && [...x.matchAll(new RegExp(PEOPLE, "g"))].some((m) => !theirs.includes(m[0])));

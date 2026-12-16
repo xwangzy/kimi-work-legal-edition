@@ -14,6 +14,7 @@ import type { Lawdb } from "@zr-legal/lawdb";
 import type { KernelDb } from "../db.ts";
 import { citationsVerify } from "../tools/tools/citations.ts";
 import { lawGetArticle, referralCues } from "../tools/tools/law.ts";
+import { readBans, totalledForThem } from "./lawyer-ban-check.ts";
 import { localToday } from "./local-date.ts";
 
 export const OUTLINE_LIMITS = { args: 30, basisPerArg: 8, factsPerArg: 12, field: 2_000, perRun: 10, elementsPerBasis: 10 } as const;
@@ -203,6 +204,12 @@ export function submitOutline(
     };
     return { arg_id: `a${i + 1}`, claim, basis: verifyOutlineBasis(deps.lawdb, asOf, a?.basis, factOf), facts, counter: optStr(a?.counter, OUTLINE_LIMITS.field) };
   });
+  // 律师写明不算的总额不能先摆上提纲、再请律师确认（第 38 轮新案：确认过的提纲成了写进正文的依据）
+  const bans = readBans(deps.db, scope.matterId);
+  for (const [i, x] of items.entries()) {
+    const t = totalledForThem([x.claim, x.counter ?? "", ...x.facts.map((f) => f.statement)].join("\n"), bans);
+    if (t) throw new DomainError("validation", `第 ${i + 1} 条论点把赔偿总额乘了出来（“${t.text.slice(0, 60)}”），而律师写明“${t.ban.text.slice(0, 60)}”。只写对方的基数和年限错在哪里，总额放进内部清单，改好后重新提交`, 422);
+  }
   const reasoning = reasoningChecks(items, docKind);
   const id = newId("outline");
   deps.db.tx(() => {

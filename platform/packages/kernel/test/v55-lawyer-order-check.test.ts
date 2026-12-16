@@ -32,6 +32,7 @@ test("再核：用同一张清单；没答到的不当成写到了，也不当�
   assert.equal(r.unanswered, 1);
   assert.equal(r.items[2]!.gap, ORDER_UNANSWERED);
   assert.match(orderSection(r.items, 0), /拆成 3 条，在最新版正文里找到对应原句的 1 条/);
+  assert.match(orderSection(r.items, 0, 24), /收到你写的说明 24 处/);
   assert.match(orderSection([], 3), /没有核对成/);
 });
 

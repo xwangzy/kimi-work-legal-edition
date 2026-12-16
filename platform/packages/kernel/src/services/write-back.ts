@@ -162,7 +162,7 @@ export function writeBack(d: FlowDeps, at: WriteBackAt, input: WriteBackInput): 
       continue;
     }
     if (it.decision_reason) continue; // 律师自己写过理由的不动
-    decideIssue(d, at.matterId, at.userId, { issue_id: it.issue_id, choice: it.choice, scope: it.scope, reason: t, told_by: it.told_by });
+    decideIssue(d, at.matterId, at.userId, { issue_id: it.issue_id, choice: it.choice, scope: it.scope, reason: t.slice(0, 1000), told_by: it.told_by });
     saved.reasons.push(it.issue_id);
   }
 

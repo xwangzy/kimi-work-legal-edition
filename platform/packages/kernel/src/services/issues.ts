@@ -235,8 +235,12 @@ export function decideIssue(deps: FlowDeps, matterId: string, userId: string, d:
   const i = listIssues(deps, matterId).find((x) => x.issue_id === d.issue_id);
   if (!i) throw new DomainError("not_found", "找不到这一项", 404);
   if (!ISSUE_CHOICES[i.type].includes(d.choice)) throw new DomainError("validation", "这一项没有这个选项", 422);
-  const reason = s(d.reason, 1000) || null;
+  // 超长不悄悄截掉，态度没变又没带说明的不抹掉原来写的
+  for (const t of [d.reason, d.scope]) if (typeof t === "string" && [...t.trim()].length > 1000) throw new DomainError("validation", "写得太长，一项最多 1000 字；通用的要求写到“本案指示”里", 422);
   const scope = s(d.scope, 1000) || null;
+  const given = d.reason == null && (d.scope == null || d.choice === "partial") && i.choice === d.choice ? i.decision_reason : s(d.reason, 1000) || null;
+  // “承认到哪里”只属于部分承认；选别的态度时律师写的话一样要留下，并进说明（第 38 轮新案：否认、承认的说明整段丢了，也没提示）
+  const reason = (d.choice !== "partial" && scope ? s([scope, given].filter(Boolean).join("；"), 1000) : given) || null;
   if (d.choice === "drop" && !reason) throw new DomainError("validation", "选“不打”请写一句理由", 422);
   if (d.choice === "waive" && !reason) throw new DomainError("validation", "选“不提”请选或写一个理由：过了时点就不能再提", 422);
   if (d.choice === "partial" && !scope) throw new DomainError("validation", "部分承认要写明承认到哪里", 422);

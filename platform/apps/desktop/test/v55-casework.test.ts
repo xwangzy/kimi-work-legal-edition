@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { adviceReady, choiceButton, countLine, countOpponent, GROUP_MAX, groupable, issueKey, mostlyUndecided, opponentDocs, orderProcedural, proceduralDue, stepId, undecidedLine } from "../src/lib/issues-page.ts";
+import { adviceReady, canExplain, choiceButton, decidedLine, countLine, countOpponent, GROUP_MAX, groupable, issueKey, mostlyUndecided, opponentDocs, orderProcedural, proceduralDue, stepId, undecidedLine } from "../src/lib/issues-page.ts";
 import { attention, attentionText, checkLead, confirmCell, dueWords, mergeAgenda, mismatchText, servedReady } from "../src/lib/deadline-page.ts";
 import { baselineWarning, blockerGo, cardsLeftText, checkLine, choiceWords, confirmLabel, pendingLine, splitQuotes, unseenShort } from "../src/lib/signoff-page.ts";
 import { decideMatterTab, matterTabOf, matterTabPath } from "../src/lib/matter-tab.ts";
@@ -167,4 +167,14 @@ test("论点确认卡：对方主张还有没定回应的，确认前先说清�
   assert.match(run, /undecidedLine\(c\)/);
   assert.match(run, /most: mostlyUndecided\(c\)/);
   assert.match(run, /open=\{openIssues \? \{ \.\.\.openIssues, onGo: \(\) => nav\(`\/matter\/\$\{matterId\}\/issues`\) \} : null\}/);
+});
+
+test("承认、否认、不知情定完还能写明怎么答；写过的显示在那一项下面", () => {
+  for (const choice of ["admit", "deny", "unknown"]) assert.equal(canExplain(issue({ choice })), true);
+  for (const choice of ["undecided", "partial"]) assert.equal(canExplain(issue({ choice })), false);
+  assert.equal(canExplain(issue({ type: "procedural", choice: "waive" })), false);
+  assert.match(decidedLine(issue({ choice: "deny", decision_reason: "不评价动机", decided_by: "me" }), {}, "me"), /写明：不评价动机 · 你定的/);
+  const p = src("components/IssuesPanel.tsx");
+  assert.match(p, /写明怎么答/);
+  assert.doesNotMatch(p, /maxLength=\{300\}/);
 });

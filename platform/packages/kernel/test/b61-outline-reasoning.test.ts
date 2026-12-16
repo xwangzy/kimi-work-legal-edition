@@ -95,3 +95,15 @@ test("第 65 批：论点写“参照”而依据按直接适用提交的报回�
   const r2 = reasoningChecks([item("被告应支付货款", [{ law: "民法典", article: 626, note: "", check: "version_verified", matched: "中华人民共和国民法典", article_text: "买受人应当按照约定的数额和支付方式支付价款。", demo: false, mode: "direct", elements: [{ element: "到期未付", status: "to_prove", facts: [] }] }])], "起诉状");
   assert.ok(!r2.some((m) => /参照、类推或类比/.test(m)));
 });
+
+test("律师写明不替对方算总额：提纲把总额乘出来的退回；只驳基数的收下", async () => {
+  const { matter } = await tk.inv("matters.create", { title: "提纲不摆总额", stance: "用人单位", consent_status: "agreed" });
+  const m = matter.matter_id;
+  const { issue_id } = await tk.inv("issues.set", { matter_id: m, type: "opponent", text: "支付违法解除赔偿金" });
+  await tk.inv("issues.decide", { matter_id: m, issue_id, choice: "deny", reason: "正文不要替对方算如果违法该赔多少。" });
+  const live = liveTaskIdentity(tk, m, "b61t");
+  const submit = (claim: string) => submitOutline({ db: tk.kernel.db, lawdb }, { tenantId: live.tid, matterId: m, runId: live.rid }, { doc_kind: "劳动仲裁答辩书", arguments: [{ claim, basis: [] }] });
+  assert.throws(() => submit("即使解除违法，赔偿金也应为17,887.26元×6个月×2倍＝214,647.12元"), /律师写明“正文不要替对方算/);
+  assert.equal(latestOutline(tk.kernel.db, live.rid), null);
+  assert.equal(submit("申请人的月平均工资混入差旅报销，应为17,887.26元").status, "proposed");
+});

@@ -308,7 +308,7 @@ export function createMatterPageApi(d: MatterPageApiDeps): Record<string, Handle
       }
       const ids = deps.db.tx(() =>
         jobs.map(({ blocks, mine }) => {
-          const say = mine.map((i) => `第 ${i.order} 项“${i.text}”：律师定为${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；理由：${i.decision_reason}` : ""}${seen.has(i.issue_id) ? "。这一项前面那一节已经完整回应过：这里用一两句只写它与本节这项请求的关系，不再重复态度、事实与举证责任" : ""}`).join("\n");
+          const say = mine.map((i) => `第 ${i.order} 项“${i.text}”：律师定为${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；${i.type === "opponent" ? "律师写明" : "理由"}：${i.decision_reason}` : ""}${seen.has(i.issue_id) ? "。这一项前面那一节已经完整回应过：这里用一两句只写它与本节这项请求的关系，不再重复态度、事实与举证责任" : ""}`).join("\n");
           for (const i of mine) seen.add(i.issue_id);
           const head = blocks.length > 1 ? `这 ${blocks.length} 段占位都是认可的事实，合成一段写：第一段用 replace_paragraph 换成合并后的文字（items 填全部项），其余几段用 delete_paragraph 删掉。按律师已定的回应方式写：` : mine.length > 1 && mine.every((i) => i.choice === "admit" && !i.scope && !i.decision_reason) ? "把这一段的占位换成正文：这几项都是认可的事实，合在一段里一起认可，不一项一段。按律师已定的回应方式写：" : "把这一段的占位换成正文，按律师已定的回应方式写：";
           return addRequest(deps, a, { userId: id.userId, blocks, text: `${head}\n${say}`, category: "decided" }).subject_id;

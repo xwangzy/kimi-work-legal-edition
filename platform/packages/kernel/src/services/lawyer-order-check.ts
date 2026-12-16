@@ -186,7 +186,7 @@ export const orderClashIssues = (clashes: readonly { a: string; b: string; now: 
   }));
 
 /** 接在《独立复核意见》后面的一节：律师的交代逐条落实了没有。 */
-export function orderSection(verdicts: readonly OrderVerdict[], unchecked: number): string {
+export function orderSection(verdicts: readonly OrderVerdict[], unchecked: number, notes = 0): string {
   if (verdicts.length === 0) return unchecked > 0 ? `\n\n## 你在争点页和本案指示里的交代，正文写到了没有\n\n修改之后这一次没有核对成（共 ${unchecked} 条）。请自己对照一遍。\n` : "";
   const open = verdicts.filter((v) => !v.met);
   const cell = (t: string): string => t.replace(/[|\n]/g, " ");
@@ -195,7 +195,7 @@ export function orderSection(verdicts: readonly OrderVerdict[], unchecked: numbe
     "",
     "## 你在争点页和本案指示里的交代，正文写到了没有",
     "",
-    `把你的交代拆成 ${verdicts.length} 条，在最新版正文里找到对应原句的 ${verdicts.length - open.length} 条。写没写到由 AI 判断，引的原句由程序核对过。`,
+    `${notes > 0 ? `收到你写的说明 ${notes} 处（争点页逐项的说明与本案指示合计；和你写的对不上，说明有的没存上）。` : ""}把你的交代拆成 ${verdicts.length} 条，在最新版正文里找到对应原句的 ${verdicts.length - open.length} 条。写没写到由 AI 判断，引的原句由程序核对过。`,
     ...(open.length > 0 ? ["", "没有找到的：", "", "| 第几项 | 你要求写的 | 差什么 |", "|---|---|---|", ...open.map((v) => `| ${v.order} | ${cell(v.asked)} | ${cell(v.gap)} |`)] : []),
     "",
   ].join("\n");

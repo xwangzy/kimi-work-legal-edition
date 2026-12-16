@@ -2969,7 +2969,7 @@ async function runReviewStage(
           ...extra,
         });
         // 回看结论接在《独立复核意见》后面，登记为同名文件的新版本（代号形态，下载时还原）
-        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1, review.dropped, review.misread) + followUpSection(items) + orderSection(ordersNow.verdicts, ordersNow.failed ? (review.orderItems ?? []).length : 0) + lostSection(lostNow) + introducedConflictSection(introduced), "utf8");
+        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1, review.dropped, review.misread) + followUpSection(items) + orderSection(ordersNow.verdicts, ordersNow.failed ? (review.orderItems ?? []).length : 0, readOrders(db, run.matter_id).length) + lostSection(lostNow) + introducedConflictSection(introduced), "utf8");
         const stored = ctx.deps.blobs.put(buf, run.matter_id);
         db.tx(() =>
           registerArtifact(ctx, run, runId, attemptId, {

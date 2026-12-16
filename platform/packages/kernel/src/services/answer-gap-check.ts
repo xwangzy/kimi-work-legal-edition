@@ -94,6 +94,12 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
   const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d))) ?? docs.find((d) => d.kind === "docx" && /证据(?:目录|清单)/.test(typedName(d)) && (d.rows ?? []).length > 0) ?? answers.find((d) => (d.rows ?? []).length >= 4 && (d.rows ?? []).some((r) => r.cells.some((c) => /证明|证据/.test(String(c ?? "")))));
 
   const missing = (catalog?.rows ?? []).filter((r) => r.cells.some((c) => NOT_IN_HAND.test(String(c ?? ""))));
+  // 认可给付是替客户花钱：清单只问什么时候付、没问同不同意，律师容易直接递出去
+  const pays = answers.flatMap((d) => (d.paragraphs ?? []).filter((p) => /(?:同意|认可)[^。；]{0,24}?(?:支付|给付|补付|返还)?[^。；]{0,24}?\d[\d,]*(?:\.\d+)?\s*元/.test(p.text) && !/不(?:予)?认可[^。；]{0,30}元/.test(p.text)));
+  const lists = docs.filter((d) => CHECKLIST.test(typedName(d)));
+  const asked = /(?:认可|同意(?:支付|给付|补付|返还|付))[^。]{0,80}?(?:客户|公司|委托人|单位|董事|负责人|总经理)?[^。]{0,40}?(?:是否同意|同不同意|书面(?:确认|同意|授权)|授权|客户(?:确认|同意|答复))|(?:客户|公司|委托人|单位)[^。]{0,30}(?:是否同意|同不同意|确认(?:是否)?同意|书面(?:确认|同意|授权)|授权)[^。]{0,80}(?:认可|支付|给付|返还|付款|金额)/;
+  if (pays.length > 0 && lists.length > 0 && !lists.some((d) => cellsOf(d).some((c) => asked.test(c.text))))
+    push("pay-unasked", lists[0]!, { where: "需客户确认", text: lists[0]!.filename }, "答辩书认可了要付的钱，清单里却没有一处先问客户同不同意：这是替客户作出的让步，递出去就收不回来。", "在“需客户确认”里逐笔列出认可的项目、金额和算式，第一问写“是否同意认可并支付”，第二问才是何时付；注明最晚哪天答复，没有答复前答辩书不递交。", false);
   // 证据撤下、重排以后，清单或正文还按旧编号引：写着“证据十三”，目录只有十项
   const listed = (catalog?.rows ?? []).map((r) => cnNumber((/^(?:证据)?\s*([一二三四五六七八九十]{1,3}|\d{1,3})$/.exec(String(r.cells[0] ?? "").trim()) ?? [])[1] ?? "")).filter((n): n is number => n !== null);
   const last = listed.length >= 3 ? Math.max(...listed) : 0;

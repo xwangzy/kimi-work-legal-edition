@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { AmountDoc } from "../src/services/amount-check.ts";
 import { checkAnswerGaps } from "../src/services/answer-gap-check.ts";
 import { AGAINST_LAWYER, type ReviewFinding, followUpMessages, fixPrompt } from "../src/services/independent-review.ts";
-import { banCheckMessages, bansBlock, bansIn, checkInternalExhibits, checkLawyerBans, downgradeAgainstBans, parseBanCheck } from "../src/services/lawyer-ban-check.ts";
+import { banCheckMessages, bansBlock, bansIn, checkInternalExhibits, checkLawyerBans, downgradeAgainstBans, parseBanCheck, totalledForThem } from "../src/services/lawyer-ban-check.ts";
 
 const word = (filename: string, text: string): AmountDoc => ({ filename, kind: "docx", paragraphs: [{ where: "一、", text }] }) as AmountDoc;
 const sheet = (filename: string, rows: string[][]): AmountDoc => ({ filename, kind: "xlsx", rows: rows.map((cells, i) => ({ where: `第${i + 2}行`, cells })) }) as AmountDoc;
@@ -108,4 +108,27 @@ test("核对清单引的证据编号超出目录：报出；引对方的证据�
   assert.equal(run("证据二、三、十三原件"), 1);
   assert.equal(run("证据二、三原件"), 0);
   assert.equal(run("核对申请人证据12"), 0);
+});
+
+test("律师写明不替对方算总额：乘出来的必改；只驳基数、算年休假、没有这道限制的不报", () => {
+  const no = bansIn([{ at: "支付违法解除赔偿金", text: "全部不认可。正文不要替对方算如果违法该赔多少。" }]);
+  assert.equal(no.length, 1);
+  const sum = word("劳动仲裁答辩书.docx", "月平均工资为17,887.26元；赔偿金17,887.26元×6个月×2倍＝214,647.12元。以上不代表认可应付。");
+  assert.equal(checkLawyerBans([sum], no, "")[0]?.key, "ban-total|劳动仲裁答辩书.docx");
+  assert.equal(checkLawyerBans([sum], [], "").length, 0);
+  assert.equal(checkLawyerBans([{ ...sum, filename: "提交前核对清单.docx" } as AmountDoc], no, "").length, 0);
+  assert.equal(checkLawyerBans([word("劳动仲裁答辩书.docx", "月平均工资为214,647.13÷12＝17,887.26元。未休年休假工资17,408.33÷21.75×9×200%＝14,406.84元。")], no, "").length, 0);
+  assert.ok(totalledForThem("按6个月工资的二倍计算＝214,647.12元", no));
+});
+
+test("“不要拿来抗辩”“正文不提”“不引”“等看到原件再质证”都算限制", () => {
+  const t = "手册第二十二条不要拿来抗辩。电脑没有归还的事正文不提。正文一句话带过，不引手册第四十三条。微信截图等看到原件再质证。解除有法定依据，不应支付赔偿金。奖金不从工资里剔除。";
+  assert.deepEqual(bansIn([{ at: null, text: t }]).map((b) => b.text.slice(0, 6)), ["手册第二十二", "电脑没有归还", "正文一句话带", "微信截图等看"]);
+});
+
+test("答辩书认可给付、清单没先问客户同不同意：必改；问了的、没有认可给付的不报", () => {
+  const run = (para: string, row: string) => checkAnswerGaps([word("劳动仲裁答辩书.docx", para), sheet("提交前核对清单.xlsx", [["1", "付款", row]])], [], [], []).filter((x) => x.key.startsWith("pay-unasked")).length;
+  assert.equal(run("公司同意支付未休年休假工资14,406.84元。", "认可合计14,406.84元，决定支付日期、批次并留存凭证"), 1);
+  assert.equal(run("公司同意支付未休年休假工资14,406.84元。", "认可支付14,406.84元：是否同意？最晚11月18日答复"), 0);
+  assert.equal(run("请求驳回申请人的全部仲裁请求。", "核对原件"), 0);
 });

@@ -9,6 +9,8 @@ import { daysUntil } from "./reminders.ts";
 export const CHOICE_TEXT: Readonly<Record<string, string>> = { lead: "主打", backup: "备用", drop: "不打", admit: "承认", deny: "否认", partial: "部分承认", unknown: "不知情", raise: "提", waive: "不提", later: "开庭前再定", undecided: "待定" };
 /** 要先补一句话才能定的，按钮后面带省略号。 */
 export const NEEDS_TEXT: ReadonlySet<string> = new Set(["partial", "drop", "waive"]);
+/** 承认、否认、不知情一按就定；定完可以再写明怎么答、哪些不写。 */
+export const canExplain = (i: IssueRow): boolean => i.type === "opponent" && ["admit", "deny", "unknown"].includes(i.choice);
 export const choiceButton = (c: string): string => `${CHOICE_TEXT[c] ?? c}${NEEDS_TEXT.has(c) ? "…" : ""}`;
 
 /** 对方主张的四种回应，顺序就是按键 1～4。 */
@@ -98,7 +100,7 @@ export const groupable = (i: IssueRow): boolean => i.type === "opponent" && !dec
 /** 已定的一句：决定 + 承认到哪里 + 理由 + 谁定的。 */
 export function decidedLine(i: IssueRow, names: Readonly<Record<string, string>>, me: string): string {
   const who = i.told_by ? `${i.told_by}决定，${i.decided_by === me ? "你" : (names[i.decided_by ?? ""] ?? "同事")}录入` : i.decided_by ? (i.decided_by === me ? "你定的" : `${names[i.decided_by] ?? "同事"}定的`) : "";
-  return [i.scope ? `承认到：${i.scope}` : "", i.decision_reason ? `理由：${i.decision_reason}` : "", who].filter(Boolean).join(" · ");
+  return [i.scope ? `承认到：${i.scope}` : "", i.decision_reason ? `${i.type === "opponent" ? "写明" : "理由"}：${i.decision_reason}` : "", who].filter(Boolean).join(" · ");
 }
 
 /** 像对方文书的材料：标了“对方”的在前，其次看名字；标了“我方”的不列（我方自己的答辩状不是对照对象）。 */

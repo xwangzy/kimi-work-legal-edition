@@ -197,7 +197,19 @@ const COMMON_WORDS = new Set([
   "权限", "权责", "权能", "权力", "权证",
   // 第 78 批盲评（诉讼全景 T3、尽调 T2）：“被告连蓝图设计都没有完成”“副总经理、党组成员”学进事项令牌表
   "蓝图", "党组",
+  // V55 第 38 轮真实走查（劳动仲裁）：“本人签字　谈话记录”“来信收悉”“原设计部”“9 月 8 日原始微信”“曾答复”认成姓名，
+  // “谈话记录”送给模型成了“〔自然人〕录”，还原后答辩书里出现“谈话谈话记录”
+  "谈话", "来信", "来函", "来电", "原设", "原始", "曾答", "曾经",
 ]);
+/**
+ * 不会是名字的双字词：“姓氏字＋这些词”是碰巧连在一起（“任仓储主管”“一项金额”“应如实陈述”）。
+ * 只收真实走查里出现过的和同类的岗位、事务词。
+ */
+const NEVER_GIVEN = new Set(["金额", "仓储", "正文", "设计", "答复", "如实", "采购", "销售", "财务", "行政", "人事", "法务", "出纳", "会计", "主管"]);
+/** 这几个词开头的三字值都是切错的（“谈话记”“原始微”“曾答复”），旧的误登记一并不再匹配。 */
+const NEW_HEAD = new Set(["谈话", "来信", "来函", "来电", "原始", "原设", "曾答"]);
+/** “廉洁”可以是真名（姓廉），后面接这些词时是制度用语。 */
+const CLEAN_TERM = /^廉洁(?=自律|承诺|从业|协议|条款|制度|规定|要求|义务|纪律|合规|守则|行为|诚信|廉)/;
 
 /**
  * 角色词后直接接、没有明确边界时，这些词是动词或副词的开头，不是姓名（第 27 批真实模型走查：合同里“卖方严重违约”“买方严格按照”
@@ -518,7 +530,7 @@ function readName(text: string, j: number, strong = false): string | null {
     const rest = text.slice(0, j) + "\u0000\u0000" + text.slice(j + 2);
     if (rest.includes(`${stem}方`) || new RegExp(`${stem}[一二三四五六七八九十](?![\\u4e00-\\u9fa5])`).test(rest)) return null;
   }
-  if (COMMON_WORDS.has(text.slice(j, j + 2))) return null;
+  if (COMMON_WORDS.has(text.slice(j, j + 2)) || (s === 1 && NEVER_GIVEN.has(text.slice(j + 1, j + 3))) || CLEAN_TERM.test(text.slice(j, j + 4))) return null;
   // 有明确右边界（标点、空白、文末）：名字可含常作名字用字的功能字（“原告：张明月，”）
   for (const g of [2, 1]) {
     const given = text.slice(j + s, j + s + g);
@@ -1032,7 +1044,7 @@ const KNOWN_MISREADS = new Set([
 ]);
 export function stillLooksLikeName(value: string): boolean {
   // 整条值就是常用词的（“劳动”“付款”，第 35 批）同样退役：此前误登记进事项令牌表的条目在规则修正后不再替换
-  return !KNOWN_MISREADS.has(value) && !COMMON_WORDS.has(value);
+  return !KNOWN_MISREADS.has(value) && !COMMON_WORDS.has(value) && !(value.length === 3 && (NEVER_GIVEN.has(value.slice(1)) || NEW_HEAD.has(value.slice(0, 2))));
 }
 
 // ── 第 79 批：公司治理文件、签字栏、“由某某负责”、英文签署 ─────────────────────────────

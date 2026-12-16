@@ -77,7 +77,7 @@ const row = (db: KernelDb, mid: string) =>
 
 /** 一项争点在给模型的文字里怎么写：没定的写“未定”，模型不得替律师决定。 */
 export function issueLine(i: IssueView): string {
-  const d = `${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `（范围：${i.scope}）` : ""}${i.decision_reason ? `，理由：${i.decision_reason}` : ""}`;
+  const d = `${CHOICE_LABEL[i.choice] ?? i.choice}${i.scope ? `（范围：${i.scope}）` : ""}${i.decision_reason ? `，${i.type === "opponent" ? "律师写明" : "理由"}：${i.decision_reason}` : ""}`;
   return `${i.order}. ${i.text} —— 律师的决定：${d}`;
 }
 
