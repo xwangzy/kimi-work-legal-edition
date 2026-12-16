@@ -156,7 +156,9 @@ test("人员管理：邮箱跨两表唯一、角色组合（1–3 个、运营�
 });
 
 test("登录防护照旧：同一来源每分钟至多 20 次登录尝试（429）；平台人员连错 10 次锁 15 分钟（423，锁定期间密码对也不发会话）", async () => {
-  const cpL = createControlPlane({ consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_7101: ["viewer"] }) });
+  // 限流按自然分钟计数：时钟固定在分钟开头，免得用例跑到一半跨了分钟（全量并行时真的遇到过）
+  const t0 = Math.floor(Date.now() / 60_000) * 60_000;
+  const cpL = createControlPlane({ now: () => t0, consoleMfa: "off", upstreamReview: "off", keys: devControlPlaneKeys(), serviceSecret: SECRET, devStaff: devStaffOf({ op_7101: ["viewer"] }) });
   await new Promise<void>((r) => cpL.server.listen(0, "127.0.0.1", () => r()));
   const at = `http://127.0.0.1:${(cpL.server.address() as AddressInfo).port}`;
   try {
