@@ -8,7 +8,7 @@
 import { custodyBytes, eraseAllowed, firmSwitchOn, keyWipeProblem, type DeviceCounts, type FirmSwitchKey, type KeyWipeBody } from "@zr-legal/firm-trust";
 import { createHash } from "node:crypto";
 import { DomainError } from "@zr-legal/domain";
-import { signBytes } from "@zr-legal/keys";
+import type { SessionSigner } from "@zr-legal/keys";
 import type { KernelDb } from "../db.ts";
 import { LIVE_ARTIFACT } from "./attempt-supersede.ts";
 import { directoryConflicts, unlistedDevices } from "../device-directory.ts";
@@ -59,14 +59,14 @@ export function noteTrustReports(db: KernelDb, tenantId: string): void {
  * 开通律所的电脑：恢复份额交好没有，变了才报一次（同事的电脑凭治理文件里的这一项决定能不能建团队事项）。
  * 用律所根签名并带时刻：只有持根的电脑报得了，乱序到达的旧状态云端不收；还没送出去的旧状态直接作废。
  */
-export function noteEscrowCustody(db: KernelDb, tenantId: string, settled: boolean, rootPrivateKeyPem: () => string, now = Date.now()): void {
+export function noteEscrowCustody(db: KernelDb, tenantId: string, settled: boolean, rootSigner: () => SessionSigner, now = Date.now()): void {
   const state = settled ? "settled" : "pending";
   const last = db.get<{ body_json: string; at: string }>(`SELECT body_json, created_at AS at FROM cp_outbox WHERE tenant_id = ? AND kind = 'escrow_use' AND dedupe_key LIKE 'custody:%' ORDER BY created_at DESC, rowid DESC LIMIT 1`, [tenantId]);
   if (last && (JSON.parse(last.body_json) as { state?: string }).state === state) return;
   const at = new Date(last ? Math.max(now, Date.parse(last.at) + 1) : now).toISOString();
   db.tx(() => {
     db.run(`DELETE FROM cp_outbox WHERE tenant_id = ? AND kind = 'escrow_use' AND dedupe_key LIKE 'custody:%' AND sent_at IS NULL`, [tenantId]);
-    enqueueOutbox(db, tenantId, { kind: "escrow_use", ref: `custody:${at}`, path: "/v1/escrow-custody", body: { state, at, proof: signBytes(rootPrivateKeyPem(), custodyBytes(state, at)) }, now: Date.parse(at) });
+    enqueueOutbox(db, tenantId, { kind: "escrow_use", ref: `custody:${at}`, path: "/v1/escrow-custody", body: { state, at, proof: rootSigner().signSync(custodyBytes(state, at)) }, now: Date.parse(at) });
   });
 }
 

@@ -987,7 +987,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       if (!governanceBody(db, identity.tenantId)?.team) return;
       noteDailyCounts(db, identity.tenantId, identity.userId);
       noteTrustReports(db, identity.tenantId);
-      if (escrowStrict && existsSync(join(keysDir, "firm-root.json"))) noteEscrowCustody(db, identity.tenantId, escrowSettled(db, identity.tenantId, keysDir), () => (JSON.parse(readFileSync(join(keysDir, "firm-root.json"), "utf8")) as { privateKeyPem: string }).privateKeyPem);
+      if (escrowStrict && existsSync(join(keysDir, "firm-root.json"))) noteEscrowCustody(db, identity.tenantId, escrowSettled(db, identity.tenantId, keysDir), () => new SoftwareSigner((JSON.parse(readFileSync(join(keysDir, "firm-root.json"), "utf8")) as { privateKeyPem: string }).privateKeyPem));
     },
     onChanged: (body) => {
       // 关闭使用统计：不再采集，待发的也清掉
