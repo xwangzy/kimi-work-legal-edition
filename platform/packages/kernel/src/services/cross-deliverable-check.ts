@@ -43,7 +43,7 @@ import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
 import { latestAmountDocs, MACHINE_BASIS } from "../executor/amount-reconcile.ts";
 import type { ReviewFinding } from "./independent-review.ts";
-import { typedName } from "./doc-type.ts";
+import { CHECKLIST, typedName } from "./doc-type.ts";
 
 export interface CrossIssue {
   /** 同一处不一致的标识：修改后重跑核对，这个标识还在就是没落实。 */
@@ -938,7 +938,7 @@ export function explainRoles(docs: readonly AmountDoc[]): { object: string; sign
 
 // ───────────────────────── 第 76 批：同一文书内的口径（L-2 / L-6） ─────────────────────────
 /** 律师递交前逐项核对的控制件：自身口径不一同样会误导律师（第 65 批真实验收 v39-m25 的教训）。 */
-const CONTROL_DOC = /核对清单|核对表|提交前核对/;
+const CONTROL_DOC = new RegExp(`${CHECKLIST.source}|提交前核对`);
 
 /**
  * 同一依据在同一份文书所有出现位置的口径一致（V39 m25-r3、m25-r6 最后两轮都栽在这里，跨交付件核对按设计跳过同一文件）：

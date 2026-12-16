@@ -16,7 +16,7 @@
  */
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
-import { typedName } from "./doc-type.ts";
+import { CHECKLIST, typedName } from "./doc-type.ts";
 
 const FILING = /答辩(?:状|书|意见)|代理词|代理意见|起诉状|上诉状|仲裁申请书|反(?:诉状|申请书)/;
 const INTERNAL = /清单|对照表|复核意见|备忘|草稿-|目录/;
@@ -249,7 +249,7 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
   }
 
   // ── 解除竞业限制的代价
-  const list = docs.find((d) => /核对清单/.test(typedName(d)));
+  const list = docs.find((d) => CHECKLIST.test(typedName(d)));
   if (list && filings.some((d) => /答辩/.test(typedName(d)))) {
     const rows = (list.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }));
     const hit = rows.find((r) => /竞业/.test(r.text) && /(?:书面)?(?:解除|终止|放弃)[^。；]{0,10}(?:竞业|该义务|限制)|竞业[^。；]{0,16}(?:解除|终止|不再履行)/.test(r.text));

@@ -21,7 +21,7 @@ import { checkOwnRecord } from "./own-record-check.ts";
 import { checkAfterItself, checkFilingForm, checkInternalCited, checkOwnWords, checkJurisdictionSide } from "./filing-form-check.ts";
 import { checkAnswerGaps } from "./answer-gap-check.ts";
 import { checkUnseenClaims } from "./unseen-claim-check.ts";
-import { typedMaterial, typedName } from "./doc-type.ts";
+import { CHECKLIST, typedMaterial, typedName } from "./doc-type.ts";
 
 const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s《（(：:、.．]|[^\d一二三四五六七八九十])/;
 const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合同)?约定|质量标准/;
@@ -495,7 +495,7 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
         "正文说休假没有获得批准、所以是旷工，但没有写请假须经谁批准的依据。对方一问“哪条规定要人事部门批”，这条主线就没有支撑。",
         "到各版制度、劳动合同、审批流程设置里找请假审批的规定。答辩所依那一版里有的，写明条款；只在另一版里有的，写成“申请人已知悉的请假流程”，并说明它不是处分依据；都没有的，改以人事部门在休假前已明确答复不同意、要求正常出勤来论证。找不到依据这件事写进核对清单的风险，不写进答辩书。",
       );
-    const list = docs.find((x) => /核对清单/.test(typedName(x)));
+    const list = docs.find((x) => CHECKLIST.test(typedName(x)));
     if (list && ABSENT.test(all)) {
       const lt = [...(list.paragraphs ?? []).map((p) => p.text), ...(list.rows ?? []).map((r) => r.cells.map((c) => String(c ?? "")).join("；"))].join("\n");
       const gaps: string[] = [];

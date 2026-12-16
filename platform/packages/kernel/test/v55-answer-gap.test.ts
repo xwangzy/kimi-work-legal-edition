@@ -149,3 +149,9 @@ test("工会没补正的代价、加回扣款没另列的数、写着“总经�
   assert.deepEqual(run(["工会通知：立即书面通知工会主席", "剔除加班费且不加回旷工扣款，赔偿金为369,189.72元"], "《员工手册（2023版）》摘录及版本比对材料"), ["union-cost", "addback-split", "catalog-self-proof"]);
   assert.deepEqual(run(["工会通知：违纪成立也要在一审起诉前补正，补不上仍可能付赔偿金421,948.32元", "计入加班费、不加回旷工扣款为418,637.88元"], "《员工手册（2023版）》摘录"), []);
 });
+
+test("清单换个叫法（“复核与提交清单”）照样查；证据清单、问题清单不算", () => {
+  const body = doc("劳动仲裁答辩书.docx", "解除劳动合同合法，已送达解除劳动合同通知书。");
+  const run = (name: string) => checkAnswerGaps([body, sheet(name, ["工会通知：立即书面通知"], ["核对台账"])], ["公司解除前未通知工会。"]).some((x) => x.key.startsWith("union-cost"));
+  assert.deepEqual(["劳动仲裁答辩复核与提交清单（内部）.xlsx", "递交前待办清单.xlsx", "提交前核对清单.xlsx", "证据清单.xlsx", "问题清单.xlsx"].map(run), [true, true, true, false, false]);
+});

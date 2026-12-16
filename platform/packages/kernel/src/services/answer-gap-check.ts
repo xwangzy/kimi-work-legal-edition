@@ -15,7 +15,7 @@
  */
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
-import { typedName } from "./doc-type.ts";
+import { CHECKLIST, typedName } from "./doc-type.ts";
 
 const ANSWER = /答辩(?:状|书|意见)/;
 const OUTBOUND = /答辩(?:状|书|意见)|代理(?:词|意见)|起诉状|上诉状|仲裁申请书/;
@@ -74,7 +74,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     void out.push({ key: `${key}|${d.filename}`, filename: d.filename, where: at.where, text: at.text.trim().slice(0, 100), problem, fix, must: true, regress: true, ...(judge ? { judge: true } : {}), ...(mark ? { mark } : {}) });
   const outbound = docs.filter((d) => d.kind === "docx" && OUTBOUND.test(typedName(d)) && !INTERNAL.test(typedName(d)));
   const answers = outbound.filter((d) => ANSWER.test(typedName(d)));
-  const list = docs.find((d) => /核对清单/.test(typedName(d)));
+  const list = docs.find((d) => CHECKLIST.test(typedName(d)));
   const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d)));
 
   for (const d of outbound) {

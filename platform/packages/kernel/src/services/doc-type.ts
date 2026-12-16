@@ -28,6 +28,9 @@ export interface TypedDoc {
   byTitle?: boolean;
 }
 
+/** 给律师的核对清单：助手有时叫“复核与提交清单”“递交前待办清单”，一样要查。证据清单、问题清单不是。 */
+export const CHECKLIST = /核对(?:清单|表)|(?:复核|核对|提交|递交|待办)[^。；《》]{0,8}清单/;
+
 /** 去掉“（草稿）”“（附件）”与扩展名，只留文书名。 */
 export const plainOutput = (o: string): string => o.replace(/（[^）]*）/g, "").replace(/\.[a-z0-9]+$/i, "").trim();
 
