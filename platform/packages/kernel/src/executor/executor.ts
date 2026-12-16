@@ -1593,7 +1593,8 @@ async function runAgentScenario(ctx: Ctx, runId: string, attemptId: string, fenc
   const briefSkill = typeof inputSnapshot(run)?.skill === "string" ? String(inputSnapshot(run).skill) : "";
   // 立场、法域是律师填的原文：先换成代号再发（与独立复核同一口径）
   const own = (t: string): string => (tz ? tz.tokenizeAll(run.matter_id, [t])[0]!.text : replaceDirectIdentifiers(t).text);
-  if (!continueSession && BRIEF_SKILLS.has(briefSkill) && ctx.deps.argumentBrief && inputSnapshot(run)?.pace !== "fast" && snapshot.some((m) => m.text.trim().length > 0))
+  // 中断后自动重来的：上一次已经想好的照用，不再花一次钱
+  if (!continueSession && !db.get(`SELECT 1 AS x FROM run_events WHERE run_id = ? AND type = ?`, [runId, BRIEF_EVENT]) && BRIEF_SKILLS.has(briefSkill) && ctx.deps.argumentBrief && inputSnapshot(run)?.pace !== "fast" && snapshot.some((m) => m.text.trim().length > 0))
     startBrief(runId, () => argumentBrief(ctx.deps, run, runId, attemptId, { stance: own(ctxM.stance), jurisdiction: own(ctxM.jurisdiction), asOf: ctxM.asOf, goal: own(goal), materials: snapshot }), (text) => appendEvent(ctx.deps, runId, attemptId, 41, BRIEF_EVENT, { text }));
 
   // 轮询镜像事件（取消传播：发现权威状态为取消 → 立刻取消 agent 任务）。

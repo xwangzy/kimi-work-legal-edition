@@ -55,6 +55,9 @@
 .step-title { font-size: var(--fs-base); line-height: 1.6; color: var(--text-primary); overflow-wrap: anywhere; }
 .step-meta { flex: none; font-size: var(--fs-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .step-detail { margin-top: 2px; font-size: var(--fs-caption); line-height: 1.6; color: var(--text-label); }
+.step-fold > summary { width: fit-content; margin-top: 2px; font-size: var(--fs-caption); color: var(--text-secondary); cursor: pointer; }
+.step-fold > summary:hover { color: var(--text-primary); }
+.step-fold > .step-detail { margin-top: var(--sp-2); max-height: 420px; overflow: auto; }
 .step-active .step-title { color: var(--text-primary); }
 .step-queued .step-title { color: var(--text-secondary); }
 .step-elapsed { margin-left: auto; flex: none; font-size: var(--fs-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }

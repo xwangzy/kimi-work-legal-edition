@@ -44,3 +44,12 @@ test("时间线：联网步骤显示改写后的查询并注明；不显示 Agen
   const read = buildSteps(events, {}, sent).find((s) => s.title !== "联网查资料" && s.level === "lawyer");
   assert.equal(read?.detail, undefined, "英文自述不显示");
 });
+
+test("说理参考（V55）：执行过程里一行，正文收起；没有正文的不显示", () => {
+  const ev = (text: unknown) => [{ event_id: 1, type: "argument_brief.ready", created_at: "2026-12-16T05:55:59.104Z", payload: { text } }] as never;
+  const [s] = buildSteps(ev("【逐项说理】检测只做了四十分钟。"));
+  assert.equal(s!.level, "lawyer");
+  assert.match(s!.fold!.label, /没有经过核对/);
+  assert.match(s!.fold!.text, /四十分钟/);
+  assert.equal(buildSteps(ev("")).length, 0);
+});

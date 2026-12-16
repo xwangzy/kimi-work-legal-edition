@@ -124,6 +124,8 @@ export interface Step {
   meta?: string;
   agent?: string;
   detail?: string;
+  /** 较长的正文：收起，点开看。 */
+  fold?: { label: string; text: string } | undefined;
   /** 合并后的草稿名（v9.4：连续“草稿已生成”合成一行）。 */
   drafts?: string[];
   /** 这一行是一次运行的开始（run.started；“重新运行”会再来一次）。 */
@@ -556,6 +558,10 @@ export function buildSteps(events: RunEvent[], skillTitles: Record<string, strin
         break;
       }
       // V16 第 41 批（偏离 D-178）：审查与出建议修订稿分两段，各有各的时限
+      case "argument_brief.ready":
+        if (typeof p.text === "string" && p.text)
+          steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "ok", title: "起草前先单独想了一遍说理，供助手选用", fold: { label: "看说理参考（不是成果，没有经过核对）", text: p.text }, at });
+        break;
       case "redline.started":
         steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "wait", title: "审查已交出，助手接着在原件上写建议修订稿", at });
         break;

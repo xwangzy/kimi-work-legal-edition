@@ -1742,6 +1742,12 @@ function StepRow({ s, now, tokenMap, label, showTime, you = 0 }: { s: Step; now:
           {you > 0 && <span className="step-you-hint">等你确认 · 下面有 {you} 项</span>}
         </div>
         {s.detail && <div className="step-detail">{renderTokens(s.detail, tokenMap)}</div>}
+        {s.fold && (
+          <details className="step-fold">
+            <summary>{s.fold.label}</summary>
+            <div className="step-detail">{renderTokens(s.fold.text, tokenMap)}</div>
+          </details>
+        )}
       </div>
     </div>
   );
