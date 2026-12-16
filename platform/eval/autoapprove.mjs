@@ -35,6 +35,10 @@ for (;;) {
           await planBtn.first().click();
           await page.waitForTimeout(1500);
           console.log(now(), w.name, tag, "计划已确认");
+        } else if ((await outlineBtn.count()) && /项没定怎么回应/.test(text)) {
+          // 对方主张还没定的不点“开始起草”：照卡片提示先去争点页逐项定（第 22 轮真实任务：直接起草，稿子大半是空的）
+          if (!told.has(run + "issues")) console.log(now(), w.name, tag, run, mat, "需要人处理：先到争点页定对方主张");
+          told.add(run + "issues");
         } else if (await outlineBtn.count()) {
           writeFileSync(join(WORK, "plans", `${run}.outline.txt`), text);
           const cb = page.locator("label", { hasText: "同时确认" }).locator("input[type=checkbox]");
