@@ -386,7 +386,7 @@ export function reocrResultText(filename: string, r: { quality_flags: readonly s
 
 /** 使用统计报了什么：数据去向页与任务的数据去向共用这一段（事实见 kernel services/activity-outbox.ts、控制面 activity.ts）。 */
 export const ACTIVITY_STATS_TEXT =
-  "每次任务开始、结束和成果签发、导出的时刻（只到分钟）与次数，按成员和电脑记，发给中软的平台运营，用于服务跟进与产品改进，保存 13 个月；不含事项名称、文件和对话内容";
+  "每次任务开始、结束和成果签发、导出的时刻（只到分钟）与次数，任务做成没有、交出几份成果，按成员和电脑记，发给中软的平台运营，用于服务跟进与产品改进，保存 13 个月；不含事项名称、文件和对话内容";
 
 export function parseFlagsText(flags: readonly string[]): string {
   const notes: string[] = [];

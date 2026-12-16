@@ -98,6 +98,36 @@ test("新账本不留副本；磁盘放不下时不拦升级；只留最新一�
   for (const d of [dir, two.dir]) rmSync(d, { recursive: true, force: true });
 });
 
+test("一再失败不越积越多；空间不够先清更早的；文件被占用先重试，还不行照常升级", () => {
+  const { dir, file, full } = oldLedger(2);
+  const last = readdirSync(full).sort().at(-1)!;
+  const good = join(dir, "good.sql");
+  copyFileSync(join(full, last), good);
+  writeFileSync(join(full, last), "INSERT INTO no_such_table VALUES (1);");
+  for (let i = 0; i < 3; i++) {
+    const db = new KernelDb(file, { key: KEY });
+    assert.throws(() => migrateWithCopy(db, file, { migrationsDir: full, now: new Date(Date.UTC(2026, 11, 16, 1, i)) }), /no_such_table/);
+  }
+  assert.equal(preUpgradeCopies(file).length, 1);
+  assert.equal(read(file), "升级前的数据");
+  copyFileSync(good, join(full, last));
+  // 第一次被占用，第二次复制成了
+  let n = 0;
+  const db = new KernelDb(file, { key: KEY });
+  const busy = (from: string, to: string): void => {
+    if (n++ === 0) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    copyFileSync(from, to);
+  };
+  assert.ok(migrateWithCopy(db, file, { migrationsDir: full, copy: busy }).copied);
+  db.close();
+  const two = oldLedger(2);
+  const d2 = new KernelDb(two.file, { key: KEY });
+  const r = migrateWithCopy(d2, two.file, { migrationsDir: two.full, copy: () => { throw new Error("EBUSY"); } });
+  assert.deepEqual([r.copied, r.skipped, d2.pendingMigrations(two.full).pending.length], [null, "copy_failed", 0], "打得开，只是这次没留");
+  d2.close();
+  for (const d of [dir, two.dir]) rmSync(d, { recursive: true, force: true });
+});
+
 test("任务里填过的日期：没登记的列出来，登记过的、已过去的开庭不列；同一天只列一次", () => {
   const run = (title: string, args: Record<string, unknown>) => ({ matter_id: "m1", matter_title: "甲诉乙", title, args });
   const runs = [run("质证意见", { proof_deadline: "2026-11-18", hearing_on: "2026-12-09", side: "被告" }), run("代理词", { hearing_on: "2026-12-09" }), run("答辩状", { received_on: "2026-10-20", hearing_on: "2026-09-01" })];
@@ -120,6 +150,7 @@ test("阶段提示：材料比登记的阶段靠后才提；合同事项、已�
   assert.equal(stageOfDocument("民事判决书.pdf", "某某中级人民法院\n民事判决书\n（2026）某01民终123号")?.stage, "second_instance");
   assert.equal(stageOfDocument("执行通知书.pdf", "")?.stage, "enforcement");
   assert.equal(stageOfDocument("01-民事起诉状.docx", "民事起诉状 原告……"), null, "自己写的起诉状不说明已经立案");
+  for (const f of ["类案-（2023）某02民终123号.pdf", "检索报告-二审裁判规则.docx", "上诉状-草稿.docx", "二审代理词范本.docx"]) assert.equal(stageOfDocument(f, "民事判决书（2023）某02民终123号"), null, `${f} 说的不是本案`);
   assert.equal(stageOfDocument("设备买卖合同.docx", "第九条 争议由法院管辖，执行本合同……"), null);
   const docs = [
     { document_version_id: "d1", filename: "01-民事起诉状.docx", text: "" },

@@ -91,6 +91,8 @@ export interface KeyWipeDeps {
   purgeAgent: (matterId: string) => Promise<void>;
   /** 停掉这个事项在本机跑着的任务 */
   stopRuns: (matterId: string) => void;
+  /** 删掉升级前自动留的账本副本：里面也有这些密钥。删不掉抛错 */
+  dropCopies: () => void;
   audit: (action: string, objectId: string, detail: unknown) => void;
   now?: () => number;
 }
@@ -108,6 +110,12 @@ export async function runKeyWipe(d: KeyWipeDeps): Promise<{ wiped: number } | nu
   for (const m of mids) d.stopRuns(m);
   let left = 0;
   for (const m of mids) await d.purgeAgent(m).catch(() => (left += 1));
+  // 副本还在，就不算删干净：不回执，下次再来
+  try {
+    d.dropCopies();
+  } catch {
+    left += 1;
+  }
   let n = 0;
   db.tx(() => {
     for (const m of mids) {

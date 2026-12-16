@@ -5,6 +5,7 @@
 process.env.ZR_INTERNAL_SECRET = process.env.ZR_INTERNAL_SECRET ?? "v55-firm-duties-secret-0123456789";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { liveTaskIdentity, TEAM_BASIS, importText, type TestKernel } from "./helpers.ts";
 import { mintTaskToken } from "../src/identity.ts";
@@ -97,13 +98,22 @@ test("停用成员：他的电脑下次联网删掉本机的团队事项密钥�
   const dev = mate.k.db.get<{ d: string }>(`SELECT device_id AS d FROM devices WHERE member_id = ? AND role <> 'node' AND status = 'active' ORDER BY rowid DESC`, [mate.uid])!.d;
   const keys = (m: string) => mate.k.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM matter_keys WHERE matter_id = ? AND wrapped_for = ?`, [m, dev])!.n;
   assert.ok(keys(mid) > 0 && keys(solo) > 0);
+  // 升级前自动留的那份账本里也有这些密钥。先放一个删不掉的（目录），再放能删的
+  const ledger = (mate.k.db.db as unknown as { name: string }).name;
+  const stuck = `${ledger}.before-0100-20261201000000`;
+  mkdirSync(stuck);
   await call(t.admin.k, "team.members.remove", { aid: (await call(t.admin.k, "team.members.list")).members.find((m: any) => m.name === "律师丙").aid });
   await call(mate.k, "control_plane.sync").catch(() => undefined);
   assert.equal(keys(mid), 0, "团队事项的密钥删掉了");
+  assert.equal(mate.k.db.get(`SELECT 1 AS x FROM cp_outbox WHERE kind = 'key_wipe'`), undefined, "升级前的副本没删掉：不回执");
+  rmSync(stuck, { recursive: true });
+  writeFileSync(stuck, "x");
+  await call(mate.k, "control_plane.sync").catch(() => undefined);
+  assert.equal(existsSync(stuck), false, "升级前的副本一并删掉");
   assert.ok(keys(solo) > 0, "个人事项不动");
   const out = mate.k.db.get<{ body_json: string; sent_at: string | null; last_error: string | null }>(`SELECT body_json, sent_at, last_error FROM cp_outbox WHERE kind = 'key_wipe'`)!;
   assert.ok(out.sent_at, out.last_error ?? "没送出");
-  assert.ok(JSON.parse(out.body_json).removed > 0);
+  assert.equal(typeof JSON.parse(out.body_json).removed, "number");
   assert.ok(Object.values(t.tenant.governance.key_wipes).length === 1);
   const dv = mate.k.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ?`, [mid])!.d;
   const text = await call(mate.k, "materials.text", { document_version_id: dv }).then((r) => JSON.stringify(r), (e) => `拒绝：${e.message}`);

@@ -215,7 +215,8 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
   const db = new KernelDb(config.dbFile, { key: config.dbKey });
   // 有没跑过的迁移时先留一份升级前的账本；迁移失败即放回原样（services/pre-upgrade.ts）
   const upgraded = migrateWithCopy(db, config.dbFile);
-  if (upgraded.copied || upgraded.skipped === "no_space") slog.event("KERNEL_PRE_UPGRADE_COPY", { result: upgraded.copied ? "kept" : "no_space", bytes: upgraded.copied?.bytes ?? 0 });
+  const copyMissing = upgraded.skipped === "no_space" || upgraded.skipped === "copy_failed" ? upgraded.skipped : null;
+  if (upgraded.copied || copyMissing) slog.event("KERNEL_PRE_UPGRADE_COPY", { result: copyMissing ?? "kept", bytes: upgraded.copied?.bytes ?? 0 });
   else dropPreUpgradeCopies(config.dbFile);
   bootPhase("db_open_migrate");
   const identity = resolveIdentity(db, config.firmSlug, config.userSlug);
@@ -1648,6 +1649,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
         openSigned: (env, kind) => governance.openSigned(env, kind),
         purgeAgent: purgeAgentDataFor,
         stopRuns: (mid) => stopLocalRuns(mid, "你已不在本所团队"),
+        dropCopies: () => void dropPreUpgradeCopies(config.dbFile, { all: true }),
         audit: (action, objectId, detail) => appendAuditEvent(db, signer, { tenantId: identity.tenantId, actorId: identity.userId, action, kind: "device", objectId, matterId: null, detailHash: createHash("sha256").update(JSON.stringify(detail)).digest("hex") }),
       }).then((r) => {
         // 回执要在这一轮发出去：之后这台电脑可能再也不联网
@@ -2216,7 +2218,7 @@ export async function createKernel(opts: KernelOptions = {}): Promise<Kernel> {
       const st = readBackupState(backupDeps.stateFile);
       const { created: pk, verified: pv, latestVerified, recent } = packageStats();
       const staleDays = st.last_ok_at ? Math.floor((Date.now() - Date.parse(st.last_ok_at)) / 86400_000) : null;
-      return { configured: !!st.dir, last_ok_at: st.last_ok_at, last_error: st.last_error, stale_days: staleDays, running: backupProgress, files: st.last_files, bytes: st.last_bytes, packages_created: pk, packages_verified: pv, latest_package_verified: latestVerified, recent_packages: recent, revoked: revoked(), firm_root: firmRootBackup(), pre_upgrade_at: preUpgradeCopies(config.dbFile)[0]?.at ?? null };
+      return { configured: !!st.dir, last_ok_at: st.last_ok_at, last_error: st.last_error, stale_days: staleDays, running: backupProgress, files: st.last_files, bytes: st.last_bytes, packages_created: pk, packages_verified: pv, latest_package_verified: latestVerified, recent_packages: recent, revoked: revoked(), firm_root: firmRootBackup(), pre_upgrade_at: preUpgradeCopies(config.dbFile)[0]?.at ?? null, pre_upgrade_missing: copyMissing };
     };
     api["backup.configure"] = (p) => {
       notRevoked();

@@ -92,6 +92,8 @@ const RANK: Partial<Record<MatterStage, number>> = { pre_filing: 0, arbitration:
 /** 一份材料说明案子走到了哪一步；看不出的返回 null。只认文书名与首部，不看正文里顺带提到的。 */
 export function stageOfDocument(filename: string, text: string): { stage: MatterStage; why: string } | null {
   const name = filename.replace(/\.[a-z0-9]+$/i, "").replace(/\s+/g, "");
+  // 类案、检索来的裁判文书、范本说的不是本案；自己还没交出去的稿子也说明不了案子走到哪一步
+  if (/类案|案例|检索|参考|范本|模板|样本|草稿|初稿|讨论稿/.test(name)) return null;
   const head = text.slice(0, 260).replace(/[ \t　]+/g, "");
   const both = `${name}\n${head}`;
   const arb = /仲裁(?:委员会|庭|院|中心)|劳人仲|仲裁应诉|仲裁申请/.test(both);

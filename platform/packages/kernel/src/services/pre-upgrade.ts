@@ -5,7 +5,9 @@
  * - 迁移失败：把这一份放回去再报错——旧版客户端照样能打开，律师的数据停在升级前，不会卡在“一半新、一半旧”；
  * - 迁移成功：这一份留 30 天，只留最新一份，供退回旧版时由支持人员放回；
  * - 删除事项、移除本机副本时一并删掉：这一份里还有该事项的密钥包裹，不删就谈不上删除（与备份旧代同一口径，R2A-10）；
- * - 不进备份位置，不出本机。磁盘放不下时不拦升级，只记一条日志。
+ * - 离职、停用后按中软的指令删团队事项密钥时也一并删掉，删不掉就不回执（firm-duties.ts runKeyWipe）；
+ * - 不进备份位置，不出本机。磁盘放不下、或几次都复制不成（文件被占用）时不拦升级——每一号迁移各自完整或不生效——
+ *   记日志，并在备份页告诉律师这次没留。
  */
 import { closeSync, copyFileSync, existsSync, fsyncSync, openSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -49,10 +51,13 @@ export function dropPreUpgradeCopies(dbFile: string, o: { all?: boolean; now?: n
   return n;
 }
 
-export type MigrateOutcome = { copied: PreUpgradeCopy | null; skipped: "none_pending" | "new_ledger" | "no_space" | null };
+export type MigrateOutcome = { copied: PreUpgradeCopy | null; skipped: "none_pending" | "new_ledger" | "no_space" | "copy_failed" | null };
+
+/** 各次重试之前等多久（毫秒）：杀毒软件、同步盘一般只占用一小会儿。 */
+const RETRY_MS = [0, 200, 800];
 
 /** 带升级前副本的迁移。失败时把副本放回并抛出原错误；调用方不得再用这个 db。 */
-export function migrateWithCopy(db: KernelDb, dbFile: string, o: { migrationsDir?: string; now?: Date; freeBytes?: number } = {}): MigrateOutcome {
+export function migrateWithCopy(db: KernelDb, dbFile: string, o: { migrationsDir?: string; now?: Date; freeBytes?: number; copy?: (from: string, to: string) => void } = {}): MigrateOutcome {
   const { applied, pending } = db.pendingMigrations(o.migrationsDir);
   if (pending.length === 0 || applied.length === 0) {
     db.migrate(o.migrationsDir);
@@ -61,35 +66,45 @@ export function migrateWithCopy(db: KernelDb, dbFile: string, o: { migrationsDir
   // 把日志并回主文件再复制：复制出来的单个文件就是完整的账本
   db.db.pragma("wal_checkpoint(TRUNCATE)");
   const size = statSync(dbFile).size;
-  let free = o.freeBytes;
-  if (free === undefined) {
+  const freeNow = (): number => {
+    if (o.freeBytes !== undefined) return o.freeBytes;
     try {
       const s = statfsSync(dirname(dbFile));
-      free = Number(s.bavail) * Number(s.bsize);
+      return Number(s.bavail) * Number(s.bsize);
     } catch {
-      free = Number.POSITIVE_INFINITY;
+      return Number.POSITIVE_INFINITY;
     }
-  }
-  // 迁移本身也要写盘：留出两倍再复制
-  if (free < size * 2 + 50 * 1024 * 1024) {
+  };
+  // 迁移本身也要写盘：留出两倍再复制。不够时先删掉更早的副本（账本比它们新，留着只是占地方）再量一次
+  const tight = (): boolean => freeNow() < size * 2 + 50 * 1024 * 1024;
+  if (tight() && (dropPreUpgradeCopies(dbFile, { all: true }) === 0 || tight())) {
     db.migrate(o.migrationsDir);
     return { copied: null, skipped: "no_space" };
   }
   const stamp = (o.now ?? new Date()).toISOString().replace(/\D/g, "").slice(0, 14);
   const target = join(dirname(dbFile), `${basename(dbFile)}.before-${applied[applied.length - 1]!.slice(0, 4)}-${stamp}`);
   const tmp = `${target}.part`;
-  try {
-    copyFileSync(dbFile, tmp);
-    const fd = openSync(tmp, "r+");
+  const copy = o.copy ?? copyFileSync;
+  const made = RETRY_MS.some((ms) => {
+    if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      copy(dbFile, tmp);
+      const fd = openSync(tmp, "r+");
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, target);
+      return true;
+    } catch {
+      rmSync(tmp, { force: true });
+      return false;
     }
-    renameSync(tmp, target);
-  } catch (e) {
-    rmSync(tmp, { force: true });
-    throw e;
+  });
+  if (!made) {
+    db.migrate(o.migrationsDir);
+    return { copied: null, skipped: "copy_failed" };
   }
   try {
     db.migrate(o.migrationsDir);
@@ -97,6 +112,8 @@ export function migrateWithCopy(db: KernelDb, dbFile: string, o: { migrationsDir
     db.close();
     for (const s of ["-wal", "-shm"]) rmSync(`${dbFile}${s}`, { force: true });
     copyFileSync(target, dbFile);
+    // 一再失败时不越积越多：账本已经等于刚留的这一份，更早的不要了
+    dropPreUpgradeCopies(dbFile, { now: (o.now ?? new Date()).getTime() });
     throw e;
   }
   dropPreUpgradeCopies(dbFile, { now: (o.now ?? new Date()).getTime() });

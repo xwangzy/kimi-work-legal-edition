@@ -39,7 +39,7 @@ export function StageHint({ matter, onChanged }: { matter: Matter; onChanged: ()
   return (
     <div className="banner banner-gray banner-inline stage-hint" role="note">
       <span>
-        从《{hint.filename}》看，本案{hint.why}，{now}。下一步的建议和期限提示按阶段给。{err}
+        《{hint.filename}》像是说明案子{hint.why}，{now}。是的话可以改过来，下一步的建议和期限提示按阶段给。{err}
       </span>
       <button type="button" className="btn-link" disabled={busy} onClick={() => void apply()}>
         改为“{to}”
