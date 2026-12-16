@@ -6,7 +6,7 @@
  * - 小时工资 = 当月加班费计算基数 ÷ 计薪天数（缺省 21.75）÷ 每日工作小时（缺省 8），不先取整，各类加班费算出后四舍五入到分；
  * - 倍数（劳动法第四十四条，条文经法规库核对）：工作日延长工作时间不低于 150%，休息日安排工作又不能安排补休的不低于 200%，法定休假日不低于 300%；
  *   休息日已安排补休的不付——由调用方不填该月的休息日小时表示；
- * - 每类加班费 = 小时 × 小时工资 × 倍数，四舍五入到分；当月应付 = 各类之和；差额按月计 = 应付 − 已付，已付超过应付的该月差额按 0 计、多付部分不抵其他月份；
+ * - 每类加班费 = 小时 × 小时工资 × 倍数；当月应付 = 各类相加后四舍五入到分（只取整一次）；各类单列的金额为显示各自取整，相加可能差一分，以当月应付为准；差额按月计 = 应付 − 已付，已付超过应付的该月差额按 0 计、多付部分不抵其他月份；
  * - 加班费计算基数的口径（是否含奖金、津贴，约定基数是否有效，是否低于最低工资）由调用方声明，工具不判断。
  * 本工具是只读计算；要成表的，把同一组参数交给 xlsx.render_table 的 computed，由内核按同一算法写成带公式的表。
  */
@@ -122,7 +122,8 @@ export function calcOvertime(p: CalcOvertimeParams): CalcOvertimeResult {
     const hourly = base / divisor / hpd;
     const pay = {} as Record<Cat, number>;
     for (const c of CATS) pay[c.key] = round2(hours[c.key] * hourly * multiples[c.key]);
-    const due = round2(pay.workday + pay.restday + pay.holiday);
+    // V55 m25：各类分别舍到分再相加，凭空多出几分钱（91,862.01 对台账 91,862.06），还写进了对外文书——当月应付合并后只取整一次，与台账、申请书的算法一致
+    const due = round2(CATS.reduce((n, c) => n + hours[c.key] * hourly * multiples[c.key], 0));
     const rawDiff = round2(due - paid);
     const diff = rawDiff > 0 ? rawDiff : 0;
     const over = rawDiff < 0 ? round2(-rawDiff) : 0;
@@ -162,10 +163,10 @@ export function calcOvertime(p: CalcOvertimeParams): CalcOvertimeResult {
   warnings.push("加班费计算基数的口径（是否含奖金、津贴，约定基数是否有效，是否低于当地最低工资）各地不一，请律师核对");
   const nondefault = CATS.filter((c) => multiples[c.key] !== c.def);
   const assumptions = [
-    `小时工资 = 当月加班费计算基数 ÷ 计薪天数 ${divisor} 天 ÷ 每日 ${hpd} 小时，不先取整，各类加班费算出后四舍五入到分${divisor === 21.75 ? "；计薪天数按 21.75 天（原劳动和社会保障部通知口径）" : ""}`,
+    `小时工资 = 当月加班费计算基数 ÷ 计薪天数 ${divisor} 天 ÷ 每日 ${hpd} 小时，不先取整${divisor === 21.75 ? "；计薪天数按 21.75 天（原劳动和社会保障部通知口径）" : ""}`,
     `倍数：${CATS.map((c) => `${c.label} ${multiples[c.key] * 100}%`).join("、")}（劳动法第四十四条：${CATS.map((c) => c.law).join("、")}）${nondefault.length > 0 ? "；与法定最低倍数不同的是调用时声明的口径" : ""}`,
     "休息日安排工作又已安排补休的，不支付加班费：已补休的小时没有计入",
-    "每类加班费 = 小时 × 小时工资 × 倍数，四舍五入到分；当月应付为各类之和；差额按月计，已付超过应付的该月按 0 计",
+    "当月应付 = 各类（小时 × 小时工资 × 倍数）相加后四舍五入到分，只取整一次；分类列出的金额各自取整，相加可能差一分，以当月应付为准；差额按月计，已付超过应付的该月按 0 计",
     ...(typeof p.base_basis === "string" && p.base_basis.trim() ? [`加班费计算基数：${p.base_basis.trim().slice(0, 120)}`] : []),
   ];
   return {
@@ -223,7 +224,7 @@ export function overtimeSheet(name: string, r: CalcOvertimeResult): SheetSpec {
       formulas[`${L(`${c.key}_p`)}${row}`] = `ROUND(${L(`${c.key}_h`)}${row}*C${row}*${r.multiples[c.key]},2)`;
     }
     cells[at.due!] = m.due_yuan;
-    formulas[`${L("due")}${row}`] = used.length > 0 ? used.map((c) => `${L(`${c.key}_p`)}${row}`).join("+") : "0";
+    formulas[`${L("due")}${row}`] = used.length > 0 ? `ROUND(C${row}*(${used.map((c) => `${L(`${c.key}_h`)}${row}*${r.multiples[c.key]}`).join("+")}),2)` : "0";
     if (anyPaid) cells[at.paid!] = m.paid_yuan;
     cells[at.diff!] = m.diff_yuan;
     formulas[`${L("diff")}${row}`] = anyPaid ? `MAX(0,${L("due")}${row}-${L("paid")}${row})` : `${L("due")}${row}`;

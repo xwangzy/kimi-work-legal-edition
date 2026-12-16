@@ -159,7 +159,8 @@ const clausesOf = (t: string) => t.split(/[，；。！？：]/).map((x) => ({ r
  */
 function reworded(paras: readonly { where: string; text: string }[]): RepeatIssue[] {
   const out: RepeatIssue[] = [];
-  const cs = paras.map((p) => clausesOf(p.text));
+  // 合同条款与改法（首选、可退让、底线；第X条修改为）本来就成对用同一套说法，不是改写后没删干净
+  const cs = paras.map((p) => (/修改为|首选|可退让|底线|甲方|乙方|丙方/.test(p.text) ? [] : clausesOf(p.text)));
   for (let i = 0; i < paras.length; i++) {
     const here = cs[i]!.filter((c) => c.norm.length >= 16 && !/\d/.test(c.raw));
     let hit: string | null = null;

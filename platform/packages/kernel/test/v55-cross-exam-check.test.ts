@@ -2,6 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim } from "../src/services/cross-exam-check.ts";
+import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
+import { checkDeliverable } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
 
 const doc = (sections: { heading: string; paragraphs: string[] }[]): AmountDoc => ({ filename: "质证意见.docx", kind: "docx", ...blocksOfSections(sections) });
@@ -19,7 +21,7 @@ test("对方拿异议函作证据、又是质量争议：没写提得晚的报�
 
 test("保留语：开头写过、又在三组以上重复的报一次；只有一组点明缺什么的不报；开头没写的不报", () => {
   const g = (n: number, t: string) => ({ heading: `证据${n}《材料》`, paragraphs: [t] });
-  const r = "真实性：应以原件核对为准。";
+  const r = "真实性：无异议，应以原件核对为准。";
   assert.deepEqual(kinds(doc([LEAD, g(1, r), g(2, r), g(3, r)])), ["xexam-reserve"]);
   assert.deepEqual(kinds(doc([LEAD, g(1, "真实性：无异议。"), g(2, "真实性：不予认可。"), g(3, r)])), []);
   assert.deepEqual(kinds(doc([g(1, r), g(2, r), g(3, r)])), []);
@@ -79,4 +81,50 @@ test("查漏提示写成复核意见时不带机器核对标识：回看由复�
   const hard = checkWhoseClaim([{ filename: "民事答辩状.docx", kind: "docx", ...blocksOfSections([{ heading: "一", paragraphs: ["答辩人拒不处理的主张与事实不符。"] }]) }]);
   const f = docFindings([...hint, ...hard], 3);
   assert.deepEqual(f.map((x) => [x.no, x.must, isMachineFinding(x), x.machine_key !== undefined]), [[3, true, false, false], [4, true, true, true]]);
+});
+
+test("第四轮 m13：真实性没表态、同组表态相反、替对方补证、对方摘录的聊天漏了回应", () => {
+  const list = "证据6：截图5张，内容为2025-11-20“3号机这两天老卡纸”、2026-05-08“老板说3号机还是不稳定”、2026-06-23“配件什么时候到”及被告回复“链条厂家缺货，我在催”。";
+  const chat = (truth: string, aim: string) => ({ heading: "证据6《微信聊天记录截图》", paragraphs: [truth, aim] });
+  const full = "证明目的：2025年11月20日一条系原纸含水率超标所致；2026年5月8日一条为笼统转述；“链条厂家缺货，我在催”仅说明配件供应情况。";
+  const k = (...g: { heading: string; paragraphs: string[] }[]) => checkCrossExam([doc(g)], [list]).map((i) => i.key.split("|")[0]);
+  assert.deepEqual(k(chat("真实性：对截图所列对话不持异议，但截图不完整。", full)), []);
+  assert.deepEqual(k(chat("真实性：对截图所列对话不持异议；存有疑点的电子数据不能单独作为根据。", full)), ["xexam-both"]);
+  const miss = checkCrossExam([doc([chat("真实性：对截图所列对话不持异议。", "证明目的：“链条厂家缺货，我在催”仅说明配件供应情况。")])], [list]);
+  assert.equal(miss.length, 1);
+  assert.match(miss[0]!.problem, /2025-11-20“3号机这两天老卡纸”；2026-05-08“老板说3号机还是不稳定”/);
+  assert.doesNotMatch(miss[0]!.problem, /2026-06-23/, "同一天的一问一答回应了其中一句就算");
+  assert.deepEqual(k({ heading: "证据3《现场照片》", paragraphs: ["真实性：照片无拍摄时间、地点，应核对原始手机。"] }, { heading: "证据4《报告》", paragraphs: ["真实性：不予认可。"] }), ["xexam-stance"]);
+  assert.deepEqual(k({ heading: "证据7《催告函》", paragraphs: ["真实性：无异议。", "证明目的：此前双方已有多次报修与处理，该函亦不能被表述为首次质量异议。"] }), ["xexam-forthem"]);
+});
+
+test("第四轮 m25：两版制度引了规则没写哪一版、旧版被废止没回应；写明了的不报", () => {
+  const ans = (...paragraphs: string[]): AmountDoc => ({ filename: "劳动仲裁答辩书.docx", kind: "docx", ...blocksOfSections([{ heading: "一、解除合法", paragraphs }]) });
+  const base = ["申请人连续三日旷工。解除通知援引《员工手册（2023版）》第5.3条，同一事实符合《员工手册（2021版）》第5.3条。"];
+  const k = (d: AmountDoc) => checkLaborAnswer([d], []).map((i) => i.key.split("|")[0]);
+  assert.deepEqual(k(ans(...base, "员工手册所载请假程序要求经部门负责人和人力资源部审批。")), ["labor-rule-version", "labor-repeal"]);
+  assert.deepEqual(k(ans(...base, "《员工手册（2023版）》第4.7条规定请假须经两级审批。申请人既主张新版不能约束双方，其中废止旧版的条款同样不能约束。")), []);
+  assert.deepEqual(k(ans("申请人连续三日旷工，违反《员工手册（2021版）》。", "员工手册规定请假须经审批。")), [], "只有一版的不报");
+  assert.deepEqual(k(ans("申请人连续三日旷工。", "申请人主张年休假工资。答辩人对2025年6天及2026年本案请求范围内的1天不持异议。")), ["labor-leave"]);
+});
+
+test("律师确认过的依据正文没引到的合成一条提示；引到的、写简称的、整份不引法条的不报", () => {
+  const d = (filename: string, ...paragraphs: string[]): AmountDoc => ({ filename, kind: "docx", ...blocksOfSections([{ heading: "一、答辩意见", paragraphs }]) });
+  const b = [
+    { claim: "上传代码违反劳动纪律", law: "中华人民共和国劳动法", article: 25 },
+    { claim: "解除合法", law: "中华人民共和国劳动合同法", article: 39 },
+  ];
+  const r = checkOutlineBasis([d("答辩书.docx", "依据《中华人民共和国劳动合同法》第三十九条第（二）项解除。")], b);
+  assert.equal(r.length, 1);
+  assert.match(r[0]!.problem, /劳动法》第二十五条（用于“上传代码违反劳动纪律/);
+  assert.doesNotMatch(r[0]!.problem, /三十九/);
+  assert.deepEqual(checkOutlineBasis([d("答辩书.docx", "依据劳动合同法第三十九条、《劳动法》第二十五条解除。")], b), []);
+  assert.deepEqual(checkOutlineBasis([d("情况说明.docx", "申请人连续三日未到岗。")], b), []);
+  assert.deepEqual(checkOutlineBasis([d("答辩书.docx", "依据《劳动合同法》第三十九条。")], [b[0]!, b[0]!]).length, 1);
+});
+
+test("讲“答辩怎么写”的话进了答辩书要报；对仲裁庭说的备位意见不报", () => {
+  const hit = (t: string) => checkDeliverable("劳动仲裁答辩书", [{ heading: "一、加班费", paragraphs: [t] }]).issues.some((i) => /答辩怎么写/.test(i.fix));
+  for (const t of ["公司已安排补休的时数不在其计算范围内，答辩亦不以此另作抗辩。", "答辩按剔除加班费的口径作备位计算。", "扣发3,310.34元，算术与工资台账一致。"]) assert.ok(hit(t), t);
+  for (const t of ["即使认定解除违法，赔偿金也应按剔除加班费的月平均工资计算，为369,189.72元。", "答辩人的答辩意见与证据一致。"]) assert.ok(!hit(t), t);
 });

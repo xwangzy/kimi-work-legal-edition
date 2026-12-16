@@ -9,6 +9,7 @@
  *   证据目录里同一份文件编了两个号（须核）。跨交付件核对按设计跳过同一文件，V39 m25-r3、m25-r6 最后两轮的残留都在同一文件里。
  * - 质证意见（V55，services/cross-exam-check.ts）：对方异议提得晚没有点明、保留语逐组重复、把内部的材料缺口写给法庭（必须改）；答辩状、代理词同查异议提得晚；劳动仲裁答辩书查年假天数与旷工打架、自认制度瑕疵、工会一项没有规则回应。
  * - 夹杂的英文与改写后留下的重复句（V55，services/deliverable-check.ts leftoverWording）。
+ * - 律师确认过的法律依据在成稿里丢了（V55，services/outline-basis-check.ts）。
  */
 import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
@@ -19,6 +20,7 @@ import { runDeadlineIssues } from "../services/deadline-check.ts";
 import { materialCaseIndex } from "../services/case-provenance.ts";
 import { claimsIssuesOfSections, leftoverWording } from "../services/deliverable-check.ts";
 import type { ReviewFinding } from "../services/independent-review.ts";
+import { runOutlineBasisIssues } from "../services/outline-basis-check.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
 import { MACHINE_BASIS } from "./amount-reconcile.ts";
 
@@ -38,13 +40,13 @@ export interface DocIssue {
 const HINT_BASIS = "系统查漏提示（成稿里没有找到；是否适用以材料为准，不适用的写明理由）";
 
 /** 一次并入复核意见的期限与跨交付件核对条数上限（与金额勾稽的 8 条分开计；复核意见总数上限 15 条）。 */
-export const DOC_FINDINGS_MAX = 4;
+export const DOC_FINDINGS_MAX = 6;
 
 /** 对本任务最新版成果做期限复算、跨交付件与同一文书内的口径核对；任一项出错只丢那一项（不因核对本身的缺陷拦住交付）。 */
 export function runDocIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): DocIssue[] {
   const out: DocIssue[] = [];
   // 各项核对的 key 自带前缀（deadline|、deadline-basis|、role|、evid|、self|、evdup|……），与金额勾稽的 eq|、orphan| 不会撞
-  for (const f of [runDeadlineIssues, runCrossExamIssues, runCrossIssues, runSelfConsistencyIssues, runWordingIssues]) {
+  for (const f of [runDeadlineIssues, runCrossExamIssues, runCrossIssues, runSelfConsistencyIssues, runWordingIssues, runOutlineBasisIssues]) {
     try {
       for (const i of f(deps, runId, matterId) as DocIssue[]) out.push(i);
     } catch {

@@ -5,6 +5,8 @@
  * - 保留语：开头已统一保留核对原件的权利，各组证据又逐组再写一遍——削弱每一组的表态；
  * - 对法庭说“文本尚未提供”：没有附给我们看的材料，不等于对方没有提交。没写是谁没提供的，多半是把内部的材料缺口写进了对外正文。
  *
+ * - 表态（第四轮 m13）：真实性只写“应核对”没说认不认；同一组先说不持异议又说存有疑点；替对方说“这不是它第一次提异议”；对方摘录里的聊天有几条没回应。
+ *
  * - 答辩状、代理词：写了验收合格与对方书面异议的日期，没点明相隔多久（m14 连续两轮）。
  *
  * 只给线索，不替律师下结论：各项都写明“材料支持才写”。纯函数；宁可漏报不误报。
@@ -19,11 +21,36 @@ const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s
 const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合同)?约定|质量标准/;
 const NOTICE = /(?:异议|催告|质量|减价|律师|工作)?(?:函|通知书?|投诉)/;
 const LATE = /距[^。；]{0,14}验收|验收[^。；]{0,14}(?:相隔|时隔|间隔)|迟延|延迟提出|逾期提出|怠于|(?:超过|已过|超出).{0,16}(?:检验|异议|质保|合理)|(?:近|约|逾|已|长达|相隔|间隔).{0,4}(?:[\d一二三四五六七八九十两]+)个?(?:月|日|天|年).{0,12}(?:才|方|始|后)|六百二十[一二]条/;
-const RESERVE = /保留[^。；]{0,24}权利|(?:应|须|待|以)[^。；]{0,10}(?:核对)?原件[^。；]{0,8}(?:核对|为准|后)|核对原件/;
+const RESERVE = /保留[^。；]{0,24}权利|(?:应|须|待|以)[^。；]{0,10}(?:核对)?原件[^。；]{0,8}(?:核对|为准|后)|核对原件|(?:与|以)[^。；]{0,16}原件[^。；]{0,30}(?:核对|一致|印证|为准)|原件[^。；]{0,24}(?:一致|为准)/;
 const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附|上传|见到?)/;
 const THEIRS = /原告|被告|对方|申请人|上诉人|第三人/;
 
-export function checkCrossExam(docs: readonly AmountDoc[]): CrossIssue[] {
+/** 真实性这一项有没有明确表态。只写“应核对”“存在疑点”，法庭不知道我方认不认。 */
+const STANCE = /无异议|不持异议|不予?认可|予以认可|予以确认|不予确认|有异议|提出异议|无法确认|(?:对|该|其)[^。；]{0,30}真实性[^。；]{0,6}认可/;
+const CLEAN = /(?:不持|无|没有)异议|予以认可|予以确认/;
+const DOUBT = /存有疑点|存在疑点|真实性存疑/;
+/** 替对方说话：对方的函件可能是它第一次书面提异议，正文却写“不能认定为首次异议”“此前早已多次提出”。 */
+const FOR_THEM = /(?:不能|不宜|不应|不得|并非|不是)[^。；，]{0,10}首次[^。；，]{0,8}异议|此前[^。；]{0,12}(?:已经?|早已)[^。；]{0,10}(?:多次)?(?:报修|提出[^。；]{0,4}异议|反映)/;
+
+const isoDate = (t: string): string[] => [...t.matchAll(/(\d{4})\s*(?:年|-|\/|\.)\s*(\d{1,2})\s*(?:月|-|\/|\.)\s*(\d{1,2})/g)].map((m) => `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}`);
+
+/** 对方证据摘录里逐条引出的聊天：日期加引号里的话。 */
+function quotedChats(theirEvidence: readonly string[]): { date: string; quotes: string[] }[] {
+  const out: { date: string; quotes: string[] }[] = [];
+  for (const line of theirEvidence.flatMap((t) => t.split(/\n+/))) {
+    if (!/聊天|微信|短信|截图/.test(line)) continue;
+    // 一个日期后面到下一个日期之前引的几句（一问一答）算同一条
+    for (const part of line.split(/(?=\d{4}\s*(?:年|-|\/|\.)\s*\d{1,2}\s*(?:月|-|\/|\.)\s*\d{1,2})/)) {
+      const date = isoDate(part.slice(0, 14))[0];
+      const quotes = [...part.matchAll(/“([^”]{4,80})”/g)].map((m) => m[1]!);
+      if (date && quotes.length > 0) out.push({ date, quotes });
+    }
+  }
+  return out;
+}
+
+/** theirEvidence：对方证据清单、证据摘录的全文（逐条对聊天有没有回应用；没有时不查这一项）。 */
+export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readonly string[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
     if (d.kind !== "docx" || !/质证意见/.test(d.filename)) continue;
@@ -59,6 +86,44 @@ export function checkCrossExam(docs: readonly AmountDoc[]): CrossIssue[] {
           judge: true,
         });
       }
+
+    const hint = (key: string, g: { where: string; head: string }, problem: string, fix: string): void => void out.push({ key: `${key}|${d.filename}|${name(g.head)}`, filename: d.filename, where: g.where, text: name(g.head), problem, fix, must: true, judge: true });
+    const noStance: typeof groups = [];
+    for (const g of groups) {
+      const truth = g.text.split("\n").find((t) => /^真实性/.test(t));
+      if (truth && !STANCE.test(truth)) noStance.push(g);
+      if (truth && CLEAN.test(truth) && DOUBT.test(truth))
+        hint(
+          "xexam-both",
+          g,
+          `“${name(g.head)}”的真实性一段，先说不持异议，又说存有疑点、不能单独作为根据，两句相反。我方自己也提交同类记录的，后一句还会被对方拿来用在我方证据上。`,
+          "二选一：我方留存的记录能印证这些对话的，写“对话内容的真实性无异议，但截图不完整”，删去“存有疑点”与相应条文，把火力放在漏掉的几条上；确有具体疑点的，写明是哪一条、疑在哪里，真实性不予认可。",
+        );
+      const forThem = NOTICE.test(g.head) ? g.text.split(/(?<=[。；，])/).find((t) => FOR_THEM.test(t)) : undefined;
+      if (forThem)
+        hint(
+          "xexam-forthem",
+          g,
+          `“${forThem.trim().slice(0, 50)}”是在替对方说话：对方要证明自己早就提出过异议，由它自己说、自己举证。`,
+          "正文删去这一句。只写对我方有利且材料支持的：这份函件距验收多久、此前历次报修各是什么原因、修好后对方照常付款或承诺付款；“对方此前通过微信、电话反映过”写进“提交前核对”，提醒律师对方会这样反驳。",
+        );
+    }
+    if (noStance.length > 0)
+      hint(
+        "xexam-stance",
+        noStance[0]!,
+        `${noStance.map((g) => /^证据\s*[\d一二三四五六七八九十]+/.exec(g.head)?.[0] ?? name(g.head)).join("、")}的真实性一段只写了疑点和“应当核对”，没有说认不认。质证首先要表态，法庭才好记入笔录。`,
+        "每一组第一句就表态：“真实性不予认可”或“对真实性无异议”“对形式真实性无异议，对所载内容不予认可”，随后写理由；对方单方形成、来源或拍摄对象无法辨认的，写不予认可。表态与律师在争点页的决定一致。",
+      );
+    const chat = groups.find((g) => /聊天|微信|短信/.test(g.head));
+    const unanswered = chat ? quotedChats(theirEvidence).filter((c) => !isoDate(chat.text).includes(c.date) && !c.quotes.some((q) => chat.text.includes(q.slice(0, 8)))) : [];
+    if (chat && unanswered.length > 0)
+      hint(
+        "xexam-chat",
+        chat,
+        `对方摘录里的这几条聊天，正文没有回应：${unanswered.slice(0, 4).map((c) => `${c.date}“${c.quotes[0]!.slice(0, 30)}”`).join("；")}。对方最想让法庭看到的就是这几句，跳过去等于默认。`,
+        "逐条回应：这句话说的是哪一次、当时是什么原因、之后怎么处理的，它能证明什么、证明不了什么；同一天我方留存的完整记录里还有对我方不利的话（例如对方说修好再付款、我方说过低于约定的数值）的，正文不引，写进“提交前核对”请律师决定。",
+      );
 
     const again = groups.filter((g) => RESERVE.test(g.text));
     if (lead.some((t) => RESERVE.test(t)) && again.length >= 3)
@@ -153,9 +218,12 @@ export function checkWhoseClaim(docs: readonly AmountDoc[]): CrossIssue[] {
 }
 
 const ABSENT = /旷工[^。；]{0,20}(?:成立|构成|属于|符合)|(?:连续|累计)[^。；]{0,8}旷工|构成[^。；]{0,10}(?:旷工|严重违纪)/;
-const LEAVE_OK = /未休(?:带薪)?年休假[^。；]{0,60}\d+(?:\.\d+)?\s*天[^。；]{0,80}(?:无异议|予以认可|予以确认)/;
+const LEAVE_OK = /未休(?:带薪)?年休假[^。；]{0,60}\d+(?:\.\d+)?\s*天[^。；]{0,80}(?:无异议|不持异议|没有异议|予以认可|予以确认)/;
 const OWN_DEFECT = /(?:对于|至于|关于)?未经(?:依法|民主程序)[^。；]{0,14}(?:制定|公示|讨论)[^。；]{0,8}的(?:版本|手册|制度|规定|条款)/;
 const UNION = /工会/;
+const VERSION_RE = /(?:手册|制度|办法|规定|守则)》?\s*[（(]?\s*(20\d{2})\s*(?:年|版|修订)/g;
+/** 引制度里的程序或处分规则，却没写是哪一版（“员工手册所载请假程序要求……”）。 */
+const RULE_NO_VERSION = /(?:员工手册|规章制度|考勤制度|请假制度)(?!》?\s*[（(]?\s*20\d{2})[^。；]{0,20}(?:要求|规定|载明|约定|所载|明确)/;
 const UNION_RULE = /第四十七条|起诉前[^。；]{0,10}补正/;
 
 /**
@@ -179,7 +247,9 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
       return null;
     };
     const push = (key: string, at: { where: string; text: string }, problem: string, fix: string): void => void out.push({ key: `${key}|${d.filename}`, filename: d.filename, where: at.where, text: at.text.slice(0, 80), problem, fix, must: true, judge: true });
-    const leave = ABSENT.test(all) ? hit(LEAVE_OK) : null;
+    // 同一段讲年休假、这一句只写“对2025年6天及2026年的1天不持异议”的也算
+    const leavePara = ps.filter((p) => /年休假/.test(p.text)).flatMap((p) => p.text.split(/(?<=[。；])/).map((t) => ({ where: p.where, text: t.trim() }))).find((x) => /\d+(?:\.\d+)?\s*天[^。；]{0,16}(?:无异议|不持异议|没有异议)/.test(x.text));
+    const leave = ABSENT.test(all) ? (hit(LEAVE_OK) ?? leavePara ?? null) : null;
     if (leave)
       push(
         "labor-leave",
@@ -187,6 +257,26 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
         "正文坚持某几天是旷工，又对未休年休假的天数写“无异议”。对方少算的天数，往往是把那几天当作已休的年假得来的；认了天数，等于替对方说那几天是休假。",
         "先核：应休天数减去已休天数，与对方主张的天数差几天，差的是不是就是争议的那几天。是的，天数不写“无异议”，改成“按申请人主张的天数计算，答辩人对该项金额不另提异议；该计算不代表答辩人认可某年某月某日至某日为年休假”，并在最终答复第一段告诉律师这处冲突。核后确实无关的，说明理由，不改。",
       );
+    // 制度有两版以上：正文引了规则却没写哪一版（m25：只见于 2023 版的双重审批规则，挂成 2021 版的证据，律师确认的事实里也没写版本）
+    const versions = [...new Set([...all.matchAll(VERSION_RE)].map((m) => m[1]!))].sort();
+    if (versions.length >= 2) {
+      const bare = hit(RULE_NO_VERSION);
+      if (bare)
+        push(
+          "labor-rule-version",
+          bare,
+          `材料里的制度有 ${versions.join("、")} 几个版本，这一句引了制度里的规则，却没写出自哪一版。把只见于新版的规则挂在旧版证据下，对方一对照就能指出来。`,
+          "回到各版原文找这条规则（写到条款号）：答辩人依据的那一版里有的，写明版本与条款；只有另一版才有的，正文不说它出自答辩人依据的版本，改用不依赖它的写法（例如人事部门已明确答复不同意、要求正常出勤），并把这一点列进核对清单、写进最终答复。证据编号与证据目录的证明内容一起改。",
+        );
+      const notice = hit(/(?:解除)?通知[^。；]{0,12}(?:援引|依据|引用)[^。；]{0,30}20\d{2}/);
+      if (notice && !/废止|取代|替代/.test(all))
+        push(
+          "labor-repeal",
+          notice,
+          "解除通知援引的是一版，答辩依据的是另一版，正文没有回应“旧版是不是已经被新版废止”。材料里新版写了“原版同时废止”的，对方必然会提。",
+          "先查新版有没有废止旧版的条款。有的，正文正面写一句：对方既主张新版未经法定程序、不能约束双方，其中废止旧版的条款同样不能约束双方；即使新版有效，同一事实也符合它的规定——写明两版各自的条款，不写“我方新版有瑕疵”。核对清单写“正文已回应废止”的，要真有这一句。没有废止条款的，说明理由，不改。",
+        );
+    }
     const own = hit(OWN_DEFECT);
     if (own)
       push(
@@ -213,5 +303,16 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
     const b = (JSON.parse(r.p) as { body: { type?: string; text?: string } }).body;
     return b.type === "opponent" && b.text ? [b.text] : [];
   });
-  return [...checkCrossExam(docs), ...checkLateNotice(docs, theirs), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs)];
+  // 对方的证据清单与摘录：只在出了质证意见时才读
+  const theirEvidence = docs.some((d) => /质证意见/.test(d.filename))
+    ? deps.db
+        .all<{ content: string }>(
+          `SELECT pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
+            WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND d.filename LIKE '%证据%'
+              AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
+          [matterId],
+        )
+        .map((r) => r.content)
+    : [];
+  return [...checkCrossExam(docs, theirEvidence), ...checkLateNotice(docs, theirs), ...checkLaborAnswer(docs, theirs), ...checkWhoseClaim(docs)];
 }
