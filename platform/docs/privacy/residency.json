@@ -1,6 +1,6 @@
 {
   "format": "kwl-residency/1",
-  "updated": "2026-12-15",
+  "updated": "2026-12-16",
   "basis": "v9.2 §3.2 数据驻留面清单（每版门禁）；调研 Y5 §1.2 主表、§1.4 门禁做法",
   "gate": "packages/kernel/test/privacy-residency.test.ts：字段齐全、强制点（文件 + 符号）存在、测试文件存在；写盘面与渲染存储键与源码扫描逐一相符——新增未登记的写盘点即失败",
   "forms": {
@@ -1202,6 +1202,29 @@
       "residual": "导出的表按周次与序号能和律师自己的记忆对上，别人对不上是哪个案件",
       "logs_dumps": "—",
       "owner": "研发-内核"
+    },
+    {
+      "id": 37,
+      "data": "V55 升级前副本：客户端升级要改账本结构时，先把账本原样复制一份（内容与账本相同，含各事项的密钥包裹）",
+      "memory": "内核主进程（只复制文件，不解密）",
+      "disk": "<工作区>/ledger.db.before-<迁移号>-<时刻>（SQLCipher 页密文原样照抄，只能用本机主密钥打开）；只留最新一份、最多 30 天；复制到一半留下的 .part 下次启动删掉",
+      "local_channels": "—",
+      "network": "否（不进备份位置，不出本机）",
+      "logs_dumps": "只记事件码与错误码",
+      "form": [
+        "sqlcipher"
+      ],
+      "enforcement": [
+        {
+          "file": "packages/kernel/src/services/pre-upgrade.ts",
+          "symbol": "dropPreUpgradeCopies"
+        }
+      ],
+      "tests": [
+        "packages/kernel/test/v55-pre-upgrade-and-hints.test.ts"
+      ],
+      "residual": "30 天内多一份同样加密的账本；删除事项、移除本机副本、按指令删密钥时一并删掉，删不掉就不回执。磁盘块可能残留，与账本本身同一口径",
+      "owner": "研发-内核"
     }
   ],
   "write_points": {
@@ -1547,6 +1570,17 @@
         30
       ],
       "reason": "第 74 批（D-325）：别的档案的工作空间列表说这台电脑上的团队档案已停用时，在那个档案里写一条核对提示 departed-lock.json（source = hint，只有编号与时刻；已有记录不动）"
+    },
+    "packages/kernel/src/services/pre-upgrade.ts": {
+      "apis": [
+        "copyFileSync",
+        "openSync",
+        "renameSync"
+      ],
+      "rows": [
+        37
+      ],
+      "reason": "V55（四视角评审 G-1）：迁移前把账本原样复制一份，写稳后改名；迁移失败时原样放回。复制的是页密文，不解密"
     }
   },
   "renderer_storage": {
@@ -1572,7 +1606,8 @@
       "kwl.chat.deep": "问答“深度思考”开关上次的选择（1 / 0；第 48 批；不含问答内容）",
       "kwl.login.method": "登录页上次用的登录方式（phone = 验证码登录 / password = 密码登录；第 63 批；只记方式，不含手机号、邮箱或验证码）",
       "kwl.ws.left-notice": "第 72 批（设计评分 C16）：被移出或退出团队后，在落到的另一个工作空间里提示一次“你已不在「X」”——只存团队名称、方式（removed / left）与时刻，显示后即删除；不含身份证件、手机号、邮箱或任何案件信息。第 76 批起按档案分键（键名后加 @档案标识，写给切换到的那个档案，只在该档案里显示），不在别的账号面前出现",
-      "kwl.relay.renew-prompted": "第 74 批 FX9（产品评分 M3）：管理员电脑上“同事之间同步到期 / 续期”卡上次自动弹出的本机日期（YYYY-MM-DD；按账号档案分键 kwl.relay.renew-prompted@<档案摘要>），用于每天最多弹一次；不含身份或案件信息"
+      "kwl.relay.renew-prompted": "第 74 批 FX9（产品评分 M3）：管理员电脑上“同事之间同步到期 / 续期”卡上次自动弹出的本机日期（YYYY-MM-DD；按账号档案分键 kwl.relay.renew-prompted@<档案摘要>），用于每天最多弹一次；不含身份或案件信息",
+      "kwl.hints.dismissed": "提示点过“不用”的那几条的摘要（53 位散列，最多 300 条；按账号档案分键）：看不出事项、日期或阶段；V55"
     },
     "files": [
       "apps/desktop/src/App.tsx",
@@ -1585,7 +1620,8 @@
       "apps/desktop/src/pages/Chat.tsx",
       "apps/desktop/src/lib/account.ts",
       "apps/desktop/src/components/ShareRelayRow.tsx",
-      "apps/desktop/src/lib/workspace.ts"
+      "apps/desktop/src/lib/workspace.ts",
+      "apps/desktop/src/lib/hint-dismiss.ts"
     ]
   },
   "out_of_scope": {
