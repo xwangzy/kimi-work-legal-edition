@@ -4,7 +4,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { EVAL, PLATFORM, chromium, runsFile, stackOf } from "./lib.mjs";
+import { EVAL, PLATFORM, chromium, inv, runsFile, stackOf } from "./lib.mjs";
 
 // 开始面板字段按当前源码生成（第 55 批起字段经常改，driver.js 里写死的旧表只作兜底）：{ verb, f: { 键: [标签, 类型, 是否收在“更多选项”] } }
 const { SCENARIOS } = await import(pathToFileURL(join(PLATFORM, "apps/desktop/src/lib/scenarios.ts")).href);
@@ -37,6 +37,8 @@ for (const tag of tags) {
     }
     await page.addScriptTag({ url: `/kwl-testdocs/driver.js?${Date.now()}` });
     await page.waitForTimeout(300);
+    // 卡片写了 instructions 的：建好事项、发起之前，把律师的开工交代逐条录进“本案指示”（与律师的实际次序一致）
+    await page.exposeFunction("__kwlInstruct", async (matter, list) => { for (const text of list) await inv(w, "matter.instruction", { matter_id: matter, text }); });
     const r = await page.evaluate(async (c) => {
       try {
         return await window.kwl.card(c);

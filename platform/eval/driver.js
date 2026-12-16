@@ -161,7 +161,7 @@ window.kwl = (() => {
     for (let i = 0; i < 4 && !/#\/run\//.test(location.hash); i++) { const d2 = document.querySelector('[role=dialog]'); if (d2) { const b = btn(d2, '开始') || btn(d2, '确认发起'); if (b) b.click(); } await sleep(1500); }
     return location.hash;
   }
-  async function card(c) { const m = await createMatter(c.matter); if (c.files && c.files.length) await inject(c.files); const h = c.id === 'free' ? await free(m, c.goal) : await start(c.id, m, { minDocs: (c.files || []).length, fields: c.fields, extra: c.extra, spec: c.spec, parties: c.parties, brief: c.brief, ...(c.docs ? { docs: c.docs } : {}) }); return [c.id, m, h.match(/run_[0-9a-f-]+/)?.[0]]; }
+  async function card(c) { const m = await createMatter(c.matter); if (c.instructions && window.__kwlInstruct) await window.__kwlInstruct(m, c.instructions); if (c.files && c.files.length) await inject(c.files); const h = c.id === 'free' ? await free(m, c.goal) : await start(c.id, m, { minDocs: (c.files || []).length, fields: c.fields, extra: c.extra, spec: c.spec, parties: c.parties, brief: c.brief, ...(c.docs ? { docs: c.docs } : {}) }); return [c.id, m, h.match(/run_[0-9a-f-]+/)?.[0]]; }
   // 回答提问卡：picks 是选项文字片段；other 给“其他”里要写的话（可选）
   async function answer(run, mat, picks, other) {
     await open(run, mat); const main = document.querySelector('main');
