@@ -82,8 +82,8 @@ export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, mater
   for (const m of materials)
     for (const x of m.content.matchAll(new RegExp(`(?:不低于|不少于|不小于|≥)\\s*(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) floor.set(`${x[2]}/${x[3]}`, Math.min(floor.get(`${x[2]}/${x[3]}`) ?? Infinity, Number(x[1])));
   for (const d of files) {
-    const say = (key: string, id: string, p: { where: string }, text: string, problem: string, fix: string): void => {
-      if (!out.some((x) => x.key === `${key}|${d.filename}|${id}`)) out.push({ key: `${key}|${d.filename}|${id}`, filename: d.filename, where: p.where, text: text.trim().slice(0, 120), problem, fix, must: true, judge: true, regress: true });
+    const say = (key: string, id: string, p: { where: string }, text: string, problem: string, fix: string, mark?: string): void => {
+      if (!out.some((x) => x.key === `${key}|${d.filename}|${id}`)) out.push({ key: `${key}|${d.filename}|${id}`, filename: d.filename, where: p.where, text: text.trim().slice(0, 120), problem, fix, must: true, judge: true, regress: true, ...(mark ? { mark } : {}) });
     };
     for (const p of d.paragraphs ?? [])
       for (const s of sentencesOf(p.text)) {
@@ -117,7 +117,7 @@ export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, mater
           const f = floor.get(`${x[2]}/${x[3]}`);
           const before = s.slice(0, x.index);
           if (f === undefined || Number(x[1]) >= f || /(?:不低于|不少于|不小于|≥|约定)\s*$/.test(before) || REPORTED.test(before) || new RegExp(`(?<![\\d.])${x[1]!.replace(".", "\\.")}\\s*${UNIT}`).test(theirs)) continue;
-          say("own-below", x[1]!, p, s, `正文主动写了“${x[0]}”，低于约定的 ${f}${x[2]}/${x[3]}，对方的材料里没有这个数，等于替对方证明没有达标。`, "正文删去这个数，只写哪天到场、做了什么、当时记为已修复、对方签了字；这个数写进核对清单，注明出自哪份记录，提醒律师提交这份记录时会同时带出来，由律师决定怎么解释。律师已经明确要写的不改。");
+          say("own-below", x[1]!, p, s, `正文主动写了“${x[0]}”，低于约定的 ${f}${x[2]}/${x[3]}，对方的材料里没有这个数，等于替对方证明没有达标。`, "正文删去这个数，只写哪天到场、做了什么、当时记为已修复、对方签了字；这个数写进核对清单，注明出自哪份记录，提醒律师提交这份记录时会同时带出来，由律师决定怎么解释。律师已经明确要写的不改。", x[0]);
         }
         const fail = FAIL.exec(s);
         if (fail && !/[“‘][^”’]{0,20}$/.test(s.slice(0, fail.index)) && !REPORTED.test(s.slice(Math.max(0, fail.index - 40), fail.index)) && !/的主张|不予认可/.test(s.slice(fail.index, fail.index + 24)) && !theirs.includes(fail[0]))

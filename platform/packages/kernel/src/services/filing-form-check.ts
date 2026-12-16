@@ -259,6 +259,50 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
   return out;
 }
 
+const DAY = /(?:(20\d{2})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日/g;
+/** 一段里的日期，没写年份的随前一个。返回 [位置, 可比较的数]。 */
+function datesOf(text: string): { at: number; n: number; raw: string }[] {
+  let year = 0;
+  return [...text.matchAll(DAY)].flatMap((m) => {
+    if (m[1]) year = Number(m[1]);
+    return year ? [{ at: m.index, n: year * 10000 + Number(m[2]) * 100 + Number(m[3]), raw: m[0] }] : [];
+  });
+}
+/**
+ * 先后写反了（V55 第 25 轮 m07）：7 月 15 日发的函，写成“系在……7月28日维修记录所载修复之后提出”。
+ * 只看“在【日期】……之后提出/发出/致函”，拿同一段里前面写明的提出日去比。
+ */
+export function checkAfterItself(docs: readonly AmountDoc[]): CrossIssue[] {
+  return docs
+    .filter((d) => d.kind === "docx" && !/复核意见/.test(typedName(d)))
+    .flatMap((d) =>
+      (d.paragraphs ?? []).flatMap((p) => {
+        const m = /(?:系|是|均|才)\s*在((?:(?!之前)[^。；]){0,90}?)(?:之后|以后|后)(?:才|方|始)?(?:书面)?(提出|发出|致函|主张|要求|委托)/.exec(p.text);
+        if (!m) return [];
+        const ds = datesOf(p.text);
+        const inside = ds.filter((x) => x.at > m.index && x.at < m.index + m[0].length);
+        // 这件事自己的日期：前面写着“于某日……提出/致函/要求”的那一天
+        const said = ds.filter((x) => x.at < m.index && new RegExp(`^[^。；]{0,30}(?:${m[2]}|提出|致函|要求|发出)`).test(p.text.slice(x.at + x.raw.length)) && !/^[^。；]{0,8}(?:首次)?反映/.test(p.text.slice(x.at + x.raw.length)));
+        const own = said[0];
+        const late = own && inside.find((x) => x.n > own.n);
+        if (!own || !late) return [];
+        return [
+          {
+            key: `date-after|${d.filename}|${own.n}|${late.n}`,
+            filename: d.filename,
+            where: p.where,
+            text: p.text.slice(m.index, m.index + 120),
+            problem: `先后写反了：前面写的是 ${own.raw.trim()} ${m[2]}，这里说在 ${late.raw.trim()} 之后才${m[2]}，后面这个日期晚于前一个。`,
+            fix: `按材料核对两个日期，把晚于 ${own.raw.trim()} 的那一项从“之后”里去掉；结论要靠这个先后的，一并改。`,
+            must: true,
+            judge: true,
+            regress: true,
+          },
+        ];
+      }),
+    );
+}
+
 /** 起草时给自己立的规矩写进了成果（V55 m26：表格里写着“不编造公式”“不虚构付款日”）。承诺、保证书里的“不虚构事实”是对外的承诺，不算。 */
 const SELF_RULE = /(?<!承诺[^。；]{0,12}|保证[^。；]{0,12})不(?:编造|虚构|杜撰|臆造|臆测)/;
 /** 材料里写明“原《某制度（某版）》同时废止”的：取制度名（去掉版本括注）与版本。法律法规的废止另有核对，不在这里。 */

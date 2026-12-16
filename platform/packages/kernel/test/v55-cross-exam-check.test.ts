@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
-import { checkFilingForm, checkInternalCited, checkJurisdictionSide, checkOwnWords, repealedRulesIn } from "../src/services/filing-form-check.ts";
+import { checkAfterItself, checkFilingForm, checkInternalCited, checkJurisdictionSide, checkOwnWords, repealedRulesIn } from "../src/services/filing-form-check.ts";
 import { checkUnseenClaims } from "../src/services/unseen-claim-check.ts";
 import { checkReviewOpinion } from "../src/services/review-opinion-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
@@ -503,4 +503,15 @@ test("自我约束的话外露、用了已废止的制度没提：报；承诺�
   assert.deepEqual(keys([docx("解除风险备忘录.docx", "2023版手册第4.7条规定了请假流程。")], book), []);
   assert.deepEqual(keys([docx("劳动仲裁答辩书.docx", "2021版手册第5.3条。")], book), []);
   assert.deepEqual(repealedRulesIn("原《中华人民共和国合同法》同时废止。"), []);
+});
+
+test("先后写反：7月15日发的函，不能说是7月28日维修之后才提的；顺序对的、说别的事的不报", () => {
+  const doc = (t: string) => [{ filename: "民事答辩状.docx", kind: "docx" as const, paragraphs: [{ where: "第 1 段", text: t }] }] as never;
+  const bad = "原告于2026年7月15日书面致函被告，要求更换或减价，属实。但书面提出更换或减价要求距验收已8个月余，且系在2026年2月27日、4月15日及7月28日维修记录所载修复之后提出。";
+  const hit = checkAfterItself(doc(bad));
+  assert.equal(hit.length, 1);
+  assert.match(hit[0]!.problem, /2026年7月15日.*7月28日/);
+  assert.deepEqual(checkAfterItself(doc(bad.replace("4月15日及7月28日", "4月15日"))), []);
+  assert.deepEqual(checkAfterItself(doc("设备于2025年11月3日验收。原告首次书面提出减价要求系在验收合格8个月之后提出。")), []);
+  assert.deepEqual(checkAfterItself(doc("被告于2026年7月28日更换链条。原告于2026年9月17日委托检测，系在2026年7月28日修复之后委托。")), []);
 });

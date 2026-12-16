@@ -13,9 +13,10 @@ import { randomUUID } from "node:crypto";
 import { DomainError, newId } from "@zr-legal/domain";
 import type { ModelBroker } from "@zr-legal/model-broker";
 import { applyOps, blockHash, commitDraft, draftOf, ensureDraft, listRequests, load, pendingChanges, selfTouchedSince, setRequestStatus, setRunning, addRequest, type ArtRow, type BlockOp, type PageDeps, type RequestView } from "./doc-page.ts";
+import { sameStory } from "./same-story.ts";
 import { extractCitations } from "../tools/tools/citations.ts";
 import { applyMarks, PLACEHOLDER_RE } from "./issues.ts";
-import { listIssues } from "./matter-record.ts";
+import { CHOICE_LABEL, listIssues } from "./matter-record.ts";
 import { writeRecord } from "./work-records.ts";
 import { reportText, workbookText } from "./independent-review.ts";
 import { LIVE_ARTIFACT } from "./attempt-supersede.ts";
@@ -33,7 +34,7 @@ export interface EditRunDeps extends PageDeps {
   /** 条文原文（针对性复核用） */
   lawText?: (texts: readonly string[], matterId: string) => string[];
   /** 交付前的确定性核对（同一任务各份成果的最新版）：“按已定的写出来”之后重跑一遍 */
-  docIssues?: (runId: string, matterId: string) => { filename: string; where: string; text: string; problem: string; fix: string }[];
+  docIssues?: (runId: string, matterId: string) => { filename: string; where: string; text: string; problem: string; fix: string; mark?: string }[];
   matterRow: (matterId: string) => any;
   route: (tenantId: string, userId: string) => string;
   audit: (userId: string, action: string, objectId: string, detail: string) => void;
@@ -76,7 +77,9 @@ export const EDIT_SYSTEM = [
   "4. 不要替当事人承认对己方不利的事实，不要加上律师没有决定的主张。",
   "5. 法条只写你能确定名称和条号的，不确定就不加。",
   "6. 段落里〔〕括起来的代号照抄，不要改写。",
-  "7. 改完后用一两句话告诉律师改了什么；没有改的，说明为什么。不要复述整段文字。",
+  // V55 第 25 轮真实任务：律师定了解除依据是 2021 版手册第5.3条，一条系统复核意见说 2021 版已废止，AI 就把依据整个换成了 2023 版
+  "7. 给了【律师已定的回应】的，那是律师的决定。系统复核提出的意见和它冲突（要改掉律师定的态度、承认到的范围或写明的依据）时，正文不改，在最后的答复里写清冲突在哪、请律师先到争点页改定。",
+  "8. 改完后用一两句话告诉律师改了什么；没有改的，说明为什么。不要复述整段文字。",
 ].join("\n");
 
 const FACT_RE = /\d[\d,，.]*\s*(?:万|亿)?元|\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?|\d+(?:\.\d+)?\s*%|[A-Z]{2,}[-—]?\d{3,}/g;
@@ -116,6 +119,13 @@ export const DECIDED_RULE = [
   "· 律师安排了补办、还没办完的事（补发通知、补正程序、补交材料），正文不写“尚未”“截至今日仍未”，也不写成已经办完；在最后的答复里提醒律师办完再补一句；",
   "· 确实找不到任何理由可写的，照写态度，并在最后的答复里说明缺什么。",
 ].join("\n");
+
+/** 律师在争点页定过的：态度、承认到哪里、理由。 */
+const decidedText = (issues: readonly { type: string; order: number; text: string; choice: string; scope?: string | null; decision_reason?: string | null }[]): string =>
+  issues
+    .filter((i) => i.type === "opponent" && i.choice !== "undecided")
+    .map((i) => `第 ${i.order} 项“${i.text}”：${CHOICE_LABEL[i.choice as keyof typeof CHOICE_LABEL] ?? i.choice}${i.scope ? `，承认到：${i.scope}` : ""}${i.decision_reason ? `；理由：${i.decision_reason}` : ""}`)
+    .join("\n");
 
 function outlineText(deps: Pick<PageDeps, "db">, runId: string | null): string {
   const o = runId ? latestOutline(deps.db, runId) : null;
@@ -241,7 +251,7 @@ async function runQueue(deps: EditRunDeps, art: ArtRow, userId: string, state: E
       // 占位换成正文之后，起草时那一轮核对看到的还是占位稿：重跑一遍，查出的挂在对应段落上
       if (decided && made) {
         try {
-          raiseDocIssues(deps, made.art, userId);
+          raiseDocIssues(deps, made.art, userId, new Set(touched.keys()));
         } catch (e) {
           deps.onError?.(e);
         }
@@ -320,6 +330,7 @@ async function runOne(
   const decided = req.category === "decided";
   if (!whole && names.length === 0) return { changed: false, note: "这条意见对应的段落已经不在文书里了" };
   const ask = [
+    ...(req.source === "reviewer" ? ["（这条是系统复核提出的，不是律师写的。）"] : []),
     whole ? "律师对整份文书提了意见（没有点名段落，由你判断改哪几段，改得越少越好）：" : `律师点名的段落：${names.join("、")}。意见：`,
     req.text,
     ...(decided ? [DECIDED_RULE] : []),
@@ -330,7 +341,8 @@ async function runOne(
   if (points) o.evidence.push(points);
   const catalogue = decided && messages.length === 0 ? real(catalogueText(deps, art)) : "";
   if (catalogue) o.evidence.push(`本案证据目录：\n${catalogue}`);
-  const [brief, askT] = tok([`${deps.brief(mid)}${points ? `\n\n【律师确认过的论点与依据】\n${points}` : ""}${catalogue ? `\n\n【本案证据目录】引证据时用这里的编号。\n${catalogue}` : ""}`, ask]) as [string, string];
+  const fixed = !decided && messages.length === 0 ? decidedText(listIssues(deps, mid)) : "";
+  const [brief, askT] = tok([`${deps.brief(mid)}${fixed ? `\n\n【律师已定的回应】\n${fixed}` : ""}${points ? `\n\n【律师确认过的论点与依据】\n${points}` : ""}${catalogue ? `\n\n【本案证据目录】引证据时用这里的编号。\n${catalogue}` : ""}`, ask]) as [string, string];
   const [body, title] = deps.tokenize(mid, [list, art.filename], true) as [string, string];
   // 同一轮意见共用一段对话：正文在前、意见在后，前缀不变，缓存能命中；正文变了的重新附上被改段落的现文
   if (messages.length === 0) messages.push({ role: "system", content: EDIT_SYSTEM }, { role: "user", content: `【案件背景】\n${brief}\n\n【文书《${title}》】每行开头的 [P数字] 是段落编号。\n${body}\n\n${askT}` });
@@ -455,11 +467,13 @@ async function runOne(
 /** 一次挂到稿子上的核对意见条数上限。 */
 const ISSUES_MAX = 8;
 /** 把确定性核对查出的、属于这份稿子的问题逐条挂成意见；找得到原句的挂在那一段，找不到的对整份稿子说。 */
-function raiseDocIssues(deps: EditRunDeps, art: ArtRow, userId: string): void {
+function raiseDocIssues(deps: EditRunDeps, art: ArtRow, userId: string, wrote: ReadonlySet<string>): void {
   if (!art.run_id || !deps.docIssues) return;
   const found = deps.docIssues(art.run_id, art.matter_id).filter((i) => i.filename === art.filename).slice(0, ISSUES_MAX);
-  if (found.length === 0) return;
   const now = load(deps, art, userId);
+  const texts = now.projection.blocks.map((b) => b.text);
+  const twice = sameStory(texts, (i) => wrote.has(now.keys[i]!));
+  if (found.length === 0 && twice.length === 0) return;
   const had = new Set(listRequests(deps, art).map((r) => r.text));
   const flat = (t: string): string => t.replace(/\s/g, "");
   deps.db.tx(() => {
@@ -467,7 +481,13 @@ function raiseDocIssues(deps: EditRunDeps, art: ArtRow, userId: string): void {
       const head = flat(i.text).slice(0, 24);
       const at = head.length >= 6 ? now.projection.blocks.findIndex((b) => flat(b.text).includes(head)) : -1;
       const text = `${i.problem} 建议：${i.fix}`;
-      if (!had.has(text)) addRequest(deps, art, { userId, blocks: at >= 0 ? [now.keys[at]!] : [], text, source: "reviewer" });
+      // 问题说的是某个字样的（“14箱/分钟”），写了这个字样的每一段都点上：只点第一处，改完别的段里还留着
+      const all = i.mark ? texts.flatMap((t, n) => (flat(t).includes(flat(i.mark!)) ? [now.keys[n]!] : [])) : [];
+      if (!had.has(text)) addRequest(deps, art, { userId, blocks: all.length > 0 ? all : at >= 0 ? [now.keys[at]!] : [], text, source: "reviewer" });
+    }
+    for (const [a, b] of twice) {
+      const text = `这两段（“${texts[a]!.trim().slice(0, 14)}……”与“${texts[b]!.trim().slice(0, 14)}……”）讲的是同一件事，理由和依据大半重复。建议：合成一段，留态度和没有重复的理由，另一段删掉；一段讲事实、一段讲请求，确实各有用处的，后一段只写与本节有关的一两句。`;
+      if (!had.has(text)) addRequest(deps, art, { userId, blocks: [now.keys[a]!, now.keys[b]!], text, source: "reviewer" });
     }
   });
 }

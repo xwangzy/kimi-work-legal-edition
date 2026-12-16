@@ -404,6 +404,42 @@ test("按已定的写出来：挨着的几段都只是认可，合成一段；�
   assert.doesNotMatch(text, /【第/);
 });
 
+test("写出来的一段与原有的一段讲同一件事：两段一起点上；照复核意见改时，律师已定的回应一并给到 AI", { timeout: 60_000 }, async () => {
+  const mid = await newMatter(k);
+  await importText(k.inv, mid, "起诉状.txt", COMPLAINT);
+  const doc = k.kernel.db.get<{ d: string }>(`SELECT document_version_id AS d FROM document_versions WHERE matter_id = ? LIMIT 1`, [mid])!.d;
+  const ag = await agentFor(mid, "decided-twice");
+  await ag.call("issues.submit", { doc_kind: "民事答辩状", opponent: [{ claim: "本案诉讼费用应由被告承担", document_version_id: doc, quote: "被告尚欠原告货款800000元至今未付", advice: "deny" }] });
+  const old = "本案诉讼费用应依《诉讼费用交纳办法》第二十九条由败诉方负担。原告第一至三项诉讼请求均缺乏依据，其要求答辩人承担本案诉讼费用亦不能成立。";
+  const made = await ag.call("docx.render_report", { title: "民事答辩状", sections: [{ heading: "五、关于第四项诉讼请求", paragraphs: ["〖回应 1〗。", old] }] });
+  const issue = (await k.inv("issues.list", { matter_id: mid })).issues.find((i: any) => i.type === "opponent");
+  await k.inv("issues.decide", { matter_id: mid, issue_id: issue.issue_id, choice: "deny", reason: "按败诉方负担处理" });
+  const orig = ModelBroker.prototype.chat;
+  const sent: any[] = [];
+  (ModelBroker.prototype as any).chat = async function (a: any) {
+    if (/独立复核的律师/.test(a.messages[0].content)) return { content: "无", toolCalls: [] };
+    sent.push(a.messages.map((x: any) => x.content).join("\n"));
+    const at = /\[(P\d+)\][^\n]*第 1 项/.exec(a.messages.at(-1).content ?? "")?.[1];
+    if (!at) return { content: "好了", toolCalls: [] };
+    return { content: null, toolCalls: [{ id: "t", type: "function", function: { name: "replace_paragraph", arguments: JSON.stringify({ block: at, items: [1], reason: "按已定", text: "原告关于诉讼费用由答辩人负担的主张没有依据。依《诉讼费用交纳办法》第二十九条，诉讼费用由败诉方负担。原告第一至三项诉讼请求均缺乏依据，其要求答辩人承担本案诉讼费用不能成立。" }) } }] };
+  };
+  try {
+    await k.inv("drafts.write_decided", { artifact_version_id: made.artifact_version_id });
+    await until(async () => (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).running === null);
+    const latest = (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).latest_artifact_version_id;
+    const twice = (await k.inv("drafts.open", { artifact_version_id: latest })).requests.filter((r: any) => /讲的是同一件事/.test(r.text));
+    assert.equal(twice.length, 1);
+    assert.equal(twice[0].blocks.length, 2, "两段一起点上，AI 才删得了其中一段");
+    sent.length = 0;
+    await k.inv("requests.run", { artifact_version_id: latest, request_ids: [twice[0].request_id] });
+    await until(async () => (await k.inv("drafts.status", { artifact_version_id: latest })).running === null);
+  } finally {
+    ModelBroker.prototype.chat = orig;
+  }
+  assert.match(sent[0]!, /【律师已定的回应】\n第 1 项“[^”]+”：[^\n]*理由：按败诉方负担处理/);
+  assert.match(sent[0]!, /这条是系统复核提出的，不是律师写的/);
+});
+
 test("对方文书移除之后：签发页不再算它的段落，不留一个没地方处理的拦截", async () => {
   const mid = await newMatter(k);
   await importText(k.inv, mid, "起诉状.txt", "民事起诉状\n被告尚欠原告货款至今未付。\n被告已经签收全部设备。");
