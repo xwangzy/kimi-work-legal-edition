@@ -194,11 +194,17 @@ export function submitIssues(deps: IssueSubmitDeps, at: { matterId: string; user
   return {
     ...forAgent(deps, at.matterId),
     notes,
-    note: "已列进争点页，等律师逐项决定。起草时，回应对方第 N 项的段落开头写〖回应N〗（一段回应几项写〖回应3、5〗），系统会去掉标记并记下对应；律师还没定的项，这一段会自动换成占位，不要替律师写承认或否认。\n要不要否认，不要放进提问里问“是否均按提纲口径否认”：在提问里答了不算，律师还得回争点页再定一遍。需要律师先定的，提问只问一句“先到争点页定好再继续，还是先写、没定的留空”，并写明是第几项到第几项（争点页上可以多选几项一起定为否认）。",
+    note: "已列进争点页，等律师逐项决定。起草时，回应对方第 N 项的段落开头写〖回应N〗（一段回应几项写〖回应3、5〗），系统会去掉标记并记下对应；律师还没定的项，这一段会自动换成占位，不要替律师写承认或否认。\n要不要否认，不要放进提问里问“是否均按提纲口径否认”：在提问里答了不算，律师还得回争点页再定一遍。需要律师先定的，提问只问一句“先到争点页定好再继续，还是先写、没定的留空”，并写明是第几项到第几项（争点页上可以多选几项一起定为否认）。我方论点由律师在论点提纲上确认，不用再请律师到争点页逐个定。",
   };
 }
 
 const STATUS: Readonly<Record<string, string>> = { admit: "承认", deny: "否认", partial: "部分承认", unknown: "不知情，由对方举证", undecided: "律师未定" };
+
+/**
+ * 我方论点在争点页没有单独定的：以律师确认过的论点提纲为准。原来一律写“不要写进文书”，
+ * 律师刚确认完提纲，助手又回头问同样的几个论点要不要定（第 23 轮真实任务），不定就不写——同一件事问两遍。
+ */
+const OURS_OPEN = "争点页上没有单独定：律师确认过的论点提纲里有的照写，没有的不写进文书；不要为此再问律师";
 
 /** 给助手读的清单（issues.get）。 */
 export function forAgent(deps: FlowDeps, matterId: string): { opponent: { no: number; text: string; edited?: boolean; status: string; scope?: string; reason?: string }[]; procedural: { key: string; title: string; status: string; reason?: string }[]; our_points: { text: string; status: string; reason?: string }[]; court_focus: string[] } {
@@ -206,7 +212,7 @@ export function forAgent(deps: FlowDeps, matterId: string): { opponent: { no: nu
   return {
     opponent: all.filter((i) => i.type === "opponent").map((i) => ({ no: i.order, text: i.text, ...(i.ai ? {} : { edited: true }), status: STATUS[i.choice] ?? i.choice, ...(i.scope ? { scope: i.scope } : {}), ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
     procedural: all.filter((i) => i.type === "procedural").map((i) => ({ key: i.proc_key ?? "", title: i.text, status: { raise: "提出", waive: "不提", later: "这份文书里不提，开庭前再定", undecided: "律师未定" }[i.choice] ?? i.choice, ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
-    our_points: all.filter((i) => i.type === "ours").map((i) => ({ text: i.text, status: { lead: "主打", backup: "备用", drop: "不打，不要写进文书" }[i.choice] ?? "律师未定，不要写进文书", ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
+    our_points: all.filter((i) => i.type === "ours").map((i) => ({ text: i.text, status: { lead: "主打", backup: "备用", drop: "不打，不要写进文书" }[i.choice] ?? OURS_OPEN, ...(i.decision_reason ? { reason: i.decision_reason } : {}) })),
     court_focus: all.filter((i) => i.type === "court").map((i) => i.text),
   };
 }
