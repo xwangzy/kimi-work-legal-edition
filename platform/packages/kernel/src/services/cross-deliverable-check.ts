@@ -43,6 +43,7 @@ import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
 import { latestAmountDocs, MACHINE_BASIS } from "../executor/amount-reconcile.ts";
 import type { ReviewFinding } from "./independent-review.ts";
+import { typedName } from "./doc-type.ts";
 
 export interface CrossIssue {
   /** 同一处不一致的标识：修改后重跑核对，这个标识还在就是没落实。 */
@@ -98,6 +99,8 @@ const clip = (s: string, n = 160): string => {
 /** 文字单元：文书段落、表格里的一个文字格。rowKey 相同的格属于同一行。 */
 interface Unit {
   filename: string;
+  /** 认类型用的名字（文件名认不出时带上标题或登记的类型）。 */
+  typed: string;
   where: string;
   text: string;
   rowKey?: string;
@@ -109,14 +112,14 @@ const cellText = (c: string | number | null | undefined): string => (typeof c ==
 
 function unitsOf(doc: AmountDoc): Unit[] {
   const out: Unit[] = [];
-  for (const p of doc.paragraphs ?? []) if (p.text.trim()) out.push({ filename: doc.filename, where: p.where, text: p.text });
+  for (const p of doc.paragraphs ?? []) if (p.text.trim()) out.push({ filename: doc.filename, typed: typedName(doc), where: p.where, text: p.text });
   for (const r of doc.rows ?? []) {
     let textCells = 0;
     r.cells.forEach((c, ci) => {
       const t = cellText(c);
       if (!t.trim()) return;
       const col = cellText(r.columns?.[ci]).trim();
-      out.push({ filename: doc.filename, where: `${r.where}${col ? `“${col}”列` : `第 ${ci + 1} 列`}`, text: t, rowKey: `${doc.filename}|${r.where}`, label: textCells++ < 2 });
+      out.push({ filename: doc.filename, typed: typedName(doc), where: `${r.where}${col ? `“${col}”列` : `第 ${ci + 1} 列`}`, text: t, rowKey: `${doc.filename}|${r.where}`, label: textCells++ < 2 });
     });
   }
   return out;
@@ -787,7 +790,7 @@ function rolesOf(units: readonly Unit[], byKey: ReadonlyMap<string, Obj>): Role[
       if (BACKUP.test(sen.text) || ATTRIB.test(sen.text) || HEDGE.test(sen.text)) return;
       // 主会话（第 65 批真实验收 v39-m18 误报）：叙述对方的行为（“被申请人以……为由，依据《员工手册（2023版）》……解除”）不是我方把它当依据——
       // 按文书一方定对方的称谓：申请书、起诉状、上诉状里对方是被申请人、被告、被上诉人；答辩书、答辩状里对方是申请人、原告、上诉人
-      if (counterpartNarrates(u.filename, sen.text)) return;
+      if (counterpartNarrates(u.typed, sen.text)) return;
       const inNeg = (a: number, b: number): boolean => negSpans.some(([x, y]) => a < y && x < b);
       const posFound = new Map<Mention, Grade>();
       const found = (m: Mention, g: Grade): void => {
@@ -975,7 +978,7 @@ function selfIssues(docs: readonly AmountDoc[]): CrossIssue[] {
         text: clip(first.sentence),
         problem: `${o.label}在同一份文件里口径不一：${spots(posSide)}——${realUse ? "作为依据使用" : "用来证明知悉或拿其中规则证明事实"}；${spots(negSide)}——却写它不作为依据`,
         fix: `按律师确定的口径统一本文件各处：确定不作依据的，改掉作依据使用的几处（确属只作辅助证据或备位的写明）；确定作依据的，删改“不作为依据”的说法。其他成果里的同一说法一并核对`,
-        must: realUse && (isFiled(d.filename) || CONTROL_DOC.test(d.filename)),
+        must: realUse && (isFiled(typedName(d)) || CONTROL_DOC.test(typedName(d))),
       });
     }
   }

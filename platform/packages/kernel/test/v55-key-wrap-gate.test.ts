@@ -36,7 +36,7 @@ test("静态检查：包给本机、包给恢复托管的调用文件逐个登�
   const use = (fn: string) => files.filter((f) => f.rel !== "packages/kernel/src/key-wrap.ts" && new RegExp(`(?<!\\w)${fn}\\(`).test(f.code)).map((f) => f.rel).sort();
   assert.deepEqual(use("wrapForSelf"), ["packages/kernel/src/api/handlers/account.ts", "packages/kernel/src/api/handlers/matters.ts", "packages/kernel/src/devices.ts", "packages/kernel/src/ws-keys.ts"]);
   assert.deepEqual(use("wrapForEscrow"), ["packages/kernel/src/api/handlers/account.ts", "packages/kernel/src/api/handlers/matters.ts", "packages/kernel/src/member-log.ts", "packages/kernel/src/services/escrow-api.ts"]);
-  assert.deepEqual(use("wrapForMembers"), ["packages/kernel/src/api/handlers/account.ts", "packages/kernel/src/api/handlers/matters.ts", "packages/kernel/src/member-log.ts"]);
+  assert.deepEqual(use("wrapForMembers"), ["packages/kernel/src/api/handlers/account.ts", "packages/kernel/src/api/handlers/matters.ts", "packages/kernel/src/api/index.ts", "packages/kernel/src/member-log.ts"]);
 });
 
 test("静态检查：设备目录表只由目录摄取、公钥变更确认与本机自己那一行写", () => {

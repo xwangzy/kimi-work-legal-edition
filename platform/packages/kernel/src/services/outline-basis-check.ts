@@ -10,6 +10,7 @@ import { latestAmountDocs } from "../executor/amount-reconcile.ts";
 import { extractCitations } from "../tools/tools/citations.ts";
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
+import { typedName } from "./doc-type.ts";
 
 export interface ConfirmedBasis {
   claim: string;
@@ -34,7 +35,7 @@ const isCnArticle = (n: number): string => {
 
 /** 正文里引到的（法、条）；没有认出法名的条号也算引到，避免把写了简称的报成漏掉。 */
 export function checkOutlineBasis(docs: readonly AmountDoc[], confirmed: readonly ConfirmedBasis[]): CrossIssue[] {
-  const main = docs.filter((d) => d.kind === "docx" && !/核对清单|说明|复核意见|摘要/.test(d.filename));
+  const main = docs.filter((d) => d.kind === "docx" && !/核对清单|说明|复核意见|摘要/.test(typedName(d)));
   if (main.length === 0 || confirmed.length === 0) return [];
   const text = main.flatMap((d) => (d.paragraphs ?? []).map((p) => p.text)).join("\n");
   const cites = extractCitations(text).map((c) => ({ law: lawKey(c.law), article: c.article }));
@@ -68,7 +69,7 @@ export function checkOutlineBasis(docs: readonly AmountDoc[], confirmed: readonl
 
 /** 确认过的论点所挂的约定事实，约定的后果（“视为严重违反……”）有没有写进正文（V55 真实任务 m25：合同写明“视为严重违反劳动纪律，公司可以解除”，答辩书只写“违反劳动合同第五条，解除具有依据”）。 */
 export function checkAgreedEffect(docs: readonly AmountDoc[], facts: readonly { claim: string; statement: string }[]): CrossIssue[] {
-  const main = docs.filter((d) => d.kind === "docx" && !/核对清单|说明|复核意见|摘要/.test(d.filename));
+  const main = docs.filter((d) => d.kind === "docx" && !/核对清单|说明|复核意见|摘要/.test(typedName(d)));
   if (main.length === 0) return [];
   const text = main.flatMap((d) => (d.paragraphs ?? []).map((p) => p.text)).join("").replace(/\s+/g, "");
   if (text.length < 400) return [];

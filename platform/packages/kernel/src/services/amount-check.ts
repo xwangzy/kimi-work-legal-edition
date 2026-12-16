@@ -27,6 +27,10 @@ export interface AmountBlocks {
 export interface AmountDoc extends AmountBlocks {
   filename: string;
   kind: "docx" | "xlsx";
+  /** 文书自己的标题（Word 成果）。 */
+  title?: string;
+  /** 文件名认不出类型时补认的类型（见 doc-type.ts）。 */
+  docType?: string;
 }
 export interface AmountCheckInput {
   docs: AmountDoc[];

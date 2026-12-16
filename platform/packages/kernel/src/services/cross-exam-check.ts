@@ -20,6 +20,7 @@ import { checkReviewOpinion } from "./review-opinion-check.ts";
 import { checkOwnRecord } from "./own-record-check.ts";
 import { checkFilingForm, checkInternalCited, checkOwnWords, checkJurisdictionSide } from "./filing-form-check.ts";
 import { checkUnseenClaims } from "./unseen-claim-check.ts";
+import { typedMaterial, typedName } from "./doc-type.ts";
 
 const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s《（(：:、.．]|[^\d一二三四五六七八九十])/;
 const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合同)?约定|质量标准/;
@@ -86,7 +87,7 @@ function quotedChats(theirEvidence: readonly string[]): { date: string; quotes: 
 export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readonly string[] = [], excerpts: readonly string[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
-    if (d.kind !== "docx" || !/质证意见/.test(d.filename)) continue;
+    if (d.kind !== "docx" || !/质证意见/.test(typedName(d))) continue;
     const ps = (d.paragraphs ?? []).filter((p) => p.text.trim() !== "");
     const groups: { head: string; where: string; text: string }[] = [];
     const lead: string[] = [];
@@ -234,7 +235,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         );
     }
     // ─── 第六轮 m13：该认的没认、向对方要自己的合同、替对方说“没修好”
-    const inner = docs.filter((x) => x !== d && /质证|核对|清单|待办/.test(x.filename)).flatMap((x) => [...(x.paragraphs ?? []).map((p) => p.text), ...(x.rows ?? []).map((r) => r.cells.join("；"))]);
+    const inner = docs.filter((x) => x !== d && /质证|核对|清单|待办/.test(typedName(x))).flatMap((x) => [...(x.paragraphs ?? []).map((p) => p.text), ...(x.rows ?? []).map((r) => r.cells.join("；"))]);
     for (const g of groups) {
       const truth = g.text.split("\n").find((t) => /^真实性/.test(t)) ?? "";
       if (/检测|鉴定|评估|照片|视频|录音/.test(g.head) || !(PAPER.test(g.head) || /验收|确认单|签收单|送货单/.test(g.head))) continue;
@@ -274,7 +275,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
     if (desk >= 2)
       out.push({ key: `xexam-desk|${d.filename}`, filename: d.filename, where: groups[0]!.where, text: all.match(DESK)![0], problem: `正文有 ${desk} 处写“${all.match(DESK)![0]}”。这是在说交给我们看的材料有多少，法庭看不懂，也显得没有看过对方的证据。`, fix: "改成从对方证据说起：没有疑点的直接写“合法性无异议”；确实是对方没有提交的，写“原告（被告）仅提交摘录，未提交……”。", must: false });
     for (const x of docs) {
-      if (x.kind !== "xlsx" || !/质证/.test(x.filename)) continue;
+      if (x.kind !== "xlsx" || !/质证/.test(typedName(x))) continue;
       const row = (x.rows ?? []).find((r) => r.cells.some((c) => DRAFTING.test(String(c ?? ""))));
       const cell = String(row?.cells.find((c) => DRAFTING.test(String(c ?? ""))) ?? "");
       if (cell) out.push({ key: `xexam-drafting|${x.filename}`, filename: x.filename, where: row!.where, text: cell.slice(0, 80), problem: `内部核对表写了起草过程的话（“${DRAFTING.exec(cell)![0]}”），律师看不出要做什么。`, fix: "改成要律师核对或决定的事：哪一句原话、出自哪份材料哪一天、对我方有什么影响、建议怎么处理。", must: false });
@@ -347,7 +348,7 @@ export function checkLateNotice(docs: readonly AmountDoc[], theirClaims: readonl
   if (!theirClaims.some((c) => THEIR_QUALITY.test(c))) return [];
   const out: CrossIssue[] = [];
   for (const d of docs) {
-    if (d.kind !== "docx" || !PLEADING.test(d.filename)) continue;
+    if (d.kind !== "docx" || !PLEADING.test(typedName(d))) continue;
     const ps = d.paragraphs ?? [];
     const all = ps.map((p) => p.text).join("\n");
     if (!/验收[^。；]{0,12}合格/.test(all) || SAID_LATE.test(all)) continue;
@@ -373,7 +374,7 @@ const SLIP = /^答辩人(?!关于|对|认为|主张|提出|所称|不认可)[^�
 export function checkWhoseClaim(docs: readonly AmountDoc[]): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
-    if (d.kind !== "docx" || !/答辩(?:状|书)/.test(d.filename)) continue;
+    if (d.kind !== "docx" || !/答辩(?:状|书)/.test(typedName(d))) continue;
     for (const p of d.paragraphs ?? []) {
       const t = p.text.split(/(?<=[。；])/).find((x) => SLIP.test(x.trim()))?.trim();
       if (!t) continue;
@@ -428,7 +429,7 @@ export function noticeBases(text: string): string[] {
 export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
-    if (d.kind !== "docx" || !/答辩(?:状|书|意见)/.test(d.filename)) continue;
+    if (d.kind !== "docx" || !/答辩(?:状|书|意见)/.test(typedName(d))) continue;
     const ps = d.paragraphs ?? [];
     const all = ps.map((p) => p.text).join("\n");
     if (!/旷工|解除劳动合同/.test(all)) continue;
@@ -493,7 +494,7 @@ export function checkLaborAnswer(docs: readonly AmountDoc[], theirClaims: readon
         "正文说休假没有获得批准、所以是旷工，但没有写请假须经谁批准的依据。对方一问“哪条规定要人事部门批”，这条主线就没有支撑。",
         "到各版制度、劳动合同、审批流程设置里找请假审批的规定。答辩所依那一版里有的，写明条款；只在另一版里有的，写成“申请人已知悉的请假流程”，并说明它不是处分依据；都没有的，改以人事部门在休假前已明确答复不同意、要求正常出勤来论证。找不到依据这件事写进核对清单的风险，不写进答辩书。",
       );
-    const list = docs.find((x) => /核对清单/.test(x.filename));
+    const list = docs.find((x) => /核对清单/.test(typedName(x)));
     if (list && ABSENT.test(all)) {
       const lt = [...(list.paragraphs ?? []).map((p) => p.text), ...(list.rows ?? []).map((r) => r.cells.map((c) => String(c ?? "")).join("；"))].join("\n");
       const gaps: string[] = [];
@@ -536,7 +537,7 @@ export function checkSelfLimit(docs: readonly AmountDoc[], theirEvidence: readon
   const limit = theirEvidence.join("\n").split(/(?<=[。；\n])/).find((t) => SELF_LIMIT.test(t));
   if (!limit) return [];
   return docs.flatMap((d) => {
-    if (d.kind !== "docx" || !PLEADING.test(d.filename)) return [];
+    if (d.kind !== "docx" || !PLEADING.test(typedName(d))) return [];
     const ps = d.paragraphs ?? [];
     const at = ps.find((p) => /检测|鉴定/.test(p.text) && /不能(?:成立|证明|作为|单独)|不予?认可|不足以/.test(p.text));
     if (!at || ps.some((p) => SELF_LIMIT.test(p.text))) return [];
@@ -563,11 +564,11 @@ const CATALOG = /证据(?:目录|清单)/;
  * 只看并列列举的短名称，逐项拿开头两个字到目录全文里找；目录没有一起出的不查。
  */
 export function checkClaimedEvidence(docs: readonly AmountDoc[]): CrossIssue[] {
-  const cats = docs.filter((d) => d.kind === "xlsx" && CATALOG.test(d.filename));
+  const cats = docs.filter((d) => d.kind === "xlsx" && CATALOG.test(typedName(d)));
   if (cats.length === 0) return [];
   const listed = cats.map((d) => JSON.stringify(d.rows ?? [])).join("\n");
   return docs.flatMap((d) => {
-    const ours = /仲裁答辩|答辩/.test(d.filename) ? /^(?:答辩人|被告|被申请人|我方|被上诉人)/ : /起诉|仲裁申请/.test(d.filename) ? /^(?:原告|申请人|我方|上诉人)/ : null;
+    const ours = /仲裁答辩|答辩/.test(typedName(d)) ? /^(?:答辩人|被告|被申请人|我方|被上诉人)/ : /起诉|仲裁申请/.test(typedName(d)) ? /^(?:原告|申请人|我方|上诉人)/ : null;
     if (d.kind !== "docx" || !ours) return [];
     for (const p of d.paragraphs ?? []) {
       const m = CLAIMED.exec(p.text);
@@ -607,10 +608,10 @@ const ownWords = (t: string): string => t.replace(/“[^”]*”|《[^》]*》|[
 export function checkMixedNames(docs: readonly AmountDoc[]): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
-    if (d.kind !== "docx" || !/答辩(?:状|书)/.test(d.filename)) continue;
+    if (d.kind !== "docx" || !/答辩(?:状|书)/.test(typedName(d))) continue;
     const full = (d.paragraphs ?? []).map((p) => p.text).join("\n");
     // 共同被告、多名原告，或同一案里还有反诉：两种叫法指的可能是两个人，统一会把别人的行为写成我方的
-    if (/反诉/.test(d.filename + full) || /(?:原告|被告|(?:被)?申请人|第三人)\s*(?:[一二三四五六七八九]|\d|甲|乙|丙)|共同(?:原告|被告)|其他被告|另一被告/.test(full)) continue;
+    if (/反诉/.test(typedName(d) + full) || /(?:原告|被告|(?:被)?申请人|第三人)\s*(?:[一二三四五六七八九]|\d|甲|乙|丙)|共同(?:原告|被告)|其他被告|另一被告/.test(full)) continue;
     // 小标题也算一段（V55 m25：正文通篇“被答辩人”，各级小标题写的是“申请人”）：位置写的就是小标题本身
     const heads = [...new Set((d.paragraphs ?? []).map((p) => p.where.replace(/\s*第 \d+ 段$/, "")))].filter((h) => h.length >= 12 && !/证据目录/.test(h)).map((h) => ({ where: `小标题“${h.slice(0, 24)}…”`, text: ownWords(h) }));
     const ps = [...(d.paragraphs ?? []).map((p) => ({ where: p.where, text: ownWords(p.text) })).filter((p) => p.text.length >= 20), ...heads];
@@ -646,7 +647,7 @@ const TIME_FACT = /\d{4}年\d{1,2}月\d{1,2}日|\d{1,4}\s*(?:天|日)(?![期常]
 export function checkTwiceTold(docs: readonly AmountDoc[]): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
-    if (d.kind !== "docx" || !PLEADING.test(d.filename)) continue;
+    if (d.kind !== "docx" || !PLEADING.test(typedName(d))) continue;
     const ps = (d.paragraphs ?? []).filter((p) => p.text.length >= 80).map((p) => ({ ...p, facts: new Set((p.text.match(TIME_FACT) ?? []).map((x) => x.replace(/\s+/g, ""))) }));
     let best: { a: (typeof ps)[number]; b: (typeof ps)[number]; same: string[] } | null = null;
     for (let i = 0; i < ps.length; i++)
@@ -677,7 +678,7 @@ export function theirsOnly<T extends { filename: string }>(files: readonly T[], 
   const text = docs.filter((d) => d.kind === "docx").map((d) => `${d.filename}\n${(d.paragraphs ?? []).slice(0, 12).map((p) => p.text).join("\n")}`).join("\n");
   const role = /质证人[（(](?:一审|本诉)?(原告|被告|申请人|被申请人|上诉人|被上诉人)/.exec(text)?.[1] ?? (/仲裁答辩/.test(text) ? "被申请人" : /答辩(?:状|书)/.test(text) && !/反诉/.test(text) ? "被告" : null);
   const mine = role === null ? null : new RegExp(role.startsWith("被") ? role : `(?<!被)${role}`);
-  return files.filter((f) => !/我方|本方|己方|委托人|客户|答辩人/.test(f.filename.replace(/被答辩人/g, "")) && !(mine !== null && mine.test(f.filename)));
+  return files.filter((f) => !/我方|本方|己方|委托人|客户|答辩人/.test(typedName(f).replace(/被答辩人/g, "")) && !(mine !== null && mine.test(typedName(f))));
 }
 
 /**
@@ -685,8 +686,8 @@ export function theirsOnly<T extends { filename: string }>(files: readonly T[], 
  * 约定的下限从事项材料里“不低于 18箱/分钟”一类写法取；只比单位完全相同的数，对方材料里已有的数不在这里报（正文要正面回应）。
  */
 export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { filename: string; content: string }[]): CrossIssue[] {
-  const d = docs.find((x) => x.kind === "docx" && /质证意见/.test(x.filename));
-  const inner = docs.filter((x) => x !== d && /质证|核对|清单|待办/.test(x.filename));
+  const d = docs.find((x) => x.kind === "docx" && /质证意见/.test(typedName(x)));
+  const inner = docs.filter((x) => x !== d && /质证|核对|清单|待办/.test(typedName(x)));
   if (!d || inner.length === 0) return [];
   const UNIT = "(箱|件|个|次|吨|米|毫米|mm|公斤|kg)\\s*[/／每]\\s*(分钟|分|小时|时|天|日|班)";
   const floor = new Map<string, number>();
@@ -698,13 +699,13 @@ export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { 
   if (floor.size === 0) return [];
   const OURS = /服务|售后|维修|检修|聊天|微信|短信|运行|验收/;
   const isTheirs = (f: string): boolean => /证据|起诉|答辩|异议|对方|原告|被告/.test(f);
-  const theirs = materials.filter((m) => isTheirs(m.filename)).map((m) => m.content).join("\n");
+  const theirs = materials.filter((m) => isTheirs(typedName(m))).map((m) => m.content).join("\n");
   const said = inner.flatMap((x) => [...(x.paragraphs ?? []).map((p) => p.text), ...(x.rows ?? []).map((r) => r.cells.join("；"))]).join("\n");
   const has = (t: string, n: string): boolean => new RegExp(`(?<![\\d.])${n.replace(".", "\\.")}\\s*${UNIT}`).test(t);
   const saidInverted = (n: string, thing: string, per: string): boolean => new RegExp(`每\\s*${per}[^。；\\n]{0,6}(?<![\\d.])${n.replace(".", "\\.")}\\s*${thing}`).test(said);
   const miss: string[] = [];
   for (const m of materials) {
-    if (!OURS.test(m.filename) || isTheirs(m.filename)) continue;
+    if (!OURS.test(typedName(m)) || isTheirs(typedName(m))) continue;
     for (const line of m.content.split(/\n+/))
       for (const x of line.matchAll(new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) {
         const u = `${x[2]}/${x[3]}`;
@@ -737,7 +738,7 @@ export function checkOwnBelow(docs: readonly AmountDoc[], materials: readonly { 
  * 材料里有“总价 X、已付 Y”且 X−Y 正好是文书主张的数，而正文缺 X 或 Y 的才报。
  */
 export function checkPrincipal(docs: readonly AmountDoc[], materials: readonly string[]): CrossIssue[] {
-  const d = docs.find((x) => x.kind === "docx" && /代理词|起诉状|仲裁申请书/.test(x.filename));
+  const d = docs.find((x) => x.kind === "docx" && /代理词|起诉状|仲裁申请书/.test(typedName(x)));
   if (!d) return [];
   const all = materials.join("\n");
   const nums = (re: RegExp): number[] => [...new Set([...all.matchAll(re)].map((m) => Number(m[1]!.replace(/,/g, ""))))].filter((n) => n >= 1000);
@@ -775,7 +776,7 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
     return b.type === "opponent" && b.text ? [b.text] : [];
   });
   // 对方的证据清单与摘录：只在出了质证意见、答辩状、代理词时才读
-  const theirEvidence = docs.some((d) => /质证意见/.test(d.filename) || PLEADING.test(d.filename))
+  const theirEvidence = docs.some((d) => /质证意见/.test(typedName(d)) || PLEADING.test(typedName(d)))
     ? theirsOnly(deps.db
         .all<{ filename: string; content: string }>(
           `SELECT d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
@@ -785,7 +786,7 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         ), docs)
         .map((r) => r.content)
     : [];
-  const notices = docs.some((d) => /仲裁答辩/.test(d.filename))
+  const notices = docs.some((d) => /仲裁答辩/.test(typedName(d)))
     ? deps.db
         .all<{ content: string }>(
           `SELECT pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
@@ -795,25 +796,25 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         )
         .map((r) => r.content)
     : [];
-  const read = docs.some((d) => /质证意见|代理词|起诉状|仲裁申请书|审查意见|答辩|上诉状/.test(d.filename))
+  const read = docs.some((d) => /质证意见|代理词|起诉状|仲裁申请书|审查意见|答辩|上诉状/.test(typedName(d)))
     ? deps.db.all<{ id: string; filename: string; content: string }>(
         `SELECT d.document_version_id AS id, d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
           WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
         [matterId],
-      )
+      ).map(typedMaterial)
     : [];
   const repealing = deps.db.all<{ filename: string; content: string }>(
     `SELECT d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
       WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND pt.content LIKE '%废止%' AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
     [matterId],
   );
-  const own = docs.some((d) => /质证意见|代理词|起诉状|仲裁申请书|审查意见/.test(d.filename)) ? read : [];
+  const own = docs.some((d) => /质证意见|代理词|起诉状|仲裁申请书|审查意见/.test(typedName(d))) ? read : [];
   // 这次任务勾了哪些材料；一份都没勾 = 全部可读
   const snap = deps.db.get<{ s: string | null }>(`SELECT input_snapshot AS s FROM runs WHERE run_id = ?`, [runId])?.s;
   const ids = snap ? (JSON.parse(snap) as { document_version_ids?: unknown }).document_version_ids : null;
   const picked = Array.isArray(ids) && ids.length > 0 ? new Set(ids.map(String)) : null;
-  const excerpts = own.filter((m) => /摘录/.test(m.filename) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
+  const excerpts = own.filter((m) => /摘录/.test(typedName(m)) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
   // 对方写过、交过的全部文字：我方正文里的不利数字、“没修好”在里面有的，是在回应，不是主动递出去
-  const theirWords = [...theirs, ...theirEvidence, ...read.filter((m) => /起诉|仲裁申请|应诉/.test(m.filename)).map((m) => m.content)].join("\n");
+  const theirWords = [...theirs, ...theirEvidence, ...read.filter((m) => /起诉|仲裁申请|应诉/.test(typedName(m))).map((m) => m.content)].join("\n");
   return [...checkOwnRecord(docs, theirWords, read), ...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkOwnWords(docs, repealing), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
 }

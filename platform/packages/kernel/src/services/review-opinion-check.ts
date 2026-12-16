@@ -8,6 +8,7 @@
  */
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
+import { typedName } from "./doc-type.ts";
 
 const OPINION = /审查意见/;
 const ITEM_HEAD = /^问题\s*(\d{1,3})(?!\d)/;
@@ -25,7 +26,7 @@ const bounds = (t: string): Bound[] =>
 const HEAD_TAIL = /\s*第\s*\d+\s*段$/;
 
 export function checkReviewOpinion(docs: readonly AmountDoc[], contracts: readonly string[]): CrossIssue[] {
-  const d = docs.find((x) => x.kind === "docx" && OPINION.test(x.filename));
+  const d = docs.find((x) => x.kind === "docx" && OPINION.test(typedName(x)));
   if (!d) return [];
   const items = new Map<number, string[]>();
   const decide: string[] = [];

@@ -16,6 +16,7 @@
  */
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
+import { typedName } from "./doc-type.ts";
 
 const FILING = /答辩(?:状|书|意见)|代理词|代理意见|起诉状|上诉状|仲裁申请书|反(?:诉状|申请书)/;
 const INTERNAL = /清单|对照表|复核意见|备忘|草稿-|目录/;
@@ -49,7 +50,7 @@ const bare = (s: string): string => s.replace(/[\s《》（）()]/g, "");
 /** 对外文书点名引了抬头写给法务、律师的内部说明。 */
 export function checkInternalCited(docs: readonly AmountDoc[], materials: readonly { filename: string; content: string }[]): CrossIssue[] {
   const inner = materials
-    .filter((m) => TO_COUNSEL.test(m.content.slice(0, 400)) && !/律师函|告知函|催告函|通知书/.test(m.filename))
+    .filter((m) => TO_COUNSEL.test(m.content.slice(0, 400)) && !/律师函|告知函|催告函|通知书/.test(typedName(m)))
     .flatMap((m) => {
       const stem = bare(m.filename.replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/^[\d０-９]+\s*[-_—、.．]\s*/, "").replace(/[（(].*$/, ""));
       const head = bare((m.content.split("\n").find((l) => l.trim()) ?? "").replace(/[（(].*$/, ""));
@@ -58,7 +59,7 @@ export function checkInternalCited(docs: readonly AmountDoc[], materials: readon
   // 系统存当事人信息用的材料名（D-224），不是案卷里的文件
   inner.push("当事人信息材料", "当事人信息表");
   return docs
-    .filter((d) => d.kind === "docx" && FILING.test(d.filename) && !INTERNAL.test(d.filename))
+    .filter((d) => d.kind === "docx" && FILING.test(typedName(d)) && !INTERNAL.test(typedName(d)))
     .flatMap((d) => {
       const at = sentences(d).find((s) => inner.some((t) => bare(s.text).includes(t)));
       return at
@@ -85,7 +86,7 @@ const ROLES = "卖方|买方|出卖人|买受人|出租人|承租人|承揽人|�
  */
 export function checkJurisdictionSide(docs: readonly AmountDoc[]): CrossIssue[] {
   return docs
-    .filter((d) => d.kind === "docx" && /管辖/.test(d.filename) && !INTERNAL.test(d.filename))
+    .filter((d) => d.kind === "docx" && /管辖/.test(typedName(d)) && !INTERNAL.test(typedName(d)))
     .flatMap((d) => {
       const all = (d.paragraphs ?? []).map((p) => p.text).join("\n");
       // 申请人在本案（一审）里是哪一方；提管辖异议的缺省是被告
@@ -120,7 +121,7 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
   // 生效、成立是好事，不会叫“风险”；写成这样多半漏了“不”。说给不想它生效的一方听的（“对我方发生效力的风险”）交复核判断
   const REVERSED = /(?<!不|未|难以|无法|能否|是否)(?:发生|产生|具有)[^。；，、|]{0,10}效力的(?:法律)?(?:风险|隐患)(?:较|很|极)?[高大]?/;
   for (const d of docs) {
-    if (d.kind !== "docx" || /复核意见/.test(d.filename)) continue;
+    if (d.kind !== "docx" || /复核意见/.test(typedName(d))) continue;
     const cells = [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
     const hit = cells.find((c) => REVERSED.test(c.text));
     if (hit)
@@ -136,7 +137,7 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
         regress: true,
       });
   }
-  const filings = docs.filter((d) => d.kind === "docx" && FILING.test(d.filename) && !INTERNAL.test(d.filename));
+  const filings = docs.filter((d) => d.kind === "docx" && FILING.test(typedName(d)) && !INTERNAL.test(typedName(d)));
   for (const d of filings) {
     const at = sentences(d).find((s) => DISCLAIM.test(s.text) && !THEIRS.test(s.text));
     if (at)
@@ -151,7 +152,7 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
         judge: true,
         regress: true,
       });
-    if (/答辩(?:状|书)/.test(d.filename)) {
+    if (/答辩(?:状|书)/.test(typedName(d))) {
       const ss = sentences(d);
       const ask = /(?:请求|请|应当?|依法)[^。；]{0,40}(?:驳回|不予支持)|驳回[^。；]{0,30}(?:请求|申请|上诉)/;
       if (ss.length >= 8 && !ss.some((s) => ask.test(s.text)))
@@ -183,7 +184,7 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
         regress: true,
       });
     // 用人单位以严重违纪解除：要有一处把事实归到第三十九条第（二）项，不能只在转述通知、引司法解释时提到
-    if (/答辩/.test(d.filename)) {
+    if (/答辩/.test(typedName(d))) {
       const ss = sentences(d);
       const firing = ss.find((s) => /旷工|严重违(?:反|纪)/.test(s.text));
       const all = ss.map((s) => s.text).join("");
@@ -228,8 +229,8 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
   }
 
   // ── 目录里有、正文没引过的证据
-  const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(d.filename));
-  const main = filings.find((d) => !/代理/.test(d.filename));
+  const catalog = docs.find((d) => d.kind === "xlsx" && /证据(?:目录|清单)/.test(typedName(d)));
+  const main = filings.find((d) => !/代理/.test(typedName(d)));
   if (catalog && main) {
     const cited = citedNumbers((main.paragraphs ?? []).map((p) => p.text).join("\n"));
     if (cited.size >= 3) {
@@ -248,8 +249,8 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
   }
 
   // ── 解除竞业限制的代价
-  const list = docs.find((d) => /核对清单/.test(d.filename));
-  if (list && filings.some((d) => /答辩/.test(d.filename))) {
+  const list = docs.find((d) => /核对清单/.test(typedName(d)));
+  if (list && filings.some((d) => /答辩/.test(typedName(d)))) {
     const rows = (list.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }));
     const hit = rows.find((r) => /竞业/.test(r.text) && /(?:书面)?(?:解除|终止|放弃)[^。；]{0,10}(?:竞业|该义务|限制)|竞业[^。；]{0,16}(?:解除|终止|不再履行)/.test(r.text));
     if (hit && !/三个月|3\s*个月/.test(rows.map((r) => r.text).join("")))
@@ -270,7 +271,7 @@ export function repealedRulesIn(text: string): { title: string; version: string 
 /** 所有成果都看的两条：自我约束的话外露；用了一版制度，材料写明它已经废止，成果没提。 */
 export function checkOwnWords(docs: readonly AmountDoc[], materials: readonly { filename: string; content: string }[]): CrossIssue[] {
   const out: CrossIssue[] = [];
-  const outs = docs.filter((d) => !/复核意见/.test(d.filename));
+  const outs = docs.filter((d) => !/复核意见/.test(typedName(d)));
   for (const d of outs) {
     const cells = [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
     const hit = cells.find((c) => SELF_RULE.test(c.text));
@@ -288,7 +289,7 @@ export function checkOwnWords(docs: readonly AmountDoc[], materials: readonly { 
       });
   }
   // 仲裁答辩书自己有一条更细的（labor-repeal），这里不重复
-  if (outs.some((d) => /仲裁答辩/.test(d.filename))) return out;
+  if (outs.some((d) => /仲裁答辩/.test(typedName(d)))) return out;
   const text = (d: AmountDoc): { where: string; text: string }[] => [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
   const all = outs.flatMap((d) => text(d).map((x) => x.text)).join("\n");
   const seen = new Set<string>();

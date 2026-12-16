@@ -13,6 +13,7 @@ import { LIVE_ARTIFACT } from "../services/attempt-supersede.ts";
 import { blocksOfSections, blocksOfSheets, checkAmounts, type AmountDoc, type AmountIssue } from "../services/amount-check.ts";
 import type { ReviewFinding } from "../services/independent-review.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
+import { assignDocTypes } from "../services/doc-type.ts";
 
 /** 机器核对出的意见在“依据”一栏的固定写法：回看时据此区分由谁核对。 */
 export const MACHINE_BASIS = "系统复算（确定性核对，不是模型判断）";
@@ -33,7 +34,8 @@ export function latestAmountDocs(deps: { db: KernelDb; blobs: BlobStore }, runId
     try {
       if (r.kind === "agent_report") {
         if (!/\.docx$/i.test(r.filename) || !/"tool"\s*:\s*"docx\.(?:render_report|edit_draft)"/.test(manifest)) continue;
-        docs.push({ filename: r.filename, kind: "docx", ...blocksOfSections(sectionsOfDocx(deps.blobs.read(r.storage_uri)).sections) });
+        const doc = sectionsOfDocx(deps.blobs.read(r.storage_uri));
+        docs.push({ filename: r.filename, kind: "docx", title: doc.title, ...blocksOfSections(doc.sections) });
       } else {
         if (!/\.xlsx$/i.test(r.filename) || manifest.includes('"system_generated":true')) continue;
         const sheets = readCreatedXlsx(deps.blobs.read(r.storage_uri));
@@ -43,7 +45,15 @@ export function latestAmountDocs(deps: { db: KernelDb; blobs: BlobStore }, runId
       // 读不出的文件不参与核对（文件本身的完整性另有检查）
     }
   }
-  return docs;
+  // 文件名认不出类型的，按标题或任务登记的主交付物补认（D-460）：改个文件名不该让一组核对规则失效
+  const snap = deps.db.get<{ s: string | null }>(`SELECT input_snapshot AS s FROM runs WHERE run_id = ?`, [runId])?.s;
+  let primary: unknown = null;
+  try {
+    primary = snap ? (JSON.parse(snap) as { skill_primary_output?: unknown }).skill_primary_output : null;
+  } catch {
+    // 快照读不出：只按文件名与标题认
+  }
+  return assignDocTypes(docs, typeof primary === "string" ? primary : null);
 }
 
 /** 对本任务最新版成果做金额勾稽。sources 是可以作为数字出处的文字（材料、委托、律师的回答）。出错时返回空（不因核对本身的缺陷拦住交付）。 */

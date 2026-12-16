@@ -9,6 +9,7 @@
 import type { KernelDb } from "../db.ts";
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
+import { typedName } from "./doc-type.ts";
 
 export interface OwnText {
   document_version_id?: string;
@@ -40,7 +41,7 @@ const sentencesOf = (t: string): string[] => t.split(/(?<=[。；\n])/).map((x) 
 
 /** 我方自己的材料：去掉对方的文书与证据、法院的通知，以及给出的那几份。 */
 export const ownOnly = <T extends { filename: string; document_version_id?: string }>(all: readonly T[], exclude: ReadonlySet<string> = new Set()): T[] =>
-  all.filter((m) => !THEIRS.test(m.filename) && !(m.document_version_id && exclude.has(m.document_version_id)));
+  all.filter((m) => !THEIRS.test(typedName(m)) && !(m.document_version_id && exclude.has(m.document_version_id)));
 
 /** 这件事我方自己有没有记录：同一天、说的又是同一件事（去掉套话后至少两处相同的词）。没有具体日子的不判。 */
 export function ownRecordOf(claim: string, own: readonly OwnText[]): OwnRecord | null {
@@ -74,7 +75,7 @@ const REPORTED = /(?:原告|被告|对方|申请人|被答辩人|起诉状|该�
 
 export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, materials: readonly OwnText[]): CrossIssue[] {
   const out: CrossIssue[] = [];
-  const files = docs.filter((d) => d.kind === "docx" && OUTBOUND.test(d.filename) && !INTERNAL.test(d.filename));
+  const files = docs.filter((d) => d.kind === "docx" && OUTBOUND.test(typedName(d)) && !INTERNAL.test(typedName(d)));
   if (files.length === 0) return out;
   const own = ownOnly(materials);
   const floor = new Map<string, number>();
@@ -111,7 +112,7 @@ export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, mater
               "先看承认的是不是同一件事：是的，正文不写“与事实不符”，改成“……的主张不能成立”，理由放在这件事不产生对方想要的法律后果上（例如口头安排工作不等于书面同意外传代码），并在核对清单提醒律师这个人可能出庭作证；不是同一件事的不改。",
             );
         }
-        if (/质证意见/.test(d.filename)) continue; // 下面三项质证意见另有专门的核对
+        if (/质证意见/.test(typedName(d))) continue; // 下面三项质证意见另有专门的核对
         for (const x of s.matchAll(new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${UNIT}`, "g"))) {
           const f = floor.get(`${x[2]}/${x[3]}`);
           const before = s.slice(0, x.index);
@@ -124,10 +125,10 @@ export function checkOwnRecord(docs: readonly AmountDoc[], theirs: string, mater
       }
   }
   // 手里只有摘录，证据目录却说成完整的沟通过程
-  const excerpt = own.find((m) => /摘录|节选/.test(m.filename) || /摘录|节选/.test(m.content.slice(0, 80)));
+  const excerpt = own.find((m) => /摘录|节选/.test(typedName(m)) || /摘录|节选/.test(m.content.slice(0, 80)));
   if (excerpt)
-    for (const d of docs.filter((x) => /证据目录|证据清单/.test(x.filename) || files.includes(x))) {
-      const cells = [...(d.rows ?? []).flatMap((r) => r.cells.map((c) => ({ where: r.where, t: String(c ?? "") }))), ...(/质证意见/.test(d.filename) ? [] : (d.paragraphs ?? []).map((p) => ({ where: p.where, t: p.text })))];
+    for (const d of docs.filter((x) => /证据目录|证据清单/.test(typedName(x)) || files.includes(x))) {
+      const cells = [...(d.rows ?? []).flatMap((r) => r.cells.map((c) => ({ where: r.where, t: String(c ?? "") }))), ...(/质证意见/.test(typedName(d)) ? [] : (d.paragraphs ?? []).map((p) => ({ where: p.where, t: p.text })))];
       const at = cells.find((c) => {
         const m = WHOLE.exec(c.t);
         // 要对方交完整记录、说对方的截图不完整，都不是在称呼我方这份

@@ -10,6 +10,7 @@
  */
 import type { AmountDoc } from "./amount-check.ts";
 import type { CrossIssue } from "./cross-deliverable-check.ts";
+import { typedName } from "./doc-type.ts";
 
 const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s《（(：:、.．]|[^\d一二三四五六七八九十])/;
 /** “该函既……也未说明计价基数”：主语是那份文件本身。说原告、起诉状“未说明”的不算。 */
@@ -35,7 +36,7 @@ function titleCore(head: string): string[] {
 
 /** 这份材料是不是那份文件的正文：文件名或首部与证据标题有足够长的共同文字，且种类一致。 */
 function isBodyOf(m: SeenMaterial, titles: readonly string[]): boolean {
-  if (SECONDARY.test(m.filename)) return false;
+  if (SECONDARY.test(typedName(m))) return false;
   const hay = `${m.filename}\n${m.content.slice(0, 200)}`.replace(/[\s（）()《》]/g, "");
   return titles.some((t) => {
     const kind = /(函|报告|合同|协议|通知书?|凭证|发票|记录|确认单|验收单)/.exec(t.slice(-6))?.[1];
@@ -48,7 +49,7 @@ function isBodyOf(m: SeenMaterial, titles: readonly string[]): boolean {
 }
 
 export function checkUnseenClaims(docs: readonly AmountDoc[], materials: readonly SeenMaterial[]): CrossIssue[] {
-  const d = docs.find((x) => x.kind === "docx" && /质证意见/.test(x.filename));
+  const d = docs.find((x) => x.kind === "docx" && /质证意见/.test(typedName(x)));
   if (!d) return [];
   const out: CrossIssue[] = [];
   let title: string[] = [];
