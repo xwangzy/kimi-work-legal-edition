@@ -289,3 +289,20 @@ test("残月当整月除、让对方交我方掌握的记录、删词删成半�
   assert.deepEqual(keys("由人事取得原件；没有则。"), ["half-sentence"]);
   assert.deepEqual(keys("双方应遵守诚信原则。没有原件的，如实说明，否则。"), []);
 });
+
+test("算钱的口径：认了补发工资没计入平均、2025 年后还用旧标准工时、替对方点名已废止的办法（D-481）", () => {
+  const f = "劳动仲裁答辩书.docx";
+  const end = "解除劳动合同合法，已送达解除劳动合同通知书。";
+  const keys = (ds: Parameters<typeof checkAnswerGaps>[0], theirs: string[] = [], mats: { filename: string; content: string }[] = []) => checkAnswerGaps(ds, theirs, [], mats).map((x) => x.key.split("|")[0]!).filter((k) => ["arrears-not-in-base", "old-standard-hours", "repealed-for-them"].includes(k));
+  const owed = "公司同意补足病假工资差额4,007.41元，超出部分应予驳回。";
+  assert.deepEqual(keys([doc(f, end, owed, "申请人应发工资合计42,193.78元，月平均工资为42,193.78元÷12＝3,516.15元。")]), ["arrears-not-in-base"]);
+  assert.deepEqual(keys([doc(f, end, owed, "计入本次补发的病假工资后，月平均工资为（42,193.78＋4,007.41）÷12＝3,850.10元。")]), []);
+  assert.deepEqual(keys([doc(f, end, "答辩人认可未休年休假工资3,349.68元。", "月平均工资为124,731.03÷12＝10,394.25元。")]), []);
+  const list = (t: string) => ({ ...doc("提交前核对清单.docx", t), filename: "提交前核对清单.docx" });
+  const table = { filename: "06-排班与工时确认汇总表.docx", content: "按季度汇总 2025年第四季度 公司采用的季度标准工时（小时） 500 超出 0" };
+  assert.deepEqual(keys([doc(f, end), list("延时加班按每季实际工时核算。")], [], [table]), ["old-standard-hours"]);
+  assert.deepEqual(keys([doc(f, end), list("公司汇总表用的是旧数，2025年起季度标准工时为496小时。")], [], [table]), []);
+  const comp = "该项请求见《违反和解除劳动合同的经济补偿办法》第六条。";
+  assert.deepEqual(keys([doc(f, end, comp)]), ["repealed-for-them"]);
+  assert.deepEqual(keys([doc(f, end, comp)], ["依据《违反和解除劳动合同的经济补偿办法》第六条支付医疗补助费"]), []);
+});

@@ -123,6 +123,34 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     const bad = ours.length > 0 ? cert.find((c) => !ours.some((o) => o.on === c.on)) : undefined;
     if (bad && /证明|载明|写明|记载|出具/.test(bad.p.text)) push("end-date-clash", d, bad.p, `同一份文书里解除日说了两个：前面我方说的是${ours[0]!.on}，这里写成${bad.on}。如果对方争的正是哪一天解除、因什么解除，这一处等于替对方认了。`, `照律师亲手写的那个日期统一；律师没写过的，证明只写“按实际解除日期记载”，不写具体哪天，并在答复里请律师定。核对清单里起草证明的那一条一并改。`, false);
   }
+  // 第十三张独立出题的新案（D-481）：正文认了补发病假工资，算平均工资时却没加进去，经济补偿差额少认 3,506.47 元
+  for (const d of answers) {
+    const ps = d.paragraphs ?? [];
+    // 一句里先说认可或同意，再写是哪笔工资、多少钱（金额在前在后都有）；年休假、加班、经济补偿另有口径，不算
+    const PAY = "(?:病假工资|工资差额|补差|岗位工资|固定工资|绩效|提成|奖金)";
+    const owed = ps.flatMap((p) => `${p.where}。${p.text}`.split(/[。；\n]/)).filter((x) => /认可|同意/.test(x) && !/不(?:予)?认可/.test(x)).flatMap((x) => [
+      ...[...x.matchAll(new RegExp(`${PAY}([^，]{0,16}?)(\\d[\\d,]*(?:\\.\\d+)?)\\s*元`, "g"))].filter((m) => !/年休假|加班|经济补偿|请求|主张|驳回/.test(m[1]!)).map((m) => m[2]!),
+      ...[...x.matchAll(new RegExp(`(?:认可|同意)在\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*元[^，]{0,8}(?:补足|支付|补发)[^，]{0,6}${PAY}`, "g"))].map((m) => m[1]!),
+    ]);
+    if (owed.length === 0) continue;
+    const avg = ps.find((p) => [...p.text.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*元?\s*[）)]?\s*÷\s*12(?!\d)/g)].length > 0 && /月平均工资|平均工资/.test(p.text) && !/申请人以[^。；]{0,40}÷\s*12/.test(p.text) && !owed.some((x) => p.text.includes(x)) && !/计入(?:本次|前述|上述)?[^。；]{0,10}(?:补发|补足|认可)|(?:补发|补足)[^。；]{0,16}(?:不在|不落在|不计入)/.test(p.text));
+    if (avg) push("arrears-not-in-base", d, avg, `正文认了要补发的工资（${[...new Set(owed)].slice(0, 2).join("元、")}元），算平均工资时却没有加进去：同一份文书一边认少发、一边按没少发算。经济补偿按应得工资算，补发的落在解除前十二个月里就该计入（《劳动合同法实施条例》第二十七条）。`, "落在解除前十二个月里的补发数加进合计，重算平均工资、经济补偿差额，答辩请求、结尾、证据目录和清单里用到这个数的一并改（calc.labor 的 wage_table 里给补发月份加一项“本案补发工资”并写进 include）；不在这十二个月里的，在清单写明不计入的理由。律师选过的选项金额是没计入算出来的，照律师亲手写的算法重算，清单把两个数并列请律师定。", true);
+  }
+  // 第十二张独立出题的新案（D-481）：2025 年起法定节假日十三天，季度标准工时 496 小时；公司汇总表还印着 500，测算表照用了
+  if (lists[0]) {
+    const all = [...answers, ...lists].flatMap((d) => cellsOf(d).map((c) => ({ d, c })));
+    const told = all.some(({ c }) => /(?<!\d)(?:496|165\.33|1,?984)(?!\d)/.test(c.text) && /标准工时|制度工作时间|工时标准|每季|季度/.test(c.text));
+    const OLD = /(?:季|标准工时)[^。；]{0,16}(?<!\d)500\s*(?:个)?小时|(?<!\d)(?:166\.64|166\.67|167\.4)\s*(?:个)?小时/;
+    const inDocs = all.find(({ c }) => OLD.test(c.text));
+    const inMaterials = materials.find((m) => /标准工时/.test(m.content) && /(?<![\d,.])500(?![\d,.])|166\.64|167\.4(?!\d)/.test(m.content) && /综合计算|季度/.test(m.content) && /202[5-9]/.test(m.content));
+    if (!told && (inDocs || inMaterials)) push("old-standard-hours", inDocs?.d ?? lists[0], inDocs?.c ?? { where: "计算口径", text: lists[0].filename }, `${inMaterials ? `《${inMaterials.filename}》` : "这里"}用的是旧的标准工时（每季 500 小时或每月 166.64 小时）。2025 年 1 月 1 日起法定节假日增加到十三天，全年工作日 248 天，每季 62 天即 496 小时、每月 20.67 天即 165.33 小时（人社部发〔2025〕2 号）；照旧数算，加班时数偏少。`, "2025 年起的期间按每季 496 小时（每月 165.33 小时）重算清单里的测算，写明用的是哪个标准工时；告诉律师公司汇总表用的是旧数、按新数哪几个季度会超，那份表交出去对方也能算出来。不写进答辩书正文。月计薪天数仍是 21.75 天，不用改。", true);
+  }
+  // 已废止的旧办法，对方又没引：正文点它的名，等于替对方把医疗补助费的出处找出来（第十三张新案）
+  for (const d of answers) {
+    const p = (d.paragraphs ?? []).find((x) => /违反和解除劳动合同的经济补偿办法/.test(x.text));
+    if (p && !theirClaims.some((c) => /经济补偿办法/.test(c)) && !materials.some((m) => /申请书/.test(m.filename) && /经济补偿办法/.test(m.content)))
+      push("repealed-for-them", d, p, "正文点名引了《违反和解除劳动合同的经济补偿办法》：这份文件 2017 年已经废止，对方申请书里也没有引。写出来等于替对方指出请求的来源。", "整句删掉，只说对方的请求没有写明依据；这份文件讲了什么、为什么不能再用，写进核对清单。", false);
+  }
   // 对方要求返还从工资里扣的钱：扣款有每月两成的上限，清单不提等于律师开庭才知道
   const deducted = theirClaims.some((c) => /返还[^。；]{0,30}(?:扣|罚款|垫付)|(?:工资|薪)[^。；]{0,12}(?:扣除|扣款|扣发|扣了)/.test(c));
   if (deducted && lists.length > 0 && !lists.some((d) => cellsOf(d).some((c) => /20\s*[%％]|百分之二十|两成|最低工资/.test(c.text) && /扣/.test(c.text))))
