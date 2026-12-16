@@ -264,3 +264,12 @@ test("请了病假、交了证明被公司驳回：清单没写旷工可能不�
   assert.match(r[0]!.problem, /公司驳回/);
   assert.equal(run("旷工可能不被认定，届时赔偿金168,000元").length, 0);
 });
+
+test("工会复函要求先核实：单列进证据目录 → 交复核判断；复函说没有意见、目录只列通知函的不报", () => {
+  const run = (row: string, reply: string) =>
+    checkAnswerGaps([doc("劳动仲裁答辩书.docx", "答辩人依法解除劳动合同，解除合法。"), sheet("证据目录.xlsx", ["证据六", row, "证明已事先通知工会"])], [], [], [{ filename: "06-工会往来函.docx", content: `通知工会函：现将理由通知工会。工会复函：${reply}公司工会委员会` }]).filter((x) => x.key.startsWith("catalog-union-reply"));
+  const ask = "她提出过书面异议，请公司先核实业绩归属并书面答复后再作决定。";
+  assert.equal(run("通知工会函及工会复函", ask).length, 1);
+  assert.equal(run("通知工会函", ask).length, 0);
+  assert.equal(run("通知工会函及工会复函", "没有意见。").length, 0);
+});

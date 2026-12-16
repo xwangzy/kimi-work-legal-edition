@@ -254,12 +254,17 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     if (list && theirClaims.some((c) => /工会/.test(c))) {
       const rows = cellsOf(list).filter((c) => /工会/.test(c.text));
       if (!rows.some((c) => /起诉前/.test(c.text) && /赔偿金/.test(c.text)))
-        push("union-cost", list, rows[0] ?? { where: "解除程序", text: list.filename }, "清单没有写明没通知工会要付什么代价：就算违纪都成立，起诉前没有补正程序，仍可能按违法解除付赔偿金。", "在工会那一行写明三件事：两项违纪都成立也不免这一条；最晚在一审起诉前补正（书面通知理由、研究工会意见、把处理结果书面通知工会）；补不上时要付的赔偿金是多少（用正文的数）。依据照解释（一）第四十七条原文核验。", false);
+        push("union-cost", list, rows[0] ?? { where: "解除程序", text: list.filename }, "清单没有写明工会程序没走完（没通知，或者工会提了意见公司没有书面答复）要付什么代价：解除的理由就算成立，起诉前没有补正，仍可能按违法解除付赔偿金。", "在工会那一行写明三件事：解除理由成立也不免这一条；最晚在一审起诉前补正（书面通知理由、研究工会意见、把处理结果书面通知工会）；补不上时要付的赔偿金是多少（用正文的数）。依据照解释（一）第四十七条原文核验。", false);
     }
     // 赔偿金基数加回了旷工扣款，又说扣款合法：清单要另列不加回的数
     const back = ps.find((p) => /(?:加回|还原)[^。；]{0,24}扣(?:款|发)|扣(?:款|发)[^。；]{0,24}(?:加回|还原)/.test(p.text));
     if (back && list && !docs.flatMap(cellsOf).some((c) => /不(?:予)?(?:加回|还原)|未(?:加回|还原)/.test(c.text) && (!/计入加班|含加班/.test(back.text) || !/剔除加班|不含加班/.test(c.text))))
       push("addback-split", list, back, "正文的赔偿金基数把旷工扣款加回来当应得工资，别处又说这笔扣款扣得对，两种说法前提相反；清单也没有另列同一口径下不加回的数。", "律师定的数不改。清单加一条：同一口径下不加回扣款是多少、两个数各自的前提（扣款该不该退），由律师定用哪一个；正文补一句“即使该扣款应予返还”作为加回的前提。", true);
+    // 工会复函要求先核实、先答复：单列进证据目录，等于替对方证明公司没走完程序
+    const asked = materials.find((m) => /工会/.test(m.filename + m.content.slice(0, 200)) && /(?:复函|回函|意见)/.test(m.filename + m.content) && /工会[^。]{0,200}(?:请|建议|要求|希望)[^。]{0,24}(?:核实|答复|复核|暂缓|重新)|工会[^。]{0,60}(?:不同意|不赞成|有异议)/.test(m.content));
+    const reply = asked && catalog?.rows?.find((r) => /工会[^；]{0,8}(?:复函|回函|意见)/.test(r.cells.map((c) => String(c ?? "")).join("；")));
+    if (catalog && reply)
+      push("catalog-union-reply", catalog, { where: reply.where, text: reply.cells.map((c) => String(c ?? "")).join("；") }, "证据目录要提交工会的复函，可复函里写的是请公司先核实、先答复：交上去正好证明工会提过意见、公司没有照办。", "证据目录只留通知工会的函，复函从这一项里拿掉；核对清单写明复函说了什么、公司有没有研究并书面答复、交不交由律师定。律师已明确要提交的不改。", true);
     const ONLY_MANAGERS = /(?:总经理|管理层|经理)(?:办公会|会议)/;
     const told = materials.some((m) => /手册|制度/.test(m.filename) && ONLY_MANAGERS.test(m.content));
     const compare = told ? catalog?.rows?.find((r) => /(?:手册|制度)[^；]*(?:(?:版本|条款|新旧)(?:比对|对照|差异)|修订(?:说明|对照|记录))|(?:版本(?:比对|对照|差异)|修订(?:说明|对照|记录))[^；]*(?:手册|制度)/.test(r.cells.map((c) => String(c ?? "")).join("，"))) : undefined;
