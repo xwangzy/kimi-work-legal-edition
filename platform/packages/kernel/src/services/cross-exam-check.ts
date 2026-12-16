@@ -167,7 +167,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
           "分两层写：文件本身（签章、发票、付款回单、邮寄签收）没有具体疑点的，写“对形式真实性无异议”；再写“对所载的某某内容不予认可”，理由放在证明目的里讲一次，真实性一段不重复。我方有没有收到这份函件，以材料为准，材料没写的列进“提交前核对”，正文不写否认收到。后面还要用这份文件的日期说理的，更不能否认文件本身。",
         );
       const early = g.text.split(/(?<=[。；])/).find((t) => {
-        const m = /距[^。；]{0,20}验收[^。；]{0,10}?(\d{1,2})\s*[日天]/.exec(t);
+        const m = /距[^。；]{0,20}验收[^。；]{0,10}?(?<!\d)(\d{1,2})\s*[日天]/.exec(t);
         return m !== null && Number(m[1]) <= 30 && !/(?:超过|已过|超出|逾期|之后|迟延)/.test(t.slice(m.index, m.index + 40));
       });
       if (early)
@@ -275,6 +275,15 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
     }
     const limit = theirs.split(/(?<=[。；\n])/).find((t) => SELF_LIMIT.test(t));
     const report = groups.find((g) => /检测|鉴定|评估|审计/.test(g.head));
+    // 通篇没说该谁举证：质证最基本的一句（同一轮：只写“请原告提交完整订单”，没有写举证责任，也没有请法庭责令）
+    const loss = groups.find((g) => /发票|付款|加工|损失|费用|外协/.test(g.head));
+    if (loss && groups.length >= 3 && !/举证(?:证明)?(?:的)?责任|负有举证|应当举证|应(?:当)?承担举证/.test(groups.map((g) => g.text).join("")))
+      hint(
+        "xexam-burden",
+        loss,
+        "通篇没有写明质量不符、损失金额该由对方举证。",
+        "在质量争议那一组与损失那一组各写一句：质量不符合约定、损失的发生与金额由主张的一方承担举证责任；关键材料（完整订单、原始数据、结算单）在对方手里的，写“请法庭责令对方提交”，不只写“请对方提交”。",
+      );
     if (limit && report && !SELF_LIMIT.test(report.text))
       hint(
         "xexam-selflimit",
@@ -283,7 +292,8 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         "在证明目的里引出这句原话：报告自己把结论限定在送检的样品和当时的现场条件，不能推及整台设备的交付质量或其他时段。",
       );
 
-    const again = groups.filter((g) => RESERVE.test(g.text));
+    // 对方单方或第三方形成的票据、报告，我方没见过原件：那一组留一句“以当庭核对原件为准”不算重复（V55 第九轮真实复验 m13：删掉后成了对外协票据无保留认可）
+    const again = groups.filter((g) => RESERVE.test(g.text) && !/对[^。；]{0,16}形式真实性(?:无|没有)异议/.test(g.text));
     if (lead.some((t) => RESERVE.test(t)) && again.length >= 3)
       out.push({
         key: `xexam-reserve|${d.filename}`,
@@ -291,7 +301,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         where: again[0]!.where,
         text: again.map((g) => name(g.head)).join("；").slice(0, 80),
         problem: `开头已经统一保留了核对原件的权利，又在 ${again.length} 组证据里各写了一遍（${again.map((g) => /^证据\s*[\d一二三四五六七八九十]+/.exec(g.head)?.[0] ?? "").join("、")}），每组的表态都被冲淡。`,
-        fix: "保留语只留开头那一句。各组直接表态：我方留存了同一文件、能比对的写“真实性无异议”；对方单方形成的函件、合同、发票、报告，文件本身没有具体疑点的写“对形式真实性无异议，对所载内容不予认可”，不要因为删了保留语就改成一概不予认可；文件本身有具体疑点的才写“真实性不予认可”并写出疑点；只有影响结论的那一组才点明原件缺什么。",
+        fix: "保留语只留开头那一句。各组直接表态：我方留存了同一文件、能比对的写“真实性无异议”；对方单方或第三方形成的函件、合同、发票、报告，文件本身没有具体疑点的写“对形式真实性无异议（以当庭核对原件为准），对所载内容不予认可”，这一句保留；不要因为删了保留语就改成一概不予认可；文件本身有具体疑点的才写“真实性不予认可”并写出疑点；只有影响结论的那一组才点明原件缺什么。",
         must: true,
           judge: true,
       });

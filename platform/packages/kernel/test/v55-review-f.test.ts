@@ -127,3 +127,23 @@ test("证据目录：告诉对方“只交哪几页、不交什么”或带案�
   for (const ok of ["", "共3页", "与证据一一并提交", "原件庭审时出示", "附件见后", "2026-05-12", "原告不提交原件"]) assert.equal(go(ok).length, 0, ok);
   assert.equal(go("", "本公司", "证明申请人不提交请假材料、仅提交微信截图").length, 0);
 });
+
+test("质证：检测距验收三百多天不当成“很快就反映”；没见过原件的票据留一句不算重复；通篇没写举证责任的提醒", () => {
+  const g = (n: number, name: string, t: string) => [{ where: `证据${n} ${name} 第 1 段`, text: t }];
+  const doc = (more: string): AmountDoc => ({
+    filename: "质证意见.docx",
+    kind: "docx",
+    rows: [],
+    paragraphs: [
+      { where: "第 1 段", text: "被告保留核对原件后补充质证意见的权利。" },
+      ...g(1, "《检测报告》", "真实性：对报告的形式真实性无异议，以当庭核对原件为准。关联性：检测距2025年11月3日验收已318天，不能反映交付时的质量。"),
+      ...g(2, "《加工费发票》", `真实性：对发票的形式真实性无异议，以当庭核对原件为准。${more}`),
+      ...g(3, "《付款凭证》", "真实性：对凭证的形式真实性无异议，以当庭核对原件为准。"),
+    ],
+  });
+  const ks = (d: AmountDoc) => checkCrossExam([d], ["设备产能下降"], []).map((i) => `${i.key.split("|")[0]} ${i.problem}`);
+  const bad = ks(doc("证明目的：不予认可。"));
+  assert.ok(!bad.some((k) => /xexam-reserve|很短时间内/.test(k)), bad.join("\n"));
+  assert.ok(bad.some((k) => k.startsWith("xexam-burden")));
+  assert.ok(!ks(doc("证明目的：损失金额由原告承担举证责任。")).some((k) => k.startsWith("xexam-burden")));
+});
