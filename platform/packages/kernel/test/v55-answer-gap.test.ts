@@ -139,3 +139,13 @@ test("律师定的是我方认可，正文写成“申请人认可”：必改�
   assert.deepEqual(run("答辩人认可部门负责人在系统中点击同意，但部门负责人单个环节的同意不等于审批完成。"), []);
   assert.deepEqual(run("申请人认可已收到2021版员工手册并签字确认。"), []);
 });
+
+test("工会没补正的代价、加回扣款没另列的数、写着“总经理办公会”的版本比对表：各报一条；写清楚的不报", () => {
+  const f = "劳动仲裁答辩书.docx";
+  const claims = ["公司解除前未通知工会。", "《员工手册（2023版）》未经民主程序制定。"];
+  const body = doc(f, "解除劳动合同合法，已送达解除劳动合同通知书。", "计入加班费、将2026年8月旷工扣款3,310.34元作为应得项目还原的口径，赔偿金为421,948.32元。");
+  const ms = [{ filename: "02-员工手册（2023版）摘录及版本比对.docx", content: "2023版经总经理办公会审议通过。" }];
+  const run = (list: string[], cat: string) => checkAnswerGaps([body, sheet("提交前核对清单.xlsx", ...list.map((x) => [x]), ["一裁终局：待核"]), sheet("证据目录.xlsx", ["3", cat])], claims, [], ms).map((x) => x.key.split("|")[0]!).filter((k) => /union|addback|catalog-self/.test(k));
+  assert.deepEqual(run(["工会通知：立即书面通知工会主席", "剔除加班费且不加回旷工扣款，赔偿金为369,189.72元"], "《员工手册（2023版）》摘录及版本比对材料"), ["union-cost", "addback-split", "catalog-self-proof"]);
+  assert.deepEqual(run(["工会通知：违纪成立也要在一审起诉前补正，补不上仍可能付赔偿金421,948.32元", "计入加班费、不加回旷工扣款为418,637.88元"], "《员工手册（2023版）》摘录"), []);
+});

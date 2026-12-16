@@ -182,9 +182,22 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     }
     if (list && (list.rows ?? []).length >= 2 && /仲裁/.test(typedName(d) + all.slice(0, 600)) && !/一裁终局|终局裁决/.test(all + docs.flatMap(cellsOf).map((c) => c.text).join("\n")))
       push("final-award", list, { where: "程序", text: list.filename }, "没有一处提到一裁终局：小额的劳动报酬、经济补偿、赔偿金类请求可能裁决即生效，用人单位不能再起诉，只能申请撤销。公司要在裁决前就知道。", "核对清单加一条：照劳动争议调解仲裁法第四十七条至第四十九条（取原文核验），按各项请求金额与当地月最低工资标准十二个月的金额比，写明哪几项可能终局；最低工资标准材料里没有的写待核，不猜数；写明用人单位申请撤销的期限与法定理由。", true);
-    const selfProof = catalog?.rows?.find((r) => { const t = r.cells.map((c) => String(c ?? "")).join("；"); return /(?:总经理|管理层|经理)(?:办公会|会议)|董事会/.test(t) && /手册|制度|审议/.test(t) && !/职工(?:代表)?大会|工会|全体职工/.test(t); });
+    // 没通知工会：违纪成立也要付赔偿金，起诉前补正才免
+    if (list && theirClaims.some((c) => /工会/.test(c))) {
+      const rows = cellsOf(list).filter((c) => /工会/.test(c.text));
+      if (!rows.some((c) => /起诉前/.test(c.text) && /赔偿金/.test(c.text)))
+        push("union-cost", list, rows[0] ?? { where: "解除程序", text: list.filename }, "清单没有写明没通知工会要付什么代价：就算违纪都成立，起诉前没有补正程序，仍可能按违法解除付赔偿金。", "在工会那一行写明三件事：两项违纪都成立也不免这一条；最晚在一审起诉前补正（书面通知理由、研究工会意见、把处理结果书面通知工会）；补不上时要付的赔偿金是多少（用正文的数）。依据照解释（一）第四十七条原文核验。", false);
+    }
+    // 赔偿金基数加回了旷工扣款，又说扣款合法：清单要另列不加回的数
+    const back = ps.find((p) => /(?:加回|还原)[^。；]{0,24}扣(?:款|发)|扣(?:款|发)[^。；]{0,24}(?:加回|还原)/.test(p.text));
+    if (back && list && !docs.flatMap(cellsOf).some((c) => /不(?:予)?(?:加回|还原)|未(?:加回|还原)/.test(c.text) && (!/计入加班|含加班/.test(back.text) || !/剔除加班|不含加班/.test(c.text))))
+      push("addback-split", list, back, "正文的赔偿金基数把旷工扣款加回来当应得工资，别处又说这笔扣款扣得对，两种说法前提相反；清单也没有另列同一口径下不加回的数。", "律师定的数不改。清单加一条：同一口径下不加回扣款是多少、两个数各自的前提（扣款该不该退），由律师定用哪一个；正文补一句“即使该扣款应予返还”作为加回的前提。", true);
+    const ONLY_MANAGERS = /(?:总经理|管理层|经理)(?:办公会|会议)/;
+    const told = materials.some((m) => /手册|制度/.test(m.filename) && ONLY_MANAGERS.test(m.content));
+    const compare = told ? catalog?.rows?.find((r) => /(?:手册|制度)[^；]*版本(?:比对|对照|差异)|(?:版本(?:比对|对照|差异)|修订(?:说明|对照))[^；]*(?:手册|制度)/.test(r.cells.map((c) => String(c ?? "")).join("，"))) : undefined;
+    const selfProof = compare ?? catalog?.rows?.find((r) => { const t = r.cells.map((c) => String(c ?? "")).join("；"); return /(?:总经理|管理层|经理)(?:办公会|会议)|董事会/.test(t) && /手册|制度|审议/.test(t) && !/职工(?:代表)?大会|工会|全体职工/.test(t); });
     if (catalog && selfProof && theirClaims.some((c) => /民主程序/.test(c)))
-      push("catalog-self-proof", catalog, { where: selfProof.where, text: selfProof.cells.map((c) => String(c ?? "")).join("；") }, "对方主张制度没有经过民主程序，我方证据目录却要提交只经过管理层审议的材料：交上去正好替对方证明。", "从证据目录删掉这一项并顺排编号，写进核对清单：这份材料只能证明管理层审议过，提交与否由律师定。律师已明确要提交的不改。", true);
+      push("catalog-self-proof", catalog, { where: selfProof.where, text: selfProof.cells.map((c) => String(c ?? "")).join("；") }, "对方主张制度没有经过民主程序，我方证据目录却要提交载明“只经管理层审议”的材料（版本比对、修订说明常写着这一句）：交上去正好替对方证明。", "从证据目录删掉这一项并顺排编号，写进核对清单：这份材料只能证明管理层审议过，提交与否由律师定。律师已明确要提交的不改。", true);
   }
 
   // 仲裁答辩的十日按工作日算（办案规则第八十条）：只写自然日、没并列工作日的
