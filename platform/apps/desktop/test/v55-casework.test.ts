@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { adviceReady, choiceButton, countLine, countOpponent, GROUP_MAX, groupable, issueKey, opponentDocs, orderProcedural, proceduralDue, stepId, undecidedLine } from "../src/lib/issues-page.ts";
+import { adviceReady, choiceButton, countLine, countOpponent, GROUP_MAX, groupable, issueKey, mostlyUndecided, opponentDocs, orderProcedural, proceduralDue, stepId, undecidedLine } from "../src/lib/issues-page.ts";
 import { attention, attentionText, checkLead, confirmCell, dueWords, mergeAgenda, mismatchText, servedReady } from "../src/lib/deadline-page.ts";
 import { baselineWarning, blockerGo, cardsLeftText, checkLine, choiceWords, confirmLabel, pendingLine, splitQuotes, unseenShort } from "../src/lib/signoff-page.ts";
 import { decideMatterTab, matterTabOf, matterTabPath } from "../src/lib/matter-tab.ts";
@@ -17,6 +17,8 @@ test("争点数数：已定、AI 有建议、要律师定三档互不重叠；�
   assert.equal(countLine(c), "对方主张 3 项：已定 1 · AI 有建议 1 · 需要你定 1");
   assert.equal(undecidedLine(c), "对方主张里还有 2 项没定怎么回应。");
   assert.equal(undecidedLine({ total: 2, decided: 2, advised: 0, need: 0 }), null);
+  const open = (total: number, decided: number) => mostlyUndecided({ total, decided, advised: 0, need: 0 });
+  assert.deepEqual([open(22, 0), open(4, 1), open(4, 2), open(4, 4), open(0, 0)], [true, true, false, false, false], "一半以上没定才把“去争点页定”放成主按钮");
 });
 
 test("按键：J/K 移动、A 接受建议、1～4 选回应；回车什么都不接受；连按 A 不会变成批量接受", () => {
@@ -162,6 +164,7 @@ test("论点确认卡：对方主张还有没定回应的，确认前先说清�
   assert.match(card, /openIssues \? "，没定的留空" : ""/);
   assert.match(card, /去争点页定/);
   const run = src("pages/RunView.tsx");
-  assert.match(run, /undecidedLine\(countOpponent\(v\.issues\)\)/);
+  assert.match(run, /undecidedLine\(c\)/);
+  assert.match(run, /most: mostlyUndecided\(c\)/);
   assert.match(run, /open=\{openIssues \? \{ line: openIssues, onGo: \(\) => nav\(`\/matter\/\$\{matterId\}\/issues`\) \} : null\}/);
 });

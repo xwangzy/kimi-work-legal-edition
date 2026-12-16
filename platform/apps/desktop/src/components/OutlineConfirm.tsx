@@ -26,7 +26,7 @@ import {
   liveFactState,
   modeText,
   outlineOverview,
-  OUTLINE_OPEN_HINT,
+  OUTLINE_MOSTLY_OPEN_HINT, OUTLINE_OPEN_HINT,
   pendingFactUses,
   sharedPendingFacts,
   type OutlineDraft,
@@ -46,7 +46,7 @@ interface Props {
   onConfirm: (decisions: ReturnType<typeof decisionsOf>, note: string, confirmFacts: boolean) => void;
   onStop: () => void;
   /** 对方主张里律师还没定怎么回应的（V55 §4.2：没定的在稿里一律留空）；都定了或不适用时不传。 */
-  open?: { line: string; onGo: () => void } | null;
+  open?: { line: string; /** 一半以上没定 */ most: boolean; onGo: () => void } | null;
 }
 
 type Choice = "keep" | "edit" | "drop";
@@ -273,9 +273,9 @@ export function OutlineConfirm({ outline, plain, busy, canStop, onConfirm, onSto
           <div className="oc-open" role="note">
             <span>
               <b>{openIssues.line}</b>
-              {OUTLINE_OPEN_HINT}
+              {openIssues.most ? OUTLINE_MOSTLY_OPEN_HINT : OUTLINE_OPEN_HINT}
             </span>
-            <button type="button" className="btn-ghost btn-sm" onClick={openIssues.onGo}>
+            <button type="button" className={openIssues.most ? "btn-primary btn-sm" : "btn-ghost btn-sm"} onClick={openIssues.onGo}>
               去争点页定
             </button>
           </div>
@@ -294,7 +294,7 @@ export function OutlineConfirm({ outline, plain, busy, canStop, onConfirm, onSto
               先不起草
             </button>
           )}
-          <button className="btn-primary" disabled={busy || kept === 0} title={kept === 0 ? "至少留一条论点" : undefined} onClick={() => onConfirm(decisionsOf(outline, d, plain), note.trim(), withFacts && pendingFacts.length > 0)}>
+          <button className={openIssues?.most ? "btn-ghost" : "btn-primary"} disabled={busy || kept === 0} title={kept === 0 ? "至少留一条论点" : undefined} onClick={() => onConfirm(decisionsOf(outline, d, plain), note.trim(), withFacts && pendingFacts.length > 0)}>
             确认并开始起草（{kept} 条论点{openIssues ? "，没定的留空" : ""}）
           </button>
         </div>

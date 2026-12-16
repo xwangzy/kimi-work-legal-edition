@@ -325,3 +325,5 @@ export function argRiskCount(x: Pick<OutlineItemView, "arg_id" | "basis" | "coun
 
 /** 论点确认卡底部：对方主张还有没定回应的（V55 §4.2）。论点是我方怎么打，回应是对方每一项认不认，两件事。 */
 export const OUTLINE_OPEN_HINT = "论点确认不等于定了这些；现在起草，对应的段落会留空，定了之后可以一次写出来。";
+/** 一半以上没定时的说法：直接说现在起草会得到什么。 */
+export const OUTLINE_MOSTLY_OPEN_HINT = "论点确认不等于定了这些。现在起草，拿到的稿子大半是空的；先去定，定完回到这里再起草。几项可以一起定为否认。";

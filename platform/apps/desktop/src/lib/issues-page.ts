@@ -41,6 +41,9 @@ export function undecidedLine(c: IssueCounts): string | null {
   return n > 0 ? `对方主张里还有 ${n} 项没定怎么回应。` : null;
 }
 
+/** 一半以上没定：现在起草，正文大半是空的——确认卡上把“去争点页定”放成主按钮。 */
+export const mostlyUndecided = (c: IssueCounts): boolean => c.total > 0 && (c.total - c.decided) * 2 > c.total;
+
 /** 程序性事项：AI 在材料里读到线索的（例如合同里的仲裁条款）置顶，其余按清单顺序；已定的沉底。 */
 export function orderProcedural(issues: readonly IssueRow[]): IssueRow[] {
   const rank = (i: IssueRow): number => (decided(i) ? 2 : i.reason ? 0 : 1);

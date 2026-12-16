@@ -55,7 +55,7 @@ import "../styles-run.css";
 import { goalPreview, goalRows } from "../lib/goal-brief.ts";
 import { OutlineConfirm } from "../components/OutlineConfirm.tsx";
 import { refundLine } from "../lib/firm-usage.ts";
-import { countOpponent, undecidedLine } from "../lib/issues-page.ts";
+import { countOpponent, mostlyUndecided, undecidedLine } from "../lib/issues-page.ts";
 import { confirmAndAnswer, outlineAnswer, outlineQuestion, type OutlineView } from "../lib/outline.ts";
 import { pendingReviewSuggestions, REVIEW_APPLY_HEAD, REVIEW_LEVEL_LABEL, reviewApplyText } from "../lib/review-suggestions.ts";
 import { scopedKey } from "../lib/profile-scope.ts";
@@ -742,13 +742,17 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
 
   // 确认提纲：先记下律师的逐条决定，再替律师答 Agent 的确认题（选“已确认”）；没有确认题时 Agent 下次读取 outline.get 即得确认版
   // V55 §4.2：论点确认时，对方主张还有没定回应的先说清楚——没定的在稿里一律留空（真实任务：律师以为确认论点就够了，拿到的是满篇占位）
-  const [openIssues, setOpenIssues] = useState<string | null>(null);
+  const [openIssues, setOpenIssues] = useState<{ line: string; most: boolean } | null>(null);
   const outlineId = outline?.outline_id ?? null;
   useEffect(() => {
     if (!outlineId) return setOpenIssues(null);
     let live = true;
     void casework.issues(matterId).then(
-      (v) => live && setOpenIssues(undecidedLine(countOpponent(v.issues))),
+      (v) => {
+        const c = countOpponent(v.issues);
+        const line = undecidedLine(c);
+        if (live) setOpenIssues(line ? { line, most: mostlyUndecided(c) } : null);
+      },
       () => live && setOpenIssues(null),
     );
     return () => void (live = false);
@@ -1348,7 +1352,7 @@ export function RunView({ runId, matterId }: { runId: string; matterId: string }
                 canStop={!!outlineQ && outlineQ.others === 0}
                 onConfirm={(d, n, f) => void confirmOutline(d, n, f)}
                 onStop={() => void stopOutline()}
-                open={openIssues ? { line: openIssues, onGo: () => nav(`/matter/${matterId}/issues`) } : null}
+                open={openIssues ? { ...openIssues, onGo: () => nav(`/matter/${matterId}/issues`) } : null}
               />
             )}
             <div className="interactions" ref={cardsRef}>
