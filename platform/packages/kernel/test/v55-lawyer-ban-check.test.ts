@@ -33,7 +33,7 @@ test("写出人数：必改；没有这道禁令、对方自己写的数、核�
 
 test("是否足额不表态：应付标准与已付数并列就是露底；只写已付不报", () => {
   const paid = "公司已于11月支付额外一个月工资8,000元。";
-  const hit = checkLawyerBans([word("劳动仲裁答辩书.docx", `申请人上一个月应发工资为9,600.00元，并非其所称的数。${paid}`)], bans, "");
+  const hit = checkLawyerBans([word("劳动仲裁答辩书.docx", `申请人上一个月应发工资为9,600.00元，并非其按十二个月平均工资计算的11,300.00元。${paid}`)], bans, "");
   assert.equal(hit[0]?.key, "ban-pay-gap|劳动仲裁答辩书.docx");
   assert.equal(checkLawyerBans([word("劳动仲裁答辩书.docx", paid)], bans, "").length, 0);
   assert.equal(checkLawyerBans([word("劳动仲裁答辩书.docx", `申请人主张标准为9,600.00元。${paid}`)], bans, "按9,600.00元支付").length, 0);

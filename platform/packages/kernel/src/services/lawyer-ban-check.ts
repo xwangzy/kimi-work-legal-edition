@@ -93,7 +93,7 @@ export function checkLawyerBans(docs: readonly AmountDoc[], bans: readonly Lawye
       const all = cells(d).map((c) => c.text).join("\n");
       const told = [...all.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*元/g)].some((m) => num(m[1]!) === paid);
       const hit = told
-        ? cells(d).flatMap((c) => sentences(c.text).map((text) => ({ where: c.where, text }))).filter((x) => !/申请人(?:主张|请求|称|认为)|对方(?:主张|请求)|赔偿金|经济补偿|二倍|月平均|加班|年休假|年终奖/.test(x.text)).find((x) =>
+        ? cells(d).flatMap((c) => sentences(c.text).map((text) => ({ where: c.where, text }))).filter((x) => !/申请人(?:主张|请求|称|认为)|对方(?:主张|请求)|赔偿金|经济补偿|二倍|月平均工资(?:为|是)|加班|年休假|年终奖/.test(x.text)).find((x) =>
             [...x.text.matchAll(/(?:应(?:当)?(?:为|是|付|发)|标准|上一个?月|上月)[^。；]{0,60}?(\d[\d,]*(?:\.\d+)?)\s*元/g)].some((m) => num(m[1]!) > paid && num(m[1]!) < paid * 1.6 && !(gap.at ?? "").includes(m[1]!) && !/(?:再按|并非|而非|不是|不应按|不能按)[^。；，]{0,20}$/.test(x.text.slice(0, m.index! + m[0].length - m[1]!.length - 1).trim())),
           )
         : undefined;
