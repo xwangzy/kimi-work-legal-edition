@@ -42,7 +42,9 @@ const CAL_DAYS = /(?:十|10)\s*(?:个)?(?:日|天)?[^。；，]{0,6}(?:自然日
 const DUP = /([一-龥]{2,6})\1|任任(?!何|意|务|职|期|命)/;
 const UNPAID = /(?:尚未|未曾|没有|未)(?:实际)?(?:支付|给付|发放)(?:的事实)?(?:一节)?属实|(?:认可|承认)[^。；]{0,20}(?:尚未|未)(?:支付|给付|发放)/;
 const PAYS = /答辩人(?:已|一直|均)?(?:依约|按约|按月|如约|依法)[^。；不未]{0,6}(?:支付|给付|发放)/;
-const OWN_BURDEN = /^(?:答辩人|被申请人|被告|我方)(?:就|对|对于)(?:(?!原告|申请人|对方|被答辩人|上诉人)[^。；]){2,50}(?:应当?|依法)?(?:承担|负有|负)(?:相应|主要)?(?:的)?举证(?:证明)?(?:的)?责任/;
+const OWN_BURDEN = /^(?:答辩人|被申请人|被告|我方|本公司|公司)(?:就|对|对于)(?:(?!原告|申请人|对方|被答辩人|上诉人)[^。；]){2,50}(?:应当?|依法)?(?:承担|负有|负)(?:相应|主要)?(?:的)?举证(?:证明)?(?:的)?责任/;
+/** 我方作出的认可；“不构成认可”“未认可”“认可书”不算。 */
+const WE_ADMIT = /(?:^|[，；])(?:对此，?)?(?:答辩人|被申请人|被告|本公司|公司|我方)(?:对此)?(?:予以)?(?:认可|承认|确认)(?![书函单])([^。；]{6,80})/;
 const PROVED = /已经?(?:举证|提交|提供|完成)/;
 const ymd = (m: RegExpMatchArray | null): string | null => (m ? `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}` : null);
 const DAY = "(20\\d{2})[年.\\-/](\\d{1,2})[月.\\-/](\\d{1,2})";
@@ -69,7 +71,7 @@ function exclusionsOf(ms: readonly { filename: string; content: string }[]): { f
   );
 }
 
-export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = [], materials: readonly { filename: string; content: string }[] = [], ours: readonly string[] = []): CrossIssue[] {
+export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonly string[], notices: readonly string[] = [], materials: readonly { filename: string; content: string }[] = [], ours: readonly string[] = [], admitted: readonly string[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   const push = (key: string, d: AmountDoc, at: { where: string; text: string }, problem: string, fix: string, judge: boolean, mark?: string): void =>
     void out.push({ key: `${key}|${d.filename}`, filename: d.filename, where: at.where, text: at.text.trim().slice(0, 100), problem, fix, must: true, regress: true, ...(judge ? { judge: true } : {}), ...(mark ? { mark } : {}) });
@@ -131,6 +133,17 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     const strayed = basis ? ps.flatMap((p) => sentences(p.text).map((s) => ({ where: p.where, text: s }))).find((x) => /(?:符合|构成|属于|违反|依据|落入)[^。；]{0,16}第\s*\d/.test(x.text) && /(?:符合|构成|违反|依据)[^。；]{0,10}20\d{2}/.test(x.text) && /严重|旷工|解除/.test(x.text) && !/通知|援引|载明|休假须|经部门负责人/.test(x.text) && versionsIn(x.text).some((v) => v !== basis)) : undefined;
     if (basis && strayed)
       push("basis-against-lawyer", d, strayed, `律师定的解除依据是 ${basis} 版，这一句却说符合另一版的规定。对方正在质疑那一版，写在前面等于把最弱的依据摆在最前。`, `这一句只写 ${basis} 版的条文；另一版只在转述解除通知、或者回应对方质疑时提到。`, false, strayed.text.slice(0, 24));
+    // 我方认可了什么，逐句对律师定的：没定过的，等于替当事人自认
+    if (admitted.length > 0) {
+      const loose = ps.flatMap((p) => sentences(p.text).flatMap((s) => {
+        const m = WE_ADMIT.exec(s);
+        if (!m || /元|请求|金额/.test(m[1]!)) return [];
+        const want = grams(m[1]!.split(/但|不认可|，不/)[0]!);
+        return want.size >= 4 && !admitted.some((a) => { const g = grams(a); return [...want].filter((w) => g.has(w)).length >= want.size * 0.3; }) ? [{ where: p.where, text: s }] : [];
+      }));
+      if (loose.length > 0)
+        push("own-admit-undecided", d, loose[0]!, `正文替我方认可了律师没有定过的事：${loose.slice(0, 4).map((x) => `“${x.text.slice(0, 50)}”`).join("、")}。写进对外文书就是自认，很难收回。`, "逐句对【律师已经定下的】：确实定了承认的不动；没定的，改成不表态的写法（“即使……，也不等于……”）或者删掉，这件事写进核对清单请律师定。补正手续没办完的，也不写成“正在办理”“将依法办理”。", true, loose[0]!.text.slice(0, 24));
+    }
     const no = caseNoOf(materials);
     if (no && ps.length >= 4 && !bare(`${d.title ?? ""}${all}${(d.rows ?? []).flatMap((r) => r.cells).join("")}`).includes(bare(no)))
       push("case-no", d, { where: "首部", text: ps.slice(0, 6).map((p) => p.text).join("").slice(0, 80) }, `通篇没有案号，应诉材料里写着“${no}”：法院、仲裁委收到后对不上案子。`, `在首部案由那一句写明案号“${no}”。`, false);
@@ -154,7 +167,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     const hearing = list && cellsOf(list).filter((c) => /开庭/.test(c.text)).map((c) => ymd(new RegExp(`开庭[^。；]{0,12}?${DAY}|${DAY}[^。；]{0,12}?开庭`).exec(c.text)?.filter((x) => x !== undefined) as RegExpMatchArray | null)).filter((x): x is string => !!x).sort().at(-1);
     if (hearing)
       for (const p of ps) {
-        const s = /(?:尚未|未)(?:届|到)(?:履行|支付|付款)?期|未届期/.test(p.text) ? ymd(new RegExp(`${DAY}日?前(?:支付|给付|付清|发放)`).exec(p.text)) : null;
+        const s = /(?:尚未|未)(?:届至|届|到)(?:履行|支付|付款)?(?:期|日)|未届期/.test(p.text) ? ymd(new RegExp(`${DAY}日?前(?:支付|给付|付清|发放)`).exec(p.text)) : null;
         const told = s && cellsOf(list).some((c) => /开庭|庭审/.test(c.text) && /到期|届期|届满|届支付期|失效/.test(c.text) && /补偿|款/.test(c.text));
         if (!s || s >= hearing || told) continue;
         push("due-before-hearing", d, p, `拿“还没到支付期”作抗辩，可这笔钱 ${s} 到期，${hearing} 才开庭：到庭上这个理由就不成立了，核对清单没有提醒。`, "正文可以保留到提交日为止的说法；核对清单加一条：这笔钱哪天到期、到期前付不付、付了怎么在庭上说明、不付的后果。", true);

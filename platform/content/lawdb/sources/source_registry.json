@@ -168,5 +168,22 @@
     "acquired_at": "2026-12-08",
     "reliability": "official_text_collected",
     "withdrawn_reason": null
+  },
+  {
+    "source_license_id": "official-text-collected-2026-12-v55",
+    "source_type": "official_gazette",
+    "licensor": "无（立法文件、司法解释不适用著作权法）",
+    "acquired_via": "官方发布文本采集（V55 批）：中国政府网（gov.cn）发布页与国务院公报为主来源；社会保险法、劳务派遣暂行规定与国家税务总局法规库逐条一致（派遣规定第四条国务院公报页把下一章标题接在条末，按法规库断开）；住房公积金管理条例 2026 修订本与国务院公报、生态环境部网站逐条一致（第十八条百分号全半角不同）；2019 修订本只有国务院公报一个来源",
+    "contract_ref": null,
+    "valid_until": null,
+    "allowed_actions": ["search", "display", "quote", "cache", "vectorize", "model", "export", "train", "retain_after_termination"],
+    "region": "全国",
+    "firm_limit": null,
+    "concurrency_limit": null,
+    "citation_requirement": "官方发布文本人工采集（著作权法第五条）。劳务派遣暂行规定 2026-12-16 在国家规章库检索，仍列为 2014 年第 22 号令现行文本；网上所称“2026 版”没有找到任何官方来源，未采信。住房公积金管理条例 2026-08-10 第三次修订、2026-09-20 施行，条号有变，2019 修订本留作按时点引用。社会保险法在国家税务总局法规库标“全文有效”",
+    "deletion_obligation": null,
+    "acquired_at": "2026-12-16",
+    "reliability": "official_text_collected",
+    "withdrawn_reason": null
   }
 ]

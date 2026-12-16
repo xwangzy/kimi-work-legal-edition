@@ -770,6 +770,19 @@ export function checkPrincipal(docs: readonly AmountDoc[], materials: readonly s
   return [];
 }
 
+/** 争点页定为承认、部分承认的：对方原话加律师写的范围与理由。一项都没定过时返回空表。 */
+export function admittedTexts(db: KernelDb, matterId: string): string[] {
+  const text = new Map<string, string>();
+  const out = new Map<string, string>();
+  for (const r of db.all<{ k: string; s: string; p: string }>(`SELECT kind AS k, subject_id AS s, payload AS p FROM work_records WHERE matter_id = ? AND kind IN ('issue.set', 'issue.decide', 'issue.remove') ORDER BY seq, at, record_id`, [matterId])) {
+    const b = (JSON.parse(r.p) as { body: { text?: string; choice?: string; scope?: string | null; reason?: string | null } }).body;
+    if (r.k === "issue.set") text.set(r.s, b.text ?? "");
+    else if (r.k === "issue.remove") out.delete(r.s);
+    else out.set(r.s, b.choice === "admit" ? `${text.get(r.s) ?? ""}\n${b.reason ?? ""}` : `${b.scope ?? ""}\n${b.reason ?? ""}`);
+  }
+  return [...out.values()].map((x) => x.trim()).filter(Boolean);
+}
+
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
   const docs = latestAmountDocs(deps, runId, matterId);
   const theirs = deps.db.all<{ p: string }>(`SELECT payload AS p FROM work_records WHERE matter_id = ? AND kind = 'issue.set'`, [matterId]).flatMap((r) => {
@@ -822,5 +835,7 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
     const b = (JSON.parse(r.p) as { body: { scope?: string | null; reason?: string | null } }).body;
     return `${b.scope ?? ""}\n${b.reason ?? ""}`;
   });
-  return [...checkOwnRecord(docs, [theirWords, ...decided].join("\n"), read), ...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkOwnWords(docs, repealing), ...checkAfterItself(docs), ...checkAnswerGaps(docs, theirs, notices, read, decided), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
+  // 律师定了承认（或部分承认）的那几项：对方原话、承认的范围、确认过的论点与事实，供核对正文有没有多认
+  const admitted = admittedTexts(deps.db, matterId);
+  return [...checkOwnRecord(docs, [theirWords, ...decided].join("\n"), read), ...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkOwnWords(docs, repealing), ...checkAfterItself(docs), ...checkAnswerGaps(docs, theirs, notices, read, decided, admitted), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
 }

@@ -44,25 +44,25 @@ test("加载验签 ok：status 与签名内容一致、重复构建确定", () =
   // V32 追加：+ 九民纪要 130 条、法释〔2014〕8号 7 条
   // V32 第三次追加：+ 财产保全规定（2016 原文本 + 2020 修正本，各 29 条）、技术合同解释 2020 修正本 47 条
   // 第 78 批：+ 首发管理办法（2020 修正本）、创业板与科创板首发注册办法（试行，2023-02-17 废止）、涉密信息系统集成资质管理办法共 4 部 269 条
-  assert.equal(st.laws_count, 50);
+  assert.equal(st.laws_count, 53);
   // V23（2026-11-20）：+《律师法》2026 修正本、+ 劳动争议解释（一）第三十二条；V32：+ 上述 9 部共 10 个版本
-  assert.equal(st.versions_count, 52);
+  assert.equal(st.versions_count, 56);
   // V32：《律师法》两版换成国家法律法规数据库官方 Word 全文（60 + 65 条）
-  assert.equal(st.articles_count, 4719);
+  assert.equal(st.articles_count, 4943);
   assert.match(st.package_version, /^g0\./);
   // 覆盖说明按来源登记动态生成——V32 起演示种子与依据决定推定的条文全部替换；只收了部分条文的版本只剩法规目录那一条
   assert.deepEqual(
     st.source_breakdown.map((b) => [b.reliability, b.laws, b.articles]),
     [
-      ["official_text_collected", 49, 4690],
+      ["official_text_collected", 52, 4914],
       // 财产保全规定 2020 修正本：原文本 + 修正决定第十二项（只改第六条）合成，未取得修正本逐字全文
       ["inferred_from_amendment_decision", 1, 29],
       ["official_metadata_only", 1, 0],
     ],
   );
-  assert.equal(st.source_breakdown[0]!.collected_until, "2026-12-08"); // 第 78 批采集日
+  assert.equal(st.source_breakdown[0]!.collected_until, "2026-12-16"); // V55 批采集日
   assert.equal(st.partial_versions, 1);
-  assert.match(st.source_coverage_note, /49 部（4690 条）按官方发布文本采集并与第二官方来源比对（采集截至 2026-12-08），1 部（29 条）依据修改决定推定.*1 部（0 条）只登记了目录信息/);
+  assert.match(st.source_coverage_note, /52 部（4914 条）按官方发布文本采集并与第二官方来源比对（采集截至 2026-12-16），1 部（29 条）依据修改决定推定.*1 部（0 条）只登记了目录信息/);
   assert.match(st.source_coverage_note, /1 个版本只收了部分条文/);
   assert.doesNotMatch(st.source_coverage_note, /演示数据/);
   assert.doesNotMatch(st.source_coverage_note, /G0 演示种子/);
@@ -125,7 +125,7 @@ test("S-07 随包法规库不含夹具的演绎文本；V23：《律师法》201
   assert.match(String(db.licenseNoteOf(rows[1]!.source_license_id)), /律师法 2017 修正本 60 条、2026 修正本 65 条取国家法律法规数据库官方 Word 文本/);
   db.close();
   const raw = new Database(BASE, { readonly: true });
-  assert.equal((raw.prepare(`SELECT COUNT(*) AS c FROM renumbering`).get() as { c: number }).c, 2);
+  assert.equal((raw.prepare(`SELECT COUNT(*) AS c FROM renumbering`).get() as { c: number }).c, 4);
   assert.equal((raw.prepare(`SELECT COUNT(*) AS c FROM law_versions WHERE gazette_issue LIKE '%演绎%' OR total_articles = 68`).get() as { c: number }).c, 0);
   assert.equal((raw.prepare(`SELECT COUNT(*) AS c FROM articles WHERE text LIKE '%演绎%'`).get() as { c: number }).c, 0);
   assert.equal((raw.prepare(`SELECT COUNT(*) AS c FROM source_registry WHERE citation_requirement LIKE '%演绎%'`).get() as { c: number }).c, 0);
@@ -236,14 +236,14 @@ test("增量伪造（dev 私钥真签名、声明的合并 hash 与真实合并�
   // 回滚断言：逐表行数与关键内容未变、版本未变（用独立只读句柄复核文件真实状态）
   const raw = new Database(copy, { readonly: true });
   const n = (sql: string) => (raw.prepare(sql).get() as { c: number }).c;
-  assert.equal(n(`SELECT COUNT(*) AS c FROM laws`), 50);
-  assert.equal(n(`SELECT COUNT(*) AS c FROM law_versions`), 52);
-  assert.equal(n(`SELECT COUNT(*) AS c FROM articles`), 4719);
+  assert.equal(n(`SELECT COUNT(*) AS c FROM laws`), 53);
+  assert.equal(n(`SELECT COUNT(*) AS c FROM law_versions`), 56);
+  assert.equal(n(`SELECT COUNT(*) AS c FROM articles`), 4943);
   // V23：+《律师法》2026 修正本主题 2 个、合读提示 52 个；+ 38→41 迁移 2 组；+ 来源登记 amendment-decision-inferred-2026-11
   // V32：+ 数据出境两部规章与令第16号的合读提示 3 个、九民纪要每条一个“不是司法解释”提示 130 个；+ 来源登记 v32 两个
-  assert.equal(n(`SELECT COUNT(*) AS c FROM article_topics`), 356);
-  assert.equal(n(`SELECT COUNT(*) AS c FROM renumbering`), 2);
-  assert.equal(n(`SELECT COUNT(*) AS c FROM source_registry`), 10); // 第 78 批 + official-text-collected-2026-12-b78
+  assert.equal(n(`SELECT COUNT(*) AS c FROM article_topics`), 360);
+  assert.equal(n(`SELECT COUNT(*) AS c FROM renumbering`), 4);
+  assert.equal(n(`SELECT COUNT(*) AS c FROM source_registry`), 11); // 第 78 批 + official-text-collected-2026-12-b78
   // V10 第 36 批：随包种子已有仲裁法 2025 年修订本（law_arbitration 一行），增量补的 2017 年修正本不得残留
   assert.equal(n(`SELECT COUNT(*) AS c FROM laws WHERE law_id = 'law_arbitration'`), 1, "随包的仲裁法一行照旧");
   assert.equal(n(`SELECT COUNT(*) AS c FROM law_versions WHERE lsv_id = 'lsv_arbitration_2017'`), 0);

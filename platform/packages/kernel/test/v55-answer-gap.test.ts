@@ -172,3 +172,21 @@ test("律师定了按 2021 版解除，正文写“符合 2023 版”→ 必改�
   assert.equal(run("符合《员工手册（2021版）》第5.3条第（5）项连续旷工3日的情形。").length, 0);
   assert.equal(run("解除通知援引的《员工手册（2023版）》第5.3条与2021版同条一致。").length, 0);
 });
+
+test("正文替我方认可了律师没定过的事 → 交复核判断；定过的、写“即使”的、金额请求不报；一项都没定过不查", () => {
+  const run = (s: string, admitted: string[] = ["公司解除前未通知工会。", "认可部门负责人安排过在家准备演示"]) => checkAnswerGaps([doc("劳动仲裁答辩书.docx", s)], [], [], [], [], admitted).filter((x) => x.key.startsWith("own-admit-undecided"));
+  const r = run("公司认可员工手册没有经过职工代表大会讨论。");
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.judge, true);
+  assert.equal(run("公司认可解除通知作出前未将解除理由通知工会。").length, 0);
+  assert.equal(run("即使员工手册没有经过职工代表大会讨论，也不影响合同约定。").length, 0);
+  assert.equal(run("公司认可第三项请求中的19,803.28元。").length, 0);
+  assert.equal(run("公司认可员工手册没有经过职工代表大会讨论。", []).length, 0);
+});
+
+test("“尚未届至付款日”也算拿没到期作抗辩；主语写“公司”的举证责任一样报", () => {
+  const d = doc("劳动仲裁答辩书.docx", "10月补偿应于2026年11月15日前支付，截至目前尚未届至付款日。", "公司对解除所依据的事实承担举证责任。");
+  const k = keys([d, sheet("提交前核对清单.xlsx", ["开庭", "2026年12月3日14时开庭"], ["补偿", "按期支付"])]);
+  assert.ok(k.includes("due-before-hearing"), k.join(","));
+  assert.ok(k.includes("own-burden"), k.join(","));
+});
