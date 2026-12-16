@@ -177,6 +177,18 @@ test("质证：我方测出、低于约定而对方没提交的数；出卖人�
   assert.ok(keys(of("证明目的：对本次未见完整文本的其余条款不作确认。")).includes("xexam-notext"));
 });
 
+test("质证：“达到不低于约定”不算低于约定；自己算出修了多少天；把摘录叫成连续记录（真实复验 m13）", () => {
+  const theirs = ["微信聊天记录截图。2026年6月23日“配件什么时候到”。"];
+  const keys = (t: string, ex: string[] = ["我方微信聊天记录摘录.docx"]) => checkCrossExam([doc([{ heading: "证据6《微信聊天记录截图》", paragraphs: ["真实性：对真实性无异议。", t] }])], theirs, ex).map((i) => i.key.split("|")[0]);
+  assert.ok(!keys("证明目的：两台设备连续运行2小时平均产能18.4箱/分钟，达到不低于18箱/分钟的约定。").includes("xexam-below"));
+  assert.ok(keys("证明目的：4月15日实测17.5箱/分钟，低于约定。").includes("xexam-below"));
+  assert.ok(keys("证明目的：自6月21日报修至7月28日更换为37天，该期间仅涉及此次链条故障。").includes("xexam-slow"));
+  assert.ok(!keys("证明目的：6月21日接报，次日到场，7月28日免费更换后试运行18.6箱/分钟。").includes("xexam-slow"));
+  assert.ok(!keys("证明目的：7月28日修复后51天才检测，不能倒推交付时的状态。").includes("xexam-slow"));
+  assert.ok(keys("证明目的：我方留存的连续记录还显示，原告承诺付款。").includes("xexam-excerpt"));
+  assert.ok(!keys("证明目的：我方留存的连续记录还显示，原告承诺付款。", []).includes("xexam-excerpt"));
+});
+
 test("质证：我方记录里低于约定的数没提醒律师——列进核对表的、对方自己提交过的、达到约定的不报", () => {
   const d = doc([V]);
   const inner = (t: string): AmountDoc => ({ filename: "质证意见表.xlsx", kind: "xlsx", rows: [{ where: "提交前核对 第 2 行", cells: ["1", t] }] });

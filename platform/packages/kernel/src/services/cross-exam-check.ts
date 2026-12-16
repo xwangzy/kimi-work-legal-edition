@@ -25,6 +25,9 @@ const RESERVE = /保留[^。；]{0,24}权利|(?:应|须|待|以)[^。；]{0,10}(
 const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附(?!加|带|随|[^。；，]{0,8}(?:条件|期限))|上传|见到?)|(?:未见|没有见到?|未附(?!加|带|[^。；，]{0,8}(?:条件|期限))|未取得)(?:到)?[^。；，]{0,4}完整(?:的)?(?:合同|协议)?(?:文本|全文)/;
 /** 我方自己量出来、低于约定的数值；法条里买受人的例外（出卖人知道或应当知道不符合约定）。 */
 const BELOW = /(?:低于|未达到?|没有达到|不足|少于)[^。；，]{0,8}约定/;
+/** 报修到修好用了多少天（我方自己算出来的）。 */
+const SLOW = /(?:报修|接报)(?:(?!检测|开票|发票|外协|签订)[^。；]){0,60}?(?:更换|修复|修好|完成|恢复)(?:(?!检测|开票|发票|外协|签订)[^。；]){0,12}?(?<![月\d])(\d+)\s*(?:日|天)(?!\d)/;
+const WHOLE = /(?:完整|连续|全部)(?:的)?(?:微信|聊天|沟通|往来|通讯)?(?:聊天)?记录/;
 const SELLER_KNEW = /出卖人[^。；]{0,10}知道或(?:者)?应当知道/;
 const THEIRS = /原告|被告|对方|申请人|上诉人|第三人/;
 
@@ -74,7 +77,7 @@ function quotedChats(theirEvidence: readonly string[]): { date: string; quotes: 
 }
 
 /** theirEvidence：对方证据清单、证据摘录的全文（逐条对聊天有没有回应用；没有时不查这一项）。 */
-export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readonly string[] = []): CrossIssue[] {
+export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readonly string[] = [], excerpts: readonly string[] = []): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
     if (d.kind !== "docx" || !/质证意见/.test(d.filename)) continue;
@@ -179,6 +182,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         ? g.text.split(/(?<=[。；])/).map((t) => {
             const m = BELOW.exec(t);
             if (!m) return null;
+            if (/(?:不|未|并不|没有|并未)$/.test(t.slice(0, m.index))) return null; // “不低于 18 箱/分钟的约定”“达到不少于约定”
             const near = t.slice(Math.max(0, m.index - 30), m.index + m[0].length + 4);
             if (/(?:原告|被告|对方|申请人)[^。；]{0,12}(?:主张|认为|称|所称)/.test(t.slice(0, m.index))) return null;
             return (near.match(/\d+(?:\.\d+)?(?=\s*(?:箱|件|%|％|毫米|mm|吨|台|个|次))/g) ?? []).some((n) => !theirs.includes(n)) ? near : null;
@@ -190,6 +194,22 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
           g,
           `“${below.trim().slice(0, 60)}”是对方材料里没有的数，又低于约定，写进质证意见可能被当作我方书面承认的不利事实。`,
           "正文删去这个数，只写到场、调整、原因、修好后对方签字；这个数写进“提交前核对”和内部核对表，提醒律师提交这份记录时会同时带出来。",
+        );
+      const slow = theirs ? g.text.split(/(?<=[。；])/).map((t) => SLOW.exec(t)).find((m) => m && !new RegExp(`(?<!\\d)${m[1]}\\s*(?:日|天)`).test(theirs)) : undefined;
+      if (slow)
+        hint(
+          "xexam-slow",
+          g,
+          `“${slow[0].trim().slice(0, 60)}”由我方写出了从报修到修好用了多少天，对方材料里没有这个数。`,
+          "正文只写哪天报修、哪天到场、做了什么、哪天完成，不算天数；拖了多少天、合同约定几天修好，写进“提交前核对”。",
+        );
+      const whole = excerpts.length > 0 ? WHOLE.exec(g.text) : null;
+      if (whole)
+        hint(
+          "xexam-excerpt",
+          g,
+          `“${whole[0]}”：我方手里的这份材料标题是“摘录”（${excerpts.map((f) => `《${f.slice(0, 30)}》`).join("、")}），正在指责对方截取片段时把它叫成完整、连续的记录，对方会要求当庭出示全部。`,
+          "改成“我方留存的往来记录”，并在“提交前核对”提醒律师提交前导出完整记录。",
         );
       const knew = g.text.split(/(?<=[。；])/).find((t) => SELLER_KNEW.test(t));
       if (knew)
@@ -678,5 +698,6 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         [matterId],
       )
     : [];
-  return [...checkCrossExam(docs, theirEvidence), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
+  const excerpts = own.filter((m) => /摘录/.test(m.filename) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
+  return [...checkCrossExam(docs, theirEvidence, excerpts), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs)];
 }
