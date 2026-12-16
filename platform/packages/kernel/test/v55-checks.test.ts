@@ -70,6 +70,32 @@ test("占位、已定未写、没有回应、程序性事项待定：各归各�
   assert.match(r.find((x) => x.kind === "procedural")!.title, /管辖异议/);
 });
 
+test("没定、稿里也没有占位的：答辩状逐项拦；代理词没写到的合成一条写理由、写到了的照拦", () => {
+  const issues = [issue(1), issue(2), issue(3, { choice: "deny" })];
+  const blocks = [block("b1", "被告从未收到货物。", ["i1"]), block("b3", "与事实不符。", ["i3"])];
+  const a = runDeliveryChecks({ docType: "answer", refsKnown: true, blocks, issues });
+  assert.deepEqual(a.map((x) => [x.kind, x.issue_no, x.release, x.block]), [["placeholder", 1, "fix", "b1"], ["placeholder", 2, "fix", null]]);
+  const s = runDeliveryChecks({ docType: "statement", refsKnown: true, blocks, issues });
+  assert.deepEqual(s.map((x) => [x.kind, x.issue_no, x.release]), [["placeholder", 1, "fix"], ["no_response", 2, "reason"]]);
+  // 稿里留着占位的，只按占位报一次
+  assert.equal(runDeliveryChecks({ docType: "statement", refsKnown: true, blocks: [block("b1", placeholderOf(issues[0]!), ["i1"])], issues: [issues[0]!] }).length, 1);
+});
+
+test("内部标记残留：签发前和导出时都拦，不分文书类型", () => {
+  const r = runDeliveryChecks({ docType: "other", refsKnown: false, blocks: [block("b1", "〖回应1〗原告没有交货。")], issues: [] });
+  assert.deepEqual(r.map((x) => [x.kind, x.release, x.quote]), [["placeholder", "fix", "〖回应1〗"]]);
+  for (const docType of ["answer", "other"] as const) assert.equal(exportChecks({ docType, text: "〖回应1〗原告没有交货。", filename: "a.docx", stance: "被告", client: "甲公司", counterparty: null }).at(-1)!.state, "fail");
+});
+
+test("起草标记写在标题或表格里：标记不进正文，没定的那一行不留下态度", () => {
+  const issues = [issue(1), issue(2, { choice: "deny" })];
+  const r = applyMarksToSections([{ heading: "〖回应2〗二、违约金", paragraphs: ["正文。"], table: { columns: ["对方主张", "意见"], rows: [["货款", "〖回应1〗予以认可"], ["违约金", "〖回应2〗过高"], ["其他", "无"]] } }], issues);
+  const sec = r.sections[0] as any;
+  assert.equal(sec.heading, "二、违约金");
+  assert.deepEqual(sec.table.rows, [["货款", placeholderOf(issues[0]!)], ["违约金", "过高"], ["其他", "无"]]);
+  assert.deepEqual([r.blanked, r.missing], [[1], []]);
+});
+
 test("起草标记：没定的项换成占位且只留一处，定了的照写；报出没有回应的项", () => {
   const issues = [issue(1, { advice: "deny" }), issue(2, { choice: "deny" }), issue(3)];
   const r = applyMarksToSections([{ heading: "答辩意见", paragraphs: ["〖回应1〗原告没有交货。", "〖回应1〗进一步说，送货单缺失。", "〖回应 2〗违约金过高。", "普通段落。"] }], issues);
@@ -96,6 +122,7 @@ test("导出检查：代号、当事人与地位、占位；非诉文书写不�
   assert.equal(externalFilename("民事答辩状（修订稿·内部版）.docx", "2026-12-18"), "民事答辩状-20261218.docx");
   assert.equal(externalFilename("采购合同-草稿.docx", "2026-12-18"), "采购合同-20261218.docx");
   assert.deepEqual(["民事答辩状.docx", "仲裁答辩书.docx", "提交前核对清单-答辩状.xlsx", "代理词.docx", "采购合同.docx"].map(docTypeOf), ["answer", "answer", "other", "statement", "other"]);
+  assert.deepEqual(["答辩意见书.docx", "代理意见书.docx", "质证意见书.docx", "合同审查意见书.docx", "法律意见书.docx"].map(docTypeOf), ["answer", "statement", "cross_exam", "other", "other"]);
 });
 
 test("质证意见：哪份证据缺哪一项", () => {

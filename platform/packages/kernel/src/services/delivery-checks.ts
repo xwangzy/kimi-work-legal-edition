@@ -24,13 +24,16 @@ export interface CheckBlock {
 export type DocType = "answer" | "complaint" | "statement" | "cross_exam" | "other";
 export function docTypeOf(filename: string): DocType {
   const t = filename.replace(/\.[a-z]+$/i, "");
-  if (/管辖权?异议|反诉状|清单|对照表|提纲|备忘录|汇报|意见书|笔录|委托书|授权书/.test(t)) return "other";
+  // “答辩意见书”“代理意见书”“质证意见书”是诉讼文书；只有审查、法律、复核类的意见书不是
+  if (/管辖权?异议|反诉状|清单|对照表|提纲|备忘录|汇报|(?:审查|法律|复核|咨询|论证|专家|尽调|律师)意见书|笔录|委托书|授权书/.test(t)) return "other";
   if (/答辩状|答辩书|答辩意见/.test(t)) return "answer";
   if (/起诉状|仲裁申请书|上诉状/.test(t)) return "complaint";
   if (/代理词|代理意见/.test(t)) return "statement";
   if (/质证意见/.test(t)) return "cross_exam";
   return "other";
 }
+const RESPONSE_DOCS: ReadonlySet<DocType> = new Set(["answer", "statement", "cross_exam"]);
+const RAW_MARK_RE = /〖\s*回应[^〗]{0,20}〗?/;
 export const LITIGATION_DOCS: ReadonlySet<DocType> = new Set(["answer", "complaint", "statement", "cross_exam"]);
 
 const sha = (t: string): string => createHash("sha256").update(t).digest("hex").slice(0, 24);
@@ -233,6 +236,27 @@ export function runDeliveryChecks(p: CheckInput): CheckFinding[] {
       out.push({ item: `ph:${b.key}:${m[1]}`, kind: decided ? "decided_not_written" : "placeholder", title: decided ? `第 ${m[1]} 项已定，还没写进稿子` : `第 ${m[1]} 项还没定怎么回应`, quote: m[0], ...at(b), issue_id: i?.issue_id ?? null, issue_no: Number(m[1]), inferred: false, release: "fix" });
     }
 
+  // 助手用的内部标记不该出现在稿子里
+  for (const b of p.blocks) if (RAW_MARK_RE.test(b.text)) out.push({ item: `mk:${sha(b.key + b.text)}`, kind: "placeholder", title: "这一段还留着内部标记“〖回应…〗”，请改掉", quote: RAW_MARK_RE.exec(b.text)?.[0] ?? null, ...at(b), issue_id: null, issue_no: null, inferred: false, release: "fix" });
+
+  // ①′ 没定、稿里也没有占位的：占位被删掉、或者直接写了态度，都不能当成律师定过了
+  if (RESPONSE_DOCS.has(p.docType)) {
+    const held = new Set(p.blocks.flatMap((b) => [...b.text.matchAll(PLACEHOLDER_RE)].map((m) => Number(m[1]))));
+    const open = opp.filter((i) => i.choice === "undecided" && !held.has(i.order));
+    const writtenAt = (i: IssueView): CheckBlock | undefined => p.blocks.find((b) => b.issues?.includes(i.issue_id));
+    const elsewhere: IssueView[] = [];
+    for (const i of open) {
+      const b = writtenAt(i);
+      if (p.docType !== "answer" && !b) {
+        elsewhere.push(i);
+        continue;
+      }
+      out.push({ item: `und:${i.issue_id}`, kind: "placeholder", title: b ? `第 ${i.order} 项你还没定怎么回应，稿里已经写了` : `第 ${i.order} 项还没定怎么回应，稿里也没有写`, quote: b ? [...b.text].slice(0, 200).join("") : i.text, block: b?.key ?? null, block_no: b?.no ?? null, issue_id: i.issue_id, issue_no: i.order, inferred: false, release: "fix" });
+    }
+    // 代理词、质证意见不必逐项回应：合成一条，写明理由即可
+    if (elsewhere.length > 0) out.push({ item: `und:${sha(elsewhere.map((i) => i.issue_id).sort().join())}`, kind: "no_response", title: `对方主张第 ${elsewhere.map((i) => i.order).join("、")} 项还没定，这份文书里也没有写到`, quote: null, block: null, block_no: null, issue_id: elsewhere[0]!.issue_id, issue_no: elsewhere[0]!.order, inferred: false, release: "reason" });
+  }
+
   if ((p.docType === "answer" || p.docType === "statement" || p.docType === "cross_exam") && opp.length > 0) {
     for (const b of p.blocks) {
       if (b.kind === "heading" || b.kind === "title") continue;
@@ -330,7 +354,8 @@ export const ourRolesOf = (stance: string): readonly string[] => Object.entries(
 export function exportChecks(p: { docType: DocType; text: string; filename: string; stance: string; client: string | null; counterparty: string | null }): ExportCheck[] {
   const tokens = [...new Set([...p.text.matchAll(TOKEN_RE), ...p.filename.matchAll(TOKEN_RE)].map((m) => m[0]))];
   const out: ExportCheck[] = [{ key: "tokens", label: "代号残留", state: tokens.length > 0 ? "fail" : "ok", detail: tokens.length > 0 ? `还有 ${tokens.length} 个代号没有换回真名：${tokens.slice(0, 3).join("、")}` : null }];
-  if (!LITIGATION_DOCS.has(p.docType)) {
+  const raw = RAW_MARK_RE.test(p.text);
+  if (!LITIGATION_DOCS.has(p.docType) && !raw) {
     out.push({ key: "parties", label: "当事人名称与地位", state: "na", detail: null }, { key: "placeholders", label: "回应方式占位", state: "na", detail: null });
     return out;
   }
@@ -349,7 +374,7 @@ export function exportChecks(p: { docType: DocType; text: string; filename: stri
     for (const n of ours) if (!p.text.includes(n)) bad.push(`稿中没有出现我方当事人“${n}”的全称`);
     out.push({ key: "parties", label: "当事人名称与地位", state: bad.length > 0 ? "fail" : "ok", detail: bad.length > 0 ? [...new Set(bad)].slice(0, 4).join("；") : null });
   }
-  const ph = [...p.text.matchAll(PLACEHOLDER_RE)].length;
+  const ph = [...p.text.matchAll(PLACEHOLDER_RE)].length + (raw ? 1 : 0);
   out.push({ key: "placeholders", label: "回应方式占位", state: ph > 0 ? "fail" : "ok", detail: ph > 0 ? `还有 ${ph} 处` : null });
   return out;
 }

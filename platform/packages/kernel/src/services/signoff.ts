@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { DomainError } from "@zr-legal/domain";
 import { projectDocx } from "@zr-legal/docx-engine";
-import { blockKeysOf, blockRefs, lineageVersions, listRequests, originalBytes, originOfAuthor, authorsOf, parseManifest, pendingChanges, sectionsOf, artOf, draftOf, type ArtRow, type PageDeps, type RequestView } from "./doc-page.ts";
+import { blockKeysOf, blockRefs, concurrentVersions, lineageVersions, listRequests, originalBytes, originOfAuthor, authorsOf, parseManifest, pendingChanges, sectionsOf, artOf, draftOf, type ArtRow, type PageDeps, type RequestView } from "./doc-page.ts";
 import { docTypeOf, inScope, limitationWarning, LITIGATION_DOCS, ourRolesOf, runDeliveryChecks, scopeQuantitiesOf, sentencesOf, type CheckBlock, type CheckFinding, type DocType } from "./delivery-checks.ts";
 import { CHOICE_LABEL, listIssues, type IssueView } from "./matter-record.ts";
 import { PLACEHOLDER_RE, procDef } from "./issues.ts";
@@ -74,7 +74,7 @@ export interface ConfirmRow {
 }
 
 export interface Blocker {
-  code: "pending_changes" | "unsaved" | "placeholder" | "decided_not_written" | "procedural" | "check_open" | "reviewer_open" | "unmapped" | "confirm" | "returned" | "stale";
+  code: "pending_changes" | "unsaved" | "placeholder" | "decided_not_written" | "procedural" | "check_open" | "reviewer_open" | "unmapped" | "confirm" | "returned" | "stale" | "concurrent";
   text: string;
   count: number;
   items: { title: string; block: string | null; block_no: number | null; issue_id: string | null }[];
@@ -170,6 +170,10 @@ export function signoffView(deps: SignoffDeps, art: ArtRow, userId: string): Sig
   const own = pend.filter((c) => originOfAuthor(c.change.author, authors, userId) === "self");
   const others = pend.filter((c) => !own.includes(c));
   add("pending_changes", `还有 ${others.length} 处修改没有处理`, others.map((c) => ({ title: `${{ ai: "AI", member: "同事", self: "本人", external: "外部" }[originOfAuthor(c.change.author, authors, userId)]}的修改`, block: c.block, block_no: c.block ? (keyNo.get(c.block) ?? null) : null, issue_id: null })));
+  const vs = lineageVersions(deps, art);
+  const forks = concurrentVersions(vs);
+  if (forks.length > 0 && (vs.at(-1)?.artifact_version_id === art.artifact_version_id || forks.some((v) => v.artifact_version_id === art.artifact_version_id)))
+    add("concurrent", "还有一版没有合并：同一份文书有人各改出了一版", [...forks, vs.at(-1)!].filter((v) => v.artifact_version_id !== art.artifact_version_id).map((v) => ({ title: `第 ${vs.indexOf(v) + 1} 版：合进来，或写明以哪一版为准`, block: null, block_no: null, issue_id: null })));
   if (own.length > 0) add("unsaved", `你自己改的 ${own.length} 处还带着修订痕迹，保存成新的一版时并入正文`, [{ title: "你自己的修改，不用逐处处理", block: own[0]!.block, block_no: null, issue_id: null }]);
   else if (draftOf(deps, art.artifact_version_id, userId)) add("unsaved", "你在这一版上还有没保存成版本的改动", [{ title: "先保存或放弃改动", block: null, block_no: null, issue_id: null }]);
 

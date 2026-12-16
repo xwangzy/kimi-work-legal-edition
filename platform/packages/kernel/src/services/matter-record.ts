@@ -38,15 +38,29 @@ export interface IssueView {
 export function listIssues(deps: FlowDeps, matterId: string): IssueView[] {
   const recs = listRecords(deps, matterId, ["issue.set", "issue.decide", "issue.remove"]);
   const m = new Map<string, IssueView>();
+  const first = new Map<string, string>();
   for (const r of recs) {
     const cur = m.get(r.subject_id);
     if (r.kind === "issue.set") {
       const b = r.body;
+      if (!first.has(r.subject_id)) first.set(r.subject_id, r.at);
       m.set(r.subject_id, { issue_id: r.subject_id, type: b.type, order: b.order, text: b.text, proc_key: b.proc_key ?? null, quote: b.quote ?? null, document_version_id: b.document_version_id ?? null, last_point: b.last_point ?? null, reason: b.reason ?? null, ai: b.ai === true, advice: b.advice ?? null, evidence: (b.evidence ?? []).map((e: any) => ({ document_version_id: e.document_version_id ?? null, quote: e.quote ?? null, note: e.note ?? null })), track: b.track ?? null, told_by: cur?.told_by ?? null, author: cur?.author ?? r.author, at: cur?.at ?? r.at, choice: cur?.choice ?? "undecided", scope: cur?.scope ?? null, decision_reason: cur?.decision_reason ?? null, decided_by: cur?.decided_by ?? null, decided_at: cur?.decided_at ?? null });
     } else if (r.kind === "issue.remove") m.delete(r.subject_id);
     else if (cur) Object.assign(cur, { choice: r.body.choice, scope: r.body.scope ?? null, decision_reason: r.body.reason ?? null, told_by: r.body.told_by ?? null, decided_by: r.author, decided_at: r.at });
   }
-  return [...m.values()].sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order || a.at.localeCompare(b.at));
+  const at = (i: IssueView): string => `${first.get(i.issue_id)}|${i.issue_id}`;
+  const out = [...m.values()].sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order || (at(a) < at(b) ? -1 : 1));
+  // 两台电脑没同步上时各加了一项，会撞号：先加的留着原号，后加的往后排——一个项号只能指一项，否则未定的会被另一项的决定盖过去
+  for (const type of ["opponent", "ours", "court"] as const) {
+    const of = out.filter((i) => i.type === type);
+    const used = new Set<number>();
+    let last = of.reduce((n, i) => Math.max(n, i.order), 0);
+    for (const i of of) {
+      if (used.has(i.order)) i.order = ++last;
+      used.add(i.order);
+    }
+  }
+  return out.sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order);
 }
 
 export const CHOICE_LABEL: Readonly<Record<string, string>> = { lead: "主张", backup: "备位主张", drop: "不主张", admit: "承认", deny: "否认", partial: "部分承认", unknown: "不知道，待核实", raise: "提出", waive: "不提出", later: "稍后决定", undecided: "未定" };

@@ -27,6 +27,8 @@ export function blockerGo(b: Pick<SignBlocker, "code" | "text">, item: { block: 
     case "reviewer_open":
     case "check_open":
       return /理由/.test(b.text) ? { to: "anchor", id: "so-reason", label: "去处理" } : { to: "anchor", id: "so-checked", label: "去处理" };
+    case "concurrent":
+      return { to: "nav", path: docPath(artifactId), label: "去合并" };
     default:
       return { to: "nav", path: docPath(artifactId, item?.block), label: "去处理" };
   }

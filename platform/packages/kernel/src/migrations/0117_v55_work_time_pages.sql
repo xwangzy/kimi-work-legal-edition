@@ -1,4 +1,5 @@
 -- V55：分析台的证据、要件、风险三页也计时。SQLite 改不了 CHECK，重建表。
+-- kwl:managed-transaction（重建表）
 CREATE TABLE work_time_new (
   session_id text PRIMARY KEY,
   tenant_id  text NOT NULL,

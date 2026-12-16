@@ -251,6 +251,7 @@ export function askedOf(deps: FlowDeps, matterId: string): { to: string; by: str
 export const PLACEHOLDER_RE = /【第\s*(\d+)\s*项：([^】]{2,30})】/g;
 export const placeholderOf = (i: Pick<IssueView, "order" | "advice">): string => (i.advice ? `【第 ${i.order} 项：AI 建议${i.advice === "deny" ? "否认" : "答“不知情”"}，待你确定】` : `【第 ${i.order} 项：回应方式待定】`);
 const MARK_RE = /〖\s*回应\s*([\d、,，\s第项]+)〗/g;
+const MARK_RE_ONE = /〖\s*回应\s*[\d、,，\s第项]+〗/;
 
 export interface Marked {
   text: string;
@@ -273,7 +274,27 @@ export function applyMarksToSections<T extends { paragraphs?: unknown }>(section
   const marked: Marked[] = [];
   const blanked = new Set<number>();
   const unknown = new Set<number>();
-  const out = sections.map((sec) => {
+  const note = (r: ReturnType<typeof applyMarks>): void => {
+    r.unknown.forEach((n) => unknown.add(n));
+    if (r.issues.length > 0) marked.push({ text: r.text, issues: r.issues });
+    r.blanked.forEach((n) => blanked.add(n));
+  };
+  /** 表格按行处理：这一行回应的项还没定的，除第一格（证据名称、序号）外都换成占位，不留下写好的态度。 */
+  const rowOf = (row: unknown): unknown => {
+    if (!Array.isArray(row) || !row.some((c) => typeof c === "string" && MARK_RE_ONE.test(c))) return row;
+    const all = applyMarks(row.filter((c) => typeof c === "string").join("\n"), issues);
+    all.unknown.forEach((n) => unknown.add(n));
+    all.blanked.forEach((n) => blanked.add(n));
+    const cells = row.map((c, i) => (typeof c !== "string" ? c : all.blanked.length > 0 && (i > 0 || row.length === 1) ? (c.trim() ? all.text : c) : c.replace(MARK_RE, "").trim()));
+    for (const c of cells) if (typeof c === "string" && c && all.issues.length > 0) marked.push({ text: c, issues: all.issues });
+    return cells;
+  };
+  const out = sections.map((sec0) => {
+    const x = sec0 as T & { heading?: unknown; table?: { rows?: unknown } };
+    const heading = typeof x.heading === "string" && MARK_RE_ONE.test(x.heading) ? applyMarks(x.heading, issues) : null;
+    if (heading) note(heading);
+    const rows = Array.isArray(x.table?.rows) ? x.table.rows.map(rowOf) : null;
+    const sec = (heading || rows ? { ...x, ...(heading ? { heading: heading.text } : {}), ...(rows ? { table: { ...x.table, rows } } : {}) } : x) as T;
     if (!Array.isArray(sec.paragraphs)) return sec;
     const paragraphs = sec.paragraphs.flatMap((t) => {
       if (typeof t !== "string") return [t];

@@ -62,6 +62,7 @@ export function createWordImportApi(d: DocPageApiDeps & { requireMatterAccess: (
   const staged = (p: any, id: Identity) => {
     const deps = depsOf(id);
     const r = importOf(deps, String(p?.import_id ?? ""), id.userId);
+    d.requireMatterAccess(r.matter_id, id);
     d.requireMatterWriter(r.matter_id, id);
     return { deps, r };
   };
@@ -128,12 +129,12 @@ export function createWordImportApi(d: DocPageApiDeps & { requireMatterAccess: (
       const a = art(p, id);
       const deps = depsOf(id);
       const list = mergePreview(deps, a.artifact_version_id);
-      return { others: list.map(({ other, plan }) => ({ artifact_version_id: other.artifact_version_id, by: other.created_by, by_name: d.nameOf(other.created_by, id.tenantId) ?? "同事", changes: plan.changes, counts: plan.counts, conflicts: plan.conflicts, todo: plan.look.filter((l) => l.todo).length })) };
+      return { more: list[0]?.more ?? 0, others: list.map(({ other, plan }) => ({ artifact_version_id: other.artifact_version_id, by: other.created_by, by_name: d.nameOf(other.created_by, id.tenantId) ?? "同事", changes: plan.changes, counts: plan.counts, conflicts: plan.conflicts, todo: plan.look.filter((l) => l.todo).length })) };
     },
     "versions.merge": (p, id) => {
       const a = art(p, id);
       const deps = depsOf(id);
-      const r = deps.db.tx(() => mergeVersions(deps, a.artifact_version_id, id.userId, new Map(Object.entries(choicesOf(p?.conflicts)))));
+      const r = deps.db.tx(() => mergeVersions(deps, a.artifact_version_id, id.userId, new Map(Object.entries(choicesOf(p?.conflicts))), p?.other_id ? String(p.other_id) : null));
       d.audit(id, "draft.merge", r.art.artifact_version_id, r.art.sha256);
       return { artifact_version_id: r.art.artifact_version_id, merged: r.merged, todo: r.todo.length };
     },

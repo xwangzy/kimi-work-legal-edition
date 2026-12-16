@@ -17,6 +17,8 @@ export function DocMerge({ page, onClose, onDone }: { page: DocPage; onClose: ()
   const [n, setN] = useState(0);
   const [picked, setPicked] = useState<Record<string, Take>>({});
   const [busy, setBusy] = useState("");
+  /** 除了这一版，还有几版没合 */
+  const [more, setMore] = useState(0);
   const [fail, setFail] = useState("");
   /** 正在问“以哪一版为准” */
   const [choose, setChoose] = useState<string | null>(null);
@@ -30,6 +32,7 @@ export function DocMerge({ page, onClose, onDone }: { page: DocPage; onClose: ()
       .then(async (r) => {
         if (!live) return;
         setOthers(r.others);
+        setMore(r.more);
         // 双方各自改了哪些段：取舍前要说清会丢掉什么
         const ids = [page.artifact_version_id, ...r.others.map((o) => o.artifact_version_id)];
         const got = await Promise.all(ids.map((id) => docApi.diff(id).then((d) => [id, d] as const)));
@@ -85,6 +88,7 @@ export function DocMerge({ page, onClose, onDone }: { page: DocPage; onClose: ()
               </li>
               <li>只有我改过的段：保留我的。</li>
               {conflicts.length > 0 ? <li>同一段都改过的 {conflicts.length} 段：下面逐段选。</li> : <li>没有同一段都改过的，可以直接合并。</li>}
+              {more > 0 && <li>另外还有 {more} 版没合：一次合一版，这一版合完会接着提示。</li>}
               {todo > 0 && <li className="doc-warn">有 {todo} 处没法自动放进来，合并后会变成 {todo} 条意见，请手工改。</li>}
             </ul>
             {others.map((o) => {
@@ -136,7 +140,7 @@ export function DocMerge({ page, onClose, onDone }: { page: DocPage; onClose: ()
             type="button"
             className="btn-primary"
             disabled={!!busy || left > 0}
-            onClick={() => void go("merge", () => docApi.merge(page.artifact_version_id, picked), (r) => `已合并为第 ${next} 版${r.todo > 0 ? `。有 ${r.todo} 处没法放进来，已转成意见` : ""}`)}
+            onClick={() => void go("merge", () => docApi.merge(page.artifact_version_id, picked, others[0]!.artifact_version_id), (r) => `已合并为第 ${next} 版${r.todo > 0 ? `。有 ${r.todo} 处没法放进来，已转成意见` : ""}`)}
           >
             {busy === "merge" ? "正在合并…" : `保存为第 ${next} 版`}
           </button>
@@ -164,7 +168,7 @@ export function DocMerge({ page, onClose, onDone }: { page: DocPage; onClose: ()
             <button type="button" className="btn-ghost" onClick={() => setChoose(null)}>
               逐段看
             </button>
-            <button type="button" className="btn-primary" disabled={!!busy} onClick={() => void go("choose", () => docApi.choose(choose), () => `已以${whoOf(choose)}的版本为准，现在是第 ${next} 版`)}>
+            <button type="button" className="btn-primary" disabled={!!busy} onClick={() => void go("choose", () => docApi.choose(choose, loser[0]), () => `已以${whoOf(choose)}的版本为准，现在是第 ${next} 版`)}>
               {busy === "choose" ? "正在保存…" : `仍然以${whoOf(choose)}的为准`}
             </button>
           </div>

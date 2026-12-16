@@ -245,7 +245,7 @@ export const docApi = {
     invoke<{ rev: number; resolved: number; page: DocPage }>("drafts.resolve", { ...A(id), rev, ...what, ...(reopen ? { reopen: true } : {}) }),
   commit: (id: string) => invoke<{ artifact_version_id: string; saved: boolean; learned?: { learned: { text: string }[]; candidates: { item_id: string; text: string }[]; paused: { text: string }[] } }>("drafts.commit", A(id)),
   discard: (id: string) => invoke<{ discarded: boolean; page: DocPage }>("drafts.discard", A(id)),
-  choose: (id: string) => invoke<{ artifact_version_id: string }>("drafts.choose", A(id)),
+  choose: (id: string, against?: string) => invoke<{ artifact_version_id: string }>("drafts.choose", { ...A(id), ...(against ? { against } : {}) }),
   viewed: (id: string, items: { key: string; hash: string; ms: number }[]) => invoke<{ ok: true }>("drafts.viewed", { ...A(id), items }),
 
   addRequest: (id: string, r: { blocks: string[]; text: string; quote?: string; raised_by?: string }) => invoke<{ request_id: string; requests: DocRequest[] }>("requests.add", { ...A(id), ...r }),
@@ -263,8 +263,8 @@ export const docApi = {
   /** 已经定了、稿中还是占位的项，一次交给 AI 写出来 */
   writeDecided: (id: string) => invoke<{ running: DocRunning; count: number }>("drafts.write_decided", A(id)),
 
-  mergePreview: (id: string) => invoke<{ others: MergeSide[] }>("versions.merge_preview", A(id)),
-  merge: (id: string, conflicts: Record<string, Take>) => invoke<{ artifact_version_id: string; merged: number; todo: number }>("versions.merge", { ...A(id), conflicts }),
+  mergePreview: (id: string) => invoke<{ others: MergeSide[]; more: number }>("versions.merge_preview", A(id)),
+  merge: (id: string, conflicts: Record<string, Take>, otherId: string) => invoke<{ artifact_version_id: string; merged: number; todo: number }>("versions.merge", { ...A(id), conflicts, other_id: otherId }),
 };
 
 export const wordImport = {

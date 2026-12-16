@@ -75,13 +75,16 @@ export function sweepImports(deps: PageDeps, now = Date.now()): number {
 
 function drop(deps: PageDeps, r: Pick<ImportRow, "import_id" | "storage_uri">): void {
   deps.db.run(`DELETE FROM word_imports WHERE import_id = ?`, [r.import_id]);
-  const used = deps.db.get(`SELECT 1 AS x FROM word_imports WHERE storage_uri = ? UNION ALL SELECT 1 FROM artifact_versions WHERE storage_uri = ? UNION ALL SELECT 1 FROM document_versions WHERE storage_uri = ? UNION ALL SELECT 1 FROM doc_drafts WHERE storage_uri = ?`, Array(4).fill(r.storage_uri));
-  if (!used)
-    try {
-      deps.blobs.remove(r.storage_uri);
-    } catch {
-      // 留下的加密块随事项删除一并清除
-    }
+  // 提交之后才删文件：导入失败回滚时，这次导入还要能接着用
+  deps.db.afterCommit(() => {
+    const used = deps.db.get(`SELECT 1 AS x FROM word_imports WHERE storage_uri = ? UNION ALL SELECT 1 FROM artifact_versions WHERE storage_uri = ? UNION ALL SELECT 1 FROM document_versions WHERE storage_uri = ? UNION ALL SELECT 1 FROM doc_drafts WHERE storage_uri = ?`, Array(4).fill(r.storage_uri));
+    if (!used)
+      try {
+        deps.blobs.remove(r.storage_uri);
+      } catch {
+        // 留下的加密块随事项删除一并清除
+      }
+  });
 }
 
 export function stageImport(deps: PageDeps, art: ArtRow, userId: string, f: { filename: string; bytes: Buffer; external: boolean; baseId?: string | null }): ImportRow {
@@ -305,11 +308,15 @@ function mergeInput(deps: PageDeps, keep: ArtRow, other: ArtRow): MergeInput & {
   };
 }
 
-/** 两版能不能合：改的不是同一段的 conflicts 为空。 */
-export function mergePreview(deps: PageDeps, keepId: string): { other: ArtRow; plan: MergePlan }[] {
+/**
+ * 两版能不能合：改的不是同一段的 conflicts 为空。三个人各改了一版的，一次合一版：第二版要和合好的稿子比，
+ * 先算出来的取舍对不上；合完一版，剩下的会接着提示。
+ */
+export function mergePreview(deps: PageDeps, keepId: string): { other: ArtRow; plan: MergePlan; more: number }[] {
   const keep = artOf(deps, keepId);
   if (!keep) throw new DomainError("not_found", "找不到这份成果", 404);
-  return rivalsOf(deps, keep).map((other) => ({ other, plan: planImport(mergeInput(deps, keep, other)) }));
+  const rivals = rivalsOf(deps, keep);
+  return rivals.slice(0, 1).map((other) => ({ other, plan: planImport(mergeInput(deps, keep, other)), more: rivals.length - 1 }));
 }
 
 function rivalsOf(deps: PageDeps, keep: ArtRow): ArtRow[] {
@@ -321,28 +328,20 @@ function rivalsOf(deps: PageDeps, keep: ArtRow): ArtRow[] {
 }
 
 /** 以 keep 为准，把另一版的改动叠上来，作为同事的待处理修改。调用方在事务里。 */
-export function mergeVersions(deps: PageDeps, keepId: string, userId: string, choices: ReadonlyMap<string, ConflictChoice>): { art: ArtRow; todo: LookItem[]; merged: number } {
+export function mergeVersions(deps: PageDeps, keepId: string, userId: string, choices: ReadonlyMap<string, ConflictChoice>, otherId: string | null = null): { art: ArtRow; todo: LookItem[]; merged: number } {
   commitDraft(deps, keepId, userId);
   let keep = artOf(deps, keepId)!;
   // 自己的工作副本刚合成版本的，以新版本为准
   const child = lineageVersions(deps, keep).findLast((v) => v.baseline_id === keepId && v.created_by === userId);
   if (child) keep = artOf(deps, child.artifact_version_id)!;
-  const rivals = rivalsOf(deps, keep);
-  const todo: LookItem[] = [];
-  let bytes = originalBytes(deps, keep);
-  let authors = authorsOf(keep, null);
-  let merged = 0;
-  for (const other of rivals) {
-    const i = mergeInput(deps, keep, other);
-    const r = applyImport({ ...i, current: bytes, ...(merged > 0 ? { currentToBase: undefined, same: false } : {}) }, choices);
-    bytes = r.docx;
-    authors = { ...authors, ...i.users };
-    todo.push(...r.todo);
-    merged += r.plan.changes;
-  }
-  const made = registerMerged(deps, { cur: keep, bytes, userId, authors, extra: { over: rivals.map((v) => v.artifact_version_id) }, tool: "draft.merge" });
+  const other = rivalsOf(deps, keep).find((v) => otherId === null || v.artifact_version_id === otherId);
+  if (!other) throw new DomainError("conflict", "这一版刚刚有人处理过了，请刷新后再看", 409);
+  const i = mergeInput(deps, keep, other);
+  const r = applyImport(i, choices);
+  const todo = r.todo;
+  const made = registerMerged(deps, { cur: keep, bytes: r.docx, userId, authors: { ...authorsOf(keep, null), ...i.users }, extra: { over: [other.artifact_version_id] }, tool: "draft.merge" });
   for (const t of todo) addRequest(deps, made.art, { userId, blocks: [], text: `合并时没能写进来，请手工处理（${t.where}）：${t.before ? `“${t.before}”` : "（原来没有）"}改为${t.after ? `“${t.after}”` : "（删除）"}`, source: "member" });
-  return { art: made.art, todo, merged };
+  return { art: made.art, todo, merged: r.plan.changes };
 }
 
 // ─── 拖进材料区的文件 ───

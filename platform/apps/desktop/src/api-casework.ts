@@ -72,7 +72,7 @@ export interface OpponentView {
 }
 
 // ── 签发 ──
-export type BlockerCode = "pending_changes" | "unsaved" | "placeholder" | "decided_not_written" | "procedural" | "check_open" | "reviewer_open" | "unmapped" | "confirm" | "returned" | "stale";
+export type BlockerCode = "pending_changes" | "unsaved" | "placeholder" | "decided_not_written" | "procedural" | "check_open" | "reviewer_open" | "unmapped" | "confirm" | "returned" | "stale" | "concurrent";
 export interface QuoteLine {
   block: string;
   no: number | null;

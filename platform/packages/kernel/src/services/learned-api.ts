@@ -1,6 +1,7 @@
 /**
  * “学到的东西”与知识库的接口（V55 B3、C3、R-29、R-31；06 §7）。
  */
+import { isolation } from "./isolation.ts";
 import { assertAi, type AiBlock } from "./ai-block.ts";
 import { DomainError, newId, validation } from "@zr-legal/domain";
 import type { Identity } from "../identity.ts";
@@ -99,6 +100,8 @@ export function createLearnedApi(d: LearnedApiDeps): { api: Record<string, Handl
     const it = learnedOf(deps, id.userId, methodId);
     if (it.kind !== "method" || it.status !== "active") throw validation("这个方法已停用，请换一个");
     if (targetMatter && it.source_matter_id !== targetMatter) {
+      const wall = it.source_matter_id ? isolation(deps.db, it.source_matter_id) : null;
+      if (wall && !wall.allowed.includes(id.userId)) throw validation("这个方法来自对你隔离的事项，不能再用");
       const hit = sourceNames(id, it)[0];
       if (hit) throw validation(`方法〈${it.body.title}〉里有来源案件的当事人（${hit}），请先改掉再用`);
     }

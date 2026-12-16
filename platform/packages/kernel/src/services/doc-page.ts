@@ -17,7 +17,7 @@ import { restoreArtifactBytes } from "./export-restore.ts";
 import type { FlowDeps } from "./review-flow.ts";
 import { LAWYER_APPROVED_AUTHOR } from "./review-cards.ts";
 import { AI_REVISION_AUTHOR } from "./structured-patch.ts";
-import { latestBySubject, listRecords, writeRecord, type RequestSource, type RequestStatus, type WorkRecord } from "./work-records.ts";
+import { WORK_RECORD_MAX_BYTES, latestBySubject, listRecords, writeRecord, type RequestSource, type RequestStatus, type WorkRecord } from "./work-records.ts";
 
 export interface PageDeps extends FlowDeps {
   blobs: BlobStore;
@@ -196,7 +196,8 @@ export function lineageVersions(deps: Pick<PageDeps, "db">, art: ArtRow): Versio
 }
 
 /**
- * 两人各改出一个版本（06 §5.5）：和最新版不在同一条链上、自己也没有后续版本、且没有被“以某一版为准”处理过的版本。
+ * 两人各改出一个版本（06 §5.5）：和最新版不在同一条链上（但有共同的来源）、自己也没有后续版本、且没有被“以某一版为准”处理过的版本。
+ * 各自连存了几版的也算：只看最末那一版。
  */
 export function concurrentVersions(versions: readonly VersionLite[]): VersionLite[] {
   const latest = versions[versions.length - 1];
@@ -206,7 +207,16 @@ export function concurrentVersions(versions: readonly VersionLite[]): VersionLit
   for (let v: VersionLite | undefined = latest; v && !chain.has(v.artifact_version_id); v = v.baseline_id ? by.get(v.baseline_id) : undefined) chain.add(v.artifact_version_id);
   const parents = new Set(versions.map((v) => v.baseline_id).filter((x): x is string => !!x));
   const over = new Set(versions.flatMap((v) => parseManifest({ manifest: v.manifest }).draft?.over ?? []));
-  return versions.filter((v) => !chain.has(v.artifact_version_id) && v.baseline_id !== null && chain.has(v.baseline_id) && !parents.has(v.artifact_version_id) && !over.has(v.artifact_version_id));
+  const forked = (v: VersionLite): boolean => {
+    const seen = new Set<string>();
+    for (let x: VersionLite | undefined = v; x && !seen.has(x.artifact_version_id); x = by.get(x.baseline_id!)) {
+      seen.add(x.artifact_version_id);
+      if (!x.baseline_id) return false;
+      if (chain.has(x.baseline_id)) return true;
+    }
+    return false;
+  };
+  return versions.filter((v) => !chain.has(v.artifact_version_id) && !parents.has(v.artifact_version_id) && !over.has(v.artifact_version_id) && forked(v));
 }
 
 /** 这一版还能不能接着改：最新版，或并行改出来、还没取舍的那一版。 */
@@ -360,9 +370,14 @@ export function versionDiff(deps: PageDeps, from: ArtRow, to: ArtRow): VersionDi
   return out;
 }
 
-/** 工作副本换下来的旧块：没有别的版本、工作副本引用时删掉。 */
+/**
+ * 工作副本换下来的旧块：没有别的版本、工作副本引用时删掉。
+ * 事务提交之后才删：先删了、事务又回滚的话，工作副本指着一个没有的文件，律师改的字就找不回来了。
+ */
 function dropBlob(deps: PageDeps, uri: string | null, keep: string | null): void {
-  if (!uri || uri === keep) return;
+  if (uri && uri !== keep) deps.db.afterCommit(() => dropUnused(deps, uri));
+}
+function dropUnused(deps: PageDeps, uri: string): void {
   const used =
     deps.db.get(`SELECT 1 AS x FROM artifact_versions WHERE storage_uri = ?`, [uri]) ?? deps.db.get(`SELECT 1 AS x FROM doc_drafts WHERE storage_uri = ?`, [uri]) ?? deps.db.get(`SELECT 1 AS x FROM document_versions WHERE storage_uri = ?`, [uri]);
   if (!used) {
@@ -602,7 +617,7 @@ export function commitDraft(deps: PageDeps, artifactVersionId: string, userId: s
   }
   const t = touchedOf(d);
   const made = registerVersion(deps, { parent: art, userId, bytes: l.bytes, blockKeys: l.keys, authors: authorsOf(art, d), ...(o.tool ? { tool: o.tool } : {}), ...(d.length_target ? { extra: { length_target: JSON.parse(d.length_target) } } : {}) });
-  if (t.disposed.length > 0) writeRecord(deps, { matterId: art.matter_id, kind: "change.disposed", subjectId: made.art.artifact_version_id, author: userId, body: { items: t.disposed.slice(0, 2000) } });
+  for (const items of bySize(t.disposed)) writeRecord(deps, { matterId: art.matter_id, kind: "change.disposed", subjectId: made.art.artifact_version_id, author: userId, body: { items } });
   // 会话里对新加的段落提的意见用的是临时键：换成正式的
   const rekey = new Map(l.keys.map((k, i) => [k, made.keys[i]!]).filter(([a, b]) => a !== b) as [string, string][]);
   if (rekey.size > 0)
@@ -626,26 +641,46 @@ export function commitDraft(deps: PageDeps, artifactVersionId: string, userId: s
   return { art: made.art };
 }
 
+/** 一条记录有长度上限：逐处处理过的修改多的分几条记，一条也不丢。 */
+function bySize<T>(items: readonly T[]): T[][] {
+  const out: T[][] = [];
+  let room = 0;
+  for (const x of items) {
+    const n = Buffer.byteLength(JSON.stringify(x));
+    if (n > room || out.length === 0) {
+      out.push([]);
+      room = WORK_RECORD_MAX_BYTES / 2;
+    }
+    out.at(-1)!.push(x);
+    room -= n;
+  }
+  return out;
+}
+
 /** 空闲 10 分钟的工作副本合成版本（06 §5.2“什么算一个版本”）。 */
 export const DRAFT_IDLE_MS = 10 * 60_000;
 export function commitIdleDrafts(deps: PageDeps, userId: string, now = Date.now()): string[] {
   const rows = deps.db.all<DraftRow>(`SELECT * FROM doc_drafts WHERE user_id = ? AND running IS NULL AND updated_at < ?`, [userId, new Date(now - DRAFT_IDLE_MS).toISOString()]);
   const out: string[] = [];
   for (const d of rows) {
-    const r = deps.db.tx(() => commitDraft(deps, d.base_version_id, d.user_id));
-    if (r) out.push(r.art.artifact_version_id);
+    try {
+      const r = deps.db.tx(() => commitDraft(deps, d.base_version_id, d.user_id));
+      if (r) out.push(r.art.artifact_version_id);
+    } catch {
+      // 这一份存不了不耽误别的：工作副本原样留着，律师自己点保存时会看到原因
+    }
   }
   return out;
 }
 
-/** 整版取舍（06 §5.5）：以 keep 为准出一个新版本，落选的版本保留、标“未采用”。 */
-export function chooseVersion(deps: PageDeps, keepId: string, userId: string): ArtRow {
+/** 整版取舍（06 §5.5）：以 keep 为准出一个新版本，落选的版本保留、标“未采用”。against：只和这一版取舍，其余并行的版本还要另外处理。 */
+export function chooseVersion(deps: PageDeps, keepId: string, userId: string, against: string | null = null): ArtRow {
   const keep = mustArt(deps, keepId);
   const versions = lineageVersions(deps, keep);
   const latest = versions[versions.length - 1]!;
   const others = concurrentVersions(versions);
-  const rivals = [...others, latest].map((v) => v.artifact_version_id).filter((x) => x !== keepId);
-  if (others.length === 0 || ![...others, latest].some((v) => v.artifact_version_id === keepId)) throw new DomainError("conflict", "现在没有需要取舍的版本", 409);
+  const rivals = [...others, latest].map((v) => v.artifact_version_id).filter((x) => x !== keepId && (against === null || x === against));
+  if (others.length === 0 || rivals.length === 0 || ![...others, latest].some((v) => v.artifact_version_id === keepId)) throw new DomainError("conflict", "现在没有需要取舍的版本", 409);
   return registerVersion(deps, { parent: keep, userId, bytes: originalBytes(deps, keep), authors: authorsOf(keep, null), extra: { over: rivals }, tool: "draft.choose" }).art;
 }
 

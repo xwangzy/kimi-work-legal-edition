@@ -188,7 +188,7 @@ export function createDocPageApi(d: DocPageApiDeps): Record<string, Handler> {
       const deps = d.depsOf(id);
       const made = deps.db.tx(() => {
         commitDraft(deps, a.artifact_version_id, id.userId);
-        return chooseVersion(deps, a.artifact_version_id, id.userId);
+        return chooseVersion(deps, a.artifact_version_id, id.userId, p?.against ? String(p.against) : null);
       });
       d.audit(id, "draft.choose", made.artifact_version_id, a.artifact_version_id);
       return { artifact_version_id: made.artifact_version_id };

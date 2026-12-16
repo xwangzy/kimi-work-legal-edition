@@ -7,9 +7,11 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { ModelBroker } from "@zr-legal/model-broker";
 import { __setMockScriptForTests } from "../../model-broker/src/providers/mock.ts";
-import { projectDocx, sanitizeDocx } from "@zr-legal/docx-engine";
+import { createDocx, projectDocx, sanitizeDocx } from "@zr-legal/docx-engine";
+import { writeRecord } from "../src/services/work-records.ts";
+import { blockHash, discardDraft } from "../src/services/doc-page.ts";
 import { downloadArtifact, importText, makeKernel, type TestKernel } from "./helpers.ts";
-import { answerDocx, blockWith, newMatter, putArtifact, until } from "./v55-helpers.ts";
+import { answerDocx, blockWith, depsOf, newMatter, putArtifact, until } from "./v55-helpers.ts";
 import { AI_REVISION_AUTHOR } from "../src/services/structured-patch.ts";
 
 let k: TestKernel;
@@ -233,6 +235,86 @@ test("整版取舍：两个版本出自同一基准时提示并可择一，落�
   assert.ok(k.kernel.db.get(`SELECT 1 AS x FROM artifact_versions WHERE artifact_version_id = ?`, [C]), "落选版本还在");
   // 版本清单：谁保存的、怎么来的、哪一版没有采用
   assert.deepEqual(n.versions.map((x: any) => [x.version, x.unadopted, x.how]), [[1, false, null], [2, false, "draft.save"], [3, true, "draft.save"], [4, false, "draft.choose"]]);
+});
+
+test("各自连存了两版也认得出是两个版本；没合并之前不能签发", async () => {
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "t9c" });
+  const child = (from: string): string => putArtifact(k, M, answerDocx(), { ...who, lineage: "t9c", baseline: from });
+  const b2 = child(child(A));
+  const c2 = child(child(A));
+  assert.deepEqual((await open(c2)).concurrent.map((x: any) => x.artifact_version_id).sort(), [b2, c2].sort());
+  const s = await k.inv("signoff.view", { artifact_version_id: c2 });
+  assert.ok(s.blockers.some((b: any) => b.code === "concurrent"), JSON.stringify(s.blockers.map((b: any) => b.code)));
+  const made = (await k.inv("drafts.choose", { artifact_version_id: c2 })).artifact_version_id;
+  assert.equal((await k.inv("signoff.view", { artifact_version_id: made })).blockers.some((b: any) => b.code === "concurrent"), false);
+});
+
+test("存成新版本中途失败：工作副本和它的文件都还在，改的字不丢", async () => {
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "t9d" });
+  const b = blockWith(await open(A), "显然");
+  await k.inv("drafts.edit", { artifact_version_id: A, rev: 0, ops: [{ op: "replace", block: b.key, text: "写了一半的话。" }] });
+  const deps = { db: k.kernel.db, blobs: (k.kernel as any).blobs } as any;
+  const uri = k.kernel.db.get<any>(`SELECT * FROM doc_drafts WHERE base_version_id = ?`, [A]);
+  assert.ok(uri);
+  assert.throws(() =>
+    k.kernel.db.tx(() => {
+      discardDraft(deps, A, who.user);
+      throw new Error("后面的步骤失败了");
+    }),
+  );
+  assert.equal(blockWith(await open(A), "写了一半").text, "写了一半的话。");
+  // 嵌套失败：里层登记的删除作废，外层的照做
+  const did: string[] = [];
+  k.kernel.db.tx(() => {
+    k.kernel.db.afterCommit(() => did.push("外"));
+    try {
+      k.kernel.db.tx(() => {
+        k.kernel.db.afterCommit(() => did.push("里"));
+        throw new Error("x");
+      });
+    } catch {}
+    assert.deepEqual(did, []);
+  });
+  assert.deepEqual(did, ["外"]);
+});
+
+test("一次处理了很多处长修改：处理记录按大小分条写，照样能存成新版本", async () => {
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "t9e" });
+  const long = (i: number): string => `第${i}处` + "长".repeat(3900);
+  const b = blockWith(await open(A), "显然");
+  await k.inv("drafts.edit", { artifact_version_id: A, rev: 0, ops: [{ op: "replace", block: b.key, text: "改过。" }] });
+  const items = Array.from({ length: 90 }, (_, i) => ({ block: `b${i}`, action: "accept", origin: "ai", author: "AI", before: "", after: long(i) }));
+  k.kernel.db.run(`UPDATE doc_drafts SET touched = json_set(touched, '$.disposed', json(?)) WHERE base_version_id = ?`, [JSON.stringify(items), A]);
+  const c = await k.inv("drafts.commit", { artifact_version_id: A });
+  assert.equal(c.saved, true);
+  const recs = k.kernel.db.all<{ p: string }>(`SELECT payload AS p FROM work_records WHERE kind = 'change.disposed' AND subject_id = ?`, [c.artifact_version_id]).map((r) => JSON.parse(r.p).body.items);
+  assert.ok(recs.length > 1);
+  assert.equal(recs.flat().length, 90);
+});
+
+test("采用建议也守占位：没定的项不能靠采用建议换掉；建议里的内部标记不进正文", async () => {
+  const M2 = await newMatter(k);
+  const id = await k.inv("issues.set", { matter_id: M2, type: "opponent", text: "原告主张已交货" });
+  const issue = (await k.inv("issues.list", { matter_id: M2 })).issues.find((i: any) => i.type === "opponent");
+  assert.ok(id && issue);
+  const A = putArtifact(k, M2, createDocx("答辩状", [{ heading: "一、交货", paragraphs: ["【第 1 项：回应方式待定】", "另起一段。"] }]), { ...who, lineage: "t9f" });
+  const p = await open(A);
+  const add = (sid: string, has: string, text: string): void => {
+    const b = blockWith(p, has);
+    writeRecord(depsOf(k, who.tenant, who.user), { matterId: M2, kind: "suggestion.add", subjectId: sid, author: who.user, body: { artifact_version_id: A, request_id: null, block: b.key, op: "replace", text, reason: "建议", base_hash: blockHash(b.text) } });
+  };
+  add("wit_sg1", "回应方式待定", "被告认可已收货。");
+  add("wit_sg2", "另起一段", "〖回应1〗另起的一段。");
+  await assert.rejects(k.inv("suggestions.use", { artifact_version_id: A, suggestion_id: "wit_sg1" }), /还没定怎么回应/);
+  const after = blockWith((await k.inv("suggestions.use", { artifact_version_id: A, suggestion_id: "wit_sg2" })).page, "另起").text;
+  assert.doesNotMatch(after, /〖/);
+});
+
+test("两台电脑各加了一项、撞了项号：后加的往后排，不会互相盖住", async () => {
+  const M3 = await newMatter(k);
+  for (const [i, t] of ["甲主张", "乙主张"].entries()) writeRecord(depsOf(k, who.tenant, who.user), { matterId: M3, kind: "issue.set", subjectId: `wit_dup${i}`, author: who.user, body: { type: "opponent", order: 1, text: t, ai: false } });
+  const list = (await k.inv("issues.list", { matter_id: M3 })).issues.filter((i: any) => i.type === "opponent");
+  assert.deepEqual(list.map((i: any) => [i.order, i.text]), [[1, "甲主张"], [2, "乙主张"]]);
 });
 
 test("页面带上界面要说的话：不能改的原因、AI 不能用的原因、签发与退回", async () => {

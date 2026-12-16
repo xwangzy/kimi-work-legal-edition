@@ -93,7 +93,7 @@ export function unsupportedFacts(next: string, sources: readonly string[]): stri
  */
 export const DECIDED_RULE = [
   "这一段要写成能直接交出去的回应，不能只写一句态度：",
-  "· 先写态度：否认写“……与事实不符”；部分承认只认到写明的范围，其余写明不认可；承认只认这一项本身；不知情写我方不清楚、请对方举证。态度只照律师定的写，不加码也不打折；",
+  "· 先写态度：否认写“……与事实不符”，对方说的是法律主张或计算口径的（违约金过高、应当减价、费用应由谁负担），写“……不能成立”或“……没有依据”，不要写成与事实不符；部分承认只认到写明的范围，其余写明不认可；承认只认这一项本身；不知情写我方不清楚、请对方举证。态度只照律师定的写，不加码也不打折；",
   "· 紧接着写我方理由：事实与证据编号、计算口径和算式、依据的条文。从【律师确认过的论点与依据】和文书里已有的写法取，不够的先用 search_materials 查原文；条文只用这里列出的或文书里已有的；",
   "· 承认或部分承认的，接着写它为什么不影响我方对这项请求的结论——论点里有的才写，没有的不编；",
   "· 同一节里别的段已经写过的理由不重复，写它没说到的；本案材料里对我方不利、律师没有决定要说的事实，不要主动写进来，在最后的答复里提醒律师；",
@@ -416,7 +416,12 @@ export function useSuggestion(deps: PageDeps, art: ArtRow, userId: string, sugge
   const i = l.keys.indexOf(b.block);
   if (i < 0 || blockHash(l.projection.blocks[i]!.text) !== b.base_hash) throw new DomainError("stale_change", "这一段后来又改过，这条建议已经失效", 409);
   const comment = b.reason ?? undefined;
-  const op: BlockOp = b.op === "insert_after" ? { op: "insert_after", block: b.block, lines: (b.text ?? "").split("\n"), ...(comment ? { comment } : {}) } : b.op === "delete" ? { op: "delete", block: b.block, ...(comment ? { comment } : {}) } : { op: "replace", block: b.block, text: b.text ?? "", ...(comment ? { comment } : {}) };
+  // 和直接改正文同一条规矩：律师没定的项，建议也不能把占位换掉；建议里的内部标记不进正文
+  const issues = listIssues(deps, art.matter_id);
+  const open = [...l.projection.blocks[i]!.text.matchAll(PLACEHOLDER_RE)].map((x) => Number(x[1])).filter((n) => issues.some((x) => x.type === "opponent" && x.order === n && x.choice === "undecided"));
+  if (b.op !== "insert_after" && open.length > 0) throw new DomainError("conflict", `第 ${open.join("、")} 项还没定怎么回应：先到争点页定，再采用这条建议`, 409, { reason: "undecided" });
+  const clean = (t: string): string => applyMarks(t, issues).text;
+  const op: BlockOp = b.op === "insert_after" ? { op: "insert_after", block: b.block, lines: (b.text ?? "").split("\n").map(clean), ...(comment ? { comment } : {}) } : b.op === "delete" ? { op: "delete", block: b.block, ...(comment ? { comment } : {}) } : { op: "replace", block: b.block, text: clean(b.text ?? ""), ...(comment ? { comment } : {}) };
   const w = applyOps(deps, { artifactVersionId: art.artifact_version_id, userId, rev: null, reopen: true, by: "ai", ops: [op] });
   writeRecord(deps, { matterId: art.matter_id, kind: "suggestion.close", subjectId: suggestionId, author: userId, body: { status: "used" } });
   // 这条建议是照哪条意见提的，采用了那条意见就算处理过，不用律师再点一次

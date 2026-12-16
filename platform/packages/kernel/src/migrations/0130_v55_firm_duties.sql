@@ -1,4 +1,5 @@
 -- 0130_v55_firm_duties.sql — V55 04 §9.3 恢复范围第 8 项：发件箱另收三类——每日计数（device_counts，只有三个数）、
+-- kwl:managed-transaction（重建表）
 -- 删除本机团队事项密钥后的回执（key_wipe，只有指令编号与条数）、系统失败的用量返还（refund，只有请求编号与原因代号）、
 -- 作者电脑后来进了目录才生效的成员改动（late_event）、两台电脑收到的设备目录不一样（directory_conflict）。
 CREATE TABLE cp_outbox_new (

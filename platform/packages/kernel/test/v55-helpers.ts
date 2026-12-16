@@ -2,6 +2,10 @@
 import { createDocx } from "@zr-legal/docx-engine";
 import { newId, sha256Hex } from "@zr-legal/domain";
 import type { TestKernel } from "./helpers.ts";
+import { SoftwareSigner } from "@zr-legal/keys";
+import { join } from "node:path";
+import { getDeviceKeys } from "../src/devices.ts";
+import type { FlowDeps } from "../src/services/review-flow.ts";
 
 export const FULL_BASIS = { engagement: "confirmed", personal_info: "confirmed", sensitive: "not_applicable", subprocessor: "confirmed" };
 
@@ -39,4 +43,13 @@ export async function until(f: () => Promise<boolean>, ms = 15_000): Promise<voi
     if (Date.now() > end) throw new Error("等待超时");
     await new Promise((r) => setTimeout(r, 30));
   }
+}
+
+/** 直接写事项记录用的依赖：本机设备的签名与律所根公钥（和内核里同一套）。 */
+export function depsOf(k: Pick<TestKernel, "kernel" | "dir">, tenantId: string, userId: string): FlowDeps {
+  const db = k.kernel.db;
+  const dev = db.get<any>(`SELECT device_id, cert_json FROM devices WHERE member_id = ? AND role <> 'node' AND status = 'active' ORDER BY rowid DESC LIMIT 1`, [userId])!;
+  const root = db.get<any>(`SELECT root_public_key_pem FROM firm_identity WHERE tenant_id = ?`, [tenantId])!;
+  const signer = new SoftwareSigner(getDeviceKeys(join(k.dir, tenantId.replace(/^ten_/, ""), "keys")).signPrivateKeyPem);
+  return { db, tenantId, keyctx: { device: { deviceId: dev.device_id, memberId: userId, cert: JSON.parse(dev.cert_json), signer }, firm: { rootPublicKeyPem: root.root_public_key_pem } } } as unknown as FlowDeps;
 }

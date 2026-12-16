@@ -170,6 +170,38 @@ test("两人各改出一版：改的不是同一段，另一版的改动叠上�
   assert.match(blockWith(n, "张律师改过的一段").text, /原告未举证/);
 });
 
+test("三个人各改了一版：一次合一版，合完一版接着提示下一版；改到同一段的取舍各归各的", async () => {
+  const [Z, W] = ["usr_test-firm_zhang", "usr_test-firm_wang"];
+  for (const [u, n] of [[Z, "张律师"], [W, "王律师"]]) k.kernel.db.run(`INSERT INTO users (user_id, tenant_id, display_name) VALUES (?,?,?) ON CONFLICT DO NOTHING`, [u, "ten_test-firm", n]);
+  const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "w6b" });
+  const b1 = blockWith(await open(A), "未举证");
+  const theirs = (u: string, n: string, t: string): string => putArtifact(k, M, editBlockText(answerDocx(), at(answerDocx(), "未举证"), t, { author: n }), { ...who, user: u, lineage: "w6b", baseline: A, manifest: { draft: { form: "original", authors: { [n]: u }, by: u } } });
+  const z = theirs(Z, "张律师", "张律师的写法。");
+  const w = theirs(W, "王律师", "王律师的写法。");
+  await k.inv("drafts.edit", { artifact_version_id: A, rev: 0, ops: [{ op: "replace", block: b1.key, text: "我的写法。" }] }).catch(() => null);
+  const mine = putArtifact(k, M, editBlockText(answerDocx(), at(answerDocx(), "未举证"), "我的写法。", { author: "测试律师" }), { ...who, lineage: "w6b", baseline: A, manifest: { draft: { form: "original", authors: { 测试律师: ME }, by: ME } } });
+  const v = await k.inv("versions.merge_preview", { artifact_version_id: mine });
+  assert.deepEqual([v.others.length, v.more, v.others[0].conflicts.length], [1, 1, 1]);
+  const first = v.others[0].artifact_version_id;
+  const r = await k.inv("versions.merge", { artifact_version_id: mine, other_id: first, conflicts: { [v.others[0].conflicts[0].id]: { take: "theirs" } } });
+  const n = await open(r.artifact_version_id);
+  assert.equal(n.concurrent.length, 2, "另一版还在等着合");
+  const v2 = await k.inv("versions.merge_preview", { artifact_version_id: r.artifact_version_id });
+  assert.deepEqual([v2.others[0].artifact_version_id, v2.more, v2.others[0].conflicts.length], [first === z ? w : z, 0, 1], "第二版和合好的稿子比，冲突照样列出来");
+  const r2 = await k.inv("versions.merge", { artifact_version_id: r.artifact_version_id, other_id: v2.others[0].artifact_version_id, conflicts: { [v2.others[0].conflicts[0].id]: { take: "mine" } } });
+  assert.equal((await open(r2.artifact_version_id)).concurrent.length, 0);
+  // 已经处理过的那一版再交一次：不重复合
+  await assert.rejects(k.inv("versions.merge", { artifact_version_id: r2.artifact_version_id, other_id: first }), (e: any) => e.code === "conflict");
+});
+
+test("导入一半被隔离：看、选、应用、取消都进不去", async () => {
+  const M2 = await newMatter(k);
+  const A = putArtifact(k, M2, answerDocx(), { ...who, lineage: "w8" });
+  const v = await k.inv("imports.open", { artifact_version_id: A, filename: "改.docx", data_base64: b64(edit(await down(A), "未举证", (t) => `${t}（改）`)) });
+  k.kernel.db.run(`INSERT INTO matter_isolations (tenant_id, matter_id, allowed_json, set_by, at, active) VALUES (?,?,?,?,?,1)`, [who.tenant, M2, "[]", "usr_x", new Date().toISOString()]);
+  for (const c of ["imports.view", "imports.apply", "imports.cancel"]) await assert.rejects(k.inv(c, { import_id: v.import_id, options: { who: { user_id: ME } }, seen: [] }), (e: any) => [403, 404].includes(e.httpStatus), c);
+});
+
 test("暂存的文件过一天没导入就清掉；标识一行不留在新版本里", async () => {
   const A = putArtifact(k, M, answerDocx(), { ...who, lineage: "w7" });
   const v = await k.inv("imports.open", { artifact_version_id: A, filename: "改.docx", data_base64: b64(edit(await down(A), "未举证", (t) => `${t}（改）`)) });
