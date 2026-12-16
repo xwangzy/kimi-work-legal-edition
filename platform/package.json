@@ -28,7 +28,7 @@
     "test:a1": "node --test --test-reporter=spec \"packages/kernel/test/a1-agent.test.ts\"",
     "predemo:e2e": "npm run build:lawdb && npm run build:agent-profile && npm run build:tool-manifest && npm run build:skills",
     "demo:e2e": "node scripts/demo-e2e.mjs",
-    "typecheck": "tsc -b tsconfig.check.json",
+    "typecheck": "tsc -b tsconfig.check.json && tsc --noEmit -p apps/desktop/tsconfig.json",
     "build:tool-manifest": "node content/tool-manifest/build-lock.mjs",
     "dev:cloud-v0": "node scripts/dev-cloud-v0.mjs",
     "build:skills": "node content/skills/build-skills.mjs",

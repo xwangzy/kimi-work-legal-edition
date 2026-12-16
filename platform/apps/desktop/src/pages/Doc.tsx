@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { nav } from "../App.tsx";
 import { api, KernelError, matterMembers, type MaterialFile, type RelayStatus } from "../api.ts";
+import { ownNextId } from "../lib/own-next.ts";
 import { stageImportView, takeStagedImport } from "../lib/word-offer.ts";
 import { AiBlockLine } from "../components/AiBlockLine.tsx";
 import { aiStopped, type AiBlock } from "../lib/ai-block.ts";
@@ -144,12 +145,9 @@ export function DocPage({ target }: { target: DocTarget }): ReactNode {
   /** 这一版之后的最新版如果是我自己存的、上面又没有同事的版本，就是它；否则 null。 */
   const ownNext = useCallback(async (p: Page): Promise<Page | null> => {
     const cur = await docApi.open(p.artifact_version_id).catch(() => null);
-    const at = cur?.versions.findIndex((v) => v.artifact_version_id === p.artifact_version_id) ?? -1;
-    if (!cur || at < 0) return null;
-    const newest = cur.versions.find((v) => v.artifact_version_id === cur.latest_artifact_version_id);
-    const later = cur.versions.filter((v) => v.created_at > cur.versions[at]!.created_at);
-    if (!newest || newest.artifact_version_id === p.artifact_version_id || later.some((v) => v.by !== cur.me)) return null;
-    return docApi.open(newest.artifact_version_id).catch(() => null);
+    const to = cur ? ownNextId(cur.versions, p.artifact_version_id, cur.latest_artifact_version_id, cur.me) : null;
+    if (!to) return null;
+    return docApi.open(to).catch(() => null);
   }, []);
   const saveOne = useCallback(
     async (key: string, again = false): Promise<void> => {

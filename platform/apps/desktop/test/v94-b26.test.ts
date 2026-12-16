@@ -22,7 +22,7 @@ test("任务名：场景卡发起的用卡名；自由描述的用描述前 30 �
 
 test("任务名接到各处：执行页、侧栏“任务”分组（第 47 批接替首页“继续工作”）、看板、事项 AI 记录、搜索、发起时把卡名交给内核", () => {
   assert.match(read("../src/pages/RunView.tsx"), /function runTitle\(run: any\): string \{\s*return runName\(run\);/);
-  assert.match(read("../src/components/Sidebar.tsx"), /\{runName\(r\)\}\s*<\/button>/);
+  assert.match(read("../src/components/Sidebar.tsx"), /\{runName\(r\)\}[\s\S]{0,400}?r\.matter_title\}<\/span>\}\s*<\/button>/);
   assert.match(read("../src/pages/Boards.tsx"), /\{runName\(r, 20\)\}/);
   assert.match(read("../src/pages/Matter.tsx"), /r\.title \? r\.title :/);
   assert.match(read("../src/lib/search.ts"), /title: x\.title \? x\.title :/);

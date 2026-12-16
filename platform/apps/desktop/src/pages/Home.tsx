@@ -176,7 +176,7 @@ export function Home({ presetMatterId, startScenario }: { presetMatterId?: strin
     homeInbox()
       .then((r) => {
         // 点过“不用”的日期提示不再出现（与期限页同一份记录）
-        setInbox({ ...r, items: r.items.filter((x) => x.kind !== "date" || !x.key || !dismissed(x.key)) });
+        setInbox({ ...r, dates: r.dates.filter((x) => x.kind !== "date" || !x.key || !dismissed(x.key)) });
         setInboxFailed(false);
       })
       .catch(() => setInboxFailed(true));
