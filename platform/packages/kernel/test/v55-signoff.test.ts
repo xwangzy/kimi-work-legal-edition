@@ -302,7 +302,7 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
     sent.push(a);
     if (sent.length > 1) return { content: "好了", toolCalls: [] };
     const at = /\[(P\d+)\][^\n]*第 1 项/.exec(a.messages[1].content)![1];
-    return { content: null, toolCalls: [{ id: "a", type: "function", function: { name: "replace_paragraph", arguments: JSON.stringify({ block: at, text: "原告所称尚欠货款与事实不符：退回的十台应当扣减。", reason: "按已定" }) } }] };
+    return { content: null, toolCalls: [{ id: "a", type: "function", function: { name: "replace_paragraph", arguments: JSON.stringify({ block: at, text: "原告所称尚欠货款与事实不符：退回的十台应当扣减。", reason: "按已定" }) } }, { id: "b", type: "function", function: { name: "insert_after", arguments: JSON.stringify({ block: at, paragraphs: ["原告另称的利息没有依据。"], reason: "一段回应一件事" }) } }] };
   };
   try {
     assert.equal((await k.inv("drafts.write_decided", { artifact_version_id: made.artifact_version_id })).count, 1);
@@ -317,7 +317,7 @@ test("按已定的写出来：把律师确认过的论点、事实与依据交�
   assert.doesNotMatch(first, /律师去掉的论点|只给律师看的风险/);
   const latest = (await k.inv("drafts.status", { artifact_version_id: made.artifact_version_id })).latest_artifact_version_id;
   const text = (await k.inv("drafts.open", { artifact_version_id: latest })).blocks.map((b: any) => b.text).join("\n");
-  assert.match(text, /与事实不符：退回的十台/);
+  assert.match(text, /与事实不符：退回的十台[^\n]*\n[^\n]*原告另称的利息没有依据。/, "一段占位可以写成几段，顺序不乱");
   const notes = k.kernel.db.all<{ payload: string }>(`SELECT payload FROM work_records WHERE matter_id = ?`, [mid]).map((r) => r.payload).join("\n");
   assert.match(notes, /附件《答辩要点与证据对照表》里还写着回应方式未定/);
   assert.doesNotMatch(text, /【第 1 项/);
