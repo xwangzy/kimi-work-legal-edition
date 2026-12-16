@@ -621,6 +621,9 @@ const SELF_DECLARE_RE = /(?:真实|实际)形成的[^。；，]{0,12}(?:材料|�
 
 /** 证据目录随文书递交：单元格里给律师的待办（V55 真实复验起诉状：“补充银行流水、发票及认证抵扣资料”“核对来函原件是否另附……”）。整张表只报一条，列出前几处。 */
 const CATALOG_TODO_RE = /(?:^|[；;。，,]\s*)(?:[^；;。，,]{0,16}待(?:核|补|查)[^；;。]{0,6}|(?:补充(?!协议|合同|约定|条款|说明|鉴定|意见|证据)|补齐|核对(?!单|函|表|记录)|核实|调取|催要|保留(?!条款|所有权)|联系(?!单|函|人|方式)|落实|另行(?!约定|签订|签署|支付|通知))[^；;。]{2,40})/g;
+/** 目录里告诉对方“我们不交什么、为什么只交这一段”（V55 真实复验劳动仲裁答辩：“仅提交第4.7条原文……不提交前言、其他条款或内部比对附页”），或带着案卷里的文件名。 */
+const CATALOG_FILE_RE = /(?<![A-Za-z\d])\d{2}[-_－](?!\d{1,2}(?:\D|$))[^《》；;。，,\s]{2,40}|[^《》；;。，,\s]{2,30}\.(?:docx?|xlsx?|pdf)/g;
+const CATALOG_INNER_RE = new RegExp(`(?<![告人方司])(?:不|暂不|不宜|无需|避免)(?:予)?(?:提交|出示|附(?!件|录)|列入|披露|主动)[^；;。]{0,30}|(?:仅|只)(?:提交|交|附|出示)[^；;。]{2,40}|内部(?:整理|比对|核对|附页|说明)[^；;。]{0,20}|${CATALOG_FILE_RE.source}`, "g");
 function catalogIssues(title: string, paras: readonly Para[]): DeliverableIssue[] {
   if (!/证据(?:目录|清单)/.test(title) || /核对|内部|底稿|分析/.test(title)) return [];
   const hits: { where: string; text: string }[] = [];
@@ -629,8 +632,21 @@ function catalogIssues(title: string, paras: readonly Para[]): DeliverableIssue[
       if (/名称|证明|来源/.test(p.columns?.[i] ?? "")) return;
       for (const m of c.matchAll(CATALOG_TODO_RE)) hits.push({ where: p.where, text: m[0].replace(/^[；;。，,\s]+/, "") });
     });
-  if (hits.length === 0) return [];
+  const inner = paras.flatMap((p) => (p.cells ?? []).flatMap((c, i) => [...c.matchAll(/名称|证明|内容/.test(p.columns?.[i] ?? "") ? CATALOG_FILE_RE : CATALOG_INNER_RE)].map((m) => ({ where: p.where, text: m[0] }))));
+  const told: DeliverableIssue[] =
+    inner.length === 0
+      ? []
+      : [
+          {
+            kind: "note_to_lawyer",
+            where: inner[0]!.where,
+            text: inner.slice(0, 3).map((h) => `“${h.text.slice(0, 36)}”`).join("、"),
+            fix: "证据目录会送到对方手里：删掉“只交哪几页、不交什么”的说明和案卷里的文件名。拟交的范围写进证据名称（如“《员工手册》第5.3条”），为什么只交这部分写进《提交前核对清单》",
+          },
+        ];
+  if (hits.length === 0) return told;
   return [
+    ...told,
     {
       kind: "note_to_lawyer",
       where: hits[0]!.where,

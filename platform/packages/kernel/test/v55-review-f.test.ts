@@ -1,7 +1,7 @@
 /** V55 第二次对抗审查查出的误报与错误：每条按审查人给的触发写法复现。 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wagePeriodIssue, numberRequests } from "../src/services/deliverable-check.ts";
+import { checkDeliverable, wagePeriodIssue, numberRequests } from "../src/services/deliverable-check.ts";
 import { checkAmounts, type AmountDoc } from "../src/services/amount-check.ts";
 import { checkCrossExam, checkOwnBelow, checkPrincipal } from "../src/services/cross-exam-check.ts";
 import { commentKey, addComments, projectDocx, resolveComments } from "@zr-legal/docx-engine";
@@ -117,4 +117,13 @@ test("导出时标已解决：同一人同一分钟写的同样两条，一条�
   assert.deepEqual(cs.map((c) => c.resolved), [true, false]);
   const out = resolveComments(d, new Set(cs.filter((c) => c.resolved).map(commentKey)));
   assert.deepEqual(projectDocx(out).comments.map((c) => c.resolved), [true, false]);
+});
+
+test("证据目录：告诉对方“只交哪几页、不交什么”或带案卷文件名的拦；正常的目录不拦", () => {
+  const go = (note: string, source = "本公司人力资源部", purpose = "证明请假流程") =>
+    checkDeliverable("证据目录-某某劳动争议", [{ heading: "证据目录", paragraphs: [], table: { columns: ["证据编号", "证据名称", "证据来源", "证明目的", "备注"], rows: [["证据十二", "《员工手册（2023版）》第4.7条", source, purpose, note]] } }], { table: true }).issues.filter((i) => /会送到对方手里/.test(i.fix));
+  assert.equal(go("仅提交第4.7条原文及发布、已读记录，不提交前言、其他条款或内部比对附页").length, 1);
+  assert.equal(go("", "《03-考勤与工资明细（2024-09至2026-09）》").length, 1);
+  for (const ok of ["", "共3页", "与证据一一并提交", "原件庭审时出示", "附件见后", "2026-05-12", "原告不提交原件"]) assert.equal(go(ok).length, 0, ok);
+  assert.equal(go("", "本公司", "证明申请人不提交请假材料、仅提交微信截图").length, 0);
 });
