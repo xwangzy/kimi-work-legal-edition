@@ -34,6 +34,8 @@ export interface DocIssue {
   must: boolean;
   /** 见 CrossIssue.judge */
   judge?: boolean;
+  /** 见 CrossIssue.regress */
+  regress?: boolean;
 }
 
 /** 查漏提示的依据栏：不是复算出来的错误，材料不支持时可以不改。 */
@@ -81,8 +83,10 @@ function runWordingIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: strin
 }
 
 /** 写成复核意见（接在金额勾稽之后编号）：必须改的排前面。纯函数。 */
-export function docFindings(issues: readonly DocIssue[], startNo: number): (ReviewFinding & { machine_key?: string })[] {
-  const ordered = [...issues].sort((a, b) => Number(b.must) - Number(a.must));
+export function docFindings(issues: readonly DocIssue[], startNo: number): ReviewFinding[] {
+  // 能判定对错的排在查漏提示之前：提示多的时候，前后矛盾这类确定错误不能被挤出去
+  const rank = (i: DocIssue): number => (i.must ? (i.judge ? 1 : 0) : 2);
+  const ordered = [...issues].sort((a, b) => rank(a) - rank(b));
   return ordered.slice(0, DOC_FINDINGS_MAX).map((i, k) => ({
     no: startNo + k,
     where: `《${i.filename || "交付件"}》${i.where}`,
@@ -92,8 +96,22 @@ export function docFindings(issues: readonly DocIssue[], startNo: number): (Revi
     must: i.must,
     level: i.must ? ("must" as const) : ("recheck" as const),
     // 查漏提示不带核对标识：回看由复核人对照文件与不改的理由判断（V55 m13：材料载明对方微信及时反映过，助手不照改是对的，却被判“未落实”）
-    ...(i.judge ? {} : { machine_key: i.key }),
+    ...(i.judge ? { hint_key: i.key } : { machine_key: i.key }),
   }));
+}
+
+/** 一次交回修改的意见总数：多了修改轮顾不过来。 */
+export const FINDINGS_MAX = 15;
+
+/**
+ * 复核人的意见与系统核对的合到一起（上限 FINDINGS_MAX）。名额先给复核人的“必须改”，再给系统判得出对错的，再给查漏提示，最后是复核人的建议——
+ * 系统核对的条数多时，不能把复核人发现的必须改挤掉。放不下的记进 dropped，写进复核意见，不静默丢。
+ */
+export function mergeFindings(reviewer: readonly ReviewFinding[], amount: readonly ReviewFinding[], doc: readonly ReviewFinding[]): { findings: ReviewFinding[]; dropped: ReviewFinding[] } {
+  const groups = [reviewer.filter((f) => f.must), [...amount.filter((f) => f.must), ...doc.filter((f) => f.must && f.machine_key)], doc.filter((f) => f.must && !f.machine_key), [...reviewer.filter((f) => !f.must), ...amount.filter((f) => !f.must), ...doc.filter((f) => !f.must)]];
+  const taken = new Set<ReviewFinding>(groups.flat().slice(0, FINDINGS_MAX));
+  const all = [...reviewer, ...amount, ...doc];
+  return { findings: all.filter((f) => taken.has(f)), dropped: all.filter((f) => !taken.has(f)) };
 }
 
 // ───────────────────────── 第 76 批 L-3：修改引入的前提冲突 ─────────────────────────

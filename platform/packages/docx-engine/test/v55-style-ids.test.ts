@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createDocx, projectDocx, readZipEntries, restoreStyleIds, writeZip } from "../src/index.ts";
 
 const doc = () => createDocx("民事答辩状", [{ heading: "一、答辩请求", paragraphs: ["请求驳回原告的诉讼请求。"] }, { heading: "二、事实与理由", paragraphs: ["设备已验收合格。"] }], { mark: false });
@@ -42,4 +43,21 @@ test("没有变、或对不上的不动", () => {
   const other = createDocx("别的文书", [{ heading: "一", paragraphs: ["正文"] }], { mark: false });
   const strange = asWord(other, { KwlTitle: ["x1", "委托人自己的样式", true] });
   assert.match(readZipEntries(restoreStyleIds(strange, b)).get("word/document.xml")!.toString("utf8"), /w:pStyle w:val="x1"/);
+});
+
+test("样式表里成千上万个没有闭合的样式：不按平方变慢", () => {
+  const b = doc();
+  const files = readZipEntries(b);
+  files.set("word/styles.xml", Buffer.from(files.get("word/styles.xml")!.toString("utf8").replace("</w:styles>", `${Array.from({ length: 20_000 }, (_, i) => `<w:style w:type="paragraph" w:styleId="${createHash("sha256").update(String(i)).digest("hex")}">`).join("")}</w:styles>`), "utf8"));
+  const bad = writeZip([...files.entries()].map(([name, data]) => ({ name, data })));
+  const t = performance.now();
+  restoreStyleIds(bad, b);
+  projectDocx(bad);
+  assert.ok(performance.now() - t < 2_000);
+});
+
+test("没有落款的意见书：表格后面带几句说明，“付款明细：”不提成标题；有落款的附页照旧提", () => {
+  const table = (caption: string, tail: string[], sign: string[]) => createDocx("法律意见书", [{ heading: "一、意见", paragraphs: ["分析如下。", ...sign, caption], table: { columns: ["日期", "金额"], rows: [["2026-01-05", "100"]] } }, { heading: "", paragraphs: tail }]);
+  const b = projectDocx(table("付款明细：", ["以上金额以银行回单为准，后续付款另行说明。"], [])).blocks.find((x) => x.text.startsWith("付款明细"));
+  assert.equal(b?.kind, "p");
 });

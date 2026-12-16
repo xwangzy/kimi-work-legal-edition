@@ -45,8 +45,8 @@ import { errFields, slog } from "@zr-legal/safe-log";
 import { runLineage } from "../services/artifact-lineage.ts";
 import { unfinishedDraft } from "../services/draft-parts.ts";
 import { LIVE_ARTIFACT, reviveSuperseded, supersedeEarlierAttempts } from "../services/attempt-supersede.ts";
-import { isMachineFinding, issueKey, machineFindings, MACHINE_FINDINGS_MAX, newIssuesSince, runAmountIssues } from "./amount-reconcile.ts";
-import { docFindings, introducedConflictLine, introducedConflicts, runDocIssues } from "./doc-reconcile.ts";
+import { isMachineFinding, issueKey, machineFindings, newIssuesSince, runAmountIssues } from "./amount-reconcile.ts";
+import { docFindings, introducedConflictLine, introducedConflicts, mergeFindings, runDocIssues } from "./doc-reconcile.ts";
 import { scrubLocalPaths } from "../services/reply-local-paths.ts";
 import { materialRepealedPromptLine, materialRepealedReviewLines } from "../services/material-repealed.ts";
 import { onDemandMaterialsOf } from "../services/material-reads.ts";
@@ -2455,7 +2455,7 @@ async function runReviewStage(
   const amountSources = (): string[] => [p.goalSent, ...p.snapshot.map((m) => m.text), ...mergeAnswerLines(ledgerAnswers(db, chain), chain.flatMap((rid) => agentClient.answered?.(rid) ?? [])), ...calcResultTexts(chain)];
 
   // ① 复核（检查点：重试时不重复调用模型）
-  const review = await ctx.step("independent_review", async (): Promise<{ ok: boolean; text: string; findings: ReviewFinding[]; amountKeys?: string[]; docKeys?: string[]; error?: string }> => {
+  const review = await ctx.step("independent_review", async (): Promise<{ ok: boolean; text: string; findings: ReviewFinding[]; amountKeys?: string[]; docKeys?: string[]; dropped?: string[]; error?: string }> => {
     assertNotCancelled(db, runId);
     const docTexts = tok([...targets.docs.map((d) => d.text), ...targets.diff, targets.reply, ...targets.inventory]);
     const docs = targets.docs.map((d, i) => ({ filename: tok([d.filename])[0]!, text: docTexts[i]! }));
@@ -2525,7 +2525,10 @@ async function runReviewStage(
         // 整单期限复算与跨交付件核对（第 65 批，D-285、D-287）：同一层并入，编号接在金额勾稽之后
         const docIssues = runDocIssues(ctx.deps, runId, run.matter_id);
         const docMachine = docFindings(docIssues, [...parsed, ...machine].reduce((n, f) => Math.max(n, f.no), 0) + 1);
-        const findings: ReviewFinding[] = [...parsed.slice(0, Math.max(0, 15 - Math.min(machine.length, MACHINE_FINDINGS_MAX) - docMachine.length)), ...machine, ...docMachine];
+        const { findings, dropped } = mergeFindings(parsed, machine, docMachine);
+        // 放不下的、没并入的，不记成“复核时已经提过”：修改之后还在的，作为新发现交回补改
+        const told = new Set(findings.flatMap((f) => [f.machine_key, f.hint_key].filter((k): k is string => !!k)));
+        const untold = (i: { key: string; must: boolean; judge?: boolean }): boolean => i.must && !i.judge && !told.has(i.key);
         appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.completed, "review.completed", {
           kind: picked.kind,
           findings: findings.length,
@@ -2537,7 +2540,7 @@ async function runReviewStage(
           items: reviewItems(findings),
         });
         // 复核时机器核对出的全部条目（第 58 批）：回看时在最新版上重跑，修改轮新带进来的算式不等由此认出
-        return { ok: true, text, findings, amountKeys: amountIssues.map(issueKey), docKeys: docIssues.map((i) => i.key) };
+        return { ok: true, text, findings, amountKeys: amountIssues.map(issueKey), docKeys: docIssues.filter((i) => !untold(i)).map((i) => i.key), ...(dropped.length > 0 ? { dropped: dropped.map((f) => `${f.where}：${f.problem}`.slice(0, 200)) } : {}) };
       } catch (e) {
         recordToolOperation(db, runId, attemptId, "model", "review", { route: reviewRoute }, "failed");
         const error = String((e as Error)?.message ?? e).slice(0, 200);
@@ -2577,7 +2580,7 @@ async function runReviewStage(
 
   // ② 复核意见登记为内部成果（代号形态，下载时还原）
   await ctx.step("independent_review_note", async () => {
-    const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, suggestionsOnly ? "suggestions_only" : review.findings.length > 0 && sidOk, chain.length - 1), "utf8");
+    const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, suggestionsOnly ? "suggestions_only" : review.findings.length > 0 && sidOk, chain.length - 1, review.dropped), "utf8");
     const stored = ctx.deps.blobs.put(buf, run.matter_id);
     db.tx(() =>
       registerArtifact(ctx, run, runId, attemptId, {
@@ -2728,7 +2731,7 @@ async function runReviewStage(
     // 补改之后（prior 有值）只核交回补改的几条，其余沿用上一次的结论；findings 是写进《独立复核意见》的全部意见（含修改轮新带进来、补改时编了号的几处）
     const runFollowUp = (mustList: readonly ReviewFinding[], findings: readonly ReviewFinding[], prior: readonly FollowUpItem[] | null) => ctx.step(prior ? "independent_review_followup_2" : "independent_review_followup", async (): Promise<{ ok: boolean; items: FollowUpItem[]; fresh?: string[]; fresh_findings?: ReviewFinding[]; introduced?: string[]; error?: string }> => {
       const S = prior ? PATCHUP_SEQ : REVIEW_SEQ;
-      const known = new Set(findings.flatMap((f) => (f.machine_key ? [f.machine_key] : [])));
+      const known = new Set(findings.flatMap((f) => [f.machine_key, f.hint_key].filter((k): k is string => !!k)));
       const nextNo = Math.max(0, ...findings.map((f) => f.no)) + 1;
       assertNotCancelled(db, runId);
       const latest = reviewTargets(ctx.deps, runId, run.matter_id, picked.kind, primary);
@@ -2747,7 +2750,7 @@ async function runReviewStage(
       // 期限复算与跨交付件核对（D-285、D-287）同样由内核在最新版上重跑；修改轮新带进来的必须改项列进系统核对结论
       const docNow = runDocIssues(ctx.deps, runId, run.matter_id);
       for (const i of docNow) stillThere.add(i.key);
-      const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && !i.judge && !known.has(i.key) && !review.docKeys!.includes(i.key)), nextNo);
+      const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && (!i.judge || i.regress) && !known.has(i.key) && !review.docKeys!.includes(i.key)), nextNo);
       // 修改轮新引入的算式不等（第 58 批，V31 企业催告函：修改轮把违约金基数原额改成 0，回看只核对上一轮报过的几条，没发现）：
       // 复核时没有、最新版里出现的，列进系统核对结论（旧检查点没有 amountKeys 的不比）
       const freshIssues = review.amountKeys === undefined ? [] : newIssuesSince(review.amountKeys, current).filter((i) => i.kind === "equation" && !known.has(issueKey(i)));
@@ -2755,7 +2758,7 @@ async function runReviewStage(
       const fresh = freshFindings.map((f) => `${f.where}：${f.problem}`);
       // 第 76 批 L-3：修改轮改出的相反前提——修改前后两版各跑诉讼请求并用 / 择一规则（D-286），修改后才出现的列为“修改引入冲突”，交律师判断、不改文字
       // 补改之后仍与第一次修改之前的版本比：第一次修改引入、补改没有消掉的冲突还要报
-      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' ORDER BY event_id DESC LIMIT 1 OFFSET ?`, [runId, prior ? 1 : 0])?.created_at;
+      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' AND json_extract(payload, '$.patch_up') IS NULL ORDER BY event_id DESC LIMIT 1`, [runId])?.created_at;
       const introduced = fixFrom ? introducedConflicts(ctx.deps, runId, run.matter_id, fixFrom).map(introducedConflictLine) : [];
       const machineItems: FollowUpItem[] = mustList.filter(isMachineFinding).map((f) => {
         const open = stillThere.has(f.machine_key ?? "");
@@ -2777,7 +2780,7 @@ async function runReviewStage(
           ...extra,
         });
         // 回看结论接在《独立复核意见》后面，登记为同名文件的新版本（代号形态，下载时还原）
-        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
+        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1, review.dropped) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
         const stored = ctx.deps.blobs.put(buf, run.matter_id);
         db.tx(() =>
           registerArtifact(ctx, run, runId, attemptId, {

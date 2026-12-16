@@ -162,11 +162,14 @@ export function calcOvertime(p: CalcOvertimeParams): CalcOvertimeResult {
   if (!anyPaid) warnings.push("没有录入已付加班费：差额等于应付全额；已经发过加班费的，录入各月已付后重算");
   warnings.push("加班费计算基数的口径（是否含奖金、津贴，约定基数是否有效，是否低于当地最低工资）各地不一，请律师核对");
   const nondefault = CATS.filter((c) => multiples[c.key] !== c.def);
+  // 分类各自取整、按月累加，月份多了会差到几角：写明差多少、以哪个为准，免得对方当成算错
+  const byClass = cents(months.flatMap((m) => [m.workday_pay_yuan, m.restday_pay_yuan, m.holiday_pay_yuan]));
+  const gap = round2(Math.abs(byClass - due));
   const assumptions = [
     `小时工资 = 当月加班费计算基数 ÷ 计薪天数 ${divisor} 天 ÷ 每日 ${hpd} 小时，不先取整${divisor === 21.75 ? "；计薪天数按 21.75 天（原劳动和社会保障部通知口径）" : ""}`,
     `倍数：${CATS.map((c) => `${c.label} ${multiples[c.key] * 100}%`).join("、")}（劳动法第四十四条：${CATS.map((c) => c.law).join("、")}）${nondefault.length > 0 ? "；与法定最低倍数不同的是调用时声明的口径" : ""}`,
     "休息日安排工作又已安排补休的，不支付加班费：已补休的小时没有计入",
-    "当月应付 = 各类（小时 × 小时工资 × 倍数）相加后四舍五入到分，只取整一次；分类列出的金额各自取整，相加可能差一分，以当月应付为准；差额按月计，已付超过应付的该月按 0 计",
+    `当月应付 = 各类（小时 × 小时工资 × 倍数）相加后四舍五入到分，只取整一次；分类列出的金额各自取整，每月相加可能差一两分、逐月累积，以当月应付为准${gap >= 0.01 ? `（分类合计 ${fmt(byClass)} 元，与应付合计相差 ${fmt(gap)} 元，即由此而来）` : ""}；差额按月计，已付超过应付的该月按 0 计`,
     ...(typeof p.base_basis === "string" && p.base_basis.trim() ? [`加班费计算基数：${p.base_basis.trim().slice(0, 120)}`] : []),
   ];
   return {

@@ -222,4 +222,12 @@ test("证据目录里给律师的待办：整张表报一条；只写提交时�
   assert.match(bad[0]!.text, /待核.*补充银行流水.*核对来函/);
   assert.equal(run("证据目录-甲诉乙", [["证据1", "经核对的对账单", "3", "原件", "拟证明双方核对、确认欠款", "共3页；含送货单1份"]]).length, 0);
   assert.equal(run("提交前核对清单-甲诉乙", [["证据1", "收款记录", "3", "待核", "x", "补充银行流水"]]).length, 0);
+  for (const name of ["补充协议一（2025年3月）", "另行约定违约金的函", "保留条款见第5条", "核对单3张"]) assert.equal(run("证据目录-甲诉乙", [["证据1", name, "3", "原件", "拟证明双方约定", name]]).length, 0, name);
+});
+
+test("“母公司口径”“上市公司口径”是尽调、年报的正常说法，不当成讲答辩怎么写", () => {
+  const n = (t: string) => checkDeliverable("法律尽职调查报告", [{ heading: "一、财务", paragraphs: [t] }]).issues.filter((i) => /答辩怎么写/.test(i.fix)).length;
+  assert.equal(n("本表净利润为母公司口径，未合并子公司。"), 0);
+  assert.equal(n("上述数据按上市公司口径披露。"), 0);
+  assert.equal(n("赔偿金按公司口径计算为369,189.72元。"), 1);
 });

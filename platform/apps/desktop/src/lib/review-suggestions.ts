@@ -45,12 +45,16 @@ export function pendingReviewSuggestions(events: readonly RunEvent[]): { mode: P
   const after = events.slice(at + 1);
   if (after.some((e) => e.type === "review.skipped" && e.payload?.reason === "suggestions_only")) return { mode: "suggestions", items };
   if (after.some((e) => e.type === "review.skipped" && e.payload?.reason === "no_session")) return { mode: "unfinished", items };
-  const followUp = [...after].reverse().find((e) => e.type === "review.followup");
+  // 以最后一次做成的回看为准：补改超时但回看全部落实的，不再算没处理完
+  const followUp = [...after].reverse().find((e) => e.type === "review.followup" && !e.payload?.failed);
   const open = Array.isArray(followUp?.payload?.open) ? (followUp!.payload.open as unknown[]).map(Number) : [];
   if (open.length > 0) {
     const left = items.filter((x) => open.includes(x.no));
-    return left.length > 0 ? { mode: "open", items: left } : null;
+    // 修改时新带进来、后来才编号的几处，意见清单里没有原文：仍要告诉律师还有没落实的
+    const late = open.filter((no) => !items.some((x) => x.no === no));
+    return { mode: "open", items: [...left, ...late.map((no) => ({ no, level: "must" as ReviewLevel, where: "", problem: "修改时新出现的一处没有改好，原文见《独立复核意见》末尾", fix: "" }))] };
   }
+  if (followUp) return null;
   const outcome = [...after].reverse().find((e) => e.type === "review.fix_outcome");
   if (outcome && outcome.payload?.status !== "succeeded") return { mode: "unfinished", items };
   return null;

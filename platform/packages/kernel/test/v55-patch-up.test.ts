@@ -101,5 +101,38 @@ test("夹杂英文：句读前的也认；材料里本来就有的名称不算",
   const s = [{ heading: "一、理由", paragraphs: ["原告未提交足以证明外协必要性的 evidence，现有合同未约定数量。", "双方通过 teamgo，沟通过交期。"] }];
   assert.deepEqual(leftoverWording("民事答辩状", s, (w) => w === "teamgo").map((x) => x.problem.slice(0, 16)), ["正文里夹着英文“evidence”"].map((x) => x.slice(0, 16)));
   const twice = leftoverWording("民事答辩状", [{ heading: "一、付款", paragraphs: ["已付款总额与是否按约付清到期验收款属于不同事实，不能仅以已付金额认定履行完毕；已付款总额与是否按约履行到期付款义务属于不同事实。"] }], () => false);
-  assert.deepEqual(twice.map((x) => [/同一件事/.test(x.problem), x.judge ?? false]), [[true, false]]);
+  assert.deepEqual(twice.map((x) => [/同一件事/.test(x.problem), x.judge ?? false]), [[true, true]], "重复只作提示，由复核人看是不是并列的两件事");
+});
+
+test("修改轮把对方一句聊天的回应连引文一起删掉：系统核出来交回补改，补上后任务成功（真实任务 m13）", { timeout: 150_000 }, async () => {
+  const marker = "V55LOST";
+  const asks: string[] = [];
+  const REPLY = "证明目的：2026年5月8日一句只是转述，没有说明具体故障；减价金额按810,000×0.0005×22＝9,910 元计算没有依据。";
+  const LOST = "证明目的：该组聊天不能证明设备交付时不合格；减价金额按810,000×0.0005×22＝8,910 元计算没有依据。";
+  const BACK = "证明目的：2026年5月8日一句只是转述，没有说明具体故障，该组聊天不能证明设备交付时不合格；减价金额按810,000×0.0005×22＝8,910 元计算没有依据。";
+  cloud.model.script = (body: Record<string, unknown>) => {
+    const ms = (Array.isArray(body.messages) ? body.messages : []) as Msg[];
+    const sys = ms.filter((m) => m.role === "system").map((m) => String(m.content ?? "")).join("\n");
+    const users = ms.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content ?? ""));
+    if (sys.includes("现在独立复核")) return { content: "未发现实质问题。" };
+    if ((users[0] ?? "").includes("你标为“必须改”的意见")) return { content: [...users[0]!.matchAll(/【(\d+)】/g)].map((m) => `【${m[1]}】已落实｜已写回应`).join("\n") };
+    if (!(users[0] ?? "").includes(marker)) return null;
+    const done = (id: string) => ms.some((m) => m.role === "tool" && m.tool_call_id === id);
+    const cur = [...users].reverse().find((u) => /【独立复核】|【补改】/.test(u)) ?? "";
+    if (!done("r1")) return { toolCalls: [{ id: "r1", name: "mcp__legal__docx_render_report", args: { title: "质证意见", sections: [{ heading: "证据1《微信聊天记录》", paragraphs: ["真实性：对聊天内容的真实性无异议。", REPLY] }] } }] };
+    if (!cur) return { content: "已出具《质证意见》。" };
+    if (!asks.includes(cur)) asks.push(cur);
+    const id = /成果编号 (artv_[0-9a-f-]+)/.exec(cur)?.[1];
+    const [cid, anchor, text] = cur.includes("【补改】") ? ["e2", LOST, BACK] : ["e1", REPLY, LOST];
+    return done(cid!) ? { content: "独立复核处理情况：\n1｜已改" } : { toolCalls: [{ id: cid!, name: "mcp__legal__docx_edit_draft", args: { artifact_version_id: id, patches: [{ anchor, proposed_text: text }] } }] };
+  };
+  const { matter } = await tk.inv("matters.create", { title: `补改 ${marker}`, stance: "卖方", basis: { engagement: "confirmed", personal_info: "confirmed", sensitive: "not_applicable", subprocessor: "confirmed" }, basis_source: "engagement_terms", basis_ref: "委托合同" });
+  const doc = await importBytes(tk.inv, matter.matter_id, "原告证据清单.txt", Buffer.from("证据1 微信聊天记录截图：2026-05-08 “老板说3号机还是不稳定”。货款 810,000 元。", "utf8"), "text/plain");
+  const est = await tk.inv("runs.estimate", { matter_id: matter.matter_id, scenario: "a1.agent_task", document_version_ids: [doc.document_version_id] });
+  const r = await tk.inv("runs.start", { matter_id: matter.matter_id, estimate_id: est.estimate_id, idempotency_key: `${marker}-${Date.now()}`, goal: `${marker} 起草质证意见`, document_version_ids: [doc.document_version_id], skill: "cross-exam-opinion", mode: "default", plan_first: false });
+  const d = await waitRun(tk.inv, r.run_id, 120_000);
+  assert.equal(asks.length, 2, JSON.stringify(d.events.map((e: any) => e.type)));
+  assert.doesNotMatch(asks[0]!, /正文没有回应/);
+  assert.match(asks[1]!, /正文没有回应：2026-05-08/);
+  assert.equal(d.run.status, "succeeded");
 });

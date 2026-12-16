@@ -822,6 +822,7 @@ async function startKernel() {
     }
   });
   kernel.on("exit", (code) => {
+    releaseAwake();
     kernel = null;
     slog.event("MAIN_KERNEL_EXITED", { code: Number.isInteger(code) ? code : undefined });
     dumpKernelOutput();
@@ -1179,7 +1180,7 @@ ipcMain.handle("kwl:update-status", (e) => (fromAppMainFrame(e) ? { enabled: Boo
 const LIVE_RUN_STATUSES = new Set(["created", "validating", "queued", "running", "waiting_input", "waiting_approval", "waiting_device", "budget_paused", "recovering", "reconciling"]);
 /**
  * 任务在跑时不让系统因为没人操作而休眠（V55 真实任务：电脑睡着 25 分钟，任务停在原地，醒来才接着做）。
- * 只挡空闲休眠，不挡合盖、不挡关屏；在等律师回答、没有任务在跑时立即放开。内核没有应答时保持现状，下一次状态变化再核。
+ * 只看本机在跑的（同事电脑上的任务不算）；内核退出时放开。只挡空闲休眠，不挡合盖、不挡关屏；在等律师回答、没有任务在跑时立即放开。内核没有应答时保持现状，下一次状态变化再核。
  */
 const WORKING_RUN_STATUSES = new Set(["created", "validating", "queued", "running", "recovering", "reconciling"]);
 let awakeId = null;
@@ -1191,16 +1192,17 @@ function keepAwakeForRuns() {
     void syncAwake();
   }, 1000);
 }
+function releaseAwake() {
+  if (awakeId !== null) require("electron").powerSaveBlocker.stop(awakeId);
+  awakeId = null;
+}
 async function syncAwake() {
   const { powerSaveBlocker } = require("electron");
   const recent = await kernelCall("runs.list_recent", { limit: 20 });
   if (!recent || !Array.isArray(recent.runs)) return;
-  const busy = !appExiting && recent.runs.some((r) => WORKING_RUN_STATUSES.has(r.status));
+  const busy = !appExiting && recent.runs.some((r) => r.local !== false && WORKING_RUN_STATUSES.has(r.status));
   if (busy && awakeId === null) awakeId = powerSaveBlocker.start("prevent-app-suspension");
-  else if (!busy && awakeId !== null) {
-    powerSaveBlocker.stop(awakeId);
-    awakeId = null;
-  }
+  else if (!busy) releaseAwake();
 }
 ipcMain.handle("kwl:update-install", async (e) => {
   if (!fromAppMainFrame(e) || !updateState.handle || !updateState.handle.enabled || updateState.last.state !== "ready") return { ok: false };

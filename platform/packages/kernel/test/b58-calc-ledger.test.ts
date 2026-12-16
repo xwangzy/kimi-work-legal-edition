@@ -522,3 +522,15 @@ test("口径前提：写了 premise 的在汇总表单列一行；没有提示�
   assert.equal(row("需要留意"), undefined, "两个口径都没有提示时不出这一行");
   assert.ok(row("本表录入的付款合计（元）"), "已付款合计改名，免得读成案件全部已付款");
 });
+
+test("加班费算 24 个月：分类合计与应付合计差几角的，口径里写明差多少、以应付为准", () => {
+  const months = Array.from({ length: 24 }, (_, i) => ({ month: `${2024 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`, base_yuan: 4_311, workday_hours: 27, restday_hours: 7, holiday_hours: 3 }));
+  const r = calcOvertime({ kind: "overtime", months });
+  const byClass = Math.round(r.months.reduce((n, m) => n + m.workday_pay_yuan + m.restday_pay_yuan + m.holiday_pay_yuan, 0) * 100) / 100;
+  const gap = Math.round(Math.abs(byClass - r.due_total_yuan) * 100) / 100;
+  const line = r.assumptions.find((a) => a.startsWith("当月应付"))!;
+  if (gap >= 0.01) assert.ok(line.includes(`相差 ${gap.toFixed(2)} 元`), line);
+  assert.match(line, /以当月应付为准/);
+  const one = calcOvertime({ kind: "overtime", months: [{ month: "2026-03", base_yuan: 8_700, workday_hours: 20 }] });
+  assert.ok(!one.assumptions.some((a) => a.includes("相差")));
+});

@@ -172,19 +172,13 @@ function reauthorNew(docx: Buffer, base: DocProjection, o: { author: string; aut
     );
     files.set(name, Buffer.from(xml, "utf8"));
   }
-  const old = new Map<string, number>();
-  for (const c of base.comments) old.set(commentKey(c), (old.get(commentKey(c)) ?? 0) + 1);
+  const had = sameComments(base.comments, proj.comments);
   const cx = files.get("word/comments.xml")?.toString("utf8");
   if (cx) {
     const byId = new Map(proj.comments.map((c) => [c.id, c]));
     const next = cx.replace(/<w:comment\b[^>]*>/g, (tag) => {
       const c = byId.get(Number(/\bw:id="(\d+)"/.exec(tag)?.[1]));
-      if (!c) return tag;
-      const n = old.get(commentKey(c)) ?? 0;
-      if (n > 0) {
-        old.set(commentKey(c), n - 1);
-        return tag;
-      }
+      if (!c || had.has(c.id)) return tag;
       note(c.author, "comments");
       return tag.replace(/\bw:author="([^"]*)"/, () => `w:author="${escapeXml(to(c.author))}"`).replace(/\bw:initials="[^"]*"/, "");
     });
@@ -193,11 +187,32 @@ function reauthorNew(docx: Buffer, base: DocProjection, o: { author: string; aut
   return { docx: pack(docx, files), authors: stats };
 }
 
+const minute = (d: string | null): string => (d ?? "").slice(0, 16);
 /**
- * 一条批注是谁写的哪一句：不看时间。Word 存盘把批注时间截到分钟（03:28:10.278Z → 03:28:00Z），按时间认的话，
- * 稿子经 Word 存过一次，原有的批注就全被当成新写的（V55 真 Word 往返：AI 自己的 9 条批注要律师重新处理）。重名重文的按条数对。
+ * 一条批注的标识：“作者＋文字＋写于哪一分钟”加“套住的文字”。Word 存盘把批注时间截到分钟（03:28:10.278Z → 03:28:00Z），按秒认的话，
+ * 稿子经 Word 存过一次，原有的批注就全被当成新写的（V55 真 Word 往返：AI 自己的 9 条批注要律师重新处理）。
  */
-export const commentKey = (c: Pick<DocComment, "author" | "text">): string => sha256Hex(`${c.author}\u0001${norm(c.text)}`).slice(0, 24);
+export const commentKey = (c: Pick<DocComment, "author" | "text" | "date" | "quote">): string =>
+  `${sha256Hex(`${c.author}\u0001${norm(c.text)}\u0001${minute(c.date)}`).slice(0, 24)}.${sha256Hex(norm(c.quote)).slice(0, 8)}`;
+
+/**
+ * now 里哪几条批注是 was 里已有的（返回批注编号）。同一个人写几条一样的字（“请核对”）很常见，只看作者与文字会认错：
+ * 先按四样全同对，再放宽套住的文字（那句话改过），最后放宽时间（有的软件存盘会改时间）。两样都变了的当新批注——宁可让律师多看一条，不能漏。
+ */
+function sameComments(was: readonly DocComment[], now: readonly DocComment[]): Set<number> {
+  const found = new Set<number>();
+  const left = new Set(was);
+  const base = (c: DocComment): string => `${c.author}\u0001${norm(c.text)}`;
+  for (const k of [(c: DocComment) => `${base(c)}\u0001${minute(c.date)}\u0001${norm(c.quote)}`, (c: DocComment) => `${base(c)}\u0001${minute(c.date)}`, (c: DocComment) => `${base(c)}\u0001${norm(c.quote)}`])
+    for (const c of now) {
+      if (found.has(c.id)) continue;
+      const hit = [...left].find((o) => k(o) === k(c));
+      if (!hit) continue;
+      left.delete(hit);
+      found.add(c.id);
+    }
+  return found;
+}
 
 /** 正文以外的文字，按种类各取一组段落（Word 重新保存会换部件名，所以不按部件名比）。 */
 function outsideTexts(docx: Buffer): Map<string, { text: string; tracked: boolean }[]> {
@@ -226,16 +241,42 @@ function outsideTexts(docx: Buffer): Map<string, { text: string; tracked: boolea
   return out;
 }
 
-const EMPHASIS = ["w:b", "w:i", "w:u", "w:strike", "w:highlight"] as const;
-/** 一段里各种强调格式分别落在哪些字上。 */
-function emphasis(p: ReturnType<typeof mapParagraphs>[number]): string {
-  return EMPHASIS.map((tag) => {
-    const on = new RegExp(`<${tag}(?:\\s+(?![^>]*w:val="(?:0|false|off|none)")[^>]*)?/>`);
-    return norm(p.segments.filter((s) => s.kind === "text" && !s.deleted && !!s.rPr && on.test(s.rPr.replace(/<w:rPrChange\b[\s\S]*?<\/w:rPrChange>/, ""))).map((s) => s.text).join(""));
-  }).join("\u0001");
+/** 看得见的字符格式。字体、语言、修订标识不比：Word、WPS 存盘时自己会补写这些。 */
+const RUN_LOOK = ["w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:highlight", "w:color", "w:sz", "w:shd", "w:vertAlign", "w:caps", "w:smallCaps", "w:em", "w:bdr"] as const;
+const OFF = new Set(["0", "false", "off", "none", "auto", "baseline", "clear:auto", ""]);
+/** 一种格式的取值；没有、等于关掉的都算空。 */
+function lookOf(rPr: string, tag: string): string {
+  const m = new RegExp(`<${tag}(?=[\\s/>])([^>]*)>`).exec(rPr);
+  if (!m) return "";
+  const at = (n: string): string | undefined => new RegExp(`\\bw:${n}="([^"]*)"`).exec(m[1]!)?.[1]?.toLowerCase();
+  const v = tag === "w:shd" ? `${at("val") ?? "clear"}:${at("fill") ?? "auto"}` : (at("val") ?? "on");
+  return OFF.has(v) ? "" : v === "1" || v === "true" ? "on" : v;
+}
+const bare = (x: string, change: string): string => x.replace(new RegExp(`<${change}\\b[\\s\\S]*?</${change}>`, "g"), "");
+
+/** 一段里各种格式分别落在哪些字上（text：同文比位置）；kinds：用到了哪些格式（文字改过的段比这个）。 */
+function runLooks(p: ReturnType<typeof mapParagraphs>[number]): { text: string; kinds: string } {
+  const on = new Map<string, string>();
+  for (const s of p.segments) {
+    if (s.kind !== "text" || s.deleted || !s.text.trim()) continue;
+    const rPr = s.rPr ? bare(s.rPr, "w:rPrChange") : "";
+    for (const tag of RUN_LOOK) {
+      const v = lookOf(rPr, tag);
+      if (v) on.set(`${tag}=${v}`, (on.get(`${tag}=${v}`) ?? "") + norm(s.text));
+    }
+  }
+  const keys = [...on.keys()].sort();
+  return { text: keys.map((k) => `${k}:${on.get(k)}`).join("\u0001"), kinds: keys.join("\u0001") };
+}
+/** 段落的对齐、底纹与边框。缩进、间距不比：Word 存盘会把它们在“字符”与“磅”之间换算。 */
+function paraLook(px: string): string {
+  const m = /<w:pPr>([\s\S]*?)<\/w:pPr>/.exec(px);
+  const pr = m ? bare(m[1]!, "w:pPrChange").replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, "") : "";
+  const jc = lookOf(pr, "w:jc");
+  return [jc === "left" || jc === "start" ? "" : jc, lookOf(pr, "w:shd"), /<w:pBdr>/.test(pr) ? "框" : ""].join("|");
 }
 
-/** 文字没变、强调格式变了、又没有格式修订标记的段数。 */
+/** 格式变了、又没有格式修订标记的段数：文字没变的比格式落在哪些字上，文字也改了的比用了哪些格式。 */
 function quietFormats(base: Buffer, incoming: Buffer, toBase: readonly (number | null)[], A: DocProjection, N: DocProjection): number {
   const body = (d: Buffer): string => readZipEntries(d).get("word/document.xml")?.toString("utf8") ?? "";
   const [ax, bx] = [body(base), body(incoming)];
@@ -243,8 +284,12 @@ function quietFormats(base: Buffer, incoming: Buffer, toBase: readonly (number |
   if (a.length !== A.blocks.length || b.length !== N.blocks.length) return 0;
   return b.filter((p, n) => {
     const k = toBase[n];
-    if (k === null || k === undefined || norm(A.blocks[k]!.text) !== norm(N.blocks[n]!.text)) return false;
-    return !/<w:rPrChange\b/.test(bx.slice(p.xmlStart, p.xmlEnd)) && emphasis(a[k]!) !== emphasis(p);
+    if (k === null || k === undefined) return false;
+    const [was, now] = [ax.slice(a[k]!.xmlStart, a[k]!.xmlEnd), bx.slice(p.xmlStart, p.xmlEnd)];
+    const same = norm(A.blocks[k]!.text) === norm(N.blocks[n]!.text);
+    const [x, y] = [runLooks(a[k]!), runLooks(p)];
+    const runs = !/<w:rPrChange\b/.test(now) && (same ? x.text !== y.text : x.kinds !== y.kinds);
+    return runs || (!/<w:pPrChange\b/.test(now) && paraLook(was) !== paraLook(now));
   }).length;
 }
 
@@ -424,17 +469,10 @@ function prepare(i: MergeInput): Prepared {
   if (lostFormats > 0) add({ kind: "format_lost", block: null, where: `格式调整 ${lostFormats} 处`, before: "", after: "稿子在导出之后又改过，格式调整没有带过来，需要的请在 Word 里重新设", todo: true });
 
   // 批注
-  const old = new Map<string, number>();
-  for (const c of baseProj.comments) old.set(commentKey(c), (old.get(commentKey(c)) ?? 0) + 1);
-  const newComments: ImportedComment[] = N.comments.flatMap((c) => {
-    const k = commentKey(c);
-    const n = old.get(k) ?? 0;
-    if (n > 0) {
-      old.set(k, n - 1);
-      return [];
-    }
+  const had = sameComments(baseProj.comments, N.comments);
+  const newComments: ImportedComment[] = N.comments.filter((c) => !had.has(c.id)).map((c) => {
     // 附在修改上的理由跟着那处修改走，也作为批注列出来
-    return [{ author: c.author, date: c.date, text: c.text, quote: c.quote, block: c.block === null ? null : place(c.block), resolved: c.resolved }];
+    return { author: c.author, date: c.date, text: c.text, quote: c.quote, block: c.block === null ? null : place(c.block), resolved: c.resolved };
   });
 
   // 逐段归类
@@ -696,7 +734,14 @@ export function addComments(docx: Buffer, list: readonly { author: string; date:
  */
 export function resolveComments(docx: Buffer, keys: ReadonlySet<string>): Buffer {
   if (keys.size === 0) return docx;
-  const ids = new Set(projectDocx(docx).comments.filter((c) => !c.resolved && keys.has(commentKey(c))).map((c) => c.id));
+  const open = projectDocx(docx).comments.filter((c) => !c.resolved);
+  const loose = (k: string): string => k.split(".")[0]!;
+  const ids = new Set(open.filter((c) => keys.has(commentKey(c))).map((c) => c.id));
+  // 那句话后来改过、套住的文字对不上的：同一个人同一分钟写的同样的字只剩一条时认它，有几条就分不清是哪一条，都不标
+  for (const key of keys) {
+    const same = open.filter((c) => loose(commentKey(c)) === loose(key));
+    if (same.length === 1) ids.add(same[0]!.id);
+  }
   if (ids.size === 0) return docx;
   const files = readZipEntries(docx);
   const paraIds: string[] = [];

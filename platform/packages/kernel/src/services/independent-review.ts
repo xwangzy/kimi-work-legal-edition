@@ -138,6 +138,8 @@ export interface ReviewFinding {
   level?: ReviewLevel;
   /** 内核金额勾稽查出的意见（D-229）带这个标识：修改后内核重跑同一项核对，标识还在就是没落实。模型提的意见没有。 */
   machine_key?: string;
+  /** 查漏提示的标识：只用来认出“这一条已经提过”，不据此判断落没落实。 */
+  hint_key?: string;
 }
 
 /** 意见的级别：有 level 用 level，没有的（旧检查点）按 must 落到“必须改”或“建议改”。纯函数。 */
@@ -1060,7 +1062,7 @@ export function introducedConflictSection(lines: readonly string[]): string {
 }
 
 /** 给律师看的复核意见（Markdown，代号形态；下载时还原真名）。 */
-export function reviewNote(title: string, findings: readonly ReviewFinding[], reviewText: string, handedBack: boolean | "suggestions_only" = findings.length > 0, followUpRound = 0): string {
+export function reviewNote(title: string, findings: readonly ReviewFinding[], reviewText: string, handedBack: boolean | "suggestions_only" = findings.length > 0, followUpRound = 0, dropped: readonly string[] = []): string {
   // 只有真的交回修改时才写“已交回逐条处理”（V16 第 41 批真实回归：意见没认出来、修改轮被跳过，抬头仍写“已交回”）
   // 只有建议、没有必须改（D-223）：不自动修改，写明由律师决定是否采纳
   const after =
@@ -1076,7 +1078,7 @@ export function reviewNote(title: string, findings: readonly ReviewFinding[], re
   const head = `# 独立复核意见：${title}\n\n${round}复核方式：由系统另起一次模型调用，不带起草过程的上下文，只看委托原话、事项材料与交付件；${after}复核意见同样是 AI 草稿，须律师判断。\n\n`;
   if (findings.length === 0) return `${head}${reviewText.trim() || "未发现实质问题。"}\n`;
   const rows = findings.map((f) => `| ${f.no} | ${esc(f.where)} | ${esc(f.problem)} | ${esc(f.basis)} | ${esc(f.fix)} | ${REVIEW_LEVEL_LABEL[findingLevel(f)]} |`);
-  return `${head}| 序号 | 位置 | 问题 | 依据 | 改法 | 性质 |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n`;
+  return `${head}| 序号 | 位置 | 问题 | 依据 | 改法 | 性质 |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n${dropped.length > 0 ? `\n还有 ${dropped.length} 条这次放不下、没有交回修改，请律师看一下：\n\n${dropped.map((t) => `- ${t.replace(/\n/g, " ")}`).join("\n")}\n` : ""}`;
 }
 
 const esc = (s: string) => s.replace(/\|/g, "／").replace(/\n/g, " ");

@@ -1,9 +1,9 @@
 /** V55 真实复验 m13：质证意见三处连续三轮没被拦住的毛病，由程序查出并作为“必须改”交回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases } from "../src/services/cross-exam-check.ts";
+import { checkCrossExam, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
-import { checkDeliverable } from "../src/services/deliverable-check.ts";
+import { checkDeliverable, leftoverWording } from "../src/services/deliverable-check.ts";
 import { blocksOfSections, type AmountDoc } from "../src/services/amount-check.ts";
 
 const doc = (sections: { heading: string; paragraphs: string[] }[]): AmountDoc => ({ filename: "质证意见.docx", kind: "docx", ...blocksOfSections(sections) });
@@ -80,7 +80,7 @@ test("查漏提示写成复核意见时不带机器核对标识：回看由复�
   const hint = checkCrossExam([doc([V, { heading: "证据7《关于设备质量问题的函》", paragraphs: ["证明目的：不能证明设备不符合约定。"] }])]);
   const hard = checkWhoseClaim([{ filename: "民事答辩状.docx", kind: "docx", ...blocksOfSections([{ heading: "一", paragraphs: ["答辩人拒不处理的主张与事实不符。"] }]) }]);
   const f = docFindings([...hint, ...hard], 3);
-  assert.deepEqual(f.map((x) => [x.no, x.must, isMachineFinding(x), x.machine_key !== undefined]), [[3, true, false, false], [4, true, true, true]]);
+  assert.deepEqual(f.map((x) => [x.no, x.must, isMachineFinding(x), x.machine_key !== undefined, x.hint_key !== undefined]), [[3, true, true, true, false], [4, true, false, false, true]]);
 });
 
 test("第四轮 m13：真实性没表态、同组表态相反、替对方补证、对方摘录的聊天漏了回应", () => {
@@ -197,4 +197,95 @@ test("只讲谁举证的条文不提示“没引到”；其余的只请核、�
   assert.deepEqual(checkOutlineBasis([d], [{ claim: "加班费", law: "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）", article: 42, text: "劳动者主张加班费的，应当就加班事实的存在承担举证责任。" }]), []);
   const [i] = checkOutlineBasis([d], [{ claim: "上传代码", law: "中华人民共和国劳动法", article: 25, text: "劳动者有下列情形之一的，用人单位可以解除劳动合同" }]);
   assert.equal(i!.must, false);
+});
+
+// ─── 第六轮 m13 与复审
+const THEIRS6 = "证据6 微信聊天记录截图：2026-05-08 “老板说3号机还是不稳定”。2026-06-23 “链条厂家缺货，我在催”。\n证据7 质量问题的函及EMS签收记录";
+const k6 = (sections: { heading: string; paragraphs: string[] }[], extra: AmountDoc[] = []) => checkCrossExam([doc(sections), ...extra], [THEIRS6]).map((i) => i.key.split("|")[0]);
+const CHAT_OK = "真实性：对聊天内容真实性无异议。证明目的：2026年5月8日一句是转述，没有具体故障；2026年6月23日一句只说明配件在采购。";
+
+test("自己签过的文件、自己收没收到的函件写“不予确认”：报；说出了文件哪里有问题、分清形式与内容的不报", () => {
+  const g = (head: string, t: string) => k6([{ heading: head, paragraphs: [`真实性：${t}`] }]);
+  assert.ok(g("证据2《设备验收单》", "对原告提交件与我方留存件是否一致，现不予确认。").includes("xexam-unsure"));
+  assert.ok(g("证据7《关于质量问题的函》", "对函件的形式真实性与送达情况现不予确认。").includes("xexam-unsure"));
+  assert.ok(!g("证据2《设备验收单》", "页码不一致，真实性不予确认。").includes("xexam-unsure"));
+  assert.ok(!g("证据7《关于质量问题的函》", "对形式真实性无异议，对所载内容不予认可。").includes("xexam-unsure"));
+  assert.ok(!g("证据3《现场照片》", "拍摄时间无法确认，真实性不予认可。").includes("xexam-unsure"));
+});
+
+test("函件证据带签收记录：内部核对表没有提醒核实签收的报；写了的、没有内部表的不报", () => {
+  const g = [{ heading: "证据7《关于质量问题的函》及EMS签收记录", paragraphs: ["真实性：对形式真实性无异议。"] }];
+  const sheet = (t: string): AmountDoc => ({ filename: "质证意见表.xlsx", kind: "xlsx", rows: [{ where: "提交前核对 第 2 行", cells: ["1", t] }] });
+  assert.ok(k6(g, [sheet("核对验收单原件")]).includes("xexam-receipt"));
+  assert.ok(!k6(g, [sheet("向委托人核实该函是否签收、何时签收")]).includes("xexam-receipt"));
+  assert.ok(!k6(g).includes("xexam-receipt"));
+});
+
+test("向对方要自己签过的合同、自己写出没修好、把手上的材料范围说给法庭听：各报一条；对方与案外人的合同、对方的主张不报", () => {
+  const both = { heading: "证据1《设备买卖合同》", paragraphs: ["真实性：对双方签订的合同无异议。", "证明目的：请原告提交完整合同及全部附件。"] };
+  assert.ok(k6([both]).includes("xexam-ownpaper"));
+  assert.ok(!k6([{ heading: "证据5《委托加工合同》", paragraphs: ["真实性：对原告与案外人的合同，请原告提交完整合同。"] }]).includes("xexam-ownpaper"));
+  const w = (t: string) => k6([{ heading: "证据6《微信聊天记录》", paragraphs: [CHAT_OK, t] }]);
+  assert.ok(w("6月22日到场临时张紧，该次未彻底修复。").includes("xexam-ownfail"));
+  assert.ok(!w("原告主张故障未彻底修复，与签字记录不符。").includes("xexam-ownfail"));
+  assert.ok(!w("该组聊天不能证明故障未修复。").includes("xexam-ownfail"));
+  assert.ok(k6([{ heading: "证据1《验收单》", paragraphs: ["合法性：现有摘录未反映违法情形。", "关联性：现有摘录未显示关联。"] }]).includes("xexam-desk"));
+});
+
+test("对方摘录里的聊天漏了回应：标成“修改时删没了也要报”，标识带日期；写短日期也算回应", () => {
+  const at = (t: string) => checkCrossExam([doc([{ heading: "证据6《微信聊天记录》", paragraphs: [t] }])], [THEIRS6]).find((i) => i.key.startsWith("xexam-chat"));
+  const miss = at("证明目的：2026年6月23日一句只说明配件在采购。");
+  assert.equal(miss?.regress, true);
+  assert.match(miss!.key, /\|2026-05-08$/);
+  assert.equal(at(CHAT_OK), undefined);
+  assert.equal(at("证明目的：5月8日一句是转述；6月23日一句只说明配件在采购。"), undefined);
+});
+
+test("复审误报：共同被告、反诉里的不同称谓不要求统一；反诉答辩里对方的主张不当成我方的；列事实又逐笔说理的只提示", () => {
+  const at = (name: string, ...paragraphs: string[]): AmountDoc => ({ filename: name, kind: "docx", ...blocksOfSections([{ heading: "答辩意见", paragraphs }]) });
+  const own = Array.from({ length: 5 }, (_, n) => `答辩人按照合同约定的第${n + 1}项义务及时履行完毕，没有任何违约行为。`);
+  const two = ["被告一签收了货物并确认数量，有送货单为证，与其他人无关。", "被告一出具欠条载明的金额与送货单一致，其应自行承担责任。"];
+  assert.deepEqual(checkMixedNames([at("民事答辩状.docx", ...own, ...two)]), []);
+  assert.deepEqual(checkMixedNames([at("反诉答辩状.docx", ...own, ...two.map((t) => t.replace("被告一", "被告")))]), []);
+  assert.deepEqual(checkWhoseClaim([at("反诉答辩状.docx", "被告要求减少价款五万元的主张没有依据。")]), []);
+  const days = "2026年1月5日支付第一笔，2026年2月5日支付第二笔，2026年3月5日支付第三笔，2026年4月5日支付第四笔，各笔均附有银行回单，收款人为被答辩人，金额与合同一致，没有任何拖欠，";
+  assert.equal(checkTwiceTold([at("民事答辩状.docx", `${days}以上为付款经过。`, `${days}每一笔都在约定日期之前，不存在逾期。`)])[0]?.judge, true);
+});
+
+test("复审误报：合同没有附加条件不是“文本尚未提供”；主语写在前面的也认得出", () => {
+  const g = (t: string) => kinds(doc([{ heading: "证据1《补充协议》", paragraphs: [t] }]));
+  for (const ok of ["该合同没有附加任何付款前提条件。", "合同未附解除条件，原告无权单方解除。", "原告据以主张减价的依据，是其提交的摘录，该份技术附件的全文未提供。"]) assert.deepEqual(g(ok), [], ok);
+});
+
+test("对方的证据材料：写明是我方的不算；按文书里我方的身份排除；分不清的照旧留下", () => {
+  const f = (...n: string[]) => n.map((filename) => ({ filename }));
+  const d = doc([{ heading: "", paragraphs: ["质证人（被告）：某公司"] }, V]);
+  assert.deepEqual(theirsOnly(f("02-原告证据清单.docx", "我方证据摘录.docx", "被告证据目录.docx", "证据材料.docx"), [d]).map((x) => x.filename), ["02-原告证据清单.docx", "证据材料.docx"]);
+  assert.deepEqual(theirsOnly(f("原告证据清单.docx", "被告证据目录.docx"), [doc([{ heading: "", paragraphs: ["质证人（原告）：某公司"] }, V])]).map((x) => x.filename), ["被告证据目录.docx"]);
+});
+
+test("夹杂英文与重复：产品名只提示、小写英文仍算确定；只差一个对象的两项义务只提示并写明都留下", () => {
+  const w = (t: string) => leftoverWording("技术服务合同", [{ heading: "一、交付", paragraphs: [t] }], () => false);
+  assert.equal(w("乙方以Docker镜像交付全部程序。")[0]?.judge, true);
+  assert.equal(w("与各次故障对应的 evidence 如下所列。")[0]?.judge, undefined);
+  const two = w("接收方不得向任何第三方披露本协议项下的保密信息，接收方不得向任何关联方披露本协议项下的保密信息。");
+  assert.ok(two.length === 0 || (two[0]!.judge === true && /都留下/.test(two[0]!.fix)));
+});
+
+test("一次交回的意见有上限：复核人的必须改先留，系统判得出对错的其次，提示再次；放不下的列出来不静默丢", async () => {
+  const { mergeFindings, docFindings, FINDINGS_MAX } = await import("../src/executor/doc-reconcile.ts");
+  const f = (no: number, must: boolean, more: object = {}) => ({ no, where: `第${no}处`, problem: "p", basis: "b", fix: "x", must, ...more });
+  const reviewer = [f(1, true), f(2, false), f(3, true), f(4, false)];
+  const amount = Array.from({ length: 8 }, (_, i) => f(10 + i, true, { machine_key: `eq|${i}` }));
+  const issue = (key: string, judge: boolean) => ({ key, filename: "a.docx", where: "", text: "", problem: key, fix: "", must: true, ...(judge ? { judge: true } : {}) });
+  const doc8 = docFindings([...Array.from({ length: 8 }, (_, i) => issue(`hint${i}`, true)), issue("role|x", false)], 20);
+  assert.equal(doc8[0]!.machine_key, "role|x", "前后矛盾不能被八条提示挤掉");
+  const { findings, dropped } = mergeFindings(reviewer, amount, doc8);
+  assert.equal(findings.length, FINDINGS_MAX);
+  assert.ok([1, 3].every((no) => findings.some((x) => x.no === no)));
+  assert.ok(findings.some((x) => x.machine_key === "role|x"));
+  assert.equal(findings.length + dropped.length, 20);
+  assert.ok(dropped.every((x) => !x.machine_key && !reviewer.filter((r) => r.must).includes(x as never)));
+  const { reviewNote } = await import("../src/services/independent-review.ts");
+  assert.match(reviewNote("答辩状", findings, "", true, 0, dropped.map((x) => x.where)), /还有 5 条这次放不下/);
 });

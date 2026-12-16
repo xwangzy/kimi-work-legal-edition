@@ -64,7 +64,7 @@ function parseNumbering(xml: string): { abstracts: Map<string, Map<number, Level
 function parseStyleNumbering(xml: string | null): Map<string, { numId: string | null; ilvl: number | null; basedOn: string | null }> {
   const out = new Map<string, { numId: string | null; ilvl: number | null; basedOn: string | null }>();
   if (!xml) return out;
-  for (const m of xml.matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>([\s\S]*?)<\/w:style>/g)) {
+  for (const m of xml.matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>((?:(?!<w:style\b)[\s\S])*?)<\/w:style>/g)) {
     const numPr = /<w:numPr>([\s\S]*?)<\/w:numPr>/.exec(m[2]!)?.[1] ?? null;
     out.set(m[1]!, {
       numId: numPr ? attr(numPr, "numId") : null,

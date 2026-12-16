@@ -67,3 +67,13 @@ test("任务页：复核建议区块在结果之后、勾选后复用追问并�
   const css = readFileSync(new URL("../src/styles-run.css", import.meta.url), "utf8");
   assert.match(css, /\.review-sugg \{/);
 });
+
+test("补改过的任务以最后一次做成的回看为准：都落实了不再说没处理完；只剩修改时新出现的一处也要提示", () => {
+  const start = [ev("review.completed", { findings: 3, must: 1, items }), ev("review.fix_outcome", { status: "succeeded" }), ev("review.followup", { open: [2], unknown: [] })];
+  assert.equal(pendingReviewSuggestions([...start, ev("review.fix_outcome", { status: "timed_out", patch_up: true }), ev("review.followup", { open: [], unknown: [], patch_up: true })]), null);
+  const late = pendingReviewSuggestions([...start, ev("review.fix_outcome", { status: "succeeded", patch_up: true }), ev("review.followup", { open: [4], unknown: [], patch_up: true })]);
+  assert.deepEqual([late?.mode, late?.items.map((x) => x.no)], ["open", [4]]);
+  assert.match(late!.items[0]!.problem, /独立复核意见/);
+  const failed = pendingReviewSuggestions([...start, ev("review.followup", { failed: true, error: "x" })]);
+  assert.deepEqual(failed?.items.map((x) => x.no), [2], "最后一次回看没做成的，看上一次");
+});

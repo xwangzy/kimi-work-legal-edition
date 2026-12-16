@@ -22,7 +22,7 @@ const QUALITY = /减价|减少价款|质量不符|质量问题|不符合(?:合�
 const NOTICE = /(?:异议|催告|质量|减价|律师|工作)?(?:函|通知书?|投诉)/;
 const LATE = /距[^。；]{0,14}验收|验收[^。；]{0,14}(?:相隔|时隔|间隔)|迟延|延迟提出|逾期提出|怠于|(?:超过|已过|超出).{0,16}(?:检验|异议|质保|合理)|(?:近|约|逾|已|长达|相隔|间隔).{0,4}(?:[\d一二三四五六七八九十两]+)个?(?:月|日|天|年).{0,12}(?:才|方|始|后)|六百二十[一二]条/;
 const RESERVE = /保留[^。；]{0,24}权利|(?:应|须|待|以)[^。；]{0,10}(?:核对)?原件[^。；]{0,8}(?:核对|为准|后)|核对原件|(?:与|以)[^。；]{0,16}原件[^。；]{0,30}(?:核对|一致|印证|为准)|原件[^。；]{0,24}(?:一致|为准)/;
-const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附|上传|见到?)|(?:未见|没有见到?|未附|未取得)(?:到)?[^。；，]{0,4}完整(?:的)?(?:合同|协议)?(?:文本|全文)/;
+const NO_TEXT = /(?:合同|协议|技术附件|文本|全文)[^。；，]{0,12}(?:尚未|未曾?|没有)(?:向[^。；，]{1,8})?(?:提供|提交|附(?!加|带|随|[^。；，]{0,8}(?:条件|期限))|上传|见到?)|(?:未见|没有见到?|未附(?!加|带|[^。；，]{0,8}(?:条件|期限))|未取得)(?:到)?[^。；，]{0,4}完整(?:的)?(?:合同|协议)?(?:文本|全文)/;
 /** 我方自己量出来、低于约定的数值；法条里买受人的例外（出卖人知道或应当知道不符合约定）。 */
 const BELOW = /(?:低于|未达到?|没有达到|不足|少于)[^。；，]{0,8}约定/;
 const SELLER_KNEW = /出卖人[^。；]{0,10}知道或(?:者)?应当知道/;
@@ -40,6 +40,20 @@ const PAPER = /合同|协议|发票|凭证|回单|函|签收|通知书/;
 const FORM_STANCE = /形式(?:上的?)?(?:的)?真实|本身[^。；]{0,20}(?:无异议|不持异议|没有异议|予以认可|真实性)|(?:签章|印章|签字|签名|页码|编号|日期)[^。；]{0,16}(?:不一致|不符|缺失|存疑|无法辨认|不同)|复印件|(?:无异议|不持异议)/;
 /** 聊天里对我方不利的话：对方催修、拒付、抱怨，或我方承认没修好、缺货。 */
 const ADVERSE = /不稳定|没(?:有)?(?:修|弄|搞)?好|(?:修|弄|搞)好(?:了)?再|再付|又(?:坏|卡|停)|老(?:是|卡)|不行|缺货|没货|退(?:货|钱)|赔|耽误|停产/;
+/** 该表态的没有表态：自己签过、收到没收到自己知道的文件，对法庭说“现不予确认”。 */
+const UNSURE = /(?:不予|暂不|现不|不作|难以|无法)(?:作出?)?确认/;
+/** 文件本身确有说得出的疑点时，“不予确认”站得住。 */
+const DEFECT = /(?:签章|印章|签字|签名|页码|编号|日期|金额)[^。；]{0,16}(?:不一致|不符|缺失|无法辨认|涂改)|我方(?:从未|没有|未曾?)(?:签署|签订|出具|收到)/;
+/** 双方都签过的文件，自己手里应当有一份，却向对方或法院要。 */
+const ASK_OWN = /(?:请|要求|责令|申请)[^。；]{0,16}(?:原告|被告|对方|申请人|其)?[^。；]{0,6}(?:提交|提供|出示)[^。；]{0,8}(?:完整|全文|全部)[^。；]{0,8}(?:合同|协议)/;
+/** 我方自己写出“没修好”：对方材料里没有这句话时，是替对方作证。 */
+const OWN_FAIL = /(?:未|没有?|尚未)(?:能)?(?:彻底|完全|根本)?(?:修复|修好|解决|排除)/;
+/** 把这次交给助手看的材料范围，当成法庭上的话说。 */
+const DESK = /(?:现有|本次(?:收到|提供|附)(?:的)?)(?:证据)?(?:摘录|材料|清单)/g;
+/** 内部核对表里交代起草过程的话：律师要的是“哪一点、要做什么”，不是怎么写出来的。 */
+const DRAFTING = /正文(?:已|未|不再?|没有)(?:删除|写成|写入|将|把|采用)|未(?:全部)?写入正文|已通读|本轮(?:修改|起草)/;
+/** 提醒律师向委托人核实这份文件收没收到。 */
+const ASK_RECEIPT = /(?:核实|确认|询问|了解)[^。；\n]{0,40}(?:签收|收到|收悉|收件)|(?:签收|收到|收悉|收件)[^。；\n]{0,40}(?:核实|确认|询问)/;
 const SELF_LIMIT = /(?:仅|只)对[^。；\n]{0,40}负责|(?:仅|只)(?:反映|代表|适用于)[^。；\n]{0,40}(?:样品|送检|现场|当时|当日)[^。；\n]{0,10}/;
 
 const isoDate = (t: string): string[] => [...t.matchAll(/(\d{4})\s*(?:年|-|\/|\.)\s*(\d{1,2})\s*(?:月|-|\/|\.)\s*(\d{1,2})/g)].map((m) => `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}`);
@@ -97,7 +111,8 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         });
       }
 
-    const hint = (key: string, g: { where: string; head: string }, problem: string, fix: string): void => void out.push({ key: `${key}|${d.filename}|${name(g.head)}`, filename: d.filename, where: g.where, text: name(g.head), problem, fix, must: true, judge: true });
+    const hint = (key: string, g: { where: string; head: string }, problem: string, fix: string, more: { id?: string; regress?: boolean } = {}): void =>
+      void out.push({ key: `${key}|${d.filename}|${name(g.head)}${more.id ? `|${more.id}` : ""}`, filename: d.filename, where: g.where, text: name(g.head), problem, fix, must: true, judge: true, ...(more.regress ? { regress: true } : {}) });
     const noStance: typeof groups = [];
     for (const g of groups) {
       const truth = g.text.split("\n").find((t) => /^真实性/.test(t));
@@ -126,13 +141,14 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
         "每一组第一句就表态，分清文件本身与所载内容：文件本身没有具体疑点的（函件、合同、发票、付款凭证、报告），写“对形式真实性无异议，对所载内容不予认可”；来源、拍摄对象无法辨认，或签章、页码、日期对不上的，写“真实性不予认可”并写明疑点；我方也留存的写“无异议”。表态与律师在争点页的决定一致。",
       );
     const chat = groups.find((g) => /聊天|微信|短信/.test(g.head));
-    const unanswered = chat ? quotedChats(theirEvidence).filter((c) => !isoDate(chat.text).includes(c.date) && !c.quotes.some((q) => chat.text.includes(q.slice(0, 8)))) : [];
+    const unanswered = chat ? quotedChats(theirEvidence).filter((c) => !isoDate(chat.text).includes(c.date) && !new RegExp(`(?<!\\d)${Number(c.date.slice(5, 7))}月${Number(c.date.slice(8))}日`).test(chat.text) && !c.quotes.some((q) => chat.text.includes(q.slice(0, 8)))) : [];
     if (chat && unanswered.length > 0)
       hint(
         "xexam-chat",
         chat,
         `对方摘录里的这几条聊天，正文没有回应：${unanswered.slice(0, 4).map((c) => `${c.date}“${c.quotes[0]!.slice(0, 30)}”`).join("；")}。对方最想让法庭看到的就是这几句，跳过去等于默认。`,
         "逐条回应：这句话说的是哪一次、当时是什么原因、之后怎么处理的，它能证明什么、证明不了什么；同一天我方留存的完整记录里还有对我方不利的话（例如对方说修好再付款、我方说过低于约定的数值）的，正文不引，写进“提交前核对”请律师决定。",
+        { id: unanswered.map((c) => c.date).join("、"), regress: true },
       );
 
     const theirs = theirEvidence.join("\n");
@@ -191,6 +207,51 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
           "从正文删去，写进“提交前核对”，注明日期与原话，提醒律师：提交完整聊天记录时会同时带出这几句。对方摘录里有的那几句照常正面回应。",
         );
     }
+    // ─── 第六轮 m13：该认的没认、向对方要自己的合同、替对方说“没修好”
+    const inner = docs.filter((x) => x !== d && /质证|核对|清单|待办/.test(x.filename)).flatMap((x) => [...(x.paragraphs ?? []).map((p) => p.text), ...(x.rows ?? []).map((r) => r.cells.join("；"))]);
+    for (const g of groups) {
+      const truth = g.text.split("\n").find((t) => /^真实性/.test(t)) ?? "";
+      if (/检测|鉴定|评估|照片|视频|录音/.test(g.head) || !(PAPER.test(g.head) || /验收|确认单|签收单|送货单/.test(g.head))) continue;
+      if (UNSURE.test(truth) && !DEFECT.test(truth))
+        hint(
+          "xexam-unsure",
+          g,
+          `“${name(g.head)}”的真实性写“${UNSURE.exec(truth)![0]}”，没有说出文件哪里有问题。自己签过字的文件、自己收没收到的函件，是我方自己知道的事；对法庭说不确认，经询问仍不说清的，可能被当作承认，对方拿出原件或签收记录就能当庭反驳。`,
+          "我方签过、留存过的（合同、验收单、确认单），写“真实性无异议”；对方发来的函件与签收记录，写“对形式真实性无异议，对所载的质量问题、减价依据等内容不予认可”。材料看不出我方收没收到的，正文不写没收到，也不写不确认，在“提交前核对”加一条“向委托人核实是否签收、何时签收”。开头已保留核对原件的，这里不重复。",
+        );
+      if (/函|通知书?/.test(g.head) && /签收|邮寄|快递|EMS|送达/i.test(g.head + g.text) && inner.length > 0 && !inner.some((t) => ASK_RECEIPT.test(t)))
+        hint("xexam-receipt", g, `对方用“${name(g.head)}”证明已经送达我方，“提交前核对”里没有提醒律师向委托人核实收没收到。`, "在《质证意见表》“提交前核对”加一条：向委托人核实这份函件是否签收、谁签收、哪天签收，有没有回复过；附上对方材料载明的寄送或签收日期。");
+    }
+    const ask = groups.flatMap((g) => g.text.split(/(?<=[。；])/).map((t) => ({ g, t }))).find(({ g, t }) => /合同|协议/.test(g.head) && ASK_OWN.test(t) && /(?:双方|我方)[^。；]{0,12}(?:签订|签署|合同)/.test(g.text));
+    if (ask)
+      hint(
+        "xexam-ownpaper",
+        ask.g,
+        `“${ask.t.trim().slice(0, 60)}”：我方就是这份合同的签约方，手里应当有一份，向对方或法院要，等于告诉法庭我方没有准备。`,
+        "正文删去这一句，要用到的约定写“以双方合同约定为准”；在“待办”里写“向委托人调取我方留存的合同及全部附件”，写明要查哪几条（检验期间、质量保证、违约责任）。对方与案外人之间的合同仍可以请法院责令提交。",
+      );
+    const fail = theirs
+      ? groups.flatMap((g) => g.text.split(/(?<=[。；])/).map((t) => ({ g, t }))).find(({ t }) => {
+          const m = OWN_FAIL.exec(t);
+          return m !== null && !theirs.includes(m[0]) && !/(?:原告|被告|对方|申请人|起诉状|该函|函件|报告)[^。；]{0,24}(?:主张|认为|称|所称|载|提出|证明)|(?:不能|无法|不足以)[^。；]{0,10}(?:证明|说明|认定)/.test(t.slice(0, m.index));
+        })
+      : undefined;
+    if (fail)
+      hint(
+        "xexam-ownfail",
+        fail.g,
+        `“${fail.t.trim().slice(0, 60)}”是我方自己写出来的“没修好”，对方的材料里没有这句话，又正是对方想要的结论。`,
+        "正文改成客观经过：哪天到场、做了什么、当场提出下一步怎么处理、哪天完成、完成后的实测值与对方签字人；“没修好”这句移到“提交前核对”，注明出自我方哪份记录，提醒律师提交这份记录时会同时带出来。",
+      );
+    const desk = all.match(DESK)?.length ?? 0;
+    if (desk >= 2)
+      out.push({ key: `xexam-desk|${d.filename}`, filename: d.filename, where: groups[0]!.where, text: all.match(DESK)![0], problem: `正文有 ${desk} 处写“${all.match(DESK)![0]}”。这是在说交给我们看的材料有多少，法庭看不懂，也显得没有看过对方的证据。`, fix: "改成从对方证据说起：没有疑点的直接写“合法性无异议”；确实是对方没有提交的，写“原告（被告）仅提交摘录，未提交……”。", must: false });
+    for (const x of docs) {
+      if (x.kind !== "xlsx" || !/质证/.test(x.filename)) continue;
+      const row = (x.rows ?? []).find((r) => r.cells.some((c) => DRAFTING.test(String(c ?? ""))));
+      const cell = String(row?.cells.find((c) => DRAFTING.test(String(c ?? ""))) ?? "");
+      if (cell) out.push({ key: `xexam-drafting|${x.filename}`, filename: x.filename, where: row!.where, text: cell.slice(0, 80), problem: `内部核对表写了起草过程的话（“${DRAFTING.exec(cell)![0]}”），律师看不出要做什么。`, fix: "改成要律师核对或决定的事：哪一句原话、出自哪份材料哪一天、对我方有什么影响、建议怎么处理。", must: false });
+    }
     const limit = theirs.split(/(?<=[。；\n])/).find((t) => SELF_LIMIT.test(t));
     const report = groups.find((g) => /检测|鉴定|评估|审计/.test(g.head));
     if (limit && report && !SELF_LIMIT.test(report.text))
@@ -217,7 +278,7 @@ export function checkCrossExam(docs: readonly AmountDoc[], theirEvidence: readon
     for (const p of ps) {
       const s = p.text.split(/(?<=[。；])/).find((x) => {
         const m = NO_TEXT.exec(x);
-        return m && !/保留/.test(x) && !THEIRS.test(x.slice(Math.max(0, m.index - 20), m.index + m[0].length));
+        return m && !/保留/.test(x) && !THEIRS.test(x.slice(0, m.index + m[0].length));
       });
       if (!s) continue;
       out.push({
@@ -269,7 +330,7 @@ export function checkLateNotice(docs: readonly AmountDoc[], theirClaims: readonl
   return out;
 }
 
-const SLIP = /^(?:答辩人|被告|被申请人)(?!关于|对|认为|主张|提出|所称|不认可)[^，。；、]{2,30}的主张(?:与事实不符|不能成立|没有依据)/;
+const SLIP = /^答辩人(?!关于|对|认为|主张|提出|所称|不认可)[^，。；、]{2,30}的主张(?:与事实不符|不能成立|没有依据)/;
 
 /** 答辩状里主语写错（V55 m07）：“答辩人拒不处理的主张与事实不符”读起来成了答辩人的主张。 */
 export function checkWhoseClaim(docs: readonly AmountDoc[]): CrossIssue[] {
@@ -467,6 +528,9 @@ export function checkMixedNames(docs: readonly AmountDoc[]): CrossIssue[] {
   const out: CrossIssue[] = [];
   for (const d of docs) {
     if (d.kind !== "docx" || !/答辩(?:状|书)/.test(d.filename)) continue;
+    const full = (d.paragraphs ?? []).map((p) => p.text).join("\n");
+    // 共同被告、多名原告，或同一案里还有反诉：两种叫法指的可能是两个人，统一会把别人的行为写成我方的
+    if (/反诉/.test(d.filename + full) || /(?:原告|被告|(?:被)?申请人|第三人)\s*(?:[一二三四五六七八九]|\d|甲|乙|丙)|共同(?:原告|被告)|其他被告|另一被告/.test(full)) continue;
     const ps = (d.paragraphs ?? []).map((p) => ({ where: p.where, text: ownWords(p.text) })).filter((p) => p.text.length >= 20);
     for (const [name, other] of NAME_PAIRS) {
       const own = new RegExp(name === "答辩人" ? "(?<!被)答辩人" : name);
@@ -480,8 +544,9 @@ export function checkMixedNames(docs: readonly AmountDoc[]): CrossIssue[] {
         where: b.map((p) => p.where).slice(0, 6).join("、"),
         text: b[0]!.text.trim().slice(0, 80),
         problem: `同一方在这份文书里有两种叫法：多数段落写“${name}”，这几段写“${word}”。`,
-        fix: `统一写“${name}”；首部的身份说明、引用对方文书的原话不用改。`,
+        fix: `先看这几段说的是不是“${name}”本人：是的，统一写“${name}”；说的是另一方、另一名当事人的，不改。首部的身份说明、引用对方文书的原话不用改。`,
         must: true,
+        judge: true,
       });
     }
   }
@@ -512,11 +577,23 @@ export function checkTwiceTold(docs: readonly AmountDoc[]): CrossIssue[] {
       where: `${best.a.where}、${best.b.where}`,
       text: best.b.text.trim().slice(0, 80),
       problem: `这两段把同一串时间各讲了一遍（${best.same.slice(0, 5).join("、")}）。`,
-      fix: "整理到最用得上的那一段讲一次，另一段只写结论，并指明“理由见前述第×部分”；两段里各自独有的内容都留下。",
+      fix: "整理到最用得上的那一段讲一次，另一段只写结论，并指明“理由见前述第×部分”；两段里各自独有的内容都留下。一段列事实、另一段逐笔说理，确实要用到每个日期的，可以不改。",
       must: true,
+      judge: true,
     });
   }
   return out;
+}
+
+/**
+ * 哪几份证据材料是对方的：文件名写明是我方的不算；写了当事人身份的，按文书里我方的身份判断。分不清归属时只留没有写明身份的。
+ * 认错了后果很重——把我方自己的聊天当成对方摘录，会引导助手在质证意见里主动回应、写出对我方不利的话。
+ */
+export function theirsOnly<T extends { filename: string }>(files: readonly T[], docs: readonly AmountDoc[]): T[] {
+  const text = docs.filter((d) => d.kind === "docx").map((d) => `${d.filename}\n${(d.paragraphs ?? []).slice(0, 12).map((p) => p.text).join("\n")}`).join("\n");
+  const role = /质证人[（(](?:一审|本诉)?(原告|被告|申请人|被申请人|上诉人|被上诉人)/.exec(text)?.[1] ?? (/仲裁答辩/.test(text) ? "被申请人" : /答辩(?:状|书)/.test(text) && !/反诉/.test(text) ? "被告" : null);
+  const mine = role === null ? null : new RegExp(role.startsWith("被") ? role : `(?<!被)${role}`);
+  return files.filter((f) => !/我方|本方|己方|委托人|客户|答辩人/.test(f.filename.replace(/被答辩人/g, "")) && !(mine !== null && mine.test(f.filename)));
 }
 
 export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): CrossIssue[] {
@@ -527,13 +604,13 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
   });
   // 对方的证据清单与摘录：只在出了质证意见、答辩状、代理词时才读
   const theirEvidence = docs.some((d) => /质证意见/.test(d.filename) || PLEADING.test(d.filename))
-    ? deps.db
-        .all<{ content: string }>(
-          `SELECT pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
+    ? theirsOnly(deps.db
+        .all<{ filename: string; content: string }>(
+          `SELECT d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
             WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND d.filename LIKE '%证据%'
               AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
           [matterId],
-        )
+        ), docs)
         .map((r) => r.content)
     : [];
   const notices = docs.some((d) => /仲裁答辩/.test(d.filename))

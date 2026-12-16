@@ -4174,13 +4174,13 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
     "runs.list_recent": (p, id) => {
       // 全局搜索（Z3 §8.2 #31）一次取至多 100 条
       const limit = Math.max(1, Math.min(100, Number(p?.limit ?? 5) || 5));
-      const rows = db.all<{ run_id: string; matter_id: string; matter_title: string; scenario: string; status: string; updated_at: string; input_snapshot: string | null }>(
-        `SELECT r.run_id, r.matter_id, m.title AS matter_title, r.scenario, r.status, r.updated_at, r.input_snapshot
+      const rows = db.all<{ run_id: string; matter_id: string; matter_title: string; scenario: string; status: string; updated_at: string; input_snapshot: string | null; local: number }>(
+        `SELECT r.run_id, r.matter_id, m.title AS matter_title, r.scenario, r.status, r.updated_at, r.input_snapshot, CASE WHEN ${localRunSql("r")} THEN 1 ELSE 0 END AS local
            FROM runs r JOIN matters m ON m.matter_id = r.matter_id
            JOIN open_matter_members mm ON mm.matter_id = r.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
           WHERE r.tenant_id = ? AND m.lifecycle <> 'purged'
           ORDER BY r.updated_at DESC LIMIT ?`,
-        [id.userId, id.tenantId, limit],
+        [keyctx.device.deviceId, id.userId, id.tenantId, limit],
       );
       const waiting = db.all<{ run_id: string; matter_id: string }>(
         `SELECT r.run_id, r.matter_id FROM runs r JOIN open_matter_members mm ON mm.matter_id = r.matter_id AND mm.user_id = ? AND mm.removed_at IS NULL
@@ -4194,6 +4194,8 @@ export function createApi(deps: ApiDeps): Record<string, Handler> {
           matter_title: r.matter_title,
           scenario: r.scenario,
           status: r.status,
+          // 在这台电脑上跑的（同事电脑同步过来的为 false）
+          local: r.local === 1,
           updated_at: r.updated_at,
           goal: String(parseJson<any>(r.input_snapshot, {})?.goal ?? "").replace(/\s+/g, " ").slice(0, 24),
           // 任务名（第 26 批）：场景卡名；自由描述的任务没有，界面用 goal

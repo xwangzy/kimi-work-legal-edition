@@ -78,7 +78,7 @@ function styleTable(xml: string | null): { defaults: Fmt; styles: Map<string, Fm
   if (xml) {
     const dd = /<w:docDefaults>([\s\S]*?)<\/w:docDefaults>/.exec(xml)?.[1] ?? "";
     defaults = { ...pFmt(/<w:pPrDefault>([\s\S]*?)<\/w:pPrDefault>/.exec(dd)?.[1] ?? ""), ...rFmt(/<w:rPrDefault>([\s\S]*?)<\/w:rPrDefault>/.exec(dd)?.[1] ?? "") };
-    for (const m of xml.matchAll(/<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/g)) {
+    for (const m of xml.matchAll(/<w:style\b([^>]*)>((?:(?!<w:style\b)[\s\S])*?)<\/w:style>/g)) {
       if (!/w:type="paragraph"/.test(m[1]!)) continue;
       const id = /w:styleId="([^"]*)"/.exec(m[1]!)?.[1];
       if (!id) continue;

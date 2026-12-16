@@ -85,7 +85,7 @@ const INTERNAL_PATTERNS: { re: RegExp; fix: string; status?: true }[] = [
   // V55 第三轮（m25 连续两轮）：复算表用语进了答辩书——“除以12复现”“可以按……复现”“其算术本身一致”
   { re: /(?:除以|乘以|[×÷]|可以?按|可用)[^。；\n]{0,80}?复现|算术本身一致/g, fix: "改用律师的说法：“该数额系以……合计除以十二得出”，不写“复现”“算术本身一致”" },
   // V55 第四轮（m25）：起草思路写进了答辩书——“答辩亦不以此另作抗辩”“答辩按剔除加班费的口径作备位计算”“算术与工资台账一致”
-  { re: /(?:答辩|本(?:答辩|文|代理意见)|正文)(?:亦|也|均|仍)?(?:不以此|按[^。；，]{2,24}口径)[^。；]{0,12}(?:抗辩|计算|处理)|作备位计算|备位(?:复核|计算|口径|赔偿金|金额)|(?:按|采用|以)?公司口径|算术(?:上)?(?:与|同)[^。；]{2,12}一致/g, fix: "删去讲“答辩怎么写”的话，直接写给仲裁庭或法庭的意见：“即使……，也应按……计算，为……元”；不以某点抗辩的，不写出来" },
+  { re: /(?:答辩|本(?:答辩|文|代理意见)|正文)(?:亦|也|均|仍)?(?:不以此|按[^。；，]{2,24}口径)[^。；]{0,12}(?:抗辩|计算|处理)|作备位计算|备位(?:复核|计算|口径|赔偿金|金额)|(?<![母子分总集团市])(?:按|采用|以)公司口径|算术(?:上)?(?:与|同)[^。；]{2,12}一致/g, fix: "删去讲“答辩怎么写”的话，直接写给仲裁庭或法庭的意见：“即使……，也应按……计算，为……元”；不以某点抗辩的，不写出来" },
   { re: /演示数据|演示库|演示法规|SKILL\.md|rubric|quality=ok/gi, fix: "删去系统内部用语" },
   // 第 76 批 L 回归（审合同三卡的意见书都有）：方法里的内部叫法“本所覆盖层”、材料的“文本快照”进了给客户法务看的意见书
   // 第三轮评分（L-cr3、L-cr6）：方法改写前的说法也有“无适用的特别覆盖规则”“本次未适用本所覆盖规则”
@@ -595,7 +595,7 @@ const NOTE_TO_LAWYER_RES: RegExp[] = [
 const SELF_DECLARE_RE = /(?:真实|实际)形成的[^。；，]{0,12}(?:材料|记录|文件|证据|凭证)|(?:不会?|并非|不予|绝不|没有)倒签|真实既存的|按(?:照)?(?:真实|实际)(?:办理|签署)?(?:的)?日期[^。；，]{0,4}?(?:补正|落实|补办|补签|出具|形成|通知)/;
 
 /** 证据目录随文书递交：单元格里给律师的待办（V55 真实复验起诉状：“补充银行流水、发票及认证抵扣资料”“核对来函原件是否另附……”）。整张表只报一条，列出前几处。 */
-const CATALOG_TODO_RE = /(?:^|[；;。，,]\s*)(?:[^；;。，,]{0,16}待(?:核|补|查)[^；;。]{0,6}|(?:补充|补齐|核对|核实|调取|催要|保留|联系|落实|另行)[^；;。]{2,40})/g;
+const CATALOG_TODO_RE = /(?:^|[；;。，,]\s*)(?:[^；;。，,]{0,16}待(?:核|补|查)[^；;。]{0,6}|(?:补充(?!协议|合同|约定|条款|说明|鉴定|意见|证据)|补齐|核对(?!单|函|表|记录)|核实|调取|催要|保留(?!条款|所有权)|联系(?!单|函|人|方式)|落实|另行(?!约定|签订|签署|支付|通知))[^；;。]{2,40})/g;
 function catalogIssues(title: string, paras: readonly Para[]): DeliverableIssue[] {
   if (!/证据(?:目录|清单)/.test(title) || /核对|内部|底稿|分析/.test(title)) return [];
   const hits: { where: string; text: string }[] = [];
@@ -913,14 +913,14 @@ export function tableSumIssues(sections: readonly DeliverableSection[]): Deliver
 /**
  * 修改轮之后由系统再核一遍的文字毛病（V55 m07：补写的一句里夹着“evidence”，同一段同一句话说了两遍，交付前检查当时报不到、之后也没人再看）：
  * 夹杂的英文单词、改写后没删干净的重复。材料里本来就有的英文（产品名、账号名）不算。
- * 带数字的重复（分批计息、同一张验收单的几项数据）可能是并列写法，只作提示，由复核人看。
+ * 重复一律只作提示、由复核人看：义务条款、决议条款只差一个主体或对象，本来就长得像，当成确定错误去删会丢掉一项义务。首字母大写的英文多半是产品、标准的名称，也只作提示。
  */
 export function leftoverWording(title: string, sections: readonly DeliverableSection[], inSources: (word: string) => boolean): { where: string; text: string; problem: string; fix: string; judge?: boolean }[] {
   return checkDeliverable(title, sections)
     .issues.filter((i) => i.kind === "repeat" || i.kind === "foreign_word")
     .flatMap((i) => {
-      if (i.kind === "repeat") return [{ where: i.where, text: i.text, problem: `“${i.text}”与前面一句说的是同一件事，改写后原句没有删干净`, fix: i.fix, ...(/\d/.test(i.text) ? { judge: true } : {}) }];
+      if (i.kind === "repeat") return [{ where: i.where, text: i.text, problem: `“${i.text}”与前面一句说的是同一件事，改写后原句没有删干净`, fix: `${i.fix}。两句只差主体、对象或事项的（“不得向第三方披露”与“不得向关联方披露”），是两件事，都留下`, judge: true }];
       const word = /“([A-Za-z]+)”/.exec(i.fix)?.[1] ?? "";
-      return word && !inSources(word) ? [{ where: i.where, text: i.text, problem: `正文里夹着英文“${word}”（“${i.text}”）`, fix: "改成对应的中文；确是专有名称的，写明是什么的名称" }] : [];
+      return word && !inSources(word) ? [{ where: i.where, text: i.text, problem: `正文里夹着英文“${word}”（“${i.text}”）`, fix: "改成对应的中文；确是专有名称的，写明是什么的名称", ...(/[A-Z]/.test(word) ? { judge: true } : {}) }] : [];
     });
 }

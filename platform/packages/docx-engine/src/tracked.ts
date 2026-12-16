@@ -163,7 +163,7 @@ const SECTION_TEXT = /^(?:[一二三四五六七八九十]{1,3}、|第[一二三
 function styleKinds(stylesXml: string | null): Map<string, BlockKind> {
   const out = new Map<string, BlockKind>();
   if (!stylesXml) return out;
-  for (const m of stylesXml.matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>([\s\S]*?)<\/w:style>/g)) {
+  for (const m of stylesXml.matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>((?:(?!<w:style\b)[\s\S])*?)<\/w:style>/g)) {
     const name = (/<w:name w:val="([^"]+)"/.exec(m[2]!)?.[1] ?? "").toLowerCase();
     const k: BlockKind | null = name === "title" ? "title" : name === "heading 1" ? "h1" : name === "heading 2" ? "h2" : name === "heading 3" ? "h3" : null;
     if (k) out.set(m[1]!, k);

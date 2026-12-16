@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { applyImport, commentKey, deleteBlock, docSimilarity, editBlockText, escapeXml, insertBlocksAfter, mapParagraphs, markInternal, mergeText, paragraphCells, planImport, projectDocx, readZipEntries, resolveComments, resolveWhere, stripInternalMark, writeZip, INTERNAL_MARK, type ConflictChoice } from "../src/index.ts";
+import { addComments, applyImport, commentKey, deleteBlock, docSimilarity, editBlockText, escapeXml, insertBlocksAfter, mapParagraphs, markInternal, mergeText, paragraphCells, planImport, projectDocx, readZipEntries, resolveComments, resolveWhere, stripInternalMark, writeZip, INTERNAL_MARK, type ConflictChoice } from "../src/index.ts";
 
 const ROOT = join(import.meta.dirname, "../../../eval/materials");
 const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : n.endsWith(".docx") ? [join(d, n)] : []));
@@ -196,4 +196,42 @@ test("没开修订时改的格式：导出后没再改过的随文件保留；�
   assert.ok(kindsOf(cur, false).includes("format_lost"));
   assert.ok(!kindsOf(cur, false, base).includes("format_lost"), "没有改过格式的不提示");
   assert.match(readZipEntries(applyImport({ base, incoming: bold, current: base, same: true, author: LI }, new Map()).docx).get("word/document.xml")!.toString("utf8"), /<w:i\/>/);
+});
+
+test("格式改动不漏：颜色、字号、双删除线、底纹、对齐，以及同一段又改字又加删除线的，带不过来都要列", () => {
+  const base = DOCS[0]!.bytes;
+  const at = plain(base);
+  const edit = (f: (px: string) => string, g?: (t: string) => string) =>
+    raw(base, (xml, ps) => {
+      const p = ps[at[3]!]!;
+      const px = f(xml.slice(p.xmlStart, p.xmlEnd));
+      return xml.slice(0, p.xmlStart) + (g ? g(px) : px) + xml.slice(p.xmlEnd);
+    });
+  const run = (inner: string) => (px: string) => px.replace(/<w:r(\s[^>]*)?>(?:<w:rPr>)?/g, (m) => (m.endsWith("<w:rPr>") ? `${m}${inner}` : `${m}<w:rPr>${inner}</w:rPr>`));
+  const cur = editBlockText(base, at[6]!, `${projectDocx(base).blocks[at[6]!]!.text}我后来补的。`, { author: "我" });
+  const lost = (incoming: Buffer) => planImport({ base, incoming, current: cur, same: false, author: LI }).look.find((l) => l.kind === "format_lost")?.where;
+  for (const inner of ['<w:color w:val="FF0000"/>', '<w:dstrike/>', '<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>', '<w:em w:val="dot"/>']) assert.equal(lost(edit(run(inner))), "格式调整 1 处", inner);
+  assert.equal(lost(edit((px) => px.replace(/<w:pPr>/, '<w:pPr><w:shd w:val="clear" w:fill="FFFF00"/>'))), "格式调整 1 处");
+  assert.equal(lost(edit(run("<w:strike/>"), (px) => px.replace(/(<w:t[^>]*>[^<]{2})[^<]{2}/, "$1悄改"))), "格式调整 1 处", "同一段又改了字");
+  assert.equal(lost(edit(run('<w:lang w:eastAsia="zh-CN"/><w:color w:val="auto"/><w:b w:val="0"/>'.replace('<w:b w:val="0"/>', "")))), undefined, "Word 自己补写的不算");
+});
+
+test("同一个人写了几条一样的批注：新写的认得出是新的，处理一条只标一条", () => {
+  const base = DOCS[0]!.bytes;
+  const at = plain(base);
+  const put = (d: Buffer, k: number, date: string) => addComments(d, [{ author: "王律师", date, text: "请核对", quote: "", key: { base: projectDocx(d).blocks[k]!.base, nth: 0 } }]);
+  const withOne = put(base, at[4]!, "2026-12-01T03:28:10Z");
+  const plan = (incoming: Buffer) => planImport({ base: withOne, incoming, current: withOne, same: true, author: LI }).comments.map((c) => c.block);
+  const trim = (d: Buffer) => {
+    const files = readZipEntries(d);
+    files.set("word/comments.xml", Buffer.from(files.get("word/comments.xml")!.toString("utf8").replace(/(w:date="[^"]{16}):\d\d(?:\.\d+)?Z"/g, '$1:00Z"'), "utf8"));
+    return writeZip([...files.entries()].map(([name, data]) => ({ name, data })));
+  };
+  assert.deepEqual(plan(trim(withOne)), [], "Word 把时间截到分钟，原来的不当成新的");
+  assert.deepEqual(plan(put(base, at[7]!, "2026-12-02T09:00:00Z")), [at[7]!], "删了旧的、在别处写一条同样的字：算新的");
+  assert.deepEqual(plan(trim(put(withOne, at[1]!, "2026-12-02T09:00:00Z"))), [at[1]!], "新写的排在前面也不和原有的对调");
+  const three = put(put(withOne, at[1]!, "2026-12-02T09:00:00Z"), at[7]!, "2026-12-02T09:00:30Z");
+  const c = projectDocx(three).comments;
+  const done = projectDocx(resolveComments(three, new Set([commentKey(c.find((x) => x.block === at[1]!)!)]))).comments.filter((x) => x.resolved);
+  assert.deepEqual(done.map((x) => x.block), [at[1]!]);
 });

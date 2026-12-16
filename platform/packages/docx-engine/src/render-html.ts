@@ -143,7 +143,7 @@ function paraStyles(xml: string | undefined): { byId: Map<string, ParaFmt>; base
   let defaultId: string | undefined;
   if (xml) {
     defaults = paraFmt(/<w:pPrDefault>([\s\S]*?)<\/w:pPrDefault>/.exec(xml)?.[1] ?? "");
-    for (const m of xml.matchAll(/<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/g)) {
+    for (const m of xml.matchAll(/<w:style\b([^>]*)>((?:(?!<w:style\b)[\s\S])*?)<\/w:style>/g)) {
       if (!/w:type="paragraph"/.test(m[1]!)) continue;
       const id = /w:styleId="([^"]*)"/.exec(m[1]!)?.[1];
       if (!id) continue;

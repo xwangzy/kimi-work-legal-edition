@@ -12,7 +12,7 @@ interface PStyle {
   name: string;
 }
 
-const STYLE = /<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/g;
+const STYLE = /<w:style\b([^>]*)>((?:(?!<w:style\b)[\s\S])*?)<\/w:style>/g;
 const idOf = (attrs: string): string | null => /\bw:styleId="([^"]+)"/.exec(attrs)?.[1] ?? null;
 const nameOf = (body: string): string => /<w:name\s+w:val="([^"]*)"/.exec(body)?.[1] ?? "";
 

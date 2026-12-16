@@ -341,7 +341,7 @@ export function readTemplate(buf: Buffer): TemplateParts | null {
   const styles = stylesBuf.toString("utf8");
   const ids: Partial<Record<Role, string>> = {};
   let normalId = "Normal";
-  for (const m of styles.matchAll(/<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/g)) {
+  for (const m of styles.matchAll(/<w:style\b([^>]*)>((?:(?!<w:style\b)[\s\S])*?)<\/w:style>/g)) {
     if (attrOf(m[1]!, "w:type") !== "paragraph") continue;
     const id = attrOf(m[1]!, "w:styleId");
     const name = /<w:name\s+w:val="([^"]*)"/.exec(m[2]!)?.[1]?.toLowerCase();
@@ -695,11 +695,14 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
   let end = out.length - 1;
   // 附页标题的位置（落款认出来之后，附页另起一页）
   const annexes: number[] = [];
+  // 表后面还有说明文字时提成标题的小标题：最后没认出落款的改回去（意见书里“付款明细：”＋表＋说明，不是附页）
+  const promoted: [number, DocBlock][] = [];
   for (let round = 0; round < 4; round += 1) {
     // 表后面还有几句说明的（“2026年12月1日起，以……为基数继续计算至实际清偿之日止。”，V55 真实复验起诉状）：也算附页，一并跳过
     let t = end;
     for (let n = 0; n < 4 && t >= 0 && (out[t]!.kind === "blank" || (out[t]!.kind === "p" && !(out[t] as { sign?: boolean }).sign && !SIGNATURE_LINE.test((out[t] as { runs: { text: string }[] }).runs.map((x) => x.text).join("").trim()))); n += 1) t -= 1;
     if (out[t]?.kind !== "table") break;
+    const tail = out.slice(t + 1, end + 1).some((b) => b.kind === "p");
     end = t;
     while (end >= 0 && (out[end]!.kind === "table" || out[end]!.kind === "blank")) end -= 1;
     // 表与它的小标题之间可以有一两段说明（V18 第 43 批真实回归：起诉状落款后接“违约金计算明细”标题 + 一段说明 + 表，
@@ -711,6 +714,7 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
     };
     for (let skipped = 0; h >= 0 && out[h]!.kind === "p" && skipped < 3; skipped += 1) {
       if (ANNEX_TITLE_LINE.test(plain(h))) {
+        if (tail) promoted.push([h, out[h]!]);
         out[h] = { kind: "h1", text: plain(h).replace(/[:：]$/, "") };
         break;
       }
@@ -755,6 +759,7 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
     out[k] = { kind: "right", text, ...(n > 0 ? { keepNext: true } : {}) };
     aligned += 1;
   }
+  if (aligned === 0) for (const [k, b] of promoted) out[k] = b;
   // 落款之后的附页另起一页（只在确实认出了落款时；没有落款的文书照旧）
   if (aligned > 0)
     for (const a of annexes) {
