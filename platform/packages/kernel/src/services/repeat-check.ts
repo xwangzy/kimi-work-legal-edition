@@ -128,6 +128,55 @@ function repeated(a: Sent, b: Sent): boolean {
   return true;
 }
 
+const bigrams = (s: string): Set<string> => {
+  const m = new Set<string>();
+  for (let i = 0; i < s.length - 1; i++) m.add(s.slice(i, i + 2));
+  return m;
+};
+/** 两个分句的字面相近程度（二字组 Dice 系数，0～1）。 */
+function alike(a: string, b: string): number {
+  const x = bigrams(a);
+  const y = bigrams(b);
+  let c = 0;
+  for (const t of x) if (y.has(t)) c++;
+  return x.size + y.size === 0 ? 0 : (2 * c) / (x.size + y.size);
+}
+const samePrefix = (a: string, b: string): number => {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i;
+};
+const sameSuffix = (a: string, b: string): number => samePrefix([...a].reverse().join(""), [...b].reverse().join(""));
+const clausesOf = (t: string) => t.split(/[，；。！？：]/).map((x) => ({ raw: x.trim(), norm: repeatNorm(x).replace(/^(?:但是?|而且?|且|并且?|故|因此|同时|据此)/, "") }));
+
+/**
+ * 换了几个字的重复（V55 m07）：修改轮往同一段补写意见点到的话，前面已有的同一句没有删——
+ * “已付款总额与是否按约付清到期验收款属于不同事实……；已付款总额与是否按约履行到期付款义务属于不同事实”；
+ * 或另起一段把上一段说过的几点又说一遍。逐字相同不到 20 字，上面那项查不出来。
+ * - 同一段：两个分句开头六字以上、结尾四字以上相同，整体相近；带数字的不比（分段计息、几种口径并列本来就长得像）。
+ * - 相邻两段：至少两个分句在下一段里各有相近的一句。
+ * 用 81 份真实成果量过：命中 2 处都是真重复，没有误报。
+ */
+function reworded(paras: readonly { where: string; text: string }[]): RepeatIssue[] {
+  const out: RepeatIssue[] = [];
+  const cs = paras.map((p) => clausesOf(p.text));
+  for (let i = 0; i < paras.length; i++) {
+    const here = cs[i]!.filter((c) => c.norm.length >= 16 && !/\d/.test(c.raw));
+    let hit: string | null = null;
+    for (let a = 0; a < here.length && !hit; a++)
+      for (let b = a + 1; b < here.length && !hit; b++) {
+        const [x, y] = [here[a]!.norm, here[b]!.norm];
+        if (samePrefix(x, y) >= 6 && sameSuffix(x, y) >= 4 && alike(x, y) >= 0.6) hit = here[b]!.raw;
+      }
+    if (hit) out.push({ where: paras[i]!.where, text: hit.slice(0, 60) });
+    const mine = cs[i]!.filter((c) => c.norm.length >= 12);
+    const next = (cs[i + 1] ?? []).filter((c) => c.norm.length >= 12);
+    const same = mine.filter((c) => next.some((d) => alike(c.norm, d.norm) >= 0.7));
+    if (same.length >= 2) out.push({ where: `${paras[i]!.where}与下一段`, text: same[0]!.raw.slice(0, 60) });
+  }
+  return out;
+}
+
 export function repeatIssues(paras: readonly { where: string; text: string }[]): RepeatIssue[] {
   const out: RepeatIssue[] = [];
   const sents = paras.map((p) => sentsOf(p.text));
@@ -147,5 +196,6 @@ export function repeatIssues(paras: readonly { where: string; text: string }[]):
     }
     if (out.length >= 6) break;
   }
+  for (const r of reworded(paras)) if (out.length < 6 && !out.some((x) => x.where === r.where)) out.push(r);
   return out;
 }

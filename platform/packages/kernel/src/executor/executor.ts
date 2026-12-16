@@ -57,7 +57,7 @@ import { lengthLine, type LengthTarget } from "../services/text-length.ts";
 import { needsOf, needsPromptLine } from "../services/skill-needs.ts";
 import { WRITE_BACK_ASK, WRITE_BACK_LINE } from "../services/write-back.ts";
 export { followUpChain, ledgerAnswers };
-import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, introducedConflictSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
+import { REVIEW_KIND_OF_SKILL, findingLevel, reviewItems, fixPrompt, patchUpPrompt, withFollowUpNote, headerFooterText, labeledText, labeledTextWithRows, lawExcerptLines, lawRefsIn, parseFindings, workbookText, reportText, reviewMessages, reviewNote, revisionDiff, type FixTarget, type ReviewDoc, type ReviewFinding, type ReviewKind, followUpMessages, followUpSection, introducedConflictSection, parseFollowUp, quoteHints, type FollowUpItem } from "../services/independent-review.ts";
 import { CLOUD_BUILD_TEXT, CLOUD_CERT_TEXT, cloudFailureKind } from "../services/cloud-connection.ts";
 import { noteTaskFinished, type ActivityContext } from "../services/activity-outbox.ts";
 import { markRunSourcesQuarantined } from "../services/material-removal.ts";
@@ -2000,6 +2000,8 @@ async function runRedlineStage(
 
 /** 独立复核的事件序号段（V13 第 38 批）：与工作流固定序号、成果段 69+、宿主事件镜像 10000+ 都不冲突；交回修改那一轮的宿主事件镜像到 30000+。 */
 const REVIEW_SEQ = { started: 9_100, completed: 9_101, note: 9_102, fixStarted: 9_103, fixOutcome: 9_104, skipped: 9_105, sourceUnread: 9_106, retried: 9_107, followUp: 9_108, followUpNote: 9_109, replyNote: 9_110, fixArtifacts: 9_200, fixMirror: 30_000 } as const;
+/** 补改那一次（V55）的序号段：同一次运行里修改与回看各可能做两次，序号不能撞。 */
+const PATCHUP_SEQ: { readonly [K in keyof typeof REVIEW_SEQ]: number } = { ...REVIEW_SEQ, fixStarted: 9_111, fixOutcome: 9_112, followUp: 9_113, followUpNote: 9_114, fixArtifacts: 9_250, fixMirror: 40_000 };
 const REVIEW_LIMIT_MS = 15 * 60_000;
 // V18 第 43 批：复核调用失败（上游拒绝、连接中断、正文为空）先等一会儿重试一次；超时不重试（已经等过一个完整时限）
 const REVIEW_ATTEMPTS = 2;
@@ -2608,26 +2610,29 @@ async function runReviewStage(
     appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.skipped, "review.skipped", { kind: picked.kind, reason: "no_session" });
     return { remaining: [`独立复核提出 ${review.findings.length} 条意见，未能交回助手修改（找不到原会话）：请按《独立复核意见》核对`], partial: true };
   }
-  const fix = await ctx.step("independent_review_fix", async (): Promise<{ status: string; files: number; revised?: number; error?: string }> => {
+  // patchUp：补改那一次（V55 m07：七条必须改落实了六条，第六条表格里漏改一列，任务就停在“部分完成”，漏的那一格留给律师自己改）。
+  // 同一段会话、同一套计时与登记，只是交回的只有没落实的几处
+  const runFix = (findings: readonly ReviewFinding[], patchUp: boolean) => ctx.step(patchUp ? "independent_review_fix_2" : "independent_review_fix", async (): Promise<{ status: string; files: number; revised?: number; error?: string }> => {
+    const S = patchUp ? PATCHUP_SEQ : REVIEW_SEQ;
     assertNotCancelled(db, runId);
     const limit = ctx.deps.reviewFixLimitMs ?? null;
     const stallMs = ctx.deps.agentStallMs ?? AGENT_STALL_MS;
     // 复核意见里涉及的法条（含“改为第二十五条”这种只写条号的）同样查库附原文，助手不必再查就能判断意见是否成立
-    const findingTexts = review.findings.length > 0 ? review.findings.map((f) => [f.where, f.problem, f.basis, f.fix].join(" ")) : [review.text];
+    const findingTexts = findings.length > 0 ? findings.map((f) => [f.where, f.problem, f.basis, f.fix].join(" ")) : [review.text];
     const laws = reviewLawLines(ctx.deps.lawdb, lawRefsIn(findingTexts, { followBare: true }), p.ctxM.asOf);
-    const goal = tok([fixPrompt(picked.kind, review.findings, review.text, limit ?? undefined, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id), openCardsText(db, run.matter_id, runId).split("\n").filter(Boolean).length, decidedSent)])[0]!;
+    const goal = tok([(patchUp ? patchUpPrompt : fixPrompt)(picked.kind, findings, review.text, limit ?? undefined, fixTargetsOf(db, runId, run.matter_id), laws, picked.kind === "revise" ? [] : redlineFilesOf(db, runId, run.matter_id), openCardsText(db, run.matter_id, runId).split("\n").filter(Boolean).length, decidedSent)])[0]!;
     // 这段提示经助手宿主的会话出站：登记为内核担保的文字，闸门对逐字出现的这一段只换已知名单（复核意见里引用的“曾根据”不再被认成新姓名）
     ctx.deps.vouchKnownOnly?.(runId, goal);
     let taskId: string;
     try {
       // 材料快照照样交给这一轮：宿主每轮清空并重写材料区，传空列表等于让助手在修改时读不到材料
-      taskId = await agentClient.start(identity, { goal, materials: p.snapshot, ...(limit ? { timeout_ms: limit } : {}), stall_ms: stallMs, wall_ms: p.wallMs, purpose: p.purpose, fx: p.fx, continue_session_id: String(sid), plan_first: false, task_suffix: "review", ...taskModelArgs(ctx.deps, runId) });
+      taskId = await agentClient.start(identity, { goal, materials: p.snapshot, ...(limit ? { timeout_ms: limit } : {}), stall_ms: stallMs, wall_ms: p.wallMs, purpose: p.purpose, fx: p.fx, continue_session_id: String(sid), plan_first: false, task_suffix: patchUp ? "review2" : "review", ...taskModelArgs(ctx.deps, runId) });
     } catch (e) {
       const error = String((e as Error)?.message ?? e).slice(0, 200);
-      appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixOutcome, "review.fix_outcome", { status: "start_failed", error });
+      appendEvent(ctx.deps, runId, attemptId, S.fixOutcome, "review.fix_outcome", { status: "start_failed", error });
       return { status: "start_failed", files: 0, error };
     }
-    appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixStarted, "review.fix_started", { agent_task_id: taskId, findings: review.findings.length });
+    appendEvent(ctx.deps, runId, attemptId, S.fixStarted, "review.fix_started", { agent_task_id: taskId, findings: findings.length, ...(patchUp ? { patch_up: true } : {}) });
     const t0 = Date.now();
     let deadline = limit ? t0 + limit + 60_000 : Number.POSITIVE_INFINITY;
     let last = t0;
@@ -2653,7 +2658,7 @@ async function runReviewStage(
         cursor = pr.next_cursor;
         if (!waiting && (pr.status === "starting" || pr.status === "running") && now - Math.max(pr.last_activity_at ?? t0, lastWaitingAt) > kernelStallMs) break;
         for (const ev of pr.events) {
-          if (AGENT_TIMELINE_EVENTS.has(ev.type)) appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixMirror + ev.seq, ev.type, slimAgentPayload(ev.type, ev.payload));
+          if (AGENT_TIMELINE_EVENTS.has(ev.type)) appendEvent(ctx.deps, runId, attemptId, S.fixMirror + ev.seq, ev.type, slimAgentPayload(ev.type, ev.payload));
         }
         if (pr.status !== "starting" && pr.status !== "running") {
           poll = pr;
@@ -2666,13 +2671,13 @@ async function runReviewStage(
     // 没做完时也记下已改出的新版本（工具当场登记，不随修改轮超时作废）：界面据此区分“文书是复核前的版本”与“已改出新版本”（D-223 顺带）
     if (!poll) {
       const r = revisedSinceFix(db, runId, run.matter_id);
-      appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixOutcome, "review.fix_outcome", { status: "timed_out", revised: r.versions, revised_files: r.filenames });
+      appendEvent(ctx.deps, runId, attemptId, S.fixOutcome, "review.fix_outcome", { status: "timed_out", revised: r.versions, revised_files: r.filenames });
       return { status: "timed_out", files: 0 };
     }
     if (poll.status !== "succeeded" && poll.status !== "partial") {
       notifyAgentFailure(ctx.deps, poll.error);
       const r = revisedSinceFix(db, runId, run.matter_id);
-      appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixOutcome, "review.fix_outcome", { status: poll.status, reason: poll.reason, error: poll.error, revised: r.versions, revised_files: r.filenames });
+      appendEvent(ctx.deps, runId, attemptId, S.fixOutcome, "review.fix_outcome", { status: poll.status, reason: poll.reason, error: poll.error, revised: r.versions, revised_files: r.filenames });
       return { status: String(poll.status), files: 0, ...(poll.error ? { error: poll.error } : {}) };
     }
     // 修改那一轮的最终答复与工作区文件照常登记（最终答复与主任务同名，成为同一份答复的新版本）
@@ -2691,7 +2696,7 @@ async function runReviewStage(
       return { a, stored: ctx.deps.blobs.put(replyWithoutLocalPaths(a.kind, buf), run.matter_id) };
     });
     db.tx(() => {
-      let seq: number = REVIEW_SEQ.fixArtifacts;
+      let seq: number = S.fixArtifacts;
       for (const { a, stored: st } of stored) {
         const isFile = a.kind === "workspace_file";
         registerArtifact(ctx, run, runId, attemptId, {
@@ -2707,18 +2712,23 @@ async function runReviewStage(
     // files 是这一轮交回的文件数（含最终答复）；revised 是这一轮新登记的交付件版本数（Word 文书、修订稿、清洁稿、表格）。
     // V16 第 41 批真实任务：助手自述“尚未实际写入原文书”，文书最高版本仍是修改轮之前的，却记“成功、1 个文件”（那个 1 是最终答复）
     const revisedNow = revisedSinceFix(db, runId, run.matter_id);
-    const must = review.findings.filter((f) => f.must).length;
-    appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.fixOutcome, "review.fix_outcome", { status: poll.status, files: stored.length, revised: revisedNow.versions, revised_files: revisedNow.filenames, must, seconds: Math.round((Date.now() - t0) / 1000) });
+    const must = findings.filter((f) => f.must).length;
+    appendEvent(ctx.deps, runId, attemptId, S.fixOutcome, "review.fix_outcome", { status: poll.status, files: stored.length, revised: revisedNow.versions, revised_files: revisedNow.filenames, must, seconds: Math.round((Date.now() - t0) / 1000), ...(patchUp ? { patch_up: true } : {}) });
     return { status: String(poll.status), files: stored.length, revised: revisedNow.versions };
   });
+  const fix = await runFix(review.findings, false);
   if (fix.status === "succeeded") {
-    const mustList = review.findings.filter((f) => f.must);
-    const must = mustList.length;
+    const firstMust = review.findings.filter((f) => f.must);
+    const must = firstMust.length;
     if (must === 0) return none;
     const untouched = (fix.revised ?? revisedSinceFix(db, runId, run.matter_id).versions) === 0;
     // ④ 回看（V18 第 43 批）：复核人只对照最新版文件，核对“必须改”的意见是否真的落到了文件里。起草方自己读不回已生成的文件，
     // 只凭会话记忆写“已改”“最新版已处理”；真实回归 19 单里 3 单的必须改没落到文件而任务记了成功
-    const fu = await ctx.step("independent_review_followup", async (): Promise<{ ok: boolean; items: FollowUpItem[]; fresh?: string[]; introduced?: string[]; error?: string }> => {
+    // 补改之后（prior 有值）只核交回补改的几条，其余沿用上一次的结论；findings 是写进《独立复核意见》的全部意见（含修改轮新带进来、补改时编了号的几处）
+    const runFollowUp = (mustList: readonly ReviewFinding[], findings: readonly ReviewFinding[], prior: readonly FollowUpItem[] | null) => ctx.step(prior ? "independent_review_followup_2" : "independent_review_followup", async (): Promise<{ ok: boolean; items: FollowUpItem[]; fresh?: string[]; fresh_findings?: ReviewFinding[]; introduced?: string[]; error?: string }> => {
+      const S = prior ? PATCHUP_SEQ : REVIEW_SEQ;
+      const known = new Set(findings.flatMap((f) => (f.machine_key ? [f.machine_key] : [])));
+      const nextNo = Math.max(0, ...findings.map((f) => f.no)) + 1;
       assertNotCancelled(db, runId);
       const latest = reviewTargets(ctx.deps, runId, run.matter_id, picked.kind, primary);
       if (!latest || latest.docs.length === 0) return { ok: false, items: [], error: "找不到最新版文件" };
@@ -2736,13 +2746,15 @@ async function runReviewStage(
       // 期限复算与跨交付件核对（D-285、D-287）同样由内核在最新版上重跑；修改轮新带进来的必须改项列进系统核对结论
       const docNow = runDocIssues(ctx.deps, runId, run.matter_id);
       for (const i of docNow) stillThere.add(i.key);
-      const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && !i.judge && !review.docKeys!.includes(i.key)), 1).map((f) => `${f.where}：${f.problem}`);
+      const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && !i.judge && !known.has(i.key) && !review.docKeys!.includes(i.key)), nextNo);
       // 修改轮新引入的算式不等（第 58 批，V31 企业催告函：修改轮把违约金基数原额改成 0，回看只核对上一轮报过的几条，没发现）：
       // 复核时没有、最新版里出现的，列进系统核对结论（旧检查点没有 amountKeys 的不比）
-      const freshIssues = review.amountKeys === undefined ? [] : newIssuesSince(review.amountKeys, current).filter((i) => i.kind === "equation");
-      const fresh = [...machineFindings(freshIssues, 1).map((f) => `${f.where}：${f.problem}`), ...freshDoc];
+      const freshIssues = review.amountKeys === undefined ? [] : newIssuesSince(review.amountKeys, current).filter((i) => i.kind === "equation" && !known.has(issueKey(i)));
+      const freshFindings: ReviewFinding[] = [...freshDoc, ...machineFindings(freshIssues, nextNo + freshDoc.length)];
+      const fresh = freshFindings.map((f) => `${f.where}：${f.problem}`);
       // 第 76 批 L-3：修改轮改出的相反前提——修改前后两版各跑诉讼请求并用 / 择一规则（D-286），修改后才出现的列为“修改引入冲突”，交律师判断、不改文字
-      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' ORDER BY event_id DESC LIMIT 1`, [runId])?.created_at;
+      // 补改之后仍与第一次修改之前的版本比：第一次修改引入、补改没有消掉的冲突还要报
+      const fixFrom = db.get<{ created_at: string }>(`SELECT created_at FROM run_events WHERE run_id = ? AND type = 'review.fix_started' ORDER BY event_id DESC LIMIT 1 OFFSET ?`, [runId, prior ? 1 : 0])?.created_at;
       const introduced = fixFrom ? introducedConflicts(ctx.deps, runId, run.matter_id, fixFrom).map(introducedConflictLine) : [];
       const machineItems: FollowUpItem[] = mustList.filter(isMachineFinding).map((f) => {
         const open = stillThere.has(f.machine_key ?? "");
@@ -2750,19 +2762,21 @@ async function runReviewStage(
       });
       const modelMust = mustList.filter((f) => !isMachineFinding(f));
       const finish = (modelItems: FollowUpItem[], extra: Record<string, unknown>): FollowUpItem[] => {
-        const items = [...modelItems, ...machineItems].sort((a, b) => a.no - b.no);
-        appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.followUp, "review.followup", {
-          must,
+        const now = [...modelItems, ...machineItems];
+        const items = [...(prior ?? []).filter((i) => !now.some((x) => x.no === i.no)), ...now].sort((a, b) => a.no - b.no);
+        appendEvent(ctx.deps, runId, attemptId, S.followUp, "review.followup", {
+          must: items.length,
           done: items.filter((i) => i.verdict === "done").length,
           justified: items.filter((i) => i.verdict === "justified").length,
           open: items.filter((i) => i.verdict === "open").map((i) => i.no),
           unknown: items.filter((i) => i.verdict === "unknown").map((i) => i.no),
           ...(machineItems.length > 0 ? { machine: machineItems.length } : {}),
           ...(introduced.length > 0 ? { introduced_conflicts: introduced.length } : {}),
+          ...(prior ? { patch_up: true } : {}),
           ...extra,
         });
         // 回看结论接在《独立复核意见》后面，登记为同名文件的新版本（代号形态，下载时还原）
-        const buf = Buffer.from(reviewNote(targets.title, review.findings, review.text, true, chain.length - 1) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
+        const buf = Buffer.from(reviewNote(targets.title, [...findings], review.text, true, chain.length - 1) + followUpSection(items) + introducedConflictSection(introduced), "utf8");
         const stored = ctx.deps.blobs.put(buf, run.matter_id);
         db.tx(() =>
           registerArtifact(ctx, run, runId, attemptId, {
@@ -2770,12 +2784,12 @@ async function runReviewStage(
             filename: `独立复核意见-${targets.title}.md`,
             sha256: stored.sha256,
             storage_uri: stored.storage_uri,
-            manifest: { note: "独立复核意见（含修改后的回看结论）", findings: review.findings.length, follow_up: true },
-          }, REVIEW_SEQ.followUpNote),
+            manifest: { note: "独立复核意见（含修改后的回看结论）", findings: findings.length, follow_up: true },
+          }, S.followUpNote),
         );
         return items;
       };
-      if (modelMust.length === 0) return { ok: true, items: finish([], { seconds: 0 }), fresh, introduced };
+      if (modelMust.length === 0) return { ok: true, items: finish([], { seconds: 0 }), fresh, fresh_findings: freshFindings, introduced };
       const messages = followUpMessages({ findings: modelMust, handling, docs, hints: quoteHints(modelMust, docs), laws: reviewLawLines(ctx.deps.lawdb, lawRefs, p.ctxM.asOf), asOf: p.ctxM.asOf, today: localToday() });
       const limit = followUpLimitMs(reviewEffortOf(ctx.deps), ctx.deps.reviewLimitMs ?? REVIEW_LIMIT_MS);
       const nos = modelMust.map((f) => f.no);
@@ -2784,7 +2798,7 @@ async function runReviewStage(
         followRoute = kernelRouteOf(ctx.deps, runId, attemptId, "review_followup");
       } catch (e) {
         if (!isModelGone(e)) throw e;
-        appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.followUp, "review.followup", { must, failed: true, error: MODEL_GONE_TEXT, reason: "model_unavailable" });
+        appendEvent(ctx.deps, runId, attemptId, S.followUp, "review.followup", { must, failed: true, error: MODEL_GONE_TEXT, reason: "model_unavailable" });
         return { ok: false, items: [], error: MODEL_GONE_TEXT };
       }
       for (let attempt = 1; ; attempt++) {
@@ -2799,7 +2813,7 @@ async function runReviewStage(
             messages,
             ...(effortIfSupported(ctx.deps, followRoute, reviewEffortOf(ctx.deps)) ? { effort: reviewEffortOf(ctx.deps) } : {}),
             maxTokens: followUpMaxTokens(reviewEffortOf(ctx.deps)),
-            clientIdempotencyId: `review_followup_${runId}_${attemptId}_${attempt}`,
+            clientIdempotencyId: `review_followup_${runId}_${attemptId}_${prior ? "2_" : ""}${attempt}`,
             signal: ac.signal,
             knownOnly: true,
             note: "独立复核回看：只含复核意见、起草方的处理情况与最新版交付件文字（代号形态）",
@@ -2817,7 +2831,7 @@ async function runReviewStage(
           if (ac.signal.aborted) throw new Error("回看超过时限没有完成");
           if (!text.trim()) throw new Error("回看没有给出结论（模型输出为空）");
           recordToolOperation(db, runId, attemptId, "model", "review_followup", { route: followRoute }, "succeeded");
-          return { ok: true, items: finish(parseFollowUp(text, nos), { seconds: Math.round((Date.now() - t0) / 1000), request_id: st.requestId }), fresh, introduced };
+          return { ok: true, items: finish(parseFollowUp(text, nos), { seconds: Math.round((Date.now() - t0) / 1000), request_id: st.requestId }), fresh, fresh_findings: freshFindings, introduced };
         } catch (e) {
           recordToolOperation(db, runId, attemptId, "model", "review_followup", { route: followRoute }, "failed");
           const error = String((e as Error)?.message ?? e).slice(0, 200);
@@ -2826,13 +2840,24 @@ async function runReviewStage(
             await new Promise((r) => setTimeout(r, wait));
             continue;
           }
-          appendEvent(ctx.deps, runId, attemptId, REVIEW_SEQ.followUp, "review.followup", { must, failed: true, error });
+          appendEvent(ctx.deps, runId, attemptId, S.followUp, "review.followup", { must, failed: true, error });
           return { ok: false, items: [], error };
         } finally {
           clearTimeout(timer);
         }
       }
     });
+    let fu = await runFollowUp(firstMust, review.findings, null);
+    // ⑤ 补改一次（V55）：回看仍没落实的、修改时新带进来的不一致，交回原会话只改这几处，再核一遍。只补一次：还不成的如实留给律师。
+    // 请求之间的冲突（introduced）不在其内——哪一项该留是律师的事，系统不替改
+    const left = fu.ok ? [...firstMust.filter((f) => fu.items.some((i) => i.no === f.no && i.verdict === "open")).map((f) => withFollowUpNote(f, fu.items)), ...(fu.fresh_findings ?? [])] : [];
+    if (left.length > 0) {
+      const again = await runFix(left, true);
+      if (again.status !== "start_failed") {
+        const second = await runFollowUp(left, [...review.findings, ...(fu.fresh_findings ?? [])], fu.items);
+        if (second.ok) fu = second;
+      }
+    }
     if (!fu.ok) {
       // 回看没做成：不降级（复核与修改都做了），但如实提示；修改轮一个字没改的沿用原来的提示
       return {

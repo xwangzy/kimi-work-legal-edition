@@ -570,7 +570,7 @@ export function buildSteps(events: RunEvent[], skillTitles: Record<string, strin
         if (p.reason === "no_session") steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "fail", title: "建议修订稿没有做出来，审查成果不受影响", at, detail: "可以在审查工作台逐条处理后点“生成修订稿”" });
         break;
       case "review.fix_started":
-        steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "wait", title: "助手按复核意见逐条核对、修改", at });
+        steps.push({ key: `${e.event_id}`, level: "lawyer", icon: "wait", title: p.patch_up === true ? `还有 ${Number(p.findings ?? 0)} 处没改到，助手只补改这几处` : "助手按复核意见逐条核对、修改", at });
         break;
       case "review.fix_outcome":
         steps.push(
@@ -578,7 +578,7 @@ export function buildSteps(events: RunEvent[], skillTitles: Record<string, strin
           p.status === "succeeded" && Number(p.must ?? 0) > 0 && p.revised !== undefined && Number(p.revised) === 0
             ? { key: `${e.event_id}`, level: "lawyer", icon: "dot", title: `独立复核提出 ${Number(p.must)} 条必须改的意见，修改轮没有改动任何文书或表格`, at, detail: "处理理由见最终答复的“独立复核处理情况”，请对照《独立复核意见》核对" }
             : p.status === "succeeded"
-            ? { key: `${e.event_id}`, level: "lawyer", icon: "ok", title: "复核意见已处理完", at }
+            ? { key: `${e.event_id}`, level: "lawyer", icon: "ok", title: p.patch_up === true ? "补改已交回，系统再核对一遍" : "复核意见已处理完", at }
             : reviewFixUnfinished(e.event_id, p, at),
         );
         break;

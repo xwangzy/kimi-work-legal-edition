@@ -350,7 +350,9 @@ test("有必须改的意见、修改轮一个字没改，回看认定没有落�
     assert.equal(outcome?.files, 1, "交回的只有最终答复");
     assert.equal(outcome?.revised, 0, "没有任何文书或表格出新版本");
     // 回看：只带必须改的意见、起草方的处理情况、最新版文件；系统的机械核对指出被引的那句还在
-    assert.equal(seen.followUp.length, 1);
+    // V55：没落实的交回补改一次，再回看一次
+    assert.equal(seen.followUp.length, 2);
+    assert.equal(done.events.filter((e: any) => e.type === "review.fix_started").length, 2);
     const fu = String(msgs(seen.followUp[0]!)[1]!.content);
     assert.match(fu, /你标为“必须改”的意见[\s\S]*【1】[\s\S]*给律师的最终答复全文[\s\S]*最新版交付件[\s\S]*价款为人民币100万元/);
     assert.match(fu, /意见【1】里引的“价款为人民币100万元”：在最新版 《设备买卖合同\.docx》 里仍然能找到/);
@@ -360,7 +362,7 @@ test("有必须改的意见、修改轮一个字没改，回看认定没有落�
     assert.match(remaining, /独立复核标为必须改的意见里，第 1 条没有落实到最新版文件：详见《独立复核意见》末尾的“回看”一节/);
     // 回看结论接在《独立复核意见》后面，登记为新版本
     const notes = done.artifacts.filter((a: any) => a.kind === "a1_review_note");
-    assert.equal(notes.length, 2);
+    assert.equal(notes.length, 2, "两次回看结论相同，不重复登记");
     const noteText = Buffer.from((await tk.inv("artifacts.download", { artifact_version_id: notes.at(-1).artifact_version_id })).data_base64, "base64").toString("utf8");
     assert.match(noteText, /## 回看：必须改的意见是否落到了文件里[\s\S]*\| 1 \| 未落实 \| 《设备买卖合同\.docx》第 2\.1 款仍写 100 万元 \|/);
     // 最终答复里的本机路径链接登记前换成文件名（第 5 项）

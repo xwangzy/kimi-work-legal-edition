@@ -825,6 +825,17 @@ export function parseFindings(text: string): ReviewFinding[] {
 /** 修改轮要改的文书与表格（本任务已生成的，每个文件名取最新一版）。 */
 export type FixTarget = { filename: string; artifact_version_id: string; kind: "docx" | "xlsx" | "html" };
 
+/** 这类交付件用什么工具改（修改轮与补改共用）。 */
+function howToFix(kind: ReviewKind): string {
+  return kind === "rules"
+      ? "成立的，用 rules.propose 重新提交审查要点：同一任务再次提交会整份替换上一份草稿，所以要交全部要点（改了的和没改的都交），不只交改动的几条；不成立的不改。"
+      : kind === "table"
+        ? "成立的，表格用 xlsx.edit_cells 在原表上逐格改（一次提交多处；行号按复核意见里的“第 N 行”，即不含表头的数据行号；每格写 row_key——这一行第一列的名称，行号与它对不上的会退回，改多行时逐格核对是哪一行），不整份重新生成；随附的 Word 文书用 docx.edit_draft 逐处改，两边的同一数字一起改。"
+        : kind === "revise"
+      ? "成立的，在原件上用补交方式只交这次要更正的几条：调用 docx.amend_revision（document_version_id 加 replace / remove / add，参数平铺）——要换的按上一次清单的序号写 replace、不要的写 remove、新加的写 add，其余各条内核记着、不要重发全部修改（docx.revise 写 amend 也一样，但不要对它交空的 patches）——内核合成完整清单后从原件重新生成新版本，修订稿以最后一次为准；不要用 docx.edit_draft 改修订稿。"
+      : "成立的，用 docx.edit_draft 在已生成的文书上逐处修改（一次提交多处；某处定位不到的，按返回的原因改正后只重交那几处）；结构要大改（增删多条、重排）才用 docx.render_report 重出。附件（起草说明、待定事项等）受影响的同样修改；表格附件用 xlsx.edit_cells 在原表上逐格改，不整份重新生成。";
+}
+
 /**
  * 修改轮要改的文件清单（V16 第 41 批真实回归：提示只说“在已生成的文书上改”，不给文件名与成果编号，全靠会话记忆——
  * 会话接错时助手说“工作区里没有已生成的文书”，整份重写并换了文件名，新旧两套都标为最新）。
@@ -839,14 +850,7 @@ function fixTargetLines(targets: readonly FixTarget[]): string[] {
 }
 
 export function fixPrompt(kind: ReviewKind, findings: readonly ReviewFinding[], reviewText: string, limitMs?: number, targets: readonly FixTarget[] = [], laws: readonly string[] = [], redline: readonly string[] = [], openCards = 0, decided = ""): string {
-  const how =
-    kind === "rules"
-      ? "成立的，用 rules.propose 重新提交审查要点：同一任务再次提交会整份替换上一份草稿，所以要交全部要点（改了的和没改的都交），不只交改动的几条；不成立的不改。"
-      : kind === "table"
-        ? "成立的，表格用 xlsx.edit_cells 在原表上逐格改（一次提交多处；行号按复核意见里的“第 N 行”，即不含表头的数据行号；每格写 row_key——这一行第一列的名称，行号与它对不上的会退回，改多行时逐格核对是哪一行），不整份重新生成；随附的 Word 文书用 docx.edit_draft 逐处改，两边的同一数字一起改。"
-        : kind === "revise"
-      ? "成立的，在原件上用补交方式只交这次要更正的几条：调用 docx.amend_revision（document_version_id 加 replace / remove / add，参数平铺）——要换的按上一次清单的序号写 replace、不要的写 remove、新加的写 add，其余各条内核记着、不要重发全部修改（docx.revise 写 amend 也一样，但不要对它交空的 patches）——内核合成完整清单后从原件重新生成新版本，修订稿以最后一次为准；不要用 docx.edit_draft 改修订稿。"
-      : "成立的，用 docx.edit_draft 在已生成的文书上逐处修改（一次提交多处；某处定位不到的，按返回的原因改正后只重交那几处）；结构要大改（增删多条、重排）才用 docx.render_report 重出。附件（起草说明、待定事项等）受影响的同样修改；表格附件用 xlsx.edit_cells 在原表上逐格改，不整份重新生成。";
+  const how = howToFix(kind);
   return [
     "【独立复核】本所另一位律师没有参与起草，只看了委托原话、事项材料和你交出的文书，提出下面的复核意见。请逐条处理：",
     "1. 先回到材料与文书核对这条意见是否成立。复核人也会看错、算错或站错立场：材料里有依据、文书其他位置已经处理、金额日期复算后与材料一致、或改了会削弱委托人立场的，判定不成立，不改，在答复里写明理由；不成立的不改不算没完成。复核意见的“改法”是方向，不要原样抄进文书——对外文书的文字按材料与委托自己写，不写【待填】，不写材料里没有发生的事实。对外文书（递交仲裁、法院或发给对方的）按意见修改时保持我方主张的口吻：补强论证、换用站得住的依据或删去站不住的论点；不在正文写出我方的弱点、对方没有提出的不利事实，不把主张改成附条件或裁判口吻——这类风险写进提交前核对清单与最终答复（第 61 批真实验收 m25）。换用依据（换一版规章制度、换一份合同或另一个条款）时，只写材料里关于这份新依据的情况——经过什么程序、谁签收、何时公示、是否生效逐项回到材料核对，不把原依据的这些情况搬到新依据名下；新依据在材料里自身有程序或效力缺陷的，不换，改为补强原依据（第 61 批真实验收 m25-r2：把 2021 版手册“经职工大会讨论、入职签收”写到了未经民主程序的 2023 版名下）。",
@@ -909,6 +913,31 @@ export interface FollowUpItem {
   no: number;
   verdict: FollowUpVerdict;
   note: string;
+}
+
+/** 没落实的一条交回补改时，带上回看写明的差在哪里。 */
+export function withFollowUpNote(f: ReviewFinding, items: readonly FollowUpItem[]): ReviewFinding {
+  const note = items.find((i) => i.no === f.no)?.note;
+  return note ? { ...f, problem: `${f.problem}（回看：${note}）` } : f;
+}
+
+/**
+ * 补改（V55）：修改轮之后回看仍没落实的几处，交回同一会话只改这几处。不重发第一次的全部要求，也不请它重新通读——
+ * 这一步要短、要准：先在最新版上定位，改完即止。
+ */
+export function patchUpPrompt(kind: ReviewKind, findings: readonly ReviewFinding[], _raw: string, _limitMs?: number, targets: readonly FixTarget[] = [], laws: readonly string[] = [], redline: readonly string[] = []): string {
+  return [
+    "【补改】你改完之后，复核人和系统只对照最新版文件又核对了一遍，下面几处还没有落实，或者是刚才修改时新带进来的。这一次只处理这几处：",
+    `1. ${howToFix(kind)}`,
+    ...(kind === "revise" ? [] : fixTargetLines(targets).map((l) => `   ${l}`)),
+    ...(kind !== "revise" && redline.length > 0 ? [`   落在合同条文上的改修订稿（${redline.map((f) => `《${f}》`).join("、")}），用 docx.amend_revision 只交这几条。`] : []),
+    "2. 先在最新版上找到这一处再改。表格里的，把同一行的每一列、同一列里同类的每一行都看一遍：上一次常见的漏法是只改了“意见”列，“状态”“备注”列还是旧说法。",
+    "3. 判定确实不成立的、与律师已经定下的内容（上一次附的清单）相抵的，不改，写明依据；别处一个字不动，不重新生成文件。",
+    "4. 最后重写一遍完整的最终答复：沿用上一版全文，只更新受这几处影响的句子，“独立复核处理情况”里这几条改成现在的结果。",
+    "",
+    findings.map((f) => `【${f.no}】${[f.where, f.problem, f.basis, f.fix].filter(Boolean).join("｜")}`).join("\n"),
+    ...(laws.length > 0 ? ["", "=== 涉及的法条在本机法规库里的原文 ===", ...laws] : []),
+  ].join("\n");
 }
 
 const squash = (t: string) => t.replace(/\s+/g, "");

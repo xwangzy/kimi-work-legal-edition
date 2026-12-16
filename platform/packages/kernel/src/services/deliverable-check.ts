@@ -258,7 +258,7 @@ export function qualityScrubNote(removed: number): string | null {
 export const TRADITIONAL_RE = /[訴規條與為證據權務責實則項並對經關這說開發會後過們還裡麼從頁參數變應該歸屬區執營銷貨價額負債擔損訂購將專續簽審議]/g;
 
 /** 夹在中文之间的英文单词（如“转让方一 personal名下”）；全大写缩写（LPR、SLA）与常见外来词不报。 */
-const FOREIGN_RE = /(?<=[一-鿿])[  ]?([A-Za-z][a-z]{2,})[  ]?(?=[一-鿿])/g;
+const FOREIGN_RE = /(?<=[一-鿿])[  ]?(?:([A-Za-z][a-z]{2,})[  ]?(?=[一-鿿])|([a-z]{4,})(?=[，。；：、）]))/g;
 const FOREIGN_OK = new Set(["app", "email", "wifi", "word", "excel", "pdf", "saas", "paas", "iaas", "logo", "html", "java", "python", "linux", "windows", "android", "ios", "web", "wechat", "pos", "erp", "crm", "api", "sdk", "led", "usb", "gps", "vip", "ceo", "cfo", "cto", "coo"]);
 
 /** Markdown 残留：Word 里会原样显示成星号、井号。 */
@@ -434,8 +434,9 @@ export function checkDeliverable(title: string, sections: readonly DeliverableSe
     }
     FOREIGN_RE.lastIndex = 0;
     for (const m of p.text.matchAll(FOREIGN_RE)) {
-      if (FOREIGN_OK.has(m[1]!.toLowerCase())) continue;
-      push({ kind: "foreign_word", where: p.where, text: snippet(p.text, m.index!, m[0].length), fix: `正文夹杂英文“${m[1]}”：改成中文` });
+      const word = (m[1] ?? m[2])!;
+      if (FOREIGN_OK.has(word.toLowerCase())) continue;
+      push({ kind: "foreign_word", where: p.where, text: snippet(p.text, m.index!, m[0].length), fix: `正文夹杂英文“${word}”：改成中文` });
     }
     TRADITIONAL_RE.lastIndex = 0;
     const trad = [...new Set([...p.text.matchAll(TRADITIONAL_RE)].map((m) => m[0]))];
@@ -905,4 +906,19 @@ export function tableSumIssues(sections: readonly DeliverableSection[]): Deliver
     }
   });
   return out;
+}
+
+/**
+ * 修改轮之后由系统再核一遍的文字毛病（V55 m07：补写的一句里夹着“evidence”，同一段同一句话说了两遍，交付前检查当时报不到、之后也没人再看）：
+ * 夹杂的英文单词、改写后没删干净的重复。材料里本来就有的英文（产品名、账号名）不算。
+ * 带数字的重复（分批计息、同一张验收单的几项数据）可能是并列写法，只作提示，由复核人看。
+ */
+export function leftoverWording(title: string, sections: readonly DeliverableSection[], inSources: (word: string) => boolean): { where: string; text: string; problem: string; fix: string; judge?: boolean }[] {
+  return checkDeliverable(title, sections)
+    .issues.filter((i) => i.kind === "repeat" || i.kind === "foreign_word")
+    .flatMap((i) => {
+      if (i.kind === "repeat") return [{ where: i.where, text: i.text, problem: `“${i.text}”与前面一句说的是同一件事，改写后原句没有删干净`, fix: i.fix, ...(/\d/.test(i.text) ? { judge: true } : {}) }];
+      const word = /“([A-Za-z]+)”/.exec(i.fix)?.[1] ?? "";
+      return word && !inSources(word) ? [{ where: i.where, text: i.text, problem: `正文里夹着英文“${word}”（“${i.text}”）`, fix: "改成对应的中文；确是专有名称的，写明是什么的名称" }] : [];
+    });
 }

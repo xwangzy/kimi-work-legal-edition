@@ -21,3 +21,12 @@ test("“此致”下面的单位是受文方，不当作落款", () => {
   const out = alignSignature([p("此致"), p("乙有限公司"), p("2026年11月9日")]);
   assert.equal(out[1]!.kind, "p");
 });
+
+test("附页的表后面还有说明文字、附页不止一个：落款照样右对齐，附页各自另起一页", () => {
+  const table = { kind: "table", rows: [[[{ text: "编号" }]]] } as DocBlock;
+  const out = alignSignature([p("此致"), p("某某人民法院"), p("具状人：甲有限公司（盖章）"), p("年　　月　　日"), p("附：证据目录1份；违约金计算表1份。"), p("证据目录"), table, p("说明：以上均为复印件，原件开庭时提交。"), p("违约金计算表"), table]);
+  const s = shape(out);
+  assert.ok(s.includes("right:具状人：甲有限公司（盖章）") && s.includes("right:年　　月　　日"), JSON.stringify(s));
+  const pages = out.filter((b) => (b as { pageBreakBefore?: boolean }).pageBreakBefore === true).map((b) => ("text" in b ? b.text : ""));
+  assert.deepEqual(pages, ["证据目录", "违约金计算表"]);
+});

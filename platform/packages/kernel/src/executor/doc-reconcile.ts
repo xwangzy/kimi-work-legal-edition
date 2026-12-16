@@ -8,6 +8,7 @@
  * - 同一文书内的口径（第 76 批 L-2 / L-6，同文件）：同一依据在同一份文书各处口径一致（一处当依据、另一处写“不作为依据”），
  *   证据目录里同一份文件编了两个号（须核）。跨交付件核对按设计跳过同一文件，V39 m25-r3、m25-r6 最后两轮的残留都在同一文件里。
  * - 质证意见（V55，services/cross-exam-check.ts）：对方异议提得晚没有点明、保留语逐组重复、把内部的材料缺口写给法庭（必须改）；答辩状、代理词同查异议提得晚；劳动仲裁答辩书查年假天数与旷工打架、自认制度瑕疵、工会一项没有规则回应。
+ * - 夹杂的英文与改写后留下的重复句（V55，services/deliverable-check.ts leftoverWording）。
  */
 import type { KernelDb } from "../db.ts";
 import type { BlobStore } from "../blobs.ts";
@@ -15,7 +16,8 @@ import { LIVE_ARTIFACT } from "../services/attempt-supersede.ts";
 import { runCrossExamIssues } from "../services/cross-exam-check.ts";
 import { runCrossIssues, runSelfConsistencyIssues } from "../services/cross-deliverable-check.ts";
 import { runDeadlineIssues } from "../services/deadline-check.ts";
-import { claimsIssuesOfSections } from "../services/deliverable-check.ts";
+import { materialCaseIndex } from "../services/case-provenance.ts";
+import { claimsIssuesOfSections, leftoverWording } from "../services/deliverable-check.ts";
 import type { ReviewFinding } from "../services/independent-review.ts";
 import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
 import { MACHINE_BASIS } from "./amount-reconcile.ts";
@@ -42,11 +44,35 @@ export const DOC_FINDINGS_MAX = 4;
 export function runDocIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): DocIssue[] {
   const out: DocIssue[] = [];
   // 各项核对的 key 自带前缀（deadline|、deadline-basis|、role|、evid|、self|、evdup|……），与金额勾稽的 eq|、orphan| 不会撞
-  for (const f of [runDeadlineIssues, runCrossExamIssues, runCrossIssues, runSelfConsistencyIssues]) {
+  for (const f of [runDeadlineIssues, runCrossExamIssues, runCrossIssues, runSelfConsistencyIssues, runWordingIssues]) {
     try {
       for (const i of f(deps, runId, matterId) as DocIssue[]) out.push(i);
     } catch {
       // 单项核对出错不影响其他项
+    }
+  }
+  return out;
+}
+
+/** 各份 Word 文书最新版里夹杂的英文、改写后没删干净的重复（V55）：起草时的检查只是提醒，修改轮之后没有人再看。 */
+function runWordingIssues(deps: { db: KernelDb; blobs: BlobStore }, runId: string, matterId: string): DocIssue[] {
+  const rows = deps.db.all<{ filename: string; storage_uri: string; manifest: string | null }>(
+    `SELECT filename, storage_uri, manifest FROM artifact_versions WHERE run_id = ? AND matter_id = ? AND kind = 'agent_report' AND lower(filename) LIKE '%.docx' AND ${LIVE_ARTIFACT} ORDER BY created_at, version`,
+    [runId, matterId],
+  );
+  const latest = new Map(rows.filter((r) => /"tool"\s*:\s*"docx\.(?:render_report|edit_draft)"/.test(r.manifest ?? "")).map((r) => [r.filename, r] as const));
+  let sources: string | null = null;
+  const inSources = (w: string): boolean => {
+    if (sources === null) {
+      sources = materialCaseIndex(deps.db, matterId, runId).texts.map((t) => t.norm).join("\n").toLowerCase();
+    }
+    return sources.includes(w.toLowerCase());
+  };
+  const out: DocIssue[] = [];
+  for (const r of latest.values()) {
+    const d = sectionsOfDocx(deps.blobs.read(r.storage_uri));
+    for (const i of leftoverWording(d.title || r.filename.replace(/\.docx$/i, ""), d.sections, inSources)) {
+      out.push({ key: `wording|${r.filename}|${i.text.replace(/\s+/g, "").slice(0, 40)}`, filename: r.filename, ...i, must: true });
     }
   }
   return out;
