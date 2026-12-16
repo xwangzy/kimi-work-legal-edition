@@ -80,7 +80,7 @@ export function saidWhole(said: string, words: string): "yes" | "cut" | "no" {
 }
 const cut = (v: unknown, n: number): string => [...String(v ?? "").replace(/\s+/g, " ").trim()].slice(0, n).join("");
 
-export function writeBack(d: FlowDeps, at: WriteBackAt, input: WriteBackInput): { saved: WrittenBack; notes: string[] } {
+export function writeBack(d: FlowDeps, at: WriteBackAt, input: WriteBackInput): { saved: WrittenBack; notes: string[]; known: { instructions: number; reasons: number } } {
   for (const k of ["instructions", "authorities", "reasons", "facts"] as const) if (!Array.isArray(input[k])) throw new DomainError("validation", `${k} 必填：这次没有就写空数组 []`, 422);
   const words = (v: unknown): string | null | "cut" => {
     const t = cut(at.restore(String(v ?? "")), 500);
@@ -93,7 +93,17 @@ export function writeBack(d: FlowDeps, at: WriteBackAt, input: WriteBackInput): 
   const saved: WrittenBack = { instructions: [], authorities: [], reasons: [], facts: 0 };
 
   const have = new Map(activeInstructions(d, at.matterId).map((x) => [norm(x.text), x.id]));
+  // 律师开工前写的指示、在争点页写的说明，早就在事项记录里：再交来不是“没保存”，不能让助手告诉律师还要补录
+  const known = { instructions: 0, reasons: 0 };
+  const holds = (recorded: string | null | undefined, v: unknown): boolean => {
+    const t = cut(at.restore(String(v ?? "")), 500);
+    return Boolean(recorded) && [...norm(t)].length >= 4 && saidWhole(recorded!, t) === "yes";
+  };
   for (const [i, x] of input.instructions.slice(0, 20).entries()) {
+    if (activeInstructions(d, at.matterId).some((y) => holds(y.text, x?.lawyer_words))) {
+      known.instructions++;
+      continue;
+    }
     const t = words(x?.lawyer_words);
     if (t === "cut") {
       notes.push(`instructions 第 ${i + 1} 条没有保存：${CUT}`);
@@ -152,6 +162,10 @@ export function writeBack(d: FlowDeps, at: WriteBackAt, input: WriteBackInput): 
   const opp = listIssues(d, at.matterId).filter((i) => i.type === "opponent");
   for (const [i, x] of input.reasons.slice(0, 60).entries()) {
     const it = opp.find((o) => o.order === Number(x?.no));
+    if (it && it.choice !== "undecided" && (holds(it.scope, x?.lawyer_words) || holds(it.decision_reason, x?.lawyer_words))) {
+      known.reasons++;
+      continue;
+    }
     const t = words(x?.lawyer_words);
     if (!it || !t) {
       notes.push(`reasons 第 ${i + 1} 项没有保存：${!it ? "no 不是对方主张的序号" : "lawyer_words 须逐字抄律师说过的话"}`);
@@ -179,7 +193,7 @@ export function writeBack(d: FlowDeps, at: WriteBackAt, input: WriteBackInput): 
     facts: Math.max(prev?.facts ?? 0, saved.facts),
   };
   writeRecord(d, { matterId: at.matterId, kind: "run.recorded", subjectId: at.runId, author: at.userId, body: { ...all } });
-  return { saved, notes };
+  return { saved, notes, known };
 }
 
 /** 这个任务写回过什么；没写回过是 null（写回了“本次没有”是四样皆空的一份）。 */

@@ -280,7 +280,9 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     // 没通知工会：违纪成立也要付赔偿金，起诉前补正才免
     // 材料里有工会“无异议”的答复：走完了，不挂这个代价（第七张独立出题的新案：提示套在已通知、已答复的案子上，把风险写重了）
     const agreed = materials.some((m) => /工会/.test(m.content) && m.content.split(/(?<=[。；\n])/).some((s) => /解除|处理|决定/.test(s) && /(?:无|没有|不持|未提出?)(?:不同)?异议/.test(s)));
-    if (list && !agreed && theirClaims.some((c) => /工会/.test(c))) {
+    // 合同期满终止不是单方解除，第四十三条管不到，也不挂（第八张新案）
+    const expired = theirClaims.some((c) => /终止/.test(c)) && !theirClaims.some((c) => /解除/.test(c));
+    if (list && !agreed && !expired && theirClaims.some((c) => /工会/.test(c))) {
       const rows = cellsOf(list).filter((c) => /工会/.test(c.text));
       if (!rows.some((c) => /起诉前/.test(c.text) && /赔偿金/.test(c.text)))
         push("union-cost", list, rows[0] ?? { where: "解除程序", text: list.filename }, "清单没有写明工会程序没走完（没通知，或者工会提了意见公司没有书面答复）要付什么代价：解除的理由就算成立，起诉前没有补正，仍可能按违法解除付赔偿金。", "在工会那一行写明三件事：解除理由成立也不免这一条；最晚在一审起诉前补正（书面通知理由、研究工会意见、把处理结果书面通知工会）；补不上时要付的赔偿金是多少（用正文的数）。依据照解释（一）第四十七条原文核验。", false);

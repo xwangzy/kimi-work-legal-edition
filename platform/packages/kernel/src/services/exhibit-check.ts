@@ -98,8 +98,8 @@ export function parseExhibitCheck(text: string, docs: readonly Doc[], materials:
       filename: (list ?? catalogs[0]).filename,
       where: "需要律师决定的事",
       text: edge[0]!.name,
-      problem: `列进证据目录的材料同时替对方证明了一点，清单没有请律师定交不交：${edge.slice(0, 3).map((x) => `“${x.name}”里写着“${x.said}”，${x.why}`).join("；")}`,
-      fix: "在清单“需要决定的事”里逐份写：交了证明我方哪一点、替对方证明哪一点，不交会怎样，请律师定。目录先不动。正文里说这件事该由对方举证、同一句却引着这份证据编号的，把那处编号去掉。不得因此说没有这份材料。",
+      problem: `列进证据目录的材料同时替对方证明了一点，清单没有请律师定交不交：${edge.slice(0, 3).map((x) => `“${x.name}”里写着“${x.said}”，${x.why}`).join("；")}${edge.length > 3 ? `；还有${edge.slice(3, 8).map((x) => `“${x.name}”（“${x.said.slice(0, 30)}”）`).join("、")}` : ""}`,
+      fix: "在清单“需要决定的事”里逐份写（点到的每一份都写）：交了证明我方哪一点、替对方证明哪一点，不交会怎样，请律师定。目录先不动。正文里说这件事该由对方举证、同一句却引着这份证据编号的，把那处编号去掉。不得因此说没有这份材料。",
       must: true,
       judge: true,
     });

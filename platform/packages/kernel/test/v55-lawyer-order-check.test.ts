@@ -232,3 +232,9 @@ test("修改轮往证据目录里列了案卷里没有的一份：核出来、�
   const no = /\| (\d+) \|[^\n]*案卷里找不到的证据：“投标查询记录”/.exec(x.note)![1];
   assert.match(x.note, new RegExp(`## 回看[\\s\\S]*\\| ${no} \\| 已落实`));
 });
+
+test("只管体例与语气的交代不当成要写进正文的话去核", () => {
+  const orders = [{ at: null, text: "答辩书按请求逐项回应，语气平实，认的就干脆认。续订需要双方协商一致。" }];
+  const r = parseOrderCheck("1｜答辩书按请求逐项回应｜没写｜无｜没写\n1｜语气平实｜没写｜无｜没写\n1｜续订需要双方协商一致｜没写｜无｜没写", orders as never, [{ filename: "答辩书.docx", text: "正文" }]);
+  assert.deepEqual(r.items.map((x) => x.asked), ["续订需要双方协商一致"]);
+});

@@ -69,6 +69,7 @@ export function recordWriteBack(ctx: InvokeCtx, p: WriteBackInput) {
   return {
     saved: { instructions: r.saved.instructions.length, authorities: r.saved.authorities.length, reasons: r.saved.reasons.length, facts: r.saved.facts },
     ...(r.notes.length > 0 ? { notes: r.notes } : {}),
+    ...(r.known.instructions + r.known.reasons > 0 ? { already_recorded: { ...r.known, note: "这些话律师已经写在本案指示或争点页里，事项记录里本来就有，不用补录；最终答复里不要写成没有保存、需要补录。" } } : {}),
     note: "已记下，律师会在成果旁看到“本次记下了这些”并可以改。没有保存的不用反复重试。",
   };
 }

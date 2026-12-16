@@ -115,3 +115,17 @@ test("只抄半句、把“不”漏掉的不收；律师改了口的新指示�
   assert.match(r2, /可能相反或重复/);
   assert.deepEqual((await t2()).sort(), ["申请司法鉴定", "这次不申请司法鉴定"].sort());
 });
+
+test("律师早写在本案指示、争点页里的话再交来：说已经在记录里，不报没有保存", { timeout: 60_000 }, async () => {
+  const M = await newMatter(k);
+  const a = (await k.inv("issues.set", { matter_id: M, type: "opponent", text: "被告拒绝续签" })).issue_id;
+  await k.inv("issues.decide", { matter_id: M, issue_id: a, choice: "partial", scope: "征询函在对方手里，这一点不否认。不认可由此推出终止违法。" });
+  const pre = await agentFor(M, "known0", "管理层想写的那两句都不能用，材料对不上。");
+  await pre.call({ ...NONE, instructions: [{ lawyer_words: "管理层想写的那两句都不能用，材料对不上。" }] });
+  // 另一次任务：委托里没有这些话，只在事项记录里有
+  const { call } = await agentFor(M, "known1", "起草答辩书。");
+  const out = (await call({ ...NONE, instructions: [{ lawyer_words: "管理层想写的那两句都不能用，材料对不上。" }], reasons: [{ no: 1, lawyer_words: "不认可由此推出终止违法。" }, { no: 1, lawyer_words: "对方没有证据" }] })).result.structuredContent;
+  assert.deepEqual([out.already_recorded.instructions, out.already_recorded.reasons], [1, 1]);
+  assert.equal(out.notes.length, 1, "编出来的理由照旧不收");
+  assert.match(out.already_recorded.note, /不用补录/);
+});

@@ -154,6 +154,11 @@ test("工会没补正的代价、加回扣款没另列的数、写着“总经�
 test("清单换个叫法（“复核与提交清单”）照样查；证据清单、问题清单不算", () => {
   const body = doc("劳动仲裁答辩书.docx", "解除劳动合同合法，已送达解除劳动合同通知书。");
   const run = (name: string) => checkAnswerGaps([body, sheet(name, ["工会通知：立即书面通知"], ["核对台账"])], ["公司解除前未通知工会。"]).some((x) => x.key.startsWith("union-cost"));
+  // 工会已答复无异议、合同期满终止的，不挂这个代价
+  const union = (claims: string[], materials: { filename: string; content: string }[] = []) => checkAnswerGaps([body, sheet("核对清单.docx", ["工会通知：立即书面通知"], ["核对台账"])], claims, [], materials).some((x) => x.key.startsWith("union-cost"));
+  assert.equal(union(["公司应支付违法终止劳动合同赔偿金。", "公司终止劳动合同前未通知工会。"]), false);
+  assert.equal(union(["公司解除前未通知工会。"], [{ filename: "工会答复.docx", content: "工会委员会复函：对解除贺某劳动合同的决定无异议。" }]), false);
+  assert.equal(union(["公司解除前未通知工会。"]), true);
   assert.deepEqual(["劳动仲裁答辩复核与提交清单（内部）.xlsx", "递交前待办清单.xlsx", "提交前核对清单.xlsx", "证据清单.xlsx", "问题清单.xlsx"].map(run), [true, true, true, false, false]);
 });
 

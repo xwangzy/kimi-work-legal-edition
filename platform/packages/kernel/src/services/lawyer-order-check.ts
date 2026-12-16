@@ -126,6 +126,9 @@ function unnamed(asked: string, docs: readonly Doc[]): string {
 const OPTIONAL = /可以(?:作为|一并|另外|顺带)?[^，。；]{0,8}(?:写|讲|提|引)/;
 const isOptional = (asked: string, src: string): boolean => OPTIONAL.test(asked) || src.split(/(?<=[。；\n])/).some((s) => OPTIONAL.test(s) && flat(s).includes(flat(asked)));
 
+/** 只管体例与语气的交代（“按请求逐项回应”“语气平实”）：正文里没有一句话能对应，逐句核只会误报（第八张新案）。 */
+const FORM = /^(?:答辩书|文书|正文)?[^，。；]{0,8}(?:逐项|逐条|分项)(?:回应|答辩|写)$|^(?:语气|文风|措辞|篇幅|行文)[^，。；]{0,10}$/;
+
 const DONE = /^(?:已)?写到了?$/;
 const STATE = /^(?:(?:已)?写到了?|没写全|没写|未写全|未写)$/;
 const gapOf = (state: string, gap: string): string => (DONE.test(state) ? "标了“写到了”，但正文里找不到它引的那一句" : /^无?$/.test(bare(gap)) ? "正文没有写" : gap.slice(0, 220));
@@ -149,7 +152,7 @@ export function parseOrderCheck(text: string, orders: readonly LawyerOrder[], do
     const src = orders[order - 1];
     if (!src || flat(asked).length < 4 || items.length >= ITEMS_MAX) continue;
     if (!flat(src.text).includes(flat(asked)) && heldIn(asked, src.text) < 0.85) continue;
-    if (items.some((x) => flat(x.asked) === flat(asked))) continue;
+    if (FORM.test(asked.replace(/[。；，]+$/, "")) || items.some((x) => flat(x.asked) === flat(asked))) continue;
     const no = unnamed(asked, docs);
     const met = !no && DONE.test(c[at]!) && quoted(c[at + 1]!, docs);
     items.push({ order, asked, met, ...(isOptional(asked, src.text) ? { optional: true } : {}), gap: met ? "" : no ? `正文没有提到${no}` : gapOf(c[at]!, c[at + 2] ?? "") });

@@ -50,3 +50,12 @@ test("复核以“能推算”为由要删律师点名让写的数：不自动�
   assert.equal(one("正文写“同意支付18,000元”，越过律师的限制", "删掉"), true);
   assert.equal(one("正文写“月平均工资为17,333元”，可推出总额", "删掉"), true);
 });
+
+test("两头起作用的多于三份：其余的也点名，不悄悄丢掉", () => {
+  const names = ["学校复函", "社会保险缴费记录摘录", "工会通知函及复函"];
+  const many = names.map((n, i) => ({ filename: `0${i + 1}-材料${i}.docx`, text: `第${i}份里写着替对方说话的一句原话${i}` }));
+  const d = [{ filename: "证据目录.docx", text: [...names, "值班日志"].join("\n") }, docs.find((x) => x.filename.startsWith("提交前"))!];
+  const all = [...many, { filename: "04-日志.docx", text: "第3份里写着替对方说话的一句原话3" }];
+  const out = parseExhibitCheck(["有｜学校复函｜01", ...[...names, "值班日志"].map((n, i) => `两头｜${n}｜第${i}份里写着替对方说话的一句原话${i}｜不利`)].join("\n"), d, all);
+  assert.match(out[0]!.problem, /还有“值班日志”/);
+});
