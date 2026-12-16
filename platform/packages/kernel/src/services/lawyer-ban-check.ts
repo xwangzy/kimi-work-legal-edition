@@ -59,7 +59,7 @@ export function bansBlock(bans: readonly LawyerBan[]): string {
   return [
     "【律师写明不进对外文书的】",
     "下面每一句都是律师的原话，优先于论点提纲、说理参考、复核意见和方法里的任何要求。对外文书指要交给对方或裁判机构的全部文件，证据目录也算。做到六点：",
-    "一、说了不写、不表态、等核实再定的内容，对外文书里不写；两个数并列、两个日期先后一比、一道算式能让人推出来的，也算写了（律师不让点明通知晚于解除的，不写通知那天的日期）。同一句里让写的（“写明应由申请人举证”“以单据核对为准”）照写，这一项请求或主张本身照常答辩，不因此跳过。",
+    "一、说了不写、不表态、等核实再定的内容，对外文书里不写；两个数并列、两个日期先后一比、一道算式能让人推出来的，也算写了（律师不让点明通知晚于解除的，不写通知那天的日期）。同一句里让写的（“写明应由申请人举证”“以单据核对为准”）照写，这一项请求或主张本身照常答辩，不因此跳过。律师在别处点名让写的数（“是3.5个月，不是4个月”“合计某某元没有异议”）也照写，只是不把它们乘成总额。",
     "二、这些话本身不抄进文书（“不作表态”“仍在核对”“不作否认”），抄进去等于告诉对方我方在回避。",
     "三、律师说“只陈述……”“只写……”的，写到那一步为止：不展开那份文件还说了什么，也不把它列进证据目录。",
     "四、律师说不得写相反的话的，正文里任何一个词都不能与律师点明的事实相反（给过提纲的，不写“独立书写”；录音不全的，不写“全程录音”）：既不写这件事，也不写反话。",
@@ -210,6 +210,23 @@ export function checkInternalExhibits(docs: readonly AmountDoc[], materials: rea
 }
 
 /** 复核意见要求把律师不让写的人数、比例写进去：不自动改，交律师决定。 */
+/**
+ * 复核以“能推算出来”为由要求删掉、律师却点名让写的数：不自动执行，请律师定。
+ * 只管这一种理由——“同意支付18,000元”这类越线的话里也有律师提过的数，不能因为数对得上就放过。
+ */
+export function downgradeAgainstOrders(findings: readonly ReviewFinding[], orders: readonly { at: string | null; text: string }[], label: string): ReviewFinding[] {
+  const bare = (t: string): string => t.replace(/(\d)[,，](?=\d{3})/g, "$1");
+  const told = bare(orders.flatMap((o) => o.text.split(/(?<=[。；\n])/)).filter((s) => !BAN.test(s)).join("\n"));
+  const figures = (t: string): string[] => [...bare(t).matchAll(/(?<![\d.])(?:\d{1,2}(?:\.\d+)?\s*(?:个月|天|年)|\d{3,}(?:\.\d+)?(?!\s*年|[\d.]))/g)].map((m) => m[0].replace(/\s/g, ""));
+  return findings.map((f) => {
+    if (!f.must || f.machine_key || !/推(?:算|出|导|知)/.test(f.problem) || !/删|不要(?:同时)?(?:保留|写|出现)|去掉|移出/.test(f.fix)) return f;
+    const quotes = [...f.problem.matchAll(/“([^”]{4,200})”/g)].map((m) => m[1]!).filter((q) => figures(q).length > 0);
+    const hits = quotes.map((q) => figures(q).find((n) => told.includes(n)));
+    if (quotes.length === 0 || hits.some((h) => !h) || quotes.some((q) => /[×xX*＊]|赔偿金(?:应)?(?:为|是|计)/.test(q))) return f;
+    return { ...f, must: false, level: "should" as const, problem: `${label}${f.problem}`, fix: `${f.fix}（${[...new Set(hits)].slice(0, 3).map((h) => `“${h}”`).join("、")}是律师在争点页点名让写的数：系统不按这条删，由律师决定）` };
+  });
+}
+
 export function downgradeAgainstBans(findings: readonly ReviewFinding[], bans: readonly LawyerBan[], label: string): ReviewFinding[] {
   const people = bans.find((b) => PEOPLE_BAN.test(b.text));
   if (!people) return [...findings];

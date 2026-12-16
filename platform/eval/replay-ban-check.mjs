@@ -68,7 +68,7 @@ if (args.includes("--orders")) {
   }
   process.exit(0);
 }
-// --added=<版本>：那一版（--version）比 <版本> 新写的句子；--lists：律师点名要写进清单的事（D-476）
+// --added=<版本>：那一版（--version）比 <版本> 新写的句子；--lists：律师点名要写进清单的事（D-476）；--exhibits：证据目录逐项对材料（D-477）
 if (opt("added")) {
   const A = await import(join(PLATFORM, "packages/kernel/src/services/added-check.ts"));
   const was = new Map(pick(Number(opt("added"))).map((d) => [d.filename, d.text.split("\n")]));
@@ -83,6 +83,12 @@ if (args.includes("--lists")) {
   console.log(asks.map((a, i) => `${i + 1}. ${a.asked}`).join("\n"));
   const m = O.listCheckMessages({ asks, docs });
   if (m) show(O.parseListCheck(await ask(m), asks, docs));
+  process.exit(0);
+}
+if (args.includes("--exhibits")) {
+  const E = await import(join(PLATFORM, "packages/kernel/src/services/exhibit-check.ts"));
+  const m = E.exhibitCheckMessages({ docs, materials });
+  if (m) show(E.parseExhibitCheck(await ask(m), docs, materials));
   process.exit(0);
 }
 const messages = B.banCheckMessages({ bans, docs, materials, orders });

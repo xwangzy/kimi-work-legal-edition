@@ -25,6 +25,8 @@ export interface OrderItem {
 }
 
 export interface OrderVerdict extends OrderItem {
+  /** 律师说的是“可以讲”：没写不算漏，但要告诉律师。 */
+  optional?: boolean;
   met: boolean;
   /** 差什么、补在哪里。 */
   gap: string;
@@ -53,7 +55,7 @@ export function orderCheckMessages(p: { orders: readonly LawyerOrder[]; docs: re
       content: [
         "你是本所的复核律师，只做一件事：律师已经逐项交代了正文怎么答，你把这些交代拆成一条一条，逐条到正文里找写到没有。别的问题一概不提。",
         "第一步，拆：每一项交代里，律师要正文说出来的每一层各列一条——反驳对方的哪句话、用哪一条款、哪个日期或数额、哪几层理由、保留什么意见、附带说明（“不代表认可应付”）。“讲清……”“写明……”“指出……”“再讲……”后面的每一层单独一条，一项交代常常有三五条，不要合并，不要跳过，也不要只挑你认为重要的。交代给起草人的格式要求（列算式、写税前、先不写付款日期）同样算。",
-        "不列的：律师说不写、只供内部、放到清单里的；律师说“可以写”“不必展开”，写不写都行的；单纯的表态“认可”“不认可”，正文对这一项已经表了态的。",
+        "不列的：律师说不写、只供内部、放到清单里的；律师说“不必展开”“不用多写”的；单纯的表态“认可”“不认可”，正文对这一项已经表了态的。",
         "第二步，对：每一条填正文哪一句写到了。",
         ...JUDGE,
         "输出：每条一行，用竖线隔开五栏——第几项交代｜律师要求写的话（从交代里一字不差抄，6～80 字）｜写到了 或 没写全 或 没写｜正文原句（没有的填“无”）｜差什么、补在哪一段、怎么写（写到了填“无”；要补的内容只用律师交代里有的，不添新事实）。只输出这些行。",
@@ -120,6 +122,10 @@ function unnamed(asked: string, docs: readonly Doc[]): string {
   return PROOF.filter(([a, b]) => a.test(asked) && !b.test(all)).map(([a]) => a.exec(asked)![0]).join("、");
 }
 
+/** “可以作为补充理由讲”：写不写由起草的人定，没写要说一声。 */
+const OPTIONAL = /可以(?:作为|一并|另外|顺带)?[^，。；]{0,8}(?:写|讲|提|引)/;
+const isOptional = (asked: string, src: string): boolean => OPTIONAL.test(asked) || src.split(/(?<=[。；\n])/).some((s) => OPTIONAL.test(s) && flat(s).includes(flat(asked)));
+
 const DONE = /^(?:已)?写到了?$/;
 const STATE = /^(?:(?:已)?写到了?|没写全|没写|未写全|未写)$/;
 const gapOf = (state: string, gap: string): string => (DONE.test(state) ? "标了“写到了”，但正文里找不到它引的那一句" : /^无?$/.test(bare(gap)) ? "正文没有写" : gap.slice(0, 220));
@@ -146,7 +152,7 @@ export function parseOrderCheck(text: string, orders: readonly LawyerOrder[], do
     if (items.some((x) => flat(x.asked) === flat(asked))) continue;
     const no = unnamed(asked, docs);
     const met = !no && DONE.test(c[at]!) && quoted(c[at + 1]!, docs);
-    items.push({ order, asked, met, gap: met ? "" : no ? `正文没有提到${no}` : gapOf(c[at]!, c[at + 2] ?? "") });
+    items.push({ order, asked, met, ...(isOptional(asked, src.text) ? { optional: true } : {}), gap: met ? "" : no ? `正文没有提到${no}` : gapOf(c[at]!, c[at + 2] ?? "") });
   }
   return { items, clashes };
 }
@@ -173,7 +179,7 @@ export function orderIssues(verdicts: readonly OrderVerdict[], orders: readonly 
   const doc = docs.find((d) => MAIN_OUTBOUND(d.filename));
   if (!doc) return [];
   const by = new Map<number, OrderVerdict[]>();
-  for (const v of verdicts) if (!v.met) by.set(v.order, [...(by.get(v.order) ?? []), v]);
+  for (const v of verdicts) if (!v.met && !v.optional) by.set(v.order, [...(by.get(v.order) ?? []), v]);
   return [...by].map(([no, list]) => {
     const key = `order-missing|${no}`;
     const at = orders[no - 1]?.at;
@@ -192,7 +198,7 @@ export function orderIssues(verdicts: readonly OrderVerdict[], orders: readonly 
 
 /** 律师两处交代对不上：不替律师选，列出来请律师定。 */
 /** 律师点名要在清单里提示、写清楚的事：按句取出来，连同那一项的完整交代。 */
-const LIST_ORDER = /(?:清单|提示)[^。；]{0,10}(?:里|中|上|我|客户)|提醒(?:我|客户)|给(?:我|客户)的清单/;
+const LIST_ORDER = /(?<!证据)清单|提醒(?:我|客户)|提示(?:我|客户)/;
 export function listOrders(orders: readonly LawyerOrder[]): { asked: string; at: string | null; whole: string }[] {
   const out: { asked: string; at: string | null; whole: string }[] = [];
   for (const o of orders)
@@ -271,15 +277,17 @@ export const orderClashIssues = (clashes: readonly { a: string; b: string; now: 
 /** 接在《独立复核意见》后面的一节：律师的交代逐条落实了没有。 */
 export function orderSection(verdicts: readonly OrderVerdict[], unchecked: number, notes = 0): string {
   if (verdicts.length === 0) return unchecked > 0 ? `\n\n## 你在争点页和本案指示里的交代，正文写到了没有\n\n修改之后这一次没有核对成（共 ${unchecked} 条）。请自己对照一遍。\n` : "";
-  const open = verdicts.filter((v) => !v.met);
+  const open = verdicts.filter((v) => !v.met && !v.optional);
+  const left = verdicts.filter((v) => !v.met && v.optional);
   const cell = (t: string): string => t.replace(/[|\n]/g, " ");
   return [
     "",
     "",
     "## 你在争点页和本案指示里的交代，正文写到了没有",
     "",
-    `${notes > 0 ? `收到你写的说明 ${notes} 处（争点页逐项的说明与本案指示合计；和你写的对不上，说明有的没存上）。` : ""}把你的交代拆成 ${verdicts.length} 条，在最新版正文里找到对应原句的 ${verdicts.length - open.length} 条。写没写到由 AI 判断，引的原句由程序核对过。`,
+    `${notes > 0 ? `收到你写的说明 ${notes} 处（争点页逐项的说明与本案指示合计；和你写的对不上，说明有的没存上）。` : ""}把你的交代拆成 ${verdicts.length} 条，在最新版正文里找到对应原句的 ${verdicts.length - open.length - left.length} 条。写没写到由 AI 判断，引的原句由程序核对过。`,
     ...(open.length > 0 ? ["", "没有找到的：", "", "| 第几项 | 你要求写的 | 差什么 |", "|---|---|---|", ...open.map((v) => `| ${v.order} | ${cell(v.asked)} | ${cell(v.gap)} |`)] : []),
+    ...(left.length > 0 ? ["", `你写了“可以讲”、正文没有讲的：${left.map((v) => `第 ${v.order} 项“${cell(v.asked)}”`).join("；")}。要不要讲请你定。`] : []),
     "",
   ].join("\n");
 }

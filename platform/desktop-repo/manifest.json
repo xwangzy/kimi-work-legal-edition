@@ -105,6 +105,7 @@
   "$comment_trial": "试用构建（--trial，偏离 D-160：安装包内置本机网关与可还原的 MaaS 密钥）只在 monorepo 做：它要把云端网关代码打进安装包，与“客户端不持有上游密钥”的边界相反，不进独立桌面仓库。",
   "monorepo_only_explicit": {
     "$comment": "按文件路径读另一端源码做跨两端核对的用例（不经 import，闭包检查看不出）：只在 monorepo 跑。",
+    "packages/docx-engine/test/v55-merge.test.ts": "要 eval/materials 里的 20 份虚构文书做三方比对，桌面仓库不带这批材料（V55）",
     "apps/desktop/test/b47-console-consistency.test.ts": "控制台与客户端额度文案一致性（读 apps/console）",
     "apps/desktop/test/b49-app-icon.test.ts": "桌面端与控制台 favicon 同一 Logomark（读 apps/console）",
     "apps/desktop/test/privacy-disclosure-link.test.ts": "网关计量落盘字段与隐私披露一致（读 services/legal-gateway）",

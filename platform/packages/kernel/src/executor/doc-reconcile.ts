@@ -28,7 +28,7 @@ import { sectionsOfDocx } from "../tools/tools/edit-draft.ts";
 import { docxParagraphs, heldIn, lostSentences } from "../services/rewrite-check.ts";
 import { type Added, addedSentences } from "../services/added-check.ts";
 import { MAIN_OUTBOUND } from "../services/lawyer-ban-check.ts";
-import { ADDED_BASIS, BAN_BASIS, latestAmountDocs, MACHINE_BASIS, ORDER_BASIS } from "./amount-reconcile.ts";
+import { ADDED_BASIS, BAN_BASIS, EXHIBIT_BASIS, latestAmountDocs, MACHINE_BASIS, ORDER_BASIS } from "./amount-reconcile.ts";
 
 export interface DocIssue {
   key: string;
@@ -108,7 +108,7 @@ export function docFindings(issues: readonly DocIssue[], startNo: number): Revie
     no: startNo + k,
     where: `《${i.filename || "交付件"}》${i.where}`,
     problem: i.problem,
-    basis: i.judge ? HINT_BASIS : /^ban-(?:said|unchecked)/.test(i.key) ? BAN_BASIS : /^(?:order|list)-/.test(i.key) ? ORDER_BASIS : i.key.startsWith("added-") ? ADDED_BASIS : MACHINE_BASIS,
+    basis: i.judge ? HINT_BASIS : i.key.startsWith("exhibit-absent") ? EXHIBIT_BASIS : /^ban-(?:said|unchecked)/.test(i.key) ? BAN_BASIS : /^(?:order|list)-/.test(i.key) ? ORDER_BASIS : i.key.startsWith("added-") ? ADDED_BASIS : MACHINE_BASIS,
     fix: i.fix,
     must: i.must,
     level: i.must ? ("must" as const) : ("recheck" as const),

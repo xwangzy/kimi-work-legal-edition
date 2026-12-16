@@ -85,6 +85,7 @@ async function run(marker: string, fix: (made: string, nth: number) => { name: s
     const has = u.split("=== 对外文书正文")[1]?.includes("第二款规定按员工手册处理");
     if (sys.includes("你把这些交代拆成一条一条")) return { content: has ? `1｜${ASK}｜写到了｜第二款规定按员工手册处理｜无` : `1｜${ASK}｜没写｜无｜补在处罚过重一段` };
     if (sys.includes("下面是律师要求正文写到的清单")) return { content: has ? "1｜写到了｜第二款规定按员工手册处理｜无" : "1｜没写｜无｜仍没有写第二款" };
+    if (sys.includes("逐项到案卷材料里核")) return { content: `有｜来函｜来函.txt${u.split("=== 正文")[0]!.includes("投标查询记录") ? "\n只被提到｜投标查询记录｜来函提到查过" : ""}` };
     if (sys.includes("这一轮新写进去或改动过的句子")) {
       addedAsked++;
       const said = addedSays(u);
@@ -207,4 +208,27 @@ test("律师点名要在清单里提示的事：按句取出，没写全的合�
   assert.equal(parseListCheck("1｜写到了｜清单里没有的一句话在这里｜无\n2｜写到了｜发函日期与落款不一致，不得倒签｜无", asks, docs).length, 1);
   assert.throws(() => parseListCheck("都写到了", asks, docs));
   assert.equal(listCheckMessages({ asks, docs: [docs[1]!] }), null);
+});
+
+test("“可以作为补充理由讲”：没讲不列必须改，写进结论请律师定；“放清单说明风险”认得出", () => {
+  const order = [{ at: "违法解除赔偿金", text: "整项不同意。同样的事实也符合以欺诈订立合同的情形，可以作为补充理由讲。年终奖该不该计入，正文先不要主张剔除，放清单说明风险。" }];
+  const docs = [{ filename: "劳动仲裁答辩书.docx", text: "公司依据第三十九条解除。" }];
+  const r = parseOrderCheck("1｜同样的事实也符合以欺诈订立合同的情形，可以作为补充理由讲｜没写｜无｜正文没有讲欺诈\n1｜整项不同意｜没写｜无｜没有表态", order, docs);
+  assert.deepEqual(r.items.map((x) => [x.met, !!x.optional]), [[false, true], [false, false]]);
+  assert.deepEqual(orderIssues(r.items, order, docs).map((i) => /欺诈/.test(i.problem)), [false]);
+  assert.match(orderSection(r.items, 0), /你写了“可以讲”、正文没有讲的：第 1 项“同样的事实/);
+  assert.deepEqual(listOrders(order).map((a) => a.asked), ["年终奖该不该计入，正文先不要主张剔除，放清单说明风险"]);
+  assert.deepEqual(listOrders([{ at: null, text: "不要列进证据清单。" }]), []);
+});
+
+test("修改轮往证据目录里列了案卷里没有的一份：核出来、交回补改，撤下以后通过", { timeout: 180_000 }, async () => {
+  let nth = 0;
+  const x = await run("EXH-A", () => {
+    nth++;
+    const rows = [["1", "来函", "对方的主张"], ...(nth <= 2 ? [["2", "投标查询记录", "核查经过"]] : [])];
+    return { name: "mcp__legal__docx_render_report", args: { title: "证据目录", sections: [{ heading: "证据目录", paragraphs: [], table: { columns: ["序号", "证据名称", "证明对象"], rows } }] } };
+  });
+  assert.ok(x.fixes.some((f) => f.includes("证据目录列了案卷里找不到的证据")), "交回补改");
+  const no = /\| (\d+) \|[^\n]*案卷里找不到的证据：“投标查询记录”/.exec(x.note)![1];
+  assert.match(x.note, new RegExp(`## 回看[\\s\\S]*\\| ${no} \\| 已落实`));
 });

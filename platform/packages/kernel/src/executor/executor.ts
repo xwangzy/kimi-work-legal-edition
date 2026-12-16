@@ -59,7 +59,8 @@ import { lengthLine, type LengthTarget } from "../services/text-length.ts";
 import { needsOf, needsPromptLine } from "../services/skill-needs.ts";
 import { WRITE_BACK_ASK, WRITE_BACK_LINE } from "../services/write-back.ts";
 export { followUpChain, ledgerAnswers };
-import { banCheckMessages, bansBlock, downgradeAgainstBans, parseBanCheck, readBans, readOrders } from "../services/lawyer-ban-check.ts";
+import { banCheckMessages, bansBlock, downgradeAgainstBans, downgradeAgainstOrders, parseBanCheck, readBans, readOrders } from "../services/lawyer-ban-check.ts";
+import { EXHIBIT_ABSENT, exhibitCheckMessages, parseExhibitCheck } from "../services/exhibit-check.ts";
 import { addedCheckMessages, addedStill, parseAddedCheck, pulledOut } from "../services/added-check.ts";
 import { LIST_MISSING, listCheckMessages, listOrders, parseListCheck, ORDER_UNANSWERED, orderCheckMessages, orderClashIssues, orderIssues, orderRecheckMessages, orderSection, parseOrderCheck, parseOrderRecheck, type LawyerOrder, type OrderItem, type OrderVerdict } from "../services/lawyer-order-check.ts";
 import { docxParagraphs, lostSection } from "../services/rewrite-check.ts";
@@ -2632,6 +2633,17 @@ async function runReviewStage(
     }
   };
 
+  // 证据目录逐项对案卷材料（D-477）：列了案卷里没有的，撤下；两头起作用的，请律师定交不交
+  const checkExhibits = async (docs: readonly { filename: string; text: string }[], nth: string): Promise<{ issues: DocIssue[]; failed: boolean }> => {
+    const messages = exhibitCheckMessages({ docs, materials: p.snapshot });
+    if (!messages) return { issues: [], failed: false };
+    try {
+      return { issues: parseExhibitCheck(await askSmall(messages, "exhibit_check", nth, "证据目录逐项对材料：只含材料快照与交付件文字（代号形态）"), docs, p.snapshot), failed: false };
+    } catch {
+      return { failed: true, issues: [{ key: "exhibit-unchecked", filename: "", where: "证据目录", text: "", problem: "证据目录里的每一份是不是都在案卷里，这一次没有核成。", fix: "递交之前请逐份对一遍原件或复印件。", must: false }] };
+    }
+  };
+
   // ① 复核（检查点：重试时不重复调用模型）
   const review = await ctx.step("independent_review", async (): Promise<{ ok: boolean; text: string; findings: ReviewFinding[]; amountKeys?: string[]; docKeys?: string[]; orderItems?: OrderVerdict[]; dropped?: string[]; misread?: string[]; error?: string }> => {
     assertNotCancelled(db, runId);
@@ -2661,6 +2673,7 @@ async function runReviewStage(
     const banned = checkBans(docs, "1");
     const ordered = checkOrders(docs, null, "1");
     const listed = checkLists(docs, "1");
+    const exhibits = checkExhibits(docs, "1");
     // 第 66 批：独立复核跟随任务所选模型（推理强度只在它支持时带）；第 72 批：所选模型已不可用时不改用 K3，复核明确记“没有做成”并说明原因
     let reviewRoute: string;
     try {
@@ -2707,13 +2720,13 @@ async function runReviewStage(
         // “未发现实质问题”由 parseFindings 判断：复核人写“1. …｜必须改”又在末尾写“其余未发现实质问题”的，意见照样认出
         // 复核意见推翻律师已确认论点所依据的文件（第 65 批，D-290）：降为“建议改”、交律师决定，修改轮不自动执行
         const { kept, misread } = dropMisread(parseFindings(text), p.snapshot);
-        const parsed = againstConfirmedOutline(db, runId, downgradeAgainstBans(downgradeMarked(raiseSelfConflict(kept, docs.map((d) => d.text), AGAINST_LAWYER)), readBans(db, run.matter_id), AGAINST_LAWYER));
+        const parsed = againstConfirmedOutline(db, runId, downgradeAgainstOrders(downgradeAgainstBans(downgradeMarked(raiseSelfConflict(kept, docs.map((d) => d.text), AGAINST_LAWYER)), readBans(db, run.matter_id), AGAINST_LAWYER), readOrders(db, run.matter_id), AGAINST_LAWYER));
         // 整单金额勾稽（D-229）：写出来的算式逐条复算、文书里的金额要在最新计算表或材料里有出处——机器核对出的不一致并入意见、列为必须改
         const amountIssues = runAmountIssues(ctx.deps, runId, run.matter_id, amountSources());
         const machine = machineFindings(amountIssues, parsed.reduce((n, f) => Math.max(n, f.no), 0) + 1, { orphanMust: p.snapshot.every((m) => m.text.trim().length > 0) });
         // 整单期限复算与跨交付件核对（第 65 批，D-285、D-287）：同一层并入，编号接在金额勾稽之后
         const orderRun = await ordered;
-        const docIssues = [...(await banned).issues, ...orderRun.issues, ...(await listed).issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
+        const docIssues = [...(await banned).issues, ...orderRun.issues, ...(await listed).issues, ...(await exhibits).issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
         // 律师交代没写到的单独占名额：一项交代一条，不与文件核对的八条抢位置
         const startNo = [...parsed, ...machine].reduce((n, f) => Math.max(n, f.no), 0) + 1;
         const orderFound = docFindings(orderRun.issues, startNo);
@@ -2958,13 +2971,13 @@ async function runReviewStage(
           return { issues: [], unchecked: rows.length };
         }
       };
-      const [bansNow, ordersRaw, listsNow, addedNow] = await Promise.all([checkBans(docs, nth), items.length > 0 ? checkOrders(docs, items, nth) : Promise.resolve({ issues: [] as DocIssue[], verdicts: [] as OrderVerdict[], failed: false }), checkLists(docs, nth), checkAdded()]);
+      const [bansNow, ordersRaw, listsNow, addedNow, exhibitsNow] = await Promise.all([checkBans(docs, nth), items.length > 0 ? checkOrders(docs, items, nth) : Promise.resolve({ issues: [] as DocIssue[], verdicts: [] as OrderVerdict[], failed: false }), checkLists(docs, nth), checkAdded(), checkExhibits(docs, nth)]);
       // 律师的话补进去与上下文相抵、又按意见拿掉了的：不再当成“没写到”来回改，写明请律师定
       const flagged = [...known].filter((k) => k.startsWith("added-bad|"));
       const pulled = flagged.filter((k) => !addedStill(k, docs));
       const verdicts = ordersRaw.verdicts.map((v) => (!v.met && pulledOut(v.asked, pulled) ? { ...v, gap: "补进去与上下文相抵，已经拿掉，请你定怎么写" } : v));
       const ordersNow = pulled.length === 0 ? ordersRaw : { ...ordersRaw, verdicts, issues: ordersRaw.failed ? ordersRaw.issues : orderIssues(verdicts.filter((v) => v.gap !== ORDER_UNANSWERED && !pulledOut(v.asked, pulled)), ordersSent(), docs) };
-      const docNow = [...bansNow.issues, ...ordersNow.issues, ...listsNow.issues, ...addedNow.issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
+      const docNow = [...bansNow.issues, ...ordersNow.issues, ...listsNow.issues, ...addedNow.issues, ...exhibitsNow.issues, ...runDocIssues(ctx.deps, runId, run.matter_id)];
       for (const k of flagged) if (addedStill(k, docs)) stillThere.add(k);
       for (const i of docNow) stillThere.add(i.key);
       const freshDoc = review.docKeys === undefined ? [] : docFindings(docNow.filter((i) => i.must && (!i.judge || i.regress) && !known.has(i.key) && !review.docKeys!.includes(i.key)), nextNo);
@@ -2981,7 +2994,7 @@ async function runReviewStage(
       const machineItems: FollowUpItem[] = mustList.filter(isMachineFinding).map((f) => {
         // 这一次没核成的，不能当成已落实
         const key = f.machine_key ?? "";
-        if ((bansNow.failed && key.startsWith("ban-said|")) || (ordersNow.failed && key.startsWith("order-missing|")) || (listsNow.failed && key === LIST_MISSING)) return { no: f.no, verdict: "unknown" as const, note: "AI 服务没有答复，没有核对成" };
+        if ((bansNow.failed && key.startsWith("ban-said|")) || (ordersNow.failed && key.startsWith("order-missing|")) || (listsNow.failed && key === LIST_MISSING) || (exhibitsNow.failed && key === EXHIBIT_ABSENT)) return { no: f.no, verdict: "unknown" as const, note: "AI 服务没有答复，没有核对成" };
         const open = stillThere.has(key);
         const said = open && /^(?:order|list)-missing\|/.test(key) ? docNow.find((i) => i.key === key) : undefined;
         if (said) return { no: f.no, verdict: "open" as const, note: `${said.problem}。${said.fix.split("（在回应")[0]}`.slice(0, 600) };

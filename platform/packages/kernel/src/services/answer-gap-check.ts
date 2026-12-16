@@ -121,7 +121,7 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
       if (over) push("exhibit-beyond", d, over.c, `这里写着“证据${over.no}”，可《${catalog.filename.slice(0, 40)}》只排到第 ${last} 项：要么目录撤过、重排过而这里还是旧编号，要么目录漏登了这一项。`, "对着最新的证据目录逐个核这份文件里的证据编号；编号旧了就改，我方手里有、目录漏登的才补进目录；手里没有原件、或只对对方有用的，不为这个编号新增一项，更不在目录里写“待补”，把正文这处编号删掉；改完把同一行里别的编号也对一遍。", false);
     }
   if (catalog && missing.length > 0)
-    push("catalog-not-in-hand", catalog, { where: missing[0]!.where, text: missing[0]!.cells.map((c) => String(c ?? "")).join("；") }, `证据目录要交给对方和裁判机构，里面却有 ${missing.length} 行写着“${NOT_IN_HAND.exec(missing[0]!.cells.join("；"))![0]}”：等于告诉对方这份证据我方手里还没有。`, "这一栏留空，目录照常列证据名称和证明目的；缺什么、找谁取、最晚哪天，写进核对清单。", false);
+    push("catalog-not-in-hand", catalog, { where: missing[0]!.where, text: missing[0]!.cells.map((c) => String(c ?? "")).join("；") }, `证据目录要交给对方和裁判机构，里面却有 ${missing.length} 行写着“${NOT_IN_HAND.exec(missing[0]!.cells.join("；"))![0]}”：等于告诉对方这份证据我方手里还没有。`, "先看这份东西在不在案卷材料里。在的，只是没见到原件：这一栏留空，目录照常列名称和证明目的，缺什么、找谁取、最晚哪天写进核对清单。案卷里一直没有出现过这一份的：把整项撤下，不是只删这几个字，清单写明没有见过它、拿到看过内容再定交不交。", false);
 
   for (const d of outbound) {
     for (const p of d.paragraphs ?? []) {
@@ -278,7 +278,9 @@ export function checkAnswerGaps(docs: readonly AmountDoc[], theirClaims: readonl
     if (list && (list.rows ?? []).length >= 2 && /仲裁/.test(typedName(d) + all.slice(0, 600)) && !/一裁终局|终局裁决/.test(all + docs.flatMap(cellsOf).map((c) => c.text).join("\n")))
       push("final-award", list, { where: "程序", text: list.filename }, "没有一处提到一裁终局：小额的劳动报酬、经济补偿、赔偿金类请求可能裁决即生效，用人单位不能再起诉，只能申请撤销。公司要在裁决前就知道。", "核对清单加一条：照劳动争议调解仲裁法第四十七条至第四十九条（取原文核验），按各项请求金额与当地月最低工资标准十二个月的金额比，写明哪几项可能终局；最低工资标准材料里没有的写待核，不猜数；写明用人单位申请撤销的期限与法定理由。", true);
     // 没通知工会：违纪成立也要付赔偿金，起诉前补正才免
-    if (list && theirClaims.some((c) => /工会/.test(c))) {
+    // 材料里有工会“无异议”的答复：走完了，不挂这个代价（第七张独立出题的新案：提示套在已通知、已答复的案子上，把风险写重了）
+    const agreed = materials.some((m) => /工会/.test(m.content) && m.content.split(/(?<=[。；\n])/).some((s) => /解除|处理|决定/.test(s) && /(?:无|没有|不持|未提出?)(?:不同)?异议/.test(s)));
+    if (list && !agreed && theirClaims.some((c) => /工会/.test(c))) {
       const rows = cellsOf(list).filter((c) => /工会/.test(c.text));
       if (!rows.some((c) => /起诉前/.test(c.text) && /赔偿金/.test(c.text)))
         push("union-cost", list, rows[0] ?? { where: "解除程序", text: list.filename }, "清单没有写明工会程序没走完（没通知，或者工会提了意见公司没有书面答复）要付什么代价：解除的理由就算成立，起诉前没有补正，仍可能按违法解除付赔偿金。", "在工会那一行写明三件事：解除理由成立也不免这一条；最晚在一审起诉前补正（书面通知理由、研究工会意见、把处理结果书面通知工会）；补不上时要付的赔偿金是多少（用正文的数）。依据照解释（一）第四十七条原文核验。", false);
