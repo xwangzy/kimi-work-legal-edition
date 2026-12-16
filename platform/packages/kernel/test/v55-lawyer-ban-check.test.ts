@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { AmountDoc } from "../src/services/amount-check.ts";
 import { checkAnswerGaps } from "../src/services/answer-gap-check.ts";
 import { AGAINST_LAWYER, type ReviewFinding, followUpMessages, fixPrompt } from "../src/services/independent-review.ts";
-import { bansBlock, bansIn, checkInternalExhibits, checkLawyerBans, downgradeAgainstBans } from "../src/services/lawyer-ban-check.ts";
+import { banCheckMessages, bansBlock, bansIn, checkInternalExhibits, checkLawyerBans, downgradeAgainstBans, parseBanCheck } from "../src/services/lawyer-ban-check.ts";
 
 const word = (filename: string, text: string): AmountDoc => ({ filename, kind: "docx", paragraphs: [{ where: "一、", text }] }) as AmountDoc;
 const sheet = (filename: string, rows: string[][]): AmountDoc => ({ filename, kind: "xlsx", rows: rows.map((cells, i) => ({ where: `第${i + 2}行`, cells })) }) as AmountDoc;
@@ -70,4 +70,34 @@ test("律师交代起草人的话抄进正文：“不作绝对否认”“仍�
   assert.equal(run("对考勤系统之外的到岗情况，公司结合现有记录继续核查，不作无依据的绝对否认。"), 1);
   assert.equal(run("公司不予否认该笔款项已经发放。"), 0);
   assert.equal(run("申请人应就超出审批记录的日期与工时举证。"), 0);
+});
+
+test("“只陈述”“不得写相反的话”“放到提示里”都算律师的限制", () => {
+  const got = bansIn([{ at: null, text: "只陈述公司已将理由通知工会并收到回复。不得写工会同意。公司没有书面答复一事不主动写，放到提示里。说明系本人手写。只写明日期即可。" }]).map((b) => b.text);
+  assert.deepEqual(got, ["只陈述公司已将理由通知工会并收到回复", "不得写工会同意", "公司没有书面答复一事不主动写，放到提示里"]);
+});
+
+test("专门核一次：没有限制、没有对外文书就不发请求；内部说明只作对照", () => {
+  const docs = [{ filename: "劳动仲裁答辩书.docx", text: "工会建议记过。" }, { filename: "庭前待办与风险清单-劳动仲裁答辩书.docx", text: "清单原文" }];
+  assert.equal(banCheckMessages({ bans: [], docs, materials: [] }), null);
+  assert.equal(banCheckMessages({ bans, docs: [docs[1]!], materials: [] }), null);
+  const user = banCheckMessages({ bans, docs, materials: [{ filename: "10-情况说明（致法务部）.docx", text: "给过提纲" }, { filename: "02-员工手册.docx", text: "手册原文" }] })![1]!.content;
+  assert.ok(user.includes("给过提纲") && user.includes("工会建议记过"));
+  assert.ok(!user.includes("手册原文") && !user.includes("清单原文"));
+});
+
+test("小核对的结论：原句在文书里找得到才算；同一条在同一份文件里合成一条；“无”不算", () => {
+  const docs = [{ filename: "劳动仲裁答辩书.docx", text: "书面说明又独立重复主要事实。工会复函同时提出记大过的建议。工会的建议不等于公司接受。" }];
+  const got = parseBanCheck("1｜劳动仲裁答辩书.docx｜工会复函同时提出记大过的建议｜超出｜删掉\n1｜《劳动仲裁答辩书》｜“工会的建议不等于公司接受”｜超出｜删掉\n2｜劳动仲裁答辩书.docx｜文书里没有的一句话编出来的｜超出｜删掉\n9｜劳动仲裁答辩书.docx｜书面说明又独立重复主要事实｜没有这一条｜删掉", bans, docs);
+  assert.equal(got.length, 1);
+  assert.equal(got[0]!.key, "ban-said|1|劳动仲裁答辩书.docx");
+  assert.ok(got[0]!.must && got[0]!.regress && got[0]!.problem.includes("不等于公司接受"));
+  assert.equal(parseBanCheck("无", bans, docs).length, 0);
+});
+
+test("工会复函建议改作别的处分：进证据目录要提；只列通知工会的函不提", () => {
+  const ms = [{ filename: "06-工会往来函件.docx", content: "工会复函\n工会认为报销行为确有违纪，建议改作记大过处分。" }];
+  const run = (name: string) => checkAnswerGaps([word("劳动仲裁答辩书.docx", "答辩人依法解除劳动合同，解除合法。"), sheet("证据目录.xlsx", [["证据五", name, "证明已通知工会"]])], [], [], ms).filter((x) => x.key.startsWith("catalog-union-reply")).length;
+  assert.equal(run("征求工会意见的函及工会复函"), 1);
+  assert.equal(run("关于拟解除劳动合同征求工会意见的函"), 0);
 });
