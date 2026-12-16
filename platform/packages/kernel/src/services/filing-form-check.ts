@@ -257,3 +257,60 @@ export function checkFilingForm(docs: readonly AmountDoc[]): CrossIssue[] {
   }
   return out;
 }
+
+/** 起草时给自己立的规矩写进了成果（V55 m26：表格里写着“不编造公式”“不虚构付款日”）。承诺、保证书里的“不虚构事实”是对外的承诺，不算。 */
+const SELF_RULE = /(?<!承诺[^。；]{0,12}|保证[^。；]{0,12})不(?:编造|虚构|杜撰|臆造|臆测)/;
+/** 材料里写明“原《某制度（某版）》同时废止”的：取制度名（去掉版本括注）与版本。法律法规的废止另有核对，不在这里。 */
+export function repealedRulesIn(text: string): { title: string; version: string | null }[] {
+  return [...text.matchAll(/原?《([^》（(]{2,30})(?:[（(]([^）)]{2,16})[）)])?》[^。；\n]{0,16}(?:同时|同步|即行|相应)?废止/g)]
+    .map((m) => ({ title: m[1]!.trim(), version: m[2] ?? null }))
+    .filter((x) => !/(?:法|条例|解释|规定（试行）)$/.test(x.title));
+}
+
+/** 所有成果都看的两条：自我约束的话外露；用了一版制度，材料写明它已经废止，成果没提。 */
+export function checkOwnWords(docs: readonly AmountDoc[], materials: readonly { filename: string; content: string }[]): CrossIssue[] {
+  const out: CrossIssue[] = [];
+  const outs = docs.filter((d) => !/复核意见/.test(d.filename));
+  for (const d of outs) {
+    const cells = [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
+    const hit = cells.find((c) => SELF_RULE.test(c.text));
+    if (hit)
+      out.push({
+        key: `self-rule|${d.filename}`,
+        filename: d.filename,
+        where: hit.where,
+        text: hit.text.slice(Math.max(0, hit.text.search(SELF_RULE) - 30), hit.text.search(SELF_RULE) + 40),
+        problem: "写出了起草时给自己立的规矩（“不编造”“不虚构”）。收到文件的人不需要知道这一条，看到反而会怀疑别处是不是编的。",
+        fix: "删掉这几个字，只写事实：哪一项没有材料、由谁补、补到之前怎么处理。",
+        must: true,
+        judge: true,
+        regress: true,
+      });
+  }
+  // 仲裁答辩书自己有一条更细的（labor-repeal），这里不重复
+  if (outs.some((d) => /仲裁答辩/.test(d.filename))) return out;
+  const text = (d: AmountDoc): { where: string; text: string }[] => [...(d.paragraphs ?? []), ...(d.rows ?? []).map((r) => ({ where: r.where, text: r.cells.map((c) => String(c ?? "")).join("；") }))];
+  const all = outs.flatMap((d) => text(d).map((x) => x.text)).join("\n");
+  const seen = new Set<string>();
+  for (const m of materials)
+    for (const r of repealedRulesIn(m.content)) {
+      // 没写版本的认不准是哪一版，不报
+      const year = /20\d{2}/.exec(r.version ?? "")?.[0];
+      if (!year || seen.has(`${r.title}${year}`)) continue;
+      seen.add(`${r.title}${year}`);
+      const used = new RegExp(`${year}\\s*(?:年)?版|[（(][^）)]{0,6}${year}[^）)]{0,6}[）)]`);
+      const at = outs.filter((d) => d.kind === "docx").flatMap((d) => text(d).map((x) => ({ ...x, d }))).find((x) => used.test(x.text) && /手册|制度|办法|规定|规程|章程|细则/.test(x.text));
+      if (!at || new RegExp(`${year}[^。\\n]{0,60}(?:废止|失效|取代|替代)|(?:废止|取代|替代)[^。\\n]{0,40}${year}`).test(all)) continue;
+      out.push({
+        key: `rule-repealed|${at.d.filename}|${year}`,
+        filename: at.d.filename,
+        where: at.where,
+        text: at.text.slice(0, 120),
+        problem: `成果用到了《${r.title}》的 ${year} 版，材料“${m.filename}”写明这一版已经废止，成果里没有提。对方会先拿这一条反驳。`,
+        fix: "在用到这一版的地方写明：它已由后一版宣告废止、能不能再用取决于什么（例如后一版本身没有依法制定、公示时，废止旧版的那一条能不能约束对方）、对方会怎么说、我们怎么答；没有把握的，不把这一版列成依据，只列为待核。",
+        must: true,
+        judge: true,
+      });
+    }
+  return out;
+}

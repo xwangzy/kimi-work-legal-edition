@@ -18,7 +18,7 @@ import type { BlobStore } from "../blobs.ts";
 import { latestAmountDocs } from "../executor/amount-reconcile.ts";
 import { checkReviewOpinion } from "./review-opinion-check.ts";
 import { checkOwnRecord } from "./own-record-check.ts";
-import { checkFilingForm, checkInternalCited, checkJurisdictionSide } from "./filing-form-check.ts";
+import { checkFilingForm, checkInternalCited, checkOwnWords, checkJurisdictionSide } from "./filing-form-check.ts";
 import { checkUnseenClaims } from "./unseen-claim-check.ts";
 
 const GROUP = /^证据\s*(?:[一二三四五六七八九十]{1,3}|\d{1,3})(?=[\s《（(：:、.．]|[^\d一二三四五六七八九十])/;
@@ -802,6 +802,11 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
         [matterId],
       )
     : [];
+  const repealing = deps.db.all<{ filename: string; content: string }>(
+    `SELECT d.filename, pt.content FROM document_versions d JOIN parse_versions pv ON pv.document_version_id = d.document_version_id JOIN parse_texts pt ON pt.parse_version_id = pv.parse_version_id
+      WHERE d.matter_id = ? AND d.quarantined_at IS NULL AND pt.content LIKE '%废止%' AND pv.created_at = (SELECT MAX(x.created_at) FROM parse_versions x WHERE x.document_version_id = d.document_version_id)`,
+    [matterId],
+  );
   const own = docs.some((d) => /质证意见|代理词|起诉状|仲裁申请书|审查意见/.test(d.filename)) ? read : [];
   // 这次任务勾了哪些材料；一份都没勾 = 全部可读
   const snap = deps.db.get<{ s: string | null }>(`SELECT input_snapshot AS s FROM runs WHERE run_id = ?`, [runId])?.s;
@@ -810,5 +815,5 @@ export function runCrossExamIssues(deps: { db: KernelDb; blobs: BlobStore }, run
   const excerpts = own.filter((m) => /摘录/.test(m.filename) || /摘录/.test(m.content.slice(0, 80))).map((m) => m.filename).filter((f) => !/证据|起诉|答辩|对方|原告|被告/.test(f));
   // 对方写过、交过的全部文字：我方正文里的不利数字、“没修好”在里面有的，是在回应，不是主动递出去
   const theirWords = [...theirs, ...theirEvidence, ...read.filter((m) => /起诉|仲裁申请|应诉/.test(m.filename)).map((m) => m.content)].join("\n");
-  return [...checkOwnRecord(docs, theirWords, read), ...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
+  return [...checkOwnRecord(docs, theirWords, read), ...checkInternalCited(docs, read), ...checkJurisdictionSide(docs), ...checkCrossExam(docs, theirEvidence, excerpts), ...checkPrincipal(docs, own.map((m) => m.content)), ...checkOwnBelow(docs, own), ...checkLateNotice(docs, theirs), ...checkSelfLimit(docs, theirEvidence), ...checkLaborAnswer(docs, theirs, notices), ...checkWhoseClaim(docs), ...checkClaimedEvidence(docs), ...checkMixedNames(docs), ...checkTwiceTold(docs), ...checkReviewOpinion(docs, own.map((m) => m.content)), ...checkFilingForm(docs), ...checkOwnWords(docs, repealing), ...checkUnseenClaims(docs, own.map((m) => ({ ...m, selected: !picked || picked.has(m.id) })))];
 }

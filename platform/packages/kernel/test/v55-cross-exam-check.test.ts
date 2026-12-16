@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { checkClaimedEvidence, checkCrossExam, checkPrincipal, checkOwnBelow, checkLaborAnswer, checkLateNotice, checkWhoseClaim, checkMixedNames, checkTwiceTold, checkSelfLimit, noticeBases, theirsOnly } from "../src/services/cross-exam-check.ts";
-import { checkFilingForm, checkInternalCited, checkJurisdictionSide } from "../src/services/filing-form-check.ts";
+import { checkFilingForm, checkInternalCited, checkJurisdictionSide, checkOwnWords, repealedRulesIn } from "../src/services/filing-form-check.ts";
 import { checkUnseenClaims } from "../src/services/unseen-claim-check.ts";
 import { checkReviewOpinion } from "../src/services/review-opinion-check.ts";
 import { checkOutlineBasis } from "../src/services/outline-basis-check.ts";
@@ -487,4 +487,20 @@ test("“发生担保效力的风险较高”漏了“不”：正文、表格�
   const keys = (d: AmountDoc) => checkFilingForm([d]).map((x) => x.key.split("|")[0]);
   assert.deepEqual(keys(doc("保证合同对甲公司发生担保效力的风险较高，直接要求全额保证责任的把握不大。")), ["effect-reversed"]);
   for (const ok of ["保证合同对甲公司不发生担保效力的风险较高。", "发生担保效力的可能性较小。", "合同未产生约束效力的风险较高。"]) assert.deepEqual(keys(doc(ok)), [], ok);
+});
+
+test("自我约束的话外露、用了已废止的制度没提：报；承诺书、提过废止、认不准版本的不报", () => {
+  const docx = (name: string, ...t: string[]): AmountDoc => ({ filename: name, kind: "docx", paragraphs: t.map((text, i) => ({ where: `第 ${i + 1} 段`, text })), rows: [] }) as AmountDoc;
+  const xlsx = (cell: string): AmountDoc => ({ filename: "测算表.xlsx", kind: "xlsx", paragraphs: [], rows: [{ where: "请求项 第 5 行", cells: ["付款日", cell] }] }) as unknown as AmountDoc;
+  const keys = (docs: AmountDoc[], mats: { filename: string; content: string }[] = []) => checkOwnWords(docs, mats).map((x) => x.key.split("|")[0]);
+  assert.deepEqual(keys([xlsx("未见付款凭证，不虚构付款日")]), ["self-rule"]);
+  assert.deepEqual(keys([xlsx("未见付款凭证，由财务补")]), []);
+  assert.deepEqual(keys([docx("承诺书.docx", "本人承诺所述属实，不虚构事实。")]), []);
+  const book = [{ filename: "员工手册（2023版）.docx", content: "本手册自2023年6月1日起施行，原《员工手册（2021版）》同时废止。" }];
+  assert.deepEqual(repealedRulesIn(book[0]!.content), [{ title: "员工手册", version: "2021版" }]);
+  assert.deepEqual(keys([docx("解除风险备忘录.docx", "2021版手册的连续旷工条款可作补充依据。")], book), ["rule-repealed"]);
+  assert.deepEqual(keys([docx("解除风险备忘录.docx", "2021版手册已由2023版宣告废止，能否再用取决于2023版是否依法制定。")], book), []);
+  assert.deepEqual(keys([docx("解除风险备忘录.docx", "2023版手册第4.7条规定了请假流程。")], book), []);
+  assert.deepEqual(keys([docx("劳动仲裁答辩书.docx", "2021版手册第5.3条。")], book), []);
+  assert.deepEqual(repealedRulesIn("原《中华人民共和国合同法》同时废止。"), []);
 });
