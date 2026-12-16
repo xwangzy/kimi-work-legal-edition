@@ -213,3 +213,13 @@ test("V55：段首标记的编号（“答辩状回应15之后”“见回应12�
   assert.equal(hit("答辩状回应2项请求后，另附证据目录。"), 0);
   assert.equal(hit("对方在回应2026年7月的函件时确认欠款。"), 0);
 });
+
+test("证据目录里给律师的待办：整张表报一条；只写提交时状态的不报，核对清单照写不误", () => {
+  const cols = ["证据编号", "证据名称", "页数", "原件或复印件", "证明目的", "备注"];
+  const run = (title: string, rows: string[][]) => checkDeliverable(title, [{ heading: "证据目录", paragraphs: [], table: { columns: cols, rows } }], { table: true }).issues.filter((i) => i.kind === "note_to_lawyer" && /证据目录随文书/.test(i.fix));
+  const bad = run("证据目录-甲诉乙", [["证据1", "收款记录", "3", "原件或复印件待核", "拟证明付款情况", "财务台账；补充银行流水、发票及认证抵扣资料。"], ["证据2", "来函", "2", "复印件", "拟证明对方提出异议", "核对来函原件是否另附生产记录"]]);
+  assert.equal(bad.length, 1);
+  assert.match(bad[0]!.text, /待核.*补充银行流水.*核对来函/);
+  assert.equal(run("证据目录-甲诉乙", [["证据1", "经核对的对账单", "3", "原件", "拟证明双方核对、确认欠款", "共3页；含送货单1份"]]).length, 0);
+  assert.equal(run("提交前核对清单-甲诉乙", [["证据1", "收款记录", "3", "待核", "x", "补充银行流水"]]).length, 0);
+});

@@ -78,6 +78,9 @@ function textWidth(s: string): number {
   return w;
 }
 
+/** 收窄长文字列时的下限（约 11 个汉字一行）。 */
+const MIN_TEXT_COL = 24;
+
 /** 列宽：每列取前 500 行里最宽一行（多行文字取最长一行），加边距，限制在 6～60 之间；长文字靠换行。 */
 function colsXml(rows: SheetSpec["rows"], dates?: ReadonlySet<string>, percents?: ReadonlySet<string>): string {
   const widths: number[] = [];
@@ -91,7 +94,14 @@ function colsXml(rows: SheetSpec["rows"], dates?: ReadonlySet<string>, percents?
     });
   }
   if (widths.length === 0) return "";
-  return `<cols>${Array.from(widths, (w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.min(60, Math.max(6, (w ?? 0) + 2))}" customWidth="1"/>`).join("")}</cols>`;
+  // 稍微超过一页宽的（证据目录：名称、证明目的、备注都长，V55 真实复验打出来名称与证明目的分在两页）：先把长文字列收窄、多折几行，收到一页以内就不分页；
+  // 收了也放不下的保持原宽、分页宽打印
+  const full = Array.from(widths, (w) => Math.min(60, Math.max(6, (w ?? 0) + 2)));
+  const total = full.reduce((a, b) => a + b, 0);
+  const room = full.reduce((a, b) => a + Math.max(0, b - MIN_TEXT_COL), 0);
+  const over = total - PRINT_WIDTH_PER_PAGE;
+  const out = over > 0 && over <= room && total <= PRINT_WIDTH_PER_PAGE * 1.6 ? full.map((w) => (w > MIN_TEXT_COL ? Math.floor((w - ((w - MIN_TEXT_COL) * over) / room) * 10) / 10 : w)) : full;
+  return `<cols>${out.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`;
 }
 
 function colName(i: number): string {

@@ -44,3 +44,13 @@ test("V10：很宽的说明表不再硬缩到一页宽（V9.6 R6 律师评分：
   assert.match(z.get("xl/worksheets/sheet1.xml")!.toString("utf8"), new RegExp(`fitToWidth="${printPagesWide(wide)}" fitToHeight="0"`));
   assert.ok(z.get("xl/workbook.xml")!.toString("utf8").includes(`'起草说明'!$A:$A,'起草说明'!$1:$1`), "分页宽时每页重复首列与首行");
 });
+
+test("稍超一页宽的证据目录：收窄长文字列、缩到一页宽打印，名称与证明目的不分在两页", async () => {
+  const { printPagesWide } = await import("../src/xlsx.ts");
+  const t = "证明被告已对设备完成验收并签字确认，验收记录载明连续运行两小时平均产能达到约定标准";
+  const cat = { name: "证据目录", rows: [["证据编号", "证据名称", "证据来源", "页数", "原件或复印件", "证明目的", "对应诉讼请求", "备注"], [1, "《设备买卖合同》及技术协议附件（编号略）", "我方保存的签约文本", 6, "原件待核", t, "第1项、第2项", t]] };
+  assert.equal(printPagesWide(cat), 1);
+  const w = [...readZipEntries(createXlsx([cat])).get("xl/worksheets/sheet1.xml")!.toString("utf8").matchAll(/width="([\d.]+)"/g)].map((m) => Number(m[1]));
+  assert.ok(w.reduce((a, b) => a + b, 0) <= 207, String(w));
+  assert.ok(Math.min(w[1]!, w[5]!) >= 24, "长文字列收窄有下限");
+});

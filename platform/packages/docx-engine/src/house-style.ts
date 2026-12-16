@@ -693,8 +693,13 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
   // 文末是附页表（证据目录、计算表）时，落款在附页之前：跳过末尾的表格与它的小标题再找（第 32 批，复核 A-06）
   let end = out.length - 1;
   // 附页标题的位置（落款认出来之后，附页另起一页）
-  let annexHeading = -1;
-  if (out[end]?.kind === "table") {
+  const annexes: number[] = [];
+  for (let round = 0; round < 4; round += 1) {
+    // 表后面还有几句说明的（“2026年12月1日起，以……为基数继续计算至实际清偿之日止。”，V55 真实复验起诉状）：也算附页，一并跳过
+    let t = end;
+    for (let n = 0; n < 4 && t >= 0 && (out[t]!.kind === "blank" || (out[t]!.kind === "p" && !(out[t] as { sign?: boolean }).sign && !SIGNATURE_LINE.test((out[t] as { runs: { text: string }[] }).runs.map((x) => x.text).join("").trim()))); n += 1) t -= 1;
+    if (out[t]?.kind !== "table") break;
+    end = t;
     while (end >= 0 && (out[end]!.kind === "table" || out[end]!.kind === "blank")) end -= 1;
     // 表与它的小标题之间可以有一两段说明（V18 第 43 批真实回归：起诉状落款后接“违约金计算明细”标题 + 一段说明 + 表，
     // 说明段挡在中间，落款没被认出、整段按正文缩进排，附页也紧贴着落款）
@@ -710,10 +715,9 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
       }
       h -= 1;
     }
-    if (h >= 0 && /^h[123]$/.test(out[h]!.kind)) {
-      annexHeading = h;
-      end = h - 1;
-    }
+    if (!(h >= 0 && /^h[123]$/.test(out[h]!.kind))) break;
+    annexes.push(h);
+    end = h - 1;
   }
   // 第 76 批 L 回归（m25-L-1 答辩书）：“附：1. 本答辩书副本1份；”后面还有续行“2. 证据目录1份。”——续行不以“附”开头，
   // 原先的跳过只认“附：”开头的行，落款三行没被认出、按正文首行缩进排。“附：”之后只有编号续行的，整段一起跳过
@@ -751,10 +755,11 @@ export function alignSignature(blocks: DocBlock[]): DocBlock[] {
     aligned += 1;
   }
   // 落款之后的附页另起一页（只在确实认出了落款时；没有落款的文书照旧）
-  if (aligned > 0 && annexHeading >= 0) {
-    const hb = out[annexHeading]!;
-    if (hb.kind === "h1" || hb.kind === "h2" || hb.kind === "h3") out[annexHeading] = { ...hb, pageBreakBefore: true };
-  }
+  if (aligned > 0)
+    for (const a of annexes) {
+      const hb = out[a]!;
+      if (hb.kind === "h1" || hb.kind === "h2" || hb.kind === "h3") out[a] = { ...hb, pageBreakBefore: true };
+    }
   // “此致”与下一行（受文机关）放在同一页（第 33 批，Word 实开：“此致”独自落在页末）
   for (let k = 0; k < out.length - 1; k += 1) {
     const b = out[k]!;

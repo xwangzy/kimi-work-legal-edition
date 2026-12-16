@@ -456,6 +456,7 @@ export function checkDeliverable(title: string, sections: readonly DeliverableSe
   else if (isOutward(title)) for (const i of outwardIssues(paras)) push(i);
   // 要递交法院、仲裁机构或发给对方的文书：正文不留给律师的标记（V16 第 41 批，工作准则第 5 条）
   if (isFiledOrSent(title)) for (const i of noteToLawyerIssues(paras)) push(i);
+  for (const i of catalogIssues(title, paras)) push(i);
   // 第 76 批 L 回归（m25-L-1、m25-L-2 答辩书）：方法写给助手的工作边界（“补证只针对真实既存的材料”“不倒签”）被写成了文书里的自我声明
   // （“并将在实际完成后提交真实形成的……记录”“依法补正并另行提交实际形成的书面材料”）
   if (isFiledOrSent(title)) {
@@ -589,6 +590,27 @@ const NOTE_TO_LAWYER_RES: RegExp[] = [
 // 第 76 批第四轮重跑评分：“已决定立即按真实日期补正通知……”（m25-L-1）、“按照实际办理日期落实工会通知”（m25-L-2 答辩书与证据目录）——
 // 方法“是否现在就按真实日期补正”的工作要求换了说法进文书
 const SELF_DECLARE_RE = /(?:真实|实际)形成的[^。；，]{0,12}(?:材料|记录|文件|证据|凭证)|(?:不会?|并非|不予|绝不|没有)倒签|真实既存的|按(?:照)?(?:真实|实际)(?:办理|签署)?(?:的)?日期[^。；，]{0,4}?(?:补正|落实|补办|补签|出具|形成|通知)/;
+
+/** 证据目录随文书递交：单元格里给律师的待办（V55 真实复验起诉状：“补充银行流水、发票及认证抵扣资料”“核对来函原件是否另附……”）。整张表只报一条，列出前几处。 */
+const CATALOG_TODO_RE = /(?:^|[；;。，,]\s*)(?:[^；;。，,]{0,16}待(?:核|补|查)[^；;。]{0,6}|(?:补充|补齐|核对|核实|调取|催要|保留|联系|落实|另行)[^；;。]{2,40})/g;
+function catalogIssues(title: string, paras: readonly Para[]): DeliverableIssue[] {
+  if (!/证据(?:目录|清单)/.test(title) || /核对|内部|底稿|分析/.test(title)) return [];
+  const hits: { where: string; text: string }[] = [];
+  for (const p of paras)
+    p.cells?.forEach((c, i) => {
+      if (/名称|证明|来源/.test(p.columns?.[i] ?? "")) return;
+      for (const m of c.matchAll(CATALOG_TODO_RE)) hits.push({ where: p.where, text: m[0].replace(/^[；;。，,\s]+/, "") });
+    });
+  if (hits.length === 0) return [];
+  return [
+    {
+      kind: "note_to_lawyer",
+      where: hits[0]!.where,
+      text: `${hits.slice(0, 3).map((h) => `“${h.text.slice(0, 24)}”`).join("、")}${hits.length > 3 ? `等 ${hits.length} 处` : ""}`,
+      fix: "证据目录随文书递交法院：目录里只写提交时的状态（原件 / 复印件、几份几页，材料看不出的写【待填】），待核对、待补充的事移到《提交前核对清单》",
+    },
+  ];
+}
 
 function noteToLawyerIssues(paras: readonly Para[]): DeliverableIssue[] {
   const out: DeliverableIssue[] = [];
